@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionimport"
+	"agent-overflow/internal/stringsx"
 )
 
 // tryParseStreamEventLine is the zero-map fast path for `stream_event`
@@ -215,7 +216,7 @@ func (p *Parser) parseStreamEventPayload(
 		}
 		if json.Unmarshal(inner.Message, &msg) == nil {
 			p.rememberStreamedMessageID(msg.ID)
-			p.rememberStreamMessageID(parentToolUseID, firstNonEmpty(envelopeAPIMessageID, msg.ID))
+			p.rememberStreamMessageID(parentToolUseID, stringsx.FirstNonEmpty(envelopeAPIMessageID, msg.ID))
 		}
 		p.startAdvisorMessage(parentToolUseID)
 		return p.startUsageMessage(threadID, parentToolUseID, inner.Message, now), nil
@@ -265,7 +266,7 @@ func (p *Parser) parseStreamEventPayload(
 		if json.Unmarshal(abandonedRaw, &abandoned) != nil {
 			return nil, nil
 		}
-		apiMessageID := firstNonEmpty(abandoned.APIMessageID, apiMessageIDFor())
+		apiMessageID := stringsx.FirstNonEmpty(abandoned.APIMessageID, apiMessageIDFor())
 		if apiMessageID == "" || abandoned.FromBlockIndex < 0 {
 			return nil, nil
 		}

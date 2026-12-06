@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"database/sql"
@@ -252,7 +253,7 @@ func TestRemoteWatchPairedCompletionStartsIdleAgentAndRespectsThreadOwnership(t 
 			if mode == "idle-codex" {
 				binary := writeCodexSteerBinary(t, thread.ID+"-provider", "no-active-turn")
 				script := []byte(mockScript(t, binary))
-				script = []byte(strings.Replace(string(script), "while IFS= read -r line; do", "while IFS= read -r line; do\n    printf '%s\\n' \"$line\" >> "+shellQuote(codexCapture), 1))
+				script = []byte(strings.Replace(string(script), "while IFS= read -r line; do", "while IFS= read -r line; do\n    printf '%s\\n' \"$line\" >> "+stringsx.ShellQuote(codexCapture), 1))
 				mockexec.Write(t, binary, string(script))
 				if _, err := source.settings.Update(map[string]any{"codexBinaryPath": binary}); err != nil {
 					t.Fatal(err)

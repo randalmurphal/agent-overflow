@@ -65,8 +65,12 @@ func TransferCodexSessions(raw string, ids map[string]string) (string, error) {
 		}
 	}
 	var tool, activity string
-	_ = json.Unmarshal(input["tool"], &tool)
-	_ = json.Unmarshal(input["activityKind"], &activity)
+	if err := json.Unmarshal(input["tool"], &tool); err != nil {
+		tool = ""
+	}
+	if err := json.Unmarshal(input["activityKind"], &activity); err != nil {
+		activity = ""
+	}
 	if !isTransferCollabTool(tool) && activity == "" {
 		return encodeObject(meta)
 	}

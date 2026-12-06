@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/mdsuggest"
+	"agent-overflow/internal/stringsx"
 )
 
 // Suggested changes. A pull's Files are its head branch at HeadSHA. On
@@ -113,7 +115,7 @@ func (e *Engine) commitFile(r *Repo, p *Pull, path, content, message string) (st
 	if e.opts.Commit != nil {
 		var err error
 		sha, err = e.opts.Commit(CommitRequest{
-			Forge: r.Forge, Host: r.Host, Project: cmpOr(p.HeadRepo, r.Project), Number: p.Number, Branch: p.HeadRef,
+			Forge: r.Forge, Host: r.Host, Project: stringsx.FirstNonEmpty(p.HeadRepo, r.Project), Number: p.Number, Branch: p.HeadRef,
 			Parent: p.HeadSHA, Path: path, Content: content, Message: message,
 		})
 		if err != nil {
@@ -232,17 +234,17 @@ func ghBlob(e *Engine, c *call, m []string) response {
 	if accept := c.flag("accept"); accept != "application/vnd.github.raw+json" {
 		return unhandled("gh api blob answers the raw media type only, not %q", accept)
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
 		}
 		for i := range r.Pulls {
 			p := &r.Pulls[i]
-			if !strings.EqualFold(cmpOr(p.HeadRepo, r.Project), m[1]) {
+			if !strings.EqualFold(stringsx.FirstNonEmpty(p.HeadRepo, r.Project), m[1]) {
 				continue
 			}
-			for _, path := range sortedKeys(p.Files) {
+			for _, path := range slices.Sorted(maps.Keys(p.Files)) {
 				if gitBlobID(p.Files[path]) == strings.ToLower(m[2]) {
 					return response{stdout: []byte(p.Files[path]), header: http.Header{"Content-Type": {"application/vnd.github.raw+json"}}}
 				}
@@ -260,27 +262,20 @@ func ghNotFound() response {
 // head is repo (the repository itself or its headRepo fork), on branch
 // when given and at sha when given.
 func (e *Engine) githubHeadPull(c *call, repo, branch, sha string) *Pull {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
 		}
 		for i := range r.Pulls {
 			p := &r.Pulls[i]
-			head := cmpOr(p.HeadRepo, r.Project)
+			head := stringsx.FirstNonEmpty(p.HeadRepo, r.Project)
 			if strings.EqualFold(head, repo) && (branch == "" || p.HeadRef == branch) && (sha == "" || p.HeadSHA == sha) {
 				return p
 			}
 		}
 	}
 	return nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // ghSuggestionTarget answers SuggestionTarget: the viewer, the thread with
@@ -311,7 +306,7 @@ func ghSuggestionTarget(e *Engine, c *call, v graphQLVars) response {
 	for _, comment := range thread.Comments {
 		ids = append(ids, map[string]any{"id": githubCommentNodeID("PRRC", comment.ID)})
 	}
-	var headRepo any = map[string]any{"nameWithOwner": cmpOr(p.HeadRepo, r.Project)}
+	var headRepo any = map[string]any{"nameWithOwner": stringsx.FirstNonEmpty(p.HeadRepo, r.Project)}
 	data["thread"] = map[string]any{
 		"__typename": "PullRequestReviewThread", "id": thread.ID, "isResolved": thread.Resolved, "isOutdated": thread.Outdated,
 		"path": thread.Path, "line": node["line"], "startLine": node["startLine"], "diffSide": node["diffSide"],
@@ -394,7 +389,7 @@ func ghSuggestionCommit(e *Engine, c *call, v graphQLVars) response {
 
 // repoOfPull is the repository holding p.
 func (e *Engine) repoOfPull(p *Pull) *Repo {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		for i := range r.Pulls {
 			if &r.Pulls[i] == p {
@@ -416,7 +411,7 @@ func glabApplySuggestion(e *Engine, c *call, m []string) response {
 	}
 	id, _ := strconv.ParseInt(m[1], 10, 64)
 	noteID, index := id/1000, int(id%1000)
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "gitlab" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -488,5 +483,5 @@ func keepGitLabSuggestionsFrom(p *Pull) {
 // credits the author's commit email, which the fixture has none of: the
 // fake writes login@example.com).
 func gitlabSuggestionCommitMessage(note Comment) string {
-	return fmt.Sprintf("Apply 1 suggestion(s) to 1 file(s)\n\nCo-authored-by: %s <%s@example.com>", cmpOr(note.AuthorName, note.Author), note.Author)
+	return fmt.Sprintf("Apply 1 suggestion(s) to 1 file(s)\n\nCo-authored-by: %s <%s@example.com>", stringsx.FirstNonEmpty(note.AuthorName, note.Author), note.Author)
 }

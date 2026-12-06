@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -238,7 +237,7 @@ func (cat *forgeHostCatalog) setStatic(hosts map[string]string) {
 	} else {
 		next := make(map[string]forgeHostResult, len(hosts))
 		for rawHost, forge := range hosts {
-			h, ok := normalizeHostAuthority(rawHost, false)
+			h, ok := forgeapi.NormalizeHostAuthority(rawHost, false)
 			if !ok || classifyBuiltInHost(h) != "" {
 				continue
 			}
@@ -270,7 +269,7 @@ func (cat *forgeHostCatalog) mergeStatic(hosts map[string]string) {
 		cat.static = make(map[string]forgeHostResult, len(hosts))
 	}
 	for rawHost, forge := range hosts {
-		h, ok := normalizeHostAuthority(rawHost, false)
+		h, ok := forgeapi.NormalizeHostAuthority(rawHost, false)
 		if !ok || classifyBuiltInHost(h) != "" {
 			continue
 		}
@@ -384,7 +383,7 @@ func (cat *forgeHostCatalog) refreshCLILocked(force bool) []revokedForgeHost {
 		ghSet[h] = struct{}{}
 	}
 	if envHost := strings.TrimSpace(cat.env.getenv("GH_HOST")); envHost != "" {
-		if h, ok := normalizeHostAuthority(envHost, false); ok && classifyBuiltInHost(h) == "" {
+		if h, ok := forgeapi.NormalizeHostAuthority(envHost, false); ok && classifyBuiltInHost(h) == "" {
 			ghSet[h] = struct{}{}
 		}
 	}
@@ -397,14 +396,8 @@ func (cat *forgeHostCatalog) refreshCLILocked(force bool) []revokedForgeHost {
 		glabSet[h] = struct{}{}
 	}
 	// GITLAB_HOST takes precedence over GITLAB_URI in glab.
-	glabEnvHost := strings.TrimSpace(cat.env.getenv("GITLAB_HOST"))
-	if glabEnvHost == "" {
-		glabEnvHost = strings.TrimSpace(cat.env.getenv("GITLAB_URI"))
-	}
-	if glabEnvHost != "" {
-		if h, ok := normalizeHostAuthority(glabEnvHost, true); ok && classifyBuiltInHost(h) == "" {
-			glabSet[h] = struct{}{}
-		}
+	if h, set := forgeapi.EnvGitLabHost(cat.env.getenv); set && h != "" && classifyBuiltInHost(h) == "" {
+		glabSet[h] = struct{}{}
 	}
 	cat.glabHosts = glabSet
 	return diffRevokedHosts(prev, cat.admittedHostsLocked())
@@ -593,7 +586,7 @@ func parseGHHostsYAML(data []byte) (hosts []string, hasPublic bool) {
 		return nil, false
 	}
 	for key := range raw {
-		h, ok := normalizeHostAuthority(key, false)
+		h, ok := forgeapi.NormalizeHostAuthority(key, false)
 		if !ok {
 			continue
 		}
@@ -627,18 +620,18 @@ func parseGlabConfigYAML(data []byte) ([]string, bool) {
 		return nil, false
 	}
 	var out []string
-	if h, ok := normalizeHostAuthority(raw.Host, true); ok && classifyBuiltInHost(h) == "" {
+	if h, ok := forgeapi.NormalizeHostAuthority(raw.Host, true); ok && classifyBuiltInHost(h) == "" {
 		out = append(out, h)
 	}
 	for key, entry := range raw.Hosts {
-		h, ok := normalizeHostAuthority(key, true)
+		h, ok := forgeapi.NormalizeHostAuthority(key, true)
 		if !ok {
 			continue
 		}
 		if classifyBuiltInHost(h) == "" {
 			out = append(out, h)
 		}
-		if apiH, ok := normalizeHostAuthority(entry.APIHost, true); ok &&
+		if apiH, ok := forgeapi.NormalizeHostAuthority(entry.APIHost, true); ok &&
 			apiH != h &&
 			strings.EqualFold(hostWithoutPort(apiH), hostWithoutPort(h)) &&
 			classifyBuiltInHost(apiH) == "" {
@@ -647,61 +640,6 @@ func parseGlabConfigYAML(data []byte) ([]string, bool) {
 	}
 	slices.Sort(out)
 	return slices.Compact(out), false
-}
-
-// normalizeHostAuthority parses a configured host value into canonical
-// URL.host form (lowercase, IPv6 bracketed, default scheme port omitted).
-// When allowScheme is true, http(s):// URLs with empty or "/" path are also
-// accepted. Userinfo, non-empty paths, queries, fragments and whitespace are
-// always rejected.
-func normalizeHostAuthority(raw string, allowScheme bool) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.ContainsAny(s, " \t\r\n?#@\\") {
-		return "", false
-	}
-	scheme := "https"
-	if strings.Contains(s, "://") {
-		if !allowScheme {
-			return "", false
-		}
-		u, err := url.Parse(s)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return "", false
-		}
-		if u.Path != "" && u.Path != "/" {
-			return "", false
-		}
-		scheme = strings.ToLower(u.Scheme)
-		if scheme != "https" && scheme != "http" {
-			return "", false
-		}
-		s = u.Host
-	} else if strings.Contains(s, "/") {
-		return "", false
-	}
-	u, err := url.Parse(scheme + "://" + s + "/")
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", false
-	}
-	name := strings.ToLower(u.Hostname())
-	if name == "" {
-		return "", false
-	}
-	if strings.Contains(name, ":") {
-		name = "[" + name + "]"
-	}
-	port := u.Port()
-	if port == "" {
-		return name, true
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n <= 0 || n > 65535 {
-		return "", false
-	}
-	if (scheme == "https" && n == 443) || (scheme == "http" && n == 80) {
-		return name, true
-	}
-	return name + ":" + strconv.Itoa(n), true
 }
 
 // hostWithoutPort returns the hostname without a trailing :port (preserving

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The project list: GitHub's search over a repository's open pull
@@ -194,9 +196,9 @@ func (p *Pull) normalizeList() error {
 			return fmt.Errorf("reviewers[%d]: %q is empty or listed twice", i, login)
 		}
 	}
-	p.CreatedAt = defaultString(p.CreatedAt, "2026-01-01T00:00:00Z")
-	p.UpdatedAt = defaultString(p.UpdatedAt, p.CreatedAt)
-	p.CommittedAt = defaultString(p.CommittedAt, p.CreatedAt)
+	p.CreatedAt = stringsx.FirstNonEmpty(p.CreatedAt, "2026-01-01T00:00:00Z")
+	p.UpdatedAt = stringsx.FirstNonEmpty(p.UpdatedAt, p.CreatedAt)
+	p.CommittedAt = stringsx.FirstNonEmpty(p.CommittedAt, p.CreatedAt)
 	for name, value := range map[string]string{"createdAt": p.CreatedAt, "updatedAt": p.UpdatedAt, "committedAt": p.CommittedAt} {
 		if _, err := time.Parse(time.RFC3339, value); err != nil {
 			return fmt.Errorf("%s %q is not RFC 3339", name, value)

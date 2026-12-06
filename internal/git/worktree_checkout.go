@@ -52,7 +52,7 @@ func (c *Core) AttachWorktreeAt(cwd, path string, ref Ref) (madeTip string, err 
 		if !local {
 			_, stderr, err := c.Execute(cwd, "branch", "--track", "--", ref.Name, "refs/remotes/"+remote+"/"+ref.Name)
 			if err != nil {
-				return "", fmt.Errorf("git worktree add failed: %s", firstNonEmpty(strings.TrimSpace(stderr), err.Error()))
+				return "", fmt.Errorf("git worktree add failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
 			}
 			ownedBranch = ref.Name
 			if madeTip, err = c.madeBranchTip(cwd, ownedBranch); err != nil {
@@ -150,7 +150,7 @@ func (c *Core) createWorktreeAt(cwd, path, startPoint, newBranch string, noTrack
 		if c.branchAlreadyExistsAfterCreationError(cwd, stderr, newBranch) {
 			return "", branchAlreadyExistsError(newBranch)
 		}
-		return "", fmt.Errorf("git worktree add failed: %s", firstNonEmpty(strings.TrimSpace(stderr), err.Error()))
+		return "", fmt.Errorf("git worktree add failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
 	}
 	if tip, err = c.madeBranchTip(cwd, newBranch); err != nil {
 		return "", err
@@ -190,11 +190,11 @@ func (c *Core) checkoutWorktree(cwd, path string, ref Ref, ownedBranch string) e
 	// The checkout's post-checkout hook runs inside the add.
 	_, stderr, err := c.executeWithHooks(cwd, args...)
 	if err != nil {
-		failure := fmt.Errorf("git worktree add failed: %s", firstNonEmpty(strings.TrimSpace(stderr), err.Error()))
+		failure := fmt.Errorf("git worktree add failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
 		return c.undoCheckout(cwd, ownedBranch, reason, failure)
 	}
 	if _, stderr, err := c.Execute(cwd, "worktree", "unlock", "--", path); err != nil {
-		failure := fmt.Errorf("git worktree add: git worktree unlock failed: %s", firstNonEmpty(strings.TrimSpace(stderr), err.Error()))
+		failure := fmt.Errorf("git worktree add: git worktree unlock failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
 		return c.undoCheckout(cwd, ownedBranch, reason, failure)
 	}
 	return nil

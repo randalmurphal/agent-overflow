@@ -69,6 +69,7 @@ import (
 	"go/parser"
 	"go/token"
 	"hash/fnv"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -635,7 +636,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 	if len(undeclared) > 0 {
 		sort.Strings(undeclared)
 		return nil, fmt.Errorf("%d bound method(s) name an undeclared scope: %s\nDeclared scopes: %s",
-			len(undeclared), strings.Join(undeclared, ", "), strings.Join(sortedKeys(scopes), ", "))
+			len(undeclared), strings.Join(undeclared, ", "), strings.Join(slices.Sorted(maps.Keys(scopes)), ", "))
 	}
 	if len(unrouted) > 0 {
 		sort.Strings(unrouted)
@@ -650,21 +651,11 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 	if len(undeclaredRoute) > 0 {
 		sort.Strings(undeclaredRoute)
 		return nil, fmt.Errorf("%d bound method(s) name an undeclared route: %s\nDeclared routes: %s",
-			len(undeclaredRoute), strings.Join(undeclaredRoute, ", "), strings.Join(sortedKeys(routes), ", "))
+			len(undeclaredRoute), strings.Join(undeclaredRoute, ", "), strings.Join(slices.Sorted(maps.Keys(routes)), ", "))
 	}
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	return entries, nil
-}
-
-// sortedKeys renders a vocabulary set for an error message.
-func sortedKeys(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for name := range set {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // inferRoute reads the route off the method's first non-context

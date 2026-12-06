@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../../../test/helpers/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
@@ -28,11 +29,10 @@ interface ToolbarTestProps {
   onInterrupt: () => void;
 }
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Test',
-    provider: 'claude',
     workspacePath: '/tmp',
     projectPath: '/tmp',
     mode: 'plan',
@@ -40,17 +40,14 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     reasoningEffort: 'xhigh',
     contextWindow: 1000000,
     runtimeMode: 'full-access',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function toolbarProps(
   pane = (() => {
     const p = createThreadPane();
-    p.replaceThread(makeThread());
+    p.replaceThread(makeFixtureThread());
     return p;
   })(),
   overrides: Partial<ToolbarTestProps> = {},
@@ -68,7 +65,7 @@ function toolbarProps(
   };
 }
 
-function renderToolbar(thread: Thread = makeThread()) {
+function renderToolbar(thread: Thread = makeFixtureThread()) {
   const pane = createThreadPane();
   pane.replaceThread(thread);
   return render(ComposerToolbar, { props: toolbarProps(pane) });
@@ -217,7 +214,7 @@ describe('<ComposerToolbar>', () => {
       provider: 'claude', name: 'configured', status: 'unknown', source: 'config', disabled,
     })]);
     const pane = createThreadPane();
-    pane.replaceThread(makeThread({ fastMode: true }));
+    pane.replaceThread(makeFixtureThread({ fastMode: true }));
     const { getByTestId, getByRole } = render(ComposerToolbar, { props: toolbarProps(pane) });
     await fireEvent.click(getByTestId('composer-pickers-rollup'));
     await waitFor(() => {
@@ -227,7 +224,7 @@ describe('<ComposerToolbar>', () => {
       expect(getByRole('menuitem', { name: /^Agent mode/ })).toHaveTextContent('Plan');
     });
 
-    pane.replaceThread(makeThread({ reasoningEffort: 'low', runtimeMode: 'auto-accept-edits', mode: 'chat', fastMode: false }));
+    pane.replaceThread(makeFixtureThread({ reasoningEffort: 'low', runtimeMode: 'auto-accept-edits', mode: 'chat', fastMode: false }));
     disabled = true;
     refreshMcpServers(' claude:/tmp');
     await waitFor(() => {
@@ -241,7 +238,7 @@ describe('<ComposerToolbar>', () => {
   });
 
   it('renders the runtime-access, MCP, and plan toggles for a claude thread', () => {
-    const { queryByTestId } = renderToolbar(makeThread({ provider: 'claude' }));
+    const { queryByTestId } = renderToolbar(makeFixtureThread({ provider: 'claude' }));
     expect(queryByTestId('composer-access-toggle')).not.toBeNull();
     expect(queryByTestId('composer-mcp-trigger')).not.toBeNull();
     expect(queryByTestId('composer-agent-mode-toggle')).not.toBeNull();
@@ -251,7 +248,7 @@ describe('<ComposerToolbar>', () => {
     // claude-tui has no AO-mediated runtime-mode / MCP / plan affordances —
     // they live inside the real TUI, reached via take-control. The composer
     // toolbar must not render those controls at all.
-    const { queryByTestId } = renderToolbar(makeThread({ provider: 'claude-tui' }));
+    const { queryByTestId } = renderToolbar(makeFixtureThread({ provider: 'claude-tui' }));
     expect(queryByTestId('composer-access-toggle')).toBeNull();
     expect(queryByTestId('composer-mcp-trigger')).toBeNull();
     expect(queryByTestId('composer-agent-mode-toggle')).toBeNull();
@@ -266,7 +263,7 @@ describe('<ComposerToolbar>', () => {
       'new-account',
     );
     const pane = createThreadPane();
-    pane.replaceThread(makeThread({ provider: 'codex', model: 'gpt-5.3-codex' }));
+    pane.replaceThread(makeFixtureThread({ provider: 'codex', model: 'gpt-5.3-codex' }));
     pane.upsertItems([{
       rev: 0,
       id: 'user-1',
@@ -303,7 +300,7 @@ describe('<ComposerToolbar>', () => {
       'same-account',
     );
     const pane = createThreadPane();
-    pane.replaceThread(makeThread({ provider: 'codex', model: 'gpt-5.3-codex' }));
+    pane.replaceThread(makeFixtureThread({ provider: 'codex', model: 'gpt-5.3-codex' }));
     pane.upsertItems([{
       rev: 0,
       id: 'user-1',
@@ -375,7 +372,7 @@ describe('<ComposerToolbar>', () => {
       let requiredWidth = 500;
       restoreDimensions = installToolbarDimensions(() => requiredWidth);
       const pane = createThreadPane();
-      pane.replaceThread(makeThread());
+      pane.replaceThread(makeFixtureThread());
       const result = render(ComposerToolbar, {
         props: toolbarProps(pane, { sendLabel: 'Go' }),
       });
@@ -413,7 +410,7 @@ describe('<ComposerToolbar> usage rings', () => {
   function renderLockedToolbar(provider: 'claude' | 'codex' = 'claude') {
     setProviderAccount(provider, { email: 'a@example.test' }, 'acct');
     const pane = createThreadPane();
-    pane.replaceThread(makeThread({ provider }));
+    pane.replaceThread(makeFixtureThread({ provider }));
     pane.upsertItem(makeItem({ id: 'user:0', kind: 'user_text', role: 'user' }));
     return render(ComposerToolbar, { props: toolbarProps(pane) });
   }
@@ -518,7 +515,7 @@ describe('<ComposerToolbar> context meter', () => {
     expect(await result.findByText('0% used')).toBeTruthy();
     expect(result.queryByText('Show exact breakdown')).toBeNull();
 
-    setBindingMock('CreateThread', async () => makeThread({ provider: 'claude', isDraft: true }));
+    setBindingMock('CreateThread', async () => makeFixtureThread({ provider: 'claude', isDraft: true }));
     expect(await pane.ensureMaterializedThread()).toBe('thread-1');
     await fireEvent.click(await result.findByText('Show exact breakdown'));
     expect(await result.findByText('No session yet.')).toBeTruthy();

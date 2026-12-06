@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -1550,7 +1551,9 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 
 	var res SessionPromptResult
 	if waitErr == nil && len(rawResp) > 0 {
-		_ = json.Unmarshal(rawResp, &res)
+		if err := json.Unmarshal(rawResp, &res); err != nil {
+			slog.Warn("internal/provider/acp: decode session JSON", "error", err)
+		}
 	}
 
 	closing := s.closing.Load()

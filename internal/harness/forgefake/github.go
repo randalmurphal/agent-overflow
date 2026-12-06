@@ -3,12 +3,15 @@ package forgefake
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub handlers. The PR reads, open and merged lists, the thread
@@ -182,7 +185,7 @@ func ghJobLogs(e *Engine, c *call, m []string) response {
 // not scoped to a repository, so every seeded GitHub repository is
 // searched.
 func ghAttachment(e *Engine, c *call, m []string) response {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" {
 			continue
@@ -220,15 +223,6 @@ func firstErr(errs ...error) error {
 		}
 	}
 	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // diffFile is one file's line counts in a unified diff.
@@ -282,7 +276,7 @@ func ghPRCreate(e *Engine, c *call) response {
 	if err != nil {
 		return response{exit: 1, stderr: err.Error() + "\n"}
 	}
-	req := createRequest{title: c.flag("title"), body: c.flag("body"), base: defaultString(c.flag("base"), defaultBaseRef), draft: c.has("draft")}
+	req := createRequest{title: c.flag("title"), body: c.flag("body"), base: stringsx.FirstNonEmpty(c.flag("base"), defaultBaseRef), draft: c.has("draft")}
 	if strings.TrimSpace(req.title) == "" {
 		return response{exit: 1, stderr: "GraphQL: Title can't be blank (createPullRequest)\n"}
 	}
@@ -333,7 +327,7 @@ func ghPullReview(e *Engine, c *call, m []string) response {
 	if p == nil {
 		return ghHTTPNotFound()
 	}
-	commit := defaultString(in.CommitID, p.HeadSHA)
+	commit := stringsx.FirstNonEmpty(in.CommitID, p.HeadSHA)
 	switch {
 	case in.CommitID != "" && !gitSHA.MatchString(in.CommitID):
 		return ghUnprocessable("commit_id is not part of the pull request")

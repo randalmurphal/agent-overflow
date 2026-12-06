@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // The status mark of a thread's linked ticket (the sidebar row and the
 // thread header) draws the group the thread's project puts the status in
 // (`statusMarkGroup.ts#markGroup`), from that project's setup as
@@ -97,7 +98,7 @@ async function loadSetupStore(): Promise<void> {
     // The marks draw the tracker's groups; the next change of the linked
     // threads tries again.
     loading = null;
-    reportFrontendDiagnostic("A linked ticket's status mark could not load its project's status groups", err instanceof Error ? err.message : String(err));
+    reportFrontendDiagnostic("A linked ticket's status mark could not load its project's status groups", errString(err));
   }
 }
 

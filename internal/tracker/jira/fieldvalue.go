@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker/adf"
 )
 
@@ -63,7 +64,7 @@ type optionJSON struct {
 }
 
 func (o optionJSON) option() Option {
-	out := Option{ID: idText(o.ID), Value: firstNonEmpty(o.Value, o.Name)}
+	out := Option{ID: idText(o.ID), Value: stringsx.FirstNonEmptyTrimmed(o.Value, o.Name)}
 	if o.Child != nil {
 		child := o.Child.option()
 		out.Child = &child

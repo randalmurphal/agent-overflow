@@ -1211,14 +1211,11 @@ func (s *Session) closeShared() error {
 	s.endSessionStartDeliveryAtTeardown()
 
 	var closeErrs []error
-	connAlive := true
-	select {
-	case <-s.conn.Done():
-		connAlive = false
-	default:
+	connClosed := func() bool {
+		return s.conn.isClosed()
 	}
 
-	if connAlive && rootThreadID != "" {
+	if !connClosed() && rootThreadID != "" {
 		// 1. Best-effort interrupt of active root and child turns.
 		if activeTurnID != "" {
 			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
@@ -1229,6 +1226,9 @@ func (s *Session) closeShared() error {
 			cancel()
 		}
 		for _, target := range childTargets {
+			if connClosed() {
+				break
+			}
 			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": target.threadID,
@@ -1238,27 +1238,36 @@ func (s *Session) closeShared() error {
 		}
 
 		// 2. Best-effort background terminal cleanup for this thread only.
-		cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
-		if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
-			log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
+		if !connClosed() {
+			cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
+			if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !connClosed() && !errors.Is(err, errConnClosed) && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
+				log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
+			}
+			cancelClean()
 		}
-		cancelClean()
 
 		// 3. Unsubscribe loaded children, then the root thread, waiting for thread/closed.
+		// If the shared connection dies before or during unsubscribe, every thread
+		// on that process is already gone, matching the !connClosed() guard above.
 		unsubParent := context.Background()
 		var cancelUnsub context.CancelFunc
 		if s.closeTimeoutOverride > 0 {
 			unsubParent, cancelUnsub = context.WithTimeout(context.Background(), s.closeTimeoutOverride)
 		}
 		for _, childID := range childIDs {
+			if connClosed() {
+				break
+			}
 			if s.conn.isThreadLoaded(childID) {
-				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil {
+				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil && !connClosed() && !errors.Is(err, errConnClosed) {
 					closeErrs = append(closeErrs, err)
 				}
 			}
 		}
-		if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil {
-			closeErrs = append(closeErrs, err)
+		if !connClosed() {
+			if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil && !connClosed() && !errors.Is(err, errConnClosed) {
+				closeErrs = append(closeErrs, err)
+			}
 		}
 		if cancelUnsub != nil {
 			cancelUnsub()

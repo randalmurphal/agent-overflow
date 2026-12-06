@@ -78,6 +78,9 @@ func TestDecodeLink_RefusesWhatItCannotRedeem(t *testing.T) {
 		"another scheme":   badEndpoint,
 		"no host at all":   noHost,
 		"an empty payload": {},
+		"unknown purpose": {
+			Version: LinkVersion, Purpose: "bogus", BackendID: "b", Endpoint: "http://127.0.0.1:8317", Token: "tok",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := DecodeLink(encodeLink(t, link)); err == nil {

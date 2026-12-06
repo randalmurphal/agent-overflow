@@ -1,8 +1,6 @@
 // Content-geometry observation pipeline for the sticky-bottom
-// controller (useStickToBottom): the content-geometry deliveries, the
-// warm-up (quiescence) gate over them, and the resize-classification
-// state that lets the intent machine tell layout-induced scroll events
-// from user gestures.
+// controller (useStickToBottom): the content-geometry deliveries and
+// the warm-up (quiescence) gate over them.
 //
 // Two sources feed one pipeline (`processSample`):
 //
@@ -21,14 +19,11 @@
 //
 // Each delivery is gathered here, decided by the pure resolver
 // (scroll/resolver.ts), and applied here — through the controller's
-// writeScrollTop chokepoint and spring instance, both reached via the
+// writeFollow chokepoint and spring instance, both reached via the
 // deps interface — so everything about "a content delivery" reads in
 // one place. The reactive `warm` flag stays controller-owned (consumers
 // subscribe to `isWarm`); this module drives it through accessors.
 
-import {
-  RESIZE_CLEAR_PADDING_MS,
-} from './intent';
 import {
   resolveContentDelivery,
   type ContentDeltaObservation,
@@ -37,42 +32,10 @@ import {
 import type { SpringChase } from './springTypes';
 import { nowMs } from './time';
 import { trace } from './trace';
-import type { ScrollWriteCaller, WarmReason } from './types';
+import type { FollowWriteCaller, ScrollWriteOutcome, WarmReason } from './types';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
-import { createAnimationFrameBatcher } from '../animationFrameBatcher';
 import type { ContentGeometrySample } from '../virtual/types';
-
-// Shared 1ms timer + coordinated rAF batcher for resizeDifference clears across
-// all mounted scroll controllers. Coalesces multi-pane streaming frames onto one
-// timer + the existing animation-frame coordinator instead of N separate timers
-// and N raw requestAnimationFrame calls per frame.
-const resizeClearBatcher = createAnimationFrameBatcher('scroll-resize-clear', 'dom-update');
-const pendingResizeClearCallbacks = new Set<() => void>();
-let sharedResizeClearTimer: ReturnType<typeof setTimeout> | null = null;
-
-function flushSharedResizeClearTimer(): void {
-  sharedResizeClearTimer = null;
-  if (pendingResizeClearCallbacks.size === 0) return;
-  const callbacks = Array.from(pendingResizeClearCallbacks);
-  pendingResizeClearCallbacks.clear();
-  for (let i = 0; i < callbacks.length; i++) callbacks[i]();
-}
-
-function enqueueCoalescedResizeClear(cb: () => void): void {
-  pendingResizeClearCallbacks.add(cb);
-  if (sharedResizeClearTimer === null) {
-    sharedResizeClearTimer = setTimeout(flushSharedResizeClearTimer, RESIZE_CLEAR_PADDING_MS);
-  }
-}
-
-function cancelCoalescedResizeClear(cb: () => void): void {
-  if (!pendingResizeClearCallbacks.delete(cb)) return;
-  if (pendingResizeClearCallbacks.size === 0 && sharedResizeClearTimer !== null) {
-    clearTimeout(sharedResizeClearTimer);
-    sharedResizeClearTimer = null;
-  }
-}
 
 // ResizeObserver width jitter at or below ~1 CSS px is measurement noise,
 // not a reflow: fractional-DPR displays report single-device-pixel wobble
@@ -198,6 +161,9 @@ export interface ContentObserverDeps {
   /** True when the consumer delivers ContentGeometrySamples itself
    * (`externalContentGeometry` option) — attach() then creates no RO. */
   hasExternalGeometrySource(): boolean;
+  /** True when an RO-backed surface caches the observed bottom target, so
+   * `attach()` also observes `scrollEl` for viewport/cap resizes. */
+  cacheObservedBottomTarget?(): boolean;
   /** Normalized per-fire animation mode (anything but 'spring' is 'instant'). */
   /** Live content still arriving — liveness only, never physics. */
   liveContentActive(): boolean;
@@ -209,6 +175,8 @@ export interface ContentObserverDeps {
    * gate: absent always arms the conservative window, falsy arms nothing.
    */
   getQuietContextSignal(): (() => boolean) | undefined;
+  /** Invoked whenever `beginWarmup()` arms a fresh warm-up cycle. */
+  onWarmupArmed?: () => void;
   /** Reactive warm flag (controller-owned $state; consumers read isWarm). */
   warm(): boolean;
   setWarm(next: boolean): void;
@@ -227,7 +195,7 @@ export interface ContentObserverDeps {
    * scrollHeight/clientHeight/scrollTop reads on the non-cached path). */
   readBottomGeometry?(): { target: number; scrollTop: number };
   /** A viewport-only sample uses the controller's shared geometry policy. */
-  viewportGeometryChanged(): void;
+  viewportGeometryChanged(kind?: 'live-content' | 'composer-geometry'): void;
   /**
    * Read-free bottom geometry for an authoritative virtualizer sample.
    * Computes target = content height - content-box viewport height and
@@ -240,7 +208,7 @@ export interface ContentObserverDeps {
   ): { target: number; scrollTop: number } | null;
   /** Publish the exact bottom target carried by an external geometry sample. */
   cacheExternalBottomTarget(height: number, viewportHeight: number): void;
-  writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget?: number): void;
+  writeFollow(caller: FollowWriteCaller, value: number, bottomTarget?: number): ScrollWriteOutcome;
   resolverStateSnapshot(): ResolverState;
   /** OS prefers-reduced-motion OR the app's low-power setting. */
   prefersReducedMotion(): boolean;
@@ -266,22 +234,14 @@ export interface ContentObserver {
   deliverSample(sample: ContentGeometrySample): void;
   /** Reset the warm-up gate: sync-pin mode until quiet/failsafe fires again. */
   beginWarmup(): void;
+  /** Clear content-geometry correlation baselines for a fresh thread/document swap without detaching listeners. */
+  resetBaseline(): void;
+  /** Most recent authoritative geometry delivered to this observer (height + width), if any. */
+  lastGeometry(): { height: number; width: number } | undefined;
   /** Force warm without waiting for quiescence (already-settled surfaces). */
   skipWarmup(): void;
   /** Re-evaluate the quiet window when the consumer's settle signal flips. */
   notifyQuietContextSignalChanged(): void;
-  /**
-   * One-shot sample for the intent machine's scroll classification:
-   * "is this scroll event correlated with a content resize?" Reads the
-   * classification flag and consumes one unit of the untagged-scroll
-   * budget.
-   */
-  sampleResizeCorrelation(): boolean;
-  /**
-   * Raw resizeDifference: the content height delta of the latest resize,
-   * until its clear. Read by intent's arrival check and trace data.
-   */
-  resizeDifferenceNow(): number;
   /**
    * Open the pinned-remeasure settle window: the controller just wrote a
    * DISPLACED engine.anchorRedirect (a large remeasure burst threw a
@@ -290,12 +250,6 @@ export interface ContentObserver {
    * sync-pin instead of gliding.
    */
   openPinnedRemeasureSettleWindow(): void;
-  /**
-   * Stamp a synthetic RO-correlation before an out-of-content instant
-   * pin (composer/host geometry), so the resulting scroll event is
-   * classified as layout, not user input.
-   */
-  stampSyntheticResizeCorrelation(): void;
 }
 
 export function createContentObserver(deps: ContentObserverDeps): ContentObserver {
@@ -310,12 +264,6 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   // gate), cleared by skipWarmup, detach, and the first delivery that
   // observes live content or an armed structural append.
   let coldLoadSettleUntil = 0;
-  let resizeDifference = 0;
-  let resizeClearSentinel = 0;
-  let resizeClearPending = false;
-  let resizeClearFrame: number | null = null;
-  let resizeClearGeneration = 0;
-  let resizeCorrelatedUntaggedScrollBudget = 0;
 
   let quietTimer: ReturnType<typeof setTimeout> | null = null;
   let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -335,60 +283,12 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   // large correction both hold us on the conservative window.
   let lastContentHeightDelta = Number.POSITIVE_INFINITY;
 
-  // Shared by processSample and stampSyntheticResizeCorrelation: clear
-  // resizeDifference (and the untagged-scroll budget) one timer + one rAF
-  // after the write, but only if no newer stamp replaced the sentinel in
-  // the meantime. The delay lets the scroll event fired by the paired
-  // layout change observe resizeDifference !== 0 and classify as layout.
-  function onResizeClearTimer(): void {
-    resizeClearPending = false;
-    const generation = resizeClearGeneration;
-    const expectedSentinel = resizeClearSentinel;
-    const commit = () => {
-      if (generation !== resizeClearGeneration) return;
-      resizeClearFrame = null;
-      if (resizeDifference === expectedSentinel) {
-        resizeDifference = 0;
-        resizeCorrelatedUntaggedScrollBudget = 0;
-      }
-    };
-    resizeClearFrame = typeof requestAnimationFrame === 'function'
-      ? resizeClearBatcher.request(commit)
-      : (setTimeout(commit, 0) as unknown as number);
-  }
-
-  function cancelResizeDifferenceClear(): void {
-    resizeClearGeneration += 1;
-    if (resizeClearPending) {
-      resizeClearPending = false;
-      cancelCoalescedResizeClear(onResizeClearTimer);
-    }
-    if (resizeClearFrame !== null) {
-      if (typeof cancelAnimationFrame === 'function') {
-        resizeClearBatcher.cancel(resizeClearFrame);
-      } else {
-        clearTimeout(resizeClearFrame);
-      }
-      resizeClearFrame = null;
-    }
-  }
-
-  function scheduleResizeDifferenceClear(sentinel: number): void {
-    resizeClearSentinel = sentinel;
-    // Coalesce burst stamps arriving within the same 1ms timer window without
-    // churning clearTimeout+setTimeout on every streaming beat.
-    if (resizeClearPending) return;
-    cancelResizeDifferenceClear();
-    resizeClearPending = true;
-    enqueueCoalescedResizeClear(onResizeClearTimer);
-  }
-
   function clearWarmupTimers(): void {
-    if (quietTimer) {
+    if (quietTimer !== null) {
       clearTimeout(quietTimer);
       quietTimer = null;
     }
-    if (failsafeTimer) {
+    if (failsafeTimer !== null) {
       clearTimeout(failsafeTimer);
       failsafeTimer = null;
     }
@@ -410,6 +310,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     clearWarmupTimers();
     deps.setWarm(false);
     deps.setWarmReason(null);
+    deps.onWarmupArmed?.();
     hasFirstContentRO = false;
     lastContentHeightDelta = Number.POSITIVE_INFINITY;
     lastSettleEvidence = false;
@@ -488,7 +389,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     } else if (heightDelta !== 0) {
       lastContentHeightDelta = Math.abs(heightDelta);
     }
-    if (quietTimer) clearTimeout(quietTimer);
+    if (quietTimer !== null) clearTimeout(quietTimer);
     const quietContextSignal = deps.getQuietContextSignal();
     if (!quietContextSignal) {
       quietTimer = setTimeout(() => markWarm('quiet'), QUIET_MS);
@@ -525,7 +426,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       // typesetting wave is coming" and the mount revoked that license.
       // Only geometry-quiet-with-signal (or the failsafe) may open the
       // gate now.
-      if (quietTimer) clearTimeout(quietTimer);
+      if (quietTimer !== null) clearTimeout(quietTimer);
       quietTimer = null;
       return;
     }
@@ -538,7 +439,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       markWarm('settled');
       return;
     }
-    if (quietTimer) clearTimeout(quietTimer);
+    if (quietTimer !== null) clearTimeout(quietTimer);
     // Geometry-gated like bumpQuietTimer: if the surface was still moving in
     // large steps at the last contentRO, the settle signal flipping does not
     // license an early reveal — the cascade outlasts the settle signal.
@@ -657,7 +558,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
         clientHeight: Math.round(scrollEl.clientHeight),
       }));
       if (decision.write) {
-        deps.writeScrollTop(decision.write.caller, decision.write.value, firstTarget);
+        deps.writeFollow(decision.write.caller, decision.write.value, firstTarget);
       } else {
         deps.refreshIsNearBottom();
       }
@@ -695,12 +596,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       // clamp from the old viewport. The target itself is carried by the
       // next sample and needs no mutable offset to rebase.
       if (viewportDelta !== 0) {
-        // Classify the native clamp even when a recovery/anchor pause
-        // prevents an authored pin. Otherwise its untagged scroll event
-        // looks like reader input and cancels the pending catch-up.
-        resizeDifference = viewportDelta;
-        resizeCorrelatedUntaggedScrollBudget = 1;
-        scheduleResizeDifferenceClear(viewportDelta);
+        // Witness any native viewport-shrink clamp into the position ledger and
+        // refresh metrics before invoking the viewport-geometry policy.
         deps.refreshIsNearBottom();
         // Keyboard/window changes pin an idle reader, but must not land
         // an active send glide. The same observation also arrives through
@@ -720,17 +617,6 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       reportProcessedGeometry(viewportDelta !== 0);
       return;
     }
-    resizeDifference = delta;
-    // A browser scroll clamp (scrollHeight shrinking below
-    // scrollTop + clientHeight, e.g. from a shrinking row measurement
-    // reducing the virtualizer's spacer height) emits one
-    // untagged scroll event correlated with this content resize. The
-    // timer/rAF `resizeDifference` guard catches the normal ordering;
-    // this one-event budget covers the clear racing ahead of the
-    // scroll handler. Pending user intent still wins. (virtua's own
-    // compensation writes used to be the main untagged producer here;
-    // the engine's are routed through the controller and token-tagged.)
-    resizeCorrelatedUntaggedScrollBudget = 1;
 
     // Geometry for the decision is read-free on the hot path. A
     // virtualizer delivery carries both content height and content-box
@@ -748,7 +634,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     // take the real reads below, which resync cached scrollTop. A shrink
     // the browser clamps ahead of us is seen here as overshoot and
     // resolved by the same overshoot-snap the real read produced; the
-    // chokepoint's own fresh-read clamp still guards the actual write.
+    // chokepoint's `writeFollow` guards the actual write against unobserved
+    // main-thread upward travel.
     const cachedGeometry = viewportStable && !widthChanged && delta > 0
       ? deps.contentGeometryForSample(nextHeight, nextViewportHeight)
       : null;
@@ -835,7 +722,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       // upward jolt on an above-viewport image row remeasure).
       deps.spring.snapOscillationToBottom(decision.write.caller, decision.write.value);
     } else if (decision.write) {
-      deps.writeScrollTop(decision.write.caller, decision.write.value, target);
+      deps.writeFollow(decision.write.caller, decision.write.value, target);
     }
     if (decision.startSpring) {
       deps.spring.markTargetChanged();
@@ -848,7 +735,6 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       deps.spring.markTargetChanged();
     }
 
-    scheduleResizeDifferenceClear(delta);
     reportProcessedGeometry();
   }
 
@@ -860,12 +746,22 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     const contentEl = deps.getContentEl();
     if (!contentEl) return;
     if (typeof ResizeObserver === 'undefined') return;
+    const scrollEl = deps.cacheObservedBottomTarget?.() ? deps.getScrollEl() : undefined;
     const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry || !deps.getContentEl()) return;
-      processSample(entry.contentRect.height, entry.contentRect.width);
+      let viewportResized = false;
+      for (const entry of entries) {
+        if (scrollEl && entry.target === scrollEl) {
+          viewportResized = true;
+        } else if (entry.target === deps.getContentEl()) {
+          processSample(entry.contentRect.height, entry.contentRect.width);
+        }
+      }
+      if (viewportResized && deps.getScrollEl() === scrollEl) {
+        deps.viewportGeometryChanged('composer-geometry');
+      }
     });
     ro.observe(contentEl);
+    if (scrollEl && scrollEl !== contentEl) ro.observe(scrollEl);
     contentRO = ro;
   }
 
@@ -907,28 +803,31 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     processSample(sample.height, sample.width, sample);
   }
 
-  function detach(): void {
-    contentRO?.disconnect();
-    contentRO = undefined;
-    cancelResizeDifferenceClear();
-    clearWarmupTimers();
-    deps.setWarm(false);
-    deps.setWarmReason(null);
-    resizeDifference = 0;
-    resizeCorrelatedUntaggedScrollBudget = 0;
+  function resetBaseline(): void {
     previousHeight = undefined;
     previousWidth = undefined;
     previousViewportHeight = undefined;
     contentReflowSettleUntil = 0;
     pinnedRemeasureSettleUntil = 0;
     contentReconciliations.clear();
-    coldLoadSettleUntil = 0;
-    lastSettleEvidence = false;
-    // Also drop the warm-up baseline: a stale hasFirstContentRO would let
-    // a post-detach notifyQuietContextSignalChanged arm a quiet timer and
-    // flip warm on a detached controller.
     hasFirstContentRO = false;
+    lastSettleEvidence = false;
     lastContentHeightDelta = Number.POSITIVE_INFINITY;
+  }
+
+  function lastGeometry(): { height: number; width: number } | undefined {
+    if (previousHeight === undefined || previousWidth === undefined) return undefined;
+    return { height: previousHeight, width: previousWidth };
+  }
+
+  function detach(): void {
+    contentRO?.disconnect();
+    contentRO = undefined;
+    clearWarmupTimers();
+    deps.setWarm(false);
+    deps.setWarmReason(null);
+    coldLoadSettleUntil = 0;
+    resetBaseline();
   }
 
   return {
@@ -941,25 +840,12 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     detach,
     deliverSample,
     beginWarmup,
+    resetBaseline,
+    lastGeometry,
     skipWarmup,
     notifyQuietContextSignalChanged,
-    sampleResizeCorrelation: () => {
-      const correlated = resizeDifference !== 0 || resizeCorrelatedUntaggedScrollBudget > 0;
-      if (resizeCorrelatedUntaggedScrollBudget > 0) resizeCorrelatedUntaggedScrollBudget -= 1;
-      return correlated;
-    },
-    resizeDifferenceNow: () => resizeDifference,
     openPinnedRemeasureSettleWindow: () => {
       pinnedRemeasureSettleUntil = nowMs() + PINNED_REMEASURE_SETTLE_WINDOW_MS;
-    },
-    stampSyntheticResizeCorrelation: () => {
-      // Stamp resizeDifference BEFORE the caller writes scrollTop so the
-      // resulting scroll event is treated as RO-correlated, not
-      // user-driven. Without this, a textarea-shrink could cause the
-      // scroll handler's re-stick path to flip isAtBottom in a way that
-      // surprises the user.
-      resizeDifference = 1;
-      scheduleResizeDifferenceClear(1);
     },
   };
 }

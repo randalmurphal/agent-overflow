@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
+
 	"strings"
 	"sync"
 	"time"
@@ -452,7 +454,9 @@ func (a *claudeAdapter) handleLine(line []byte) {
 				Response json.RawMessage `json:"response"`
 			} `json:"response"`
 		}
-		_ = json.Unmarshal(line, &raw)
+		if err := json.Unmarshal(line, &raw); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode claude JSON", "error", err)
+		}
 		a.deliverDecision(env.Response.RequestID, approvalAnswer{allow: allow, response: string(raw.Response.Response)})
 	case "control_cancel_request":
 		// The app never abandons its own responses this way; log and drop.
@@ -1059,19 +1063,10 @@ func missingControlRequestKeys(request json.RawMessage, required []string) strin
 	}
 	for _, key := range required {
 		if _, ok := fields[key]; !ok {
-			return fmt.Sprintf("missing required key %q (request carried %s)", key, strings.Join(sortedKeys(fields), ", "))
+			return fmt.Sprintf("missing required key %q (request carried %s)", key, strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
 		}
 	}
 	return ""
-}
-
-func sortedKeys(fields map[string]json.RawMessage) []string {
-	out := make([]string, 0, len(fields))
-	for k := range fields {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // claudeStopTaskID is the task a stop_task request names, or "" for a

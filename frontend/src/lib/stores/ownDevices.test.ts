@@ -9,7 +9,6 @@ import { backendById, detachBackend, takePinnedBackend } from '../transport/back
 import { ownDeviceConnectionExcluded, rememberOwnDeviceMemberships, setOwnDeviceConnectionExcluded } from '../transport/ownDeviceConnections';
 import type { TransportHello } from '../transport/wsClient';
 
-vi.mock('../native/platform', () => ({ isNativeShell: () => true, nativePlatform: () => 'android' }));
 vi.mock('../transport/backendAttach', async (original) => ({
   ...await original<typeof import('../transport/backendAttach')>(),
   attachIntroducedBackend: vi.fn(),
@@ -193,4 +192,17 @@ describe('own device connections', () => {
     expect(pairedSessionId(C)).toBe(C);
     expect(ownDeviceConnectionExcluded(C)).toBe(false);
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => true,
+    getPlatform: () => 'android',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

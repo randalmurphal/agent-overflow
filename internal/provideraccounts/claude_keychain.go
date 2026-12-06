@@ -49,7 +49,7 @@ const claudeCredentialFileName = ".credentials.json"
 // pins PATH to a directory holding only a stub `security` so the real
 // binary is unreachable — and never add a code path that shells out to
 // security(1) without going through this interface (pinned by
-// TestNoSecurityCallsOutsideTheKeychainSeam).
+// internal/treecheck's NoSecurityCallsOutsideTheKeychainSeam).
 type providerKeychain interface {
 	read(configHome string, active bool) ([]byte, error)
 	write(configHome string, active bool, data []byte) error

@@ -68,7 +68,7 @@ export interface BackendAttachEvent {
  * Go constants by internal/app's backend_set_change_vocabulary_test.go.
  */
 export interface BackendSetChangeEvent {
-  action: 'removed' | 'renamed' | 'device-name-sync' | 'membership';
+  action: 'removed' | 'renamed' | 'device-name-sync' | 'membership' | 'reachable';
   id: string;
   nickname?: string;
   /**
@@ -250,6 +250,10 @@ export function applyBackendSetChange(
     return;
   }
   if (!evt.id) return;
+  if (evt.action === 'reachable') {
+    backendById(evt.id)?.client.notifyBackendReachable();
+    return;
+  }
   if (evt.action === 'removed') {
     // The label is read BEFORE the row goes: after forgetSystem there is
     // nothing left on this side that knows what the machine was called.

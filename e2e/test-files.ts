@@ -33,6 +33,7 @@ export const PROJECT_FILES = {
     testMatch: [
       /[\\/]compact-browser-lock\.spec\.ts$/,
       /[\\/]compact-paired-restart-recovery\.spec\.ts$/,
+      /[\\/]compact-reader-stop-scroll\.spec\.ts$/,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],
   },

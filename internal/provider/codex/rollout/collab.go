@@ -3,7 +3,8 @@ package rollout
 import (
 	"bytes"
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"agent-overflow/internal/provider"
@@ -456,14 +457,14 @@ func (c *converter) applyCollabEnd(env envelope, kind collabEndKind) {
 		what:     "collab agent result",
 		enrich:   toolEnrichment{extra: map[string]any{}},
 	}
-	agent := firstNonEmpty(p.NewAgentNickname, p.ReceiverAgentNickname)
+	agent := firstNonBlank(p.NewAgentNickname, p.ReceiverAgentNickname)
 	if agent != "" {
 		ev.enrich.extra["agentNickname"] = agent
 	}
-	if role := firstNonEmpty(p.NewAgentRole, p.ReceiverAgentRole); role != "" {
+	if role := firstNonBlank(p.NewAgentRole, p.ReceiverAgentRole); role != "" {
 		ev.enrich.extra["agentRole"] = role
 	}
-	if childID := firstNonEmpty(p.NewThreadID, p.ReceiverThreadID); childID != "" {
+	if childID := firstNonBlank(p.NewThreadID, p.ReceiverThreadID); childID != "" {
 		ev.enrich.extra["agentThreadId"] = childID
 	}
 	if p.Prompt != "" {
@@ -520,19 +521,12 @@ func collabStatusText(raw json.RawMessage) (label, text string) {
 	if json.Unmarshal(raw, &obj) != nil {
 		return "", ""
 	}
-	for _, key := range sortedRawKeys(obj) {
+	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		var body string
-		_ = json.Unmarshal(obj[key], &body)
+		if err := json.Unmarshal(obj[key], &body); err != nil {
+			body = ""
+		}
 		return key, body
 	}
 	return "", ""
-}
-
-func sortedRawKeys(obj map[string]json.RawMessage) []string {
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

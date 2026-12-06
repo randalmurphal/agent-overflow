@@ -97,12 +97,22 @@ func (s *Store) EnsureUserWebAuthnHandle(userID string, handle []byte) ([]byte, 
 	if len(handle) == 0 {
 		return nil, fmt.Errorf("%w: webauthn user handle", ErrIdentityFieldRequired)
 	}
+	var stored []byte
+	if err := s.reader().QueryRow(
+		`SELECT webauthn_user_handle FROM users WHERE id = ?`, userID).Scan(&stored); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("store: read webauthn user handle: %w", err)
+	}
+	if len(stored) > 0 {
+		return stored, nil
+	}
 	if _, err := s.db.Exec(
 		`UPDATE users SET webauthn_user_handle = ?
 		  WHERE id = ? AND webauthn_user_handle IS NULL`, handle, userID); err != nil {
 		return nil, fmt.Errorf("store: set webauthn user handle: %w", err)
 	}
-	var stored []byte
 	if err := s.reader().QueryRow(
 		`SELECT webauthn_user_handle FROM users WHERE id = ?`, userID).Scan(&stored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

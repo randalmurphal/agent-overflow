@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"encoding/json"
@@ -1033,7 +1034,7 @@ printf '%%s\n' '{"type":"assistant","message":{"id":"m1","role":"assistant","con
 printf '%%s\n' '{"type":"result","subtype":"success","is_error":false}'
 while read -r _; do :; done
 exit 0
-`, shellQuoteForTest(sentinel))
+`, stringsx.ShellQuote(sentinel))
 
 	binary := filepath.Join(t.TempDir(), "claude-reconnect.sh")
 	mockexec.Write(t, binary, resumeScript)
@@ -1186,7 +1187,7 @@ func TestE2E_ClaudeSendsAfterOrphanedAdvisorStayOnLiveProcess(t *testing.T) {
 	stdinLog := filepath.Join(scriptDir, "stdin.log")
 	script := `#!/bin/bash
 set -e
-printf '%s\n' "$*" >> ` + shellQuoteForTest(argsLog) + `
+printf '%s\n' "$*" >> ` + stringsx.ShellQuote(argsLog) + `
 replay() { printf '{"isReplay":true,%s\n' "${1#\{}"; }
 IFS= read -r first || true
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"orphan-sess","model":"claude-opus-4-7","cwd":"/tmp","tools":["Bash","advisor"],"claude_code_version":"1.0"}'
@@ -1204,7 +1205,7 @@ while IFS= read -r line; do
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$reqid"
       ;;
     *'"type":"user"'*)
-      printf '%s\n' "$line" >> ` + shellQuoteForTest(stdinLog) + `
+      printf '%s\n' "$line" >> ` + stringsx.ShellQuote(stdinLog) + `
       replay "$line"
       n=$((n + 1))
       printf '{"type":"assistant","message":{"id":"msg-pong-%s","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"pong"}]}}\n' "$n"
@@ -1938,10 +1939,6 @@ func TestE2E_StartSessionTwiceReplacesOldSession(t *testing.T) {
 }
 
 // --- Utilities private to this file ---
-
-func shellQuoteForTest(path string) string {
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
-}
 
 // waitUntil polls until the predicate returns true or the deadline passes.
 // File-creation from an external process can't be observed without polling

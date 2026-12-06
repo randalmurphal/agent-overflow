@@ -1,9 +1,11 @@
 package treecheck
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/testutil/reporoot"
@@ -24,6 +26,7 @@ type goFileCheck struct {
 func TestEveryGoFile(t *testing.T) {
 	t.Parallel()
 	checks := []goFileCheck{
+		testSleepBudgetCheck(),
 		providerQueueCheck(),
 		wirePayloadCheck(),
 		emitSiteCheck(),
@@ -32,6 +35,21 @@ func TestEveryGoFile(t *testing.T) {
 		jiraDevDataCheck(),
 		libraryExitCheck(),
 		containerListCheck(),
+		sharedStringHelpersCheck(),
+		sortedKeysCheck(),
+		localWaitForCheck(),
+		noDiscardedJSONOrSensitiveChmodCheck(),
+		surfacesGateCheck(),
+		keychainSeamCheck(),
+		gitSpawnCheck(),
+		forksTripwireCheck(reporoot.Dir(t)),
+		providerHomeSeamCheck(),
+		threadOriginCheck(),
+		sessionEndLinksCheck(),
+		pageCookieOriginCheck(),
+		cookieNamedByHandCheck(),
+		trackerStringTagCheck(),
+		wholeTreeReadersCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
@@ -45,5 +63,56 @@ func TestEveryGoFile(t *testing.T) {
 	}
 	for _, check := range checks {
 		t.Run(check.name, check.report)
+	}
+}
+
+func sortedKeysCheck() goFileCheck {
+	var offenders []string
+	return goFileCheck{
+		name: "SortedKeys",
+		visit: func(fset *token.FileSet, path string, file *ast.File) {
+			if !strings.HasPrefix(path, "internal/") && !strings.HasPrefix(path, "cmd/") {
+				return
+			}
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "sortedKeys" {
+					offenders = append(offenders, fmt.Sprintf("%s:%d", path, fset.Position(fn.Pos()).Line))
+				}
+			}
+		},
+		report: func(t *testing.T) {
+			if len(offenders) != 0 {
+				t.Fatalf("use stdlib slices.Sorted(maps.Keys(m)) instead of a local sortedKeys helper:\n  %s", strings.Join(offenders, "\n  "))
+			}
+		},
+	}
+}
+
+// sharedStringHelpersCheck keeps production copies of shared helpers out of the tree.
+func sharedStringHelpersCheck() goFileCheck {
+	var offenders []string
+	return goFileCheck{
+		name: "SharedStringHelpers",
+		visit: func(fset *token.FileSet, path string, file *ast.File) {
+			if strings.HasSuffix(path, "_test.go") || strings.HasPrefix(path, "internal/stringsx/") {
+				return
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok {
+					continue
+				}
+				switch fn.Name.Name {
+				case "firstNonEmpty", "firstNonEmptyTrimmed", "shellQuote":
+					pos := fset.Position(fn.Pos())
+					offenders = append(offenders, fmt.Sprintf("%s:%d: %s", path, pos.Line, fn.Name.Name))
+				}
+			}
+		},
+		report: func(t *testing.T) {
+			if len(offenders) != 0 {
+				t.Fatalf("use internal/stringsx.FirstNonEmpty / FirstNonEmptyTrimmed / ShellQuote instead of local helpers:\n  %s", strings.Join(offenders, "\n  "))
+			}
+		},
 	}
 }

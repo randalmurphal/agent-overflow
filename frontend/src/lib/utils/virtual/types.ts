@@ -1,5 +1,6 @@
 // Shared types for the bespoke timeline virtualizer engine
-// (utils/virtual/). Pure data shapes — no DOM, no Svelte imports.
+// (utils/virtual/). Pure data shapes and their constructors: no DOM, no
+// Svelte imports.
 // Design: docs/architecture/virtualizer-replacement-plan.md §2.
 
 /** Inclusive mounted-row range. `[0, -1]` means "mount nothing". */
@@ -97,13 +98,87 @@ export interface ContentGeometrySample {
   viewportHeight?: number;
 }
 
+import type { ScrollShiftMark, ScrollWriteKind } from '../scroll/types';
+
 export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
+
+/**
+ * The scroll owner a TimelineVirtualizer (or LongListVirtualizer) talks to.
+ * The adapter never writes scrollTop: every imperative write goes through
+ * `applyScrollTarget`, and every geometry change above the viewport goes
+ * through `onCompensation`. The remaining members let a scroll controller
+ * keep the adapter's offset mirror, shift accounting, navigation
+ * cancellation and reading anchor consistent with the position ledger.
+ */
+// Function-valued properties, not method signatures: TypeScript checks
+// property parameters contravariantly, so a handler that accepts only part
+// of a parameter type (one compensation kind) is rejected.
+export interface VirtualizerScrollHostMethods {
+  /** Performs an imperative scroll write (scrollToIndex convergence). */
+  readonly applyScrollTarget: (top: number) => void;
+  /** Engine compensation observation, delivered post-flush and pre-paint.
+   * `preTop` is the adapter's offset when the shift was queued;
+   * `clampMark` is the shrink-clamp mark captured at that moment. */
+  readonly onCompensation: (
+    compensation: EngineCompensation,
+    preTop?: number | null,
+    clampMark?: ScrollShiftMark | null,
+  ) => void;
+  /** Authoritative bounded scroll position from the position ledger, so a
+   * pre-commit scroll event never recenters the window to a stale offset. */
+  readonly knownScrollTop: () => number | null;
+  /** Live position resolved against any pending unacked `scrollBy` shift,
+   * for pre-mutation anchoring and measurement classification. */
+  readonly liveScrollTopForMutation: () => number | null;
+  /** Monotonic shrink-clamp mark captured when compensation is queued, so
+   * the controller deducts only clamps witnessed after it. */
+  readonly captureShiftMark: () => ScrollShiftMark;
+  /** Monotonic reader-input revision; a change cancels an in-flight
+   * `scrollToIndex` convergence. */
+  readonly readerInputRevision: () => number;
+  /** Whether the viewport top is a reading position to hold stationary.
+   * False while the owner holds bottom-follow intent, where its pin write
+   * already absorbs growth. */
+  readonly trackReadingAnchor: (offset?: number) => boolean;
+}
+
+/** A surface backed by the scroll controller (`virtualizerHost` on
+ * `UseStickToBottomController`). Every member is required so a
+ * controller-backed surface cannot be half-wired. */
+export interface ControlledVirtualizerScrollHost extends VirtualizerScrollHostMethods {
+  readonly kind: 'controlled';
+}
+
+/** Optional members of a standalone host. Absent members keep the adapter's
+ * own defaults: no compensation consumer, the DOM offset as truth, no
+ * reader-input cancellation, and an always-tracked reading anchor. */
+export type StandaloneScrollHostOverrides = Partial<
+  Omit<VirtualizerScrollHostMethods, 'applyScrollTarget'>
+>;
+
+/** A surface that owns its scroller without the scroll controller (static
+ * lists, diff views, test harnesses). */
+export interface StandaloneVirtualizerScrollHost extends StandaloneScrollHostOverrides {
+  readonly kind: 'standalone';
+  readonly applyScrollTarget: (top: number) => void;
+}
+
+export type VirtualizerScrollHost =
+  | ControlledVirtualizerScrollHost
+  | StandaloneVirtualizerScrollHost;
+
+export function standaloneScrollHost(
+  applyScrollTarget: (top: number) => void,
+  overrides: StandaloneScrollHostOverrides = {},
+): StandaloneVirtualizerScrollHost {
+  return { ...overrides, kind: 'standalone', applyScrollTarget };
+}
 
 /**
  * Imperative surface of components/virtual/TimelineVirtualizer.svelte
  * (structurally satisfied by its component instance). `scrollToIndex`
  * computes the target in the engine and performs the write through the
- * scroll controller chokepoint (`applyScrollTarget` prop); `revalidate`
+ * scroll host's `applyScrollTarget` (`scrollHost` prop); `revalidate`
  * is the explicit host-layout geometry recheck; the rest are read-only
  * geometry queries.
  *
@@ -144,7 +219,7 @@ export interface TimelineVirtualizerHandle {
    * engine's offset never lags an authored write — see
    * `VirtualEngine.noteScrollOffset`.
    */
-  noteScrollTopWritten(top: number): void;
+  noteScrollTopWritten(top: number, kind?: ScrollWriteKind): void;
   getScrollOffset(): number;
   getViewportSize(): number;
   getScrollSize(): number;

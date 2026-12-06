@@ -28,7 +28,7 @@
   import type { TrackerBoardRef } from '../../stores/trackerBoard.svelte';
   import type { CardEditField } from './ticketEditors';
   import type { CarryColumn } from './listCarry';
-  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
 
   const IS_TEST = import.meta.env.MODE === 'test'
     && typeof window !== 'undefined' && 'happyDOM' in window;
@@ -152,6 +152,7 @@
   function applyScrollTarget(top: number): void {
     if (scrollEl) scrollEl.scrollTop = top;
   }
+  const scrollHost = standaloneScrollHost(applyScrollTarget);
 
   const more = $derived(column.moreFrom !== null);
 
@@ -226,7 +227,7 @@
         scrollRef={scrollEl}
         {estimate}
         renderAll={IS_TEST}
-        {applyScrollTarget}
+        {scrollHost}
         onscroll={check}
       >
         {#snippet children(row: Item)}

@@ -4,7 +4,27 @@ import PairingScreen from './PairingScreen.svelte';
 import type { PairingPayload } from '../../transport/deviceSession';
 import { storedBackendEndpoint } from '../../transport/homeEndpoint';
 import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetBiometricStepUpStateForTest } from '../../transport/biometricStepUpState';
+import type { BiometricKeyPlugin } from '../../native/plugins';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+
+const biometricBridge = vi.hoisted(() => ({
+  current: null as BiometricKeyPlugin | null,
+}));
+
+vi.mock('../../native/plugins', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../native/plugins')>();
+  return {
+    ...actual,
+    appPlugin: async () => null,
+    biometricKeyPlugin: async () => biometricBridge.current,
+  };
+});
+
+vi.mock('../../native/networkPlugin', () => ({
+  networkPlugin: async () => null,
+}));
+import { jsonResponse, makeTokenGrantResponse, mockAssertionCredential, stubWebAuthn } from '../../../test/helpers/auth';
 
 // Driven through the REAL deviceSession module with a stubbed global
 // fetch, not a module mock: the screen's contract is the flow those two
@@ -39,6 +59,9 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear();
   __resetPasskeyOfferForTest();
+  __resetBiometricStepUpStateForTest();
+  biometricBridge.current = null;
+  Reflect.deleteProperty(window, 'Capacitor');
   Reflect.deleteProperty(window, 'PublicKeyCredential');
   Reflect.deleteProperty(navigator, 'credentials');
   vi.unstubAllGlobals();
@@ -410,6 +433,199 @@ describe('PairingScreen', () => {
     await vi.waitFor(() => getByText('Waiting for confirmation'));
     await vi.advanceTimersByTimeAsync(3_100);
     await vi.waitFor(() => getByText('Paired'));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders cleanly without throwing when payload.endpoint is not a valid URL', () => {
+    const { getByText } = render(PairingScreen, {
+      props: {
+        payload: { ...PAYLOAD, backendName: '', endpoint: 'not-a-valid-url' },
+        onDone: () => {},
+      },
+    });
+    getByText('Pair this device');
+  });
+
+  it('does not schedule activation probes when unmounted mid-redemption', async () => {
+    vi.useFakeTimers();
+    let resolvePair!: (r: Response) => void;
+    const fetchMock = vi.fn(
+      (path: string) => {
+        if (path === '/auth/pair') {
+          return new Promise<Response>((resolve) => { resolvePair = resolve; });
+        }
+        return Promise.resolve(new Response('not found', { status: 404 }));
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const { getByRole, unmount } = render(PairingScreen, {
+      props: { payload: PAYLOAD, onDone: () => {} },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    unmount();
+    resolvePair(grant());
+    await vi.advanceTimersByTimeAsync(10_000);
+    // Only the initial /auth/pair call ran; no /auth/ticket probe was scheduled after unmount.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs in with a passkey on PairingScreen, handles dismissal quietly, and surfaces refusals', async () => {
+    vi.useFakeTimers();
+    let credResult: Credential | null = mockAssertionCredential('pk-signin');
+    const restoreWebAuthn = stubWebAuthn({
+      get: vi.fn(async () => credResult),
+    });
+    try {
+      setPasskeysAvailableFromBootstrap(true);
+      const onDone = vi.fn();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/auth/passkey/begin') {
+            return jsonResponse({
+              ceremonyId: 'cer-signin',
+              options: { challenge: 'AQID', rpId: 'localhost' },
+            });
+          }
+          if (url === '/auth/passkey/finish') {
+            return makeTokenGrantResponse({ sessionId: 'sess-pk', credential: 'cred-pk' });
+          }
+          return new Response('not found', { status: 404 });
+        }),
+      );
+
+      // 1. Successful passkey sign-in transitions to Signed in and invokes onDone.
+      const first = render(PairingScreen, { props: { payload: PAYLOAD, onDone } });
+      await fireEvent.click(first.getByRole('button', { name: 'Sign in with a passkey' }));
+      await vi.waitFor(() => first.getByText('Signed in'));
+      await vi.advanceTimersByTimeAsync(800);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      first.unmount();
+
+      // 2. Dismissing the passkey prompt returns cleanly to intro without error text.
+      credResult = null;
+      const second = render(PairingScreen, { props: { payload: PAYLOAD, onDone } });
+      await fireEvent.click(second.getByRole('button', { name: 'Sign in with a passkey' }));
+      await vi.waitFor(() => second.getByRole('button', { name: 'Sign in with a passkey' }));
+      expect(second.queryByText(/Signing in did not go through/)).toBeNull();
+      second.unmount();
+
+      // 3. Server refusal displays the authReason title and hint.
+      credResult = mockAssertionCredential('pk-signin');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/auth/passkey/begin') {
+            return jsonResponse({
+              ceremonyId: 'cer-signin-refused',
+              options: { challenge: 'AQID', rpId: 'localhost' },
+            });
+          }
+          return jsonResponse({ reason: 'revoked_device' }, 401);
+        }),
+      );
+      const third = render(PairingScreen, { props: { payload: PAYLOAD, onDone } });
+      await fireEvent.click(third.getByRole('button', { name: 'Sign in with a passkey' }));
+      await vi.waitFor(() => third.getByText("This device's access was removed."));
+      third.unmount();
+    } finally {
+      restoreWebAuthn();
+    }
+  });
+
+  it('offers hardware biometric step-up enrollment after activation on the native shell', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    const enrollKey = vi.fn(async () => ({
+      candidateId: '0123456789abcdef0123456789abcdef',
+      publicKeyJwk: '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+      publicKeyThumbprint: 'thumb-bio-1',
+      signature: 'sig-enroll',
+      keyLevel: 'strongbox' as const,
+    }));
+    const commitEnrollment = vi.fn(async () => ({ committed: true }));
+    biometricBridge.current = {
+      isAvailable: vi.fn(async () => ({
+        available: true,
+        strongBoxSupported: true,
+        reason: 'ok',
+      })),
+      hasKey: vi.fn(async () => ({ exists: false })),
+      enrollKey,
+      commitEnrollment,
+      discardEnrollment: vi.fn(async () => ({ discarded: true })),
+      signChallenge: vi.fn(async () => ({ signature: 'sig-proof' })),
+      deleteKey: vi.fn(async () => ({ deleted: true })),
+    };
+    const statusMock = setBindingMock('DeviceStepUpStatus', async () => ({
+      enrolled: false,
+      canEnroll: true,
+    }));
+    setBindingMock('BeginDeviceStepUpEnrollment', async () => ({
+      ceremonyId: 'bio-cer-1',
+      challenge: 'AQID',
+      expiresAtMs: Date.now() + 60_000,
+    }));
+    const finishEnroll = setBindingMock('FinishDeviceStepUpEnrollment', async () => ({
+      enrolled: true,
+      keyLevel: 'strongbox',
+      enrolledAtMs: Date.now(),
+      canEnroll: false,
+    }));
+
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/auth/pair')) return grant();
+      if (url.endsWith('/auth/ticket')) {
+        return jsonResponse({ ticket: 'tik-1' });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const onDone = vi.fn();
+    const connect = vi.fn(async () => true);
+    const { getByRole, getByText } = render(PairingScreen, {
+      props: {
+        payload: { ...PAYLOAD, endpoint: 'https://desk.example' },
+        connect,
+        onDone,
+      },
+    });
+    await fireEvent.click(getByRole('button', { name: 'Pair' }));
+    await vi.waitFor(() => getByRole('heading', { name: 'Confirm on your computer' }));
+    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.waitFor(() => getByText('Enable biometric confirmation?'));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(statusMock).toHaveBeenCalledTimes(1);
+
+    // Dismissing the biometric prompt stays quietly on the offer screen.
+    enrollKey.mockRejectedValueOnce(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
+    await fireEvent.click(getByRole('button', { name: 'Enable biometric confirmation' }));
+    await vi.waitFor(() =>
+      expect(
+        (getByRole('button', { name: 'Enable biometric confirmation' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Accepting completes enrollment and invokes onDone.
+    await fireEvent.click(getByRole('button', { name: 'Enable biometric confirmation' }));
+    await vi.waitFor(() => getByText('Biometric confirmation enabled'));
+    expect(finishEnroll).toHaveBeenCalledWith(
+      'bio-cer-1',
+      '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+      'sig-enroll',
+      'strongbox',
+    );
     await vi.advanceTimersByTimeAsync(800);
     expect(onDone).toHaveBeenCalledTimes(1);
   });

@@ -1,3 +1,4 @@
+import { clamp } from './math';
 // Pan and zoom for a full-viewport viewer: the diagram modal and the image
 // lightbox share one controller so wheel, drag, pinch and keyboard feel the
 // same in both.
@@ -257,8 +258,4 @@ export class PanZoom {
       mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
     };
   }
-}
-
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, n));
 }

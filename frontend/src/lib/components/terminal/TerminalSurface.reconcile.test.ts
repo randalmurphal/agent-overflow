@@ -14,7 +14,8 @@ import { REMOTE_BACKEND_UUID, stageBackend, type StagedBackend } from '../../../
 import { noteTerminal, noteThread, terminalBackend } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { transportGapChannel } from '../../transport/wsClient';
-import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import { createPane } from '../../stores/panes.svelte';
 import type { Thread } from '../../types/models';
 
@@ -25,10 +26,7 @@ import type { Thread } from '../../types/models';
 vi.mock('./TerminalBody.svelte', async () => ({
   default: (await import('../../../test/mocks/StubTerminalBody.svelte')).default,
 }));
-vi.mock('../../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
+
 
 function summary(terminalID: string, threadID: string): TerminalSessionSummary {
   return {
@@ -230,4 +228,9 @@ describe('opening a terminal', () => {
     emitWailsEvent('terminal:exit', { terminalID: 'slow', threadID: 'thread-H', code: 0 });
     expect(ids('thread-H')).toEqual([]);
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

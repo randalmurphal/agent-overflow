@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 
 	"agent-overflow/internal/provider"
@@ -254,7 +255,9 @@ func mergeJSONMetaFlag(meta json.RawMessage, key string, value bool) json.RawMes
 func mergeJSONMetaValue(meta json.RawMessage, key string, value any) json.RawMessage {
 	fields := map[string]any{}
 	if len(meta) > 0 {
-		_ = json.Unmarshal(meta, &fields)
+		if err := json.Unmarshal(meta, &fields); err != nil {
+			slog.Warn("internal/provider/claude: decode transcript_mirror_state JSON", "error", err)
+		}
 	}
 	fields[key] = value
 	encoded, _ := json.Marshal(fields)

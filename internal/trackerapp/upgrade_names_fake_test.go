@@ -80,6 +80,12 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `DROP INDEX idx_devices_step_up_key_thumbprint`)
+		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_enrolled_at`)
+		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_key_level`)
+		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_key_thumbprint`)
+		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_public_key`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 182`)
 		s.sqlOnStore(t, `DROP INDEX idx_agents_next_thread`)
 		s.sqlOnStore(t, `ALTER TABLE agents DROP COLUMN next_thread_id`)
 		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 181`)

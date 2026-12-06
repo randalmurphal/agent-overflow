@@ -132,9 +132,14 @@ var heartbeatFrame = func() []byte {
 // connection's lifetime. Compression is negotiated separately at
 // upgrade time via websocket.AcceptOptions.
 type connProfile struct {
-	// isLoopback records whether the peer is on a loopback interface.
-	// Threaded into dispatcher origin checks and event visibility.
+	// isLoopback records whether the TCP peer is on a loopback interface,
+	// preserved for connection logging and compression policy.
 	isLoopback bool
+	// hostPresent records whether the admitted connection represents the local
+	// host (a loopback peer naming no session or a loopback-only local channel
+	// session). Never true for a paired device session, even behind a same-host
+	// reverse proxy on loopback.
+	hostPresent bool
 	// remoteAddr is the peer's kernel-reported address, carried for the
 	// per-connection close log so concurrent clients' lines correlate.
 	remoteAddr string
@@ -153,6 +158,9 @@ type connProfile struct {
 	// requestHost is the normalized host label from the upgrade request
 	// (Origin host when present, else r.Host).
 	requestHost string
+	// requestOrigin is the normalized WebAuthn origin (scheme://host[:port])
+	// captured from the upgrade request.
+	requestOrigin string
 }
 
 // connSettings carries the server-config knobs runConnHandler needs.
@@ -318,18 +326,15 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 	}
 	ws.SetReadLimit(settings.readLimit)
 
-	sub, replayBaseline := bus.SubscribeWithReplayBaseline()
-	// Arm enqueue-time origin filtering before the pump starts:
-	// channels this origin can never see must not consume the
-	// subscriber's buffer slots during bursts (they'd force drops of
-	// visible events and gap-driven re-fetches).
-	sub.SetOriginLoopback(profile.isLoopback)
-	// The grant half of the same arming. A connection naming no session
-	// leaves it inactive, which admits every channel — the unchanged
-	// behavior every launch-credential client still has. A refusal is
-	// acted on below, once the socket has joined the registry.
-	eventScopes, scopeRefusal := connEventScopes(settings, profile)
-	sub.SetScopeFilter(eventScopes)
+	// Derive admitted host locality and event grants BEFORE subscribing so
+	// the subscriber is published to the EventBus with its initial origin and
+	// scope filters already armed under the same lock that captures the
+	// replay baseline. A refusal is acted on below, once the socket has
+	// joined the registry.
+	var eventScopes eventScopeFilter
+	var scopeRefusal string
+	profile, eventScopes, scopeRefusal = connSessionInit(settings, profile)
+	sub, replayBaseline := bus.SubscribeWithReplayBaselineFiltered(profile.hostPresent, eventScopes)
 	h := &connHandler{
 		ws:                ws,
 		dispatcher:        d,
@@ -372,10 +377,11 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 	// Handlers that scope durable state read the session first and fall
 	// back to the screen, which is why neither may be dropped here.
 	connCtx, state := WithConnState(connCtx, ConnPrincipal{
-		Client:      profile.client,
-		SessionID:   profile.sessionID,
-		HostWindow:  profile.hostWindow,
-		RequestHost: profile.requestHost,
+		Client:        profile.client,
+		SessionID:     profile.sessionID,
+		HostWindow:    profile.hostWindow,
+		RequestHost:   profile.requestHost,
+		RequestOrigin: profile.requestOrigin,
 	})
 	// Teardown, in order: stop event delivery and cancel every call the
 	// moment the caller is gone, join the calls and loops so nothing still
@@ -893,7 +899,7 @@ func (h *connHandler) dispatchRPC(ctx context.Context, frame ClientFrame) {
 // judges the CALL against the session's grants, and its refusals DO name
 // what is missing, because the caller is already authenticated.
 func (h *connHandler) handleRPC(ctx context.Context, frame ClientFrame) {
-	method, fe := h.dispatcher.ResolveForOrigin(frame.MethodID, frame.Method, h.profile.isLoopback)
+	method, fe := h.dispatcher.ResolveForOrigin(frame.MethodID, frame.Method, h.profile.hostPresent)
 	if fe != nil {
 		h.replyError(ctx, frame.ID, fe)
 		return
@@ -957,17 +963,17 @@ func (h *connHandler) authorizeSession(methodName string, proof CallerProof) *Fr
 
 // callerProof resolves what THIS call proved about its caller.
 //
-// Host presence comes from the connection and costs nothing. When a call
-// also carries a StepUpToken on a named session, evaluate it even on a
-// loopback peer so a paired device-bound browser behind a same-host reverse
-// proxy can prove step-up for methods that reject loopback-only host proof.
+// Host presence comes from the admitted connection credential (false for a
+// paired device even behind a same-host reverse proxy on loopback). A
+// host-present caller is already proven, so presenting a token there does not
+// spend it; a paired connection evaluates StepUpToken against its session.
 //
 // The token is spent by the asking, whatever the answer. That is what
 // single use means, and it is why this runs once per RPC rather than once
 // per gate.
 func (h *connHandler) callerProof(frame ClientFrame) CallerProof {
-	proof := CallerProof{HostPresent: h.profile.isLoopback}
-	if frame.StepUpToken == "" || h.stepUpProof == nil || h.profile.sessionID == "" {
+	proof := CallerProof{HostPresent: h.profile.hostPresent}
+	if proof.HostPresent || frame.StepUpToken == "" || h.stepUpProof == nil || h.profile.sessionID == "" {
 		return proof
 	}
 	proof.StepUp = h.stepUpProof(h.profile.sessionID, frame.StepUpToken)
@@ -1580,11 +1586,18 @@ var (
 	errCredentialRefused = errors.New("transport: request carries no valid credential")
 )
 
-// connEventScopes captures the event grants at admission. A refused session
-// gets an empty active filter until the connection closes.
-func connEventScopes(settings connSettings, profile connProfile) (eventScopeFilter, string) {
+// connSessionInit derives the connection's admitted host locality and
+// event grants from one SessionAuthority.Check call. A sessionless loopback
+// connection (launch-credential local process) is host-present with an
+// inactive scope filter; a named session is host-present only when the TCP
+// peer is loopback AND the admitted session is a process-bound local channel.
+// A refused session gets hostPresent=false and an empty active filter until
+// the connection closes after joining the live-session registry.
+func connSessionInit(settings connSettings, profile connProfile) (connProfile, eventScopeFilter, string) {
 	if profile.sessionID == "" {
-		return eventScopeFilter{}, ""
+		profile.hostPresent = profile.isLoopback
+		profile.hostWindow = profile.hostPresent && profile.hostWindow
+		return profile, eventScopeFilter{}, ""
 	}
 	status := SessionStatus{Refusal: "unknown_session"}
 	if settings.sessions != nil {
@@ -1593,16 +1606,17 @@ func connEventScopes(settings connSettings, profile connProfile) (eventScopeFilt
 	granted, refusal := status.Scopes, status.Refusal
 	if refusal != "" {
 		granted = nil
+		profile.hostPresent = false
+	} else {
+		profile.hostPresent = profile.isLoopback && status.LocalChannel
 	}
-	return sessionScopeFilter(granted, profile.isLoopback), refusal
+	profile.hostWindow = profile.hostPresent && profile.hostWindow
+	return profile, sessionScopeFilter(granted, profile.hostPresent), refusal
 }
 
 // eventVisible is the whole visibility question for this connection:
-// locality first, then grants. Both gates are live at once for the same
-// reason the RPC path runs two (authorize.go) — the origin gate is what a
-// launch-credential client has always been judged by, and it is deleted
-// when every client authenticates.
+// admitted host locality first, then grants.
 func (h *connHandler) eventVisible(channel string) bool {
-	return eventVisibleToOrigin(channel, h.profile.isLoopback) &&
+	return eventVisibleToOrigin(channel, h.profile.hostPresent) &&
 		h.eventScopes.allows(channel)
 }

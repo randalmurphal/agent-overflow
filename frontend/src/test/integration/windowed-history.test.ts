@@ -34,7 +34,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -75,7 +75,7 @@ async function mountAndActivateThread(
 describe('App integration — windowed thread history', () => {
   beforeEach(() => {
     resetAppState();
-    setBindingMock('SendMessageWithOptions', async () => makeThread({ id: 'thread-1' }));
+    setBindingMock('SendMessageWithOptions', async () => makeIntegrationThread({ id: 'thread-1' }));
     setBindingMock('InterruptTurn', async () => {});
   });
 
@@ -87,7 +87,7 @@ describe('App integration — windowed thread history', () => {
     // newly loaded item must be visible in the timeline.
     let beforeCall!: ReturnType<typeof setBindingMock>;
     const { findByTestId, queryByTestId, findByText } = await mountAndActivateThread(
-      makeThread({ title: 'Windowed Thread' }),
+      makeIntegrationThread({ title: 'Windowed Thread' }),
       () => {
         setBindingMock('ListThreadSliceAround', async () => ({
           items: [
@@ -171,7 +171,7 @@ describe('App integration — windowed thread history', () => {
     let getItemCall!: ReturnType<typeof setBindingMock>;
     let sliceCall!: ReturnType<typeof setBindingMock>;
     const { findByTestId } = await mountAndActivateThread(
-      makeThread({ title: 'Windowed Thread' }),
+      makeIntegrationThread({ title: 'Windowed Thread' }),
       () => {
         sliceCall = setBindingMock('ListThreadSliceAround', async (_threadId: string, anchorItemId: string) => {
           if (anchorItemId === 'old-hit') {
@@ -294,7 +294,7 @@ describe('App integration — windowed thread history', () => {
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
     });
     const { findByTestId, queryByTestId } = await mountAndActivateThread(
-      makeThread({ title: 'Windowed Thread' }),
+      makeIntegrationThread({ title: 'Windowed Thread' }),
       () => {
         setBindingMock('ListThreadSliceAround', async () => ({
           items: [
@@ -357,7 +357,7 @@ describe('App integration — windowed thread history', () => {
     // a plan from turn 2 must still render while the visible timeline
     // starts at turn 10.
     const { findAllByText } = await mountAndActivateThread(
-      makeThread({ title: 'Windowed Thread' }),
+      makeIntegrationThread({ title: 'Windowed Thread' }),
       () => {
         setBindingMock('ListThreadSliceAround', async () => ({
           items: [

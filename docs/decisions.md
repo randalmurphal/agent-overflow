@@ -985,6 +985,34 @@ and anti-changes that live only here:
   outlined, because the timeline row sits behind the keyboard; a touch tap
   on Send keeps the input focused, so the keyboard's relayout cannot swallow
   the tap and the keyboard stays up for the next message.
+- Android hardware biometric step-up key (2026-12-04): the Capacitor Android
+  shell satisfies `//ao:stepup` gates using a per-backend Android Keystore EC
+  P-256 key (`BiometricKeyPlugin`, hardware backing verified via `KeyInfo`,
+  StrongBox preferred with TEE fallback, software-only keys rejected) unlocked
+  per signature through `BiometricPrompt.CryptoObject`. API 30+ configures
+  `AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL` with timeout `0` (Android
+  exempts `AUTH_DEVICE_CREDENTIAL` keys from biometric-enrollment invalidation,
+  while lock-screen removal invalidates the key); API 26-29 configures validity
+  duration `-1` with `BIOMETRIC_STRONG` and `setInvalidatedByBiometricEnrollment(true)`.
+  Enrollment is restricted to `DevicePhone` rows (invitations minted as phone
+  pairings; browser-class rows are refused), rejects reuse of the device's
+  ordinary session EC P-256 key point, stages each candidate durably under an
+  isolated alias until confirmed on `FinishDeviceStepUpEnrollment`, and issues
+  the same single-use, session-bound `StepUpGrant` via `BeginDeviceStepUp` /
+  `FinishDeviceStepUp`. Because the backend does not verify Android hardware
+  attestation chains against Google root CAs, confirming a full-access phone
+  pairing explicitly discloses that the paired phone may enroll a biometric
+  confirmation key for remote protected changes. `LockScreen` remains 100%
+  local and offline, and ordinary WebView IndexedDB device-key session proofs
+  remain untouched so OTA bundle rollback never breaks session authentication.
+- Native OS passkeys deferred (2026-12-04): Android `CredentialManager`
+  passkeys and iOS Associated Domains passkeys are deferred because WebAuthn
+  native RP binding requires hosting `/.well-known/assetlinks.json` (or
+  `apple-app-site-association`) on every relying-party host, which does not
+  generalize cleanly to per-machine Tailscale MagicDNS origins. Hardware
+  biometric step-up keys solve remote step-up on the Android shell without
+  domain verification. A future custom-domain option can add native passkey
+  support when operators front their backend with a managed HTTPS domain.
 
 ## Review pane
 

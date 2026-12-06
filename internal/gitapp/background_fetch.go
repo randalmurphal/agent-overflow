@@ -2,6 +2,7 @@ package gitapp
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -133,12 +134,7 @@ func (s *Service) BackgroundFetchRunningForTesting() bool {
 func (s *Service) BackgroundFetchErrorKeysForTesting() []string {
 	s.fetch.errors.mu.Lock()
 	defer s.fetch.errors.mu.Unlock()
-	keys := make([]string, 0, len(s.fetch.errors.last))
-	for key := range s.fetch.errors.last {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
+	return slices.Sorted(maps.Keys(s.fetch.errors.last))
 }
 
 // RunBackgroundFetchPass performs one sorted, common-dir-deduplicated pass.

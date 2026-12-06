@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPane,
@@ -43,20 +44,14 @@ import {
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { Thread } from '../types/models';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Test',
-    provider: 'claude',
     workspacePath: '/tmp',
     projectPath: '/tmp',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function mockThreadSwitch(thread: Thread): void {
@@ -162,7 +157,7 @@ describe('panes store', () => {
     });
 
     it('opens a thread in the requested pane when it is not already visible', async () => {
-      const thread = makeThread({ id: 'target' });
+      const thread = makeFixtureThread({ id: 'target' });
       const pane = createThreadPane({ paneId: 'external' });
       mockThreadSwitch(thread);
 
@@ -173,14 +168,14 @@ describe('panes store', () => {
     });
 
     it('throws when replacing a thread into a missing string-target pane', async () => {
-      const thread = makeThread({ id: 'target' });
+      const thread = makeFixtureThread({ id: 'target' });
 
       await expect(openThreadInPane(thread, 'missing-pane')).rejects.toThrow(/missing-pane/);
       expect(getAllPanes().size).toBe(0);
     });
 
     it('promotes an existing preview pane when opened through the committed path', async () => {
-      const thread = makeThread({ id: 'previewed' });
+      const thread = makeFixtureThread({ id: 'previewed' });
       mockThreadSwitch(thread);
       const left = createPane('left');
       const right = createPane('right');
@@ -196,7 +191,7 @@ describe('panes store', () => {
     });
 
     it('opens a thread in a new pane with layout when it is not already visible', async () => {
-      const thread = makeThread({ id: 'new-pane-thread' });
+      const thread = makeFixtureThread({ id: 'new-pane-thread' });
       mockThreadSwitch(thread);
 
       const pane = await openThreadInNewPane(thread);
@@ -207,7 +202,7 @@ describe('panes store', () => {
     });
 
     it('opens a new thread pane immediately to the right of the focused pane', async () => {
-      const thread = makeThread({ id: 'right-of-focused' });
+      const thread = makeFixtureThread({ id: 'right-of-focused' });
       mockThreadSwitch(thread);
       createPane('left');
       createPane('middle');
@@ -231,7 +226,7 @@ describe('panes store', () => {
     });
 
     it('appends a new thread pane when the focused pane is already rightmost', async () => {
-      const thread = makeThread({ id: 'right-edge-new-pane' });
+      const thread = makeFixtureThread({ id: 'right-edge-new-pane' });
       mockThreadSwitch(thread);
       createPane('left');
       createPane('right');
@@ -247,7 +242,7 @@ describe('panes store', () => {
     });
 
     it('appends a new thread pane when there is no valid focused layout pane', async () => {
-      const thread = makeThread({ id: 'missing-focus-new-pane' });
+      const thread = makeFixtureThread({ id: 'missing-focus-new-pane' });
       mockThreadSwitch(thread);
       createPane('left');
       createPane('right');
@@ -263,7 +258,7 @@ describe('panes store', () => {
     });
 
     it('uses an explicit new-pane insertion index instead of focused-pane placement', async () => {
-      const thread = makeThread({ id: 'explicit-index-new-pane' });
+      const thread = makeFixtureThread({ id: 'explicit-index-new-pane' });
       mockThreadSwitch(thread);
       createPane('left');
       createPane('middle');
@@ -308,7 +303,7 @@ describe('panes store', () => {
     });
 
     it('new-pane routing focuses the existing pane instead of duplicating a visible thread', async () => {
-      const thread = makeThread({ id: 'visible-new-pane' });
+      const thread = makeFixtureThread({ id: 'visible-new-pane' });
       mockThreadSwitch(thread);
       const left = createPane('left');
       await left.switchThread(thread);
@@ -328,7 +323,7 @@ describe('panes store', () => {
       // The one-thread-one-pane invariant, at the chokepoint every open path
       // goes through: `mountThreadInPane` is the only door into the registry,
       // so a duplicate cannot be produced by picking the wrong helper.
-      const thread = makeThread({ id: 'already-open' });
+      const thread = makeFixtureThread({ id: 'already-open' });
       mockThreadSwitch(thread);
       const left = createPane('left');
       const right = createPane('right');
@@ -355,7 +350,7 @@ describe('panes store', () => {
     });
 
     it('mountThreadInPane promotes the existing pane only when the mount is committed', async () => {
-      const thread = makeThread({ id: 'previewed-mount' });
+      const thread = makeFixtureThread({ id: 'previewed-mount' });
       mockThreadSwitch(thread);
       const left = createPane('left');
       const right = createPane('right');
@@ -374,7 +369,7 @@ describe('panes store', () => {
     });
 
     it('mountThreadInPane falls back to the focused pane when no target is given', async () => {
-      const thread = makeThread({ id: 'no-target' });
+      const thread = makeFixtureThread({ id: 'no-target' });
       mockThreadSwitch(thread);
       createPane('left');
       const right = createPane('right');
@@ -387,7 +382,7 @@ describe('panes store', () => {
     });
 
     it('notifies thread-owned companion state after a mount commits', async () => {
-      const thread = makeThread({ id: 'browser-return' });
+      const thread = makeFixtureThread({ id: 'browser-return' });
       mockThreadSwitch(thread);
       const pane = createPane('main');
       const mounted: Array<[string, string]> = [];
@@ -511,8 +506,8 @@ describe('panes store', () => {
     });
 
     it('destroys every pane showing a removed thread', async () => {
-      const thread = makeThread({ id: 'removed-thread' });
-      const other = makeThread({ id: 'other-thread' });
+      const thread = makeFixtureThread({ id: 'removed-thread' });
+      const other = makeFixtureThread({ id: 'other-thread' });
       const left = createPane('left');
       const right = createPane('right');
       const untouched = createPane('untouched');
@@ -535,8 +530,8 @@ describe('panes store', () => {
     });
 
     it('transfers focus to adjacent pane when focused pane is destroyed', async () => {
-      const thread = makeThread({ id: 'doomed-thread' });
-      const other = makeThread({ id: 'survivor-thread' });
+      const thread = makeFixtureThread({ id: 'doomed-thread' });
+      const other = makeFixtureThread({ id: 'survivor-thread' });
       const left = createPane('left');
       const right = createPane('right');
       addPaneLayoutItem({ id: 'left', paneId: 'left', kind: 'thread', widthPx: 1 });
@@ -552,9 +547,9 @@ describe('panes store', () => {
     });
 
     it('destroys every pane showing one of a removed project thread set', async () => {
-      const first = makeThread({ id: 'first-deleted' });
-      const second = makeThread({ id: 'second-deleted' });
-      const other = makeThread({ id: 'other-thread' });
+      const first = makeFixtureThread({ id: 'first-deleted' });
+      const second = makeFixtureThread({ id: 'second-deleted' });
+      const other = makeFixtureThread({ id: 'other-thread' });
       const left = createPane('left');
       const right = createPane('right');
       const untouched = createPane('untouched');
@@ -584,7 +579,7 @@ describe('panes store', () => {
     // means that filter regressed — the restore must refuse it rather than
     // rebuild two panes on one thread.
     it('drops a restore entry that would mount one thread in two panes', async () => {
-      const thread = makeThread({ id: 'restored-dup' });
+      const thread = makeFixtureThread({ id: 'restored-dup' });
       mockThreadSwitch(thread);
       setPaneLayoutItemsForTest([
         { id: 'a', paneId: 'a', kind: 'thread', widthPx: 1 },
@@ -617,7 +612,7 @@ describe('panes store', () => {
     // session restores with no focused pane and every keyboard pane command
     // no-ops until the user clicks one.
     it('falls back to a surviving pane when the focused one was deduplicated away', async () => {
-      const thread = makeThread({ id: 'restored-dup' });
+      const thread = makeFixtureThread({ id: 'restored-dup' });
       mockThreadSwitch(thread);
       setPaneLayoutItemsForTest([
         { id: 'a', paneId: 'a', kind: 'thread', widthPx: 1 },
@@ -638,8 +633,8 @@ describe('panes store', () => {
     });
 
     it('restores distinct threads into their own panes', async () => {
-      const first = makeThread({ id: 'restored-1' });
-      const second = makeThread({ id: 'restored-2' });
+      const first = makeFixtureThread({ id: 'restored-1' });
+      const second = makeFixtureThread({ id: 'restored-2' });
       mockThreadSwitch(first);
       // mockThreadSwitch pins one thread; this restore drives two.
       setBindingMock('SwitchThread', async (threadId: unknown) => (
@@ -677,7 +672,7 @@ describe('panes store', () => {
     }
 
     it('updates a pane currently displaying the thread', async () => {
-      const original = makeThread({ id: 't', title: 'Old' });
+      const original = makeFixtureThread({ id: 't', title: 'Old' });
       const pane = await buildPaneWithThread(original);
 
       syncThread({ ...original, title: 'New' });
@@ -686,25 +681,25 @@ describe('panes store', () => {
     });
 
     it('does not update a pane displaying a different thread', async () => {
-      const other = makeThread({ id: 'other', title: 'Other' });
+      const other = makeFixtureThread({ id: 'other', title: 'Other' });
       const pane = await buildPaneWithThread(other);
 
-      syncThread(makeThread({ id: 't', title: 'Unrelated' }));
+      syncThread(makeFixtureThread({ id: 't', title: 'Unrelated' }));
 
       expect(pane.thread?.title).toBe('Other');
     });
 
     it('is a no-op for unknown thread ids in the registry (registry only replaces existing)', () => {
       // No pane registered, no entry in registry. syncThread should not throw.
-      expect(() => syncThread(makeThread({ id: 'ghost' }))).not.toThrow();
+      expect(() => syncThread(makeFixtureThread({ id: 'ghost' }))).not.toThrow();
       expect(getThreads().find((t) => t.id === 'ghost')).toBeUndefined();
     });
 
     it('replaces existing registry entry without touching siblings', async () => {
-      prependThread(makeThread({ id: 'a', title: 'A' }));
-      prependThread(makeThread({ id: 'b', title: 'B' }));
+      prependThread(makeFixtureThread({ id: 'a', title: 'A' }));
+      prependThread(makeFixtureThread({ id: 'b', title: 'B' }));
 
-      syncThread(makeThread({ id: 'a', title: 'A renamed' }));
+      syncThread(makeFixtureThread({ id: 'a', title: 'A renamed' }));
 
       const list = getThreads();
       expect(list.find((t) => t.id === 'a')?.title).toBe('A renamed');

@@ -2,7 +2,6 @@ package agy
 
 import (
 	"database/sql"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -651,64 +650,4 @@ func decodeUserInputMessage(raw []byte) (text string, hasMedia bool) {
 		return strings.Join(chunks, ""), hasMedia
 	}
 	return "", hasMedia
-}
-
-const (
-	protoWireVarint  byte = 0
-	protoWireFixed64 byte = 1
-	protoWireBytes   byte = 2
-	protoWireFixed32 byte = 5
-)
-
-func walkProtoFields(buf []byte, fn func(fieldNum uint64, wireType byte, varint uint64, data []byte)) {
-	i := 0
-	for i < len(buf) {
-		tag, n := binary.Uvarint(buf[i:])
-		if n <= 0 {
-			return
-		}
-		i += n
-		fieldNum := tag >> 3
-		wireType := byte(tag & 7)
-		if fieldNum == 0 {
-			return
-		}
-		switch wireType {
-		case protoWireVarint:
-			val, m := binary.Uvarint(buf[i:])
-			if m <= 0 {
-				return
-			}
-			i += m
-			fn(fieldNum, wireType, val, nil)
-		case protoWireFixed64:
-			if i+8 > len(buf) {
-				return
-			}
-			val := binary.LittleEndian.Uint64(buf[i : i+8])
-			i += 8
-			fn(fieldNum, wireType, val, nil)
-		case protoWireBytes:
-			length, m := binary.Uvarint(buf[i:])
-			if m <= 0 {
-				return
-			}
-			i += m
-			if length > uint64(len(buf)-i) {
-				return
-			}
-			end := i + int(length)
-			fn(fieldNum, wireType, 0, buf[i:end])
-			i = end
-		case protoWireFixed32:
-			if i+4 > len(buf) {
-				return
-			}
-			val := uint64(binary.LittleEndian.Uint32(buf[i : i+4]))
-			i += 4
-			fn(fieldNum, wireType, val, nil)
-		default:
-			return
-		}
-	}
 }

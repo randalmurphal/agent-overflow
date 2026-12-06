@@ -4,6 +4,7 @@ import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from '.
 import { SELECTED_BACKEND_KEY } from './selectedBackend.svelte';
 import { onBackendIdentity } from '../transport/backendIdentity';
 import type { BackendKey } from '../transport/backendKey';
+import { pageGrantsKnownTracked } from '../transport/scopes';
 
 export type TelemetryKind = 'usage' | 'system';
 const keys = { usage: 'usage-computers', system: 'system-stats-computers' };
@@ -19,13 +20,32 @@ onBackendIdentity(() => { identityRevision++; });
 onFrontendValueChanged(keys.usage, () => { usage = read('usage'); });
 onFrontendValueChanged(keys.system, () => { system = read('system'); });
 
-export function telemetrySelection(kind: TelemetryKind): readonly string[] | null { return kind === 'usage' ? usage : system; }
+/** The stored id of a computer: stable across the addresses it is reached at. */
+function telemetryId(computer: { id: BackendKey; backendId: string; home: boolean }): string {
+  return computer.backendId || (computer.home ? '@local' : computer.id);
+}
+/**
+ * The chosen computers, or null for the default.
+ *
+ * A system-stats choice naming no computer this frontend has reads as the
+ * default once the attached list is known (`pageGrantsKnownTracked`): its
+ * footer shows no picker with one computer attached, so nothing could change
+ * the choice. Usage keeps its choice, which its always-mounted picker resets.
+ */
+export function telemetrySelection(kind: TelemetryKind): readonly string[] | null {
+  if (kind === 'usage') return usage;
+  if (system === null || !pageGrantsKnownTracked()) return system;
+  void identityRevision;
+  const chosen = system;
+  return getAttachedBackends().some((computer) => chosen.includes(telemetryId(computer)) || (computer.home && chosen.includes('@local')))
+    ? system : null;
+}
 export function setTelemetrySelection(kind: TelemetryKind, next: readonly string[] | null): void {
   if (next?.length === 0) return;
   const computers = getAttachedBackends();
   const value = next === null ? null : [...new Set(next.map((id) => {
     const computer = computers.find((entry) => entry.id === id);
-    return computer ? computer.backendId || (computer.home ? '@local' : computer.id) : id;
+    return computer ? telemetryId(computer) : id;
   }))];
   if (!writeFrontendValue(keys[kind], value)) return;
   if (kind === 'usage') usage = value;
@@ -40,7 +60,7 @@ export function telemetryComputers(kind: TelemetryKind) {
   const defaultComputer = computers.find((c) => c.home) ?? computers.find((c) => c.id === preferred) ?? computers[0];
   const seen = new Set<string>();
   return computers.flatMap((computer) => {
-    const id = computer.backendId || (computer.home ? '@local' : computer.id);
+    const id = telemetryId(computer);
     if (seen.has(id)) return [];
     seen.add(id);
     return [{

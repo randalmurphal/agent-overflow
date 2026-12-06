@@ -27,6 +27,8 @@ import { rememberedIdentity } from './rememberedIdentity';
 import { isNativeShell } from '../native/platform';
 
 let descriptors: readonly BackendDescriptor[] = [];
+// False until a manifest has named the list. An empty list is then an answer.
+let published = false;
 const listeners = new Set<() => void>();
 
 /**
@@ -75,10 +77,14 @@ export function manifestBackendDescriptors(): readonly BackendDescriptor[] {
  *
  * Notifies only when the list actually MOVED: a reconnect repeats the same
  * array, and re-running the attach sweep on every reconnect would be pure
- * work for an answer that did not change.
+ * work for an answer that did not change. The first publication always
+ * notifies: it is when the catalog becomes known (`backendCatalogKnown`),
+ * which the registry's sync reports, and an empty list equals the initial
+ * one.
  */
 export function publishManifestBackends(next: readonly BackendDescriptor[]): void {
-  if (sameDescriptors(descriptors, next)) return;
+  if (published && sameDescriptors(descriptors, next)) return;
+  published = true;
   descriptors = next;
   for (const listener of listeners) listener();
 }
@@ -105,6 +111,16 @@ function sameDescriptors(
   return true;
 }
 
+/**
+ * Whether `defaultBackendDescriptors` answers the whole catalog. A shell's
+ * stored map always is. A manifest's list is once one has been published:
+ * before that the source names the page's own backend alone, and a computer
+ * it does not name is not yet a computer this frontend lacks.
+ */
+export function backendCatalogKnown(): boolean {
+  return isNativeShell() || published;
+}
+
 export function onManifestBackendsChanged(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -118,7 +134,17 @@ export function onManifestBackendsChanged(listener: () => void): () => void {
  * ./backends.ts when it constructs a client — the same one-direction rule
  * as the list above.
  */
-export type BackendManifestFetcher = (descriptor: BackendDescriptor) => Promise<Bootstrap>;
+export interface ManifestFetchOptions {
+  /** Explicit user demand (e.g. Retry) that asks a desktop proxy to probe
+   *  live instead of answering from its cached unreachable state. */
+  probe?: boolean;
+}
+
+export type BackendManifestFetcher = (
+  descriptor: BackendDescriptor,
+  isCurrent?: () => boolean,
+  opts?: ManifestFetchOptions,
+) => Promise<Bootstrap>;
 
 let fetcher: BackendManifestFetcher | null = null;
 
@@ -126,17 +152,22 @@ export function setBackendManifestFetcher(next: BackendManifestFetcher): void {
   fetcher = next;
 }
 
-export function fetchBackendManifest(descriptor: BackendDescriptor): Promise<Bootstrap> {
+export function fetchBackendManifest(
+  descriptor: BackendDescriptor,
+  isCurrent?: () => boolean,
+  opts?: ManifestFetchOptions,
+): Promise<Bootstrap> {
   if (fetcher === null) {
     return Promise.reject(new Error('backend manifest fetcher not installed'));
   }
-  return fetcher(descriptor);
+  return fetcher(descriptor, isCurrent, opts);
 }
 
 /** Test seam: forget the published list. The fetcher is module wiring and
  *  is deliberately kept. */
 export function __resetManifestBackendsForTest(): void {
   descriptors = [];
+  published = false;
 }
 
 // ---------------------------------------------------------------------------

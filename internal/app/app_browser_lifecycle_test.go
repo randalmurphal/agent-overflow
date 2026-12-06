@@ -15,6 +15,7 @@ import (
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadapp"
 )
 
@@ -159,7 +160,7 @@ func TestCompanionTabOpenedDuringADeleteIsClosed(t *testing.T) {
 				}
 				deleted := make(chan error, 1)
 				go func() { deleted <- deleteThread(app, thread.ID) }()
-				waitFor(t, "the delete to close the thread's pages", func() bool {
+				waitfor.Until(t, "the delete to close the thread's pages", func() bool {
 					return manager.CompanionState(access.Caller()).SessionName == ""
 				})
 				opened := make(chan error, 1)

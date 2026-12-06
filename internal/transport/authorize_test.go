@@ -159,15 +159,16 @@ func TestAStepUpTokenIsJudgedAgainstTheConnectionsSession(t *testing.T) {
 	}
 }
 
-// A connection that names no session has nothing a step-up token could be
-// bound to, so presenting one never invokes the hook. A named session on
-// loopback (such as a paired browser behind a same-host reverse proxy) DOES
-// evaluate a presented token so methods that reject loopback-only host proof
-// can still accept passkey step-up.
+// A connection that is already host-present or names no session has nothing a
+// step-up token could improve, so presenting one never invokes the hook. A
+// paired session arriving over loopback (such as a paired browser behind a
+// same-host reverse proxy) is NOT host-present and DOES evaluate a presented
+// token.
 func TestAStepUpTokenIsNotSpentWhenItCouldNotChangeTheAnswer(t *testing.T) {
 	cases := map[string]connProfile{
-		"names no session (remote)":   {isLoopback: false},
-		"names no session (loopback)": {isLoopback: true},
+		"names no session (remote)":        {isLoopback: false},
+		"names no session (loopback)":      {isLoopback: true, hostPresent: true},
+		"local host session (hostPresent)": {sessionID: "s1", isLoopback: true, hostPresent: true},
 	}
 	for name, profile := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -178,19 +179,19 @@ func TestAStepUpTokenIsNotSpentWhenItCouldNotChangeTheAnswer(t *testing.T) {
 			}
 			h.callerProof(ClientFrame{StepUpToken: "t"})
 			if asked {
-				t.Fatal("the token was spent on a connection with no session")
+				t.Fatal("the token was spent on a connection where it could not change the answer")
 			}
 		})
 	}
-	t.Run("named session on loopback evaluates step-up token", func(t *testing.T) {
+	t.Run("paired session on loopback evaluates step-up token", func(t *testing.T) {
 		asked := false
 		h := &connHandler{
-			profile:     connProfile{sessionID: "s1", isLoopback: true},
+			profile:     connProfile{sessionID: "s1", isLoopback: true, hostPresent: false},
 			stepUpProof: func(string, string) bool { asked = true; return true },
 		}
 		proof := h.callerProof(ClientFrame{StepUpToken: "t"})
-		if !asked || !proof.StepUp {
-			t.Fatalf("proxied loopback session step-up proof = %+v (asked=%v), want StepUp=true", proof, asked)
+		if !asked || !proof.StepUp || proof.HostPresent {
+			t.Fatalf("proxied loopback session step-up proof = %+v (asked=%v), want StepUp=true HostPresent=false", proof, asked)
 		}
 	})
 }
@@ -430,12 +431,11 @@ func TestAuthzErrorsAreRecognizedThroughWrapping(t *testing.T) {
 // argument-dependent rechecks run there, and a proof that stopped at the
 // gate would leave every one of them refusing a caller the gate admitted.
 func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
-	methodClassification["ReportStepUp"] = MethodMeta{Name: "ReportStepUp", Scope: ScopeSession}
-	t.Cleanup(func() { delete(methodClassification, "ReportStepUp") })
-	spent := 0
+	t.Parallel()
+	var spent atomic.Int32
 	f := newAdmissionFixtureWith(t, func(cfg *Config) {
 		cfg.StepUpProof = func(sessionID, token string) bool {
-			spent++
+			spent.Add(1)
 			return sessionID == admissionSessionID && token == "fresh-proof"
 		}
 	})
@@ -452,7 +452,7 @@ func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
 
 	ask := func(t *testing.T, id, token string) bool {
 		t.Helper()
-		frame := ClientFrame{Type: frameTypeRPC, ID: id, Method: "ReportStepUp", StepUpToken: token}
+		frame := ClientFrame{Type: frameTypeRPC, ID: id, Method: "GetDeviceName", StepUpToken: token}
 		buf, err := json.Marshal(frame)
 		if err != nil {
 			t.Fatalf("marshal frame: %v", err)
@@ -462,7 +462,7 @@ func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
 		}
 		answer := readFrameOfType(t, conn, frameTypeRPC)
 		if answer.Error != nil {
-			t.Fatalf("ReportStepUp refused: %#v", answer.Error)
+			t.Fatalf("GetDeviceName refused: %#v", answer.Error)
 		}
 		var proven bool
 		if err := json.Unmarshal(answer.Result, &proven); err != nil {
@@ -474,14 +474,14 @@ func TestAStepUpTokenReachesTheMethodBodyFromARemotePeer(t *testing.T) {
 	if ask(t, "1", "") {
 		t.Fatal("a remote call carrying no token reported a step-up proof")
 	}
-	if spent != 0 {
-		t.Fatalf("the hook was asked %d times for a call with no token", spent)
+	if got := spent.Load(); got != 0 {
+		t.Fatalf("the hook was asked %d times for a call with no token", got)
 	}
 	if !ask(t, "2", "fresh-proof") {
 		t.Fatal("a valid token did not reach the method body")
 	}
-	if spent != 1 {
-		t.Fatalf("the hook was asked %d times, want exactly one spend per call", spent)
+	if got := spent.Load(); got != 1 {
+		t.Fatalf("the hook was asked %d times, want exactly one spend per call", got)
 	}
 	if ask(t, "3", "some-other-token") {
 		t.Fatal("a token this backend refused reported a step-up proof")

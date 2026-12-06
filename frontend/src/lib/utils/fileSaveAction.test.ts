@@ -1,14 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileSaveAction, savedFileMessage } from './fileSaveAction';
 
 const nativeShell = vi.hoisted(() => ({ value: false }));
 const webviewHosted = vi.hoisted(() => ({ value: false }));
 const hostScope = vi.hoisted(() => ({ value: false }));
 
-vi.mock('../native/platform', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native/platform')>()),
-  isNativeShell: () => nativeShell.value,
-}));
 vi.mock('../transport/pageHost', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/pageHost')>()),
   isWebviewHosted: () => webviewHosted.value,
@@ -81,4 +77,17 @@ describe('describing a saved file', () => {
     );
     expect(savedFileMessage('save-there', 'lost', '/x/a.png')).toBe('Saved on lost: /x/a.png');
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => nativeShell.value,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

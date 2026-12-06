@@ -19,7 +19,7 @@ import { networkFetch } from './networkFetch';
 // URL carries no credential at all (./pageHost.ts). Both end at the same
 // exchange, on the same route, with the same cookie.
 
-import { setPageGrantsFromBootstrap, setCarriedSessionScopes } from './scopes';
+import { clearCarriedSessionScopes, setCarriedSessionScopes, setPageGrantsFromBootstrap } from './scopes';
 import {
   publishManifestBackends,
   readBackendDescriptors,
@@ -29,12 +29,12 @@ import { readHarnessTimingFromBootstrap, setHarnessPageMarkerFromBootstrap, setH
 import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap } from './passkey';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';
-import { fetchPairedComputer, hasPairedSession, observePairedComputerBootstrap, pairedSessionHeaders, renewPairedSession } from './deviceSession';
+import { fetchPairedComputer, observePairedComputerBootstrap, pairedSessionHeaders, pairedSessionId, renewPairedSessionResult } from './deviceSession';
 import type { BackendDescriptor } from './backends';
 import { computerResponseURL } from './computerRoutes';
 import type { ComputerRoute } from './computerRoute';
 import { awaitInjectedPageTicket, clearInjectedPageTicket, isWebviewHosted, setHostWindowFromBootstrap } from './pageHost';
-import { credentialsForUrl, homeOriginParts, homeUrl, originPartsOf } from './homeEndpoint';
+import { credentialsForUrl, homeOriginParts, homeUrl, originPartsOf, storedBackendEndpoint } from './homeEndpoint';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { isNativeShell } from '../native/platform';
 import { hasHomeEndpoint } from './homeEndpoint';
@@ -63,9 +63,11 @@ export class BootstrapRejectedError extends Error {
 // than "try again later".
 const CREDENTIAL_REFUSED_STATUSES = new Set([401, 403, 404]);
 
-/** Bounds one attached computer's manifest fetch; the desktop proxy's
- *  upstream bound (internal/backendproxy bootstrapFetchTimeout) matches. */
-export const BACKEND_MANIFEST_TIMEOUT_MS = 5_000;
+/** Bounds one attached computer's manifest fetch with a 1s margin above
+ *  the desktop proxy's single upstream fetch timeout (internal/backendproxy
+ *  bootstrapFetchTimeout, 5s) so an ordinary unreachable-upstream timeout
+ *  settles at the proxy instead of racing client cancellation. */
+export const BACKEND_MANIFEST_TIMEOUT_MS = 6_000;
 
 // The URL parameter carrying the one-time page ticket. Mirrors
 // transport.PageTicketParam (internal/transport/credential.go).
@@ -266,13 +268,70 @@ async function releaseRejectedManifest(resp: Response): Promise<void> {
   await resp.body?.cancel();
 }
 
+interface ManifestBinding {
+  readonly initialSessionId: string | null;
+  readonly paired: boolean;
+  assertAttachmentAndEndpoint(): void;
+  assertStillBound(): void;
+  stillBound(): boolean;
+}
+
+function captureManifestBinding(
+  url: string,
+  backend: BackendKey,
+  isCurrent?: () => boolean,
+): ManifestBinding {
+  const initialSessionId = pairedSessionId(backend);
+  const initialEndpoint = storedBackendEndpoint(backend);
+  const expectedOrigin = initialEndpoint !== '' ? new URL(initialEndpoint).origin : null;
+  const requestOrigin = new URL(url, window.location.href).origin;
+  const assertAttachmentAndEndpoint = (): void => {
+    if (isCurrent && !isCurrent()) {
+      throw new Error('backend detached');
+    }
+    if (storedBackendEndpoint(backend) !== initialEndpoint) {
+      throw new Error('backend endpoint changed');
+    }
+    if (expectedOrigin !== null && requestOrigin !== expectedOrigin) {
+      throw new Error('Request does not belong to this computer.');
+    }
+  };
+  const assertStillBound = (): void => {
+    assertAttachmentAndEndpoint();
+    if (pairedSessionId(backend) !== initialSessionId) {
+      throw new Error('paired session changed');
+    }
+  };
+  const stillBound = (): boolean => {
+    try {
+      assertStillBound();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    initialSessionId,
+    paired: initialSessionId !== null,
+    assertAttachmentAndEndpoint,
+    assertStillBound,
+    stillBound,
+  };
+}
+
 // Home and attached backends share credential presentation and recovery.
 // Snapshot pairing before header generation: a missing device key can clear
 // storage, but the remedy is still pairing rather than a new page ticket.
 async function fetchAuthenticatedManifest(
-  url: string, path: string, credentials: RequestCredentials, backend: BackendKey = HOME_BACKEND, signal?: AbortSignal,
+  url: string,
+  path: string,
+  credentials: RequestCredentials,
+  backend: BackendKey = HOME_BACKEND,
+  signal?: AbortSignal,
+  binding: ManifestBinding = captureManifestBinding(url, backend),
 ): Promise<Response> {
-  const paired = hasPairedSession(backend);
+  const { paired, assertAttachmentAndEndpoint, assertStillBound } = binding;
+  assertStillBound();
   // same-origin credentials is the default for a same-origin request,
   // but state it: this fetch is the cookie's whole delivery path, and a
   // future caller passing a different mode would silently unauthenticate
@@ -280,39 +339,67 @@ async function fetchAuthenticatedManifest(
   // its one-time ticket is long spent and its cookie dies with the
   // backend launch that planted it, so after a restart the session
   // credential is the only thing that still names this page.
+  const initialHeaders = await pairedSessionHeaders('GET', path, backend);
+  assertStillBound();
   let resp = await fetchPairedComputer(backend, networkFetch, url, {
     credentials, signal,
     // The PATH, never the absolute URL: a device proof binds
     // (method, path) and the backend compares `r.URL.Path`
     // (internal/identity/deviceproof.go), so a cross-origin fetch signs
     // exactly what a same-origin one signs.
-    headers: await pairedSessionHeaders('GET', path, backend),
+    headers: initialHeaders,
   });
   // Rejected manifests contribute only their status, except a starting
   // backend's report. Release their body before renewal or retry so native
   // HTTP transfer slots cannot accumulate.
   if (!resp.ok) await releaseRejectedManifest(resp);
-  if (!resp.ok && CREDENTIAL_REFUSED_STATUSES.has(resp.status) && hasPairedSession(backend)) {
+  let renewalEnded = false;
+  if (!resp.ok && CREDENTIAL_REFUSED_STATUSES.has(resp.status) && paired) {
     // The stored access credential may simply have aged out between
     // visits; the refresh exchange decides whether the session is dead.
     // One renewal, one retry. A definitive refusal clears the store and
     // asks for pairing; an inconclusive exchange stays retryable.
+    //
+    // Bind renewal and retry to the original attachment, endpoint, and session
+    // so a retired request cannot renew or present a replacement pairing's
+    // credential to the old origin.
+    assertStillBound();
     signal?.throwIfAborted();
-    if (await renewPairedSession(networkFetch, backend)) {
+    const renewal = await renewPairedSessionResult(networkFetch, backend);
+    assertAttachmentAndEndpoint();
+    if (renewal.kind === 'renewed') {
+      assertStillBound();
+      const retryHeaders = await pairedSessionHeaders('GET', path, backend);
+      assertStillBound();
       resp = await fetchPairedComputer(backend, networkFetch, url, {
         credentials, signal,
         // A fresh proof: proofs are single-use, so the one the first
         // attempt carried is spent.
-        headers: await pairedSessionHeaders('GET', path, backend),
+        headers: retryHeaders,
       });
       if (!resp.ok) await releaseRejectedManifest(resp);
-    } else if (hasPairedSession(backend)) {
+    } else if (renewal.kind === 'transient') {
       // A network failure, throttling, or pending confirmation is not
       // evidence that the renewal credential is dead. Keep retrying.
       throw new Error('paired session renewal unavailable');
+    } else {
+      renewalEnded = true;
     }
   }
   if (!resp.ok) {
+    // Recheck binding before classifying a refusal as terminal so an in-place
+    // re-pair while the first fetch, renewal, or retry was pending never
+    // latches pairing-required on top of the healthy replacement session.
+    // Preserve BootstrapRejectedError when renewal ended the original session
+    // and the slot is still empty.
+    if (renewalEnded) {
+      assertAttachmentAndEndpoint();
+      if (pairedSessionId(backend) !== null) {
+        throw new Error('paired session changed');
+      }
+    } else {
+      assertStillBound();
+    }
     if (!CREDENTIAL_REFUSED_STATUSES.has(resp.status)) {
       // Transient: the server is up but not serving the manifest yet
       // (a 503 readiness gate with no report, 500 startup failure) or
@@ -322,6 +409,16 @@ async function fetchAuthenticatedManifest(
       throw new Error(`bootstrap fetch failed: HTTP ${resp.status}`);
     }
     throw new BootstrapRejectedError(resp.status, paired);
+  }
+  try {
+    assertStillBound();
+  } catch (err) {
+    try {
+      await resp.body?.cancel();
+    } catch {
+      // Preserve the binding error if stream cancellation also fails.
+    }
+    throw err;
   }
   return resp;
 }
@@ -336,11 +433,12 @@ export async function refreshComputerRoutes(descriptor: BackendDescriptor, backe
   const backend = descriptor.id;
   const url = descriptor.bootstrapUrl;
   const path = new URL(url, window.location.href).pathname;
-  const response = await fetchAuthenticatedManifest(url, path, credentialsForUrl(url), backend, signal);
+  const binding = captureManifestBinding(url, backend, current);
+  const response = await fetchAuthenticatedManifest(url, path, credentialsForUrl(url), backend, signal, binding);
   const data = await response.json() as Partial<Bootstrap>;
-  if (!current()) return;
+  if (!binding.stillBound()) return;
   if (data.backendId !== backendId) throw new Error('Connection addresses belong to another computer.');
-  await observePairedComputerBootstrap(backend, data.backendId, data.routes, current);
+  await observePairedComputerBootstrap(backend, data.backendId, data.routes, binding.stillBound);
 }
 
 // fetchManifest is the one /bootstrap.json fetch + validation path.
@@ -359,12 +457,14 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   const url = homeUrl(ticket === ''
     ? '/bootstrap.json'
     : `/bootstrap.json?${PAGE_TICKET_PARAM}=${encodeURIComponent(ticket)}`);
-  const resp = await fetchAuthenticatedManifest(url, '/bootstrap.json', credentialsForUrl(url));
+  const binding = captureManifestBinding(url, HOME_BACKEND);
+  const resp = await fetchAuthenticatedManifest(url, '/bootstrap.json', credentialsForUrl(url), HOME_BACKEND, undefined, binding);
   const contentType = resp.headers.get('content-type') ?? '';
   if (!contentType.toLowerCase().startsWith('application/json')) {
     throw new Error(`bootstrap response not JSON: content-type ${clampString(contentType)}`);
   }
   const data = (await resp.json()) as Bootstrap;
+  binding.assertStillBound();
   if (!data || typeof data !== 'object') {
     throw new Error('bootstrap response not an object');
   }
@@ -375,7 +475,8 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   // Every check that can refuse the manifest runs before the first thing is
   // published from it, so a refused manifest leaves the page as it was.
   const harnessTiming = readHarnessTimingFromBootstrap(data.harness === true, data.harnessTiming);
-  await observePairedComputerBootstrap(HOME_BACKEND, data.backendId, data.routes);
+  await observePairedComputerBootstrap(HOME_BACKEND, data.backendId, data.routes, binding.stillBound);
+  binding.assertStillBound();
   data.remote = data.remote === true;
   // Locality is this page's half of the capability answer: a page served
   // over loopback IS the owner's screen, and a page served over the
@@ -383,8 +484,13 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   // latch below, which reads it at arm time.
   setHostWindowFromBootstrap(data.hostWindow === true);
   setPageGrantsFromBootstrap(data.remote);
+  if (data.remote && Array.isArray(data.sessionScopes)) {
+    setCarriedSessionScopes(HOME_BACKEND, data.sessionScopes);
+  } else {
+    clearCarriedSessionScopes(HOME_BACKEND);
+  }
   setHarnessPageMarkerFromBootstrap(data.pageMarker);
-  setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true);
+  setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true, HOME_BACKEND);
   // The harness bridge registers its page synchronously when this latch
   // flips. Publish the marker first so that first-load registration cannot
   // race with the waiter callback.
@@ -532,26 +638,40 @@ export function validateWsUrl(
 // that never answers fails its first connect onto the reconnect ladder
 // instead of reading as starting forever. The native shell bounds its own
 // route attempts.
-setBackendManifestFetcher(async (descriptor) => {
+setBackendManifestFetcher(async (descriptor, isCurrent, opts) => {
   const remote = originPartsOf(descriptor.bootstrapUrl);
   const path = new URL(descriptor.bootstrapUrl, window.location.href).pathname;
+  const requestUrl = opts?.probe && remote === null
+    ? `${descriptor.bootstrapUrl}${descriptor.bootstrapUrl.includes('?') ? '&' : '?'}probe=1`
+    : descriptor.bootstrapUrl;
   const signal = isNativeShell() ? undefined : AbortSignal.timeout(BACKEND_MANIFEST_TIMEOUT_MS);
+  const binding = captureManifestBinding(descriptor.bootstrapUrl, descriptor.id, isCurrent);
   const resp = await fetchAuthenticatedManifest(
-    descriptor.bootstrapUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal,
+    requestUrl, path, credentialsForUrl(descriptor.bootstrapUrl), descriptor.id, signal, binding,
   );
   const data = (await resp.json()) as Partial<Bootstrap>;
+  binding.assertStillBound();
   const wsUrl = typeof data.wsUrl === 'string' ? data.wsUrl : descriptor.wsUrl;
   if (descriptor.backendId && data.backendId !== descriptor.backendId) {
     throw new Error('This address belongs to a different computer. Pair with that computer before connecting.');
   }
   validateWsUrl(wsUrl, originPartsOf(computerResponseURL(resp, descriptor.bootstrapUrl)) ?? remote ?? homeOriginParts());
-  await observePairedComputerBootstrap(descriptor.id, data.backendId, data.routes);
+  await observePairedComputerBootstrap(descriptor.id, data.backendId, data.routes, binding.stillBound);
+  binding.assertStillBound();
   setBackendIdentityFromBootstrap(
     data.backendId,
     data.replicaGeneration,
     data.backendName ?? descriptor.name,
     descriptor.id,
   );
-  setCarriedSessionScopes(descriptor.id, data.sessionScopes);
+  if (Array.isArray(data.sessionScopes)) {
+    setCarriedSessionScopes(descriptor.id, data.sessionScopes);
+  } else {
+    clearCarriedSessionScopes(descriptor.id);
+  }
+  // Carried desktop manifests omit `passkeysAvailable` because WebAuthn on a
+  // same-origin proxy cannot assert a remote backend's RP ID; record each
+  // attached backend's offer independently without overwriting HOME_BACKEND.
+  setPasskeysAvailableFromBootstrap(data.passkeysAvailable === true, descriptor.id);
   return { ...data, wsUrl };
 });

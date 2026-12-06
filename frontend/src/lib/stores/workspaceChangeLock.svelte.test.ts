@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 import { render, waitFor } from '@testing-library/svelte';
@@ -62,23 +63,18 @@ function busyWithTurn(threadId = 'thread-sibling'): Activity {
   };
 }
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Test',
-    provider: 'claude',
     workspacePath: WORKSPACE,
     projectPath: WORKSPACE,
-    mode: 'chat',
     model: 'm',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
-async function buildPane(thread: Thread = makeThread()): Promise<ThreadPane> {
+async function buildPane(thread: Thread = makeFixtureThread()): Promise<ThreadPane> {
   setBindingMock('SwitchThread', async () => {});
   const pane = createThreadPane();
   await pane.switchThread(thread);
@@ -137,7 +133,7 @@ describe('createWorkspaceChangeLockState', () => {
       // this pane has never mounted and cannot name.
       return busyWithTasks(2);
     });
-    const paneA = await buildPane(makeThread({ id: 'thread-a' }));
+    const paneA = await buildPane(makeFixtureThread({ id: 'thread-a' }));
 
     const { getByTestId } = render(Harness, { props: { pane: paneA } });
     const state = getByTestId('workspace-change-lock');
@@ -155,7 +151,7 @@ describe('createWorkspaceChangeLockState', () => {
 
   it('locks a pane when a SIBLING thread in the same workspace has an open turn', async () => {
     setBindingMock('GetWorkspaceActivity', async () => busyWithTurn());
-    const pane = await buildPane(makeThread({ id: 'thread-a' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a' }));
 
     const { getByTestId } = render(Harness, { props: { pane } });
     const state = getByTestId('workspace-change-lock');
@@ -174,7 +170,7 @@ describe('createWorkspaceChangeLockState', () => {
   // env picker was greyed out on every idle thread while any one responded.
   it('leaves the THREAD view unlocked when only a sibling is busy', async () => {
     setBindingMock('GetWorkspaceActivity', async () => busyWithTurn('thread-sibling'));
-    const pane = await buildPane(makeThread({ id: 'thread-a' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a' }));
 
     const { getByTestId } = render(Harness, { props: { pane } });
     const state = getByTestId('workspace-change-lock');
@@ -188,7 +184,7 @@ describe('createWorkspaceChangeLockState', () => {
 
   it('locks the THREAD view when this thread\'s own background tasks are running', async () => {
     setBindingMock('GetWorkspaceActivity', async () => busyWithTasks(1, 'thread-a'));
-    const pane = await buildPane(makeThread({ id: 'thread-a' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a' }));
 
     const { getByTestId } = render(Harness, { props: { pane } });
     const state = getByTestId('workspace-change-lock');
@@ -217,7 +213,7 @@ describe('createWorkspaceChangeLockState', () => {
     setBindingMock('RunThreadShellCommand', () => new Promise((resolve) => {
       finish = () => resolve({ threadId: 'thread-a', runId: 'r', command: 'sleep 5', state: 'sent' });
     }));
-    const pane = await buildPane(makeThread({ id: 'thread-a' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a' }));
     const { getByTestId } = render(Harness, { props: { pane } });
     const state = getByTestId('workspace-change-lock');
     await waitFor(() => expect(state).toHaveAttribute('data-thread-locked', 'false'));
@@ -344,8 +340,8 @@ describe('createWorkspaceChangeLockState', () => {
 
   it('shares ONE entry between two PANES on the same workspace', async () => {
     setBindingMock('GetWorkspaceActivity', async () => idle());
-    const paneA = await buildPane(makeThread({ id: 'thread-a' }));
-    const paneB = await buildPane(makeThread({ id: 'thread-b' }));
+    const paneA = await buildPane(makeFixtureThread({ id: 'thread-a' }));
+    const paneB = await buildPane(makeFixtureThread({ id: 'thread-b' }));
 
     render(Harness, { props: { pane: paneA } });
     render(Harness, { props: { pane: paneB } });
@@ -598,7 +594,7 @@ describe('createWorkspaceChangeLockState', () => {
     setBindingMock('GetWorkspaceActivity', async (workspacePath: unknown) =>
       workspacePath === OTHER_WORKSPACE ? busyWithTasks() : idle(),
     );
-    const pane = await buildPane(makeThread({ id: 'thread-a' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a' }));
     const { getByTestId } = render(Harness, { props: { pane } });
     const state = getByTestId('workspace-change-lock');
 
@@ -608,7 +604,7 @@ describe('createWorkspaceChangeLockState', () => {
     });
 
     await pane.switchThread(
-      makeThread({ id: 'thread-b', workspacePath: OTHER_WORKSPACE }),
+      makeFixtureThread({ id: 'thread-b', workspacePath: OTHER_WORKSPACE }),
     );
 
     await waitFor(() => {
@@ -620,12 +616,12 @@ describe('createWorkspaceChangeLockState', () => {
 
   it('does NOT re-key when the pane switches to another thread in the SAME workspace', async () => {
     const list = setBindingMock('GetWorkspaceActivity', async () => idle());
-    const pane = await buildPane(makeThread({ id: 'thread-a' }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a' }));
     render(Harness, { props: { pane } });
     await waitFor(() => expect(workspaceChangeLockKeys()).toEqual([WORKSPACE_KEY]));
     expect(list.mock.calls.length).toBe(1);
 
-    await pane.switchThread(makeThread({ id: 'thread-b' }));
+    await pane.switchThread(makeFixtureThread({ id: 'thread-b' }));
 
     await waitFor(() => expect(workspaceChangeLockKeys()).toEqual([WORKSPACE_KEY]));
     // Same directory, same entry: nothing was torn down and re-acquired.
@@ -642,8 +638,8 @@ describe('createWorkspaceChangeLockState', () => {
     noteThread('thread-here', HOME_BACKEND);
     noteThread('thread-there', 'laptop');
 
-    const here = await buildPane(makeThread({ id: 'thread-here' }));
-    const there = await buildPane(makeThread({ id: 'thread-there' }));
+    const here = await buildPane(makeFixtureThread({ id: 'thread-here' }));
+    const there = await buildPane(makeFixtureThread({ id: 'thread-there' }));
     render(Harness, { props: { pane: here } });
     render(Harness, { props: { pane: there } });
 

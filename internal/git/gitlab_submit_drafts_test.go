@@ -3,6 +3,7 @@ package git
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -98,12 +99,7 @@ func (f *gitlabDraftForge) answer(t *testing.T, mr string) func(call forgeAPICal
 func (f *gitlabDraftForge) pendingIDs() []int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ids := make([]int64, 0, len(f.pending))
-	for id := range f.pending {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
+	return slices.Sorted(maps.Keys(f.pending))
 }
 
 // A submit whose k-th of n requests fails removes exactly the drafts it

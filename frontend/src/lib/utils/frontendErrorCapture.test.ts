@@ -3,6 +3,9 @@ import {
   flushFrontendErrors,
   frontendErrorCaptureStateForTest,
   installFrontendErrorCapture,
+  reportFrontendDiagnostic,
+  resetFrontendErrorCaptureForTest,
+  setFrontendDiagnosticObserverForTest,
 } from './frontendErrorCapture';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { copyToClipboard, reportCopyFailure } from './clipboard';
@@ -50,6 +53,18 @@ describe('frontendErrorCapture', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('observes diagnostics without replacing capture and clears the observer on reset', () => {
+    const observer = vi.fn();
+    setFrontendDiagnosticObserverForTest(observer);
+    reportFrontendDiagnostic('first', 'detail');
+    expect(observer).toHaveBeenCalledWith('first', 'detail');
+    expect(frontendErrorCaptureStateForTest().pendingCount).toBe(1);
+    resetFrontendErrorCaptureForTest();
+    reportFrontendDiagnostic('second', 'detail');
+    expect(observer).toHaveBeenCalledTimes(1);
+    expect(frontendErrorCaptureStateForTest().pendingCount).toBe(1);
   });
 
   it('persists caught clipboard failures with write-time state and no copied text', async () => {

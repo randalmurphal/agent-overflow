@@ -105,7 +105,12 @@
 
   // One host answer about the followed link, in the fold's terms.
   function answerOf(status: PairingStatusView): PairingAnswer {
-    const seen = { linkId: status.linkId, number: status.verificationNumber ?? '', label: status.deviceLabel ?? '' };
+    const seen = {
+      linkId: status.linkId,
+      number: status.verificationNumber ?? '',
+      label: status.deviceLabel ?? '',
+      allowsDeviceStepUpEnrollment: status.allowsDeviceStepUpEnrollment === true,
+    };
     switch (status.state) {
       case 'pending': return { phase: 'waiting', ...seen };
       case 'redeemed': return { phase: 'ready', ...seen };
@@ -559,6 +564,13 @@
         {/if}
         Allow it only when the two match.
       </p>
+      {#if link.held.allowsDeviceStepUpEnrollment}
+        <p class="max-w-[36ch] text-[0.71875rem] leading-snug text-fg-hint">
+          Allowing this full-access phone pairing also lets the redeeming device enroll a step-up
+          confirmation key to approve protected changes remotely; this computer trusts the app on
+          that phone to enforce biometric or screen-lock verification.
+        </p>
+      {/if}
     </div>
   {:else if screen === 'done'}
     <div class="flex flex-col items-center gap-2 py-2 text-center">

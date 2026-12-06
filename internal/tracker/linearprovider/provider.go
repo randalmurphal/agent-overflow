@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/linear"
 	"agent-overflow/internal/tracker/trackerapi"
@@ -71,14 +72,7 @@ func (p *Provider) Identity(ctx context.Context) (tracker.User, error) {
 // user is a Linear user as the neutral model names one: the full name,
 // or the display name when there is none.
 func user(u linear.User) tracker.User {
-	return tracker.User{ID: tracker.UserID(u.ID), Name: userName(u.Name, u.DisplayName), Email: u.Email, AvatarURL: u.AvatarURL, Active: u.Active}
-}
-
-func userName(name, displayName string) string {
-	if name != "" {
-		return name
-	}
-	return displayName
+	return tracker.User{ID: tracker.UserID(u.ID), Name: stringsx.FirstNonEmpty(u.Name, u.DisplayName), Email: u.Email, AvatarURL: u.AvatarURL, Active: u.Active}
 }
 
 // Projects are the teams the key can see.

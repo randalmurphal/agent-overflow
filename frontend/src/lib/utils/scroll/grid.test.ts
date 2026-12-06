@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.unmock('./grid');
-import { measureScrollGrid } from './grid';
+import { documentScrollGrid, measureScrollGrid } from './grid';
 
 describe('scroll grid measurement', () => {
   it.each([1, 0.8, 2/3, 0.5, 1/2.625, 1.25, 2])('measures quantum %s under rounding, flooring, and limited readback precision', (quantum) => {
@@ -29,5 +29,55 @@ describe('scroll grid measurement', () => {
   });
   it('fails clearly on an unscrollable calibration surface', () => {
     expect(() => measureScrollGrid(() => 0)).toThrow('could not advance');
+  });
+
+  it('recalibrates documentScrollGrid on visualViewport resize and inline zoom changes without window resize', () => {
+    let quantum = 1;
+    let visualScale = 1;
+    const vvListeners: Array<() => void> = [];
+    const origScrollTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+    let probeTop = 0;
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+      configurable: true,
+      get: () => probeTop,
+      set: (v: number) => {
+        probeTop = Math.round(v / quantum) * quantum;
+      },
+    });
+    const fakeVisualViewport = {
+      get scale() {
+        return visualScale;
+      },
+      addEventListener: (_type: string, cb: () => void) => {
+        vvListeners.push(cb);
+      },
+    };
+    const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      get: () => fakeVisualViewport,
+    });
+    try {
+      const g1 = documentScrollGrid(document);
+      expect(g1.quantum).toBeCloseTo(1, 5);
+
+      // Pinch-zoom changes visualViewport.scale and fires visualViewport resize (no window resize).
+      quantum = 0.5;
+      visualScale = 2;
+      for (const cb of vvListeners) cb();
+      const g2 = documentScrollGrid(document);
+      expect(g2.quantum).toBeCloseTo(0.5, 5);
+
+      // Inline CSS zoom change without any resize event invalidates cache immediately.
+      quantum = 0.8;
+      document.documentElement.style.zoom = '1.25';
+      const g3 = documentScrollGrid(document);
+      expect(g3.quantum).toBeCloseTo(0.8, 5);
+    } finally {
+      document.documentElement.style.zoom = '';
+      if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
+      if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
+      else delete (window as unknown as Record<string, unknown>).visualViewport;
+    }
   });
 });

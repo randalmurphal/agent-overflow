@@ -3,6 +3,7 @@ package logging
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -338,7 +339,7 @@ func TestRotateReopensLoggerWhenRenameFails(t *testing.T) {
 			lg := &Logger{file: file, maxBytes: 1, path: path}
 			defer func() { _ = lg.Close() }()
 
-			err = lg.rotate()
+			err = lg.rotate(chmodSensitiveFile)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("rotate error = %v, want one containing %q", err, tc.wantErr)
 			}
@@ -360,5 +361,31 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("mode %s = %o, want %o", path, got, want)
+	}
+}
+
+func TestRotateReportsBackupPermissionFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.log")
+	lg, err := NewLogger(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
+	failure := errors.New("chmod failed")
+	err = lg.rotate(func(name string) error {
+		if name == path+".1" {
+			return failure
+		}
+		return chmodSensitiveFile(name)
+	})
+	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "repair backup permissions") {
+		t.Fatalf("rotate error = %v", err)
+	}
+	if err := lg.Log(LogEntry{Message: "still usable"}); err != nil {
+		t.Fatal(err)
 	}
 }

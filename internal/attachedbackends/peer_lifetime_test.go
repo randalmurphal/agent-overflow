@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -58,7 +59,7 @@ func TestEveryConnectionCheckedOutOfAPairingEndsWithIt(t *testing.T) {
 			// A call that never gets its answer holds one connection.
 			hung := make(chan error, 1)
 			go func() { hung <- m.CallThreadPeer(ctx, p.id, "ThreadToolCall", nil) }()
-			waitFor(t, "the hung call's connection", func() bool { return p.opened.Load() == 1 })
+			waitfor.Until(t, "the hung call's connection", func() bool { return p.opened.Load() == 1 })
 			err := m.HoldThreadPeer(ctx, p.id, func(call PeerCall) error {
 				var held int32
 				if err := call(ctx, "ThreadToolQuery", &held); err != nil {

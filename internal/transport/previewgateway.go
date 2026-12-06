@@ -3,11 +3,12 @@ package transport
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -388,12 +389,7 @@ func parsePreviewSubject(subject string) (sessionID string, port int, ok bool) {
 func (g *PreviewGateway) Ports() []int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	ports := make([]int, 0, len(g.ports))
-	for port := range g.ports {
-		ports = append(ports, port)
-	}
-	sort.Ints(ports)
-	return ports
+	return slices.Sorted(maps.Keys(g.ports))
 }
 
 // Close retires every listener and refuses every later request. The

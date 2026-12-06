@@ -7,7 +7,6 @@ import (
 
 	"agent-overflow/internal/memory"
 	"agent-overflow/internal/store/storetest"
-	"agent-overflow/internal/testutil/providerpath"
 	"agent-overflow/internal/testutil/testparallel"
 	"agent-overflow/internal/wsldistro"
 )
@@ -43,7 +42,7 @@ func TestMain(m *testing.M) {
 	}
 	// The store template and the fixture templates are built in the run's
 	// fixture directory, which storetest.Run owns.
-	code := providerpath.Guard(func() int { return storetest.Run(m) })
+	code := guardProviderPath(func() int { return storetest.Run(m) })
 	if err := removeHome(); err != nil {
 		fmt.Fprintf(os.Stderr, "remove detached test home: %v\n", err)
 		if code == 0 {

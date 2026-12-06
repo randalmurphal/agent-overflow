@@ -2,6 +2,7 @@ package forgefake
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -258,7 +259,7 @@ func ghPRLabelTarget(e *Engine, c *call, v graphQLVars) response {
 // githubLabel resolves a label node id among the GitHub repositories on
 // the request's host.
 func (e *Engine) githubLabel(c *call, id string) (*Repo, *Label) {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -392,7 +393,7 @@ func ghSearchTeams(e *Engine, c *call, v graphQLVars) response {
 	if err := firstErr(err, err1); err != nil {
 		return unhandled("SearchTeams: %v", err)
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		owner, _, _ := strings.Cut(r.Project, "/")
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) || !r.Organization || !strings.EqualFold(owner, org) {

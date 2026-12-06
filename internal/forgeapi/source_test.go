@@ -217,8 +217,10 @@ func TestCLITokenSourceClassifiesFailures(t *testing.T) {
 			return a
 		}(), kind: SetupUnauthenticated},
 		{name: "glab OAuth2 refresh refused", forge: ForgeGitLab, answers: map[string]fakeAnswer{
-			"glab config get is_oauth2 --host gitlab.com": ok("true"),
-			"glab api --hostname gitlab.com version":      exit(1, "glab: 401 Unauthorized (HTTP 401)"),
+			"glab config get is_oauth2 --host gitlab.com":    ok("true"),
+			"glab config get api_host --host gitlab.com":     ok(""),
+			"glab config get api_protocol --host gitlab.com": ok(""),
+			"glab api --hostname gitlab.com version":         exit(1, "glab: 401 Unauthorized (HTTP 401)"),
 		}, kind: SetupUnauthenticated},
 	}
 	for _, tc := range tests {
@@ -357,13 +359,26 @@ func TestCLITokenSourceScopesEnvironmentTokensToSelectedHost(t *testing.T) {
 		}
 
 		t.Setenv("GITLAB_HOST", "")
+		t.Setenv("GITLAB_URI", "")
+		t.Setenv("GL_HOST", "")
 		runner := &fakeRunner{answers: gitlabAnswers("gl.example")}
 		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
 			t.Fatalf("gl.example: %v", err)
 		}
+		tokenCall := func(calls []Process, wantCmd string) Process {
+			t.Helper()
+			for _, c := range calls {
+				if c.Name+" "+strings.Join(c.Args, " ") == wantCmd {
+					return c
+				}
+			}
+			t.Fatalf("missing call %q in %v", wantCmd, calls)
+			return Process{}
+		}
+		c := tokenCall(runner.calls, "glab config get token --host gl.example")
 		for _, want := range []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="} {
-			if !slices.Contains(runner.calls[0].Env, want) {
-				t.Fatalf("gl.example with default GITLAB_HOST env = %v, want %s", runner.calls[0].Env, want)
+			if !slices.Contains(c.Env, want) {
+				t.Fatalf("gl.example with default GITLAB_HOST env = %v, want %s", c.Env, want)
 			}
 		}
 
@@ -372,9 +387,10 @@ func TestCLITokenSourceScopesEnvironmentTokensToSelectedHost(t *testing.T) {
 		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
 			t.Fatalf("matching gl.example: %v", err)
 		}
+		c = tokenCall(runner.calls, "glab config get token --host gl.example")
 		for _, forbidden := range []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="} {
-			if slices.Contains(runner.calls[0].Env, forbidden) {
-				t.Fatalf("matching GITLAB_HOST env = %v, unexpected %s", runner.calls[0].Env, forbidden)
+			if slices.Contains(c.Env, forbidden) {
+				t.Fatalf("matching GITLAB_HOST token-read env = %v, unexpected %s", c.Env, forbidden)
 			}
 		}
 
@@ -382,9 +398,259 @@ func TestCLITokenSourceScopesEnvironmentTokensToSelectedHost(t *testing.T) {
 		if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gitlab.com"); err != nil {
 			t.Fatalf("mismatched gitlab.com: %v", err)
 		}
+		c = tokenCall(runner.calls, "glab config get token --host gitlab.com")
 		for _, want := range []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="} {
-			if !slices.Contains(runner.calls[0].Env, want) {
-				t.Fatalf("gitlab.com when GITLAB_HOST=gl.example env = %v, want %s", runner.calls[0].Env, want)
+			if !slices.Contains(c.Env, want) {
+				t.Fatalf("gitlab.com when GITLAB_HOST=gl.example env = %v, want %s", c.Env, want)
+			}
+		}
+	})
+
+	t.Run("glab honors GITLAB_URI and GL_HOST fallbacks, resolved API endpoints, and fails closed", func(t *testing.T) {
+		glabTokens := []string{"GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN="}
+		ghTokens := []string{"GH_ENTERPRISE_TOKEN=", "GITHUB_ENTERPRISE_TOKEN="}
+		cases := []struct {
+			name         string
+			forge        string
+			targetHost   string
+			targetScheme string
+			ghHost       string
+			gitlabHost   string
+			gitlabURI    string
+			glHost       string
+			wantScrub    []string
+			wantNoScrub  []string
+		}{
+			{
+				name:       "GITLAB_URI targets self-hosted and scrubs gitlab.com to prevent token leak",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.com",
+				gitlabURI:  "https://gitlab.corp.example",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:        "GITLAB_URI preserves tokens for its own self-hosted target",
+				forge:       ForgeGitLab,
+				targetHost:  "gitlab.corp.example",
+				gitlabURI:   "https://gitlab.corp.example",
+				wantNoScrub: glabTokens,
+			},
+			{
+				name:       "GL_HOST targets self-hosted and scrubs gitlab.com to prevent token leak",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.com",
+				glHost:     "https://gitlab.gl.example",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:        "GL_HOST preserves tokens for its own self-hosted target",
+				forge:       ForgeGitLab,
+				targetHost:  "gitlab.gl.example",
+				glHost:      "gitlab.gl.example",
+				wantNoScrub: glabTokens,
+			},
+			{
+				name:       "GITLAB_HOST takes precedence over GITLAB_URI and GL_HOST",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.secondary.example",
+				gitlabHost: "gitlab.primary.example",
+				gitlabURI:  "https://gitlab.secondary.example",
+				glHost:     "gitlab.secondary.example",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:        "GITLAB_HOST strips default https port 443",
+				forge:       ForgeGitLab,
+				targetHost:  "gitlab.corp.example",
+				gitlabHost:  "https://gitlab.corp.example:443/",
+				wantNoScrub: glabTokens,
+			},
+			{
+				name:        "port-qualified :443 target matches port-qualified :443 selector",
+				forge:       ForgeGitLab,
+				targetHost:  "gitlab.corp.example:443",
+				gitlabHost:  "https://gitlab.corp.example:443",
+				wantNoScrub: glabTokens,
+			},
+			{
+				name:       "http:// port 80 selector does not match HTTPS target",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.corp.example",
+				gitlabURI:  "http://gitlab.corp.example:80",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:         "http:// port 80 selector matches explicit http target",
+				forge:        ForgeGitLab,
+				targetHost:   "gitlab.corp.example",
+				targetScheme: "http",
+				gitlabURI:    "http://gitlab.corp.example:80",
+				wantNoScrub:  glabTokens,
+			},
+			{
+				name:         "https:// selector does not match explicit http target",
+				forge:        ForgeGitLab,
+				targetHost:   "gitlab.corp.example",
+				targetScheme: "http",
+				gitlabHost:   "https://gitlab.corp.example:443",
+				wantScrub:    glabTokens,
+			},
+			{
+				name:       "GITLAB_HOST non-default port stays distinct from bare host",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.corp.example",
+				gitlabHost: "https://gitlab.corp.example:8443",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:       "malformed GITLAB_HOST fails closed even for gitlab.com",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.com",
+				gitlabHost: "https://user:pass@gitlab.evil/path",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:       "empty port and bracketed DNS name fail closed",
+				forge:      ForgeGitLab,
+				targetHost: "gitlab.com",
+				gitlabHost: "[gitlab.com]:",
+				wantScrub:  glabTokens,
+			},
+			{
+				name:        "IPv6 literal with default https port matches bare bracketed IPv6",
+				forge:       ForgeGitLab,
+				targetHost:  "[2001:db8::1]",
+				gitlabHost:  "https://[2001:db8::1]:443",
+				wantNoScrub: glabTokens,
+			},
+			{
+				name:        "GH_HOST strips default https port 443",
+				forge:       ForgeGitHub,
+				targetHost:  "ghes.corp",
+				ghHost:      "ghes.corp:443",
+				wantNoScrub: ghTokens,
+			},
+			{
+				name:        "GH_HOST with https URL and port 443 matches port-qualified target",
+				forge:       ForgeGitHub,
+				targetHost:  "ghes.corp:443",
+				ghHost:      "https://GHES.CORP:443/",
+				wantNoScrub: ghTokens,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("GH_HOST", tc.ghHost)
+				t.Setenv("GITLAB_HOST", tc.gitlabHost)
+				t.Setenv("GITLAB_URI", tc.gitlabURI)
+				t.Setenv("GL_HOST", tc.glHost)
+				env := handoffEnvFor(tc.forge, tc.targetHost, tc.targetScheme)
+				for _, want := range tc.wantScrub {
+					if !slices.Contains(env, want) {
+						t.Fatalf("handoffEnvFor(%s, %s, %s) = %v, want %s scrubbed", tc.forge, tc.targetHost, tc.targetScheme, env, want)
+					}
+				}
+				for _, forbidden := range tc.wantNoScrub {
+					if slices.Contains(env, forbidden) {
+						t.Fatalf("handoffEnvFor(%s, %s, %s) = %v, unexpected scrub of %s", tc.forge, tc.targetHost, tc.targetScheme, env, forbidden)
+					}
+				}
+			})
+		}
+
+		// End-to-end through CLITokenSource.Token: verify resolved API endpoint
+		// scoping on credential-capable calls (OAuth refresh + token read) across
+		// bare target, :443 target, HTTP endpoint, mismatched protocol/api_host,
+		// and port fallback.
+		assertScrub := func(t *testing.T, calls []Process, cmd string, wantScrubbed bool) {
+			t.Helper()
+			for _, c := range calls {
+				if c.Name+" "+strings.Join(c.Args, " ") != cmd {
+					continue
+				}
+				for _, tok := range glabTokens {
+					has := slices.Contains(c.Env, tok)
+					if wantScrubbed && !has {
+						t.Fatalf("%s env = %v, want %s scrubbed", cmd, c.Env, tok)
+					}
+					if !wantScrubbed && has {
+						t.Fatalf("%s env = %v, unexpected scrub of %s", cmd, c.Env, tok)
+					}
+				}
+				return
+			}
+			t.Fatalf("missing call %q", cmd)
+		}
+
+		// 1. Matching HTTP endpoint via api_protocol=http + GL_HOST=http://gl.example:80.
+		t.Run("end-to-end matching HTTP endpoint preserves env token on refresh and token read", func(t *testing.T) {
+			t.Setenv("GITLAB_HOST", "")
+			t.Setenv("GITLAB_URI", "")
+			t.Setenv("GL_HOST", "http://gl.example:80")
+			answers := gitlabConfig("true", "", "http", "tok")
+			answers["glab api --hostname gl.example version"] = ok(`{"version":"17"}`)
+			runner := &fakeRunner{answers: answers}
+			if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
+				t.Fatalf("Token: %v", err)
+			}
+			assertScrub(t, runner.calls, "glab config get is_oauth2 --host gl.example", true)
+			assertScrub(t, runner.calls, "glab api --hostname gl.example version", false)
+			assertScrub(t, runner.calls, "glab config get token --host gl.example", false)
+		})
+
+		// 1b. Bare GITLAB_HOST=gl.example with api_protocol=http preserves env tokens
+		// on both OAuth refresh and token read (preserving compatibility for scheme-less selectors).
+		t.Run("end-to-end bare selector preserves env token for HTTP login", func(t *testing.T) {
+			t.Setenv("GITLAB_HOST", "gl.example")
+			t.Setenv("GITLAB_URI", "")
+			t.Setenv("GL_HOST", "")
+			answers := gitlabConfig("true", "", "http", "tok")
+			answers["glab api --hostname gl.example version"] = ok(`{"version":"17"}`)
+			runner := &fakeRunner{answers: answers}
+			if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
+				t.Fatalf("Token: %v", err)
+			}
+			assertScrub(t, runner.calls, "glab api --hostname gl.example version", false)
+			assertScrub(t, runner.calls, "glab config get token --host gl.example", false)
+		})
+
+		// 2. HTTPS selector scrubs when login's api_protocol is http or api_host differs.
+		t.Run("end-to-end mismatched protocol or api_host scrubs env tokens", func(t *testing.T) {
+			t.Setenv("GITLAB_HOST", "https://gl.example:443")
+			t.Setenv("GITLAB_URI", "")
+			t.Setenv("GL_HOST", "")
+			answers := gitlabConfig("true", "other.example:8443", "https", "tok")
+			answers["glab api --hostname gl.example version"] = ok(`{"version":"17"}`)
+			runner := &fakeRunner{answers: answers}
+			if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example"); err != nil {
+				t.Fatalf("Token: %v", err)
+			}
+			assertScrub(t, runner.calls, "glab api --hostname gl.example version", true)
+			assertScrub(t, runner.calls, "glab config get token --host gl.example", true)
+		})
+
+		// 3. Port fallback: target gl.example:8443 falls back to bare login gl.example
+		// whose api_host is gl.example:8443; env selector for :8443 is preserved.
+		t.Run("end-to-end port fallback scopes by resolved api_host", func(t *testing.T) {
+			t.Setenv("GITLAB_HOST", "https://gl.example:8443")
+			t.Setenv("GITLAB_URI", "")
+			t.Setenv("GL_HOST", "")
+			answers := gitlabConfig("", "gl.example:8443", "https", "tok")
+			for _, key := range []string{"is_oauth2", "api_host", "api_protocol", "ca_cert", "client_cert", "client_key", "proxy", "skip_tls_verify", "token"} {
+				answers["glab config get "+key+" --host gl.example:8443"] = ok("\n")
+			}
+			answers["glab auth status --hostname gl.example:8443 -t"] = exit(1, "x gl.example:8443 has not been authenticated with glab")
+			runner := &fakeRunner{answers: answers}
+			if _, _, err := (CLITokenSource{Run: runner.run}).Token(t.Context(), ForgeGitLab, "gl.example:8443"); err != nil {
+				t.Fatalf("Token: %v", err)
+			}
+			assertScrub(t, runner.calls, "glab config get token --host gl.example", false)
+		})
+
+		// Validate malformed bracketed DNS and trailing-colon ports directly.
+		for _, bad := range []string{"gitlab.com:", "[::1]:", "[gitlab.com]", "[127.0.0.1]"} {
+			if got, ok := NormalizeHostAuthority(bad, true); ok {
+				t.Errorf("NormalizeHostAuthority(%q) = %q, want rejected", bad, got)
 			}
 		}
 	})

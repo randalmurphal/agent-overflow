@@ -28,7 +28,6 @@
 // before it asks. Any other failure is a
 // failure, never a refusal (trackerReadGate).
 
-import { SvelteMap } from 'svelte/reactivity';
 import {
   AddTrackerConnection,
   EditTrackerKeyFile,
@@ -42,13 +41,14 @@ import {
   type NewTrackerConnection,
   type TrackerConnection,
 } from './bindings';
-import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { attachedBackends, onBackendsChanged, withBackendTarget } from '../transport/backends';
+import type { BackendKey } from '../transport/backendKey';
+import { withBackendTarget } from '../transport/backends';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { isScopeRefusal } from '../transport/scopeRefusal';
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { readTrackerProjectBoardsOf } from './trackerProjectBoards.svelte';
 import { trackerBoardListsChanged } from './trackerBoardEvents';
+import { createTrackerHolds } from './trackerHolds.svelte';
 
 class HeldConnections {
   list = $state<TrackerConnection[]>([]);
@@ -58,8 +58,8 @@ class HeldConnections {
   error = $state<unknown>(null);
   /** What the computer last answered (`none` before it answered). */
   answer = $state<TrackerReadAnswer>('none');
-  holders = 0;
-  dropped = false;
+  /** Released or detached: nothing it started may land or ask again. */
+  private dropped = false;
   private running: Promise<void> | null = null;
   private owed: Promise<void> | null = null;
 
@@ -122,6 +122,10 @@ class HeldConnections {
     return this.read();
   }
 
+  drop(): void {
+    this.dropped = true;
+  }
+
   private settle(list: TrackerConnection[], answer: TrackerReadAnswer): void {
     this.list = list;
     this.answer = answer;
@@ -129,8 +133,6 @@ class HeldConnections {
     this.loaded = true;
   }
 }
-
-const held = new SvelteMap<BackendKey, HeldConnections>();
 
 // The key file is edited outside the app, which sends no event, so coming
 // back to the window reads every held list again. Listening only while a
@@ -142,27 +144,22 @@ function readHeldOnReturn(): void {
   }
 }
 
-let listening = false;
-
-function syncReturnListener(): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const want = held.size > 0;
-  if (want === listening) return;
-  listening = want;
-  if (want) {
-    window.addEventListener('focus', readHeldOnReturn);
-    document.addEventListener('visibilitychange', readHeldOnReturn);
-  } else {
+function listenForReturn(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  window.addEventListener('focus', readHeldOnReturn);
+  document.addEventListener('visibilitychange', readHeldOnReturn);
+  return () => {
     window.removeEventListener('focus', readHeldOnReturn);
     document.removeEventListener('visibilitychange', readHeldOnReturn);
-  }
+  };
 }
 
-function drop(backend: BackendKey, entry: HeldConnections): void {
-  entry.dropped = true;
-  held.delete(backend);
-  syncReturnListener();
-}
+// A computer's list goes when it is detached; the window's return is
+// listened for while any list is held.
+const held = createTrackerHolds<BackendKey, HeldConnections>({
+  computerOf: (entry) => entry.backend,
+  whileAnyHeld: listenForReturn,
+});
 
 /** What a computer answered when asked for its connections. */
 export type TrackerReadAnswer = 'none' | 'list' | 'older' | 'refused';
@@ -196,22 +193,7 @@ export function trackerReadGate(view: TrackerConnectionsView): 'older' | 'refuse
  * mounts.
  */
 export function acquireTrackerConnections(backend: BackendKey): () => void {
-  let entry = held.get(backend);
-  if (!entry) {
-    entry = new HeldConnections(backend);
-    held.set(backend, entry);
-    syncReturnListener();
-  }
-  entry.holders++;
-  if (entry.holders === 1) void entry.read();
-  const mine = entry;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    mine.holders--;
-    if (mine.holders === 0 && held.get(backend) === mine) drop(backend, mine);
-  };
+  return held.hold(backend, () => new HeldConnections(backend)).release;
 }
 
 /** `backend`'s connections as last read; nothing while none is held. Reactive. */
@@ -290,15 +272,6 @@ onBackendStatusChange((backend, status) => {
   if (status.status === 'connected') void held.get(backend)?.reconnected();
 });
 
-// A computer detached: its list goes with it.
-onBackendsChanged(() => {
-  const live = new Set<BackendKey>(attachedBackends().map((entry) => entry.id));
-  live.add(HOME_BACKEND);
-  for (const [backend, entry] of held) {
-    if (!live.has(backend)) drop(backend, entry);
-  }
-});
-
 export function resetTrackerConnectionsForTest(): void {
-  for (const [backend, entry] of held) drop(backend, entry);
+  held.clear();
 }

@@ -7,15 +7,8 @@ contracts. [Change guide](how-to.md) routes common cross-area tasks, and
 
 ## Code organization
 
-| Kind | Target | Ceiling |
-|---|---|---|
-| Go source file | 500 lines | 800 lines |
-| Svelte component | 300 lines | 500 lines |
-| Function or method | 80 lines | 150 lines |
-
-When approaching a target, look for cohesive responsibilities to extract.
-Do not split by line count into forwarding wrappers or fragment one operation
-across unrelated files. Keep the owner, callers and tests aligned after a split.
+Split code by cohesive ownership, separating pure math where useful and deleting
+unneeded machinery. Keep the owner, callers and tests aligned after a split.
 
 Use names that describe actual effects. A `parse` or `build` helper should
 not hide I/O; a persistence operation should make its write visible in the
@@ -62,8 +55,8 @@ reads) writes it with `mockexec.WriteFile` or `mockexec.CopyFile`, which
 replace what is at the path and hold process starts off while the new file is
 open for writing (`procutil.InstallExecutable`, `CopyExecutable`): a child a parallel test forks
 then keeps the file busy, and running it fails with "text file busy".
-`TestEveryTestExecutableIsWrittenWithForksHeldOff` fails any other write of an
-executable in test code.
+`internal/treecheck`'s `EveryTestExecutableIsWrittenWithForksHeldOff` fails
+any other write of an executable in test code.
 
 Use temporary roots and explicit fixtures. Tests must not depend on shared
 machine state. Session-capable fixtures follow

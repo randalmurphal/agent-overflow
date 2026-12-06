@@ -16,7 +16,7 @@ import { trackerBoardChoice } from '../../test/helpers/trackerConnections';
 import { answerAsV0019 } from '../../test/helpers/olderComputer';
 import { __resetBackendsForTest, getPinnedBackend } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { setCarriedSessionScopes } from '../transport/scopes';
+import { __resetScopesForTest, setCarriedSessionScopes, setPageGrantsFromBootstrap } from '../transport/scopes';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
 import type { TrackerBoardChoice, TrackerProjectBoard } from './bindings';
@@ -24,6 +24,10 @@ import type { TrackerBoardChoice, TrackerProjectBoard } from './bindings';
 const a = trackerBoardChoice({ board: '1', name: 'WEB board', opens_first: true });
 const b = trackerBoardChoice({ board: '2', name: 'Ops board', tracker_project: 'OPS' });
 const c = trackerBoardChoice({ connection: 'lin-1', connection_kind: 'linear', board: 'team-1', name: 'Team', tracker_project: 'ENG' });
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+};
 
 const ids = (list: readonly { board: string; opens_first?: boolean }[]): string[] =>
   list.map((x) => `${x.board}${x.opens_first ? '*' : ''}`);
@@ -87,6 +91,61 @@ describe('a held project board list', () => {
     release();
     expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(false);
     await expect(saveTrackerProjectBoards(HOME_BACKEND, 'p1', () => [])).rejects.toThrow('not open any more');
+  });
+
+  it('shares one read between two holders, and one holder’s second release leaves the other’s hold', async () => {
+    const read = setBindingMock('ProjectTrackerBoards', async () => [a]);
+    const first = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    const second = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true));
+    expect(read).toHaveBeenCalledTimes(1);
+    first();
+    first();
+    expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true);
+    second();
+    expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(false);
+  });
+
+  it('lands no read answered after the last release, neither on the old hold nor on the next', async () => {
+    const late = deferred<TrackerBoardChoice[]>();
+    const answers = [late.promise, Promise.resolve([b])];
+    const read = setBindingMock('ProjectTrackerBoards', () => answers.shift()!);
+    const release = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const old = trackerProjectBoardsOf(HOME_BACKEND, 'p1');
+    release();
+    const again = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true));
+    late.resolve([a]);
+    await flush();
+    expect(ids(trackerProjectBoardsOf(HOME_BACKEND, 'p1').list)).toEqual(['2']);
+    expect(old).toMatchObject({ loaded: false, current: false, list: [] });
+    again();
+  });
+
+  it('asks nothing for a hold released before the page’s grants resolved', async () => {
+    __resetScopesForTest();
+    const read = setBindingMock('ProjectTrackerBoards', async () => [a]);
+    const release = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    release();
+    setPageGrantsFromBootstrap(false);
+    await flush();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing again when a save fails after its last release', async () => {
+    const read = setBindingMock('ProjectTrackerBoards', async () => [a]);
+    const release = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true));
+    const failure = new Error('the connection closed');
+    let fail!: () => void;
+    setBindingMock('SetProjectTrackerBoards', () => new Promise((_, reject) => { fail = () => reject(failure); }));
+    const save = saveTrackerProjectBoards(HOME_BACKEND, 'p1', (list) => withBoardRemoved(list, 0));
+    release();
+    fail();
+    await expect(save).rejects.toBe(failure);
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a second save while one runs, and a read that started before a save never lands over it', async () => {
@@ -247,5 +306,30 @@ describe('a held project board list', () => {
 
     __resetBackendsForTest();
     expect(trackerProjectBoardsOf('laptop', 'p9').loaded).toBe(false);
+  });
+  it('keeps the home computer’s lists when another is detached, and a hold taken after it is staged again reads afresh', async () => {
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID });
+    setCarriedSessionScopes('laptop', ['tracker:read']);
+    const read = setBindingMock('ProjectTrackerBoards', async () => [c]);
+    const home = acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
+    const old = acquireTrackerProjectBoards('laptop', 'p9');
+    await vi.waitFor(() => expect(trackerProjectBoardsOf('laptop', 'p9').loaded).toBe(true));
+    await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true));
+
+    __resetBackendsForTest();
+    expect(trackerProjectBoardsOf('laptop', 'p9').loaded).toBe(false);
+    expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true);
+
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID });
+    setCarriedSessionScopes('laptop', ['tracker:read']);
+    const again = acquireTrackerProjectBoards('laptop', 'p9');
+    await vi.waitFor(() => expect(trackerProjectBoardsOf('laptop', 'p9').loaded).toBe(true));
+    expect(read).toHaveBeenCalledTimes(3);
+    // The hold the detach dropped releases nothing of its successor.
+    old();
+    expect(trackerProjectBoardsOf('laptop', 'p9').loaded).toBe(true);
+    again();
+    expect(trackerProjectBoardsOf('laptop', 'p9').loaded).toBe(false);
+    home();
   });
 });

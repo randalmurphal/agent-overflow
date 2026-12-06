@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // ReportKind is the kind of a report (usermessage.Report), the OriginWake
@@ -192,7 +194,7 @@ func (w *OriginWake) descriptor() *ReportDescriptor {
 	}
 	described := ReportDescriptor{
 		Category: kind.category, Label: kind.label, Title: kind.title, Opens: w.ThreadID,
-		Sender: firstNonEmpty(w.Label, kind.title), Badge: kind.badge, Body: ReportBodyText,
+		Sender: stringsx.FirstNonEmpty(w.Label, kind.title), Badge: kind.badge, Body: ReportBodyText,
 	}
 	if kind.sender != nil {
 		described.Sender = kind.sender(*w)

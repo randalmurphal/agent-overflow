@@ -1,7 +1,9 @@
 package app
 
 import (
-	"sort"
+	"maps"
+	"slices"
+
 	"testing"
 
 	"agent-overflow/internal/identity"
@@ -47,12 +49,12 @@ func TestScopeVocabularyMatchesIdentity(t *testing.T) {
 		want[string(scope)] = true
 	}
 
-	for _, name := range sortedKeys(want) {
+	for _, name := range slices.Sorted(maps.Keys(want)) {
 		if !declared[name] {
 			t.Errorf("identity declares scope %q and transport does not: a grant no annotation can name", name)
 		}
 	}
-	for _, name := range sortedKeys(declared) {
+	for _, name := range slices.Sorted(maps.Keys(declared)) {
 		if !want[name] {
 			t.Errorf("transport declares scope %q and identity does not: an annotation no session can be granted", name)
 		}
@@ -102,13 +104,4 @@ func TestObserveScopesAreTheObserveTier(t *testing.T) {
 			t.Errorf("%q is observe-tier and a view-only device is not granted it", scope)
 		}
 	}
-}
-
-func sortedKeys(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for name := range set {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }

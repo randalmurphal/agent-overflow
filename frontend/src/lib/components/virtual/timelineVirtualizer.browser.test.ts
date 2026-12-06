@@ -16,7 +16,7 @@ import type {
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { captureResizeObserverLoopErrors } from '../../../test/helpers/resizeObserverLoopErrors';
 import { recordScrollEventObservation } from '../../utils/scroll/eventObservation';
-import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController, type ScrollShiftMark } from '../../utils/scroll/index.svelte';
 import {
   frontendErrorCaptureStateForTest,
   resetFrontendErrorCaptureForTest,
@@ -55,12 +55,22 @@ function mountHarness(
     bufferSize: number;
     renderAll: boolean;
     headerSize: number;
+    footerSize: number;
     footerPx: number;
     intrinsicViewportMaxHeight: string;
     estimate: RowEstimate;
     onscroll: (offset: number) => void;
     onscrollend: () => void;
-    onCompensation: (compensation: EngineCompensation) => void;
+    onCompensation: (
+      compensation: EngineCompensation,
+      preTop?: number | null,
+      clampMark?: ScrollShiftMark | null,
+    ) => void;
+    applyScrollTarget: (top: number) => void;
+    knownScrollTop: () => number | null;
+    liveScrollTopForMutation: () => number | null;
+    captureShiftMark: () => ScrollShiftMark;
+    readerInputRevision: () => number;
     onContentGeometry: (sample: ContentGeometrySample) => void;
     trackReadingAnchor: () => boolean;
     forwardWriteReadback: boolean;
@@ -2151,5 +2161,194 @@ describe('handle reads across a data change the virtualizer has not rendered', (
     await raf();
     expect(scrollEl.isConnected).toBe(true);
     expect(frontendErrorCaptureStateForTest().distinctSignatures).toBe(1);
+  });
+});
+
+describe('controller-backed virtualizer contracts', () => {
+  it('classifies a row resize against liveScrollTopForMutation when native scroll outruns cached knownTop', async () => {
+    const compensations: EngineCompensation[] = [];
+    let staleKnownTop = 0;
+    let liveScrollTop: number | null = null;
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(30),
+      bufferSize: 1200,
+      onCompensation: (c) => {
+        compensations.push(c);
+        scrollEl.scrollTop = c.target;
+      },
+      knownScrollTop: () => staleKnownTop,
+      liveScrollTopForMutation: () => liveScrollTop ?? scrollEl.scrollTop,
+    });
+    await waitForStableGeometry(scrollEl, 'mount');
+
+    // Park at row 5 (offset 500) so row 8 (800..900) is initially inside the viewport.
+    scrollEl.scrollTop = 500;
+    staleKnownTop = 500;
+    await waitForStableGeometry(scrollEl, 'park at 500');
+    compensations.length = 0;
+
+    // Simulate compositor native scrolling having moved to 1100 (past row 8) BEFORE its
+    // scroll event has been delivered: knownScrollTop is still 500, but liveScrollTopForMutation
+    // sees live DOM 1100.
+    liveScrollTop = 1100;
+    harness.resizeRow('row-8', ROW_PX + 120);
+    await waitForStableGeometry(scrollEl, 'resize while native scroll ahead');
+
+    // Because row 8 (800..900) is ABOVE live offset 1100, the engine must emit a +120
+    // compensation (had it read stale knownTop 500, row 8 would be classified below!).
+    expect(compensations.some((c) => c.kind === 'remeasure-above' && c.delta === 120)).toBe(true);
+  });
+
+  it('preserves a queued head-splice compensation across follow writes, while place writes drop it', async () => {
+    const compensations: EngineCompensation[] = [];
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      onCompensation: (c) => {
+        compensations.push(c);
+        scrollEl.scrollTop = c.target;
+      },
+    });
+    await waitForStableGeometry(scrollEl, 'mount');
+    scrollEl.scrollTop = 500;
+    await waitForStableGeometry(scrollEl, 'scroll to 500');
+    const handle = harness.handle()!;
+    compensations.length = 0;
+
+    // 1. Prepend a row and force reconcile() before Svelte's post-flush $effect runs,
+    //    then report an incremental 'follow' write (e.g. a spring tick). The queued
+    //    head-splice compensation must NOT be dropped.
+    harness.setRows([
+      { id: 'prep-follow', heightPx: ROW_PX, label: 'Prepended' },
+      ...harness.getRows(),
+    ]);
+    // Trigger reconcile synchronously before the post-flush $effect runs.
+    void handle.getTotalSize();
+    handle.noteScrollTopWritten(510, 'follow');
+    await waitForStableGeometry(scrollEl, 'follow preserves pending compensation');
+    expect(compensations.some((c) => c.kind === 'head-splice' && c.delta === ROW_PX)).toBe(true);
+
+    // 2. Repeat with a 'place' write (explicit navigation/restore): the queued
+    //    head-splice compensation MUST be dropped so it does not pull the placement back.
+    compensations.length = 0;
+    harness.setRows([
+      { id: 'prep-place', heightPx: ROW_PX, label: 'Prepended 2' },
+      ...harness.getRows(),
+    ]);
+    void handle.getTotalSize();
+    handle.noteScrollTopWritten(200, 'place');
+    await waitForStableGeometry(scrollEl, 'place drops pending compensation');
+    expect(compensations).toEqual([]);
+  });
+
+  it('cancels an in-flight scrollToIndex convergence immediately when readerInputRevision bumps without scroll movement', async () => {
+    let inputRev = 0;
+    const writes: number[] = [];
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(60),
+      estimate: { at: () => ROW_PX },
+      readerInputRevision: () => inputRev,
+      applyScrollTarget: (top) => {
+        writes.push(top);
+        scrollEl.scrollTop = top;
+        harness.handle()?.noteScrollTopWritten(scrollEl.scrollTop, 'place');
+      },
+    });
+    await waitForStableGeometry(scrollEl, 'mount');
+    const handle = harness.handle()!;
+
+    // Start an index scroll to row 30 (lands at 3000, stays pending for settle frames).
+    handle.scrollToIndex(30, { align: 'start' });
+    await raf();
+    const writesBeforeInput = writes.length;
+    expect(writesBeforeInput).toBeGreaterThan(0);
+
+    // Reader emits an attributed input (e.g. wheel/key at an edge or before DOM moves):
+    // scrollTop has NOT changed at all, only readerInputRevision bumped.
+    inputRev += 1;
+
+    // A row above row 30 grows by 300px while the settle window is still open.
+    // Without the readerInputRevision guard, index-scroll convergence would re-write scrollTop
+    // to chase row 30 down by 300px.
+    harness.resizeRow('row-28', ROW_PX + 300);
+    await waitForStableGeometry(scrollEl, 'post-input resize');
+
+    expect(writes.length).toBe(writesBeforeInput);
+  });
+
+  it('includes footerSize in ContentGeometrySample height, getTotalSize, and scrollHeight and updates when toggled', async () => {
+    const samples: ContentGeometrySample[] = [];
+    const { harness, scrollEl } = mountHarness({
+      initialRows: makeRows(20),
+      estimate: { at: () => ROW_PX },
+      footerSize: 72,
+      onContentGeometry: (sample) => samples.push(sample),
+    });
+    await waitForStableGeometry(scrollEl, 'mount with footer');
+    const handle = harness.handle()!;
+
+    const expectedWithFooter = 20 * ROW_PX + 72;
+    expect(handle.getTotalSize()).toBe(expectedWithFooter);
+    expect(scrollEl.scrollHeight).toBe(expectedWithFooter);
+    expect(samples.at(-1)?.height).toBe(expectedWithFooter);
+    expect(scrollEl.querySelector('[data-virtual-footer]')).not.toBeNull();
+
+    // Toggling footerSize to 0 removes the footer and delivers updated height immediately.
+    harness.setFooterSize(0);
+    await waitForStableGeometry(scrollEl, 'footer hidden');
+
+    const expectedWithoutFooter = 20 * ROW_PX;
+    expect(handle.getTotalSize()).toBe(expectedWithoutFooter);
+    expect(scrollEl.scrollHeight).toBe(expectedWithoutFooter);
+    expect(samples.at(-1)?.height).toBe(expectedWithoutFooter);
+    expect(scrollEl.querySelector('[data-virtual-footer]')).toBeNull();
+  });
+
+  it('answers getScrollOffset from knownScrollTop after a silent ledger resync while preserving fresher live-synced mirror', async () => {
+    let ledgerKnown: number | null = 900;
+    let liveTop = 900;
+    const { harness: controlled, scrollEl: controlledEl } = mountHarness({
+      initialRows: makeRows(40),
+      estimate: { at: () => ROW_PX },
+      knownScrollTop: () => ledgerKnown,
+      liveScrollTopForMutation: () => liveTop,
+    });
+    await waitForStableGeometry(controlledEl, 'controlled mount');
+    const controlledHandle = controlled.handle()!;
+
+    controlledEl.scrollTop = 900;
+    controlledHandle.noteScrollTopWritten(900, 'place');
+    await waitForStableGeometry(controlledEl, 'scroll to 900');
+    expect(controlledHandle.getScrollOffset()).toBe(900);
+
+    // Silent ledger resync (e.g. retireUnacked at quiescence) without a scroll event or write callback.
+    ledgerKnown = 640;
+    expect(controlledHandle.getScrollOffset()).toBe(640);
+
+    // If syncLiveScrollBeforeMutation advances the internal mirror ahead of a stale
+    // ledger offset (unobserved scroll followed by a below-viewport resize on mounted row-14),
+    // getScrollOffset() keeps returning the fresher mirror until the ledger moves.
+    liveTop = 420;
+    controlled.resizeRow('row-14', ROW_PX + 40);
+    await waitForStableGeometry(controlledEl, 'below-viewport resize ahead of scroll event');
+    expect(controlledHandle.getScrollOffset()).toBe(420);
+    // Once the ledger updates to a new value (e.g. retireUnacked or observe), ledger wins again.
+    ledgerKnown = 410;
+    expect(controlledHandle.getScrollOffset()).toBe(410);
+
+    // When knownScrollTop returns null (unseeded/detached), fall back to the mirror.
+    ledgerKnown = null;
+    expect(controlledHandle.getScrollOffset()).toBe(420);
+
+    // Uncontrolled virtualizer (no knownScrollTop prop) uses its internal mirror directly.
+    const { harness: uncontrolled, scrollEl: uncontrolledEl } = mountHarness({
+      initialRows: makeRows(40),
+      estimate: { at: () => ROW_PX },
+    });
+    await waitForStableGeometry(uncontrolledEl, 'uncontrolled mount');
+    const uncontrolledHandle = uncontrolled.handle()!;
+    uncontrolledEl.scrollTop = 750;
+    uncontrolledHandle.noteScrollTopWritten(750, 'place');
+    expect(uncontrolledHandle.getScrollOffset()).toBe(750);
   });
 });

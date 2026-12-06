@@ -70,6 +70,7 @@ import {
   storeBackendEndpoint,
 } from './homeEndpoint';
 import { answerChallenge, type PasskeyChallenge } from './passkey';
+import { notifyPairedSessionChanged, onPairedSessionChanged } from './pairedSessionEvents';
 import { renewalLeaseKey, withRenewalLease } from './renewalLease';
 
 // Mirrors internal/transport/authroutes.go. Names, not policy: the
@@ -263,6 +264,15 @@ export function parsePairingFragment(hash: string): PairingPayload | null {
   if (payload.v !== PAIRING_PAYLOAD_VERSION) {
     throw new Error('This pairing link came from a newer version of the app. Update this page and try again.');
   }
+  const rawPurpose: unknown = payload.purpose;
+  if (
+    rawPurpose !== undefined
+    && rawPurpose !== ''
+    && rawPurpose !== 'own-device'
+    && rawPurpose !== 'own-introduction'
+  ) {
+    throw new Error('This pairing link is damaged. Ask for a new one.');
+  }
   if (!payload.token) {
     throw new Error('This pairing link is damaged. Ask for a new one.');
   }
@@ -343,8 +353,33 @@ function readStoredSession(backend: BackendKey = HOME_BACKEND): StoredSession | 
   }
 }
 
+export { onPairedSessionChanged };
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    try {
+      if (event.storageArea !== null && event.storageArea !== window.localStorage) return;
+    } catch {
+      return;
+    }
+    if (event.key === null) {
+      notifyPairedSessionChanged(null);
+      return;
+    }
+    if (event.key === SESSION_STORE_KEY) {
+      notifyPairedSessionChanged(HOME_BACKEND);
+      return;
+    }
+    const prefix = `${SESSION_STORE_KEY}:`;
+    if (event.key.startsWith(prefix)) {
+      notifyPairedSessionChanged(event.key.slice(prefix.length));
+    }
+  });
+}
+
 function storeSession(session: StoredSession | null, backend: BackendKey = HOME_BACKEND): void {
   writeLocal(sessionStoreKey(backend), session === null ? null : JSON.stringify(session));
+  notifyPairedSessionChanged(backend);
 }
 
 /** Whether this browser holds a paired-device session for `backend`. */
@@ -428,6 +463,31 @@ export async function pairedSessionHeaders(
   return { [SESSION_CREDENTIAL_HEADER]: current.credential, ...keyHeader };
 }
 
+/** Typed outcome of a renewal attempt, separating terminal session end from transient failures. */
+export type RenewalResult =
+  | { kind: 'renewed' }
+  | { kind: 'transient' }
+  | { kind: 'ended' };
+
+/** Typed outcome of a WebSocket dial-ticket mint so callers never infer session state from null. */
+export type DialTicketResult =
+  | { kind: 'minted'; ticket: string }
+  | { kind: 'unpaired' }
+  | { kind: 'transient' }
+  | { kind: 'ended' };
+
+/**
+ * One renewal attempt on the stored session, returning a typed discriminated
+ * union separating success (`renewed`), terminal session end (`ended`), and
+ * unproven/network/rate-limit failures (`transient`).
+ */
+export function renewPairedSessionResult(
+  fetcher: typeof fetch = networkFetch,
+  backend: BackendKey = HOME_BACKEND,
+): Promise<RenewalResult> {
+  return renewSession(fetcher, backend);
+}
+
 /**
  * One renewal attempt on the stored session, for a caller whose request
  * was refused with the stored credential (the manifest fetch). Answers
@@ -436,11 +496,11 @@ export async function pairedSessionHeaders(
  * hasPairedSession() still true means "unproven, retry later" exactly
  * as it does for the ticket mint.
  */
-export function renewPairedSession(
+export async function renewPairedSession(
   fetcher: typeof fetch = networkFetch,
   backend: BackendKey = HOME_BACKEND,
 ): Promise<boolean> {
-  return renewSession(fetcher, backend);
+  return (await renewSession(fetcher, backend)).kind === 'renewed';
 }
 
 export type RenewalOutcome = 'unchanged' | 'renewed' | 'retryable-failure' | 'ended';
@@ -452,8 +512,15 @@ export async function renewPairedSessionIfDue(
 ): Promise<RenewalOutcome> {
   const held = readStoredSession(backend);
   if (!held || !renewalDue(held)) return 'unchanged';
-  if (await renewSession(fetcher, backend)) return 'renewed';
-  return hasPairedSession(backend) ? 'retryable-failure' : 'ended';
+  const result = await renewSession(fetcher, backend);
+  switch (result.kind) {
+    case 'renewed':
+      return 'renewed';
+    case 'ended':
+      return 'ended';
+    case 'transient':
+      return 'retryable-failure';
+  }
 }
 
 /** The stored session's id, for "this device" affordances. Null when unpaired. */
@@ -831,38 +898,36 @@ async function ticketHeaders(
 // missing. A second TAB is a second realm, this Map cannot see it, and
 // two tabs renewing at once presented the same secret twice and ended the
 // session family for both.
-const renewalInFlight = new Map<BackendKey, Promise<boolean>>();
-const ticketInFlight = new Map<BackendKey, Promise<string | null>>();
+const renewalInFlight = new Map<BackendKey, Promise<RenewalResult>>();
+const ticketInFlight = new Map<BackendKey, Promise<DialTicketResult>>();
 
 /**
- * Rotate the credential pair. Resolves true when the stored pair is
- * fresh afterwards, false when renewal is not possible (no secret, or
- * the backend refused — in which case the stored session is cleared,
- * because a refused renewal never heals on retry).
- *
- * A NETWORK failure also resolves false but keeps the stored session:
- * the secret may or may not be spent server-side, and only the next
- * deliberate presentation can find out.
+ * Rotate the credential pair. Resolves `{ kind: 'renewed' }` when the stored
+ * pair is fresh afterwards, `{ kind: 'ended' }` when no refreshable session
+ * remains (cleared on terminal refusal or missing device key), or
+ * `{ kind: 'transient' }` when the exchange was inconclusive and the stored
+ * session remains intact for retry.
  */
-function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<boolean> {
+function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<RenewalResult> {
   const held0 = renewalInFlight.get(backend);
   if (held0) return held0;
   // Read BEFORE the lease is waited on, so what "already moved" means is
   // "moved since this caller decided to renew" rather than "differs from
   // whatever is there now".
   const before = readStoredSession(backend);
-  const run = withRenewalLease(renewalLeaseKey(sessionStoreKey(backend)), async (lease) => {
+  const run = withRenewalLease(renewalLeaseKey(sessionStoreKey(backend)), async (lease): Promise<RenewalResult> => {
     // Re-read INSIDE the lease. Waiting for another context's exchange and
     // then presenting the secret it just spent is the exact failure this
     // guards, and the rotated pair is already in storage by now: every
     // context of this origin shares it, so there is nothing left to do and
     // this caller's answer is the other one's success.
     let held = readStoredSession(backend);
-    if (!held?.refreshSecret) return false;
-    if (before?.refreshSecret && refreshedSince(before, held)) return true;
-    const currentResult = (): boolean => {
+    if (!held?.refreshSecret) return held ? { kind: 'transient' } : { kind: 'ended' };
+    if (before?.refreshSecret && refreshedSince(before, held)) return { kind: 'renewed' };
+    const currentResult = (): RenewalResult => {
       const now = readStoredSession(backend);
-      return !!now && refreshedSince(held!, now);
+      if (!now) return { kind: 'ended' };
+      return refreshedSince(held!, now) ? { kind: 'renewed' } : { kind: 'transient' };
     };
     const owns = (): boolean => lease.held() && sameRenewal(held!, readStoredSession(backend));
     let supported = held.refreshRecovery;
@@ -872,24 +937,24 @@ function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<boole
         // shell CORS also works on older hosts, whose health route has none.
         const response = await fetchPairedComputer(backend, fetcher, authUrl(AUTH_TOKEN_PATH, backend), { redirect: 'error', credentials: authCredentials(backend) });
         await response.body?.cancel();
-        if (response.status !== 405) return false;
+        if (response.status !== 405) return { kind: 'transient' };
         supported = response.headers.get(REFRESH_RECOVERY_HEADER) === '1';
-      } catch { return false; }
+      } catch { return { kind: 'transient' }; }
     }
     if (!owns()) return currentResult();
-    if (held.pendingNextSecret && !supported) return false;
+    if (held.pendingNextSecret && !supported) return { kind: 'transient' };
     const path = supported ? AUTH_TOKEN_RECOVER_PATH : AUTH_TOKEN_PATH;
     let keyHeader: Record<string, string> | null;
     try {
       keyHeader = await deviceKeyHeader(held, 'POST', path, backend);
     } catch (err) {
-      if (err instanceof DeviceKeyUnavailableError) return false;
+      if (err instanceof DeviceKeyUnavailableError) return { kind: 'transient' };
       throw err;
     }
     if (!owns()) return currentResult();
     if (!keyHeader) {
       clearPairedSession(backend);
-      return false;
+      return { kind: 'ended' };
     }
     if (supported && !held.pendingNextSecret) {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -898,7 +963,7 @@ function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<boole
       storeSession(pending, backend);
       // localStorage can refuse writes. Never spend the old secret unless its
       // recovery state is actually durable and still belongs to this lease.
-      if (!lease.held() || !sameRenewal(pending, readStoredSession(backend))) return false;
+      if (!lease.held() || !sameRenewal(pending, readStoredSession(backend))) return { kind: 'transient' };
       held = pending;
     }
     let res: Response;
@@ -916,10 +981,11 @@ function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<boole
       if (res.status === 401 && isAuthReasonCode(body.reason) && body.reason !== 'refresh_superseded' && !presentAuthReason(body.reason).retryable) {
         clearPairedSession(backend);
         purgeClientState(backend);
+        return { kind: 'ended' };
       }
-      return false;
+      return { kind: 'transient' };
     }
-    if (body.sessionId !== held.sessionId || (held.pendingNextSecret && body.refreshSecret !== held.pendingNextSecret)) return false;
+    if (body.sessionId !== held.sessionId || (held.pendingNextSecret && body.refreshSecret !== held.pendingNextSecret)) return { kind: 'transient' };
     const updated = {
       ...readStoredSession(backend)!,
       credential: body.credential,
@@ -932,7 +998,9 @@ function renewSession(fetcher: typeof fetch, backend: BackendKey): Promise<boole
     };
     storeSession(updated, backend);
     const saved = readStoredSession(backend);
-    return sameRenewal(updated, saved) && saved?.credential === updated.credential;
+    return sameRenewal(updated, saved) && saved?.credential === updated.credential
+      ? { kind: 'renewed' }
+      : { kind: 'transient' };
   }).finally(() => {
     renewalInFlight.delete(backend);
   });
@@ -982,24 +1050,31 @@ function refreshedSince(before: StoredSession, now: StoredSession): boolean {
  * without clearing anything — the stored credential is real and simply
  * not admitted yet.
  */
-export function mintDialTicket(
+/**
+ * Mint the single-use ticket the WebSocket upgrade names its session with,
+ * returning a discriminated `DialTicketResult` so callers distinguish
+ * `minted`, `unpaired`, `ended` (session proved dead and cleared), and
+ * `transient` (session still held; retry without falling back to a page cookie).
+ */
+export function mintDialTicketResult(
   fetcher: typeof fetch = networkFetch,
   backend: BackendKey = HOME_BACKEND,
-): Promise<string | null> {
+): Promise<DialTicketResult> {
   const inFlight = ticketInFlight.get(backend);
   if (inFlight) return inFlight;
-  const run = (async () => {
+  const run = (async (): Promise<DialTicketResult> => {
     let held = readStoredSession(backend);
-    if (!held) return null;
+    if (!held) return { kind: 'unpaired' };
     if (renewalDue(held)) {
-      await renewSession(fetcher, backend);
+      const preRenew = await renewSession(fetcher, backend);
       held = readStoredSession(backend);
-      if (!held) return null;
+      if (!held) return { kind: 'ended' };
+      if (preRenew.kind === 'ended') return { kind: 'ended' };
     }
     let res: Response;
     try {
       const headers = await ticketHeaders(held, backend);
-      if (!headers) return null;
+      if (!headers) return hasPairedSession(backend) ? { kind: 'transient' } : { kind: 'ended' };
       res = await fetchPairedComputer(backend, fetcher, authUrl(AUTH_TICKET_PATH, backend), {
         method: 'POST',
         redirect: 'error', credentials: authCredentials(backend),
@@ -1007,23 +1082,29 @@ export function mintDialTicket(
       });
       if (!res.ok) await res.body?.cancel();
     } catch {
-      return null;
+      return { kind: 'transient' };
     }
     rememberRefreshRecovery(res, held, backend);
     if (!res.ok) {
-      // 404 covers both "not admitted yet" (awaiting confirmation) and
-      // "not admitted any more" (expired between renewals, revoked). One
-      // renewal attempt tells them apart: a live session rotates and the
-      // retried mint succeeds; a dead one refuses the rotation, which
-      // clears the store.
-      if (await renewSession(fetcher, backend)) {
+      // Only trigger refresh recovery on auth refusals (401/404): 404 covers
+      // both "not admitted yet" (awaiting confirmation) and "not admitted any
+      // more" (expired between renewals, revoked). Transient server or rate-
+      // limit responses (503/429/5xx) must NOT rotate or wipe a healthy session.
+      if (res.status !== 401 && res.status !== 404) {
+        return { kind: 'transient' };
+      }
+      const renewedResult = await renewSession(fetcher, backend);
+      if (renewedResult.kind === 'ended') {
+        return { kind: 'ended' };
+      }
+      if (renewedResult.kind === 'renewed') {
         const renewed = readStoredSession(backend);
-        if (!renewed) return null;
+        if (!renewed) return { kind: 'ended' };
         try {
           // A FRESH proof: the one the first attempt sent is spent, and
           // re-sending it would be refused as a replay.
           const headers = await ticketHeaders(renewed, backend);
-          if (!headers) return null;
+          if (!headers) return hasPairedSession(backend) ? { kind: 'transient' } : { kind: 'ended' };
           const retry = await fetchPairedComputer(backend, fetcher, authUrl(AUTH_TICKET_PATH, backend), {
             method: 'POST',
             redirect: 'error', credentials: authCredentials(backend),
@@ -1033,21 +1114,34 @@ export function mintDialTicket(
           rememberRefreshRecovery(retry, renewed, backend);
           if (retry.ok) {
             const grant = (await retry.json()) as { ticket?: string };
-            return grant.ticket ?? null;
+            return grant.ticket ? { kind: 'minted', ticket: grant.ticket } : { kind: 'transient' };
           }
         } catch {
-          return null;
+          return { kind: 'transient' };
         }
       }
-      return null;
+      return hasPairedSession(backend) ? { kind: 'transient' } : { kind: 'ended' };
     }
     const grant = (await res.json()) as { ticket?: string };
-    return grant.ticket ?? null;
+    return grant.ticket ? { kind: 'minted', ticket: grant.ticket } : { kind: 'transient' };
   })().finally(() => {
     ticketInFlight.delete(backend);
   });
   ticketInFlight.set(backend, run);
   return run;
+}
+
+/**
+ * Convenience wrapper over `mintDialTicketResult` returning the ticket string
+ * or null. Prefer `mintDialTicketResult` when distinguishing `ended` from
+ * `transient`.
+ */
+export async function mintDialTicket(
+  fetcher: typeof fetch = networkFetch,
+  backend: BackendKey = HOME_BACKEND,
+): Promise<string | null> {
+  const result = await mintDialTicketResult(fetcher, backend);
+  return result.kind === 'minted' ? result.ticket : null;
 }
 
 /**

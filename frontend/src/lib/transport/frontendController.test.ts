@@ -3,6 +3,7 @@ import { stageBackend } from '../../test/helpers/backends';
 import { attachedBackends, attachedBackendCount, backendById, callEveryBackend, detachBackend, requireEntityBackend, subscribeEveryBackend } from './backends';
 import { Call } from './runtime';
 import { HOME_BACKEND } from './backendKey';
+import { descriptorForAttachedId, publishAttachedBackend, publishDetachedBackend, publishManifestBackends } from './manifestBackends';
 import { __resetSelectedBackendForTest, initializeSelectedBackend, selectedBackend, setSelectedBackend } from '../stores/selectedBackend.svelte';
 import { setCarriedSessionScopes } from './scopes';
 import { workflowItemScopeGrant } from './entityScopes';
@@ -53,7 +54,10 @@ it('forgets the launch computer without losing local administration or another c
   detachBackend('first');
   expect(attachedBackends().map((entry) => entry.id)).toEqual(['second']);
   expect(backendById(HOME_BACKEND)?.home).toBe(true);
-  // An explicit selection of the removed computer cannot land on another.
+  // Removing the chosen computer moves the choice to the one that remains.
+  expect(selectedBackend()).toBe('second');
+  // A choice naming a computer that is not attached still rejects: it never lands on another.
+  setSelectedBackend('first');
   await expect(Call.ByID(320967638, '/project')).rejects.toThrow(); // BrowseDirectory
   expect(other).not.toHaveBeenCalled();
   expect(controller).not.toHaveBeenCalled();
@@ -69,6 +73,36 @@ it('answers an every-computer call with nothing when no computer is attached', a
   await expect(callEveryBackend(1090132042, [])).resolves.toBeUndefined(); // ListThreads
   await expect(Call.ByID(1090132042)).resolves.toBeUndefined();
   expect(controller).not.toHaveBeenCalled();
+});
+
+it('moves a chosen computer the catalog lacks to the first one', () => {
+  stageBackend({ id: 'second', backendId: 'second' });
+  // The launch computer ('first') is chosen and is not in the catalog.
+  publishManifestBackends([descriptorForAttachedId('second', 'Second', '', '', 'second')]);
+  expect(selectedBackend()).toBe('second');
+  __resetSelectedBackendForTest();
+});
+
+it('keeps a remembered computer while no computer is saved to move it to', () => {
+  setSelectedBackend('gone');
+  publishManifestBackends([]);
+  expect(attachedBackends()).toEqual([]);
+  expect(selectedBackend()).toBe('gone');
+  __resetSelectedBackendForTest();
+});
+
+it('follows the catalog to a computer paired after the last one was removed', () => {
+  stageBackend({ id: 'first', backendId: 'first' });
+  publishManifestBackends([descriptorForAttachedId('first', 'First', '', '', 'first')]);
+  expect(selectedBackend()).toBe('first');
+  publishDetachedBackend('first');
+  expect(attachedBackends()).toEqual([]);
+  // Nothing is left to choose: the choice is unresolved, not the controller's.
+  expect(selectedBackend()).toBe(HOME_BACKEND);
+  stageBackend({ id: 'second', backendId: 'second' });
+  publishAttachedBackend(descriptorForAttachedId('second', 'Second', '', '', 'second'));
+  expect(selectedBackend()).toBe('second');
+  __resetSelectedBackendForTest();
 });
 
 it('moves the app-wide choice off a removed computer to the first remaining one', () => {

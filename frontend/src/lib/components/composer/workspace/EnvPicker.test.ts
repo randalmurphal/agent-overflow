@@ -21,7 +21,7 @@ import { HOME_BACKEND } from '../../../transport/backendKey';
 import { registerPaneForTest } from '../../../stores/panes.svelte';
 import { withEmptyDraftCleanup } from '../../../stores/emptyDraftCleanup';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     workspacePath: '/repo',
     projectPath: '/repo',
@@ -97,7 +97,7 @@ describe('<EnvPicker>', () => {
     { name: 'labels the trigger Base at the project root', workspacePath: '/repo', label: /Base/, icon: 'folder' },
     { name: 'labels the trigger with the worktree basename when off-root', workspacePath: '/tmp/wt-feature', label: /wt-feature/, icon: 'folder-git-2' },
   ])('$name', async ({ workspacePath, label, icon }) => {
-    const pane = await buildPane(makeThread({ workspacePath, projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath, projectPath: '/repo' }));
     const { getByTestId } = render(EnvPicker, { props: { pane, workspaceLock: makeWorkspaceLock() } });
     const trigger = getByTestId('env-picker-trigger');
     expect(trigger.textContent ?? '').toMatch(label);
@@ -105,13 +105,13 @@ describe('<EnvPicker>', () => {
   });
 
   it('lists worktrees on open and switches via UpdateThreadWorkspace', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/repo', branch: 'main', head: 'abc' },
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
     ]);
     setBindingMock('UpdateThreadWorkspace', async () =>
-      makeThread({ workspacePath: '/tmp/wt-feature' }),
+      makeFixtureThread({ workspacePath: '/tmp/wt-feature' }),
     );
     const { getByTestId, findByRole } = render(EnvPicker, { props: { pane, workspaceLock: makeWorkspaceLock() } });
     await fireEvent.click(getByTestId('env-picker-trigger'));
@@ -130,14 +130,14 @@ describe('<EnvPicker>', () => {
   it.each(['an existing worktree', 'New Worktree'])(
     'waits for an empty-draft delete before choosing %s, then applies it to the placeholder',
     async (choice) => {
-      const pane = await buildPane(makeThread({ id: 'emptied', isDraft: true, workspacePath: '/repo', projectPath: '/repo' }));
+      const pane = await buildPane(makeFixtureThread({ id: 'emptied', isDraft: true, workspacePath: '/repo', projectPath: '/repo' }));
       setBindingMock('GitListWorktrees', async () => [
         { path: '/repo', branch: 'main', head: 'abc' },
         { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
       ]);
-      const update = setBindingMock('UpdateThreadWorkspace', async () => makeThread({ workspacePath: '/tmp/wt-feature' }));
+      const update = setBindingMock('UpdateThreadWorkspace', async () => makeFixtureThread({ workspacePath: '/tmp/wt-feature' }));
       const create = setBindingMock('CreateThread', async (options: Record<string, unknown>) =>
-        makeThread({ id: 'replacement', isDraft: true, workspacePath: String(options.workspaceOverride ?? '/repo') }));
+        makeFixtureThread({ id: 'replacement', isDraft: true, workspacePath: String(options.workspaceOverride ?? '/repo') }));
       let answer!: () => void;
       const answered = new Promise<void>((resolve) => { answer = resolve; });
       const cleanup = withEmptyDraftCleanup('emptied', async () => { await answered; return true; }, async () => {
@@ -160,7 +160,7 @@ describe('<EnvPicker>', () => {
   );
 
   it('shows the branch beside a worktree only when it differs from the directory name', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/repo', branch: 'main', head: 'abc' },
       { path: '/tmp/feat', branch: 'feat', head: 'def' },
@@ -178,7 +178,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('tells worktrees in same-named directories apart by their parent directory', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/repo', branch: 'main', head: 'abc' },
       { path: '/data/wt/develop', branch: '', head: 'def' },
@@ -202,14 +202,14 @@ describe('<EnvPicker>', () => {
   });
 
   it('marks a worktree whose directory is gone, refuses to enter it and still removes it', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/repo', branch: 'main', head: 'abc' },
       { path: '/tmp/gone', branch: '', head: 'def', missing: true },
     ]);
     setBindingMock('GitWorktreeStatus', async () =>
       cleanStatus({ path: '/tmp/gone', branch: '', hasUpstream: false, missing: true }));
-    setBindingMock('UpdateThreadWorkspace', async () => makeThread({ workspacePath: '/tmp/gone' }));
+    setBindingMock('UpdateThreadWorkspace', async () => makeFixtureThread({ workspacePath: '/tmp/gone' }));
     setBindingMock('RemoveOtherWorktree', async () => removal());
     const { getByTestId, findByRole, findByLabelText, findByTestId } = render(EnvPicker, {
       props: { pane, workspaceLock: makeWorkspaceLock() },
@@ -234,7 +234,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('stages a new worktree without switching immediately', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [{ path: '/repo', branch: 'main', head: 'abc' }]);
 
     const { getByTestId, findByRole } = render(EnvPicker, { props: { pane, workspaceLock: makeWorkspaceLock() } });
@@ -253,7 +253,7 @@ describe('<EnvPicker>', () => {
       { path: '/repo', branch: 'main', head: 'abc' },
     ]);
     const create = setBindingMock('CreateThread', async () =>
-      makeThread({ id: 'draft-row', isDraft: true, workspacePath: '/repo', branch: 'main' }),
+      makeFixtureThread({ id: 'draft-row', isDraft: true, workspacePath: '/repo', branch: 'main' }),
     );
 
     const { getByTestId, findByRole } = render(EnvPicker, {
@@ -276,7 +276,7 @@ describe('<EnvPicker>', () => {
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
     ]);
     const create = setBindingMock('CreateThread', async (options: Record<string, unknown>) =>
-      makeThread({
+      makeFixtureThread({
         id: 'draft-row',
         isDraft: true,
         workspacePath: String(options.workspaceOverride),
@@ -302,7 +302,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('disables workspace changes while the agent is responding', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     const workspaceLock = makeWorkspaceLock({
       locked: true,
       reason: 'Workspace changes are unavailable while the agent is responding.',
@@ -314,7 +314,7 @@ describe('<EnvPicker>', () => {
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
     ]);
     setBindingMock('UpdateThreadWorkspace', async () =>
-      makeThread({ workspacePath: '/tmp/wt-feature' }),
+      makeFixtureThread({ workspacePath: '/tmp/wt-feature' }),
     );
 
     const { getByTestId, findByRole } = render(EnvPicker, { props: { pane, workspaceLock } });
@@ -336,7 +336,7 @@ describe('<EnvPicker>', () => {
   // responding in the same directory (the directory view is what Remove
   // Worktree reads).
   it('keeps the rows live when only the DIRECTORY is busy with a sibling thread', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     const workspaceLock = makeWorkspaceLock({
       locked: true,
       reason: 'Workspace changes are unavailable while the agent is responding.',
@@ -346,7 +346,7 @@ describe('<EnvPicker>', () => {
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
     ]);
     const update = setBindingMock('UpdateThreadWorkspace', async () =>
-      makeThread({ workspacePath: '/tmp/wt-feature', worktreePath: '/tmp/wt-feature', branch: 'feat' }),
+      makeFixtureThread({ workspacePath: '/tmp/wt-feature', worktreePath: '/tmp/wt-feature', branch: 'feat' }),
     );
 
     const { getByTestId, findByRole } = render(EnvPicker, { props: { pane, workspaceLock } });
@@ -364,7 +364,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('opens an inline confirm strip and removes a clean worktree', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
     ]);
@@ -400,7 +400,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('disables removal when an attached thread is running', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       {
         path: '/tmp/wt-feature',
@@ -428,7 +428,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('re-fetches deleteBlocked when a turn starts while the popover is open', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     let blocked = false;
     setBindingMock('GitListWorktrees', async () => [
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def', deleteBlocked: blocked },
@@ -464,7 +464,7 @@ describe('<EnvPicker>', () => {
     // The workspace lock only blocks moving THIS thread (switch / new
     // worktree); removal is gated per-worktree via deleteBlocked. A pane
     // mid-turn can clean up worktrees no running thread occupies.
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     const workspaceLock = makeWorkspaceLock({
       locked: true,
       reason: 'Workspace changes are unavailable while the agent is responding.',
@@ -510,7 +510,7 @@ describe('<EnvPicker>', () => {
     // after that, so the authoritative backend refusal must surface in the
     // strip (final `: `-segment only, per userFacingError) instead of
     // silently closing it.
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def', deleteBlocked: false },
     ]);
@@ -585,8 +585,8 @@ describe('<EnvPicker>', () => {
   });
 
   it('applies the moved rows from the reply to every pane showing them', async () => {
-    const acting = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
-    const onWorktree = makeThread({
+    const acting = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const onWorktree = makeFixtureThread({
       id: 'thread-on-worktree',
       workspacePath: '/tmp/wt-feature',
       worktreePath: '/tmp/wt-feature',
@@ -619,7 +619,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('says how many terminals the removal closes', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
       { path: '/tmp/wt-quiet', branch: 'quiet', head: 'ghi' },
@@ -643,7 +643,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('shows why the worktree list is empty until a read succeeds', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     let failing = true;
     setBindingMock('GitListWorktrees', async () => {
       if (failing) throw new Error('list worktrees: git exited 128: fatal: not a git repository');
@@ -675,7 +675,7 @@ describe('<EnvPicker>', () => {
   // its row moves only with the answer. A turn event in that window must not
   // list from the deleted path and replace the rows with an error.
   it('holds list refreshes while a removal of its own worktree is in flight', async () => {
-    const onWorktree = makeThread({
+    const onWorktree = makeFixtureThread({
       workspacePath: '/tmp/wt-feature',
       worktreePath: '/tmp/wt-feature',
       projectPath: '/repo',
@@ -731,7 +731,7 @@ describe('<EnvPicker>', () => {
   // names the deleted worktree. The refresh after the removal must not read
   // the list through that path.
   it('lists from the project root after removing its own worktree before its row moves', async () => {
-    const onWorktree = makeThread({
+    const onWorktree = makeFixtureThread({
       workspacePath: '/tmp/wt-feature',
       worktreePath: '/tmp/wt-feature',
       projectPath: '/repo',
@@ -770,7 +770,7 @@ describe('<EnvPicker>', () => {
   // removal's, and the post-removal read replaces it.
   for (const readAnswers of ['before', 'after'] as const) {
     it(`drops a list read in flight across a removal that answers ${readAnswers} it`, async () => {
-      const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+      const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
       let gitRemoved = false;
       let releaseSlowRead: (() => void) | null = null;
       setBindingMock('GitListWorktrees', async () => {
@@ -825,7 +825,7 @@ describe('<EnvPicker>', () => {
   // A refused removal keeps its error in the strip and still runs the list
   // read it held back.
   it('runs a held list refresh after a refused removal', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     let busy = false;
     setBindingMock('GitListWorktrees', async () => [
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
@@ -910,7 +910,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('confirms with the Discard variant when the worktree is risky', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/tmp/wt-feature', branch: 'feat', head: 'def' },
     ]);
@@ -946,7 +946,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('names a worktree with no branch by its tag or detached commit, with their icons', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/repo', branch: 'main', head: 'abc' },
       { path: '/tmp/release', branch: '', tag: 'v2.4.0', head: 'aaa1111' },
@@ -968,7 +968,7 @@ describe('<EnvPicker>', () => {
   });
 
   it('treats commits on no branch as unsaved work in the remove confirmation', async () => {
-    const pane = await buildPane(makeThread({ workspacePath: '/repo', projectPath: '/repo' }));
+    const pane = await buildPane(makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' }));
     setBindingMock('GitListWorktrees', async () => [
       { path: '/repo', branch: 'main', head: 'abc' },
       { path: '/tmp/release', branch: '', tag: 'v2.4.0', head: 'aaa1111' },
@@ -1008,7 +1008,7 @@ describe('<EnvPicker>', () => {
       },
     });
     setBackendIdentityFromBootstrap(REMOTE_BACKEND_UUID, 'gen-laptop', 'Laptop', 'laptop');
-    const thread = makeThread({ workspacePath: '/repo', projectPath: '/repo' });
+    const thread = makeFixtureThread({ workspacePath: '/repo', projectPath: '/repo' });
     noteThread(thread.id, HOME_BACKEND);
     const pane = await buildPane(thread);
     setBindingMock('GitListWorktrees', async () => [

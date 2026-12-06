@@ -120,7 +120,17 @@ type PasskeyHost struct {
 	Current bool   `json:"current"`
 }
 
-func (a *App) passkeyHostsFor(callerHost string) []PasskeyHost {
+// callerPasskeyTarget returns the connection's WebAuthn origin captured at
+// WebSocket upgrade (scheme://host[:port]), falling back to RequestHost when
+// only a bare host was supplied (for example direct unit tests).
+func callerPasskeyTarget(ctx context.Context) string {
+	if origin := transport.RequestOriginFromContext(ctx); origin != "" {
+		return origin
+	}
+	return transport.RequestHostFromContext(ctx)
+}
+
+func (a *App) passkeyHostsFor(callerTarget string) []PasskeyHost {
 	var canonicalHost, addr string
 	var servesCanonical bool
 	if srv := a.transportServer.Load(); srv != nil {
@@ -130,11 +140,15 @@ func (a *App) passkeyHostsFor(callerHost string) []PasskeyHost {
 			servesCanonical = srv.ServesDomain(canonicalHost)
 		}
 	}
-	return buildPasskeyHosts(callerHost, canonicalHost, addr, servesCanonical, a.liveTailnetHTTPSHost())
+	currentRP := ""
+	if state := a.identityState(); state != nil && callerTarget != "" {
+		currentRP = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(state.sessions.PasskeyRelyingPartyFor(callerTarget).ID), "."))
+	}
+	return buildPasskeyHosts(currentRP, canonicalHost, addr, servesCanonical, a.liveTailnetHTTPSHost())
 }
 
-func buildPasskeyHosts(callerHost, canonicalHost, addr string, servesCanonical bool, tailnetHTTPSHost string) []PasskeyHost {
-	caller := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(callerHost), "."))
+func buildPasskeyHosts(currentRP, canonicalHost, addr string, servesCanonical bool, tailnetHTTPSHost string) []PasskeyHost {
+	caller := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(currentRP), "."))
 	var out []PasskeyHost
 	seen := map[string]bool{}
 
@@ -199,7 +213,8 @@ func passkeyOrigins(domain, port string) []string {
 		scheme = "http"
 	}
 	origins := []string{scheme + "://" + domain}
-	if port != "" {
+	defaultPort := (scheme == "https" && port == "443") || (scheme == "http" && port == "80")
+	if port != "" && !defaultPort {
 		origins = append(origins, scheme+"://"+net.JoinHostPort(domain, port))
 	}
 	return origins
@@ -317,7 +332,7 @@ func (a *App) ListPasskeyHosts(ctx context.Context) ([]PasskeyHost, error) {
 	if _, err := a.accessState(); err != nil {
 		return nil, err
 	}
-	hosts := a.passkeyHostsFor(transport.RequestHostFromContext(ctx))
+	hosts := a.passkeyHostsFor(callerPasskeyTarget(ctx))
 	if hosts == nil {
 		return []PasskeyHost{}, nil
 	}
@@ -326,7 +341,7 @@ func (a *App) ListPasskeyHosts(ctx context.Context) ([]PasskeyHost, error) {
 
 // PasskeyEnrollmentOffered reports whether this caller's session holds an
 // unspent, unexpired post-pairing passkey enrollment permit AND this caller's
-// connection host supports passkey ceremonies right now. Non-spending read.
+// connection origin supports passkey ceremonies right now. Non-spending read.
 //
 //ao:scope access:admin
 //ao:route home
@@ -340,11 +355,11 @@ func (a *App) PasskeyEnrollmentOffered(ctx context.Context) (bool, error) {
 	if sessionID == "" {
 		return false, nil
 	}
-	host := transport.RequestHostFromContext(ctx)
-	if host == "" {
+	target := callerPasskeyTarget(ctx)
+	if target == "" {
 		return false, nil
 	}
-	return state.sessions.HasPasskeyEnrollmentPermit(sessionID) && state.sessions.PasskeysAvailableFor(host), nil
+	return state.sessions.HasPasskeyEnrollmentPermit(sessionID) && state.sessions.PasskeysAvailableFor(target), nil
 }
 
 // BeginPairedPasskeyRegistration starts enrolling a passkey using a
@@ -364,8 +379,8 @@ func (a *App) BeginPairedPasskeyRegistration(ctx context.Context, label string) 
 	if sessionID == "" {
 		return PasskeyChallengeResult{}, transport.AuthRefused(identity.ReasonPasskeyRefused.Code())
 	}
-	host := transport.RequestHostFromContext(ctx)
-	challenge, reason := state.sessions.BeginPairedPasskeyRegistration(state.owner.ID, sessionID, label, host)
+	target := callerPasskeyTarget(ctx)
+	challenge, reason := state.sessions.BeginPairedPasskeyRegistration(state.owner.ID, sessionID, label, target)
 	if reason.Refused() {
 		return PasskeyChallengeResult{}, transport.AuthRefused(reason.Code())
 	}
@@ -373,11 +388,9 @@ func (a *App) BeginPairedPasskeyRegistration(ctx context.Context, label string) 
 }
 
 // requirePasskeyAdminProof enforces fresh proof for passkey-authorizing RPCs.
-// A paired device-bound browser routed through a same-host reverse proxy
-// arrives on loopback (HostPresent == true) without being the local host
-// owner, so passkey-authorizing calls require either genuine local-owner
-// identity (desktop window, CLI, loopback-only channel) or a verified passkey
-// step-up token.
+// Transport sets HostPresent only for local-host channels (never for paired
+// device sessions, even over loopback); this helper mirrors //ao:stepup for
+// direct in-process and unit callers.
 func (a *App) requirePasskeyAdminProof(ctx context.Context, action string) error {
 	if a.callerIsLocalOwner(ctx) || transport.CallerProofFromContext(ctx).StepUp {
 		return nil
@@ -400,7 +413,7 @@ func (a *App) MintPasskeySetupPairing(ctx context.Context, rpID string) (Pairing
 		return PairingInvite{}, err
 	}
 	want := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rpID), "."))
-	hosts := a.passkeyHostsFor(transport.RequestHostFromContext(ctx))
+	hosts := a.passkeyHostsFor(callerPasskeyTarget(ctx))
 	var chosen *PasskeyHost
 	for i := range hosts {
 		if hosts[i].RPID == want {
@@ -411,7 +424,7 @@ func (a *App) MintPasskeySetupPairing(ctx context.Context, rpID string) (Pairing
 	if chosen == nil {
 		return PairingInvite{}, transport.AuthRefused(identity.ReasonPasskeyUnavailable.Code())
 	}
-	return a.mintDevicePairingOn(string(identity.DeviceBrowser), "full", "", false, func() (string, string, string, error) {
+	return a.mintDevicePairingOn(string(identity.DeviceBrowser), "full", identity.PairingPurposeStandard, false, func() (string, string, string, error) {
 		endpoint := strings.TrimSuffix(chosen.URL, "/")
 		return chosen.URL, endpoint, "", nil
 	})
@@ -438,9 +451,9 @@ func (a *App) BeginPasskeyRegistration(ctx context.Context, label string) (Passk
 	if err != nil {
 		return PasskeyChallengeResult{}, err
 	}
-	host := transport.RequestHostFromContext(ctx)
+	target := callerPasskeyTarget(ctx)
 	sessionID := transport.SessionFromContext(ctx)
-	challenge, reason := state.sessions.BeginPasskeyRegistration(state.owner.ID, sessionID, label, host)
+	challenge, reason := state.sessions.BeginPasskeyRegistration(state.owner.ID, sessionID, label, target)
 	if reason.Refused() {
 		return PasskeyChallengeResult{}, transport.AuthRefused(reason.Code())
 	}
@@ -474,7 +487,8 @@ func (a *App) FinishPasskeyRegistration(ctx context.Context, ceremonyID string, 
 	if reason.Refused() {
 		return PasskeySummary{}, transport.AuthRefused(reason.Code())
 	}
-	return passkeySummary(row, activeRPIDSet(state.sessions.PasskeyRelyingParties()), transport.RequestHostFromContext(ctx)), nil
+	callerRP := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(state.sessions.PasskeyRelyingPartyFor(callerPasskeyTarget(ctx)).ID), "."))
+	return passkeySummary(row, activeRPIDSet(state.sessions.PasskeyRelyingParties()), callerRP), nil
 }
 
 // ListPasskeys returns the owner's registered credentials, oldest first.
@@ -491,10 +505,10 @@ func (a *App) ListPasskeys(ctx context.Context) ([]PasskeySummary, error) {
 		return nil, fmt.Errorf("access: list passkeys: %w", err)
 	}
 	active := activeRPIDSet(state.sessions.PasskeyRelyingParties())
-	callerHost := transport.RequestHostFromContext(ctx)
+	callerRP := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(state.sessions.PasskeyRelyingPartyFor(callerPasskeyTarget(ctx)).ID), "."))
 	out := make([]PasskeySummary, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, passkeySummary(row, active, callerHost))
+		out = append(out, passkeySummary(row, active, callerRP))
 	}
 	return out, nil
 }
@@ -549,7 +563,7 @@ func (a *App) BeginPasskeyStepUp(ctx context.Context) (PasskeyChallengeResult, e
 		// ever asks — so a ceremony here would mint a token nothing needs.
 		return PasskeyChallengeResult{}, fmt.Errorf("access: step-up is for a call made from a session")
 	}
-	challenge, reason := state.sessions.BeginPasskeyStepUp(sessionID, transport.RequestHostFromContext(ctx))
+	challenge, reason := state.sessions.BeginPasskeyStepUp(sessionID, callerPasskeyTarget(ctx))
 	if reason.Refused() {
 		return PasskeyChallengeResult{}, transport.AuthRefused(reason.Code())
 	}
@@ -559,14 +573,18 @@ func (a *App) BeginPasskeyStepUp(ctx context.Context) (PasskeyChallengeResult, e
 // FinishPasskeyStepUp verifies the assertion and answers the single-use
 // token the caller attaches to its next call.
 //
-// The session the token binds to is the one the CEREMONY recorded, not
-// one this call names, so a caller cannot obtain a proof for somebody
-// else's session — and the token is judged against the presenting
-// connection's session when it is spent (transport.Config.StepUpProof).
+// The caller's connection session MUST match the session that began the
+// ceremony (checked before consuming the ceremony so another session cannot
+// burn or hijack an in-flight step-up), and the resulting token is bound to
+// that same session when spent (transport.Config.StepUpProof).
 //
 //ao:scope session
 //ao:route home
-func (a *App) FinishPasskeyStepUp(ceremonyID string, response json.RawMessage) (PasskeyStepUpGrant, error) {
+func (a *App) FinishPasskeyStepUp(ctx context.Context, ceremonyID string, response json.RawMessage) (PasskeyStepUpGrant, error) {
+	sessionID := transport.SessionFromContext(ctx)
+	if sessionID == "" {
+		return PasskeyStepUpGrant{}, fmt.Errorf("access: step-up is for a call made from a session")
+	}
 	state, err := a.accessState()
 	if err != nil {
 		return PasskeyStepUpGrant{}, err
@@ -574,7 +592,7 @@ func (a *App) FinishPasskeyStepUp(ceremonyID string, response json.RawMessage) (
 	// No peer address: an RPC has no request here, and the audit entry the
 	// session core writes carries the user, device and session instead —
 	// which is the attribution that identifies a call on an open socket.
-	grant, reason := state.sessions.FinishPasskeyStepUp(ceremonyID, response, "")
+	grant, reason := state.sessions.FinishPasskeyStepUp(ceremonyID, sessionID, response, "")
 	if reason.Refused() {
 		return PasskeyStepUpGrant{}, transport.AuthRefused(reason.Code())
 	}
@@ -597,7 +615,7 @@ func (a *App) VerifyBrowserUnlock(ctx context.Context, ceremonyID string, respon
 	}
 	// Host presence can satisfy administrative step-up, but must never
 	// substitute for the passkey that unlocks a paired browser's content.
-	grant, reason := state.sessions.FinishPasskeyStepUp(ceremonyID, response, "")
+	grant, reason := state.sessions.FinishPasskeyStepUp(ceremonyID, sessionID, response, "")
 	if reason.Refused() {
 		return transport.AuthRefused(reason.Code())
 	}

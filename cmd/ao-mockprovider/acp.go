@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,7 +174,9 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 		var req struct {
 			SessionID string `json:"sessionId"`
 		}
-		_ = json.Unmarshal(params, &req)
+		if err := json.Unmarshal(params, &req); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode acp JSON", "error", err)
+		}
 		a.noteSessionOpen(params, true)
 		if req.SessionID != "" {
 			a.e.setThreadID(req.SessionID)
@@ -195,7 +198,9 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 			ConfigID string `json:"configId"`
 			Value    string `json:"value"`
 		}
-		_ = json.Unmarshal(params, &req)
+		if err := json.Unmarshal(params, &req); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode acp JSON", "error", err)
+		}
 		a.mu.Lock()
 		switch req.ConfigID {
 		case "model":
@@ -210,7 +215,9 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 		var req struct {
 			ModeID string `json:"modeId"`
 		}
-		_ = json.Unmarshal(params, &req)
+		if err := json.Unmarshal(params, &req); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode acp JSON", "error", err)
+		}
 		a.mu.Lock()
 		if req.ModeID != "" {
 			a.currentMode = req.ModeID
@@ -225,7 +232,9 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 				Text string `json:"text"`
 			} `json:"prompt"`
 		}
-		_ = json.Unmarshal(params, &req)
+		if err := json.Unmarshal(params, &req); err != nil {
+			slog.Warn("cmd/ao-mockprovider: decode acp JSON", "error", err)
+		}
 		var textParts []string
 		for _, block := range req.Prompt {
 			if block.Type == "text" && block.Text != "" {

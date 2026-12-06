@@ -33,7 +33,9 @@ import (
 func (p *Parser) parseControlRequest(threadID string, raw map[string]json.RawMessage, now time.Time, line []byte) ([]provider.ProviderEvent, error) {
 	var requestID string
 	if v, ok := raw["request_id"]; ok {
-		_ = json.Unmarshal(v, &requestID)
+		if err := json.Unmarshal(v, &requestID); err != nil {
+			requestID = ""
+		}
 	}
 
 	reqRaw, ok := raw["request"]

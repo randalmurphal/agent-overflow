@@ -20,13 +20,10 @@ import {
   watchReadAloudVoices,
 } from '../../stores/readAloud.svelte';
 import { reloadReadAloudPreferencesForTest, setReadAloudPreference } from '../../stores/readAloudPreferences.svelte';
-import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import { speakableSections } from '../../utils/speakableText';
 
-vi.mock('../../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 // Blocks h2 p h2 h2 p; sections 0-1, 2, 3-4. The device reads sentences
 // 0-1, 2 and 3-5.
@@ -360,4 +357,9 @@ describe('<ReadAloudSections>', () => {
     expect(pointerListeners).toBe(0);
     expect(FakeResizeObserver.live.size).toBe(0);
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

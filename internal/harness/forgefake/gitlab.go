@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitLab handlers, served over HTTP at /gitlab/api/v4/. Output shapes
@@ -376,7 +378,7 @@ func gitlabDiscussions(p *Pull) []map[string]any {
 			"base_sha":      p.BaseSHA,
 			"start_sha":     p.StartSHA,
 			"head_sha":      headSHA,
-			"old_path":      defaultString(thread.OldPath, thread.Path),
+			"old_path":      stringsx.FirstNonEmpty(thread.OldPath, thread.Path),
 			"new_path":      thread.Path,
 			"position_type": "text",
 			"old_line":      nil,
@@ -883,7 +885,7 @@ func glabMRCreate(e *Engine, c *call) response {
 	if err != nil {
 		return response{exit: 1, stderr: err.Error() + "\n"}
 	}
-	req := createRequest{title: c.flag("title"), body: c.flag("description"), base: defaultString(c.flag("target-branch"), defaultBaseRef), draft: c.has("draft")}
+	req := createRequest{title: c.flag("title"), body: c.flag("description"), base: stringsx.FirstNonEmpty(c.flag("target-branch"), defaultBaseRef), draft: c.has("draft")}
 	if strings.TrimSpace(req.title) == "" {
 		return response{exit: 1, stderr: "failed to create merge request: 400 {message: {title: [can't be blank]}}\n"}
 	}

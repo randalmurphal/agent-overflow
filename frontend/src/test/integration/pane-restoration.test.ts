@@ -8,7 +8,7 @@ import {
   installAppDefaults,
   installComposerDefaults,
   installThreadViewDefaults,
-  makeThread,
+  makeIntegrationThread,
   resetAppState,
   seedSidebarProject,
 } from './_helpers';
@@ -80,8 +80,8 @@ describe('App integration - pane restoration', () => {
   });
 
   it('waits for saved panes to validate and switch before mounting PaneHost', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
-    const right = makeThread({ id: 'right-thread', title: 'Right Thread' });
+    const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
+    const right = makeIntegrationThread({ id: 'right-thread', title: 'Right Thread' });
     let resolveThreads: (threads: Thread[]) => void = () => {};
     const threadsPromise = new Promise<Thread[]>((resolve) => {
       resolveThreads = resolve;
@@ -118,7 +118,7 @@ describe('App integration - pane restoration', () => {
   // The sidebar holds a computer's threads until its groups answer; the
   // restore must not wait for them, or for the deadline, to keep the pane.
   it('restores a saved pane while the group read is still out', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
+    const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
     installThreadMocks([left]);
     setBindingMock('ListThreadGroups', () => new Promise(() => {}));
     installUIStateWithPaneLayout(savePaneLayout([{ paneId: 'left', threadId: left.id, widthPx: 660 }], 'left'));
@@ -135,8 +135,8 @@ describe('App integration - pane restoration', () => {
   // owner refuses the pane's reads); the sidebar lists the thread only once
   // the group answer commits with it.
   it('restores a saved pane on a thread a listed computer\'s held answer brought', async () => {
-    const kept = makeThread({ id: 'kept-thread', title: 'Kept Thread' });
-    const fresh = makeThread({ id: 'fresh-thread', title: 'Fresh Thread' });
+    const kept = makeIntegrationThread({ id: 'kept-thread', title: 'Kept Thread' });
+    const fresh = makeIntegrationThread({ id: 'fresh-thread', title: 'Fresh Thread' });
     installThreadMocks([kept, fresh]);
     stageBackend({ id: 'gpu' });
     setBindingMock('ListThreads', async () => (takePinnedBackend() === 'gpu' ? [] : [kept]));
@@ -160,7 +160,7 @@ describe('App integration - pane restoration', () => {
   });
 
   it('preserves the saved pane layout if the app closes before startup restore finishes', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
+    const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
     let resolveThreads: (threads: Thread[]) => void = () => {};
     const threadsPromise = new Promise<Thread[]>((resolve) => {
       resolveThreads = resolve;
@@ -187,7 +187,7 @@ describe('App integration - pane restoration', () => {
   });
 
   it('does not treat a startup thread load failure as an empty saved layout', async () => {
-    const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
+    const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
     installAppDefaults();
     setBindingMock('ListThreads', async () => {
       throw new Error('thread load failed');
@@ -253,7 +253,7 @@ describe('App integration - pane restoration', () => {
     }
 
     it('holds the startup screen with the boot phase, then restores saved panes on connect', async () => {
-      const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
+      const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
       const backend = installStartingBackend(left);
       __setTransportStatusForTest(starting);
 
@@ -278,7 +278,7 @@ describe('App integration - pane restoration', () => {
     });
 
     it('releases the screen as offline when the computer stops starting without connecting', async () => {
-      const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
+      const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
       const backend = installStartingBackend(left);
       __setTransportStatusForTest(starting);
 
@@ -295,7 +295,7 @@ describe('App integration - pane restoration', () => {
   });
 
   it('drops saved panes whose threads are no longer available', async () => {
-    const kept = makeThread({ id: 'kept-thread', title: 'Kept Thread' });
+    const kept = makeIntegrationThread({ id: 'kept-thread', title: 'Kept Thread' });
     installThreadMocks([kept]);
     installUIStateWithPaneLayout(savePaneLayout([
       { paneId: 'kept', threadId: kept.id, widthPx: 840 },
@@ -326,8 +326,8 @@ describe('App integration - pane restoration', () => {
   it('flushes pending pane layout persistence on pagehide', async () => {
     installThreadMocks([]);
     const uiState = installUIStateWithPaneLayout(savePaneLayout([], null));
-    const left = makeThread({ id: 'left-thread', title: 'Left Thread' });
-    const right = makeThread({ id: 'right-thread', title: 'Right Thread' });
+    const left = makeIntegrationThread({ id: 'left-thread', title: 'Left Thread' });
+    const right = makeIntegrationThread({ id: 'right-thread', title: 'Right Thread' });
     installComposerDefaults(left.id);
     installComposerDefaults(right.id);
 

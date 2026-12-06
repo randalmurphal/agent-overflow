@@ -6,16 +6,13 @@ import {
   terminalsClosingNote,
   withTerminalsNote,
 } from './worktreeRemoval.svelte';
-import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 import { buildPane, makeThread } from '../../test/helpers/chat';
 import { threadRowFrameMark } from './threadRowFrames';
 import { applyThreadUpdated } from './eventsThreadRows';
 import { resetToLocalPage } from '../../test/helpers/scopes';
 
-vi.mock('../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 const reported = vi.mocked(reportFrontendDiagnostic);
 
@@ -96,4 +93,9 @@ describe('syncRemovedWorktreeThreads', () => {
     expect(pane.thread?.title).toBe('Patched meanwhile');
     expect(pane.thread?.workspacePath).toBe('/tmp/workspace');
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

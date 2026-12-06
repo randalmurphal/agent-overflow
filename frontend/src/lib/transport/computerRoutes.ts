@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // Native connection routes are frontend metadata, bound to one pairing. They
 // never share a storage write or lock with credential renewal. Every delayed
 // result rechecks that pairing before publishing or saving an address.
@@ -164,7 +165,7 @@ function waitForRoute(state: State, signal?: AbortSignal | null): Promise<Comput
  * computer, so the caller knows its effect did not happen. */
 export class RequestNotSentError extends Error {
   constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    super(errString(cause), { cause });
     this.name = 'RequestNotSentError';
   }
 }
@@ -195,6 +196,12 @@ export async function fetchComputerRoute(context: ComputerRouteContext, fetcher:
   }
   if (!verified) {
     try {
+      const targetUrl = new URL(input instanceof Request ? input.url : String(input), globalThis.location?.href);
+      if (targetUrl.origin !== context.primary.endpoint || targetUrl.username || targetUrl.password) {
+        throw new Error('Request does not belong to this computer.');
+      }
+      if (!context.current()) throw new Error('Computer pairing changed. Reconnect to continue.');
+      signal?.throwIfAborted();
       context.beforeRequest?.();
     } catch (err) {
       throw notSent(signal, err);

@@ -63,6 +63,9 @@ func TestAHeldSpawnSettlesErroredWhenALaterTurnFails(t *testing.T) {
 	if !strings.Contains(string(row.Answer), "the sandbox denied the write") || row.AnswerKind != store.ThreadAnswerError {
 		t.Fatalf("settled %+v; want errored with the later turn's error", row)
 	}
+	// awaitRequestState observes the SQLite commit before settleReadReceiptLocked
+	// calls forgetReceiptRunning and releases the token's settle lock.
+	f.app.threadRequestSettleLock(ack.Token)()
 	if f.app.restHeld(ack.ThreadID, ack.Token) {
 		t.Fatal("the errored request is still held")
 	}

@@ -819,7 +819,7 @@ export const coverageAllowlist: CoverageAllowance[] = [
   // Identity: browser sign-ins, passkeys and devices other than the one
   // paired computer the top-up pairs with.
   { table: 'auth_audit', columns: ['reason'], values: { outcome: ['refused'] }, reason: "a refused sign-in; the harness page signs in locally and the top-up's paired computer is admitted" },
-  { table: 'devices', columns: ['passkey_credential_id', 'last_seen_at', 'revoked_at'], values: { class: ['browser', 'phone', 'cli', 'backend-peer'] }, reason: "rows the pairing flow writes for a browser, phone, CLI or a peer backend another computer introduced, and a revoked or passkey device; the top-up pairs one computer of the person's own" },
+  { table: 'devices', columns: ['passkey_credential_id', 'last_seen_at', 'revoked_at', 'step_up_public_key', 'step_up_key_thumbprint', 'step_up_key_level', 'step_up_enrolled_at'], values: { class: ['browser', 'phone', 'cli', 'backend-peer'] }, reason: "rows the pairing flow writes for a browser, phone, CLI or a peer backend another computer introduced, a revoked or passkey device, and a phone hardware biometric step-up key (v182); the top-up pairs one computer of the person's own" },
   { table: 'own_devices', values: { removed: [1] }, reason: "a paired computer of the person's own they removed; the top-up keeps its pairing" },
   {
     table: 'pairing_links', columns: ['canceled_at', 'expected_key', 'sponsor_key', 'bootstrap'],

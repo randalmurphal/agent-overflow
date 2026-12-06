@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -889,7 +890,9 @@ func preserveCodexWaitLaunchReceiverTargets(launchMeta string, completeMeta json
 	}
 	var input map[string]json.RawMessage
 	if raw, ok := decoded["input"]; ok {
-		_ = json.Unmarshal(raw, &input)
+		if err := json.Unmarshal(raw, &input); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
 	}
 	if input == nil {
 		input = map[string]json.RawMessage{}
@@ -1183,7 +1186,7 @@ func (r *Router) stashBackgroundTaskTerminal(evt provider.ProviderEvent, meta ba
 		ThreadID:   evt.ThreadID,
 		TaskID:     meta.TaskID,
 		ToolUseID:  toolUseID,
-		Status:     stringsxFirst(meta.Status, "completed"),
+		Status:     stringsx.FirstNonEmptyTrimmed(meta.Status, "completed"),
 		OutputFile: meta.OutputFile,
 		Source:     meta.Source,
 		CreatedAt:  now,
@@ -1855,7 +1858,9 @@ type launchIdentity struct {
 func launchInputIdentity(metaJSON string) launchIdentity {
 	var identity launchIdentity
 	if input := DecodeToolStartMeta(json.RawMessage(metaJSON)).Input; len(input) > 0 {
-		_ = json.Unmarshal(input, &identity)
+		if err := json.Unmarshal(input, &identity); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
 	}
 	return identity
 }
@@ -2043,7 +2048,11 @@ func (r *Router) rebuildCommandOutputMeta(threadID, payloadID string) error {
 	// on the last delta — they do not accumulate, so the last-seen
 	// value is already the correct terminal value.
 	var prior CommandOutputMeta
-	_ = json.Unmarshal([]byte(pm.Meta), &prior)
+	if strings.TrimSpace(pm.Meta) != "" {
+		if err := json.Unmarshal([]byte(pm.Meta), &prior); err != nil {
+			slog.Warn("internal/triage: decode tool_lifecycle JSON", "error", err)
+		}
+	}
 	cumulative := ExtractCommandOutputMetaWithError(string(data), prior.Command, prior.ExitCode, prior.ErrorMessage)
 	cumulative.OutputState = prior.OutputState
 	cumulativeJSON, err := json.Marshal(cumulative)
@@ -2486,7 +2495,7 @@ func (r *Router) settleStashedTerminalForLateLaunch(evt provider.ProviderEvent, 
 	meta := backgroundTaskTerminalMeta{
 		TaskID:    taskID,
 		ToolUseID: toolUseID,
-		Source:    stringsxFirst(stash.Source, "task_updated"),
+		Source:    stringsx.FirstNonEmptyTrimmed(stash.Source, "task_updated"),
 	}
 	mergeStashIntoTerminalMeta(&meta, stash)
 	if err := r.writeBackgroundCompletionSibling(evt, meta, true); err != nil {

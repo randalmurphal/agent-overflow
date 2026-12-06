@@ -553,7 +553,24 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	manifest, err := s.manifestJSON(r)
+	var upstream struct {
+		Remote        bool      `json:"remote"`
+		SessionScopes *[]string `json:"sessionScopes"`
+	}
+	if err := json.Unmarshal(body, &upstream); err != nil {
+		log.Printf("clientmode: decode upstream bootstrap manifest: %v", err)
+		http.Error(w, "bootstrap unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	remote := s.remote || upstream.Remote
+	var scopes *[]string
+	if carrierScopes := s.carrier.SessionScopes(); carrierScopes != nil {
+		scopes = &carrierScopes
+	} else if upstream.SessionScopes != nil {
+		scopes = upstream.SessionScopes
+	}
+
+	manifest, err := s.manifestJSON(r, remote, scopes)
 	if err != nil {
 		log.Printf("clientmode: build bootstrap manifest: %v", err)
 		http.Error(w, "bootstrap unavailable", http.StatusServiceUnavailable)
@@ -644,15 +661,17 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 // client-side replica rather than pointing it at another backend's
 // database). That is its own change; the workflow is served today by
 // opening the harness URL directly.
-func (s *Server) manifestJSON(r *http.Request) ([]byte, error) {
+func (s *Server) manifestJSON(r *http.Request, remote bool, sessionScopes *[]string) ([]byte, error) {
 	manifest, err := json.Marshal(struct {
-		WSURL    string `json:"wsUrl"`
-		LaunchID string `json:"launchId,omitempty"`
-		Remote   bool   `json:"remote,omitempty"`
+		WSURL         string    `json:"wsUrl"`
+		LaunchID      string    `json:"launchId,omitempty"`
+		Remote        bool      `json:"remote,omitempty"`
+		SessionScopes *[]string `json:"sessionScopes,omitempty"`
 	}{
-		WSURL:    transport.DeriveWSURL(r),
-		LaunchID: s.launchID,
-		Remote:   s.remote,
+		WSURL:         transport.DeriveWSURL(r),
+		LaunchID:      s.launchID,
+		Remote:        remote,
+		SessionScopes: sessionScopes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal bootstrap: %w", err)

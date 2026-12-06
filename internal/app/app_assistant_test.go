@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmode"
@@ -69,10 +70,10 @@ func (f *requestFixture) mockClaudeRecordingWith(t *testing.T, reply string, ech
 	}
 	var script strings.Builder
 	script.WriteString("#!/bin/sh\nset -u\nwhile IFS= read -r line; do\n")
-	script.WriteString("  printf '%s\\n' \"$line\" >> " + shellQuoteForTest(stdinLog) + "\n")
+	script.WriteString("  printf '%s\\n' \"$line\" >> " + stringsx.ShellQuote(stdinLog) + "\n")
 	script.WriteString("  case \"$line\" in\n    *'\"type\":\"user\"'*)\n")
 	for i, wire := range answer {
-		script.WriteString("      printf '%s\\n' " + shellQuoteForTest(wire) + "\n")
+		script.WriteString("      printf '%s\\n' " + stringsx.ShellQuote(wire) + "\n")
 		if i == 0 && echo {
 			script.WriteString("      printf '%s\\n' \"$line\" | sed 's/^{/{\"isReplay\":true,/'\n")
 		}

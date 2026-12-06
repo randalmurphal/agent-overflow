@@ -1,142 +1,153 @@
-// The programmatic-write chokepoint and its satellites, extracted from
-// the controller (index.svelte.ts) as one unit: every piece here exists
-// BECAUSE every programmatic scrollTop write flows through one site.
-//
-// - `writeScrollTop` — the single write site. Tags the write for the
-//   intent machine's scroll-event classification, updates the
-//   provenance ledger, and samples spring-tick trace records.
-// - Provenance ledger — the last EXPLAINED scrollTop (authored write
-//   readback, or a user-classified scroll event via `noteUserScroll`).
-//   While the spring sentinel idles nothing else may move scrollTop, so
-//   a live value off the ledger is WITNESSED evidence of the one
-//   unexplained mover left: the browser's max-scroll clamp. The
-//   spring's oscillation guards and the resolver's stranded predicate
-//   require that evidence before snapping; authored displacements (a
-//   head-splice compensation's anchor hold) update the ledger here and
-//   therefore can never read as a clamp (bug-report-20260801T213259Z).
-// - Arrival-readback acceptance — some engines reject the exact max
-//   scrollTop by one CSS pixel; the accepted readback is recorded so
-//   arrival checks stop re-writing a target the browser will keep
-//   rejecting. Shared by the spring chase (via deps.arrival) and the
-//   controller's notify paths.
-//
-// No $state lives here: the reactive flags stay in the controller and
-// are reached through accessor deps, the same seam shape as
-// spring/intent/observers.
+// The programmatic-write chokepoint and its satellites, backed by the single
+// position ledger (`ledger.ts`): every scroll write (absolute placement,
+// spring follow tick, relative coordinate shift, overlay scrollbar move)
+// flows through one site so `knownTop`, `unackedShift`, `clampSeq`, arrival
+// readback, and trace attribution stay consistent by construction.
 
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
-import { withinArrivalBand } from './resolver';
+import type { ScrollGrid } from './grid';
+import type { ScrollLedger } from './ledger';
+import { ARRIVAL_DISTANCE_PX } from './resolver';
 import type { ArrivalReadback } from './springTypes';
 import { trace } from './trace';
-import type { ScrollWriteCaller } from './types';
+import {
+  SCROLL_WRITE_CALLER_META,
+  type FollowWriteCaller,
+  type PlacementWriteCaller,
+  type ScrollShiftMark,
+  type ScrollWriteCaller,
+  type ScrollWriteKind,
+  type ScrollWriteOutcome,
+  type ShiftWriteCaller,
+} from './types';
 
-// Spring-tick writes fire at display rate during a chase — predictable
-// increment-by-1px from the spring solver, and each record is
-// ~300 bytes. Without sampling, they were 5% of the 10 MB rotation
-// file and crowded out the rare gesture/escape events that actually
-// matter for diagnosing scroll regressions. We trace one in every
-// SPRING_TICK_TRACE_SAMPLE writes (~5Hz at 60Hz display) plus the very
-// first tick of each chase via `forceNextSpringTickTrace` (called from
-// spring.start()).
+// Spring-tick writes fire at display rate during a chase — sample 1 in 12
+// (~5Hz at 60Hz) plus the first tick of each chase via `forceNextSpringTickTrace`.
 const SPRING_TICK_TRACE_SAMPLE = 12;
+
+export type ChokepointWriteKind = ScrollWriteKind;
 
 export interface WriteChokepointDeps {
   getScrollEl(): HTMLElement | undefined;
-  /** Current scrollTop for sentinel/arrival checks (read-free when geometry is cached). */
-  currentScrollTop?(): number;
-  /** ≤1px arrival tolerance over the live scrollTop (controller geometry helper). */
+  ledger: ScrollLedger;
+  scrollGrid(): ScrollGrid;
+  /** ≤1px arrival tolerance over the live/cached scrollTop. */
   scrollTopIsAtTarget(target: number): boolean;
-  /** Post-write near-bottom refresh — touches the controller's $state flag. */
-  refreshIsNearBottom(scrollTop: number, bottomTarget?: number): number;
-  /**
-   * The intent machine's programmatic-write tag (late-bound: the
-   * machine is constructed after the chokepoint; the thunk is only
-   * invoked at write time).
-   */
-  noteProgrammaticWrite(top: number): void;
-  /** Controller flag snapshot for the write trace record. */
+  /** Update the controller's reactive `isNearBottomState` from distance-to-bottom. */
+  setIsNearBottomFromDistance(dist: number): void;
+  /** Notify intent + virtualizer after any authored write. */
+  noteProgrammaticWrite(top: number, kind: ChokepointWriteKind, actualDelta: number): void;
+  /** Controller flag snapshot for the write trace record and C3 dev assertion. */
   traceState(): {
     isAtBottomState: boolean;
     escapedFromLockState: boolean;
     pauseDepth: number;
     isNearBottomState: boolean;
   };
+  /** Throw on C3 follow-while-escaped (defaults true in dev/test, false in production). */
+  throwOnEscapedFollow?: boolean;
 }
 
 export interface WriteChokepoint {
-  /** Write and return the browser-rounded readback. A caller that just
-   * sampled the bottom target can pass it to avoid repeating layout reads. */
-  writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget?: number): number | undefined;
-  /** Ledger check: live scrollTop differs from the last explained position. */
-  scrollTopUnexplained(): boolean;
-  /** The ledger's last explained scrollTop; null until the first write or
-   * classified scroll after attach. */
-  lastExplainedScrollTop(): number | null;
-  /** Intent-machine hook: a user-classified scroll event explains its position. */
-  noteUserScroll(top: number): void;
-  /** Detach-path ledger reset (null until the next write/classified scroll). */
-  resetLedger(): void;
+  /**
+   * Whether a follow write must yield because live `scrollTop` already shows
+   * upward travel the ledger has not observed yet (the reader's scroll event is
+   * still queued). `writeFollow` applies it; a follow placement made through
+   * a caller's own write callback asks it directly.
+   */
+  followBlocked(caller: FollowWriteCaller): boolean;
+  /** Autonomous bottom-follow `scrollTop = value` write (spring ticks, contentRO, anchorRedirect, reconnect). */
+  writeFollow(
+    caller: FollowWriteCaller,
+    value: number,
+    bottomTarget?: number,
+  ): ScrollWriteOutcome;
+  /** Explicit absolute `scrollTop = value` placement (restores, scrollToIndex, scrollbar drag, forceStick). */
+  writePlacement(
+    caller: PlacementWriteCaller,
+    value: number,
+    bottomTarget?: number,
+    kind?: ChokepointWriteKind,
+  ): number | undefined;
+  /** Relative coordinate-frame shift via `scrollBy({ top: remaining, behavior: 'instant' })`. */
+  writeShift(
+    caller: ShiftWriteCaller,
+    delta: number,
+    preTop?: number | null,
+    opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
+  ): { top: number; actualDelta: number; clampedByBrowser: number } | undefined;
+  /** Monotonic clamp counter from the position ledger. */
+  clampSeq(): number;
   arrivalReadback: ArrivalReadback;
   /** Chase boundaries force the next tick write to record (spring dep). */
   forceNextSpringTickTrace(): void;
 }
 
 export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoint {
-  // ===== Provenance ledger =====
-  // Null until the first write/classified scroll after attach; band
-  // tolerance rather than equality because fractional-DPR sub-pixel
-  // wobble at max scroll is not clamp evidence, and the snap sites'
-  // own arrival-band conditions ignore ≤1px strands anyway.
-  let lastExplainedScrollTop: number | null = null;
+  const { ledger } = deps;
 
   function readScrollTop(scrollEl: HTMLElement): number {
-    return deps.currentScrollTop ? deps.currentScrollTop() : scrollEl.scrollTop;
-  }
-
-  function scrollTopUnexplained(): boolean {
-    const scrollEl = deps.getScrollEl();
-    if (!scrollEl || lastExplainedScrollTop === null) return false;
-    return !withinArrivalBand(readScrollTop(scrollEl), lastExplainedScrollTop);
+    return ledger.currentTop(scrollEl, false);
   }
 
   // ===== Arrival-readback acceptance =====
   let arrivalReadbackAcceptedTarget: number | null = null;
 
-  const arrivalReadback: ArrivalReadback = {
-    matches(target: number): boolean {
-      return arrivalReadbackAcceptedTarget !== null
-        && withinArrivalBand(arrivalReadbackAcceptedTarget, target)
-        && deps.scrollTopIsAtTarget(target);
-    },
-    record(target: number): void {
+  function withinTolerance(a: number, b: number, tolerancePx = ARRIVAL_DISTANCE_PX): boolean {
+    return Math.abs(a - b) <= tolerancePx;
+  }
+
+  function isAtTarget(target: number, currentTop?: number, tolerancePx?: number): boolean {
+    if (currentTop !== undefined || tolerancePx !== undefined) {
       const scrollEl = deps.getScrollEl();
-      if (scrollEl && readScrollTop(scrollEl) !== target && deps.scrollTopIsAtTarget(target)) {
-        arrivalReadbackAcceptedTarget = target;
-        return;
+      if (!scrollEl) return true;
+      const pos = currentTop ?? readScrollTop(scrollEl);
+      return withinTolerance(pos, target, tolerancePx ?? ARRIVAL_DISTANCE_PX);
+    }
+    return deps.scrollTopIsAtTarget(target);
+  }
+
+  const arrivalReadback: ArrivalReadback = {
+    matches(target: number, currentTop?: number, tolerancePx?: number): boolean {
+      return (
+        arrivalReadbackAcceptedTarget !== null
+        && withinTolerance(arrivalReadbackAcceptedTarget, target, tolerancePx)
+        && isAtTarget(target, currentTop, tolerancePx)
+      );
+    },
+    record(target: number, currentTop?: number, tolerancePx?: number): void {
+      const scrollEl = deps.getScrollEl();
+      if (scrollEl) {
+        const pos = currentTop ?? readScrollTop(scrollEl);
+        if (pos !== target && isAtTarget(target, pos, tolerancePx)) {
+          arrivalReadbackAcceptedTarget = target;
+          return;
+        }
       }
       arrivalReadbackAcceptedTarget = null;
     },
-    shouldWriteExact(target: number): boolean {
+    shouldWriteExact(target: number, currentTop?: number, tolerancePx?: number): boolean {
       const scrollEl = deps.getScrollEl();
       if (!scrollEl) return false;
-      if (readScrollTop(scrollEl) === target) return false;
-      if (!deps.scrollTopIsAtTarget(target)) return true;
-      return !arrivalReadback.matches(target);
+      const pos = currentTop ?? readScrollTop(scrollEl);
+      if (pos === target) return false;
+      if (!isAtTarget(target, pos, tolerancePx)) return true;
+      return !arrivalReadback.matches(target, pos, tolerancePx);
     },
-    writeExact(caller: ScrollWriteCaller, target: number): void {
-      writeScrollTop(caller, target, target);
-      arrivalReadback.record(target);
+    writeExact(caller: FollowWriteCaller, target: number, tolerancePx?: number): ScrollWriteOutcome {
+      const outcome = writeFollow(caller, target, target);
+      if (outcome.status === 'applied') {
+        arrivalReadback.record(target, outcome.top, tolerancePx);
+      }
+      return outcome;
     },
     clear(): void {
       arrivalReadbackAcceptedTarget = null;
     },
-    // Drop an accepted readback whose target has since moved out of the
-    // arrival band — the acceptance only excuses re-writes for the target
-    // it was recorded against.
-    invalidateStale(target: number): void {
+    invalidateStale(target: number, tolerancePx?: number): void {
       if (
         arrivalReadbackAcceptedTarget !== null
-        && !withinArrivalBand(arrivalReadbackAcceptedTarget, target)
+        && !withinTolerance(arrivalReadbackAcceptedTarget, target, tolerancePx)
       ) {
         arrivalReadbackAcceptedTarget = null;
       }
@@ -144,31 +155,12 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
   };
 
   // ===== Spring-tick trace sampling =====
-  // Starts at `SAMPLE - 1` so the first write is recorded (the gating
-  // predicate is `<`, so equal-or-greater values record and reset).
   let springTickSinceLastTrace = SPRING_TICK_TRACE_SAMPLE - 1;
   function forceNextSpringTickTrace(): void {
     springTickSinceLastTrace = SPRING_TICK_TRACE_SAMPLE - 1;
   }
 
-  // ===== The write =====
-  function writeScrollTop(caller: ScrollWriteCaller, value: number, bottomTarget?: number): number | undefined {
-    const scrollEl = deps.getScrollEl();
-    if (!scrollEl) return undefined;
-    // Hot path: spring follow can call this every frame. The app contract is
-    // that controller-owned scrollers do not get CSS-authored smooth scroll;
-    // only inline values need temporary suppression around the write.
-    const originalScrollBehavior = scrollEl.style.scrollBehavior;
-    const suppressScrollBehavior =
-      originalScrollBehavior !== '' && originalScrollBehavior !== 'auto';
-    if (suppressScrollBehavior) scrollEl.style.scrollBehavior = 'auto';
-    // Determine whether this write will be traced BEFORE reading any
-    // pre-write geometry. The sampling decision and the
-    // isUiRenderTraceEnabled gate are both pure reads with no side
-    // effects, so hoisting them above the write is safe. This lets us
-    // skip the three layout reads (scrollTop, scrollHeight, clientHeight)
-    // on the hot path — spring ticks fire at display rate and the trace
-    // is sampled to ~5Hz, so ~92% of ticks skip the reads entirely.
+  function shouldTraceWrite(caller: ScrollWriteCaller): boolean {
     let recordTrace = true;
     if (caller === 'spring.tick') {
       if (springTickSinceLastTrace < SPRING_TICK_TRACE_SAMPLE - 1) {
@@ -178,20 +170,77 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
         springTickSinceLastTrace = 0;
       }
     }
-    const shouldTrace = recordTrace && isUiRenderTraceEnabled();
-    let beforeTop = 0, beforeHeight = 0, beforeClient = 0;
+    return recordTrace && isUiRenderTraceEnabled();
+  }
+
+  const throwOnEscapedFollow =
+    deps.throwOnEscapedFollow ?? (import.meta.env.DEV || import.meta.env.MODE === 'test');
+
+  function enforceFollowNotEscaped(caller: FollowWriteCaller): boolean {
+    const state = deps.traceState();
+    if (!state.escapedFromLockState) return true;
+    if (throwOnEscapedFollow) {
+      throw new Error(`scroll C3 violation: follow caller "${caller}" wrote while escaped`);
+    }
+    return false;
+  }
+
+  function defaultKindFor(caller: ScrollWriteCaller): ChokepointWriteKind {
+    return SCROLL_WRITE_CALLER_META[caller].kind;
+  }
+
+  function traceFollowYield(caller: FollowWriteCaller, requested: number | null, liveTop: number, travel: number): void {
+    if (!isUiRenderTraceEnabled()) return;
+    trace('scroll.follow.yield', () => ({
+      caller,
+      requested: requested === null ? null : Math.round(requested),
+      liveTop: Math.round(liveTop),
+      travel: Math.round(travel),
+      ...deps.traceState(),
+    }));
+  }
+
+  function followBlocked(caller: FollowWriteCaller): boolean {
+    const scrollEl = deps.getScrollEl();
+    if (!scrollEl) return false;
+    const unobserved = ledger.detectUnobservedUpwardTravel(scrollEl, deps.scrollGrid());
+    if (!unobserved) return false;
+    traceFollowYield(caller, null, unobserved.liveTop, unobserved.travel);
+    return true;
+  }
+
+  function writeFollow(
+    caller: FollowWriteCaller,
+    value: number,
+    bottomTarget?: number,
+  ): ScrollWriteOutcome {
+    const scrollEl = deps.getScrollEl();
+    if (!scrollEl) return { status: 'declined', reason: 'detached' };
+    if (!enforceFollowNotEscaped(caller)) {
+      return { status: 'declined', reason: 'escaped' };
+    }
+
+    const kind = defaultKindFor(caller);
+    const shouldTrace = shouldTraceWrite(caller);
+    let beforeTop = 0;
+    let beforeHeight = 0;
+    let beforeClient = 0;
     if (shouldTrace) {
       beforeTop = scrollEl.scrollTop;
       beforeHeight = scrollEl.scrollHeight;
       beforeClient = scrollEl.clientHeight;
     }
-    scrollEl.scrollTop = value;
-    // Tag using the BROWSER-rounded read so the scroll handler's token
-    // match sees the same value the scroll event will report.
-    const taggedTop = scrollEl.scrollTop;
-    lastExplainedScrollTop = taggedTop;
-    deps.refreshIsNearBottom(taggedTop, bottomTarget);
-    deps.noteProgrammaticWrite(taggedTop);
+
+    const result = ledger.writeFollow(scrollEl, value, bottomTarget, deps.scrollGrid());
+    if (!result.written) {
+      traceFollowYield(caller, value, result.liveTop, result.travel);
+      return { status: 'declined', reason: 'unobserved-travel' };
+    }
+
+    const target = bottomTarget ?? ledger.targetScrollTop(scrollEl, false);
+    deps.setIsNearBottomFromDistance(target - result.after);
+    deps.noteProgrammaticWrite(result.after, kind, result.actualDelta);
+
     if (shouldTrace) {
       trace('scroll.write', () => ({
         caller,
@@ -201,28 +250,114 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
         scrollHeight: Math.round(beforeHeight),
         clientHeight: Math.round(beforeClient),
         maxTarget: Math.round(Math.max(0, beforeHeight - beforeClient)),
-        taggedTop,
-        // Browser quantization or clamping visible at the authored-write
-        // boundary. Unlike the former content transform, this is
-        // diagnostic only and cannot create a second rendered position.
-        quantizationError: Math.round((value - taggedTop) * 100) / 100,
+        taggedTop: result.after,
+        quantizationError: Math.round((value - result.after) * 100) / 100,
         ...deps.traceState(),
       }));
     }
-    if (suppressScrollBehavior) scrollEl.style.scrollBehavior = originalScrollBehavior;
-    return taggedTop;
+    return {
+      status: 'applied',
+      kind,
+      top: result.after,
+      actualDelta: result.actualDelta,
+    };
+  }
+
+  function writePlacement(
+    caller: PlacementWriteCaller,
+    value: number,
+    bottomTarget?: number,
+    kind: ChokepointWriteKind = defaultKindFor(caller),
+  ): number | undefined {
+    const scrollEl = deps.getScrollEl();
+    if (!scrollEl) return undefined;
+
+    const shouldTrace = shouldTraceWrite(caller);
+    let beforeTop = 0;
+    let beforeHeight = 0;
+    let beforeClient = 0;
+    if (shouldTrace) {
+      beforeTop = scrollEl.scrollTop;
+      beforeHeight = scrollEl.scrollHeight;
+      beforeClient = scrollEl.clientHeight;
+    }
+
+    const result = ledger.writePlacement(scrollEl, value, bottomTarget);
+    const target = bottomTarget ?? ledger.targetScrollTop(scrollEl, false);
+    deps.setIsNearBottomFromDistance(target - result.after);
+    deps.noteProgrammaticWrite(result.after, kind, result.actualDelta);
+
+    if (shouldTrace) {
+      trace('scroll.write', () => ({
+        caller,
+        requested: Math.round(value),
+        beforeTop: Math.round(beforeTop),
+        afterTop: Math.round(scrollEl.scrollTop),
+        scrollHeight: Math.round(beforeHeight),
+        clientHeight: Math.round(beforeClient),
+        maxTarget: Math.round(Math.max(0, beforeHeight - beforeClient)),
+        taggedTop: result.after,
+        quantizationError: Math.round((value - result.after) * 100) / 100,
+        ...deps.traceState(),
+      }));
+    }
+    return result.after;
+  }
+
+  function writeShift(
+    caller: ShiftWriteCaller,
+    delta: number,
+    preTop?: number | null,
+    opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
+  ): { top: number; actualDelta: number; clampedByBrowser: number } | undefined {
+    const scrollEl = deps.getScrollEl();
+    if (!scrollEl) return undefined;
+
+    const shouldTrace = shouldTraceWrite(caller);
+    let beforeTop = 0;
+    let beforeHeight = 0;
+    let beforeClient = 0;
+    if (shouldTrace) {
+      beforeTop = scrollEl.scrollTop;
+      beforeHeight = scrollEl.scrollHeight;
+      beforeClient = scrollEl.clientHeight;
+    }
+
+    const result = ledger.writeShift(scrollEl, delta, preTop, opts);
+    const maxTarget = ledger.targetScrollTop(scrollEl, false);
+    deps.setIsNearBottomFromDistance(maxTarget - result.after);
+    deps.noteProgrammaticWrite(result.after, 'shift', result.actualDelta);
+
+    if (shouldTrace) {
+      trace('scroll.write', () => ({
+        caller,
+        requested: Math.round(beforeTop + delta),
+        shiftDelta: Math.round(delta),
+        clampedByBrowser: Math.round(result.clampedByBrowser),
+        sentDelta: Math.round(result.sentDelta),
+        beforeTop: Math.round(beforeTop),
+        afterTop: Math.round(scrollEl.scrollTop),
+        scrollHeight: Math.round(beforeHeight),
+        clientHeight: Math.round(beforeClient),
+        maxTarget: Math.round(Math.max(0, beforeHeight - beforeClient)),
+        taggedTop: result.after,
+        quantizationError: Math.round((result.sentDelta - (result.after - result.before)) * 100) / 100,
+        ...deps.traceState(),
+      }));
+    }
+    return {
+      top: result.after,
+      actualDelta: result.actualDelta,
+      clampedByBrowser: result.clampedByBrowser,
+    };
   }
 
   return {
-    writeScrollTop,
-    scrollTopUnexplained,
-    lastExplainedScrollTop: (): number | null => lastExplainedScrollTop,
-    noteUserScroll: (top: number): void => {
-      lastExplainedScrollTop = top;
-    },
-    resetLedger: (): void => {
-      lastExplainedScrollTop = null;
-    },
+    followBlocked,
+    writeFollow,
+    writePlacement,
+    writeShift,
+    clampSeq: () => ledger.clampSeq(),
     arrivalReadback,
     forceNextSpringTickTrace,
   };

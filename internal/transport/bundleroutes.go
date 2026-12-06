@@ -81,13 +81,26 @@ const BundleArchivePreflightPath = "OPTIONS /bundle/archive.zip"
 // describes has one place to land, and so "the manifest and the archive
 // are reached by the same credential" is a fact about the code rather
 // than about two handlers that happen to agree.
-func (s *Server) bundleSessionAdmits(r *http.Request) bool {
-	return s.sessionAdmitsRequest(r)
+func (s *Server) bundleSessionAdmits(r *http.Request) (admitted, unavailable bool) {
+	res := s.resolveSession(r)
+	if res.Outcome == SessionAuthUnavailable {
+		return false, true
+	}
+	return res.Outcome == SessionAuthAdmitted && res.SessionID != "", false
 }
 
 // handleBundleManifest answers BundleManifestPath.
 func (s *Server) handleBundleManifest(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Bundle == nil || !s.bundleSessionAdmits(r) {
+	if s.cfg.Bundle == nil {
+		http.NotFound(w, r)
+		return
+	}
+	admitted, unavailable := s.bundleSessionAdmits(r)
+	if unavailable {
+		http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !admitted {
 		http.NotFound(w, r)
 		return
 	}
@@ -119,7 +132,16 @@ func (s *Server) handleBundleManifest(w http.ResponseWriter, r *http.Request) {
 // resume it instead of paying for the whole thing again. Nothing is
 // copied — the reader is a view over the one archive this process built.
 func (s *Server) handleBundleArchive(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Bundle == nil || !s.bundleSessionAdmits(r) {
+	if s.cfg.Bundle == nil {
+		http.NotFound(w, r)
+		return
+	}
+	admitted, unavailable := s.bundleSessionAdmits(r)
+	if unavailable {
+		http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !admitted {
 		http.NotFound(w, r)
 		return
 	}

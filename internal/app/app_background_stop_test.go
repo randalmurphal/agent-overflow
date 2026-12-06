@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"encoding/json"
@@ -46,7 +47,7 @@ while IFS= read -r line; do
             ;;
     esac
 done
-`, shellQuote(logPath), shellQuote(refused))
+`, stringsx.ShellQuote(logPath), stringsx.ShellQuote(refused))
 	path := filepath.Join(t.TempDir(), "claude-stop-recorder.sh")
 	mockexec.Write(t, path, script)
 	return path

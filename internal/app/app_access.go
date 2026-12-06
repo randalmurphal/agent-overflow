@@ -11,7 +11,6 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/network"
-	"agent-overflow/internal/owndevices"
 	"agent-overflow/internal/pairbootstrap"
 	"agent-overflow/internal/slicesx"
 	"agent-overflow/internal/store"
@@ -146,7 +145,7 @@ func (a *App) GetAccessOverview() (AccessOverview, error) {
 //ao:stepup
 //ao:remote
 func (a *App) MintDevicePairing(deviceClass, access string) (PairingInvite, error) {
-	return a.mintDevicePairingPurpose(deviceClass, access, "", "", false)
+	return a.mintDevicePairingPurpose(deviceClass, access, "", identity.PairingPurposeStandard, false)
 }
 
 // MintDevicePairingOnNetwork creates an invitation for the chosen enabled
@@ -161,13 +160,13 @@ func (a *App) MintDevicePairingOnNetwork(deviceClass, access, networkChoice stri
 	if err := checkPairingNetwork(networkChoice); err != nil {
 		return PairingInvite{}, err
 	}
-	return a.mintDevicePairingPurpose(deviceClass, access, networkChoice, "", false)
+	return a.mintDevicePairingPurpose(deviceClass, access, networkChoice, identity.PairingPurposeStandard, false)
 }
 
 // mintDevicePairingPurpose mints one invitation for the page networkChoice
 // resolves to now. bootstrap marks one a computer pairing window mints,
 // whose comparison number is that window's.
-func (a *App) mintDevicePairingPurpose(deviceClass, access, networkChoice, purpose string, bootstrap bool) (PairingInvite, error) {
+func (a *App) mintDevicePairingPurpose(deviceClass, access, networkChoice string, purpose identity.PairingPurpose, bootstrap bool) (PairingInvite, error) {
 	return a.mintDevicePairingOn(deviceClass, access, purpose, bootstrap, func() (string, string, string, error) {
 		return a.pairingPageURL(networkChoice)
 	})
@@ -175,7 +174,7 @@ func (a *App) mintDevicePairingPurpose(deviceClass, access, networkChoice, purpo
 
 // mintDevicePairingOn mints one invitation for the page that page answers
 // (its URL, endpoint and certificate pin), read once the request is valid.
-func (a *App) mintDevicePairingOn(deviceClass, access, purpose string, bootstrap bool, page func() (pageURL, endpoint, fingerprint string, err error)) (PairingInvite, error) {
+func (a *App) mintDevicePairingOn(deviceClass, access string, purpose identity.PairingPurpose, bootstrap bool, page func() (pageURL, endpoint, fingerprint string, err error)) (PairingInvite, error) {
 	state, err := a.accessState()
 	if err != nil {
 		return PairingInvite{}, err
@@ -276,10 +275,11 @@ func (a *App) DevicePairingStatus(linkID string) (PairingStatusView, error) {
 		return PairingStatusView{}, err
 	}
 	view := PairingStatusView{
-		LinkID:      link.ID,
-		State:       pairingState(link, access, now, standing),
-		DeviceLabel: a.pairedDeviceLabel(link),
-		ExpiresAtMs: pairingDeadline(link),
+		LinkID:                       link.ID,
+		State:                        pairingState(link, access, now, standing),
+		DeviceLabel:                  a.pairedDeviceLabel(link),
+		ExpiresAtMs:                  pairingDeadline(link),
+		AllowsDeviceStepUpEnrollment: identity.PairingLinkAllowsDeviceStepUpEnrollment(link),
 	}
 	// Digits are compared only while a redemption waits for the owner; a
 	// settled pairing shows none, so no surface reads digits the requester
@@ -390,15 +390,12 @@ func (a *App) RevokeAccessDevice(deviceID string) (DeviceRevocationResult, error
 			"access: %q is this app's own page channel, not a paired device; revoking it would sign this window out",
 			device.Label)
 	}
-	if member, lookupErr := a.store.OwnDevice(device.KeyThumbprint); lookupErr == nil && !member.Removed {
-		member.Removed = true
-		if _, err := MergeOwnDevices(a, []owndevices.Member{member}); err != nil {
-			return DeviceRevocationResult{}, err
-		}
-	}
-	revoked, err := state.sessions.RevokeDevice(deviceID)
+	revoked, err := state.sessions.RevokeDeviceAndRetireOwn(deviceID)
 	if err != nil {
 		return DeviceRevocationResult{}, err
+	}
+	if revoked.OwnRetired {
+		NotifyOwnDevices(a)
 	}
 	a.ownerActivity.dropDevice(deviceID)
 	// After the revocation, never before: the state belongs to a device
@@ -642,10 +639,11 @@ func (a *App) pendingPairings(state *identityState, now int64) ([]PendingPairing
 			continue
 		}
 		view := PendingPairing{
-			LinkID:      link.ID,
-			CreatedAtMs: link.CreatedAt,
-			ExpiresAtMs: pairingDeadline(link),
-			Redeemed:    link.Ready(),
+			LinkID:                       link.ID,
+			CreatedAtMs:                  link.CreatedAt,
+			ExpiresAtMs:                  pairingDeadline(link),
+			Redeemed:                     link.Ready(),
+			AllowsDeviceStepUpEnrollment: identity.PairingLinkAllowsDeviceStepUpEnrollment(link),
 		}
 		if link.Ready() {
 			number, err := ownerPairingNumber(link, standing, state.sessions)

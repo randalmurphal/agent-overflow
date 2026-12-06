@@ -173,6 +173,43 @@ func (c *Credential) Authenticate(r *http.Request) bool {
 	return ConstantTimeEqual(c.token, r.URL.Query().Get(SessionTokenParam)) == nil
 }
 
+// AuthenticateExplicit reports whether r carries a valid explicit launch
+// token (Authorization Bearer header or ?token= query parameter), ignoring
+// ambient browser cookies. Used by native-only routes such as /browser-cdp.
+func (c *Credential) AuthenticateExplicit(r *http.Request) bool {
+	if presented := bearerToken(r.Header.Get("Authorization")); presented != "" {
+		if ConstantTimeEqual(c.token, presented) == nil {
+			return true
+		}
+	}
+	return ConstantTimeEqual(c.token, r.URL.Query().Get(SessionTokenParam)) == nil
+}
+
+// ExchangeExplicit authenticates ONLY a deliberate non-cookie launch carrier
+// (valid Authorization Bearer / ?token=, or a valid fresh ?t= page/window
+// ticket, issuing the page/window cookies on ticket consumption). It NEVER
+// accepts an ambient page cookie. Used by /bootstrap.json so a bogus or spent
+// ?t= or token alongside an ambient page cookie cannot bypass a live paired
+// session cookie, while a valid fresh ticket or launch token always recovers
+// local host posture.
+func (c *Credential) ExchangeExplicit(w http.ResponseWriter, r *http.Request) (authed, hostWindow bool) {
+	if c.AuthenticateExplicit(r) {
+		return true, c.HostWindow(r)
+	}
+	subject, ok := c.tickets.consume(r.URL.Query().Get(PageTicketParam))
+	if !ok {
+		return false, false
+	}
+	http.SetCookie(w, c.pageCookie(r))
+	if subject != windowTicketSubject {
+		return true, c.HostWindow(r)
+	}
+	window := c.pageCookie(r)
+	window.Name, window.Value = cookieNameForHost(windowCookiePrefix, r.Host), c.window
+	http.SetCookie(w, window)
+	return true, true
+}
+
 // Exchange authenticates a page load and issues the page cookie when
 // the request paid for one with a ticket. Reports whether the request
 // is authenticated at all, which the caller answers with its own refusal
@@ -310,10 +347,14 @@ func OriginAllowed(r *http.Request, patterns []string) bool {
 	if raw == "" {
 		return true
 	}
+	if strings.ContainsAny(raw, "?#") {
+		return false
+	}
 	origin, err := url.Parse(raw)
-	if err != nil || origin.Host == "" {
+	if err != nil || origin.Host == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 		// Includes the literal "null" origin a sandboxed document sends,
-		// which names no authority and can never be ours.
+		// which names no authority and can never be ours, and rejects
+		// non-origin URLs carrying userinfo, paths, queries, or fragments.
 		return false
 	}
 	scheme := "http"

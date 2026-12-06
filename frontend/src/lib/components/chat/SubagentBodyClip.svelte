@@ -1,7 +1,10 @@
 <script lang="ts" generics="T">
   import { tick, untrack, type Snippet } from 'svelte';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
+  import type {
+    ControlledVirtualizerScrollHost,
+    TimelineVirtualizerHandle,
+  } from '../../utils/virtual/types';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
@@ -41,11 +44,16 @@
     liveContentActive: () => live,
     externalContentGeometry: true,
     onContentGeometryProcessed: scrollbarGeometry.notify,
-    onScrollTopWritten: (top) => listRef?.noteScrollTopWritten(top),
+    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
   });
+  // A clip follows while near the bottom, not only while strictly sticky,
+  // so it tracks a reading anchor only once the reader leaves that zone.
+  const scrollHost: ControlledVirtualizerScrollHost = {
+    ...stick.virtualizerHost,
+    trackReadingAnchor: () => !stick.isAtBottom || stick.escapedFromLock,
+  };
 
   let scrollEl = $state<HTMLElement | undefined>();
-  let contentEl = $state<HTMLDivElement | undefined>();
   let listRef = $state<TimelineVirtualizerHandle | undefined>();
   let fadedTop = $state(false);
 
@@ -60,9 +68,8 @@
 
   $effect(() => {
     const scroll = scrollEl;
-    const content = contentEl;
     const list = listRef;
-    if (!scroll || !content || !list) return;
+    if (!scroll || !list) return;
     // Geometry is a subscription taken AFTER attach — never a
     // fire-and-forget wire — so a sample the virtualizer published
     // before this effect ran replays into an attached controller
@@ -70,7 +77,7 @@
     // populated-first-mount class; deliverContentGeometry throws on a
     // detached delivery in dev).
     const unsubscribe = untrack(() => {
-      stick.attach(scroll, content);
+      stick.attach(scroll);
       // A newly expanded digest starts at its newest activity. Claiming the
       // bottom before rows finish measuring also makes later live growth use
       // the same spring as the main timeline.
@@ -101,7 +108,6 @@
   >
     <TimelineVirtualizer
       bind:this={listRef}
-      bind:renderPlane={contentEl}
       scrollRef={scrollEl}
       intrinsicViewportMaxHeight={maxHeight}
       data={nodes}
@@ -110,9 +116,7 @@
       bufferSize={480}
       renderAll={IS_HAPPY_DOM}
       onscroll={handleScroll}
-      onCompensation={stick.applyEngineCompensation}
-      applyScrollTarget={stick.applyScrollTarget}
-      trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
+      {scrollHost}
     >
       {#snippet children(node)}
         {@render renderNode(node, depth)}
@@ -131,9 +135,6 @@
     contentGeometry={scrollbarGeometry}
     ariaLabel="Scroll agent activity"
     ownerDrivenPosition={() => stick.positionOwnerDriven}
-    onUserScrollStart={() => stick.markEscaped()}
-    onUserScrollEnd={(atBottom) => {
-      if (atBottom) stick.markAtBottom();
-    }}
+    control={stick.overlayScrollbarControl}
   />
 </div>

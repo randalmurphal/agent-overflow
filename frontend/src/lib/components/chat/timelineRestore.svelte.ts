@@ -149,10 +149,17 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
   // during its awaits cannot move the viewport after it lands. The switch
   // edge and teardown end both.
   let navigationToken = 0;
+  let navigationGestureEpoch = 0;
   let holdToken = 0;
-  // Bumped by reader input on the scroller. An explicit jump that is still
-  // loading its row yields to it rather than yank the reader afterwards.
+  let holdGestureEpoch = 0;
+  // Bumped by reader input on the scroller. Any pending navigation or
+  // viewport hold still awaiting a load/flush yields to it rather than
+  // yanking the reader afterwards.
   let readerGestureEpoch = 0;
+
+  function isNavigationCurrent(token: number): boolean {
+    return token === navigationToken && navigationGestureEpoch === readerGestureEpoch;
+  }
 
   function endAll(): void {
     navigationToken += 1;
@@ -304,16 +311,13 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
     // runs AFTER DOM update — so without this $effect.pre reset, the
     // first paint of the new thread would inherit the outgoing thread's
     // settled `isWarm=true`, making hideContentForWarmup=false during
-    // the new thread's measurement cascade. attach() can't carry this
-    // load: scrollEl/contentEl don't change across switches
-    // (MessageTimeline isn't keyed on threadId), so the attach $effect
-    // early-returns. This was the flaky-fix bug: cache-miss switches off
-    // a long-settled prior thread reproduced the visible "lands wrong,
-    // jumps to correct" sequence; cache-miss switches off an unsettled
-    // prior thread (warm=false coincidentally) hid the cascade and
-    // looked fine. On a first mount the warm gate settles by
-    // markdown-absence for an empty pane, so arming it here cannot wedge
-    // one.
+    // the new thread's measurement cascade. `scrollEl` does not change
+    // across switches (MessageTimeline isn't keyed on threadId), so the
+    // attach $effect does not re-run; `armRestoreSnap()` below resets the
+    // ledger and geometry baseline for the incoming thread while keeping
+    // `scrollEl` listeners attached in stable order. On a first mount the
+    // warm gate settles by markdown-absence for an empty pane, so arming
+    // it here cannot wedge one.
     options.armWarmupWithReset();
     // Sets the defensive escape (freezing auto-follow against the
     // outgoing thread's geometry) and arms the one-shot restore-snap
@@ -501,7 +505,7 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
     try {
       await tick();
       const pane = options.getPane();
-      if (token !== navigationToken || pane.scrollStateKey !== threadId) {
+      if (!isNavigationCurrent(token) || pane.scrollStateKey !== threadId) {
         if (isUiRenderTraceEnabled()) {
           recordUiTrace('timeline.restore.anchor.bail', {
             threadId,
@@ -526,7 +530,7 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
         return;
       }
 
-      const loaded = await pane.loadUntilItem(snap.itemId, () => token === navigationToken);
+      const loaded = await pane.loadUntilItem(snap.itemId, () => isNavigationCurrent(token));
       if (isUiRenderTraceEnabled()) {
         recordUiTrace('timeline.restore.anchor.loaded', {
           threadId,
@@ -535,7 +539,7 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
           itemId: snap.itemId,
         });
       }
-      if (token !== navigationToken || options.getPane().scrollStateKey !== threadId) return;
+      if (!isNavigationCurrent(token) || options.getPane().scrollStateKey !== threadId) return;
       if (loaded === 'superseded') return;
       if (loaded !== 'loaded') {
         // The snapshot's row is gone (or its load failed and said so):
@@ -545,7 +549,7 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
       }
       await tick();
       const listRef = options.getListRef();
-      if (token !== navigationToken || options.getPane().scrollStateKey !== threadId || !listRef) return;
+      if (!isNavigationCurrent(token) || options.getPane().scrollStateKey !== threadId || !listRef) return;
       const idx = options.resolveTimelineNode(snap.itemId, options.getRevealedNodes())?.index ?? -1;
       const scrollEl = options.getScrollEl();
       if (isUiRenderTraceEnabled()) {
@@ -706,22 +710,24 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
   // Every end of a navigation frees the window's paging claims it held.
   function beginNavigation(): number {
     const token = ++navigationToken;
+    navigationGestureEpoch = readerGestureEpoch;
     options.getPane().releaseEndedNavigation();
     return token;
   }
 
   function claimNavigation(token: number): boolean {
-    if (token !== navigationToken) return false;
+    if (!isNavigationCurrent(token)) return false;
     holdToken += 1;
     return true;
   }
 
   function beginHold(): number {
+    holdGestureEpoch = readerGestureEpoch;
     return ++holdToken;
   }
 
   function isHoldCurrent(token: number): boolean {
-    return token === holdToken;
+    return token === holdToken && holdGestureEpoch === readerGestureEpoch;
   }
 
   function noteReaderGesture(): void {

@@ -2,10 +2,11 @@ package starters
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -238,17 +239,8 @@ func usedBindings(workflow def.Workflow) documentedBindings {
 func assertSameNames(t *testing.T, kind string, documented, used map[string]bool) {
 	t.Helper()
 	if !reflect.DeepEqual(documented, used) {
-		t.Errorf("%s bindings: documented=%v used=%v", kind, sortedNames(documented), sortedNames(used))
+		t.Errorf("%s bindings: documented=%v used=%v", kind, slices.Sorted(maps.Keys(documented)), slices.Sorted(maps.Keys(used)))
 	}
-}
-
-func sortedNames(names map[string]bool) []string {
-	result := make([]string, 0, len(names))
-	for name := range names {
-		result = append(result, name)
-	}
-	sort.Strings(result)
-	return result
 }
 
 func assertPromptContract(t *testing.T, name, prompt string) {

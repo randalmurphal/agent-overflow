@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import OverlayScrollbar from './OverlayScrollbar.svelte';
 
 // happy-dom reports zero geometry for everything, so the scroller under
@@ -771,5 +772,120 @@ describe('<OverlayScrollbar>', () => {
 
     expect(target.scrollTop).toBe(0);
     expect(track.getAttribute('data-dragging')).toBe('true');
+  });
+
+  it('routes drag, track-click, and wheel writes through control without writing target.scrollTop directly', async () => {
+    let backingTop = 0;
+    let directWrites = 0;
+    const target = makeScroller(100, 400);
+    Object.defineProperty(target, 'scrollTop', {
+      configurable: true,
+      get: () => backingTop,
+      set: (v: number) => {
+        directWrites += 1;
+        backingTop = Math.max(0, Math.min(v, 300));
+      },
+    });
+    const events: string[] = [];
+    const control = {
+      begin: () => { events.push('begin'); },
+      scrollTo: (top: number) => {
+        events.push(`scrollTo:${Math.round(top)}`);
+        backingTop = Math.max(0, Math.min(top, 300));
+      },
+      end: (atBottom: boolean) => { events.push(atBottom ? 'end:bottom' : 'end:free'); },
+    };
+    const contentGeometry = createContentGeometryNotifier();
+    const view = render(OverlayScrollbar, {
+      props: { target, contentGeometry, ariaLabel: 'Scroll controlled', control },
+    });
+    const track = view.getByTestId('overlay-scrollbar');
+    stubTrackHeight(track, 200);
+    contentGeometry.notify(true);
+    await tick();
+    stubPointerCapture(track);
+
+    // 1. Thumb drag
+    await down(track, 25);
+    await move(track, 65);
+    await up(track, 65);
+    expect(directWrites).toBe(0);
+    expect(backingTop).toBe(80);
+    expect(events).toEqual(['begin', 'scrollTo:80', 'end:free']);
+
+    // 2. Track click
+    events.length = 0;
+    await down(track, 180);
+    expect(directWrites).toBe(0);
+    expect(events[0]).toBe('begin');
+    expect(events[1]).toMatch(/^scrollTo:/);
+    expect(events[2]).toMatch(/^end:/);
+
+    // 3. Wheel over strip
+    events.length = 0;
+    backingTop = 50;
+    wheelOverTrack(track, 60);
+    await tick();
+    expect(directWrites).toBe(0);
+    expect(backingTop).toBe(110);
+    expect(events).toEqual(['begin', 'scrollTo:110', 'end:free']);
+  });
+
+  it('integrates end-to-end with a real useStickToBottom controller via overlayScrollbarControl', async () => {
+    const target = makeScroller(100, 400);
+    const content = document.createElement('div');
+    target.appendChild(content);
+    const stick = createUseStickToBottomController({ externalContentGeometry: true });
+    stick.attach(target, content);
+    try {
+      // Start pinned at the bottom (maxScroll = 300).
+      stick.forceStick({ reason: 'user' });
+      expect(target.scrollTop).toBe(300);
+      expect(stick.escapedFromLock).toBe(false);
+      expect(stick.isAtBottom).toBe(true);
+
+      const contentGeometry = createContentGeometryNotifier();
+      const view = render(OverlayScrollbar, {
+        props: {
+          target,
+          contentGeometry,
+          ariaLabel: 'Scroll with real controller',
+          ownerDrivenPosition: () => stick.positionOwnerDriven,
+          control: stick.overlayScrollbarControl,
+        },
+      });
+      const track = view.getByTestId('overlay-scrollbar');
+      stubTrackHeight(track, 200);
+      contentGeometry.notify(true);
+      await tick();
+      stubPointerCapture(track);
+
+      // Thumb sits at bottom (150..200). Grab it at 175 and drag up to 75 -> scrollTop = 100.
+      await down(track, 175);
+      expect(stick.readerScrollActive()).toBe(true);
+      await move(track, 75);
+      await tick();
+      expect(target.scrollTop).toBe(100);
+      expect(stick.knownScrollTop()).toBe(100);
+      expect(stick.escapedFromLock).toBe(true);
+      expect(stick.readerScrollActive()).toBe(true);
+
+      // Release mid-stream: stays escaped.
+      await up(track, 75);
+      expect(stick.escapedFromLock).toBe(true);
+
+      // Grab thumb again (at 50..100 -> grab 75) and drag back to bottom (175 -> scrollTop = 300).
+      await down(track, 75);
+      await move(track, 175);
+      await tick();
+      expect(target.scrollTop).toBe(300);
+      await up(track, 175);
+
+      // Releasing at bottom clears escape and restores bottom-follow.
+      expect(stick.escapedFromLock).toBe(false);
+      expect(stick.isAtBottom).toBe(true);
+    } finally {
+      stick.detach();
+    }
   });
 });

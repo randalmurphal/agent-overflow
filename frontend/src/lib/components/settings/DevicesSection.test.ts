@@ -201,6 +201,51 @@ describe('<DevicesSection>', () => {
     );
   });
 
+  it('discloses delegated phone step-up trust on redeemed pending pairings only when allowed by server policy', async () => {
+    setBindingMock('GetAccessOverview', async () =>
+      overview({
+        pendingPairings: [
+          {
+            linkId: 'link-phone',
+            createdAtMs: 1000,
+            expiresAtMs: Date.now() + 300_000,
+            redeemed: true,
+            deviceLabel: 'Pixel 9',
+            verificationNumber: '481 923',
+            allowsDeviceStepUpEnrollment: true,
+          },
+        ],
+      }),
+    );
+    const first = render(DevicesSection);
+    await first.findByText('481 923');
+    expect(
+      first.getByText(/trusts the app on that phone to enforce biometric or screen-lock verification/),
+    ).toBeTruthy();
+    first.unmount();
+
+    setBindingMock('GetAccessOverview', async () =>
+      overview({
+        pendingPairings: [
+          {
+            linkId: 'link-browser',
+            createdAtMs: 1000,
+            expiresAtMs: Date.now() + 300_000,
+            redeemed: true,
+            deviceLabel: 'Safari',
+            verificationNumber: '912 444',
+            allowsDeviceStepUpEnrollment: false,
+          },
+        ],
+      }),
+    );
+    const second = render(DevicesSection);
+    await second.findByText('912 444');
+    expect(
+      second.queryByText(/trusts the app on that phone to enforce biometric or screen-lock verification/),
+    ).toBeNull();
+  });
+
   it('says a pending device another owner view already approved is allowed, and reloads the list', async () => {
     const pending = {
       linkId: 'link-1', createdAtMs: 1000, expiresAtMs: Date.now() + 300_000,

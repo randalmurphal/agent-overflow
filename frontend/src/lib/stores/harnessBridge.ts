@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // The wire edge of the harness frontend bridge (§4 of
 // docs/specs/testing-harness.md). Everything DOM- or perf-shaped lives in
 // `lib/harness/`; this file is the subscription, the reply call, and the
@@ -125,7 +126,7 @@ async function answer(id: string, pageId: string, spec: unknown): Promise<void> 
   } catch (err) {
     // A failure to even load the bridge still owes the backend a reply;
     // otherwise the caller waits the full 10s to learn nothing.
-    result = { error: err instanceof Error ? err.message : String(err) };
+    result = { error: errString(err) };
   }
   try {
     await Call.ByName('HarnessUIQueryReply', pageId, id, result);

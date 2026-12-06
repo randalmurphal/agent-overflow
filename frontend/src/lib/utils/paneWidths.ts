@@ -1,3 +1,4 @@
+import { clamp } from './math';
 // Pure math for pane widths. Pane layout items carry an absolute pixel
 // width: the pane row renders each pane at that width, stretches all
 // panes proportionally when the window is wider than their sum, and
@@ -54,9 +55,6 @@ export interface PaneBoundaryDrag {
   zeroSum: boolean;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
 
 
 /**

@@ -9,6 +9,7 @@ import (
 	"github.com/rjeczalik/notify"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // gatedRead is a status read the test finishes: each call announces
@@ -469,7 +470,7 @@ func TestPublishedChangeArmsMissDetection(t *testing.T) {
 		w.livenessQuiet = 0
 	})
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	changed := gitops.GitStatus{Branch: "main", HasChanges: true, Insertions: 5}
 	h.stub.setStatus(changed)
@@ -480,8 +481,7 @@ func TestPublishedChangeArmsMissDetection(t *testing.T) {
 	if got := recvWithin(t, sub, 3*time.Second); got != changed {
 		t.Fatalf("broadcast %+v, want %+v", got, changed)
 	}
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() >= 2 },
-		"forced reinstall after a published change the watches never reported")
+	waitfor.Until(t, "forced reinstall after a published change the watches never reported", func() bool { return h.installs.count() >= 2 })
 }
 
 // A Publish whose only change is the PR fields says nothing about the
@@ -492,7 +492,7 @@ func TestPublishedPRChangeDoesNotReinstall(t *testing.T) {
 		w.livenessQuiet = 0
 	})
 	sub := h.w.addSubscriber(gitops.GitStatus{Branch: "main"})
-	waitFor(t, 3*time.Second, func() bool { return h.installs.count() == 1 }, "initial install")
+	waitfor.Until(t, "initial install", func() bool { return h.installs.count() == 1 })
 
 	withPR := gitops.GitStatus{Branch: "main", OpenPRURL: "https://example.com/pr/1", OpenPRNumber: 1}
 	h.stub.setStatus(withPR)

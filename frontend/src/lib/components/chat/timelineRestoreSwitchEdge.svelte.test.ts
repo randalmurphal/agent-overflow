@@ -21,6 +21,8 @@ import {
 } from '../../utils/scroll/index.svelte';
 import { MockResizeObserver, stubGeometry, type Geometry } from '../../utils/scroll/testGeometry';
 import { createTimelineRestore, type TimelineRestore } from './timelineRestore.svelte';
+import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
+import type { PaneSession, TimelineWindow } from '../../stores/threadPaneRoles';
 import {
   getThreadScrollSnapshot,
   setThreadScrollSnapshot,
@@ -69,7 +71,11 @@ function makeHarness(nodes: TimelineNode[]): Harness {
   const geom = makeGeometry();
   stubGeometry(scrollEl, contentEl, geom);
 
-  const stick = createUseStickToBottomController({ externalContentGeometry: true });
+  let restoreRef: TimelineRestore | undefined;
+  const stick = createUseStickToBottomController({
+    externalContentGeometry: true,
+    onAttributedReaderInput: () => restoreRef?.noteReaderGesture(),
+  });
   stick.attach(scrollEl, contentEl);
 
   const pane = {
@@ -115,6 +121,7 @@ function makeHarness(nodes: TimelineNode[]): Harness {
     armWarmupWithReset,
     resetAutoLoadGates,
   });
+  restoreRef = restore;
 
   return {
     restore,
@@ -394,6 +401,97 @@ describe('timeline restore switch edges', () => {
     h.pane.hasMoreNewer = false;
     h.restore.saveScrollSnapshot();
     expect(getThreadScrollSnapshot('older-window')).toEqual({ kind: 'bottom' });
+  });
+
+  it('cancels an async anchor restore when a real wheel or selection scroll lands during loadUntilItem', async () => {
+    const nodes = [leaf('a'), leaf('b'), leaf('c')];
+    const h = (harness = makeHarness(nodes));
+    mountThread(h, 'thread-anchor-cancel');
+    setThreadScrollSnapshot('thread-anchor-cancel', { kind: 'anchor', itemId: 'missing-until-loaded', offsetTop: 40 });
+
+    let resolveLoad: ((status: 'loaded' | 'missing') => void) | undefined;
+    h.pane.loadUntilItem = () => new Promise<'loaded' | 'missing'>((resolve) => {
+      resolveLoad = resolve;
+    });
+
+    h.restore.handleSwitchEdgePre('thread-anchor-cancel', 0);
+    h.restore.maybeRestoreAfterFlush();
+    await tick();
+    expect(resolveLoad).toBeTypeOf('function');
+
+    // Real selection autoscroll sequence while loadUntilItem is in flight.
+    document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, buttons: 1, pointerType: 'mouse' }));
+    const fakeRange = { commonAncestorContainer: h.scrollEl } as unknown as Range;
+    const selSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+      rangeCount: 1,
+      getRangeAt: () => fakeRange,
+    } as unknown as Selection);
+    try {
+      h.geom.scrollTop = 180;
+      h.scrollEl.dispatchEvent(new Event('scroll'));
+    } finally {
+      selSpy.mockRestore();
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, buttons: 0, pointerType: 'mouse' }));
+    }
+
+    // Resolving as 'missing' would fall back to restoreToBottom() without the
+    // attributed-input -> gesture-epoch guard.
+    resolveLoad!('missing');
+    await tick();
+    await tick();
+
+    expect(h.geom.scrollTop).toBe(180);
+    expect(h.stick.escapedFromLock).toBe(true);
+    expect(h.stick.restorePending).toBe(false);
+  });
+
+  it('preserveViewportBottom yields without restoring when a reader gesture lands during its tick', async () => {
+    const nodes = [leaf('a'), leaf('b'), leaf('c')];
+    const h = (harness = makeHarness(nodes));
+    mountThread(h, 'thread-preserve-bottom-yield');
+    h.restore.handleSwitchEdgePre('thread-preserve-bottom-yield', 0);
+    h.restore.maybeRestoreAfterFlush();
+    expect(h.stick.isAtBottom).toBe(true);
+
+    const scrollToIndex = vi.fn();
+    const listRef = {
+      getScrollOffset: () => h.geom.scrollTop,
+      getViewportSize: () => h.geom.clientHeight,
+      findItemIndex: (offset: number) => Math.min(Math.floor(offset / ROW_PX), nodes.length - 1),
+      getItemOffset: (index: number) => index * ROW_PX,
+      sizeAt: () => ROW_PX,
+      scrollToIndex,
+    } as unknown as TimelineVirtualizerHandle;
+
+    const anchor = createTimelineWindowAnchor({
+      getPane: () => ({ ...h.pane, switchGeneration: 0, hasMoreNewer: false }) as unknown as PaneSession & TimelineWindow,
+      stick: h.stick,
+      getListRef: () => listRef,
+      getScrollEl: () => h.scrollEl,
+      getRevealedNodes: () => nodes,
+      findTimelineNodeIndex: (itemId) =>
+        nodes.findIndex((node) => (node as { item?: { id?: string } }).item?.id === itemId),
+      saveScrollSnapshot: () => h.restore.saveScrollSnapshot(),
+      beginHold: () => h.restore.beginHold(),
+      isHoldCurrent: (token) => h.restore.isHoldCurrent(token),
+    });
+
+    const change = vi.fn();
+    anchor.preserveViewportBottom(change, { takeover: 'claim' });
+    expect(change).toHaveBeenCalledTimes(1);
+
+    // Real reader wheel-up lands before the post-tick restore runs.
+    h.scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    h.geom.scrollTop = 220;
+    h.scrollEl.dispatchEvent(new Event('scroll'));
+
+    await tick();
+    await tick();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    expect(h.geom.scrollTop).toBe(220);
+    expect(h.stick.escapedFromLock).toBe(true);
   });
 
 });

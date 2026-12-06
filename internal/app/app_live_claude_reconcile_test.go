@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"os"
@@ -282,7 +283,7 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"starting-session"
 while IFS= read -r line; do
     case "$line" in
         *'"type":"control_request"'*)
-            printf '%s\n' "$line" >> ` + shellQuote(capture) + `
+            printf '%s\n' "$line" >> ` + stringsx.ShellQuote(capture) + `
             reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
             printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$reqid"
             ;;

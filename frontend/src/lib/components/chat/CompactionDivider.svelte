@@ -16,6 +16,7 @@
     payloadVersionForItem,
   } from '../../utils/payloadVersion';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
+  import { nestedScroll } from '../../utils/scroll/wheelAttribution';
 
   let { pane, item }: { pane?: PaneSession & RowUiRegistry & ScrollHost; item: Item } = $props();
 
@@ -111,6 +112,7 @@
     <div
       id={detailDomId}
       data-testid="compaction-detail"
+      use:nestedScroll
       class="mx-auto mt-3 max-h-60 max-w-2xl overflow-y-auto rounded-[var(--radius-control)] border border-border-subtle bg-surface-2/20 px-4 py-3 text-xs leading-relaxed text-fg-muted"
     >
       <div data-testid="compaction-summary" class="whitespace-pre-wrap">{summary}</div>

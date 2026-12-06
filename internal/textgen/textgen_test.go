@@ -347,18 +347,6 @@ func TestTranslateCLINotFound_PassesUnknownThrough(t *testing.T) {
 	}
 }
 
-func TestFirstNonEmptyMessage(t *testing.T) {
-	if FirstNonEmptyMessage("", "  ", "third") != "third" {
-		t.Fatalf("third should win")
-	}
-	if FirstNonEmptyMessage("first", "second") != "first" {
-		t.Fatalf("first should win")
-	}
-	if FirstNonEmptyMessage() != "" {
-		t.Fatalf("empty input should yield empty string")
-	}
-}
-
 func TestDecodeClaudeStructuredLastLine_TakesLastNonEmpty(t *testing.T) {
 	in := []byte("ignored\n{\"structured_output\":{\"v\":7}}\n\n")
 	type payload struct {

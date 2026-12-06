@@ -4,9 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The fixture of the management actions: who can be asked to review or
@@ -131,7 +134,7 @@ func parseGitLabRelease(s string) ([2]int, error) {
 // gitlabHostVersion is the release host answers: the first of its GitLab
 // repositories (by key) that names one, else gitlabDefaultVersion.
 func (e *Engine) gitlabHostVersion(host string) string {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		if r := e.repos[key]; r.Forge == "gitlab" && strings.EqualFold(r.Host, host) && r.ServerVersion != "" {
 			return r.ServerVersion
 		}
@@ -142,7 +145,7 @@ func (e *Engine) gitlabHostVersion(host string) string {
 // githubHostVersion is the GHES release host answers on GET meta: the first of
 // its GitHub repositories (by key) that names one, else githubDefaultVersion.
 func (e *Engine) githubHostVersion(host string) string {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		if r := e.repos[key]; r.Forge == "github" && strings.EqualFold(r.Host, host) && r.ServerVersion != "" {
 			return r.ServerVersion
 		}
@@ -213,8 +216,8 @@ func (r *Repo) normalizeManage(ids *idSource) error {
 		if strings.TrimSpace(label.Name) == "" {
 			return fmt.Errorf("labels[%d]: a name is required", i)
 		}
-		label.Color = strings.ToLower(defaultString(label.Color, "#ededed"))
-		label.TextColor = strings.ToLower(defaultString(label.TextColor, labelTextColor(label.Color)))
+		label.Color = strings.ToLower(stringsx.FirstNonEmpty(label.Color, "#ededed"))
+		label.TextColor = strings.ToLower(stringsx.FirstNonEmpty(label.TextColor, labelTextColor(label.Color)))
 		if label.ID == "" {
 			label.ID = "LA_ao" + strconv.FormatInt(ids.next(), 10)
 			if r.Forge == "gitlab" {
@@ -257,8 +260,8 @@ func (p *Pull) normalizeStateEvents(ids *idSource) error {
 		if event.ID == 0 {
 			event.ID = ids.next()
 		}
-		event.Actor = defaultString(event.Actor, p.Author)
-		event.At = defaultString(event.At, "2026-01-01T00:00:00Z")
+		event.Actor = stringsx.FirstNonEmpty(event.Actor, p.Author)
+		event.At = stringsx.FirstNonEmpty(event.At, "2026-01-01T00:00:00Z")
 	}
 	has := func(state string) bool {
 		return slices.ContainsFunc(p.StateEvents, func(e StateEvent) bool { return e.State == state })

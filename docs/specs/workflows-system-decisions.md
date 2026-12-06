@@ -2702,7 +2702,7 @@ each pinned by an incident-replay test:
   D52's doctrine), overflow naming the literal drill-down command. The
   question bound rose 800 → 2000 runes: 800 truncated real gate questions
   mid-sentence. The composer stayed pure and was split (input / compose /
-  closing / progress / signature) under the 500-line bar.
+  closing / progress / signature).
 
 ## Parks explain themselves (2026-08-10)
 

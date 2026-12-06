@@ -17,10 +17,23 @@ export function timelineOf(element: Locator): Locator {
  * move must move.
  */
 export async function escapeTimelineFollow(timeline: Locator): Promise<void> {
-  const before = await timeline.evaluate((el) => el.scrollTop);
   await timeline.focus();
+  // Capture scrollTop at the exact moment ArrowUp reaches the scroller so any
+  // follow-spring frames that ran during focus/CDP dispatch do not skew the
+  // baseline upward of the post-key position.
+  await timeline.evaluate((el) => {
+    let atKey: number | null = null;
+    (el as HTMLElement & { __escapeAtKey?: () => number }).__escapeAtKey = () => atKey ?? el.scrollTop;
+    el.addEventListener('keydown', () => { atKey = el.scrollTop; }, { once: true, capture: true });
+  });
   await timeline.page().keyboard.press('ArrowUp');
-  await timeline.evaluate((el) => (el as HTMLElement).blur());
+  const before = await timeline.evaluate((el) => {
+    const holder = el as HTMLElement & { __escapeAtKey?: () => number };
+    const value = holder.__escapeAtKey ? holder.__escapeAtKey() : el.scrollTop;
+    delete holder.__escapeAtKey;
+    (el as HTMLElement).blur();
+    return value;
+  });
   if (before > 0) {
     await expect.poll(() => timeline.evaluate((el) => el.scrollTop), {
       message: `the timeline did not leave ${Math.round(before)} for the upward key`,

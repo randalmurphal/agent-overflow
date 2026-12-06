@@ -535,25 +535,30 @@ func TestSetNetworkSettingsWithholdsCredentialsFromAnOffHostAdmin(t *testing.T) 
 		t.Fatalf("the owner's own screen lost the share panel: %+v", atMachine)
 	}
 
-	// A device-bound paired browser arriving over loopback (such as through a
-	// same-host reverse proxy or tailscale serve) must never receive the
-	// process launch token, which outlives device revocation.
-	proxiedRead, err := app.GetNetworkSettings(callFrom(session.ID, true))
+	// A device-bound paired browser is never a local channel (even when
+	// routed through a same-host reverse proxy on loopback), so transport
+	// admits it with HostPresent=false and neither read nor stepped-up write
+	// receives the process launch token, which outlives device revocation.
+	if status := SessionAuthority(app).Check(session.ID); status.LocalChannel {
+		t.Fatalf("device-bound session Check().LocalChannel = true, want false")
+	}
+	steppedUp := transport.WithCallerProof(callFrom(session.ID, false), transport.CallerProof{StepUp: true})
+	proxiedRead, err := app.GetNetworkSettings(steppedUp)
 	if err != nil {
-		t.Fatalf("GetNetworkSettings (proxied paired browser): %v", err)
+		t.Fatalf("GetNetworkSettings (stepped-up paired browser): %v", err)
 	}
 	if proxiedRead.Token != "" {
-		t.Errorf("proxied paired browser read Token = %q, want empty", proxiedRead.Token)
+		t.Errorf("stepped-up paired browser read Token = %q, want empty", proxiedRead.Token)
 	}
-	proxiedWrite, err := app.SetNetworkSettings(callFrom(session.ID, true), network.Settings{
+	proxiedWrite, err := app.SetNetworkSettings(steppedUp, network.Settings{
 		BindAll:         true,
 		CanonicalDomain: "backend.example",
 	})
 	if err != nil {
-		t.Fatalf("SetNetworkSettings (proxied paired browser): %v", err)
+		t.Fatalf("SetNetworkSettings (stepped-up paired browser): %v", err)
 	}
 	if proxiedWrite.Token != "" {
-		t.Errorf("proxied paired browser write Token = %q, want empty", proxiedWrite.Token)
+		t.Errorf("stepped-up paired browser write Token = %q, want empty", proxiedWrite.Token)
 	}
 }
 

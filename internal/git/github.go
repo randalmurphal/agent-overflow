@@ -116,11 +116,11 @@ func (f *githubForge) createPRHost(cwd string) string {
 			}
 			parts := strings.Split(strings.Trim(raw, "/"), "/")
 			if len(parts) == 3 && parts[0] != "" {
-				if host, ok := normalizeHostAuthority(parts[0], false); ok {
+				if host, ok := forgeapi.NormalizeHostAuthority(parts[0], false); ok {
 					return host
 				}
 			}
-			if host, ok := normalizeHostAuthority(os.Getenv("GH_HOST"), false); ok {
+			if host, ok := forgeapi.NormalizeHostAuthority(os.Getenv("GH_HOST"), false); ok {
 				return host
 			}
 			return f.core.forgeHosts.ghDefaultHost()

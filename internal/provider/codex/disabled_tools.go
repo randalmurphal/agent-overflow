@@ -2,7 +2,8 @@ package codex
 
 import (
 	"log"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -58,12 +59,7 @@ var disabledToolConfigKeys = map[string]map[string]any{
 // package), so this is the one enumeration — for tests and for anything
 // that needs to present the curated set.
 func DisabledToolToggleIDs() []string {
-	ids := make([]string, 0, len(disabledToolConfigKeys))
-	for id := range disabledToolConfigKeys {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
+	return slices.Sorted(maps.Keys(disabledToolConfigKeys))
 }
 
 // DisabledToolConfigOverrides folds a toggle-id list into the per-thread

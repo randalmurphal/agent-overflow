@@ -2,10 +2,12 @@ package codex
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // classifyTurnNotification handles `turn/*` methods.
@@ -37,14 +39,18 @@ func classifyTurnNotification(threadID, method string, params json.RawMessage, n
 			} `json:"turn"`
 		}
 		// A field of the wrong type stays empty; the others still decode.
-		_ = json.Unmarshal(params, &p)
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+			}
+		}
 		if strings.TrimSpace(p.Diff) == "" {
 			return nil, true
 		}
 		return []provider.ProviderEvent{{
 			Kind:      provider.EventDiff,
 			ThreadID:  threadID,
-			TurnID:    firstNonEmptyString(p.TurnID, p.Turn.ID),
+			TurnID:    stringsx.FirstNonEmpty(p.TurnID, p.Turn.ID),
 			Content:   p.Diff,
 			Meta:      json.RawMessage(`{"source":"turn/diff/updated","upgrade_only":true}`),
 			Timestamp: now,
@@ -124,6 +130,10 @@ type turnCompletedParams struct {
 
 func decodeTurnCompletedParams(params json.RawMessage) turnCompletedParams {
 	var decoded turnCompletedParams
-	_ = json.Unmarshal(params, &decoded)
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &decoded); err != nil {
+			slog.Warn("internal/provider/codex: decode protocol_turn JSON", "error", err)
+		}
+	}
 	return decoded
 }

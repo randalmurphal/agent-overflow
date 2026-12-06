@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"encoding/json"
@@ -253,7 +254,7 @@ while IFS= read -r line; do
             ;;
 
         *'"type":"control_request"'*'"subtype":"mcp_toggle"'* | *'"subtype":"mcp_toggle"'*'"type":"control_request"'*)
-            printf '%s\n' "$line" >> ` + shellQuote(filepath.Join(captureDir, "capture.jsonl")) + `
+            printf '%s\n' "$line" >> ` + stringsx.ShellQuote(filepath.Join(captureDir, "capture.jsonl")) + `
             reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
             printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$reqid"
             ;;
@@ -283,7 +284,7 @@ while IFS= read -r line; do
     case "$line" in
         *'"type":"control_request"'*'"subtype":"mcp_status"'* | *'"subtype":"mcp_status"'*'"type":"control_request"'*)
             reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
-            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$reqid" "$(cat ` + shellQuote(payloadPath) + `)"
+            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$reqid" "$(cat ` + stringsx.ShellQuote(payloadPath) + `)"
             ;;
         *'"type":"control_request"'*'"subtype":"interrupt"'* | *'"subtype":"interrupt"'*'"type":"control_request"'*)
             reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
@@ -306,7 +307,7 @@ func writeCodexRefreshCaptureBinary(t *testing.T, captureDir, threadID, gateFile
 	// exists, so a test can hold a reload deterministically in flight.
 	gateWait := ""
 	if gateFile != "" {
-		gateWait = `        while [ ! -f ` + shellQuote(gateFile) + ` ]; do sleep 0.02; done
+		gateWait = `        while [ ! -f ` + stringsx.ShellQuote(gateFile) + ` ]; do sleep 0.02; done
 `
 	}
 	script := `#!/bin/sh
@@ -317,7 +318,7 @@ while IFS= read -r line; do
         continue
     fi
     if /bin/echo "$line" | /usr/bin/grep -q '"method":"config/mcpServer/reload"'; then
-        printf '%s\n' "$line" >> ` + shellQuote(filepath.Join(captureDir, "capture.jsonl")) + `
+        printf '%s\n' "$line" >> ` + stringsx.ShellQuote(filepath.Join(captureDir, "capture.jsonl")) + `
 ` + gateWait + `        printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
         continue
     fi

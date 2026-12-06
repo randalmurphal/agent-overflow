@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // System-row conversion: compact boundaries (including the summary row
@@ -38,7 +39,7 @@ func (c *converter) convertSystem(row Row) {
 		if summary == "" {
 			summary = "API error"
 		}
-		enum := strings.TrimSpace(firstNonEmpty(
+		enum := strings.TrimSpace(stringsx.FirstNonEmpty(
 			rawString(row.Raw, "apiErrorStatus"),
 			formatNumber(row.Raw["apiErrorStatus"]),
 			"unknown",

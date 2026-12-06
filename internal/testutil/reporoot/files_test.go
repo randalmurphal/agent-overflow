@@ -56,3 +56,24 @@ func TestPackageRootsAreTheMakefilesDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestMakefileRecipeIsTheTargetsIndentedLines(t *testing.T) {
+	const makefile = "a: b\n\tone\n\n  two\nc:\n\tthree\nempty:\nd:\n"
+	for _, tc := range []struct {
+		target, want string
+		fails        bool
+	}{
+		{"a", "\tone\n\n  two", false},
+		{"c", "\tthree", false},
+		{"empty", "", true},
+		{"missing", "", true},
+	} {
+		got, err := makefileRecipe(makefile, tc.target)
+		if (err != nil) != tc.fails || got != tc.want {
+			t.Errorf("makefileRecipe(%q) = %q, %v; want %q, failure %v", tc.target, got, err, tc.want, tc.fails)
+		}
+	}
+	if recipe := MakefileRecipe(t, "go-build"); !strings.Contains(recipe, "go build") {
+		t.Errorf("the Makefile's go-build recipe reads %q", recipe)
+	}
+}

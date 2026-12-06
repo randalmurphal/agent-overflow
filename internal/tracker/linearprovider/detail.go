@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/linear"
 	"agent-overflow/internal/tracker/trackerapi"
@@ -397,7 +398,7 @@ func (n names) add(e *linear.NamedEntry) {
 	n.person(e.Actor)
 	for _, u := range []*linear.UserRef{e.FromAssignee, e.ToAssignee} {
 		if u != nil {
-			n.users[u.ID] = userName(u.Name, u.DisplayName)
+			n.users[u.ID] = stringsx.FirstNonEmpty(u.Name, u.DisplayName)
 		}
 	}
 	for _, c := range []*linear.CycleRef{e.FromCycle, e.ToCycle} {

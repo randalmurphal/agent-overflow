@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"errors"
@@ -47,7 +48,7 @@ func writeExitMarkerClaudeScript(t *testing.T, dir, markerPath string) string {
 	t.Helper()
 	script := `#!/bin/bash
 set -u
-marker=` + shellSingleQuoteForBackground(markerPath) + `
+marker=` + stringsx.ShellQuote(markerPath) + `
 trap 'printf exited > "$marker"' EXIT
 idx=0
 while IFS= read -r line; do

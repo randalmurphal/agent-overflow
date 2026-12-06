@@ -211,14 +211,16 @@ func newSessionFixtureWith(t *testing.T, mutate func(*Config)) *sessionFixture {
 		Dispatcher: d,
 		EventBus:   bus,
 		Token:      "integration-token",
-		Sessions: &testSessionAuthority{resolve: func(*http.Request) (string, bool) {
-			fixture.mu.Lock()
-			defer fixture.mu.Unlock()
-			if fixture.refuse {
-				return "", false
-			}
-			return fixture.session, true
-		},
+		Sessions: &testSessionAuthority{
+			localChannel: true,
+			resolve: func(*http.Request) (string, bool) {
+				fixture.mu.Lock()
+				defer fixture.mu.Unlock()
+				if fixture.refuse {
+					return "", false
+				}
+				return fixture.session, true
+			},
 			live: func(sessionID string) bool {
 				fixture.mu.Lock()
 				defer fixture.mu.Unlock()
@@ -429,6 +431,52 @@ func TestUpgradeClosesASessionRevokedDuringTheUpgrade(t *testing.T) {
 	conn := f.dial(t)
 	if err := readUntilClosed(conn); err == nil {
 		t.Fatal("a connection admitted by a session revoked mid-upgrade stayed open")
+	}
+	waitForSessionConns(t, f.srv.SessionConns(), "sess-1", 0)
+}
+
+// TestUpgradeClosesBeforeHelloWhenRevokedAfterPreRegistryCheck stages the
+// revocation strictly AFTER connSessionInit's pre-registry Check succeeds
+// (observing 0 attached sockets) and BEFORE the post-attach Check (observing
+// 1 attached socket), proving the post-attach recheck runs after registry
+// attachment and closes the socket before any hello frame is written.
+func TestUpgradeClosesBeforeHelloWhenRevokedAfterPreRegistryCheck(t *testing.T) {
+	var checks atomic.Int32
+	var f *sessionFixture
+	var firstCount, secondCount atomic.Int32
+	f = newSessionFixtureWith(t, func(cfg *Config) {
+		cfg.SessionRecheckInterval = time.Hour
+		sessionAuthorityForTest(cfg).check = func(id string) SessionStatus {
+			n := checks.Add(1)
+			count := int32(f.srv.SessionConns().CountForSession(id))
+			if n == 1 {
+				firstCount.Store(count)
+				// First check (connSessionInit, before attach): still live.
+				return SessionStatus{Scopes: []string{string(ScopeThreadsRead)}, LocalChannel: true}
+			}
+			if n == 2 {
+				secondCount.Store(count)
+			}
+			// Second check (post-attach): revoked during the attach window.
+			return SessionStatus{Refusal: "revoked_session"}
+		}
+	})
+
+	conn := f.dial(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err == nil {
+		t.Fatalf("received frame %q after post-attach revocation, want immediate close before hello", string(data))
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("timed out waiting for peer close instead of immediate post-attach close: %v", err)
+	}
+	if got := firstCount.Load(); got != 0 {
+		t.Fatalf("pre-registry Check saw %d attached connections, want 0", got)
+	}
+	if got := secondCount.Load(); got != 1 {
+		t.Fatalf("post-attach Check saw %d attached connections, want 1", got)
 	}
 	waitForSessionConns(t, f.srv.SessionConns(), "sess-1", 0)
 }

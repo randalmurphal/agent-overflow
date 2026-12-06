@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { takePinnedBackend } from '../../transport/backends';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
@@ -51,20 +52,14 @@ import { resetSidebarForTest, setShowProviderIcons } from '../../stores/sidebar.
 import { refreshThreadWorkerSummaries } from '../../stores/threadWorkerSummaries.svelte';
 import { OBSERVE_SCOPES, pairViewOnly, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     title: 'Test Thread',
-    provider: 'claude',
     workspacePath: '/tmp/ws',
     projectPath: '/tmp/ws',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 describe('<ThreadRow> provider icons', () => {
@@ -72,7 +67,7 @@ describe('<ThreadRow> provider icons', () => {
   afterEach(resetSidebarForTest);
 
   it('adds and fully removes the icon on the mounted row when toggled', async () => {
-    const view = render(ThreadRow, { thread: makeThread(), pane: null });
+    const view = render(ThreadRow, { thread: makeFixtureThread(), pane: null });
     expect(view.queryByTestId('thread-row-provider')).toBeNull();
     for (let i = 0; i < 2; i++) {
       setShowProviderIcons(true);
@@ -92,7 +87,7 @@ describe('<ThreadRow> provider icons', () => {
     { thread: { groupId: 'group', provider: 'codex' }, label: 'Codex' },
   ])('identifies $label on $thread', ({ thread, label }) => {
     setShowProviderIcons(true);
-    const view = render(ThreadRow, { thread: makeThread(thread as Partial<Thread>), pane: null });
+    const view = render(ThreadRow, { thread: makeFixtureThread(thread as Partial<Thread>), pane: null });
     expect(view.getByTestId('thread-row-provider').getAttribute('title')).toBe(label);
   });
 
@@ -102,7 +97,7 @@ describe('<ThreadRow> provider icons', () => {
     { provider: 'unknown' },
   ])('omits provider icons for $mode $provider', (thread) => {
     setShowProviderIcons(true);
-    const view = render(ThreadRow, { thread: makeThread(thread as Partial<Thread>), pane: null });
+    const view = render(ThreadRow, { thread: makeFixtureThread(thread as Partial<Thread>), pane: null });
     expect(view.queryByTestId('thread-row-provider')).toBeNull();
   });
 
@@ -110,7 +105,7 @@ describe('<ThreadRow> provider icons', () => {
     setBindingMock('RenameThread', async () => {
       throw new TransportError('assistant_name_taken', 'The assistant "Ops" already has that name; names are unique on this computer.');
     });
-    const view = render(ThreadRow, { thread: makeThread(), pane: null });
+    const view = render(ThreadRow, { thread: makeFixtureThread(), pane: null });
     await fireEvent.doubleClick(view.getByTestId('thread-row'));
     const input = view.getByRole('textbox', { name: 'Rename Thread' });
     await fireEvent.input(input, { target: { value: 'ops' } });
@@ -123,8 +118,8 @@ describe('<ThreadRow> provider icons', () => {
 
   it('updates the provider when the thread changes and hides it during rename', async () => {
     setShowProviderIcons(true);
-    const view = render(ThreadRow, { thread: makeThread(), pane: null });
-    await view.rerender({ thread: makeThread({ provider: 'codex' }), pane: null });
+    const view = render(ThreadRow, { thread: makeFixtureThread(), pane: null });
+    await view.rerender({ thread: makeFixtureThread({ provider: 'codex' }), pane: null });
     expect(view.getByRole('img', { name: 'Codex' })).toBeInTheDocument();
     await fireEvent.doubleClick(view.getByTestId('thread-row'));
     expect(view.queryByTestId('thread-row-provider')).toBeNull();
@@ -173,7 +168,7 @@ describe('<ThreadRow> archive action', () => {
     ['shows the archive action (and no delete X) for a chat thread', 'chat', 'thread-row-archive', 'thread-row-delete'],
     ['shows a delete X (not archive) for a terminal thread', 'terminal', 'thread-row-delete', 'thread-row-archive'],
   ] as const)('%s', (_name, mode, shown, absent) => {
-    const { getByTestId, queryByTestId } = render(ThreadRow, { props: { thread: makeThread({ mode }), pane: createThreadPane() } });
+    const { getByTestId, queryByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread({ mode }), pane: createThreadPane() } });
     expect(getByTestId(shown)).toBeInTheDocument();
     expect(queryByTestId(absent)).toBeNull();
   });
@@ -189,7 +184,7 @@ describe('<ThreadRow> open / focused marker', () => {
   });
 
   it('marks open when mounted in a non-focused pane, open + focused in the focused one', async () => {
-    const thread = makeThread();
+    const thread = makeFixtureThread();
     const focused = createThreadPane();
     const other = createThreadPane();
     registerPaneForTest('main', focused);
@@ -205,14 +200,14 @@ describe('<ThreadRow> open / focused marker', () => {
     expect(getByTestId('thread-row').classList.contains('text-fg')).toBe(true);
 
     // Transition: the thread moves into the focused pane.
-    other.replaceThread(makeThread({ id: 'elsewhere' }));
+    other.replaceThread(makeFixtureThread({ id: 'elsewhere' }));
     focused.replaceThread(thread);
     await tick();
     expect(shell.dataset.open).toBe('true');
     expect(shell.dataset.focused).toBe('true');
 
     // Transition: closed everywhere.
-    focused.replaceThread(makeThread({ id: 'another' }));
+    focused.replaceThread(makeFixtureThread({ id: 'another' }));
     await tick();
     expect(shell.dataset.open).toBeUndefined();
     expect(shell.dataset.focused).toBeUndefined();
@@ -242,7 +237,7 @@ describe('<ThreadRow> inline actions without threads:operate', () => {
   it('disables pin and archive on a chat thread with the reason', async () => {
     const archive = setBindingMock('ArchiveThread', vi.fn(async () => ({})));
     const pin = setBindingMock('PinThread', vi.fn(async () => {}));
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread(), pane: createThreadPane() } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane: createThreadPane() } });
     const pinBtn = getByTestId('thread-row-pin') as HTMLButtonElement;
     const archiveBtn = getByTestId('thread-row-archive') as HTMLButtonElement;
     expect(pinBtn.disabled).toBe(true);
@@ -259,7 +254,7 @@ describe('<ThreadRow> inline actions without threads:operate', () => {
   it('disables New Thread, Same Assistant without threads:autonomy, and enables it with it', async () => {
     setBindingMock('ListThreadWakes', async () => []);
     await pairWithScopes([...OBSERVE_SCOPES, 'threads:operate']);
-    const thread = makeThread({ agentId: 'agent-1' });
+    const thread = makeFixtureThread({ agentId: 'agent-1' });
     const inert = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
     expect((inert.getByTestId('thread-row-next-thread') as HTMLButtonElement).disabled).toBe(true);
     inert.unmount();
@@ -273,7 +268,7 @@ describe('<ThreadRow> inline actions without threads:operate', () => {
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     const del = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ mode: 'terminal' }), pane: createThreadPane() },
+      props: { thread: makeFixtureThread({ mode: 'terminal' }), pane: createThreadPane() },
     });
     const deleteBtn = getByTestId('thread-row-delete') as HTMLButtonElement;
     expect(deleteBtn.disabled).toBe(true);
@@ -305,7 +300,7 @@ describe('<ThreadRow> terminal delete action', () => {
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     setBindingMock('DeleteThreads', async (ids: string[]) => { deletedId = ids[0]; return {}; });
 
-    const thread = makeThread({ id: 'term-off', mode: 'terminal' });
+    const thread = makeFixtureThread({ id: 'term-off', mode: 'terminal' });
     const pane = createThreadPane();
     const { getByTestId, queryByRole } = render(ThreadRow, { props: { thread, pane } });
 
@@ -325,7 +320,7 @@ describe('<ThreadRow> terminal delete action', () => {
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     setBindingMock('DeleteThreads', async (ids: string[]) => { deletedId = ids[0]; return {}; });
 
-    const thread = makeThread({ id: 'term-on', mode: 'terminal' });
+    const thread = makeFixtureThread({ id: 'term-on', mode: 'terminal' });
     const pane = createThreadPane();
     const { getByTestId, getByRole } = render(ThreadRow, { props: { thread, pane } });
 
@@ -348,7 +343,7 @@ describe('<ThreadRow> terminal delete action', () => {
   it('says nothing of the worktree a terminal thread sits on', async () => {
     await primeSettings({ confirmDelete: true });
     const status = setBindingMock('GitWorktreeStatus', vi.fn(async () => ({ terminals: 2 })));
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'term-wt',
       mode: 'terminal',
       projectId: 'project-1',
@@ -380,7 +375,7 @@ describe('<ThreadRow> leading mode icon', () => {
     // icon — mode is the stronger signal and is checked first. This is the
     // regression guard for the sidebar showing a document icon on terminals;
     // it fails if the isDraft branch is ever allowed to win again.
-    const thread = makeThread({ mode: 'terminal', isDraft: true });
+    const thread = makeFixtureThread({ mode: 'terminal', isDraft: true });
     const { getByTestId, queryByTestId } = render(ThreadRow, { props: { thread, pane } });
     // The green terminal glyph (boxless `>_`, matching the chat-history bash
     // tool-call icon) that distinguishes terminal rows from chat rows (mirrors
@@ -391,7 +386,7 @@ describe('<ThreadRow> leading mode icon', () => {
 
   it('renders no terminal icon for a chat thread', () => {
     const pane = createThreadPane();
-    const thread = makeThread({ mode: 'chat' });
+    const thread = makeFixtureThread({ mode: 'chat' });
     const { queryByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(queryByTestId('thread-row-terminal-icon')).toBeNull();
   });
@@ -405,7 +400,7 @@ describe('<ThreadRow> drag source', () => {
   });
 
   it('publishes a sidebar-thread drag payload', async () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'drag-source',
       title: 'Drag Source',
       projectId: 'project-1',
@@ -444,9 +439,9 @@ describe('<ThreadRow> drag source', () => {
     ['a grouped thread a standing agent spawned', { spawnedByThreadId: 'agent-1', placement: 'grouped' as const, groupId: 'g1' }, false],
     ['a thread an archived standing agent spawned', { spawnedByThreadId: 'archived-agent' }, false],
   ])('marks the payload of %s agent-bound only when it is the agent', async (_, overrides, bound) => {
-    setBindingMock('ListThreads', async () => [makeThread({ id: 'agent-1', agentId: 'agent-1' })]);
+    setBindingMock('ListThreads', async () => [makeFixtureThread({ id: 'agent-1', agentId: 'agent-1' })]);
     await loadSidebarCatalogs();
-    const thread = makeThread({ id: 'drag-bound', projectId: 'project-1', ...overrides });
+    const thread = makeFixtureThread({ id: 'drag-bound', projectId: 'project-1', ...overrides });
     const rendered = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
     const dataTransfer = makeDataTransfer();
     await fireEvent.dragStart(rendered.getByTestId('thread-row'), { dataTransfer });
@@ -458,7 +453,7 @@ describe('<ThreadRow> drag source', () => {
   });
 
   it('drags the thread from the worktree sublabel instead of selecting its text', async () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'drag-sublabel',
       title: 'Drag Sublabel',
       projectId: 'project-1',
@@ -487,7 +482,7 @@ describe('<ThreadRow> title tooltip', () => {
     ['uses the full thread title as hover text', 'A long thread title that the sidebar may truncate', 'A long thread title that the sidebar may truncate'],
     ['uses Untitled as hover text when the thread title is empty', '', 'Untitled'],
   ])('%s', (_name, title, want) => {
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread({ title }), pane: createThreadPane() } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread({ title }), pane: createThreadPane() } });
     expect(getByTestId('thread-row-title').getAttribute('title')).toBe(want);
   });
 });
@@ -507,7 +502,7 @@ describe('<ThreadRow> timestamp label', () => {
     ['renders compact locale-relative time in the sidebar', '2026-05-17T17:39:00.000Z', '21m'],
     ['renders now instead of just now for current timestamps', '2026-05-17T18:00:00.000Z', 'now'],
   ])('%s', (_name, updatedAt, want) => {
-    const thread = makeThread({ updatedAt: new Date(updatedAt).getTime() });
+    const thread = makeFixtureThread({ updatedAt: new Date(updatedAt).getTime() });
     const { getByTestId } = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
     expect(getByTestId('thread-row-time').textContent?.trim()).toBe(want);
   });
@@ -515,7 +510,7 @@ describe('<ThreadRow> timestamp label', () => {
   it('leaves absolute timestamp formats unchanged', async () => {
     await primeSettings({ timestampFormat: '24-hour' });
     const pane = createThreadPane();
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       updatedAt: new Date('2026-05-17T17:39:00.000Z').getTime(),
     });
 
@@ -536,15 +531,15 @@ describe('<ThreadRow> fork lineage affordance', () => {
   afterEach(resetSidebarForTest);
 
   it('is absent on a top-level (non-forked) thread', async () => {
-    const thread = makeThread();
+    const thread = makeFixtureThread();
     const pane = createThreadPane();
     const { queryByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(queryByTestId('thread-row-fork-lineage')).toBeNull();
   });
 
   it('is visible when forkedFromThreadId is set', async () => {
-    const parent = makeThread({ id: 'parent', title: 'Original' });
-    const forked = makeThread({ id: 'fork', title: 'Derived', forkedFromThreadId: 'parent' });
+    const parent = makeFixtureThread({ id: 'parent', title: 'Original' });
+    const forked = makeFixtureThread({ id: 'fork', title: 'Derived', forkedFromThreadId: 'parent' });
     setBindingMock('ListThreads', async () => [parent, forked]);
     await loadSidebarCatalogs();
 
@@ -557,8 +552,8 @@ describe('<ThreadRow> fork lineage affordance', () => {
   });
 
   it('renders the fork indicator in the trailing cluster before the provider icon and time', async () => {
-    const parent = makeThread({ id: 'parent', title: 'Original' });
-    const forked = makeThread({ id: 'fork', title: 'Derived', forkedFromThreadId: 'parent' });
+    const parent = makeFixtureThread({ id: 'parent', title: 'Original' });
+    const forked = makeFixtureThread({ id: 'fork', title: 'Derived', forkedFromThreadId: 'parent' });
     setBindingMock('ListThreads', async () => [parent, forked]);
     await loadSidebarCatalogs();
 
@@ -578,8 +573,8 @@ describe('<ThreadRow> fork lineage affordance', () => {
   });
 
   it('surfaces the parent title in the tooltip when the parent is loaded', async () => {
-    const parent = makeThread({ id: 'parent', title: 'Original' });
-    const forked = makeThread({ id: 'fork', forkedFromThreadId: 'parent' });
+    const parent = makeFixtureThread({ id: 'parent', title: 'Original' });
+    const forked = makeFixtureThread({ id: 'fork', forkedFromThreadId: 'parent' });
     setBindingMock('ListThreads', async () => [parent, forked]);
     await loadSidebarCatalogs();
 
@@ -591,7 +586,7 @@ describe('<ThreadRow> fork lineage affordance', () => {
   });
 
   it('is disabled (with explanatory tooltip) when the parent is not in the sidebar view', async () => {
-    const forked = makeThread({ id: 'fork', forkedFromThreadId: 'parent-not-loaded' });
+    const forked = makeFixtureThread({ id: 'fork', forkedFromThreadId: 'parent-not-loaded' });
     // Only the forked thread is in the list; the parent is absent.
     setBindingMock('ListThreads', async () => [forked]);
     await loadSidebarCatalogs();
@@ -604,8 +599,8 @@ describe('<ThreadRow> fork lineage affordance', () => {
   });
 
   it('affordance click does not trigger the row-level thread switch', async () => {
-    const parent = makeThread({ id: 'parent', title: 'Original' });
-    const forked = makeThread({ id: 'fork', forkedFromThreadId: 'parent' });
+    const parent = makeFixtureThread({ id: 'parent', title: 'Original' });
+    const forked = makeFixtureThread({ id: 'fork', forkedFromThreadId: 'parent' });
     setBindingMock('ListThreads', async () => [parent, forked]);
     await loadSidebarCatalogs();
     setBindingMock('SwitchThread', async () => {});
@@ -641,7 +636,7 @@ describe('<ThreadRow> keyboard activation', () => {
   }
 
   it('opens on Space release, not on its press', async () => {
-    const thread = makeThread({ id: 'space-row' });
+    const thread = makeFixtureThread({ id: 'space-row' });
     installThreadSwitchMocks(thread);
     setBindingMock('ListThreads', async () => [thread]);
     await loadSidebarCatalogs();
@@ -659,7 +654,7 @@ describe('<ThreadRow> keyboard activation', () => {
   });
 
   it('leaves Enter and Space on its pin and compact menu buttons to those buttons', async () => {
-    const thread = makeThread({ id: 'nested-row', pinnedAt: 1 });
+    const thread = makeFixtureThread({ id: 'nested-row', pinnedAt: 1 });
     installThreadSwitchMocks(thread);
     setBindingMock('ListThreads', async () => [thread]);
     await loadSidebarCatalogs();
@@ -690,7 +685,7 @@ describe('<ThreadRow> keyboard activation', () => {
   // from the keyboard must too, not replace the pane's conversation.
   for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
     it(`opens a new pane on ${modifier.ctrlKey ? 'Ctrl' : 'Cmd'}+Enter, leaving the current pane's thread`, async () => {
-      const thread = makeThread({ id: 'modified-row' });
+      const thread = makeFixtureThread({ id: 'modified-row' });
       installThreadSwitchMocks(thread);
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
@@ -707,7 +702,7 @@ describe('<ThreadRow> keyboard activation', () => {
   }
 
   it('opens nothing for a Space released after focus left, or for an Enter repeat', async () => {
-    const thread = makeThread({ id: 'held-row' });
+    const thread = makeFixtureThread({ id: 'held-row' });
     installThreadSwitchMocks(thread);
     setBindingMock('ListThreads', async () => [thread]);
     await loadSidebarCatalogs();
@@ -742,7 +737,7 @@ describe('<ThreadRow> worktree metadata', () => {
   });
 
   it('renders the worktree basename under the row instead of the WT badge', () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'worktree-thread',
       title: 'Worktree Thread',
       worktreePath: '/tmp/agent-overflow-worktrees/feature-demo',
@@ -759,7 +754,7 @@ describe('<ThreadRow> worktree metadata', () => {
   });
 
   it('uses the same color token as the updated-at timestamp', () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'worktree-thread',
       worktreePath: '/tmp/worktrees/feature-demo',
     });
@@ -771,7 +766,7 @@ describe('<ThreadRow> worktree metadata', () => {
   });
 
   it('uses an icon instead of a connector line', () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'worktree-thread',
       worktreePath: '/tmp/worktrees/feature-demo',
     });
@@ -786,7 +781,7 @@ describe('<ThreadRow> worktree metadata', () => {
     ['uses the final path segment with trailing slashes ignored', '/tmp/worktrees/feature-demo/'],
     ['handles Windows-style path separators', 'C:\\worktrees\\feature-demo'],
   ])('%s', (_name, worktreePath) => {
-    const thread = makeThread({ id: 'worktree-thread', worktreePath });
+    const thread = makeFixtureThread({ id: 'worktree-thread', worktreePath });
     const { getByTestId } = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
     expect(getByTestId('thread-row-worktree-name').textContent?.trim()).toBe('feature-demo');
   });
@@ -794,7 +789,7 @@ describe('<ThreadRow> worktree metadata', () => {
   it('does not render metadata when the thread has no worktree path', () => {
     const pane = createThreadPane();
     const { queryByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ worktreePath: undefined }), pane },
+      props: { thread: makeFixtureThread({ worktreePath: undefined }), pane },
     });
 
     expect(queryByTestId('thread-row-worktree')).toBeNull();
@@ -813,7 +808,7 @@ describe('<ThreadRow> worktree metadata', () => {
     });
 
     it('shows its mark and key after the worktree', () => {
-      const thread = makeThread({ id: 'linked', worktreePath: '/tmp/worktrees/feature-demo', ticketLink: ticketLink() });
+      const thread = makeFixtureThread({ id: 'linked', worktreePath: '/tmp/worktrees/feature-demo', ticketLink: ticketLink() });
       const { getByTestId } = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
       const ticket = getByTestId('thread-row-ticket');
       expect(ticket.textContent?.trim()).toBe('WEB-1');
@@ -823,14 +818,14 @@ describe('<ThreadRow> worktree metadata', () => {
     });
 
     it('leaves the key out when the worktree is named after it, whatever its case', () => {
-      const thread = makeThread({ id: 'linked', worktreePath: '/tmp/worktrees/web-1-retry-cursor', ticketLink: ticketLink() });
+      const thread = makeFixtureThread({ id: 'linked', worktreePath: '/tmp/worktrees/web-1-retry-cursor', ticketLink: ticketLink() });
       const { getByTestId, queryByTestId } = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
       expect(getByTestId('thread-row-worktree-name').textContent?.trim()).toBe('web-1-retry-cursor');
       expect(queryByTestId('thread-row-ticket')).toBeNull();
     });
 
     it('gives a linked thread with no worktree the line for its ticket alone', () => {
-      const thread = makeThread({ id: 'linked', worktreePath: undefined, ticketLink: ticketLink({ state: 'not_found' }) });
+      const thread = makeFixtureThread({ id: 'linked', worktreePath: undefined, ticketLink: ticketLink({ state: 'not_found' }) });
       const { getByTestId } = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
       const line = getByTestId('thread-row-worktree');
       expect(line.getAttribute('aria-label')).toBe('Ticket WEB-1');
@@ -847,7 +842,7 @@ describe('<ThreadRow> worktree metadata', () => {
     // The shell takes the pointer, so a tap on the sublabel opens the
     // thread exactly like a tap on the title (found on a phone, 2026-09-13:
     // taps on the lower half of a row did nothing).
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'worktree-thread',
       worktreePath: '/tmp/agent-overflow-worktrees/feature-demo',
     });
@@ -867,7 +862,7 @@ describe('<ThreadRow> worktree metadata', () => {
   });
 
   it('a long press (contextmenu) on the sublabel opens this row\'s menu, not the project\'s', async () => {
-    const thread = makeThread({
+    const thread = makeFixtureThread({
       id: 'worktree-thread',
       worktreePath: '/tmp/agent-overflow-worktrees/feature-demo',
     });
@@ -898,7 +893,7 @@ describe('<ThreadRow> attention flag', () => {
 
   it('names the kind and the reason under the row, bolds the title, and goes once read', async () => {
     const attention = { kind: 'problem' as const, reason: 'CI is red on main', at: 2_000 };
-    const flagged = makeThread({ id: 'flagged', title: 'Ops', lastReadAt: 1_000, latestTurnCompletedAt: 900, attention });
+    const flagged = makeFixtureThread({ id: 'flagged', title: 'Ops', lastReadAt: 1_000, latestTurnCompletedAt: 900, attention });
     const view = render(ThreadRow, { props: { thread: flagged, pane: createThreadPane() } });
 
     const line = view.getByTestId('thread-row-attention');
@@ -924,7 +919,7 @@ describe('<ThreadRow> pin affordance placement', () => {
   it('renders the pin in the leading gutter before the title', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ pinnedAt: 1 }), pane },
+      props: { thread: makeFixtureThread({ pinnedAt: 1 }), pane },
     });
     const title = getByTestId('thread-row-title');
     const pin = getByTestId('thread-row-pin');
@@ -936,7 +931,7 @@ describe('<ThreadRow> pin affordance placement', () => {
   it('keeps pinned state visible at rest and to the left of the timestamp', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ pinnedAt: 1 }), pane },
+      props: { thread: makeFixtureThread({ pinnedAt: 1 }), pane },
     });
     const pin = getByTestId('thread-row-pin');
     const time = getByTestId('thread-row-time');
@@ -948,10 +943,10 @@ describe('<ThreadRow> pin affordance placement', () => {
   it('uses accent for front-burner pins and the muted token for back-burner pins', () => {
     const pane = createThreadPane();
     const frontView = render(ThreadRow, {
-      props: { thread: makeThread({ id: 'front', pinnedAt: 1, pinGroup: 0 }), pane },
+      props: { thread: makeFixtureThread({ id: 'front', pinnedAt: 1, pinGroup: 0 }), pane },
     });
     const backView = render(ThreadRow, {
-      props: { thread: makeThread({ id: 'back', pinnedAt: 1, pinGroup: 1 }), pane },
+      props: { thread: makeFixtureThread({ id: 'back', pinnedAt: 1, pinGroup: 1 }), pane },
     });
     const front = frontView.container.querySelector('[data-testid="thread-row-pin"]') as HTMLElement;
     const back = backView.container.querySelector('[data-testid="thread-row-pin"]') as HTMLElement;
@@ -965,12 +960,12 @@ describe('<ThreadRow> pin affordance placement', () => {
 
   it('right-clicking a pinned icon toggles its group without opening the row menu', async () => {
     const pane = createThreadPane();
-    const move = setBindingMock('SetThreadPinGroup', vi.fn(async () => makeThread({
+    const move = setBindingMock('SetThreadPinGroup', vi.fn(async () => makeFixtureThread({
       pinnedAt: 1,
       pinGroup: 1,
     })));
     const { getByTestId, queryByRole } = render(ThreadRow, {
-      props: { thread: makeThread({ pinnedAt: 1, pinGroup: 0 }), pane },
+      props: { thread: makeFixtureThread({ pinnedAt: 1, pinGroup: 0 }), pane },
     });
 
     await fireEvent.contextMenu(getByTestId('thread-row-pin'));
@@ -981,9 +976,9 @@ describe('<ThreadRow> pin affordance placement', () => {
   });
 
   it('pins a group member from its own pin affordance', async () => {
-    const pin = setBindingMock('PinThread', vi.fn(async () => makeThread({ groupId: 'g1', pinnedAt: 1 })));
+    const pin = setBindingMock('PinThread', vi.fn(async () => makeFixtureThread({ groupId: 'g1', pinnedAt: 1 })));
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ groupId: 'g1' }), pane: createThreadPane(), indent: 2, inGroup: true },
+      props: { thread: makeFixtureThread({ groupId: 'g1' }), pane: createThreadPane(), indent: 2, inGroup: true },
     });
 
     await fireEvent.click(getByTestId('thread-row-pin'));
@@ -997,7 +992,7 @@ describe('<ThreadRow> pin affordance placement', () => {
     { name: 'back burner', thread: { pinnedAt: 1, pinGroup: 1 }, want: 'Unpin Thread\nRight-click to move to front burner' },
   ])('explains the right-click burner toggle in the $name pin hover text', ({ thread, want }) => {
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread(thread), pane: createThreadPane() },
+      props: { thread: makeFixtureThread(thread), pane: createThreadPane() },
     });
     expect(getByTestId('thread-row-pin').getAttribute('title')).toBe(want);
   });
@@ -1024,7 +1019,7 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
 
   it('reveals the unpinned pin on hover and keyboard focus-visible, never on focus-within', () => {
     const pane = createThreadPane();
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread(), pane } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane } });
     const pin = getByTestId('thread-row-pin');
 
     expect(pin.getAttribute('aria-label')).toBe('Pin Thread');
@@ -1038,7 +1033,7 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
   it('reveals the terminal delete action on hover and keyboard focus-visible, never on focus-within', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ mode: 'terminal' }), pane },
+      props: { thread: makeFixtureThread({ mode: 'terminal' }), pane },
     });
     // The delete X lives inside the absolute right-side action wrapper, which
     // owns the reveal opacity (a child's opacity can't override an opacity-0
@@ -1053,7 +1048,7 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
 
   it('cross-fades the timestamp out on the same hover / keyboard-focus trigger', () => {
     const pane = createThreadPane();
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread(), pane } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane } });
     const time = getByTestId('thread-row-time');
 
     expect(time.className).toContain('group-hover/thread-item:opacity-0');
@@ -1075,7 +1070,7 @@ describe('<ThreadRow> live status dot', () => {
   it('renders no dot at all when the thread is idle and read', () => {
     const pane = createThreadPane();
     const { queryByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: 't-idle' }), pane },
+      props: { thread: makeFixtureThread({ id: 't-idle' }), pane },
     });
     // Compact layout: idle + read = just the title and time, no dot.
     expect(queryByTestId('thread-row-status-dot')).toBeNull();
@@ -1085,7 +1080,7 @@ describe('<ThreadRow> live status dot', () => {
     markThreadRunning('t-run');
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: 't-run', mode: 'chat' }), pane },
+      props: { thread: makeFixtureThread({ id: 't-run', mode: 'chat' }), pane },
     });
     const dot = getByTestId('thread-row-status-dot');
     expect(dot.getAttribute('data-status')).toBe('running');
@@ -1104,7 +1099,7 @@ describe('<ThreadRow> live status dot', () => {
   it('reactively shows the pill when status flips AFTER mount', async () => {
     const pane = createThreadPane();
     const { queryByTestId, getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: 't-post', mode: 'chat' }), pane },
+      props: { thread: makeFixtureThread({ id: 't-post', mode: 'chat' }), pane },
     });
     expect(queryByTestId('thread-row-status-dot')).toBeNull();
 
@@ -1126,7 +1121,7 @@ describe('<ThreadRow> live status dot', () => {
     try {
       const pane = createThreadPane();
       const { queryByTestId } = render(ThreadRow, {
-        props: { thread: makeThread({ id: 't-stream', mode: 'chat' }), pane },
+        props: { thread: makeFixtureThread({ id: 't-stream', mode: 'chat' }), pane },
       });
       expect(queryByTestId('thread-row-status-dot')).toBeNull();
 
@@ -1160,7 +1155,7 @@ describe('<ThreadRow> live status dot', () => {
   it('flips the pill label when thread.mode changes mid-turn', async () => {
     markThreadRunning('t-mode');
     const pane = createThreadPane();
-    const chat = makeThread({ id: 't-mode', mode: 'chat' });
+    const chat = makeFixtureThread({ id: 't-mode', mode: 'chat' });
     const { getByTestId, rerender } = render(ThreadRow, {
       props: { thread: chat, pane },
     });
@@ -1175,7 +1170,7 @@ describe('<ThreadRow> live status dot', () => {
     try {
       const pane = createThreadPane();
       const { queryByTestId, getByTestId } = render(ThreadRow, {
-        props: { thread: makeThread({ id: 't-turn', mode: 'chat' }), pane },
+        props: { thread: makeFixtureThread({ id: 't-turn', mode: 'chat' }), pane },
       });
       expect(queryByTestId('thread-row-status-dot')).toBeNull();
 
@@ -1198,7 +1193,7 @@ describe('<ThreadRow> live status dot', () => {
     markThreadRunning('t-plan');
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: 't-plan', mode: 'plan' }), pane },
+      props: { thread: makeFixtureThread({ id: 't-plan', mode: 'plan' }), pane },
     });
     expect(getByTestId('thread-row-status-dot').getAttribute('aria-label')).toBe('Planning');
   });
@@ -1210,7 +1205,7 @@ describe('<ThreadRow> live status dot', () => {
   ] as const)('%s', (_name, status, label, background) => {
     setThreadStatus(`t-${status}`, status);
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: `t-${status}` }), pane: createThreadPane() },
+      props: { thread: makeFixtureThread({ id: `t-${status}` }), pane: createThreadPane() },
     });
     const dot = getByTestId('thread-row-status-dot');
     expect(dot.getAttribute('data-status')).toBe(status);
@@ -1224,7 +1219,7 @@ describe('<ThreadRow> live status dot', () => {
   ] as const)('%s', (_name, status, glow, otherGlow) => {
     setThreadStatus(`t-glow-${status}`, status);
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: `t-glow-${status}` }), pane: createThreadPane() },
+      props: { thread: makeFixtureThread({ id: `t-glow-${status}` }), pane: createThreadPane() },
     });
     const shell = getByTestId('thread-row-shell');
     expect(shell.classList.contains(glow)).toBe(true);
@@ -1235,7 +1230,7 @@ describe('<ThreadRow> live status dot', () => {
     // The glow ring is the shell's ::before; the open-thread bar must live on
     // ::after or the two collapse into one hybrid pseudo-element.
     setThreadStatus('t-open-glow', 'pending-approval');
-    const thread = makeThread({ id: 't-open-glow' });
+    const thread = makeFixtureThread({ id: 't-open-glow' });
     const pane = createThreadPane();
     registerPaneForTest('main', pane);
     pane.replaceThread(thread);
@@ -1250,7 +1245,7 @@ describe('<ThreadRow> live status dot', () => {
     markThreadRunning('t-glow-run');
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ id: 't-glow-run' }), pane },
+      props: { thread: makeFixtureThread({ id: 't-glow-run' }), pane },
     });
     const shell = getByTestId('thread-row-shell');
     expect(shell.classList.contains('status-glow-warning')).toBe(false);
@@ -1265,7 +1260,7 @@ describe('<ThreadRow> live status dot', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
       props: {
-        thread: makeThread({ id: 't-durable-plan', hasActionableProposedPlan: true }),
+        thread: makeFixtureThread({ id: 't-durable-plan', hasActionableProposedPlan: true }),
         pane,
       },
     });
@@ -1280,7 +1275,7 @@ describe('<ThreadRow> live status dot', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
       props: {
-        thread: makeThread({ id: 't-interrupted', hasIncompleteTurn: true }),
+        thread: makeFixtureThread({ id: 't-interrupted', hasIncompleteTurn: true }),
         pane,
       },
     });
@@ -1298,7 +1293,7 @@ describe('<ThreadRow> live status dot', () => {
       const pane = createThreadPane();
       const { queryByTestId } = render(ThreadRow, {
         props: {
-          thread: makeThread({ id: 't-hydrating', hasIncompleteTurn: true }),
+          thread: makeFixtureThread({ id: 't-hydrating', hasIncompleteTurn: true }),
           pane,
         },
       });
@@ -1313,7 +1308,7 @@ describe('<ThreadRow> live status dot', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
       props: {
-        thread: makeThread({ id: 't-live-over-durable', hasIncompleteTurn: true }),
+        thread: makeFixtureThread({ id: 't-live-over-durable', hasIncompleteTurn: true }),
         pane,
       },
     });
@@ -1328,12 +1323,12 @@ describe('<ThreadRow> live status dot', () => {
     const pane = createThreadPane();
     // Scope each query to its own render's baseElement so duplicate
     // data-testid attributes in the shared document body don't collide.
-    const rowA = render(ThreadRow, { props: { thread: makeThread({ id: 't-a' }), pane } });
+    const rowA = render(ThreadRow, { props: { thread: makeFixtureThread({ id: 't-a' }), pane } });
     const dotA = rowA.container.querySelector<HTMLElement>('[data-testid="thread-row-status-dot"]');
     expect(dotA?.getAttribute('data-status')).toBe('running');
     rowA.unmount();
 
-    const rowB = render(ThreadRow, { props: { thread: makeThread({ id: 't-b' }), pane } });
+    const rowB = render(ThreadRow, { props: { thread: makeFixtureThread({ id: 't-b' }), pane } });
     const dotB = rowB.container.querySelector<HTMLElement>('[data-testid="thread-row-status-dot"]');
     expect(dotB?.getAttribute('data-status')).toBe('error');
     rowB.unmount();
@@ -1347,7 +1342,7 @@ describe('<ThreadRow> live status dot', () => {
       setKeybindingsForTest([{ key: 'ctrl+alt+2', command: 'thread.jump.1' }]);
       release = subscribeJumpHints();
       const pane = createThreadPane();
-      const thread = makeThread({ id: 'jump-target', pinnedAt: 1 });
+      const thread = makeFixtureThread({ id: 'jump-target', pinnedAt: 1 });
       const { getByTestId, queryByTestId, rerender, container } = render(ThreadRow, {
         props: { thread, pane },
       });
@@ -1394,7 +1389,7 @@ describe('<ThreadRow> row chrome', () => {
   ])('marks jump eligibility for $name', ({ thread, eligible, indent, inGroup }) => {
     const { getByTestId } = render(ThreadRow, {
       props: {
-        thread: makeThread(thread),
+        thread: makeFixtureThread(thread),
         pane: null,
         indent: indent ?? 1,
         inGroup: inGroup ?? false,
@@ -1404,21 +1399,21 @@ describe('<ThreadRow> row chrome', () => {
   });
 
   it('updates jump eligibility when a pin changes burner or is removed', async () => {
-    const front = makeThread({ pinnedAt: 1, pinGroup: 0 });
+    const front = makeFixtureThread({ pinnedAt: 1, pinGroup: 0 });
     const { getByTestId, rerender } = render(ThreadRow, { props: { thread: front, pane: null } });
     expect(getByTestId('thread-row')).toHaveAttribute('data-sidebar-jump-target');
     await rerender({ thread: { ...front, pinGroup: 1 }, pane: null });
     expect(getByTestId('thread-row')).not.toHaveAttribute('data-sidebar-jump-target');
     await rerender({ thread: front, pane: null });
     expect(getByTestId('thread-row')).toHaveAttribute('data-sidebar-jump-target');
-    await rerender({ thread: makeThread(), pane: null });
+    await rerender({ thread: makeFixtureThread(), pane: null });
     expect(getByTestId('thread-row')).not.toHaveAttribute('data-sidebar-jump-target');
   });
 
   it('applies indent via padding-left on the outer container', () => {
     const pane = createThreadPane();
     const { container } = render(ThreadRow, {
-      props: { thread: makeThread(), pane, indent: 2 },
+      props: { thread: makeFixtureThread(), pane, indent: 2 },
     });
     const outer = container.querySelector('[role="button"]') as HTMLElement;
     // Compact layout: every row reserves a 24px leading pin gutter, then
@@ -1429,7 +1424,7 @@ describe('<ThreadRow> row chrome', () => {
   it('renders the pin inside a group, where members pin', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
-      props: { thread: makeThread({ groupId: 'g1', pinnedAt: 1 }), pane, indent: 2, inGroup: true },
+      props: { thread: makeFixtureThread({ groupId: 'g1', pinnedAt: 1 }), pane, indent: 2, inGroup: true },
     });
     expect(getByTestId('thread-row-pin')).toHaveAttribute('aria-label', 'Unpin Thread');
   });
@@ -1446,7 +1441,7 @@ describe('<ThreadRow> context menu dismissal', () => {
   it('a left click on the row itself closes its open context menu', async () => {
     const pane = createThreadPane();
     const { getByTestId, queryByRole } = render(ThreadRow, {
-      props: { thread: makeThread(), pane },
+      props: { thread: makeFixtureThread(), pane },
     });
 
     await fireEvent.contextMenu(getByTestId('thread-row'));
@@ -1470,7 +1465,7 @@ describe('<ThreadRow> status is visual only', () => {
 
   it('renders no status text: the label is the dot’s accessible name only', () => {
     const { getByTestId, queryByText } = render(ThreadRow, {
-      props: { thread: makeThread({ lastReadAt: 1_000, latestTurnCompletedAt: 2_000 }), pane: createThreadPane() },
+      props: { thread: makeFixtureThread({ lastReadAt: 1_000, latestTurnCompletedAt: 2_000 }), pane: createThreadPane() },
     });
     expect(getByTestId('thread-row-status-dot').getAttribute('aria-label')).toBe('Completed');
     expect(queryByText('Completed')).toBeNull();
@@ -1478,10 +1473,10 @@ describe('<ThreadRow> status is visual only', () => {
 
   it('Completed rings the row shell; a read row has no ring', () => {
     const unread = render(ThreadRow, {
-      props: { thread: makeThread({ id: 'a', lastReadAt: 1_000, latestTurnCompletedAt: 2_000 }), pane: createThreadPane() },
+      props: { thread: makeFixtureThread({ id: 'a', lastReadAt: 1_000, latestTurnCompletedAt: 2_000 }), pane: createThreadPane() },
     });
     const read = render(ThreadRow, {
-      props: { thread: makeThread({ id: 'b', lastReadAt: 3_000, latestTurnCompletedAt: 2_000 }), pane: createThreadPane() },
+      props: { thread: makeFixtureThread({ id: 'b', lastReadAt: 3_000, latestTurnCompletedAt: 2_000 }), pane: createThreadPane() },
     });
     const shellOf = (view: typeof unread) =>
       view.container.querySelector('[data-testid="thread-row-shell"]') as HTMLElement;
@@ -1510,7 +1505,7 @@ describe('<ThreadRow> on an unreachable machine', () => {
   it('dims a row once its machine has been unreachable a while, and clears when it returns', async () => {
     const staged = stageBackend({ status: 'reconnecting' });
     noteThread('thread-1', 'laptop');
-    const thread = makeThread();
+    const thread = makeFixtureThread();
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
     const row = getByTestId('thread-row');
@@ -1531,7 +1526,7 @@ describe('<ThreadRow> on an unreachable machine', () => {
     const staged = stageBackend();
     noteThread('thread-1', 'laptop');
     projectTurnStarted('thread-1', 'turn-1', 0, 0);
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread(), pane: createThreadPane() } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane: createThreadPane() } });
     const dot = getByTestId('thread-row-status-dot');
     for (let i = 0; i < 3; i++) {
       staged.setStatus('reconnecting');
@@ -1551,7 +1546,7 @@ describe('<ThreadRow> on an unreachable machine', () => {
     const staged = stageBackend({ status: 'reconnecting' });
     noteThread('thread-1', 'laptop');
     projectTurnStarted('thread-1', 'turn-1', 0, 0);
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread(), pane: createThreadPane() } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane: createThreadPane() } });
     const dot = getByTestId('thread-row-status-dot');
     vi.advanceTimersByTime(UNREACHABLE_SETTLE_MS);
     await tick();
@@ -1568,7 +1563,7 @@ describe('<ThreadRow> on an unreachable machine', () => {
 
   it('keeps an available home row undimmed while another computer is offline', async () => {
     stageBackend({ status: 'reconnecting' });
-    const thread = makeThread();
+    const thread = makeFixtureThread();
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
     vi.advanceTimersByTime(UNREACHABLE_SETTLE_MS);
@@ -1607,7 +1602,7 @@ describe('<ThreadRow> machine chip', () => {
   it('names the machine beside the worktree when the project spans two', async () => {
     await seedRepoOnBothMachines();
     noteThread('thread-1', 'laptop');
-    const thread = makeThread({ projectId: 'p-laptop', worktreePath: '/Users/me/app-wt' });
+    const thread = makeFixtureThread({ projectId: 'p-laptop', worktreePath: '/Users/me/app-wt' });
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(getByTestId('thread-row-machine-name').textContent?.trim()).toBe('Laptop');
@@ -1616,7 +1611,7 @@ describe('<ThreadRow> machine chip', () => {
 
   it('omits the machine for a local base-checkout thread', async () => {
     await seedRepoOnBothMachines();
-    const thread = makeThread({ projectId: 'p-home' });
+    const thread = makeFixtureThread({ projectId: 'p-home' });
     const pane = createThreadPane();
     const { queryByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(queryByTestId('thread-row-machine-name')).toBeNull();
@@ -1629,7 +1624,7 @@ describe('<ThreadRow> machine chip', () => {
   it('says so on the chip when that machine has no browser tools', async () => {
     await seedRepoOnBothMachines();
     noteThread('thread-1', 'laptop');
-    const thread = makeThread({ projectId: 'p-laptop' });
+    const thread = makeFixtureThread({ projectId: 'p-laptop' });
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(getByTestId('thread-row-machine').getAttribute('title')).toBe(
@@ -1659,7 +1654,7 @@ describe('<ThreadRow> machine chip', () => {
     await readSidebarCatalogs();
     noteProject('p-laptop', 'laptop');
     noteThread('thread-1', 'laptop');
-    const thread = makeThread({ projectId: 'p-laptop' });
+    const thread = makeFixtureThread({ projectId: 'p-laptop' });
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(getByTestId('thread-row-machine').getAttribute('title')).toBe('Computer: Laptop');
@@ -1674,7 +1669,7 @@ describe('<ThreadRow> machine chip', () => {
     ].filter((row) => backend === 'laptop' ? row.project.id === 'p-laptop' : row.project.id === 'p-home');
     });
     await readSidebarCatalogs();
-    const thread = makeThread({ projectId: 'p-home' });
+    const thread = makeFixtureThread({ projectId: 'p-home' });
     const pane = createThreadPane();
     const { queryByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(queryByTestId('thread-row-worktree')).toBeNull();
@@ -1683,7 +1678,7 @@ describe('<ThreadRow> machine chip', () => {
   it('identifies a remote-only project without needing a local clone', async () => {
     stageBackend();
     noteThread('thread-1', 'laptop');
-    const thread = makeThread({ projectId: 'remote-only' });
+    const thread = makeFixtureThread({ projectId: 'remote-only' });
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
     expect(getByTestId('thread-row-machine-name').textContent?.trim()).toBe('Laptop');
@@ -1709,7 +1704,7 @@ describe('<ThreadRow> compact layout', () => {
   });
 
   it('opens the row menu from its menu button without opening the thread', async () => {
-    const thread = makeThread();
+    const thread = makeFixtureThread();
     const pane = createThreadPane();
     registerPaneForTest('main', pane);
     const { getByTestId } = render(ThreadRow, { props: { thread, pane } });
@@ -1741,7 +1736,7 @@ describe('<ThreadRow> compact layout', () => {
       return view.getByRole('menuitem', { name });
     };
 
-    const doomed = makeThread({ id: 'old-delete', title: 'Old delete' });
+    const doomed = makeFixtureThread({ id: 'old-delete', title: 'Old delete' });
     const deleting = render(ThreadRow, { props: { thread: doomed, pane } });
     await fireEvent.click(await menuItem(deleting, 'Delete'));
     const confirm = () => [...document.querySelectorAll<HTMLButtonElement>('button:not([role="menuitem"])')]
@@ -1752,7 +1747,7 @@ describe('<ThreadRow> compact layout', () => {
     await vi.waitFor(() => expect(getBindingMock('DeleteThread')).toHaveBeenCalledWith('old-delete'));
     deleting.unmount();
 
-    const archived = render(ThreadRow, { props: { thread: makeThread({ id: 'old-archive', title: 'Old archive' }), pane } });
+    const archived = render(ThreadRow, { props: { thread: makeFixtureThread({ id: 'old-archive', title: 'Old archive' }), pane } });
     await fireEvent.click(await menuItem(archived, 'Archive Thread'));
     await vi.waitFor(() => expect(getBindingMock('ArchiveThread')).toHaveBeenCalledWith('old-archive'));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
@@ -1762,20 +1757,20 @@ describe('<ThreadRow> compact layout', () => {
 
   it('keeps the row draggable on the desktop', async () => {
     setCompactLayoutForTest(false);
-    const { getByTestId } = render(ThreadRow, { props: { thread: makeThread(), pane: createThreadPane() } });
+    const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane: createThreadPane() } });
     expect(getByTestId('thread-row-shell').getAttribute('draggable')).toBe('true');
   });
 });
 
 describe('<ThreadRow> fork preparation', () => {
   it('renders a noninteractive status until the provider fork is ready', async () => {
-    const view = render(ThreadRow, { thread: makeThread({ forkPreparing: true }), pane: null });
+    const view = render(ThreadRow, { thread: makeFixtureThread({ forkPreparing: true }), pane: null });
     expect(view.getByRole('status')).toHaveAttribute('aria-busy', 'true');
     expect(view.queryByTestId('thread-row')).toBeNull();
     expect(view.container.querySelector('button, a, [tabindex], [draggable="true"]')).toBeNull();
     await fireEvent.contextMenu(view.getByRole('status'));
     expect(view.queryByText('Fork Thread')).toBeNull();
-    await view.rerender({ thread: makeThread({ forkPreparing: false }), pane: null });
+    await view.rerender({ thread: makeFixtureThread({ forkPreparing: false }), pane: null });
     expect(view.queryByRole('status')).toBeNull();
     expect(view.getByTestId('thread-row')).toBeInTheDocument();
   });
@@ -1788,13 +1783,13 @@ describe('<ThreadRow> standing agent variant', () => {
   });
 
   it('offers no pin on an agent, even rendered as a plain row', () => {
-    const rendered = render(ThreadRow, { props: { thread: makeThread({ agentId: 'agent-1', pinnedAt: 1 }), pane: createThreadPane() } });
+    const rendered = render(ThreadRow, { props: { thread: makeFixtureThread({ agentId: 'agent-1', pinnedAt: 1 }), pane: createThreadPane() } });
     expect(rendered.queryByTestId('thread-row-pin')).toBeNull();
     expect(rendered.getByTestId('thread-row').hasAttribute('data-sidebar-jump-target')).toBe(false);
   });
 
   it('is one row: the glyph in the pin\'s place, no fold, its state and projects lines under it', () => {
-    const thread = makeThread({ agentId: 'agent-1' });
+    const thread = makeFixtureThread({ agentId: 'agent-1' });
     const rendered = render(ThreadRow, { props: { thread, pane: createThreadPane(), agentProjects: 'Alpha, Beta' } });
     const row = rendered.getByTestId('thread-row');
     expect(row.getAttribute('data-sidebar-agent')).toBe('');
@@ -1803,13 +1798,13 @@ describe('<ThreadRow> standing agent variant', () => {
     expect(rendered.queryByTestId('thread-row-pin')).toBeNull();
     expect(rendered.getByTestId('thread-row-agent-projects').textContent?.trim()).toBe('Alpha, Beta');
     // An ordinary row has neither line.
-    const plain = render(ThreadRow, { props: { thread: makeThread({ id: 'plain' }), pane: createThreadPane(), agentProjects: 'ignored' } });
+    const plain = render(ThreadRow, { props: { thread: makeFixtureThread({ id: 'plain' }), pane: createThreadPane(), agentProjects: 'ignored' } });
     expect(plain.container.querySelector('[data-testid="thread-row-agent-projects"]')).toBeNull();
     expect(plain.container.querySelector('[data-testid="thread-row-agent-icon"]')).toBeNull();
   });
 
   it('opens its thread from Enter, and takes no arrow-key fold', async () => {
-    const thread = makeThread({ agentId: 'agent-1' });
+    const thread = makeFixtureThread({ agentId: 'agent-1' });
     const rendered = render(ThreadRow, { props: { thread, pane: createThreadPane() } });
     const row = rendered.getByTestId('thread-row');
     await fireEvent.keyDown(row, { key: 'ArrowLeft' });
@@ -1836,7 +1831,7 @@ describe('<ThreadRow> worker counts', () => {
     ['an ordinary thread', {}],
     ['an assistant', { agentId: 'agent-1' }],
   ])('shows the open workers and those waiting on the user on %s, and clears them', async (_, overrides) => {
-    const rendered = render(ThreadRow, { props: { thread: makeThread(overrides), pane: createThreadPane() } });
+    const rendered = render(ThreadRow, { props: { thread: makeFixtureThread(overrides), pane: createThreadPane() } });
     expect(rendered.queryByTestId('thread-row-workers')).toBeNull();
     expect(rendered.queryByTestId('thread-row-workers-need-you')).toBeNull();
 
@@ -1861,7 +1856,7 @@ describe('<ThreadRow> worker counts', () => {
 
   it('shows them under the compact layout too', async () => {
     setCompactLayoutForTest(true);
-    const rendered = render(ThreadRow, { props: { thread: makeThread(), pane: createThreadPane() } });
+    const rendered = render(ThreadRow, { props: { thread: makeFixtureThread(), pane: createThreadPane() } });
     await summaries([{ threadId: 'thread-1', open: 2, needYou: 2 }]);
     expect(rendered.getByTestId('thread-row-workers').textContent?.trim()).toBe('2');
     expect(rendered.getByTestId('thread-row-workers-need-you').getAttribute('title')).toBe('2 workers waiting on you');

@@ -7,11 +7,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { mockAttestationCredential, stubWebAuthn } from '../../../test/helpers/auth';
+import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
+import { __resetBiometricStepUpStateForTest } from '../../transport/biometricStepUpState';
+import type { BiometricKeyPlugin } from '../../native/plugins';
+import { HOME_BACKEND } from '../../transport/backendKey';
+
+const biometricBridge = vi.hoisted(() => ({
+  current: null as BiometricKeyPlugin | null,
+}));
+
+vi.mock('../../native/plugins', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../native/plugins')>();
+  return {
+    ...actual,
+    biometricKeyPlugin: async () => biometricBridge.current,
+  };
+});
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import PasskeysBlock from './PasskeysBlock.svelte';
+import PasskeysBlockOnComputer from './__tests__/PasskeysBlockOnComputer.svelte';
 
 function passkey(overrides: Record<string, unknown> = {}) {
   return {
@@ -155,6 +172,44 @@ describe('<PasskeysBlock>', () => {
     expect(getToasts().slice(before)).toEqual([]);
   });
 
+  it('finishes direct registration, shows confirmation toast, and reloads the new passkey row', async () => {
+    const restoreWebAuthn = stubWebAuthn({
+      create: vi.fn(async () => mockAttestationCredential('pk-new')),
+    });
+    try {
+      let registered = false;
+      setBindingMock('ListPasskeys', async () =>
+        registered ? [passkey({ id: 'pk-new', label: 'MacBook Touch ID' })] : [],
+      );
+      setBindingMock('BeginPasskeyRegistration', async () => ({
+        ceremonyId: 'cer-finish',
+        options: {
+          challenge: 'AQID',
+          rp: { id: 'ao.example.com', name: 'Agent Overflow' },
+          user: { id: 'BAUG', name: 'owner', displayName: 'Owner' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        },
+      }));
+      const finish = setBindingMock('FinishPasskeyRegistration', async () => {
+        registered = true;
+        return passkey({ id: 'pk-new', label: 'MacBook Touch ID' });
+      });
+
+      const { findByRole, findByText } = render(PasskeysBlock);
+      const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+      await vi.waitFor(() => expect(add.disabled).toBe(false));
+      await fireEvent.click(add);
+
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(1));
+      expect(finish.mock.calls[0]?.[0]).toBe('cer-finish');
+      expect(finish.mock.calls[0]?.[1]).toMatchObject({ id: 'pk-new', type: 'public-key' });
+      await findByText('MacBook Touch ID');
+      expect(getToasts().at(-1)?.message).toContain('Added a passkey');
+    } finally {
+      restoreWebAuthn();
+    }
+  });
+
   it('reports a refusal the transport could not satisfy', async () => {
     setBindingMock('ListPasskeys', async () => []);
     setBindingMock('BeginPasskeyRegistration', async () => {
@@ -277,5 +332,158 @@ describe('<PasskeysBlock>', () => {
     await vi.waitFor(() =>
       expect((view.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+
+  it('keeps refreshing on focus while setup modal is open and unarms after closing', async () => {
+    setPasskeysAvailableFromBootstrap(false);
+    setPageGrantsFromBootstrap(false);
+    __setTransportHelloForTest({
+      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    });
+    const listPasskeys = setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => [
+      host({ rpId: 'mac.tail1234.ts.net', url: 'https://mac.tail1234.ts.net/', source: 'tailnet', current: false }),
+    ]);
+    setBindingMock('MintPasskeySetupPairing', async () => ({
+      linkId: 'link-1',
+      url: 'https://mac.tail1234.ts.net/#pair=abc',
+      expiresAtMs: Date.now() + 60_000,
+    }));
+    setBindingMock('CancelDevicePairing', async () => {});
+
+    const { findByRole, queryByRole } = render(PasskeysBlock);
+    const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+    await vi.waitFor(() => {
+      expect(listPasskeys).toHaveBeenCalledTimes(1);
+      expect(add.disabled).toBe(false);
+    });
+
+    // Clicking Add opens the setup modal and arms focus refresh.
+    await fireEvent.click(add);
+    await vi.waitFor(() => expect(listPasskeys.mock.calls.length).toBeGreaterThanOrEqual(2));
+    const callsBeforeFocus = listPasskeys.mock.calls.length;
+
+    // First return to desktop (confirming the number) refreshes and stays armed
+    // because the setup modal is still open.
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 1));
+
+    // Second return to desktop (after saving the passkey in the browser) also refreshes.
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsBeforeFocus + 2));
+
+    // Closing the modal reloads, then a final focus return refreshes once and unarms.
+    const cancelBtn = await findByRole('button', { name: 'Cancel link' });
+    await fireEvent.click(cancelBtn);
+    await vi.waitFor(() => expect(queryByRole('button', { name: 'Cancel link' })).toBeNull());
+    const callsAfterClose = listPasskeys.mock.calls.length;
+    expect(callsAfterClose).toBeGreaterThan(callsBeforeFocus + 2);
+
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listPasskeys).toHaveBeenCalledTimes(callsAfterClose + 1));
+
+    // Subsequent window focus events after unarming must not keep firing RPCs.
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('focus'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listPasskeys).toHaveBeenCalledTimes(callsAfterClose + 1);
+  });
+
+  it('uses the settings computer passkey offer rather than HOME for legacy fallback', async () => {
+    __resetPasskeyOfferForTest();
+    setPasskeysAvailableFromBootstrap(true, HOME_BACKEND);
+    setPasskeysAvailableFromBootstrap(false, 'remote-b');
+    setPageGrantsFromBootstrap(false);
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => {
+      throw new Error('unsupported on older backend');
+    });
+
+    const view = render(PasskeysBlockOnComputer, { props: { backend: 'remote-b' } });
+    const add = (await view.findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
+    await vi.waitFor(() => expect(add.disabled).toBe(true));
+
+    // Flip: HOME false, remote-b true -> Add becomes enabled for remote-b.
+    setPasskeysAvailableFromBootstrap(false, HOME_BACKEND);
+    setPasskeysAvailableFromBootstrap(true, 'remote-b');
+    await vi.waitFor(() => expect(add.disabled).toBe(false));
+    __resetPasskeyOfferForTest();
+  });
+
+  it('renders native hardware biometric confirmation controls with enable and two-step remove', async () => {
+    Object.defineProperty(window, 'Capacitor', {
+      configurable: true,
+      value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    });
+    let enrolled = false;
+    const deleteKey = vi.fn(async () => ({ deleted: true }));
+    biometricBridge.current = {
+      isAvailable: vi.fn(async () => ({
+        available: true,
+        strongBoxSupported: true,
+        reason: 'ok',
+      })),
+      hasKey: vi.fn(async () => ({ exists: enrolled, publicKeyThumbprint: enrolled ? 'thumb-s1' : undefined })),
+      enrollKey: vi.fn(async () => ({
+        candidateId: '0123456789abcdef0123456789abcdef',
+        publicKeyJwk: '{"crv":"P-256","kty":"EC","x":"x","y":"y"}',
+        publicKeyThumbprint: 'thumb-s1',
+        signature: 'sig-1',
+        keyLevel: 'strongbox' as const,
+      })),
+      commitEnrollment: vi.fn(async () => ({ committed: true })),
+      discardEnrollment: vi.fn(async () => ({ discarded: true })),
+      signChallenge: vi.fn(async () => ({ signature: 'sig-2' })),
+      deleteKey,
+    };
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('DeviceStepUpStatus', async () => ({
+      enrolled,
+      keyLevel: enrolled ? 'strongbox' : undefined,
+      enrolledAtMs: enrolled ? Date.now() - 1_000 : undefined,
+      publicKeyThumbprint: enrolled ? 'thumb-s1' : undefined,
+      canEnroll: !enrolled,
+    }));
+    setBindingMock('BeginDeviceStepUpEnrollment', async () => ({
+      ceremonyId: 'bio-settings-1',
+      challenge: 'AQID',
+      expiresAtMs: Date.now() + 60_000,
+    }));
+    setBindingMock('FinishDeviceStepUpEnrollment', async () => {
+      enrolled = true;
+      return {
+        enrolled: true,
+        keyLevel: 'strongbox',
+        enrolledAtMs: Date.now(),
+        publicKeyThumbprint: 'thumb-s1',
+        canEnroll: false,
+      };
+    });
+    const removeRpc = setBindingMock('RemoveDeviceStepUpKey', async () => {
+      enrolled = false;
+      return true;
+    });
+
+    try {
+      const { findByTestId, findByRole, findByText } = render(PasskeysBlock);
+      await findByTestId('biometric-step-up-block');
+      const enable = await findByRole('button', { name: 'Enable' });
+      await fireEvent.click(enable);
+
+      await findByText(/Active on this device · StrongBox hardware key/);
+      const remove = (await findByRole('button', { name: 'Remove' })) as HTMLButtonElement;
+      await vi.waitFor(() => expect(remove.disabled).toBe(false));
+      await fireEvent.click(remove);
+      const confirmRemove = await findByRole('button', { name: 'Confirm remove' });
+      await fireEvent.click(confirmRemove);
+
+      await vi.waitFor(() => expect(removeRpc).toHaveBeenCalledTimes(1));
+      expect(deleteKey).toHaveBeenCalledTimes(1);
+    } finally {
+      biometricBridge.current = null;
+      Reflect.deleteProperty(window, 'Capacitor');
+      __resetBiometricStepUpStateForTest();
+    }
   });
 });

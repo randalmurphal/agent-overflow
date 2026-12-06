@@ -32,6 +32,10 @@
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { networkFetch } from '../../transport/networkFetch';
   import { isNativeShell } from '../../native/platform';
+  import {
+    enrollBiometricStepUp,
+    syncBiometricStepUpStatus,
+  } from '../../native/biometricStepUp';
   import { detachAttachedBackend } from '../../transport/backendAttach';
   import {
     PairingRefusedError,
@@ -69,6 +73,7 @@
     | { at: 'redeeming' }
     | { at: 'waiting'; verificationNumber: string }
     | { at: 'passkey-offer'; saving: boolean; error: string }
+    | { at: 'biometric-offer'; saving: boolean; error: string }
     | { at: 'ready' }
     // `retryable` is whether the same link can still work: a request that
     // never reached the computer can be sent again, a link that was spent,
@@ -101,8 +106,16 @@
   let doneTimer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
 
+  function endpointHost(endpoint: string): string {
+    try {
+      return new URL(endpoint).host;
+    } catch {
+      return '';
+    }
+  }
+
   const backendName = $derived(
-    payload === null ? '' : payload.backendName || new URL(payload.endpoint).host,
+    payload === null ? '' : payload.backendName || endpointHost(payload.endpoint),
   );
 
   async function pair(): Promise<void> {
@@ -124,9 +137,11 @@
     try {
       saveClientDeviceName(label);
       const outcome = await redeemPairing(payload, clientDeviceName(), networkFetch, backend);
+      if (destroyed) return;
       stage = { at: 'waiting', verificationNumber: outcome.verificationNumber };
       scheduleProbe(Date.now() + PROBE_DEADLINE_MS);
     } catch (err) {
+      if (destroyed) return;
       if (err instanceof PairingRefusedError) {
         const { shown } = err;
         stage = { at: 'failed', title: shown.title, hint: shown.hint, retryable: shown.retryable };
@@ -160,6 +175,7 @@
   // "Paired" would describe the second one wrongly.
   let signedInWithPasskey = $state(false);
   let passkeySaved = $state(false);
+  let biometricSaved = $state(false);
 
   function finishReady(): void {
     stage = { at: 'ready' };
@@ -235,6 +251,33 @@
     finishReady();
   }
 
+  async function enrollBiometric(): Promise<void> {
+    if (stage.at !== 'biometric-offer' || stage.saving) return;
+    stage = { at: 'biometric-offer', saving: true, error: '' };
+    try {
+      await enrollBiometricStepUp(backend);
+      if (destroyed) return;
+      biometricSaved = true;
+      finishReady();
+    } catch (err) {
+      if (destroyed) return;
+      if (err instanceof PasskeyAbandonedError) {
+        stage = { at: 'biometric-offer', saving: false, error: '' };
+        return;
+      }
+      stage = {
+        at: 'biometric-offer',
+        saving: false,
+        error: userFacingError(err) || 'Could not enable biometric confirmation.',
+      };
+    }
+  }
+
+  function skipBiometric(): void {
+    if (stage.at !== 'biometric-offer' || stage.saving) return;
+    finishReady();
+  }
+
   // Maximum time to wait on the optional post-pairing enrollment offer RPC
   // before entering the app anyway.
   const OFFER_LOOKUP_TIMEOUT_MS = 3_000;
@@ -258,13 +301,46 @@
     }
   }
 
+  async function lookupBiometricOffer(): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const connected = connect ? await connect() : true;
+      if (destroyed || connected === false) return false;
+      const result = await Promise.race<boolean>([
+        syncBiometricStepUpStatus(backend)
+          .then(
+            (snap) =>
+              snap.hardwareAvailable &&
+              snap.canEnroll &&
+              (!snap.enrolledOnBackend || snap.invalidated),
+          )
+          .catch(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), OFFER_LOOKUP_TIMEOUT_MS);
+        }),
+      ]);
+      return !destroyed && result === true;
+    } catch {
+      return false;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
   function scheduleProbe(deadline: number): void {
     probeTimer = setTimeout(async () => {
       probeTimer = null;
       const admitted = await probeActivation(networkFetch, backend);
       if (destroyed) return;
       if (admitted) {
-        if (!isNativeShell() && !hasHomeEndpoint() && passkeysSupported()) {
+        if (isNativeShell()) {
+          const offered = await lookupBiometricOffer();
+          if (destroyed) return;
+          if (offered) {
+            stage = { at: 'biometric-offer', saving: false, error: '' };
+            return;
+          }
+        } else if (!hasHomeEndpoint() && passkeysSupported()) {
           const offered = await lookupPasskeyOffer();
           if (destroyed) return;
           if (offered) {
@@ -314,7 +390,15 @@
       <MicroLabel as="p" class="text-fg-hint">Agent Overflow</MicroLabel>
       <h1 class="text-lg font-semibold text-text-primary">
         {#if stage.at === 'ready'}
-          {passkeySaved ? 'Passkey saved' : signedInWithPasskey ? 'Signed in' : 'Paired'}
+          {biometricSaved
+            ? 'Biometric confirmation enabled'
+            : passkeySaved
+              ? 'Passkey saved'
+              : signedInWithPasskey
+                ? 'Signed in'
+                : 'Paired'}
+        {:else if stage.at === 'biometric-offer'}
+          Enable biometric confirmation?
         {:else if stage.at === 'passkey-offer'}
           Save a passkey?
         {:else if stage.at === 'failed'}
@@ -386,6 +470,34 @@
         <div class="flex items-center gap-2 text-xs text-fg-muted">
           <SteppedSpinner size={11} />
           <span>Waiting for confirmation</span>
+        </div>
+      </div>
+    {:else if stage.at === 'biometric-offer'}
+      <div class="flex w-full flex-col items-center gap-4">
+        <p class="max-w-72 text-sm text-text-secondary">
+          Use biometrics on this device to approve protected changes on
+          <span class="font-medium">{backendName}</span> without returning to your computer.
+        </p>
+        {#if stage.error}
+          <p class="max-w-72 text-xs text-error" role="alert">{stage.error}</p>
+        {/if}
+        <div class="flex w-full flex-col gap-2">
+          <Button
+            variant="primary"
+            size="md"
+            disabled={stage.saving}
+            onclick={() => void enrollBiometric()}
+          >
+            {stage.saving ? 'Enabling…' : 'Enable biometric confirmation'}
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            disabled={stage.saving}
+            onclick={skipBiometric}
+          >
+            Not now
+          </Button>
         </div>
       </div>
     {:else if stage.at === 'passkey-offer'}

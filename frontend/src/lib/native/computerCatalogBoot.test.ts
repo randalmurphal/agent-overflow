@@ -87,6 +87,32 @@ it('keeps the legacy computer selected when another saved host attaches before i
   prepareNativeShell();
   expect(selectedBackend()).toBe(GPU);
 });
+it('moves a remembered computer whose pairing ended to the one still saved, even while that one is offline', () => {
+  savePairing(GPU, GPU, 'https://gpu.tail.ts.net');
+  stageBackend({ id: GPU, backendId: GPU, name: 'GPU', status: 'reconnecting' });
+  // The Mac's endpoint is still stored; its credential is gone.
+  storeBackendEndpoint(MAC, 'https://192.168.1.55:60522');
+  setSelectedBackend(MAC);
+  expect(prepareNativeShell()).toEqual({ shell: true, paired: true });
+  expect(attachedBackends().map((entry) => entry.id)).toEqual([GPU]);
+  expect(selectedBackend()).toBe(GPU);
+});
+
+it('keeps a remembered computer when the saved addresses cannot be read', () => {
+  savePairing(GPU, GPU, 'https://gpu.tail.ts.net');
+  stageBackend({ id: GPU, backendId: GPU, name: 'GPU' });
+  prepareNativeShell();
+  setSelectedBackend(MAC);
+  localStorage.setItem('agent-overflow:backendEndpoints', '{not json');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  prepareNativeShell();
+  expect(warn).toHaveBeenCalled();
+  // The registry kept what it held; that is not the catalog.
+  expect(attachedBackends().map((entry) => entry.id)).toEqual([GPU]);
+  expect(selectedBackend()).toBe(MAC);
+  warn.mockRestore();
+});
+
 afterEach(() => {
   localStorage.clear();
   vi.unstubAllGlobals();

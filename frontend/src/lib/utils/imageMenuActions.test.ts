@@ -47,10 +47,6 @@ const toasts = vi.hoisted(() => [] as Array<[string, string]>);
 const openedExternally = vi.hoisted(() => [] as string[]);
 const toastErrors = vi.hoisted(() => [] as unknown[]);
 
-vi.mock('../native/platform', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native/platform')>()),
-  isNativeShell: () => nativeShell.value,
-}));
 vi.mock('../transport/pageHost', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/pageHost')>()),
   isWebviewHosted: () => webviewHosted.value,
@@ -933,4 +929,17 @@ describe('repository images', () => {
       expect(saveMenuImageGrant(REPOSITORY)).toBe('granted');
     });
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => nativeShell.value,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

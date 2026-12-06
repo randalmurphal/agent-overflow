@@ -654,3 +654,22 @@ describe('remapSizes', () => {
     expect(getTotalSize(store)).toBe(100); // 10 + 40 (estimate) + 20 + 30
   });
 });
+
+describe('estimate latch', () => {
+  it('latches the initial estimate across mutable estimate callbacks without persisting estimates', () => {
+    let prior = 3000;
+    const store = initSizeStore(3, (i) => (i === 0 ? prior : 100));
+    expect(getItemOffset(store, 1)).toBe(3000);
+    expect(takeSizeSnapshot(store)[0]).toBe(UNMEASURED);
+
+    prior = 44;
+    expect(getItemSize(store, 0)).toBe(3000);
+    expect(getItemOffset(store, 1)).toBe(3000);
+    expect(takeSizeSnapshot(store)[0]).toBe(UNMEASURED);
+
+    setItemSize(store, 0, 3050);
+    expect(getItemSize(store, 0)).toBe(3050);
+    expect(getItemOffset(store, 1)).toBe(3050);
+    expect(takeSizeSnapshot(store)[0]).toBe(3050);
+  });
+});

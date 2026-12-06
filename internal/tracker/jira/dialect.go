@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker/trackerapi"
 )
 
@@ -83,7 +84,7 @@ func (dialect) Problem(_ int, body []byte) trackerapi.Problem {
 		}
 	}
 	if len(messages) == 0 {
-		messages = append(messages, firstNonEmpty(v.Message, v.ErrorMessage))
+		messages = append(messages, stringsx.FirstNonEmptyTrimmed(v.Message, v.ErrorMessage))
 	}
 	p.Message = strings.TrimSpace(strings.Join(messages, "; "))
 	return p
@@ -98,7 +99,7 @@ func listedMessage(raw json.RawMessage) string {
 		Detail  string `json:"detail"`
 	}
 	if json.Unmarshal(raw, &obj) == nil {
-		return firstNonEmpty(obj.Message, obj.Title, obj.Detail)
+		return stringsx.FirstNonEmptyTrimmed(obj.Message, obj.Title, obj.Detail)
 	}
 	return jsonText(raw)
 }
@@ -126,13 +127,4 @@ func (dialect) RateLimited(status int, h http.Header, _ []byte) (time.Time, bool
 		return t, true
 	}
 	return time.Time{}, true
-}
-
-func firstNonEmpty(s ...string) string {
-	for _, v := range s {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
-		}
-	}
-	return ""
 }

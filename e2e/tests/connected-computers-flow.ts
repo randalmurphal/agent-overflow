@@ -55,8 +55,8 @@ export function connectedComputersFlow(): void {
     page.on('pageerror', (error) => errors.push(error.message));
     try {
       [home, remote] = await startTogether(launchHarness({ env: harnessTiming({ 'unreachable-settle': `${SETTLE_MS}ms` }) }), launchHarness());
-      await home.rpc('UpdateSettings', { keepAwakeScreen: true });
-      await remote.rpc('UpdateSettings', { keepAwakeScreen: true });
+      await home.rpc('UpdateSettings', { backgroundGitFetch: true });
+      await remote.rpc('UpdateSettings', { backgroundGitFetch: true });
       const homeSeed = await home.rpc<Seed>('HarnessSeed', { projects: [{ name: 'Mac checkout', repo: { commits: [{ files: { 'README.md': 'Mac project' } }] }, threads: [{ title: 'Mac conversation', turns: [{ userText: 'Hello', items: [{ kind: 'assistant_text', summary: 'Done' }] }] }] }] });
       const remoteSeed = await remote.rpc<Seed>('HarnessSeed', { projects: [{ name: 'GPU checkout', repo: { commits: [{ files: { 'README.md': 'GPU project' } }] }, threads: [{ title: 'GPU conversation', turns: [{ userText: 'Hello', items: [{ kind: 'assistant_text', summary: 'Done' }] }] }] }] });
       const existing = await remote.rpc<Seed>('HarnessSeed', { projects: [{ name: 'already-cloned', repo: { commits: [{ files: { 'README.md': 'Unregistered project' } }] } }] });
@@ -205,14 +205,16 @@ export function connectedComputersFlow(): void {
       await secondTurn;
 
 
-      await settingsPage(page, 'Performance');
+      // User-tier settings on a per-computer tab are writable across paired
+      // computers without host step-up, and stay scoped to the selected computer.
+      await settingsPage(page, 'Git');
       await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(remoteId);
-      const screen = page.getByRole('switch', { name: 'Toggle Keep-Awake Screen' });
-      await expect(screen).toBeEnabled();
-      await expect(screen).toHaveAttribute('aria-checked', 'true');
-      await screen.click();
-      await expect.poll(async () => (await remote!.rpc<{ keepAwakeScreen: boolean }>('GetSettings')).keepAwakeScreen).toBe(false);
-      expect((await home.rpc<{ keepAwakeScreen: boolean }>('GetSettings')).keepAwakeScreen).toBe(true);
+      const bgFetch = page.getByRole('switch', { name: 'Toggle Background Git Fetch' });
+      await expect(bgFetch).toBeEnabled();
+      await expect(bgFetch).toHaveAttribute('aria-checked', 'true');
+      await bgFetch.click();
+      await expect.poll(async () => (await remote!.rpc<{ backgroundGitFetch: boolean }>('GetSettings')).backgroundGitFetch).toBe(false);
+      expect((await home.rpc<{ backgroundGitFetch: boolean }>('GetSettings')).backgroundGitFetch).toBe(true);
 
       await settingsPage(page, 'Typography');
       const size = page.getByTestId('settings-font-size');

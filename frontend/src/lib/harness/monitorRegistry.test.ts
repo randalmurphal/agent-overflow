@@ -32,6 +32,20 @@ function registry(): MonitorRegistry {
 }
 
 describe('MonitorRegistry', () => {
+  it.each([
+    [new Error('error message'), 'error message'],
+    [{ message: 'object message' }, 'object message'],
+    [42, '42'],
+  ])('reports monitor creation failures from %s', (failure, message) => {
+    const failing: CustomMonitorSpec<MonitorInstance> = {
+      ...frameSpec,
+      create: () => { throw failure; },
+    };
+    const monitors = new MonitorRegistry([failing]);
+    expect(() => monitors.start({ monitorIds: ['test-frame'], capabilities: new Set(['animation-frame']), atMs: 10 }))
+      .toThrow(message);
+  });
+
 	it('rolls back overlap records when a host fails during creation', () => {
 		const failing: CustomMonitorSpec<MonitorInstance> = {
 			...frameSpec,

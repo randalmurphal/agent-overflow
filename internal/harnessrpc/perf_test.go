@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/procrss"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // perfBridge is the stand-in for the in-page harness bridge: every
@@ -219,7 +220,7 @@ func TestHarnessPerfRecordsNoWebviewSeriesWhenNoChildMatched(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("HarnessPerfStart: %v", err)
 	}
-	waitFor(t, func() bool { return len(bridge.samplesSeen()) > 0 }, "a first perf sample")
+	waitfor.Until(t, "a first perf sample", func() bool { return len(bridge.samplesSeen()) > 0 })
 
 	status, err := h.HarnessPerfStatus()
 	if err != nil {
@@ -283,7 +284,7 @@ func TestFinishPerfRunIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HarnessPerfStart: %v", err)
 	}
-	waitFor(t, func() bool { return len(bridge.samplesSeen()) > 0 }, "a first perf sample")
+	waitfor.Until(t, "a first perf sample", func() bool { return len(bridge.samplesSeen()) > 0 })
 
 	h.perf.mu.Lock()
 	run := h.perf.run
@@ -379,20 +380,6 @@ func TestHarnessPerfRefusesDurationOverflowBeforeArming(t *testing.T) {
 	}
 	if status.Active {
 		t.Fatal("overflow refusal must not arm a run")
-	}
-}
-
-// waitFor blocks until cond holds, failing the test rather than hanging.
-// The perf sampler's clock is a real timer, so a condition it drives can
-// only be observed by looking.
-func waitFor(t *testing.T, cond func() bool, what string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 

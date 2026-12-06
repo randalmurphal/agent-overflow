@@ -562,7 +562,7 @@ func (c *Core) removeWorktree(cwd, path string, force bool, lift func(reason str
 			return &WorktreeLockedError{Path: path, Reason: entry.lockReason}
 		}
 		if _, stderr, err := c.Execute(cwd, "worktree", "unlock", "--", path); err != nil {
-			return fmt.Errorf("git worktree unlock failed: %s", firstNonEmpty(strings.TrimSpace(stderr), err.Error()))
+			return fmt.Errorf("git worktree unlock failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
 		}
 	}
 

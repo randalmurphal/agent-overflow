@@ -42,6 +42,18 @@ export interface ProviderEffortOption {
   label: string;
 }
 
+export interface ProviderAPIErrorAction {
+  href: string;
+  label: string;
+}
+
+export interface ProviderAPIErrorCopy {
+  serverErrorHint: string;
+  authenticationHint: string;
+  rateLimitHint?: string;
+  billingAction?: ProviderAPIErrorAction;
+}
+
 // Per-provider affordance matrix. Each flag gates a user-facing capability the
 // UI must hide or disable when the active thread's provider doesn't support it.
 // claude-tui drives the real interactive TUI from outside the process, so the
@@ -90,6 +102,15 @@ const TUI_CAPABILITIES: ProviderCapabilities = {
   mcp: false,
 };
 
+const CLAUDE_API_ERRORS: ProviderAPIErrorCopy = {
+  serverErrorHint: 'Anthropic API server error — try again in a moment.',
+  authenticationHint: 'Run /login to reauthenticate.',
+  billingAction: {
+    href: 'https://console.anthropic.com/settings/billing',
+    label: 'Add credits at console.anthropic.com',
+  },
+};
+
 export interface ProviderDefinition {
   id: ProviderID;
   label: string;
@@ -131,6 +152,9 @@ export interface ProviderDefinition {
   backgroundStop: ProviderBackgroundStop;
   capabilities: ProviderCapabilities;
   features: ProviderFeatures;
+  // Provider-specific copy for `api_error` transcript rows. Only providers
+  // that emit `api_error` rows declare overrides; others inherit neutral copy.
+  apiErrors?: ProviderAPIErrorCopy;
 }
 
 export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
@@ -174,6 +198,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       rollbackGranularity: 'item',
       slashSource: 'claude',
     },
+    apiErrors: CLAUDE_API_ERRORS,
   },
   codex: {
     id: 'codex',
@@ -274,6 +299,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       rollbackGranularity: 'none',
       slashSource: 'claude',
     },
+    apiErrors: CLAUDE_API_ERRORS,
   },
   agy: {
     id: 'agy',
@@ -311,6 +337,11 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       transfer: true,
       rollbackGranularity: 'item',
       slashSource: 'acp',
+    },
+    apiErrors: {
+      serverErrorHint: 'Antigravity API server error — try again in a moment.',
+      authenticationHint: 'Sign in again in Settings to reauthenticate.',
+      rateLimitHint: 'Quota or rate limit reached — try again later or switch models.',
     },
   },
 };

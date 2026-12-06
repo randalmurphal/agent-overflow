@@ -38,6 +38,40 @@ func Sidecars(t testing.TB, parent int) []int {
 	return pids
 }
 
+// Require verifies that pid is a live orphan reaper sidecar owned by parent
+// and leading its own process group. Prefer this over Sidecars when the caller
+// already holds the sidecar's PID: it inspects that process directly without
+// scanning the whole process table under parallel test churn.
+func Require(t testing.TB, pid, parent int) {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("invalid sidecar pid %d", pid)
+	}
+	proc, err := process.NewProcess(int32(pid))
+	if err != nil {
+		t.Fatalf("inspect sidecar %d: %v", pid, err)
+	}
+	ppid, err := proc.Ppid()
+	if err != nil {
+		t.Fatalf("read sidecar %d parent: %v", pid, err)
+	}
+	if int(ppid) != parent {
+		t.Fatalf("sidecar %d parent = %d, want %d", pid, ppid, parent)
+	}
+	args, err := proc.CmdlineSlice()
+	if err != nil {
+		t.Fatalf("read sidecar %d command line: %v", pid, err)
+	}
+	if !slices.Contains(args, orphanreaper.SidecarName) {
+		status, _ := proc.Status()
+		t.Fatalf("sidecar %d command line %q lacks %q (status=%v)", pid, args, orphanreaper.SidecarName, status)
+	}
+	// A signal to the parent's group must not end the sidecar.
+	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid {
+		t.Fatalf("sidecar %d is in group %d %v, want its own", pid, pgid, err)
+	}
+}
+
 // Of returns the one sidecar backend started, which leads its own group.
 // Call it while backend is alive: once backend dies, its sidecar is another
 // process's child.

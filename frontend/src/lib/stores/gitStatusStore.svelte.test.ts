@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { tick } from 'svelte';
 import { createThreadPane } from './thread.svelte';
@@ -68,21 +69,14 @@ function ref(workspacePath: string): WorkspaceRef {
   return { projectId: PROJECT, workspacePath };
 }
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
     projectId: PROJECT,
     title: 'Example',
-    provider: 'claude',
     workspacePath: WORKSPACE_PATH,
     projectPath: WORKSPACE_PATH,
-    model: 'claude-sonnet-4-6',
-    mode: 'chat',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function status(overrides: Partial<GitStatus> = {}): GitStatus {
@@ -106,7 +100,7 @@ function status(overrides: Partial<GitStatus> = {}): GitStatus {
 // Panes are seeded with replaceThread rather than switchThread: this suite
 // is about the git-status store, and a real switch would drag in the whole
 // thread-load binding surface for no added coverage.
-function buildPane(thread = makeThread()) {
+function buildPane(thread = makeFixtureThread()) {
   const pane = createThreadPane({ paneId: `pane-${thread.id}` });
   pane.replaceThread(thread);
   registerPaneForTest(pane.paneId, pane);
@@ -124,13 +118,13 @@ function installSubscribeMock(initial: GitStatus, id = 'sub-1', cwd = CWD) {
 }
 
 beforeEach(() => {
-  setBindingMock('UpdateThreadBranch', async () => [makeThread({ branch: 'main' })]);
+  setBindingMock('UpdateThreadBranch', async () => [makeFixtureThread({ branch: 'main' })]);
 });
 
 describe('gitStatusStore — workspace keying', () => {
   it('derives the key from the thread workspace, and nothing from a workspace-less thread', () => {
-    expect(workspaceKeyForThread(makeThread())).toBe(WORKSPACE);
-    expect(workspaceKeyForThread(makeThread({ workspacePath: '  ' }))).toBeNull();
+    expect(workspaceKeyForThread(makeFixtureThread())).toBe(WORKSPACE);
+    expect(workspaceKeyForThread(makeFixtureThread({ workspacePath: '  ' }))).toBeNull();
     expect(workspaceKeyForThread(null)).toBeNull();
   });
 
@@ -138,12 +132,12 @@ describe('gitStatusStore — workspace keying', () => {
     // A draft placeholder's synthetic id is never indexed, but its checkout
     // lives on the computer that holds its project.
     noteProject(PROJECT, 'laptop');
-    const draft = makeThread({ id: `draft:pane-1:${PROJECT}:chat:x` });
+    const draft = makeFixtureThread({ id: `draft:pane-1:${PROJECT}:chat:x` });
     expect(workspaceKeyForThread(draft)).toBe(composeWorkspaceKey('laptop', WORKSPACE_PATH));
     // A row the index knows keeps its own backend.
     noteThread('thread-1', 'desktop');
-    expect(workspaceKeyForThread(makeThread())).toBe(composeWorkspaceKey('desktop', WORKSPACE_PATH));
-    expect(workspaceKeyForThread(makeThread({ id: 'unseen', projectId: 'unlisted' }))).toBe(WORKSPACE);
+    expect(workspaceKeyForThread(makeFixtureThread())).toBe(composeWorkspaceKey('desktop', WORKSPACE_PATH));
+    expect(workspaceKeyForThread(makeFixtureThread({ id: 'unseen', projectId: 'unlisted' }))).toBe(WORKSPACE);
   });
 
   it('shares ONE subscription between two attachers on the same workspace', async () => {
@@ -493,7 +487,7 @@ describe('gitStatusStore — transport edges', () => {
 describe('gitStatusStore — transport gap', () => {
   it('re-sources every live workspace and keeps the last status while it reloads', async () => {
     buildPane();
-    buildPane(makeThread({ id: 'thread-2', workspacePath: OTHER_WORKSPACE_PATH }));
+    buildPane(makeFixtureThread({ id: 'thread-2', workspacePath: OTHER_WORKSPACE_PATH }));
     const subscribeFn = setBindingMock('GitStatusSubscribe', async (ws: WorkspaceRef) => ({
       id: `sub-${ws.workspacePath}`,
       cwd: `/canonical${ws.workspacePath}`,
@@ -556,9 +550,9 @@ describe('gitStatusStore — transport gap', () => {
 
 describe('gitStatusStore — observed branch reconciliation', () => {
   it('persists an observed branch for the workspace and syncs every returned row', async () => {
-    const pane = buildPane(makeThread({ branch: 'stale' }));
+    const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
     const updateBranch = setBindingMock('UpdateThreadBranch', async (_workspace, branch) => [
-      makeThread({ branch: branch as string }),
+      makeFixtureThread({ branch: branch as string }),
     ]);
     installSubscribeMock(status({ branch: 'feature/live', isDefaultBranch: false }));
 
@@ -573,11 +567,11 @@ describe('gitStatusStore — observed branch reconciliation', () => {
   it('syncs rows the backend hands back even when they are not the attaching thread', async () => {
     // Two threads share the worktree; the branch is a fact about the
     // checkout, so BOTH rows come back and both panes must learn it.
-    const paneA = buildPane(makeThread({ id: 'thread-1', branch: 'main' }));
-    const paneB = buildPane(makeThread({ id: 'thread-2', branch: 'main' }));
+    const paneA = buildPane(makeFixtureThread({ id: 'thread-1', branch: 'main' }));
+    const paneB = buildPane(makeFixtureThread({ id: 'thread-2', branch: 'main' }));
     setBindingMock('UpdateThreadBranch', async (_workspace, branch) => [
-      makeThread({ id: 'thread-1', branch: branch as string }),
-      makeThread({ id: 'thread-2', branch: branch as string }),
+      makeFixtureThread({ id: 'thread-1', branch: branch as string }),
+      makeFixtureThread({ id: 'thread-2', branch: branch as string }),
     ]);
     installSubscribeMock(status({ branch: 'feature/shared', isDefaultBranch: false }));
 
@@ -590,7 +584,7 @@ describe('gitStatusStore — observed branch reconciliation', () => {
   });
 
   it('persists nothing for a status a test seeds, which no backend observed', async () => {
-    buildPane(makeThread({ branch: 'main' }));
+    buildPane(makeFixtureThread({ branch: 'main' }));
     const updateBranch = setBindingMock('UpdateThreadBranch', async () => []);
     __seedGitStatusForTest(WORKSPACE, status({ branch: 'feature/seeded' }));
     await flush();
@@ -598,12 +592,12 @@ describe('gitStatusStore — observed branch reconciliation', () => {
   });
 
   it('does not re-persist when a push carries the same branch, and never for a non-repo', async () => {
-    buildPane(makeThread({ branch: 'main' }));
+    buildPane(makeFixtureThread({ branch: 'main' }));
     installSubscribeMock(status({ branch: 'main' }));
     const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
     await flush();
 
-    const updateBranch = setBindingMock('UpdateThreadBranch', async () => [makeThread()]);
+    const updateBranch = setBindingMock('UpdateThreadBranch', async () => [makeFixtureThread()]);
     emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'main', hasChanges: true }) });
     emitWailsEvent('git:status', { cwd: CWD, status: status({ isRepo: false, branch: 'ignored' }) });
     await flush();
@@ -616,7 +610,7 @@ describe('gitStatusStore — observed branch reconciliation', () => {
   // the common case: every attach persists its first observation, and the
   // branch usually already matches. It must cost nothing on this side.
   it('does zero work when the backend reports no rows changed', async () => {
-    const pane = buildPane(makeThread({ branch: 'main' }));
+    const pane = buildPane(makeFixtureThread({ branch: 'main' }));
     const replaceThread = vi.spyOn(pane, 'replaceThread');
     const updateBranch = setBindingMock('UpdateThreadBranch', async () => null);
     installSubscribeMock(status({ branch: 'main' }));
@@ -631,7 +625,7 @@ describe('gitStatusStore — observed branch reconciliation', () => {
   });
 
   it('collapses a burst of branch flips into the latest write per workspace', async () => {
-    buildPane(makeThread({ branch: 'main' }));
+    buildPane(makeFixtureThread({ branch: 'main' }));
     installSubscribeMock(status({ branch: 'main' }));
     const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
     await flush();
@@ -642,7 +636,7 @@ describe('gitStatusStore — observed branch reconciliation', () => {
     const updateBranch = setBindingMock('UpdateThreadBranch', (_workspace, branch) => {
       seen.push(branch as string);
       return new Promise((resolve) => {
-        releases.push(() => resolve([makeThread({ branch: branch as string })]));
+        releases.push(() => resolve([makeFixtureThread({ branch: branch as string })]));
       });
     });
 
@@ -663,9 +657,9 @@ describe('gitStatusStore — observed branch reconciliation', () => {
 
   it('surfaces a persist failure on the panes still in that workspace, and nowhere else', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const here = buildPane(makeThread({ id: 'thread-1', branch: 'main' }));
+    const here = buildPane(makeFixtureThread({ id: 'thread-1', branch: 'main' }));
     const elsewhere = buildPane(
-      makeThread({ id: 'thread-2', branch: 'main', workspacePath: '/other', projectPath: '/other' }),
+      makeFixtureThread({ id: 'thread-2', branch: 'main', workspacePath: '/other', projectPath: '/other' }),
     );
     const hereError = vi.spyOn(here, 'setGeneralError');
     const elsewhereError = vi.spyOn(elsewhere, 'setGeneralError');
@@ -689,13 +683,13 @@ describe('gitStatusStore — observed branch reconciliation', () => {
 
 describe('gitStatusStore — refreshNow', () => {
   it('applies the refreshed status through the same chokepoint (branch reconciled)', async () => {
-    buildPane(makeThread({ branch: 'main' }));
+    buildPane(makeFixtureThread({ branch: 'main' }));
     installSubscribeMock(status({ branch: 'main' }));
     const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
     await flush();
 
     const updateBranch = setBindingMock('UpdateThreadBranch', async (_workspace, branch) => [
-      makeThread({ branch: branch as string }),
+      makeFixtureThread({ branch: branch as string }),
     ]);
     setBindingMock('GetGitStatus', async () =>
       status({ branch: 'feature/refreshed', insertions: 9, isDefaultBranch: false }),
@@ -724,12 +718,12 @@ describe('gitStatusStore — refreshNow', () => {
   });
 
   it('drops a refresh whose thread left the workspace mid-flight', async () => {
-    const pane = buildPane(makeThread({ branch: 'main' }));
+    const pane = buildPane(makeFixtureThread({ branch: 'main' }));
     installSubscribeMock(status({ branch: 'main' }));
     const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
     await flush();
 
-    const updateBranch = setBindingMock('UpdateThreadBranch', async () => [makeThread()]);
+    const updateBranch = setBindingMock('UpdateThreadBranch', async () => [makeFixtureThread()]);
     let resolveStatus: (s: GitStatus) => void = () => {};
     setBindingMock(
       'GetGitStatus',
@@ -748,7 +742,7 @@ describe('gitStatusStore — refreshNow', () => {
     // describes the NEW checkout, so applying it to the old workspace key
     // would paint the wrong status AND persist the wrong branch onto every
     // thread still in the old workspace.
-    pane.replaceThread(makeThread({ workspacePath: '/moved', projectPath: '/moved' }));
+    pane.replaceThread(makeFixtureThread({ workspacePath: '/moved', projectPath: '/moved' }));
     resolveStatus(status({ branch: 'feature/moved', insertions: 42, isDefaultBranch: false }));
     await pending;
     await flush();

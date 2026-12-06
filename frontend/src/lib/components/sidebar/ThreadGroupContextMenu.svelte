@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   // Right-click menu for a group row. Same composition as ThreadContextMenu:
   // Popover anchors to the row, Menu owns keyboard nav, MenuItem renders each
   // action, and the confirm dialogs live here so the row doesn't duplicate
@@ -89,7 +90,7 @@
           reportError: (msg, err) => addErrorToast(msg, err),
         });
       } catch (err) {
-        addErrorToast(err instanceof Error ? err.message : String(err), err);
+        addErrorToast(errString(err), err);
       }
     }
   }

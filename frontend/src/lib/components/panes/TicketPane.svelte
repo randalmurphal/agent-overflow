@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import { createCachedComponentLoader } from '../../utils/lazyComponent';
 
   // The ticket's code loads on the first ticket pane; a later pane renders
@@ -73,7 +74,7 @@
           </button>
         </div>
       {:else if loadError}
-        <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="ticket-pane-load-error">The ticket could not load: {loadError instanceof Error ? loadError.message : String(loadError)}. Reload the window to try again.</p>
+        <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="ticket-pane-load-error">The ticket could not load: {errString(loadError)}. Reload the window to try again.</p>
       {:else}
         <p class="px-4 py-6 text-sm text-fg-muted" data-testid="ticket-pane-loading">Opening the ticket…</p>
       {/if}

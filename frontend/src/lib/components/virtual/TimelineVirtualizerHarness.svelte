@@ -21,12 +21,14 @@
 
 <script lang="ts">
   import TimelineVirtualizer from './TimelineVirtualizer.svelte';
-  import type {
-    ContentGeometrySample,
-    EngineCompensation,
-    RowEstimate,
-    TimelineVirtualizerHandle,
+  import {
+    standaloneScrollHost,
+    type ContentGeometrySample,
+    type EngineCompensation,
+    type RowEstimate,
+    type TimelineVirtualizerHandle,
   } from '../../utils/virtual/types';
+  import type { ScrollShiftMark } from '../../utils/scroll/types';
 
   interface Props {
     initialRows: HarnessRow[];
@@ -36,12 +38,24 @@
     viewportPx?: number;
     intrinsicViewportMaxHeight?: string;
     headerSize?: number;
+    /** Height of the virtualizer's own trailing footer snippet. */
+    footerSize?: number;
     /** Height of content after the rows inside the scroller, outside the
      * engine's range (chat's "Load newer messages" footer). */
     footerPx?: number;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
-    onCompensation?: (compensation: EngineCompensation) => void;
+    onCompensation?: (
+      compensation: EngineCompensation,
+      preTop?: number | null,
+      clampMark?: ScrollShiftMark | null,
+    ) => void;
+    /** Optional override for applyScrollTarget (e.g. controller chokepoint). */
+    applyScrollTarget?: (top: number) => void;
+    knownScrollTop?: () => number | null;
+    liveScrollTopForMutation?: () => number | null;
+    captureShiftMark?: () => ScrollShiftMark;
+    readerInputRevision?: () => number;
     /** Wired through the handle's `subscribeContentGeometry` (the
      * production component no longer has a geometry prop); the fixture
      * keeps the prop shape so suites stay declarative. */
@@ -66,10 +80,16 @@
     viewportPx = 600,
     intrinsicViewportMaxHeight,
     headerSize = 0,
+    footerSize = 0,
     footerPx = 0,
     onscroll,
     onscrollend,
     onCompensation,
+    applyScrollTarget: applyScrollTargetProp,
+    knownScrollTop,
+    liveScrollTopForMutation,
+    captureShiftMark,
+    readerInputRevision,
     onContentGeometry,
     trackReadingAnchor,
     onRowRender,
@@ -83,6 +103,8 @@
   let listRef: TimelineVirtualizerHandle | undefined = $state();
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
   let currentHeaderSize = $state(headerSize);
+  // svelte-ignore state_referenced_locally -- fixture-owned after mount.
+  let currentFooterSize = $state(footerSize);
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
   let currentIntrinsicViewportMaxHeight = $state(intrinsicViewportMaxHeight);
 
@@ -123,20 +145,41 @@
     currentHeaderSize = next;
   }
 
+  export function setFooterSize(next: number): void {
+    currentFooterSize = next;
+  }
+
   export function setIntrinsicViewportMaxHeight(next: string | undefined): void {
     currentIntrinsicViewportMaxHeight = next;
   }
 
   // The suites exercise the adapter without a scroll controller, so the
-  // harness is the "chokepoint" for the required applyScrollTarget prop
+  // harness is the "chokepoint" for the scroll host's applyScrollTarget
   // and writes directly, forwarding the readback the way the controller's
   // chokepoint does: the next compensation starts from the authored
   // offset, not from the last scroll event.
   function applyScrollTarget(top: number): void {
+    if (applyScrollTargetProp) {
+      applyScrollTargetProp(top);
+      return;
+    }
     if (!scrollEl) return;
     scrollEl.scrollTop = top;
     if (forwardWriteReadback) listRef?.noteScrollTopWritten(scrollEl.scrollTop);
   }
+
+  // Flat props keep the suites declarative; the fixture assembles them
+  // into the standalone host the adapter takes.
+  const scrollHost = $derived(
+    standaloneScrollHost(applyScrollTarget, {
+      onCompensation,
+      knownScrollTop,
+      liveScrollTopForMutation,
+      captureShiftMark,
+      readerInputRevision,
+      trackReadingAnchor,
+    }),
+  );
 
   /** Renders as '' — exists so the row snippet carries a template
    * expression whose re-execution the reuse tripwire can count. */
@@ -177,13 +220,15 @@
     {renderAll}
     {onscroll}
     {onscrollend}
-    {onCompensation}
-    {trackReadingAnchor}
-    {applyScrollTarget}
+    {scrollHost}
     headerSize={currentHeaderSize}
+    footerSize={currentFooterSize}
   >
     {#snippet header()}
       <div data-testid="virtual-header" style="height: 100%;">Header</div>
+    {/snippet}
+    {#snippet footer()}
+      <div data-testid="virtual-owned-footer" style="height: 100%;">Footer</div>
     {/snippet}
     {#snippet children(row: HarnessRow, index: number)}
       <div data-row-index={index} data-row-id={row.id} style="height: {row.heightPx}px;">{tapRowRender(row.id)}

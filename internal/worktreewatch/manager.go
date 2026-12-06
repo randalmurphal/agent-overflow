@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,12 +233,7 @@ func (m *Manager) setProjects(projects []string, checkGen bool, expectedGen uint
 func (m *Manager) Projects() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	keys := make([]string, 0, len(m.projects))
-	for key := range m.projects {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m.projects))
 }
 
 // Polling reports whether the manager is reading registries on a timer
@@ -436,12 +431,8 @@ func (pw *projectWatch) takeRemovedLocked() []string {
 	if len(pw.removed) == 0 {
 		return nil
 	}
-	paths := make([]string, 0, len(pw.removed))
-	for path := range pw.removed {
-		paths = append(paths, path)
-	}
+	paths := slices.Sorted(maps.Keys(pw.removed))
 	pw.removed = nil
-	sort.Strings(paths)
 	return paths
 }
 

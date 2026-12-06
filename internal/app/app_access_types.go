@@ -88,9 +88,10 @@ type PendingPairing struct {
 	ExpiresAtMs int64 `json:"expiresAtMs"`
 	// Redeemed is true once a device has presented the token and its key.
 	// The two fields below are populated only then.
-	Redeemed           bool   `json:"redeemed,omitempty"`
-	DeviceLabel        string `json:"deviceLabel,omitempty"`
-	VerificationNumber string `json:"verificationNumber,omitempty"`
+	Redeemed                     bool   `json:"redeemed,omitempty"`
+	DeviceLabel                  string `json:"deviceLabel,omitempty"`
+	VerificationNumber           string `json:"verificationNumber,omitempty"`
+	AllowsDeviceStepUpEnrollment bool   `json:"allowsDeviceStepUpEnrollment,omitempty"`
 }
 
 // AccessAuditEntry is one row of the credential log.
@@ -130,9 +131,10 @@ type PairingStatusView struct {
 	// VerificationNumber and DeviceLabel are populated once a device has
 	// redeemed. The number is what the owner compares against the one the
 	// device is showing before confirming.
-	VerificationNumber string `json:"verificationNumber,omitempty"`
-	DeviceLabel        string `json:"deviceLabel,omitempty"`
-	ExpiresAtMs        int64  `json:"expiresAtMs"`
+	VerificationNumber           string `json:"verificationNumber,omitempty"`
+	DeviceLabel                  string `json:"deviceLabel,omitempty"`
+	ExpiresAtMs                  int64  `json:"expiresAtMs"`
+	AllowsDeviceStepUpEnrollment bool   `json:"allowsDeviceStepUpEnrollment,omitempty"`
 }
 
 // Redeemed reports that a device has claimed the link and is showing the

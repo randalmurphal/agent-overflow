@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import { SvelteMap } from 'svelte/reactivity';
 import {
   diffFilesIdentity,
@@ -96,9 +97,6 @@ function facts(answer: DiffImageAnswer): AnswerFacts {
   return { old, new: neu, maxBytes: answer.maxBytes };
 }
 
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 export function createReviewDiffMedia(): ReviewDiffMedia {
   let target: DiffFilesTarget | null = null;
@@ -132,7 +130,7 @@ export function createReviewDiffMedia(): ReviewDiffMedia {
         },
         (err: unknown) => {
           if (mine !== generation) return;
-          for (const file of batch) sizesByPath.set(file.path, { kind: 'failed', error: message(err) });
+          for (const file of batch) sizesByPath.set(file.path, { kind: 'failed', error: errString(err) });
         },
       );
     }
@@ -223,7 +221,7 @@ export function createReviewDiffMedia(): ReviewDiffMedia {
           handle.value.then(show, (err: unknown) => {
             // The first side to fail settles the row; the other's is moot.
             if (!live(mine, asked) || state.kind !== 'image') return;
-            reportFrontendDiagnostic('review diff: an image could not be loaded', message(err));
+            reportFrontendDiagnostic('review diff: an image could not be loaded', errString(err));
             releaseBlobs();
             // Its facts may be stale (the diff changed since): read again
             // on Retry.

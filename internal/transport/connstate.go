@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/url"
 	"sync"
 )
 
@@ -90,6 +91,10 @@ type ConnPrincipal struct {
 	// passkey RPCs select the relying party for the address the browser is
 	// visiting without trusting caller-supplied arguments.
 	RequestHost string
+	// RequestOrigin is the normalized WebAuthn origin (scheme://host[:port])
+	// captured from the upgrade request so passkey RPCs enforce scheme and
+	// port parity with /healthz, /bootstrap.json, and /auth/passkey/begin.
+	RequestOrigin string
 }
 
 // callerProofKey addresses the per-CALL proof, which is deliberately not on
@@ -177,7 +182,24 @@ func (c *ConnState) RequestHost() string {
 	if c == nil {
 		return ""
 	}
-	return c.principal.RequestHost
+	if c.principal.RequestHost != "" {
+		return c.principal.RequestHost
+	}
+	if c.principal.RequestOrigin != "" {
+		if u, err := url.Parse(c.principal.RequestOrigin); err == nil && u.Host != "" {
+			return hostLabel(u.Host)
+		}
+	}
+	return ""
+}
+
+// RequestOrigin returns the normalized WebAuthn origin (scheme://host[:port])
+// captured from the connection's upgrade request, or "" when none was recorded.
+func (c *ConnState) RequestOrigin() string {
+	if c == nil {
+		return ""
+	}
+	return c.principal.RequestOrigin
 }
 
 // ClientFromContext is the one-liner handlers use: the identity of the screen
@@ -197,6 +219,12 @@ func SessionFromContext(ctx context.Context) string {
 // WebSocket upgrade for this call's connection, or "" for in-process callers.
 func RequestHostFromContext(ctx context.Context) string {
 	return ConnStateFromContext(ctx).RequestHost()
+}
+
+// RequestOriginFromContext returns the normalized WebAuthn origin captured at
+// WebSocket upgrade for this call's connection, or "" for in-process callers.
+func RequestOriginFromContext(ctx context.Context) string {
+	return ConnStateFromContext(ctx).RequestOrigin()
 }
 
 // ConnStateFromContext extracts the per-connection ConnState if one was

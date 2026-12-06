@@ -6,6 +6,7 @@
 // worker. Every test should call `resetAppState()` in beforeEach to return
 // to a known-good baseline.
 
+import { makeThread as makeBaseThread } from '../helpers/chat';
 import { modelCatalog } from '../helpers/modelCatalog';
 import { tick } from 'svelte';
 import { clearCommandRegistry } from '../../lib/stores/commandRegistry.svelte';
@@ -196,7 +197,7 @@ export function installThreadViewDefaults(): void {
     const id = typeof threadId === 'string' ? threadId : 'thread-1';
     const listedThread = getThreads().find((thread) => thread.id === id);
     if (listedThread) return listedThread;
-    return makeThread({ id });
+    return makeIntegrationThread({ id });
   });
   // ChatView may fire MarkThreadRead while keeping the active thread row
   // read as completed turns settle; default it to a no-op so tests that
@@ -236,7 +237,7 @@ export function installThreadViewDefaults(): void {
   // a successful subscribe returning the same status as GetGitStatus so the
   // header renders the split-button. `cwd` is the canonical directory the
   // backend watches and the value `git:status` pushes are addressed by; it
-  // matches makeThread's workspacePath so a pushed event routes to the
+  // matches makeIntegrationThread's workspacePath so a pushed event routes to the
   // thread's store key.
   setBindingMock('GitStatusSubscribe', async () => ({
     id: 'integration-sub',
@@ -342,23 +343,18 @@ export function installComposerDefaults(threadId: string): void {
   });
 }
 
-export function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+export function makeIntegrationThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
     title: 'Integration Thread',
-    provider: 'claude',
     workspacePath: INTEGRATION_WORKSPACE,
     projectPath: INTEGRATION_WORKSPACE,
     // All post-Wave-1 threads carry a projectId; default to the seeded
     // integration project so the sidebar renders the row under its group.
     projectId: 'proj-int',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 export function makeGitStatus(overrides: Partial<GitStatus> = {}): GitStatus {

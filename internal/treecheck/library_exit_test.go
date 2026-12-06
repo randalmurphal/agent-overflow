@@ -58,19 +58,26 @@ func libraryExitCheck() goFileCheck {
 	}
 }
 
+// importAlias is the name file refers to the import target by, or "" when
+// file does not import it.
 func importAlias(file *ast.File, target string) string {
 	for _, spec := range file.Imports {
-		unquoted, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || unquoted != target {
-			continue
+		if path, local := importName(spec); path == target {
+			return local
 		}
-		if spec.Name != nil {
-			return spec.Name.Name
-		}
-		if idx := strings.LastIndex(unquoted, "/"); idx >= 0 {
-			return unquoted[idx+1:]
-		}
-		return unquoted
 	}
 	return ""
+}
+
+// importName returns the path spec imports and the name the file refers to
+// it by: its explicit name, or the path's last element.
+func importName(spec *ast.ImportSpec) (path, local string) {
+	path, err := strconv.Unquote(spec.Path.Value)
+	if err != nil {
+		return "", ""
+	}
+	if spec.Name != nil {
+		return path, spec.Name.Name
+	}
+	return path, path[strings.LastIndex(path, "/")+1:]
 }

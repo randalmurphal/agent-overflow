@@ -179,10 +179,13 @@ type passkeyCeremony struct {
 	expiresAt            int64
 }
 
-// passkeyEnrollmentPermit is a purpose-scoped, single-use passkey enrollment
-// grant bound to one freshly host-confirmed session.
+// passkeyEnrollmentPermit is a purpose-scoped, single-use enrollment grant
+// bound to one freshly host-confirmed session. allowDeviceStepUp is true only
+// when the confirmed invitation itself authorized phone hardware step-up
+// enrollment (never for a browser invitation, even if it adopted a phone row).
 type passkeyEnrollmentPermit struct {
-	expiresAt int64
+	expiresAt         int64
+	allowDeviceStepUp bool
 }
 
 // stepUpGrant is one proven step-up waiting to be spent.
@@ -236,21 +239,21 @@ type StepUpGrant struct {
 // returns no configured party for a host, every passkey surface for that host
 // refuses with ReasonPasskeyUnavailable rather than guessing a domain.
 func (s *Sessions) SetRelyingParties(resolve func() []RelyingParty) {
-	s.passkeyMu.Lock()
-	defer s.passkeyMu.Unlock()
-	s.relyingParties = resolve
+	if resolve == nil {
+		s.relyingParties.Store(nil)
+		return
+	}
+	s.relyingParties.Store(&resolve)
 }
 
 // PasskeyRelyingParties returns every configured relying party currently
 // active on this backend.
 func (s *Sessions) PasskeyRelyingParties() []RelyingParty {
-	s.passkeyMu.Lock()
-	resolve := s.relyingParties
-	s.passkeyMu.Unlock()
-	if resolve == nil {
+	fn := s.relyingParties.Load()
+	if fn == nil || *fn == nil {
 		return nil
 	}
-	raw := resolve()
+	raw := (*fn)()
 	out := make([]RelyingParty, 0, len(raw))
 	for _, rp := range raw {
 		if rp.Configured() {
@@ -266,12 +269,45 @@ func normalizeRPHost(host string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 }
 
+// normalizeWebOrigin canonicalizes an HTTP(S) origin string to
+// "scheme://host" or "scheme://host:port" (stripping default ports :443/:80
+// and lowercasing scheme and host, while preserving any trailing dot so
+// selection matches go-webauthn's origin comparison). Rejects non-http(s)
+// schemes, userinfo, paths, queries, fragments, and bare ?/# delimiters.
+func normalizeWebOrigin(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "?#") {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return ""
+	}
+	port := u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + host
+}
+
 // PasskeyRelyingPartyFor returns the live relying party matching target, or
 // the zero RelyingParty when target does not match any active relying party.
 // Target may be a bare hostname or an explicit origin (scheme://host[:port]);
 // when an origin is supplied, the relying party's allowed origins must also
-// contain that normalized origin so plain HTTP listeners never advertise
-// HTTPS-only ceremonies.
+// contain that normalized origin so plain HTTP listeners and mismatched hosts
+// (including trailing-dot variants go-webauthn rejects) never advertise
+// ceremonies that would fail verification.
 func (s *Sessions) PasskeyRelyingPartyFor(target string) RelyingParty {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
@@ -280,25 +316,13 @@ func (s *Sessions) PasskeyRelyingPartyFor(target string) RelyingParty {
 	wantOrigin := ""
 	wantHost := ""
 	if strings.Contains(trimmed, "://") {
-		u, err := url.Parse(trimmed)
-		if err != nil || u.Scheme == "" || u.Host == "" {
+		wantOrigin = normalizeWebOrigin(trimmed)
+		if wantOrigin == "" {
 			return RelyingParty{}
 		}
-		scheme := strings.ToLower(u.Scheme)
-		host := normalizeRPHost(u.Hostname())
-		if host == "" {
-			return RelyingParty{}
+		if u, err := url.Parse(wantOrigin); err == nil {
+			wantHost = strings.ToLower(strings.TrimSpace(u.Hostname()))
 		}
-		port := u.Port()
-		if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
-			port = ""
-		}
-		if port != "" {
-			wantOrigin = scheme + "://" + net.JoinHostPort(host, port)
-		} else {
-			wantOrigin = scheme + "://" + host
-		}
-		wantHost = host
 	} else {
 		wantHost = normalizeRPHost(trimmed)
 	}
@@ -309,8 +333,17 @@ func (s *Sessions) PasskeyRelyingPartyFor(target string) RelyingParty {
 		if normalizeRPHost(rp.ID) != wantHost {
 			continue
 		}
-		if wantOrigin != "" && !slices.Contains(rp.Origins, wantOrigin) {
-			continue
+		if wantOrigin != "" {
+			matched := false
+			for _, allowed := range rp.Origins {
+				if normalizeWebOrigin(allowed) == wantOrigin {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
 		}
 		return rp
 	}
@@ -397,14 +430,11 @@ func (s *Sessions) beginPasskeyRegistration(userID, forSessionID string, usesPer
 // claim: a registration response carries no user handle of its own that
 // this backend has any reason to believe.
 func (s *Sessions) FinishPasskeyRegistration(ceremonyID, callerSessionID string, response []byte) (store.Passkey, Reason) {
-	ceremony, ok := s.takeCeremony(ceremonyID, purposeRegistration)
-	if !ok {
-		return store.Passkey{}, ReasonPasskeyChallengeUnknown
+	ceremony, reason := s.takeCeremony(ceremonyID, purposeRegistration, callerSessionID)
+	if reason.Refused() {
+		return store.Passkey{}, reason
 	}
 	if ceremony.forSessionID != "" {
-		if callerSessionID == "" || callerSessionID != ceremony.forSessionID {
-			return store.Passkey{}, ReasonPasskeyRefused
-		}
 		if _, reason := s.Live(callerSessionID); reason.Refused() {
 			return store.Passkey{}, reason
 		}
@@ -554,17 +584,17 @@ type PasskeySignInRequest struct {
 // registered from an already-authenticated surface, and there is nothing
 // a second screen could add to it.
 func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn, Reason) {
-	ceremony, ok := s.takeCeremony(req.CeremonyID, purposeSignIn)
-	if !ok {
-		return PasskeySignIn{}, ReasonPasskeyChallengeUnknown
+	ceremony, reason := s.takeCeremony(req.CeremonyID, purposeSignIn, "")
+	if reason.Refused() {
+		return PasskeySignIn{}, reason
 	}
 	if req.Proof.Value == "" {
-		s.auditPasskeyRefusal(ReasonMissingProof, req.Peer, "")
+		s.auditPasskeyRefusal(ReasonMissingProof, req.Peer, "", "", "")
 		return PasskeySignIn{}, ReasonMissingProof
 	}
 	enrollment, reason := s.enrollmentFor(req.Proof)
 	if reason.Refused() {
-		s.auditPasskeyRefusal(reason, req.Peer, "")
+		s.auditPasskeyRefusal(reason, req.Peer, "", "", "")
 		return PasskeySignIn{}, reason
 	}
 	verified, reason := s.validateAssertion(ceremony, req.Response, req.Peer)
@@ -579,7 +609,7 @@ func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn,
 	// true.
 	device, newDevice, reason := s.resolveDevice(verified.userID, DeviceBrowser, req.Label, req.Platform, enrollment)
 	if reason.Refused() {
-		s.auditPasskeyRefusal(reason, req.Peer, verified.row.ID)
+		s.auditPasskeyRefusal(reason, req.Peer, verified.userID, "", verified.row.ID)
 		return PasskeySignIn{}, reason
 	}
 	now := s.now().UnixMilli()
@@ -606,7 +636,7 @@ func (s *Sessions) FinishPasskeySignIn(req PasskeySignInRequest) (PasskeySignIn,
 		// which refuses it (store.ErrDeviceRevoked); only any other failure
 		// is this computer's to retry.
 		if errors.Is(err, store.ErrDeviceRevoked) {
-			s.auditPasskeyRefusal(ReasonRevokedDevice, req.Peer, verified.row.ID)
+			s.auditPasskeyRefusal(ReasonRevokedDevice, req.Peer, verified.userID, "", verified.row.ID)
 			return PasskeySignIn{}, ReasonRevokedDevice
 		}
 		log.Printf("identity: write passkey session for %s: %v", device.ID, err)
@@ -658,10 +688,13 @@ func (s *Sessions) BeginPasskeyStepUp(sessionID, host string) (PasskeyChallenge,
 //     to. A discoverable login names whoever holds a credential; step-up
 //     is an elevation of ONE session, so a different account's passkey
 //     proves nothing about it.
-func (s *Sessions) FinishPasskeyStepUp(ceremonyID string, response []byte, peer string) (StepUpGrant, Reason) {
-	ceremony, ok := s.takeCeremony(ceremonyID, purposeStepUp)
-	if !ok {
-		return StepUpGrant{}, ReasonPasskeyChallengeUnknown
+func (s *Sessions) FinishPasskeyStepUp(ceremonyID, callerSessionID string, response []byte, peer string) (StepUpGrant, Reason) {
+	if callerSessionID == "" {
+		return StepUpGrant{}, ReasonPasskeyRefused
+	}
+	ceremony, reason := s.takeCeremony(ceremonyID, purposeStepUp, callerSessionID)
+	if reason.Refused() {
+		return StepUpGrant{}, reason
 	}
 	session, reason := s.Live(ceremony.forSessionID)
 	if reason.Refused() {
@@ -677,11 +710,11 @@ func (s *Sessions) FinishPasskeyStepUp(ceremonyID string, response []byte, peer 
 		// because this is the one decision in the file that a silently
 		// downgraded ceremony would turn into presence-only, and the cost
 		// of the check is one bit.
-		s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, verified.row.ID)
+		s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, session.UserID, session.ID, verified.row.ID)
 		return StepUpGrant{}, ReasonPasskeyRefused
 	}
 	if verified.userID != session.UserID {
-		s.auditPasskeyRefusal(ReasonKeyMismatch, peer, verified.row.ID)
+		s.auditPasskeyRefusal(ReasonKeyMismatch, peer, session.UserID, session.ID, verified.row.ID)
 		return StepUpGrant{}, ReasonKeyMismatch
 	}
 	token, err := newOpaqueSecret(stepUpTokenBytes)
@@ -782,7 +815,7 @@ func (s *Sessions) validateAssertion(ceremony passkeyCeremony, response []byte, 
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(response)
 	if err != nil {
-		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion parse", peer)
+		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion parse", peer, ceremony.userID, ceremony.forSessionID)
 	}
 	var resolved *passkeyAccount
 	handler := func(_, handle []byte) (webauthn.User, error) {
@@ -799,7 +832,7 @@ func (s *Sessions) validateAssertion(ceremony passkeyCeremony, response []byte, 
 	}
 	_, credential, err := auth.ValidatePasskeyLogin(handler, ceremony.session, parsed)
 	if err != nil {
-		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion finish", peer)
+		return verifiedAssertion{}, s.refusePasskeyAt(err, "assertion finish", peer, ceremony.userID, ceremony.forSessionID)
 	}
 	if resolved == nil {
 		// Not reachable through the library, which refuses a nil user
@@ -995,29 +1028,37 @@ func (s *Sessions) recordCeremony(ceremony passkeyCeremony, options any) (Passke
 	return PasskeyChallenge{CeremonyID: id, Options: encoded}, ReasonNone
 }
 
-// takeCeremony consumes a challenge. It removes the entry on the FIRST
-// attempt whatever the outcome, which is what makes a challenge single-use
-// — the library will happily verify the same SessionData twice, so this is
-// the only thing standing between a captured assertion and a replay.
-//
-// The purpose must match: a challenge minted for a step-up cannot be
-// finished as a sign-in, and vice versa. Without it the weaker ceremony
-// would be a way to obtain the stronger one's outcome.
-func (s *Sessions) takeCeremony(id string, purpose passkeyPurpose) (passkeyCeremony, bool) {
+// takeCeremony validates and consumes a challenge. Purpose, expiry, and
+// session ownership are checked BEFORE deleting so a wrong session or wrong
+// purpose cannot burn the legitimate owner's ceremony. Once all preconditions
+// match, the entry is removed on the FIRST attempt whatever the cryptographic
+// outcome — the library will happily verify the same SessionData twice, so
+// this is the only thing standing between a captured assertion and a replay.
+func (s *Sessions) takeCeremony(id string, purpose passkeyPurpose, callerSessionID string) (passkeyCeremony, Reason) {
 	if id == "" {
-		return passkeyCeremony{}, false
+		return passkeyCeremony{}, ReasonPasskeyChallengeUnknown
 	}
+	now := s.now().UnixMilli()
 	s.passkeyMu.Lock()
+	defer s.passkeyMu.Unlock()
 	ceremony, ok := s.ceremonies[id]
+	if !ok {
+		return passkeyCeremony{}, ReasonPasskeyChallengeUnknown
+	}
+	if ceremony.expiresAt <= now {
+		delete(s.ceremonies, id)
+		return passkeyCeremony{}, ReasonPasskeyChallengeUnknown
+	}
+	if ceremony.purpose != purpose {
+		return passkeyCeremony{}, ReasonPasskeyChallengeUnknown
+	}
+	if ceremony.forSessionID != "" {
+		if callerSessionID == "" || subtle.ConstantTimeCompare([]byte(callerSessionID), []byte(ceremony.forSessionID)) != 1 {
+			return passkeyCeremony{}, ReasonPasskeyRefused
+		}
+	}
 	delete(s.ceremonies, id)
-	s.passkeyMu.Unlock()
-	if !ok || ceremony.purpose != purpose {
-		return passkeyCeremony{}, false
-	}
-	if ceremony.expiresAt <= s.now().UnixMilli() {
-		return passkeyCeremony{}, false
-	}
-	return ceremony, true
+	return ceremony, ReasonNone
 }
 
 func (s *Sessions) recordStepUp(token string, grant stepUpGrant) {
@@ -1040,25 +1081,30 @@ func (s *Sessions) recordStepUp(token string, grant stepUpGrant) {
 
 // eligibleForPasskeyEnrollmentPermit reports whether a host-confirmed pairing
 // qualifies for a post-pairing passkey enrollment permit.
-func eligibleForPasskeyEnrollmentPermit(link store.PairingLink) bool {
-	if link.Bootstrap || link.SessionID == "" {
+func pairingLinkGrantsEnrollmentPermit(link store.PairingLink) bool {
+	if link.Bootstrap {
 		return false
 	}
 	if link.DeviceClass != string(DeviceBrowser) && link.DeviceClass != string(DevicePhone) {
 		return false
 	}
-	if link.Purpose != "" && link.Purpose != "own-device" {
+	purpose := PairingPurpose(link.Purpose)
+	if purpose != PairingPurposeStandard && purpose != PairingPurposeOwnDevice {
 		return false
 	}
 	return slices.Contains(link.Scopes, string(ScopeAccessAdmin))
 }
 
-func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string) {
+func eligibleForPasskeyEnrollmentPermit(link store.PairingLink) bool {
+	return link.SessionID != "" && pairingLinkGrantsEnrollmentPermit(link)
+}
+
+func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string, allowDeviceStepUp bool) {
 	if sessionID == "" {
 		return
 	}
-	s.passkeyMu.Lock()
-	defer s.passkeyMu.Unlock()
+	s.permitMu.Lock()
+	defer s.permitMu.Unlock()
 	if s.enrollmentPermits == nil {
 		s.enrollmentPermits = make(map[string]passkeyEnrollmentPermit)
 	}
@@ -1072,7 +1118,8 @@ func (s *Sessions) grantPasskeyEnrollmentPermit(sessionID string) {
 		dropOldest(s.enrollmentPermits, func(p passkeyEnrollmentPermit) int64 { return p.expiresAt }, nil)
 	}
 	s.enrollmentPermits[sessionID] = passkeyEnrollmentPermit{
-		expiresAt: now + PasskeyEnrollmentPermitTTL.Milliseconds(),
+		expiresAt:         now + PasskeyEnrollmentPermitTTL.Milliseconds(),
+		allowDeviceStepUp: allowDeviceStepUp,
 	}
 }
 
@@ -1084,8 +1131,8 @@ func (s *Sessions) HasPasskeyEnrollmentPermit(sessionID string) bool {
 	}
 	s.confirmPermitMu.RLock()
 	defer s.confirmPermitMu.RUnlock()
-	s.passkeyMu.Lock()
-	defer s.passkeyMu.Unlock()
+	s.permitMu.Lock()
+	defer s.permitMu.Unlock()
 	permit, ok := s.enrollmentPermits[sessionID]
 	if !ok {
 		return false
@@ -1097,15 +1144,38 @@ func (s *Sessions) HasPasskeyEnrollmentPermit(sessionID string) bool {
 	return true
 }
 
+// HasDeviceStepUpEnrollmentPermit reports whether sessionID currently holds an
+// unspent, unexpired post-pairing permit whose confirmed invitation explicitly
+// authorized phone hardware step-up enrollment.
+func (s *Sessions) HasDeviceStepUpEnrollmentPermit(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	s.confirmPermitMu.RLock()
+	defer s.confirmPermitMu.RUnlock()
+	s.permitMu.Lock()
+	defer s.permitMu.Unlock()
+	permit, ok := s.enrollmentPermits[sessionID]
+	if !ok {
+		return false
+	}
+	if permit.expiresAt <= s.now().UnixMilli() {
+		delete(s.enrollmentPermits, sessionID)
+		return false
+	}
+	return permit.allowDeviceStepUp
+}
+
 // commitPasskeyRegistration atomically enforces permit validity, session and
 // device liveness, and passkey persistence. For permit-backed ceremonies,
-// passkeyMu serializes concurrent finishes so only one credential can commit,
+// permitMu serializes concurrent finishes so only one credential can commit,
 // and the permit is deleted only after CreatePasskeyForLiveSession commits (or
-// when the session/device is no longer live).
+// when the session/device is no longer live). passkeyMu is never held across
+// this database write.
 func (s *Sessions) commitPasskeyRegistration(row store.Passkey, ceremony passkeyCeremony, callerSessionID string, now int64) Reason {
 	if ceremony.usesEnrollmentPermit {
-		s.passkeyMu.Lock()
-		defer s.passkeyMu.Unlock()
+		s.permitMu.Lock()
+		defer s.permitMu.Unlock()
 		permit, ok := s.enrollmentPermits[callerSessionID]
 		if !ok || permit.expiresAt <= now {
 			delete(s.enrollmentPermits, callerSessionID)
@@ -1146,9 +1216,9 @@ func (s *Sessions) dropPasskeyEnrollmentPermit(sessionID string) {
 	}
 	s.confirmPermitMu.RLock()
 	defer s.confirmPermitMu.RUnlock()
-	s.passkeyMu.Lock()
+	s.permitMu.Lock()
 	delete(s.enrollmentPermits, sessionID)
-	s.passkeyMu.Unlock()
+	s.permitMu.Unlock()
 }
 
 func (s *Sessions) dropPasskeyEnrollmentPermits(sessionIDs []string) {
@@ -1157,13 +1227,13 @@ func (s *Sessions) dropPasskeyEnrollmentPermits(sessionIDs []string) {
 	}
 	s.confirmPermitMu.RLock()
 	defer s.confirmPermitMu.RUnlock()
-	s.passkeyMu.Lock()
+	s.permitMu.Lock()
 	for _, id := range sessionIDs {
 		if id != "" {
 			delete(s.enrollmentPermits, id)
 		}
 	}
-	s.passkeyMu.Unlock()
+	s.permitMu.Unlock()
 }
 
 func (s *Sessions) expireCeremoniesLocked() {
@@ -1235,16 +1305,16 @@ func (s *Sessions) refusePasskey(err error, stage, userID string) Reason {
 	return ReasonPasskeyRefused
 }
 
-func (s *Sessions) refusePasskeyAt(err error, stage, peer string) Reason {
+func (s *Sessions) refusePasskeyAt(err error, stage, peer, userID, sessionID string) Reason {
 	logPasskeyError(err, stage)
-	s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, stage)
+	s.auditPasskeyRefusal(ReasonPasskeyRefused, peer, userID, sessionID, stage)
 	return ReasonPasskeyRefused
 }
 
-func (s *Sessions) auditPasskeyRefusal(reason Reason, peer, detail string) {
+func (s *Sessions) auditPasskeyRefusal(reason Reason, peer, userID, sessionID, detail string) {
 	s.audit(store.AuthAuditEntry{
 		Event: string(AuditPasskeyRefused), Outcome: store.AuthAuditOutcomeRefused,
-		Reason: reason.Code(), Peer: peer, Detail: detail,
+		Reason: reason.Code(), UserID: userID, SessionID: sessionID, Peer: peer, Detail: detail,
 	})
 }
 

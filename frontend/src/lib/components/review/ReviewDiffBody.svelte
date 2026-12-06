@@ -40,7 +40,7 @@
     type ReviewLeadRow,
     type ReviewRow,
   } from '../../utils/reviewRows';
-  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
   import type { LineRange } from '../../utils/reviewRange';
   import type { LineCommentGate } from '../../stores/reviewRangeComments';
   import type { ReviewMediaHost } from '../../stores/reviewDiffMedia.svelte';
@@ -218,6 +218,10 @@
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
   const scroll = createReviewScrollOwner(() => scrollEl);
+  const scrollHost = standaloneScrollHost(scroll.applyScrollTarget, {
+    onCompensation: scroll.applyCompensation,
+    trackReadingAnchor: trackReviewReadingAnchor,
+  });
 
   // Save under the OUTGOING key ($effect.pre cleanup runs before the
   // flush); also fires at unmount.
@@ -640,9 +644,7 @@
         scrollRef={scrollEl}
         {estimate}
         renderAll={IS_TEST}
-        applyScrollTarget={scroll.applyScrollTarget}
-        onCompensation={scroll.applyCompensation}
-        trackReadingAnchor={trackReviewReadingAnchor}
+        {scrollHost}
         onscroll={(offset) => { updateSticky(offset); captureAnchor(offset); }}
         onscrollend={() => saveReadingPosition(scrollKey, readingAnchor)}
       >

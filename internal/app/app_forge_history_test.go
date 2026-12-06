@@ -15,6 +15,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/trackerapp"
 )
 
@@ -767,7 +768,7 @@ func TestARoundChecksForAClientAfterItsWait(t *testing.T) {
 	f.waitForHistoryOp(t, "gh graphql PullHistory", 1)
 	round := make(chan error, 1)
 	go func() { round <- f.a.readForgeHistory(f.ctx) }()
-	waitFor(t, "the round's wait for the source's lock", func() bool { return goroutinesIn("lockForgeHistorySource", "[select") > 0 })
+	waitfor.Until(t, "the round's wait for the source's lock", func() bool { return goroutinesIn("lockForgeHistorySource", "[select") > 0 })
 	f.events.Close()
 	if err := f.engine.ReleaseRefusal(forgefake.Release{Route: "gh graphql PullHistory"}); err != nil {
 		t.Fatal(err)

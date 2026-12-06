@@ -4,6 +4,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflowhost"
@@ -570,7 +571,7 @@ func writeFanOutClaude(t *testing.T, cwdLog, markerDir string, failFirstTurn ...
 		if markerDir == "" {
 			t.Fatalf("writeFanOutClaude: failing %q needs a marker directory", token)
 		}
-		marker := workflowShellQuote(filepath.Join(markerDir, token+".failed"))
+		marker := stringsx.ShellQuote(filepath.Join(markerDir, token+".failed"))
 		failure += `
   if [[ "$line" == *` + token + `* && ! -f ` + marker + ` ]]; then
     : > ` + marker + `
@@ -580,7 +581,7 @@ func writeFanOutClaude(t *testing.T, cwdLog, markerDir string, failFirstTurn ...
 	}
 	script := `#!/bin/bash
 while IFS= read -r line; do
-  pwd >> ` + workflowShellQuote(cwdLog) + `
+  pwd >> ` + stringsx.ShellQuote(cwdLog) + `
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fanout","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}'` + failure + `
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":` + done + `}'
 done
@@ -672,7 +673,7 @@ func writeAccountingClaude(t *testing.T, promptLog string) string {
 	}
 	script := `#!/bin/bash
 while IFS= read -r line; do
-  printf '%s\n' "$line" >> ` + workflowShellQuote(promptLog) + `
+  printf '%s\n' "$line" >> ` + stringsx.ShellQuote(promptLog) + `
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"accounting","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}'
   if [[ "$line" == *"did not produce a valid workflow control envelope"* ]]; then
     ` + envelope(`{"status":"done","outputs":{"merged":["alpha"],"blocked":[{"unit":"beta","reason":"conflicts in a.go"}]},"question":null,"reason":null,"narrative":"accounted for both"}`) + `
@@ -1220,15 +1221,11 @@ func writeWorkspaceClaudeWithArtifactPath(t *testing.T, cwdCapture string, write
 	}
 	script := `#!/bin/bash
 while IFS= read -r line; do
-  pwd > ` + workflowShellQuote(cwdCapture) + `
+  pwd > ` + stringsx.ShellQuote(cwdCapture) + `
   ` + artifactCommand + `
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"workspace","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"structured_output":` + status + `}'
 done
 `
 	return writeExecutable(t, "workspace-claude.sh", script)
-}
-
-func workflowShellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

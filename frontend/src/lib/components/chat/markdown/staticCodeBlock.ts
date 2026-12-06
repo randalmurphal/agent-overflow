@@ -1,3 +1,4 @@
+import { escapeHtml } from '../../../utils/html';
 import { fenceLanguage, type Tokens } from '../../../markdown';
 import { addToast } from '../../../stores/toast.svelte';
 import { copyToClipboard, reportCopyFailure } from '../../../utils/clipboard';
@@ -114,22 +115,6 @@ const CODE_OVERLAY_CLASS = [
   'opacity-0 transition-opacity duration-150 ease-out',
   'focus-within:opacity-100 compact:opacity-100',
 ].join(' ');
-
-const HTML_ESCAPE_PROBE_RE = /[&<>"']/;
-const HTML_ESCAPE_RE = /[&<>"']/g;
-const HTML_ESCAPE_MAP: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
-function escapeHtml(value: unknown): string {
-  const str = String(value ?? '');
-  if (!HTML_ESCAPE_PROBE_RE.test(str)) return str;
-  return str.replace(HTML_ESCAPE_RE, (ch) => HTML_ESCAPE_MAP[ch]);
-}
 
 function attribute(name: string, value: unknown): string {
   return ` ${name}="${escapeHtml(value)}"`;

@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import { createCachedComponentLoader, type CachedComponentLoader } from '../../utils/lazyComponent';
   import type { ToolPaneKind } from '../../stores/paneLayout.svelte';
 
@@ -76,7 +77,7 @@
     {:else if loadError}
       <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />
       <div class="flex flex-1 items-center justify-center px-4 text-sm text-error" data-testid="tool-pane-load-error">
-        Failed to load: {loadError instanceof Error ? loadError.message : String(loadError)}
+        Failed to load: {errString(loadError)}
       </div>
     {:else}
       <ToolPaneHeader {paneId} {kind} {onPaneDragStart} />

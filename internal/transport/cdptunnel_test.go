@@ -130,3 +130,60 @@ func TestCDPTunnelRouteRefusesANonLoopbackHostHeader(t *testing.T) {
 	default:
 	}
 }
+
+// TestCDPTunnelRouteRefusesAmbientPageCookieAndExplicitSession proves that the
+// native-only /browser-cdp tunnel never admits ambient browser page cookies or
+// requests carrying an explicit paired session header.
+func TestCDPTunnelRouteRefusesAmbientPageCookieAndExplicitSession(t *testing.T) {
+	tunnel := &recordingTunnel{served: make(chan struct{}, 1)}
+	srv := newCDPTunnelServer(t, tunnel)
+	srv.MarkReady()
+
+	ticket, err := srv.MintPageTicket()
+	if err != nil {
+		t.Fatalf("MintPageTicket: %v", err)
+	}
+	bs := bootstrapWithTicket(t, srv.Addr(), ticket)
+	cookies := bs.Cookies()
+	_ = bs.Body.Close()
+	if len(cookies) == 0 {
+		t.Fatal("bootstrap did not set page cookie")
+	}
+	cookieHeader := cookies[0].Name + "=" + cookies[0].Value
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	// 1. Ambient page cookie alone -> 404.
+	if _, resp, err := websocket.Dial(ctx, "ws://"+srv.Addr()+webview2host.CDPTunnelPath,
+		&websocket.DialOptions{HTTPHeader: http.Header{"Cookie": []string{cookieHeader}}}); err == nil {
+		t.Fatal("ambient page cookie opened /browser-cdp")
+	} else if resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ambient page cookie status = %v, want 404", resp)
+	}
+
+	// 2. Ambient page cookie + explicit X-AO-Session -> 404.
+	if _, resp, err := websocket.Dial(ctx, "ws://"+srv.Addr()+webview2host.CDPTunnelPath,
+		&websocket.DialOptions{HTTPHeader: http.Header{
+			"Cookie":                []string{cookieHeader},
+			SessionCredentialHeader: []string{"paired-cred"},
+		}}); err == nil {
+		t.Fatal("ambient page cookie + X-AO-Session opened /browser-cdp")
+	} else if resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ambient page cookie + X-AO-Session status = %v, want 404", resp)
+	}
+
+	// 3. Explicit launch token + explicit X-AO-Session -> 404.
+	if _, resp, err := websocket.Dial(ctx, "ws://"+srv.Addr()+webview2host.CDPTunnelPath+"?token=test-token",
+		&websocket.DialOptions{HTTPHeader: http.Header{SessionCredentialHeader: []string{"paired-cred"}}}); err == nil {
+		t.Fatal("launch token + X-AO-Session opened /browser-cdp")
+	} else if resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("launch token + X-AO-Session status = %v, want 404", resp)
+	}
+
+	select {
+	case <-tunnel.served:
+		t.Fatal("refused /browser-cdp dial reached the tunnel endpoint")
+	default:
+	}
+}

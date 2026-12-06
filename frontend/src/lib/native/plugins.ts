@@ -211,6 +211,22 @@ export async function scannerPlugin(): Promise<ScannerPlugin | null> {
  * `bundleSync.ts` does nothing, which is the correct behaviour for a
  * phone that simply keeps running the bundle it has.
  */
+// Cache registered Capacitor plugin proxies by name so repeated accessor calls
+// never invoke Capacitor's `registerPlugin` twice (which logs a duplicate
+// registration warning in the native WebView).
+const registeredPlugins = new Map<string, object>();
+
+function registerCachedPlugin<T extends object>(
+  name: string,
+  register: (pluginName: string) => T,
+): T {
+  const existing = registeredPlugins.get(name);
+  if (existing) return existing as T;
+  const created = unthenable(register(name));
+  registeredPlugins.set(name, created);
+  return created;
+}
+
 export async function bundlePlugin(): Promise<BundleSyncPlugin | null> {
   const mod = await loadModule(() => import('@capacitor/core'));
   const register = mod?.registerPlugin as
@@ -219,7 +235,7 @@ export async function bundlePlugin(): Promise<BundleSyncPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('Bundle'));
+    return registerCachedPlugin('Bundle', register);
   } catch (err) {
     console.warn('native: the bundle plugin did not register', err);
     return null;
@@ -243,7 +259,7 @@ export async function pushPlugin(): Promise<PushNotificationPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('Push'));
+    return registerCachedPlugin('Push', register);
   } catch (err) {
     console.warn('native: the push plugin did not register', err);
     return null;
@@ -296,7 +312,7 @@ export async function speechPlugin(): Promise<SpeechPlugin | null> {
     | undefined;
   if (typeof register !== 'function') return null;
   try {
-    return unthenable(register('Speech'));
+    return registerCachedPlugin('Speech', register);
   } catch (err) {
     console.warn('native: the speech plugin did not register', err);
     return null;
@@ -307,4 +323,93 @@ export async function qrCodeHint(): Promise<number> {
   const mod = await loadModule(() => import('@capacitor/barcode-scanner'));
   const hint = (mod?.CapacitorBarcodeScannerTypeHint as { QR_CODE?: number } | null)?.QR_CODE;
   return typeof hint === 'number' ? hint : 0;
+}
+
+/** Availability report from `BiometricKeyPlugin.isAvailable()`. */
+export interface BiometricKeyAvailability {
+  available: boolean;
+  strongBoxSupported: boolean;
+  reason: string;
+}
+
+/** A staged candidate key tracked durably by `BiometricKeyPlugin`. */
+export interface BiometricKeyPendingCandidate {
+  candidateId: string;
+  publicKeyThumbprint: string;
+  createdAtMs: number;
+  ceremonyId?: string;
+}
+
+/** Result from `BiometricKeyPlugin.hasKey()`. */
+export interface BiometricKeyHasKeyResult {
+  exists: boolean;
+  publicKeyJwk?: string;
+  publicKeyThumbprint?: string;
+  pendingCandidates?: BiometricKeyPendingCandidate[];
+}
+
+/** Result from `BiometricKeyPlugin.enrollKey()`. */
+export interface BiometricKeyEnrollResult {
+  candidateId: string;
+  publicKeyJwk: string;
+  publicKeyThumbprint: string;
+  signature: string;
+  keyLevel: 'strongbox' | 'tee';
+}
+
+/** Result from `BiometricKeyPlugin.signChallenge()`. */
+export interface BiometricKeySignResult {
+  signature: string;
+}
+
+/**
+ * Hardware-backed biometric step-up signing plugin (`BiometricKeyPlugin.java`).
+ * Each paired backend gets an isolated Android Keystore EC P-256 key unlocked
+ * per signature via `BiometricPrompt.CryptoObject`.
+ */
+export interface BiometricKeyPlugin {
+  isAvailable(): Promise<BiometricKeyAvailability>;
+  hasKey(options: { alias: string }): Promise<BiometricKeyHasKeyResult>;
+  enrollKey(options: {
+    alias: string;
+    challenge: string;
+    ceremonyId?: string;
+    title?: string;
+    subtitle?: string;
+  }): Promise<BiometricKeyEnrollResult>;
+  commitEnrollment(options: { alias: string; candidateId: string }): Promise<{ committed: boolean }>;
+  discardEnrollment(options: { alias: string; candidateId: string }): Promise<{ discarded: boolean }>;
+  signChallenge(options: {
+    alias: string;
+    challenge: string;
+    title?: string;
+    subtitle?: string;
+  }): Promise<BiometricKeySignResult>;
+  deleteKey(options: { alias: string; expectedThumbprint?: string }): Promise<{ deleted: boolean }>;
+}
+
+/**
+ * The hardware biometric step-up plugin, or null off the shell or on an APK
+ * built before `BiometricKey` existed.
+ */
+export async function biometricKeyPlugin(): Promise<BiometricKeyPlugin | null> {
+  const mod = await loadModule(() => import('@capacitor/core'));
+  const cap = mod?.Capacitor as
+    | { isPluginAvailable?: (name: string) => boolean }
+    | null
+    | undefined;
+  if (typeof cap?.isPluginAvailable === 'function' && !cap.isPluginAvailable('BiometricKey')) {
+    return null;
+  }
+  const register = mod?.registerPlugin as
+    | ((name: string) => BiometricKeyPlugin)
+    | null
+    | undefined;
+  if (typeof register !== 'function') return null;
+  try {
+    return registerCachedPlugin('BiometricKey', register);
+  } catch (err) {
+    console.warn('native: the biometric key plugin did not register', err);
+    return null;
+  }
 }

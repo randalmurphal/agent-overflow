@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/identity"
+	"agent-overflow/internal/transport"
 )
 
 // Revocation is absolute (docs/specs/remote-access.md §2). These drive the
@@ -34,8 +35,8 @@ func TestRevokedDeviceIsRefusedByEveryHook(t *testing.T) {
 	if scopes, refusal := SessionScopes(app, session.ID); refusal != "" || len(scopes) == 0 {
 		t.Fatalf("SessionScopes before revoke = %v / %q", scopes, refusal)
 	}
-	if _, ok := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); !ok {
-		t.Fatal("a live paired credential was refused")
+	if got := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); got.Outcome != transport.SessionAuthAdmitted {
+		t.Fatalf("a live paired credential was refused: %+v", got)
 	}
 
 	revoked, err := app.RevokeAccessDevice(session.DeviceID)
@@ -52,8 +53,8 @@ func TestRevokedDeviceIsRefusedByEveryHook(t *testing.T) {
 	if _, refusal := SessionScopes(app, session.ID); refusal != identity.ReasonRevokedSession.Code() {
 		t.Fatalf("SessionScopes after revoke = %q, want revoked_session", refusal)
 	}
-	if _, ok := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); ok {
-		t.Fatal("SessionForRequest still resolves a revoked device's credential")
+	if got := SessionForRequest(app, requestWith(t, grant.Credential, thumbprint)); got.Outcome != transport.SessionAuthRefused {
+		t.Fatalf("SessionForRequest after revoke = %+v, want refused", got)
 	}
 }
 
@@ -64,26 +65,40 @@ func TestRevokedDeviceIsRefusedByEveryHook(t *testing.T) {
 // reaching. The early return that made it a no-op is the incident.
 func TestReRevokingADeviceStillSweepsAndCloses(t *testing.T) {
 	t.Parallel()
-	app := accessApp(t)
-	conns := &recordingConns{}
-	AttachSessionConns(app, conns)
-	device, first := pairDevice(t, app, "A browser", "thumb-re-revoke")
+	app := identityApp(t)
+	id, err := app.store.Identity()
+	if err != nil {
+		t.Fatalf("store identity: %v", err)
+	}
+	app.storeIdentity.Store(&id)
+	srv := startLiveSessionServer(t, app)
+	const thumb = "thumb-re-revoke"
+	grant := pairedDeviceGrant(t, app, thumb)
+	first, err := app.store.GetSession(grant.SessionID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	conn := dialPairedSessionSocket(t, srv, grant.Credential, thumb)
+	if got := srv.SessionConns().CountForSession(first.ID); got != 1 {
+		t.Fatalf("CountForSession = %d, want 1", got)
+	}
 
-	revoked, err := app.RevokeAccessDevice(device.ID)
+	revoked, err := app.RevokeAccessDevice(first.DeviceID)
 	if err != nil {
 		t.Fatalf("first RevokeAccessDevice: %v", err)
 	}
 	if !revoked.DeviceMoved || revoked.SessionsEnded != 1 || revoked.ConnectionsClosed != 1 {
 		t.Fatalf("first revoke = %+v, want the device, 1 session, 1 connection", revoked)
 	}
-	if !conns.sawClose(first.ID) {
-		t.Fatal("the first revoke left the device's socket open")
+	if got := srv.SessionConns().CountForSession(first.ID); got != 0 {
+		t.Fatalf("CountForSession after revoke = %d, want 0", got)
 	}
+	assertSessionSocketClosed(t, conn)
 
 	// A second revoke of an already-revoked device: nothing left to sweep,
 	// and the call says so instead of reporting the same success the first
 	// one did.
-	again, err := app.RevokeAccessDevice(device.ID)
+	again, err := app.RevokeAccessDevice(first.DeviceID)
 	if err != nil {
 		t.Fatalf("second RevokeAccessDevice: %v", err)
 	}

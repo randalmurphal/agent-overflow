@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // Lifecycle state for the frontend harness bridge. The query dispatcher keeps
 // this module behind its protocol facade, while the mutation clock and
 // teardown receipt retain state across individual queries and page reloads.
@@ -160,9 +161,6 @@ function readPersistedTeardownReceipt(): HarnessBridgeTeardownReceipt | null {
 
 let lastTeardownReceipt: HarnessBridgeTeardownReceipt | null = readPersistedTeardownReceipt();
 
-function teardownError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function retainTeardownReceipt(receipt: HarnessBridgeTeardownReceipt): HarnessBridgeTeardownReceipt {
   if (typeof sessionStorage === 'undefined') return receipt;
@@ -171,7 +169,7 @@ function retainTeardownReceipt(receipt: HarnessBridgeTeardownReceipt): HarnessBr
   } catch (error) {
     const persisted = {
       ...receipt,
-      errors: [...receipt.errors, `teardown receipt persistence failed: ${teardownError(error)}`],
+      errors: [...receipt.errors, `teardown receipt persistence failed: ${errString(error)}`],
     } satisfies HarnessBridgeTeardownReceipt;
     console.error('harness bridge: teardown receipt persistence failed:', error);
     return persisted;
@@ -186,13 +184,13 @@ export function stopHarnessBridge(reason: HarnessBridgeTeardownReceipt['reason']
   try {
     perf = perfRunActive() ? stopPerfRunForTeardown() : null;
   } catch (error) {
-    errors.push(`perf teardown failed: ${teardownError(error)}`);
+    errors.push(`perf teardown failed: ${errString(error)}`);
   }
   let monitors: ReturnType<typeof stopAllMonitors> = [];
   try {
     monitors = stopAllMonitors();
   } catch (error) {
-    errors.push(`monitor teardown failed: ${teardownError(error)}`);
+    errors.push(`monitor teardown failed: ${errString(error)}`);
   }
   clearPerfSelfDisarm();
   if (perf === null && monitors.length === 0 && errors.length === 0 && lastTeardownReceipt !== null) {

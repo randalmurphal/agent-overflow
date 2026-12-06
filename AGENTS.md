@@ -157,17 +157,20 @@ The author of a change is also its reviewer and its tester. Nobody else
 runs anything before a change ships, so full confidence is the author's
 job: for every behavior the change introduces or touches, find the check
 that would fail if it were wrong, and if none exists, write it at the
-level that can prove it (unit, browser, harness). A claim without a
-failing-when-wrong check is not verified. Prove a guard by removing it and
-watching its test fail when the test is new. Do not end with a list of
-uncovered behavior for someone else to validate: close each gap, and only
-report a gap when the tooling cannot reach it, naming what would be needed.
-Report what ran, level by level, and any limit that remains.
+level that can prove it (unit, real-Chromium browser, Playwright harness
+including `--project=mobile-webkit` when WebKit behavior matters, and
+`cmd/ao-darwin-harness` / `make harness-window` when native macOS WKWebView
+behavior is affected). A claim without a failing-when-wrong check is not
+verified. Prove a guard by removing it and watching its test fail when the
+test is new. Do not end with a list of uncovered behavior for someone else
+to validate or punt agent-reachable checks to manual dogfooding: close each
+gap, and only report a gap when the tooling cannot reach it, naming what
+would be needed. Report what ran, level by level, and any limit that remains.
 
 Tests use temporary homes and mock providers. They must never invoke a real
 provider or touch the developer's provider homes. Session-capable fixtures
-use [kerneltest](internal/kerneltest/AGENTS.md). Real provider execution is
-restricted to the explicitly requested manual provider smoke.
+use [kerneltest](internal/kerneltest/AGENTS.md). Real paid provider execution
+(`make provider-smoke`) is the only check gated on explicit user permission.
 
 ## Keep context useful
 

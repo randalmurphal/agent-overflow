@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // Fixture is the forge state a test declares. Field names are the JSON a
@@ -822,7 +824,7 @@ func (m *RepoMerge) normalize(forge string) error {
 		if m.MergeMethod != "" || m.SquashOption != "" || m.PipelineMustSucceed || m.DiscussionsMustResolve || m.CancelRole != "" || m.SharedAccess || m.Free || m.ApprovalPassword || m.MergeTrains {
 			return errors.New("mergeMethod, squashOption, pipelineMustSucceed, discussionsMustResolve, cancelRole, sharedAccess, free, approvalPassword and mergeTrains are GitLab project settings")
 		}
-		m.Permission = defaultString(m.Permission, "WRITE")
+		m.Permission = stringsx.FirstNonEmpty(m.Permission, "WRITE")
 		if githubRoles[m.Permission] == 0 {
 			return fmt.Errorf("permission %q is not READ, TRIAGE, WRITE, MAINTAIN or ADMIN", m.Permission)
 		}
@@ -837,7 +839,7 @@ func (m *RepoMerge) normalize(forge string) error {
 				return fmt.Errorf("method %q is not merge, squash or rebase", method)
 			}
 		}
-		m.DefaultMethod = defaultString(m.DefaultMethod, m.Methods[0])
+		m.DefaultMethod = stringsx.FirstNonEmpty(m.DefaultMethod, m.Methods[0])
 		if !slices.Contains(m.Methods, m.DefaultMethod) {
 			return fmt.Errorf("defaultMethod %q is not an allowed method", m.DefaultMethod)
 		}
@@ -846,23 +848,23 @@ func (m *RepoMerge) normalize(forge string) error {
 	if m.Methods != nil || m.DefaultMethod != "" || m.AutoMergeAllowed || m.MergeQueue {
 		return errors.New("methods, defaultMethod, autoMergeAllowed and mergeQueue are GitHub repository settings")
 	}
-	m.Permission = defaultString(m.Permission, "developer")
+	m.Permission = stringsx.FirstNonEmpty(m.Permission, "developer")
 	if gitlabRoles[m.Permission] == 0 {
 		return fmt.Errorf("permission %q is not guest, reporter, developer, maintainer or owner", m.Permission)
 	}
-	m.MergeMethod = defaultString(m.MergeMethod, "merge")
+	m.MergeMethod = stringsx.FirstNonEmpty(m.MergeMethod, "merge")
 	switch m.MergeMethod {
 	case "merge", "rebase_merge", "ff":
 	default:
 		return fmt.Errorf("mergeMethod %q is not merge, rebase_merge or ff", m.MergeMethod)
 	}
-	m.SquashOption = defaultString(m.SquashOption, "default_off")
+	m.SquashOption = stringsx.FirstNonEmpty(m.SquashOption, "default_off")
 	switch m.SquashOption {
 	case "default_off", "default_on", "always", "never":
 	default:
 		return fmt.Errorf("squashOption %q is not default_off, default_on, always or never", m.SquashOption)
 	}
-	m.CancelRole = defaultString(m.CancelRole, "developer")
+	m.CancelRole = stringsx.FirstNonEmpty(m.CancelRole, "developer")
 	switch m.CancelRole {
 	case "developer", "maintainer", "no_one":
 	default:
@@ -927,12 +929,12 @@ func (p *Pull) normalize(forge string, ids *idSource) error {
 	if err := p.normalizeList(); err != nil {
 		return err
 	}
-	p.Author = defaultString(p.Author, "ao-author")
-	p.HeadRef = defaultString(p.HeadRef, "feature")
-	p.BaseRef = defaultString(p.BaseRef, "main")
-	p.HeadSHA = defaultString(p.HeadSHA, ids.sha())
-	p.BaseSHA = defaultString(p.BaseSHA, ids.sha())
-	p.StartSHA = defaultString(p.StartSHA, p.BaseSHA)
+	p.Author = stringsx.FirstNonEmpty(p.Author, "ao-author")
+	p.HeadRef = stringsx.FirstNonEmpty(p.HeadRef, "feature")
+	p.BaseRef = stringsx.FirstNonEmpty(p.BaseRef, "main")
+	p.HeadSHA = stringsx.FirstNonEmpty(p.HeadSHA, ids.sha())
+	p.BaseSHA = stringsx.FirstNonEmpty(p.BaseSHA, ids.sha())
+	p.StartSHA = stringsx.FirstNonEmpty(p.StartSHA, p.BaseSHA)
 	for i := range p.Comments {
 		if err := p.Comments[i].normalize(p.Author, p.AuthorName, ids); err != nil {
 			return fmt.Errorf("comments[%d]: %w", i, err)
@@ -957,8 +959,8 @@ func (p *Pull) normalize(forge string, ids *idSource) error {
 		if review.ID == 0 {
 			p.Reviews[i].ID = ids.next()
 		}
-		p.Reviews[i].SubmittedAt = defaultString(review.SubmittedAt, "2026-01-01T00:00:00Z")
-		p.Reviews[i].CommitSHA = defaultString(review.CommitSHA, p.HeadSHA)
+		p.Reviews[i].SubmittedAt = stringsx.FirstNonEmpty(review.SubmittedAt, "2026-01-01T00:00:00Z")
+		p.Reviews[i].CommitSHA = stringsx.FirstNonEmpty(review.CommitSHA, p.HeadSHA)
 	}
 	for i, thread := range p.Threads {
 		for j, comment := range thread.Comments {
@@ -1052,13 +1054,13 @@ func (p *Pull) normalizeMerge(r *Repo, ids *idSource) error {
 	}
 	switch p.State {
 	case "merged":
-		p.MergedBy = defaultString(p.MergedBy, p.Author)
-		p.MergeCommitSHA = defaultString(p.MergeCommitSHA, ids.sha())
-		p.ClosedAt = defaultString(p.ClosedAt, p.MergedAt)
-		p.ClosedBy = defaultString(p.ClosedBy, p.MergedBy)
+		p.MergedBy = stringsx.FirstNonEmpty(p.MergedBy, p.Author)
+		p.MergeCommitSHA = stringsx.FirstNonEmpty(p.MergeCommitSHA, ids.sha())
+		p.ClosedAt = stringsx.FirstNonEmpty(p.ClosedAt, p.MergedAt)
+		p.ClosedBy = stringsx.FirstNonEmpty(p.ClosedBy, p.MergedBy)
 	case "closed":
-		p.ClosedAt = defaultString(p.ClosedAt, time.Now().UTC().Format(time.RFC3339))
-		p.ClosedBy = defaultString(p.ClosedBy, p.Author)
+		p.ClosedAt = stringsx.FirstNonEmpty(p.ClosedAt, time.Now().UTC().Format(time.RFC3339))
+		p.ClosedBy = stringsx.FirstNonEmpty(p.ClosedBy, p.Author)
 	}
 	if p.ClosedAt != "" {
 		if _, err := time.Parse(time.RFC3339, p.ClosedAt); err != nil {
@@ -1138,15 +1140,15 @@ func (rd *Readiness) normalize(forge string, p *Pull) error {
 		if p.State != "open" {
 			return errors.New("autoMerge is armed on an open pull only")
 		}
-		armed.Method = defaultString(armed.Method, "merge")
+		armed.Method = stringsx.FirstNonEmpty(armed.Method, "merge")
 		if !mergeMethods[armed.Method] {
 			return fmt.Errorf("autoMerge method %q is not merge, squash or rebase", armed.Method)
 		}
 		if armed.By == "" && armed.ByName != "" {
 			return errors.New("autoMerge byName needs by")
 		}
-		armed.By = defaultString(armed.By, p.Author)
-		armed.At = defaultString(armed.At, "2026-01-01T00:00:00Z")
+		armed.By = stringsx.FirstNonEmpty(armed.By, p.Author)
+		armed.At = stringsx.FirstNonEmpty(armed.At, "2026-01-01T00:00:00Z")
 		if _, err := time.Parse(time.RFC3339, armed.At); err != nil {
 			return fmt.Errorf("autoMerge at %q is not RFC 3339", armed.At)
 		}
@@ -1175,7 +1177,7 @@ func (ev *Event) normalize(forge string, p *Pull, ids *idSource) error {
 		}
 		ev.Actor = p.Author
 	}
-	ev.At = defaultString(ev.At, "2026-01-01T00:00:00Z")
+	ev.At = stringsx.FirstNonEmpty(ev.At, "2026-01-01T00:00:00Z")
 	if _, err := time.Parse(time.RFC3339, ev.At); err != nil {
 		return fmt.Errorf("at %q is not RFC 3339", ev.At)
 	}
@@ -1187,7 +1189,7 @@ func (ev *Event) normalize(forge string, p *Pull, ids *idSource) error {
 	case forge != "gitlab":
 		return errors.New("train is a GitLab merge train's event")
 	case ev.Kind == "auto_merge_set" && ev.Train == gitlabTrainAdded:
-		ev.Ref = defaultString(ev.Ref, "1")
+		ev.Ref = stringsx.FirstNonEmpty(ev.Ref, "1")
 		if n, err := strconv.Atoi(ev.Ref); err != nil || n < 1 {
 			return fmt.Errorf("an added train event's ref %q is not its 1-based position", ev.Ref)
 		}
@@ -1201,24 +1203,24 @@ func (ev *Event) normalize(forge string, p *Pull, ids *idSource) error {
 	switch ev.Kind {
 	case "auto_merge_set":
 		if forge == "github" {
-			ev.Method = defaultString(ev.Method, "merge")
+			ev.Method = stringsx.FirstNonEmpty(ev.Method, "merge")
 			if !mergeMethods[ev.Method] {
 				return fmt.Errorf("method %q is not merge, squash or rebase", ev.Method)
 			}
 		} else {
-			ev.Ref = defaultString(ev.Ref, p.HeadSHA)
+			ev.Ref = stringsx.FirstNonEmpty(ev.Ref, p.HeadSHA)
 		}
 	case "base_changed", "review_requested":
 		if ev.Ref == "" {
 			return fmt.Errorf("a %s event names its ref", ev.Kind)
 		}
 		if forge == "gitlab" && ev.Kind == "base_changed" {
-			ev.Text = defaultString(ev.Text, "main")
+			ev.Text = stringsx.FirstNonEmpty(ev.Text, "main")
 		}
 	case "review_dismissed":
-		ev.Ref = defaultString(ev.Ref, p.Author)
+		ev.Ref = stringsx.FirstNonEmpty(ev.Ref, p.Author)
 	case "force_pushed":
-		ev.Ref = defaultString(ev.Ref, p.HeadSHA)
+		ev.Ref = stringsx.FirstNonEmpty(ev.Ref, p.HeadSHA)
 	}
 	return nil
 }
@@ -1233,7 +1235,7 @@ func (c *Comment) normalize(author, authorName string, ids *idSource) error {
 		}
 		c.Author, c.AuthorName = author, authorName
 	}
-	c.CreatedAt = defaultString(c.CreatedAt, "2026-01-01T00:00:00Z")
+	c.CreatedAt = stringsx.FirstNonEmpty(c.CreatedAt, "2026-01-01T00:00:00Z")
 	for i := range c.Replies {
 		if len(c.Replies[i].Replies) > 0 {
 			return fmt.Errorf("replies[%d]: a reply has no replies", i)
@@ -1294,7 +1296,7 @@ func (p *Pipeline) normalize(ids *idSource) error {
 	if p.ID == 0 {
 		p.ID = ids.next()
 	}
-	p.Name = defaultString(p.Name, "CI")
+	p.Name = stringsx.FirstNonEmpty(p.Name, "CI")
 	for i := range p.Jobs {
 		job := &p.Jobs[i]
 		if job.Name == "" || !jobStatuses[job.Status] {
@@ -1333,7 +1335,7 @@ func (p *Pipeline) normalize(ids *idSource) error {
 		if job.Kind == JobKindExternal {
 			stage = "external"
 		}
-		job.Stage = defaultString(job.Stage, stage)
+		job.Stage = stringsx.FirstNonEmpty(job.Stage, stage)
 		if err := job.normalizeArtifacts(); err != nil {
 			return fmt.Errorf("jobs[%d]: %w", i, err)
 		}
@@ -1417,15 +1419,8 @@ func (a *Attachment) normalize(forge string) error {
 	default:
 		a.content = []byte(a.Text)
 	}
-	a.ContentType = defaultString(a.ContentType, "application/octet-stream")
+	a.ContentType = stringsx.FirstNonEmpty(a.ContentType, "application/octet-stream")
 	return nil
-}
-
-func defaultString(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
 }
 
 // idSource hands out ids that never repeat for the life of the engine,

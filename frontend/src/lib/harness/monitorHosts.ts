@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 import type {
   MonitorContext,
   MonitorInstance,
@@ -73,7 +74,7 @@ export function createBuiltinMonitor(spec: MonitorSpec, context: MonitorContext)
           try {
             remove();
           } catch (error) {
-            context.fail(`monitor cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+            context.fail(`monitor cleanup failed: ${errString(error)}`);
           }
         }
       }
@@ -155,7 +156,7 @@ function armPerformanceObserver(state: HostState, entryType: string, key: string
     observer.observe({ type: entryType, buffered: false });
     state.cleanup.push(() => observer.disconnect());
   } catch (error) {
-    state.context.fail(`${entryType} observer failed: ${error instanceof Error ? error.message : String(error)}`);
+    state.context.fail(`${entryType} observer failed: ${errString(error)}`);
   }
 }
 

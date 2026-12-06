@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentController, type AgentController } from './activityRailAgents.svelte';
 import { AGENT_ROW_SETTLED_LINGER_MS } from './activityRailBackground.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
@@ -12,12 +12,9 @@ import type { ThreadAgentRow } from '../../stores/bindings';
 import type { UserMessageOriginWake } from '../../utils/userMessageMeta';
 import { ReportDescriptor } from '../../../../bindings/agent-overflow/internal/agentmeta/models';
 import { replaceQueueForThread, type QueueItem } from '../../stores/sendQueue.svelte';
-import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+import { setFrontendDiagnosticObserverForTest } from '../../utils/frontendErrorCapture';
+const reportFrontendDiagnostic = vi.fn();
 
-vi.mock('../../utils/frontendErrorCapture', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../utils/frontendErrorCapture')>()),
-  reportFrontendDiagnostic: vi.fn(),
-}));
 
 function queued(id: string, over: Partial<QueueItem> = {}): QueueItem {
   return { id, sendId: id, threadId: '', message: id, attachmentIds: [], enqueuedAt: 1_000, ...over } as QueueItem;
@@ -530,4 +527,9 @@ describe('agents controller', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(read).toHaveBeenCalledTimes(1);
   });
+});
+
+beforeEach(() => {
+  reportFrontendDiagnostic.mockClear();
+  setFrontendDiagnosticObserverForTest(reportFrontendDiagnostic);
 });

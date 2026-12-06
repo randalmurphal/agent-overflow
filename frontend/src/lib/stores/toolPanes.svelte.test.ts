@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applySettingsSnapshot } from './settings.svelte';
 import { makeSettings } from '../../test/helpers/settings';
@@ -72,21 +73,13 @@ function layoutIds(): string[] {
   return getPaneLayoutItems().map((item) => item.paneId);
 }
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
     title: 'Test',
-    provider: 'claude',
     workspacePath: '/tmp/p1',
     projectPath: '/tmp/p1',
-    projectId: 'project-1',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function makeProject(): Project {
@@ -102,7 +95,7 @@ function makeProject(): Project {
 }
 
 function mockThreadSwitch(): void {
-  setBindingMock('SwitchThread', async (threadId: unknown) => makeThread({ id: String(threadId) }));
+  setBindingMock('SwitchThread', async (threadId: unknown) => makeFixtureThread({ id: String(threadId) }));
   setBindingMock('ListThreadSliceAround', async () => ({ items: [], oldestTurnIndex: -1, hasMore: false }));
   setBindingMock('ListRecentTurns', async () => []);
   setBindingMock('GetThreadLiveState', async () => null);
@@ -154,7 +147,7 @@ describe('opening a tool', () => {
 
   it('remembers the project of the thread it was opened from, which the open replaces', async () => {
     threadLayout([threadItem('left'), threadItem('mid')], 'mid');
-    await getPane('mid')!.switchThread(makeThread());
+    await getPane('mid')!.switchThread(makeFixtureThread());
     openTool('issues');
     expect(getPane('mid')).toBeUndefined();
     expect(toolOpenedFromProject('issues')).toBe('project-1');
@@ -387,7 +380,7 @@ describe('a thread opened while a tool pane is focused', () => {
     const closed = vi.fn();
     const off = addToolPaneClosedObserver(closed);
     threadLayout([threadItem('left'), toolItem('workflows', 900), threadItem('right')], 'tool-workflows');
-    const pane = await openThreadInPane(makeThread({ id: 't-new' }));
+    const pane = await openThreadInPane(makeFixtureThread({ id: 't-new' }));
     expect(layoutIds()).toEqual(['left', pane.paneId, 'right']);
     expect(getPaneLayoutItems()[1].widthPx).toBe(900);
     expect(pane.threadId).toBe('t-new');
@@ -404,7 +397,7 @@ describe('a thread opened while a tool pane is focused', () => {
     const ticketPane = openTicketPane({ ref: { backend: '', connection: 'c1', issue: '1' }, seed: { key: 'WEB-1', title: 'Issue 1', card: null }, project: null }, { board: '1' });
     ticketPaneRecord(ticketPane)!.focus.end();
     const width = getPaneLayoutItems()[1].widthPx;
-    const pane = await openThreadInPane(makeThread({ id: 't-new' }));
+    const pane = await openThreadInPane(makeFixtureThread({ id: 't-new' }));
     expect(layoutIds()).toEqual(['left', pane.paneId, 'right']);
     expect(getPaneLayoutItems()[1].widthPx).toBe(width);
     expect(getFocusedPaneId()).toBe(pane.paneId);
@@ -415,15 +408,15 @@ describe('a thread opened while a tool pane is focused', () => {
 
   it('does the same for a navigation open (sidebar row, thread jump, palette)', async () => {
     threadLayout([toolItem('pulls'), threadItem('right')], 'tool-pulls');
-    const pane = await openThreadFromNavigation(makeThread({ id: 't-nav' }));
+    const pane = await openThreadFromNavigation(makeFixtureThread({ id: 't-nav' }));
     expect(layoutIds()).toEqual([pane.paneId, 'right']);
   });
 
   it('reveals a thread already open elsewhere and leaves the tool pane alone', async () => {
     threadLayout([threadItem('left'), toolItem('workflows')], 'left');
-    await openThreadInPane(makeThread({ id: 't-open' }));
+    await openThreadInPane(makeFixtureThread({ id: 't-open' }));
     focusPane('tool-workflows');
-    const pane = await openThreadInPane(makeThread({ id: 't-open' }));
+    const pane = await openThreadInPane(makeFixtureThread({ id: 't-open' }));
     expect(pane.paneId).toBe('left');
     expect(layoutIds()).toEqual(['left', 'tool-workflows']);
     expect(getFocusedPaneId()).toBe('left');
@@ -431,8 +424,8 @@ describe('a thread opened while a tool pane is focused', () => {
 
   it('gives a tool\'s own late open that tool\'s slot, whichever pane gained focus meanwhile', async () => {
     threadLayout([threadItem('left'), toolItem('pulls', 900), threadItem('right')], 'right');
-    await openThreadInPane(makeThread({ id: 't-right' }));
-    const pane = await mountThreadForToolPane(makeThread({ id: 't-late' }), 'tool-pulls');
+    await openThreadInPane(makeFixtureThread({ id: 't-right' }));
+    const pane = await mountThreadForToolPane(makeFixtureThread({ id: 't-late' }), 'tool-pulls');
     expect(layoutIds()).toEqual(['left', pane.paneId, 'right']);
     expect(getPaneLayoutItems()[1].widthPx).toBe(900);
     expect(pane.threadId).toBe('t-late');
@@ -442,29 +435,29 @@ describe('a thread opened while a tool pane is focused', () => {
 
   it('opens a tool\'s late open in a new pane once the tool is gone, replacing no pane', async () => {
     threadLayout([threadItem('left'), threadItem('right')], 'right');
-    await openThreadInPane(makeThread({ id: 't-right' }));
+    await openThreadInPane(makeFixtureThread({ id: 't-right' }));
     // The id names nothing in the layout, and null names nothing at all.
-    const first = await mountThreadForToolPane(makeThread({ id: 't-late' }), 'tool-pulls');
+    const first = await mountThreadForToolPane(makeFixtureThread({ id: 't-late' }), 'tool-pulls');
     expect(layoutIds()).toEqual(['left', 'right', first.paneId]);
     expect(getPane('right')?.threadId).toBe('t-right');
-    const second = await mountThreadForToolPane(makeThread({ id: 't-later' }), null);
+    const second = await mountThreadForToolPane(makeFixtureThread({ id: 't-later' }), null);
     expect(layoutIds()).toEqual(['left', 'right', first.paneId, second.paneId]);
     expect(first.threadId).toBe('t-late');
   });
 
   it('reveals a tool\'s late open already shown elsewhere and keeps the tool pane', async () => {
     threadLayout([threadItem('left'), toolItem('pulls')], 'left');
-    await openThreadInPane(makeThread({ id: 't-open' }));
+    await openThreadInPane(makeFixtureThread({ id: 't-open' }));
     focusPane('tool-pulls');
-    const pane = await mountThreadForToolPane(makeThread({ id: 't-open' }), 'tool-pulls');
+    const pane = await mountThreadForToolPane(makeFixtureThread({ id: 't-open' }), 'tool-pulls');
     expect(pane.paneId).toBe('left');
     expect(layoutIds()).toEqual(['left', 'tool-pulls']);
   });
 
   it('opens a thread beside a pane that stays, right of it whichever pane has focus', async () => {
     threadLayout([threadItem('left'), toolItem('pulls', 900), threadItem('right')], 'right');
-    await openThreadInPane(makeThread({ id: 't-right' }));
-    const pane = await openThreadBesidePane(makeThread({ id: 't-beside' }), 'tool-pulls');
+    await openThreadInPane(makeFixtureThread({ id: 't-right' }));
+    const pane = await openThreadBesidePane(makeFixtureThread({ id: 't-beside' }), 'tool-pulls');
     expect(layoutIds()).toEqual(['left', 'tool-pulls', pane.paneId, 'right']);
     expect(getPaneLayoutItems()[1].widthPx).toBe(900);
     expect(pane.threadId).toBe('t-beside');
@@ -472,19 +465,19 @@ describe('a thread opened while a tool pane is focused', () => {
     expect(getFocusedPaneId()).toBe(pane.paneId);
 
     // A second thread from the same pane sits between it and the first.
-    const next = await openThreadBesidePane(makeThread({ id: 't-next' }), 'tool-pulls');
+    const next = await openThreadBesidePane(makeFixtureThread({ id: 't-next' }), 'tool-pulls');
     expect(layoutIds()).toEqual(['left', 'tool-pulls', next.paneId, pane.paneId, 'right']);
 
     // One already open is revealed where it is: no pane is added.
-    const again = await openThreadBesidePane(makeThread({ id: 't-beside' }), 'tool-pulls');
+    const again = await openThreadBesidePane(makeFixtureThread({ id: 't-beside' }), 'tool-pulls');
     expect(again.paneId).toBe(pane.paneId);
     expect(layoutIds()).toEqual(['left', 'tool-pulls', next.paneId, pane.paneId, 'right']);
   });
 
   it('opens a thread beside a pane that has gone in a new pane, replacing no pane', async () => {
     threadLayout([threadItem('left'), threadItem('right')], 'left');
-    await openThreadInPane(makeThread({ id: 't-left' }));
-    const pane = await openThreadBesidePane(makeThread({ id: 't-late' }), 'tool-pulls');
+    await openThreadInPane(makeFixtureThread({ id: 't-left' }));
+    const pane = await openThreadBesidePane(makeFixtureThread({ id: 't-late' }), 'tool-pulls');
     expect(layoutIds()).toEqual(['left', pane.paneId, 'right']);
     expect(getPane('left')?.threadId).toBe('t-left');
     expect(pane.threadId).toBe('t-late');
@@ -493,10 +486,10 @@ describe('a thread opened while a tool pane is focused', () => {
   it('mints main for a tool-only layout, and never a second main', async () => {
 
     threadLayout([toolItem('workflows')], 'tool-workflows');
-    const first = await openThreadInPane(makeThread({ id: 't-1' }));
+    const first = await openThreadInPane(makeFixtureThread({ id: 't-1' }));
     expect(first.paneId).toBe('main');
     openTool('pulls', { newPane: true });
-    const second = await openThreadInPane(makeThread({ id: 't-2' }));
+    const second = await openThreadInPane(makeFixtureThread({ id: 't-2' }));
     expect(second.paneId).not.toBe('main');
     expect(layoutIds()).toEqual(['main', second.paneId]);
   });
@@ -527,7 +520,7 @@ describe('a thread opened while a tool pane is focused', () => {
   });
 
   it('opens a workflow thread from the run map in the workflows pane\'s place', async () => {
-    prependThread(makeThread({ id: 'phase-thread' }));
+    prependThread(makeFixtureThread({ id: 'phase-thread' }));
     threadLayout([threadItem('left'), toolItem('workflows')], 'tool-workflows');
     const paneId = await openWorkflowThreadById('phase-thread');
     expect(layoutIds()).toEqual(['left', paneId]);
@@ -535,9 +528,9 @@ describe('a thread opened while a tool pane is focused', () => {
   });
 
   it('reveals a workflow thread that is already open and keeps the workflows pane', async () => {
-    prependThread(makeThread({ id: 'phase-thread' }));
+    prependThread(makeFixtureThread({ id: 'phase-thread' }));
     threadLayout([threadItem('left'), toolItem('workflows')], 'left');
-    await openThreadInPane(makeThread({ id: 'phase-thread' }));
+    await openThreadInPane(makeFixtureThread({ id: 'phase-thread' }));
     focusPane('tool-workflows');
     const paneId = await openWorkflowThreadById('phase-thread');
     expect(paneId).toBe('left');
@@ -552,7 +545,7 @@ describe('a thread opened while a tool pane is focused', () => {
   });
 
   it('opens a dropped thread at the drop slot, replacing nothing', async () => {
-    prependThread(makeThread({ id: 'dropped' }));
+    prependThread(makeFixtureThread({ id: 'dropped' }));
     threadLayout([toolItem('workflows'), threadItem('right')], 'tool-workflows');
     const pane = await openThreadIdInNewPane('dropped', 0);
     expect(layoutIds()).toEqual([pane!.paneId, 'tool-workflows', 'right']);

@@ -3,6 +3,7 @@ package replay
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,8 +74,7 @@ func NewWriter(path string, cfg WriterConfig) (*Writer, error) {
 		return nil, fmt.Errorf("replay: open %s: %w", path, err)
 	}
 	if err := chmodSensitiveFile(path); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("replay: repair file permissions %s: %w", path, err)
+		return nil, errors.Join(fmt.Errorf("replay: repair file permissions %s: %w", path, err), f.Close())
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -142,7 +142,7 @@ func (w *Writer) Write(rec Record) error {
 		w.writesSince = 0
 	}
 	if w.written >= w.maxBytes {
-		if err := w.rotate(); err != nil {
+		if err := w.rotate(chmodSensitiveFile); err != nil {
 			return fmt.Errorf("replay: rotate: %w", err)
 		}
 	}
@@ -184,7 +184,7 @@ func (w *Writer) Close() error {
 
 // rotate mirrors logging.Logger.rotate: keep .1/.2/.3 backups, replace the
 // current file. Must be called with w.mu held.
-func (w *Writer) rotate() error {
+func (w *Writer) rotate(chmod func(string) error) error {
 	if err := w.file.Close(); err != nil {
 		w.file = nil
 		return fmt.Errorf("close current: %w", err)
@@ -204,28 +204,32 @@ func (w *Writer) rotate() error {
 			w.file = nil
 			return fmt.Errorf("rename current and reopen: %w (rename: %w)", openErr, err)
 		}
-		_ = chmodSensitiveFile(w.path)
 		w.file = f
+		if chmodErr := chmod(w.path); chmodErr != nil {
+			return errors.Join(fmt.Errorf("rename current to .1: %w", err), fmt.Errorf("repair reopened replay file permissions: %w", chmodErr))
+		}
 		return fmt.Errorf("rename current to .1: %w", err)
 	}
-	_ = chmodSensitiveFile(backup1)
-	_ = chmodSensitiveFile(backup2)
-	_ = chmodSensitiveFile(backup3)
+	var permissionErr error
+	for _, path := range []string{backup1, backup2, backup3} {
+		if err := chmod(path); err != nil && (path == backup1 || !errors.Is(err, os.ErrNotExist)) {
+			permissionErr = errors.Join(permissionErr, fmt.Errorf("repair backup permissions %s: %w", path, err))
+		}
+	}
 
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, sensitiveFilePerm)
 	if err != nil {
 		w.file = nil
-		return fmt.Errorf("create new file after rotate: %w", err)
+		return errors.Join(permissionErr, fmt.Errorf("create new file after rotate: %w", err))
 	}
-	if err := chmodSensitiveFile(w.path); err != nil {
-		_ = f.Close()
+	if err := chmod(w.path); err != nil {
 		w.file = nil
-		return fmt.Errorf("repair new replay file permissions: %w", err)
+		return errors.Join(permissionErr, fmt.Errorf("repair new replay file permissions: %w", err), f.Close())
 	}
 	w.file = f
 	w.written = 0
 	w.writesSince = 0
-	return nil
+	return permissionErr
 }
 
 func ensurePrivateDir(path string) error {

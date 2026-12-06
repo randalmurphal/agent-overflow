@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The columns a metric's SELECT may return, by name. ticket is required.
@@ -247,7 +249,7 @@ func metricColumnsOf(m Metric, names []string) (columns, error) {
 	case m.Bucket != BucketNone && m.Bucket != BucketPeriod && m.Bucket != BucketDay && !c.has(ColumnBucket):
 		return columns{}, fmt.Errorf("metric %s groups by %s, so its query returns a bucket column", m.Name, m.Bucket)
 	case (m.Bucket == BucketNone || m.Bucket == BucketDay) && c.has(ColumnBucket):
-		return columns{}, fmt.Errorf("metric %s groups by %s, so its query returns no bucket column", m.Name, cmpOr(string(m.Bucket), "nothing"))
+		return columns{}, fmt.Errorf("metric %s groups by %s, so its query returns no bucket column", m.Name, stringsx.FirstNonEmpty(string(m.Bucket), "nothing"))
 	case len(m.Series) == 0 && c.has(ColumnSeries):
 		return columns{}, fmt.Errorf("metric %s names no series, so its query returns no series column", m.Name)
 	}

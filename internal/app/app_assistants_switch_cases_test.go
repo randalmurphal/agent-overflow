@@ -307,6 +307,7 @@ func TestAHeldSpawnOfAPausedAssistantsHelperSettlesAtThePause(t *testing.T) {
 	// thread it reaches first settles the request.
 	setAssistants(t, f.app, false)
 	row := f.awaitRequestState(t, ack.Token, store.ThreadRequestCancelled, store.ThreadRequestInterrupted)
+	f.app.threadRequestSettleLock(ack.Token)()
 	if f.app.restHeld(ack.ThreadID, ack.Token) {
 		t.Fatal("the settled request is still held")
 	}

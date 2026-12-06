@@ -174,7 +174,7 @@
     try {
       parsed = JSON.parse(editText);
     } catch (err) {
-      editError = `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`;
+      editError = `Invalid JSON: ${errString(err)}`;
       return;
     }
 

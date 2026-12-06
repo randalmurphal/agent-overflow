@@ -14,6 +14,8 @@ import {
   deviceKeyThumbprint,
   hasPairedSession,
   mintDialTicket,
+  mintDialTicketResult,
+  onPairedSessionChanged,
   pairedSessionId,
   pairedSessionHeaders,
   parsePairingFragment,
@@ -21,6 +23,7 @@ import {
   redeemPairing,
   renewPairedSession,
   renewPairedSessionIfDue,
+  renewPairedSessionResult,
   signInWithPasskey,
   unpairHome,
   type PairingPayload,
@@ -171,6 +174,7 @@ describe('parsePairingFragment', () => {
     expect(() => parsePairingFragment('#pair=%%%%')).toThrow(/damaged/);
     expect(() => parsePairingFragment('#pair=')).toThrow(/damaged/);
     expect(() => parsePairingFragment(`#pair=${encodePayload({ v: 1 })}`)).toThrow(/damaged/);
+    expect(() => parsePairingFragment(`#pair=${encodePayload({ ...PAYLOAD, purpose: 'bogus' })}`)).toThrow(/damaged/);
   });
 });
 
@@ -333,6 +337,55 @@ describe('mintDialTicket', () => {
     });
     expect(await mintDialTicket(fetcher as unknown as typeof fetch)).toBeNull();
     expect(hasPairedSession()).toBe(true);
+  });
+
+  // Transient backend unavailability (503) and rate-limiting (429) must NOT
+  // rotate or clear a healthy paired session.
+  for (const status of [503, 429]) {
+    it(`preserves the session without renewing on HTTP ${status} from /auth/ticket`, async () => {
+      await pairFirst();
+      const calls: string[] = [];
+      const fetcher = vi.fn(async (path: string) => {
+        calls.push(path);
+        return new Response('try again later', { status });
+      });
+      expect(await mintDialTicketResult(fetcher as unknown as typeof fetch)).toEqual({ kind: 'transient' });
+      expect(calls).toEqual(['/auth/ticket']);
+      expect(hasPairedSession()).toBe(true);
+      expect((await pairedSessionHeaders())['X-AO-Session']).toBe('cred-1');
+    });
+  }
+
+  it('returns discriminated DialTicketResult and RenewalResult kinds and publishes session changes', async () => {
+    const changed: Array<string | null> = [];
+    const unsub = onPairedSessionChanged((backend) => changed.push(backend));
+    try {
+      expect(await mintDialTicketResult(vi.fn() as unknown as typeof fetch)).toEqual({ kind: 'unpaired' });
+      await pairFirst();
+      expect(changed).toEqual(['']);
+
+      const mintedFetcher = vi.fn(async () => new Response(JSON.stringify({ ticket: 'tik-typed' }), { status: 200 }));
+      expect(await mintDialTicketResult(mintedFetcher as unknown as typeof fetch)).toEqual({
+        kind: 'minted',
+        ticket: 'tik-typed',
+      });
+
+      const revokedFetcher = vi.fn(async (path: string) => {
+        if (path === '/auth/ticket') return new Response('not found', { status: 404 });
+        return refusal('revoked_session');
+      });
+      expect(await mintDialTicketResult(revokedFetcher as unknown as typeof fetch)).toEqual({ kind: 'ended' });
+      expect(hasPairedSession()).toBe(false);
+      expect(changed).toEqual(['', '']);
+
+      await pairFirst();
+      const transientRenew = vi.fn(async () => new Response('down', { status: 503 }));
+      expect(await renewPairedSessionResult(transientRenew as unknown as typeof fetch)).toEqual({ kind: 'transient' });
+      const okRenew = vi.fn(async () => grantResponse({ credential: 'cred-9', refreshSecret: 'ref-9' }));
+      expect(await renewPairedSessionResult(okRenew as unknown as typeof fetch)).toEqual({ kind: 'renewed' });
+    } finally {
+      unsub();
+    }
   });
 
   it('single-flights concurrent mints', async () => {

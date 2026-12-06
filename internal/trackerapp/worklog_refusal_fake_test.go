@@ -17,20 +17,27 @@ func TestWorklogRefusalsOnTheWire(t *testing.T) {
 	s := newTimeScenario(t)
 	jira := trackerfake.Origin{Tracker: trackerfake.TrackerJira, Site: "example.atlassian.net"}
 	tempoOrigin := trackerfake.Origin{Tracker: trackerfake.TrackerTempo}
-	refuse := func(o trackerfake.Origin, route string, status int) func() {
-		return func() {
+	refuse := func(o trackerfake.Origin, route string, status int) func() func() {
+		return func() func() {
 			body := json.RawMessage(`{"errorMessages":["refused"],"errors":{}}`)
 			if o.Tracker == trackerfake.TrackerTempo {
 				body = json.RawMessage(`{"errors":[{"message":"refused"}]}`)
 			}
-			if err := s.e.AddFault(trackerfake.Fault{Origin: o, Route: route, Kind: trackerfake.FaultRefuse, Times: 1, Status: status, Body: body}); err != nil {
+			// Keep the fault armed until this read returns: earlier Jira author
+			// refusals cancel their concurrent search/jql request client-side,
+			// and that canceled request can still reach the fake server after
+			// the next refusal is armed and consume a Times: 1 fault.
+			if err := s.e.AddFault(trackerfake.Fault{Origin: o, Route: route, Kind: trackerfake.FaultRefuse, Status: status, Body: body}); err != nil {
 				t.Fatal(err)
 			}
+			return func() { s.e.ClearFaults(o, route) }
 		}
 	}
-	read := func(what, author string, arm func(), kind FailureKind, message string) {
+	noFault := func() func() { return func() {} }
+	read := func(what, author string, arm func() func(), kind FailureKind, message string) {
 		t.Helper()
-		arm()
+		disarm := arm()
+		defer disarm()
 		got := must[WorklogDays](t)(s.svc.RefreshWorklogs(t.Context(), s.conn.ID, author, s.from, s.to))
 		if got.Failure == nil || got.Failure.Kind != string(kind) || got.Failure.Message != message {
 			t.Fatalf("%s: the refresh answered %+v; want %s %q", what, got.Failure, kind, message)
@@ -42,9 +49,9 @@ func TestWorklogRefusalsOnTheWire(t *testing.T) {
 			t.Fatalf("%s: the connection's problem is %+v", what, problem)
 		}
 	}
-	read("a person Jira does not have", "acc-nobody", func() {}, FailureTracker,
+	read("a person Jira does not have", "acc-nobody", noFault, FailureTracker,
 		"Jira has no person with account ID acc-nobody, or the token's user may not see them; choose another person")
-	read("a person whose profile hides the time zone", "acc-user3", func() {}, FailureTracker,
+	read("a person whose profile hides the time zone", "acc-user3", noFault, FailureTracker,
 		"Jira does not show which time zone acc-user3 is in, so Agent Overflow cannot tell which day their time falls on; choose another person, or ask them to show their time zone in their Atlassian profile")
 	read("the person's lookup refused", "acc-user2", refuse(jira, "GET rest/api/3/user", 403), FailureForbidden,
 		"Jira refused to look up the person acc-user2 (HTTP 403): the token's user needs the Browse users and groups permission to read another person's time")

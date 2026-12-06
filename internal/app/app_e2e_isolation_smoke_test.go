@@ -23,3 +23,9 @@ func isolateE2EProviderSpawns(t *testing.T, app *App) {
 func detachTestProcessHome() (remove func() error, err error) {
 	return func() error { return nil }, nil
 }
+
+// guardProviderPath skips PATH poisoning so providersmoke can resolve the real
+// installed claude, codex, and agy binaries.
+func guardProviderPath(run func() int) int {
+	return run()
+}

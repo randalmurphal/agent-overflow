@@ -76,6 +76,17 @@ func (s *Store) MergeOwnDevices(in []owndevices.Member, at int64, backendID stri
 		return false, nil, nil, e
 	}
 	defer tx.Rollback()
+	changed, ids, released, e = mergeOwnDevicesTx(tx, in, at, backendID)
+	if e != nil || !changed {
+		return false, nil, nil, e
+	}
+	if e = tx.Commit(); e != nil {
+		return false, nil, nil, e
+	}
+	return true, ids, released, nil
+}
+
+func mergeOwnDevicesTx(tx *sql.Tx, in []owndevices.Member, at int64, backendID string) (changed bool, ids, released []string, e error) {
 	old, e := readOwnDevices(tx)
 	if e != nil {
 		return false, nil, nil, e
@@ -126,13 +137,90 @@ func (s *Store) MergeOwnDevices(in []owndevices.Member, at int64, backendID stri
 	if e != nil {
 		return false, nil, nil, e
 	}
-	if e = tx.Commit(); e != nil {
-		return false, nil, nil, e
-	}
 	for _, c := range canceled {
 		ids, released = append(ids, c.revoked...), append(released, c.released...)
 	}
 	return true, ids, released, nil
+}
+
+// RevokeDeviceWithOwn atomically retires any active own-device membership for
+// deviceID's key thumbprint and revokes the device and all its sessions in ONE
+// SQLite transaction. Distinguishes sql.ErrNoRows from storage errors so a
+// failed own-device lookup never silently leaves membership intact.
+func (s *Store) RevokeDeviceWithOwn(deviceID string, at int64, backendID string) (DeviceRevocation, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return DeviceRevocation{}, fmt.Errorf("store: revoke device: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var keyThumbprint sql.NullString
+	err = tx.QueryRow(`SELECT key_thumbprint FROM devices WHERE id = ?`, deviceID).Scan(&keyThumbprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeviceRevocation{}, nil
+	}
+	if err != nil {
+		return DeviceRevocation{}, fmt.Errorf("store: revoke device: read key: %w", err)
+	}
+
+	var ownRetired bool
+	var ownSessionIDs, ownReleased []string
+	if keyThumbprint.Valid && keyThumbprint.String != "" {
+		var raw string
+		err = tx.QueryRow(`SELECT member FROM own_devices WHERE key_thumbprint = ?`, keyThumbprint.String).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return DeviceRevocation{}, fmt.Errorf("store: revoke device: read own device: %w", err)
+		}
+		if err == nil {
+			var member owndevices.Member
+			if err := json.Unmarshal([]byte(raw), &member); err != nil {
+				return DeviceRevocation{}, fmt.Errorf("store: revoke device: decode own device: %w", err)
+			}
+			if !member.Removed {
+				member.Removed = true
+				ownRetired, ownSessionIDs, ownReleased, err = mergeOwnDevicesTx(tx, []owndevices.Member{member}, at, backendID)
+				if err != nil {
+					return DeviceRevocation{}, fmt.Errorf("store: revoke device: retire own device: %w", err)
+				}
+			}
+		}
+	}
+
+	revoked, err := revokeDeviceTx(tx, deviceID, at)
+	if err != nil {
+		return DeviceRevocation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DeviceRevocation{}, fmt.Errorf("store: revoke device: commit: %w", err)
+	}
+	revoked.OwnRetired = ownRetired
+	revoked.SessionIDs = mergeUniqueStrings(ownSessionIDs, revoked.SessionIDs)
+	revoked.ReleasedThreads = mergeUniqueStrings(ownReleased, revoked.ReleasedThreads)
+	return revoked, nil
+}
+
+func mergeUniqueStrings(a, b []string) []string {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, s := range a {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	for _, s := range b {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // RegisterOwnDevice changes metadata only, never membership or removal state.

@@ -114,24 +114,30 @@ func TestHasEnrolledDevice_ReportsWhenIdentityIsNotRunning(t *testing.T) {
 }
 
 // The pairing-state predicates are the vocabulary package main branches on,
-// and the constants behind them stay unexported on purpose. Pin all five
+// and the constants behind them stay unexported on purpose. Pin all seven
 // spellings and the three groupings here, where the constants are visible.
 func TestPairingStatusViewPredicates(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		state     string
+		wantWire  string
 		redeemed  bool
 		settled   bool
 		confirmed bool
 	}{
-		{state: pairingStatePending},
-		{state: pairingStateRedeemed, redeemed: true},
-		{state: pairingStateConfirmed, settled: true, confirmed: true},
-		{state: pairingStateCanceled, settled: true},
-		{state: pairingStateExpired, settled: true},
+		{state: pairingStatePending, wantWire: "pending"},
+		{state: pairingStateRedeemed, wantWire: "redeemed", redeemed: true},
+		{state: pairingStateConfirmed, wantWire: "confirmed", settled: true, confirmed: true},
+		{state: pairingStateCanceled, wantWire: "canceled", settled: true},
+		{state: pairingStateExpired, wantWire: "expired", settled: true},
+		{state: pairingStateAccessEnded, wantWire: "accessEnded", settled: true},
+		{state: pairingStateDeviceRemoved, wantWire: "deviceRemoved", settled: true},
 	}
 	for _, test := range tests {
-		t.Run(test.state, func(t *testing.T) {
+		t.Run(test.wantWire, func(t *testing.T) {
+			if test.state != test.wantWire {
+				t.Errorf("constant spelling = %q, want %q", test.state, test.wantWire)
+			}
 			view := PairingStatusView{State: test.state}
 			if view.Redeemed() != test.redeemed {
 				t.Errorf("Redeemed() = %v, want %v", view.Redeemed(), test.redeemed)

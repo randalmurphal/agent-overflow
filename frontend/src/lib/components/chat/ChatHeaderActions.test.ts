@@ -55,7 +55,7 @@ const WORKSPACE = '/workspace';
 // The wire spelling of that checkout — what the git-status source takes.
 const WS = { projectId: 'project-1', workspacePath: WORKSPACE };
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
     title: 'Example',
     workspacePath: WORKSPACE,
@@ -95,7 +95,7 @@ function status(overrides: Partial<GitStatus> = {}): GitStatus {
   };
 }
 
-async function buildPane(thread = makeThread()) {
+async function buildPane(thread = makeFixtureThread()) {
   return buildRegisteredPane(thread);
 }
 
@@ -120,7 +120,7 @@ describe('<ChatHeaderActions> badge gating', () => {
   beforeEach(async () => {
     setBindingMock('GetSettings', async () => null);
     setBindingMock('GetProviderStatuses', async () => []);
-    setBindingMock('UpdateThreadBranch', async () => makeThread());
+    setBindingMock('UpdateThreadBranch', async () => makeFixtureThread());
     // The header's actions menu loads this catalog on mount.
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
@@ -201,7 +201,7 @@ describe('<ChatHeaderActions> subscription effect', () => {
   beforeEach(async () => {
     setBindingMock('GetSettings', async () => null);
     setBindingMock('GetProviderStatuses', async () => []);
-    setBindingMock('UpdateThreadBranch', async () => makeThread());
+    setBindingMock('UpdateThreadBranch', async () => makeFixtureThread());
     // The header's actions menu loads this catalog on mount.
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
@@ -212,7 +212,7 @@ describe('<ChatHeaderActions> subscription effect', () => {
     // Regression guard for the per-token flicker: the attach effect tracks the
     // $derived store key, whose value-equality short-circuits re-runs when only
     // token usage / mode changed.
-    const thread = makeThread({ workspacePath: WORKSPACE });
+    const thread = makeFixtureThread({ workspacePath: WORKSPACE });
     const pane = await buildPane(thread);
     const { subscribeFn } = installSubscribeMock(status({ hasChanges: true }));
     render(ChatHeaderActions, { props: { pane } });
@@ -233,14 +233,14 @@ describe('<ChatHeaderActions> subscription effect', () => {
     // rebuilt, and every badge in the header blanked, for nothing. The ref
     // is derived off the two primitive strings, so its identity does not move
     // either — an identity churn here would re-source on every streamed token.
-    const pane = await buildPane(makeThread({ id: 'thread-a', workspacePath: WORKSPACE }));
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-a', workspacePath: WORKSPACE }));
     const { subscribeFn } = installSubscribeMock(status({ insertions: 3 }));
     const { getByTestId } = render(ChatHeaderActions, { props: { pane } });
     await flush();
     expect(subscribeFn).toHaveBeenCalledTimes(1);
     expect(subscribeFn).toHaveBeenCalledWith(WS);
 
-    pane.replaceThread(makeThread({ id: 'thread-b', workspacePath: WORKSPACE }));
+    pane.replaceThread(makeFixtureThread({ id: 'thread-b', workspacePath: WORKSPACE }));
     await flush();
     expect(subscribeFn).toHaveBeenCalledTimes(1);
     expect(getBindingMock('GitStatusUnsubscribe')).not.toHaveBeenCalled();
@@ -258,7 +258,7 @@ describe('<ChatHeaderActions> subscription effect', () => {
   });
 
   it('resubscribes when the workspace path changes', async () => {
-    const thread = makeThread({ workspacePath: WORKSPACE });
+    const thread = makeFixtureThread({ workspacePath: WORKSPACE });
     const pane = await buildPane(thread);
     const { subscribeFn } = installSubscribeMock(status());
     render(ChatHeaderActions, { props: { pane } });
@@ -341,8 +341,8 @@ describe('<ChatHeaderActions> subscription effect', () => {
     // the same worktree used to open its own watcher and hold a private copy,
     // so the two headers could disagree about whether there was anything to
     // commit until both happened to refresh.
-    const left = await buildPane(makeThread({ id: 'thread-left' }));
-    const right = await buildPane(makeThread({ id: 'thread-right' }));
+    const left = await buildPane(makeFixtureThread({ id: 'thread-left' }));
+    const right = await buildPane(makeFixtureThread({ id: 'thread-right' }));
     const { cwd, subscribeFn } = installSubscribeMock(status({ insertions: 1 }));
 
     const a = render(ChatHeaderActions, { props: { pane: left } });
@@ -390,7 +390,7 @@ describe('<ChatHeaderActions> compact header menu', () => {
 
   it('ends the cluster on both layouts, and under compact carries the controls the cluster drops', async () => {
     installSubscribeMock(status({ openPrUrl: 'https://github.com/o/r/pull/7', openPrNumber: 7 }));
-    const pane = await buildPane(makeThread({ provider: 'claude-tui' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude-tui' }));
     const desktop = render(ChatHeaderActions, { props: { pane } });
     await flush();
     expect(desktop.getByTestId('chat-header-pr-badge')).toBeInTheDocument();
@@ -497,7 +497,7 @@ describe('<ChatHeaderActions> terminal controls without terminal:operate', () =>
     },
   ])('$name', async ({ thread, testId }) => {
     installSubscribeMock(status({}));
-    const pane = await buildPane(makeThread(thread));
+    const pane = await buildPane(makeFixtureThread(thread));
     const { getByTestId } = render(ChatHeaderActions, { props: { pane } });
     await flush();
     const control = getByTestId(testId) as HTMLButtonElement;
@@ -507,7 +507,7 @@ describe('<ChatHeaderActions> terminal controls without terminal:operate', () =>
 
   it('renders the compact terminal and Take control rows inert with the reason', async () => {
     installSubscribeMock(status({}));
-    const pane = await buildPane(makeThread({ provider: 'claude-tui' }));
+    const pane = await buildPane(makeFixtureThread({ provider: 'claude-tui' }));
     setCompactLayoutForTest(true);
     const { getByTestId } = render(ChatHeaderActions, { props: { pane } });
     await flush();
@@ -547,7 +547,7 @@ describe('<ChatHeaderActions> New Thread, Same Assistant with assistants off', (
     it(`follows the Assistants setting${compact ? ' under compact' : ''}`, async () => {
       installSubscribeMock(status({}));
       setCompactLayoutForTest(compact);
-      const pane = await buildPane(makeThread({ agentId: 'agent-1' }));
+      const pane = await buildPane(makeFixtureThread({ agentId: 'agent-1' }));
       const { queryByTestId } = render(ChatHeaderActions, { props: { pane } });
       await flush();
       expect(queryByTestId('chat-header-next-thread')).not.toBeNull();
@@ -568,7 +568,7 @@ describe('<ChatHeaderActions> New Thread, Same Assistant with assistants off', (
     try {
       applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
       applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'laptop');
-      const pane = await buildPane(makeThread({ id: 'thread-laptop', agentId: 'agent-1' }));
+      const pane = await buildPane(makeFixtureThread({ id: 'thread-laptop', agentId: 'agent-1' }));
       const { queryByTestId } = render(ChatHeaderActions, { props: { pane } });
       await flush();
       expect(queryByTestId('chat-header-next-thread')).not.toBeNull();
@@ -615,7 +615,7 @@ describe('<ChatHeaderActions> browser toggle', () => {
   // Pressed is what the layout presents, not the session's visibility.
   it('reads unpressed when the session is visible but its pane is not in the layout', async () => {
     installSubscribeMock(status({}));
-    const pane = await buildPane(makeThread({ id: THREAD }));
+    const pane = await buildPane(makeFixtureThread({ id: THREAD }));
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     const { getByTestId } = render(ChatHeaderActions, { props: { pane } });
     applyBrowserCompanionState(shown(2) as never);
@@ -631,7 +631,7 @@ describe('<ChatHeaderActions> browser toggle', () => {
   // that recorded it is not sent again when the layout returns to desktop.
   it('presents on the desktop a session made visible under compact', async () => {
     installSubscribeMock(status({}));
-    const pane = await buildPane(makeThread({ id: THREAD }));
+    const pane = await buildPane(makeFixtureThread({ id: THREAD }));
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     setCompactLayoutForTest(true);
     render(ChatHeaderActions, { props: { pane } });
@@ -673,7 +673,7 @@ describe('<ChatHeaderActions> the linked ticket', () => {
   });
 
   async function linkedPane(link: ThreadTicketLink | null = ticketLink()) {
-    const pane = await buildPane(makeThread({ ticketLink: link }));
+    const pane = await buildPane(makeFixtureThread({ ticketLink: link }));
     setPaneLayoutItemsForTest([{ id: pane.paneId, paneId: pane.paneId, kind: 'thread', widthPx: 1 }]);
     return pane;
   }

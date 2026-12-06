@@ -4,6 +4,9 @@ package browser
 
 import (
 	"context"
+	"math"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -130,5 +133,52 @@ func TestWKCaptureFramePreservesScaleAndTopAnchor(t *testing.T) {
 	x, y, w, h = wkCaptureFrame(0, 730, 1280, 720, 1280, 720, 1280, 3000, false, false)
 	if x != 0 || y != 730 || w != 1280 || h != 3000 {
 		t.Fatalf("parked = (%v, %v, %v, %v), want (0, 730, 1280, 3000)", x, y, w, h)
+	}
+}
+
+func checkWKCaptureRestoreModes(t *testing.T) {
+	t.Helper()
+	cases := []struct {
+		name               string
+		mode               int
+		x, y, w, h, bw, bh float64
+	}{
+		{"single expand and restore", 0, 10, 20, 640, 360, 1280, 720},
+		{"nested overlapping captures", 1, 10, 20, 640, 360, 1280, 720},
+		{"intervening placement skips stale restore", 2, 0, 0, 800, 600, 1280, 720},
+		{"viewport resize mid-capture uses base frame", 3, 10, 20, 640, 360, 1000, 600},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x, y, w, h, bw, bh := wkExerciseCaptureRestore(tc.mode)
+			near := func(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+			if !near(x, tc.x) || !near(y, tc.y) || !near(w, tc.w) || !near(h, tc.h) || !near(bw, tc.bw) || !near(bh, tc.bh) {
+				t.Fatalf("got frame=(%v,%v,%v,%v) bounds=(%v,%v), want frame=(%v,%v,%v,%v) bounds=(%v,%v)",
+					x, y, w, h, bw, bh, tc.x, tc.y, tc.w, tc.h, tc.bw, tc.bh)
+			}
+		})
+	}
+}
+
+// TestWKCaptureRestoreExercisesMRCLifetime drives ao_capture_begin and
+// ao_capture_end across drained autorelease pools, both in-process and in a
+// subprocess with NSZombieEnabled=YES so any MRC use-after-free of the saved
+// frame NSValue traps deterministically.
+func TestWKCaptureRestoreExercisesMRCLifetime(t *testing.T) {
+	if os.Getenv("AO_WK_ZOMBIE_CHILD") == "1" {
+		checkWKCaptureRestoreModes(t)
+		return
+	}
+	checkWKCaptureRestoreModes(t)
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestWKCaptureRestoreExercisesMRCLifetime$", "-test.v")
+	cmd.Env = append(os.Environ(), "AO_WK_ZOMBIE_CHILD=1", "NSZombieEnabled=YES")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("NSZombieEnabled=YES child failed: %v\n%s", err, out)
 	}
 }

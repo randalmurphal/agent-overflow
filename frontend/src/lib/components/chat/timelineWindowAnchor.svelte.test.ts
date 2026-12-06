@@ -33,11 +33,14 @@ function leaf(id: string): TimelineNode {
 function makeHarness({
   autoScrollInFlight,
   holdingBottom = true,
+  hasMoreNewer = false,
 }: {
   autoScrollInFlight: boolean;
   holdingBottom?: boolean;
+  hasMoreNewer?: boolean;
 }) {
   const scrollToIndex = vi.fn();
+  const getScrollOffset = vi.fn(() => 0);
   const observe = vi.fn();
   const markAtBottom = vi.fn();
   const saveScrollSnapshot = vi.fn();
@@ -68,18 +71,20 @@ function makeHarness({
   const nodes = [leaf('a'), leaf('b'), leaf('c')];
   let token = 0;
   const anchor = createTimelineWindowAnchor({
-    getPane: () => ({ switchGeneration: 1 }) as ThreadPane,
+    getPane: () => ({ switchGeneration: 1, hasMoreNewer }) as ThreadPane,
     stick,
     getListRef: () =>
       ({
         scrollToIndex,
-        getScrollOffset: () => 0,
+        getScrollOffset,
+        getViewportSize: () => 200,
         findItemIndex: () => 0,
         getItemOffset: () => 0,
+        sizeAt: () => 250,
       }) as unknown as TimelineVirtualizerHandle,
     getScrollEl: () => document.createElement('div'),
     getRevealedNodes: () => nodes,
-    findTimelineNodeIndex: () => 0,
+    findTimelineNodeIndex: (id) => nodes.findIndex((n) => n.kind === 'leaf' && n.item.id === id),
     saveScrollSnapshot,
     beginHold: () => ++token,
     isHoldCurrent: (t) => t === token,
@@ -87,6 +92,7 @@ function makeHarness({
   return {
     anchor,
     scrollToIndex,
+    getScrollOffset,
     observe,
     markAtBottom,
     requestBottom,
@@ -125,6 +131,14 @@ describe('canPreserveTimelineWindow', () => {
     const keepsItem = vi.fn((itemId: string) => itemId === 'a');
 
     expect(h.anchor.canPreserveTimelineWindow(keepsItem)).toBe(true);
+    expect(keepsItem).toHaveBeenCalledWith('a');
+  });
+
+  it('protects visible mid-history rows when hasMoreNewer is true even if stick.isSticky is true', () => {
+    const h = makeHarness({ autoScrollInFlight: false, holdingBottom: true, hasMoreNewer: true });
+    const keepsItem = vi.fn(() => false);
+
+    expect(h.anchor.canPreserveTimelineWindow(keepsItem)).toBe(false);
     expect(keepsItem).toHaveBeenCalledWith('a');
   });
 });
@@ -241,6 +255,35 @@ describe('preserveViewportBottom — takeover priority', () => {
     // 500-2000ms crawls starting ≤6ms after each toggle while a turn
     // streamed).
     expect(h.release).not.toHaveBeenCalled();
+    await settleMeasurementFlush();
+    expect(h.release).toHaveBeenCalled();
+  });
+
+  it("an unasked 'yield' transaction while not holding bottom skips tail-anchor capture and scrollToIndex", async () => {
+    const h = makeHarness({ autoScrollInFlight: false, holdingBottom: false });
+    h.anchor.preserveViewportBottom(() => {}, { takeover: 'yield' });
+    await settleRestore();
+
+    expect(h.getScrollOffset).not.toHaveBeenCalled();
+    expect(h.requestBottom).not.toHaveBeenCalled();
+    expect(h.scrollToIndex).not.toHaveBeenCalled();
+    expect(h.saveScrollSnapshot).not.toHaveBeenCalled();
+    expect(h.release).not.toHaveBeenCalled();
+    await settleMeasurementFlush();
+    expect(h.release).toHaveBeenCalled();
+  });
+
+  it("a reader-asked 'claim' transaction while not holding bottom restores the captured tail anchor", async () => {
+    const h = makeHarness({ autoScrollInFlight: false, holdingBottom: false });
+    h.anchor.preserveViewportBottom(() => {});
+    await settleRestore();
+
+    expect(h.getScrollOffset).toHaveBeenCalledTimes(1);
+    expect(h.requestBottom).not.toHaveBeenCalled();
+    // Viewport bottom is 0 + 200 = 200; node 'a' (index 0) spans 0..250,
+    // so offsetBottom = 250 - 200 = 50.
+    expect(h.scrollToIndex).toHaveBeenCalledWith(0, { align: 'end', offset: -50 });
+    expect(h.saveScrollSnapshot).toHaveBeenCalledTimes(1);
     await settleMeasurementFlush();
     expect(h.release).toHaveBeenCalled();
   });

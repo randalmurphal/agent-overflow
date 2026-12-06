@@ -53,7 +53,7 @@ if (typeof Element !== 'undefined' && !('animate' in Element.prototype)) {
 
 const INERT = 'Not granted to this device';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({ projectId: 'project-1', workspacePath: '/tmp/ws', projectPath: '/tmp/proj', ...overrides });
 }
 
@@ -90,7 +90,7 @@ function findProvider(): PaneFindProvider {
   return { noun: 'thread', result: { count: 0, current: -1, pending: false }, search: vi.fn(), clear: vi.fn() };
 }
 
-async function renderOpen(thread: Thread = makeThread(), { find = false } = {}) {
+async function renderOpen(thread: Thread = makeFixtureThread(), { find = false } = {}) {
   const pane = await buildPane(thread);
   if (find) registerPaneFindProvider(pane.paneId, findProvider());
   const view = render(ChatHeaderMenu, { props: { pane } });
@@ -140,12 +140,12 @@ describe('<ChatHeaderMenu> on desktop', () => {
 
   it('lists the terminal rows, find, title regeneration and the editor, and none of the compact rows', async () => {
     addProject();
-    await renderOpen(makeThread(), { find: true });
+    await renderOpen(makeFixtureThread(), { find: true });
     expect(rows()).toEqual(['Terminal', 'New terminal pane', 'Find in thread', 'Regenerate title', 'Open in editor']);
   });
 
   it('Find in thread opens this pane\'s find bar, not the search across every thread', async () => {
-    const view = await renderOpen(makeThread(), { find: true });
+    const view = await renderOpen(makeFixtureThread(), { find: true });
     const { pane } = view;
     // The row acts on its own pane, not on the focused one as the chord
     // does: another pane holds focus here, and its find stays shut.
@@ -167,7 +167,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
   });
 
   it('seeds the find with the composer selection held when the button was pressed, and never a stale one', async () => {
-    const pane = await buildPane(makeThread());
+    const pane = await buildPane(makeFixtureThread());
     registerPaneFindProvider(pane.paneId, findProvider());
     const view = render(ChatHeaderMenu, { props: { pane } });
     const section = document.createElement('section');
@@ -238,12 +238,12 @@ describe('<ChatHeaderMenu> on desktop', () => {
   });
 
   it('keeps the search across every thread off the desktop menu and on the compact one', async () => {
-    const view = await renderOpen(makeThread(), { find: true });
+    const view = await renderOpen(makeFixtureThread(), { find: true });
     expect(queryRow('Search messages')).toBeNull();
     view.unmount();
 
     setCompactLayoutForTest(true);
-    await renderOpen(makeThread(), { find: true });
+    await renderOpen(makeFixtureThread(), { find: true });
     const compactRows = rows();
     expect(compactRows.slice(compactRows.indexOf('Terminal'))).toEqual([
       'Terminal',
@@ -255,7 +255,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
   });
 
   it('is a menu button that says whether its menu is open', async () => {
-    const pane = await buildPane(makeThread());
+    const pane = await buildPane(makeFixtureThread());
     const view = render(ChatHeaderMenu, { props: { pane } });
     await flush();
     const button = view.getByTestId('chat-header-more');
@@ -318,7 +318,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
   });
 
   it('New terminal pane opens a fresh terminal rooted at the thread workspace and leaves the drawer shut', async () => {
-    const { pane } = await renderOpen(makeThread({ projectId: 'proj-7', workspacePath: '/tmp/ws7' }));
+    const { pane } = await renderOpen(makeFixtureThread({ projectId: 'proj-7', workspacePath: '/tmp/ws7' }));
     await fireEvent.click(row('New terminal pane'));
     await flush();
     expect(vi.mocked(openTerminalThread)).toHaveBeenCalledWith({ projectId: 'proj-7', cwd: '/tmp/ws7' });
@@ -335,7 +335,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
       { key: 'ctrl+f', command: 'find.in-pane' },
       { key: 'ctrl+shift+f', command: 'search.messages' },
     ]);
-    const view = await renderOpen(makeThread(), { find: true });
+    const view = await renderOpen(makeFixtureThread(), { find: true });
     expect(row('Terminal').textContent).toContain('Ctrl+`');
     expect(row('New terminal pane').textContent).toContain('Ctrl+Shift+N');
     expect(row('Find in thread').textContent).toContain('Ctrl+F');
@@ -345,7 +345,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
     view.unmount();
 
     setCompactLayoutForTest(true);
-    await renderOpen(makeThread(), { find: true });
+    await renderOpen(makeFixtureThread(), { find: true });
     for (const name of ['Terminal', 'New terminal pane', 'Find in thread', 'Search messages']) {
       expect(row(name).textContent?.trim(), name).toBe(name);
     }
@@ -387,17 +387,17 @@ describe('<ChatHeaderMenu> on desktop', () => {
   it('offers New terminal pane on the phone only where the sidebar would list the terminal', async () => {
     // A thread outside every project (an assistant's): its terminal would
     // have no sidebar row, the phone's only way back to a pane.
-    const desktop = await renderOpen(makeThread({ projectId: undefined }));
+    const desktop = await renderOpen(makeFixtureThread({ projectId: undefined }));
     expect(queryRow('New terminal pane')).not.toBeNull();
     desktop.unmount();
 
     setCompactLayoutForTest(true);
-    const phone = await renderOpen(makeThread({ projectId: undefined }));
+    const phone = await renderOpen(makeFixtureThread({ projectId: undefined }));
     expect(queryRow('Terminal')).not.toBeNull();
     expect(queryRow('New terminal pane')).toBeNull();
     phone.unmount();
 
-    await renderOpen(makeThread());
+    await renderOpen(makeFixtureThread());
     expect(queryRow('New terminal pane')).not.toBeNull();
   });
 
@@ -416,14 +416,14 @@ describe('<ChatHeaderMenu> on desktop', () => {
     expect(queryRow('Regenerate title')).toBeNull();
     expect(queryRow('Terminal')).not.toBeNull();
 
-    pane.adoptMaterializedDraftThread(makeThread());
+    pane.adoptMaterializedDraftThread(makeFixtureThread());
     await flush();
     expect(pane.threadId).toBe('thread-1');
     expect(row('Regenerate title').getAttribute('aria-disabled')).toBeNull();
   });
 
   it('reads the selection on a press only for a pane with a find to seed', async () => {
-    const pane = await buildPane(makeThread());
+    const pane = await buildPane(makeFixtureThread());
     const view = render(ChatHeaderMenu, { props: { pane } });
     await flush();
     const button = view.getByTestId('chat-header-more');
@@ -553,7 +553,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
 
   it('has no editor row for a thread outside every project', async () => {
     const list = setBindingMock('ListAvailableEditors', async () => []);
-    await renderOpen(makeThread({ projectId: undefined }));
+    await renderOpen(makeFixtureThread({ projectId: undefined }));
     expect(queryRow(/^Open in/)).toBeNull();
     expect(list).not.toHaveBeenCalled();
   });

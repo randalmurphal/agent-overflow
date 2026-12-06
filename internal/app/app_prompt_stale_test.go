@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/providerstatus"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 )
@@ -345,7 +346,7 @@ while IFS= read -r line; do
   id=$(/bin/echo "$line" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
   if [ -z "$id" ]; then continue; fi
   if /bin/echo "$line" | /usr/bin/grep -q '"method":"initialize"'; then
-    if [ "$edited" = 0 ]; then printf 'edited during the spawn\n' > ` + shellQuote(entries[0].Path) + `; edited=1; fi
+    if [ "$edited" = 0 ]; then printf 'edited during the spawn\n' > ` + stringsx.ShellQuote(entries[0].Path) + `; edited=1; fi
     printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; continue
   fi
   if /bin/echo "$line" | /usr/bin/grep -q '"method":"thread/start"'; then

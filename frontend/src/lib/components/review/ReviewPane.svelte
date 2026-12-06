@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import { onDestroy, onMount, setContext, untrack } from 'svelte';
   import { companionForSource } from '../../stores/companionPanes.svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -88,7 +89,7 @@
     try {
       return { subject: reviewSubjectForPR(pr), error: null };
     } catch (err) {
-      return { subject: null, error: err instanceof Error ? err.message : String(err) };
+      return { subject: null, error: errString(err) };
     }
   }
   const { subject, error: subjectError } = initialSubject();
@@ -224,7 +225,7 @@
       .catch((err) => {
         if (cancelled) return;
         branches = [];
-        branchesError = err instanceof Error ? err.message : String(err);
+        branchesError = errString(err);
       });
     return () => {
       cancelled = true;

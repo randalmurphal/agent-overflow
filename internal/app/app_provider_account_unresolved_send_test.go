@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 
@@ -26,7 +27,7 @@ import (
 func writeCodexMarkerBinary(t *testing.T, marker string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "codex-must-not-run")
-	mockexec.Write(t, path, "#!/bin/bash\nprintf 'started\\n' >> "+shellQuote(marker)+"\nexit 1\n")
+	mockexec.Write(t, path, "#!/bin/bash\nprintf 'started\\n' >> "+stringsx.ShellQuote(marker)+"\nexit 1\n")
 	return path
 }
 
@@ -243,7 +244,7 @@ while IFS= read -r line; do
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$reqid"
       ;;
     *'"type":"user"'*)
-      printf '%s\n' "$line" >> `+shellQuote(capture)+`
+      printf '%s\n' "$line" >> `+stringsx.ShellQuote(capture)+`
       printf '%s\n' '`+mockClaudeInitLine+`'
       printf '{"isReplay":true,%s\n' "${line#\{}"
       printf '%s\n' '{"type":"assistant","message":{"id":"msg-done","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"done"}]}}'

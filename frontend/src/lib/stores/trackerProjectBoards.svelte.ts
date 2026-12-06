@@ -18,7 +18,6 @@
 // rules: the first board added opens first, and removing the board that
 // opens first passes that to the first board left.
 
-import { SvelteMap } from 'svelte/reactivity';
 import {
   ProjectTrackerBoards,
   SetProjectTrackerBoards,
@@ -27,11 +26,12 @@ import {
   type TrackerProjectBoard,
 } from './bindings';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { attachedBackends, onBackendsChanged, withBackendTarget } from '../transport/backends';
+import { withBackendTarget } from '../transport/backends';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { TransportError } from '../transport/wsClient';
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { trackerBoardListsChanged } from './trackerBoardEvents';
+import { createTrackerHolds } from './trackerHolds.svelte';
 
 class HeldBoards {
   list = $state<TrackerBoardChoice[]>([]);
@@ -42,8 +42,8 @@ class HeldBoards {
   /** The last read's failure, cleared by the next read that answers. */
   error = $state<unknown>(null);
   saving = $state(false);
-  holders = 0;
-  dropped = false;
+  /** Released or detached: nothing it started may land or ask again. */
+  private dropped = false;
   /** Bumped by every read start and every save, so only the newest lands. */
   private generation = 0;
 
@@ -95,6 +95,10 @@ class HeldBoards {
     }
   }
 
+  drop(): void {
+    this.dropped = true;
+  }
+
   private settle(list: TrackerBoardChoice[]): void {
     this.list = list;
     this.error = null;
@@ -108,7 +112,7 @@ function heldOf(list: readonly TrackerBoardChoice[]): TrackerBoardRef[] {
   return list.map((b) => ({ connection: b.connection, board: b.board, opens_first: b.opens_first }));
 }
 
-const held = new SvelteMap<string, HeldBoards>();
+const held = createTrackerHolds<string, HeldBoards>({ computerOf: (entry) => entry.backend });
 
 function keyOf(backend: BackendKey, projectId: string): string {
   return `${backend}\u0000${projectId}`;
@@ -131,25 +135,7 @@ const NONE: TrackerProjectBoardsView = { list: [], loaded: false, current: false
  * reading them now; the returned function releases the hold.
  */
 export function acquireTrackerProjectBoards(backend: BackendKey, projectId: string): () => void {
-  const key = keyOf(backend, projectId);
-  let entry = held.get(key);
-  if (!entry) {
-    entry = new HeldBoards(backend, projectId);
-    held.set(key, entry);
-  }
-  entry.holders++;
-  if (entry.holders === 1) void entry.read();
-  const mine = entry;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    mine.holders--;
-    if (mine.holders === 0 && held.get(key) === mine) {
-      mine.dropped = true;
-      held.delete(key);
-    }
-  };
+  return held.hold(keyOf(backend, projectId), () => new HeldBoards(backend, projectId)).release;
 }
 
 /** The project's boards as last read or saved; nothing while none is held. Reactive. */
@@ -238,17 +224,6 @@ onBackendStatusChange((backend, status) => {
   if (status.status === 'connected') readTrackerProjectBoardsOf(backend);
 });
 
-onBackendsChanged(() => {
-  const live = new Set<BackendKey>(attachedBackends().map((entry) => entry.id));
-  live.add(HOME_BACKEND);
-  for (const [key, entry] of held) {
-    if (live.has(entry.backend)) continue;
-    entry.dropped = true;
-    held.delete(key);
-  }
-});
-
 export function resetTrackerProjectBoardsForTest(): void {
-  for (const entry of held.values()) entry.dropped = true;
   held.clear();
 }

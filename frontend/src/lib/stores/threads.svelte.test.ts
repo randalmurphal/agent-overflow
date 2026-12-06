@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { describe, expect, it, vi } from 'vitest';
 import {
   getThreads,
@@ -26,20 +27,15 @@ import { applyThreadDeleted, applyThreadUpdated } from './eventsThreadRows';
 import { persistScope, readPersistedScope } from './reviewPaneScope';
 import { threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 
-function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
-  return {
+function makeFixtureThread(id: string, overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
     id,
     title: `Thread ${id}`,
-    provider: 'claude',
     workspacePath: '/tmp/ws',
     projectPath: '/tmp/ws',
-    mode: 'chat',
-    model: 'claude-sonnet-4-6',
-    createdAt: 0,
-    updatedAt: 0,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 describe('threads store', () => {
@@ -48,8 +44,8 @@ describe('threads store', () => {
   // plain one.
   it('leaves the members of a deleted group standalone', async () => {
     setBindingMock('ListThreads', async () => [
-      makeThread('member', { groupId: 'g1', placement: 'grouped', pinnedAt: 5 }),
-      makeThread('other', { groupId: 'g2', placement: 'grouped' }),
+      makeFixtureThread('member', { groupId: 'g1', placement: 'grouped', pinnedAt: 5 }),
+      makeFixtureThread('other', { groupId: 'g2', placement: 'grouped' }),
     ]);
     await loadSidebarCatalogs();
     clearThreadGroupMembership('g1');
@@ -61,7 +57,7 @@ describe('threads store', () => {
 
   describe('loadSidebarCatalogs()', () => {
     it('replaces the store with the RPC result', async () => {
-      const loaded = [makeThread('t1'), makeThread('t2')];
+      const loaded = [makeFixtureThread('t1'), makeFixtureThread('t2')];
       setBindingMock('ListThreads', async () => loaded);
       await loadSidebarCatalogs();
       expect(getThreads().map((t) => t.id)).toEqual(['t1', 't2']);
@@ -69,7 +65,7 @@ describe('threads store', () => {
 
     it('leaves the store alone on failure', async () => {
       // Seed known state.
-      setBindingMock('ListThreads', async () => [makeThread('keep')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('keep')]);
       await loadSidebarCatalogs();
       expect(getThreads().map((t) => t.id)).toEqual(['keep']);
 
@@ -85,30 +81,30 @@ describe('threads store', () => {
 
   describe('rows as values', () => {
     it('rejects a write into a stored row or into the list', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('t1'), makeThread('t2')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('t1'), makeFixtureThread('t2')]);
       await loadSidebarCatalogs();
       updateThreadTitle('t2', 'Renamed');
       const rows = getThreads() as Thread[];
       // Both a row a read committed and a row a mutation replaced.
       expect(() => { rows[0].title = 'written in place'; }).toThrow(TypeError);
       expect(() => { rows[1].title = 'written in place'; }).toThrow(TypeError);
-      expect(() => { rows.push(makeThread('t3')); }).toThrow(TypeError);
-      expect(getThreads().map((t) => t.title)).toEqual([makeThread('t1').title, 'Renamed']);
+      expect(() => { rows.push(makeFixtureThread('t3')); }).toThrow(TypeError);
+      expect(getThreads().map((t) => t.title)).toEqual([makeFixtureThread('t1').title, 'Renamed']);
     });
 
     it('stores its own copy of a reactive row a pane hands over', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('t1')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('t1')]);
       await loadSidebarCatalogs();
-      const paneRow = $state(makeThread('draft'));
+      const paneRow = $state(makeFixtureThread('draft'));
 
       prependThread(paneRow);
       expect(getThreads().map((t) => t.id)).toEqual(['draft', 't1']);
       expect(getThreads()[0]).not.toBe(paneRow);
-      expect(getThreads()[0]).toEqual(makeThread('draft'));
+      expect(getThreads()[0]).toEqual(makeFixtureThread('draft'));
 
       // The pane writing to its row does not reach the catalog's copy.
       paneRow.title = 'typed in the pane';
-      expect(getThreads()[0].title).toBe(makeThread('draft').title);
+      expect(getThreads()[0].title).toBe(makeFixtureThread('draft').title);
 
       replaceThread(paneRow);
       expect(getThreads()[0]).not.toBe(paneRow);
@@ -124,19 +120,19 @@ describe('threads store', () => {
       const write = vi.spyOn(replicaSession, 'putReplicaTree').mockResolvedValue('written');
       setBindingMock('ListProjects', async () => []);
       setBindingMock('ListThreadGroups', async () => []);
-      setBindingMock('ListThreads', async () => [makeThread('t1')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('t1')]);
       await loadSidebarCatalogs();
       // The round answered all three catalogs, so the tree is written, with
       // the rows the thread store holds and its cache.
       await vi.waitFor(() => expect(write).toHaveBeenCalled());
       const threads = write.mock.calls[0][1].threads;
-      expect(threads.rows).toEqual([makeThread('t1')]);
+      expect(threads.rows).toEqual([makeFixtureThread('t1')]);
       expect(threads.cache).toBeInstanceOf(WeakMap);
       write.mockRestore();
     });
 
     it('keeps its own list when a caller hands over an array', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('t1'), makeThread('t2')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('t1'), makeFixtureThread('t2')]);
       await loadSidebarCatalogs();
       // Rows the store already holds, in the caller's array.
       const rows = [...getThreads()];
@@ -150,39 +146,39 @@ describe('threads store', () => {
 
       const empty: Thread[] = [];
       replaceAllThreads(empty);
-      empty.push(makeThread('late'));
+      empty.push(makeFixtureThread('late'));
       expect(getThreads()).toEqual([]);
     });
   });
 
   describe('mutations', () => {
     it('prependThread puts new thread at the head', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('b'), makeThread('c')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('b'), makeFixtureThread('c')]);
       await loadSidebarCatalogs();
-      prependThread(makeThread('a'));
+      prependThread(makeFixtureThread('a'));
       expect(getThreads().map((t) => t.id)).toEqual(['a', 'b', 'c']);
     });
 
     // A create's reply is read before its `listed` echo leaves, and a
     // later write's frame can land before the reply too.
     it('prependThreadReply keeps a frame that arrived during the call', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('b')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('b')]);
       await loadSidebarCatalogs();
       const mark = threadRowFrameMark();
-      applyThreadUpdated({ action: 'listed', thread: makeThread('fresh', { title: 'Named meanwhile' }) });
-      const held = prependThreadReply(makeThread('fresh'), mark);
+      applyThreadUpdated({ action: 'listed', thread: makeFixtureThread('fresh', { title: 'Named meanwhile' }) });
+      const held = prependThreadReply(makeFixtureThread('fresh'), mark);
       expect(held.title).toBe('Named meanwhile');
       expect(getThreads().map((t) => [t.id, t.title])).toEqual([['fresh', 'Named meanwhile'], ['b', 'Thread b']]);
       const later = threadRowFrameMark();
-      expect(prependThreadReply(makeThread('fresh', { title: 'Reply' }), later).title).toBe('Reply');
+      expect(prependThreadReply(makeFixtureThread('fresh', { title: 'Reply' }), later).title).toBe('Reply');
     });
 
     it('prependThreadReply applies a ready fork answer over the preparing row a frame set', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('b')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('b')]);
       await loadSidebarCatalogs();
       const mark = threadRowFrameMark();
-      applyThreadUpdated({ action: 'listed', thread: makeThread('fork', { forkPreparing: true }) });
-      const applied = prependThreadReply(makeThread('fork', { sessionRef: 'ready-session' }), mark);
+      applyThreadUpdated({ action: 'listed', thread: makeFixtureThread('fork', { forkPreparing: true }) });
+      const applied = prependThreadReply(makeFixtureThread('fork', { sessionRef: 'ready-session' }), mark);
       expect(applied.forkPreparing ?? false).toBe(false);
       expect(applied.sessionRef).toBe('ready-session');
       expect(getThreads().map((t) => [t.id, t.forkPreparing ?? false])).toEqual([['fork', false], ['b', false]]);
@@ -190,9 +186,9 @@ describe('threads store', () => {
 
     it('removeThread drops the matching id and leaves others', async () => {
       setBindingMock('ListThreads', async () => [
-        makeThread('a'),
-        makeThread('b'),
-        makeThread('c'),
+        makeFixtureThread('a'),
+        makeFixtureThread('b'),
+        makeFixtureThread('c'),
       ]);
       await loadSidebarCatalogs();
       removeThread('b');
@@ -200,7 +196,7 @@ describe('threads store', () => {
     });
 
     it('removeThread on missing id is a no-op', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('a')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('a')]);
       await loadSidebarCatalogs();
       removeThread('missing');
       expect(getThreads().map((t) => t.id)).toEqual(['a']);
@@ -208,8 +204,8 @@ describe('threads store', () => {
 
     it('updateThreadModel replaces only the matching thread model', async () => {
       setBindingMock('ListThreads', async () => [
-        makeThread('a', { model: 'sonnet' }),
-        makeThread('b', { model: 'sonnet' }),
+        makeFixtureThread('a', { model: 'sonnet' }),
+        makeFixtureThread('b', { model: 'sonnet' }),
       ]);
       await loadSidebarCatalogs();
       updateThreadModel('b', 'opus');
@@ -219,9 +215,9 @@ describe('threads store', () => {
     });
 
     it('replaceThread swaps the thread object wholesale', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('a', { title: 'old' })]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('a', { title: 'old' })]);
       await loadSidebarCatalogs();
-      replaceThread(makeThread('a', { title: 'new', model: 'gpt-5' }));
+      replaceThread(makeFixtureThread('a', { title: 'new', model: 'gpt-5' }));
 
       const found = getThreads().find((t) => t.id === 'a');
       expect(found?.title).toBe('new');
@@ -229,15 +225,15 @@ describe('threads store', () => {
     });
 
     it('replaceThread is a no-op when id does not exist', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('a')]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('a')]);
       await loadSidebarCatalogs();
-      replaceThread(makeThread('missing', { title: 'x' }));
+      replaceThread(makeFixtureThread('missing', { title: 'x' }));
       expect(getThreads()).toHaveLength(1);
       expect(getThreads()[0].id).toBe('a');
     });
 
     it('touchThreadActivity bumps the live box and leaves the array signal silent', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('a', { updatedAt: 100 })]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('a', { updatedAt: 100 })]);
       await loadSidebarCatalogs();
       const before = getThreads();
       const rowBefore = before[0];
@@ -257,7 +253,7 @@ describe('threads store', () => {
     });
 
     it('touchThreadActivity ignores stale timestamps and missing threads', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('a', { updatedAt: 500 })]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('a', { updatedAt: 500 })]);
       await loadSidebarCatalogs();
 
       const stale = touchThreadActivity('a', 100);
@@ -271,12 +267,12 @@ describe('threads store', () => {
     });
 
     it('removeThread drops the live-activity box so a recycled id starts clean', async () => {
-      setBindingMock('ListThreads', async () => [makeThread('a', { updatedAt: 100 })]);
+      setBindingMock('ListThreads', async () => [makeFixtureThread('a', { updatedAt: 100 })]);
       await loadSidebarCatalogs();
       touchThreadActivity('a', 900);
       removeThread('a');
 
-      prependThread(makeThread('a', { updatedAt: 200 }));
+      prependThread(makeFixtureThread('a', { updatedAt: 200 }));
       expect(getThreadLiveActivityAt(getThreads()[0])).toBe(200);
     });
   });
@@ -285,7 +281,7 @@ describe('threads store', () => {
 // A thread that stops being an assistant's current thread in the list takes
 // its own state with it, whichever way it left.
 describe('standing agent state on removal', () => {
-  const agent = (promoted: boolean) => makeThread('agent', promoted ? { agentId: 'agent', placement: 'standalone' } : {});
+  const agent = (promoted: boolean) => makeFixtureThread('agent', promoted ? { agentId: 'agent', placement: 'standalone' } : {});
 
   async function settle(): Promise<void> {
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
@@ -314,30 +310,30 @@ describe('standing agent state on removal', () => {
 
   it('is cleared when the agent is deleted (a list without it)', async () => {
     await primeAgentState();
-    setBindingMock('ListThreads', async () => [makeThread('other')]);
+    setBindingMock('ListThreads', async () => [makeFixtureThread('other')]);
     await loadSidebarCatalogs();
     expectCleared();
   });
 
   it("drops the old thread's state across a handoff", async () => {
     await primeAgentState();
-    prependThread(makeThread('agent-next', { agentId: 'agent' }));
-    replaceThread(makeThread('agent', { pastAgentId: 'agent', archived: true }));
+    prependThread(makeFixtureThread('agent-next', { agentId: 'agent' }));
+    replaceThread(makeFixtureThread('agent', { pastAgentId: 'agent', archived: true }));
     removeThread('agent');
     expectCleared();
   });
 
   it('holds one current thread per assistant while a handoff lists the new thread before the old one leaves', async () => {
     await primeAgentState();
-    prependThread(makeThread('agent-next', { agentId: 'agent', createdAt: 5 }));
+    prependThread(makeFixtureThread('agent-next', { agentId: 'agent', createdAt: 5 }));
     const current = getThreads().filter((t) => t.agentId === 'agent');
     expect(current.map((t) => t.id)).toEqual(['agent-next']);
     // The old thread keeps its placement, as the handoff does.
     expect(getThreads().find((t) => t.id === 'agent')).toMatchObject({ agentId: undefined, pastAgentId: 'agent', placement: 'standalone' });
     // Two new rows of one assistant in one write: the newest is current.
     setBindingMock('ListThreads', async () => [
-      makeThread('a', { agentId: 'other', createdAt: 1 }),
-      makeThread('b', { agentId: 'other', createdAt: 2 }),
+      makeFixtureThread('a', { agentId: 'other', createdAt: 1 }),
+      makeFixtureThread('b', { agentId: 'other', createdAt: 2 }),
     ]);
     await loadSidebarCatalogs();
     expect(getThreads().filter((t) => t.agentId === 'other').map((t) => t.id)).toEqual(['b']);
@@ -357,7 +353,7 @@ describe('standing agent state on removal', () => {
   });
 
   it('preserves review scope and row-frame tracking on archive (unlisted) and clears both on delete', () => {
-    const thread = makeThread('t-archive-vs-delete');
+    const thread = makeFixtureThread('t-archive-vs-delete');
     prependThread(thread);
     persistScope(thread.id, 'branch', 'main');
     const mark = threadRowFrameMark();

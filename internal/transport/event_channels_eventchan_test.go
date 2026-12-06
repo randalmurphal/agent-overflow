@@ -4,8 +4,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -109,7 +110,7 @@ func TestEventChannelPolicyCorrespondence(t *testing.T) {
 	constants := eventChannelConstants(t)
 
 	known := make(map[eventchan.Channel]string, len(constants))
-	for _, name := range sortedConstantNames(constants) {
+	for _, name := range slices.Sorted(maps.Keys(constants)) {
 		channel := constants[name]
 		known[channel] = name
 		if _, registered := policyForChannel(string(channel)); !registered {
@@ -124,13 +125,4 @@ func TestEventChannelPolicyCorrespondence(t *testing.T) {
 	if got, want := len(constants), len(channelPolicies); got != want {
 		t.Errorf("internal/eventchan declares %d channels, channelPolicies holds %d rows", got, want)
 	}
-}
-
-func sortedConstantNames(constants map[string]eventchan.Channel) []string {
-	names := make([]string, 0, len(constants))
-	for name := range constants {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }

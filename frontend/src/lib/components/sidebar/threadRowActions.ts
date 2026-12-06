@@ -1,9 +1,7 @@
 import { withForkProgress } from '../../stores/forkPreparation.svelte';
 // Thread-row action handlers.
 //
-// Extracted from ThreadRow.svelte so the component markup + top-level
-// state stays inside the 300-line guideline. It also owns the manual pin
-// actions shared by the row button and context menu.
+// Owns the manual pin actions shared by the row button and context menu.
 //
 // These functions take the minimum they need: the thread id, the thread
 // title / worktree flag where relevant, and a shared `ThreadActionCtx`

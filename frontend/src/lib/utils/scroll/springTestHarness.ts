@@ -50,6 +50,8 @@ export interface Harness {
   /** The model's velocity after the last tick (px per 60Hz frame). */
   velocity(): number;
   setTarget(value: number): void;
+  /** Model live DOM growth not yet reflected in the cached target (seen on `targetScrollTop(true)`). */
+  setUnobservedLiveTarget(value: number | null): void;
   setAttached(attached: boolean): void;
   getTarget(): number;
   setLiveContentActive(active: boolean): void;
@@ -98,6 +100,7 @@ export function makeHarness(
   const quantum = () => opts.quantum ?? (opts.cssGrid || opts.floorGrid ? 1 : opts.quantize ? 1 / dpr() : 1e-8);
   let scrollTop = 0;
   let target = 0;
+  let unobservedLiveTarget: number | null = null;
   let attached = true;
   let liveContentActive = true;
   let selectionActive = false;
@@ -106,11 +109,7 @@ export function makeHarness(
   // nothing, and (mirroring the real chokepoint) each one still stamps
   // the ledger with the unmoved readback.
   let refuseWrites = opts.refuse ?? false;
-  // Faithful mini provenance ledger: writes explain their readback, so
-  // `scrollTopUnexplained` only reports true if a test mutates scrollTop
-  // outside the write path (a simulated browser clamp) — mirroring the
-  // controller's ledger contract.
-  let lastExplainedScrollTop: number | null = null;
+  let clampSeq = 0;
   const writes: { caller: string; value: number }[] = [];
   const refusalEvents: SpringWriteRefusalEvent[] = [];
   const store = (value: number): void => {
@@ -124,7 +123,6 @@ export function makeHarness(
       if (opts.float32) quantized = Math.fround(quantized);
       scrollTop = opts.clampMax === undefined ? quantized : Math.min(quantized, opts.clampMax);
     }
-    lastExplainedScrollTop = scrollTop;
   };
 
   const el = {
@@ -144,8 +142,10 @@ export function makeHarness(
     shouldWriteExact: (t) => scrollTop !== t && !arrival.matches(t),
     writeExact: (caller, t) => {
       writes.push({ caller, value: t });
+      const before = scrollTop;
       store(t);
       arrival.record(t);
+      return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     clear: () => { acceptedTarget = null; },
     invalidateStale: (t) => {
@@ -161,7 +161,13 @@ export function makeHarness(
     isEscaped: () => false,
     selectionActive: () => selectionActive,
     targetScrollTop: (force?: boolean) => {
-      if (force) forcedGeometryReadCount += 1;
+      if (force) {
+        forcedGeometryReadCount += 1;
+        if (unobservedLiveTarget !== null) {
+          target = unobservedLiveTarget;
+          unobservedLiveTarget = null;
+        }
+      }
       return target;
     },
     currentScrollTop: (force?: boolean) => {
@@ -173,18 +179,17 @@ export function makeHarness(
       return opts.clientHeight ?? 0;
     },
     arrival,
-    writeScrollTop: (caller, value) => {
+    writeFollow: (caller, value) => {
       writes.push({ caller, value });
+      const before = scrollTop;
       store(value);
-      return scrollTop;
+      return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     liveContentActive: () => liveContentActive,
     prefersReducedMotion: () => false,
     scrollGrid: () => ({ quantum: quantum(), writeOffset: opts.floorGrid ? quantum() / 2 : 0, readbackError: (opts.readbackPrecision ?? 0) / 2 }),
     forceNextSpringTickTrace: () => {},
-    scrollTopUnexplained: () =>
-      lastExplainedScrollTop !== null
-      && Math.abs(scrollTop - lastExplainedScrollTop) > ARRIVAL_DISTANCE_PX,
+    clampSeq: () => clampSeq,
     reportWriteRefusal: (event) => {
       refusalEvents.push({ ...event });
     },
@@ -201,6 +206,9 @@ export function makeHarness(
     setAttached: (value) => { attached = value; },
     setTarget: (value) => {
       target = value;
+    },
+    setUnobservedLiveTarget: (value) => {
+      unobservedLiveTarget = value;
     },
     getTarget: () => target,
     setLiveContentActive: (active: boolean) => {

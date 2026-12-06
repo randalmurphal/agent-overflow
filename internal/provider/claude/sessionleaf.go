@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -235,7 +236,7 @@ func (t *claudeLeafTracker) stateForColdResume() SessionLeafState {
 
 	return SessionLeafState{
 		CanonicalLeafUUID:         t.canonicalLeafUUID,
-		UnresolvedServerToolUUIDs: sortedServerToolUUIDs(t.unresolvedByUUID),
+		UnresolvedServerToolUUIDs: slices.Sorted(maps.Keys(t.unresolvedByUUID)),
 	}
 }
 
@@ -246,18 +247,6 @@ func (t *claudeLeafTracker) alreadySeenLocked(uuid string) bool {
 
 func (t *claudeLeafTracker) markSeenLocked(uuid string) {
 	t.seenUUIDs[uuid] = struct{}{}
-}
-
-func sortedServerToolUUIDs(refs map[string]map[string]struct{}) []string {
-	if len(refs) == 0 {
-		return nil
-	}
-	uuids := make([]string, 0, len(refs))
-	for uuid := range refs {
-		uuids = append(uuids, uuid)
-	}
-	sort.Strings(uuids)
-	return uuids
 }
 
 // ScanSessionLeaf reconstructs the canonical settled leaf for a Claude

@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import { createCachedComponentLoader } from '../../utils/lazyComponent';
 
   const takeControlPaneLoader = createCachedComponentLoader(
@@ -702,7 +703,7 @@
                     <TakeControlPane paneId={item.paneId} />
                   {:catch err}
                     <div class="flex h-full items-center justify-center text-xs text-error" data-testid="take-control-load-error">
-                      Failed to load terminal: {err instanceof Error ? err.message : String(err)}
+                      Failed to load terminal: {errString(err)}
                     </div>
                   {/await}
                 {/if}

@@ -332,7 +332,7 @@ func readRecordedTurns(db *sql.DB, threadID string, want int) ([]recordedTurn, e
 			order = append(order, item.TurnIndex)
 		}
 		if item.Kind == kindUserText && turn.UserText == "" {
-			turn.UserText = firstNonEmpty(item.Content(), item.Summary)
+			turn.UserText = stringsx.FirstNonEmpty(item.Content(), item.Summary)
 		}
 		turn.Items = append(turn.Items, item)
 	}
@@ -417,13 +417,4 @@ func readPayloadPieces(db *sql.DB, threadID, payloadID string) ([]recordedPiece,
 		return nil, fmt.Errorf("read payload chunks %s of thread %s: %w", payloadID, threadID, err)
 	}
 	return pieces, nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }

@@ -12,6 +12,9 @@
 // animation through the retries, the computer's rows dim only once it has
 // been down the settle time (thirty seconds in the product, shortened
 // here), and the Projects menu names its state.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type Locator, type Page } from '@playwright/test';
 import { test, expect } from './base-test.js';
 import { harnessTiming, launchHarness, type HarnessApp } from '../src/harness.js';
@@ -237,5 +240,79 @@ test('an offline paired computer logs once per outage and a draft pane is never 
     await page.close();
     await remote?.close();
     await home?.close();
+  }
+});
+
+test('an offline paired computer sends ?probe=1 on Retry and reconnects automatically when back online', async ({ page }) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  const root = await mkdtemp(join(tmpdir(), 'ao-attached-recovery-'));
+  const remoteDataDir = join(root, 'remote-state');
+  let home: HarnessApp | undefined;
+  let remote: HarnessApp | undefined;
+  try {
+    home = await launchHarness({ env: harnessTiming({ 'unreachable-settle': '2s' }) });
+    remote = await launchHarness({ dataDir: remoteDataDir });
+    // Persist the remote's bound port so restarting on remoteDataDir returns on the exact same address.
+    const remoteNet = await remote.rpc<Record<string, unknown>>('GetNetworkSettings');
+    await remote.rpc('SetNetworkSettings', { ...remoteNet, listenPort: remote.bootstrap.port });
+
+    let remoteId = '';
+    const pairing = await headlessPairing(remote);
+    try {
+      const attachment = await home.rpc<{ id: string; verificationNumber: string }>('AddBackend', pairing.invite.url);
+      remoteId = attachment.id;
+      await pairing.confirm(attachment.verificationNumber);
+    } finally { pairing.close(); }
+
+    await remote.rpc<SeedResult>('HarnessSeed', { projects: [{
+      name: 'laptop-recovery',
+      repo: {},
+      threads: [{
+        title: 'Recovery conversation',
+        provider: 'claude',
+        turns: [{ userText: 'Ping', items: [{ kind: 'assistant_text', summary: 'Pong.' }] }],
+      }],
+    }] });
+
+    await home.open(page);
+    const laptopRow = page.getByTestId('thread-row').filter({ hasText: 'Recovery conversation' }).first();
+    await expect(laptopRow).toBeVisible();
+    await laptopRow.click();
+    const input = page.getByLabel('Message Input');
+    await expect(input).toBeEnabled();
+
+    // Watch outgoing manifest requests for the carried computer so we can verify
+    // Retry sends ?probe=1 against the real Go proxy.
+    const forcedProbes: string[] = [];
+    page.on('request', (req) => {
+      const url = req.url();
+      if (url.includes(`/bootstrap/${remoteId}.json`) && url.includes('probe=1')) {
+        forcedProbes.push(url);
+      }
+    });
+
+    // Take the paired computer offline; wait for the offline banner and disabled composer.
+    expect(await remote.stop()).toBe(true);
+    const banner = page.getByTestId('transport-status-banner');
+    await expect(banner).toContainText('Offline');
+    await expect(input).toBeDisabled();
+
+    // Clicking Retry while still offline must bypass the cached manifest and send ?probe=1.
+    forcedProbes.length = 0;
+    await banner.getByRole('button', { name: 'Retry' }).click();
+    await expect.poll(() => forcedProbes.length, { message: 'Retry did not issue a ?probe=1 manifest fetch' }).toBeGreaterThanOrEqual(1);
+
+    // Bring the paired computer back on the same dataDir and port: Go's /healthz
+    // prober detects it, emits `reachable`, and the open UI recovers automatically
+    // without another click.
+    remote = await launchHarness({ dataDir: remoteDataDir });
+    await expect(banner).toHaveCount(0, { timeout: 30_000 });
+    await expect(input).toBeEnabled({ timeout: 30_000 });
+  } finally {
+    await page.close();
+    await remote?.close();
+    await home?.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

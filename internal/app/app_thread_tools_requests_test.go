@@ -26,6 +26,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadapp"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
@@ -33,6 +34,7 @@ import (
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 	"agent-overflow/internal/workflowhost"
+
 	"github.com/google/uuid"
 )
 
@@ -1524,13 +1526,15 @@ func TestThreadReplyAnswersOnceAndRefusesASecondAnswer(t *testing.T) {
 func TestThreadLateReplyIsRefusedOnceTheHoldHasRunOut(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.mockClaude(t, "looking into it")
+	release := f.mockClaudeAfterTheAck(t, "looking into it")
+	f.holdCallerTurn(t)
 	ack, err := f.adapter().Spawn(t.Context(), f.callerIdentity(), threadtools.SpawnCall{
 		Prompt: "what did the profiler say?", WaitSeconds: 0, Notify: true,
 	})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
+	release(t, ack)
 	f.awaitRequestState(t, ack.Token, store.ThreadRequestFinished)
 	waitUntil(t, 10*time.Second, func() bool { return f.request(t, ack.Token).DeliveredAt != 0 })
 
@@ -3524,7 +3528,7 @@ func TestAClaimedWakeTheAppStopsBeforeDeliveringIsReleased(t *testing.T) {
 		defer close(passed)
 		f.app.retryUndeliveredThreadWakes(time.Now())
 	}()
-	waitFor(t, "the retry pass to claim the wake", func() bool {
+	waitfor.Until(t, "the retry pass to claim the wake", func() bool {
 		unlock := f.app.threadRequestSettleLock(token)
 		defer unlock()
 		return f.app.threadWakeInFlight(token, false)
@@ -3537,7 +3541,7 @@ func TestAClaimedWakeTheAppStopsBeforeDeliveringIsReleased(t *testing.T) {
 	}
 	// Another pass over the same wake (the app's own sweep) can hold a
 	// claim of its own, released as that pass sees the stop.
-	waitFor(t, "every claim of the stopped wake to be released", func() bool {
+	waitfor.Until(t, "every claim of the stopped wake to be released", func() bool {
 		unlock := f.app.threadRequestSettleLock(token)
 		defer unlock()
 		return !f.app.threadWakeInFlight(token, false)
@@ -3582,7 +3586,7 @@ func TestARetryThatBacksOffForACallBooksNoAttempt(t *testing.T) {
 		defer close(passed)
 		f.app.retryUndeliveredThreadWakes(time.Now())
 	}()
-	waitFor(t, "the retry pass to wait for the settle lock", func() bool {
+	waitfor.Until(t, "the retry pass to wait for the settle lock", func() bool {
 		return f.app.threadRequests.settleLocks.Refs(token) == 2
 	})
 	// The call registers its wait before it reads the answer, which it
@@ -3595,7 +3599,7 @@ func TestARetryThatBacksOffForACallBooksNoAttempt(t *testing.T) {
 		})
 		rendered <- err
 	}()
-	waitFor(t, "the status call to register its wait", func() bool { return f.app.requestWaitActive(token) })
+	waitfor.Until(t, "the status call to register its wait", func() bool { return f.app.requestWaitActive(token) })
 	unlock()
 	select {
 	case <-passed:
@@ -3725,7 +3729,7 @@ func testAReplyDuringAWakesQueueWrite(t *testing.T, tool string, wake func(f *re
 		defer close(delivered)
 		wake(f, token)
 	}()
-	waitFor(t, "the wake to claim its delivery", func() bool {
+	waitfor.Until(t, "the wake to claim its delivery", func() bool {
 		unlock := f.app.threadRequestSettleLock(token)
 		defer unlock()
 		return f.app.threadWakeInFlight(token, false)

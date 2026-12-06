@@ -80,10 +80,19 @@ type Device struct {
 	// every paired device, and uniquely indexed when present, so a channel
 	// resolves to the same row on every boot instead of accumulating one
 	// device per launch.
-	Channel    string `json:"channel,omitempty"`
-	CreatedAt  int64  `json:"createdAt"`
-	LastSeenAt int64  `json:"lastSeenAt,omitempty"`
-	RevokedAt  int64  `json:"revokedAt,omitempty"`
+	Channel string `json:"channel,omitempty"`
+	// StepUpPublicKey, StepUpKeyThumbprint, StepUpKeyLevel, and
+	// StepUpEnrolledAt record an optional hardware-backed EC P-256 step-up
+	// signing key enrolled by a native shell (migration v182). Empty/0 when
+	// unenrolled. Cleared atomically when the device is revoked so restoring
+	// a revoked device never revives an earlier step-up key.
+	StepUpPublicKey     string `json:"stepUpPublicKey,omitempty"`
+	StepUpKeyThumbprint string `json:"stepUpKeyThumbprint,omitempty"`
+	StepUpKeyLevel      string `json:"stepUpKeyLevel,omitempty"`
+	StepUpEnrolledAt    int64  `json:"stepUpEnrolledAt,omitempty"`
+	CreatedAt           int64  `json:"createdAt"`
+	LastSeenAt          int64  `json:"lastSeenAt,omitempty"`
+	RevokedAt           int64  `json:"revokedAt,omitempty"`
 }
 
 // Session binds a device to a user with a scope set for a bounded window.
@@ -204,12 +213,26 @@ const (
 	AuthAuditOutcomeRefused = "refused"
 )
 
-// maxAuthAuditRows bounds the credential log. A refusal writes a row, and
-// a peer that keeps presenting a dead credential would otherwise grow the
-// table without limit; the rate limiter caps the arrival rate and this
-// caps the residue. Ten thousand rows is months of ordinary use (a mint, a
-// refresh, a revocation) and a few hours of a wedged client retrying.
+// maxAuthAuditRows bounds lifecycle and session-attributed audit rows.
 const maxAuthAuditRows = 10000
+
+// maxUnauthRefusalAuditRows bounds unauthenticated refusal rows (refusals
+// with no user, device, or session attribution, excluding real-link
+// pairing-refused entries that carry a link ID in detail) independently of
+// lifecycle and attributed audit rows so unauthenticated probes on any auth
+// route can never displace grants, revocations, or fill the 50-row Access
+// overview.
+const (
+	maxUnauthRefusalAuditRows   = 20
+	unauthRefusalAuditPredicate = `(outcome = 'refused' AND user_id = '' AND device_id = '' AND session_id = '' AND (event != 'pairing-refused' OR detail = ''))`
+)
+
+func isUnauthRefusalAudit(entry AuthAuditEntry) bool {
+	if entry.Outcome != AuthAuditOutcomeRefused || entry.UserID != "" || entry.DeviceID != "" || entry.SessionID != "" {
+		return false
+	}
+	return entry.Event != "pairing-refused" || entry.Detail == ""
+}
 
 // authAuditPruneEvery is how often an append also prunes. Pruning on every
 // insert would put a second statement on every credential event for a
@@ -220,7 +243,8 @@ const authAuditPruneEvery = 64
 const userColumns = `id, display_name, role, created_at, disabled_at`
 
 const deviceColumns = `id, user_id, label, class, platform, key_thumbprint,
-	passkey_credential_id, channel, created_at, last_seen_at, revoked_at, proof_kind`
+	passkey_credential_id, channel, created_at, last_seen_at, revoked_at, proof_kind,
+	step_up_public_key, step_up_key_thumbprint, step_up_key_level, step_up_enrolled_at`
 
 // sessionSelect is the ONE way a session row is read, and the join is
 // load-bearing: a session's liveness is the conjunction of its own row and
@@ -569,6 +593,71 @@ func (s *Store) SetDevicePasskeyCredential(deviceID, credentialID string) error 
 	return requireRowsAffected(result, "store: set device passkey credential")
 }
 
+// SetDeviceStepUpKeyForLiveSession records a device's hardware-backed step-up
+// public key only while the device is unrevoked, non-channel, and the named
+// session is live on that device. Returns false when the device or session is
+// no longer live.
+func (s *Store) SetDeviceStepUpKeyForLiveSession(deviceID, sessionID, publicKeyJWK, thumbprint, level string, now int64) (bool, error) {
+	if strings.TrimSpace(deviceID) == "" || strings.TrimSpace(sessionID) == "" {
+		return false, fmt.Errorf("%w: device and session id", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(publicKeyJWK) == "" || strings.TrimSpace(thumbprint) == "" || strings.TrimSpace(level) == "" {
+		return false, fmt.Errorf("%w: device step-up key metadata", ErrIdentityFieldRequired)
+	}
+	result, err := s.db.Exec(
+		`UPDATE devices
+		    SET step_up_public_key = ?,
+		        step_up_key_thumbprint = ?,
+		        step_up_key_level = ?,
+		        step_up_enrolled_at = ?
+		  WHERE id = ?
+		    AND class = 'phone'
+		    AND revoked_at IS NULL
+		    AND channel = ''
+		    AND COALESCE(key_thumbprint, '') != ?
+		    AND EXISTS (
+		        SELECT 1 FROM sessions s
+		         WHERE s.id = ?
+		           AND s.device_id = devices.id
+		           AND s.activated_at != 0
+		           AND s.revoked_at IS NULL
+		           AND ((s.binding_class = 'loopback-only' AND s.expires_at = 0) OR s.expires_at > ?)
+		    )`,
+		publicKeyJWK, thumbprint, level, now, deviceID, thumbprint, sessionID, now,
+	)
+	if err != nil {
+		return false, fmt.Errorf("store: set device step-up key: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: set device step-up key: rows affected: %w", err)
+	}
+	return rows > 0, nil
+}
+
+// ClearDeviceStepUpKey removes any enrolled hardware step-up key from deviceID
+// and reports whether a key was cleared.
+func (s *Store) ClearDeviceStepUpKey(deviceID string) (bool, error) {
+	result, err := s.db.Exec(
+		`UPDATE devices
+		    SET step_up_public_key = NULL,
+		        step_up_key_thumbprint = NULL,
+		        step_up_key_level = NULL,
+		        step_up_enrolled_at = NULL
+		  WHERE id = ?
+		    AND (step_up_public_key IS NOT NULL OR step_up_key_thumbprint IS NOT NULL OR step_up_key_level IS NOT NULL OR step_up_enrolled_at IS NOT NULL)`,
+		deviceID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("store: clear device step-up key: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: clear device step-up key: rows affected: %w", err)
+	}
+	return rows > 0, nil
+}
+
 // TouchDevice advances last_seen_at, reporting whether it moved. The
 // change predicate keeps a repeat presentation within the same
 // millisecond from writing a page.
@@ -600,6 +689,9 @@ type DeviceRevocation struct {
 	// released in the same transaction (session_end.go): a computer that
 	// lost its access owns nothing here.
 	ReleasedThreads []string
+	// OwnRetired reports whether this revocation also retired an active
+	// own-device membership in the same transaction.
+	OwnRetired bool
 }
 
 // RevokeDevice marks a device revoked, revokes every session it still
@@ -631,8 +723,25 @@ func (s *Store) RevokeDevice(deviceID string, at int64) (DeviceRevocation, error
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	revoked, err := revokeDeviceTx(tx, deviceID, at)
+	if err != nil {
+		return DeviceRevocation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DeviceRevocation{}, fmt.Errorf("store: revoke device: commit: %w", err)
+	}
+	return revoked, nil
+}
+
+func revokeDeviceTx(tx *sql.Tx, deviceID string, at int64) (DeviceRevocation, error) {
 	result, err := tx.Exec(
-		`UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at, deviceID)
+		`UPDATE devices
+		    SET revoked_at = ?,
+		        step_up_public_key = NULL,
+		        step_up_key_thumbprint = NULL,
+		        step_up_key_level = NULL,
+		        step_up_enrolled_at = NULL
+		  WHERE id = ? AND revoked_at IS NULL`, at, deviceID)
 	if err != nil {
 		return DeviceRevocation{}, fmt.Errorf("store: revoke device: %w", err)
 	}
@@ -640,15 +749,28 @@ func (s *Store) RevokeDevice(deviceID string, at int64) (DeviceRevocation, error
 	if err != nil {
 		return DeviceRevocation{}, fmt.Errorf("store: revoke device: rows affected: %w", err)
 	}
+	if moved == 0 {
+		// Sweep any residual step-up key even on a re-revoke so restoring a
+		// revoked device can never revive an old key.
+		if _, err := tx.Exec(
+			`UPDATE devices
+			    SET step_up_public_key = NULL,
+			        step_up_key_thumbprint = NULL,
+			        step_up_key_level = NULL,
+			        step_up_enrolled_at = NULL
+			  WHERE id = ?
+			    AND (step_up_public_key IS NOT NULL OR step_up_key_thumbprint IS NOT NULL OR step_up_key_level IS NOT NULL OR step_up_enrolled_at IS NOT NULL)`,
+			deviceID,
+		); err != nil {
+			return DeviceRevocation{}, fmt.Errorf("store: revoke device clear step-up key: %w", err)
+		}
+	}
 
 	// The device itself is checked whether or not a session moved, so a
 	// re-revoke also releases a link a previous one left.
 	sessionIDs, released, err := endSessionsTx(tx, revokeSessions, at, []string{deviceID}, `device_id = ?`, deviceID)
 	if err != nil {
 		return DeviceRevocation{}, fmt.Errorf("store: revoke device: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return DeviceRevocation{}, fmt.Errorf("store: revoke device: commit: %w", err)
 	}
 	return DeviceRevocation{DeviceMoved: moved > 0, SessionIDs: sessionIDs, ReleasedThreads: released}, nil
 }
@@ -720,11 +842,13 @@ func (s *Store) DeleteDevice(deviceID string) (deleted bool, released []string, 
 func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
 	var device Device
 	var thumbprint, passkey sql.NullString
-	var revokedAt sql.NullInt64
+	var stepUpKey, stepUpThumb, stepUpLevel sql.NullString
+	var revokedAt, stepUpEnrolledAt sql.NullInt64
 	if err := sc.Scan(
 		&device.ID, &device.UserID, &device.Label, &device.Class, &device.Platform,
 		&thumbprint, &passkey, &device.Channel, &device.CreatedAt, &device.LastSeenAt,
 		&revokedAt, &device.ProofKind,
+		&stepUpKey, &stepUpThumb, &stepUpLevel, &stepUpEnrolledAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Device{}, err
@@ -734,6 +858,10 @@ func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
 	device.KeyThumbprint = thumbprint.String
 	device.PasskeyCredentialID = passkey.String
 	device.RevokedAt = revokedAt.Int64
+	device.StepUpPublicKey = stepUpKey.String
+	device.StepUpKeyThumbprint = stepUpThumb.String
+	device.StepUpKeyLevel = stepUpLevel.String
+	device.StepUpEnrolledAt = stepUpEnrolledAt.Int64
 	return device, nil
 }
 
@@ -951,6 +1079,11 @@ func (s *Store) AppendAuthAudit(entry AuthAuditEntry) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("store: append auth audit: last insert id: %w", err)
 	}
+	if isUnauthRefusalAudit(entry) {
+		if err := s.pruneUnauthRefusalAudit(); err != nil {
+			return id, err
+		}
+	}
 	if id%authAuditPruneEvery == 0 {
 		if err := s.pruneAuthAudit(); err != nil {
 			return id, err
@@ -959,14 +1092,40 @@ func (s *Store) AppendAuthAudit(entry AuthAuditEntry) (int64, error) {
 	return id, nil
 }
 
-// pruneAuthAudit drops the oldest rows past maxAuthAuditRows. Keyed on the
-// AUTOINCREMENT id rather than a timestamp because id order is insert
-// order regardless of what any clock did, and a backwards clock jump must
-// not decide which history survives.
-func (s *Store) pruneAuthAudit() error {
+// pruneUnauthRefusalAudit keeps at most maxUnauthRefusalAuditRows newest
+// unauthenticated refusal entries so unauthenticated traffic on any auth
+// ingress never displaces lifecycle events or crowds out the Access overview.
+func (s *Store) pruneUnauthRefusalAudit() error {
 	if _, err := s.db.Exec(
 		`DELETE FROM auth_audit
-		 WHERE id <= (SELECT MAX(id) FROM auth_audit) - ?`, maxAuthAuditRows,
+		 WHERE ` + unauthRefusalAuditPredicate + `
+		   AND id NOT IN (
+		     SELECT id FROM auth_audit
+		     WHERE ` + unauthRefusalAuditPredicate + `
+		     ORDER BY id DESC LIMIT ` + strconv.Itoa(maxUnauthRefusalAuditRows) + `
+		   )`,
+	); err != nil {
+		return fmt.Errorf("store: prune unauth refusal audit: %w", err)
+	}
+	return nil
+}
+
+// pruneAuthAudit drops the oldest lifecycle/attributed rows past
+// maxAuthAuditRows by actual surviving row count (never MAX(id) arithmetic,
+// which unauthenticated refusal inserts would advance) and also enforces the
+// independent unauthenticated-refusal cap.
+func (s *Store) pruneAuthAudit() error {
+	if err := s.pruneUnauthRefusalAudit(); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(
+		`DELETE FROM auth_audit
+		 WHERE NOT ` + unauthRefusalAuditPredicate + `
+		   AND id NOT IN (
+		     SELECT id FROM auth_audit
+		     WHERE NOT ` + unauthRefusalAuditPredicate + `
+		     ORDER BY id DESC LIMIT ` + strconv.Itoa(maxAuthAuditRows) + `
+		   )`,
 	); err != nil {
 		return fmt.Errorf("store: prune auth audit: %w", err)
 	}

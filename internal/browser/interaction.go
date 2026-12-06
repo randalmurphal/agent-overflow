@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -177,7 +178,9 @@ func (m *Manager) Clipboard(ctx context.Context, access Access, opts ClipboardOp
 func cloneClipboard(items []ClipboardItem) []ClipboardItem {
 	encoded, _ := json.Marshal(items)
 	var cloned []ClipboardItem
-	_ = json.Unmarshal(encoded, &cloned)
+	if err := json.Unmarshal(encoded, &cloned); err != nil {
+		slog.Warn("internal/browser: decode interaction JSON", "error", err)
+	}
 	return cloned
 }
 

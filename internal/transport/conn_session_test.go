@@ -50,7 +50,7 @@ func TestSessionRefusalClosesOnNextRPC(t *testing.T) {
 			if dead.Load() {
 				return SessionStatus{Refusal: "expired_session"}
 			}
-			return SessionStatus{}
+			return SessionStatus{LocalChannel: true}
 		}
 	})
 	conn := dialSessionTest(t, f)
@@ -90,7 +90,7 @@ func TestSessionDeadlineRechecksRenewalAndClosesWithoutPolling(t *testing.T) {
 				default:
 				}
 			}
-			return SessionStatus{Deadline: until}
+			return SessionStatus{Deadline: until, LocalChannel: true}
 		}
 	})
 	conn := dialSessionTest(t, f)
@@ -133,7 +133,7 @@ func TestMethodProofRefusalOnlyClosesAnEndedSession(t *testing.T) {
 					if dead.Load() {
 						return SessionStatus{Refusal: "revoked_session"}
 					}
-					return SessionStatus{}
+					return SessionStatus{LocalChannel: true}
 				}
 				_, err := cfg.Dispatcher.Register(&sessionProofStub{attempt: func() {
 					dead.Store(endDuringCall)

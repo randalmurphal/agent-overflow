@@ -15,10 +15,6 @@ const release = vi.hoisted(() => vi.fn());
 const acquired = vi.hoisted(() => ({ value: Promise.resolve({}) as Promise<unknown> }));
 const original = vi.hoisted(() => vi.fn(async () => new Blob(['full'], { type: 'image/png' })));
 
-vi.mock('../native/platform', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native/platform')>()),
-  isNativeShell: () => nativeShell.value,
-}));
 vi.mock('../transport/pageHost', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/pageHost')>()),
   isWebviewHosted: () => webviewHosted.value,
@@ -192,4 +188,17 @@ describe('activating a forge attachment', () => {
     expect(toastErrors).toEqual([expect.any(Error)]);
     expect(release).toHaveBeenCalledTimes(1);
   });
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => nativeShell.value,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

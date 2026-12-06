@@ -222,19 +222,109 @@ describe('scopes', () => {
     expect(isScope('quantum:entangle')).toBe(false);
   });
 
-  it('re-resolves when pairing completes, without being asked twice', async () => {
+  it('re-resolves immediately when a paired session is saved or cleared', async () => {
     setPageGrantsFromBootstrap(true);
     expect(hasScope('threads:autonomy', '')).toBe(false);
 
-    // redeemPairing stores the credential; the re-resolve is what
-    // wsClient.redialAfterPairing() drives when the flow finishes.
+    // Saving a paired session publishes its grants right away without
+    // requiring a separate refreshGrantedScopes call.
     const fetcher = vi.fn(async () =>
       grantResponse(['threads:read', 'threads:autonomy'])) as unknown as typeof fetch;
     await redeemPairing(PAYLOAD, 'a phone', fetcher);
-    expect(hasScope('threads:autonomy', '')).toBe(false);
-
-    refreshGrantedScopes();
     expect(hasScope('threads:autonomy', '')).toBe(true);
+
+    // Clearing the session drops those grants immediately as well.
+    clearPairedSession();
+    expect(hasScope('threads:autonomy', '')).toBe(false);
+    expect(grantedScopes().source).toBe('unpaired');
+  });
+
+  it('publishes paired session changes for a non-home backend without touching home', async () => {
+    setPageGrantsFromBootstrap(false);
+    expect(grantedScopes().source).toBe('local-page');
+    expect(grantedScopes('remote-b').source).toBe('unknown');
+
+    const fetcher = vi.fn(async () =>
+      grantResponse(['threads:read', 'files:read'])) as unknown as typeof fetch;
+    await redeemPairing(PAYLOAD, 'a phone', fetcher, 'remote-b');
+    expect(grantedScopes('remote-b').source).toBe('paired-session');
+    expect(hasScope('files:read', 'remote-b')).toBe(true);
+    expect(hasScope('threads:operate', 'remote-b')).toBe(false);
+    expect(grantedScopes().source).toBe('local-page');
+
+    clearPairedSession('remote-b');
+    expect(grantedScopes('remote-b').source).toBe('unknown');
+    expect(hasScope('files:read', 'remote-b')).toBe(false);
+    expect(grantedScopes().source).toBe('local-page');
+  });
+
+  it('drops back to unknown when a pre-bootstrap paired session is cleared', async () => {
+    let source = '';
+    const dispose = $effect.root(() => {
+      $effect(() => {
+        source = grantedScopes().source;
+      });
+    });
+    flushSync();
+    expect(source).toBe('unknown');
+
+    const fetcher = vi.fn(async () => grantResponse(['threads:read'])) as unknown as typeof fetch;
+    await redeemPairing(PAYLOAD, 'a phone', fetcher);
+    flushSync();
+    expect(source).toBe('paired-session');
+
+    clearPairedSession();
+    flushSync();
+    expect(source).toBe('unknown');
+    dispose();
+  });
+
+  it('synchronizes paired grant snapshots across sibling tabs via storage events', () => {
+    setPageGrantsFromBootstrap(true);
+    expect(grantedScopes().source).toBe('unpaired');
+    expect(grantedScopes('remote-b').source).toBe('unknown');
+
+    // Simulate another tab writing paired sessions for HOME and remote-b.
+    const homeSession = JSON.stringify({
+      sessionId: 'sess-home',
+      credential: 'cred-home',
+      expiresAtMs: Date.now() + 60_000,
+      scopes: ['threads:read', 'git:operate'],
+    });
+    const remoteSession = JSON.stringify({
+      sessionId: 'sess-remote',
+      credential: 'cred-remote',
+      expiresAtMs: Date.now() + 60_000,
+      scopes: ['files:read'],
+    });
+    localStorage.setItem('agent-overflow:deviceSession', homeSession);
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'agent-overflow:deviceSession',
+      newValue: homeSession,
+      storageArea: window.localStorage,
+    }));
+    expect(grantedScopes().source).toBe('paired-session');
+    expect(hasScope('git:operate', '')).toBe(true);
+
+    localStorage.setItem('agent-overflow:deviceSession:remote-b', remoteSession);
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'agent-overflow:deviceSession:remote-b',
+      newValue: remoteSession,
+      storageArea: window.localStorage,
+    }));
+    expect(grantedScopes('remote-b').source).toBe('paired-session');
+    expect(hasScope('files:read', 'remote-b')).toBe(true);
+
+    // Simulate another tab clearing localStorage globally (key === null).
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: null,
+      storageArea: window.localStorage,
+    }));
+    expect(grantedScopes().source).toBe('unpaired');
+    expect(hasScope('git:operate', '')).toBe(false);
+    expect(grantedScopes('remote-b').source).toBe('unknown');
+    expect(hasScope('files:read', 'remote-b')).toBe(false);
   });
 
   it('survives a reconnect the way the hello snapshot does', async () => {

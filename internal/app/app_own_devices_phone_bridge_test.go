@@ -83,7 +83,7 @@ func TestOwnDevicePhoneBridgesTwoPreviouslySeparateHosts(t *testing.T) {
 		t.Run(mutation.name, func(t *testing.T) {
 			changed := payload
 			mutation.change(&changed)
-			raw, err := (identity.PairingPayload{Version: changed.Version, Purpose: changed.Purpose, BackendID: changed.BackendID, Endpoint: changed.Endpoint, Token: changed.Token, CertFingerprint: changed.CertFingerprint}).Encode()
+			raw, err := (identity.PairingPayload{Version: changed.Version, Purpose: identity.PairingPurpose(changed.Purpose), BackendID: changed.BackendID, Endpoint: changed.Endpoint, Token: changed.Token, CertFingerprint: changed.CertFingerprint}).Encode()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +146,7 @@ func TestOwnIntroductionSelectsReachableRouteBeforeRedemption(t *testing.T) {
 	// other trusted route reaches the same real server and pinned certificate.
 	unavailable := available
 	unavailable.Endpoint = "https://127.0.0.1:1"
-	encoded, err := (identity.PairingPayload{Version: link.Version, Purpose: link.Purpose, BackendID: link.BackendID, Endpoint: unavailable.Endpoint, Token: link.Token, CertFingerprint: link.CertFingerprint}).Encode()
+	encoded, err := (identity.PairingPayload{Version: link.Version, Purpose: identity.PairingPurpose(link.Purpose), BackendID: link.BackendID, Endpoint: unavailable.Endpoint, Token: link.Token, CertFingerprint: link.CertFingerprint}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}

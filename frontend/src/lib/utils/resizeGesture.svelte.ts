@@ -1,3 +1,4 @@
+import { clamp } from './math';
 export type ResizeAxis = 'x' | 'y';
 
 export interface ResizeGestureOptions {
@@ -34,9 +35,6 @@ export function createResizeGesture(readOptions: () => ResizeGestureOptions) {
   let liveFrame: number | null = null;
   let liveEmittedSize = 0;
 
-  function clamp(value: number, min: number, max: number): number {
-    return Math.max(min, Math.min(max, value));
-  }
 
   function onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;

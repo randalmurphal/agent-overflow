@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -235,7 +236,7 @@ func TestHeadlessProfileDisposeReapsALaunchInFlight(t *testing.T) {
 	binary := filepath.Join(dir, "chromium")
 	pidFile := filepath.Join(dir, "pid")
 	script := "#!/bin/sh\n" +
-		"echo $$ > " + shellQuote(pidFile) + "\n" +
+		"echo $$ > " + stringsx.ShellQuote(pidFile) + "\n" +
 		"exec sleep 300\n"
 	mockexec.Write(t, binary, script)
 	engine := newTestHeadlessEngine(t, binary)

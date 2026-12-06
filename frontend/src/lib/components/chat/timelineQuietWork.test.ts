@@ -216,6 +216,28 @@ describe('createTimelineQuietWork', () => {
     expect(q.runs).toBe(0);
   });
 
+  it("holds 'quiet' passes while readerScrollActive() is true and resumes once reader scrolling settles", async () => {
+    let readerScrolling = true;
+    const a = pass('a', 'always');
+    const q = pass('q', 'quiet');
+    const work = createTimelineQuietWork({
+      isTest: false,
+      autoScrollInFlight: () => false,
+      readerScrollActive: () => readerScrolling,
+      passes: [a, q],
+    });
+
+    work.schedule();
+    await drainTick();
+    expect(a.runs).toBe(1);
+    expect(q.runs).toBe(0);
+
+    readerScrolling = false;
+    await vi.advanceTimersByTimeAsync(QUIET_WORK_RECHECK_MS);
+    await drainTick();
+    expect(q.runs).toBe(1);
+  });
+
   it('re-checks a blocked quiet pass on its own timer once the glide dies', async () => {
     // The gap this exists for: the spring sentinel outlives the last
     // scroll write, so the synthesized scrollend fires while

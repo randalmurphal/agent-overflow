@@ -1,3 +1,4 @@
+import { clamp } from '../math';
 // The virtualizer engine reducer: data-length changes, row measurements,
 // viewport resizes, and scroll positions in → mount window + totalSize +
 // at most one compensation observation out (plan §2 "The engine ↔
@@ -12,7 +13,6 @@
 // machine, which arbitrates what the engine reports.
 
 import {
-  clamp,
   findIndex,
   getItemOffset as storeItemOffset,
   getItemSize as storeItemSize,
@@ -91,6 +91,11 @@ export interface VirtualEngine {
    * stale entry. */
   applyKeyedReorder(prevIndexByNewIndex: readonly number[]): EngineUpdate | null;
 
+  /** Keyed boundary row index held across a head-splice measurement cascade. */
+  getAnchorBoundary(): number | null;
+  /** Clear the head-splice measurement boundary (on scroll, takeover, or settled window). */
+  clearAnchorBoundary(): void;
+
   getWindow(): ItemsRange;
   getTotalSize(): number;
   getViewportSize(): number;
@@ -160,6 +165,11 @@ export function createEngine(options: EngineOptions): VirtualEngine {
   // input, the window stays anchored to the TAIL — bottom-anchored mount
   // seeding, so above-viewport estimate error cannot move the landing.
   let hasScrollInput = false;
+  // Retained reading-row index held across a head-splice measurement cascade.
+  // Any row strictly before this index (including a newly prepended row
+  // straddling a leading header offset) sits above the retained reading row
+  // and must compensate when it measures.
+  let anchorBoundaryIndex: number | null = null;
 
   function currentWindow(atOffset = scrollOffset): ItemsRange {
     if (options.renderAll) return fullWindow(store);
@@ -246,7 +256,10 @@ export function createEngine(options: EngineOptions): VirtualEngine {
         const top = storeItemOffset(store, index);
         const oldSize = storeItemSize(store, index);
         const rowDelta = size - oldSize;
-        if (top + oldSize <= scrollOffset) {
+        if (
+          top + oldSize <= scrollOffset
+          || (anchorBoundaryIndex !== null && index < anchorBoundaryIndex)
+        ) {
           delta += rowDelta;
         } else if (measureStraddleShift && rowDelta !== 0 && top < scrollOffset) {
           // rowDelta !== 0 skips a first measurement that landed exactly on
@@ -304,6 +317,14 @@ export function createEngine(options: EngineOptions): VirtualEngine {
 
       if (!remapSizes(store, prevIndexByNewIndex)) return null;
 
+      if (anchorBoundaryIndex !== null) {
+        const mapped =
+          anchorBoundaryIndex >= 0 && anchorBoundaryIndex < oldLength
+            ? newIndexByOldIndex[anchorBoundaryIndex]
+            : -1;
+        anchorBoundaryIndex = mapped >= 0 && mapped < store.length ? mapped : null;
+      }
+
       const delta =
         survivorOldIndex >= 0
           ? storeItemOffset(store, newIndexByOldIndex[survivorOldIndex]) - survivorOldTop
@@ -319,17 +340,32 @@ export function createEngine(options: EngineOptions): VirtualEngine {
 
       let compensation: EngineCompensation | undefined;
       if (headSplice !== 0) {
+        if (headSplice > 0 && hasScrollInput && store.length > 0 && anchorBoundaryIndex === null) {
+          anchorBoundaryIndex = findIndex(store, scrollOffset);
+        }
         // No estimate remap needed here: priors resolve per-row against
         // live data (a content signature, not a position — see
         // utils/virtual/priors.ts), so `estimate.at()` already reads
         // correctly against post-splice indices without help.
         const delta = spliceHead(store, headSplice);
+        if (anchorBoundaryIndex !== null) {
+          const shifted = anchorBoundaryIndex + headSplice;
+          anchorBoundaryIndex = shifted >= 0 && shifted < store.length ? shifted : null;
+        }
         compensation = compensationFor('head-splice', delta);
       }
       if (count !== store.length) {
         updateLength(store, count);
+        if (anchorBoundaryIndex !== null && anchorBoundaryIndex >= store.length) {
+          anchorBoundaryIndex = null;
+        }
       }
       return refresh(compensation, true);
+    },
+
+    getAnchorBoundary: () => anchorBoundaryIndex,
+    clearAnchorBoundary: () => {
+      anchorBoundaryIndex = null;
     },
 
     getWindow: () => window,

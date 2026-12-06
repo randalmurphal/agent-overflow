@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/stringsx"
 )
 
 type Request struct {
@@ -37,12 +38,11 @@ func validate(request Request) error {
 	}
 	return nil
 }
-func quote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 func Arguments(request Request, action string) ([]string, error) {
 	if err := validate(request); err != nil {
 		return nil, err
 	}
-	command := quote(request.Binary)
+	command := stringsx.ShellQuote(request.Binary)
 	switch action {
 	case "pair":
 		command += " pair --json --class desktop --wait 30s"

@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"agent-overflow/internal/testutil/waitfor"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -52,17 +53,6 @@ func writeRecording(t *testing.T, lines []string) string {
 	return path
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timeout waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func TestReplayerPlaysInOrderWithTiming(t *testing.T) {
 	sink := &replaySink{}
 	r := NewReplayer(sink.emit, sink.progress)
@@ -76,7 +66,7 @@ func TestReplayerPlaysInOrderWithTiming(t *testing.T) {
 	if _, err := r.Start(path, ReplayOptions{MaxGapMs: 50}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	waitFor(t, "replay done", func() bool { return r.Status().State == "done" })
+	waitfor.Until(t, "replay done", func() bool { return r.Status().State == "done" })
 
 	// The absurd third-event gap must have been capped at MaxGapMs.
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -117,11 +107,11 @@ func TestReplayerPauseResumeStep(t *testing.T) {
 	if _, err := r.Step(); err != nil {
 		t.Fatalf("Step: %v", err)
 	}
-	waitFor(t, "first stepped event", func() bool { return sink.eventCount() == 1 })
+	waitfor.Until(t, "first stepped event", func() bool { return sink.eventCount() == 1 })
 	if _, err := r.Step(); err != nil {
 		t.Fatalf("Step 2: %v", err)
 	}
-	waitFor(t, "second stepped event", func() bool { return sink.eventCount() == 2 })
+	waitfor.Until(t, "second stepped event", func() bool { return sink.eventCount() == 2 })
 	time.Sleep(50 * time.Millisecond)
 	if n := sink.eventCount(); n != 2 {
 		t.Fatalf("steps leaked: %d events after 2 steps", n)
@@ -129,7 +119,7 @@ func TestReplayerPauseResumeStep(t *testing.T) {
 
 	// Resume plays out the rest.
 	r.Resume()
-	waitFor(t, "replay done", func() bool { return r.Status().State == "done" })
+	waitfor.Until(t, "replay done", func() bool { return r.Status().State == "done" })
 	if n := sink.eventCount(); n != 5 {
 		t.Fatalf("events after resume = %d, want 5", n)
 	}
@@ -146,13 +136,13 @@ func TestReplayerStop(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	r.Stop()
-	waitFor(t, "stopped", func() bool { return r.Status().State == "stopped" })
+	waitfor.Until(t, "stopped", func() bool { return r.Status().State == "stopped" })
 
 	// A stopped replayer accepts a fresh run.
 	if _, err := r.Start(path, ReplayOptions{}); err != nil {
 		t.Fatalf("restart after stop: %v", err)
 	}
-	waitFor(t, "second run done", func() bool { return r.Status().State == "done" })
+	waitfor.Until(t, "second run done", func() bool { return r.Status().State == "done" })
 }
 
 // TestReplayerStopIsSynchronous: Stop must not return while the run
@@ -168,7 +158,7 @@ func TestReplayerStopIsSynchronous(t *testing.T) {
 	if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	waitFor(t, "first event", func() bool { return sink.eventCount() == 1 })
+	waitfor.Until(t, "first event", func() bool { return sink.eventCount() == 1 })
 
 	st := r.Stop()
 	if st.State != "stopped" {
@@ -208,7 +198,7 @@ func TestReplayerThreadFilterAndBadInput(t *testing.T) {
 	if _, err := r.Start(path, ReplayOptions{ThreadFilter: "t2"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	waitFor(t, "done", func() bool { return r.Status().State == "done" })
+	waitfor.Until(t, "done", func() bool { return r.Status().State == "done" })
 	sink.mu.Lock()
 	if len(sink.events) != 1 || sink.events[0].data != `{"n":2}` {
 		t.Fatalf("filtered events = %+v", sink.events)
@@ -236,7 +226,7 @@ func TestReplayerThreadFilterAndBadInput(t *testing.T) {
 	if _, err := r.Start(truncated, ReplayOptions{}); err != nil {
 		t.Fatalf("Start rejected a recording with only a truncated tail: %v", err)
 	}
-	waitFor(t, "truncated-tail done", func() bool { return r.Status().State == "done" })
+	waitfor.Until(t, "truncated-tail done", func() bool { return r.Status().State == "done" })
 
 	corruptTail := writeRecording(t, []string{
 		`{"ts":1,"threadId":"t1","kind":"e"}`,
@@ -265,7 +255,7 @@ func TestReplayerPauseDuringGapHoldsEmission(t *testing.T) {
 	if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	waitFor(t, "first event", func() bool { return sink.eventCount() == 1 })
+	waitfor.Until(t, "first event", func() bool { return sink.eventCount() == 1 })
 	r.Pause() // lands inside the 600ms gap before event 2
 
 	time.Sleep(800 * time.Millisecond) // well past the recorded gap
@@ -274,7 +264,7 @@ func TestReplayerPauseDuringGapHoldsEmission(t *testing.T) {
 	}
 
 	r.Resume()
-	waitFor(t, "done after resume", func() bool { return r.Status().State == "done" })
+	waitfor.Until(t, "done after resume", func() bool { return r.Status().State == "done" })
 	if n := sink.eventCount(); n != 2 {
 		t.Fatalf("events after resume = %d, want 2", n)
 	}
@@ -293,14 +283,14 @@ func TestReplayerStepSkipsGapWhilePaused(t *testing.T) {
 	if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	waitFor(t, "first event", func() bool { return sink.eventCount() == 1 })
+	waitfor.Until(t, "first event", func() bool { return sink.eventCount() == 1 })
 	r.Pause()
 	if _, err := r.Step(); err != nil {
 		t.Fatalf("Step: %v", err)
 	}
-	// waitFor's 5s deadline is the assertion: without gap-skipping the
+	// The 5s deadline is the assertion: without gap-skipping the
 	// second event sits behind the 60s gap.
-	waitFor(t, "stepped event skipped the gap", func() bool { return sink.eventCount() == 2 })
+	waitfor.Within(t, 5*time.Second, "stepped event skipped the gap", func() bool { return sink.eventCount() == 2 })
 }
 
 // blockingSink gates emit() so tests can hold the run goroutine inside
@@ -332,7 +322,7 @@ func TestReplayerStepRefusesWhenTicketPending(t *testing.T) {
 	// The run goroutine consumed ticket 1 and is now blocked inside
 	// emit(event 1) — it cannot consume another ticket. The second
 	// step queues; the third must be refused, not silently coalesced.
-	waitFor(t, "run goroutine blocked in emit", func() bool {
+	waitfor.Until(t, "run goroutine blocked in emit", func() bool {
 		if _, err := r.Step(); err != nil {
 			return false // ticket 1 not consumed yet; try again
 		}
@@ -344,7 +334,7 @@ func TestReplayerStepRefusesWhenTicketPending(t *testing.T) {
 	// Release everything and let the two owed steps drain.
 	sink.gate <- struct{}{}
 	sink.gate <- struct{}{}
-	waitFor(t, "two stepped events", func() bool { return sink.eventCount() == 2 })
+	waitfor.Until(t, "two stepped events", func() bool { return sink.eventCount() == 2 })
 	r.Stop()
-	waitFor(t, "stopped", func() bool { return r.Status().State == "stopped" })
+	waitfor.Until(t, "stopped", func() bool { return r.Status().State == "stopped" })
 }

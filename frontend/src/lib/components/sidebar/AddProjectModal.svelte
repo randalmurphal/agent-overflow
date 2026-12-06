@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   // AddProjectModal = Modal shell + DirectoryBrowser + Cancel/Add buttons.
   //
   // The modal commits whatever path DirectoryBrowser most-recently reported
@@ -115,7 +116,7 @@
       onClose();
     } catch (err) {
       if (generation !== dialogGeneration || !open) return;
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errString(err);
       if (/already/i.test(message)) {
         // Map the ErrProjectPathInUse signal to a soft warning. Surface
         // which existing project matches so the parent can focus it.

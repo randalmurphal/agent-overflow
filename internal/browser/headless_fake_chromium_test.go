@@ -18,6 +18,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -144,16 +145,14 @@ func writeAnnouncingFakeChromium(t *testing.T, name string, announce func(call f
 	browser.calls, browser.send, browser.hangUp = endpoint.calls, endpoint.send, endpoint.hangUp
 	wsURL := endpoint.wsURL
 	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"$@\" > " + shellQuote(browser.argvFile) + "\n" +
-		"printf '%s' \"$BREAKPAD_DUMP_LOCATION\" > " + shellQuote(browser.crashDirFile) + "\n" +
-		"echo $$ > " + shellQuote(browser.pidFile) + "\n" +
+		"printf '%s\\n' \"$@\" > " + stringsx.ShellQuote(browser.argvFile) + "\n" +
+		"printf '%s' \"$BREAKPAD_DUMP_LOCATION\" > " + stringsx.ShellQuote(browser.crashDirFile) + "\n" +
+		"echo $$ > " + stringsx.ShellQuote(browser.pidFile) + "\n" +
 		"echo \"DevTools listening on " + wsURL + "/devtools/browser/$$\" >&2\n" +
 		"exec sleep 300\n"
 	mockexec.Write(t, browser.path, script)
 	return browser
 }
-
-func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'" }
 
 // argv is what the last launch of this script was given.
 func (c *fakeChromium) argv(t *testing.T) []string {

@@ -2,6 +2,7 @@ package replay
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -225,5 +226,31 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("mode %s = %o, want %o", path, got, want)
+	}
+}
+
+func TestRotateReportsBackupPermissionFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.jsonl")
+	w, err := NewWriter(path, WriterConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close writer: %v", err)
+		}
+	}()
+	failure := errors.New("chmod failed")
+	err = w.rotate(func(name string) error {
+		if name == path+".1" {
+			return failure
+		}
+		return chmodSensitiveFile(name)
+	})
+	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "repair backup permissions") {
+		t.Fatalf("rotate error = %v", err)
+	}
+	if err := w.Write(Record{}); err != nil {
+		t.Fatal(err)
 	}
 }

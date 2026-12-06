@@ -172,21 +172,19 @@
   const getKey = (row: LogRow) => row.key;
 
   let scrollEl: HTMLElement | undefined = $state();
-  let contentEl: HTMLDivElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
 
   const stick = createUseStickToBottomController({
     externalContentGeometry: true,
-    onScrollTopWritten: (top) => listRef?.noteScrollTopWritten(top),
+    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
   });
 
   // The scroller exists only while there are rows, so unlike chat's it
   // comes and goes: each detaches the controller on its way out.
   $effect(() => {
     const scroll = scrollEl;
-    const content = contentEl;
-    if (!scroll || !content) return;
-    stick.attach(scroll, content);
+    if (!scroll) return;
+    stick.attach(scroll);
     return () => stick.detach();
   });
   // After the attach effect: the subscription replays the virtualizer's
@@ -457,15 +455,12 @@
     >
       <LongListVirtualizer
         bind:this={listRef}
-        bind:renderPlane={contentEl}
         data={rows}
         {getKey}
         scrollRef={scrollEl}
         {estimate}
         renderAll={IS_TEST}
-        applyScrollTarget={stick.applyScrollTarget}
-        onCompensation={stick.applyEngineCompensation}
-        trackReadingAnchor={() => !stick.isAtBottom || stick.escapedFromLock}
+        scrollHost={stick.virtualizerHost}
       >
         {#snippet children(row: LogRow)}
           {#if row.kind === 'section'}

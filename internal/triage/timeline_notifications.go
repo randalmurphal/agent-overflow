@@ -3,6 +3,7 @@ package triage
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"agent-overflow/internal/provider"
@@ -178,7 +179,9 @@ func (r *Router) handleTimelineNotification(evt provider.ProviderEvent) error {
 	isPermissionNotice := isPermissionNoticeKind(meta.Kind)
 	if isPermissionNotice {
 		if len(evt.Meta) > 0 {
-			_ = json.Unmarshal(evt.Meta, &notice)
+			if err := json.Unmarshal(evt.Meta, &notice); err != nil {
+				slog.Warn("internal/triage: decode timeline_notifications JSON", "error", err)
+			}
 		}
 		if summary == "" {
 			summary = permissionNoticeSummaryFallback(notice)
@@ -295,7 +298,9 @@ func decodeTimelineNotificationMeta(raw json.RawMessage) timelineNotificationMet
 		return timelineNotificationMeta{}
 	}
 	var decoded timelineNotificationMeta
-	_ = json.Unmarshal(raw, &decoded)
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		slog.Warn("internal/triage: decode timeline_notifications JSON", "error", err)
+	}
 	return decoded
 }
 

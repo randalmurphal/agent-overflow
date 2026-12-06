@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/ownedtemp"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // holdReport is what the hold probe writes to holdReportName in the
@@ -129,7 +130,7 @@ func testGrandchildKeepsTheRun(t *testing.T, binary string, ram bool, intermedia
 		data, _ := os.ReadFile(output.Name())
 		t.Fatalf("intermediate: %v\n%s", errors.Join(runErr, release()), data)
 	}
-	waitFor(t, "the grandchild's report", func() bool {
+	waitfor.Until(t, "the grandchild's report", func() bool {
 		data, err := os.ReadFile(filepath.Join(control, holdReportName))
 		return err == nil && json.Unmarshal(data, &report) == nil
 	})
@@ -169,7 +170,7 @@ func testGrandchildKeepsTheRun(t *testing.T, binary string, ram bool, intermedia
 	if err := os.WriteFile(filepath.Join(control, "exit"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the grandchild to exit", func() bool { return processExited(report.Pid) })
+	waitfor.Until(t, "the grandchild to exit", func() bool { return processExited(report.Pid) })
 	probe, _ = runTemp(t, binary)
 	for _, dir := range dirs {
 		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {

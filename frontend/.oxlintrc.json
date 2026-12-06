@@ -1,7 +1,11 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "ignorePatterns": ["bindings/**", "dist/**", "node_modules/**"],
+  "plugins": ["unicorn", "typescript", "oxc", "import"],
   "rules": {
+    "eslint/no-empty": "error",
+    "import/no-empty-named-blocks": "error",
+    "import/default": "off",
     "no-restricted-imports": ["error", {
       "paths": [
         { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." }

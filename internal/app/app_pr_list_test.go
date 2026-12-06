@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -213,12 +215,7 @@ func storedPRListKeys(t *testing.T, app *App) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := make([]string, 0, len(records))
-	for key := range records {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
+	return slices.Sorted(maps.Keys(records))
 }
 
 // The subscribe answers from the store before any forge read: the stored
@@ -1162,7 +1159,7 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the tick's stored read", func() bool { return readAt() != before })
+		waitfor.Until(t, "the tick's stored read", func() bool { return readAt() != before })
 		if err := app.UnsubscribePRList(context.Background(), sub.ID); err != nil {
 			t.Fatal(err)
 		}

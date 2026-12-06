@@ -97,7 +97,22 @@ type Config struct {
 	// Name identifies this carrier in the handful of lines it logs. A
 	// process running several needs to know which one failed.
 	Name string
+
+	// OnUpgrade, when set, runs once the upstream accepts a carried WebSocket
+	// upgrade with HTTP 101 Switching Protocols.
+	OnUpgrade func()
 }
+
+// ErrUpstreamUnreachable marks a transport-level failure from FetchBootstrap's
+// upstream HTTP call, distinct from local authorization, body-read, or
+// observation errors.
+var ErrUpstreamUnreachable = errors.New("backendproxy: upstream unreachable")
+
+type upstreamUnreachableError struct{ err error }
+
+func (e upstreamUnreachableError) Error() string        { return e.err.Error() }
+func (e upstreamUnreachableError) Unwrap() error        { return e.err }
+func (e upstreamUnreachableError) Is(target error) bool { return target == ErrUpstreamUnreachable }
 
 // Carrier is one built hop. Safe for concurrent use: everything mutable
 // lives behind the relay session's own lock, and each request carries its
@@ -194,9 +209,12 @@ func New(cfg Config) (*Carrier, error) {
 		session:      session,
 		client:       client,
 		bootstrapURL: bootstrapURL,
-		remote:       !loopback.EndpointAuthority(parsed.Host),
-		stall:        transport.TransferStallWindow,
-		allowance:    transport.AnswerAllowance,
+		// A paired device session is never a local host channel, even when
+		// forwarded over loopback (for example via SSH port forwarding or a
+		// same-host reverse proxy).
+		remote:    cfg.Paired != nil || !loopback.EndpointAuthority(parsed.Host),
+		stall:     transport.TransferStallWindow,
+		allowance: transport.AnswerAllowance,
 	}
 	if c.ws, err = c.newWSProxy(); err != nil {
 		return nil, fmt.Errorf("backendproxy: build websocket proxy: %w", err)
@@ -207,9 +225,18 @@ func New(cfg Config) (*Carrier, error) {
 	return c, nil
 }
 
-// Remote reports whether the upstream endpoint is off this machine, the
-// same locality bit a manifest carries.
+// Remote reports whether the upstream endpoint is off this machine or
+// authenticated through a paired device session, matching the manifest bit.
 func (c *Carrier) Remote() bool { return c.remote }
+
+// SessionScopes returns the paired session's granted scopes when the paired
+// upstream supplies them, or nil for a launch-credential attach.
+func (c *Carrier) SessionScopes() []string {
+	if scoped, ok := c.cfg.Paired.(interface{ SessionScopes() []string }); ok {
+		return scoped.SessionScopes()
+	}
+	return nil
+}
 
 // BootstrapURL is the upstream's own /bootstrap.json.
 func (c *Carrier) BootstrapURL() string { return c.bootstrapURL }
@@ -245,7 +272,7 @@ func (c *Carrier) FetchBootstrap(ctx context.Context) (status int, _ []byte, err
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, upstreamUnreachableError{err: err}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBootstrapBytes))
@@ -441,6 +468,9 @@ func (c *Carrier) newWSProxy() (*httputil.ReverseProxy, error) {
 				outcome = "refused"
 			}
 			logUpgradeStep(resp.Request.Context(), outcome)
+			if resp.StatusCode == http.StatusSwitchingProtocols && c.cfg.OnUpgrade != nil {
+				c.cfg.OnUpgrade()
+			}
 			if session != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 				session.Stale()
 			}

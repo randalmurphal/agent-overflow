@@ -69,7 +69,7 @@ func TestSlowStep_RenewRouteReportsARefusal(t *testing.T) {
 // stalledSessions takes routeStall to resolve the session a request names.
 type stalledSessions struct{ SessionAuthority }
 
-func (s stalledSessions) Resolve(r *http.Request) (string, bool) {
+func (s stalledSessions) Resolve(r *http.Request) SessionAuthResult {
 	time.Sleep(routeStall)
 	return s.SessionAuthority.Resolve(r)
 }

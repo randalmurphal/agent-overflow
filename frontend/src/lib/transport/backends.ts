@@ -58,7 +58,10 @@ import {
 import { captureThreadMetadataRead, forgetBackendEntities, onThreadOwnershipChanged, threadBackend, type ForgottenEntities } from './entityIndex';
 import { forgetBackendClock, registerBackendClock } from './backendClock';
 import { grantedScopes, refreshGrantedScopes, forgetGrantedScopes, type ScopeSnapshot } from './scopes';
+import { forgetPasskeyOffer } from './passkey';
+import { forgetBiometricStepUpState } from './biometricStepUpState';
 import {
+  backendCatalogKnown,
   defaultBackendDescriptors,
   fetchBackendManifest,
   onManifestBackendsChanged,
@@ -180,6 +183,7 @@ export interface BackendDetachment {
 }
 
 const detachListeners = new Set<(detached: BackendDetachment) => void>();
+const catalogListeners = new Set<() => void>();
 
 // Subscriptions that must exist on EVERY attached backend, so a backend
 // attached later gets them too. ./runtime.ts's event fan-out is the one
@@ -328,12 +332,16 @@ const stagedClients = new Map<string, WSClient>();
 // through the manifest fetcher ./bootstrap.ts installed. Nothing is CALLED
 // on the client here: construction must not open a socket, because the
 // boot sequence decides when that happens.
-function clientFor(id: string, descriptor: () => BackendDescriptor): WSClient {
+function clientFor(
+  id: string,
+  descriptor: () => BackendDescriptor,
+  isCurrent: () => boolean,
+): WSClient {
   const staged = stagedClients.get(id);
   if (staged !== undefined) return staged;
   if (id === HOME_BACKEND) return wsClient;
   return new WSClient({
-    bootstrap: () => fetchBackendManifest(descriptor()),
+    bootstrap: (opts) => fetchBackendManifest(descriptor(), isCurrent, opts),
     // Its own credential slot. Empty on a desktop, where the local
     // process holds the profile and proxies same-origin; a phone's
     // slot per machine is what makes its dial name the right session.
@@ -449,7 +457,10 @@ export function attachBackend(descriptor: BackendDescriptor): BackendEntry {
     }
     return held;
   }
-  const entry = makeEntry(descriptor, clientFor(descriptor.id, () => entry.descriptor));
+  const entry: Entry = makeEntry(
+    descriptor,
+    clientFor(descriptor.id, () => entry.descriptor, () => byId.get(entry.id) === entry),
+  );
   // Home first, then attach order. The fan-out concatenates shares and the
   // machine list renders in this order, and a shell re-pairing its legacy
   // home after other machines are up must not move it to the end.
@@ -510,6 +521,8 @@ export function detachBackend(id: string): void {
   entry.client.close();
   if (installedDiagnosticsSink !== null) entry.client.setDiagnosticsSink(null);
   forgetGrantedScopes(entry.id);
+  forgetPasskeyOffer(entry.id);
+  forgetBiometricStepUpState(entry.id);
   // Everything keyed on this backend goes with it. Leaving the entity
   // index populated would resolve a thread to a machine this client is no
   // longer attached to, and `resolveTransport` would silently answer home:
@@ -544,6 +557,19 @@ export function onBackendsChanged(listener: () => void): () => void {
 
 function notifyBackendsChanged(): void {
   for (const listener of changeListeners) listener();
+}
+
+/**
+ * Subscribe to the registry holding the whole catalog: after every sync
+ * whose source answered and is known (`backendCatalogKnown`). Before that a
+ * computer the registry lacks may only be one the source has not named yet;
+ * after it, the computer is one this frontend does not have.
+ */
+export function onBackendCatalogSynced(listener: () => void): () => void {
+  catalogListeners.add(listener);
+  return () => {
+    catalogListeners.delete(listener);
+  };
 }
 
 /**
@@ -896,11 +922,12 @@ let pinnedTarget: BackendKey | null = null;
  * call.
  */
 export function withBackendTarget<T>(backendId: BackendKey, issue: () => T): T {
+  const previous = pinnedTarget;
   pinnedTarget = backendId;
   try {
     return issue();
   } finally {
-    pinnedTarget = null;
+    pinnedTarget = previous;
   }
 }
 
@@ -955,6 +982,9 @@ export function syncAttachedBackends(): void {
   }
   for (const entry of entries.slice()) {
     if (!keep.has(entry.id)) detachBackend(entry.id);
+  }
+  if (backendCatalogKnown()) {
+    for (const listener of catalogListeners) listener();
   }
 }
 

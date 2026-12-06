@@ -132,6 +132,21 @@ type AttachedProfile struct {
 // keeps it reconnecting.
 var ErrAttachedSessionEnded = errors.New("transport: the attached backend no longer honours this installation's session")
 
+type forceProbeKey struct{}
+
+// WithForceProbe marks a carrier.Manifest context as explicit user demand that
+// should probe the paired computer live rather than answer from a cached
+// unreachable state.
+func WithForceProbe(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceProbeKey{}, true)
+}
+
+// ForceProbe reports whether ctx carries WithForceProbe.
+func ForceProbe(ctx context.Context) bool {
+	v, _ := ctx.Value(forceProbeKey{}).(bool)
+	return v
+}
+
 // BackendCarrier is one attached machine's hop.
 type BackendCarrier interface {
 	// Manifest asks that backend what it says about itself, with the
@@ -223,8 +238,9 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 		return nil
 	}
 	// The peer rule, and it is the whole reason these routes are narrower
-	// than /ws. See the file comment.
-	if !loopback.PeerAddress(r.RemoteAddr) {
+	// than /ws. An explicit paired session header must never ride an ambient
+	// page cookie onto carried routes either.
+	if !loopback.PeerAddress(r.RemoteAddr) || hasExplicitSessionHeader(r) {
 		http.NotFound(w, r)
 		return nil
 	}
@@ -237,10 +253,23 @@ func (s *Server) attachedCarrier(w http.ResponseWriter, r *http.Request, id stri
 	// The page credential and nothing else. A durable session admits /ws
 	// and the manifest because a paired device legitimately holds one;
 	// here it must not, because a session is exactly what an off-host
-	// client presents and these routes are not for one.
+	// client presents and these routes are not for one. When no explicit
+	// launch proof is present, an ambient paired session cookie also refuses
+	// carried routes even if an ambient page cookie rides beside it.
 	if !s.cred.Authenticate(r) {
 		http.NotFound(w, r)
 		return nil
+	}
+	if !s.cred.AuthenticateExplicit(r) {
+		blocked, unavailable := s.pairedSessionBlocksHostHTTP(r)
+		if unavailable {
+			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			return nil
+		}
+		if blocked {
+			http.NotFound(w, r)
+			return nil
+		}
 	}
 	carrier := s.cfg.AttachedBackends.Carrier(r.Context(), id)
 	if carrier == nil {
@@ -308,7 +337,11 @@ func (s *Server) handleAttachedBootstrap(w http.ResponseWriter, r *http.Request)
 	h := w.Header()
 	h.Set("Cache-Control", "no-store, max-age=0")
 	WriteSecurityHeaders(h, s.csp)
-	manifest, err := carrier.Manifest(r.Context())
+	manifestCtx := r.Context()
+	if r.URL.Query().Get("probe") == "1" {
+		manifestCtx = WithForceProbe(manifestCtx)
+	}
+	manifest, err := carrier.Manifest(manifestCtx)
 	if errors.Is(err, ErrAttachedSessionEnded) {
 		// The verdict: that machine has forgotten this device. The same
 		// unfingerprintable 404 a removed profile gets, which the SPA

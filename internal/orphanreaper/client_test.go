@@ -14,6 +14,12 @@ func TestClientNilSafe(t *testing.T) {
 	var c *Client
 	c.Watch(100)
 	c.Release(100)
+	if pid := c.PID(); pid != 0 {
+		t.Fatalf("nil Client PID = %d, want 0", pid)
+	}
+	if pid := (&Client{}).PID(); pid != 0 {
+		t.Fatalf("unstarted Client PID = %d, want 0", pid)
+	}
 	if err := c.Close(); err != nil {
 		t.Fatalf("nil Client Close = %v, want nil", err)
 	}

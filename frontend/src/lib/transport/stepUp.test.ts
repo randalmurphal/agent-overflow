@@ -12,10 +12,17 @@ import generatedBindings from '../../../bindings/agent-overflow/app.ts?raw';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeCtor, flushMicrotasks, MockWebSocket } from '../../test/helpers/mockWebSocket';
-import { PasskeyAbandonedError, setPasskeysAvailableFromBootstrap } from './passkey';
+import { PasskeyAbandonedError, __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from './passkey';
+import {
+  __resetBiometricStepUpStateForTest,
+  registerBiometricStepUpSigner,
+  setBiometricStepUpState,
+} from './biometricStepUpState';
 import { isStepUpRefusal } from './scopeRefusal';
 import {
+  BEGIN_DEVICE_STEP_UP_ID,
   BEGIN_PASSKEY_STEP_UP_ID,
+  FINISH_DEVICE_STEP_UP_ID,
   FINISH_PASSKEY_STEP_UP_ID,
   installStepUpProof,
 } from './stepUp';
@@ -72,7 +79,8 @@ function stubProver(token = 'proof-abc'): StepUpProver & { prove: ReturnType<typ
 
 afterEach(() => {
   MockWebSocket.reset();
-  setPasskeysAvailableFromBootstrap(false);
+  __resetPasskeyOfferForTest();
+  __resetBiometricStepUpStateForTest();
   Reflect.deleteProperty(window, 'PublicKeyCredential');
   Reflect.deleteProperty(navigator, 'credentials');
   vi.restoreAllMocks();
@@ -403,6 +411,50 @@ describe('the installed passkey prover', () => {
     ).toBe(false);
   });
 
+  it('judges passkey availability per refusing backend rather than reusing home', async () => {
+    installAuthenticator();
+    setPasskeysAvailableFromBootstrap(true);
+    setPasskeysAvailableFromBootstrap(false, 'remote-b');
+
+    const attached = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'remote-b' });
+    attached.subscribe('probe', () => {});
+    await flushMicrotasks();
+    const attachedWs = MockWebSocket.instances[0]!;
+    attachedWs.acceptOpen();
+    await flushMicrotasks();
+    attached.installStepUpProver(installedProver());
+
+    const call = attached.callByName('SetNetworkSettings', [{ bindAll: true }]);
+    await until('the call to reach remote-b', () => rpcs(attachedWs).length === 1);
+    refuse(attachedWs, rpcs(attachedWs)[0]!);
+
+    const err = await call.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(TransportError);
+    expect((err as TransportError).code).toBe('step_up_required');
+    // No step-up ceremony started on remote-b even though home offers passkeys.
+    expect(rpcs(attachedWs)).toHaveLength(1);
+
+    // Flip availability: home false, remote-b true -> remote-b runs the ceremony.
+    setPasskeysAvailableFromBootstrap(false);
+    setPasskeysAvailableFromBootstrap(true, 'remote-b');
+    const secondCall = attached.callByName('SetNetworkSettings', [{ bindAll: true }]);
+    await until('the second call to reach remote-b', () => rpcs(attachedWs).length === 2);
+    refuse(attachedWs, rpcs(attachedWs)[1]!);
+    await answerBegin(attachedWs);
+    await answerFinish(attachedWs, 'remote-b-token');
+    await until('the retry on remote-b', () => rpcs(attachedWs).length === 5);
+    expect(rpcs(attachedWs)[4]).toMatchObject({
+      method: 'SetNetworkSettings',
+      stepUpToken: 'remote-b-token',
+    });
+    attachedWs.pushFrame({ type: 'rpc', id: rpcs(attachedWs)[4]!.id, result: 'ok' });
+    await expect(secondCall).resolves.toBe('ok');
+    attached.close();
+  });
+
   it('runs begin, assertion, finish — and the retried frame carries what the finish minted', async () => {
     const prompts = installAuthenticator();
     setPasskeysAvailableFromBootstrap(true);
@@ -505,6 +557,79 @@ describe('the installed passkey prover', () => {
     expect(rpcs(ws)).toHaveLength(2);
     client.close();
   });
+
+  it('satisfies a step-up refusal via an enrolled native biometric key on the refusing backend alone', async () => {
+    setBiometricStepUpState('phone-mac', {
+      hardwareAvailable: true,
+      enrolledOnBackend: true,
+      localKeyPresent: true,
+      keyLevel: 'strongbox',
+      invalidated: false,
+      synced: true,
+    });
+    const signer = vi.fn(async (_backend: string, challenge: string) => `sig:${challenge}`);
+    registerBiometricStepUpSigner(signer);
+
+    const attached = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'phone-mac' });
+    attached.subscribe('probe', () => {});
+    await flushMicrotasks();
+    const attachedWs = MockWebSocket.instances[0]!;
+    attachedWs.acceptOpen();
+    await flushMicrotasks();
+    attached.installStepUpProver(installedProver());
+
+    const call = attached.callByName('SetNetworkSettings', [{ bindAll: true }]);
+    await until('the gated call to reach the socket', () => rpcs(attachedWs).length === 1);
+    refuse(attachedWs, rpcs(attachedWs)[0]!);
+
+    await until('BeginDeviceStepUp to reach the socket', () => rpcs(attachedWs).length === 2);
+    expect(rpcs(attachedWs)[1]).toMatchObject({ methodId: BEGIN_DEVICE_STEP_UP_ID, params: [] });
+    attachedWs.pushFrame({
+      type: 'rpc',
+      id: rpcs(attachedWs)[1]!.id,
+      result: { ceremonyId: 'bio-cer-1', challenge: 'chal-xyz', expiresAtMs: Date.now() + 60_000 },
+    });
+
+    await until('FinishDeviceStepUp to reach the socket', () => rpcs(attachedWs).length === 3);
+    expect(signer).toHaveBeenCalledWith('phone-mac', 'chal-xyz');
+    expect(rpcs(attachedWs)[2]).toMatchObject({
+      methodId: FINISH_DEVICE_STEP_UP_ID,
+      params: ['bio-cer-1', 'sig:chal-xyz'],
+    });
+    attachedWs.pushFrame({
+      type: 'rpc',
+      id: rpcs(attachedWs)[2]!.id,
+      result: { token: 'bio-stepup-token' },
+    });
+
+    await until('retried call with biometric step-up token', () => rpcs(attachedWs).length === 4);
+    expect(rpcs(attachedWs)[3]).toMatchObject({
+      method: 'SetNetworkSettings',
+      params: [{ bindAll: true }],
+      stepUpToken: 'bio-stepup-token',
+    });
+    attachedWs.pushFrame({ type: 'rpc', id: rpcs(attachedWs)[3]!.id, result: 'ok' });
+    await expect(call).resolves.toBe('ok');
+
+    // A second backend without an enrolled key must not prompt or send BeginDeviceStepUp.
+    const unenrolled = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'other-mac' });
+    unenrolled.subscribe('probe', () => {});
+    await flushMicrotasks();
+    const unenrolledWs = MockWebSocket.instances[1]!;
+    unenrolledWs.acceptOpen();
+    await flushMicrotasks();
+    unenrolled.installStepUpProver(installedProver());
+
+    const refusedCall = unenrolled.callByName('SetNetworkSettings', [{ bindAll: true }]);
+    await until('unenrolled call to reach socket', () => rpcs(unenrolledWs).length === 1);
+    refuse(unenrolledWs, rpcs(unenrolledWs)[0]!);
+    await expect(refusedCall).rejects.toBeInstanceOf(TransportError);
+    expect(rpcs(unenrolledWs)).toHaveLength(1);
+    expect(signer).toHaveBeenCalledTimes(1);
+
+    attached.close();
+    unenrolled.close();
+  });
 });
 
 // A Wails method id is a hash of the method's NAME, so a rename moves it
@@ -526,5 +651,7 @@ describe('the ceremony method ids', () => {
   it('match the generated bindings', () => {
     expect(BEGIN_PASSKEY_STEP_UP_ID).toBe(generatedId('BeginPasskeyStepUp'));
     expect(FINISH_PASSKEY_STEP_UP_ID).toBe(generatedId('FinishPasskeyStepUp'));
+    expect(BEGIN_DEVICE_STEP_UP_ID).toBe(generatedId('BeginDeviceStepUp'));
+    expect(FINISH_DEVICE_STEP_UP_ID).toBe(generatedId('FinishDeviceStepUp'));
   });
 });

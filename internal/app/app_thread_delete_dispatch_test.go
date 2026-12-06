@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/wake"
 )
 
@@ -111,7 +112,7 @@ func TestAWithdrawalReachesABatchInTriagesHandoff(t *testing.T) {
 	}
 	close(proceed)
 	within(t, "the drain", drained)
-	waitFor(t, "the dispatch to drop the withdrawn message", func() bool {
+	waitfor.Until(t, "the dispatch to drop the withdrawn message", func() bool {
 		return len(f.app.queueSnapshotForThread(f.caller.ID)) == 0
 	})
 	after := "after-" + entityid.New()

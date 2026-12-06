@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/tracker/trackerapi"
 )
 
@@ -234,7 +235,7 @@ type fieldMetaJSON struct {
 
 func (m fieldMetaJSON) meta(id string) FieldMeta {
 	if id == "" {
-		id = firstNonEmpty(m.FieldID, m.Key)
+		id = stringsx.FirstNonEmptyTrimmed(m.FieldID, m.Key)
 	}
 	out := FieldMeta{
 		ID: id, Key: m.Key, Name: m.Name, Required: m.Required, Schema: m.Schema,
@@ -263,7 +264,7 @@ func allowedValue(raw json.RawMessage) AllowedValue {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return AllowedValue{Name: jsonText(raw), Raw: raw}
 	}
-	a := AllowedValue{ID: idText(v.ID), Name: firstNonEmpty(v.Name, v.Value, v.Key), Disabled: v.Disabled, Raw: raw}
+	a := AllowedValue{ID: idText(v.ID), Name: stringsx.FirstNonEmptyTrimmed(v.Name, v.Value, v.Key), Disabled: v.Disabled, Raw: raw}
 	for _, child := range v.Children {
 		a.Children = append(a.Children, allowedValue(child))
 	}

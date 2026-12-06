@@ -1,3 +1,4 @@
+import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { buildSendOptions } from '../../utils/sendOptions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dispatchSend } from './composerSend';
@@ -16,19 +17,15 @@ import {
   resolveUnsentMessageConfirmation,
 } from '../../stores/unsentMessageConfirmation.svelte';
 
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: 'thread-1',
+function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
+  return makeBaseThread({
+    projectId: undefined,
+    mode: undefined,
     title: 'Thread',
-    provider: 'claude',
-    workspacePath: '/tmp/workspace',
-    projectPath: '/tmp/workspace',
-    model: 'claude-sonnet-4-6',
     createdAt: 1,
     updatedAt: 1,
-    archived: false,
     ...overrides,
-  };
+  });
 }
 
 function sendOptions(threadId = 'thread-1') {
@@ -145,7 +142,7 @@ describe('dispatchSend', () => {
 
   it('restores without an ambiguous-send prompt when draft preparation loses its connection', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const send = setBindingMock('SendMessageWithOptions', async () => makeThread());
+    const send = setBindingMock('SendMessageWithOptions', async () => makeFixtureThread());
     const options = sendOptions();
     const sent = await dispatchSend({ ...options, draftReady: Promise.reject(new DisconnectedError('connection lost')) });
     expect(sent).toBe(false);
@@ -238,8 +235,8 @@ describe('dispatchSend', () => {
   });
 
   it('auto-pins an eligible in-app draft only after its first send succeeds', async () => {
-    const draft = makeThread({ isDraft: true });
-    const started = makeThread({ isDraft: false, updatedAt: 2 });
+    const draft = makeFixtureThread({ isDraft: true });
+    const started = makeFixtureThread({ isDraft: false, updatedAt: 2 });
     replaceAllThreads([draft]);
     setBindingMock('SendMessageWithOptions', async () => started);
     const pin = setBindingMock('PinThread', vi.fn(async () => ({
@@ -256,20 +253,20 @@ describe('dispatchSend', () => {
     {
       case: 'when the setting is disabled',
       settings: { autoPinNewThreads: false },
-      before: makeThread({ isDraft: true }),
-      after: makeThread({ isDraft: false }),
+      before: makeFixtureThread({ isDraft: true }),
+      after: makeFixtureThread({ isDraft: false }),
     },
     {
       case: 'imported drafts',
       settings: {},
-      before: makeThread({ isDraft: true, importSource: '/tmp/provider-session' }),
-      after: makeThread({ isDraft: false, importSource: '/tmp/provider-session' }),
+      before: makeFixtureThread({ isDraft: true, importSource: '/tmp/provider-session' }),
+      after: makeFixtureThread({ isDraft: false, importSource: '/tmp/provider-session' }),
     },
     {
       case: 'a later send on an already-started thread',
       settings: {},
-      before: makeThread({ isDraft: false, sessionRef: 'session-1' }),
-      after: makeThread({ isDraft: false, sessionRef: 'session-1', updatedAt: 2 }),
+      before: makeFixtureThread({ isDraft: false, sessionRef: 'session-1' }),
+      after: makeFixtureThread({ isDraft: false, sessionRef: 'session-1', updatedAt: 2 }),
     },
   ])('does not auto-pin $case', async ({ settings, before, after }) => {
     setBindingMock('GetSettings', async () => makeSettings(settings));
@@ -292,7 +289,7 @@ describe('dispatchSend', () => {
 
     it('still sends a message whose draft was being prepared, then interrupts it', async () => {
       const order: string[] = [];
-      setBindingMock('SendMessageWithOptions', async () => { order.push('send'); return makeThread(); });
+      setBindingMock('SendMessageWithOptions', async () => { order.push('send'); return makeFixtureThread(); });
       setBindingMock('InterruptTurn', async () => { order.push('interrupt'); });
       let ready!: () => void;
       const draftReady = new Promise<void>((resolve) => { ready = resolve; });
@@ -311,7 +308,7 @@ describe('dispatchSend', () => {
 
     it('sends nothing for a draft whose preparation failed', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      const send = setBindingMock('SendMessageWithOptions', vi.fn(async () => makeThread()));
+      const send = setBindingMock('SendMessageWithOptions', vi.fn(async () => makeFixtureThread()));
       const interrupt = setBindingMock('InterruptTurn', vi.fn(async () => {}));
       let fail!: (err: unknown) => void;
       const draftReady = new Promise<void>((_resolve, reject) => { fail = reject; });
@@ -330,7 +327,7 @@ describe('dispatchSend', () => {
 
     it('does not interrupt for a turn that starts while the draft is being prepared', async () => {
       const order: string[] = [];
-      setBindingMock('SendMessageWithOptions', async () => { order.push('send'); return makeThread(); });
+      setBindingMock('SendMessageWithOptions', async () => { order.push('send'); return makeFixtureThread(); });
       setBindingMock('InterruptTurn', async () => { order.push('interrupt'); });
       let ready!: () => void;
       const draftReady = new Promise<void>((resolve) => { ready = resolve; });
@@ -348,8 +345,8 @@ describe('dispatchSend', () => {
     });
 
     it('interrupts once the send is accepted, without waiting for the pin that follows', async () => {
-      replaceAllThreads([makeThread({ isDraft: true })]);
-      setBindingMock('SendMessageWithOptions', async () => makeThread({ isDraft: false }));
+      replaceAllThreads([makeFixtureThread({ isDraft: true })]);
+      setBindingMock('SendMessageWithOptions', async () => makeFixtureThread({ isDraft: false }));
       let pinned!: (thread: Thread) => void;
       setBindingMock('PinThread', () => new Promise<Thread>((resolve) => { pinned = resolve; }));
       const interrupt = setBindingMock('InterruptTurn', vi.fn(async () => {}));
@@ -357,7 +354,7 @@ describe('dispatchSend', () => {
 
       runInterrupt(stopPane());
       await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith('thread-1', []));
-      pinned(makeThread({ isDraft: false, pinnedAt: 10, pinGroup: 0 }));
+      pinned(makeFixtureThread({ isDraft: false, pinnedAt: 10, pinGroup: 0 }));
       expect(await pending).toBe(true);
     });
 

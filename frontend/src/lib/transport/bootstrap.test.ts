@@ -16,7 +16,7 @@ import {
   pageServedOverLoopback,
   validateWsUrl,
 } from './bootstrap';
-import { clearPairedSession, redeemPairing } from './deviceSession';
+import { clearPairedSession, onPairedSessionChanged, redeemPairing } from './deviceSession';
 import { isHostWindow } from './pageHost';
 import { setHomeEndpoint } from './homeEndpoint';
 import { fetchBackendManifest } from './manifestBackends';
@@ -25,6 +25,8 @@ import { getBackendIdentity } from './backendIdentity';
 import { manifestBackendDescriptors } from './manifestBackends';
 import { BackendStartingError, STARTUP_REPORT_LIMIT_BYTES } from './startupProgress';
 import { __resetPasskeyOfferForTest, passkeyOfferAnswered, passkeysUsable } from './passkey';
+import { HOME_BACKEND } from './backendKey';
+import { __resetScopesForTest, grantedScopes, hasScope, pageGrantsKnown } from './scopes';
 
 describe('isLoopbackHostname', () => {
   it('accepts every host that names this machine', () => {
@@ -68,8 +70,21 @@ describe('isLoopbackHostname', () => {
 
 describe('pageServedOverLoopback', () => {
   // happy-dom serves tests from http://localhost/.
-  it('reads the current document origin', () => {
+  it('reads the current document origin for both loopback and networked hosts', () => {
     expect(pageServedOverLoopback()).toBe(true);
+
+    const prevLocation = Object.getOwnPropertyDescriptor(window, 'location');
+    try {
+      for (const remoteUrl of ['https://ao.example.test/', 'http://192.168.1.24:8080/']) {
+        Object.defineProperty(window, 'location', {
+          configurable: true,
+          value: new URL(remoteUrl),
+        });
+        expect(pageServedOverLoopback(), remoteUrl).toBe(false);
+      }
+    } finally {
+      if (prevLocation) Object.defineProperty(window, 'location', prevLocation);
+    }
   });
 });
 
@@ -214,6 +229,54 @@ describe('defaultBootstrap', () => {
     vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS })));
     await defaultBootstrap();
     expect(isHostWindow()).toBe(false);
+  });
+
+  it('applies carried sessionScopes on HOME for paired --connect manifests, denies host, and clears on refetch', async () => {
+    __resetScopesForTest();
+    // 1. Paired --connect manifest: remote=true + sessionScopes (including
+    //    malformed 'host' which must be stripped).
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        manifestResponse({
+          wsUrl: SAME_ORIGIN_WS,
+          remote: true,
+          sessionScopes: ['threads:read', 'files:read', 'host'],
+        }),
+      ),
+    );
+    await defaultBootstrap();
+    expect(grantedScopes().source).toBe('paired-session');
+    expect(grantedScopes().onHost).toBe(false);
+    expect(hasScope('threads:read', HOME_BACKEND)).toBe(true);
+    expect(hasScope('files:read', HOME_BACKEND)).toBe(true);
+    expect(hasScope('threads:operate', HOME_BACKEND)).toBe(false);
+    expect(hasScope('host')).toBe(false);
+
+    // 2. Explicitly empty sessionScopes resolves as paired-session with zero grants.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        manifestResponse({
+          wsUrl: SAME_ORIGIN_WS,
+          remote: true,
+          sessionScopes: [],
+        }),
+      ),
+    );
+    await defaultBootstrap();
+    expect(grantedScopes().source).toBe('paired-session');
+    expect(hasScope('threads:read', HOME_BACKEND)).toBe(false);
+
+    // 3. Refetch without sessionScopes clears the carried grants on HOME.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, remote: true })),
+    );
+    await defaultBootstrap();
+    expect(grantedScopes().source).toBe('unpaired');
+    expect(hasScope('threads:read', HOME_BACKEND)).toBe(false);
+    __resetScopesForTest();
   });
 
   // Only a manifest that says harness can shorten a frontend timer; an
@@ -495,6 +558,42 @@ describe('defaultBootstrap', () => {
     expect((err as BackendStartingError).progress.phase).toBe('store.migrate');
   });
 
+  it('tracks passkeysAvailable per backend so an attached manifest does not clobber home', async () => {
+    __resetPasskeyOfferForTest();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: vi.fn(), create: vi.fn() },
+    });
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, passkeysAvailable: true })));
+      await defaultBootstrap();
+      expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+
+      // Attached desktop manifest omits passkeysAvailable: must record false for
+      // 'desk' without overwriting HOME_BACKEND.
+      vi.stubGlobal('fetch', vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, backendId: 'b-desk' })));
+      await fetchBackendManifest({
+        id: 'desk', backendId: 'b-desk', name: 'Desk', wsUrl: SAME_ORIGIN_WS, bootstrapUrl: '/bootstrap/desk.json',
+      });
+      expect(passkeysUsable(HOME_BACKEND)).toBe(true);
+      expect(passkeysUsable('desk')).toBe(false);
+      expect(passkeyOfferAnswered('desk')).toBe(true);
+      // Omitting sessionScopes on an attached manifest must NOT store a
+      // synthetic empty carried grant; the backend remains unknown unless a
+      // paired session supplies scopes.
+      expect(grantedScopes('desk').source).toBe('unknown');
+    } finally {
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+    }
+  });
+
   it('fails an attached backend\'s manifest fetch that never answers', async () => {
     vi.useFakeTimers();
     // AbortSignal.timeout runs on a timer fake timers do not reach; the
@@ -522,6 +621,23 @@ describe('defaultBootstrap', () => {
       timeout.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  it('appends ?probe=1 for same-origin desktop proxy manifests only when probe is requested', async () => {
+    const fetchMock = vi.fn(async () => manifestResponse({ wsUrl: SAME_ORIGIN_WS, backendId: 'b-desk' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchBackendManifest(
+      { id: 'desk', backendId: 'b-desk', name: 'Desk', wsUrl: SAME_ORIGIN_WS, bootstrapUrl: '/bootstrap/desk.json' },
+      undefined,
+      { probe: true },
+    );
+    expect(fetchMock).toHaveBeenLastCalledWith('/bootstrap/desk.json?probe=1', expect.anything());
+
+    await fetchBackendManifest(
+      { id: 'desk', backendId: 'b-desk', name: 'Desk', wsUrl: SAME_ORIGIN_WS, bootstrapUrl: '/bootstrap/desk.json' },
+    );
+    expect(fetchMock).toHaveBeenLastCalledWith('/bootstrap/desk.json', expect.anything());
   });
 
   it.each([
@@ -596,6 +712,271 @@ describe('defaultBootstrap', () => {
       if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
       else Reflect.deleteProperty(navigator, 'credentials');
       __resetPasskeyOfferForTest();
+    }
+  });
+
+  it('rejects a HOME manifest if HOME is re-paired while its JSON body is pending', async () => {
+    __resetPasskeyOfferForTest();
+    __resetScopesForTest();
+    clearPairedSession();
+    const prevPKC = Object.getOwnPropertyDescriptor(window, 'PublicKeyCredential');
+    const prevCreds = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: function FakePKC() {} });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get: vi.fn(), create: vi.fn() },
+    });
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      let resolveJson!: (body: unknown) => void;
+      const pendingJson = new Promise<unknown>((resolve) => { resolveJson = resolve; });
+      const pendingResp = new Response('', { status: 200, headers: { 'content-type': 'application/json' } });
+      const jsonSpy = vi.spyOn(pendingResp, 'json').mockReturnValue(pendingJson);
+      vi.stubGlobal('fetch', vi.fn(async () => pendingResp));
+
+      const inflight = defaultBootstrap();
+      // Wait until resp.json() has actually been entered (past fetchAuthenticatedManifest).
+      await vi.waitFor(() => expect(jsonSpy).toHaveBeenCalledTimes(1));
+
+      // Re-pair HOME while the old manifest's JSON body is still being read.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      resolveJson({
+        wsUrl: SAME_ORIGIN_WS,
+        remote: true,
+        passkeysAvailable: true,
+        sessionScopes: ['settings:write'],
+      });
+      await expect(inflight).rejects.toThrow(/paired session changed/);
+      expect(passkeysUsable(HOME_BACKEND)).toBe(false);
+      expect(passkeyOfferAnswered(HOME_BACKEND)).toBe(false);
+      expect(pageGrantsKnown()).toBe(false);
+      // Clearing sess-2 confirms no stale carriedScopes were written underneath it.
+      clearPairedSession();
+      expect(pageGrantsKnown()).toBe(false);
+    } finally {
+      clearPairedSession();
+      if (prevPKC) Object.defineProperty(window, 'PublicKeyCredential', prevPKC);
+      else Reflect.deleteProperty(window, 'PublicKeyCredential');
+      if (prevCreds) Object.defineProperty(navigator, 'credentials', prevCreds);
+      else Reflect.deleteProperty(navigator, 'credentials');
+      __resetPasskeyOfferForTest();
+      __resetScopesForTest();
+    }
+  });
+
+  it('does not classify a stale manifest retry 401 as BootstrapRejectedError after in-place re-pair', async () => {
+    clearPairedSession();
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      let bootstrapCalls = 0;
+      let resolveRetry!: (resp: Response) => void;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          if (url.endsWith('/auth/token')) {
+            return new Response(
+              JSON.stringify({
+                sessionId: 'sess-1',
+                credential: 'cred-sess-1-rotated',
+                refreshSecret: 'ref-sess-1-rotated',
+                expiresAtMs: Date.now() + 900_000,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          bootstrapCalls += 1;
+          if (bootstrapCalls === 1) {
+            return new Response('unauthorized', { status: 401 });
+          }
+          return new Promise<Response>((resolve) => { resolveRetry = resolve; });
+        }),
+      );
+
+      const inflight = defaultBootstrap();
+      await vi.waitFor(() => expect(resolveRetry).toBeTypeOf('function'));
+
+      // Re-pair in-place while the post-renewal retry is in flight.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      resolveRetry(new Response('unauthorized', { status: 401 }));
+
+      const err = await inflight.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(BootstrapRejectedError);
+      expect((err as Error).message).toMatch(/paired session changed/);
+    } finally {
+      clearPairedSession();
+    }
+  });
+
+  it('cancels the response body when rejecting a stale HTTP 200 after an in-place re-pair', async () => {
+    clearPairedSession();
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      let resolveFetch!: (resp: Response) => void;
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; })));
+
+      const inflight = defaultBootstrap();
+      await vi.waitFor(() => expect(resolveFetch).toBeTypeOf('function'));
+
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      const staleResp = manifestResponse({ wsUrl: SAME_ORIGIN_WS });
+      const cancel = vi.spyOn(staleResp.body!, 'cancel');
+      resolveFetch(staleResp);
+
+      await expect(inflight).rejects.toThrow(/paired session changed/);
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      clearPairedSession();
+    }
+  });
+
+  it('throws BootstrapRejectedError when renewal ends an empty slot, but rejects as changed if replaced', async () => {
+    clearPairedSession();
+    const grant = (sessionId: string) =>
+      async () =>
+        new Response(
+          JSON.stringify({
+            sessionId,
+            credential: `cred-${sessionId}`,
+            refreshSecret: `ref-${sessionId}`,
+            expiresAtMs: Date.now() + 900_000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+    try {
+      // 1. Truly empty slot after renewal ends -> BootstrapRejectedError.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-1' },
+        'Browser',
+        grant('sess-1') as unknown as typeof fetch,
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          if (url.endsWith('/auth/token')) {
+            return new Response(JSON.stringify({ reason: 'revoked_device' }), {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response('unauthorized', { status: 401 });
+        }),
+      );
+      await expect(defaultBootstrap()).rejects.toBeInstanceOf(BootstrapRejectedError);
+
+      // 2. Replacement session arrives right after renewal clears sess-2 and
+      // returns { kind: 'ended' } -> NOT BootstrapRejectedError.
+      await redeemPairing(
+        { v: 1, backendId: 'b-home', endpoint: window.location.origin, token: 't-2' },
+        'Browser',
+        grant('sess-2') as unknown as typeof fetch,
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/auth/token') && (!init?.method || init.method === 'GET')) {
+            return new Response('', { status: 405 });
+          }
+          if (url.endsWith('/auth/token')) {
+            return new Response(JSON.stringify({ reason: 'revoked_device' }), {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response('unauthorized', { status: 401 });
+        }),
+      );
+      // Simulate another tab finishing pairing right as renewal clears sess-2
+      // and returns { kind: 'ended' }.
+      const unsub = onPairedSessionChanged((backend) => {
+        if (backend !== HOME_BACKEND) return;
+        unsub();
+        localStorage.setItem(
+          'agent-overflow:deviceSession',
+          JSON.stringify({
+            sessionId: 'sess-3',
+            credential: 'cred-sess-3',
+            refreshSecret: 'ref-sess-3',
+            expiresAtMs: Date.now() + 900_000,
+          }),
+        );
+      });
+      try {
+        const err = await defaultBootstrap().catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(BootstrapRejectedError);
+        expect((err as Error).message).toMatch(/paired session changed/);
+      } finally {
+        unsub();
+      }
+    } finally {
+      clearPairedSession();
     }
   });
 });

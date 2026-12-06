@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   import type { SplitSpec } from '../shared/splitWidth.svelte';
 
   /** The list beside a ticket keeps 520, the ticket 380; the split starts
@@ -298,7 +299,7 @@
     });
     ticketSetLoad.then((made) => { if (!paneGone) made.pick(tile); }, (err: unknown) => {
       ticketSetLoad = null;
-      addErrorToast(`Could not filter the board to ${tile.title}: ${err instanceof Error ? err.message : String(err)}`, err);
+      addErrorToast(`Could not filter the board to ${tile.title}: ${errString(err)}`, err);
     });
   }
   onDestroy(() => {
@@ -662,7 +663,7 @@
               onOpenTicket={(t) => selection.openTicket(t.issue, { key: t.key, title: t.title, card: null }, 'list')}
             />
           {:catch err}
-            <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="time-load-error">The Time screen could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</p>
+            <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="time-load-error">The Time screen could not load: {errString(err)}. Reload the window to try again.</p>
           {/await}
         {/if}
       {:else if held && attachment && screen === 'backlog'}
@@ -689,7 +690,7 @@
             onStartWork={startWorkFrom}
           />
         {:catch err}
-          <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="backlog-load-error">The Backlog screen could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</p>
+          <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="backlog-load-error">The Backlog screen could not load: {errString(err)}. Reload the window to try again.</p>
         {/await}
       {:else if held && dashboardSource && screen === 'dashboards'}
         {@const dashboardBoard = board}
@@ -708,7 +709,7 @@
             onOpenTicket={(row) => selection.openTicket(row.id, { key: row.key, title: row.title, card: null }, 'list')}
           />
         {:catch err}
-          <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="dashboard-load-error">The Dashboards screen could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</p>
+          <p class="px-4 py-6 text-sm text-error" role="alert" data-testid="dashboard-load-error">The Dashboards screen could not load: {errString(err)}. Reload the window to try again.</p>
         {/await}
       {:else if held && attachment && screen !== 'dashboards'}
         {#if rowPins && (rowPins.length > 0 || rowEditing) && dashboardSource}
@@ -728,7 +729,7 @@
               onOpenDashboards={() => selection.setScreen('dashboards')}
             />
           {:catch err}
-            <p class="border-b border-border-subtle px-3 py-1.5 text-xs text-error" role="alert" data-testid="board-row-load-error">The board's summary row could not load: {err instanceof Error ? err.message : String(err)}. Reload the window to try again.</p>
+            <p class="border-b border-border-subtle px-3 py-1.5 text-xs text-error" role="alert" data-testid="board-row-load-error">The board's summary row could not load: {errString(err)}. Reload the window to try again.</p>
           {/await}
         {:else if rowPins && dashboardSource && rowAddable}
           <div class="flex border-b border-border-subtle px-3 py-1" data-testid="board-row-empty">

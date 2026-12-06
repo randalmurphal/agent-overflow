@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   // Codex's OWN account-level token report, rendered under the usage
   // modal's Codex view. Everything above it in the modal is Agent
   // Overflow's ledger — what AO itself observed, priced from a local
@@ -62,7 +63,7 @@
         if (cancelled) return;
         console.error('codex account usage fetch failed', err);
         usage = null;
-        error = err instanceof Error ? err.message : String(err);
+        error = errString(err);
       }
     })();
     return () => {

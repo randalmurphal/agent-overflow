@@ -3,7 +3,8 @@ package rollout
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -210,7 +211,7 @@ func (c *converter) applyExecCommandEnd(env envelope) {
 			cwd:      p.Cwd,
 			exitCode: p.ExitCode,
 			isError:  p.ExitCode != nil && *p.ExitCode != 0,
-			output:   firstNonEmpty(p.AggregatedOutput, p.Stdout, p.Stderr),
+			output:   firstNonBlank(p.AggregatedOutput, p.Stdout, p.Stderr),
 			extra:    map[string]any{},
 		},
 	}
@@ -237,7 +238,7 @@ func (c *converter) applyPatchApplyEnd(env envelope) {
 		itemType: "fileChange",
 		what:     "patch result",
 		enrich: toolEnrichment{
-			output:    firstNonEmpty(p.Stdout, p.Stderr),
+			output:    firstNonBlank(p.Stdout, p.Stderr),
 			diffPatch: assembleUnifiedPatch(p.Changes),
 			extra:     map[string]any{},
 		},
@@ -246,7 +247,7 @@ func (c *converter) applyPatchApplyEnd(env envelope) {
 		ev.enrich.isError = true
 		ev.enrich.itemStatus = "failed"
 	}
-	if paths := changedPaths(p.Changes); len(paths) > 0 {
+	if paths := slices.Sorted(maps.Keys(p.Changes)); len(paths) > 0 {
 		ev.enrich.extra["files"] = paths
 		ev.input = map[string]any{}
 		if len(paths) == 1 {
@@ -265,7 +266,7 @@ func assembleUnifiedPatch(changes map[string]json.RawMessage) string {
 	if len(changes) == 0 {
 		return ""
 	}
-	paths := changedPaths(changes)
+	paths := slices.Sorted(maps.Keys(changes))
 	var b strings.Builder
 	for _, path := range paths {
 		var change struct {
@@ -356,15 +357,6 @@ func wholeFileHunk(changeType, content string) (string, bool) {
 	return b.String(), true
 }
 
-func changedPaths(changes map[string]json.RawMessage) []string {
-	paths := make([]string, 0, len(changes))
-	for path := range changes {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	return paths
-}
-
 func (c *converter) applyMCPToolCallEnd(env envelope) {
 	var p mcpToolCallEndPayload
 	if json.Unmarshal(env.Payload, &p) != nil {
@@ -426,7 +418,8 @@ func (c *converter) applyWebSearchEnd(env envelope) {
 	c.applyEndEvent(ev)
 }
 
-func firstNonEmpty(values ...string) string {
+// firstNonBlank skips blank values but preserves the original whitespace.
+func firstNonBlank(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
 			return v

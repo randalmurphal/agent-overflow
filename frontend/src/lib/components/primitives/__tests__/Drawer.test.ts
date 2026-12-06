@@ -81,6 +81,7 @@ describe('<Drawer>', () => {
     { name: 'fires onResize callback on pointerup with the clamped size', minSize: 120, maxSize: 600, releaseY: 450, expected: 350 },
     { name: 'clamps resize to maxSize', minSize: 120, maxSize: 400, releaseY: 0, expected: 400 },
     { name: 'clamps resize to minSize', minSize: 200, maxSize: 600, releaseY: 1000, expected: 200 },
+    { name: 'prefers minSize when the bounds are inverted', minSize: 500, maxSize: 400, releaseY: 450, expected: 500 },
   ])('$name', async ({ minSize, maxSize, releaseY, expected }) => {
     const onResize = vi.fn();
     const { container } = render(Harness, {

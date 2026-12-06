@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errString } from '../../utils/errors';
   import type { Snippet } from 'svelte';
   import CopyFooter from './CopyFooter.svelte';
   import { untrack } from 'svelte';
@@ -187,7 +188,7 @@
     try {
       await BackgroundClaudeTask(item.threadId, item.id);
     } catch (err) {
-      backgroundError = err instanceof Error ? err.message : String(err);
+      backgroundError = errString(err);
     } finally {
       backgrounding = false;
     }

@@ -753,7 +753,7 @@ func TestAuthAuditPrunesToItsBound(t *testing.T) {
 	total := maxAuthAuditRows + 2*authAuditPruneEvery
 	for i := range total {
 		if _, err := s.AppendAuthAudit(AuthAuditEntry{
-			At: int64(i + 1), Event: "verification-refused", Outcome: AuthAuditOutcomeRefused,
+			At: int64(i + 1), Event: "verification-refused", Outcome: AuthAuditOutcomeRefused, SessionID: "sess-1",
 		}); err != nil {
 			t.Fatalf("AppendAuthAudit #%d: %v", i, err)
 		}
@@ -776,6 +776,78 @@ func TestAuthAuditPrunesToItsBound(t *testing.T) {
 	}
 	if oldest == 1 {
 		t.Fatal("the prune kept the oldest rows")
+	}
+}
+
+func TestUnauthVerificationRefusalsPruneIndependentlyWithoutDisplacingLifecycleEvents(t *testing.T) {
+	s := newTestStore(t)
+	// Seed a lifecycle event and a real-link pairing refusal first so both
+	// have low ids (id = 1, 2).
+	if _, err := s.AppendAuthAudit(AuthAuditEntry{
+		At: 1, Event: "device-revoked", Outcome: AuthAuditOutcomeAllowed, DeviceID: "dev-1",
+	}); err != nil {
+		t.Fatalf("AppendAuthAudit(lifecycle): %v", err)
+	}
+	if _, err := s.AppendAuthAudit(AuthAuditEntry{
+		At: 2, Event: "pairing-refused", Outcome: AuthAuditOutcomeRefused, Detail: "link-real-1",
+	}); err != nil {
+		t.Fatalf("AppendAuthAudit(attributed pairing refusal): %v", err)
+	}
+	// Advance sqlite_sequence past the maxAuthAuditRows ID cutoff so periodic
+	// pruneAuthAudit runs with MAX(id) - maxAuthAuditRows > 2: the old MAX(id)
+	// arithmetic query would delete both low-id rows, while surviving-count
+	// pruning must preserve them.
+	if _, err := s.db.Exec(`UPDATE sqlite_sequence SET seq = ? WHERE name = 'auth_audit'`, maxAuthAuditRows+500); err != nil {
+		t.Fatalf("advance sqlite_sequence: %v", err)
+	}
+	// Flood unauthenticated refusals across all unauth refusal event shapes
+	// (verification-refused, refresh-refused, unknown-link pairing-refused,
+	// and unattributed passkey-refused with non-empty stage detail) past
+	// authAuditPruneEvery so pruneAuthAudit fires.
+	unauthTemplates := []AuthAuditEntry{
+		{Event: "verification-refused", Outcome: AuthAuditOutcomeRefused},
+		{Event: "refresh-refused", Outcome: AuthAuditOutcomeRefused},
+		{Event: "pairing-refused", Outcome: AuthAuditOutcomeRefused},
+		{Event: "passkey-refused", Outcome: AuthAuditOutcomeRefused, Detail: "assertion parse"},
+	}
+	totalUnauth := authAuditPruneEvery * 2
+	for i := range totalUnauth {
+		entry := unauthTemplates[i%len(unauthTemplates)]
+		entry.At = int64(i + 10)
+		if _, err := s.AppendAuthAudit(entry); err != nil {
+			t.Fatalf("AppendAuthAudit(unauth #%d): %v", i, err)
+		}
+	}
+	// Assert total table count independently of the production SQL predicate
+	// so omitting any event shape from pruning leaves extra rows and fails.
+	var totalCount, lifecycleCount, attributedPairingCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit`).Scan(&totalCount); err != nil {
+		t.Fatalf("count total auth_audit: %v", err)
+	}
+	wantTotal := 2 + maxUnauthRefusalAuditRows
+	if totalCount != wantTotal {
+		t.Fatalf("total auth_audit rows = %d, want %d (2 seeded + %d unauth refusals)", totalCount, wantTotal, maxUnauthRefusalAuditRows)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = 'device-revoked'`).Scan(&lifecycleCount); err != nil {
+		t.Fatalf("count lifecycle: %v", err)
+	}
+	if lifecycleCount != 1 {
+		t.Fatalf("lifecycle event count = %d, want 1 (unauth refusals displaced lifecycle row across ID gap)", lifecycleCount)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_audit WHERE event = 'pairing-refused' AND detail = 'link-real-1'`).Scan(&attributedPairingCount); err != nil {
+		t.Fatalf("count attributed pairing refusal: %v", err)
+	}
+	if attributedPairingCount != 1 {
+		t.Fatalf("attributed pairing refusal count = %d, want 1", attributedPairingCount)
+	}
+	// Verify the surviving unauth refusals are the newest maxUnauthRefusalAuditRows.
+	var oldestUnauthAt int64
+	if err := s.db.QueryRow(`SELECT MIN(at) FROM auth_audit WHERE at >= 10`).Scan(&oldestUnauthAt); err != nil {
+		t.Fatalf("min unauth at: %v", err)
+	}
+	wantOldestUnauthAt := int64(10 + totalUnauth - maxUnauthRefusalAuditRows)
+	if oldestUnauthAt != wantOldestUnauthAt {
+		t.Fatalf("oldest surviving unauth refusal at = %d, want %d", oldestUnauthAt, wantOldestUnauthAt)
 	}
 }
 

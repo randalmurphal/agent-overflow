@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflow/profile"
@@ -225,7 +226,7 @@ func (f *workflowResumeFixture) stdinIndex(part string) int {
 
 func (f *workflowResumeFixture) waitStdin(part string) {
 	f.t.Helper()
-	waitFor(f.t, "the CLI to read "+part, func() bool { return f.stdinIndex(part) >= 0 })
+	waitfor.Until(f.t, "the CLI to read "+part, func() bool { return f.stdinIndex(part) >= 0 })
 }
 
 // registerSessionOutsideTheRunner starts the thread's session through the
@@ -296,7 +297,7 @@ func (f *workflowResumeFixture) requireNothingLeft() {
 		f.t.Fatal("the temporary schema is still registered")
 	}
 	pid := f.mockPID()
-	waitFor(f.t, "the mock CLI to exit", func() bool {
+	waitfor.Until(f.t, "the mock CLI to exit", func() bool {
 		return syscall.Kill(pid, 0) != nil
 	})
 }
@@ -350,7 +351,7 @@ func TestWorkflowContinuationOfAClaudeThreadNeverReadsItsTranscript(t *testing.T
 			if _, ok := f.app.sessionManager().get(f.thread.ID); !ok {
 				t.Fatal("no session registered after the continuation started")
 			}
-			waitFor(t, "the continuation prompt to reach the CLI", func() bool {
+			waitfor.Until(t, "the continuation prompt to reach the CLI", func() bool {
 				data, _ := os.ReadFile(f.stdinLog)
 				return strings.Contains(string(data), `"type":"user"`)
 			})
@@ -440,7 +441,7 @@ func TestWorkflowContinuationCancelledWhileClaudeLoads(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			errs := make(chan error, 1)
 			go func() { errs <- f.start(ctx) }()
-			waitFor(t, "the request the start waits on", func() bool {
+			waitfor.Until(t, "the request the start waits on", func() bool {
 				data, _ := os.ReadFile(f.stdinLog)
 				return strings.Contains(string(data), tc.waiting)
 			})
@@ -507,7 +508,7 @@ func TestWorkflowContinuationRefusesAClaudeConversationWithNoUserMessage(t *test
 			if err != nil {
 				t.Fatalf("continuation start = %v, want the resumed session kept", err)
 			}
-			waitFor(t, "the continuation prompt to reach the CLI", func() bool {
+			waitfor.Until(t, "the continuation prompt to reach the CLI", func() bool {
 				data, _ := os.ReadFile(f.stdinLog)
 				return strings.Contains(string(data), `"type":"user"`)
 			})

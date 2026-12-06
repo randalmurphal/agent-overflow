@@ -87,7 +87,9 @@ func extractSubagentCompletionFromRawAgentMessageItem(item map[string]json.RawMe
 func extractSubagentCompletionFromInterAgentCommunication(payload map[string]json.RawMessage) (subagentNotification, bool) {
 	var triggerTurn *bool
 	if raw, ok := payload["trigger_turn"]; ok {
-		_ = json.Unmarshal(raw, &triggerTurn)
+		if err := json.Unmarshal(raw, &triggerTurn); err != nil {
+			log.Printf("codex: decode inter-agent trigger_turn: %v", err)
+		}
 	}
 	if triggerTurn == nil || *triggerTurn {
 		return subagentNotification{}, false
@@ -350,7 +352,9 @@ func extractSubagentNotificationsAndRemainderFromUserMessage(params json.RawMess
 		// variants don't. See codex-source v2/UserInput.ts.
 		var entryType string
 		if rawType, ok := entry["type"]; ok {
-			_ = json.Unmarshal(rawType, &entryType)
+			if err := json.Unmarshal(rawType, &entryType); err != nil {
+				entryType = ""
+			}
 		}
 		if entryType != "text" {
 			continue

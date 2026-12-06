@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -305,7 +306,7 @@ func codexIdentityProbe(t *testing.T, email string) string {
 	writeAccountReadFrame(t, frame, chatgptAccountFrame(email, "team", ""))
 	return mockexec.Write(t, filepath.Join(dir, "mock-codex"), "#!/bin/bash\n"+
 		"read -r _ || true\nread -r _ || true\nread -r _ || true\n"+
-		"cat "+shellQuoteForTest(frame)+"\n")
+		"cat "+stringsx.ShellQuote(frame)+"\n")
 }
 
 // The selected account's slot lags its canonical credential (the CLI

@@ -277,8 +277,6 @@ test.describe.serial('passkey lifecycle', () => {
 
   let harness: HarnessApp;
 
-  let setupBrowser: Browser;
-
   let ownerBrowser: Browser;
   let ownerContext: BrowserContext;
   let ownerPage: Page;
@@ -319,36 +317,39 @@ test.describe.serial('passkey lifecycle', () => {
     // ordinary loopback page — which is the only place it can be saved
     // before it exists: the Host guard 404s a name this backend does not
     // yet answer to, so a page loaded under the new name could not have
-    // set it. Its own browser, with no host-resolver rule and no
-    // authenticator, closed the moment the two writes have landed.
-    setupBrowser = await chromium.launch();
-    const setup = await setupBrowser.newPage();
-    await harness.open(setup);
-    await expect(setup.getByTestId('sidebar-settings-button')).toBeVisible({
-      timeout: APP_MOUNT_MS,
-    });
-    await openDeviceAccessSettings(setup);
-    await setup.getByTestId('network-canonical-domain').fill(DOMAIN);
-    await setup.getByTestId('network-domain-save').click();
-    await expect
-      .poll(
-        async () => (await harness.rpc<NetworkSettings>('GetNetworkSettings')).canonicalDomain,
-        { message: 'saving the domain must reach the backend' },
-      )
-      .toBe(DOMAIN);
-
-    // The LAN bind, through the same screen. It writes the whole record
-    // (NetworkSection.writeRequest), so the domain just saved rides along
-    // rather than being erased.
-    await setup.getByLabel('Toggle remote access').click();
-    await expect
-      .poll(async () => await harness.rpc<NetworkSettings>('GetNetworkSettings'), {
-        message: 'the LAN bind must reach the backend with the domain intact',
-      })
-      .toMatchObject({ bindAll: true, canonicalDomain: DOMAIN });
-    await setupBrowser.close();
-
+    // set it. Use an isolated BrowserContext on ownerBrowser rather than
+    // spawning a separate Chromium process.
     ownerBrowser = await browserMapping('127.0.0.1');
+    const setupContext = await ownerBrowser.newContext();
+    const setup = await setupContext.newPage();
+    try {
+      await harness.open(setup);
+      await expect(setup.getByTestId('sidebar-settings-button')).toBeVisible({
+        timeout: APP_MOUNT_MS,
+      });
+      await openDeviceAccessSettings(setup);
+      await setup.getByTestId('network-canonical-domain').fill(DOMAIN);
+      await setup.getByTestId('network-domain-save').click();
+      await expect
+        .poll(
+          async () => (await harness.rpc<NetworkSettings>('GetNetworkSettings')).canonicalDomain,
+          { message: 'saving the domain must reach the backend' },
+        )
+        .toBe(DOMAIN);
+
+      // The LAN bind, through the same screen. It writes the whole record
+      // (NetworkSection.writeRequest), so the domain just saved rides along
+      // rather than being erased.
+      await setup.getByLabel('Toggle remote access').click();
+      await expect
+        .poll(async () => await harness.rpc<NetworkSettings>('GetNetworkSettings'), {
+          message: 'the LAN bind must reach the backend with the domain intact',
+        })
+        .toMatchObject({ bindAll: true, canonicalDomain: DOMAIN });
+    } finally {
+      await setupContext.close();
+    }
+
     ownerContext = await acceptingContext(ownerBrowser);
     ownerPage = await ownerContext.newPage();
     ownerSurfaced = await instrument(ownerPage);
@@ -357,7 +358,6 @@ test.describe.serial('passkey lifecycle', () => {
   });
 
   test.afterAll(async () => {
-    await setupBrowser?.close();
     await ownerBrowser?.close();
     await remoteBrowser?.close();
     // Leave the instance as we found it: both preferences persist to the
@@ -765,8 +765,8 @@ test.describe.serial('passkey lifecycle', () => {
     const after = await remotePage.evaluate(() => JSON.parse(localStorage.getItem('agent-overflow:deviceSession')!));
     expect(after.sessionId).toBe(savedSession.sessionId);
     expect(after.scopes).toEqual(savedSession.scopes);
-    // A paired browser routed through loopback must still verify its passkey.
-    // Host presence is accepted for administrative step-up on this connection.
+    // A paired browser routed through loopback must still verify its passkey
+    // and receives paired (non-host) posture rather than local host presence.
     const proxied = await acceptingContext(ownerBrowser);
     try {
       const page = await proxied.newPage();
@@ -903,8 +903,8 @@ test.describe.serial('passkey lifecycle', () => {
     // on a fresh off-host browser, confirm the 6-digit number inside the
     // desktop modal, and save the passkey directly on PairingScreen with no
     // step-up ceremony.
-    const desktopBrowser = await chromium.launch();
-    const desktopPage = await desktopBrowser.newPage();
+    const desktopContext = await ownerBrowser.newContext();
+    const desktopPage = await desktopContext.newPage();
     const enrollContext = await acceptingContext(remoteBrowser);
     const enrollPage = await enrollContext.newPage();
     const enrollSurfaced = await instrument(enrollPage);
@@ -967,7 +967,7 @@ test.describe.serial('passkey lifecycle', () => {
       expect(appConsoleErrors(enrollSurfaced)).toEqual([]);
     } finally {
       await enrollContext.close();
-      await desktopBrowser.close();
+      await desktopContext.close();
     }
 
     // Prove the passkey created during pairing signs a brand-new browser in

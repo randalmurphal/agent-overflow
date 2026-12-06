@@ -1,4 +1,4 @@
-import type { ScrollMetrics } from './overlayScrollbar';
+import type { ScrollMetrics } from './types';
 
 export type ContentGeometryListener = (scrollable: boolean, metrics?: ScrollMetrics) => void;
 

@@ -9,7 +9,7 @@
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import PatchLinesBlock from './PatchLinesBlock.svelte';
   import type { ReviewFile } from '../../utils/patchParser';
-  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
 
   // One file's raw patch lines in a bounded
   // box, virtualized in blocks so a file of any length opens at once and
@@ -75,6 +75,9 @@
   function applyScrollTarget(top: number): void {
     if (scrollEl) scrollEl.scrollTop = top;
   }
+  const scrollHost = standaloneScrollHost(applyScrollTarget, {
+    onCompensation: (compensation) => applyScrollTarget(compensation.target),
+  });
 
   // The engine tail-seeds until its first scroll input; this box opens at
   // its top, so hand it the real offset once mounted.
@@ -98,8 +101,7 @@
     scrollRef={scrollEl}
     {estimate}
     renderAll={IS_TEST}
-    {applyScrollTarget}
-    onCompensation={(compensation) => applyScrollTarget(compensation.target)}
+    {scrollHost}
   >
     {#snippet children(block: Block)}
       <PatchLinesBlock

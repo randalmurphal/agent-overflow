@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const testTick = 5 * time.Millisecond
@@ -37,17 +38,6 @@ func newPollService(inFlight *atomic.Bool) (*Service, context.CancelFunc) {
 	}), cancel
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
 func TestPollIdleProviderNeverProbes(t *testing.T) {
 	t.Parallel()
 	var inFlight atomic.Bool
@@ -65,7 +55,7 @@ func TestPollProbesEveryTickWhileATurnIsInFlight(t *testing.T) {
 	inFlight.Store(true)
 	service, cancel := newPollService(&inFlight)
 	probes := startTestPoll(t, service, cancel, stringProviderClaude)
-	waitFor(t, "three probes with no completed turn", func() bool { return probes.Load() >= 3 })
+	waitfor.Until(t, "three probes with no completed turn", func() bool { return probes.Load() >= 3 })
 
 	inFlight.Store(false)
 	time.Sleep(2 * testTick)
@@ -82,7 +72,7 @@ func TestPollProbesOnceAfterACompletedTurn(t *testing.T) {
 	service, cancel := newPollService(&inFlight)
 	probes := startTestPoll(t, service, cancel, stringProviderClaude)
 	service.NoteTurnActivity(stringProviderClaude)
-	waitFor(t, "a probe after the completed turn", func() bool { return probes.Load() == 1 })
+	waitfor.Until(t, "a probe after the completed turn", func() bool { return probes.Load() == 1 })
 	time.Sleep(20 * testTick)
 	if got := probes.Load(); got != 1 {
 		t.Fatalf("probes after one completed turn = %d, want 1", got)
@@ -100,7 +90,7 @@ func TestClaudeTUIActivityDrivesTheClaudePoll(t *testing.T) {
 	if !service.TurnCompletedSince(stringProviderClaude, time.Time{}) {
 		t.Fatal("a claude-tui turn did not record Claude activity")
 	}
-	waitFor(t, "a Claude probe after a claude-tui turn", func() bool { return probes.Load() == 1 })
+	waitfor.Until(t, "a Claude probe after a claude-tui turn", func() bool { return probes.Load() == 1 })
 }
 
 func TestOnReadingFiresOncePerMergedReadingOutsideTheLock(t *testing.T) {
@@ -200,13 +190,13 @@ func TestRequestReadingGoesThroughTheGate(t *testing.T) {
 	service.RequestReading(string(provider.ClaudeTUI))
 	<-started
 	service.RequestReading(stringProviderClaude)
-	waitFor(t, "the second request to queue a trailing run", func() bool {
+	waitfor.Until(t, "the second request to queue a trailing run", func() bool {
 		gate.mu.Lock()
 		defer gate.mu.Unlock()
 		return gate.trailing
 	})
 	release <- struct{}{}
-	waitFor(t, "the trailing run's timer", func() bool {
+	waitfor.Until(t, "the trailing run's timer", func() bool {
 		timerMu.Lock()
 		defer timerMu.Unlock()
 		return len(timers) == 1

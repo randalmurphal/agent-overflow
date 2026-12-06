@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // The review pane's LOAD half: what a diff request is, how a selection is
 // resolved against a freshly-fetched list, and what the resulting patch
 // collapses by default.
@@ -422,7 +423,7 @@ export async function seedEditPatchSpans(
     try {
       spans = await withBackendTarget(backend, () => GetPayloadPatchSpans(threadId, payloadId));
     } catch (err) {
-      reportFrontendDiagnostic('review diff: edit span seeds failed', err instanceof Error ? err.message : String(err));
+      reportFrontendDiagnostic('review diff: edit span seeds failed', errString(err));
       return;
     }
     await seedPayloadPatchSpans(threadId, spans);

@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionimport"
+	"agent-overflow/internal/stringsx"
 )
 
 // parseUser picks up the Claude `user` echo of a prior assistant tool_use.
@@ -585,7 +586,7 @@ func (p *Parser) appendTaskOutputCompletion(
 		Kind:            provider.EventBackgroundTaskTerminal,
 		ThreadID:        threadID,
 		ItemID:          originalToolUseID,
-		Content:         firstNonEmpty(taskOutput.Output, taskOutput.Summary, content),
+		Content:         stringsx.FirstNonEmpty(taskOutput.Output, taskOutput.Summary, content),
 		Meta:            meta,
 		ParentToolUseID: taskRef.ParentToolUseID,
 		Timestamp:       now,
@@ -634,7 +635,9 @@ func appendToolResultCompletion(
 ) []provider.ProviderEvent {
 	var isError bool
 	if v, ok := block["is_error"]; ok {
-		_ = json.Unmarshal(v, &isError)
+		if err := json.Unmarshal(v, &isError); err != nil {
+			isError = false
+		}
 	}
 
 	metaFields := map[string]any{
@@ -1242,18 +1245,18 @@ func extractTaskOutputCompletion(content json.RawMessage, toolUseResult json.Raw
 		return taskOutputCompletion{}, false
 	}
 
-	taskID := firstNonEmpty(readRawString(task["task_id"]), readRawString(task["taskId"]))
-	status := NormalizeTaskTerminalStatus(firstNonEmpty(readRawString(task["status"]), readRawString(payload["status"])))
+	taskID := stringsx.FirstNonEmpty(readRawString(task["task_id"]), readRawString(task["taskId"]))
+	status := NormalizeTaskTerminalStatus(stringsx.FirstNonEmpty(readRawString(task["status"]), readRawString(payload["status"])))
 	if taskID == "" || status == "" {
 		return taskOutputCompletion{}, false
 	}
 
 	result := taskOutputCompletion{
 		TaskID:     taskID,
-		Summary:    firstNonEmpty(readRawString(task["description"]), extractToolResultText(content)),
+		Summary:    stringsx.FirstNonEmpty(readRawString(task["description"]), extractToolResultText(content)),
 		Output:     extractTaskOutputBody(task),
 		IsError:    status != "completed",
-		OutputFile: firstNonEmpty(readRawString(task["output_file"]), readRawString(task["outputFile"]), readRawString(payload["output_file"]), readRawString(payload["outputFile"])),
+		OutputFile: stringsx.FirstNonEmpty(readRawString(task["output_file"]), readRawString(task["outputFile"]), readRawString(payload["output_file"]), readRawString(payload["outputFile"])),
 	}
 
 	// exit_code / exitCode can live in any of these places depending
@@ -1344,11 +1347,15 @@ func indexToolUseResults(value json.RawMessage) map[string]json.RawMessage {
 		}
 		var id string
 		if raw, ok := obj["tool_use_id"]; ok {
-			_ = json.Unmarshal(raw, &id)
+			if err := json.Unmarshal(raw, &id); err != nil {
+				id = ""
+			}
 		}
 		if id == "" {
 			if raw, ok := obj["toolUseId"]; ok {
-				_ = json.Unmarshal(raw, &id)
+				if err := json.Unmarshal(raw, &id); err != nil {
+					id = ""
+				}
 			}
 		}
 		if id == "" {

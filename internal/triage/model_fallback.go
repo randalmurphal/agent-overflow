@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // The three system subtypes that mean "the turn survived, on a different model
@@ -101,7 +102,7 @@ func (r *Router) handleModelFallback(evt provider.ProviderEvent) error {
 	}
 	evt.Meta = boundedMeta
 
-	reason := truncateRunes(firstNonEmptyString(strings.TrimSpace(evt.Content), meta.Reason), maxModelFallbackReasonRunes)
+	reason := truncateRunes(stringsx.FirstNonEmptyTrimmed(strings.TrimSpace(evt.Content), meta.Reason), maxModelFallbackReasonRunes)
 	if reason == "" {
 		reason = fmt.Sprintf("%s could not handle this request and switched to %s.", meta.OriginalModel, meta.FallbackModel)
 	}
@@ -209,13 +210,4 @@ func (r *Router) nextEffectiveModelRevisionLocked(threadID string) uint64 {
 	id := r.identity(threadID)
 	id.effectiveModelRevision++
 	return id.effectiveModelRevision
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-	}
-	return ""
 }

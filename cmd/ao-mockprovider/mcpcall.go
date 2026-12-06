@@ -325,7 +325,9 @@ func mcpHandshake(ctx context.Context, target mcpTarget) (*http.Client, string, 
 		Instructions string `json:"instructions"`
 	}
 	if len(result) > 0 {
-		_ = json.Unmarshal(result, &handshake)
+		if err := json.Unmarshal(result, &handshake); err != nil {
+			return nil, "", "", fmt.Errorf("initialize result: %w", err)
+		}
 	}
 	if _, _, err := mcpRequest(ctx, client, target, session, mcpRPC{Method: "notifications/initialized", Notification: true}); err != nil {
 		return nil, "", "", fmt.Errorf("notifications/initialized: %w", err)

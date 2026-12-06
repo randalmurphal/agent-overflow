@@ -20,7 +20,8 @@
 //  2. Otherwise the draft's chosen backend — a placeholder pane staging a
 //     thread on another machine, else the app-wide choice.
 //  3. Otherwise this frontend's remembered choice, initially home or the first
-//     saved computer on a frontend without a local execution host.
+//     saved computer on a frontend without a local execution host. It never
+//     stays on a computer this frontend no longer has.
 //
 // The writers are the composer's workspace strip pickers:
 // `MachinePicker.svelte` (which machine) and `ProjectPicker.svelte` (a
@@ -33,9 +34,9 @@
 //
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { projectBackend, threadBackend } from '../transport/entityIndex';
-import { attachedBackends, onBackendDetached } from '../transport/backends';
+import { attachedBackends, backendById, onBackendCatalogSynced, onBackendDetached } from '../transport/backends';
 import type { Thread } from '../types/models';
-import { initialComputer } from '../transport/runMode';
+import { initialComputer, isFrontendOnly } from '../transport/runMode';
 import { readFrontendValue, writeFrontendValue } from './frontendStorage';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -45,16 +46,11 @@ const remembered = readFrontendValue(SELECTED_BACKEND_KEY);
 const initial = initialComputer() || (typeof remembered === 'string' && remembered.length <= 128 ? remembered : HOME_BACKEND);
 let selected = $state<BackendKey>(initial);
 
-// Whether this frontend FOLLOWS the attached set. Told at boot by the two
-// boots without a local execution host (the native shell, the frontend-only
-// controller), never by a desktop whose page was served by its own backend.
-let followsAttached = false;
-
 /** Boot only: a frontend without a local computer starts on its first saved one.
- * Explicit launch and remembered choices survive outages, and a removal made
- * while this frontend was closed; one made while it runs moves them (below). */
+ * An explicit choice is not judged here: a shell calls this while its
+ * computers are still attaching one by one, so a missing one is not yet a
+ * removed one. The catalog listener below answers for those. */
 export function initializeSelectedBackend(computers: readonly { id: BackendKey }[], preferred?: BackendKey): void {
-  followsAttached = true;
   if (selected === HOME_BACKEND && !computers.some((computer) => computer.id === HOME_BACKEND)) {
     selected = computers.find((computer) => computer.id === preferred)?.id ?? computers[0]?.id ?? HOME_BACKEND;
   }
@@ -107,27 +103,42 @@ export function selectedBackend(): BackendKey {
   return override ?? selected;
 }
 
-// A remembered but removed computer stays the routing target until the user
-// chooses another. Dispatch rejects an absent target; falling back to HOME
-// could execute a perfectly valid command against the wrong filesystem.
-
 /** Set the app-wide choice. The picker's write. */
 export function setSelectedBackend(backendId: BackendKey): void {
   selected = backendId;
   writeFrontendValue(SELECTED_BACKEND_KEY, backendId);
 }
 
-// The one exception to the rule above: a frontend that FOLLOWS the attached
-// set moves to the first remaining computer, the answer it boots on and the
-// only way it can be re-pointed, since the machine picker mounts only while
-// several computers are attached. The raw choice is compared, never
-// `selectedBackend()`: a focused thread's owner is its own and moves nothing.
-// HOME leaving is the shell retiring a legacy slot for its canonical entry, or
-// a removal that reloads the document: both are `initializeSelectedBackend`'s
-// to answer, which is why a HOME choice is left for it.
+// The app-wide choice never stays on a computer this frontend no longer has.
+// Such a choice names nothing a call can reach and, with one computer left,
+// nothing mounts a picker to change it. It moves to the first computer, which
+// is home on a desktop. This changes the choice itself, at the removal or
+// when the catalog is known; dispatch still rejects an absent target and never
+// substitutes one for a call (transport/AGENTS.md).
+//
+// The raw choice is compared, never `selectedBackend()`: a focused thread's
+// owner is its own and moves nothing. A HOME choice is left alone: HOME
+// leaving is the shell retiring a legacy slot for its canonical entry, or a
+// removal that reloads the document, and both are
+// `initializeSelectedBackend`'s to answer.
+
+// A removal while this frontend runs.
 onBackendDetached(({ backendId }) => {
-  if (!followsAttached || backendId === HOME_BACKEND || selected !== backendId) return;
+  if (backendId === HOME_BACKEND || selected !== backendId) return;
   setSelectedBackend(attachedBackends()[0]?.id ?? HOME_BACKEND);
+});
+
+// A removal this frontend did not see happen: one made while it was closed,
+// or a credential that ended. Judged only when the registry holds the whole
+// catalog, and only with a computer to move to.
+onBackendCatalogSynced(() => {
+  // A standalone frontend's local controller is no computer, so its
+  // unresolved choice follows the catalog while the window runs: the first
+  // computer may be paired after boot, or after the last one was removed.
+  if (isFrontendOnly()) initializeSelectedBackend(attachedBackends());
+  if (selected === HOME_BACKEND || backendById(selected)) return;
+  const first = attachedBackends()[0];
+  if (first) setSelectedBackend(first.id);
 });
 
 /** Stage a pane's own choice — a draft placeholder's machine. */
@@ -147,7 +158,6 @@ export function setActiveBackendPaneResolver(resolve: () => string | null): void
 /** Test seam: back to the single-backend answer. */
 export function __resetSelectedBackendForTest(): void {
   selected = HOME_BACKEND;
-  followsAttached = false;
   byPane.clear();
   // Neither resolver is cleared. Both are module wiring armed by
   // stores/panes.svelte at ITS load, not per-test state, and clearing them

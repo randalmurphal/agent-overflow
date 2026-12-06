@@ -101,14 +101,15 @@ func (p *wkPage) Screenshot(ctx context.Context, opts ScreenshotOptions) ([]byte
 // capture takes the snapshot. WKSnapshotConfiguration cannot reach past the
 // view's own bounds, so a whole-document capture passes the clamped document
 // size to wkSnapshot, which temporarily expands the view at its current visual
-// scale and restores it on completion. Serialized per page so two captures
-// cannot race each other's temporary expansion.
+// scale and restores it on completion. Serialized per page across both viewport
+// and full-document captures so a viewport snapshot cannot race an in-flight
+// temporary expansion.
 func (p *wkPage) capture(ctx context.Context, fullDocument bool) ([]byte, int, int, error) {
+	p.snapshotMu.Lock()
+	defer p.snapshotMu.Unlock()
 	if !fullDocument {
 		return wkSnapshot(ctx, p.liveView(), 0, 0)
 	}
-	p.snapshotMu.Lock()
-	defer p.snapshotMu.Unlock()
 	width, height, err := wkViewSize(p.liveView())
 	if err != nil {
 		return nil, 0, 0, err

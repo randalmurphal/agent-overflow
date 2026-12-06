@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { NetworkPlugin } from '../native/networkPlugin';
 
 const boundary = vi.hoisted(() => ({ plugin: null as NetworkPlugin | null }));
-vi.mock('../native/platform', () => ({ isNativeShell: () => true }));
+
 vi.mock('../native/networkPlugin', () => ({ networkPlugin: async () => boundary.plugin! }));
 
 const ID = '11111111-2222-4333-8444-555555555555';
@@ -241,4 +241,17 @@ it('uses the surviving native socket to learn routes when the old HTTP listener 
     expect(JSON.parse(localStorage.getItem(`agent-overflow:deviceSession:${ID}`)!).sessionId).toBe('same-session');
     expect(renewals).toBe(0);
   } finally { stop(); resetStagedBackends(); resetBindingMocks(); }
+});
+
+let capacitorDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+  (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+    isNativePlatform: () => true,
+    getPlatform: () => 'web',
+  };
+});
+afterEach(() => {
+  if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+  else delete (window as Window & { Capacitor?: unknown }).Capacitor;
 });

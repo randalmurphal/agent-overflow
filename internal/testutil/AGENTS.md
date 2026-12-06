@@ -20,9 +20,7 @@ packages. Test-specific setup stays beside the test that owns it.
   `ObserveGoSources` first, and one whose child reads named files, as make
   reads the Makefile, calls `Observe` with them; the test cache cannot see
   what a child reads and would reuse a pass recorded before the tree
-  changed. A test that reads the source tree walks it with `Walk`, which
-  leaves out what `.gitignore` ignores, so build output does not rerun it.
-  Standard library only.
+  changed. Standard library only.
 - `providerpath/` puts poisoned `claude` and `codex` first on PATH from
   TestMain, so a bare provider name never reaches an installed CLI, and fails
   the run naming the caller: the poison holds its caller while TestMain
@@ -39,10 +37,10 @@ packages. Test-specific setup stays beside the test that owns it.
   does not. It imports only the standard library and low-level internal
   packages (`ownedtemp`, `stringsx`, `procutil`) that import no test fixture.
 - A test reads a file outside its package through `reporoot/`: `Path`,
-  `Files` for one directory, `GoFiles` for the whole Go source tree, and
-  `ParseGoFile`, each naming files by their slash path from the root.
-  `GoFiles` reads the package roots from the Makefile's `GO_PACKAGE_ROOTS`,
-  their one declaration; a test does not list them itself. No
+  `Files` for one directory, `ParseGoFile` and `MakefileRecipe`, each naming
+  files by their slash path from the root. A test that reads the whole Go
+  tree is a check in `internal/treecheck`, which lists it once with
+  `GoFiles` (`WholeTreeReadsStayInTreecheck` holds that). No
   TestMain changes directory. The test cache keys a pass on the files a test
   opens, resolved against the package directory, so a file opened through a
   path relative to another directory is left out of the key and a cached
@@ -70,12 +68,12 @@ packages. Test-specific setup stays beside the test that owns it.
   only, so a package's internal tests can use it.
 - `deadline.go` is a context whose deadline the test ends at a chosen
   moment, for code that acts on a deadline without racing a real clock.
-- `waitbudget.go` is the one budget for a test's wait on work the code under
-  test does not bound itself: two minutes, cut short to end 10 s before go
-  test's timeout, and a failure once that is gone. `WaitBudget` is for a
-  wait the test goroutine runs; `StepBudget` is asked when a step of the
-  code under test starts, from any goroutine, for the test's pairing steps.
-  A new wait of that kind uses one of them in place of a duration of its own.
+- `waitfor/` owns the shared wait budget (`Budget`, `StepBudget`) and polling
+  helpers (`Until`, `Within`): two minutes, cut short to end 10 s before go
+  test's timeout, and a failure once that is gone. Standard library only, so
+  packages that do not link providers can use it without pulling in `provider`
+  or needing `providerpath` in `TestMain`. `waitbudget.go` forwards
+  `WaitBudget` and `StepBudget` to it for existing `testutil` callers.
 - `git.go` creates local repositories and local bare origins. No helper here
   reaches a network, and its git commands do not read the user's global
   config: a fixture that commits sets its own identity.

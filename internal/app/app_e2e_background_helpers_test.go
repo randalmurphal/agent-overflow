@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"encoding/json"
 	"fmt"
@@ -88,7 +89,7 @@ func writeClaudeBackgroundStopScript(t *testing.T, dir, capturePath string, pair
 	var firstPrintfs strings.Builder
 	for _, line := range firstTurnLines {
 		firstPrintfs.WriteString("  printf '%s\\n' ")
-		firstPrintfs.WriteString(shellSingleQuoteForBackground(line))
+		firstPrintfs.WriteString(stringsx.ShellQuote(line))
 		firstPrintfs.WriteString("\n")
 	}
 
@@ -123,7 +124,7 @@ func writeClaudeBackgroundStopScript(t *testing.T, dir, capturePath string, pair
 
 	script := `#!/bin/bash
 set -u
-capture=` + shellSingleQuoteForBackground(capturePath) + `
+capture=` + stringsx.ShellQuote(capturePath) + `
 idx=0
 while IFS= read -r line; do
   # Always log to the capture file, including the first user line, so
@@ -145,14 +146,6 @@ exit 0
 `
 	mockexec.Write(t, path, script)
 	return path
-}
-
-// shellSingleQuoteForBackground is the file-local shell escaper used by
-// writeClaudeBackgroundStopScript. Kept distinct from the e2e_lifecycle
-// file's helper so the two can evolve independently — the helpers in
-// this file are scoped to the background scenarios.
-func shellSingleQuoteForBackground(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // waitUntilE2E polls until predicate returns true or deadline passes.

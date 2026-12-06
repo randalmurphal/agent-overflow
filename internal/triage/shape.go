@@ -40,6 +40,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"unicode"
@@ -183,7 +184,9 @@ func DecodeToolCompleteMetaObject(obj map[string]json.RawMessage) ToolCompleteMe
 
 func decodeRawField(obj map[string]json.RawMessage, key string, dst any) {
 	if raw, ok := obj[key]; ok {
-		_ = json.Unmarshal(raw, dst)
+		if err := json.Unmarshal(raw, dst); err != nil {
+			slog.Warn("internal/triage: decode shape JSON", "key", key, "error", err)
+		}
 	}
 }
 
@@ -289,7 +292,9 @@ func CompletionStatus(meta ToolCompleteMeta) string {
 func CompletionPayloadForTool(itemID string, toolName string, command string, evt provider.ProviderEvent, meta ToolCompleteMeta, now int64) *store.Payload {
 	var obj map[string]json.RawMessage
 	if len(evt.Meta) > 0 {
-		_ = json.Unmarshal(evt.Meta, &obj)
+		if err := json.Unmarshal(evt.Meta, &obj); err != nil {
+			slog.Warn("internal/triage: decode shape JSON", "error", err)
+		}
 	}
 	return CompletionPayloadForToolObject(itemID, toolName, command, evt.Content, obj, meta, now)
 }

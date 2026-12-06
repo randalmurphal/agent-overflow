@@ -182,16 +182,6 @@ func extractLastJSONStringField(text []byte, key string) string {
 	return last
 }
 
-// firstNonEmpty returns the first non-empty argument, or "".
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 var (
 	// sessionUUIDRe is the filename admission rule: a session transcript
 	// is `<uuid>.jsonl`. Anything else in a project directory (subagent

@@ -61,7 +61,7 @@ it('tracks moves and owner removal in the same pane without invalidating unrelat
     expect(seen).toEqual(['mac', 'gpu', 'mac']);
     index.forgetProject(thread.projectId);
     flushSync();
-    // Losing catalog ownership never selects an arbitrary available computer.
+    // Losing a thread's owner falls back to the app-wide choice, never to an arbitrary computer.
     expect(seen).toEqual(['mac', 'gpu', 'mac', 'removed-gpu']);
     selection.initializeSelectedBackend([{ id: 'mac' }]);
     flushSync();

@@ -85,11 +85,11 @@ Boot performs, in order (`prepareHarness`):
    credential read, and every `sessionfork` locate/fork/relocate, so a
    keep-home run can never read, write, or prune the developer's real
    provider state from inside the backend.
-   `TestAppLayerResolvesProviderHomesThroughOneSeam`
-   (`app_provider_home_test.go`) is what keeps that true: it fails on a
-   bare `os.UserHomeDir()` in `app_*.go`, `internal/provider/`,
-   `internal/claudeconfig` or `internal/codexconfig` outside a
-   reasoned allowlist.
+   `AppLayerResolvesProviderHomesThroughOneSeam`
+   (`internal/treecheck/provider_home_seam_test.go`) is what keeps that
+   true: it fails on a bare `os.UserHomeDir()` in `app_*.go`,
+   `internal/provider/`, `internal/claudeconfig` or
+   `internal/codexconfig` outside a reasoned allowlist.
 3. **Single-instance lock.** An OS-held advisory lock on
    `<dataDir>/harness.lock` (`flock` on unix, `LockFileEx` on Windows),
    taken before ANY write into the root and held for the process's

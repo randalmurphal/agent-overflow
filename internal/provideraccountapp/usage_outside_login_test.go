@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -72,8 +73,8 @@ func spawnLog(t *testing.T, binary string) (wrapped, log string) {
 	dir := t.TempDir()
 	log = filepath.Join(dir, "spawns.log")
 	wrapped = mockexec.Write(t, filepath.Join(dir, "logged-"+filepath.Base(binary)), "#!/bin/bash\n"+
-		"printf '%s\\n' \"run:${CODEX_HOME}\" >> "+shellQuoteForTest(log)+"\n"+
-		"exec "+shellQuoteForTest(binary)+" \"$@\"\n")
+		"printf '%s\\n' \"run:${CODEX_HOME}\" >> "+stringsx.ShellQuote(log)+"\n"+
+		"exec "+stringsx.ShellQuote(binary)+" \"$@\"\n")
 	return wrapped, log
 }
 
@@ -178,10 +179,10 @@ func codexOutsideLoginProbe(t *testing.T, aEmail, bEmail string) string {
 	return mockexec.Write(t, filepath.Join(dir, "mock-codex"), "#!/bin/bash\n"+
 		"if [ -z \"$CODEX_HOME\" ]; then\n"+
 		"  read -r _ || true\n  read -r _ || true\n  read -r _ || true\n"+
-		"  cat "+shellQuoteForTest(bFrame)+"\n  exit 0\nfi\n"+
+		"  cat "+stringsx.ShellQuote(bFrame)+"\n  exit 0\nfi\n"+
 		"read -r _ || true\nread -r _ || true\nread -r _ || true\nread -r _ || true\n"+
-		"if grep -q '\"refresh_token\":\"rt-a' \"$CODEX_HOME/auth.json\"; then cat "+shellQuoteForTest(aFrame)+
-		"; else cat "+shellQuoteForTest(bFrame)+"; fi\n"+
+		"if grep -q '\"refresh_token\":\"rt-a' \"$CODEX_HOME/auth.json\"; then cat "+stringsx.ShellQuote(aFrame)+
+		"; else cat "+stringsx.ShellQuote(bFrame)+"; fi\n"+
 		"printf '%s\\n' '"+rateLimits+"'\n")
 }
 
@@ -394,7 +395,7 @@ func TestASpendsReconciliationCountsAgainstItsCutoff(t *testing.T) {
 	binary := rig.manager.deps.ProviderBinary(codexName)
 	slow := mockexec.Write(t, filepath.Join(t.TempDir(), "slow-identity-codex"), "#!/bin/bash\n"+
 		"[ -z \"$CODEX_HOME\" ] && sleep 1.5\n"+
-		"exec "+shellQuoteForTest(binary)+" \"$@\"\n")
+		"exec "+stringsx.ShellQuote(binary)+" \"$@\"\n")
 	rig.manager.deps.ProviderBinary = func(string) string { return slow }
 	rig.manager.resetSendCutoffOverride = time.Second
 	// The CLI rotated the selected account's login in place.

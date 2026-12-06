@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { errString } from '../../utils/errors';
   // Debounce window for re-querying as the user types. The global search is a
   // full table scan; firing one per keystroke piled scans onto the store's
   // single write connection during a live stream. One scan per typing pause is
@@ -7,6 +8,7 @@
 </script>
 
 <script lang="ts">
+  import { debounce } from '../../utils/debounce';
   import { isLocalEnter } from '../../utils/localEnter';
   import { navigateToThreadItem } from '../../stores/threadItemNavigation';
   import Modal from '../primitives/Modal.svelte';
@@ -73,7 +75,7 @@
       activeIndex = hits.length > 0 ? 0 : -1;
     } catch (err) {
       if (seq !== searchSeq) return;
-      error = err instanceof Error ? err.message : String(err);
+      error = errString(err);
       hits = [];
     } finally {
       if (seq === searchSeq) loading = false;
@@ -85,19 +87,19 @@
   // out its own while they are off. The searchSeq guard inside runSearch
   // still discards any stale response that lands out of order; debounce
   // additionally avoids issuing the scans at all.
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  const debouncedSearch = debounce((q: string) => void runSearch(q), MESSAGE_SEARCH_DEBOUNCE_MS);
   $effect(() => {
     if (!open) return;
     void assistantsSignature();
     const q = query;
-    clearTimeout(debounceTimer);
+    debouncedSearch.cancel();
     // An empty query is a local clear — nothing to debounce.
     if (q.trim().length === 0) {
       void runSearch(q);
       return;
     }
-    debounceTimer = setTimeout(() => void runSearch(q), MESSAGE_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(debounceTimer);
+    debouncedSearch(q);
+    return () => debouncedSearch.cancel();
   });
 
   let wasOpen = false;
@@ -116,7 +118,7 @@
     } else if (!open && wasOpen) {
       // Release retained search result payloads when the modal closes.
       searchSeq += 1;
-      clearTimeout(debounceTimer);
+      debouncedSearch.cancel();
       hits = [];
       hitsQuery = '';
       error = null;

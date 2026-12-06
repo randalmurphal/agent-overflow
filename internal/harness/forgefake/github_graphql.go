@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub GraphQL. A request is dispatched on its operationName to the one
@@ -848,7 +850,7 @@ func ghPRCommentsPage(e *Engine, c *call, v graphQLVars) response {
 // repositories on the request's host, with its repository and pull.
 // Callers hold mu.
 func (e *Engine) githubThread(c *call, id string) (*Repo, *Pull, *Thread) {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -899,7 +901,7 @@ func ghRollupContextsPage(e *Engine, c *call, v graphQLVars) response {
 	}
 	repoID, _ := strconv.ParseInt(m[1], 10, 64)
 	number, _ := strconv.Atoi(m[2])
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || r.ID != repoID || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -992,7 +994,7 @@ func ghPRsByHead(e *Engine, c *call, v graphQLVars) response {
 	nodes := []map[string]any{}
 	for i := range r.Pulls {
 		p := &r.Pulls[i]
-		state := strings.ToUpper(defaultString(p.State, "open"))
+		state := strings.ToUpper(stringsx.FirstNonEmpty(p.State, "open"))
 		if !slices.Contains(states, state) || p.HeadRef != head {
 			continue
 		}
@@ -1060,7 +1062,7 @@ func ghPRStates(e *Engine, c *call, v graphQLVars) response {
 // githubPullNode is the PRStates selection of the pull whose node id is
 // id on the request's host, or nil.
 func (e *Engine) githubPullNode(c *call, id string) map[string]any {
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -1188,7 +1190,7 @@ func githubTimelineNodes(p *Pull, teams bool) []map[string]any {
 			node["dismissalMessage"] = nullable(event.Text)
 			node["review"] = map[string]any{"author": map[string]any{"login": event.Ref}}
 		case "merged":
-			node["commit"] = map[string]any{"oid": defaultString(event.Ref, p.MergeCommitSHA)}
+			node["commit"] = map[string]any{"oid": stringsx.FirstNonEmpty(event.Ref, p.MergeCommitSHA)}
 		case "auto_merge_canceled":
 			node["reason"] = nullable(event.Text)
 		case "force_pushed":
@@ -1320,7 +1322,7 @@ func (e *Engine) ghMutationPull(c *call, v graphQLVars, field string) (*Repo, *P
 	if err != nil {
 		return nil, nil, unhandled("%s: %v", field, err), false
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue
@@ -1479,7 +1481,7 @@ func ghDismissReview(e *Engine, c *call, v graphQLVars) response {
 	if err := firstErr(err, err1); err != nil {
 		return unhandled("DismissReview: %v", err)
 	}
-	for _, key := range sortedKeys(e.repos) {
+	for _, key := range slices.Sorted(maps.Keys(e.repos)) {
 		r := e.repos[key]
 		if r.Forge != "github" || !strings.EqualFold(r.Host, c.http.host) {
 			continue

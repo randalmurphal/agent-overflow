@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -703,7 +704,7 @@ func encodeEventFrame(evt Event) ([]byte, error) {
 // invoke Replay(lastSeqByChannel) which returns a slice of missed
 // events plus gap markers.
 func (b *EventBus) Subscribe() *Subscriber {
-	s, _ := b.subscribe(false)
+	s, _ := b.subscribe(false, false, false, nil)
 	return s
 }
 
@@ -712,15 +713,30 @@ func (b *EventBus) Subscribe() *Subscriber {
 // while the client is disconnected. Reading heads after subscribing would
 // let the baseline skip buffered events; reading before would leave a gap.
 func (b *EventBus) SubscribeWithReplayBaseline() (*Subscriber, map[string]uint64) {
-	return b.subscribe(true)
+	return b.subscribe(true, false, false, nil)
 }
 
-func (b *EventBus) subscribe(captureBaseline bool) (*Subscriber, map[string]uint64) {
+// SubscribeWithReplayBaselineFiltered arms the subscriber's origin (both
+// loopback and remote) and scope filters BEFORE publishing it to the bus
+// under the same lock that captures the replay baseline, so denied events
+// can never enter the queue and RemoteReceiverCount immediately sees remote
+// subscribers.
+func (b *EventBus) SubscribeWithReplayBaselineFiltered(originLoopback bool, scopes eventScopeFilter) (*Subscriber, map[string]uint64) {
+	return b.subscribe(true, true, originLoopback, &scopes)
+}
+
+func (b *EventBus) subscribe(captureBaseline, setOrigin, originLoopback bool, scopes *eventScopeFilter) (*Subscriber, map[string]uint64) {
 	s := &Subscriber{
 		ch:         make(chan Event, b.subBuf),
 		done:       make(chan struct{}),
 		gapped:     make(map[string]map[string]struct{}),
 		latestWake: make(chan struct{}, 1),
+	}
+	if setOrigin {
+		s.SetOriginLoopback(originLoopback)
+	}
+	if scopes != nil {
+		s.SetScopeFilter(*scopes)
 	}
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -1360,7 +1376,7 @@ func (s *Subscriber) prepareDeliverEventLocked(e Event) (Event, bool) {
 	// WireBytes is shared across subscribers and must not be mutated.
 	stamped := e
 	stamped.Gap = true
-	stamped.GapThreads = gapThreadList(threads)
+	stamped.GapThreads = slices.Sorted(maps.Keys(threads))
 	if wire, err := encodeEventFrame(stamped); err == nil {
 		stamped.WireBytes = wire
 		return stamped, true
@@ -1465,17 +1481,11 @@ func (s *Subscriber) clearGappedLocked(channel string) {
 }
 
 func (s *Subscriber) buildGapMarkerLocked(channel string, threads map[string]struct{}) (Event, bool) {
-	seq := s.gappedSeq[channel]
-	if seq == 0 && s.bus != nil {
-		if r, ok := s.bus.rings[channel]; ok {
-			seq = r.seq
-		}
-	}
 	marker := Event{
 		Channel:    channel,
-		Seq:        seq,
+		Seq:        s.gappedSeq[channel],
 		Gap:        true,
-		GapThreads: gapThreadList(threads),
+		GapThreads: slices.Sorted(maps.Keys(threads)),
 		emitOrder:  s.gappedOrder[channel],
 	}
 	wire, err := encodeEventFrame(marker)
@@ -1630,20 +1640,6 @@ func (s *Subscriber) noteDropLocked(e Event) {
 	}
 	s.hasGapped.Store(true)
 	s.signalLatestWake()
-}
-
-// gapThreadList is the wire form of a gapped channel's set: sorted, and
-// nil for an unattributed loss.
-func gapThreadList(threads map[string]struct{}) []string {
-	if threads == nil {
-		return nil
-	}
-	list := make([]string, 0, len(threads))
-	for id := range threads {
-		list = append(list, id)
-	}
-	slices.Sort(list)
-	return list
 }
 
 // Close detaches the subscriber from the bus and signals Done. Safe

@@ -7,6 +7,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 )
@@ -281,7 +282,7 @@ func threadAgentBlockedOn(snapshot triage.LiveStateSnapshot) (on, detail string,
 		if strings.TrimSpace(title) == request.ToolName {
 			title = ""
 		}
-		if text := firstNonEmpty(title, request.Description); text != "" {
+		if text := stringsx.FirstNonEmptyTrimmed(title, request.Description); text != "" {
 			detail = request.ToolName + ": " + text
 		}
 		return "approval", clipLine(detail), request.RoutedTo
@@ -290,18 +291,9 @@ func threadAgentBlockedOn(snapshot triage.LiveStateSnapshot) (on, detail string,
 		request := questions[0]
 		detail = request.Title
 		if len(request.Questions) > 0 {
-			detail = firstNonEmpty(request.Questions[0].Question, request.Questions[0].Header, detail)
+			detail = stringsx.FirstNonEmptyTrimmed(request.Questions[0].Question, request.Questions[0].Header, detail)
 		}
 		return "question", clipLine(detail), request.RoutedTo
 	}
 	return "", "", nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }

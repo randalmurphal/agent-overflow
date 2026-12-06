@@ -2,6 +2,8 @@ package rollout
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -222,7 +224,7 @@ func (c *converter) applyCommandExecutionItem(p itemCompletedPayload, item turnI
 			cwd:      pathFromURI(item.Cwd),
 			exitCode: item.ExitCode,
 			isError:  item.ExitCode != nil && *item.ExitCode != 0,
-			output:   firstNonEmpty(item.AggregatedOutput, item.Stdout, item.Stderr),
+			output:   firstNonBlank(item.AggregatedOutput, item.Stdout, item.Stderr),
 			extra:    map[string]any{},
 		},
 	}
@@ -268,7 +270,7 @@ func (c *converter) applyFileChangeItem(p itemCompletedPayload, item turnItem) {
 		itemType: "fileChange",
 		what:     "patch result",
 		enrich: toolEnrichment{
-			output:    firstNonEmpty(item.Stdout, item.Stderr),
+			output:    firstNonBlank(item.Stdout, item.Stderr),
 			diffPatch: assembleUnifiedPatch(item.Changes),
 			extra:     map[string]any{},
 		},
@@ -282,7 +284,7 @@ func (c *converter) applyFileChangeItem(p itemCompletedPayload, item turnItem) {
 	case "completed":
 		ev.enrich.itemStatus = "completed"
 	}
-	if paths := changedPaths(item.Changes); len(paths) > 0 {
+	if paths := slices.Sorted(maps.Keys(item.Changes)); len(paths) > 0 {
 		ev.enrich.extra["files"] = paths
 		ev.input = map[string]any{}
 		if len(paths) == 1 {
@@ -381,7 +383,7 @@ func (c *converter) applyDynamicToolCallItem(p itemCompletedPayload, item turnIt
 	if len(item.Error) > 0 && !isJSONNull(item.Error) {
 		var message string
 		if json.Unmarshal(item.Error, &message) == nil && message != "" {
-			ev.enrich.output = firstNonEmpty(message, ev.enrich.output)
+			ev.enrich.output = firstNonBlank(message, ev.enrich.output)
 		}
 	}
 	c.applyItemEndEvent(p, ev)
@@ -428,8 +430,8 @@ func (c *converter) applyImageViewItem(p itemCompletedPayload, item turnItem) {
 // megabytes of payload the import writer would persist as tool output. The
 // saved path is what a reader can act on.
 func (c *converter) applyImageGenerationItem(p itemCompletedPayload, item turnItem) {
-	saved := firstNonEmpty(item.SavedPath, item.SavedPathCC)
-	revised := firstNonEmpty(item.RevisedPrompt, item.RevisedPromptCC)
+	saved := firstNonBlank(item.SavedPath, item.SavedPathCC)
+	revised := firstNonBlank(item.RevisedPrompt, item.RevisedPromptCC)
 	ev := endEvent{
 		callID:   item.ID,
 		toolName: "image_generation",
@@ -503,7 +505,7 @@ func (c *converter) applyCollabAgentToolCallItem(p itemCompletedPayload, item tu
 		}
 	}
 	var b strings.Builder
-	for _, threadID := range sortedRawKeys(item.AgentsStates) {
+	for _, threadID := range slices.Sorted(maps.Keys(item.AgentsStates)) {
 		label, text := collabStatusText(item.AgentsStates[threadID])
 		nickname := byThread[threadID].AgentNickname
 		writeCollabStatus(&b, names[1], nickname, label, text)

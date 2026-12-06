@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 // The refusals a computer's dispatcher gives before any method runs: a call
 // it does not have (`method_not_found`) and a call whose arguments it cannot
 // read (`bad_params`). Neither ran, and the page and the computer were often
@@ -209,7 +210,7 @@ export function dispatchRefusalMessage(kind: DispatchRefusalKind, computer: Refu
 function report(err: unknown): void {
   try {
     if (diagnosticsSink === null) throw new Error('no diagnostics sink is installed');
-    diagnosticsSink('transport: dispatch refusal wording failed', err instanceof Error ? err.message : String(err));
+    diagnosticsSink('transport: dispatch refusal wording failed', errString(err));
   } catch (sinkErr) {
     console.error('transport: dispatch refusal wording failed', err, sinkErr);
   }

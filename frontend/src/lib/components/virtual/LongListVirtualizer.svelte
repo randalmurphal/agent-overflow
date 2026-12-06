@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { ContentGeometrySample, ScrollToIndexAlign } from '../../utils/virtual/types';
+  import type { ScrollWriteKind } from '../../utils/scroll/types';
 
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
@@ -11,7 +12,7 @@
      * The height is that of the held rows. */
     subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
     /** A scroll controller wrote scrollTop (`TimelineVirtualizerHandle.noteScrollTopWritten`). */
-    noteScrollTopWritten(top: number): void;
+    noteScrollTopWritten(top: number, kind?: ScrollWriteKind): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
     /** The scroller's content-box height. */
@@ -41,9 +42,9 @@
     type HeldRange,
   } from '../../utils/virtual/heldRows';
   import type {
-    EngineCompensation,
     RowEstimate,
     TimelineVirtualizerHandle,
+    VirtualizerScrollHost,
   } from '../../utils/virtual/types';
 
   // A TimelineVirtualizer over a list that may be taller than a browser
@@ -66,9 +67,8 @@
     renderAll?: boolean;
     /** The virtualizer's mounted-row plane: a scroll controller's content element. */
     renderPlane?: HTMLDivElement;
-    applyScrollTarget: (top: number) => void;
-    onCompensation?: (compensation: EngineCompensation) => void;
-    trackReadingAnchor?: (offset?: number) => boolean;
+    /** Forwarded to the virtualizer; see `VirtualizerScrollHost`. */
+    scrollHost: VirtualizerScrollHost;
     onscroll?: (offset: number) => void;
     onscrollend?: () => void;
     /** Test seam: smaller limits so a test list can pass them. */
@@ -83,9 +83,7 @@
     scrollRef,
     renderAll = false,
     renderPlane = $bindable(),
-    applyScrollTarget,
-    onCompensation,
-    trackReadingAnchor,
+    scrollHost,
     onscroll,
     onscrollend,
     limits = HELD_LIMITS,
@@ -103,9 +101,11 @@
 
   // A request to hold the rows around a key: a scroll near an end, rows
   // grown past the limit, or a jump. Each request is a new object, and a
-  // plan consumes it once.
-  let request: { key: unknown } | null = $state(null);
-  let planned: { key: unknown } | null = null;
+  // plan consumes it once. Jump requests carry `jumpInputRevision` so a
+  // reader gesture arriving before flush cancels the range move itself
+  // instead of leaving the reader teleported onto the jump's slice.
+  let request: { key: unknown; jumpInputRevision?: number } | null = $state(null);
+  let planned: { key: unknown; jumpInputRevision?: number } | null = null;
   // The last scroll request, to skip asking again for the range already
   // held when a tall row keeps the reader near an end.
   let lastAsked: { key: unknown; total: number } | null = null;
@@ -131,8 +131,16 @@
     });
   });
 
-  function plan(keys: readonly unknown[], move: { key: unknown } | null): HeldRange {
-    const fresh = move !== null && move !== planned;
+  function plan(
+    keys: readonly unknown[],
+    move: { key: unknown; jumpInputRevision?: number } | null,
+  ): HeldRange {
+    const cancelledJump =
+      move !== null
+      && move.jumpInputRevision !== undefined
+      && scrollHost.readerInputRevision !== undefined
+      && scrollHost.readerInputRevision() !== move.jumpInputRevision;
+    const fresh = move !== null && move !== planned && !cancelledJump;
     planned = move;
     const count = keys.length;
     const sizeAt = sizesFor(keys);
@@ -190,7 +198,13 @@
 
   /** The virtualizer, after it and `held` have taken the current data. */
   function current(): TimelineVirtualizerHandle | undefined {
+    const prevStart = heldStart;
     untrack(() => held);
+    if (list && heldStart !== prevStart) {
+      // Reconcile the inner virtualizer synchronously when `heldStart` shifted
+      // so `localEstimate`/`localKey` never read new offsets against old rows.
+      void list.getTotalSize();
+    }
     return list;
   }
 
@@ -220,9 +234,12 @@
       return;
     }
     const key = getKey(data[target], target);
-    request = { key };
+    const startInputRevision = scrollHost.readerInputRevision?.() ?? 0;
+    request = { key, jumpInputRevision: startInputRevision };
     void tick().then(() => {
       if (seq !== jumpSeq) return;
+      const readerInputRevision = scrollHost.readerInputRevision;
+      if (readerInputRevision && readerInputRevision() !== startInputRevision) return;
       const local = heldKeys.indexOf(key);
       if (local >= 0) list?.scrollToIndex(local, opts);
     });
@@ -240,8 +257,11 @@
     return inner.subscribeContentGeometry(onSample);
   }
 
-  export function noteScrollTopWritten(top: number): void {
-    list?.noteScrollTopWritten(top);
+  export function noteScrollTopWritten(
+    top: number,
+    kind?: ScrollWriteKind,
+  ): void {
+    list?.noteScrollTopWritten(top, kind);
   }
 
   export function getScrollOffset(): number {
@@ -281,9 +301,7 @@
   {scrollRef}
   estimate={localEstimate}
   {renderAll}
-  {applyScrollTarget}
-  {onCompensation}
-  {trackReadingAnchor}
+  {scrollHost}
   onscroll={handleScroll}
   {onscrollend}
 >
