@@ -1,6 +1,7 @@
 package dictation
 
 import (
+	"agent-overflow/internal/testutil/waitfor"
 	"bytes"
 	"context"
 	"errors"
@@ -173,7 +174,7 @@ func TestPiecesInFlightCountAgainstTheCaps(t *testing.T) {
 	body := &blockedBody{release: make(chan struct{}), data: strings.NewReader("abcd")}
 	done := make(chan error, 1)
 	go func() { done <- recordings.Append(id, 0, 4, body) }()
-	waitFor(t, func() bool { return recordings.Held() == 4 })
+	waitfor.Until(t, "condition", func() bool { return recordings.Held() == 4 })
 
 	if err := recordings.Admits(id, 0, 4); err == nil {
 		t.Fatal("a second upload of the piece being read was admitted")
@@ -228,7 +229,7 @@ func TestADroppedRecordingReleasesItsPieceWhenTheReadEnds(t *testing.T) {
 	body := &blockedBody{release: make(chan struct{}), data: strings.NewReader("abcd")}
 	done := make(chan error, 1)
 	go func() { done <- recordings.Append(id, 0, 4, body) }()
-	waitFor(t, func() bool { return recordings.Held() == 4 })
+	waitfor.Until(t, "condition", func() bool { return recordings.Held() == 4 })
 
 	recordings.Cancel(id)
 	if held := recordings.Held(); held != 4 {
@@ -314,7 +315,7 @@ func TestWorkInProgressDoesNotExpire(t *testing.T) {
 	body := &blockedBody{release: make(chan struct{}), data: strings.NewReader("abc")}
 	done := make(chan error, 1)
 	go func() { done <- recordings.Append(id, 0, 3, body) }()
-	waitFor(t, func() bool {
+	waitfor.Until(t, "condition", func() bool {
 		recordings.mu.Lock()
 		defer recordings.mu.Unlock()
 		return rec.reading > 0
@@ -410,7 +411,7 @@ func TestRevokeBeforeReachesAPieceBeingRead(t *testing.T) {
 	body := &blockedBody{release: make(chan struct{}), data: strings.NewReader("abc")}
 	done := make(chan error, 1)
 	go func() { done <- recordings.Append(id, 0, 3, body) }()
-	waitFor(t, func() bool { return recordings.Held() == 3 })
+	waitfor.Until(t, "condition", func() bool { return recordings.Held() == 3 })
 	recordings.RevokeBefore(2)
 	close(body.release)
 	if err := <-done; !errors.Is(err, ErrSwitchedOff) {
@@ -426,16 +427,5 @@ func TestRevokeBeforeReachesAPieceBeingRead(t *testing.T) {
 func TestTheIdleTimeoutOutlastsTheClientCap(t *testing.T) {
 	if IdleTimeout <= 10*time.Minute {
 		t.Fatalf("IdleTimeout = %s, want more than the ten-minute client cap", IdleTimeout)
-	}
-}
-
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition never held")
-		}
-		time.Sleep(time.Millisecond)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // ensurePTYAvailable verifies the runner has access to /bin/sh and that a
@@ -23,18 +24,6 @@ func ensurePTYAvailable(t *testing.T) {
 	if _, err := exec.LookPath("/bin/sh"); err != nil {
 		t.Skipf("requires /bin/sh: %v", err)
 	}
-}
-
-func waitFor(t *testing.T, timeout time.Duration, fn func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if fn() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("condition not met within %v", timeout)
 }
 
 // TestTerm_OpenClosesProcessCleanly verifies that after closing a terminal,
@@ -64,7 +53,7 @@ func TestTerm_OpenClosesProcessCleanly(t *testing.T) {
 	// After Close, the process group should be gone. syscall.Kill(pid, 0)
 	// returns ESRCH for dead processes. We allow a short grace window for
 	// the OS to finish reaping.
-	waitFor(t, 2*time.Second, func() bool {
+	waitfor.Until(t, "terminal condition", func() bool {
 		err := syscall.Kill(pid, 0)
 		return err == syscall.ESRCH
 	})
@@ -98,8 +87,7 @@ func TestTerm_WriteAndReadRoundTrip(t *testing.T) {
 	if err := m.Write(summary.TerminalID, []byte("hi there\n")); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-
-	waitFor(t, 3*time.Second, func() bool {
+	waitfor.Until(t, "terminal condition", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		if strings.Contains(captured.String(), "hi there") {
@@ -141,7 +129,7 @@ func TestTerm_CloseThreadClosesAllTerminalsForThread(t *testing.T) {
 
 	// All processes should die within a short grace period.
 	for _, pid := range pids {
-		waitFor(t, 2*time.Second, func() bool {
+		waitfor.Until(t, "terminal condition", func() bool {
 			return syscall.Kill(pid, 0) == syscall.ESRCH
 		})
 	}
@@ -181,7 +169,7 @@ func TestTerm_MultipleThreadsIsolated(t *testing.T) {
 	}
 
 	// Wait until A's replay has the marker.
-	waitFor(t, 3*time.Second, func() bool {
+	waitfor.Until(t, "terminal condition", func() bool {
 		b, err := m.Replay(sA.TerminalID)
 		return err == nil && strings.Contains(string(b), "marker-A")
 	})
@@ -278,7 +266,7 @@ func TestTerm_ManagerShutdownKillsAllProcesses(t *testing.T) {
 	}
 
 	for _, pid := range pids {
-		waitFor(t, 2*time.Second, func() bool {
+		waitfor.Until(t, "terminal condition", func() bool {
 			return syscall.Kill(pid, 0) == syscall.ESRCH
 		})
 	}
@@ -351,7 +339,7 @@ func TestTerm_PTYDeathPropagatesDisconnect(t *testing.T) {
 	}
 
 	// Session must be evicted from the manager.
-	waitFor(t, 2*time.Second, func() bool {
+	waitfor.Until(t, "terminal condition", func() bool {
 		return len(m.List("thread-death")) == 0
 	})
 }

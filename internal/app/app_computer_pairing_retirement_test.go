@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/pairbootstrap"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -111,7 +112,7 @@ func TestComputerPairingClosedInvitationIsNeverConfirmableWhileCancellationsFail
 		_, err := a.OpenComputerPairing(connCtx(t), "lan", "full")
 		replaced <- err
 	}()
-	waitFor(t, "the replacement to remove the first window", func() bool { return !book.Snapshot(first.WindowID).Open })
+	waitfor.Until(t, "the replacement to remove the first window", func() bool { return !book.Snapshot(first.WindowID).Open })
 	g.open()
 	if err := <-replaced; err == nil {
 		t.Fatal("a window opened while the replaced window's invitation was uncancelled")
@@ -175,7 +176,7 @@ func TestComputerPairingCloseDuringAMintAnswersForTheLateInvitation(t *testing.T
 	restore := rejectCancellations(t, path)
 	closed := make(chan error, 1)
 	go func() { closed <- a.CloseComputerPairing(window.WindowID) }()
-	waitFor(t, "the close to remove the window", func() bool { return !book.Snapshot(window.WindowID).Open })
+	waitfor.Until(t, "the close to remove the window", func() bool { return !book.Snapshot(window.WindowID).Open })
 	g.open()
 	if err := <-closed; err == nil || !strings.Contains(err.Error(), "test cancellation failure") {
 		t.Fatalf("close during the mint = %v, want the late invitation's storage error", err)
@@ -283,7 +284,7 @@ func TestComputerPairingACloseAdmittedBeforeAReplacementKeepsTheReplacementsInvi
 		next <- opened{w, err}
 	}()
 	// The replacement is inside its open, behind the admitted close.
-	waitFor(t, "the replacement to start opening", func() bool {
+	waitfor.Until(t, "the replacement to start opening", func() bool {
 		if a.computerPairing.ops.TryLock() {
 			a.computerPairing.ops.Unlock()
 			return false

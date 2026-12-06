@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/harness/trackerfake"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/trackertools"
 	"agent-overflow/internal/transport"
@@ -361,7 +362,7 @@ func TestAPostOfDaysFarApartReadsEachDay(t *testing.T) {
 		t.Fatalf("time_draft = %s", text)
 	}
 	done := trackerWriteCall(t, f.a, endpoint, "time_draft", map[string]any{"post": []string{far, day}})
-	waitFor(t, "the post's approval or its answer", func() bool {
+	waitfor.Until(t, "the post's approval or its answer", func() bool {
 		select {
 		case result := <-done:
 			t.Fatalf("the post of %s and %s answered %v before asking", far, day, result)

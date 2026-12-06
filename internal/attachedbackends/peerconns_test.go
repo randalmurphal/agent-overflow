@@ -17,7 +17,9 @@ import (
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/rpcclient"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
+
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
@@ -335,7 +337,7 @@ func TestAConnectionTheFarSideClosedIsNotReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.closeAll()
-	waitFor(t, "the idle connection to end", func() bool {
+	waitfor.Until(t, "the idle connection to end", func() bool {
 		held.peers.mu.Lock()
 		defer held.peers.mu.Unlock()
 		return len(held.peers.idle) == 1 && !live(held.peers.idle[0].rpc)
@@ -355,7 +357,7 @@ func TestACancelledCallEndsOnlyItsOwnConnection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	hung := make(chan error, 1)
 	go func() { hung <- m.CallThreadPeer(ctx, p.id, "ThreadToolCall", nil) }()
-	waitFor(t, "the hung call to take the idle connection", func() bool {
+	waitfor.Until(t, "the hung call to take the idle connection", func() bool {
 		held, err := m.carrier(context.Background(), p.id)
 		if err != nil {
 			return false

@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/fixturedir"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The auto_vacuum conversion's wait exists to pick a moment the user cannot
@@ -232,7 +233,7 @@ func TestDeferredConversionWaitsForActivation(t *testing.T) {
 	}
 
 	app.activation.Open()
-	waitFor(t, "the conversion after activation", func() bool { return !deferredMigrationsPending(t, app) })
+	waitfor.Until(t, "the conversion after activation", func() bool { return !deferredMigrationsPending(t, app) })
 	app.stopDeferredMigrations()
 	if mode := storeAutoVacuum(t, app); mode != store.AutoVacuumIncremental {
 		t.Fatalf("auto_vacuum = %v after activation, want incremental", mode)

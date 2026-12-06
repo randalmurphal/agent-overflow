@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
@@ -24,7 +25,7 @@ import (
 func (f *requestFixture) awaitThread(t *testing.T, id, what string, ok func(store.Thread) bool) store.Thread {
 	t.Helper()
 	var row store.Thread
-	waitFor(t, what, func() bool {
+	waitfor.Until(t, what, func() bool {
 		var err error
 		row, err = f.app.store.GetThread(id)
 		return err == nil && ok(row)
@@ -77,7 +78,7 @@ func TestSpawnedThreadAnsweringItsSpawnerIsMarkedRead(t *testing.T) {
 	if *row.LastReadAt != *row.LatestTurnCompletedAt {
 		t.Errorf("LastReadAt = %d, want the answering turn's completion %d", *row.LastReadAt, *row.LatestTurnCompletedAt)
 	}
-	waitFor(t, "the read row frame", func() bool { return readFrame(ack.ThreadID, *row.LatestTurnCompletedAt) })
+	waitfor.Until(t, "the read row frame", func() bool { return readFrame(ack.ThreadID, *row.LatestTurnCompletedAt) })
 
 	// Pinned, the next answer leaves its dot.
 	if _, _, err := f.app.store.PinThread(ack.ThreadID); err != nil {
@@ -162,7 +163,7 @@ func TestReplyMidTurnMarksTheWorkerReadWhenTheTurnEnds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	waitFor(t, "the receipt bound to its turn", func() bool {
+	waitfor.Until(t, "the receipt bound to its turn", func() bool {
 		receipt := f.receipt(t, ack.Token)
 		return receipt.State == store.ThreadReceiptRunning && receipt.TurnID != ""
 	})
@@ -184,7 +185,7 @@ func TestReplyMidTurnMarksTheWorkerReadWhenTheTurnEnds(t *testing.T) {
 	if *row.LastReadAt != *row.LatestTurnCompletedAt {
 		t.Errorf("LastReadAt = %d, want the turn's completion %d", *row.LastReadAt, *row.LatestTurnCompletedAt)
 	}
-	waitFor(t, "the hold released", func() bool { return !f.app.hasAnsweredReads(ack.ThreadID) })
+	waitfor.Until(t, "the hold released", func() bool { return !f.app.hasAnsweredReads(ack.ThreadID) })
 }
 
 // An assistant pins a thread it spawned with thread_update, and the pin then

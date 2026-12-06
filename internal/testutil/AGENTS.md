@@ -70,12 +70,12 @@ packages. Test-specific setup stays beside the test that owns it.
   only, so a package's internal tests can use it.
 - `deadline.go` is a context whose deadline the test ends at a chosen
   moment, for code that acts on a deadline without racing a real clock.
-- `waitbudget.go` is the one budget for a test's wait on work the code under
-  test does not bound itself: two minutes, cut short to end 10 s before go
-  test's timeout, and a failure once that is gone. `WaitBudget` is for a
-  wait the test goroutine runs; `StepBudget` is asked when a step of the
-  code under test starts, from any goroutine, for the test's pairing steps.
-  A new wait of that kind uses one of them in place of a duration of its own.
+- `waitfor/` owns the shared wait budget (`Budget`, `StepBudget`) and polling
+  helpers (`Until`, `Within`): two minutes, cut short to end 10 s before go
+  test's timeout, and a failure once that is gone. Standard library only, so
+  packages that do not link providers can use it without pulling in `provider`
+  or needing `providerpath` in `TestMain`. `waitbudget.go` forwards
+  `WaitBudget` and `StepBudget` to it for existing `testutil` callers.
 - `git.go` creates local repositories and local bare origins. No helper here
   reaches a network, and its git commands do not read the user's global
   config: a fixture that commits sets its own identity.

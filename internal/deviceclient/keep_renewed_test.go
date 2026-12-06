@@ -3,6 +3,7 @@
 package deviceclient
 
 import (
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"errors"
 	"net/http"
@@ -23,17 +24,6 @@ func keepRenewed(t *testing.T, client *Client, report func(error)) (<-chan error
 	return done, cancel
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s did not happen", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 // TestKeepRenewed_RotatesBeforeExpiryWithoutADial — the credential is
 // rotated as it enters renewMargin, with no ticket minted and nothing
 // dialled, and the rotated pair is stored before the loop waits again.
@@ -50,7 +40,7 @@ func TestKeepRenewed_RotatesBeforeExpiryWithoutADial(t *testing.T) {
 	// and the client writes the session and adopts it afterwards, under one
 	// lock. Waiting on the counter reads the file mid-exchange and sees the
 	// credential the rotation is replacing.
-	waitFor(t, "the rotated pair to be stored", func() bool {
+	waitfor.Until(t, "the rotated pair to be stored", func() bool {
 		stored, err := LoadSession(dir, "backend-a")
 		return err == nil && stored.Credential != "ao1.issued-0"
 	})
@@ -95,8 +85,7 @@ func TestKeepRenewed_RetriesAnOutageAndKeepsThePairing(t *testing.T) {
 	})
 	var reports atomic.Int32
 	done, cancel := keepRenewed(t, client, func(error) { reports.Add(1) })
-
-	waitFor(t, "a second attempt", func() bool { return reports.Load() >= 2 })
+	waitfor.Until(t, "a second attempt", func() bool { return reports.Load() >= 2 })
 	if be.rotations.Load() != 0 {
 		t.Fatalf("rotations = %d during the outage", be.rotations.Load())
 	}
@@ -104,8 +93,8 @@ func TestKeepRenewed_RetriesAnOutageAndKeepsThePairing(t *testing.T) {
 		t.Fatalf("the outage changed the stored session: %+v %v", stored, err)
 	}
 	be.failureStatus.Store(0)
-	waitFor(t, "the rotation after the outage", func() bool { return be.rotations.Load() == 1 })
-	waitFor(t, "the rotated session", func() bool {
+	waitfor.Until(t, "the rotation after the outage", func() bool { return be.rotations.Load() == 1 })
+	waitfor.Until(t, "the rotated session", func() bool {
 		stored, err := LoadSession(dir, "backend-a")
 		return err == nil && stored.RefreshSecret != "refresh-0"
 	})

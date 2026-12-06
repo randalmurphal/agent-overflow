@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/ownedtemp"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"golang.org/x/sys/unix"
 )
@@ -444,7 +445,7 @@ func (r *lingeringRun) kill(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = r.launcher.Wait()
-	waitFor(t, "the command to receive SIGTERM after its launcher was killed", func() bool {
+	waitfor.Until(t, "the command to receive SIGTERM after its launcher was killed", func() bool {
 		_, err := os.Stat(filepath.Join(r.control, "term"))
 		return err == nil
 	})
@@ -459,7 +460,7 @@ func (r *lingeringRun) end(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.control, "exit"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the command to exit", func() bool { return processExited(r.report.Pid) })
+	waitfor.Until(t, "the command to exit", func() bool { return processExited(r.report.Pid) })
 }
 
 // runTemp runs binary as the temp probe through Command and returns its
@@ -665,16 +666,5 @@ func TestRAMTempAdmissionIsBoundedAcrossRuns(t *testing.T) {
 	runs = append(runs, next)
 	if !next.probe.TempFS || next.notices != "" {
 		t.Fatalf("the launch after a RAM run ended: tmpfs %v, notices %q; want RAM", next.probe.TempFS, next.notices)
-	}
-}
-
-func waitFor(t *testing.T, what string, done func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }

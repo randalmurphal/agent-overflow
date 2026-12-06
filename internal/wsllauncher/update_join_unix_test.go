@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // sleeperCommand is a child that runs until it is killed.
@@ -69,18 +70,6 @@ func (f *updateFixture) saveWithApplier(state supervise.UpdateState, attempts in
 		f.t.Fatal(err)
 	}
 	return record
-}
-
-// waitFor polls cond until it holds or the test's patience ends.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }
 
 // TestReconcileJoinsAnUpdateWhoseApplierRuns: a launch while the named
@@ -227,13 +216,13 @@ func TestJoinRelaysProgressUntilTheApplierExits(t *testing.T) {
 	publish(t, f.sequence.RecordPath, first)
 
 	j := f.join(t.Context(), record, "previous")
-	waitFor(t, "the first report", func() bool { return len(j.relayed()) == 1 })
-	waitFor(t, "the joiner to be named", func() bool {
+	waitfor.Until(t, "the first report", func() bool { return len(j.relayed()) == 1 })
+	waitfor.Until(t, "the joiner to be named", func() bool {
 		running, err := JoinerRunning(f.sequence.RecordPath)
 		return err == nil && running
 	})
 	publish(t, f.sequence.RecordPath, second)
-	waitFor(t, "the second report", func() bool { return len(j.relayed()) == 2 })
+	waitfor.Until(t, "the second report", func() bool { return len(j.relayed()) == 2 })
 	time.Sleep(50 * time.Millisecond) // many polls of an unchanged report
 	if got := j.relayed(); len(got) != 2 || got[0] != first || got[1] != second {
 		t.Fatalf("relayed %+v", got)
@@ -298,7 +287,7 @@ func TestJoinEndsWithItsContextAndNeedsANamedLauncher(t *testing.T) {
 	record := f.saveWithApplier(supervise.UpdatePending, 1, false, applier)
 	ctx, cancel := context.WithCancel(t.Context())
 	j := f.join(ctx, record, "previous")
-	waitFor(t, "the joiner to be named", func() bool {
+	waitfor.Until(t, "the joiner to be named", func() bool {
 		running, err := JoinerRunning(f.sequence.RecordPath)
 		return err == nil && running
 	})
@@ -381,14 +370,14 @@ func TestProgressPublisherWritesTheLatestReportAtItsInterval(t *testing.T) {
 		return p
 	}
 	first := report("first")
-	waitFor(t, "the first report", func() bool { p, found := readPublished(t, path); return found && p == first })
+	waitfor.Until(t, "the first report", func() bool { p, found := readPublished(t, path); return found && p == first })
 	report("second")
 	time.Sleep(200 * time.Millisecond) // well inside the interval
 	if p, _ := readPublished(t, path); p != first {
 		t.Fatalf("a report within the interval was written at once: %+v", p)
 	}
 	latest := report("third")
-	waitFor(t, "the latest report", func() bool { p, _ := readPublished(t, path); return p == latest })
+	waitfor.Until(t, "the latest report", func() bool { p, _ := readPublished(t, path); return p == latest })
 }
 
 // TestProgressPublisherCloseRemovesItsFileWithoutWaiting.
@@ -397,7 +386,7 @@ func TestProgressPublisherCloseRemovesItsFileWithoutWaiting(t *testing.T) {
 	publisher := NewProgressPublisher(path, time.Hour, t.Logf)
 	p := startupprogress.Progress{Phase: "update.commit"}
 	publisher.Report(p)
-	waitFor(t, "the report", func() bool { _, found := readPublished(t, path); return found })
+	waitfor.Until(t, "the report", func() bool { _, found := readPublished(t, path); return found })
 	publisher.Report(startupprogress.Progress{Phase: "update.commit", Detail: "later"})
 	closed := make(chan error, 1)
 	go func() { closed <- publisher.Close() }()
@@ -447,7 +436,7 @@ func TestProgressPublisherNeverShowsAJoinerAPartialReport(t *testing.T) {
 		publisher.Report(last)
 		time.Sleep(time.Millisecond)
 	}
-	waitFor(t, "the last report", func() bool { p, _ := readPublished(t, path); return p == last })
+	waitfor.Until(t, "the last report", func() bool { p, _ := readPublished(t, path); return p == last })
 	close(stop)
 	if err := <-readerDone; err != nil {
 		t.Fatalf("a joiner read a partial report after %d whole ones: %v", reads, err)
@@ -490,7 +479,7 @@ func TestProgressPublisherWritesARefusedReportAgain(t *testing.T) {
 		if newer {
 			want = second
 		}
-		waitFor(t, "the refused report written again", func() bool { p, found := readPublished(t, path); return found && p == want })
+		waitfor.Until(t, "the refused report written again", func() bool { p, found := readPublished(t, path); return found && p == want })
 		time.Sleep(100 * time.Millisecond) // several intervals
 		if p, _ := readPublished(t, path); p != want {
 			t.Fatalf("newer=%v: published %+v, want %+v", newer, p, want)

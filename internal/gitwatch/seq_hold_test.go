@@ -8,6 +8,7 @@ import (
 	"github.com/rjeczalik/notify"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // publishDuringHold takes a hold on dir and answers a Publish of a status
@@ -149,6 +150,5 @@ func TestOfferedChangeWaitsOutAHoldBeforeReinstalling(t *testing.T) {
 	resume()
 	refreshes.awaitEntered(t)
 	refreshes.finish(t, changed)
-	waitFor(t, 3*time.Second, func() bool { return installs.count() >= 2 },
-		"reinstall after the hold for the change the watches never reported")
+	waitfor.Until(t, "reinstall after the hold for the change the watches never reported", func() bool { return installs.count() >= 2 })
 }

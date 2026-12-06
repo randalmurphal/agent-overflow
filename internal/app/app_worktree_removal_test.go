@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/engine"
@@ -509,11 +510,11 @@ func TestRefusedExitWorktreeResweepsTheThreadItDeferredTo(t *testing.T) {
 		ItemID:   "toolu_exit_refused",
 		Meta:     json.RawMessage(`{"is_error":true}`),
 	})
-	waitFor(t, "the refused call's thread to be reattached", func() bool {
+	waitfor.Until(t, "the refused call's thread to be reattached", func() bool {
 		row, err := f.app.store.GetThread(exiting.ID)
 		return err == nil && samePath(row.WorkspacePath, f.repo)
 	})
-	waitFor(t, "the refused call's session to stop", func() bool {
+	waitfor.Until(t, "the refused call's session to stop", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Equal(stops, []string{exiting.ID})

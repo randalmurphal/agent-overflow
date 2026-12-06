@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -1158,7 +1159,7 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the tick's stored read", func() bool { return readAt() != before })
+		waitfor.Until(t, "the tick's stored read", func() bool { return readAt() != before })
 		if err := app.UnsubscribePRList(context.Background(), sub.ID); err != nil {
 			t.Fatal(err)
 		}

@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/engine"
 )
@@ -284,7 +285,7 @@ func TestWorkflowContinuationReusesAnInitializedClaudeSessionWithoutReadingConte
 		if err := f.start(t.Context()); err != nil {
 			t.Fatalf("continuation start = %v, want the live session reused", err)
 		}
-		waitFor(t, "the continuation prompt to reach the CLI", func() bool {
+		waitfor.Until(t, "the continuation prompt to reach the CLI", func() bool {
 			return strings.Count(strings.Join(f.stdinLines(), "\n"), `"type":"user"`) >= 2
 		})
 		if reads := contentReads(f); reads != 0 {

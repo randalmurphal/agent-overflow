@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/openaikey"
 	"agent-overflow/internal/readaloud"
 	"agent-overflow/internal/secret"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -295,12 +296,12 @@ func TestAnAbandonedReadAloudFetchClosesTheOpenAICall(t *testing.T) {
 		}
 		fetched <- err
 	}()
-	waitFor(t, "the stalled OpenAI call", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
+	waitfor.Until(t, "the stalled OpenAI call", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
 	cancel()
 	if err := <-fetched; err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the OpenAI call to close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
+	waitfor.Until(t, "the OpenAI call to close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
 	// The synthesis slot is free again.
 	if status, _, _ := mintAndFetch(t, app, base, "Hello there.", "marin"); status != http.StatusOK {
 		t.Fatalf("a fetch after the abandoned one = %d", status)
@@ -322,7 +323,7 @@ func TestTheReadAloudKeyIsZeroedOnceTheHandshakeIsDone(t *testing.T) {
 			openai.SpeechRequest{Text: "Hello there.", Voice: "marin"})
 		done <- err
 	}()
-	waitFor(t, "the session to send its configuration", func() bool { return openaifake.SpeechSessionsConfigured(key) == 1 })
+	waitfor.Until(t, "the session to send its configuration", func() bool { return openaifake.SpeechSessionsConfigured(key) == 1 })
 	if held.Reveal() != nil || held.Len() != 0 {
 		t.Fatal("the key is still in memory after the handshake")
 	}
@@ -369,7 +370,7 @@ func TestSwitchingReadAloudOffEndsWhatWasAdmitted(t *testing.T) {
 		}
 		fetched <- answer{resp.StatusCode, string(body)}
 	}()
-	waitFor(t, "the stalled OpenAI call", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
+	waitfor.Until(t, "the stalled OpenAI call", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
 
 	enableReadAloud(t, app, false)
 
@@ -381,7 +382,7 @@ func TestSwitchingReadAloudOffEndsWhatWasAdmitted(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the synthesis kept running after the switch went off")
 	}
-	waitFor(t, "the OpenAI call to close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
+	waitfor.Until(t, "the OpenAI call to close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
 
 	enableReadAloud(t, app, true)
 	status, body, _ := fetchSpeech(t, context.Background(), base+waiting)
@@ -436,7 +437,7 @@ func TestReleasedReadAloudSectionsFreeTheirPlaces(t *testing.T) {
 			fetched <- status
 		}()
 	}
-	waitFor(t, "every slot stalled", func() bool { return len(openaifake.SpeechAsks(key)) == readaloud.MaxSpeaking })
+	waitfor.Until(t, "every slot stalled", func() bool { return len(openaifake.SpeechAsks(key)) == readaloud.MaxSpeaking })
 	for _, url := range urls {
 		if err := app.ReleaseReadAloudTicket(url); err != nil {
 			t.Fatal(err)
@@ -450,7 +451,7 @@ func TestReleasedReadAloudSectionsFreeTheirPlaces(t *testing.T) {
 			t.Fatalf("a given-back synthesis answered %d, want 404", status)
 		}
 	}
-	waitFor(t, "the OpenAI calls to close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
+	waitfor.Until(t, "the OpenAI calls to close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
 	if err := app.ReleaseReadAloudTicket("/attachments/other/x"); err == nil {
 		t.Fatal("a URL that is no speech ticket was taken back")
 	}

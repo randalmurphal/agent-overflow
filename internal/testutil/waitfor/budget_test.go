@@ -1,4 +1,4 @@
-package testutil
+package waitfor
 
 import (
 	"fmt"
@@ -36,7 +36,7 @@ func TestTheBudgetEndsBeforeTheRunsTimeoutWheneverItIsAsked(t *testing.T) {
 	}
 }
 
-// A run whose timeout leaves no budget at all: WaitBudget fails its test at
+// A run whose timeout leaves no budget at all: Budget fails its test at
 // once with its own message, and StepBudget answers an error.
 func TestAnExhaustedBudgetFailsTheTestAtOnce(t *testing.T) {
 	t.Parallel()
@@ -52,8 +52,8 @@ func TestAnExhaustedBudgetFailsTheTestAtOnce(t *testing.T) {
 			t.Fatalf("the child run's output lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "past WaitBudget") || strings.Contains(text, "panic: test timed out") {
-		t.Fatalf("the child ran on past an exhausted WaitBudget:\n%s", text)
+	if strings.Contains(text, "past Budget") || strings.Contains(text, "panic: test timed out") {
+		t.Fatalf("the child ran on past an exhausted Budget:\n%s", text)
 	}
 }
 
@@ -68,6 +68,6 @@ func TestExhaustedBudgetChild(t *testing.T) {
 	if _, err := StepBudget(t)(); err != nil {
 		fmt.Println("step budget:", err)
 	}
-	WaitBudget(t)
-	fmt.Println("past WaitBudget")
+	Budget(t)
+	fmt.Println("past Budget")
 }
