@@ -169,11 +169,12 @@ func TestDesktopNotificationsAuthorizationFailureStates(t *testing.T) {
 func TestDesktopNotificationResponseIgnoresDismissal(t *testing.T) {
 	t.Parallel()
 	var emitted int
-	app := &App{testEmitHook: func(name string, _ any) {
+	app := &App{}
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == notify.ActivatedChannel {
 			emitted++
 		}
-	}}
+	})
 	platform := newFakeNotificationPlatform()
 	newDesktopNotificationServiceWithPlatform(app, platform)
 	targetData, err := notify.TargetToMap(notify.Target{Kind: "none"})

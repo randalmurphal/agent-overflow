@@ -116,7 +116,8 @@ func (a *App) emitKeyed(evt eventchan.Event) string {
 	// function and does not depend on a bus existing, so bailing first
 	// would stop attributing replay records during the pre-Startup window.
 	bus := a.eventBus.Load()
-	if bus == nil && a.testEmitHook == nil {
+	hook := a.loadTestEmitHook()
+	if bus == nil && hook == nil {
 		return entityKey
 	}
 	if bus != nil {
@@ -127,10 +128,25 @@ func (a *App) emitKeyed(evt eventchan.Event) string {
 			log.Printf("emit: bus marshal %s: %v", name, err)
 		}
 	}
-	if a.testEmitHook != nil {
-		a.testEmitHook(string(name), data)
+	if hook != nil {
+		hook(string(name), data)
 	}
 	return entityKey
+}
+
+func (a *App) setTestEmitHook(fn func(name string, data any)) {
+	if fn == nil {
+		a.testEmitHook.Store(nil)
+		return
+	}
+	a.testEmitHook.Store(&fn)
+}
+
+func (a *App) loadTestEmitHook() func(name string, data any) {
+	if p := a.testEmitHook.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // emitRateLimitsSnapshot publishes an account-scoped rate-limit

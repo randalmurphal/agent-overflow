@@ -58,7 +58,7 @@ func newRestartRig(t *testing.T) *restartRig {
 	rig := &restartRig{t: t, handoff: &fakeRestartHandoff{}}
 	app := &App{version: "1.0.0", updater: appupdate.New("1.0.0", appupdate.Deps{})}
 	app.restartUpdate.handoff = rig.handoff
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if eventchan.Channel(name) != eventchan.UpdaterRestart {
 			return
 		}
@@ -70,7 +70,7 @@ func newRestartRig(t *testing.T) *restartRig {
 		rig.mu.Lock()
 		rig.frames = append(rig.frames, status)
 		rig.mu.Unlock()
-	}
+	})
 	rig.app = app
 	t.Cleanup(app.stopRestartUpdate)
 	return rig

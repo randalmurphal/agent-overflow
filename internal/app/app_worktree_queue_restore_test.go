@@ -31,7 +31,7 @@ func TestWorktreeRemovalLosesNoQueuedMessage(t *testing.T) {
 	liveness := sessionruntime.NewLiveness(time.Now())
 	liveness.ActiveTurns.Store(1)
 	f.app.sessionManager().put(attached.ID, session{Provider: string(provider.Claude), Token: "token-queue", Liveness: liveness})
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 
 	queue := func(text, sendID string) {
 		t.Helper()
@@ -47,7 +47,7 @@ func TestWorktreeRemovalLosesNoQueuedMessage(t *testing.T) {
 	// process. A message queued in that window is queued while the session
 	// is detached and not yet stopped.
 	var once sync.Once
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		f.rows.hook(name, data)
 		f.events.capture(name, data)
 		evt, ok := data.(triage.ThreadUpdateEvent)
@@ -55,7 +55,7 @@ func TestWorktreeRemovalLosesNoQueuedMessage(t *testing.T) {
 			return
 		}
 		once.Do(func() { queue("queued during the removal", "send-during") })
-	}
+	})
 
 	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
 	f.app.reconcileProjectWorktrees(f.repo, nil)
@@ -111,7 +111,7 @@ func TestReconnectSessionReturnsTheQueueToTheComposer(t *testing.T) {
 	if _, err := app.RegisterQueueItem(context.Background(), thread.ID, "still wanted", SendMessageOptions{SendID: "send-reconnect"}); err != nil {
 		t.Fatalf("RegisterQueueItem: %v", err)
 	}
-	app.startSessionFn = func(string) error { return nil }
+	app.setStartSessionFn(func(string) error { return nil })
 
 	if err := app.ReconnectSession(thread.ID); err != nil {
 		t.Fatalf("ReconnectSession: %v", err)

@@ -116,7 +116,7 @@ func TestTriggerWorkspaceMCPAuthShutdownClosesFlowWithoutEvent(t *testing.T) {
 	app := &App{}
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
 	var emits atomic.Int32
-	app.testEmitHook = func(string, any) { emits.Add(1) }
+	app.setTestEmitHook(func(string, any) { emits.Add(1) })
 	closed := make(chan struct{})
 	deps := app.mcpDeps()
 	deps.WorkspaceAuthStarter = func(
@@ -157,7 +157,7 @@ func TestMCPEnsureSessionTakesTheThreadLock(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	var starts atomic.Int32
-	app.startSessionFn = func(string) error { starts.Add(1); return nil }
+	app.setStartSessionFn(func(string) error { starts.Add(1); return nil })
 	ensure := app.mcpDeps().EnsureSession
 
 	unlock := app.threadLocks().Lock("thread")

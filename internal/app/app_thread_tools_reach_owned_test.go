@@ -26,7 +26,7 @@ import (
 func recordListedFrames(app *App) func(threadID string) bool {
 	var mu sync.Mutex
 	listed := map[string]bool{}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		frame, ok := data.(triage.ThreadUpdateEvent)
 		if name != string(eventchan.ThreadUpdated) || !ok || frame.Action != triage.ThreadActionListed {
 			return
@@ -37,7 +37,7 @@ func recordListedFrames(app *App) func(threadID string) bool {
 			listed[frame.Thread.ID] = true
 		}
 		listed[frame.ID] = true
-	}
+	})
 	return func(threadID string) bool {
 		mu.Lock()
 		defer mu.Unlock()

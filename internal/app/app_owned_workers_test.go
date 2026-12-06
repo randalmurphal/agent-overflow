@@ -323,7 +323,7 @@ func TestArchivingAnOwnerArchivesItsWorkers(t *testing.T) {
 			t.Parallel()
 			app, _ := setupE2EApp(t)
 			events := &emitRecorder{}
-			app.testEmitHook = events.capture
+			app.setTestEmitHook(events.capture)
 			for _, id := range []string{"owner", "worker", "deep", "placed", "other", "elsewhere"} {
 				if err := app.store.CreateThread(e2eThread(id, string(provider.Claude), t.TempDir())); err != nil {
 					t.Fatalf("CreateThread %s: %v", id, err)
@@ -523,7 +523,7 @@ func TestASpawnIsOwnedUnlessPlaced(t *testing.T) {
 				f.assistantServingAll(t)
 			}
 			rec := &emitRecorder{}
-			f.app.testEmitHook = rec.capture
+			f.app.setTestEmitHook(rec.capture)
 			project := f.caller.ProjectID
 			if assistant {
 				project = f.forkableThread(t, "project-anchor").ProjectID
@@ -691,13 +691,13 @@ func TestAHandOffAnnouncedAfterAnUnarchiveKeepsTheOldThreadListed(t *testing.T) 
 	old := f.caller.ID
 	var mu sync.Mutex
 	var frames []triage.ThreadUpdateEvent
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		if event, ok := data.(triage.ThreadUpdateEvent); ok && name == eventchan.ThreadUpdated.String() {
 			mu.Lock()
 			frames = append(frames, event)
 			mu.Unlock()
 		}
-	}
+	})
 	var unarchiveErr error
 	f.app.handOffCommittedForTest = func(string, string) {
 		_, unarchiveErr = f.app.UnarchiveThread(old)

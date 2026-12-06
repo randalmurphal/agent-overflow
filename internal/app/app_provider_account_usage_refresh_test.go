@@ -125,11 +125,11 @@ func TestSelectedClaudeUsageRefreshRotatesInTheCanonicalHome(t *testing.T) {
 	app.rateLimitProbeClientOverride = expiringUsageClient(t, rotatedBearer)
 
 	var usage provider.UsageEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name == "provider:usage" {
 			usage, _ = data.(provider.UsageEvent)
 		}
-	}
+	})
 
 	if err := app.refreshProviderAccountUsage(
 		context.Background(),
@@ -194,11 +194,11 @@ func TestSelectedClaudeUsageRefreshWithoutRotationPublishesLimits(t *testing.T) 
 	app.rateLimitProbeClientOverride = expiringUsageClient(t, "original")
 
 	var usage provider.UsageEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name == "provider:usage" {
 			usage, _ = data.(provider.UsageEvent)
 		}
-	}
+	})
 
 	if err := app.refreshProviderAccountUsage(
 		context.Background(),
@@ -253,11 +253,11 @@ func TestSelectedClaudeUsageRefreshPublishesLimitsWhenTheCommitFails(t *testing.
 	)
 
 	var usage provider.UsageEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name == "provider:usage" {
 			usage, _ = data.(provider.UsageEvent)
 		}
-	}
+	})
 
 	err := app.refreshProviderAccountUsage(
 		context.Background(),
@@ -309,14 +309,14 @@ func TestUsageRefreshWithholdsLimitsWhenTheSelectionMoves(t *testing.T) {
 	app.rateLimitProbeClientOverride = blockingUsageClient(t, started, release)
 
 	var published int
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:usage" {
 			return
 		}
 		if usage, ok := data.(provider.UsageEvent); ok && usage.Action == "rate_limits" {
 			published++
 		}
-	}
+	})
 
 	result := make(chan error, 1)
 	go func() {

@@ -71,12 +71,12 @@ func TestAWakeReturnedBecauseTheCallerCannotStartReadsDraft(t *testing.T) {
 	f := newRequestFixture(t)
 	caller := f.caller.ID
 	f.app.configureTriageQueueCallbacks()
-	f.app.startSessionFn = func(threadID string) error {
+	f.app.setStartSessionFn(func(threadID string) error {
 		if threadID == caller {
 			return errors.New("the session cannot start")
 		}
 		return f.app.startSessionNow(threadID)
-	}
+	})
 	token := f.settledNotifyRequest(t, "the build is green")
 	f.app.deliverThreadWake(token, false)
 	f.app.waitAgentNoticeWork()

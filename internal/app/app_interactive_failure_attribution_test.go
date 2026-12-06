@@ -31,14 +31,14 @@ func TestAFailedApprovalNamesTheConnectionThatAnswered(t *testing.T) {
 	app.ensureTriageRouter()
 
 	var failures []provider.ApprovalEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != eventchan.ProviderApproval.String() {
 			return
 		}
 		if evt, ok := data.(provider.ApprovalEvent); ok && evt.Action == "fail" {
 			failures = append(failures, evt)
 		}
-	}
+	})
 
 	for _, c := range []struct {
 		name, wantConn string
@@ -73,14 +73,14 @@ func TestAFailedUserInputNamesTheConnectionThatSubmitted(t *testing.T) {
 	app.ensureTriageRouter()
 
 	var failures []provider.UserInputEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != eventchan.ProviderUserInput.String() {
 			return
 		}
 		if evt, ok := data.(provider.UserInputEvent); ok && evt.Action == "fail" {
 			failures = append(failures, evt)
 		}
-	}
+	})
 
 	ctx := ctxFromClient(transport.ClientIdentity{DeviceID: "laptop-1", ConnectionID: "conn-9"})
 	if err := app.RespondToUserInput(ctx, "thread-1", provider.UserInputResponse{

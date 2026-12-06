@@ -1038,7 +1038,7 @@ func TestClaudeHeartbeatRefreshesOnlySessionLiveness(t *testing.T) {
 	// The registration's own sends-pending worker pass is not the heartbeat's.
 	waitSendsPendingIdle(t, app)
 	var emitted []string
-	app.testEmitHook = func(name string, _ any) { emitted = append(emitted, name) }
+	app.setTestEmitHook(func(name string, _ any) { emitted = append(emitted, name) })
 	frames, err := claude.ParseLine(thread.ID, []byte(`{"type":"tool_progress","tool_use_id":"skill-heartbeat-0","parent_tool_use_id":"skill","elapsed_time_seconds":30,"heartbeat":true}`))
 	if err != nil || len(frames) != 1 {
 		t.Fatalf("heartbeat parse: %+v %v", frames, err)

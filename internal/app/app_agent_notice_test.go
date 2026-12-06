@@ -50,12 +50,12 @@ func noticeTestThread(t *testing.T, a *App, id string) store.Thread {
 func stubNoticeStarts(a *App) (started func() []string) {
 	var mu sync.Mutex
 	var threads []string
-	a.startSessionFn = func(threadID string) error {
+	a.setStartSessionFn(func(threadID string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		threads = append(threads, threadID)
 		return nil
-	}
+	})
 	return func() []string {
 		a.waitAgentNoticeWork()
 		mu.Lock()
@@ -109,11 +109,11 @@ func TestAThreadSendIsAcceptedWhileItsSessionStarts(t *testing.T) {
 	a, _ := newAppForFlushQueueRPC(t)
 	release := make(chan struct{})
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		<-release
 		return nil
-	}
+	})
 	thread := noticeTestThread(t, a, "notice-slow-start")
 
 	first := sendWithin(t, a, thread.ID, "deploy 1 is done", 5*time.Second)
@@ -140,7 +140,7 @@ func TestAThreadSendIsAcceptedWhileItsSessionStarts(t *testing.T) {
 func TestANoticeWhoseSessionWillNotStartSaysSoInAStoppedThread(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	a.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	thread := noticeTestThread(t, a, "notice-start-fails")
 	// A thread whose session was stopped drops a torn-down session's wire
 	// frames; the start failure is not one of them.
@@ -171,12 +171,12 @@ func TestANoticeWhoseSessionWillNotStartNotifiesUntilTheThreadStarts(t *testing.
 	a.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})
 	var failing atomic.Bool
 	failing.Store(true)
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		if failing.Load() {
 			return errors.New("the provider binary is missing")
 		}
 		return nil
-	}
+	})
 	thread := testThread("notice-start-notifies")
 	thread.WorkspacePath = t.TempDir()
 	thread.Title = "Deploy watcher"
@@ -231,10 +231,10 @@ func TestAThreadSendArchivedBeforeItsSessionStartsIsWithdrawn(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := noticeTestThread(t, a, "notice-archived")
 
 	// An archive holds the action lock while it flips the row, and the
@@ -269,7 +269,7 @@ func TestAThreadSendArchivedBeforeItsSessionStartsIsWithdrawn(t *testing.T) {
 func TestAnArchiveLeavesAMessageQueuedAfterTheThreadCameBack(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := noticeTestThread(t, a, "notice-archived-then-back")
 
 	unlock := a.threadLocks().Lock(thread.ID)
@@ -302,7 +302,7 @@ func TestAnArchiveLeavesAMessageQueuedAfterTheThreadCameBack(t *testing.T) {
 func TestAThreadSendRefusedByAnArchiveSaysSoInOneSentence(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := noticeTestThread(t, a, "notice-archived-during-write")
 	want := "thread " + thread.ID + " is archived; unarchive it first"
 
@@ -340,7 +340,7 @@ func TestAThreadSendRefusedByAnArchiveSaysSoInOneSentence(t *testing.T) {
 func TestAClearedQueueTellsTheThreadItsSendWasNotDelivered(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := noticeTestThread(t, a, "notice-cleared")
 	sendID := sendWithin(t, a, thread.ID, "deploy 5 is done", 5*time.Second)
 	sendWithin(t, a, thread.ID, "deploy 5b is done", 5*time.Second)
@@ -380,7 +380,7 @@ func TestAClearedQueueTellsTheThreadItsSendWasNotDelivered(t *testing.T) {
 func TestAClearedSendShutdownKeptFromItsNoticeIsNotedAtBoot(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := noticeTestThread(t, a, "notice-cleared-at-quit")
 	sendID := sendWithin(t, a, thread.ID, "deploy 11 is done", 5*time.Second)
 	a.waitAgentNoticeWork()
@@ -408,10 +408,10 @@ func TestANoticeQueuedAfterTheStartsStoppedStartsNothing(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := noticeTestThread(t, a, "notice-stopped")
 	a.stopAgentNoticeWork()
 	sendID := sendWithin(t, a, thread.ID, "deploy 6 is done", 5*time.Second)
@@ -430,10 +430,10 @@ func TestANoticeDoesNotRestartASessionStartedWhileItWaited(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := noticeTestThread(t, a, "notice-started-meanwhile")
 	unlock := a.threadLocks().Lock(thread.ID)
 	sendWithin(t, a, thread.ID, "deploy 7 is done", 5*time.Second)
@@ -474,7 +474,7 @@ func TestALaterFireRetriesAStartThatFailed(t *testing.T) {
 	var failing atomic.Bool
 	failing.Store(true)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		n := starts.Add(1)
 		if failing.Load() {
 			// Each attempt fails differently, so a row a retry wrote would
@@ -482,7 +482,7 @@ func TestALaterFireRetriesAStartThatFailed(t *testing.T) {
 			return fmt.Errorf("the provider binary is missing (attempt %d)", n)
 		}
 		return nil
-	}
+	})
 	thread := noticeTestThread(t, a, "notice-retry")
 	row, err := a.store.RegisterAgentWake(store.AgentWake{
 		ID: "wake-retry", ThreadID: thread.ID, Kind: store.AgentWakeLoop, Label: "board",
@@ -588,10 +588,10 @@ func TestANoticeWhoseCheckCannotReadSaysWhichRead(t *testing.T) {
 	a.osNotifications = recorder
 	a.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := noticeTestThread(t, a, "notice-check-fails")
 	if err := a.queueAgentNotice(agentNotice{
 		threadID:    thread.ID,
@@ -624,7 +624,7 @@ func TestANoticeWhoseCheckCannotReadSaysWhichRead(t *testing.T) {
 func TestAPanicInANoticeStartIsAStartFailure(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { panic("home read out of range") }
+	a.setStartSessionFn(func(string) error { panic("home read out of range") })
 	thread := noticeTestThread(t, a, "notice-start-panics")
 	if err := a.queueAgentNotice(agentNotice{
 		threadID:    thread.ID,
@@ -671,7 +671,7 @@ func TestAPanicInNoticeWorkIsAnErrorRow(t *testing.T) {
 func heldNoticeFixture(t *testing.T, id string) (*App, store.Thread) {
 	t.Helper()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	a.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	return a, noticeTestThread(t, a, id)
 }
 
@@ -839,13 +839,13 @@ func TestAStartFailureRaisedBeforeARestartIsWithdrawnAfterIt(t *testing.T) {
 		t.Helper()
 		a := newTestAppAtStorePath(t, dbPath)
 		rec := &emitRecorder{}
-		a.testEmitHook = rec.capture
+		a.setTestEmitHook(rec.capture)
 		a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
 		a.configureTriageQueueCallbacks()
 		recorder := &recordingNotificationSender{}
 		a.osNotifications = recorder
 		a.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})
-		a.startSessionFn = func(string) error { return startErr }
+		a.setStartSessionFn(func(string) error { return startErr })
 		if err := a.loadSessionStartFailures(); err != nil {
 			t.Fatalf("loadSessionStartFailures: %v", err)
 		}

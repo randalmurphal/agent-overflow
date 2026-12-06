@@ -70,7 +70,7 @@ func completedRemoteWatch(t *testing.T, a *App, thread store.Thread) store.Remot
 func TestRemoteCompletionQueueHandoffAndRestartRecovery(t *testing.T) {
 	t.Parallel()
 	a, rec := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	// The start leaves no session, so the completion stays queued for the
 	// restart below; the held dispatcher keeps its worker from returning it
 	// to the composer first.
@@ -412,7 +412,7 @@ func TestRemoteWatchPairedCompletionStartsIdleAgentAndRespectsThreadOwnership(t 
 func TestRemoteOnlyWorkRemainsVisibleUntilLifecycleCancelsIt(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := remoteWatchThread(t, a, string(provider.Codex))
 	watch := registeredRemoteWatch(t, a, thread)
 	watch.Receipt = store.RemoteJob{ID: watch.RequestID, SourceThreadID: thread.ID, State: "running", Workspace: thread.WorkspacePath, StartedAt: time.Now().UnixMilli()}
@@ -523,12 +523,12 @@ func TestArchiveReturnsAHeldRemoteCompletionToItsWatch(t *testing.T) {
 	a, _ := newAppForFlushQueueRPC(t)
 	var failing atomic.Bool
 	failing.Store(true)
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		if failing.Load() {
 			return errors.New("the provider binary is missing")
 		}
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Claude))
 	w := completedRemoteWatch(t, a, thread)
 	notification := func() string {
@@ -636,13 +636,13 @@ func TestARemoteCompletionQueuedAfterAnArchiveIsHeld(t *testing.T) {
 			t.Parallel()
 			a, _ := newAppForFlushQueueRPC(t)
 			var starts atomic.Int32
-			a.startSessionFn = func(string) error {
+			a.setStartSessionFn(func(string) error {
 				starts.Add(1)
 				if tc.failStart {
 					return errors.New("the provider binary is missing")
 				}
 				return nil
-			}
+			})
 			thread := remoteWatchThread(t, a, string(provider.Claude))
 			w := completedRemoteWatch(t, a, thread)
 			notice := a.remoteCompletionNotice(w, remoteCompletionOutput{Tail: "done"})
@@ -683,10 +683,10 @@ func TestAnArchiveDuringARemoteCompletionsQueueWriteTakesItBack(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Claude))
 	w := completedRemoteWatch(t, a, thread)
 	notice := a.remoteCompletionNotice(w, remoteCompletionOutput{Tail: "done"})
@@ -731,10 +731,10 @@ func TestAnArchiveTearingDownASessionReturnsItsQueuedRemoteCompletion(t *testing
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Codex))
 	w := completedRemoteWatch(t, a, thread)
 	unlock := a.threadLocks().Lock(thread.ID)
@@ -812,10 +812,10 @@ func TestAStoppedSessionsDroppedRemoteCompletionIsDeliveredAgain(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Codex))
 	w := completedRemoteWatch(t, a, thread)
 	startsAfterStop := stoppedWithAQueuedRemoteCompletion(t, a, thread, w, &starts)
@@ -846,10 +846,10 @@ func TestARemoteCompletionQueuedAgainAsTheStopReturnsItStaysQueued(t *testing.T)
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Codex))
 	w := completedRemoteWatch(t, a, thread)
 	passes := 0
@@ -875,10 +875,10 @@ func TestARemoteCompletionRefusedByAnArchiveStaysWithItsWatch(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread := remoteWatchThread(t, a, string(provider.Claude))
 	w := completedRemoteWatch(t, a, thread)
 	// Both archive doors flip the row holding this lock.
@@ -958,7 +958,7 @@ func TestArchiveKeepsAJobThatFinishedBeforeTheNextCheck(t *testing.T) {
 		_, _ = io.WriteString(out, "nightly build passed")
 		return remotejobs.Outcome{ExitCode: 0}, nil
 	})
-	source.startSessionFn = func(string) error { return nil }
+	source.setStartSessionFn(func(string) error { return nil })
 	thread := remoteWatchThread(t, source, string(provider.Claude))
 	caller := transport.WithCallerScope(context.Background(), transport.CallerScope{Kind: transport.ScopeKindInteractive, ThreadID: thread.ID, ProjectID: thread.ProjectID})
 	start := func(program string) string {
@@ -1052,7 +1052,7 @@ func TestForgettingAComputerDiscardsTheCompletionsHeldForArchivedThreads(t *test
 	source, _, computer, _ := pairedRemoteSource(t, func(context.Context, string, []string, io.Writer) (remotejobs.Outcome, error) {
 		return remotejobs.Outcome{}, nil
 	})
-	source.startSessionFn = func(string) error { return nil }
+	source.setStartSessionFn(func(string) error { return nil })
 	watch := func(thread store.Thread, state string) store.RemoteWatch {
 		t.Helper()
 		w := store.RemoteWatch{ComputerID: computer, RequestID: uuid.NewString(), ThreadID: thread.ID, Fingerprint: strings.Repeat("a", 64), Label: "nightly build"}

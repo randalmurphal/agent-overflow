@@ -434,8 +434,8 @@ func (a *App) startRegisteredSession(ctx context.Context, threadID string) (sess
 	}
 	return a.runRegisteredSessionStart(ctx, threadID, func() error {
 		start := a.startSessionNow
-		if a.startSessionFn != nil {
-			start = a.startSessionFn
+		if fn := a.loadStartSessionFn(); fn != nil {
+			start = fn
 		}
 		if err := start(threadID); err != nil {
 			if errors.Is(err, errAssistantSessionGone) && !a.shuttingDown.Load() {
@@ -488,4 +488,19 @@ func (a *App) stopSessionForRestartCtx(ctx context.Context, threadID string) err
 	}
 	sess, _ := a.sessionManager().take(threadID)
 	return a.teardownAndCloseSessionRestoringQueueCtx(ctx, threadID, sess)
+}
+
+func (a *App) setStartSessionFn(fn func(string) error) {
+	if fn == nil {
+		a.startSessionFn.Store(nil)
+		return
+	}
+	a.startSessionFn.Store(&fn)
+}
+
+func (a *App) loadStartSessionFn() func(string) error {
+	if p := a.startSessionFn.Load(); p != nil {
+		return *p
+	}
+	return nil
 }

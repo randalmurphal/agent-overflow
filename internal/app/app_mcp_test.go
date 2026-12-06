@@ -781,11 +781,11 @@ func TestHandleCodexMCPOAuthCompleted_SuccessInvalidatesAndEmits(t *testing.T) {
 		mu     sync.Mutex
 		events []captured
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		mu.Lock()
 		defer mu.Unlock()
 		events = append(events, captured{name: name, data: data})
-	}
+	})
 
 	app.handleCodexMCPOAuthCompleted(thread.ID, "linear", true, "")
 
@@ -846,7 +846,7 @@ func TestHandleCodexMCPOAuthCompleted_FailurePayloadCarriesError(t *testing.T) {
 		mu       sync.Mutex
 		captured *mcpapp.OAuthCompletedEvent
 	)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "mcp:oauth-completed" {
 			return
 		}
@@ -855,7 +855,7 @@ func TestHandleCodexMCPOAuthCompleted_FailurePayloadCarriesError(t *testing.T) {
 		if payload, ok := data.(mcpapp.OAuthCompletedEvent); ok {
 			captured = &payload
 		}
-	}
+	})
 
 	app.handleCodexMCPOAuthCompleted(thread.ID, "linear", false, "browser closed before redirect")
 
@@ -945,14 +945,14 @@ func captureOrderedEmissions(a *App, names ...string) func() []capturedEmission 
 		mu       sync.Mutex
 		captured []capturedEmission
 	)
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		if _, ok := wanted[name]; !ok {
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		captured = append(captured, capturedEmission{name: name, data: data})
-	}
+	})
 	return func() []capturedEmission {
 		mu.Lock()
 		defer mu.Unlock()

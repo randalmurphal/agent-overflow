@@ -378,7 +378,7 @@ func TestAFireRunWaitingForADecisionEndsWithItsCancel(t *testing.T) {
 	t.Parallel()
 	f := newClaimFixture(t)
 	f.app.agentWakes.floorOverride = 20 * time.Millisecond
-	f.app.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	f.app.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	loop := registerTestWake(t, f.app, store.AgentWake{ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board", Note: "board",
 		IntervalSeconds: 3600, NextAt: time.Now().Add(time.Hour).UnixMilli()})
 	if err := f.app.deliverAgentWake(t.Context(), loop, 1, testAgentWake(t, loop, "board fired")); err != nil {
@@ -386,7 +386,7 @@ func TestAFireRunWaitingForADecisionEndsWithItsCancel(t *testing.T) {
 	}
 	f.app.waitAgentNoticeWork()
 	waitUntil(t, 10*time.Second, func() bool { return f.app.agentNoticeRetryDue(f.caller.ID) })
-	f.app.startSessionFn = nil
+	f.app.setStartSessionFn(nil)
 	running := func() bool {
 		f.app.agentWakes.mu.Lock()
 		defer f.app.agentWakes.mu.Unlock()
@@ -422,7 +422,7 @@ func TestAFireRunWhoseDeleteCommittedEndsSilently(t *testing.T) {
 	t.Parallel()
 	f := newClaimFixture(t)
 	f.app.agentWakes.floorOverride = 20 * time.Millisecond
-	f.app.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	f.app.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	loop := registerTestWake(t, f.app, store.AgentWake{ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board", Note: "board",
 		IntervalSeconds: 3600, NextAt: time.Now().Add(time.Hour).UnixMilli()})
 	if err := f.app.deliverAgentWake(t.Context(), loop, 1, testAgentWake(t, loop, "board fired")); err != nil {
@@ -430,7 +430,7 @@ func TestAFireRunWhoseDeleteCommittedEndsSilently(t *testing.T) {
 	}
 	f.app.waitAgentNoticeWork()
 	waitUntil(t, 10*time.Second, func() bool { return f.app.agentNoticeRetryDue(f.caller.ID) })
-	f.app.startSessionFn = nil
+	f.app.setStartSessionFn(nil)
 	f.app.notifications.queue.Wait()
 	notified := &recordingNotificationSender{}
 	f.app.osNotifications = notified
@@ -609,7 +609,7 @@ func TestATeardownGivingAWakeBackDoesNotWaitForADeleteThatNeedsItsLock(t *testin
 			f.app.agentWakes.floorOverride = 20 * time.Millisecond
 			marker := "moved-" + entityid.New()
 			old, loop := handOffToCaller(t, f, store.AgentWake{Kind: store.AgentWakeLoop, Label: "board", Note: "board"}, marker)
-			f.app.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+			f.app.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 			row := wakeRow(t, f.app, loop.ID)
 			if row.ThreadID != f.caller.ID {
 				t.Fatalf("the loop is %s's, want the successor's", row.ThreadID)
@@ -619,7 +619,7 @@ func TestATeardownGivingAWakeBackDoesNotWaitForADeleteThatNeedsItsLock(t *testin
 			}
 			f.app.waitAgentNoticeWork()
 			waitUntil(t, 10*time.Second, func() bool { return f.app.agentNoticeRetryDue(f.caller.ID) })
-			f.app.startSessionFn = nil
+			f.app.setStartSessionFn(nil)
 
 			unlockOld := f.app.threadLocks().Lock(old)
 			claimed, decide := make(chan struct{}), make(chan struct{})

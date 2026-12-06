@@ -65,7 +65,7 @@ func TestSendMessageLazyStartsSession(t *testing.T) {
 	}
 
 	var startCalls int
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		if threadID != thread.ID {
 			t.Errorf("startSessionFn threadID = %q, want %q", threadID, thread.ID)
 		}
@@ -75,7 +75,7 @@ func TestSendMessageLazyStartsSession(t *testing.T) {
 		// which is fine — this test only asserts that the lazy-start fired.
 		app.sessionManager().put(threadID, session{Provider: string(provider.Codex), Token: "lazy"})
 		return nil
-	}
+	})
 
 	// Don't use sendMessageFn: it short-circuits before the lazy-start
 	// check, so we'd never hit the code under test.
@@ -102,7 +102,7 @@ func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
 	}
 
 	userItemUpserted := make(chan store.Item, 1)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:item_event" {
 			return
 		}
@@ -116,7 +116,7 @@ func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
 			default:
 			}
 		}
-	}
+	})
 
 	startEntered := make(chan struct{})
 	allowStartReturn := make(chan struct{})
@@ -127,7 +127,7 @@ func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
 		})
 	}
 	defer releaseStart()
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		if threadID != thread.ID {
 			t.Errorf("startSessionFn threadID = %q, want %q", threadID, thread.ID)
 		}
@@ -135,7 +135,7 @@ func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
 		<-allowStartReturn
 		app.sessionManager().put(threadID, session{Provider: string(provider.Codex), Token: "lazy"})
 		return nil
-	}
+	})
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -176,9 +176,9 @@ func TestSendMessagePersistsUserItemAndErrorWhenLazyStartFails(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
-	app.startSessionFn = func(string) error {
+	app.setStartSessionFn(func(string) error {
 		return errors.New("provider boot exploded")
-	}
+	})
 
 	_, err := app.SendMessageWithOptions(context.Background(), thread.ID, "still visible", pageSendOptions(uuid.NewString()))
 	if err == nil || !strings.Contains(err.Error(), "start session") || !strings.Contains(err.Error(), "provider boot exploded") {
@@ -214,7 +214,7 @@ func TestSendMessageWithOptionsAppliesRuntimeModeBeforeLazyStart(t *testing.T) {
 	}
 
 	var startCalls int
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		startCalls++
 		if threadID != thread.ID {
 			t.Fatalf("startSessionFn threadID = %q, want %q", threadID, thread.ID)
@@ -228,7 +228,7 @@ func TestSendMessageWithOptionsAppliesRuntimeModeBeforeLazyStart(t *testing.T) {
 		}
 		app.sessionManager().put(threadID, session{Provider: string(provider.Codex), Token: "lazy"})
 		return nil
-	}
+	})
 
 	_, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Hello", SendMessageOptions{
 		SendID:            uuid.NewString(),

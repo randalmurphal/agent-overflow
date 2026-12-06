@@ -268,10 +268,10 @@ func TestAThreadBeingStoppedTakesNoAppMessage(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return errors.New("no provider in this test")
-	}
+	})
 	thread := noticeTestThread(t, a, "resting")
 	release := a.resting.hold(thread.ID)
 	if _, err := a.SendExternalThreadMessage(context.Background(), thread.ID, "hello"); !errors.Is(err, errThreadResting) {

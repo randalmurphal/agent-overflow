@@ -65,7 +65,7 @@ func TestAnOrdinarySpawnersWorkerPromptsWakeItAndItsReplyAnswersThem(t *testing.
 	}
 	var mu sync.Mutex
 	var woken []string
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		if threadID == worker.ID {
 			return app.startSessionNow(threadID)
 		}
@@ -75,7 +75,7 @@ func TestAnOrdinarySpawnersWorkerPromptsWakeItAndItsReplyAnswersThem(t *testing.
 		// The spawner's provider is not what this test is about; its
 		// wakes stay queued for a session that never comes.
 		return errors.New("no provider for the spawner in this test")
-	}
+	})
 	binary := testutil.WriteMockClaudeScript(t, t.TempDir(), [][]string{{
 		`{"type":"system","subtype":"init","session_id":"sess-worker","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
 		`{"type":"control_request","request_id":"req-approve","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make deploy"}}}`,
@@ -189,7 +189,7 @@ func TestAWorkerPromptRoutesOneSpawnUpUnlessTheSpawnerIsArchived(t *testing.T) {
 	t.Parallel()
 	a, path := newTestAppWithStorePath(t)
 	wireLinkedWorkersApp(a)
-	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	a.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	lead := noticeTestThread(t, a, "route-lead")
 	worker := noticeTestThread(t, a, "route-worker")
 	grand := noticeTestThread(t, a, "route-grand")
@@ -326,12 +326,12 @@ func TestAnOldPromptTokenCannotAnswerAReplacementSessionsPrompt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		if threadID == worker.ID {
 			return app.startSessionNow(threadID)
 		}
 		return errors.New("no provider for the spawner in this test")
-	}
+	})
 	// Every process the script runs asks the same request id.
 	binary := testutil.WriteMockClaudeScript(t, t.TempDir(), [][]string{{
 		`{"type":"system","subtype":"init","session_id":"sess-worker","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
@@ -478,11 +478,11 @@ func TestARemoteRowSaysWhenItsTargetsPromptWentToAThreadThere(t *testing.T) {
 		}
 	}
 	frames := make(chan ThreadAgentRowChange, 64)
-	here.app.testEmitHook = func(name string, data any) {
+	here.app.setTestEmitHook(func(name string, data any) {
 		if change, ok := data.(ThreadAgentRowChange); ok && name == string(eventchan.ThreadAgentRowsChanged) && change.ID == token {
 			frames <- change
 		}
-	}
+	})
 	// framed waits for a frame naming the row, then for the frames already
 	// owed to go out, and empties what came.
 	framed := func(after string) {

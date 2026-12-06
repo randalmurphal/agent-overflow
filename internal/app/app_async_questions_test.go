@@ -55,7 +55,7 @@ func TestAsyncAnswerSessionDeathRetainsRecoveryAfterStateWriteFailure(t *testing
 	t.Parallel()
 	a, path := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
-	a.testEmitHook = rec.capture
+	a.setTestEmitHook(rec.capture)
 	a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
 	a.configureTriageQueueCallbacks()
 	holdFlushQueue(a)
@@ -142,10 +142,10 @@ func TestAsyncAnswersReachAnArchivedThread(t *testing.T) {
 	t.Parallel()
 	a, _ := setupE2EApp(t)
 	var starts atomic.Int32
-	a.startSessionFn = func(string) error {
+	a.setStartSessionFn(func(string) error {
 		starts.Add(1)
 		return nil
-	}
+	})
 	thread, err := createTestThread(t, a, "codex", t.TempDir(), "gpt-5", threadmode.ModeChat)
 	if err != nil {
 		t.Fatal(err)

@@ -336,7 +336,7 @@ func TestFlushAcknowledgementClassifiesTheJoinedRow(t *testing.T) {
 func TestRemoteCompletionQueuesAsAnAgentMessage(t *testing.T) {
 	t.Parallel()
 	a, rec := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return nil }
+	a.setStartSessionFn(func(string) error { return nil })
 	thread := remoteWatchThread(t, a, string(provider.Claude))
 	w := completedRemoteWatch(t, a, thread)
 	if err := a.deliverRemoteCompletion(w, remoteCompletionOutput{Tail: w.Receipt.Output}); err != nil {

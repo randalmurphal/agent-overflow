@@ -26,7 +26,7 @@ func TestEmitSystemStats_HappyPath(t *testing.T) {
 	}
 
 	got := make(chan SystemStats, 1)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "system:stats" {
 			return
 		}
@@ -39,7 +39,7 @@ func TestEmitSystemStats_HappyPath(t *testing.T) {
 		case got <- s:
 		default:
 		}
-	}
+	})
 
 	app.emitSystemStats(context.Background())
 
@@ -79,7 +79,7 @@ func TestEmitSystemStats_SkipsOnShutdownOrSampleError(t *testing.T) {
 				return sysstat.Reading{}, tc.sampleErr
 			}
 			emitted := false
-			app.testEmitHook = func(string, any) { emitted = true }
+			app.setTestEmitHook(func(string, any) { emitted = true })
 
 			app.emitSystemStats(context.Background())
 

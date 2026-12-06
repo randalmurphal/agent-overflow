@@ -100,7 +100,7 @@ func TestForkPreparationPublication(t *testing.T) {
 			insertUserItemWithMeta(t, a.store, source.ID, "u0", 0, "first", `{"provider_item_id":"u0"}`)
 			var pendingID string
 			ready, deleted := false, false
-			a.testEmitHook = func(name string, data any) {
+			a.setTestEmitHook(func(name string, data any) {
 				event, ok := data.(triage.ThreadUpdateEvent)
 				if !ok {
 					return
@@ -184,7 +184,7 @@ func TestForkPreparationPublication(t *testing.T) {
 						t.Errorf("published history=%+v: %v", items, err)
 					}
 				}
-			}
+			})
 			var at *int
 			if fail {
 				insertUserItemWithMeta(t, a.store, source.ID, "u1", 1, "second", `{}`)
@@ -298,7 +298,7 @@ func TestForkPreparationCancellationRemovesPendingRow(t *testing.T) {
 	defer cancel()
 	var pending string
 	deleted := false
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		event, ok := data.(triage.ThreadUpdateEvent)
 		if !ok {
 			return
@@ -310,7 +310,7 @@ func TestForkPreparationCancellationRemovesPendingRow(t *testing.T) {
 		if event.Action == triage.ThreadActionDeleted && event.ID == pending {
 			deleted = true
 		}
-	}
+	})
 	// The first-message path needs no native session. Cancellation must clean
 	// up before it publishes a usable empty fork and restored prompt draft.
 	_, err := a.ForkThreadFromMessage(ctx, source.ID, "u0")

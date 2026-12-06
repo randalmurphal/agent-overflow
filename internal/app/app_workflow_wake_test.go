@@ -102,13 +102,13 @@ func newWakeHarness(t *testing.T) *wakeHarness {
 	// as the dispatch settles it. A live session's flush stops at the
 	// dispatcher.
 	started := map[string]bool{}
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		h.mu.Lock()
 		started[threadID] = true
 		h.mu.Unlock()
 		app.triageRouter().FlushQueuedItems(threadID)
 		return nil
-	}
+	})
 	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
 		h.mu.Lock()
 		idle := started[threadID]
@@ -127,14 +127,14 @@ func newWakeHarness(t *testing.T) *wakeHarness {
 			}
 		}
 	})
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.events = append(h.events, name)
 		if event, ok := data.(engine.ErrorEvent); ok {
 			h.errorTexts = append(h.errorTexts, event.Error)
 		}
-	}
+	})
 	app.configDir = t.TempDir()
 	return h
 }

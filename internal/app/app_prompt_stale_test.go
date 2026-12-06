@@ -20,7 +20,7 @@ import (
 func recordProviderStatuses(app *App) func() []providerstatus.Event {
 	var mu sync.Mutex
 	var statuses []providerstatus.Event
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:status" {
 			return
 		}
@@ -29,7 +29,7 @@ func recordProviderStatuses(app *App) func() []providerstatus.Event {
 			statuses = append(statuses, event)
 			mu.Unlock()
 		}
-	}
+	})
 	return func() []providerstatus.Event {
 		mu.Lock()
 		defer mu.Unlock()

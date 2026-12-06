@@ -320,12 +320,12 @@ func TestShutdownFinishesWakeWorkQueuedByAWorkflowToolCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	var settled atomic.Bool
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == string(eventchan.WorkflowError) {
 			time.Sleep(100 * time.Millisecond)
 			settled.Store(true)
 		}
-	}
+	})
 	workflows := app.workflowApplication()
 	hold := workflows.HoldRestWake(item.ID, thread.ID)
 	workflows.AfterStateEvent(engine.StateEvent{ItemID: item.ID, ProjectID: item.ProjectID, From: engine.StateRunning, To: engine.StateDone})
@@ -3418,14 +3418,14 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 		startEntered := make(chan struct{})
 		releaseStart := make(chan struct{})
-		app.startSessionFn = func(id string) error {
+		app.setStartSessionFn(func(id string) error {
 			if id == threadID {
 				close(startEntered)
 				<-releaseStart
 				return fmt.Errorf("start session: %w", errAssistantSessionGone)
 			}
 			return nil
-		}
+		})
 
 		app.schedulePendingConfigReconnect(threadID)
 		select {
@@ -3856,7 +3856,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if err := app.store.CreateThread(thread); err != nil {
 			t.Fatalf("CreateThread: %v", err)
 		}
-		app.startSessionFn = func(string) error { return nil }
+		app.setStartSessionFn(func(string) error { return nil })
 		holdFlushQueue(app)
 
 		wake := holdAgentWake(t, app, thread, store.AgentWakeLoop, "deploy")
@@ -4037,7 +4037,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		app, dbPath := newTestAppWithStorePath(t)
 		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
-		app.startSessionFn = func(string) error { return nil }
+		app.setStartSessionFn(func(string) error { return nil })
 		holdFlushQueue(app)
 
 		home := filepath.Join(t.TempDir(), "ops-home")
@@ -4187,7 +4187,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		t.Cleanup(app.appCancel)
-		app.startSessionFn = func(string) error { return nil }
+		app.setStartSessionFn(func(string) error { return nil })
 
 		dispatched := make(chan []triage.QueuedFlushItem, 4)
 		app.triageRouter().SetFlushDispatcher(func(threadID string, batch []triage.QueuedFlushItem) {

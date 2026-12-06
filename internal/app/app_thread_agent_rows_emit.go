@@ -185,10 +185,25 @@ func (a *App) startThreadAgentEmitsLocked() {
 	}
 }
 
+func (a *App) setThreadAgentDrainForTest(fn func()) {
+	if fn == nil {
+		a.threadAgentDrainForTest.Store(nil)
+		return
+	}
+	a.threadAgentDrainForTest.Store(&fn)
+}
+
+func (a *App) loadThreadAgentDrainForTest() func() {
+	if p := a.threadAgentDrainForTest.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
 func (a *App) drainThreadAgentEmits() {
 	e := &a.threadAgentEmits
 	for {
-		if hook := a.threadAgentDrainForTest; hook != nil {
+		if hook := a.loadThreadAgentDrainForTest(); hook != nil {
 			hook()
 		}
 		e.mu.Lock()

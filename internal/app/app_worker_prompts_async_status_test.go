@@ -27,7 +27,7 @@ func TestAWorkersOpenAsyncQuestionReadsAlikeEverywhere(t *testing.T) {
 	remotetest.Require(t)
 	pair := newReachPair(t)
 	dest := pair.dest
-	dest.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	dest.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	spawner := reachThread(t, dest, uuid.NewString(), "Lead")
 	worker := reachThread(t, dest, uuid.NewString(), "Release worker")
 	spawn := uuid.NewString()

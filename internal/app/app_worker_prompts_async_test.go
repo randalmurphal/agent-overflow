@@ -66,10 +66,10 @@ func newAsyncQuestionFixture(t *testing.T, id string, placement string) asyncQue
 // wireAsyncQuestionApp gives a the fixture's triage, prompt router and
 // failing session starts, and returns the recorder of its notifications.
 func wireAsyncQuestionApp(a *App) *recordingNotificationSender {
-	a.testEmitHook = (&emitRecorder{}).capture
+	a.setTestEmitHook((&emitRecorder{}).capture)
 	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
 	a.configureTriageQueueCallbacks()
-	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	a.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	notified := &recordingNotificationSender{}
 	a.osNotifications = notified
@@ -503,12 +503,12 @@ func TestAQuestionAskedBeforeTheRestartIsThePersons(t *testing.T) {
 	after := f.restart(t)
 	var mu sync.Mutex
 	var started []string
-	after.app.startSessionFn = func(threadID string) error {
+	after.app.setStartSessionFn(func(threadID string) error {
 		mu.Lock()
 		started = append(started, threadID)
 		mu.Unlock()
 		return errors.New("the provider binary is missing")
-	}
+	})
 	after.app.restoreDurableFlushQueueAtBoot()
 	after.app.recoverThreadRequestsAtBoot()
 	after.drain(t)

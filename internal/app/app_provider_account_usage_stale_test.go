@@ -69,11 +69,11 @@ func TestInactiveExpiredClaudeUsageRefreshSpendsNothing(t *testing.T) {
 	app.rateLimitProbeClientOverride = &http.Client{Transport: tripwireRoundTripper{t: t}}
 
 	var published int
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "provider:usage" {
 			published++
 		}
-	}
+	})
 
 	err := app.refreshProviderAccountUsage(
 		context.Background(),
@@ -118,11 +118,11 @@ func TestInactiveLiveClaudeUsageRefreshProbesOverHTTP(t *testing.T) {
 	app.rateLimitProbeClientOverride = expiringUsageClient(t, "live")
 
 	var usage provider.UsageEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name == "provider:usage" {
 			usage, _ = data.(provider.UsageEvent)
 		}
-	}
+	})
 
 	if err := app.refreshProviderAccountUsage(
 		context.Background(),

@@ -34,7 +34,7 @@ type providerUpdateFrames struct {
 
 func watchProviderUpdates(app *App) *providerUpdateFrames {
 	w := &providerUpdateFrames{notify: make(chan struct{}, 1)}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != string(eventchan.ProviderUpdates) {
 			return
 		}
@@ -45,7 +45,7 @@ func watchProviderUpdates(app *App) *providerUpdateFrames {
 		case w.notify <- struct{}{}:
 		default:
 		}
-	}
+	})
 	return w
 }
 
@@ -349,15 +349,15 @@ func TestProviderUpdateRunReconcilesStaleSessions(t *testing.T) {
 	frames := watchProviderUpdates(app)
 	var mu sync.Mutex
 	var stale []providerstatus.Event
-	updates := app.testEmitHook
-	app.testEmitHook = func(name string, data any) {
+	updates := app.loadTestEmitHook()
+	app.setTestEmitHook(func(name string, data any) {
 		updates(name, data)
 		if event, ok := data.(providerstatus.Event); ok && event.Kind == providerstatus.KindBinaryStale {
 			mu.Lock()
 			stale = append(stale, event)
 			mu.Unlock()
 		}
-	}
+	})
 	stubProviderBinaryDetect(t, func(string) string { return "0.149.0" })
 
 	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")

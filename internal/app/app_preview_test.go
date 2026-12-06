@@ -525,11 +525,11 @@ func TestScanDevServersSuppressesUnchangedEmits(t *testing.T) {
 	}}
 	app := newPreviewTestApp(t, scanner)
 	emits := 0
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "devserver:list" {
 			emits++
 		}
-	}
+	})
 
 	if _, err := app.scanDevServers(context.Background()); err != nil {
 		t.Fatalf("first scan: %v", err)

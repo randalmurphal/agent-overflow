@@ -206,14 +206,14 @@ func TestAStopRestsAThreadWithNoSession(t *testing.T) {
 	}
 	var mu sync.Mutex
 	starts := 0
-	f.app.startSessionFn = func(threadID string) error {
+	f.app.setStartSessionFn(func(threadID string) error {
 		if threadID == target {
 			mu.Lock()
 			starts++
 			mu.Unlock()
 		}
 		return errors.New("no provider in this test")
-	}
+	})
 	later := time.Now().Add(time.Hour).UnixMilli()
 	loop := registerTestWake(t, f.app, store.AgentWake{ThreadID: target, Kind: store.AgentWakeLoop, Label: "board", Note: "n", IntervalSeconds: 3600, NextAt: later})
 	reminder, err := f.adapter().Remind(t.Context(), f.targetIdentity(t, target), threadtools.RemindCall{DueAtUnixMs: later, Note: "check"})

@@ -2205,12 +2205,12 @@ func (f *requestFixture) holdCallerSession() {
 // threads start as usual.
 func (f *requestFixture) holdCallerStart() {
 	app, caller := f.app, f.caller.ID
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		if threadID == caller {
 			return nil
 		}
 		return app.startSessionNow(threadID)
-	}
+	})
 }
 
 // A reminder is a message to the thread's own agent, due at a time. It is a
@@ -2430,10 +2430,10 @@ func TestAWakeQueuedJustBeforeAnArchiveGoesBackToItsRequest(t *testing.T) {
 				t.Parallel()
 				f := newRequestFixture(t)
 				var starts atomic.Int32
-				f.app.startSessionFn = func(string) error {
+				f.app.setStartSessionFn(func(string) error {
 					starts.Add(1)
 					return nil
-				}
+				})
 				token := tc.seed(t, f)
 				sendID := threadWakeSendIDFor(token, tc.late)
 
@@ -2527,10 +2527,10 @@ func TestAWakeAStopDropsGoesBackToItsRequest(t *testing.T) {
 				t.Parallel()
 				f := newRequestFixture(t)
 				var starts atomic.Int32
-				f.app.startSessionFn = func(string) error {
+				f.app.setStartSessionFn(func(string) error {
 					starts.Add(1)
 					return nil
-				}
+				})
 				token := tc.seed(t, f)
 				sendID := threadWakeSendIDFor(token, tc.late)
 
@@ -2610,7 +2610,7 @@ func TestAMessageQueuedDuringADropLandsAfterIt(t *testing.T) {
 		t.Run(drop, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			token := owedWakeSeeds()[0].seed(t, f)
 			queued := make(chan error, 2)
 			paused := false
@@ -2693,10 +2693,10 @@ func TestARevertReturnsOnlyTheAnswersAndCompletionsItsDropTook(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
 			var starts atomic.Int32
-			f.app.startSessionFn = func(string) error {
+			f.app.setStartSessionFn(func(string) error {
 				starts.Add(1)
 				return nil
-			}
+			})
 			token := owedWakeSeeds()[0].seed(t, f)
 			w := completedRemoteWatch(t, f.app, f.caller)
 			want := []string{threadWakeSendID(token), remoteCompletionSendID(w)}

@@ -27,10 +27,10 @@ func seedConfigReconcileThread(t *testing.T, app *App, id string, liveness *sess
 	app.sessionManager().put(id, session{Provider: thread.Provider, Token: "cfg-token", Liveness: liveness})
 
 	started := make(chan string, 4)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 	// Tight cadence so tests observe the watcher without long sleeps; the
 	// quiet window shrinks to (effectively) nothing so only the explicit
 	// busy signals under test gate the restart.
@@ -146,10 +146,10 @@ func TestConfigChangeWithoutSessionSkipsRestart(t *testing.T) {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 	started := make(chan string, 1)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 
 	if _, err := app.UpdateThreadReasoningEffort(thread.ID, "low"); err != nil {
 		t.Fatalf("UpdateThreadReasoningEffort() error = %v", err)
@@ -283,9 +283,9 @@ done
 		Liveness:      newSessionLiveness(time.Now()),
 	})
 
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		return fmt.Errorf("unexpected restart of %s — effort must live-apply on codex", threadID)
-	}
+	})
 	app.sessionManager().runtime.SetConfigReconnectPollOverride(10 * time.Millisecond)
 	app.sessionManager().runtime.SetConfigReconnectQuietOverride(time.Nanosecond)
 

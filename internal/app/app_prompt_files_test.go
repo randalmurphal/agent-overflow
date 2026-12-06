@@ -153,11 +153,11 @@ func TestAnEditedPromptFileFlagsTheLiveThreadAndNeverReachesIt(t *testing.T) {
 	// The reconcile runs on the watcher's goroutine right after the reload
 	// is announced, so its event is awaited rather than read at once.
 	stale := make(chan providerstatus.Event, 16)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if event, ok := data.(providerstatus.Event); ok && name == string(eventchan.ProviderStatus) && event.Kind == providerstatus.KindPromptStale {
 			stale <- event
 		}
-	}
+	})
 
 	app.initPromptDirectory()
 	if app.promptWatcher == nil {

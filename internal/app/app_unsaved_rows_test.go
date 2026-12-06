@@ -21,7 +21,7 @@ func newUnsavedRowApp(t *testing.T, threadID string) (*App, string, *emitRecorde
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
-	app.testEmitHook = rec.capture
+	app.setTestEmitHook(rec.capture)
 	app.ensureTriageRouter()
 	if err := app.store.CreateThread(testThread(threadID)); err != nil {
 		t.Fatalf("CreateThread: %v", err)

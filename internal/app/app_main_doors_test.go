@@ -26,12 +26,12 @@ func TestTheDispatcherStartsNoFencedThread(t *testing.T) {
 	f.app.configureTriageQueueCallbacks()
 	var mu sync.Mutex
 	starts := map[string]int{}
-	f.app.startSessionFn = func(threadID string) error {
+	f.app.setStartSessionFn(func(threadID string) error {
 		mu.Lock()
 		starts[threadID]++
 		mu.Unlock()
 		return nil
-	}
+	})
 	startsOf := func(threadID string) int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -146,13 +146,13 @@ func TestTheDispatcherStartWaitsForADeleteDecision(t *testing.T) {
 				} else {
 					atStart, claimed := make(chan struct{}), make(chan struct{})
 					var once sync.Once
-					f.app.startSessionFn = func(threadID string) error {
+					f.app.setStartSessionFn(func(threadID string) error {
 						once.Do(func() {
 							close(atStart)
 							<-claimed
 						})
 						return f.app.startSessionNow(threadID)
-					}
+					})
 					f.app.triageRouter().FlushQueuedItems(id)
 					within(t, "the dispatcher's start", atStart)
 					done = deleteOf(t, f.app, id, refuse, waiting)
@@ -196,7 +196,7 @@ func TestNoListingDoorListsAnOwnedWorker(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	rec := &emitRecorder{}
-	f.app.testEmitHook = rec.capture
+	f.app.setTestEmitHook(rec.capture)
 	doors := map[string]func(t *testing.T, id string){
 		"draft write": func(t *testing.T, id string) {
 			if err := f.app.writeThreadDraft(transport.ClientIdentity{}, store.ThreadDraft{

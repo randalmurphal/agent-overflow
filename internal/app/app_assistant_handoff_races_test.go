@@ -67,7 +67,7 @@ func TestAJobOverAPairedDestinationFollowsTwoHandOffs(t *testing.T) {
 	}
 	t.Cleanup(backend.app.remoteJobs.Close)
 
-	source.startSessionFn = func(string) error { return nil }
+	source.setStartSessionFn(func(string) error { return nil })
 	a := remoteWatchThread(t, source, "claude")
 	a.Model = "claude-opus-4-7"
 	if err := source.store.UpdateThread(a); err != nil {

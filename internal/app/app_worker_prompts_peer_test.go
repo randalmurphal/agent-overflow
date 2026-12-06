@@ -80,11 +80,11 @@ func newLinkedWorkersAt(t *testing.T, n int, createdAt int64) *linkedWorkers {
 // failing session starts, and returns the recorder of its events.
 func wireLinkedWorkersApp(a *App) *emitRecorder {
 	events := &emitRecorder{}
-	a.testEmitHook = events.capture
+	a.setTestEmitHook(events.capture)
 	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
 	a.configureTriageQueueCallbacks()
 	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
-	a.startSessionFn = func(string) error { return errors.New("no provider in this test") }
+	a.setStartSessionFn(func(string) error { return errors.New("no provider in this test") })
 	return events
 }
 

@@ -65,7 +65,7 @@ func heldRemoteCommand(t *testing.T) (source, destination *App, computer string,
 		<-ctx.Done()
 		return remotejobs.Outcome{ExitCode: -1}, ctx.Err()
 	})
-	source.startSessionFn = func(string) error { return nil }
+	source.setStartSessionFn(func(string) error { return nil })
 	thread := remoteWatchThread(t, source, string(provider.Claude))
 	caller := transport.WithCallerScope(context.Background(), transport.CallerScope{Kind: transport.ScopeKindInteractive, ThreadID: thread.ID, ProjectID: thread.ProjectID})
 	id := uuid.NewString()

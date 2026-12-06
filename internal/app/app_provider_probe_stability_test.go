@@ -69,9 +69,9 @@ func TestRunAccountProbeRejectsRepeatedCredentialChangesWithoutCachingOrAdopting
 		calls atomic.Int32
 		emits atomic.Int32
 	)
-	app.testEmitHook = func(string, any) {
+	app.setTestEmitHook(func(string, any) {
 		emits.Add(1)
-	}
+	})
 
 	_, err := app.runAccountProbe(providerProbeRunner{
 		ProviderName: string(provider.Codex),

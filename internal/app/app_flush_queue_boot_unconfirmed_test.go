@@ -131,7 +131,7 @@ func TestBootThatFailsPartWayRestoresTheUnconfirmedMessageOnce(t *testing.T) {
 	t.Parallel()
 	app, dbPath := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
-	app.testEmitHook = rec.capture
+	app.setTestEmitHook(rec.capture)
 	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
 	app.configureTriageQueueCallbacks()
 	thread := testThread("boot-unconfirmed-part-way")

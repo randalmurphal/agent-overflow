@@ -47,7 +47,7 @@ func TestHighlightDiffCoordinationPersistsSnapshotsSpansAndEvent(t *testing.T) {
 
 	var mu sync.Mutex
 	var events []HighlightDiffSeedEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "highlight:diff_seed" {
 			return
 		}
@@ -56,7 +56,7 @@ func TestHighlightDiffCoordinationPersistsSnapshotsSpansAndEvent(t *testing.T) {
 			events = append(events, event)
 			mu.Unlock()
 		}
-	}
+	})
 	app.observeDiffPayloadPersisted(thread.ID, "payload", []string{diffSeedTestPatch}, diffSeedTestPatch)
 
 	deadline := time.Now().Add(10 * time.Second)

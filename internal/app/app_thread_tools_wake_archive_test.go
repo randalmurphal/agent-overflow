@@ -20,7 +20,7 @@ import (
 func TestAWakeForAnUnarchivedCallerDoesNotTakeItsLock(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 
 	unlock := f.app.threadLocks().Lock(f.caller.ID)
@@ -47,7 +47,7 @@ func TestAWakeForAnUnarchivedCallerDoesNotTakeItsLock(t *testing.T) {
 func TestAWakeForAnArchivedCallerDecidesUnderItsLock(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	token := owedWakeSeeds()[0].seed(t, f)
 	if err := archiveThread(f.app, f.caller.ID); err != nil {
 		t.Fatalf("ArchiveThread: %v", err)
@@ -92,7 +92,7 @@ func TestAWakeForAnArchivedCallerDecidesUnderItsLock(t *testing.T) {
 func TestAWakeRacingAHandOffLeavesTheRetiredThreadArchived(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	f.assistantCaller(t)
 	token := f.settledNotifyRequest(t, "done")
 	built := f.app.threadWakeMessages([]threadWakeRef{{token: token}})
@@ -149,7 +149,7 @@ func requireWakeMadeIn(t *testing.T, a *App, threadID, token, madeIn, now string
 func TestAWakeRenderedBeforeASecondHandOffNamesTheThreadItLandsIn(t *testing.T) {
 	t.Parallel()
 	f := newAssistantFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	f.assistantCaller(t)
 	token := f.settledNotifyRequest(t, "done")
 	successors := make([]store.Thread, 2)

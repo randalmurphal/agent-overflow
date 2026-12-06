@@ -573,7 +573,7 @@ func TestE2E_Codex_AppRestart_GhostRowsFlipped(t *testing.T) {
 		item store.Item
 	}
 	var flipEmits []capturedFlipEmit
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:item_event" {
 			return
 		}
@@ -582,7 +582,7 @@ func TestE2E_Codex_AppRestart_GhostRowsFlipped(t *testing.T) {
 			return
 		}
 		flipEmits = append(flipEmits, capturedFlipEmit{name: name, item: item})
-	}
+	})
 
 	workspace := t.TempDir()
 	thread, err := createTestThread(t, app, string(provider.Codex), workspace, "gpt-5", "chat")

@@ -695,9 +695,9 @@ func TestPromptOverrideChangeDoesNotDisturbALiveSession(t *testing.T) {
 	}
 	registerLiveCodexSession(t, app, id, launchOpts)
 
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		return fmt.Errorf("unexpected restart of %s — a settings override edit must not restart a live session", threadID)
-	}
+	})
 	app.sessionManager().runtime.SetConfigReconnectPollOverride(10 * time.Millisecond)
 	app.sessionManager().runtime.SetConfigReconnectQuietOverride(time.Nanosecond)
 

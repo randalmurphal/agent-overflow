@@ -24,12 +24,12 @@ var errFixtureNoProvider = errors.New("the provider binary is missing")
 func startsOf(a *App) func() []string {
 	var mu sync.Mutex
 	var started []string
-	a.startSessionFn = func(threadID string) error {
+	a.setStartSessionFn(func(threadID string) error {
 		mu.Lock()
 		started = append(started, threadID)
 		mu.Unlock()
 		return errFixtureNoProvider
-	}
+	})
 	return func() []string {
 		a.waitAgentNoticeWork()
 		mu.Lock()
@@ -97,7 +97,7 @@ func TestAnOwnedWorkersPromptItsSpawnerDidNotTakeWaitsForItsNextTurn(t *testing.
 			}
 
 			// The spawner's next turn runs in a session of its own.
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			f.app.triageRouter().MarkThreadActive(f.assistant.ID, "next-session")
 			f.turnStarts(t, f.assistant.ID, "next")
 			if again := f.queuedPrompt(t, f.assistant.ID); again == sendID {

@@ -71,14 +71,14 @@ func newAutoSwitchRig(t *testing.T, app *App, providerName string, ids ...string
 		rig.probes.Add(1)
 		return nil
 	}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != string(eventchan.ProviderAccountAutoSwitch) {
 			return
 		}
 		rig.mu.Lock()
 		rig.reports = append(rig.reports, data.(accountswitch.Report))
 		rig.mu.Unlock()
-	}
+	})
 	return rig
 }
 
@@ -336,7 +336,7 @@ func TestAutoSwitchCodexWaitsForTheNextSend(t *testing.T) {
 		app.sessionManager().take(threadID)
 		return nil
 	}
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		selection := app.captureProviderAccountSelection(string(provider.Codex))
 		app.sessionManager().put(threadID, session{
 			Provider: string(provider.Codex), Token: "new-process",
@@ -344,7 +344,7 @@ func TestAutoSwitchCodexWaitsForTheNextSend(t *testing.T) {
 			Liveness: newSessionLiveness(time.Now()),
 		})
 		return nil
-	}
+	})
 	rig.start(t)
 
 	rig.reading("first", usageLimit("codex", 5, time.Hour))

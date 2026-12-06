@@ -30,7 +30,7 @@ func newKeepAwakeApp(t *testing.T) (*App, *keepAwakeRecorder) {
 		rec.applied = append(rec.applied, mode)
 		return rec.applyErr
 	}
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != string(eventchan.PowerKeepAwake) {
 			rec.otherEmit++
 			return
@@ -40,7 +40,7 @@ func newKeepAwakeApp(t *testing.T) (*App, *keepAwakeRecorder) {
 			t.Fatalf("power:keepawake payload = %T, want keepAwakeDirective", data)
 		}
 		rec.emitted = append(rec.emitted, directive.Mode)
-	}
+	})
 	return app, rec
 }
 

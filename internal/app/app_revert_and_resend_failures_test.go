@@ -321,7 +321,7 @@ func TestRevertAndResendSerializesConcurrentSendAfterReplacement(t *testing.T) {
 
 	sendErr := make(chan error, 1)
 	var once sync.Once
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		bus.emit(name, data)
 		if name != "user_message:reverted" {
 			return
@@ -335,7 +335,7 @@ func TestRevertAndResendSerializesConcurrentSendAfterReplacement(t *testing.T) {
 			// thread's action lock.
 			waitForThreadLockRefs(t, app.threadLocks(), thread.ID, 2)
 		})
-	}
+	})
 
 	const edited = "rewritten prompt"
 	if err := revertAndResendForTest(app, context.Background(), thread.ID, "user:1", RevertAndResendOptions{Content: edited}); err != nil {
@@ -592,7 +592,7 @@ func TestRevertAndResendProceedsOncePendingSendResolves(t *testing.T) {
 func TestRevertAndResendCodexForksAndResends(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 
 	workspace := t.TempDir()
 	thread := e2eThread("t-resend-codex", string(provider.Codex), workspace)
@@ -678,7 +678,7 @@ func TestRevertAndResendCodexForksAndResends(t *testing.T) {
 func TestRevertAndResendCodexRollbackFailureKeepsCrashCopy(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 
 	workspace := t.TempDir()
 	thread := e2eThread("t-resend-codex-fail", string(provider.Codex), workspace)

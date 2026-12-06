@@ -309,7 +309,7 @@ func TestRunThreadShellCommandRemovesTheOutputWhenTheSendFails(t *testing.T) {
 func TestRunThreadShellCommandKeepsTheOutputOfAMessageThatWasRecorded(t *testing.T) {
 	app, rec := newShellCommandApp(t)
 	thread := newClaudeThreadForProviderCommandTest(t, app, "thread-shell-row-kept")
-	app.startSessionFn = func(string) error { return errors.New("no provider today") }
+	app.setStartSessionFn(func(string) error { return errors.New("no provider today") })
 	runID := uuid.NewString()
 	if _, err := app.RunThreadShellCommand(context.Background(), thread.ID, ShellCommandRequest{
 		RunID: runID, Command: "echo kept",
@@ -339,7 +339,7 @@ func TestRunThreadShellCommandKeepsTheOutputOfAMessageThatWasRecorded(t *testing
 func TestAnEmptyDraftThreadIsKeptWhileItsCommandRuns(t *testing.T) {
 	app, rec := newShellCommandApp(t)
 	thread := newClaudeThreadForProviderCommandTest(t, app, "thread-shell-empty-draft")
-	app.startSessionFn = func(string) error { return errors.New("no provider today") }
+	app.setStartSessionFn(func(string) error { return errors.New("no provider today") })
 	runID := uuid.NewString()
 	if _, err := app.RunThreadShellCommand(context.Background(), thread.ID, ShellCommandRequest{
 		RunID: runID, Command: "sleep 60",

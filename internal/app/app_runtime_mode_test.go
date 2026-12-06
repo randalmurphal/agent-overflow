@@ -69,7 +69,7 @@ func TestUpdateThreadRuntimeModeKeepsModeOnRestartFailure(t *testing.T) {
 	app.sessionManager().put(id, session{Token: "t"})
 	restartErr := errors.New("synthetic restart failure")
 	started := make(chan struct{}, 1)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		stored, err := app.store.GetThread(threadID)
 		if err != nil {
 			t.Errorf("GetThread during deferred restart: %v", err)
@@ -78,7 +78,7 @@ func TestUpdateThreadRuntimeModeKeepsModeOnRestartFailure(t *testing.T) {
 		}
 		started <- struct{}{}
 		return restartErr
-	}
+	})
 
 	if _, err := app.UpdateThreadRuntimeMode(context.Background(), id, string(provider.RuntimeFullAccess)); err != nil {
 		t.Fatalf("UpdateThreadRuntimeMode error = %v, want nil (restart is deferred)", err)
@@ -168,7 +168,7 @@ func TestSendRuntimeModeChangeReconnectsAfterInflightStart(t *testing.T) {
 	releaseFirstStart := make(chan struct{})
 	secondStart := make(chan struct{})
 	var startCalls atomic.Int32
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		call := startCalls.Add(1)
 		if threadID != id {
 			t.Errorf("startSessionFn threadID = %q, want %q", threadID, id)
@@ -193,7 +193,7 @@ func TestSendRuntimeModeChangeReconnectsAfterInflightStart(t *testing.T) {
 			t.Errorf("unexpected startSessionFn call %d", call)
 			return nil
 		}
-	}
+	})
 
 	startErr := make(chan error, 1)
 	go func() {

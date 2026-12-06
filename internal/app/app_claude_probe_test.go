@@ -216,7 +216,7 @@ func TestProbeClaudeAccountEmitsAccountOnMissOnly(t *testing.T) {
 	}
 
 	var events []ProviderAccountEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:account" {
 			return
 		}
@@ -225,7 +225,7 @@ func TestProbeClaudeAccountEmitsAccountOnMissOnly(t *testing.T) {
 			return
 		}
 		events = append(events, evt)
-	}
+	})
 
 	// First call — cache miss, must emit.
 	if _, err := app.providerDiscoveryService().ProbeClaudeAccount(); err != nil {
@@ -258,7 +258,7 @@ func TestProbeClaudeAccountEmitsAccountOnMissOnly(t *testing.T) {
 func claudeUnauthBannerCount(t *testing.T, app *App) *int {
 	t.Helper()
 	count := 0
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "provider:status" {
 			return
 		}
@@ -266,7 +266,7 @@ func claudeUnauthBannerCount(t *testing.T, app *App) *int {
 		if ok && evt.Provider == string(provider.Claude) && evt.Status == "unauthenticated" {
 			count++
 		}
-	}
+	})
 	return &count
 }
 

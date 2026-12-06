@@ -251,7 +251,7 @@ func TestARequestThePairingsEndSettledNamesItsComputer(t *testing.T) {
 	}
 	token := pair.runningThere(t)
 	// The wake stays on the queue, where its words can be read.
-	pair.source.startSessionFn = func(string) error { return nil }
+	pair.source.setStartSessionFn(func(string) error { return nil })
 
 	revokeReachDevice(t, pair.dest, "source")
 	pair.learnPairingEnded(t)
@@ -313,7 +313,7 @@ func TestARevokedCommandWatchRecordsItsOutcomeAsUnknown(t *testing.T) {
 		<-ctx.Done()
 		return remotejobs.Outcome{ExitCode: -1}, ctx.Err()
 	})
-	source.startSessionFn = func(string) error { return nil }
+	source.setStartSessionFn(func(string) error { return nil })
 	if err := source.RenameBackend(computer, "GPU computer"); err != nil {
 		t.Fatal(err)
 	}

@@ -37,11 +37,11 @@ func TestIsolatedBootAnswersClaudeUsageOnlyForASetIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	readings := make(chan provider.RateLimitsSnapshot, 4)
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if usage, ok := data.(provider.UsageEvent); ok && name == "provider:usage" && usage.RateLimits != nil {
 			readings <- *usage.RateLimits
 		}
-	}
+	})
 
 	if err := app.probeClaudeRateLimits(context.Background()); !errors.Is(err, errIsolatedNetwork) {
 		t.Fatalf("probe with no reading set = %v, want the isolated refusal", err)

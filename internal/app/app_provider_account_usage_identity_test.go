@@ -82,12 +82,12 @@ func TestSelectedClaudeUsageRefreshTrustsTheBytesNotTheReportedIdentity(t *testi
 
 			var usage provider.UsageEvent
 			var published int
-			app.testEmitHook = func(name string, data any) {
+			app.setTestEmitHook(func(name string, data any) {
 				if name == "provider:usage" {
 					published++
 					usage, _ = data.(provider.UsageEvent)
 				}
-			}
+			})
 
 			err = app.refreshProviderAccountUsage(context.Background(), string(provider.Claude), "selected")
 			if !errors.Is(err, tc.wantErr) {

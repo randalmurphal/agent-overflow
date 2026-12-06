@@ -71,7 +71,7 @@ func newOrganizeFixture(t *testing.T) *organizeFixture {
 	t.Helper()
 	f := newThreadToolsFixture(t)
 	rec := &emitRecorder{}
-	f.app.testEmitHook = rec.capture
+	f.app.setTestEmitHook(rec.capture)
 	return &organizeFixture{threadToolsFixture: f, events: rec}
 }
 

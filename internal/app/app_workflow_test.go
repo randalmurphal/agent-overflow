@@ -29,7 +29,7 @@ import (
 func TestWorkflowBindingRunsGatesQuestionsAndEnvelopeRetry(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.testEmitHook = bus.emit
+	app.setTestEmitHook(bus.emit)
 	configRoot := t.TempDir()
 	writeWorkflowFixture(t, configRoot)
 

@@ -164,7 +164,7 @@ func TestWorkflowTemplateDigestExplainsProviderUsageRecovery(t *testing.T) {
 func TestWorkflowDigestAsyncUpgradePersistsAndReemits(t *testing.T) {
 	t.Parallel()
 	app, events := setupE2EApp(t)
-	app.testEmitHook = events.emit
+	app.setTestEmitHook(events.emit)
 	bus := transport.NewEventBus(16)
 	app.SetEventBus(bus)
 	t.Cleanup(bus.Close)
@@ -230,7 +230,7 @@ func TestWorkflowDigestAsyncFailureAndStaleResultKeepTemplate(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app, events := setupE2EApp(t)
-			app.testEmitHook = events.emit
+			app.setTestEmitHook(events.emit)
 			bus := transport.NewEventBus(16)
 			app.SetEventBus(bus)
 			t.Cleanup(bus.Close)

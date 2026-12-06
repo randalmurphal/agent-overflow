@@ -321,7 +321,7 @@ func TestExternalClaudeLoginReconcilesMetadataAndLiveSessions(t *testing.T) {
 		account int
 		session int
 	}
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		events.Lock()
 		defer events.Unlock()
 		switch name {
@@ -330,7 +330,7 @@ func TestExternalClaudeLoginReconcilesMetadataAndLiveSessions(t *testing.T) {
 		case "provider:session_account":
 			events.session++
 		}
-	}
+	})
 
 	if err := app.providerAccounts.ReconcileExternalProviderAccount(string(provider.Claude)); err != nil {
 		t.Fatalf("reconcileExternalProviderAccount: %v", err)
@@ -511,11 +511,11 @@ func TestManagedClaudeSwitchUpdatesLiveSessionsImmediately(t *testing.T) {
 	})
 
 	var sessionEvents int
-	app.testEmitHook = func(name string, _ any) {
+	app.setTestEmitHook(func(name string, _ any) {
 		if name == "provider:session_account" {
 			sessionEvents++
 		}
-	}
+	})
 	if _, err := app.SwitchProviderAccount(string(provider.Claude), "second"); err != nil {
 		t.Fatalf("SwitchProviderAccount: %v", err)
 	}

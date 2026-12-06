@@ -91,7 +91,7 @@ func newFollowFixture(t *testing.T, threadID string) followFixture {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 	rows := &threadRowRecorder{}
-	app.testEmitHook = rows.hook
+	app.setTestEmitHook(rows.hook)
 	return followFixture{app: app, repo: repo, project: project, thread: thread, rows: rows}
 }
 
@@ -207,10 +207,10 @@ func TestFollowExitWorktreeRemoveReattachesSiblingThreads(t *testing.T) {
 	t.Parallel()
 	f := newFollowFixture(t, "thread-follow-exit-remove")
 	events := &emitRecorder{}
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		f.rows.hook(name, data)
 		events.capture(name, data)
-	}
+	})
 	f.app.setTriageRouter(triage.NewRouter(f.app.store, f.app.emit))
 	worktree := f.cliWorktree(t, "feature-z")
 	moved := f.thread
@@ -235,12 +235,12 @@ func TestFollowExitWorktreeRemoveReattachesSiblingThreads(t *testing.T) {
 		stops = append(stops, id)
 		return nil
 	}
-	f.app.startSessionFn = func(id string) error {
+	f.app.setStartSessionFn(func(id string) error {
 		stopsMu.Lock()
 		defer stopsMu.Unlock()
 		starts = append(starts, id)
 		return nil
-	}
+	})
 	// The CLI's remove half: directory and branch are gone before the
 	// result reaches AO.
 	testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)

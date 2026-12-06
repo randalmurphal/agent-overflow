@@ -83,7 +83,7 @@ func TestANewPairingContinuesTheWorkOfTheOneItReplaced(t *testing.T) {
 	remotetest.Require(t)
 	p := newOwnerOpPair(t, false)
 	installMockClaudeReplies(t, p.source, "noted")
-	p.source.startSessionFn = func(string) error { return nil }
+	p.source.setStartSessionFn(func(string) error { return nil })
 	command, stopped := p.runCommandThere(t)
 
 	p.rePair(t)
@@ -354,7 +354,7 @@ func TestAnAutomaticUpgradeOfAPairingKeepsItsWork(t *testing.T) {
 	ownConnectionNetwork(t)
 	a, b, c := ownConnectionBackend(t), ownConnectionBackend(t), ownConnectionBackend(t)
 	pairOwnConnection(t, c, a.app.backends, false)
-	a.app.startSessionFn = func(string) error { return nil }
+	a.app.setStartSessionFn(func(string) error { return nil })
 	a.app.installThreadRequestObserver()
 
 	// A command running on C, started from a thread on A.

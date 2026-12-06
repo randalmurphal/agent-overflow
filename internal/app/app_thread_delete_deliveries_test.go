@@ -693,7 +693,7 @@ func TestAWorkerAnswerForAClaimedWorkerIsQueuedAndWaitsForTheDecision(t *testing
 			// The worker's start is a real one's: refused while the worker is
 			// claimed, then a live session the queue flushes to. The
 			// spawner's provider is missing, so its wakes stay queued.
-			f.app.startSessionFn = func(threadID string) error {
+			f.app.setStartSessionFn(func(threadID string) error {
 				if threadID != f.worker.ID {
 					return errors.New("the provider binary is missing")
 				}
@@ -710,7 +710,7 @@ func TestAWorkerAnswerForAClaimedWorkerIsQueuedAndWaitsForTheDecision(t *testing
 				starts.Unlock()
 				f.app.triageRouter().FlushQueuedItems(threadID)
 				return nil
-			}
+			})
 			startedLog := func() string {
 				starts.Lock()
 				defer starts.Unlock()
@@ -806,10 +806,10 @@ func TestACanceledNoticeIsGoneBeforeTheReleaseStartsTheRest(t *testing.T) {
 	// The outside message's start waits until the claim is written, as one
 	// racing the claim does.
 	gate := make(chan struct{})
-	f.app.startSessionFn = func(threadID string) error {
+	f.app.setStartSessionFn(func(threadID string) error {
 		<-gate
 		return f.app.startSessionNow(threadID)
-	}
+	})
 	outside, err := f.app.SendExternalThreadMessage(t.Context(), f.caller.ID, "the deploy finished")
 	if err != nil {
 		t.Fatal(err)

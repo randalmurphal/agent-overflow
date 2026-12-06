@@ -32,7 +32,7 @@ func (f *requestFixture) holdAgentRowsDrain(t *testing.T) (letGo func()) {
 	var once sync.Once
 	letGo = func() { once.Do(func() { close(gate) }) }
 	t.Cleanup(letGo)
-	f.app.threadAgentDrainForTest = func() { <-gate }
+	f.app.setThreadAgentDrainForTest(func() { <-gate })
 	return letGo
 }
 

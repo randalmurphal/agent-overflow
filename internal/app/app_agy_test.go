@@ -972,7 +972,7 @@ func TestAgyRevertAndForkImmuneToOrdinalDrift(t *testing.T) {
 func TestAgyProposedPlanInBuildModeSwitchesThreadToPlanModeAndRoundTrips(t *testing.T) {
 	t.Parallel()
 	app, emissions := setupE2EApp(t)
-	app.testEmitHook = emissions.emit
+	app.setTestEmitHook(emissions.emit)
 	attachFileAccountStoresForTest(t, app)
 	logPath := filepath.Join(t.TempDir(), "wire.log")
 

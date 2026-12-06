@@ -34,9 +34,9 @@ func TestAppEmitDeliversRawDataToTestHook(t *testing.T) {
 	}
 	var captured []record
 	a := &App{}
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		captured = append(captured, record{name: name, data: data})
-	}
+	})
 
 	want := provider.ProviderEvent{ThreadID: "t1", Kind: provider.EventTextDelta, Content: "hi"}
 	a.emitRaw("test:seq", want)

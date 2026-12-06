@@ -44,7 +44,7 @@ func TestAConsumedWakeIsNotReportedQueued(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.app.startSessionFn = func(string) error { return nil }
+			f.app.setStartSessionFn(func(string) error { return nil })
 			carrier, rider, envelope := queueFoldedWake(t, f)
 			for _, token := range []string{carrier, rider} {
 				if !f.adapter().wakeQueued(f.request(t, token), false) {
@@ -70,7 +70,7 @@ func TestAConsumedWakeIsNotReportedQueued(t *testing.T) {
 func TestAConsumedLateReplyIsNotReportedQueued(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	var token string
 	for _, seed := range owedWakeSeeds() {
 		if seed.late {
@@ -103,7 +103,7 @@ func TestAConsumedLateReplyIsNotReportedQueued(t *testing.T) {
 func TestAGivenBackWakeIsNotReportedQueued(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.startSessionFn = func(string) error { return nil }
+	f.app.setStartSessionFn(func(string) error { return nil })
 	carrier, rider, _ := queueFoldedWake(t, f)
 	f.app.giveBackToOwners(f.caller.ID, []ownedMessage{{sendID: threadWakeSendID(carrier), unconfirmed: true}})
 	for _, token := range []string{carrier, rider} {

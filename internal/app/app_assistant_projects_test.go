@@ -113,14 +113,14 @@ func TestAnAssistantsProjectsChange(t *testing.T) {
 
 	var mu sync.Mutex
 	var broadcast [][]string
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		event, ok := data.(triage.ThreadUpdateEvent)
 		if name == "thread:updated" && ok && event.Thread != nil && event.Thread.ID == agent.ThreadID {
 			mu.Lock()
 			broadcast = append(broadcast, event.Thread.AgentProjectIDs)
 			mu.Unlock()
 		}
-	}
+	})
 	if _, err := f.app.SetAssistantProjects(agent.ThreadID, false, nil); publicCode(t, err) != transport.ErrCodeBadParams {
 		t.Fatalf("an empty choice = %v", err)
 	}

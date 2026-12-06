@@ -238,10 +238,10 @@ func TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath(t *testing.T) {
 			app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "token-dead"})
 			startCalls := make(chan string, 4)
 			app.stopSessionFn = func(string) error { return nil }
-			app.startSessionFn = func(threadID string) error {
+			app.setStartSessionFn(func(threadID string) error {
 				startCalls <- threadID
 				return nil
-			}
+			})
 			app.shuttingDown.Store(tc.shuttingDown)
 
 			handler := startedSessionEventHandler(app, thread.ID, "token-dead", string(provider.Claude))
@@ -282,10 +282,10 @@ func TestAutoReconnectSkipsWorkflowThreads(t *testing.T) {
 
 	started := false
 	app.stopSessionFn = func(string) error { return nil }
-	app.startSessionFn = func(string) error {
+	app.setStartSessionFn(func(string) error {
 		started = true
 		return nil
-	}
+	})
 	app.attemptAutoReconnect(thread.ID)
 	if started {
 		t.Fatal("workflow thread used generic auto-reconnect")
@@ -312,7 +312,7 @@ func TestAutoReconnectLeavesALiveReplacementAlone(t *testing.T) {
 			}
 			stops, starts := 0, 0
 			app.stopSessionFn = func(string) error { stops++; return nil }
-			app.startSessionFn = func(string) error { starts++; return nil }
+			app.setStartSessionFn(func(string) error { starts++; return nil })
 
 			app.attemptAutoReconnect(thread.ID)
 
@@ -372,10 +372,10 @@ func TestAutoReconnectRearmsOnlyAfterAServedTurn(t *testing.T) {
 			}
 			startCalls := make(chan string, 8)
 			app.stopSessionFn = func(string) error { return nil }
-			app.startSessionFn = func(threadID string) error {
+			app.setStartSessionFn(func(threadID string) error {
 				startCalls <- threadID
 				return nil
-			}
+			})
 			// attemptAutoReconnect is the hook the handler runs after each
 			// death (TestSessionEventHandlerAutoReconnectsAfterAbnormalDeath).
 			// Called directly, its reconnect has started the replacement or
@@ -432,14 +432,14 @@ func TestReconnectSessionSingleFlightSecondCallNoOps(t *testing.T) {
 		callsMu.Unlock()
 		return nil
 	}
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		callsMu.Lock()
 		calls = append(calls, "start:"+threadID)
 		callsMu.Unlock()
 		close(startSignal)
 		<-startBlock
 		return nil
-	}
+	})
 
 	done := make(chan error, 1)
 	go func() {
@@ -490,10 +490,10 @@ func TestRetiredSessionFramesDoNotActOnTheReplacement(t *testing.T) {
 	}
 	starts := make(chan string, 4)
 	app.stopSessionFn = func(string) error { return nil }
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		starts <- threadID
 		return nil
-	}
+	})
 	var observed sync.Mutex
 	var kinds []provider.EventKind
 	unsubscribe := app.subscribeThreadTurnObserver(thread.ID, func(_ string, evt provider.ProviderEvent) {
@@ -649,11 +649,11 @@ func TestFailedReplacementStartStillRetiresTheEventQueue(t *testing.T) {
 				})
 			}
 			if c.framesFirst {
-				app.testEmitHook = func(name string, _ any) {
+				app.setTestEmitHook(func(name string, _ any) {
 					if name == "provider:status" && !app.triageRouter().SessionCurrent(thread.ID, "token-a") && released.CompareAndSwap(false, true) {
 						release()
 					}
-				}
+				})
 			}
 			if err := app.startSessionNow(thread.ID); err == nil {
 				t.Fatal("a start with no provider binary succeeded")

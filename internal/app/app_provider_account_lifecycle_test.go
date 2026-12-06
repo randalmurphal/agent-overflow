@@ -286,14 +286,14 @@ func TestRemoveFinalProviderAccountSignsOutAndClearsClaudeSessionAccount(t *test
 	})
 	var accountEvent ProviderAccountEvent
 	var sessionEvent ProviderSessionAccountEvent
-	app.testEmitHook = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		switch name {
 		case "provider:account":
 			accountEvent, _ = data.(ProviderAccountEvent)
 		case "provider:session_account":
 			sessionEvent, _ = data.(ProviderSessionAccountEvent)
 		}
-	}
+	})
 
 	if err := app.RemoveProviderAccount(string(provider.Claude), "only"); err != nil {
 		t.Fatalf("RemoveProviderAccount() error = %v", err)

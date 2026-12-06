@@ -202,7 +202,7 @@ func TestThreadAgentIncomingWakesSendsAndQuestionsWithdrawToTheirOwners(t *testi
 func TestThreadAgentIncomingCompletionsAndWorkflowWakes(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.startSessionFn = func(string) error { return errors.New("the provider binary is missing") }
+	a.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
 	// A message queued on a thread whose session cannot start goes back to
 	// the composer (ensureSessionForFlushLocked); only a notice's own start,
 	// which failed here, leaves its message queued. The dispatcher is held so

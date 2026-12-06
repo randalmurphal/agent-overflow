@@ -634,14 +634,14 @@ func TestReconcileCodexOnStart_FlipsGhostBackgroundRows(t *testing.T) {
 	// fan out one emit per flipped row so the tray subscribers update
 	// without waiting for the next event cycle.
 	var emitted []store.Item
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		if name != "provider:item_event" {
 			return
 		}
 		if item, ok := itemFromItemStreamEvent(data); ok {
 			emitted = append(emitted, item)
 		}
-	}
+	})
 
 	if err := a.retireCodexBackgroundRuntime(threadID); err != nil {
 		t.Fatalf("retire runtime: %v", err)
@@ -858,9 +858,9 @@ func TestReconcileCodexOnStart_EmptyThreadNoOp(t *testing.T) {
 	threadID := seedCodexThread(t, st, "thread-ghost-flip-empty")
 
 	var emitted []any
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		emitted = append(emitted, data)
-	}
+	})
 
 	thread, err := st.GetThread(threadID)
 	if err != nil {

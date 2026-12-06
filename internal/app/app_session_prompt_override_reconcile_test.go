@@ -154,9 +154,9 @@ func TestPromptOverrideChangeLeavesALiveSessionAlone(t *testing.T) {
 				} else {
 					registerLiveCodexSession(t, app, id, launch)
 				}
-				app.startSessionFn = func(threadID string) error {
+				app.setStartSessionFn(func(threadID string) error {
 					return fmt.Errorf("unexpected restart of %s: a prompt override change must not restart a live session", threadID)
-				}
+				})
 
 				setPromptOverrides(t, app, tc.key, change.after...)
 				if !app.liveApplySessionConfig(id, false) {

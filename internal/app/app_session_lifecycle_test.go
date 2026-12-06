@@ -43,10 +43,10 @@ func TestStaleSessionDisconnectDoesNotRemoveReplacement(t *testing.T) {
 	})
 
 	started := make(chan string, 1)
-	app.startSessionFn = func(threadID string) error {
+	app.setStartSessionFn(func(threadID string) error {
 		started <- threadID
 		return nil
-	}
+	})
 
 	app.sessionEventHandler(thread.ID, "session-stale", "")(provider.ProviderEvent{
 		Kind:      provider.EventSessionStatus,

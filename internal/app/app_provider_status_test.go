@@ -14,7 +14,7 @@ import (
 // read it after driving the code under test.
 func collectProviderStatusEmissions(a *App) *[]providerstatus.Event {
 	events := &[]providerstatus.Event{}
-	a.testEmitHook = func(name string, data any) {
+	a.setTestEmitHook(func(name string, data any) {
 		if name != "provider:status" {
 			return
 		}
@@ -23,7 +23,7 @@ func collectProviderStatusEmissions(a *App) *[]providerstatus.Event {
 			return
 		}
 		*events = append(*events, evt)
-	}
+	})
 	return events
 }
 

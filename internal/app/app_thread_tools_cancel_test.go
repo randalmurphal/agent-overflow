@@ -26,7 +26,7 @@ func TestThreadSpawnCancelledAfterItsThreadExistsStillSendsThePrompt(t *testing.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var once sync.Once
-	f.app.testEmitHook = func(name string, data any) {
+	f.app.setTestEmitHook(func(name string, data any) {
 		event, ok := data.(triage.ThreadUpdateEvent)
 		if name != string(eventchan.ThreadUpdated) || !ok || event.Thread == nil || slices.Contains(before, event.Thread.ID) {
 			return
@@ -34,7 +34,7 @@ func TestThreadSpawnCancelledAfterItsThreadExistsStillSendsThePrompt(t *testing.
 		// The spawned thread was just created: cancel between creating it
 		// and sending it the prompt.
 		once.Do(cancel)
-	}
+	})
 	ack, err := f.adapter().Spawn(ctx, f.callerIdentity(), threadtools.SpawnCall{Prompt: "check the build", Notify: true})
 
 	after := threadIDsInStore(t, f.app)
