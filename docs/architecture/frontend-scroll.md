@@ -795,6 +795,8 @@ Bottom geometry and user intent are separate. The viewport can be near
 the bottom while the user has escaped bottom-follow. Upward wheel, key,
 touch, middle-button autoscroll, or scrollbar-gutter pointer intent
 escapes synchronously when it targets the timeline or a descendant. A
+touch drag keeps its baseline until the finger has moved more than a pixel,
+so a slow drag's travel adds up instead of being dropped step by step. A
 navigation key whose target consumes it (a writable, enabled textarea or
 text-type input, a select, or content whose `isContentEditable` is true)
 moves a caret, not the scroller, and is neither escape nor down intent. A
@@ -808,14 +810,33 @@ any other scrolling key. A key that scrolls is attributed like a wheel
 editor consumes is neither escape nor down intent.
 
 Down input (wheel, key, touch) is the only consent path for re-sticking
-after escape. A down gesture made while escaped stays pending until its
-scroll lands, with no clock. A gesture with a known travel carries it,
-because a smooth scroll lands over several events: a wheel its `deltaY` in
+after escape, and it re-sticks on arrival, not proximity
+(`restickFromUserInput` traces the `ArrivalProof` that justified it). Two
+distinct quantities track a live down gesture: requested travel
+(`downGestureRequestedPx`, never spent; for touch, the finger's drag
+distance) sets how close it must land, while the landing budget
+(`downLandingTravelPx`, spent as scroll events land) bounds how far a late
+scroll may move after the 250 ms window. A gesture whose requested travel
+exceeds `AUTO_FOLLOW_BOTTOM_EPSILON_PX` may land within that tolerance
+(rounding, OS acceleration, a bottom that moved); a smaller one must reach
+the bottom clamp (`bottomClampTolerancePx`: `LEDGER_CLAMP_TOLERANCE_PX` plus
+the engine's readback epsilon), so a reader who scrolled a few pixels up is
+not pulled back by a trackpad rebound. The tolerance is fixed when the scroll
+event arrives, before the landing spends the gesture's landing budget. A native
+scrollbar drag records no travel; dragging the thumb to the end is the
+request, so it keeps the full tolerance. A down input while the scroller
+already sits at the clamp re-sticks at once (because it produces no scroll
+event), except when an upward input from the clamp has uncommitted upward
+travel not yet offset or settled by a scroll event, preventing a same-frame
+trackpad micro-rebound from undoing escape before the compositor commits. A
+down gesture made while escaped stays pending until its scroll lands, with no
+clock. A gesture with a known scroll distance carries that distance as its
+landing budget, because a smooth scroll lands over several events: a wheel its `deltaY` in
 pixels (line and page modes converted by `wheelDeltaPx`; a second wheel
 adds to it), PageDown or Space the scroller's `clientHeight`, End no limit.
 Each unambiguous non-authored scroll event spends what it moved (under a pixel
 left counts as spent: a fractional delta's rounding); one that lands at the
-bottom (within `AUTO_FOLLOW_BOTTOM_EPSILON_PX`) while travel remains re-sticks
+bottom (within the gesture's landing tolerance) while travel remains re-sticks
 synchronously however late a loaded host delivers it. Spending the travel, an
 upward event, a native clamp, or an event that moves further than the travel
 left plus the epsilon ends the late-landing gesture, so a later scroll with no
@@ -827,8 +848,9 @@ accommodate OS/browser scroll acceleration; see
 shifts (`kind === 'shift'`) are authored by `ledger.ts`: they spend nothing,
 translate `downIntentShownEnd` by the shift delta, and never trigger a landing.
 Absolute placements (`kind === 'place'`) clear `downIntentShownEnd` and end an
-End. An arrow key or touch has no known travel: its first unambiguous scroll
-event is its landing, wherever it lands. An upward escape, a re-stick, or a
+End. An arrow key or touch fling has no known scroll distance, so its landing
+budget is unbounded on its first unambiguous scroll event (for touch, the
+finger's drag distance still sets `downGestureRequestedPx`). An upward escape, a re-stick, or a
 detach also ends the pending gesture. Motion that continues a gesture past its
 first scroll event re-sticks through the 250 ms recent down-intent window,
 which each further downward user scroll renews. Scroll classification in
@@ -842,11 +864,11 @@ A down input also records the bottom target it aims at
 (`downIntentShownEnd`). The browser clamps a gesture to the end that stood
 when it computed the gesture, so a wheel or an End key's smooth scroll lands
 on that end even when rows mounting at the tail measure taller and move the
-bottom first. Landing on it, within the epsilon and by the reader's own
-movement, re-sticks, and the view then follows to the moved bottom through
-the pinned-growth path (`notifyLiveContentMaybeGrew`). The aimed end lives
-as long as the recent window or a pending landing does, so a gesture's late
-landing on it re-sticks too. Authored coordinate-frame shifts translate
+bottom first. Landing on it, within the gesture's landing tolerance and by
+the reader's own movement, re-sticks, and the view then follows to the
+moved bottom through the pinned-growth path (`notifyLiveContentMaybeGrew`).
+The aimed end lives as long as the recent window or a pending landing does,
+so a gesture's late landing on it re-sticks too. Authored coordinate-frame shifts translate
 `downIntentShownEnd` rather than arriving on it; a later input re-aims; a
 position past the aimed end is not arrival.
 
@@ -968,7 +990,11 @@ Architectural guardrails:
   `.scrollTop =` or `.scrollBy(...)` outside `ledger.ts` in `utils/scroll/`
   (except `grid.ts`'s detached calibration probe) or inside
   `TimelineVirtualizer` / `LongListVirtualizer`; register every scrollable
-  transcript container under `components/chat/` with `use:nestedScroll`.
+  transcript container under `components/chat/` with `use:nestedScroll`;
+  clear a reader's escape only in intent's `restickFromUserInput` (called
+  only from its three arrival proofs) and the controller's `markAtBottom`;
+  keep the landing band out of the immediate re-stick; schedule no timer,
+  microtask or frame callback in `handleScroll` itself.
 - Enforced by types and runtime in `chokepoint.ts`: follow-only callers route
   only through `writeFollow`, which throws in dev/test and declines in
   production while `escapedFromLock` is true (C3) and refuses to overwrite
@@ -976,9 +1002,9 @@ Architectural guardrails:
 - Architecture rules backed by owning code and behavior tests:
   - Route custom scrollbars (`OverlayScrollbar`) through
     `stick.overlayScrollbarControl` instead of writing `scrollTop` directly.
-  - Never reintroduce deferred scroll-classification timers (`setTimeout`),
-    resize-correlation budgets/windows, or geometry-inferred reader intent
-    (`scrollTop !== knownTop` never implies reader movement by itself).
+  - Never reintroduce resize-correlation budgets/windows or
+    geometry-inferred reader intent (`scrollTop !== knownTop` never implies
+    reader movement by itself).
   - Never call `scrollIntoView()` on a virtualized row or add smooth
     scrolling to `scrollToIndex`.
   - Never read a live estimate callback in `SizeStore` after latching an
@@ -1574,7 +1600,10 @@ non-scrollable outer windows). If the outer scroller actually moves in that
 direction (in either wheel-before-scroll or WebKit scroll-before-wheel order),
 or a fresh gesture starts at the nested scroller's edge (after the 160ms wheel
 session gap, or on a new touch sequence after `touchstart`/`touchend`/
-`touchcancel`), ownership transfers to the outer machine (`owner: 'self'`). A scrolling
+`touchcancel`), ownership transfers to the outer machine (`owner: 'self'`).
+An input in the other direction (a trackpad's rebound, a finger reversing as
+it lifts) settles a nested-owned session before replacing it: outer travel
+that session already chained is still the reader's. A scrolling
 key (`PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `Home`, `End`, `Space`,
 `Shift+Space`) uses the same registry walk from its target. Nested boxes keep
 the default `overscroll-behavior` rather than `contain` so deliberate chaining

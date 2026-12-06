@@ -74,7 +74,8 @@ describe('createScrollLedger', () => {
     if (obs1.kind === 'moved') {
       expect(obs1.delta).toBe(-85);
       expect(obs1.top).toBe(20850);
-      expect(obs1.ambiguousShift).toBe(true);
+      // Upward at every commit boundary of the pending +1500: the direction is proven.
+      expect(obs1.ambiguousShift).toBe(false);
     }
 
     // Pre-commit event 2: raw 19000 (still before +1500 committed)
@@ -84,7 +85,7 @@ describe('createScrollLedger', () => {
     if (obs2.kind === 'moved') {
       expect(obs2.delta).toBe(-350);
       expect(obs2.top).toBe(20500);
-      expect(obs2.ambiguousShift).toBe(true);
+      expect(obs2.ambiguousShift).toBe(false);
     }
 
     // Post-commit event: raw 20445 (+1500 committed + -55 px reader motion)
@@ -283,7 +284,8 @@ describe('createScrollLedger', () => {
     if (preMove.kind === 'moved') {
       expect(preMove.delta).toBe(-10);
       expect(preMove.top).toBe(2490);
-      expect(preMove.ambiguousShift).toBe(true);
+      // -10 before the +1500 commits and -1510 after it: upward either way.
+      expect(preMove.ambiguousShift).toBe(false);
     }
 
     // Commit sample at 2490 matches committed knownTop exactly (0 travel, retires unackedShift).
@@ -720,6 +722,32 @@ describe('createScrollLedger', () => {
         expect(obs.delta).toBe(-200);
         expect(obs.ambiguousShift).toBe(false);
       }
+    });
+
+    it('the follow yield and observe() agree: travel proven upward under a pending shift is unambiguous to both', () => {
+      const { el, state } = makeScroller({ scrollHeight: 5900, clientHeight: 600, scrollTop: 5300 });
+      const ledger = createScrollLedger();
+      ledger.writePlacement(el, 5000, 5300);
+      // A row above grew: a +20 shift is authored and its scroll event has not arrived.
+      ledger.writeShift(el, 20);
+      expect(ledger.knownTop()).toBe(5020);
+
+      // The reader moved the scroller up 60 before that event: one coalesced sample.
+      // Before the shift commits it reads -40, after it -60; upward either way.
+      state.scrollTop = 4960;
+      const refused = ledger.writeFollow(el, 5300, 5300, UNIT_GRID);
+      expect(refused.written).toBe(false);
+      const peek = ledger.classify(4960, el, UNIT_GRID);
+      expect(peek).toMatchObject({ kind: 'moved', ambiguousShift: false });
+      const obs = ledger.observe(4960, el, UNIT_GRID);
+      expect(obs).toMatchObject({ kind: 'moved', ambiguousShift: false });
+      if (obs.kind === 'moved') expect(obs.delta).toBeLessThan(0);
+
+      // A sample the pending shift explains exactly (it has not committed yet) is
+      // not travel, so the follow write goes through.
+      ledger.writeShift(el, 30);
+      state.scrollTop = 4960;
+      expect(ledger.writeFollow(el, 5300, 5300, UNIT_GRID).written).toBe(true);
     });
 
     it('refuses follow writes when upward travel is carried in pendingPreShiftTravel after a shift', () => {

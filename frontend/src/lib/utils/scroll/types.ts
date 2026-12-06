@@ -152,7 +152,7 @@ export type ScrollWriteOutcome =
     }
   | {
       readonly status: 'declined';
-      readonly reason: 'escaped' | 'detached' | 'stale-permit' | 'unobserved-travel';
+      readonly reason: 'escaped' | 'detached' | 'unobserved-travel';
     };
 
 /** Attributed outer-scroller reader gesture emitted by the intent pipeline. */

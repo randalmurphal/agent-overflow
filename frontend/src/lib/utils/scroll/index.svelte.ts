@@ -60,7 +60,7 @@ import { isUiRenderTraceEnabled } from '../uiRenderTrace';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
 import { createScrollIntent, isSelectingInside } from './intent';
 import { createContentObserver } from './observers';
-import { createScrollLedger } from './ledger';
+import { bottomClampTolerancePx, createScrollLedger } from './ledger';
 import { documentScrollGrid } from './grid';
 import { canConsumeDelta, canConsumeMetricsDelta } from './wheelAttribution';
 import type { ControlledVirtualizerScrollHost, EngineCompensation } from '../virtual/types';
@@ -112,9 +112,10 @@ export type {
 // negative-delta repin's geometric branch. Loose so a user within 70px
 // doesn't see the chip flicker.
 const STICK_TO_BOTTOM_OFFSET_PX = 70;
-// AUTO_FOLLOW_BOTTOM_EPSILON_PX (the down-scroll re-stick band) lives in
-// scroll/resolver.ts — the engine compensation resolver shares it for the
-// anchor-redirect "already pinned" tolerance.
+// AUTO_FOLLOW_BOTTOM_EPSILON_PX (the landing band for a down gesture that
+// asked for more travel than it) lives in scroll/resolver.ts — the engine
+// compensation resolver shares it for the anchor-redirect "already pinned"
+// tolerance.
 // The idle re-pin deadband (IDLE_REPIN_DEADBAND_PX, scroll/resolver.ts)
 // deliberately equals AUTO_FOLLOW_BOTTOM_EPSILON_PX — "close enough to
 // count as at-bottom" and "close enough not to fight a fractional-DPR
@@ -286,6 +287,7 @@ export function createUseStickToBottomController(
     }),
   });
   const {
+    followBlocked,
     writeFollow,
     writePlacement,
     writeShift,
@@ -503,6 +505,7 @@ export function createUseStickToBottomController(
       return scrollEl.scrollHeight > scrollEl.clientHeight;
     },
     distanceFromBottom,
+    bottomClampTolerancePx: () => bottomClampTolerancePx(currentScrollGrid()),
     spring,
     observeScrollTop: (rawTop) => {
       if (!scrollEl) return { kind: 'authored', top: 0, delta: 0 };
@@ -805,24 +808,7 @@ export function createUseStickToBottomController(
         return;
       }
       if (opts.write) {
-        if (scrollEl) {
-          const unobserved = ledger.detectUnobservedUpwardTravel(scrollEl, currentScrollGrid());
-          if (unobserved) {
-            if (isUiRenderTraceEnabled()) {
-              trace('scroll.follow.yield', () => ({
-                caller: opts.caller ?? 'requestBottom.yield',
-                requested: null,
-                liveTop: Math.round(unobserved.liveTop),
-                travel: Math.round(unobserved.travel),
-                isAtBottomState,
-                escapedFromLockState,
-                pauseDepth,
-                isNearBottomState,
-              }));
-            }
-            return;
-          }
-        }
+        if (followBlocked(opts.caller ?? 'requestBottom.yield')) return;
         opts.write();
         return;
       }

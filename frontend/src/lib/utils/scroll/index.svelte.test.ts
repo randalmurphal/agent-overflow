@@ -1281,6 +1281,81 @@ describe('createUseStickToBottomController', () => {
       });
     });
 
+    it('a slight upward scroll from the bottom with a one-pixel rebound stays escaped, and growth does not pull the reader back', async () => {
+      const ro = getRO();
+      geom.scrollHeight = 2200;
+      geom.contentHeight = 2000;
+      ro.fire(contentEl, 2000); // pinned at maxScroll = 1600
+      controller.skipWarmup();
+      expect(geom.scrollTop).toBe(1600);
+
+      fireWheel(scrollEl, -3);
+      geom.scrollTop = 1597;
+      fireScroll(scrollEl);
+      fireWheel(scrollEl, 1);
+      geom.scrollTop = 1598;
+      fireScroll(scrollEl);
+      expect(controller.escapedFromLock).toBe(true);
+
+      for (let i = 0; i < 4; i++) {
+        geom.scrollHeight += 40;
+        geom.contentHeight += 40;
+        ro.fire(contentEl, geom.contentHeight);
+        await nextFrame();
+      }
+      expect(controller.autoScrollInFlight()).toBe(false);
+      expect(geom.scrollTop).toBe(1598);
+    });
+
+    it('a nested-owned upward gesture that chains to the outer scroller under a pending shift escapes, and growth after the gesture stops does not pull the reader back', async () => {
+      const ro = getRO();
+      geom.scrollHeight = 2200;
+      geom.contentHeight = 2000;
+      ro.fire(contentEl, 2000); // pinned at maxScroll = 1600
+      controller.skipWarmup();
+      expect(geom.scrollTop).toBe(1600);
+      expect(controller.escapedFromLock).toBe(false);
+
+      withNestedScroller(contentEl, { scrollHeight: 600, clientHeight: 200, scrollTop: 30 }, (nested, nestedState) => {
+        // The gesture starts inside a nested box that can still move up: it owns the session.
+        fireWheel(nested, -30, nested);
+        nestedState.scrollTop = 0;
+        expect(controller.escapedFromLock).toBe(false);
+
+        // A row above the viewport grows; engine compensation queues a +20 shift whose
+        // scroll event has not arrived yet.
+        geom.scrollHeight += 20;
+        geom.contentHeight += 20;
+        controller.applyRelativeShift(20, 'preserveScrollAnchor', { skipClampAdjustment: true });
+        const authored = geom.scrollTop;
+        expect(authored).toBe(1620);
+
+        // The nested box is at its top; the continuing gesture chains to the outer scroller,
+        // which moves up 60px. The browser coalesces the shift and the travel into one event.
+        fireWheel(nested, -60, nested);
+        geom.scrollTop = authored - 60;
+        fireScroll(scrollEl);
+      });
+      expect(controller.escapedFromLock).toBe(true);
+
+      const readerTop = geom.scrollTop;
+      for (let i = 0; i < 4; i++) {
+        geom.scrollHeight += 40;
+        geom.contentHeight += 40;
+        ro.fire(contentEl, geom.contentHeight);
+        await nextFrame();
+      }
+      // Past the reader-idle tail: quiescence retires the pending epoch.
+      mockNow += 400;
+      await advanceMs(400);
+      geom.scrollHeight += 40;
+      geom.contentHeight += 40;
+      ro.fire(contentEl, geom.contentHeight);
+      for (let i = 0; i < 6; i++) await nextFrame();
+      expect(controller.escapedFromLock).toBe(true);
+      expect(geom.scrollTop).toBe(readerTop);
+    });
+
     it('applyEngineCompensation forwards captureShiftMark in both directions (ignores pre-mark clamp, deducts post-mark clamp)', () => {
       const ro = getRO();
       geom.scrollHeight = 1650;

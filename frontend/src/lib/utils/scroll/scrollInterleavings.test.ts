@@ -34,6 +34,7 @@ import {
   type UseStickToBottomController,
 } from './index.svelte';
 import { SCROLL_WRITE_CALLER_META, type ScrollWriteCaller } from './types';
+import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { SPRING_MAX_CATCHUP_STEPS, SPRING_MAX_VELOCITY_PX_PER_FRAME } from './motion';
 import {
   clearUiRenderTrace,
@@ -548,5 +549,123 @@ describe('scroll interleavings — ops × states frame invariants', () => {
       }
     }
     await drainAndAssert({ releaseOuter, endsEscaped: expectEscaped });
+  });
+  // A reader who scrolls up a little while output streams stays escaped,
+  // whatever the system does next, until a down gesture of their own arrives
+  // at the bottom. The generator weights small upward moves and short
+  // rebounds, the shapes a trackpad makes when a reader stops, between
+  // streaming growth, shrink clamps, elastic samples, engine compensations,
+  // quiescence and the bottom restores quiet work issues. (A synthesized
+  // scrollend reaches the timeline's quiet work, not this controller;
+  // readerQuiescence.browser.test.ts covers that edge.)
+  const REVERSAL_STEPS = [
+    'grow', 'grow', 'rebound', 'rebound', 'shrink', 'elastic', 'compensate', 'idle', 'yield', 'lease', 'frames',
+  ] as const;
+
+  it.each(FUZZ_SEEDS)('a slight upward scroll stays escaped until a down gesture arrives, seed $seed', async ({ seed }) => {
+    const rng = seededFraction(seed);
+    const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length)];
+    frameProfile = rng() < 0.5 ? STEADY : JITTERED;
+    await enterState(pick(['at-rest', 'mid-glide', 'sentinel-idle'] as const));
+    await advanceUntil(() => Math.abs(geom.scrollTop - bottomTarget()) <= 1);
+
+    const up = 1 + Math.floor(rng() * 6);
+    fireWheel(scrollEl, -up);
+    geom.scrollTop -= up;
+    fireScroll(scrollEl);
+    expect(controller.escapedFromLock).toBe(true);
+
+    const followWrites = () => getUiRenderTraceRecords()
+      .filter((r) => r.label === 'scroll.write')
+      .map((r) => (r.data as { caller: ScrollWriteCaller }).caller)
+      .filter((caller) => SCROLL_WRITE_CALLER_META[caller]?.followOnly);
+    clearUiRenderTrace();
+    const steps: string[] = [];
+    const stepCount = 6 + Math.floor(rng() * 7);
+    let reboundRequestedInWindowPx = 0;
+    for (let i = 0; i < stepCount; i++) {
+      const step = pick(REVERSAL_STEPS);
+      steps.push(step);
+      switch (step) {
+        case 'grow':
+          grow(10 + Math.floor(rng() * 50));
+          break;
+        case 'rebound': {
+          // A down nudge whose landing stays short of the live gesture's
+          // C4 landing tolerance (2px clamp margin until accumulated live-window
+          // rebound travel exceeds AUTO_FOLLOW_BOTTOM_EPSILON_PX, then 5px).
+          const room = bottomTarget() - geom.scrollTop;
+          const candidate = 1 + Math.floor(rng() * 2);
+          const minRemaining = reboundRequestedInWindowPx + candidate > AUTO_FOLLOW_BOTTOM_EPSILON_PX
+            ? AUTO_FOLLOW_BOTTOM_EPSILON_PX + 1
+            : 2;
+          const nudge = Math.min(candidate, room - minRemaining);
+          if (nudge < 1) break;
+          reboundRequestedInWindowPx += nudge;
+          fireWheel(scrollEl, nudge);
+          geom.scrollTop += nudge;
+          fireScroll(scrollEl);
+          break;
+        }
+        case 'shrink': {
+          // Content shrinks under the reader; the native clamp may carry
+          // them to the bottom, which is not their arrival.
+          // The clamp's scroll event precedes the resize observation, as a
+          // frame's scroll steps precede its resize observations.
+          const px = 5 + Math.floor(rng() * 40);
+          geom.scrollHeight -= px;
+          geom.contentHeight -= px;
+          if (geom.scrollTop > bottomTarget()) {
+            geom.scrollTop = bottomTarget();
+            fireScroll(scrollEl);
+          }
+          getRO().fire(contentEl, geom.contentHeight);
+          break;
+        }
+        case 'elastic': {
+          // A momentum tail reports a sample past the bottom, then settles
+          // where the reader was. No reader input is involved.
+          const top = geom.scrollTop;
+          geom.scrollTop = bottomTarget() + 2 + Math.floor(rng() * 10);
+          fireScroll(scrollEl);
+          geom.scrollTop = top;
+          fireScroll(scrollEl);
+          break;
+        }
+        case 'compensate': {
+          // A row above the viewport re-measures; the engine holds the reader's row.
+          const delta = 5 + Math.floor(rng() * 30);
+          geom.scrollHeight += delta;
+          geom.contentHeight += delta;
+          controller.applyEngineCompensation({ kind: 'remeasure-above', delta, target: geom.scrollTop + delta });
+          getRO().fire(contentEl, geom.contentHeight);
+          break;
+        }
+        case 'idle':
+          // Past the reader-idle tail: quiescence retires pending shifts.
+          reboundRequestedInWindowPx = 0;
+          mockNow += 250;
+          await waitMs(250);
+          break;
+        case 'yield':
+          controller.requestBottom({ takeover: 'yield' });
+          break;
+        case 'lease':
+          controller.pauseAutoScroll()();
+          break;
+        case 'frames':
+          for (let f = 0; f < 3; f++) await nextFrame();
+          break;
+      }
+      const label = `seed ${seed} up ${up} [${steps.join(' → ')}]`;
+      expect(controller.escapedFromLock, `${label}: escape was cleared without arrival`).toBe(true);
+      expect(followWrites(), `${label}: a follow write moved an escaped reader`).toEqual([]);
+    }
+
+    // The reader's own down gesture reaches the bottom: follow resumes.
+    fireWheel(scrollEl, bottomTarget() - geom.scrollTop + 50);
+    geom.scrollTop = bottomTarget();
+    fireScroll(scrollEl);
+    expect(controller.escapedFromLock).toBe(false);
   });
 });
