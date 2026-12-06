@@ -64,6 +64,8 @@ import (
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
+	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
@@ -158,6 +160,21 @@ func TestProviderSmokeAgy(t *testing.T) {
 // asserts the gate's three dimensions.
 func runProviderSmoke(t *testing.T, smoke providerSmokeCase) {
 	app, _ := setupE2EApp(t)
+	if smoke.providerName == string(provider.Agy) {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatalf("provider smoke (agy): user home: %v", err)
+		}
+		accounts, err := provideraccounts.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("provider smoke (agy): account store: %v", err)
+		}
+		credentials, err := provideraccounts.NewCredentials(userHome, providerCredentialPolicy())
+		if err != nil {
+			t.Fatalf("provider smoke (agy): credentials: %v", err)
+		}
+		attachProviderAccountStoresForTest(t, app, accounts, credentials)
+	}
 	collector := &providerSmokeCollector{}
 	// The router hook is the one seam that sees every wire event with its Meta
 	// intact. setupE2EApp installs a capture hook of its own; this gate does not
@@ -238,7 +255,7 @@ func defaultProviderBinaryPath(t *testing.T, providerName string) string {
 	case string(provider.Codex):
 		return settings.DefaultSettings.CodexBinaryPath
 	case string(provider.Agy):
-		return settings.DefaultSettings.AgyBinaryPath
+		return agy.ResolveBinary(settings.DefaultSettings.AgyBinaryPath)
 	default:
 		t.Fatalf("provider smoke: no default binary path for provider %q", providerName)
 		return ""

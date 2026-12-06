@@ -14,7 +14,13 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/providerdiscoveryapp"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/providerpath"
 )
+
+// guardProviderPath installs the PATH poison for all non-providersmoke runs.
+func guardProviderPath(run func() int) int {
+	return providerpath.Guard(run)
+}
 
 // detachTestProcessHome is TestMain's half of the isolation: no test in this
 // binary may see the developer's provider homes or live settings. Detaching
