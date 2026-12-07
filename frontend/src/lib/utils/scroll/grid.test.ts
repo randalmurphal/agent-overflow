@@ -80,4 +80,34 @@ describe('scroll grid measurement', () => {
       else delete (window as unknown as Record<string, unknown>).visualViewport;
     }
   });
+
+  // Run twice: the second run starts from whatever the first left behind.
+  it.each(['first', 'second'])('a window resize rechecks the computed zoom of a cached grid (%s run)', () => {
+    let quantum = 1;
+    let zoom = '1';
+    const origScrollTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+    let probeTop = 0;
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+      configurable: true,
+      get: () => probeTop,
+      set: (v: number) => {
+        probeTop = Math.round(v / quantum) * quantum;
+      },
+    });
+    const computed = vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ zoom }) as CSSStyleDeclaration);
+    try {
+      window.dispatchEvent(new Event('resize'));
+      expect(documentScrollGrid(document).quantum).toBeCloseTo(1, 5);
+      quantum = 0.5;
+      zoom = '2';
+      expect(documentScrollGrid(document).quantum, 'cached until a resize').toBeCloseTo(1, 5);
+
+      window.dispatchEvent(new Event('resize'));
+
+      expect(documentScrollGrid(document).quantum).toBeCloseTo(0.5, 5);
+    } finally {
+      computed.mockRestore();
+      if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
+    }
+  });
 });

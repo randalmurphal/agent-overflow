@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frame, makeHarness } from './springTestHarness';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
 
@@ -220,5 +220,87 @@ describe('per-tick chase records', () => {
     expect(chunks.map((r) => (r.data as { chunk: number }).chunk)).toEqual([0, 1, 2]);
     expect(chunks.map((r) => (r.data as { frame: number[] }).frame.length)).toEqual([512, 512, 76]);
     for (const chunk of chunks) expect(JSON.stringify(chunk).length).toBeLessThan(16_000);
+  });
+});
+
+describe('chase long-task observer', () => {
+  class MockPerformanceObserver {
+    static supportedEntryTypes: readonly string[] = ['longtask'];
+    static instances: MockPerformanceObserver[] = [];
+    static failObserve = false;
+    observed: PerformanceObserverInit[] = [];
+    disconnects = 0;
+    constructor(readonly callback: PerformanceObserverCallback) {
+      MockPerformanceObserver.instances.push(this);
+    }
+    observe(options: PerformanceObserverInit): void {
+      if (MockPerformanceObserver.failObserve) throw new Error('longtask unsupported');
+      this.observed.push(options);
+    }
+    disconnect(): void {
+      this.disconnects += 1;
+    }
+  }
+
+  beforeEach(() => {
+    MockPerformanceObserver.instances = [];
+    MockPerformanceObserver.failObserve = false;
+    vi.stubGlobal('PerformanceObserver', MockPerformanceObserver);
+    setUiRenderTraceEnabled(true);
+    clearUiRenderTrace();
+  });
+
+  afterEach(() => {
+    setUiRenderTraceEnabled(false);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function chase(h: ReturnType<typeof makeHarness>): void {
+    h.setTarget(h.getScrollTop() + 200);
+    h.spring.markTargetChanged();
+    h.spring.start();
+    for (let i = 0; i < 4; i++) frame();
+  }
+
+  it('observes long tasks for each traced chase and disconnects when it ends', () => {
+    const h = makeHarness();
+
+    chase(h);
+    expect(MockPerformanceObserver.instances).toHaveLength(1);
+    const [first] = MockPerformanceObserver.instances;
+    expect(first.observed).toEqual([{ type: 'longtask' }]);
+    h.spring.cancel();
+    h.spring.cancel();
+    expect(first.disconnects).toBe(1);
+
+    chase(h);
+    expect(MockPerformanceObserver.instances).toHaveLength(2);
+    h.spring.cancel();
+    expect(MockPerformanceObserver.instances[1].disconnects).toBe(1);
+  });
+
+  it('creates no observer for an untraced chase', () => {
+    setUiRenderTraceEnabled(false);
+    const h = makeHarness();
+
+    chase(h);
+    h.spring.cancel();
+
+    expect(MockPerformanceObserver.instances).toHaveLength(0);
+  });
+
+  it('an observer that refuses long tasks is reported once and the chase goes on', () => {
+    MockPerformanceObserver.failObserve = true;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = makeHarness();
+    const before = h.getScrollTop();
+
+    chase(h);
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(h.getScrollTop()).toBeGreaterThan(before);
+    h.spring.cancel();
+    expect(MockPerformanceObserver.instances[0].disconnects).toBe(0);
   });
 });

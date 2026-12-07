@@ -28,7 +28,7 @@ import { wheelDeltaPx } from './overlayScrollbar';
 import { isMacPlatform } from '../platform';
 
 export const RECENT_DOWN_INTENT_WINDOW_MS = 250;
-const SCROLLBAR_DRAG_SESSION_FAILSAFE_MS = 30_000;
+export const SCROLLBAR_DRAG_SESSION_FAILSAFE_MS = 30_000;
 // Gap between consecutive wheel events belonging to the same continuous
 // trackpad or mouse gesture session.
 const GESTURE_SESSION_GAP_MS = 160;

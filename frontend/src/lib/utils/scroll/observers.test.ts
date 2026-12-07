@@ -127,3 +127,136 @@ describe('content observer lifecycle and viewport-only delivery', () => {
     h.subject.detach();
   });
 });
+
+describe('content observer resource ownership', () => {
+  class MockResizeObserver {
+    static instances: MockResizeObserver[] = [];
+    observed: Element[] = [];
+    disconnects = 0;
+    constructor(readonly callback: ResizeObserverCallback) {
+      MockResizeObserver.instances.push(this);
+    }
+    observe(target: Element): void {
+      this.observed.push(target);
+    }
+    unobserve(): void {}
+    disconnect(): void {
+      this.disconnects += 1;
+    }
+  }
+
+  beforeEach(() => {
+    MockResizeObserver.instances = [];
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function observed() {
+    const contentEl = document.createElement('div');
+    const scrollEl = document.createElement('div');
+    const h = makeObserver({
+      hasExternalGeometrySource: () => false,
+      getContentEl: () => contentEl,
+      getScrollEl: () => scrollEl,
+      cacheObservedBottomTarget: () => true,
+    });
+    return { ...h, contentEl, scrollEl };
+  }
+
+  it('attach observes content and scroller on one observer that detach disconnects once', () => {
+    const h = observed();
+
+    h.subject.attach();
+
+    expect(MockResizeObserver.instances).toHaveLength(1);
+    const [ro] = MockResizeObserver.instances;
+    expect(ro.observed).toEqual([h.contentEl, h.scrollEl]);
+    h.subject.detach();
+    h.subject.detach();
+    expect(ro.disconnects).toBe(1);
+  });
+
+  it('attach after detach observes on a fresh observer', () => {
+    const h = observed();
+    h.subject.attach();
+    h.subject.detach();
+
+    h.subject.attach();
+
+    expect(MockResizeObserver.instances).toHaveLength(2);
+    expect(MockResizeObserver.instances[1].observed).toEqual([h.contentEl, h.scrollEl]);
+    expect(MockResizeObserver.instances[1].disconnects).toBe(0);
+    h.subject.detach();
+    expect(MockResizeObserver.instances[1].disconnects).toBe(1);
+  });
+
+  it('an external geometry source creates no observer', () => {
+    const h = makeObserver();
+
+    h.subject.attach();
+
+    expect(MockResizeObserver.instances).toHaveLength(0);
+    h.subject.detach();
+  });
+});
+
+describe('content observer warm-up timers', () => {
+  it('a warm-up armed after detach still warms on the failsafe', () => {
+    const h = makeObserver();
+    h.subject.detach();
+
+    h.subject.beginWarmup();
+    vi.runOnlyPendingTimers();
+
+    expect(h.getWarm()).toBe(true);
+    expect(h.getWarmReason()).toBe('failsafe');
+  });
+
+  it('a re-armed warm-up replaces both of the previous warm-up timers', () => {
+    const h = makeObserver();
+    h.subject.beginWarmup();
+    h.subject.deliverSample({
+      height: 1000,
+      width: 400,
+      viewportHeight: 600,
+      windowMeasured: false,
+      maxFirstMeasureCorrectionPx: 100,
+    });
+    expect(vi.getTimerCount()).toBe(2);
+
+    h.subject.beginWarmup();
+
+    expect(vi.getTimerCount()).toBe(1);
+    h.subject.detach();
+  });
+
+  it('a skipped warm-up cancels the pending timers', () => {
+    const h = makeObserver();
+    h.subject.beginWarmup();
+
+    h.subject.skipWarmup();
+
+    expect(h.getWarmReason()).toBe('skip');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a quiet window warms once and leaves no failsafe behind', () => {
+    const h = makeObserver();
+    h.subject.beginWarmup();
+    h.subject.deliverSample({
+      height: 1000,
+      width: 400,
+      viewportHeight: 600,
+      windowMeasured: false,
+      maxFirstMeasureCorrectionPx: 100,
+    });
+
+    vi.advanceTimersToNextTimer();
+
+    expect(h.getWarmReason()).toBe('quiet');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
