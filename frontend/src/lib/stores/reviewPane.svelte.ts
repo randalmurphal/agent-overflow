@@ -129,6 +129,8 @@ import type {
 } from '../types/models';
 import { randomId } from '../utils/randomId';
 import { createStore } from '../utils/store.svelte';
+import { nowMs } from '../utils/clock';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import {
   HIGHLIGHT_MAX_PATCH_CHARS,
   PaintedSpans,
@@ -195,10 +197,10 @@ import { lineCommentReason, lineCommentTarget, rangePROrphans, rangeSaveAnchor, 
 
 export type ReviewScope = DiffReviewScope;
 
-const verifyUtf8Encoder = new TextEncoder();
+const utf8Encoder = new TextEncoder();
 
-function verifyUtf8ByteLength(value: string): number {
-  return verifyUtf8Encoder.encode(value).byteLength;
+function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
 }
 
 /** One row of the Conversation section's chronological feed: a review
@@ -869,8 +871,11 @@ interface ShownDiff {
 
 function utf8Bytes(text: string): number {
   if (text.length > EDITOR_QUOTE_MAX_BYTES) return text.length;
-  return new TextEncoder().encode(text).length;
+  return utf8ByteLength(text);
 }
+
+/** Interval between publishes of a diff still arriving. */
+export const PROGRESS_PUBLISH_MS = 100;
 
 /** Relocation's allowance; tests narrow it until the next reset. */
 const relocationBudget = store.value(() => ({ rows: RELOCATION_BUDGET_ROWS, bytes: RELOCATION_BUDGET_BYTES }));
@@ -2264,8 +2269,6 @@ export function createReviewPaneState(
     }
   }
 
-  // Interval between publishes of a diff still arriving.
-  const PROGRESS_PUBLISH_MS = 100;
   // One VerifyEditDiffs call: the files the backend verifies per call and
   // the 8 MiB multi-file JSON-encoded batching target. A qualifying single
   // file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose JSON-escaped frame
@@ -2335,7 +2338,7 @@ export function createReviewPaneState(
     // as they land; the complete load recomputes it for every file.
     const onProgress = (parser: PatchParser): void => {
       if (!progressive || parser.files.length === sectionsShown) return;
-      const now = performance.now();
+      const now = nowMs();
       if (sectionsShown > 0 && now - publishedAt < PROGRESS_PUBLISH_MS) return;
       if (sectionsShown === 0) collapsedPaths = new SvelteSet<string>();
       const files = view(parser.files);
@@ -2522,7 +2525,7 @@ export function createReviewPaneState(
     const editTurnIndex = context.editTurnIndex ?? -1;
     // Baseline JSON-RPC call envelope for multi-file batch packing (generated
     // bindings dispatch via callByID with methodId rather than method name).
-    const baseEnvelopeBytes = verifyUtf8ByteLength(JSON.stringify({
+    const baseEnvelopeBytes = utf8ByteLength(JSON.stringify({
       type: 'rpc',
       id: '00000000-0000-0000-0000-000000000000',
       methodId: 4294967295,
@@ -2531,7 +2534,8 @@ export function createReviewPaneState(
 
     const sendBatch = async (files: { path: string; verifyPatch: string }[]): Promise<void> => {
       if (files.length === 0) return;
-      try {
+      // A batch that fails to verify stays unexpandable: the honest degrade.
+      await ignoreRejection(async () => {
         const result = await VerifyEditDiffs(threadId, {
           editPayloadId,
           editTurnIndex,
@@ -2541,10 +2545,7 @@ export function createReviewPaneState(
         for (const path of result.expandablePaths ?? []) {
           editExpandablePaths.add(path);
         }
-      } catch {
-        if (seq !== loadSeq || disposed) return;
-        // Unverified stays unexpandable — the honest degrade.
-      }
+      }, 'best-effort');
     };
 
     // Load segments in bounded residency windows, then pack outgoing RPC
@@ -2576,8 +2577,8 @@ export function createReviewPaneState(
       let outgoing: { path: string; verifyPatch: string }[] = [];
       let outgoingBytes = baseEnvelopeBytes;
       for (const entry of materialized) {
-        if (verifyUtf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
-        const entryBytes = verifyUtf8ByteLength(JSON.stringify(entry));
+        if (utf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
+        const entryBytes = utf8ByteLength(JSON.stringify(entry));
         if (baseEnvelopeBytes + entryBytes > VERIFY_BATCH_BYTES) {
           // A single qualifying file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose
           // JSON-escaped frame exceeds the 8 MiB multi-file target is sent solo;

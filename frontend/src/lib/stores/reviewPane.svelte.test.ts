@@ -15,6 +15,7 @@ import { peekCIAction } from './ciActions.svelte';
 import {
   __setRelocationBudgetForTest,
   disposeReviewStateForPane,
+  PROGRESS_PUBLISH_MS,
   openReviewCompanion,
   reviewSubjectForPane,
   reviewStateForPane,
@@ -2888,6 +2889,49 @@ describe('reviewPane store — streamed diffs', () => {
     expect(state.error).toBeNull();
   });
 
+  it('publishes an arriving diff at most once per interval of the monotonic clock', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const five = ['a', 'b', 'c', 'd', 'e'].map((name) => patchFor(`src/${name}.ts`, 3)).join('\n');
+      // One file per chunk: each chunk's header proves the file before it.
+      const size = five.indexOf('diff --git a/src/b.ts');
+      const diff = fakeDiff(five);
+      const gates: Array<() => void> = [];
+      setBindingMock('OpenWorkspaceDiff', async () => ({ id: 'diff-1', chunk: diff.read(0, size), headSha: '' }));
+      setBindingMock('ReadReviewDiff', async (_id: string, offset: number) => {
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return diff.read(offset, size);
+      });
+      setBindingMock('ReleaseReviewDiff', async () => undefined);
+      const state = reviewStateForPane('pane-1', subjectFor());
+      const paths = () => state.files.map((file) => file.path);
+      // Not vi.waitFor: under fake timers it advances the clock as it polls.
+      const readsAsked = async (count: number): Promise<void> => {
+        while (gates.length < count) await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      const nextChunk = async (read: number): Promise<void> => {
+        gates[read - 1]();
+        await readsAsked(read + 1);
+      };
+
+      await readsAsked(1);
+      await nextChunk(1);
+      expect(paths()).toEqual(['src/a.ts']);
+      // b.ts is complete, but no time has passed since a.ts was published.
+      await nextChunk(2);
+      expect(paths()).toEqual(['src/a.ts']);
+      vi.advanceTimersByTime(PROGRESS_PUBLISH_MS);
+      await nextChunk(3);
+      expect(paths()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+
+      gates[3]();
+      await waitLoaded(state);
+      expect(paths()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the files that arrived while the rest of the diff loads', async () => {
     const second = patch.indexOf('diff --git a/src/c.ts');
     const { unblock, release } = installChunkedDiff('OpenWorkspaceDiff', patch, second, { hold: second });
@@ -3534,6 +3578,30 @@ describe('reviewPane store — edits scope', () => {
       expect(encoder.encode(JSON.stringify(call)).byteLength).toBeLessThanOrEqual(8 * 1024 * 1024);
     }
     expect(batches.length).toBe(4);
+  });
+
+  it('leaves a batch that fails to verify unexpandable and verifies the rest', async () => {
+    installEditMocks();
+    const modified = (path: string) => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, '@@ -5,2 +5,2 @@', ' x', '-old', '+new'].join('\n');
+    // 450 files: batches of 200, 200 and 50.
+    setReviewDiffMock('OpenTurnEditsDiff', async () => Array.from({ length: 450 }, (_, index) => modified(`src/f${String(index).padStart(3, '0')}.go`)).join('\n'));
+    let calls = 0;
+    const verify = setBindingMock('VerifyEditDiffs', async (_threadId, req) => {
+      calls += 1;
+      if (calls === 1) throw new Error('verification refused');
+      return { expandablePaths: (req as { files: { path: string }[] }).files.map((file) => file.path) };
+    });
+    const state = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(state);
+    await state.setScope('edits');
+
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(3));
+    const refused = new Set((verify.mock.calls[0][1] as { files: { path: string }[] }).files.map((file) => file.path));
+    await vi.waitFor(() => {
+      expect(state.files.filter((file) => file.suppressGaps === undefined)).toHaveLength(250);
+    });
+    expect(state.files.filter((file) => file.suppressGaps).map((file) => file.path).sort()).toEqual([...refused].sort());
+    expect(state.error).toBeNull();
   });
 
   it('skips patches over the per-file cap, sends qualifying solo entries for exact transport adjudication, and bounds multi-file batches under 8 MiB', async () => {
