@@ -758,9 +758,12 @@ describe('anchor-tracking cleanup', () => {
       await rerender({ open: true, role: 'menu', placement: 'top-start' });
       expect(queued.size).toBeGreaterThan(0);
       const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect');
-      for (const [, cb] of before) cb(performance.now());
-      expect(measure).not.toHaveBeenCalled();
-      measure.mockRestore();
+      try {
+        for (const [, cb] of before) cb(performance.now());
+        expect(measure).not.toHaveBeenCalled();
+      } finally {
+        measure.mockRestore();
+      }
     } finally {
       rafSpy.mockRestore();
       cafSpy.mockRestore();
@@ -788,11 +791,14 @@ describe('anchor-tracking cleanup', () => {
       const callsBeforeLateFrame = rafSpy.mock.calls.length;
       const staleFrames = queued.splice(0, queued.length);
       const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect');
-      for (const cb of staleFrames) {
-        cb(performance.now());
+      try {
+        for (const cb of staleFrames) {
+          cb(performance.now());
+        }
+        expect(measure).not.toHaveBeenCalled();
+      } finally {
+        measure.mockRestore();
       }
-      expect(measure).not.toHaveBeenCalled();
-      measure.mockRestore();
       expect(rafSpy.mock.calls.length).toBe(callsBeforeLateFrame);
     } finally {
       rafSpy.mockRestore();
