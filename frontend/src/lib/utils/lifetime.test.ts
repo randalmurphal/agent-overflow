@@ -233,6 +233,33 @@ describe('listen', () => {
   });
 });
 
+describe('listen on a socket', () => {
+  // The shape of WebSocket, the native shell's PinnedSocket and the test
+  // fake: event names limited to WebSocketEventMap, no options.
+  class FakeSocket {
+    readonly listeners = new Set<unknown>();
+    addEventListener<K extends keyof WebSocketEventMap>(_type: K, listener: (event: WebSocketEventMap[K]) => void): void {
+      this.listeners.add(listener);
+    }
+    removeEventListener<K extends keyof WebSocketEventMap>(_type: K, listener: (event: WebSocketEventMap[K]) => void): void {
+      this.listeners.delete(listener);
+    }
+  }
+
+  it('types socket handlers and detaches them at dispose', () => {
+    const life = createLifetime();
+    const socket = new FakeSocket();
+    life.listen(socket, 'close', (event) => {
+      const code: number = event.code;
+      void code;
+    });
+    life.listen(socket, 'message', (event) => void event.data);
+    expect(socket.listeners.size).toBe(2);
+    life.dispose();
+    expect(socket.listeners.size).toBe(0);
+  });
+});
+
 describe('timers', () => {
   it('runs a timeout once and drops it after it fires', () => {
     vi.useFakeTimers();
