@@ -2,6 +2,7 @@ import type { ApprovalKind } from '../types/events';
 import type { Thread } from '../types/models';
 import { resolveEffectiveThreadStatus } from '../utils/threadStatusPill';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 import type { SendsPendingAnswer } from '../../../bindings/agent-overflow/internal/app/models';
 import {
   clearForThread as clearSendQueueForThread,
@@ -127,6 +128,11 @@ export type ThreadLiveStatus =
 //
 // `statuses` maps threadId → live status; 'idle' is the empty value,
 // so writing 'idle' is equivalent to clearing the entry.
+//
+// The plain Maps and Sets below are bookkeeping read without tracking;
+// readers are notified only through the per-thread registries, so they
+// stay plain collections on the store, never SvelteMap or SvelteSet.
+const store = createStore();
 const statuses = createKeyedSignalRegistry<ThreadLiveStatus>('idle');
 const liveStateHydratingThreads = createKeyedSignalRegistry<boolean>(false);
 const pendingSendThreads = createKeyedSignalRegistry<boolean>(false);
@@ -134,26 +140,33 @@ const pendingSendThreads = createKeyedSignalRegistry<boolean>(false);
 // a box. Each snapshot read in flight collects the threads whose answer
 // changed during it, so the snapshot yields to them.
 const sendsPendingThreads = createKeyedSignalRegistry<boolean>(false);
-const sendsPendingReads = new Set<Set<string>>();
+const sendsPendingReads = store.collection(new Set<Set<string>>());
 // Per computer, the launch and the newest provider:sends_pending sequence
 // this client has received or been told it lost. Per thread, the sequence
 // of a RegisterQueueItem answer applied ahead of that stream, until the
 // stream reaches it: a frame at or below it is older than the answer.
-const sendsPendingStreams = new Map<BackendKey, { launchId: string; sequence: number }>();
-const sendsPendingAhead = new Map<string, { backend: BackendKey; sequence: number }>();
-const interactiveRevisions = new Map<string, number>();
-let interactiveRevision = 0;
+const sendsPendingStreams = store.collection(new Map<BackendKey, { launchId: string; sequence: number }>());
+const sendsPendingAhead = store.collection(new Map<string, { backend: BackendKey; sequence: number }>());
+const interactiveRevisions = store.collection(new Map<string, number>());
+// Numbers that only grow for the life of the page. A store reset does not
+// rewind them, so a token taken before a reset never matches one taken
+// after it.
+function tokenMint(): () => number {
+  let last = 0;
+  return () => (last += 1);
+}
+const nextInteractiveRevision = tokenMint();
 export function interactiveRequestsRevision(threadId: string): number {
   return interactiveRevisions.get(threadId) ?? 0;
 }
 
-const approvalIDsByThread = new Map<string, Set<string>>();
-const awaitingInputIDsByThread = new Map<string, Set<string>>();
-const approvalThreadByID = new Map<string, string>();
+const approvalIDsByThread = store.collection(new Map<string, Set<string>>());
+const awaitingInputIDsByThread = store.collection(new Map<string, Set<string>>());
+const approvalThreadByID = store.collection(new Map<string, string>());
 // A prompt routed to the standing agent that spawned its thread (ruling 19),
 // by request id: the agent's title, and its computer when that is a paired
 // one. Entries leave with approvalThreadByID's.
-const routedPromptAgents = new Map<string, string>();
+const routedPromptAgents = store.collection(new Map<string, string>());
 // The agent a thread is waiting on: set while every open prompt of the
 // thread was routed, so the thread is not waiting on the user.
 const waitingOnAgents = createKeyedSignalRegistry<string>('');
@@ -217,14 +230,22 @@ export function getThreadWaitingOn(threadId: string): string {
 // in Claude's multi-result-per-turn cascade so the UI reflects "model
 // is engaged right now" rather than "user-typed prompt is in flight."
 const activeTurns = createKeyedSignalRegistry<ActiveTurn | null>(null);
-const completedTurnIDsByThread = new Map<string, Set<string>>();
-const errorThreads = new Set<string>();
-const interruptedThreads = new Set<string>();
-const liveStateHydrationTokenByThread = new Map<string, number>();
+store.onReset(() => {
+  statuses.reset();
+  liveStateHydratingThreads.reset();
+  pendingSendThreads.reset();
+  sendsPendingThreads.reset();
+  waitingOnAgents.reset();
+  activeTurns.reset();
+});
+const completedTurnIDsByThread = store.collection(new Map<string, Set<string>>());
+const errorThreads = store.collection(new Set<string>());
+const interruptedThreads = store.collection(new Set<string>());
+const liveStateHydrationTokenByThread = store.collection(new Map<string, number>());
 // The turn a Stop optimistically cleared while its interrupt RPC is
 // unanswered, so a background-kill refusal can put it back. Any canonical
 // turn signal for the thread supersedes it.
-const refusableStops = new Map<string, ActiveTurn>();
+const refusableStops = store.collection(new Map<string, ActiveTurn>());
 
 function trackedIDsFor(map: Map<string, Set<string>>, threadId: string): Set<string> {
   let ids = map.get(threadId);
@@ -317,7 +338,7 @@ export function getEffectiveThreadStatus(
   });
 }
 
-let nextLiveStateHydrationToken = 0;
+const nextLiveStateHydrationToken = tokenMint();
 
 /**
  * Mark that the frontend has asked the backend for this thread's live
@@ -333,7 +354,7 @@ export function beginThreadLiveStateHydration(threadId: string): number {
   if (!threadId) return 0;
   // Globally monotonic so a deleted/finished older visit can never collide
   // with a later hydration token for the same thread.
-  const token = ++nextLiveStateHydrationToken;
+  const token = nextLiveStateHydrationToken();
   liveStateHydrationTokenByThread.set(threadId, token);
   liveStateHydratingThreads.set(threadId, true);
   return token;
@@ -607,7 +628,7 @@ export function replaceInteractiveRequestsForThread(
   },
 ): void {
   if (!threadId) return;
-  interactiveRevisions.set(threadId, ++interactiveRevision);
+  interactiveRevisions.set(threadId, nextInteractiveRevision());
 
   const previousApprovalIDs = approvalIDsByThread.get(threadId);
   if (previousApprovalIDs) {
@@ -934,7 +955,7 @@ export function projectApprovalRequest(
   routedTo?: PromptRouteLike | null,
 ): void {
   if (!threadId || !requestId) return;
-  interactiveRevisions.set(threadId, ++interactiveRevision);
+  interactiveRevisions.set(threadId, nextInteractiveRevision());
   approvalThreadByID.set(requestId, threadId);
   rememberRequestRoute(requestId, routedTo);
   void kind;
@@ -958,7 +979,7 @@ export function projectApprovalResolution(
   if (!requestId) return;
   const ownerThreadId = threadId ?? approvalThreadByID.get(requestId);
   if (!ownerThreadId) return;
-  interactiveRevisions.set(ownerThreadId, ++interactiveRevision);
+  interactiveRevisions.set(ownerThreadId, nextInteractiveRevision());
   forgetRequestOwner(requestId);
   removeTrackedID(approvalIDsByThread, ownerThreadId, requestId);
   removeTrackedID(awaitingInputIDsByThread, ownerThreadId, requestId);
@@ -971,7 +992,7 @@ export function projectUserInputRequest(
   routedTo?: PromptRouteLike | null,
 ): void {
   if (!threadId || !requestId) return;
-  interactiveRevisions.set(threadId, ++interactiveRevision);
+  interactiveRevisions.set(threadId, nextInteractiveRevision());
   approvalThreadByID.set(requestId, threadId);
   rememberRequestRoute(requestId, routedTo);
   trackedIDsFor(awaitingInputIDsByThread, threadId).add(requestId);
@@ -987,7 +1008,7 @@ export function projectUserInputResolution(
   if (!requestId) return;
   const ownerThreadId = threadId ?? approvalThreadByID.get(requestId);
   if (!ownerThreadId) return;
-  interactiveRevisions.set(ownerThreadId, ++interactiveRevision);
+  interactiveRevisions.set(ownerThreadId, nextInteractiveRevision());
   forgetRequestOwner(requestId);
   removeTrackedID(awaitingInputIDsByThread, ownerThreadId, requestId);
   recalculateThreadStatus(ownerThreadId);
@@ -1008,31 +1029,4 @@ export function projectThreadViewed(threadId: string): void {
   errorThreads.delete(threadId);
   interruptedThreads.delete(threadId);
   recalculateThreadStatus(threadId);
-}
-
-/**
- * Wipe the entire map. Only intended for test isolation — production
- * code should use clearThreadStatus per id. The per-thread stores this
- * module reads (the send queue among them) reset through their own seams.
- */
-export function resetForTest(): void {
-  activeTurns.reset();
-  completedTurnIDsByThread.clear();
-  refusableStops.clear();
-  pendingSendThreads.reset();
-  sendsPendingThreads.reset();
-  sendsPendingStreams.clear();
-  sendsPendingAhead.clear();
-  sendsPendingReads.clear();
-  approvalIDsByThread.clear();
-  interactiveRevisions.clear();
-  awaitingInputIDsByThread.clear();
-  approvalThreadByID.clear();
-  routedPromptAgents.clear();
-  waitingOnAgents.reset();
-  errorThreads.clear();
-  interruptedThreads.clear();
-  liveStateHydrationTokenByThread.clear();
-  liveStateHydratingThreads.reset();
-  statuses.reset();
 }
