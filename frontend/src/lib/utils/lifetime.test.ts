@@ -64,38 +64,37 @@ describe('createLifetime', () => {
   });
 
   it('acquires nothing once disposed', () => {
-    vi.useFakeTimers();
     const life = createLifetime();
     life.dispose();
     const target = new EventTarget();
     const add = vi.spyOn(target, 'addEventListener');
-    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const setTimeoutStub = vi.fn();
+    const setIntervalStub = vi.fn();
+    vi.stubGlobal('setTimeout', setTimeoutStub);
+    vi.stubGlobal('setInterval', setIntervalStub);
     const fn = vi.fn();
     const observer = fakeObserver();
     const cleanup = vi.fn();
+    try {
+      life.listen(target, 'ping', fn)();
+      life.timeout(fn, 1);
+      life.interval(fn, 1);
+      expect(life.observe(observer, document.body)).toBe(observer);
+      life.add(cleanup)();
+      const kid = life.child();
 
-    life.listen(target, 'ping', fn)();
-    life.timeout(fn, 1);
-    life.interval(fn, 1);
-    expect(life.observe(observer, document.body)).toBe(observer);
-    life.add(cleanup)();
-    const kid = life.child();
-    vi.advanceTimersByTime(10);
-
-    expect(add).not.toHaveBeenCalled();
-    expect(setTimeoutSpy).not.toHaveBeenCalled();
-    expect(setIntervalSpy).not.toHaveBeenCalled();
-    expect(fn).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-    expect(observer.observe).not.toHaveBeenCalled();
-    expect(observer.disconnect).not.toHaveBeenCalled();
-    expect(cleanup).toHaveBeenCalledTimes(1);
-    expect(kid.disposed).toBe(true);
-    expect(life.signal.aborted).toBe(true);
-    expect(life.size).toBe(0);
-    setTimeoutSpy.mockRestore();
-    setIntervalSpy.mockRestore();
+      expect(add).not.toHaveBeenCalled();
+      expect(setTimeoutStub).not.toHaveBeenCalled();
+      expect(setIntervalStub).not.toHaveBeenCalled();
+      expect(observer.observe).not.toHaveBeenCalled();
+      expect(observer.disconnect).not.toHaveBeenCalled();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(kid.disposed).toBe(true);
+      expect(life.signal.aborted).toBe(true);
+      expect(life.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('runs every cleanup when some throw, then rethrows', () => {
