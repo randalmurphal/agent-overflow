@@ -195,7 +195,7 @@ export function scanSource(path: string, source: string): Site[] {
 }
 
 /** Sites missing from the baseline, and baseline keys no site has any more. */
-export function compareToBaseline(sites: Site[], baseline: readonly string[]): { unexpected: Site[]; stale: string[] } {
+export function compareToBaseline<T extends { key: string }>(sites: T[], baseline: readonly string[]): { unexpected: T[]; stale: string[] } {
   const known = new Set(baseline);
   const found = new Set(sites.map((site) => site.key));
   return {
