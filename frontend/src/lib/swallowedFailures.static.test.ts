@@ -11,16 +11,15 @@
 // they can only shrink. A handler that does something (`() => null`, a
 // fallback `catch { return null; }`) is not a swallow and is not counted.
 //
-// The toast and diagnostic stores reach `transport/wsClient.ts` through
-// the bindings, so `utils/reportedAction.ts` must not be imported by the
-// transport or by those stores; the zero-import `utils/ignoreRejection.ts`
-// is available everywhere.
+// `utils/reportedAction.ts` loads the toast and diagnostic stores, and
+// through the bindings the transport, so no module it loads may import it
+// back. The zero-import `utils/ignoreFailure.ts` is available everywhere.
 
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import ts from 'typescript';
 import { parse } from 'svelte/compiler';
 import { describe, expect, it } from 'vitest';
-import { expectSiteAllowlistExact, repoPath, scannedSources, SRC_ROOT } from '../test/sourceScan';
+import { expectSiteAllowlistExact, repoPath, scannedSources } from '../test/sourceScan';
 
 const sources = scannedSources(import.meta.glob<string>(
   ['/src/**/*.{ts,svelte}', '!/src/test/**', '!**/*.{test,spec}.{ts,js}', '!**/*.manual.ts'],
@@ -68,7 +67,7 @@ function scanScript(file: string, text: string, lineBase: number, out: Finding[]
   visit(sf);
 }
 
-const MAY_SWALLOW = /\bcatch\b|\.then\s*\(/;
+const MAY_SWALLOW = /\bcatch\b|\.then\b/;
 const TEMPLATE_EXPRESSIONS = new Set(['CallExpression', 'ArrowFunctionExpression', 'FunctionExpression']);
 
 function linesBefore(source: string, offset: number): number {
@@ -114,8 +113,9 @@ const FIX_HINT = [
   'Report the failure or name why it is dropped:',
   '  reportedAction(what, run) (utils/reportedAction.ts) toasts a failed user action;',
   '  backgroundAction(label, run) (utils/reportedAction.ts) records a diagnostic for background work;',
-  '  ignoreRejection(promise, reason) (utils/ignoreRejection.ts) drops a rejection its owner already reports.',
-  'Under lib/transport/, report through the client\'s injected diagnosticsSink.',
+  '  ignoreRejection(work, reason) or ignoreThrow(run, reason) (utils/ignoreFailure.ts) drops an expected',
+  '    failure its owner reports, another owner observes, or that a best-effort write may have;',
+  '  a catch that has a fallback says it in code (return or assign the default).',
 ].join('\n');
 
 describe('swallowed failure detection', () => {
@@ -127,6 +127,8 @@ describe('swallowed failure detection', () => {
     ['a.ts', 'p.catch(function () {});', 'rejection'],
     ['a.ts', 'p?.catch((() => {}));', 'rejection'],
     ['a.ts', 'p.then(use, () => {});', 'rejection'],
+    ['a.ts', 'p.then<void>(use, () => {});', 'rejection'],
+    ['a.ts', 'p.then?.(use, () => {});', 'rejection'],
     ['a.ts', 'try { run(); } catch {}', 'catch'],
     ['a.ts', 'try { run(); } catch (err) {\n  // best effort\n}', 'catch'],
     ['a.svelte', '<script lang="ts">\n  p.catch(() => {});\n</script>', 'rejection'],
@@ -203,8 +205,6 @@ const SWALLOWED_CATCH_SITES: Record<string, number> = {
   'lib/components/chat/aoToolResults.ts': 1,
   'lib/components/chat/askUserQuestionData.ts': 1,
   'lib/components/chat/markdown/fragmentLinks.ts': 1,
-  'lib/components/review/ReviewCommentThread.svelte': 2,
-  'lib/components/review/ReviewDraftEditor.svelte': 1,
   'lib/components/settings/SystemsSection.svelte': 1,
   'lib/components/sidebar/ProjectsSection.svelte': 1,
   'lib/components/terminal/terminalXterm.ts': 2,
@@ -217,10 +217,8 @@ const SWALLOWED_CATCH_SITES: Record<string, number> = {
   'lib/stores/computerRouteUpdates.ts': 1,
   'lib/stores/conversationTransfers.svelte.ts': 1,
   'lib/stores/frontendAssets.ts': 3,
-  'lib/stores/sidebar.svelte.ts': 2,
   'lib/stores/sidebarCatalogs.ts': 1,
   'lib/stores/themeMode.svelte.ts': 2,
-  'lib/stores/usagePeriod.svelte.ts': 2,
   'lib/theme/themeApply.svelte.ts': 1,
   'lib/transport/attachmentTransfer.ts': 1,
   'lib/transport/bootstrap.ts': 2,
@@ -264,7 +262,7 @@ describe('swallowed failures in the source tree', () => {
       found.get('catch')!,
       {
         ...legacyAllowlist(SWALLOWED_CATCH_SITES),
-        'lib/utils/ignoreRejection.ts': { count: 1, reason: 'the primitive: drops a rejection for the reason its caller named' },
+        'lib/utils/ignoreFailure.ts': { count: 2, reason: 'the primitives: drop a failure for the reason their caller named' },
       },
       'A catch clause without statements drops the failure silently.',
       FIX_HINT,
@@ -272,59 +270,97 @@ describe('swallowed failures in the source tree', () => {
   });
 });
 
-// Modules that `utils/reportedAction.ts` reaches, or that must load before
-// `transport/wsClient.ts` finishes evaluating.
-const MAY_NOT_IMPORT_REPORTED_ACTION = [
-  'lib/stores/toast.svelte.ts',
-  'lib/stores/errorReports.svelte.ts',
-  'lib/utils/frontendErrorCapture.ts',
-  'lib/utils/errors.ts',
-  'lib/utils/errorReport.ts',
-  'lib/utils/clipboard.ts',
-];
-const REPORTED_ACTION = 'lib/utils/reportedAction';
+const REPORTED_ACTION = 'lib/utils/reportedAction.ts';
+const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 
-/** The `src/`-relative modules `source` imports or re-exports, without extension. */
-function importedModules(path: string, source: string): string[] {
-  const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
-  const specifiers: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)) {
-      specifiers.push(node.moduleSpecifier.text);
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length > 0 && ts.isStringLiteral(node.arguments[0])) {
-      specifiers.push(node.arguments[0].text);
+/**
+ * The `src/`-relative files `source` loads when it is evaluated: its
+ * relative static imports and re-exports that `exists`, resolved as Vite
+ * does for this tree. Type-only imports are erased and dynamic imports load
+ * later, so neither can close an evaluation cycle.
+ */
+function staticImports(path: string, source: string, exists: (path: string) => boolean): string[] {
+  const scripts = path.endsWith('.svelte') ? [...source.matchAll(SCRIPT_BLOCK)].map((match) => match[1]) : [source];
+  const out: string[] = [];
+  for (const script of scripts) {
+    const sf = ts.createSourceFile(path, script, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+    for (const statement of sf.statements) {
+      let specifier: ts.Expression | undefined;
+      if (ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly) specifier = statement.moduleSpecifier;
+      if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) specifier = statement.moduleSpecifier;
+      if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith('.')) continue;
+      const base = posix.join(posix.dirname(path), specifier.text.split('?')[0]);
+      const resolved = [base, `${base}.ts`, `${base}/index.ts`].find(exists);
+      if (resolved) out.push(resolved);
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return specifiers
-    .filter((specifier) => specifier.startsWith('.'))
-    .map((specifier) => posix.join(posix.dirname(path), specifier).replace(/\.(?:svelte\.)?ts$/, ''));
+  }
+  return out;
 }
 
-describe('reportedAction import direction', () => {
-  it('reads relative imports, re-exports and dynamic imports', () => {
-    expect(importedModules('lib/transport/x.ts', [
-      "import { reportedAction } from '../utils/reportedAction';",
-      "export { backgroundAction } from '../utils/reportedAction.ts';",
-      "const lazy = () => import('../utils/reportedAction');",
-      "import { ignoreRejection } from '../utils/ignoreRejection';",
-      "import ts from 'typescript';",
-    ].join('\n'))).toEqual([REPORTED_ACTION, REPORTED_ACTION, REPORTED_ACTION, 'lib/utils/ignoreRejection']);
+/** Every module `entry` loads, and those of them that import `entry` back. */
+function importCycle(entry: string, read: (path: string) => string | undefined): { loaded: Set<string>; closing: string[] } {
+  const exists = (path: string): boolean => read(path) !== undefined;
+  const imports = (path: string): string[] => staticImports(path, read(path) ?? '', exists);
+  const loaded = new Set<string>();
+  const pending = [entry];
+  while (pending.length > 0) {
+    for (const next of imports(pending.pop()!)) {
+      if (next === entry || loaded.has(next)) continue;
+      loaded.add(next);
+      pending.push(next);
+    }
+  }
+  const closing = [...loaded].filter((path) => imports(path).includes(entry)).sort();
+  return { loaded, closing };
+}
+
+describe('reportedAction import cycle', () => {
+  const graph = (files: Record<string, string>) => (path: string): string | undefined => files[path];
+  const ENTRY = 'lib/utils/entry.ts';
+
+  it.each([
+    ['an import', "import { run } from '../utils/entry';"],
+    ['a re-export', "export * from '../utils/entry.ts';"],
+    ['a side-effect import', "import '../utils/entry';"],
+  ])('finds a module the entry loads that closes the cycle with %s', (_name, back) => {
+    const files = graph({
+      [ENTRY]: "import { a } from '../stores/a.svelte';\nimport type { T } from '../types/t';",
+      'lib/stores/a.svelte.ts': "import { b } from '../native/b';",
+      'lib/native/b.ts': back,
+      'lib/types/t.ts': "import { run } from '../utils/entry';",
+    });
+    expect(importCycle(ENTRY, files).closing).toEqual(['lib/native/b.ts']);
   });
 
-  it('is not imported by the transport or the stores it reports through', () => {
-    const transport = sources.files(/\.(?:ts|svelte)$/, join(SRC_ROOT, 'lib', 'transport')).map(repoPath);
-    const guarded = [...transport, ...MAY_NOT_IMPORT_REPORTED_ACTION];
-    const scanned = new Set(sources.files(/\.(?:ts|svelte)$/).map(repoPath));
-    expect(MAY_NOT_IMPORT_REPORTED_ACTION.filter((path) => !scanned.has(path)), 'guarded modules that no longer exist').toEqual([]);
-    const offenders = guarded.filter((path) =>
-      importedModules(path, sources.text(join(SRC_ROOT, ...path.split('/')))).includes(REPORTED_ACTION));
+  it.each([
+    ['a type-only import', "import type { Run } from '../utils/entry';"],
+    ['a dynamic import', "export const later = () => import('../utils/entry');"],
+  ])('ignores %s back to the entry', (_name, back) => {
+    const files = graph({ [ENTRY]: "import { b } from '../native/b';", 'lib/native/b.ts': back });
+    expect(importCycle(ENTRY, files).closing).toEqual([]);
+  });
+
+  it('follows Svelte component scripts and ignores modules the entry does not load', () => {
+    const files = graph({
+      [ENTRY]: "import View from '../components/View.svelte';",
+      'lib/components/View.svelte': "<script lang=\"ts\">\n  import { run } from '../utils/entry';\n</script>\n<p>x</p>",
+      'lib/transport/leaf.ts': "import { run } from '../utils/entry';",
+    });
+    expect(importCycle(ENTRY, files).closing).toEqual(['lib/components/View.svelte']);
+  });
+
+  it('is not imported by any module it loads', () => {
+    const scanned = new Map(sources.files(/\.(?:ts|svelte)$/).map((file) => [repoPath(file), file]));
+    const read = (path: string): string | undefined => {
+      const file = scanned.get(path);
+      return file === undefined ? undefined : sources.text(file);
+    };
+    const { loaded, closing } = importCycle(REPORTED_ACTION, read);
+    // The walk reaches the transport through the toast and diagnostic stores.
+    expect(loaded.has('lib/transport/wsClient.ts')).toBe(true);
     expect(
-      offenders,
-      'These modules load before transport/wsClient.ts finishes, so importing utils/reportedAction.ts makes an import cycle. Use utils/ignoreRejection.ts, or the transport\'s injected diagnosticsSink.',
+      closing,
+      'utils/reportedAction.ts loads these modules, so their import of it is an evaluation cycle through transport/wsClient.ts. Use utils/ignoreFailure.ts, or the reporter the module already has.',
     ).toEqual([]);
   });
 });

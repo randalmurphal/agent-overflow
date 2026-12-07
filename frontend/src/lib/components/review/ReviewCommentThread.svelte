@@ -10,6 +10,7 @@
   import { draftRange, rangeLabel } from '../../utils/reviewRange';
   import { jumpPulse } from '../../utils/reviewJumpPulse';
   import { findDraftKey } from '../../utils/reviewFindIdentity';
+  import { ignoreRejection } from '../../utils/ignoreFailure';
 
   // The reader's own draft comment on the diff surface: the same card
   // shape as a PR thread, with an accent edge in place of a state edge
@@ -65,28 +66,20 @@
     onEditBodyChange(comment.id, null);
   }
 
+  // The review-pane store shows a failed update or delete.
   async function saveEdit(): Promise<void> {
     if (!canSave || editBody === null) return;
+    const body = editBody;
     busy = true;
-    try {
-      await onUpdate(comment.id, editBody);
-    } catch {
-      // The review-pane store exposes the user-facing error.
-    } finally {
-      busy = false;
-    }
+    await ignoreRejection(() => onUpdate(comment.id, body), 'owner-reports');
+    busy = false;
   }
 
   async function deleteComment(): Promise<void> {
     if (busy) return;
     busy = true;
-    try {
-      await onDelete(comment.id);
-    } catch {
-      // The review-pane store exposes the user-facing error.
-    } finally {
-      busy = false;
-    }
+    await ignoreRejection(() => onDelete(comment.id), 'owner-reports');
+    busy = false;
   }
 
 </script>

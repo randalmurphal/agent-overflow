@@ -4,7 +4,7 @@
   import { EDITOR_PREVIEW_KEY } from '../../stores/reviewEditorPreview.svelte';
   import type { ReviewPaneState } from '../../stores/reviewPane.svelte';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
-  import { ignoreRejection } from '../../utils/ignoreRejection';
+  import { ignoreRejection } from '../../utils/ignoreFailure';
 
   // The drafts' send strip: the count, the target (the linked agent or the
   // PR as a review; a pinned review has only the PR), and for a PR review

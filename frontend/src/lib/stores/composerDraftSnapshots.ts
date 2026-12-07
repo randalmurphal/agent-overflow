@@ -1,7 +1,7 @@
 import type { Attachment } from '../types/attachment';
 import type { DraftSnapshot, TerminalChip } from '../types/draft';
 import type { SourceProposedPlan } from '../types/models';
-import { ignoreRejection } from '../utils/ignoreRejection';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 const MAX_CACHED_DRAFTS = 100;
 

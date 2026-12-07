@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ignoreRejection } from './ignoreRejection';
+import { ignoreRejection, ignoreThrow } from './ignoreFailure';
 
 describe('ignoreRejection', () => {
   it('resolves after a fulfilled promise settles', async () => {
@@ -36,8 +36,36 @@ describe('ignoreRejection', () => {
     await expect(ignoreRejection(undefined, 'observed-elsewhere')).resolves.toBeUndefined();
   });
 
+  it('calls a function at once and drops its synchronous throw or its rejection', async () => {
+    let called = false;
+    const waiting = ignoreRejection(() => {
+      called = true;
+      throw new Error('reported');
+    }, 'owner-reports');
+    expect(called).toBe(true);
+    await expect(waiting).resolves.toBeUndefined();
+    await expect(ignoreRejection(() => Promise.reject(new Error('reported')), 'owner-reports')).resolves.toBeUndefined();
+  });
+
   it('accepts only a listed reason', async () => {
-    // @ts-expect-error a reason must be an IgnoredRejection.
+    // @ts-expect-error a reason must be an IgnoredFailure.
     await ignoreRejection(Promise.resolve(), 'because');
+  });
+});
+
+describe('ignoreThrow', () => {
+  it('runs synchronously and drops what it throws', () => {
+    const ran: string[] = [];
+    ignoreThrow(() => {
+      ran.push('ran');
+      throw new Error('storage unavailable');
+    }, 'best-effort');
+    ran.push('after');
+    expect(ran).toEqual(['ran', 'after']);
+  });
+
+  it('accepts only a listed reason', () => {
+    // @ts-expect-error a reason must be an IgnoredFailure.
+    ignoreThrow(() => undefined, 'because');
   });
 });

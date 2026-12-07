@@ -19,6 +19,7 @@
 // cell whenever yesterday evening had usage.
 
 import { getSettings, updateSettingsPatch } from './settings.svelte';
+import { ignoreThrow } from '../utils/ignoreFailure';
 
 const STORAGE_KEY = 'agent-overflow:usage:period';
 const DEFAULT_PERIOD: UsagePeriod = 'month';
@@ -59,11 +60,8 @@ export function readPersistedPeriod(): UsagePeriod {
 
 function write(value: UsagePeriod): void {
   if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, value);
-  } catch {
-    // Best-effort persistence; in-memory period still updates.
-  }
+  // The in-memory period still updates.
+  ignoreThrow(() => localStorage.setItem(STORAGE_KEY, value), 'best-effort');
 }
 
 let period: UsagePeriod = $state(readPersistedPeriod());
@@ -132,9 +130,5 @@ export function periodFromMillis(selected: UsagePeriod, nowMs: number): number {
 export function resetUsagePeriodForTest(): void {
   period = DEFAULT_PERIOD;
   if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // ignore
-  }
+  ignoreThrow(() => localStorage.removeItem(STORAGE_KEY), 'best-effort');
 }

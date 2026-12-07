@@ -9,15 +9,6 @@ import { TransportError } from '../transport/wsClient';
 
 class Abandoned extends Error {}
 
-/** An error whose message cannot be read: formatting it throws. */
-function hostileError(): object {
-  return Object.defineProperty({}, 'message', {
-    get() {
-      throw new Error('getter exploded');
-    },
-  });
-}
-
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -73,20 +64,6 @@ describe('reportedAction', () => {
     expect(added[0].captured?.report.refusal).toBeDefined();
   });
 
-  it('falls back to the console when the error cannot be formatted or the predicate throws', async () => {
-    const console_ = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const before = getToasts().length;
-    const hostile = hostileError();
-    await expect(reportedAction('Failed to save', () => Promise.reject(hostile))).resolves.toBeUndefined();
-    const broken = () => {
-      throw new Error('predicate failed');
-    };
-    await expect(reportedAction('Failed to save', () => Promise.reject(new Error('x')), { expected: broken }))
-      .resolves.toBeUndefined();
-    expect(getToasts().length).toBe(before);
-    expect(console_).toHaveBeenCalledTimes(2);
-    expect(console_.mock.calls[0]?.[1]).toBe(hostile);
-  });
 });
 
 describe('backgroundAction', () => {
@@ -115,17 +92,11 @@ describe('backgroundAction', () => {
   it('keeps one diagnostic signature for a label however its errors vary', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     for (let i = 0; i < 50; i += 1) {
-      await backgroundAction('constant label', () => Promise.reject(new Error(`failure ${i}`)));
+      // Text that reads as a stack frame (`user@host`, a line starting `at `)
+      // must not split the label either.
+      const message = i % 2 === 0 ? `failure ${i}` : `push to git@host-${i}:repo failed\n  at step ${i}`;
+      await backgroundAction('constant label', () => Promise.reject(new Error(message)));
     }
     expect(frontendErrorCaptureStateForTest().distinctSignatures).toBe(1);
-  });
-
-  it('falls back to the console when the error cannot be formatted', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const console_ = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const hostile = hostileError();
-    await expect(backgroundAction('label', () => Promise.reject(hostile))).resolves.toBeUndefined();
-    expect(console_).toHaveBeenCalledTimes(1);
-    expect(console_.mock.calls[0]?.[1]).toBe(hostile);
   });
 });

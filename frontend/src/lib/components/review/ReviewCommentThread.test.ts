@@ -20,13 +20,13 @@ const comment: DiffReviewComment = {
 };
 
 // The edit's text is the owner's: these props hold it as the review state does.
-function editableProps(overrides: Partial<{ onUpdate: (id: string, body: string) => void; onDelete: (id: string) => void }> = {}) {
+function editableProps(overrides: Partial<{ onUpdate: (id: string, body: string) => Promise<void> | void; onDelete: (id: string) => Promise<void> | void }> = {}) {
   const props = rawProps({
     comment,
     editBody: null as string | null,
     onEditBodyChange: (_id: string, body: string | null) => { props.editBody = body; },
-    onUpdate: vi.fn() as (id: string, body: string) => void,
-    onDelete: vi.fn() as (id: string) => void,
+    onUpdate: vi.fn() as (id: string, body: string) => Promise<void> | void,
+    onDelete: vi.fn() as (id: string) => Promise<void> | void,
     ...overrides,
   });
   return props;
@@ -75,5 +75,36 @@ describe('<ReviewCommentThread> card', () => {
     expect(remove.tagName).toBe('BUTTON');
     await fireEvent.click(remove);
     expect(onDelete).toHaveBeenCalledWith('c1');
+  });
+});
+
+// The review-pane store shows these failures; the card only stops being busy.
+describe('<ReviewCommentThread> failed writes', () => {
+  it.each([
+    ['rejects', () => Promise.reject(new Error('refused'))],
+    ['throws at once', () => { throw new Error('refused'); }],
+  ])('is ready again when a delete %s', async (_name, fail) => {
+    const onDelete = vi.fn(fail);
+    const view = render(ReviewCommentThread, editableProps({ onDelete }));
+    const remove = view.getByLabelText('Delete') as HTMLButtonElement;
+    await fireEvent.click(remove);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(remove.disabled).toBe(false));
+  });
+
+  it.each([
+    ['rejects', () => Promise.reject(new Error('refused'))],
+    ['throws at once', () => { throw new Error('refused'); }],
+  ])('can save again when an update %s', async (_name, fail) => {
+    const onUpdate = vi.fn(fail);
+    const view = render(ReviewCommentThread, editableProps({ onUpdate }));
+    await fireEvent.click(view.getByLabelText('Edit'));
+    const textarea = view.container.querySelector('textarea')!;
+    await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    await vi.waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(async () => {
+      await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+      expect(onUpdate).toHaveBeenCalledTimes(2);
+    });
   });
 });
