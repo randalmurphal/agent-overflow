@@ -4052,7 +4052,7 @@ export function MarkPRReady(pr: git$0.PRReference): $CancellablePromise<app$0.PR
  * matching ArchiveThread / UpdateTitle etc.
  * 
  * The deadline is the App's to supply. Five seconds matches the store's
- * busy_timeout — a wait past that is a wedged writer, and the frontend has
+ * busy_timeout: a wait past that is a wedged writer, and the frontend has
  * already patched its own read state optimistically, so returning the error
  * beats holding the RPC open.
  * 

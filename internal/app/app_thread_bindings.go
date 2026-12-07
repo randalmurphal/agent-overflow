@@ -389,7 +389,7 @@ func (a *App) RenameThread(id string, title string) error {
 // matching ArchiveThread / UpdateTitle etc.
 //
 // The deadline is the App's to supply. Five seconds matches the store's
-// busy_timeout — a wait past that is a wedged writer, and the frontend has
+// busy_timeout: a wait past that is a wedged writer, and the frontend has
 // already patched its own read state optimistically, so returning the error
 // beats holding the RPC open.
 //
