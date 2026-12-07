@@ -34,7 +34,6 @@ const OWNERS: Record<string, SiteKind[]> = {
   'lib/utils/clock.ts': ['clock'],
   'lib/utils/debounce.ts': ['timer'],
   'lib/utils/refreshScheduler.ts': ['timer'],
-  'lib/stores/minuteClock.svelte.ts': ['timer', 'listener'],
 };
 
 const MENTIONS = /setTimeout|setInterval|addEventListener|Observer|performance/;

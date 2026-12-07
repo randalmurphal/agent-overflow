@@ -3,58 +3,55 @@
 // the sidebar's time labels refreshed as a SIDE EFFECT of the per-beat tree
 // rebuilds; with those rebuilds cut off, this clock is what keeps an
 // idle row's label creeping forward.
-let minuteNow = $state(Date.now());
-let armed = false;
-let timer: ReturnType<typeof setInterval> | null = null;
+import { createStore, type Store } from '../utils/store.svelte';
 
 const MINUTE_MS = 60_000;
 
-function startTimer(): void {
-  if (timer !== null || typeof window === 'undefined') return;
-  timer = setInterval(() => {
-    minuteNow = Date.now();
-  }, MINUTE_MS);
-}
+/** The minute clock whose state, timer and listener `store` holds. */
+export function createMinuteClock(store: Store): { getMinuteNow(): number } {
+  const minuteNow = store.state(() => Date.now());
+  // Written on the first read, which can be inside a $derived, so neither
+  // latch is reactive.
+  const armed = store.value(() => false);
+  const stopTicking = store.value<(() => void) | null>(() => null);
 
-function stopTimer(): void {
-  if (timer === null) return;
-  clearInterval(timer);
-  timer = null;
-}
-
-function handleVisibilityChange(): void {
-  if (!armed) return;
-  if (document.hidden) {
-    stopTimer();
-    return;
+  function startTimer(): void {
+    if (stopTicking.current !== null) return;
+    stopTicking.current = store.lifetime.interval(() => {
+      minuteNow.current = Date.now();
+    }, MINUTE_MS);
   }
-  minuteNow = Date.now();
-  startTimer();
-}
 
-/**
- * Current time, updated once a minute while the page is visible. Reading it
- * arms the shared interval on first use; hiding the page pauses the timer and
- * returning refreshes immediately.
- */
-export function getMinuteNow(): number {
-  if (!armed && typeof window !== 'undefined') {
-    armed = true;
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-      if (!document.hidden) startTimer();
-    } else {
-      startTimer();
+  function handleVisibilityChange(): void {
+    if (document.hidden) {
+      stopTicking.current?.();
+      stopTicking.current = null;
+      return;
     }
+    minuteNow.current = Date.now();
+    startTimer();
   }
-  return minuteNow;
+
+  return {
+    /**
+     * Current time, updated once a minute while the page is visible. Reading
+     * it arms the shared interval on first use; hiding the page pauses the
+     * timer and returning refreshes immediately.
+     */
+    getMinuteNow(): number {
+      if (!armed.current && typeof window !== 'undefined') {
+        armed.current = true;
+        if (typeof document !== 'undefined') {
+          store.lifetime.listen(document, 'visibilitychange', handleVisibilityChange);
+          if (!document.hidden) startTimer();
+        } else {
+          startTimer();
+        }
+      }
+      return minuteNow.current;
+    },
+  };
 }
 
-export function resetMinuteClockForTest(): void {
-  stopTimer();
-  if (armed && typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }
-  armed = false;
-  minuteNow = Date.now();
-}
+const store = createStore();
+export const { getMinuteNow } = createMinuteClock(store);
