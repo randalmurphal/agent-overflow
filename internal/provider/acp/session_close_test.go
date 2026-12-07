@@ -130,3 +130,43 @@ func TestConnCloseUnderRunningPromptReportsNoCancellation(t *testing.T) {
 		}
 	}
 }
+
+// Session.Close waits for a chunk emit in progress, so no streamed text is
+// delivered after Close returns.
+func TestSessionCloseWaitsForInFlightChunkEmit(t *testing.T) {
+	t.Parallel()
+	conn := dialFakeACP(t, t.Context())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	sess, err := conn.Open(t.Context(), "thread-close-chunk", SessionConfig{WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
+		if e.Kind == provider.EventTextDelta {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	go sess.chunks.Buffer(provider.EventTextDelta, strings.Repeat("x", chunkCoalesceBytes))
+	<-entered
+
+	closed := make(chan error, 1)
+	go func() { closed <- sess.Close() }()
+	select {
+	case <-closed:
+		t.Fatal("Session.Close returned while a chunk emit was in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Session.Close did not return after the emit ended")
+	}
+}

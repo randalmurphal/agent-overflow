@@ -461,13 +461,13 @@ func TestACPSteerFlushesPromptOneBeforeConfirmingPromptTwo(t *testing.T) {
 
 	settle0 := s.makeWirePromptSettler(c0)
 	// Buffer a chunk for Prompt #1 within the 35ms coalesce window.
-	s.bufferChunk(provider.EventTextDelta, "tail of prompt 1")
+	s.chunks.Buffer(provider.EventTextDelta, "tail of prompt 1")
 	// Prompt #1 resolves on wire -> must flush & close block BEFORE arming c1.
 	settle0([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`))
 	// First chunk of Prompt #2 confirms c1 and buffers Prompt #2 text.
 	s.confirmArmedPrompt()
-	s.bufferChunk(provider.EventTextDelta, "reply to prompt 2")
-	s.closeActiveContentBlock()
+	s.chunks.Buffer(provider.EventTextDelta, "reply to prompt 2")
+	s.chunks.CloseBlock()
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -648,7 +648,7 @@ func TestACPCompactionEmitsBeforePostCompactionTextOnColdResume(t *testing.T) {
 		SessionUpdate: "agent_message_chunk",
 		Content:       json.RawMessage(`{"type":"text","text":"After compaction"}`),
 	})
-	s.closeActiveContentBlock()
+	s.chunks.CloseBlock()
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -1950,6 +1950,7 @@ type fakeResumeHandle struct {
 	claimResult bool
 	watchedCh   chan SubagentLaunchContext
 	released    atomic.Int32
+	onRelease   func()
 }
 
 func (h *fakeResumeHandle) Info() SubagentResumeInfo { return h.info }
@@ -1962,7 +1963,12 @@ func (h *fakeResumeHandle) Watch(_ context.Context, launch SubagentLaunchContext
 	}
 }
 
-func (h *fakeResumeHandle) Release() { h.released.Add(1) }
+func (h *fakeResumeHandle) Release() {
+	if h.onRelease != nil {
+		h.onRelease()
+	}
+	h.released.Add(1)
+}
 
 type resumeSubagentFlavor struct {
 	DefaultFlavor
@@ -1974,6 +1980,7 @@ type resumeSubagentFlavor struct {
 	prepareFound bool
 	lastHandle   *fakeResumeHandle
 	nudgedCh     chan string
+	onRelease    func()
 }
 
 func (f *resumeSubagentFlavor) CanTrackSubagent(sessionID string) bool { return sessionID != "" }
@@ -2002,6 +2009,7 @@ func (f *resumeSubagentFlavor) PrepareSubagentResume(_ context.Context, _ string
 			info:        f.prepareInfo,
 			claimResult: f.claimResult,
 			watchedCh:   f.watchedCh,
+			onRelease:   f.onRelease,
 		}
 		f.lastHandle = h
 		return h

@@ -2033,7 +2033,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			SessionUpdate: "agent_thought_chunk",
 			Content:       json.RawMessage(`{"type":"text","text":"post-steer thought"}`),
 		})
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 
 		// Verify ResolvePromptStepAnchor was called exactly once for the ready step
 		// (pre-resolved anchor reused by emitPromptConfirmationWithAnchor).
@@ -2134,7 +2134,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			SessionUpdate: "agent_message_chunk",
 			Content:       json.RawMessage(`{"type":"text","text":"Reply to steer"}`),
 		})
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 
 		mu.Lock()
 		defer mu.Unlock()
@@ -3399,7 +3399,7 @@ for line in sys.stdin:
 		s.inFlightConfirms = []*pendingPromptConfirm{cA, cB, cC}
 
 		// A has an open streaming block when B settles early -> B goes to stagedSteerConfirms.
-		s.bufferChunk(provider.EventTextDelta, "stream A")
+		s.chunks.Buffer(provider.EventTextDelta, "stream A")
 		settleA := s.makeWirePromptSettler(cA)
 		settleB := s.makeWirePromptSettler(cB)
 		settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
@@ -3423,7 +3423,7 @@ for line in sys.stdin:
 		mu.Unlock()
 
 		// Once A's block closes and B promotes, both confirm in strict dispatch order with exact anchors.
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		s.mu.Lock()
 		s.promoteStagedSteersLocked()
 		s.mu.Unlock()
