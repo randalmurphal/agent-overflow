@@ -1,5 +1,5 @@
 import { stageBackend } from '../../test/helpers/backends';
-import { takePinnedBackend } from '../transport/backends';
+import { detachBackend, takePinnedBackend } from '../transport/backends';
 import { setCarriedSessionScopes } from '../transport/scopes';
 import { setSelectedBackend } from './selectedBackend.svelte';
 import { getSessionImportBackend } from './sessionImport.svelte';
@@ -13,6 +13,8 @@ import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 import { setPageGrantsFromBootstrap } from '../transport/scopes';
 import { getToasts, removeToast } from './toast.svelte';
+import { flushSync } from 'svelte';
+import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 import type {
   ImportScanResult,
   ImportableSession,
@@ -25,6 +27,7 @@ import {
   getImportRowResult,
   getImportRunCounts,
   getImportProjectFilter,
+  getImportProviders,
   getImportRows,
   getImportSelection,
   getImportShowAlreadyRan,
@@ -922,5 +925,111 @@ describe('imports stay on the computer whose catalog was opened', () => {
     resolveHome(scanResult([row('home-session')]));
     await late;
     expect(getImportRows().map((row) => row.id)).toEqual(['laptop-session']);
+  });
+});
+
+describe('what readers see', () => {
+  it('re-reads a run whose frames fold into it in place', async () => {
+    await startRun();
+    const completed = probeReactivity(() => getSessionImportRun()?.completed);
+    const imported = probeReactivity(() => getImportRunCounts().imported);
+    const result = probeReactivity(() => getImportRowResult('claude:a')?.status);
+
+    applyImportProgress(frame({ completed: 1, id: 'claude:a', status: 'imported', threadIds: ['t1'] }));
+    flushSync();
+
+    expect(completed.latest).toBe(1);
+    expect(imported.latest).toBe(1);
+    expect(result.latest).toBe('imported');
+    expect([completed.evaluations, imported.evaluations, result.evaluations]).toEqual([2, 2, 2]);
+    completed.dispose();
+    imported.dispose();
+    result.dispose();
+  });
+
+  it('re-reads the catalog when a scan replaces it, holding the scan answer as it came', async () => {
+    const first = scanResult([row('claude:a')]);
+    const second = scanResult([row('claude:a'), row('codex:b')]);
+    installBindings({ list: async () => first });
+    await loadImportCatalog();
+    const rows = probeReactivity(() => getImportRows());
+    const providers = probeReactivity(() => getImportProviders());
+
+    installBindings({ list: async () => second });
+    await loadImportCatalog(true);
+    flushSync();
+
+    // Not wrapped in a deep proxy: a catalog is thousands of rows and is
+    // only ever replaced whole.
+    expect(rows.latest).toBe(second.rows);
+    expect(providers.latest).toBe(second.providers);
+    expect([rows.evaluations, providers.evaluations]).toEqual([2, 2]);
+    rows.dispose();
+    providers.dispose();
+  });
+});
+
+describe('detaching the computer the surface reads', () => {
+  function pending<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  beforeEach(() => {
+    stageBackend();
+    setCarriedSessionScopes('laptop', ['threads:operate']);
+  });
+
+  it('resets the surface and drops a scan that answers after it', async () => {
+    const scan = pending<ImportScanResult>();
+    installBindings({ list: () => scan.promise });
+    openSessionImport('laptop');
+    const late = loadImportCatalog();
+    expect(getSessionImportStatus()).toBe('loading');
+
+    detachBackend('laptop');
+    expect(getSessionImportBackend()).toBe('');
+    expect(isSessionImportOpen()).toBe(false);
+    expect(getSessionImportStatus()).toBe('idle');
+
+    scan.resolve(scanResult([row('laptop-session')]));
+    await late;
+    expect(getImportRows()).toEqual([]);
+    expect(getSessionImportStatus()).toBe('idle');
+  });
+
+  it('lets a new run start and fold its frames while an old start is unanswered, and drops that start', async () => {
+    const accepted = pending<{ importId: string; total: number }>();
+    installBindings({ start: () => accepted.promise });
+    openSessionImport('laptop');
+    const late = startImport(['claude:a']);
+
+    detachBackend('laptop');
+    const { start } = installBindings();
+    await startImport(['claude:a', 'codex:b']);
+    expect(start).toHaveBeenCalledTimes(1);
+    // The old start no longer holds the progress channel.
+    applyImportProgress(frame({ completed: 1, id: 'claude:a', status: 'imported', threadIds: ['t1'] }));
+    expect(getSessionImportRun()).toMatchObject({ importId: 'run-1', active: true, completed: 1 });
+
+    accepted.resolve({ importId: 'run-laptop', total: 1 });
+    await late;
+    expect(getSessionImportRun()).toMatchObject({ importId: 'run-1', active: true, completed: 1 });
+  });
+
+  it('drops the error of a cancel that fails after it', async () => {
+    installBindings();
+    openSessionImport('laptop');
+    await startImport(['claude:a', 'codex:b']);
+    const cancel = pending<void>();
+    installBindings({ cancel: () => cancel.promise });
+    const late = stopImport();
+
+    detachBackend('laptop');
+    cancel.reject(new Error('no import run is in progress'));
+    await late;
+    expect(getSessionImportError()).toBe('');
   });
 });

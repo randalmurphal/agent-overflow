@@ -36,6 +36,7 @@ import { userFacingError } from '../utils/userFacingError';
 import { refreshSidebarProjections } from './eventsThreadRows';
 import { addToast } from './toast.svelte';
 import { createSnapshotStream } from './snapshotStream';
+import { createStore } from '../utils/store.svelte';
 
 export type SessionImportStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -118,27 +119,35 @@ export interface ImportRunState {
 
 const IMPORT_UNGRANTED_MESSAGE = 'This device is not allowed to import sessions on this computer.';
 
-let computer = $state<BackendKey>(HOME_BACKEND);
-let generation = 0;
-export function getSessionImportBackend(): BackendKey { return computer; }
+// Detaching the computer the surface reads, or opening it on another, resets
+// the whole store: every cell below and the frames held for a start.
+const store = createStore();
+const computer = store.state<BackendKey>(() => HOME_BACKEND);
+// A fresh object per reset, compared by identity: work begun before a reset
+// writes nothing after it.
+const generation = store.value<object>(() => ({}));
+export function getSessionImportBackend(): BackendKey { return computer.current; }
 onBackendDetached(({ backendId }) => {
-  if (computer === backendId) resetSessionImport();
+  if (computer.current === backendId) store.reset();
 });
 
-let open = $state(false);
-let status = $state<SessionImportStatus>('idle');
-let catalogError = $state('');
-let providers = $state<readonly ImportProviderStatus[]>([]);
-let rows = $state<readonly ImportableSession[]>([]);
-let selected = $state.raw<ReadonlySet<string>>(new Set());
-let providerFilter = $state<ImportProviderFilter>('all');
-let projectFilter = $state<string | null>(null);
-let query = $state('');
-let showAlreadyRan = $state(false);
-let run = $state<ImportRunState | null>(null);
+const open = store.state(() => false);
+const status = store.state<SessionImportStatus>(() => 'idle');
+const catalogError = store.state(() => '');
+// Replaced whole by each scan and never mutated, so shallow.
+const providers = store.raw<readonly ImportProviderStatus[]>(() => []);
+const rows = store.raw<readonly ImportableSession[]>(() => []);
+const selected = store.raw<ReadonlySet<string>>(() => new Set());
+const providerFilter = store.state<ImportProviderFilter>(() => 'all');
+const projectFilter = store.state<string | null>(() => null);
+const query = store.state(() => '');
+const showAlreadyRan = store.state(() => false);
+// Deep: the run's fields change in place as frames fold (`results` is a
+// plain Map that `resultsVersion` signals for).
+const run = store.state<ImportRunState | null>(() => null);
 
-let inFlightScan: Promise<void> | null = null;
-let starting = false;
+const inFlightScan = store.value<Promise<void> | null>(() => null);
+const starting = store.value(() => false);
 
 // The backend starts a run before `ImportSessions` answers, so a fast run's
 // frames, its `done` included, arrive ahead of the handle that names it. The
@@ -154,6 +163,7 @@ const frames = createSnapshotStream<ImportFrame>({
     else foldImportProgress(frame.evt, frame.backend);
   },
 });
+store.onReset(() => frames.reset());
 /**
  * A run has changed what is importable, so the loaded catalog no longer
  * matches the provider homes. Not reactive: nothing renders it — it only
@@ -162,54 +172,54 @@ const frames = createSnapshotStream<ImportFrame>({
  * (the backend drops its own scan cache after a run; this is the frontend's
  * half of the same fact).
  */
-let catalogStale = false;
+const catalogStale = store.value(() => false);
 
 // --- reads ----------------------------------------------------------------
 
 export function isSessionImportOpen(): boolean {
-  return open;
+  return open.current;
 }
 
 export function getSessionImportStatus(): SessionImportStatus {
-  return status;
+  return status.current;
 }
 
 /** User-facing error for the whole surface: catalog scan AND run control. */
 export function getSessionImportError(): string {
-  return catalogError;
+  return catalogError.current;
 }
 
 export function getImportProviders(): readonly ImportProviderStatus[] {
-  return providers;
+  return providers.current;
 }
 
 export function getImportRows(): readonly ImportableSession[] {
-  return rows;
+  return rows.current;
 }
 
 export function getImportSelection(): ReadonlySet<string> {
-  return selected;
+  return selected.current;
 }
 
 export function getImportProviderFilter(): ImportProviderFilter {
-  return providerFilter;
+  return providerFilter.current;
 }
 
 export function getImportProjectFilter(): string | null {
-  return projectFilter;
+  return projectFilter.current;
 }
 
 export function getImportQuery(): string {
-  return query;
+  return query.current;
 }
 
 /** Whether sessions Agent Overflow itself produced are part of the offer. */
 export function getImportShowAlreadyRan(): boolean {
-  return showAlreadyRan;
+  return showAlreadyRan.current;
 }
 
 export function getSessionImportRun(): ImportRunState | null {
-  return run;
+  return run.current;
 }
 
 /**
@@ -220,7 +230,7 @@ export function getSessionImportRun(): ImportRunState | null {
  * Map directly would be silently non-reactive.
  */
 export function getImportRowResult(id: string): ImportRowResult | undefined {
-  const current = run;
+  const current = run.current;
   if (!current) return undefined;
   // Dependency read, not a value read: see `ImportRunState.results`.
   void current.resultsVersion;
@@ -233,7 +243,7 @@ export function getImportRowResult(id: string): ImportRowResult | undefined {
  * differently.
  */
 export function getImportRunCounts(): ImportRunCounts {
-  return run?.counts ?? EMPTY_COUNTS;
+  return run.current?.counts ?? EMPTY_COUNTS;
 }
 
 /**
@@ -256,10 +266,10 @@ export function getImportRunCounts(): ImportRunCounts {
  * which surfaces as an error rather than a duplicate import.
  */
 export function getFailedImportIds(): string[] {
-  const current = run;
+  const current = run.current;
   if (!current || current.active) return [];
-  const hiding = { showAlreadyRan };
-  return rows
+  const hiding = { showAlreadyRan: showAlreadyRan.current };
+  return rows.current
     .filter((row) => !isHiddenRow(row, hiding) && getImportRowResult(row.id)?.status === 'failed')
     .map((row) => row.id);
 }
@@ -267,9 +277,9 @@ export function getFailedImportIds(): string[] {
 // --- surface ---------------------------------------------------------------
 
 export function openSessionImport(backend: BackendKey = selectedBackend()): void {
-  if (starting || run?.active) { open = true; return; }
-  if (computer !== backend) { resetSessionImport(); computer = backend; }
-  open = true;
+  if (starting.current || run.current?.active) { open.current = true; return; }
+  if (computer.current !== backend) { store.reset(); computer.current = backend; }
+  open.current = true;
 }
 
 /**
@@ -279,10 +289,10 @@ export function openSessionImport(backend: BackendKey = selectedBackend()): void
  * reopen doesn't re-scan from scratch.
  */
 export function closeSessionImport(): void {
-  if (starting || run?.active) return;
-  open = false;
-  run = null;
-  if (selected.size > 0) selected = new Set();
+  if (starting.current || run.current?.active) return;
+  open.current = false;
+  run.current = null;
+  if (selected.current.size > 0) selected.current = new Set();
 }
 
 // --- catalog ---------------------------------------------------------------
@@ -293,55 +303,55 @@ export function closeSessionImport(): void {
  * modal's load-on-open effect cheap.
  */
 export function loadImportCatalog(force = false): Promise<void> {
-  if (!hasScope('threads:operate', computer)) {
-    providers = [];
-    rows = [];
+  if (!hasScope('threads:operate', computer.current)) {
+    providers.current = [];
+    rows.current = [];
     pruneSelectionAndFilters();
-    catalogError = IMPORT_UNGRANTED_MESSAGE;
-    status = 'error';
+    catalogError.current = IMPORT_UNGRANTED_MESSAGE;
+    status.current = 'error';
     return Promise.resolve();
   }
-  if (inFlightScan) return inFlightScan;
-  if (status === 'ready' && !force && !catalogStale) return Promise.resolve();
+  if (inFlightScan.current) return inFlightScan.current;
+  if (status.current === 'ready' && !force && !catalogStale.current) return Promise.resolve();
 
-  status = 'loading';
-  catalogError = '';
+  status.current = 'loading';
+  catalogError.current = '';
   const scan = runScan(force).finally(() => {
-    if (inFlightScan === scan) inFlightScan = null;
+    if (inFlightScan.current === scan) inFlightScan.current = null;
   });
-  inFlightScan = scan;
+  inFlightScan.current = scan;
   return scan;
 }
 
 async function runScan(force: boolean): Promise<void> {
-  const revision = generation;
-  const backend = computer;
+  const revision = generation.current;
+  const backend = computer.current;
   try {
     const result = await withBackendTarget(backend, () => ListImportableSessions({ forceRefresh: force }));
-    if (revision !== generation) return;
-    providers = result?.providers ?? [];
-    rows = result?.rows ?? [];
+    if (revision !== generation.current) return;
+    providers.current = result?.providers ?? [];
+    rows.current = result?.rows ?? [];
     pruneSelectionAndFilters();
-    catalogStale = false;
-    status = 'ready';
+    catalogStale.current = false;
+    status.current = 'ready';
   } catch (err) {
-    if (revision !== generation) return;
+    if (revision !== generation.current) return;
     // A failed scan leaves no rows: showing the previous catalog behind an
     // error would invite importing against a stale view of the provider home.
-    providers = [];
-    rows = [];
+    providers.current = [];
+    rows.current = [];
     pruneSelectionAndFilters();
-    catalogError = userFacingError(err);
-    status = 'error';
+    catalogError.current = userFacingError(err);
+    status.current = 'error';
   }
 }
 
 /** Drop selections and a project filter that the new catalog no longer has. */
 function pruneSelectionAndFilters(): void {
-  if (selected.size > 0) {
-    const ids = new Set(rows.map((row) => row.id));
+  if (selected.current.size > 0) {
+    const ids = new Set(rows.current.map((row) => row.id));
     const kept = new Set<string>();
-    for (const id of selected) {
+    for (const id of selected.current) {
       if (ids.has(id)) kept.add(id);
     }
     // Through the chokepoint even when nothing was dropped here: the new
@@ -363,29 +373,29 @@ function pruneSelectionAndFilters(): void {
  * offered row away.
  */
 function clearStrandedProjectFilter(): void {
-  if (projectFilter === null) return;
-  const hiding = { showAlreadyRan };
-  const survives = rows.some(
-    (row) => !isHiddenRow(row, hiding) && projectGroupKey(row) === projectFilter,
+  if (projectFilter.current === null) return;
+  const hiding = { showAlreadyRan: showAlreadyRan.current };
+  const survives = rows.current.some(
+    (row) => !isHiddenRow(row, hiding) && projectGroupKey(row) === projectFilter.current,
   );
-  if (!survives) projectFilter = null;
+  if (!survives) projectFilter.current = null;
 }
 
 // --- filters ---------------------------------------------------------------
 
 export function setProviderFilter(next: ImportProviderFilter): void {
-  if (providerFilter === next) return;
-  providerFilter = next;
+  if (providerFilter.current === next) return;
+  providerFilter.current = next;
 }
 
 export function setProjectFilter(next: string | null): void {
-  if (projectFilter === next) return;
-  projectFilter = next;
+  if (projectFilter.current === next) return;
+  projectFilter.current = next;
 }
 
 export function setImportQuery(next: string): void {
-  if (query === next) return;
-  query = next;
+  if (query.current === next) return;
+  query.current = next;
 }
 
 /**
@@ -400,10 +410,10 @@ export function setImportQuery(next: string): void {
  * the invariant for every writer.
  */
 export function setShowAlreadyRan(next: boolean): void {
-  if (showAlreadyRan === next) return;
-  showAlreadyRan = next;
+  if (showAlreadyRan.current === next) return;
+  showAlreadyRan.current = next;
   if (next) return;
-  if (selected.size > 0) writeSelection(new Set(selected));
+  if (selected.current.size > 0) writeSelection(new Set(selected.current));
   // Hiding can withdraw the last offered row of the project the filter names,
   // which the dropdown then stops listing — see `clearStrandedProjectFilter`.
   clearStrandedProjectFilter();
@@ -420,14 +430,14 @@ export function setShowAlreadyRan(next: boolean): void {
  * change — a user action, never a frame.
  */
 function writeSelection(next: Set<string>): void {
-  if (!showAlreadyRan && next.size > 0) {
-    const hiding = { showAlreadyRan };
-    for (const row of rows) {
+  if (!showAlreadyRan.current && next.size > 0) {
+    const hiding = { showAlreadyRan: showAlreadyRan.current };
+    for (const row of rows.current) {
       if (isHiddenRow(row, hiding)) next.delete(row.id);
     }
   }
-  if (sameSelection(next, selected)) return;
-  selected = next;
+  if (sameSelection(next, selected.current)) return;
+  selected.current = next;
 }
 
 /** Sets of ids are equal when they agree on size and membership. */
@@ -440,7 +450,7 @@ function sameSelection(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
 }
 
 export function toggleRow(id: string): void {
-  const next = new Set(selected);
+  const next = new Set(selected.current);
   if (next.has(id)) next.delete(id);
   else next.add(id);
   writeSelection(next);
@@ -459,22 +469,22 @@ export function setSelection(ids: Iterable<string>): void {
  * double-click cannot start two runs over the same rows.
  */
 export async function startImport(ids: readonly string[]): Promise<void> {
-  if (starting || run?.active) return;
-  if (!hasScope('threads:operate', computer)) {
-    catalogError = IMPORT_UNGRANTED_MESSAGE;
+  if (starting.current || run.current?.active) return;
+  if (!hasScope('threads:operate', computer.current)) {
+    catalogError.current = IMPORT_UNGRANTED_MESSAGE;
     return;
   }
   const unique = [...new Set(ids)].filter((id) => id.length > 0);
   if (unique.length === 0) return;
 
-  starting = true;
-  const revision = generation;
-  const backend = computer;
-  catalogError = '';
+  starting.current = true;
+  const revision = generation.current;
+  const backend = computer.current;
+  catalogError.current = '';
   try {
     await frames.claim(null, () => withBackendTarget(backend, () => ImportSessions({ ids: unique })), (handle) => {
-      if (revision !== generation) return;
-      run = {
+      if (revision !== generation.current) return;
+      run.current = {
         importId: handle.importId,
         // The backend owns the total (a run can expand a row into branches);
         // fall back to the request size if it reports nothing usable.
@@ -490,14 +500,14 @@ export async function startImport(ids: readonly string[]): Promise<void> {
       };
       // The frames that overtook this answer fold next, and a `done` among
       // them settles the run before the start returns.
-      starting = false;
+      starting.current = false;
     });
   } catch (err) {
-    if (revision !== generation) return;
-    run = null;
-    catalogError = userFacingError(err);
+    if (revision !== generation.current) return;
+    run.current = null;
+    catalogError.current = userFacingError(err);
   } finally {
-    if (revision === generation) starting = false;
+    if (revision === generation.current) starting.current = false;
   }
 }
 
@@ -508,16 +518,18 @@ export async function startImport(ids: readonly string[]): Promise<void> {
  * end state would leave the modal disagreeing with rows still being written.
  */
 export async function stopImport(): Promise<void> {
-  const current = run;
+  const current = run.current;
   if (!current || !current.active || current.stopRequested) return;
   current.stopRequested = true;
+  const revision = generation.current;
   try {
-    await withBackendTarget(computer, () => CancelSessionImport(current.importId));
+    await withBackendTarget(computer.current, () => CancelSessionImport(current.importId));
   } catch (err) {
+    if (revision !== generation.current) return;
     // The run may have finished between the click and the call; if it is
     // still going the user can ask again, so the flag has to come back off.
-    if (run === current && current.active) current.stopRequested = false;
-    catalogError = userFacingError(err);
+    if (run.current === current && current.active) current.stopRequested = false;
+    catalogError.current = userFacingError(err);
   }
 }
 
@@ -542,8 +554,8 @@ export function applyImportProgress(evt: SessionImportProgressEvent, backend: Ba
 }
 
 function foldImportProgress(evt: SessionImportProgressEvent, backend: BackendKey): void {
-  if (backend !== computer) return;
-  const current = run;
+  if (backend !== computer.current) return;
+  const current = run.current;
   if (!current || !evt) return;
   if (evt.importId !== current.importId) return;
   if (current.terminal) return;
@@ -614,7 +626,7 @@ function settleFinishedRun(current: ImportRunState): void {
   // Whatever landed is no longer importable, so the loaded catalog is now a
   // stale offer. The list on screen keeps its stamps (that is what the user
   // is reading); the next open re-scans.
-  if (imported > 0) catalogStale = true;
+  if (imported > 0) catalogStale.current = true;
 
   const stoppedEarly = current.completed < current.total;
   if (current.connectionLost || failed > 0 || stoppedEarly) return;
@@ -659,15 +671,15 @@ export function markImportConnectionLost(backend: BackendKey = HOME_BACKEND): vo
 }
 
 function foldConnectionLost(backend: BackendKey): void {
-  if (backend !== computer) return;
-  const current = run;
+  if (backend !== computer.current) return;
+  const current = run.current;
   if (!current || !current.active) return;
   current.active = false;
   current.stopRequested = false;
   current.connectionLost = true;
   // The gap hides what the run got through, so the catalog cannot be
   // trusted to still be an accurate offer.
-  catalogStale = true;
+  catalogStale.current = true;
   // A gap also means the imported rows' own `project:updated` /
   // `thread:updated` frames were among the ones dropped, and those are the
   // only thing that puts an imported thread in the sidebar. This is the one
@@ -675,26 +687,3 @@ function foldConnectionLost(backend: BackendKey): void {
   // per-row frames arrive and this call would repeat them.
   refreshSidebarProjections();
 }
-
-function resetSessionImport(): void {
-  generation += 1;
-  frames.reset();
-  computer = HOME_BACKEND;
-  open = false;
-  status = 'idle';
-  catalogError = '';
-  providers = [];
-  rows = [];
-  selected = new Set();
-  providerFilter = 'all';
-  projectFilter = null;
-  query = '';
-  showAlreadyRan = false;
-  run = null;
-  inFlightScan = null;
-  starting = false;
-  catalogStale = false;
-}
-
-/** Test-only fixture isolation. */
-export function resetSessionImportForTest(): void { resetSessionImport(); }
