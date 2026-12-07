@@ -1952,6 +1952,9 @@ export class WSClient {
     const current = this.socket;
     if (current === null) return null;
     this.socket = null;
+    // A late async continuation may still hold the record; the buffered
+    // replay must not outlive the socket with it.
+    current.replayBuffer = null;
     current.life.dispose();
     this.publishReplay('cancel');
     return current;
@@ -2401,6 +2404,15 @@ export class WSClient {
         url = withTicket.toString();
       }
 
+      // A socket still installed here is closing: its peer began the close
+      // handshake and demand started this attempt before the event landed.
+      // Retired, its late close reaches nothing; its calls exit as a
+      // detached socket's do. Retiring notifies replay handlers, which may
+      // close the client.
+      this.retireSocket();
+      if (this.life.disposed) {
+        throw new DisconnectedError('client closed', { terminal: true });
+      }
       ws = this.createSocket(url);
     } catch (err) {
       this.connectPromise = null;
@@ -2460,11 +2472,6 @@ export class WSClient {
         replayBuffer: null,
         replayStartedAt: 0,
       };
-      // A socket still installed here is closing: its peer began the close
-      // handshake and demand started this attempt before the event landed.
-      // Retired, its late close reaches nothing; its calls exit as a
-      // detached socket's do.
-      this.retireSocket();
       this.socket = socket;
       socket.life.listen(ws, 'open', () => this.handleSocketOpen(socket, bootstrap));
       socket.life.listen(ws, 'message', (ev) => this.handleSocketMessage(socket, ev));
@@ -2682,6 +2689,8 @@ export class WSClient {
   // bookkeeping, pending-RPC rejection, bootstrap-cache invalidation,
   // attempt settlement, and the reconnect schedule.
   private handleSocketClose(socket: ActiveSocket, ev: Pick<CloseEvent, 'code' | 'reason'>): void {
+    // Read before retiring, which drops the buffer.
+    const replayCompleted = socket.replayBuffer === null;
     this.retireSocket();
     // Backoff reset on STABILITY, not on open: a connection that
     // served for BACKOFF_RESET_AFTER_MS proves the far side is
@@ -2695,7 +2704,7 @@ export class WSClient {
     // A half-open socket the watchdog reaps was dead for up to
     // STALE_TRAFFIC_THRESHOLD_MS before this runs, and the close time would
     // tell the user the backend was there half a minute after it was not.
-    if (connectedFor >= BACKOFF_RESET_AFTER_MS && socket.replayBuffer === null) {
+    if (connectedFor >= BACKOFF_RESET_AFTER_MS && replayCompleted) {
       this.reconnectAttempt = 0;
       // A connection that proved stable retires the ladder's age with its
       // height, and the demand budget with both: the next outage is a NEW

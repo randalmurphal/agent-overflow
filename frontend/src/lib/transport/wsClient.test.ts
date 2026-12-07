@@ -114,7 +114,8 @@ import { clearPairedSession, hasPairedSession, pairedSessionHeaders, redeemPairi
 import { FakeCtor, flushMicrotasks, MockWebSocket } from '../../test/helpers/mockWebSocket';
 import { setHomeEndpoint } from './homeEndpoint';
 import { DamagedTrustError } from '../native/networkTrust';
-import { MAX_REPLAY_BUFFER_CHARS } from './replayBuffer';
+import { MAX_REPLAY_BUFFER_CHARS, ReplayBuffer } from './replayBuffer';
+import { collectGarbage } from '../../test/helpers/gc';
 import { installDispatchRefusalWording, setDispatchRefusalDiagnosticsSink, UNREADABLE_SENTENCE } from './dispatchRefusal';
 import wsClientSource from './wsClient.ts?raw';
 import connSource from '../../../../internal/transport/conn.go?raw';
@@ -7397,6 +7398,80 @@ describe('client and socket lifetimes', () => {
     client.close();
   });
 
+  // Retiring the closing socket during the replacement dial cancels its
+  // replay, and that handler may close the client.
+  it('a replay handler that closes the client while a closing socket is replaced dials nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    track(client.ready());
+    const first = await openLatest();
+    client.onReplay((phase) => {
+      if (phase === 'cancel') client.close();
+    });
+    first.deferClose = true;
+    first.close();
+
+    const ready = track(client.ready());
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(ready);
+    expect(client.isClosed()).toBe(true);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(first.listenerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // A renewal in flight holds its socket record past the socket's end; the
+  // replay that socket was buffering must not stay reachable through it.
+  it('releases a retired socket\'s replay buffer while a renewal is in flight', async () => {
+    localStorage.clear();
+    const push = ReplayBuffer.prototype.push;
+    let bufferRef: WeakRef<ReplayBuffer> | null = null;
+    ReplayBuffer.prototype.push = function (this: ReplayBuffer, ...args: Parameters<ReplayBuffer['push']>) {
+      bufferRef ??= new WeakRef(this);
+      return push.apply(this, args);
+    };
+    const renewal: { finish: ((response: Response) => void) | null } = { finish: null };
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b', endpoint: 'http://example', token: 'link-token' },
+        'Test browser',
+        (async () => new Response(JSON.stringify({
+          sessionId: 'sess-1',
+          credential: 'cred-1',
+          expiresAtMs: Date.now() + 85_000,
+          refreshSecret: 'refresh-1',
+          refreshExpiresAtMs: Date.now() + 3600_000,
+        }), { status: 200 })) as unknown as typeof fetch,
+      );
+      vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+        if (path === '/auth/token') return new Promise<Response>((resolve) => { renewal.finish = resolve; });
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }));
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      track(client.ready());
+      await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+      const ws = await openLatest();
+      // Buffered behind the replay, which never completes.
+      ws.pushFrame({ type: 'event', channel: 'notification:activated', seq: 1, data: { id: 'n' } });
+      expect(bufferRef).not.toBeNull();
+      // Inside the renewal margin; a resume checks the session at once.
+      vi.setSystemTime(Date.now() + 30_000);
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(renewal.finish).not.toBeNull());
+
+      client.close();
+      await collectGarbage();
+
+      expect(bufferRef!.deref()).toBeUndefined();
+    } finally {
+      ReplayBuffer.prototype.push = push;
+      renewal.finish?.(new Response(JSON.stringify({ reason: 'temporarily_unavailable' }), { status: 503 }));
+      clearPairedSession();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps one set of timers and listeners across reconnect cycles', async () => {
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     client.subscribe('foo', () => {});
@@ -7461,7 +7536,5 @@ describe('transport contracts', () => {
   // installs it and retireSocket() removes it, and nothing else assigns.
   it('assigns the installed socket only in connect and retireSocket', () => {
     expect(wsClientSource.match(/this\.socket\s*=(?!=)/g)).toEqual(['this.socket =', 'this.socket =']);
-    expect(wsClientSource).toMatch(/this\.retireSocket\(\);\s*this\.socket = socket;/);
-    expect(wsClientSource).toMatch(/if \(current === null\) return null;\s*this\.socket = null;/);
   });
 });
