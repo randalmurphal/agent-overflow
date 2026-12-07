@@ -195,6 +195,10 @@ func newMergeCase(t *testing.T, branch string) *mergeCase {
 	m.engine = forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
 	m.seed(t, "merged")
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !fromForgeClient(r) {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path == "/github/graphql" {
 			m.requests.Add(1)
 			if hook := m.hook.Swap(nil); hook != nil {

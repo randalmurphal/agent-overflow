@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -119,13 +118,10 @@ func newBootTestAppWithProvider(t *testing.T, providerBinary string) *App {
 		MockBrowserEngine: true,
 	})
 	// An isolated boot needs a fake forge API; a boot sends it nothing.
-	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fromForgeClient(r) {
-			t.Errorf("a boot sent a forge request: %s %s", r.Method, r.URL)
-		}
+	forge := newForgeFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a boot sent a forge request: %s %s", r.Method, r.URL)
 		http.NotFound(w, r)
 	}))
-	t.Cleanup(forge.Close)
 	SetForgeAPI(a, ForgeAPI{BaseURL: forge.URL, Token: "boot-test-token"})
 	return a
 }

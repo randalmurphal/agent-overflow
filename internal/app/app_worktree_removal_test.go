@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -301,8 +300,7 @@ func TestExternalWorktreeRemovalForgetsItsOpenPR(t *testing.T) {
 	}}}}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(engine)
-	t.Cleanup(srv.Close)
+	srv := newForgeFake(t, engine)
 	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: srv.URL, Token: mergeForgeToken}})
 	if err != nil {
 		t.Fatal(err)
