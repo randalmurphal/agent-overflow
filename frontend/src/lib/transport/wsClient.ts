@@ -92,6 +92,7 @@ import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { homeWsUrl } from './homeEndpoint';
 import { refreshGrantedScopes } from './scopes';
 import { randomId } from '../utils/randomId';
+import { createLifetime, type Lifetime, type WebSocketEventTarget } from '../utils/lifetime';
 import { ReplayBuffer } from './replayBuffer';
 import { parseBootFailures, sameBootFailures, type BootFailure } from './bootFailures';
 import {
@@ -722,8 +723,9 @@ interface PendingFlight {
 interface Pending extends PendingFlight {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
-  timer: ReturnType<typeof setTimeout>;
-  // When `timer` fires (Date.now() at admission plus the call's wait).
+  // Cancels the call's timeout; a no-op once it has fired.
+  disarm: () => void;
+  // When the timeout fires (Date.now() at admission plus the call's wait).
   deadline: number;
 }
 
@@ -766,8 +768,7 @@ class PendingRPCs {
     if (call === undefined) return undefined;
     this.byId.delete(id);
     this.unsent.delete(id);
-    // A no-op when the timer is what claimed the call.
-    clearTimeout(call.timer);
+    call.disarm();
     if (this.onWire.delete(id)) this.slotFreed();
     return call;
   }
@@ -1024,14 +1025,10 @@ type HelloHandler = (hello: TransportHello | null) => void;
 // shape.
 type WSConstructor = new (url: string) => WSLike;
 
-interface WSLike {
+interface WSLike extends WebSocketEventTarget {
   readyState: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
-  addEventListener(type: 'open', listener: () => void): void;
-  addEventListener(type: 'close', listener: (ev: CloseEvent) => void): void;
-  addEventListener(type: 'error', listener: (ev: Event) => void): void;
-  addEventListener(type: 'message', listener: (ev: MessageEvent) => void): void;
 }
 
 // WS_OPEN is the readyState constant for an open socket. We use the
@@ -1106,15 +1103,52 @@ interface ChannelCursor {
   epoch: number;
 }
 
-// ConnectAttempt is the per-attempt settlement state shared by one
-// socket's open and close handlers. `settled` flips once the attempt's
-// promise has been resolved/rejected; settling an already-settled
-// promise is a no-op, so late events on a superseded socket can safely
-// re-settle defensively.
-interface ConnectAttempt {
+// ActiveSocket is one dialed socket and everything that lives exactly as
+// long as it does. connect() installs it as `WSClient.socket` and
+// retireSocket() removes it; its listeners and timers belong to `life`,
+// so retiring it is the whole per-socket teardown and a fresh socket
+// starts from fresh state.
+interface ActiveSocket {
+  readonly ws: WSLike;
+  readonly life: Lifetime;
+  // Whether the upgrade named the PAIRED session (it dialed with a
+  // ticket) rather than riding whatever cookie the browser had. Only
+  // redialAfterPairing reads it: the ticket is spent and the URL gone, so
+  // the two are otherwise indistinguishable.
+  readonly namedPairedSession: boolean;
+  // The connect attempt this socket settles. `settled` flips once the
+  // attempt's promise has been resolved or rejected.
   settled: boolean;
-  resolve: () => void;
-  reject: (reason: unknown) => void;
+  readonly resolve: () => void;
+  readonly reject: (reason: unknown) => void;
+  // The most recent socket `error` event, so the close that follows can
+  // name what killed the connection. The browser event carries no detail
+  // by spec, but a `--connect` shell and the test fake deliver a real
+  // Error here.
+  lastError: unknown;
+  // Whether this connection proved the traffic floor the staleness
+  // watchdog assumes (hello's heartbeat capability or a first ping).
+  // Per connection, so a rollback to a heartbeat-less backend cannot
+  // leave the watchdog armed against a server that never feeds it.
+  serverSendsHeartbeats: boolean;
+  serverAnswersHeartbeatProbes: boolean;
+  // Whether the session renewal check runs for this socket: it named a
+  // paired session when it opened.
+  renewsSession: boolean;
+  // Date.now() of the open, 0 until then. The backoff ladder resets from
+  // this at close (BACKOFF_RESET_AFTER_MS) rather than on open.
+  connectedAt: number;
+  // Date.now() of the last inbound frame or watchdog refresh.
+  lastFrameAt: number;
+  // True from a resume onto this open socket until the first frame after
+  // it. A socket that survived a phone's sleep only in the browser's
+  // opinion delivers nothing, ever, and the waking screen re-issues its
+  // RPCs at once, so the watchdog's recently-issued-call alibi applies
+  // only once the socket has proven itself since the resume.
+  awaitingFrameSinceResume: boolean;
+  // Live frames buffered behind the reconnect replay, null outside it.
+  replayBuffer: ReplayBuffer | null;
+  replayStartedAt: number;
 }
 
 // One outage's bookkeeping for the diagnostics sink: opened by the
@@ -1154,18 +1188,14 @@ export class WSClient {
   // carries `?probe=1` and bypasses Go's cached unreachable state.
   private nextBootstrapForced = false;
 
+  // Owns everything this client acquires: the page-lifecycle listeners,
+  // each RPC's timeout, and the socket and queued-attempt lifetimes as
+  // children. Disposed by close(), which is what `disposed` reports.
+  private readonly life = createLifetime();
   // Connection state. `connectPromise` is the in-flight connect; it
-  // resolves once the socket reaches OPEN. `ws` is the live socket.
-  private ws: WSLike | null = null;
-  private socketAttempt: ConnectAttempt | null = null;
+  // resolves once the socket reaches OPEN. `socket` is the installed one.
+  private socket: ActiveSocket | null = null;
   private connectPromise: Promise<void> | null = null;
-  // Whether `ws` named the PAIRED session on its upgrade (it dialed with
-  // a ticket) rather than riding whatever cookie the browser had. Only
-  // redialAfterPairing reads it, to tell a socket it must retire from one
-  // that is already correct — the two are indistinguishable afterwards,
-  // because the ticket is spent and the URL is gone with the attempt.
-  private socketNamedPairedSession = false;
-  private closed = false;
   private reconnectAttempt = 0;
   // Floor-delay retries spent on connections that OPENED and then died
   // inside the stability window (a VPN reconfiguring under an established
@@ -1183,7 +1213,9 @@ export class WSClient {
   // resume, the banner's Retry — skips the remaining backoff instead
   // of waiting it out.
   private queuedAttempt: {
-    timer: ReturnType<typeof setTimeout>;
+    // Owns the backoff timer and the sleep-gap watch. Disposed when the
+    // attempt fires, or early to disarm it while it stays queued.
+    life: Lifetime;
     fire: () => void;
     // This rung's un-jittered delay. See collapseBackoffForDemand.
     demandFloorMs: number;
@@ -1203,32 +1235,6 @@ export class WSClient {
   // bounds how often demand may be the reason for one. See
   // collapseBackoffForDemand.
   private lastDemandCollapseAt = 0;
-  // Detaches the page-lifecycle listeners registered in the
-  // constructor; null in non-DOM environments.
-  private readonly detachLifecycleListeners: (() => void) | null;
-
-  // One open-socket watchdog checks both replay completion and traffic.
-  // Only the traffic verdict requires a proven heartbeat floor.
-  // lastFrameAt is refreshed on every inbound message.
-  private lastFrameAt = 0;
-  private staleTimer: ReturnType<typeof setInterval> | null = null;
-  // Armed per open socket that named a paired session; see
-  // SESSION_RENEWAL_CHECK_INTERVAL_MS.
-  private sessionRenewalTimer: ReturnType<typeof setInterval> | null = null;
-  // True from a resume onto an OPEN socket until the first frame after it.
-  // A socket that survived a phone's sleep only in the browser's opinion
-  // (the network moved underneath it) delivers nothing, ever, and the
-  // screen that just woke re-issues its RPCs at once — so the mid-transfer
-  // guard below, which stands the verdict down for a recently issued
-  // call, would stand it down for as long as the screen kept asking. The
-  // guard applies only once the socket has proven itself since the resume.
-  private awaitingFrameSinceResume = false;
-  // Per-connection: set by hello's heartbeat capability or the first ping,
-  // reset on close. Each connection proves its own traffic floor,
-  // so a backend rollback to a heartbeat-less build can't leave the
-  // watchdog armed against a server that will never feed it.
-  private serverSendsHeartbeats = false;
-  private serverAnswersHeartbeatProbes = false;
 
   // Consecutive connect attempts that died before reaching OPEN. Every
   // BOOTSTRAP_INVALIDATE_AFTER_FAILURES failures, the cached bootstrap
@@ -1253,10 +1259,6 @@ export class WSClient {
   // ladder stopped, and what do I tell the caller", and a second boolean
   // would be a second thing each of the five call sites could forget.
   private terminal: TerminalLatch | null = null;
-  // Date.now() of the current socket's open, 0 when no socket is open.
-  // The backoff ladder resets from this at close (see
-  // BACKOFF_RESET_AFTER_MS) rather than on open.
-  private connectedAt = 0;
   // Date.now() of the last moment bytes actually crossed, 0 when they never
   // have. Written on open and again on EVERY inbound frame — one integer
   // store beside the watchdog's own refresh, which is as cheap as it sounds.
@@ -1267,18 +1269,18 @@ export class WSClient {
   // outage would date "last seen" to the moment the lid opened and the
   // banner would say the backend was there a minute ago.
   private lastConnectedAt = 0;
+  // The last sample of the wall-clock sleep-gap watch, which runs while a
+  // reconnect is queued and detects process suspension regardless of which
+  // DOM events a webview fires.
+  private sleepWatchLastTickAt = 0;
+  private pendingSleepWake = false;
+
   // Date.now() of the close that began the CURRENT reconnecting run, 0
   // while connected or before the first failure. The ladder's age, which
   // is what dormancy is decided on — distinct from reconnectAttempt,
   // because a demand-collapsed attempt advances the counter without
   // meaning any time has passed.
   //
-  // Wall-clock sleep-gap watcher armed only while a reconnect timer is queued.
-  // Detects process suspension regardless of which DOM events a webview fires.
-  private sleepWatchTimer: ReturnType<typeof setInterval> | null = null;
-  private sleepWatchLastTickAt = 0;
-  private pendingSleepWake = false;
-
   // Cleared on a connection that proved STABLE, a manual Retry, true sleep/
   // thaw (`resume`, BFCache `pageshow`, or a detected wall-clock sleep gap),
   // connectivity returning (`online`), or a native lease going active. Not on
@@ -1294,13 +1296,6 @@ export class WSClient {
   // other side); the varying numbers travel in `detail`.
   private diagnosticsSink: ((message: string, detail?: string) => void) | null = null;
   private outage: OutageRecord | null = null;
-
-  // The most recent socket `error` event, captured per attempt so the
-  // close that follows it can name what killed the connection. The
-  // browser event carries no detail by spec, but a `--connect` shell and
-  // the test fake both deliver a real Error here, and preserving it is
-  // the difference between "socket closed (code 1006)" and a cause.
-  private lastSocketError: unknown = null;
 
   // RPC state.
   private readonly pending = new PendingRPCs(() => this.flushRPCs());
@@ -1360,11 +1355,9 @@ export class WSClient {
   // drop) from "…on a previous one" (the replay answer already settled
   // what was missed). See ChannelCursor.
   private connectionEpoch = 0;
-  private replayBuffer: ReplayBuffer | null = null;
-  private replayStartedAt = 0;
   // True only while the buffered replay is draining, which is what stamps
-  // `replayed` on the frames that drain out of it. It is not `replayBuffer
-  // !== null`: frames can arrive live DURING the window and are buffered
+  // `replayed` on the frames that drain out of it. It is not a non-null
+  // `replayBuffer`: frames can arrive live DURING the window and are buffered
   // with the replayed ones, and the honest answer for those is "may have
   // been missed" — a presenter that treats one of them as live would make a
   // noise for a moment the person already lived through.
@@ -1419,49 +1412,26 @@ export class WSClient {
     this.probeLoopbackOrigin = opts.loopbackOrigin ?? pageServedOverLoopback;
     this.remoteBackend = this.backend !== HOME_BACKEND || !this.probeLoopbackOrigin();
     this.retryAllowlist = opts.retryOnTransientClose ?? RETRY_ON_TRANSIENT_CLOSE;
-    this.detachLifecycleListeners = this.attachLifecycleListeners();
+    this.listenForPageLifecycle();
   }
 
-  // attachLifecycleListeners wires page thaw/restore signals into the
-  // reconnect path. The Windows launcher suspends the WebView2 after
-  // 30s minimised (webviewtrim.go); the frozen page's WS dies and its
-  // throttled reconnect attempts fail without meaning, so on thaw the
-  // client would otherwise sit out a full max backoff (up to 30s)
-  // before the next scheduled attempt — the "Ctrl+Shift+` takes 30s
-  // after restoring the window" failure. `visibilitychange` covers
-  // restore-from-minimise; `resume` (Page Lifecycle API) covers thaw
-  // without a visibility flip. Both funnel into the same idempotent
-  // handler.
-  private attachLifecycleListeners(): (() => void) | null {
-    if (typeof document === 'undefined') return null;
-    const onVisibilityChange = (): void => {
-      this.handleLifecycleResume('visibilitychange');
-    };
-    const onResume = (): void => {
-      this.handleLifecycleResume('resume');
-    };
-    const onOnline = (): void => {
-      this.handleLifecycleResume('online');
-    };
-    const onPageShow = (event: PageTransitionEvent): void => {
-      // Initial document loads also fire pageshow with persisted === false;
-      // only a BFCache restore (common on iOS Safari / Firefox WebKit) needs
-      // the wake-up path.
+  // listenForPageLifecycle wires page thaw/restore signals into the
+  // reconnect path. A suspended webview's socket dies and its throttled
+  // reconnect attempts fail without meaning, so on thaw the client would
+  // otherwise sit out a full backoff before the next scheduled attempt.
+  // `visibilitychange` covers restore-from-minimise; `resume` (Page
+  // Lifecycle API) covers thaw without a visibility flip. Connectivity
+  // returning (`online`) is the same signal from the network's side, and
+  // only a BFCache restore needs `pageshow` (an initial load fires it
+  // with persisted === false).
+  private listenForPageLifecycle(): void {
+    if (typeof document === 'undefined') return;
+    this.life.listen(document, 'visibilitychange', () => this.handleLifecycleResume('visibilitychange'));
+    this.life.listen(document, 'resume', () => this.handleLifecycleResume('resume'));
+    this.life.listen(window, 'online', () => this.handleLifecycleResume('online'));
+    this.life.listen(window, 'pageshow', (event) => {
       if (event.persisted) this.handleLifecycleResume('pageshow');
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    document.addEventListener('resume', onResume);
-    // Connectivity returning is the same signal from the network's side:
-    // a queued attempt should fire now, and an open socket that predates
-    // the change has to prove itself (see awaitingFrameSinceResume).
-    window.addEventListener('online', onOnline);
-    window.addEventListener('pageshow', onPageShow);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      document.removeEventListener('resume', onResume);
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('pageshow', onPageShow);
-    };
+    });
   }
 
   // handleLifecycleResume responds when the page becomes interactive again or
@@ -1472,7 +1442,6 @@ export class WSClient {
   // goes through rate-limited passive demand (`collapseBackoffForDemand`) so
   // it never resets dormancy or storms on rapid Alt-Tabbing.
   private handleLifecycleResume(source: 'visibilitychange' | 'resume' | 'online' | 'pageshow'): void {
-    if (this.closed) return;
     if (documentHidden() || this.lease === 'background') {
       this.setAwaitingFrameSinceResume(false);
       // WebView2's Resume() (Windows minimise restore) and Chrome's
@@ -1485,7 +1454,7 @@ export class WSClient {
       }
       return;
     }
-    if (this.ws !== null && this.ws.readyState === WS_OPEN) {
+    if (this.openSocket() !== null) {
       // The watchdog's interval clock froze with the page; judge
       // staleness from fresh post-thaw evidence, otherwise every thaw
       // whose socket survived suspension force-closes it spuriously.
@@ -1502,34 +1471,19 @@ export class WSClient {
     this.collapseBackoffForDemand();
   }
 
-  private startSleepWatch(): void {
-    if (this.sleepWatchTimer !== null) return;
-    if (this.sleepWatchLastTickAt === 0) {
-      this.sleepWatchLastTickAt = Date.now();
+  // One tick of the sleep-gap watch a queued attempt runs. A wall-clock
+  // jump past SLEEP_GAP_THRESHOLD_MS between ticks is OS suspension.
+  private sampleSleepGap(): void {
+    const now = Date.now();
+    const gap = now - this.sleepWatchLastTickAt;
+    this.sleepWatchLastTickAt = now;
+    if (gap < SLEEP_GAP_THRESHOLD_MS) return;
+    if (documentHidden() || this.lease === 'background') {
+      this.pendingSleepWake = true;
+      return;
     }
-    this.sleepWatchTimer = setInterval(() => {
-      if (this.closed || this.queuedAttempt === null) {
-        this.stopSleepWatch();
-        return;
-      }
-      const now = Date.now();
-      const gap = now - this.sleepWatchLastTickAt;
-      this.sleepWatchLastTickAt = now;
-      if (gap < SLEEP_GAP_THRESHOLD_MS) return;
-      if (documentHidden() || this.lease === 'background') {
-        this.pendingSleepWake = true;
-        return;
-      }
-      this.pendingSleepWake = false;
-      this.wakeReconnectLadder();
-    }, SLEEP_WATCH_INTERVAL_MS);
-  }
-
-  private stopSleepWatch(): void {
-    if (this.sleepWatchTimer !== null) {
-      clearInterval(this.sleepWatchTimer);
-      this.sleepWatchTimer = null;
-    }
+    this.pendingSleepWake = false;
+    this.wakeReconnectLadder();
   }
 
   private consumeSleepGap(): boolean {
@@ -1707,11 +1661,13 @@ export class WSClient {
   // waking a ladder that was already climbing costs one attempt per
   // transition, because setLease ignores a state that did not change.
   private applyLeaseToDormantLadder(): void {
-    if (this.closed || this.terminal !== null) return;
-    if (this.ws !== null && this.ws.readyState === WS_OPEN) return;
+    if (this.life.disposed || this.terminal !== null) return;
+    if (this.openSocket() !== null) return;
     if (this.lease === 'background') {
       if (!this.isDormant()) return;
-      this.disarmQueuedAttempt();
+      // Only the timers: the attempt stays queued, so demand still fires
+      // it and its promise keeps an owner.
+      this.queuedAttempt?.life.dispose();
       this.setReconnecting(null);
       return;
     }
@@ -1841,9 +1797,9 @@ export class WSClient {
    * still holds re-latches within one round trip.
    */
   triggerReconnect(): void {
-    if (this.closed) return;
+    if (this.life.disposed) return;
     this.clearTerminal();
-    if (this.ws && this.ws.readyState === WS_OPEN) {
+    if (this.openSocket() !== null) {
       if (this.statusSnapshot.checkingConnection) {
         this.forceReconnect('retry while checking resumed connection');
         this.wakeReconnectLadder();
@@ -1900,8 +1856,8 @@ export class WSClient {
    * cannot reset browser dormancy.
    */
   notifyBackendReachable(): void {
-    if (this.closed || this.terminal !== null || this.lease === 'background') return;
-    if (this.ws !== null && this.ws.readyState === WS_OPEN) return;
+    if (this.life.disposed || this.terminal !== null || this.lease === 'background') return;
+    if (this.openSocket() !== null) return;
     if (this.queuedAttempt === null) return;
     this.queuedAttempt.fire();
   }
@@ -1944,7 +1900,7 @@ export class WSClient {
     // same tick, and a surface that mounted against the pre-pairing answer
     // would sit disabled until something else happened to invalidate it.
     refreshGrantedScopes(this.backend);
-    if (this.closed) return;
+    if (this.life.disposed) return;
     this.clearTerminal();
     this.reconnectAttempt = 0;
 
@@ -1956,62 +1912,61 @@ export class WSClient {
     this.queuedAttempt?.fire();
     const inFlight = this.connectPromise;
     if (inFlight !== null) await inFlight.catch(() => {});
-    if (this.closed) return;
+    if (this.life.disposed) return;
 
     // Retire a socket that did not name the paired session on its
     // upgrade. An attempt fired above may have produced a correct one
     // already, and closing that would cost a needless round trip.
-    if (this.ws !== null && !this.socketNamedPairedSession) this.detachSocket();
+    if (this.socket !== null && !this.socket.namedPairedSession) this.detachSocket();
 
-    // Hand back only once the transport is usable, or once the budget
-    // is spent. Both outcomes resolve: this call reports that the
-    // transport has had its chance, never whether it took it.
+    // Hand back once the transport is usable, once the budget is spent,
+    // or once the client closes: disposing `wait` is the settlement.
+    // Every outcome resolves: this call reports that the transport has
+    // had its chance, never whether it took it.
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, REDIAL_SETTLE_BUDGET_MS);
-      const settle = (): void => {
-        clearTimeout(timer);
-        resolve();
-      };
-      void this.ensureConnected().then(settle, settle);
+      const wait = this.life.child();
+      wait.add(resolve);
+      wait.timeout(wait.dispose, REDIAL_SETTLE_BUDGET_MS);
+      void this.ensureConnected().then(wait.dispose, wait.dispose);
     });
   }
 
   // detachSocket retires the live socket WITHOUT routing its death
   // through the reconnect path. Only redialAfterPairing needs that:
-  // every other close is a real one the ladder must answer.
+  // every other close is a real one the ladder must answer. Retiring
+  // detaches the socket's listeners, so its close event reaches nothing.
   //
-  // The order is the mechanism. Dropping `this.ws` FIRST makes the close
-  // event that follows take handleSocketClose's superseded branch, which
-  // settles that socket's own attempt and touches nothing else. The live
-  // branch would instead reject every outstanding RPC and schedule a
-  // second attempt racing the dial this retirement exists to make room
-  // for.
-  //
-  // It owes `connectPromise` its own null, which the superseded branch
-  // cannot supply: on that branch's ordinary path a replacement attempt
-  // has already installed one, and nulling it there would strand the
-  // replacement's awaiters. A detach has no replacement yet, so leaving
-  // it set would hand every later ensureConnected a promise for a socket
-  // that is gone.
+  // It owes `connectPromise` its own null: a detach has no replacement
+  // attempt yet, and a promise left set would hand every later
+  // ensureConnected a promise for a socket that is gone.
   private detachSocket(): void {
-    this.publishReplay('cancel');
-    const ws = this.ws;
-    if (ws === null) return;
-    this.ws = null;
-    this.socketAttempt = null;
-    this.replayBuffer = null;
+    const retired = this.retireSocket();
+    if (retired === null) return;
     this.connectPromise = null;
-    this.socketNamedPairedSession = false;
-    this.stopStaleWatchdog();
-    this.stopSessionRenewal();
-    this.serverSendsHeartbeats = false;
-    this.serverAnswersHeartbeatProbes = false;
-    this.connectedAt = 0;
     try {
-      ws.close(1000, 'redial');
+      retired.ws.close(1000, 'redial');
     } catch {
-      // ignore — already closing; the superseded branch runs either way.
+      // ignore — already closing.
     }
+  }
+
+  // retireSocket uninstalls the current socket and disposes its
+  // lifetime: its listeners, stale watchdog and session renewal stop in
+  // one call, and its replay window is cancelled. Returns the retired
+  // socket so the caller can settle its attempt and close it.
+  private retireSocket(): ActiveSocket | null {
+    const current = this.socket;
+    if (current === null) return null;
+    this.socket = null;
+    current.life.dispose();
+    this.publishReplay('cancel');
+    return current;
+  }
+
+  // openSocket answers the installed socket when it is OPEN.
+  private openSocket(): ActiveSocket | null {
+    const socket = this.socket;
+    return socket !== null && socket.ws.readyState === WS_OPEN ? socket : null;
   }
 
   /**
@@ -2027,47 +1982,15 @@ export class WSClient {
     this.diagnosticsSink = sink;
   }
 
-  // Both liveness verdicts share one coarse timer per open socket.
-  // A missing replay marker or a half-open socket cannot rely on the peer
-  // to close it and start recovery.
-  private startStaleWatchdog(): void {
-    this.lastFrameAt = Date.now();
-    this.awaitingFrameSinceResume = false;
-    if (this.staleTimer !== null) return;
-    this.staleTimer = setInterval(() => {
-      this.checkStaleness();
-    }, STALE_CHECK_INTERVAL_MS);
-  }
-
-  private stopStaleWatchdog(): void {
-    if (this.staleTimer !== null) {
-      clearInterval(this.staleTimer);
-      this.staleTimer = null;
-    }
-  }
-
-  private startSessionRenewal(): void {
-    if (this.sessionRenewalTimer !== null || !hasPairedSession(this.backend)) return;
-    this.sessionRenewalTimer = setInterval(() => {
-      void this.renewSessionIfDue();
-    }, SESSION_RENEWAL_CHECK_INTERVAL_MS);
-  }
-
-  private stopSessionRenewal(): void {
-    if (this.sessionRenewalTimer !== null) {
-      clearInterval(this.sessionRenewalTimer);
-      this.sessionRenewalTimer = null;
-    }
-  }
-
   // One renewal check. A renewal that did not land while the session is
   // still held is retried on the next tick, and the next dial renews too;
   // the sink records it so a persistent failure has a trace.
   private async renewSessionIfDue(): Promise<void> {
-    if (this.sessionRenewalTimer === null) return;
-    const ws = this.ws;
+    const socket = this.socket;
+    if (socket === null || !socket.renewsSession) return;
     const outcome = await renewPairedSessionIfDue(networkFetch, this.backend);
-    if (this.ws !== ws || this.sessionRenewalTimer === null) return;
+    // A retired socket's late answer must not act on its successor.
+    if (socket.life.disposed) return;
     if (outcome === 'retryable-failure') {
       this.diagnosticsSink?.('transport: paired session renewal did not land');
     } else if (outcome === 'ended') {
@@ -2092,37 +2015,41 @@ export class WSClient {
     return false;
   }
 
+  // Only an open socket has a deadline to refresh: a resume onto a closed
+  // or connecting one changes nothing until it opens.
   private resumeWatchdog(): void {
+    const socket = this.openSocket();
     // Native resume, visibilitychange and online may describe the same wake.
     // Repeated signals must not postpone the deadline without inbound traffic.
-    if (this.awaitingFrameSinceResume) return;
-    this.lastFrameAt = Date.now();
-    if (this.replayBuffer) this.replayStartedAt = this.lastFrameAt;
-    this.setAwaitingFrameSinceResume(this.ws !== null && this.ws.readyState === WS_OPEN);
-    if (this.awaitingFrameSinceResume && this.serverAnswersHeartbeatProbes) {
-      this.sendFrame({ type: 'ping' });
-    }
+    if (socket === null || socket.awaitingFrameSinceResume) return;
+    socket.lastFrameAt = Date.now();
+    if (socket.replayBuffer) socket.replayStartedAt = socket.lastFrameAt;
+    this.setAwaitingFrameSinceResume(true);
+    if (socket.serverAnswersHeartbeatProbes) this.sendFrame({ type: 'ping' });
   }
 
   private setAwaitingFrameSinceResume(value: boolean): void {
-    if (this.awaitingFrameSinceResume === value) return;
-    this.awaitingFrameSinceResume = value;
+    const socket = this.socket;
+    if (socket === null || socket.awaitingFrameSinceResume === value) return;
+    socket.awaitingFrameSinceResume = value;
     if (this.statusSnapshot.status === 'connected') {
       this.setStatus({
         ...this.statusSnapshot,
-        checkingConnection: value && this.serverSendsHeartbeats,
+        checkingConnection: value && socket.serverSendsHeartbeats,
       });
     }
   }
 
+  // One open-socket watchdog checks both replay completion and traffic.
+  // Only the traffic verdict requires a proven heartbeat floor.
   private checkStaleness(): void {
-    if (this.closed) return;
     // A hidden renderer may throttle both this interval and WebSocket message
     // delivery, so silence there says nothing about the socket. The visibility
     // resume path refreshes lastFrameAt before verdicts resume.
     if (documentHidden() || this.lease === 'background') return;
-    if (!this.ws || this.ws.readyState !== WS_OPEN) return;
-    if (this.replayBuffer && Date.now() - this.replayStartedAt >= REPLAY_TIMEOUT_MS) {
+    const socket = this.openSocket();
+    if (socket === null) return;
+    if (socket.replayBuffer && Date.now() - socket.replayStartedAt >= REPLAY_TIMEOUT_MS) {
       this.diagnosticsSink?.('transport: replay did not complete; forcing reconnect');
       console.warn(REPLAY_RETIRED_WARNING);
       this.forceReconnect('replay did not complete');
@@ -2130,7 +2057,7 @@ export class WSClient {
     }
     // Replay can itself be one large frame; let its full transfer budget
     // arbitrate until completion instead of the shorter silence threshold.
-    if (this.replayBuffer || !this.serverSendsHeartbeats) return;
+    if (socket.replayBuffer || !socket.serverSendsHeartbeats) return;
     // A single huge response frame on a slow remote link yields no
     // message event until fully received — and it blocks the
     // heartbeats queued behind it on the wire. So a RECENTLY issued RPC
@@ -2150,8 +2077,8 @@ export class WSClient {
     // And not at all until a socket a resume found open has delivered one
     // frame since: the calls a waking screen issues are the ones a
     // half-open socket swallows, and they must not be its alibi.
-    if (this.remoteBackend && !this.awaitingFrameSinceResume && this.hasRecentlyIssuedRPC()) return;
-    const idleMs = Date.now() - this.lastFrameAt;
+    if (this.remoteBackend && !socket.awaitingFrameSinceResume && this.hasRecentlyIssuedRPC()) return;
+    const idleMs = Date.now() - socket.lastFrameAt;
     if (idleMs <= STALE_TRAFFIC_THRESHOLD_MS) return;
     const idleSeconds = Math.round(idleMs / 1000);
     console.warn(`wsClient: no traffic for ${idleSeconds}s on an open socket; forcing reconnect`);
@@ -2166,11 +2093,10 @@ export class WSClient {
   // on the same broken peer; late frames and close callbacks belong to the
   // retired socket and are ignored by the ordinary identity guards.
   private forceReconnect(reason: string): void {
-    const ws = this.ws;
-    const attempt = this.socketAttempt;
-    if (!ws || !attempt) return;
-    this.handleSocketClose(ws, { code: 1006, reason }, attempt);
-    try { ws.close(); } catch { /* already retired */ }
+    const socket = this.socket;
+    if (socket === null) return;
+    this.handleSocketClose(socket, { code: 1006, reason });
+    try { socket.ws.close(); } catch { /* already retired */ }
   }
 
   // close shuts the client down permanently. After this returns, calls
@@ -2178,40 +2104,41 @@ export class WSClient {
   // shell closes the singleton at boot when no home pairing is stored
   // (`native/boot.ts`), and a registry asked to restore a closed home
   // client throws instead (`backends.restoreHomeBackend`).
+  //
+  // Everything is settled before the socket is closed, and the socket is
+  // retired first, so a socket whose close event fires synchronously (the
+  // native shell's) reaches nothing: every caller hears the terminal
+  // 'client closed', never a transient socket close.
   close(): void {
-    this.publishReplay('cancel');
-    this.replayBuffer = null;
+    const retired = this.retireSocket();
     this.restartRecoveryChannels.clear();
-    this.closed = true;
-    this.detachLifecycleListeners?.();
-    this.stopStaleWatchdog();
-    this.stopSessionRenewal();
-    this.stopSleepWatch();
+    this.life.dispose();
     this.sleepWatchLastTickAt = 0;
     this.pendingSleepWake = false;
-    if (this.queuedAttempt !== null) {
-      clearTimeout(this.queuedAttempt.timer);
-      this.queuedAttempt = null;
-    }
-    if (this.ws) {
-      try {
-        this.ws.close(1000, 'client close');
-      } catch {
-        // ignore — socket may already be closed.
-      }
-      this.ws = null;
-      this.socketAttempt = null;
-    }
     // Terminal by construction: a closed client runs no ladder, so a
     // call queued for a transient re-send is settled here with the rest.
-    this.failPending(new DisconnectedError('client closed', { terminal: true }));
+    const closed = new DisconnectedError('client closed', { terminal: true });
+    // A queued attempt fired on a closed client rejects its promise, so
+    // whoever awaits the backoff hears the close.
+    this.queuedAttempt?.fire();
+    if (retired !== null && !retired.settled) {
+      retired.settled = true;
+      retired.reject(closed);
+    }
+    this.failPending(closed);
     this.subscribers.clear();
+    if (retired === null) return;
+    try {
+      retired.ws.close(1000, 'client close');
+    } catch {
+      // ignore — socket may already be closed.
+    }
   }
 
   /** Whether `close()` has run. A closed client never reconnects, so a
    * registry must not re-register it. */
   isClosed(): boolean {
-    return this.closed;
+    return this.life.disposed;
   }
 
   // dispatchRPC is the single path both callByID and callByName route
@@ -2265,7 +2192,7 @@ export class WSClient {
     } catch {
       throw refusal;
     }
-    if (this.closed) throw refusal;
+    if (this.life.disposed) throw refusal;
     // Pass the single-use token explicitly to this retry's sendRPC call so it
     // cannot leak onto any other concurrent or subsequent frame.
     return this.sendRPC(spec, token);
@@ -2313,7 +2240,7 @@ export class WSClient {
   // resolves (socket connecting). One send, one settlement: the step-up
   // retry above is the only caller that ever issues a second one.
   private sendRPC(spec: DispatchSpec, stepUpToken?: string): Promise<unknown> {
-    if (this.closed) {
+    if (this.life.disposed) {
       return Promise.reject(new DisconnectedError('client closed'));
     }
     if (this.pending.size >= MAX_PENDING_RPCS) {
@@ -2324,7 +2251,7 @@ export class WSClient {
     const id = generateId();
     const timeoutMs = rpcWaitMs(spec.methodId);
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const disarm = this.life.timeout(() => {
         const unsent = this.pending.neverWritten(id);
         this.pending.claim(id)?.reject(new TransportError('timeout', unsent
           ? `RPC ${id} timed out after ${timeoutMs}ms before it was sent`
@@ -2346,7 +2273,7 @@ export class WSClient {
       // Allowlist resolved HERE, once, so a call that will never be
       // retried does not pin its params for the RPC's lifetime.
       const retry = matchesRetryAllowlist(this.retryAllowlist, spec) ? frame : null;
-      this.pending.add(id, { resolve, reject, timer, deadline: Date.now() + timeoutMs, retry, sentAt: 0 });
+      this.pending.add(id, { resolve, reject, disarm, deadline: Date.now() + timeoutMs, retry, sentAt: 0 });
 
       // An RPC is live demand: if reconnection is sitting in a queued
       // backoff, run the attempt now instead of making the caller wait
@@ -2379,10 +2306,10 @@ export class WSClient {
   ready(): Promise<void> { return this.ensureConnected(); }
 
   private ensureConnected(): Promise<void> {
-    if (this.closed) {
+    if (this.life.disposed) {
       return Promise.reject(new DisconnectedError('client closed'));
     }
-    if (this.ws && this.ws.readyState === WS_OPEN) {
+    if (this.openSocket() !== null) {
       return Promise.resolve();
     }
     if (this.terminal !== null) {
@@ -2434,7 +2361,7 @@ export class WSClient {
       if (hasPairedSession(this.backend)) {
         ticketOutcome = await mintDialTicketResult(networkFetch, this.backend);
       }
-      if (this.closed) {
+      if (this.life.disposed) {
         throw new DisconnectedError('client closed', { terminal: true });
       }
       if (ticketOutcome.kind === 'minted') {
@@ -2491,9 +2418,6 @@ export class WSClient {
         url = withTicket.toString();
       }
 
-      // Each attempt starts with no known socket-level cause; a stale one
-      // from the previous socket must never be attributed to this close.
-      this.lastSocketError = null;
       ws = this.createSocket(url);
     } catch (err) {
       this.connectPromise = null;
@@ -2536,13 +2460,27 @@ export class WSClient {
       });
     }
     return await new Promise<void>((resolve, reject) => {
-      const attempt: ConnectAttempt = { settled: false, resolve, reject };
-      this.ws = ws;
-      this.socketAttempt = attempt;
-      this.socketNamedPairedSession = dialTicket !== null;
-      ws.addEventListener('open', () => this.handleSocketOpen(ws, bootstrap, attempt));
-      ws.addEventListener('message', (ev: MessageEvent) => this.handleSocketMessage(ws, ev));
-      ws.addEventListener('error', (errEv: Event) => {
+      const socket: ActiveSocket = {
+        ws,
+        life: this.life.child(),
+        namedPairedSession: dialTicket !== null,
+        settled: false,
+        resolve,
+        reject,
+        lastError: null,
+        serverSendsHeartbeats: false,
+        serverAnswersHeartbeatProbes: false,
+        renewsSession: false,
+        connectedAt: 0,
+        lastFrameAt: 0,
+        awaitingFrameSinceResume: false,
+        replayBuffer: null,
+        replayStartedAt: 0,
+      };
+      this.socket = socket;
+      socket.life.listen(ws, 'open', () => this.handleSocketOpen(socket, bootstrap));
+      socket.life.listen(ws, 'message', (ev) => this.handleSocketMessage(socket, ev));
+      socket.life.listen(ws, 'error', (errEv) => {
         // The browser-spec WebSocket error event fires before close.
         // We don't reject here — the close event delivers the canonical
         // signal and the reconnect path takes over. Logging the event
@@ -2553,10 +2491,10 @@ export class WSClient {
         // carries no detail, but a `--connect` shell and the test fake
         // deliver a real Error here, and the close code alone (1006 for
         // every abnormal end) cannot distinguish them.
-        if (this.ws === ws) this.lastSocketError = errEv;
+        if (this.socket === socket) socket.lastError = errEv;
         console.warn('wsClient: socket error', errEv);
       });
-      ws.addEventListener('close', (ev: CloseEvent) => this.handleSocketClose(ws, ev, attempt));
+      socket.life.listen(ws, 'close', (ev) => this.handleSocketClose(socket, ev));
     });
   }
 
@@ -2566,16 +2504,16 @@ export class WSClient {
   // (the watchdog force-closed its predecessor and fresh demand minted
   // a successor before the close event landed) must not serve traffic
   // or touch the live connection's state.
-  private handleSocketOpen(ws: WSLike, bootstrap: Bootstrap, attempt: ConnectAttempt): void {
-    if (this.ws !== ws) {
+  private handleSocketOpen(socket: ActiveSocket, bootstrap: Bootstrap): void {
+    if (this.socket !== socket) {
       try {
-        ws.close(1000, 'superseded');
+        socket.ws.close(1000, 'superseded');
       } catch {
         // ignore — already closing.
       }
       return;
     }
-    attempt.settled = true;
+    socket.settled = true;
     // New connection generation: every cursor carried across the
     // reconnect now reads as "observed on a previous connection", so the
     // seq jump the replay answer may legitimately produce on this
@@ -2589,8 +2527,8 @@ export class WSClient {
     // succeeded, and an accept-then-close server would pin the ladder
     // at its floor. handleSocketClose resets it once the connection
     // proved stable (BACKOFF_RESET_AFTER_MS).
-    this.connectedAt = Date.now();
-    this.lastConnectedAt = this.connectedAt;
+    socket.connectedAt = Date.now();
+    this.lastConnectedAt = socket.connectedAt;
     // Restate the watched set BEFORE the replay request, and on the same
     // socket. The backend handles inbound frames in order on one read loop,
     // so a watch written first is applied before the replay it precedes —
@@ -2650,8 +2588,8 @@ export class WSClient {
     } else {
       this.notificationCheckpointScope = null;
     }
-    this.replayBuffer = new ReplayBuffer();
-    this.replayStartedAt = Date.now();
+    socket.replayBuffer = new ReplayBuffer();
+    socket.replayStartedAt = Date.now();
     for (const [channel, cursor] of this.lastSeqByChannel) {
       replay[channel] = cursor.seq;
     }
@@ -2664,11 +2602,16 @@ export class WSClient {
     this.flushRPCs();
     this.connectPromise = null;
     this.preOpenFailures = 0;
-    this.stopSleepWatch();
     this.sleepWatchLastTickAt = 0;
     this.pendingSleepWake = false;
-    this.startStaleWatchdog();
-    this.startSessionRenewal();
+    socket.lastFrameAt = Date.now();
+    socket.life.interval(() => this.checkStaleness(), STALE_CHECK_INTERVAL_MS);
+    // An open socket outlives a paired session's access window; see
+    // SESSION_RENEWAL_CHECK_INTERVAL_MS.
+    if (hasPairedSession(this.backend)) {
+      socket.renewsSession = true;
+      socket.life.interval(() => void this.renewSessionIfDue(), SESSION_RENEWAL_CHECK_INTERVAL_MS);
+    }
     this.setStatus({ status: 'connected', nextAttemptAt: null });
     if (this.outage !== null) {
       const downSeconds = ((Date.now() - this.outage.startedAt) / 1000).toFixed(1);
@@ -2681,19 +2624,19 @@ export class WSClient {
       this.diagnosticsSink?.('transport: reconnected after outage', detail);
       this.outage = null;
     }
-    attempt.resolve();
+    socket.resolve();
   }
 
-  private handleSocketMessage(ws: WSLike, ev: MessageEvent): void {
+  private handleSocketMessage(socket: ActiveSocket, ev: MessageEvent): void {
     // Frames from a superseded socket must not reach the live
     // connection's state (seq tracking, pending RPCs, watchdog).
-    if (this.ws !== ws) return;
+    if (this.socket !== socket) return;
     // Any inbound frame is proof of life — refresh the staleness
     // watchdog before any validation can reject the frame. A frame is
     // also the only thing that proves the far side was there, so it is
     // what "last seen" is measured from.
-    this.lastFrameAt = Date.now();
-    this.lastConnectedAt = this.lastFrameAt;
+    socket.lastFrameAt = Date.now();
+    this.lastConnectedAt = socket.lastFrameAt;
     this.setAwaitingFrameSinceResume(false);
     const text = typeof ev.data === 'string' ? ev.data : '';
     if (!text) return;
@@ -2737,7 +2680,7 @@ export class WSClient {
       this.noteUnknownInput('untyped');
       return;
     }
-    this.handleFrame(parsed as ServerFrame, text.length);
+    this.handleFrame(socket, parsed as ServerFrame, text.length);
   }
 
   // recordPreSocketFailure books an attempt that died before a socket
@@ -2767,8 +2710,8 @@ export class WSClient {
   // attempt settlement, and the reconnect schedule. A superseded
   // socket's close only settles its own attempt — the live socket's
   // state is not its to touch.
-  private handleSocketClose(ws: WSLike, ev: Pick<CloseEvent, 'code' | 'reason'>, attempt: ConnectAttempt): void {
-    if (this.ws !== ws) {
+  private handleSocketClose(socket: ActiveSocket, ev: Pick<CloseEvent, 'code' | 'reason'>): void {
+    if (this.socket !== socket) {
       // Superseded: this socket is not the client's any more, so its
       // death settles its own attempt and nothing else. `connectPromise`
       // is deliberately NOT nulled here — a replacement attempt has
@@ -2776,32 +2719,27 @@ export class WSClient {
       // nulling it would strand the replacement's awaiters. A caller
       // that detaches WITHOUT replacing owes it that null itself; see
       // detachSocket.
-      attempt.settled = true;
-      attempt.reject(new DisconnectedError('socket superseded', {
+      socket.settled = true;
+      socket.reject(new DisconnectedError('socket superseded', {
         closeCode: ev.code,
         closeReason: ev.reason,
       }));
       return;
     }
-    this.publishReplay('cancel');
-    this.stopStaleWatchdog();
-    this.stopSessionRenewal();
-    this.serverSendsHeartbeats = false;
-    this.serverAnswersHeartbeatProbes = false;
+    this.retireSocket();
     // Backoff reset on STABILITY, not on open: a connection that
     // served for BACKOFF_RESET_AFTER_MS proves the far side is
     // healthy, so its eventual drop deserves a fresh ladder. A socket
     // that opened and died immediately keeps climbing — that is the
     // accept-then-close storm the ladder exists for.
-    const opened = this.connectedAt !== 0;
-    const connectedFor = this.connectedAt === 0 ? 0 : Date.now() - this.connectedAt;
+    const opened = socket.connectedAt !== 0;
+    const connectedFor = opened ? Date.now() - socket.connectedAt : 0;
     // Nothing to record here: lastConnectedAt was stamped on open and by
     // every frame since, so it already names the last moment bytes crossed.
     // A half-open socket the watchdog reaps was dead for up to
     // STALE_TRAFFIC_THRESHOLD_MS before this runs, and the close time would
     // tell the user the backend was there half a minute after it was not.
-    this.connectedAt = 0;
-    if (connectedFor >= BACKOFF_RESET_AFTER_MS && this.replayBuffer === null) {
+    if (connectedFor >= BACKOFF_RESET_AFTER_MS && socket.replayBuffer === null) {
       this.reconnectAttempt = 0;
       // A connection that proved stable retires the ladder's age with its
       // height, and the demand budget with both: the next outage is a NEW
@@ -2848,14 +2786,10 @@ export class WSClient {
     this.failPending(new DisconnectedError('socket closed', {
       closeCode: ev.code,
       closeReason: ev.reason,
-      cause: this.lastSocketError ?? undefined,
+      cause: socket.lastError ?? undefined,
       terminal: this.terminal !== null,
     }));
-    this.replayBuffer = null;
-    this.ws = null;
-    this.socketAttempt = null;
-    this.socketNamedPairedSession = false;
-    if (!attempt.settled) {
+    if (!socket.settled) {
       this.outage.attempts += 1;
       this.preOpenFailures += 1;
       if (this.preOpenFailures >= BOOTSTRAP_INVALIDATE_AFTER_FAILURES && this.bootstrap !== null) {
@@ -2874,16 +2808,17 @@ export class WSClient {
       // First-attempt failure: surface to the awaiter so the call
       // that triggered ensureConnected sees the error rather than
       // hanging on a Promise that never resolves.
-      attempt.settled = true;
+      socket.settled = true;
       this.connectPromise = null;
-      attempt.reject(new DisconnectedError('socket closed before open', {
+      socket.reject(new DisconnectedError('socket closed before open', {
         closeCode: ev.code,
         closeReason: ev.reason,
-        cause: this.lastSocketError ?? undefined,
+        cause: socket.lastError ?? undefined,
         terminal: this.terminal !== null,
       }));
     }
-    if (this.closed) return;
+    // A replay handler retireSocket notified may have closed the client.
+    if (this.life.disposed) return;
     this.setReconnecting(null);
     this.scheduleReconnect();
   }
@@ -3055,18 +2990,6 @@ export class WSClient {
     return Date.now() - this.ladderStartedAt >= DORMANT_AFTER_MS;
   }
 
-  // disarmQueuedAttempt cancels the pending backoff TIMER while leaving
-  // the attempt queued. The distinction is load-bearing: the queued entry
-  // owns `connectPromise`, so discarding it would strand every awaiter
-  // until its own timeout, and its `fire` is what every demand path
-  // (an RPC, Retry, the lease going active) calls. Disarmed, the client
-  // puts nothing on the network and still answers demand instantly.
-  private disarmQueuedAttempt(): void {
-    this.stopSleepWatch();
-    if (this.queuedAttempt === null) return;
-    clearTimeout(this.queuedAttempt.timer);
-  }
-
   // collapseBackoffForDemand is passive demand: an RPC from a background
   // loader, a pane remounting its subscription. Demand still probes
   // immediately, which is the contract; what is bounded is how often
@@ -3135,7 +3058,7 @@ export class WSClient {
   // installs its own `.catch` for the active path; this handler is
   // strictly the safety net for the no-awaiter path.
   private scheduleReconnect(): void {
-    if (this.closed) return;
+    if (this.life.disposed) return;
     if (this.terminal !== null) {
       // Terminal (see enterTerminal): no timer, no ladder, no countdown
       // — just the state that says what the user has to do.
@@ -3202,10 +3125,9 @@ export class WSClient {
     this.setReconnecting(nextAttemptAt);
     // Switch to "in-flight attempt" when it fires — clear nextAttemptAt so
     // the UI stops counting down while the connect promise resolves.
-    this.queueAttempt(delay, demandFloorMs, () => this.setReconnecting(null));
     // Queued either way, so demand still has something to fire and the
-    // promise still has an owner; only the TIMER is cancelled.
-    if (!armed) this.disarmQueuedAttempt();
+    // promise still has an owner; only the timers are left unarmed.
+    this.queueAttempt(delay, demandFloorMs, () => this.setReconnecting(null), armed);
   }
 
   // queueAttempt queues the next connect attempt `delay` from now and makes
@@ -3214,16 +3136,14 @@ export class WSClient {
   // button) runs THIS scheduled attempt — settling this same promise for
   // anyone already awaiting connectPromise — rather than racing a second
   // connect against it. `beforeAttempt` publishes the in-flight status.
-  private queueAttempt(delay: number, demandFloorMs: number, beforeAttempt: () => void): void {
+  private queueAttempt(delay: number, demandFloorMs: number, beforeAttempt: () => void, armed = true): void {
     const scheduledFor = Date.now() + delay;
+    const life = this.life.child();
     const promise = new Promise<void>((resolve, reject) => {
       const fire = (): void => {
-        this.stopSleepWatch();
-        if (this.queuedAttempt !== null) {
-          clearTimeout(this.queuedAttempt.timer);
-          this.queuedAttempt = null;
-        }
-        if (this.closed) {
+        this.queuedAttempt = null;
+        life.dispose();
+        if (this.life.disposed) {
           reject(new DisconnectedError('client closed', { terminal: true }));
           return;
         }
@@ -3240,8 +3160,11 @@ export class WSClient {
         beforeAttempt();
         this.connect().then(resolve, reject);
       };
-      this.queuedAttempt = { timer: setTimeout(fire, delay), fire, demandFloorMs, scheduledFor };
-      this.startSleepWatch();
+      this.queuedAttempt = { life, fire, demandFloorMs, scheduledFor };
+      if (this.sleepWatchLastTickAt === 0) this.sleepWatchLastTickAt = Date.now();
+      if (!armed) return;
+      life.timeout(fire, delay);
+      life.interval(() => this.sampleSleepGap(), SLEEP_WATCH_INTERVAL_MS);
     });
     this.connectPromise = promise;
     // Swallow rejections on this branch — see scheduleReconnect.
@@ -3256,7 +3179,7 @@ export class WSClient {
   // STARTING_POLL_MS of becoming ready. The queued attempt is the ordinary
   // one, so demand fires it early exactly as it would a backoff rung.
   private enterStarting(progress: StartupProgress): void {
-    if (this.closed) return;
+    if (this.life.disposed) return;
     this.reconnectAttempt = 0;
     this.ladderStartedAt = 0;
     this.setStatus({
@@ -3310,10 +3233,11 @@ export class WSClient {
   // open and a wire slot is free. A frame that waits keeps its place; the
   // next settle of a written call or the next open writes it.
   private flushRPCs(): void {
-    if (this.flushingRPCs || !this.ws || this.ws.readyState !== WS_OPEN) return;
+    if (this.flushingRPCs || this.openSocket() === null) return;
     this.flushingRPCs = true;
     try {
-      while (this.ws && this.ws.readyState === WS_OPEN) {
+      // Rechecked per frame: a send can close the socket synchronously.
+      while (this.openSocket() !== null) {
         const frame = this.pending.nextForWire();
         if (frame === undefined) break;
         this.sendFrame(frame);
@@ -3331,9 +3255,8 @@ export class WSClient {
   // RPC frames arrive only from flushRPCs, which checked the socket.
   private sendFrame(frame: WireFrame): void {
     // Without an open socket the frame is dropped silently.
-    if (!this.ws || this.ws.readyState !== WS_OPEN) {
-      return;
-    }
+    const socket = this.openSocket();
+    if (socket === null) return;
     let payload: string;
     try {
       payload = JSON.stringify(frame);
@@ -3362,7 +3285,7 @@ export class WSClient {
       return;
     }
     try {
-      this.ws.send(payload);
+      socket.ws.send(payload);
     } catch (err) {
       console.warn('wsClient: send failed', err);
       // Recovery path: a thrown send means the socket already closed
@@ -3396,24 +3319,24 @@ export class WSClient {
   // a client of this generation must run correctly against the next
   // one's wire. Unknown FIELDS need no handling at all: nothing here
   // enumerates a frame's properties.
-  private handleFrame(frame: ServerFrame, wireChars: number): void {
-    if (this.replayBuffer && (
+  private handleFrame(socket: ActiveSocket, frame: ServerFrame, wireChars: number): void {
+    if (socket.replayBuffer && (
       (frame.type === 'event' && this.shouldBufferReplayChannel(frame.channel))
       || (frame.type === 'batch' && Array.isArray(frame.events)
         && frame.events.some((event) => this.shouldBufferReplayChannel(event?.channel)))
-    )) this.replayBuffer.addFrameSize(wireChars);
+    )) socket.replayBuffer.addFrameSize(wireChars);
     if (frame.type === 'ping') {
       // Server keepalive heartbeat. The message listener already
       // refreshed lastFrameAt; the first ping additionally proves this
       // connection provides the traffic floor the staleness watchdog
       // assumes, arming it until the socket closes.
-      this.serverSendsHeartbeats = true;
+      socket.serverSendsHeartbeats = true;
       return;
     }
     if (frame.type === 'hello') {
       if (Array.isArray(frame.capabilities) && frame.capabilities.includes('transport.heartbeat.v1')) {
-        this.serverSendsHeartbeats = true;
-        this.serverAnswersHeartbeatProbes = true;
+        socket.serverSendsHeartbeats = true;
+        socket.serverAnswersHeartbeatProbes = true;
       }
       this.applyHello(frame);
       return;
@@ -3437,7 +3360,7 @@ export class WSClient {
       return;
     }
     if (frame.type === 'event') {
-      this.receiveEventEntry(frame);
+      this.receiveEventEntry(socket, frame);
       return;
     }
     if (frame.type === 'batch') {
@@ -3450,13 +3373,13 @@ export class WSClient {
         return;
       }
       for (const evt of frame.events) {
-        this.receiveEventEntry(evt);
+        this.receiveEventEntry(socket, evt);
       }
       return;
     }
     if (frame.type === 'replay') {
-      const buffered = this.replayBuffer;
-      this.replayBuffer = null;
+      const buffered = socket.replayBuffer;
+      socket.replayBuffer = null;
       this.drainingReplay = true;
       try {
         buffered?.drain(
@@ -3496,7 +3419,7 @@ export class WSClient {
     this.noteUnknownInput((frame as { type: string }).type);
   }
 
-  private receiveEventEntry(event: Omit<ServerEventFrame, 'type'>): void {
+  private receiveEventEntry(socket: ActiveSocket, event: Omit<ServerEventFrame, 'type'>): void {
     if (!event || typeof event !== 'object' || typeof event.channel !== 'string') {
       this.noteUnknownInput('event-shape');
       return;
@@ -3509,8 +3432,8 @@ export class WSClient {
       this.noteUnknownInput('event-shape');
       return;
     }
-    if (this.replayBuffer && this.shouldBufferReplayChannel(event.channel)) {
-      this.replayBuffer.push(event);
+    if (socket.replayBuffer && this.shouldBufferReplayChannel(event.channel)) {
+      socket.replayBuffer.push(event);
     } else {
       this.handleEventEntry(event);
     }
@@ -3910,7 +3833,7 @@ export class WSClient {
   private failPending(err: DisconnectedError): void {
     if (this.pending.size === 0) return;
     this.pending.releaseWire();
-    const holdForRetry = !err.terminal && !this.closed;
+    const holdForRetry = !err.terminal && !this.life.disposed;
     for (const [id, flight] of this.pending.flights()) {
       if (holdForRetry && flight.retry !== null) {
         this.pending.queue(id, flight.retry);
