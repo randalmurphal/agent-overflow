@@ -50,16 +50,19 @@ export interface Store {
   readonly lifetime: StoreLifetime;
   /**
    * Disposes the lifetime, runs the `onReset` hooks in order, then restores
-   * every cell and clears every collection in declaration order. A failing
+   * every cell and clears every collection in declaration order. The
+   * lifetime stays disposed until the reset returns, so a hook or cleanup
+   * that acquires a timer or listener gets nothing. A failing
    * step does not stop the rest; its error is rethrown afterwards (several
    * as an `AggregateError`). A reset from inside a reset does nothing.
    */
   readonly reset: () => void;
 }
 
-// The store's lifetime, allocated on first use. During `dispose()` it is
-// still the disposing lifetime, so a cleanup that acquires gets nothing;
-// afterwards the next use allocates a fresh one.
+// The store's lifetime, allocated on first use. From `dispose()` until
+// `release()` it is a disposed lifetime, so whatever runs during a reset
+// (a cleanup, an onReset hook, a restore) acquires nothing; after `release()`
+// the next use allocates a fresh one.
 class LazyLifetime implements StoreLifetime {
   #life: Lifetime | null = null;
 
@@ -87,13 +90,11 @@ class LazyLifetime implements StoreLifetime {
   readonly child = () => this.#live().child();
 
   dispose(): void {
-    const life = this.#life;
-    if (life === null) return;
-    try {
-      life.dispose();
-    } finally {
-      this.#life = null;
-    }
+    (this.#life ??= createLifetime()).dispose();
+  }
+
+  release(): void {
+    this.#life = null;
   }
 }
 
@@ -173,6 +174,7 @@ class StoreImpl implements Store {
       for (const hook of this.#hooks) attempt(hook);
       for (const restore of this.#restore) attempt(restore);
     } finally {
+      this.#lifetime.release();
       this.#resetting = false;
     }
     if (errors.length === 1) throw errors[0];

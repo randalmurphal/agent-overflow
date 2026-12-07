@@ -209,6 +209,27 @@ describe('lifetime', () => {
       listeners.restore();
     }
   });
+  it('acquires nothing from an onReset hook, whether or not the lifetime was used', () => {
+    const listeners = trackLiveListeners(window);
+    try {
+      for (const usedBefore of [true, false]) {
+        const store = testStore();
+        if (usedBefore) store.lifetime.add(() => {});
+        const late = vi.fn();
+        store.onReset(() => {
+          store.lifetime.listen(window, 'resize', () => {});
+          store.lifetime.add(late);
+        });
+        store.reset();
+        expect(listeners.live()).toBe(0);
+        expect(late).toHaveBeenCalledTimes(1);
+        expect(store.lifetime.size).toBe(0);
+        expect(store.lifetime.disposed).toBe(false);
+      }
+    } finally {
+      listeners.restore();
+    }
+  });
 });
 
 describe('reset', () => {
