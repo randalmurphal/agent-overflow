@@ -268,9 +268,8 @@ describe('ReviewCILogView tail follow', () => {
   });
 
   /** A log followed at its tail with a two-line editor focused at its
-   * end; `key` is typed there and the log grows. Returns once the tail
-   * block shows the growth, or has left the view: a key that scrolls the
-   * log away unmounts that block, and then there is nothing to render. */
+   * end; `key` is typed there and the log grows. The caller waits for the
+   * growth to render. */
   async function typedAtTail(key: string) {
     const mounted = mountLog();
     const { p, scroll, fake } = mounted;
@@ -287,22 +286,25 @@ describe('ReviewCILogView tail follow', () => {
     fake.grow(numberedLines(GROWTH_LINES, FIRST_LINES + 1));
     p.log = fake.state;
     flushSync();
-    await waitFor(() => {
-      const text = scroll.textContent ?? '';
-      return text.includes(`line ${FIRST_LINES + GROWTH_LINES}`) || !text.includes(`line ${FIRST_LINES}`);
-    }, 'the grown log, or its tail block gone');
     return mounted;
   }
 
   for (const key of MAC ? ['ArrowUp'] : ['Home', 'ArrowUp']) {
     it(`keeps following when ${key} is typed in an editor inside the log`, async () => {
       const { scroll } = await typedAtTail(key);
+      await waitFor(() => scroll.textContent?.includes(`line ${FIRST_LINES + GROWTH_LINES}`) === true, 'the grown log');
       await settledAtBottom(scroll, 'the tail after growth');
     });
   }
 
   it.runIf(MAC)('lets go of the tail when Home is typed in an editor inside the log', async () => {
     const { scroll } = await typedAtTail('Home');
+    // Home scrolls the log away from its tail, which can unmount the tail
+    // block before the growth renders; then there is nothing to render.
+    await waitFor(() => {
+      const text = scroll.textContent ?? '';
+      return text.includes(`line ${FIRST_LINES + GROWTH_LINES}`) || !text.includes(`line ${FIRST_LINES}`);
+    }, 'the grown log, or its tail block gone');
     // Home smoothly scrolls the log to its top; the reader stays there (never
     // pulled back toward the tail) once the ease-out finishes settling to 0.
     await waitFor(() => scroll.scrollTop <= AT_BOTTOM_PX, 'the Home scroll at the top');
