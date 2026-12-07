@@ -93,6 +93,7 @@ import { homeWsUrl } from './homeEndpoint';
 import { refreshGrantedScopes } from './scopes';
 import { randomId } from '../utils/randomId';
 import { createLifetime, type Lifetime, type WebSocketEventTarget } from '../utils/lifetime';
+import { ignoreRejection, ignoreThrow } from '../utils/ignoreFailure';
 import { ReplayBuffer } from './replayBuffer';
 import { parseBootFailures, sameBootFailures, type BootFailure } from './bootFailures';
 import {
@@ -1031,6 +1032,12 @@ interface WSLike extends WebSocketEventTarget {
   close(code?: number, reason?: string): void;
 }
 
+// closeSocket closes a socket this client has already retired. A socket
+// that is already closing may throw, and there is nothing left to tell.
+function closeSocket(ws: WSLike, code?: number, reason?: string): void {
+  ignoreThrow(() => ws.close(code, reason), 'best-effort');
+}
+
 // WS_OPEN is the readyState constant for an open socket. We use the
 // numeric literal so MockWebSocket in tests doesn't have to expose the
 // global WebSocket constants.
@@ -1550,7 +1557,7 @@ export class WSClient {
     // A failure is the connect path's to report, once per outage; a line
     // per subscriber would print once per store on every boot against a
     // computer that is off.
-    void this.ensureConnected().catch(() => {});
+    void ignoreRejection(this.ensureConnected(), 'owner-reports');
     return () => {
       const current = this.subscribers.get(channel);
       if (!current) return;
@@ -1911,7 +1918,9 @@ export class WSClient {
     // same promise the timer would have.
     this.queuedAttempt?.fire();
     const inFlight = this.connectPromise;
-    if (inFlight !== null) await inFlight.catch(() => {});
+    // Guarded rather than awaiting null: a detach below must stay
+    // synchronous with this call when nothing is in flight.
+    if (inFlight !== null) await ignoreRejection(inFlight, 'owner-reports');
     if (this.life.disposed) return;
 
     // Retire a socket that did not name the paired session on its
@@ -1943,11 +1952,7 @@ export class WSClient {
     const retired = this.retireSocket();
     if (retired === null) return;
     this.connectPromise = null;
-    try {
-      retired.ws.close(1000, 'redial');
-    } catch {
-      // ignore — already closing.
-    }
+    closeSocket(retired.ws, 1000, 'redial');
   }
 
   // retireSocket uninstalls the current socket and disposes its
@@ -2096,7 +2101,7 @@ export class WSClient {
     const socket = this.socket;
     if (socket === null) return;
     this.handleSocketClose(socket, { code: 1006, reason });
-    try { socket.ws.close(); } catch { /* already retired */ }
+    closeSocket(socket.ws);
   }
 
   // close shuts the client down permanently. After this returns, calls
@@ -2127,12 +2132,7 @@ export class WSClient {
     }
     this.failPending(closed);
     this.subscribers.clear();
-    if (retired === null) return;
-    try {
-      retired.ws.close(1000, 'client close');
-    } catch {
-      // ignore — socket may already be closed.
-    }
+    if (retired !== null) closeSocket(retired.ws, 1000, 'client close');
   }
 
   /** Whether `close()` has run. A closed client never reconnects, so a
@@ -2210,10 +2210,7 @@ export class WSClient {
   // next caller its turn rather than its failure.
   private proveInTurn(prover: StepUpProver): Promise<string> {
     const turn = this.ceremonyQueue.then(() => this.runCeremony(prover));
-    this.ceremonyQueue = turn.then(
-      () => {},
-      () => {},
-    );
+    this.ceremonyQueue = ignoreRejection(turn, 'observed-elsewhere');
     return turn;
   }
 
@@ -2506,11 +2503,7 @@ export class WSClient {
   // or touch the live connection's state.
   private handleSocketOpen(socket: ActiveSocket, bootstrap: Bootstrap): void {
     if (this.socket !== socket) {
-      try {
-        socket.ws.close(1000, 'superseded');
-      } catch {
-        // ignore — already closing.
-      }
+      closeSocket(socket.ws, 1000, 'superseded');
       return;
     }
     socket.settled = true;
@@ -3050,13 +3043,6 @@ export class WSClient {
   // attempts a new connection. The next ensureConnected call (from a
   // queued RPC or a fresh subscribe) sees the in-flight connectPromise
   // and waits on it.
-  //
-  // We attach an internal `.catch` to the new promise so a rejection
-  // (next attempt also fails / client closes mid-reconnect) doesn't
-  // surface as an unhandled rejection — there's no synchronous awaiter
-  // when the reconnect was triggered by a passive close. ensureConnected
-  // installs its own `.catch` for the active path; this handler is
-  // strictly the safety net for the no-awaiter path.
   private scheduleReconnect(): void {
     if (this.life.disposed) return;
     if (this.terminal !== null) {
@@ -3167,8 +3153,9 @@ export class WSClient {
       life.interval(() => this.sampleSleepGap(), SLEEP_WATCH_INTERVAL_MS);
     });
     this.connectPromise = promise;
-    // Swallow rejections on this branch — see scheduleReconnect.
-    promise.catch(() => {});
+    // A passive close leaves nobody awaiting this attempt; the connect
+    // path reports its failure through status and the outage record.
+    void ignoreRejection(promise, 'owner-reports');
   }
 
   // enterStarting publishes a starting backend's report and queues the next
