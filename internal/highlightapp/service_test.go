@@ -11,10 +11,12 @@ import (
 func TestPatchWithContextDegradesOnlyForLookupFailures(t *testing.T) {
 	t.Parallel()
 	lookupErr := errors.New("file gone at ref")
+	var resolvedUnder error
 	service := New(Config{
 		ResolveContext: func(ctx context.Context, _, _ string, _ ContextRequest, _ int64) (string, error) {
-			if err := ctx.Err(); err != nil {
-				return "", err
+			resolvedUnder = ctx.Err()
+			if resolvedUnder != nil {
+				return "", resolvedUnder
 			}
 			return "", lookupErr
 		},
@@ -30,5 +32,10 @@ func TestPatchWithContextDegradesOnlyForLookupFailures(t *testing.T) {
 	cancel()
 	if res, err := service.PatchWithContext(ctx, "/w", "", req); !errors.Is(err, context.Canceled) {
 		t.Fatalf("PatchWithContext(cancelled) = %+v, %v; want context.Canceled", res, err)
+	}
+	// The lookup runs on the request's context, so its git and store reads
+	// stop with it.
+	if !errors.Is(resolvedUnder, context.Canceled) {
+		t.Fatalf("ResolveContext ran under a context with error %v, want the cancelled request's", resolvedUnder)
 	}
 }
