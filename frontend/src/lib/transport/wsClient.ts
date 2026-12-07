@@ -342,8 +342,8 @@ export const MAX_FRAME_BYTES = 75 * 1024 * 1024;
 export const MAX_OUTBOUND_FRAME_BYTES = 16 * 1024 * 1024;
 
 // DisconnectedErrorInit carries the preserved cause of a transport
-// failure onto the error the caller sees. Every field is optional: the
-// paths that genuinely know nothing (a superseded socket) supply none.
+// failure onto the error the caller sees. Every field is optional: a
+// path that knows nothing (a client closed under it) supplies none.
 export interface DisconnectedErrorInit {
   /** WebSocket close code, when a close event produced this failure. */
   closeCode?: number;
@@ -1750,7 +1750,7 @@ export class WSClient {
     if (phase !== 'start' && !this.recoveringReplay) return;
     this.recoveringReplay = phase === 'start';
     const resumed = this.connectionEpoch > 1;
-    for (const handler of this.replayHandlers) {
+    for (const handler of Array.from(this.replayHandlers)) {
       try { handler(phase, resumed); }
       catch (err) { console.warn('wsClient: replay handler threw', err); }
     }
@@ -2474,6 +2474,11 @@ export class WSClient {
         replayBuffer: null,
         replayStartedAt: 0,
       };
+      // A socket still installed here is closing: its peer began the close
+      // handshake and demand started this attempt before the event landed.
+      // Retired, its late close reaches nothing; its calls exit as a
+      // detached socket's do.
+      this.retireSocket();
       this.socket = socket;
       socket.life.listen(ws, 'open', () => this.handleSocketOpen(socket, bootstrap));
       socket.life.listen(ws, 'message', (ev) => this.handleSocketMessage(socket, ev));
@@ -2488,7 +2493,7 @@ export class WSClient {
         // carries no detail, but a `--connect` shell and the test fake
         // deliver a real Error here, and the close code alone (1006 for
         // every abnormal end) cannot distinguish them.
-        if (this.socket === socket) socket.lastError = errEv;
+        socket.lastError = errEv;
         console.warn('wsClient: socket error', errEv);
       });
       socket.life.listen(ws, 'close', (ev) => this.handleSocketClose(socket, ev));
@@ -2496,16 +2501,10 @@ export class WSClient {
   }
 
   // handleSocketOpen finishes a successful connect attempt: replay
-  // handshake, watchdog arm, outage settlement, promise resolution.
-  // Guarded on socket identity — a socket superseded while CONNECTING
-  // (the watchdog force-closed its predecessor and fresh demand minted
-  // a successor before the close event landed) must not serve traffic
-  // or touch the live connection's state.
+  // handshake, watchdog arm, outage settlement, promise resolution. The
+  // socket handlers below run only for the installed socket: retiring
+  // one detaches them.
   private handleSocketOpen(socket: ActiveSocket, bootstrap: Bootstrap): void {
-    if (this.socket !== socket) {
-      closeSocket(socket.ws, 1000, 'superseded');
-      return;
-    }
     socket.settled = true;
     // New connection generation: every cursor carried across the
     // reconnect now reads as "observed on a previous connection", so the
@@ -2621,9 +2620,6 @@ export class WSClient {
   }
 
   private handleSocketMessage(socket: ActiveSocket, ev: MessageEvent): void {
-    // Frames from a superseded socket must not reach the live
-    // connection's state (seq tracking, pending RPCs, watchdog).
-    if (this.socket !== socket) return;
     // Any inbound frame is proof of life — refresh the staleness
     // watchdog before any validation can reject the frame. A frame is
     // also the only thing that proves the far side was there, so it is
@@ -2700,25 +2696,8 @@ export class WSClient {
 
   // handleSocketClose tears down after a socket dies: outage
   // bookkeeping, pending-RPC rejection, bootstrap-cache invalidation,
-  // attempt settlement, and the reconnect schedule. A superseded
-  // socket's close only settles its own attempt — the live socket's
-  // state is not its to touch.
+  // attempt settlement, and the reconnect schedule.
   private handleSocketClose(socket: ActiveSocket, ev: Pick<CloseEvent, 'code' | 'reason'>): void {
-    if (this.socket !== socket) {
-      // Superseded: this socket is not the client's any more, so its
-      // death settles its own attempt and nothing else. `connectPromise`
-      // is deliberately NOT nulled here — a replacement attempt has
-      // already installed one on every path that reaches this, and
-      // nulling it would strand the replacement's awaiters. A caller
-      // that detaches WITHOUT replacing owes it that null itself; see
-      // detachSocket.
-      socket.settled = true;
-      socket.reject(new DisconnectedError('socket superseded', {
-        closeCode: ev.code,
-        closeReason: ev.reason,
-      }));
-      return;
-    }
     this.retireSocket();
     // Backoff reset on STABILITY, not on open: a connection that
     // served for BACKOFF_RESET_AFTER_MS proves the far side is
@@ -3060,12 +3039,10 @@ export class WSClient {
     if (this.connectPromise !== null) {
       // An attempt is already in flight — its settlement owns the next
       // step (every failure path nulls connectPromise before it
-      // reschedules, and success makes this schedule moot). This arm is
-      // reachable when a dying socket's close event lands during the
-      // pre-socket stage of a fresh connect: queuing beside that
-      // attempt would dial a SECOND socket, and the first one — already
-      // past 'open' by then — never re-fires the event the supersede
-      // guard reaps on, so both would stay attached.
+      // reschedules, and success makes this schedule moot). Reached when
+      // a dying socket's close event lands during the pre-socket stage of
+      // a fresh connect: queuing beside that attempt would dial a second
+      // socket.
       return;
     }
     if (this.consumeSleepGap()) {
