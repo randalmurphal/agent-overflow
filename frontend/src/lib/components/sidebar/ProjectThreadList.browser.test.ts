@@ -133,6 +133,9 @@ it.each([false, true])('keeps the focused member painted while collapsing and ch
   view.getByTestId('thread-group-row-expand').click();
   await tick();
   await sampleFocusedRow(view.container, 'beta', 350);
+  // The reversed member leaves through an exit transition, which a starved
+  // page may not finish within the sample.
+  await settled(view.container);
   expect(view.container.querySelectorAll('[data-group-member]')).toHaveLength(1);
   expect([...getCollapsedGroups()]).toEqual(['group']);
 });
