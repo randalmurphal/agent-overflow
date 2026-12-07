@@ -565,6 +565,9 @@ func TestConnLossJoinsSessionWorkersBeforeTeardownStatus(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Conn.Close did not return")
 	}
+	if !sawStatus() {
+		t.Fatal("Conn.Close returned before the Session emitted its teardown status")
+	}
 
 	for name, g := range map[string]*workgroup.Group{
 		"prompts": &sess.prompts, "subagentWatchers": &sess.subagentWatchers, "bgCmdWatchers": &sess.bgCmdWatchers,
@@ -589,5 +592,60 @@ func TestConnLossJoinsSessionWorkersBeforeTeardownStatus(t *testing.T) {
 	}
 	if later := all[status+1:]; len(later) != 0 {
 		t.Fatalf("events after the teardown status: %+v", later)
+	}
+}
+
+// Losing a pooled Conn stops every Session on it before any of them joins
+// its workers: one Session still finishing a prompt neither keeps a sibling
+// running nor keeps the dead Conn looking usable to the pool.
+func TestConnLossStopsEverySessionBeforeJoiningAny(t *testing.T) {
+	t.Parallel()
+	conn := dialFakeACP(t, t.Context())
+	fl := &slowAfterPromptFlavor{
+		DefaultFlavor: DefaultFlavor{Kind: "acp"},
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releasePrompt := func() { releaseOnce.Do(func() { close(fl.release) }) }
+	t.Cleanup(releasePrompt) // runs before the Conn's cleanup Close
+	busyEvents := newEventCollector()
+	busy, err := conn.OpenPooled(t.Context(), "thread-busy", SessionConfig{WorkDir: t.TempDir(), Flavor: fl}, busyEvents.record, func() {})
+	if err != nil {
+		t.Fatalf("Open busy: %v", err)
+	}
+	idle, err := conn.OpenPooled(t.Context(), "thread-idle", SessionConfig{WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}, func() {})
+	if err != nil {
+		t.Fatalf("Open idle: %v", err)
+	}
+	if err := busy.Send(t.Context(), "hello", provider.SendOptions{}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	<-fl.entered
+
+	_ = conn.proc.Kill()
+	select {
+	case <-conn.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("Conn.Done stayed open while one Session finished a prompt")
+	}
+	if idle.sessionCtx.Err() == nil || !idle.closing.Load() {
+		t.Fatal("sibling Session still running after Conn.Done closed")
+	}
+	select {
+	case <-conn.readDone:
+		t.Fatal("readLoop finished before the busy Session joined its prompt")
+	default:
+	}
+
+	releasePrompt()
+	select {
+	case <-conn.readDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("readLoop did not finish after the prompt was released")
+	}
+	all := busyEvents.all()
+	if last := all[len(all)-1]; last.Kind != provider.EventSessionStatus {
+		t.Fatalf("busy Session's last event = %s, want its teardown status", last.Kind)
 	}
 }

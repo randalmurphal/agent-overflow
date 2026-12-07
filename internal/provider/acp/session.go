@@ -2527,8 +2527,12 @@ func (s *Session) MarkClosing() {
 	s.sessionCancel()
 }
 
-func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
-	wasClosing := s.closing.Swap(true)
+// stopOnConnLost is the first half of a lost connection's teardown: it
+// marks the session closing, cancels its context, refuses new workers and
+// resolves outstanding requests without writing. It reports whether the
+// session was already closing.
+func (s *Session) stopOnConnLost() (wasClosing bool) {
+	wasClosing = s.closing.Swap(true)
 	s.sessionCancel()
 	s.mu.Lock()
 	releasedResumes := s.stopWorkersLocked()
@@ -2538,11 +2542,16 @@ func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
 	releaseResumes(releasedResumes)
 	s.chunks.Close()
 	s.drainPendingApprovalsLocal()
-	// readLoop closed every pending response before this call and
-	// sessionCtx is cancelled, so the workers unwind; nothing may emit
-	// after the teardown status.
+	return wasClosing
+}
+
+// finishOnConnLost joins the workers stopOnConnLost refused, then emits the
+// teardown status, after which the session emits nothing. readLoop closed
+// every pending response first and sessionCtx is cancelled, so the workers
+// unwind.
+func (s *Session) finishOnConnLost(exitMeta json.RawMessage, intentional bool) {
 	s.waitWorkers()
-	s.emitTeardownOnce(exitMeta, connClosing || wasClosing)
+	s.emitTeardownOnce(exitMeta, intentional)
 }
 
 func (s *Session) releasePoolRef() {
@@ -3147,10 +3156,10 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 		Meta:            meta,
 		Timestamp:       time.Now(),
 	})
-	if startBgWatch && !s.bgCmdWatchers.Go(s.runBgCmdWatcher) {
-		s.mu.Lock()
-		s.bgCmdWatcherRunning = false
-		s.mu.Unlock()
+	if startBgWatch {
+		// Go refuses only once closing is set, after which
+		// armBgCmdWatcherLocked never reads bgCmdWatcherRunning.
+		s.bgCmdWatchers.Go(s.runBgCmdWatcher)
 	}
 
 	if parentToolUseID != "" && childToolUses > 0 {

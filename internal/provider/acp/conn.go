@@ -183,13 +183,14 @@ type Conn struct {
 	procCancel context.CancelFunc
 	// opCtx bounds every write and remote close the Conn makes on its own
 	// and parents each Session's context. readLoop cancels it only after
-	// every Session has seen onConnClosed, so a waiting prompt reports the
-	// lost connection rather than a bare cancellation.
+	// every Session is marked closing, so a waiting prompt reports the lost
+	// connection rather than a bare cancellation.
 	opCtx    context.Context
 	opCancel context.CancelFunc
 	// workers runs the Conn's auxiliary goroutines. readLoop is not one: a
 	// crash makes readLoop release pooled sessions, and the pool may call
-	// Close on that same goroutine, so Close joins readLoop through done.
+	// Close on that same goroutine, so Close joins readLoop through
+	// readDone.
 	workers workgroup.Group
 
 	binary         string
@@ -215,7 +216,11 @@ type Conn struct {
 	closeOnce             sync.Once
 	testWriteNotification func(ctx context.Context, method string, params any) error
 	closeErr              error
-	done                  chan struct{}
+	// done closes once every Session on the Conn has stopped; readDone
+	// closes after they have also joined their workers and emitted their
+	// teardown status.
+	done     chan struct{}
+	readDone chan struct{}
 }
 
 // newConn builds a Conn around proc whose operations live until parent ends
@@ -234,6 +239,7 @@ func newConn(parent context.Context, proc *provider.Process) *Conn {
 		sessions:           make(map[string]*Session),
 		replays:            make(map[string]*replayCapture),
 		done:               make(chan struct{}),
+		readDone:           make(chan struct{}),
 	}
 }
 
@@ -328,6 +334,7 @@ func (c *Conn) PID() int {
 	return c.proc.PID()
 }
 
+// Done closes when the connection can no longer carry a request.
 func (c *Conn) Done() <-chan struct{} {
 	return c.done
 }
@@ -345,7 +352,7 @@ func (c *Conn) Close() error {
 		c.workers.Stop()
 		c.closeErr = c.proc.Close()
 		c.procCancel()
-		<-c.done
+		<-c.readDone
 		c.opCancel()
 		c.workers.Wait()
 	})
@@ -887,14 +894,22 @@ func (c *Conn) readLoop() {
 			exitErr := provider.WaitProcessExitErr(c.proc)
 			exitMeta = provider.MarshalProcessExitMeta(exitErr, c.proc.StderrTail())
 		}
-		for _, s := range sessions {
-			s.onConnClosed(exitMeta, connClosing)
+		// Stop every Session before joining any, so one Session's slow
+		// worker cannot keep a sibling running or the dead Conn looking
+		// usable to the pool.
+		intentional := make([]bool, len(sessions))
+		for i, s := range sessions {
+			intentional[i] = s.stopOnConnLost() || connClosing
 		}
 		c.workers.Stop()
 		c.opCancel()
 		close(c.done)
-		// Release pool refs AFTER c.done closes so ConnPool.release never
-		// self-deadlocks waiting on readLoop during an unexpected crash.
+		for i, s := range sessions {
+			s.finishOnConnLost(exitMeta, intentional[i])
+		}
+		close(c.readDone)
+		// Release pool refs after readDone closes: the pool may call Close
+		// on this goroutine, and Close waits for readDone.
 		for _, s := range sessions {
 			s.releasePoolRef()
 		}

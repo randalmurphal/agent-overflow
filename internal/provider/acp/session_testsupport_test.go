@@ -50,12 +50,11 @@ func newUnitSession(t *testing.T, flavor Flavor, collect *[]provider.ProviderEve
 		mu.Unlock()
 	}, nil)
 	s.sessionID = "11111111-1111-4111-8111-111111111111"
+	// Tear down as a lost connection does, which writes nothing to the
+	// absent subprocess.
 	t.Cleanup(func() {
-		s.closing.Store(true)
-		s.sessionCancel()
-		s.prompts.Close()
-		s.subagentWatchers.Close()
-		s.bgCmdWatchers.Close()
+		s.stopOnConnLost()
+		s.waitWorkers()
 	})
 	return s
 }
