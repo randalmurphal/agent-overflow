@@ -741,6 +741,32 @@ describe('compact placement', () => {
 });
 
 describe('anchor-tracking cleanup', () => {
+  it('a frame left from before an effect re-run measures nothing', async () => {
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      queued.set(nextId, cb);
+      return nextId++;
+    });
+    // Ignore cancellation so the superseded frame still fires.
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    try {
+      const { rerender } = render(Harness, { props: { open: true, role: 'menu' } });
+      await tick();
+      const before = [...queued.entries()];
+      queued.clear();
+      await rerender({ open: true, role: 'menu', placement: 'top-start' });
+      expect(queued.size).toBeGreaterThan(0);
+      const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+      for (const [, cb] of before) cb(performance.now());
+      expect(measure).not.toHaveBeenCalled();
+      measure.mockRestore();
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
+  });
+
   it('does not reschedule trackAnchor after unmount even if a queued frame fires late', async () => {
     const queued: FrameRequestCallback[] = [];
     let nextId = 1;
@@ -755,12 +781,18 @@ describe('anchor-tracking cleanup', () => {
       await tick();
       expect(queued.length).toBeGreaterThan(0);
 
+      const scheduled = rafSpy.mock.results.map((result) => result.value as number);
       unmount();
+      // The tracking frame pending at unmount is cancelled.
+      expect(cafSpy.mock.calls.map(([id]) => id)).toContain(scheduled.at(-1));
       const callsBeforeLateFrame = rafSpy.mock.calls.length;
       const staleFrames = queued.splice(0, queued.length);
+      const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect');
       for (const cb of staleFrames) {
         cb(performance.now());
       }
+      expect(measure).not.toHaveBeenCalled();
+      measure.mockRestore();
       expect(rafSpy.mock.calls.length).toBe(callsBeforeLateFrame);
     } finally {
       rafSpy.mockRestore();
