@@ -38,6 +38,7 @@ Antigravity CLI (`agy`) speaks Agent Client Protocol (ACP) v1 over newline-delim
   - `available_commands_update` maps to `EventCommandsUpdated`.
 - `session/request_permission`:
   - Auto-decided under `auto`/`full-access`, denied under `read-only` for non-read tools, or surfaced to `EventApprovalRequest` (carrying `option._meta["agy.security.warning"]` when present).
+  - Known `ao-thread-tools` and `ao-workflow-tools` tools of a server the session registered are approved without a prompt, unless a third-party MCP server name collides with them. Under `read-only` (`PolicyDenyMutating`) only the tools `threadtools.RunsReadOnly` / `workflowtools.RunsReadOnly` report are approved, and only with an `allow_once` option: a denied MCP call stops agy's turn, so a read-only workflow phase or `thread_ask` fork needs its reads and `thread_reply` admitted.
 - Silent turn errors:
   - Antigravity can return `stopReason: "end_turn"` after recording an error step (`step_type = 17`, `CORTEX_STEP_TYPE_ERROR_MESSAGE`) in `<appDataDir>/conversations/<sessionId>.db`.
   - `agy.Flavor.BeforePrompt` / `AfterPrompt` snapshots the max error step index via a read-only SQLite connection and classifies new error steps (including `QUOTA_EXHAUSTED` / 429 as `FailureReasonUsageLimit`).

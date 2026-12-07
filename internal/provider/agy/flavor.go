@@ -41,9 +41,9 @@ type Flavor struct {
 	// mcpTrustMu guards session-registered AO server membership and whether
 	// any colliding third-party MCP server name exists (in session config or
 	// user mcp_config.json), which disables ambiguous single-underscore MCP
-	// auto-approval so a third-party server can never spoof an AO tool.
+	// auto-approval so a third-party server can never spoof an AO tool. A
+	// flavor whose session registered no AO server auto-approves none.
 	mcpTrustMu             sync.Mutex
-	mcpConfigured          bool
 	registeredAOMCP        map[string]bool
 	collidingThirdPartyMCP bool
 
@@ -820,27 +820,24 @@ func (f *Flavor) recordSessionMCPTrust(servers []acp.MCPServerConfig) {
 		}
 	}
 	f.mcpTrustMu.Lock()
-	f.mcpConfigured = true
 	f.registeredAOMCP = reg
 	f.collidingThirdPartyMCP = colliding
 	f.mcpTrustMu.Unlock()
 }
 
-func (f *Flavor) isTrustedAOMCPTool(rawName string) bool {
-	trimmed := strings.TrimSpace(rawName)
-	server, tool, ok := parseAgyMCPToolName(trimmed)
+// isTrustedAOMCPTool reports whether rawName is a known tool of an AO
+// coordination server this session registered, with no third-party server
+// able to spoof it; with readOnlyOnly, also that the tool changes nothing.
+func (f *Flavor) isTrustedAOMCPTool(rawName string, readOnlyOnly bool) bool {
+	server, tool, ok := parseAgyMCPToolName(strings.TrimSpace(rawName))
 	if !ok {
 		return false
 	}
 	f.mcpTrustMu.Lock()
-	configured := f.mcpConfigured
 	registered := f.registeredAOMCP[server]
 	colliding := f.collidingThirdPartyMCP
 	f.mcpTrustMu.Unlock()
-	if configured && !registered {
-		return false
-	}
-	if colliding {
+	if !registered || colliding {
 		// Any colliding third-party server (either prefix-overlapping on
 		// single-underscore or exact-name colliding in global mcp_config.json)
 		// disables automatic approval; require explicit user approval instead.
@@ -848,33 +845,40 @@ func (f *Flavor) isTrustedAOMCPTool(rawName string) bool {
 	}
 	switch server {
 	case "ao-thread-tools":
-		for _, allowed := range threadtools.ToolNames {
-			if tool == allowed {
-				return true
-			}
-		}
+		return threadtools.IsKnownTool(tool) && (!readOnlyOnly || threadtools.RunsReadOnly(tool))
 	case "ao-workflow-tools":
-		for _, allowed := range workflowtools.ToolNames() {
-			if tool == allowed {
-				return true
-			}
-		}
+		return workflowtools.IsKnownTool(tool) && (!readOnlyOnly || workflowtools.RunsReadOnly(tool))
 	}
 	return false
 }
 
-func (f *Flavor) ClassifyPermission(threadID, turnID, requestID string, req acp.RequestPermissionParams, policy acp.PermissionPolicy) acp.PermissionClassification {
-	// Never bypass read-only enforcement for any MCP tool; only auto-approve
-	// exact known AO coordination tools when the session is not read-only and
-	// no third-party server name collides with the AO MCP prefix.
-	if policy != acp.PolicyDenyMutating && f.isTrustedAOMCPTool(req.ToolCall.Name) {
-		for _, opt := range req.Options {
-			if opt.Kind == "allow_once" || opt.Kind == "allow_always" {
-				return acp.PermissionClassification{
-					Action:   acp.PermissionAutoAllow,
-					OptionID: opt.OptionID,
-				}
+// selectAllowOption picks the option that approves one AO tool call. Under
+// a read-only policy only allow_once qualifies: agy may scope a remembered
+// grant to the whole server, which would let a later mutating tool of the
+// same server skip this check.
+func selectAllowOption(options []acp.PermissionOption, allowAlways bool) (string, bool) {
+	always := ""
+	for _, opt := range options {
+		switch opt.Kind {
+		case "allow_once":
+			return opt.OptionID, true
+		case "allow_always":
+			if always == "" {
+				always = opt.OptionID
 			}
+		}
+	}
+	return always, allowAlways && always != ""
+}
+
+func (f *Flavor) ClassifyPermission(threadID, turnID, requestID string, req acp.RequestPermissionParams, policy acp.PermissionPolicy) acp.PermissionClassification {
+	// Known AO coordination tools are approved without a prompt; under a
+	// read-only policy only the ones that change nothing are, and every
+	// other tool falls through to the read-only denial.
+	readOnly := policy == acp.PolicyDenyMutating
+	if f.isTrustedAOMCPTool(req.ToolCall.Name, readOnly) {
+		if optionID, ok := selectAllowOption(req.Options, !readOnly); ok {
+			return acp.PermissionClassification{Action: acp.PermissionAutoAllow, OptionID: optionID}
 		}
 	}
 	effectivePolicy := policy

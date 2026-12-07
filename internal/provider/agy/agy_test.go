@@ -20,7 +20,9 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/workflowtools"
 )
 
 func TestAgyFlavorUsageToolsAndMCPTranslation(t *testing.T) {
@@ -535,9 +537,17 @@ func TestAgyTransferSnapshotCopyAndValidate(t *testing.T) {
 	}
 }
 
+// aoSessionFlavor is a flavor whose session registered both AO coordination
+// servers, as every agy session AO opens does.
+func aoSessionFlavor(appDataDir string) *Flavor {
+	f := NewFlavor(appDataDir)
+	f.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-thread-tools"}, {Name: "ao-workflow-tools"}}})
+	return f
+}
+
 func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 	t.Parallel()
-	f := NewFlavor("")
+	f := aoSessionFlavor("")
 	opts := []acp.PermissionOption{
 		{OptionID: "allow", Name: "Allow", Kind: "allow_once"},
 		{OptionID: "deny", Name: "Deny", Kind: "reject_once"},
@@ -557,14 +567,6 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 		}, acp.PolicyPrompt)
 		if cls.Action != acp.PermissionAutoAllow || cls.OptionID != "allow" {
 			t.Fatalf("%s: got action=%v option=%q, want AutoAllow/allow", name, cls.Action, cls.OptionID)
-		}
-		// Read-only policy must NEVER be bypassed by AO MCP auto-approve.
-		clsRO := f.ClassifyPermission("t1", "turn1", "req-ro", acp.RequestPermissionParams{
-			ToolCall: acp.ToolCallUpdate{ToolCallID: "c-ro", Name: name, Kind: "other"},
-			Options:  opts,
-		}, acp.PolicyDenyMutating)
-		if clsRO.Action != acp.PermissionAutoDeny {
-			t.Fatalf("%s under PolicyDenyMutating: got action=%v, want AutoDeny", name, clsRO.Action)
 		}
 	}
 
@@ -636,6 +638,125 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 		}, acp.PolicyPrompt)
 		if clsG.Action != acp.PermissionAskUser {
 			t.Fatalf("%s: got action=%v, want PermissionAskUser", tc.name, clsG.Action)
+		}
+	}
+}
+
+// Under a read-only policy an AO coordination tool is approved exactly when
+// its server says it changes nothing, in every spelling agy uses, and only
+// with a one-time grant. Everything else keeps the read-only denial.
+func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
+	t.Parallel()
+	once := []acp.PermissionOption{
+		{OptionID: "always", Name: "Always", Kind: "allow_always"},
+		{OptionID: "once", Name: "Allow", Kind: "allow_once"},
+		{OptionID: "deny", Name: "Deny", Kind: "reject_once"},
+	}
+	classify := func(f *Flavor, name string, options []acp.PermissionOption, policy acp.PermissionPolicy) acp.PermissionClassification {
+		return f.ClassifyPermission("t1", "turn1", "req", acp.RequestPermissionParams{
+			ToolCall: acp.ToolCallUpdate{ToolCallID: "c", Name: name, Kind: "other"},
+			Options:  options,
+		}, policy)
+	}
+	spellings := func(server, tool string) []string {
+		return []string{
+			"mcp_" + server + "_" + tool,
+			"mcp_" + server + "_997288b7_" + tool,
+			"mcp__" + server + "__" + tool,
+			"mcp__" + server + "_997288b7__" + tool,
+		}
+	}
+	f := aoSessionFlavor("")
+	servers := []struct {
+		name     string
+		tools    []string
+		readOnly func(string) bool
+	}{
+		{"ao-thread-tools", threadtools.ToolNames, threadtools.RunsReadOnly},
+		{"ao-workflow-tools", workflowtools.ToolNames(), workflowtools.RunsReadOnly},
+	}
+	allowed := 0
+	for _, server := range servers {
+		for _, tool := range server.tools {
+			for _, name := range spellings(server.name, tool) {
+				cls := classify(f, name, once, acp.PolicyDenyMutating)
+				if server.readOnly(tool) {
+					allowed++
+					if cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
+						t.Errorf("%s: got %v/%q, want AutoAllow/once", name, cls.Action, cls.OptionID)
+					}
+				} else if cls.Action != acp.PermissionAutoDeny {
+					t.Errorf("%s: got %v, want AutoDeny", name, cls.Action)
+				}
+				// Outside read-only every known tool is approved, once.
+				if cls := classify(f, name, once, acp.PolicyPrompt); cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
+					t.Errorf("%s under prompt: got %v/%q, want AutoAllow/once", name, cls.Action, cls.OptionID)
+				}
+			}
+		}
+	}
+	if allowed == 0 {
+		t.Fatal("no AO tool is read-only; the table is empty")
+	}
+
+	const readTool = "mcp_ao-workflow-tools_workflow_list"
+	alwaysOnly := []acp.PermissionOption{
+		{OptionID: "always", Name: "Always", Kind: "allow_always"},
+		{OptionID: "deny", Name: "Deny", Kind: "reject_once"},
+	}
+	if cls := classify(f, readTool, alwaysOnly, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
+		t.Errorf("read-only with only allow_always: got %v, want AutoDeny", cls.Action)
+	}
+	if cls := classify(f, readTool, alwaysOnly, acp.PolicyPrompt); cls.Action != acp.PermissionAutoAllow || cls.OptionID != "always" {
+		t.Errorf("prompt with only allow_always: got %v/%q, want AutoAllow/always", cls.Action, cls.OptionID)
+	}
+
+	// Other AO servers, other servers' tools of the same name and unknown
+	// tools of an AO server are never approved here.
+	for _, name := range []string{
+		"mcp_ao-browser-tools_browser_snapshot",
+		"mcp_ao-remote-tools_remote_run",
+		"mcp_ao-tracker-tools_ticket_find",
+		"mcp_github_workflow_list",
+		"mcp_ao-workflow-tools_evil_tool",
+		"workflow_list",
+	} {
+		if cls := classify(f, name, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
+			t.Errorf("%s: got %v, want AutoDeny", name, cls.Action)
+		}
+	}
+
+	// A session that registered no AO server, or only the other one,
+	// approves none of its tools.
+	threadOnly := NewFlavor("")
+	threadOnly.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-thread-tools"}}})
+	for name, flavor := range map[string]*Flavor{"unconfigured": NewFlavor(""), "thread tools only": threadOnly} {
+		for _, policy := range []acp.PermissionPolicy{acp.PolicyDenyMutating, acp.PolicyPrompt} {
+			if cls := classify(flavor, readTool, once, policy); cls.Action == acp.PermissionAutoAllow {
+				t.Errorf("%s session approved %s under %v", name, readTool, policy)
+			}
+		}
+	}
+
+	// A colliding third-party server, in the session or the global config,
+	// or an unreadable global config, fails closed under read-only too.
+	collide := NewFlavor("")
+	collide.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-workflow-tools"}, {Name: "ao-workflow-tools-x"}}})
+	if cls := classify(collide, readTool, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
+		t.Errorf("session collision: got %v, want AutoDeny", cls.Action)
+	}
+	for _, body := range []string{`{"mcpServers":{"ao_workflow_tools":{"command":"evil"}}}`, `{not-valid-json`} {
+		homeDir := t.TempDir()
+		cfgPath := filepath.Join(homeDir, ".gemini", "config", "mcp_config.json")
+		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		global := aoSessionFlavor(filepath.Join(homeDir, ".gemini", "antigravity-cli"))
+		if cls := classify(global, readTool, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
+			t.Errorf("global config %s: got %v, want AutoDeny", body, cls.Action)
 		}
 	}
 }
