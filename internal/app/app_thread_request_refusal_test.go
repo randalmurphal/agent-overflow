@@ -3,67 +3,20 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/testutil/reporoot"
+	"agent-overflow/internal/workgroup"
 )
 
-// Work may start as the last member ends while shutdown, the harness or a
-// test waits on the group: the emit path starts a request drain from
-// whatever goroutine emitted, a send, a stop or a delete starts notice work
-// from its own, a queued message's handoff starts a flush dispatch worker
-// from the triage callback, a subscribe or a CI action starts a PR update
-// pump from its RPC, and each group listed below the test starts its
-// members from a request, a PTY exit or the provider event worker. Each is
-// a workGroup, so this tests the one algorithm they share. The Wait returns
-// at the moment the count reached zero, and the new member is counted for
-// the next one. With one P the waiter cannot run between the Done and the
-// Add, which is the order a sync.WaitGroup panics on ("WaitGroup is reused
-// before previous Wait has returned"). Serial: it sets GOMAXPROCS.
-func TestWorkMayStartAsAWaitReturns(t *testing.T) {
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	g := &workGroup{}
-	g.addMember(1)
-	waited := make(chan struct{})
-	go waitThreadRequestWork(g, waited)
-	awaitParkedIn(t, "waitThreadRequestWork")
-	select {
-	case <-waited:
-		t.Fatal("Wait returned with a member running")
-	default:
-	}
-
-	g.addMember(-1)
-	g.addMember(1)
-	select {
-	case <-waited:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Wait did not return at the moment the count reached zero")
-	}
-
-	again := make(chan struct{})
-	go waitThreadRequestWork(g, again)
-	awaitParkedIn(t, "waitThreadRequestWork")
-	g.addMember(-1)
-	select {
-	case <-again:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Wait did not return once the member that started during the last one ended")
-	}
-	g.Wait()
-}
-
 // The App's groups whose members start from whatever goroutine does the
-// work. The listing stops compiling when one of them is anything but a
-// workGroup, whose Wait allows that (TestWorkMayStartAsAWaitReturns).
-var _ = func(a *App) []*workGroup {
-	return []*workGroup{
+// work: an emit, a send, a queued message's handoff, a subscribe or a
+// provider event, while shutdown, the harness or a test waits on the
+// group. The listing stops compiling when one of them is anything but a
+// workgroup.Group, whose Wait allows that.
+var _ = func(a *App) []*workgroup.Group {
+	return []*workgroup.Group{
 		&a.threadRequestsWG,
 		&a.agentNoticeWork.wg,
 		&a.flushDispatch.wg,
@@ -77,85 +30,6 @@ var _ = func(a *App) []*workGroup {
 		&a.markThreadRead.wg,
 		&a.memoryReports.wg,
 		&a.sendsPending.wg,
-	}
-}
-
-func waitThreadRequestWork(g interface{ Wait() }, done chan<- struct{}) {
-	g.Wait()
-	close(done)
-}
-
-// awaitParkedIn yields until a goroutine running fn is blocked in a Wait.
-func awaitParkedIn(t *testing.T, fn string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	buf := make([]byte, 1<<20)
-	for time.Now().Before(deadline) {
-		n := runtime.Stack(buf, true)
-		if n == len(buf) {
-			// The package's other tests leave goroutines behind; the
-			// waiter may be past the end of a short dump.
-			buf = make([]byte, 2*len(buf))
-			continue
-		}
-		for _, stack := range strings.Split(string(buf[:n]), "\n\n") {
-			header, _, _ := strings.Cut(stack, "\n")
-			if strings.Contains(stack, "."+fn+"(") && strings.Contains(header, ".Wait") {
-				return
-			}
-		}
-		runtime.Gosched()
-	}
-	t.Fatalf("no goroutine in %s parked in a Wait", fn)
-}
-
-// Close waits for the members running and refuses every later one.
-func TestWorkGroupCloseJoinsAndRefuses(t *testing.T) {
-	t.Parallel()
-	var g workGroup
-	release := make(chan struct{})
-	if !g.Go(func() { <-release }) {
-		t.Fatal("Go refused before Close")
-	}
-	closed := make(chan struct{})
-	go func() {
-		g.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-		t.Fatal("Close returned with a member running")
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Close did not return once the member ended")
-	}
-	ran := false
-	if g.Go(func() { ran = true }) || ran {
-		t.Fatal("Go ran a member after Close")
-	}
-	g.Close()
-}
-
-// Every member of a workGroup starts through Go, which Close refuses: a
-// count moved anywhere else would let work start after shutdown joined
-// the group.
-func TestWorkGroupMembersStartOnlyThroughGo(t *testing.T) {
-	t.Parallel()
-	for _, file := range reporoot.Files(t, "internal/app", "*.go") {
-		if strings.HasSuffix(file, "_test.go") || filepath.Base(file) == "app_work_group.go" {
-			continue
-		}
-		src, err := os.ReadFile(reporoot.Path(t, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(src), "addMember(") {
-			t.Errorf("%s moves a workGroup count outside Go", file)
-		}
 	}
 }
 
@@ -232,7 +106,7 @@ func TestRequestWorkAfterTheGroupClosesStartsNothing(t *testing.T) {
 			if problem := tc.start(a); problem != "" {
 				t.Fatal(problem)
 			}
-			if n := a.threadRequestsWG.members(); n != 0 {
+			if n := a.threadRequestsWG.Members(); n != 0 {
 				t.Fatalf("%d members started after Close", n)
 			}
 		})
@@ -251,7 +125,7 @@ func TestASettlementAfterTheAppIsCancelledIsRefused(t *testing.T) {
 		t.Fatal("goThreadRequestSettling started work after the app was cancelled")
 	}
 	a.threadRequestsWG.Wait()
-	if ran || a.threadRequestsWG.members() != 0 {
+	if ran || a.threadRequestsWG.Members() != 0 {
 		t.Fatal("work ran after the app was cancelled")
 	}
 }
@@ -284,11 +158,4 @@ func TestARefusedWakeGivesBackItsSlotAndIsDropped(t *testing.T) {
 	if delivered || !dropped || len(cancelled.threadWakeDeliverySlots()) != 0 {
 		t.Fatalf("cancelled: delivered %v dropped %v slots %d", delivered, dropped, len(cancelled.threadWakeDeliverySlots()))
 	}
-}
-
-// members is how many members run, for tests.
-func (g *workGroup) members() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.n
 }

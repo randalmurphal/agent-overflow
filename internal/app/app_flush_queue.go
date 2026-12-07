@@ -23,6 +23,7 @@ import (
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/google/uuid"
 )
@@ -855,33 +856,19 @@ func (a *App) closeStoreRestoreGate(ctx context.Context) {
 // joinWorkGroup waits for every admitted member of wg to finish before
 // proceeding, logging if work runs past ctx's deadline (mirroring
 // transport.Server.joinHandlers).
-func (a *App) joinWorkGroup(ctx context.Context, wg *workGroup, label string) {
+func (a *App) joinWorkGroup(ctx context.Context, wg *workgroup.Group, label string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if wg.Idle() {
+	err := wg.WaitContext(ctx)
+	if err == nil {
 		return
 	}
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return
-	case <-ctx.Done():
-	}
-	select {
-	case <-done:
-		return
-	default:
-	}
-	log.Printf("app: shutdown: %s is still running past the drain deadline (%v); waiting for it before closing SQLite", label, context.Cause(ctx))
+	log.Printf("app: shutdown: %s is still running past the drain deadline (%v); waiting for it before closing SQLite", label, err)
 	if hook := a.flushDispatch.testOnJoinActiveStoreWait; hook != nil {
 		hook()
 	}
-	<-done
+	wg.Wait()
 }
 
 // markUserRowConfirmedUnrun persists confirmedUnrun=true on a user_text row so
@@ -937,18 +924,7 @@ func (a *App) waitFlushDispatch(ctx context.Context, timeout time.Duration) erro
 	}
 	drainCtx, cancel := contextWithTimeout(ctx, timeout)
 	defer cancel()
-
-	done := make(chan struct{})
-	go func() {
-		a.flushDispatch.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-drainCtx.Done():
-		return drainCtx.Err()
-	}
+	return a.flushDispatch.wg.WaitContext(drainCtx)
 }
 
 // flushQueuePayload is the local-scope alias for flushqueue.Payload.

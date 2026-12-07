@@ -307,8 +307,8 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.projectIdentityWG.Wait()
 	// The startup probe's retry loop adopts accounts and writes the catalog
 	// record; appCtx is cancelled, so it is waking to exit or finishing one
-	// bounded probe.
-	a.startupProbeWG.Wait()
+	// bounded probe. Close also refuses a probe a late boot step starts.
+	a.startupProbeWG.Close()
 	// The usage poll loops, requested readings and trailing gate runs persist
 	// readings; appCtx is cancelled, so each is exiting or finishing one probe.
 	a.providerLifecycleService().Close()
@@ -415,9 +415,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// while snapshotting active sessions, then close sessions and idle pooled
 	// provider connections.
 	var sessionErrs []error
-	if !a.configReconnectLoops.CloseWithTimeout(sessionShutdownTimeout) {
+	a.configReconnectLoops.Stop()
+	reconnectCtx, cancelReconnect := context.WithTimeout(context.Background(), sessionShutdownTimeout)
+	if a.configReconnectLoops.WaitContext(reconnectCtx) != nil {
 		sessionErrs = append(sessionErrs, fmt.Errorf("config reconnect watchers did not finish within %s", sessionShutdownTimeout))
 	}
+	cancelReconnect()
 	sessions := a.sessionManager().closeAndSnapshot()
 	sessionErrs = append(sessionErrs, closeSessionsParallel(a, sessions, sessionShutdownTimeout)...)
 	if a.sessionRuntime != nil {

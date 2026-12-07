@@ -1048,13 +1048,8 @@ waitForFrame:
 
 	done := make(chan error, 1)
 	go func() { done <- rig.app.Shutdown(context.Background()) }()
-	// Shutdown is at the join once the group refuses new members.
-	checks := &rig.app.serviceUpdate.checks
-	waitUntil(t, serviceUpdateWait, func() bool {
-		checks.mu.Lock()
-		defer checks.mu.Unlock()
-		return checks.closed
-	})
+	// Shutdown is at the join once it waits on the running check.
+	waitUntil(t, serviceUpdateWait, rig.app.serviceUpdate.checks.Waiting)
 	select {
 	case err := <-done:
 		t.Fatalf("Shutdown returned (%v) while the release check was still publishing", err)
@@ -1069,7 +1064,7 @@ waitForFrame:
 	case <-time.After(serviceUpdateWait):
 		t.Fatal("Shutdown never joined the release check loop")
 	}
-	if n := rig.app.serviceUpdate.checks.members(); n != 0 {
+	if n := rig.app.serviceUpdate.checks.Members(); n != 0 {
 		t.Fatalf("%d release check loops outlived Shutdown", n)
 	}
 }
@@ -1097,7 +1092,7 @@ func TestShutdownStopsAPassiveCheckConfiguredBeforeStart(t *testing.T) {
 	case <-time.After(serviceUpdateWait):
 		t.Fatal("Shutdown never returned: the release check loop outlived it")
 	}
-	if n := rig.app.serviceUpdate.checks.members(); n != 0 {
+	if n := rig.app.serviceUpdate.checks.Members(); n != 0 {
 		t.Fatalf("%d release check loops outlived Shutdown", n)
 	}
 }
@@ -1113,7 +1108,7 @@ func TestNoPassiveCheckStartsAfterShutdown(t *testing.T) {
 	ConfigureServiceUpdates(rig.app, ServiceUpdateDeps{
 		Source: rig.source, Layout: rig.layout, Preflight: rig.fakePreflight,
 	})
-	if n := rig.app.serviceUpdate.checks.members(); n != 0 {
+	if n := rig.app.serviceUpdate.checks.Members(); n != 0 {
 		t.Fatalf("%d release check loops started after Shutdown", n)
 	}
 }
@@ -1121,7 +1116,7 @@ func TestNoPassiveCheckStartsAfterShutdown(t *testing.T) {
 // requireCheckLoops waits for the number of running release check loops.
 func (r *serviceUpdateRig) requireCheckLoops(want int) {
 	r.t.Helper()
-	waitUntil(r.t, serviceUpdateWait, func() bool { return r.app.serviceUpdate.checks.members() == want })
+	waitUntil(r.t, serviceUpdateWait, func() bool { return r.app.serviceUpdate.checks.Members() == want })
 }
 
 // A configuration replaces the one before it: taking the source away ends

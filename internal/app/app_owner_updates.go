@@ -13,12 +13,13 @@ import (
 	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 // Owner updates supervise one reconciled peer session per paired computer with work.
 // A failed session retains every token it has yet to apply.
 type ownerUpdates struct {
-	workers workGroup
+	workers workgroup.Group
 	mu      sync.Mutex
 	peers   map[string]*ownerPeer
 }

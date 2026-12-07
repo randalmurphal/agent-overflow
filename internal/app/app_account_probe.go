@@ -32,35 +32,29 @@ type ProviderAccountEvent struct {
 // (provider:status carries the binary-level diagnostic), don't block
 // app startup.
 //
-// Called by the boot's unattended work, on the boot's own goroutine, so
-// its startupProbeWG.Add happens before Shutdown's Wait: the probes spawn
-// short-lived subprocesses (5–8s each) on their own goroutines, which
-// nothing but Shutdown waits for.
+// The probes spawn short-lived subprocesses (5–8s each) on goroutines
+// startupProbeWG joins at shutdown.
 func (a *App) probeStartupAccountInfo() {
 	if a.settings == nil {
 		return
 	}
 
-	a.startupProbeWG.Add(3)
-	go func() {
-		defer a.startupProbeWG.Done()
+	a.startupProbeWG.Go(func() {
 		if a.retryClaudeStartupProbe(a.lifeCtx()) {
 			a.providerLifecycleService().RequestClaudeUsage()
 		}
-	}()
-	go func() {
-		defer a.startupProbeWG.Done()
+	})
+	a.startupProbeWG.Go(func() {
 		_, _ = a.providerDiscoveryService().ProbeCodexAccount()
-	}()
-	go func() {
-		defer a.startupProbeWG.Done()
+	})
+	a.startupProbeWG.Go(func() {
 		lookPath := a.resolveLookPath()
 		if binary := a.providerBinaryPath(string(provider.Agy)); binary != "" && lookPath(binary) == nil {
 			if _, err := a.providerDiscoveryService().ProbeAgyAccount(); err == nil {
 				a.providerLifecycleService().RequestAgyUsage()
 			}
 		}
-	}()
+	})
 }
 
 // claudeStartupProbeBackoff is the wait before each retry of a failed

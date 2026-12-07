@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 // The record store keeps what each git-backed review diff open pinned, so
@@ -102,7 +103,7 @@ type reviewDiffRecords struct {
 	// shutdown or the harness reset waits on them; shutdown joins them. It
 	// is never closed (closed refuses the records), so Go always starts its
 	// member.
-	pins workGroup
+	pins workgroup.Group
 	// closed refuses new records once shutdown has removed them all
 	// (close).
 	closed bool

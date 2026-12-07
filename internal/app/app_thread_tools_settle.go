@@ -713,7 +713,18 @@ func (a *App) goThreadRequestSettling(fn func()) bool {
 	if a.lifeCtx().Err() != nil {
 		return false
 	}
-	return a.threadRequestsWG.GoCounted(&a.threadRequestSettling, fn)
+	leave, ok := a.threadRequestSettling.Enter()
+	if !ok {
+		return false
+	}
+	if !a.threadRequestsWG.Go(func() {
+		defer leave()
+		fn()
+	}) {
+		leave()
+		return false
+	}
+	return true
 }
 
 // settleThreadReceipt writes one settlement on the destination row and hands

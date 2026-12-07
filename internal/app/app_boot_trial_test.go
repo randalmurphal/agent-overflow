@@ -228,13 +228,13 @@ func TestShutdownJoinsTheLoopsTheUnattendedWorkLeavesRunning(t *testing.T) {
 	if err := a.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if got := a.unattendedLoops.members(); got != 5 {
+	if got := a.unattendedLoops.Members(); got != 5 {
 		t.Errorf("unattended loops after the boot = %d, want 5", got)
 	}
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
-	if got := a.unattendedLoops.members(); got != 0 {
+	if got := a.unattendedLoops.Members(); got != 0 {
 		t.Errorf("unattended loops after Shutdown = %d, want 0", got)
 	}
 }
