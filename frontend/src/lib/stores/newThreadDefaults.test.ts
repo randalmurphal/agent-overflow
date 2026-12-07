@@ -1,11 +1,12 @@
 import { errString } from '../utils/errors';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import { registerPaneForTest, resetPanesForTest } from './panes.svelte';
 import {
   applyInitialDraftDefaults,
   applyNewThreadDefaults,
   getNewThreadDefaultsTrackedProjectOpsForTest,
+  pendingDraftDefaultsForMaterialize,
   updatePlaceholderDefaults,
 } from './newThreadDefaults';
 import { applyTransportGap } from './eventsTransportGap';
@@ -920,5 +921,32 @@ describe('applyInitialDraftDefaults baseline check', () => {
     await flushMicrotasks();
     expect(pane.thread?.model).toBe('gpt-5-codex');
     expect(pane.thread?.runtimeMode).toBe('full-access');
+  });
+});
+
+describe('the store between tests', () => {
+  let released = false;
+  // Runs after the reset that follows the test.
+  afterAll(async () => {
+    await flushMicrotasks();
+    expect(released).toBe(true);
+    expect(getNewThreadDefaultsTrackedProjectOpsForTest()).toBe(0);
+  });
+
+  // No pane owns the waiting draft, so closing the test's panes, which
+  // cancels their own drafts' waits, cannot release it.
+  it('leaves a materialization waiting on an unanswered picker write at the end of the test', async () => {
+    const proj = registerProject('reset-wait');
+    const write = deferred();
+    setBindingMock('UpdateNewThreadDefaults', () => write.promise);
+    const pane = placeholderPane('reset-wait', proj.id);
+    void updatePlaceholderDefaults(pane, { model: 'picked' });
+    await flushMicrotasks();
+
+    const wait = pendingDraftDefaultsForMaterialize('draft-without-pane', proj.id);
+    expect(wait).not.toBeNull();
+    void wait?.then(() => { released = true; });
+    await flushMicrotasks();
+    expect(released).toBe(false);
   });
 });
