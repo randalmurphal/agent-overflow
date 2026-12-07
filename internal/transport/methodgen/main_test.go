@@ -572,3 +572,80 @@ func (a *App) Threaded(threadID string) {}
 		})
 	}
 }
+
+// TestScanReceivers_ReadsTheLeadingContext resolves the name each file
+// imports package context by, and counts only a first parameter.
+func TestScanReceivers_ReadsTheLeadingContext(t *testing.T) {
+	specs := []receiverSpec{{Dir: "testdata/ctxless", Receiver: "Eta", Package: "main"}}
+	entries, err := scanReceivers(".", specs, nil, fixtureScopes, fixtureRoutes)
+	if err != nil {
+		t.Fatalf("scanReceivers: %v", err)
+	}
+	got := map[string]bool{}
+	for _, e := range entries {
+		got[e.Name] = e.TakesContext
+	}
+	want := map[string]bool{"Leading": true, "Aliased": true, "Trailing": false, "Bare": false, "Impostor": false}
+	if len(got) != len(want) {
+		t.Fatalf("scanned %v, want %v", got, want)
+	}
+	for name, takes := range want {
+		if got[name] != takes {
+			t.Errorf("%s: TakesContext = %v, want %v", name, got[name], takes)
+		}
+	}
+}
+
+func TestCheckLeadingContext(t *testing.T) {
+	entries := []MethodEntry{{Name: "WithCtx", TakesContext: true}, {Name: "Legacy"}, {Name: "Fresh"}}
+	for _, tc := range []struct {
+		name   string
+		legacy []string
+		want   []string // substrings of the error, or none for a pass
+	}{
+		{"legacy listed, new method takes ctx", []string{"Fresh", "Legacy"}, nil},
+		{"new method without ctx", nil, []string{"2 bound method(s) take no leading ctx context.Context: Fresh, Legacy"}},
+		{"listed method gained ctx", []string{"Fresh", "Legacy", "WithCtx"}, []string{"WithCtx takes a leading context; remove it"}},
+		{"listed name is gone", []string{"Fresh", "Gone", "Legacy"}, []string{"Gone is no bound method; remove it"}},
+		{"listed twice", []string{"Fresh", "Legacy", "Legacy"}, []string{"Legacy is listed twice"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkLeadingContext(entries, tc.legacy)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Fatalf("checkLeadingContext = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("checkLeadingContext = nil, want %q", tc.want)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("checkLeadingContext = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestLegacyCtxlessMethodsAreInTheManifest keeps edits to the legacy list
+// in the freshness gate's cache key.
+func TestLegacyCtxlessMethodsAreInTheManifest(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	manifest := filepath.Join(t.TempDir(), "inputs.txt")
+	if err := writeInputManifest(root, receiverSpecs, manifest); err != nil {
+		t.Fatalf("writeInputManifest: %v", err)
+	}
+	listing, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := legacyCtxlessPath(root)
+	if _, err := os.Stat(want); err != nil {
+		t.Fatalf("legacyCtxlessPath names no file: %v", err)
+	}
+	if !strings.Contains(string(listing), want+"\n") {
+		t.Fatalf("the input manifest omits %s:\n%s", want, listing)
+	}
+}

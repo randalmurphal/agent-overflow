@@ -62,6 +62,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -354,6 +355,9 @@ type MethodEntry struct {
 	// family for client-side routing (ROUTE_BY_ID_FAMILY in methodRoutes.ts).
 	Family      string
 	FamilyField string
+	// TakesContext reports a leading context.Context parameter. It is not
+	// rendered: checkLeadingContext reads it.
+	TakesContext bool
 }
 
 // defaultBudget is how long a method that declares no //ao:budget may run
@@ -396,6 +400,11 @@ func main() {
 
 	entries, err := scanReceivers(root, receiverSpecs, skip, scopes, routes)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "methodgen: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := checkLeadingContext(entries, legacyCtxlessMethods); err != nil {
 		fmt.Fprintf(os.Stderr, "methodgen: %v\n", err)
 		os.Exit(1)
 	}
@@ -463,7 +472,7 @@ func main() {
 // a full six-gate run (2026-08-30). The gate reads this manifest's files
 // so the cache key covers what the generator actually parsed.
 func writeInputManifest(root string, specs []receiverSpec, target string) error {
-	paths := []string{internalMethodsPath(root), scopesPath(root), routesPath(root)}
+	paths := []string{internalMethodsPath(root), scopesPath(root), routesPath(root), legacyCtxlessPath(root)}
 	for _, spec := range specs {
 		// The DIRECTORY as well as its files. Go's cache hashes a file by
 		// content but a directory by its entry list, and only the second
@@ -548,6 +557,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 			if strings.HasSuffix(file.Name.Name, "_test") {
 				continue
 			}
+			contextName := contextImportName(file)
 
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
@@ -620,6 +630,8 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					Budget:      ann.budget,
 					Family:      family,
 					FamilyField: familyField,
+
+					TakesContext: takesLeadingContext(fn.Type.Params, contextName),
 				})
 			}
 		}
@@ -747,6 +759,83 @@ func isContextType(expr ast.Expr) bool {
 	}
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "context"
+}
+
+// contextImportName is the name file refers to package context by, or ""
+// when file does not import it by a usable name.
+func contextImportName(file *ast.File) string {
+	for _, spec := range file.Imports {
+		if path, _ := strconv.Unquote(spec.Path.Value); path != "context" {
+			continue
+		}
+		if spec.Name == nil {
+			return "context"
+		}
+		if spec.Name.Name == "_" || spec.Name.Name == "." {
+			return ""
+		}
+		return spec.Name.Name
+	}
+	return ""
+}
+
+// takesLeadingContext reports whether the first parameter is
+// <contextName>.Context.
+func takesLeadingContext(params *ast.FieldList, contextName string) bool {
+	if contextName == "" || params == nil || len(params.List) == 0 {
+		return false
+	}
+	sel, ok := params.List[0].Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Context" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == contextName
+}
+
+// checkLeadingContext requires every bound method to take a leading
+// context.Context, except the names in legacy, which predate the rule.
+// legacy only shrinks: a listed method that now takes a context, or a
+// listed name no bound method has, fails until it is removed.
+func checkLeadingContext(entries []MethodEntry, legacy []string) error {
+	listed := make(map[string]bool, len(legacy))
+	var problems []string
+	for _, name := range legacy {
+		if listed[name] {
+			problems = append(problems, fmt.Sprintf("%s is listed twice in legacyCtxlessMethods", name))
+		}
+		listed[name] = true
+	}
+	var missing []string
+	bound := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		bound[entry.Name] = true
+		switch {
+		case !entry.TakesContext && !listed[entry.Name]:
+			missing = append(missing, entry.Name)
+		case entry.TakesContext && listed[entry.Name]:
+			problems = append(problems, fmt.Sprintf("%s takes a leading context; remove it from legacyCtxlessMethods", entry.Name))
+		}
+	}
+	for _, name := range legacy {
+		if !bound[name] {
+			problems = append(problems, fmt.Sprintf("%s is no bound method; remove it from legacyCtxlessMethods", name))
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		problems = append(problems, fmt.Sprintf("%d bound method(s) take no leading ctx context.Context: %s\n"+
+			"Add `ctx context.Context` as the first parameter; generated TypeScript strips it. "+
+			"It carries the caller's identity and ends at server shutdown, not at the caller's "+
+			"disconnect (internal/transport/callcontext.go). Work that outlives the call derives "+
+			"from the App lifetime (lifeCtx) instead",
+			len(missing), strings.Join(missing, ", ")))
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return errors.New(strings.Join(problems, "\n"))
+	}
+	return nil
 }
 
 // methodAnnotations reads the //ao: directives out of one method's doc
