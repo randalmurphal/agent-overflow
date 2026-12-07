@@ -679,14 +679,11 @@ function codeFence(text: string): string {
 }
 
 const store = createStore();
-// Each companion pane's review state. A reset disposes every live state
-// (backend diff handles, PR subscriptions); the map is emptied first so a
-// state's dispose finds no sibling sharing its row and evicts its spans.
+// Each companion pane's review state. A reset disposes every live state:
+// they hold backend diff handles and PR subscriptions.
 const statesBySourcePane = store.collection(new Map<string, ReviewPaneState>());
 store.onReset(() => {
-  const live = [...statesBySourcePane.values()];
-  statesBySourcePane.clear();
-  for (const state of live) state.dispose();
+  for (const state of statesBySourcePane.values()) state.dispose();
 });
 // The PR a pane in pr scope holds after the forge stops listing it, by
 // thread row. A merge from the companion pane moves the thread to Base
@@ -2211,10 +2208,10 @@ export function createReviewPaneState(
         try {
           const read = await refreshPRDiffReviewComments(pinnedDrafts, scope, nextSourceKey);
           pruneDraftEdits(nextSourceKey, read);
-          if (seq !== loadSeq) return;
+          if (seq !== loadSeq || disposed) return;
           error = null;
         } catch (err) {
-          if (seq !== loadSeq) return;
+          if (seq !== loadSeq || disposed) return;
           error = userFacingError(err);
         }
         return;
@@ -2231,11 +2228,11 @@ export function createReviewPaneState(
       }
       try {
         pruneDraftEdits(nextSourceKey, await refreshDiffReviewComments(threadId, scope, nextSourceKey));
-        if (seq !== loadSeq) return;
+        if (seq !== loadSeq || disposed) return;
         setActiveDiffReviewSource(threadId, scope, nextSourceKey);
         error = null;
       } catch (err) {
-        if (seq !== loadSeq) return;
+        if (seq !== loadSeq || disposed) return;
         error = userFacingError(err);
       }
     } catch (err) {

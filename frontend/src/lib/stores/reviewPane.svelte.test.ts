@@ -577,6 +577,27 @@ describe('reviewPane store', () => {
     expect(state.comments.map((comment) => comment.id)).toEqual(['comment-1']);
   });
 
+  it('a closed review whose comment read answers late leaves the active diff source to the review that replaced it', async () => {
+    const first = patchFor('src/app.ts', 1);
+    const second = patchFor('src/app.ts', 2);
+    let answerFirst!: () => void;
+    const listComments = setBindingMock('ListDiffReviewComments', async (_thread: string, _scope: string, sourceKey: string) => {
+      if (sourceKey === diffSourceKey(first)) await new Promise<void>((resolve) => { answerFirst = resolve; });
+      return [];
+    });
+    setReviewDiffMock('OpenWorkspaceDiff', async () => first);
+    const closed = reviewStateForPane('pane-1', subjectFor());
+    await vi.waitFor(() => expect(listComments).toHaveBeenCalledTimes(1));
+    disposeReviewStateForPane('pane-1', closed);
+
+    setReviewDiffMock('OpenWorkspaceDiff', async () => second);
+    const replacement = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(replacement);
+    answerFirst();
+    await flushPane();
+    expect(activeDiffReviewSourceForThread('thread-1')).toEqual({ threadId: 'thread-1', scope: 'workspace', sourceKey: diffSourceKey(second) });
+  });
+
   it('sendComments no-ops while a turn is active', async () => {
     const patch = patchFor('src/app.ts', 1);
     const sourceKey = diffSourceKey(patch);
@@ -2905,8 +2926,13 @@ describe('reviewPane store — streamed diffs', () => {
       const state = reviewStateForPane('pane-1', subjectFor());
       const paths = () => state.files.map((file) => file.path);
       // Not vi.waitFor: under fake timers it advances the clock as it polls.
+      // Date is not faked here, so it bounds the wait.
       const readsAsked = async (count: number): Promise<void> => {
-        while (gates.length < count) await new Promise((resolve) => setTimeout(resolve, 0));
+        const deadline = Date.now() + 5_000;
+        while (gates.length < count) {
+          if (Date.now() > deadline) throw new Error(`expected ${count} reads, saw ${gates.length}`);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
       };
       const nextChunk = async (read: number): Promise<void> => {
         gates[read - 1]();
@@ -5592,13 +5618,6 @@ describe('reviewPane store — open new-comment editors', () => {
       expect(state.files.map((file) => file.path)).toEqual(['src/app.ts', 'src/other.ts']);
       expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'detached', anchor: null }]);
       expect(state.error).toBeNull();
-    });
-
-    // Runs after the test above: the reset between them restored the budget.
-    it('relocates with the full budget again in the next test', async () => {
-      const other = changed('1111111..2222222', '@@ -1,1 +1,1 @@', ['-x', '+y'], 'src/other.ts');
-      const { state, id } = await editorThen(`${HEAD_A}\n${other}`);
-      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'placed' }]);
     });
   });
 

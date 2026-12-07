@@ -1,11 +1,11 @@
 // The review store's companion-closed and thread-removed observers attach
 // on its first state and detach with the store's reset, so tests do not
-// stack them and every test's first state attaches them again.
+// stack them and the next first state attaches them again.
 
-import { expect, it, vi } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import type { Thread } from '../types/models';
 import { companionSubjectKey } from './companionSubject';
-import { reviewStateForPane, type ReviewSubject } from './reviewPane.svelte';
+import { disposeReviewStateForPane, reviewStateForPane, type ReviewSubject } from './reviewPane.svelte';
 
 const live = vi.hoisted(() => ({ companionClosed: 0, threadRemoved: 0 }));
 
@@ -36,16 +36,17 @@ function subject(): ReviewSubject {
   return { identity: companionSubjectKey({ thread, workspace }), threadId: thread.id, rowId: thread.id, workspace };
 }
 
-// The tests run in order: each reads what the reset after the one before it did.
-it('attaches each observer once, on the first state', () => {
+// Runs after the reset that follows the test.
+afterAll(() => {
+  expect(live).toEqual({ companionClosed: 0, threadRemoved: 0 });
+  const state = reviewStateForPane('pane-1', subject(), { deferInitialLoad: true });
+  expect(live).toEqual({ companionClosed: 1, threadRemoved: 1 });
+  disposeReviewStateForPane('pane-1', state);
+});
+
+it('attaches each observer once on the first state, and the reset detaches them', () => {
   expect(live).toEqual({ companionClosed: 0, threadRemoved: 0 });
   reviewStateForPane('pane-1', subject(), { deferInitialLoad: true });
   reviewStateForPane('pane-2', subject(), { deferInitialLoad: true });
-  expect(live).toEqual({ companionClosed: 1, threadRemoved: 1 });
-});
-
-it('detaches them at the reset and attaches them again on the next first state', () => {
-  expect(live).toEqual({ companionClosed: 0, threadRemoved: 0 });
-  reviewStateForPane('pane-1', subject(), { deferInitialLoad: true });
   expect(live).toEqual({ companionClosed: 1, threadRemoved: 1 });
 });
