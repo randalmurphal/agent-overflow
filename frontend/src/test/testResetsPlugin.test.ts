@@ -149,6 +149,26 @@ describe('store registration', () => {
       'export const later = () => createClock(createStore());',
       'export class Holder { store = createStore(); }',
     ].join('\n'))).not.toThrow();
+    // A static field or block runs as the class loads.
+    for (const body of ['export class Holder { static store = createStore(); }', 'export class Holder { static { createStore(); } }']) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(`${STORE} calls createStore() at module load`);
+    }
+  });
+
+  it('refuses a store lifetime used at module load, and allows it on use', () => {
+    const imports = "import { createStore } from '../utils/store.svelte';\nconst store = createStore();\n";
+    for (const body of [
+      "store.lifetime.listen(window, 'resize', () => {});\nexport function read() {}",
+      'export const signal = store.lifetime.signal;',
+      'export class Clock { static stop = store.lifetime.interval(() => {}, 1000); }',
+    ]) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(`${STORE} uses a store's lifetime at module load`);
+    }
+    expect(() => calledByName(STORE, imports + [
+      "export function arm() { store.lifetime.listen(window, 'resize', () => {}); }",
+      'export const life = store.lifetime;',
+      'export class Clock { stop = store.lifetime.interval(() => {}, 1000); }',
+    ].join('\n'))).not.toThrow();
   });
 
   it('counts a default export as an owner, and refuses a store module that exports nothing of its own', () => {

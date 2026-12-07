@@ -13,6 +13,10 @@
 // needs no `reset...ForTest` export. A factory taking a store
 // (`createX(store)`) lets a unit test build an isolated instance on
 // `testStore()` (src/test/helpers/testStore.ts).
+//
+// A reset releases what `store.lifetime` holds, and module code never runs
+// again, so acquire on it on first use or in a startup function, never at
+// module load; wiring that lasts the page stays off the store's lifetime.
 
 import { createLifetime, type Lifetime } from './lifetime';
 

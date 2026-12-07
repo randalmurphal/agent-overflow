@@ -88,14 +88,16 @@ function callsCreateStore(init: Node | null | undefined, factories: Set<string>,
   return object.type === 'Identifier' && namespaces.has(object.name as string) && property.name === 'createStore';
 }
 
-// Nodes whose bodies run later than module load.
-const DEFERRED = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassBody']);
+// Nodes that run later than module load: function bodies and a class's
+// instance fields. Static fields and static blocks run as the class loads.
+const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+const deferred = (node: Node): boolean => FUNCTIONS.has(node.type) || (node.type === 'PropertyDefinition' && node.static !== true);
 
 /** The nodes of `node` that run at module load and satisfy `match`. */
 function atModuleLoad(node: unknown, match: (node: Node) => boolean, out: Node[] = []): Node[] {
   if (Array.isArray(node)) {
     for (const child of node) atModuleLoad(child, match, out);
-  } else if (node !== null && typeof node === 'object' && typeof (node as Node).type === 'string' && !DEFERRED.has((node as Node).type)) {
+  } else if (node !== null && typeof node === 'object' && typeof (node as Node).type === 'string' && !deferred(node as Node)) {
     if (match(node as Node)) out.push(node as Node);
     for (const value of Object.values(node)) if (value !== null && typeof value === 'object') atModuleLoad(value, match, out);
   }
@@ -191,6 +193,16 @@ export function calledByName(key: string, code: string): CalledByName {
     if (unbound.length > 0) {
       throw new Error(`${key} calls createStore() at module load other than as \`const store = createStore()\`; bind the store alone that way (passing \`store\` on to a factory) so the test transform resets it between tests`);
     }
+  }
+  const storeLifetime = (node: Node): boolean => {
+    if (node.type !== 'MemberExpression') return false;
+    const owner = node.object as Node;
+    if (owner.type !== 'MemberExpression' || owner.computed || (owner.property as Node).name !== 'lifetime') return false;
+    const store = owner.object as Node;
+    return store.type === 'Identifier' && storeBindings.includes(store.name as string);
+  };
+  if (atModuleLoad(program.body, storeLifetime).length > 0) {
+    throw new Error(`${key} uses a store's lifetime at module load; the first reset releases what it holds and module code never runs again. Acquire on first use or in a startup function, and keep permanent load-time wiring off store.lifetime`);
   }
   for (const name of named ?? []) {
     if (!exported.has(name) && !storeBindings.includes(name)) throw new Error(`testResets.ts names ${name} in ${key}, which does not export it`);
