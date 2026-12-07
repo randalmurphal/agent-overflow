@@ -6,6 +6,7 @@ import { getBindingMock, setBindingMock } from './mocks/bindings-app';
 // The tests run in order: the second reads what the first left.
 let cell: Cell<number> | undefined;
 let mockAtReset: boolean | null = null;
+let resets = 0;
 
 it('a test changes a test store whose cleanup reads a binding mock', () => {
   const store = testStore();
@@ -15,9 +16,16 @@ it('a test changes a test store whose cleanup reads a binding mock', () => {
   store.lifetime.add(() => {
     mockAtReset = getBindingMock('GetVersion') === mock;
   });
+  store.onReset(() => {
+    resets += 1;
+  });
 });
 
 it('resets the store after the test, while the test\'s binding mocks were still installed', () => {
   expect(cell!.current).toBe(0);
   expect(mockAtReset).toBe(true);
+});
+
+it('resets a store once, after the test that made it, and not after later tests', () => {
+  expect(resets).toBe(1);
 });
