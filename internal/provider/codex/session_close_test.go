@@ -2,11 +2,11 @@ package codex
 
 import (
 	"reflect"
-	"runtime"
 	"testing"
 	"time"
 	"unsafe"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workgroup"
 )
 
@@ -282,14 +282,10 @@ func TestCloseStopsAndJoinsItsBackgroundWork(t *testing.T) {
 			if !ok {
 				t.Fatal("the group refused work before Close")
 			}
+			t.Cleanup(leave)
 			closed := make(chan error, 1)
 			go func() { closed <- s.Close() }()
-			for deadline := time.Now().Add(5 * time.Second); !g.Waiting(); runtime.Gosched() {
-				if time.Now().After(deadline) {
-					leave()
-					t.Fatal("Close never waited for the running work")
-				}
-			}
+			waitfor.Until(t, "Close to wait for the running work", g.Waiting)
 			if g.Go(func() {}) {
 				t.Error("work started while Close waited")
 			}
