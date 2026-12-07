@@ -20,7 +20,7 @@ import { noteProject, noteThread } from '../transport/entityIndex';
 import { __attachBackendForTest, detachBackend, takePinnedBackend } from '../transport/backends';
 import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
-import { setBindingMock } from '../../test/mocks/bindings-app';
+import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { applyTransportGap } from './eventsTransportGap';
 
@@ -769,7 +769,10 @@ describe('gitStatusStore — test-seam hygiene', () => {
   });
 
   // The two tests below run in order: the first leaks a live attachment,
-  // the second sees what the between-test reset left of it.
+  // the second sees what the between-test reset left of it. The first ends
+  // with its connection down, so the next test's connected pin is an edge
+  // that would re-source an attachment the reset had not dropped, with no
+  // subscribe mock to answer it.
   it('leaks a live attachment into the reset after it', async () => {
     buildPane();
     installSubscribeMock(status());
@@ -777,9 +780,13 @@ describe('gitStatusStore — test-seam hygiene', () => {
     await flush();
     expect(gitStatusKeys()).toEqual([WORKSPACE]);
     expect(peekGitStatus(WORKSPACE)).not.toBeNull();
+    __setTransportStatusForTest({ status: 'reconnecting', nextAttemptAt: null });
   });
 
   it('starts with no key after a test leaked one', () => {
+    // Dropped while the mocks were still installed: the next test's pin
+    // re-sourced nothing.
+    expect(getBindingMock('GitStatusSubscribe')).not.toHaveBeenCalled();
     expect(gitStatusKeys()).toEqual([]);
     expect(peekGitStatus(WORKSPACE)).toBeNull();
   });

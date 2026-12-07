@@ -90,7 +90,7 @@ export const POSTURE: readonly Step[] = [
   step('src/lib/stores/versionMismatch.ts', 'installVersionMismatchWording'),
   // Git status re-sources whatever is attached when the transport pin
   // above lands, so its reset follows the pin.
-  step('src/lib/stores/gitStatusStore.svelte.ts', '__resetGitStatusStoreForTest'),
+  step('src/lib/stores/gitStatusStore.svelte.ts', 'store'),
 ];
 
 /** Run first after every test, in this order. */
@@ -115,6 +115,10 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   step('src/lib/stores/reviewPanePinned.svelte.ts', 'store'),
   step('src/lib/stores/pullsPage.svelte.ts', '__resetPullsPageForTest'),
   step('src/lib/stores/pipelinesPage.svelte.ts', '__resetPipelinesPageForTest'),
+  // Git status entries hold subscriptions and the `git:status` listener:
+  // drop them while the mocks are still installed. Naming the store in
+  // POSTURE takes it out of the resets after the test, so it is named here.
+  step('src/lib/stores/gitStatusStore.svelte.ts', 'store'),
   step('src/test/helpers/backends.ts', 'resetStagedBackends'),
   step('src/test/mocks/wailsio-runtime.ts', 'resetWailsMocks'),
   step('src/test/mocks/bindings-app.ts', 'resetBindingMocks'),
@@ -134,6 +138,7 @@ export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
   'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
   'src/lib/stores/watchedThreads.ts#resetWatchedThreadSourcesForTest': 'drops the watch sources other modules register when they load, which they do not register again',
   'src/lib/transport/clientPurge.ts#__resetClientPurgeForTest': 'drops the purge steps other modules register when they load, which they do not register again',
+  'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
   'src/lib/transport/backendClock.ts#resetBackendClocksForTest': 'drops the clock each backend entry registers when it is made; the home entry outlives the between-test steps and does not register again',
 };
 
