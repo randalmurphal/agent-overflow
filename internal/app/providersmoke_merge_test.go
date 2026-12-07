@@ -146,7 +146,7 @@ func TestProviderSmokeClaudeCrossDrainMergeFold(t *testing.T) {
 	if len(prompts) != 2 || prompts[0].uuid != firstUUID || prompts[1].uuid != survivorUUID {
 		t.Fatalf("transcript prompt entries = %+v, want exactly [%s %s]", prompts, firstUUID, survivorUUID)
 	}
-	if got := prompts[1].texts; len(got) != 2 || got[0] != textA || got[1] != textB {
+	if got := prompts[1].texts; len(got) != 2 || strings.TrimRight(got[0], "\n") != textA || strings.TrimRight(got[1], "\n") != textB {
 		t.Fatalf("merged transcript entry blocks = %q, want [A B]", got)
 	}
 	t.Log("cross-drain merge: AO folded two rows into the survivor and the transcript holds one entry under its uuid")
@@ -170,7 +170,8 @@ func TestProviderSmokeClaudeCrossDrainMergeFold(t *testing.T) {
 	}
 	for _, entry := range prompts {
 		for _, text := range entry.texts {
-			if text == textA || text == textB {
+			trimmed := strings.TrimRight(text, "\n")
+			if trimmed == textA || trimmed == textB {
 				t.Fatalf("merged content survived the cut: %+v", prompts)
 			}
 		}

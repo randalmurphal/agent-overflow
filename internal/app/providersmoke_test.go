@@ -134,8 +134,8 @@ func probeAgyAccount(a *App) (provider.AccountInfo, error) {
 	return a.providerDiscoveryService().ProbeAgyAccount()
 }
 
-func TestProviderSmokeCodex(t *testing.T) {
-	runProviderSmoke(t, providerSmokeCase{
+func providerSmokeCodexCase() providerSmokeCase {
+	return providerSmokeCase{
 		providerName: string(provider.Codex),
 		// Codex's own catalog describes gpt-6-luna as the fast, affordable
 		// model and carries no upgrade pointer for it.
@@ -143,7 +143,11 @@ func TestProviderSmokeCodex(t *testing.T) {
 		installHint:  "install the Codex CLI (https://github.com/openai/codex#installation) and put `codex` on PATH",
 		loginHint:    "run `codex login`",
 		probeAccount: probeCodexAccount,
-	})
+	}
+}
+
+func TestProviderSmokeCodex(t *testing.T) {
+	runProviderSmoke(t, providerSmokeCodexCase())
 }
 
 func TestProviderSmokeAgy(t *testing.T) {

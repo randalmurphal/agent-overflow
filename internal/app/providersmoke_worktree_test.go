@@ -45,10 +45,13 @@ const providerSmokeWorktreeBudget = 5 * time.Minute
 
 func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 	smoke := providerSmokeClaudeCase()
+	siblingSmoke := providerSmokeCodexCase()
 	app, _ := setupE2EApp(t)
 	app.textGenerationExecutor = kerneltest.StubTextGenerationExecutor()
 	binary := preflightProviderBinary(t, app, smoke)
 	preflightProviderAuth(t, app, smoke, binary)
+	siblingBinary := preflightProviderBinary(t, app, siblingSmoke)
+	preflightProviderAuth(t, app, siblingSmoke, siblingBinary)
 
 	workspace := testutil.InitGitRepo(t)
 	project, err := app.ensureProjectForWorkspace(workspace)
@@ -122,6 +125,12 @@ func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 				return row
 			}
 			if time.Now().After(deadline) {
+				if items, listErr := app.store.ListItems(thread.ID); listErr == nil {
+					for _, item := range items {
+						t.Logf("DIAGNOSTICS item: id=%s turn=%d idx=%d kind=%s status=%s summary=%s meta=%s",
+							item.ID, item.TurnIndex, item.ItemIndex, item.Kind, item.Status, item.Summary, item.Meta)
+					}
+				}
 				t.Fatalf("WORKTREE FOLLOW FAILED: %s; row workspace=%q worktree=%q branch=%q",
 					what, row.WorkspacePath, row.WorktreePath, row.Branch)
 			}
@@ -155,14 +164,15 @@ func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 	}
 
 	// A second thread on the same worktree, with a live session there.
-	sibling := e2eThread(uuid.NewString(), smoke.providerName, worktreePath)
+	// Uses Codex because Claude Code 2.1.336+ refuses `ExitWorktree remove`
+	// whenever another live Claude Code process occupies the worktree.
+	sibling := e2eThread(uuid.NewString(), siblingSmoke.providerName, worktreePath)
 	sibling.Title = "Agent Overflow worktree follow smoke sibling"
 	sibling.ProjectID = project.ID
-	sibling.Model = smoke.model
+	sibling.Model = siblingSmoke.model
 	sibling.WorktreePath = worktreePath
 	sibling.Branch = entered.Branch
 	sibling.RuntimeMode = string(provider.RuntimeReadOnly)
-	sibling.ContextWindow = 200000
 	if err := app.store.CreateThread(sibling); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +181,7 @@ func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		} else if row.SessionRef != "" {
-			cleanup.trackSession(row.SessionRef)
+			t.Logf("native %s smoke sibling session: %s", siblingSmoke.providerName, row.SessionRef)
 		}
 		if err := app.StopSession(sibling.ID); err != nil {
 			t.Errorf("stop sibling session: %v", err)

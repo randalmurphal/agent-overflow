@@ -121,6 +121,28 @@ func TestBlockDigestSeparatesBlockKindsAndImagePayloads(t *testing.T) {
 	}
 }
 
+// TestEchoBlockDigestMatchesMergedTrailingNewline proves that a trailing
+// newline appended to a merged-away member's text block by Claude Code
+// 2.1.336+ still matches the digest of the outbound message.
+func TestEchoBlockDigestMatchesMergedTrailingNewline(t *testing.T) {
+	sentA, err := UserMessageBlockDigest("first queued message", nil, false)
+	if err != nil {
+		t.Fatalf("UserMessageBlockDigest A: %v", err)
+	}
+	sentB, err := UserMessageBlockDigest("second queued message", nil, false)
+	if err != nil {
+		t.Fatalf("UserMessageBlockDigest B: %v", err)
+	}
+	echoed := EchoBlockDigest(echoLine(t, []map[string]any{
+		{"type": "text", "text": "first queued message\n"},
+		{"type": "text", "text": "second queued message"},
+	}))
+	want := append(slices.Clone(sentA), sentB...)
+	if !slices.Equal(echoed, want) {
+		t.Errorf("merged echo digest = %v, want %v", echoed, want)
+	}
+}
+
 // TestEchoBlockDigestOnUnusableContent covers the absent and malformed cases:
 // both report nothing, which leaves the merge comparison unavailable rather
 // than producing a digest that could match by accident.
