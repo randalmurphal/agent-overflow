@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkItem, WorkflowItemDetail } from '../types/workflow';
 import {
   applyWorkflowDefinitionsChanged,
@@ -17,6 +17,7 @@ import {
   getWorkflowLoadError,
   hydrateWorkflowAttention,
   isWorkflowEnginePaused,
+  isWorkflowLoading,
   isWorkflowOverlayLoaded,
   loadWorkflowDetail,
   loadWorkflowsOverlayData,
@@ -620,5 +621,66 @@ describe('workflowRuns store', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('reads a reset superseded', () => {
+  function pending<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+  const attention = pending<WorkItem[]>();
+  const listing = pending<WorkItem[]>();
+  const definitions = pending<unknown>();
+  let attentionLoad: Promise<void> = Promise.resolve();
+  let failingLoad: Promise<void> = Promise.resolve();
+  let catalogLoad: Promise<void> = Promise.resolve();
+
+  // Runs after the reset that follows the last test.
+  afterAll(async () => {
+    attention.resolve([item('run-stale')]);
+    await attentionLoad;
+    expect(getWorkflowRuns()).toEqual([]);
+
+    definitions.resolve({ baseBranch: 'main', workflows: [{ id: 'p1-flow', scope: 'project' }] });
+    await catalogLoad;
+    expect(isWorkflowOverlayLoaded()).toBe(false);
+    expect(getWorkflowCatalog('p1')).toBeUndefined();
+
+    // A load started after the reset owns the overlay state; the old one's
+    // failure neither reports nor ends it.
+    const fresh = pending<WorkItem[]>();
+    setBindingMock('WorkflowListItems', () => fresh.promise);
+    setBindingMock('WorkflowGetEngineState', async () => ({ paused: false }));
+    const freshLoad = loadWorkflowsOverlayData([]);
+    listing.reject(new Error('engine is down'));
+    await failingLoad;
+    expect(getWorkflowLoadError()).toBeNull();
+    expect(getToasts()).toHaveLength(0);
+    expect(isWorkflowLoading()).toBe(true);
+
+    fresh.resolve([]);
+    await freshLoad;
+    expect(isWorkflowLoading()).toBe(false);
+    expect(isWorkflowOverlayLoaded()).toBe(true);
+  });
+
+  it('leaves an attention read and an overlay listing in flight at the end of the test', () => {
+    setBindingMock('WorkflowListUnresolvedItems', () => attention.promise);
+    setBindingMock('WorkflowListItems', () => listing.promise);
+    setBindingMock('WorkflowGetEngineState', async () => ({ paused: true }));
+    attentionLoad = hydrateWorkflowAttention();
+    failingLoad = loadWorkflowsOverlayData(['p1']);
+    expect(isWorkflowLoading()).toBe(true);
+  });
+
+  it('leaves an overlay load waiting on a project catalog at the end of the test', async () => {
+    overlayBindings([item('run-1')]);
+    const listDefinitions = setBindingMock('WorkflowListDefinitions', () => definitions.promise);
+    catalogLoad = loadWorkflowsOverlayData(['p1']);
+    await vi.waitFor(() => expect(listDefinitions).toHaveBeenCalledWith('p1'));
+    expect(isWorkflowOverlayLoaded()).toBe(false);
   });
 });

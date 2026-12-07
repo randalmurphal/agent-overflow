@@ -46,6 +46,7 @@ import { addProjectDeletedObserver } from './projects.svelte';
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
 
 const REFRESH_DEBOUNCE_MS = 200;
 const REFRESH_MAX_WAIT_MS = REFRESH_DEBOUNCE_MS;
@@ -59,29 +60,33 @@ export interface WorkflowLivePhase {
   unitId: string;
 }
 
-let runs = $state.raw<WorkItem[]>([]);
-const costsByProject = new Map<string, Record<string, number>>();
-let costs = $state.raw<Record<string, number>>({});
-let catalogs = $state.raw<ReadonlyMap<string, WorkflowDefinitionCatalog>>(new Map());
-let details = $state.raw<ReadonlyMap<string, WorkflowItemDetail>>(new Map());
-let livePhases = $state.raw<ReadonlyMap<string, WorkflowLivePhase>>(new Map());
-let receipts = $state.raw<ReadonlyMap<string, WorkflowResolvedReceipt>>(new Map());
-let paused = $state.raw<ReadonlyMap<BackendKey, boolean>>(new Map());
-let overlayLoaded = $state(false);
-let loading = $state(false);
-let loadError = $state<string | null>(null);
+const store = createStore();
+const runs = store.raw<WorkItem[]>(() => []);
+const costsByProject = store.collection(new Map<string, Record<string, number>>());
+const costs = store.raw<Record<string, number>>(() => ({}));
+const catalogs = store.raw<ReadonlyMap<string, WorkflowDefinitionCatalog>>(() => new Map());
+const details = store.raw<ReadonlyMap<string, WorkflowItemDetail>>(() => new Map());
+const livePhases = store.raw<ReadonlyMap<string, WorkflowLivePhase>>(() => new Map());
+const receipts = store.raw<ReadonlyMap<string, WorkflowResolvedReceipt>>(() => new Map());
+const paused = store.raw<ReadonlyMap<BackendKey, boolean>>(() => new Map());
+const overlayLoaded = store.state(() => false);
+const loading = store.state(() => false);
+const loadError = store.state<string | null>(() => null);
 
-let lastProjectIds: string[] = [];
-let inFlight: Promise<void> | null = null;
-const detailLoads = new Map<string, { promise: Promise<WorkflowItemDetail | null> | null }>();
-const detailRefreshSchedulers = new Map<string, RefreshScheduler>();
-const detailLastRefreshAt = new Map<string, number>();
-let overlayMountedCount = 0;
-let listRevision = 0;
-let runsReadsInFlight = 0;
-let projectRevision = 0;
-let attentionRequested = false;
-const engineRevisions = new Map<BackendKey, number>();
+const lastProjectIds = store.value<string[]>(() => []);
+const inFlight = store.value<Promise<void> | null>(() => null);
+const detailLoads = store.collection(new Map<string, { promise: Promise<WorkflowItemDetail | null> | null }>());
+const detailRefreshSchedulers = store.collection(new Map<string, RefreshScheduler>());
+const detailLastRefreshAt = store.collection(new Map<string, number>());
+const overlayMountedCount = store.value(() => 0);
+const attentionRequested = store.value(() => false);
+// Revisions are fresh objects compared by identity, so a read that began
+// before a reset never matches one that began after it.
+const listRevision = store.value<object>(() => ({}));
+const projectRevision = store.value<object>(() => ({}));
+const engineRevisions = store.collection(new Map<BackendKey, object>());
+// One token per runs read in flight.
+const runsReadsInFlight = store.collection(new Set<object>());
 
 function flattenCosts(): Record<string, number> {
   const flat: Record<string, number> = {};
@@ -92,57 +97,57 @@ function flattenCosts(): Record<string, number> {
 }
 
 export function getWorkflowRuns(): readonly WorkItem[] {
-  return runs;
+  return runs.current;
 }
 
 export function getWorkflowRun(itemId: string): WorkItem | undefined {
-  return runs.find((item) => item.id === itemId);
+  return runs.current.find((item) => item.id === itemId);
 }
 
 export function getWorkflowAttentionCount(): number {
-  return workflowAttentionCount(runs);
+  return workflowAttentionCount(runs.current);
 }
 
 export function getWorkflowCosts(): Readonly<Record<string, number>> {
-  return costs;
+  return costs.current;
 }
 
 export function getWorkflowCatalog(projectId: string): WorkflowDefinitionCatalog | undefined {
-  return catalogs.get(projectId);
+  return catalogs.current.get(projectId);
 }
 
 export function getWorkflowDetail(itemId: string): WorkflowItemDetail | undefined {
-  return details.get(itemId);
+  return details.current.get(itemId);
 }
 
 export function getWorkflowLivePhase(itemId: string): WorkflowLivePhase | undefined {
-  return livePhases.get(itemId);
+  return livePhases.current.get(itemId);
 }
 
 export function getWorkflowReceipts(): ReadonlyMap<string, WorkflowResolvedReceipt> {
-  return receipts;
+  return receipts.current;
 }
 
 export function getWorkflowReceipt(itemId: string): WorkflowResolvedReceipt | undefined {
-  return receipts.get(itemId);
+  return receipts.current.get(itemId);
 }
 
 export function isWorkflowEnginePaused(backend?: BackendKey): boolean {
-  if (backend !== undefined) return paused.get(backend) === true;
+  if (backend !== undefined) return paused.current.get(backend) === true;
   const computers = getAttachedBackends();
-  return computers.length > 0 && computers.every((entry) => paused.get(entry.id) === true);
+  return computers.length > 0 && computers.every((entry) => paused.current.get(entry.id) === true);
 }
 
 export function isWorkflowOverlayLoaded(): boolean {
-  return overlayLoaded;
+  return overlayLoaded.current;
 }
 
 export function isWorkflowLoading(): boolean {
-  return loading;
+  return loading.current;
 }
 
 export function getWorkflowLoadError(): string | null {
-  return loadError;
+  return loadError.current;
 }
 
 /**
@@ -151,27 +156,27 @@ export function getWorkflowLoadError(): string | null {
  * advances, and are dropped when the overlay closes.
  */
 export function recordWorkflowReceipt(receipt: WorkflowResolvedReceipt): void {
-  receipts = new Map(receipts).set(receipt.itemId, receipt);
+  receipts.current = new Map(receipts.current).set(receipt.itemId, receipt);
 }
 
 export function clearWorkflowReceipts(): void {
-  if (receipts.size === 0) return;
-  receipts = new Map();
+  if (receipts.current.size === 0) return;
+  receipts.current = new Map();
 }
 
 export function isWorkflowOverlayMounted(): boolean {
-  return overlayMountedCount > 0;
+  return overlayMountedCount.current > 0;
 }
 
 /** Tracks whether any WorkflowsPane surface is mounted so background refreshes
  * when the pane is closed only query unresolved attention rows. */
 export function retainWorkflowOverlay(): () => void {
-  overlayMountedCount += 1;
+  overlayMountedCount.current += 1;
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    overlayMountedCount = Math.max(0, overlayMountedCount - 1);
+    overlayMountedCount.current = Math.max(0, overlayMountedCount.current - 1);
   };
 }
 
@@ -181,7 +186,7 @@ export function retainWorkflowOverlay(): () => void {
  * about it on every launch.
  */
 export async function hydrateWorkflowAttention(): Promise<void> {
-  attentionRequested = true;
+  attentionRequested.current = true;
   try {
     await readRuns(false);
   } catch (err) {
@@ -190,20 +195,22 @@ export async function hydrateWorkflowAttention(): Promise<void> {
 }
 
 async function readRuns(all: boolean): Promise<void> {
-  const revision = ++listRevision;
-  runsReadsInFlight += 1;
+  const revision = {};
+  listRevision.current = revision;
+  const read = {};
+  runsReadsInFlight.add(read);
   try {
     await readComputerRows<WorkItem>(
       () => all ? WorkflowListItems('') : WorkflowListUnresolvedItems(''),
       (item, backend) => {
-        if (revision !== listRevision) return;
+        if (revision !== listRevision.current) return;
         noteWorkflowItem(item.id, backend, item.projectId);
         if (item.projectId) noteProject(item.projectId, backend);
         if (item.triageThreadId) noteThread(item.triageThreadId, backend);
       }, (result) => {
-        if (revision === listRevision) {
-          runs = retainUnavailableComputerRows(runs, result, (item) => workflowItemBackend(item.id));
-        } else if (overlayLoaded || attentionRequested) {
+        if (revision === listRevision.current) {
+          runs.current = retainUnavailableComputerRows(runs.current, result, (item) => workflowItemBackend(item.id));
+        } else if (overlayLoaded.current || attentionRequested.current) {
           // A post-deadline share superseded by a project deletion still proves
           // that computer is now reachable: reconcile once so surviving runs on
           // other projects are not left absent until unrelated activity.
@@ -211,7 +218,7 @@ async function readRuns(all: boolean): Promise<void> {
         }
       });
   } finally {
-    runsReadsInFlight -= 1;
+    runsReadsInFlight.delete(read);
   }
 }
 
@@ -221,51 +228,60 @@ async function readRuns(all: boolean): Promise<void> {
  * did not list still gets its catalog.
  */
 export async function loadWorkflowsOverlayData(projectIds: readonly string[]): Promise<void> {
-  lastProjectIds = [...projectIds];
-  if (inFlight) return inFlight;
-  loading = true;
-  inFlight = (async () => {
+  lastProjectIds.current = [...projectIds];
+  if (inFlight.current) return inFlight.current;
+  loading.current = true;
+  // A load a reset superseded writes nothing after it.
+  let run: Promise<void> | null = null;
+  const superseded = () => inFlight.current !== run;
+  run = (async () => {
     try {
       await Promise.all([
         readRuns(true),
         ...attachedBackends().map((entry) => resyncWorkflowEngineState(entry.id)),
       ]);
-      const ids = new Set(lastProjectIds.filter(Boolean));
-      for (const item of runs) if (item.projectId) ids.add(item.projectId);
+      const ids = new Set(lastProjectIds.current.filter(Boolean));
+      for (const item of runs.current) if (item.projectId) ids.add(item.projectId);
       await loadProjectScopedData([...ids]);
-      overlayLoaded = true;
-      loadError = null;
+      if (superseded()) return;
+      overlayLoaded.current = true;
+      loadError.current = null;
     } catch (err) {
-      loadError = userFacingError(err, 'Could not load workflows.');
-      addErrorToast(loadError, err);
+      if (superseded()) return;
+      loadError.current = userFacingError(err, 'Could not load workflows.');
+      addErrorToast(loadError.current, err);
     } finally {
-      loading = false;
-      inFlight = null;
+      if (!superseded()) {
+        loading.current = false;
+        inFlight.current = null;
+      }
     }
   })();
-  return inFlight;
+  inFlight.current = run;
+  return run;
 }
 
 async function loadProjectScopedData(projectIds: readonly string[]): Promise<void> {
-  const revision = ++projectRevision;
+  const revision = {};
+  projectRevision.current = revision;
   const loaded = await Promise.all(projectIds.map(async (projectId) => {
     let backend: BackendKey;
     try { backend = requireEntityBackend(projectBackend(projectId)); }
     catch { return null; } // A removed project's old view may still be closing.
     const computer = backendById(backend);
-    const [catalog, costs] = await Promise.all([
+    const [catalog, itemCosts] = await Promise.all([
       withBackendTarget(backend, () => WorkflowListDefinitions(projectId)).catch(() => null),
       withBackendTarget(backend, () => WorkflowListItemCosts(projectId)).catch(() => null),
     ]);
-    return { projectId, backend, computer, catalog, costs };
+    return { projectId, backend, computer, catalog, costs: itemCosts };
   }));
-  if (revision !== projectRevision) return;
+  if (revision !== projectRevision.current) return;
   const nextCatalogs = new Map<string, WorkflowDefinitionCatalog>();
   const nextCostsByProject = new Map<string, Record<string, number>>();
   for (const entry of loaded) {
     if (!entry) continue;
     if (backendById(entry.backend) !== entry.computer || projectBackend(entry.projectId) !== entry.backend) continue;
-    const catalog = entry.catalog ?? catalogs.get(entry.projectId);
+    const catalog = entry.catalog ?? catalogs.current.get(entry.projectId);
     if (catalog) nextCatalogs.set(entry.projectId, catalog);
     if (entry.costs) {
       const projectCosts: Record<string, number> = {};
@@ -280,8 +296,8 @@ async function loadProjectScopedData(projectIds: readonly string[]): Promise<voi
   }
   costsByProject.clear();
   for (const [projectId, projectCosts] of nextCostsByProject) costsByProject.set(projectId, projectCosts);
-  catalogs = nextCatalogs;
-  costs = flattenCosts();
+  catalogs.current = nextCatalogs;
+  costs.current = flattenCosts();
 }
 
 const runsRefreshScheduler = createRefreshScheduler({
@@ -289,8 +305,8 @@ const runsRefreshScheduler = createRefreshScheduler({
   delayMs: REFRESH_DEBOUNCE_MS,
   maxWaitMs: REFRESH_MAX_WAIT_MS,
   run: async () => {
-    if (!overlayLoaded && !attentionRequested) return;
-    const readAll = overlayLoaded && overlayMountedCount > 0;
+    if (!overlayLoaded.current && !attentionRequested.current) return;
+    const readAll = overlayLoaded.current && overlayMountedCount.current > 0;
     try {
       await readRuns(readAll);
     } catch (err) {
@@ -322,7 +338,7 @@ function getOrCreateDetailScheduler(itemId: string): RefreshScheduler {
       delayMs: DETAIL_REFRESH_DEBOUNCE_MS,
       maxWaitMs: DETAIL_REFRESH_MAX_WAIT_MS,
       run: async () => {
-        if (!details.has(itemId) && !detailLoads.has(itemId)) return;
+        if (!details.current.has(itemId) && !detailLoads.has(itemId)) return;
         detailLastRefreshAt.set(itemId, Date.now());
         await loadWorkflowDetail(itemId, true);
       },
@@ -342,7 +358,7 @@ export function refreshWorkflowRunsSoon(): void {
  * coalescing bursts within `DETAIL_REFRESH_MAX_WAIT_MS` without starving open
  * run detail. */
 function scheduleWorkflowDetailRefresh(itemId: string): void {
-  if (!details.has(itemId) && !detailLoads.has(itemId)) return;
+  if (!details.current.has(itemId) && !detailLoads.has(itemId)) return;
   const lastAt = detailLastRefreshAt.get(itemId) ?? 0;
   const idle = !detailLoads.has(itemId) && Date.now() - lastAt >= DETAIL_REFRESH_DEBOUNCE_MS;
   const scheduler = getOrCreateDetailScheduler(itemId);
@@ -351,7 +367,7 @@ function scheduleWorkflowDetailRefresh(itemId: string): void {
 
 function refreshWorkflowDetailNow(itemId: string): void {
   detailRefreshSchedulers.get(itemId)?.reset();
-  if (details.has(itemId) || detailLoads.has(itemId)) {
+  if (details.current.has(itemId) || detailLoads.has(itemId)) {
     detailLastRefreshAt.set(itemId, Date.now());
     void loadWorkflowDetail(itemId, true);
   }
@@ -366,7 +382,7 @@ function refreshWorkflowDetailNow(itemId: string): void {
 export async function loadWorkflowDetail(itemId: string, force = false): Promise<WorkflowItemDetail | null> {
   if (!itemId) return null;
   if (!force) {
-    const cached = details.get(itemId);
+    const cached = details.current.get(itemId);
     if (cached) return cached;
     const pending = detailLoads.get(itemId);
     if (pending?.promise) return pending.promise;
@@ -386,7 +402,7 @@ export async function loadWorkflowDetail(itemId: string, force = false): Promise
       ) {
         return null;
       }
-      details = new Map(details).set(itemId, detail);
+      details.current = new Map(details.current).set(itemId, detail);
       return detail;
     } catch (err) {
       if (detailLoads.get(itemId) === pending) addErrorToast(userFacingError(err, 'Could not load this run.'), err);
@@ -414,34 +430,34 @@ export function retainWorkflowDetails(rootItemId: string | null): void {
   for (const id of Array.from(detailRefreshSchedulers.keys())) {
     if (id !== rootItemId) disposeDetailScheduler(id);
   }
-  if (details.size === 0) return;
-  const kept = rootItemId !== null ? details.get(rootItemId) : undefined;
+  if (details.current.size === 0) return;
+  const kept = rootItemId !== null ? details.current.get(rootItemId) : undefined;
   if (rootItemId === null || kept === undefined) {
-    details = new Map();
+    details.current = new Map();
     return;
   }
-  if (details.size === 1) return;
-  details = new Map([[rootItemId, kept]]);
+  if (details.current.size === 1) return;
+  details.current = new Map([[rootItemId, kept]]);
 }
 
 export function applyWorkflowItemState(event: WorkflowItemStateEvent): void {
   if (!event || typeof event.itemId !== 'string' || event.itemId === '') return;
-  listRevision++;
-  const known = runs.some((item) => item.id === event.itemId);
-  runs = known ? patchWorkflowItems(runs, event) : runs;
+  listRevision.current = {};
+  const known = runs.current.some((item) => item.id === event.itemId);
+  runs.current = known ? patchWorkflowItems(runs.current, event) : runs.current;
   // An event supersedes outstanding list reads, but carries only part of the
   // row (no endedAt, for example). Reconcile once after the event burst.
   refreshWorkflowRunsSoon();
   refreshWorkflowDetailNow(event.itemId);
   if (event.to !== 'running') {
-    const next = new Map(livePhases);
-    if (next.delete(event.itemId)) livePhases = next;
+    const next = new Map(livePhases.current);
+    if (next.delete(event.itemId)) livePhases.current = next;
   }
 }
 
 export function applyWorkflowPhaseState(event: WorkflowPhaseStateEvent): void {
   if (!event || typeof event.itemId !== 'string' || event.itemId === '') return;
-  livePhases = new Map(livePhases).set(event.itemId, {
+  livePhases.current = new Map(livePhases.current).set(event.itemId, {
     phaseId: event.phaseId ?? '',
     attempt: event.attempt ?? 0,
     status: event.status ?? '',
@@ -453,16 +469,16 @@ export function applyWorkflowPhaseState(event: WorkflowPhaseStateEvent): void {
 export function applyWorkflowSoftStop(event: WorkflowSoftStopEvent): void {
   if (!event || typeof event.itemId !== 'string' || event.itemId === '') return;
   if (typeof event.armed !== 'boolean') return;
-  listRevision++;
-  runs = patchWorkflowSoftStop(runs, event.itemId, event.armed);
+  listRevision.current = {};
+  runs.current = patchWorkflowSoftStop(runs.current, event.itemId, event.armed);
   refreshWorkflowRunsSoon();
   refreshWorkflowDetailNow(event.itemId);
 }
 
 export function applyWorkflowEngineState(event: WorkflowEngineStateEvent, backend: BackendKey = HOME_BACKEND): void {
   if (!event || typeof event.paused !== 'boolean') return;
-  engineRevisions.set(backend, (engineRevisions.get(backend) ?? 0) + 1);
-  paused = new Map(paused).set(backend, event.paused);
+  engineRevisions.set(backend, {});
+  paused.current = new Map(paused.current).set(backend, event.paused);
 }
 
 /**
@@ -474,7 +490,7 @@ export function applyWorkflowEngineState(event: WorkflowEngineStateEvent, backen
  */
 export async function resyncWorkflowEngineState(backend: BackendKey = HOME_BACKEND): Promise<void> {
   const computer = backendById(backend);
-  const revision = (engineRevisions.get(backend) ?? 0) + 1;
+  const revision = {};
   engineRevisions.set(backend, revision);
   try {
     const state = await withBackendTarget(backend, () => WorkflowGetEngineState());
@@ -486,32 +502,32 @@ export async function resyncWorkflowEngineState(backend: BackendKey = HOME_BACKE
 
 /** A definition file was written through the app (studio save path). */
 export function applyWorkflowDefinitionsChanged(): void {
-  if (!overlayLoaded) return;
-  void loadProjectScopedData([...catalogs.keys()].length > 0 ? [...catalogs.keys()] : lastProjectIds);
+  if (!overlayLoaded.current) return;
+  void loadProjectScopedData(catalogs.current.size > 0 ? [...catalogs.current.keys()] : lastProjectIds.current);
 }
 
 onBackendsChanged(() => {
-  if (attentionRequested || overlayLoaded) refreshWorkflowRunsSoon();
+  if (attentionRequested.current || overlayLoaded.current) refreshWorkflowRunsSoon();
 });
 
 function dropWorkflowItems(removed: ReadonlySet<string>, removedProjectIds: readonly string[]): void {
   let costsChanged = false;
   if (removedProjectIds.length > 0) {
     const droppedProjects = new Set(removedProjectIds);
-    lastProjectIds = lastProjectIds.filter((id) => !droppedProjects.has(id));
-    const nextCatalogs = new Map(catalogs);
+    lastProjectIds.current = lastProjectIds.current.filter((id) => !droppedProjects.has(id));
+    const nextCatalogs = new Map(catalogs.current);
     let catalogChanged = false;
     for (const id of removedProjectIds) {
       if (nextCatalogs.delete(id)) catalogChanged = true;
       if (costsByProject.delete(id)) costsChanged = true;
     }
-    if (catalogChanged) catalogs = nextCatalogs;
+    if (catalogChanged) catalogs.current = nextCatalogs;
   }
   if (removed.size > 0) {
-    runs = runs.filter((item) => !removed.has(item.id));
-    const nextDetails = new Map(details);
-    const nextLivePhases = new Map(livePhases);
-    const nextReceipts = new Map(receipts);
+    runs.current = runs.current.filter((item) => !removed.has(item.id));
+    const nextDetails = new Map(details.current);
+    const nextLivePhases = new Map(livePhases.current);
+    const nextReceipts = new Map(receipts.current);
     for (const id of removed) {
       nextDetails.delete(id);
       detailLoads.delete(id);
@@ -530,74 +546,54 @@ function dropWorkflowItems(removed: ReadonlySet<string>, removedProjectIds: read
       }
       if (projectMutated && Object.keys(projectCosts).length === 0) costsByProject.delete(projectId);
     }
-    details = nextDetails;
-    livePhases = nextLivePhases;
-    receipts = nextReceipts;
+    details.current = nextDetails;
+    livePhases.current = nextLivePhases;
+    receipts.current = nextReceipts;
   }
-  if (costsChanged) costs = flattenCosts();
+  if (costsChanged) costs.current = flattenCosts();
 }
 
 addProjectDeletedObserver((_key, projectId) => {
   const removed = new Set(workflowItemIdsForProject(projectId));
-  for (const item of runs) {
+  for (const item of runs.current) {
     if (item.projectId === projectId) removed.add(item.id);
   }
-  for (const [id, detail] of details) {
+  for (const [id, detail] of details.current) {
     if (detail.item?.projectId === projectId) removed.add(id);
   }
   dropWorkflowItems(removed, [projectId]);
   // Always bump listRevision so late post-deadline shares from readComputerRows
-  // cannot revive rows for the deleted project after runsReadsInFlight reaches 0.
-  listRevision += 1;
-  if (runsReadsInFlight > 0) {
+  // cannot revive rows for the deleted project after the last read settles.
+  listRevision.current = {};
+  if (runsReadsInFlight.size > 0) {
     refreshWorkflowRunsSoon();
   }
 });
 
 onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
   dropWorkflowItems(new Set(workflowItemIds), projectIds);
-  const nextPaused = new Map(paused);
+  const nextPaused = new Map(paused.current);
   nextPaused.delete(backendId);
   engineRevisions.delete(backendId);
-  paused = nextPaused;
+  paused.current = nextPaused;
 });
 
-export function resetWorkflowRunsForTest(): void {
+store.onReset(() => {
   runsRefreshScheduler.reset();
   disposeAllDetailSchedulers();
-  overlayMountedCount = 0;
-  inFlight = null;
-  detailLoads.clear();
-  listRevision++;
-  runsReadsInFlight = 0;
-  projectRevision++;
-  attentionRequested = false;
-  engineRevisions.clear();
-  lastProjectIds = [];
-  runs = [];
-  costsByProject.clear();
-  costs = {};
-  catalogs = new Map();
-  details = new Map();
-  livePhases = new Map();
-  receipts = new Map();
-  paused = new Map();
-  overlayLoaded = false;
-  loading = false;
-  loadError = null;
-}
+});
 
 // Release cached workflow catalogs, details, and costs once the overlay is
 // closed and idle; unresolved runs remain in `runs` for the footer badge, and
 // reopening the overlay rehydrates full project data on demand.
 registerIdleCacheTrimmer(() => {
-  if (overlayMountedCount > 0 || inFlight !== null) return;
-  projectRevision++;
+  if (overlayMountedCount.current > 0 || inFlight.current !== null) return;
+  projectRevision.current = {};
   disposeAllDetailSchedulers();
   detailLoads.clear();
-  if (catalogs.size > 0) catalogs = new Map();
-  if (details.size > 0) details = new Map();
+  if (catalogs.current.size > 0) catalogs.current = new Map();
+  if (details.current.size > 0) details.current = new Map();
   costsByProject.clear();
-  if (Object.keys(costs).length > 0) costs = {};
-  overlayLoaded = false;
+  if (Object.keys(costs.current).length > 0) costs.current = {};
+  overlayLoaded.current = false;
 });
