@@ -51,6 +51,7 @@ func TestEveryGoFile(t *testing.T) {
 		trackerStringTagCheck(),
 		wholeTreeReadersCheck(),
 		rawGoroutineBudgetCheck(),
+		contextBackgroundBudgetCheck(),
 		racePkgsCoverageCheck(),
 	}
 	fset := token.NewFileSet()
