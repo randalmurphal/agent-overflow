@@ -1,14 +1,37 @@
 package acp
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/waitfor"
 )
+
+// dialFakeACP dials the standard fake ACP server and closes the Conn when the
+// test ends.
+func dialFakeACP(t *testing.T, ctx context.Context) *Conn {
+	t.Helper()
+	conn, err := Dial(ctx, ConnConfig{
+		Binary:       writeFakeACPServer(t, standardFakeACPServer),
+		WorkDir:      t.TempDir(),
+		Reaper:       procutiltest.Reaper(),
+		ProviderName: "acp",
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
 
 // spawnStdinRecorder starts a child that copies its stdin to a file and
 // returns the process and the file path. Closing the process flushes the file.
@@ -54,14 +77,116 @@ func TestUnsupportedClientMethodRepliesAreStable(t *testing.T) {
 // drive request and reply paths directly.
 func newTestConn(t *testing.T, proc *provider.Process) *Conn {
 	t.Helper()
-	return &Conn{
-		proc:               proc,
-		pending:            make(map[int64]chan json.RawMessage),
-		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
-		pendingOnResponse:  make(map[int64]func([]byte)),
-		sessions:           make(map[string]*Session),
-		replays:            make(map[string]*replayCapture),
-		requestTimeout:     defaultRequestTimeout,
-		done:               make(chan struct{}),
+	return newConn(t.Context(), proc)
+}
+
+// The context given to Dial bounds the handshake only. Callers dial under a
+// request deadline or the app lifetime, and the pooled Conn must outlive both.
+func TestConnOutlivesDialContext(t *testing.T) {
+	t.Parallel()
+	dialCtx, cancel := context.WithCancel(t.Context())
+	conn := dialFakeACP(t, dialCtx)
+	cancel()
+
+	if _, err := conn.ListSessions(t.Context(), ""); err != nil {
+		t.Fatalf("ListSessions after the dial context ended: %v", err)
 	}
+	select {
+	case <-conn.Done():
+		t.Fatal("Conn ended with its dial context")
+	default:
+	}
+}
+
+func TestDialRejectsNilContext(t *testing.T) {
+	t.Parallel()
+	var nilCtx context.Context
+	if _, err := Dial(nilCtx, ConnConfig{Binary: "unused"}); err == nil {
+		t.Fatal("Dial(nil) succeeded")
+	}
+}
+
+// After a crash, readLoop releases pooled sessions, and the pool may close
+// the Conn synchronously on the reader goroutine. That Close must return.
+func TestPooledReleaseClosesConnOnReaderAfterCrash(t *testing.T) {
+	t.Parallel()
+	conn := dialFakeACP(t, t.Context())
+	released := make(chan error, 1)
+	sess, err := conn.OpenPooled(t.Context(), "thread-crash", SessionConfig{WorkDir: t.TempDir()},
+		func(provider.ProviderEvent) {}, func() { released <- conn.Close() })
+	if err != nil {
+		t.Fatalf("OpenPooled: %v", err)
+	}
+	if err := sess.Send(t.Context(), "CRASH", provider.SendOptions{}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	select {
+	case <-released:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Conn.Close from the pooled release on the reader goroutine did not return")
+	}
+	if conn.workers.Members() != 0 {
+		t.Fatalf("Conn workers still running after Close: %d", conn.workers.Members())
+	}
+}
+
+// Close returns only after every Conn worker has ended. Workers unwind on
+// opCtx, which Close cancels once readLoop has finished.
+func TestConnCloseJoinsWorkers(t *testing.T) {
+	t.Parallel()
+	conn := dialFakeACP(t, t.Context())
+	release := make(chan struct{})
+	var finished atomic.Bool
+	if !conn.workers.Go(func() {
+		<-conn.opCtx.Done()
+		<-release
+		finished.Store(true)
+	}) {
+		t.Fatal("worker refused before Close")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- conn.Close() }()
+	waitfor.Within(t, 10*time.Second, "Close to wait on the running worker", conn.workers.Waiting)
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return after the worker ended")
+	}
+	if !finished.Load() {
+		t.Fatal("Close returned before its worker ended")
+	}
+	if conn.workers.Go(func() {}) {
+		t.Fatal("worker admitted after Close")
+	}
+}
+
+// A write that its context aborts partway through a frame corrupts stdin
+// framing, so the subprocess is killed and readLoop reports the loss to
+// every session on the Conn.
+func TestAbortedPartialWriteKillsSubprocess(t *testing.T) {
+	t.Parallel()
+	proc, err := provider.Spawn(t.Context(), provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "exec sleep 60"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	t.Cleanup(func() { _ = proc.Kill() })
+	conn := newTestConn(t, proc)
+
+	// Larger than any pipe buffer, so the write blocks partway through.
+	frame := bytes.Repeat([]byte("a"), 4<<20)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := conn.writeLine(ctx, frame); !errors.Is(err, provider.ErrStdinWriteAborted) {
+		t.Fatalf("writeLine = %v, want ErrStdinWriteAborted", err)
+	}
+	select {
+	case <-proc.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("subprocess still running after an aborted partial write")
+	}
+	conn.workers.Wait()
 }

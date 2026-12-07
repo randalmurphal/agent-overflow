@@ -1570,16 +1570,8 @@ func TestACPPreWriteCancelledSessionNewDoesNotLeakPendingSessionOpen(t *testing.
 	}
 	defer func() { _ = proc.Kill() }()
 
-	conn := &Conn{
-		proc:               proc,
-		pending:            make(map[int64]chan json.RawMessage),
-		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
-		pendingOnResponse:  make(map[int64]func([]byte)),
-		sessions:           make(map[string]*Session),
-		replays:            make(map[string]*replayCapture),
-		requestTimeout:     time.Second,
-		done:               make(chan struct{}),
-	}
+	conn := newTestConn(t, proc)
+	conn.requestTimeout = time.Second
 
 	canceledCtx, cancelReq := context.WithCancel(context.Background())
 	cancelReq()
@@ -1755,16 +1747,8 @@ func TestACPDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 	}
 	defer func() { _ = proc.Kill() }()
 
-	conn := &Conn{
-		proc:               proc,
-		pending:            make(map[int64]chan json.RawMessage),
-		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
-		pendingOnResponse:  make(map[int64]func([]byte)),
-		sessions:           make(map[string]*Session),
-		replays:            make(map[string]*replayCapture),
-		requestTimeout:     time.Second,
-		done:               make(chan struct{}),
-	}
+	conn := newTestConn(t, proc)
+	conn.requestTimeout = time.Second
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
 	s := newUnitSession(&DefaultFlavor{Kind: provider.Agy}, &events, &mu)

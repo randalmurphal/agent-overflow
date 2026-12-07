@@ -2099,7 +2099,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 			s.resolvePendingToolQuestions("declined", nil)
 		}
 		s.drainPendingApprovalsCtx(ctx, false, true)
-		writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
+		writeErr := s.conn.writeNotification(ctx, "session/cancel", SessionCancelParams{
 			SessionID: sessionID,
 		})
 		s.questionActionMu.Unlock()
@@ -2126,7 +2126,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		return writeErr
 	}
 	s.drainPendingApprovalsCtx(ctx, false, true)
-	writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
+	writeErr := s.conn.writeNotification(ctx, "session/cancel", SessionCancelParams{
 		SessionID: sessionID,
 	})
 	s.questionActionMu.Unlock()
@@ -2196,7 +2196,7 @@ func (s *Session) RespondToApproval(_ context.Context, resp provider.ApprovalRes
 	if !s.approvals.Claim(resp.RequestID, provider.EventApprovalResolved) {
 		return provider.ErrStaleInteractiveRequest
 	}
-	if err := s.conn.writeResponse(pending.rpcID, result); err != nil {
+	if err := s.conn.writeResponse(s.conn.opCtx, pending.rpcID, result); err != nil {
 		// Re-track so the caller can retry after a transient write failure.
 		s.approvals.Track(resp.RequestID, provider.EventApprovalResolved, nil)
 		return err
@@ -2206,7 +2206,7 @@ func (s *Session) RespondToApproval(_ context.Context, resp provider.ApprovalRes
 	s.resetBgCommandAfterApprovalLocked(pending.toolCallID)
 	s.mu.Unlock()
 	if decision == "cancel" && sessionID != "" {
-		_ = s.conn.writeNotification("session/cancel", SessionCancelParams{SessionID: sessionID})
+		_ = s.conn.writeNotification(s.conn.opCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
 	}
 	return nil
 }
@@ -2254,7 +2254,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		if !s.approvals.Claim(resp.RequestID, provider.EventUserInputResolved) {
 			return provider.ErrStaleInteractiveRequest
 		}
-		if err := s.conn.writeResponse(pendingPermPeek.rpcID, result); err != nil {
+		if err := s.conn.writeResponse(s.conn.opCtx, pendingPermPeek.rpcID, result); err != nil {
 			s.approvals.Track(resp.RequestID, provider.EventUserInputResolved, nil)
 			return err
 		}
@@ -2506,7 +2506,7 @@ func (s *Session) Close() error {
 		var cancelErr error
 		if inFlight {
 			cancelCtx, cancelNotif := context.WithTimeout(context.Background(), closeTimeout)
-			cancelErr = s.conn.writeNotificationCtx(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
+			cancelErr = s.conn.writeNotification(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
 			cancelNotif()
 		}
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
@@ -2591,7 +2591,7 @@ func (s *Session) drainPendingApprovalsCtx(ctx context.Context, closeRegistry bo
 	for _, r := range released {
 		if writeWire {
 			if p, ok := perms[r.RequestID]; ok {
-				_ = s.conn.writeResponseCtx(ctx, p.rpcID, RequestPermissionResult{
+				_ = s.conn.writeResponse(ctx, p.rpcID, RequestPermissionResult{
 					Outcome: PermissionOutcome{Outcome: "cancelled"},
 				})
 			}
@@ -4673,7 +4673,7 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 				break
 			}
 		}
-		_ = s.conn.writeResponse(rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.conn.writeResponse(s.conn.opCtx, rpcID, RequestPermissionResult{Outcome: outcome})
 		return
 	}
 
@@ -4691,14 +4691,14 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 		if cls.OptionID != "" {
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: cls.OptionID}
 		}
-		_ = s.conn.writeResponse(rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.conn.writeResponse(s.conn.opCtx, rpcID, RequestPermissionResult{Outcome: outcome})
 
 	case PermissionAutoDeny:
 		outcome := PermissionOutcome{Outcome: "cancelled"}
 		if cls.OptionID != "" {
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: cls.OptionID}
 		}
-		_ = s.conn.writeResponse(rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.conn.writeResponse(s.conn.opCtx, rpcID, RequestPermissionResult{Outcome: outcome})
 
 	case PermissionAskUserInput:
 		s.mu.Lock()

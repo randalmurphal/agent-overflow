@@ -144,7 +144,6 @@ var contextBackgroundBudgets = map[string]int{
 	"internal/openai/openaifake/speech.go":                      1,
 	"internal/projectapp/service.go":                            1,
 	"internal/projectapp/workspace.go":                          1,
-	"internal/provider/acp/conn.go":                             9,
 	"internal/provider/acp/session.go":                          8,
 	"internal/provider/agy/catalog.go":                          1,
 	"internal/provider/agy/subagent_watch.go":                   1,
