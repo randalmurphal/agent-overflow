@@ -20,7 +20,6 @@ import {
   readAloudPhase,
   readAloudRoute,
   readAloudWaiting,
-  resetReadAloudForTest,
   restartReadAloud,
   resumeReadAloud,
   toggleReadAloud,
@@ -79,11 +78,13 @@ async function settle(): Promise<void> {
 describe('read-aloud in OpenAI voices', () => {
   let device: ReturnType<typeof fakeSpeechEngine>;
   let clips: ReturnType<typeof fakeClipEngines>;
+  // The watch boot() started, stopped before boot() or a test watches again.
+  let stopWatch: (() => void) | null = null;
 
   async function boot(deviceVoices: number): Promise<void> {
-    resetReadAloudForTest();
+    stopWatch?.();
     device = fakeSpeechEngine(deviceVoices);
-    watchReadAloudVoices(device.engine);
+    stopWatch = watchReadAloudVoices(device.engine);
     clips = fakeClipEngines();
     useOpenAIEngineForTest(clips.factory);
     await settle();
@@ -445,7 +446,7 @@ describe('read-aloud in OpenAI voices', () => {
   });
 
   it('stops OpenAI playback when disabled even when the device has no speech engine', async () => {
-    resetReadAloudForTest();
+    stopWatch?.();
     const stop = watchReadAloudVoices(null);
     clips = fakeClipEngines();
     useOpenAIEngineForTest(clips.factory);

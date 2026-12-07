@@ -3,7 +3,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
-import { resetAppearanceForTest, setAppearance } from '../../stores/appearance.svelte';
+import { setAppearance } from '../../stores/appearance.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
 
@@ -50,7 +50,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetAppearanceForTest();
   resetBindingMocks();
 });
 

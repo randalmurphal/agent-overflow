@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { resetAppearanceForTest, setAppearance } from '../../../stores/appearance.svelte';
+import { setAppearance } from '../../../stores/appearance.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../../test/mocks/bindings-app';
 import type { ForgeAttachmentSource } from '../../../utils/forgeAttachments';
 import { createMarkdownFindTextCache, markdownFindText } from './markdownFindText';
@@ -16,7 +16,6 @@ const SOURCE = '<p>before <img src="https://example.invalid/x.png#gh-dark-mode-o
 const OPTIONS = { embeddedHtml: true, forgeSource: GITHUB };
 
 afterEach(() => {
-  resetAppearanceForTest();
   resetBindingMocks();
 });
 

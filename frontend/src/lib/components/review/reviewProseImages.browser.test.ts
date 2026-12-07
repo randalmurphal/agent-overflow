@@ -14,7 +14,7 @@ import { __resetImageTiersForTest } from '../../utils/imageTiers';
 import { __resetMediaBlobCacheForTest } from '../../utils/mediaBlobCache';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
-import { resetAppearanceForTest, setAppearance } from '../../stores/appearance.svelte';
+import { setAppearance } from '../../stores/appearance.svelte';
 
 const svg = (width: number, height: number) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="green"/></svg>`;
@@ -278,36 +278,32 @@ describe('images in review prose', () => {
 
   it("paints a GitHub picture's source for the app theme at the fallback's size, and switches with it", async () => {
     setBindingMock('SetAppearance', async () => {});
-    try {
-      void setAppearance({ mode: 'dark' });
-      const host = document.createElement('div');
-      host.style.width = '600px';
-      document.body.appendChild(host);
-      const picture = `<picture><source media="(prefers-color-scheme: dark)" srcset="${SERVED[BANNER]}"><img src="${SERVED[BADGE]}" width="200" alt="logo"></picture>`;
-      render(ChatMarkdown, {
-        target: host,
-        props: { source: `Logo ${picture} inline.\n\n<p align="center">${picture}</p>`, pathRefs: EMPTY_PATH_REFS, embeddedHtml: true, class: 'review-prose' },
-        context: new Map([[FORGE_ATTACHMENT_SOURCE_CONTEXT, () => GITHUB]]),
-      });
-      const painted = async () => {
-        await waitFor(() => expect(host.querySelectorAll('img')).toHaveLength(2));
-        const images = Array.from(host.querySelectorAll('img'));
-        await Promise.all(images.map((image) => image.decode()));
-        return images.map((image) => [image.getAttribute('src')!.split('/').pop(), box(image).width, box(image).height]);
-      };
-      expect(await painted()).toEqual([
-        ['banner-400x100.svg', 200, 50],
-        ['banner-400x100.svg', 200, 50],
-      ]);
-      void setAppearance({ mode: 'light' });
-      await waitFor(() => expect(host.querySelector('img[src$="banner-400x100.svg"]')).toBeNull());
-      expect(await painted()).toEqual([
-        ['badge-80x20.svg', 200, 50],
-        ['badge-80x20.svg', 200, 50],
-      ]);
-    } finally {
-      resetAppearanceForTest();
-    }
+    void setAppearance({ mode: 'dark' });
+    const host = document.createElement('div');
+    host.style.width = '600px';
+    document.body.appendChild(host);
+    const picture = `<picture><source media="(prefers-color-scheme: dark)" srcset="${SERVED[BANNER]}"><img src="${SERVED[BADGE]}" width="200" alt="logo"></picture>`;
+    render(ChatMarkdown, {
+      target: host,
+      props: { source: `Logo ${picture} inline.\n\n<p align="center">${picture}</p>`, pathRefs: EMPTY_PATH_REFS, embeddedHtml: true, class: 'review-prose' },
+      context: new Map([[FORGE_ATTACHMENT_SOURCE_CONTEXT, () => GITHUB]]),
+    });
+    const painted = async () => {
+      await waitFor(() => expect(host.querySelectorAll('img')).toHaveLength(2));
+      const images = Array.from(host.querySelectorAll('img'));
+      await Promise.all(images.map((image) => image.decode()));
+      return images.map((image) => [image.getAttribute('src')!.split('/').pop(), box(image).width, box(image).height]);
+    };
+    expect(await painted()).toEqual([
+      ['banner-400x100.svg', 200, 50],
+      ['banner-400x100.svg', 200, 50],
+    ]);
+    void setAppearance({ mode: 'light' });
+    await waitFor(() => expect(host.querySelector('img[src$="banner-400x100.svg"]')).toBeNull());
+    expect(await painted()).toEqual([
+      ['badge-80x20.svg', 200, 50],
+      ['badge-80x20.svg', 200, 50],
+    ]);
   });
 
   it('leaves chat its centered picture block', async () => {

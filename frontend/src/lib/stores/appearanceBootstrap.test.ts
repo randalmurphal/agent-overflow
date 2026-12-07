@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
-import { getAppearance, isAppearanceLoaded, loadAppearance, resetAppearanceForTest, setAppearance } from './appearance.svelte';
+import { getAppearance, isAppearanceLoaded, loadAppearance, setAppearance } from './appearance.svelte';
 import { readWorkingSpriteFiles } from './appearanceFiles';
 
 beforeEach(() => {
-  resetAppearanceForTest();
   setBindingMock('SetAppearance', () => undefined);
   setBindingMock('GetSpinnerFiles', () => ({ dir: '/local/spinners', sprites: [], warnings: [] }));
   setBindingMock('GetThemeFiles', () => ({

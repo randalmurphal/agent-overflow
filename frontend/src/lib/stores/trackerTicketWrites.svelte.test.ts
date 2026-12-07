@@ -5,7 +5,6 @@ import {
   editTicketFields,
   fieldTarget,
   loadTicketLinkTypes,
-  resetTicketWritesForTest,
   ticketLinkTypes,
   ticketWrite,
   type TicketWriteContext,
@@ -29,7 +28,6 @@ function applied(): WriteView {
 
 describe('trackerTicketWrites lifecycle', () => {
   afterEach(() => {
-    resetTicketWritesForTest();
     vi.useRealTimers();
   });
 

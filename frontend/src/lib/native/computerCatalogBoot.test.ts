@@ -21,7 +21,7 @@ import { selectedBackend, setSelectedBackend } from '../stores/selectedBackend.s
 import { __resetScopesForTest, hasScope } from '../transport/scopes';
 import { saveFrontendAssets } from '../stores/frontendAssets';
 import { readAppearanceFiles } from '../stores/appearanceFiles';
-import { getAppearance, resetAppearanceForTest, setAppearance } from '../stores/appearance.svelte';
+import { getAppearance, setAppearance } from '../stores/appearance.svelte';
 
 const MAC = '11111111-2222-4333-8444-555555555555';
 const GPU = '66666666-7777-4888-8999-aaaaaaaaaaaa';
@@ -44,7 +44,6 @@ beforeEach(() => {
 it('loads and changes its own appearance with no HOME or reachable computer', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   await saveFrontendAssets('themes', { themes: [{ id: 'offline-theme', raw: '{}' }], warnings: [] });
-  resetAppearanceForTest();
   __resetScopesForTest();
   expect(prepareNativeShell()).toEqual({ shell: true, paired: false });
   expect(hasScope('host')).toBe(false);
@@ -54,7 +53,6 @@ it('loads and changes its own appearance with no HOME or reachable computer', as
   await setAppearance({ uiTheme: 'offline-theme' });
   expect(getAppearance().uiTheme).toBe('offline-theme');
   expect(persist).not.toHaveBeenCalled();
-  resetAppearanceForTest();
 });
 
 it.each([false, true])('removes the provisional desktop HOME when the native bridge appears late (saved computer=%s)', (savedComputer) => {

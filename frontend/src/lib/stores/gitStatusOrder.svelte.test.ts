@@ -5,7 +5,6 @@
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import {
-  __resetGitStatusStoreForTest,
   __seedGitStatusForTest,
   attachGitStatus,
   type GitStatusCtx,
@@ -187,7 +186,6 @@ describe('gitStatusStore — equal seq', () => {
       expect(messages.filter((m) => m.includes('applied the same object reference'))).toEqual([]);
       expect(shown()).toBe(5);
     } finally {
-      __resetGitStatusStoreForTest();
       vi.restoreAllMocks();
     }
   });
@@ -496,6 +494,26 @@ describe('gitStatusStore — unsequenced statuses (older backend)', () => {
     await withCheckoutAnswer(REF, async () => checkoutState(13));
     expect(shown()).toBe(13);
     a.release();
+  });
+
+  it('a checkout answer stands down when its workspace was released and reacquired during the call', async () => {
+    answerSubscribes(10);
+    const first = attachGitStatus(WORKSPACE, { workspace: REF });
+    await flush();
+    expect(shown()).toBe(10);
+
+    await withCheckoutAnswer(REF, async () => {
+      // The only holder leaves and comes back: the fresh hold's first status
+      // is newer than the answer, whatever came before the drop.
+      first.release();
+      expect(shown()).toBeUndefined();
+      answerSubscribes(12);
+      attach(WORKSPACE, { workspace: REF });
+      await flush();
+      expect(shown()).toBe(12);
+      return checkoutState(11);
+    });
+    expect(shown()).toBe(12);
   });
 
   it('a checkout answer for a workspace that held no status when the call began changes nothing', async () => {

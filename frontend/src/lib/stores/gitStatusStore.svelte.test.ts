@@ -4,7 +4,6 @@ import { tick } from 'svelte';
 import { createThreadPane } from './thread.svelte';
 import { registerPaneForTest } from './panes.svelte';
 import {
-  __resetGitStatusStoreForTest,
   __seedGitStatusForTest,
   attachGitStatus,
   gitStatusKeys,
@@ -767,18 +766,20 @@ describe('gitStatusStore — test-seam hygiene', () => {
     const held = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
     expect(held.current?.hasChanges).toBe(true);
     held.release();
-    __resetGitStatusStoreForTest();
   });
 
-  it('reset drops every live key so a leaked entry cannot answer the next test', async () => {
+  // The two tests below run in order: the first leaks a live attachment,
+  // the second sees what the between-test reset left of it.
+  it('leaks a live attachment into the reset after it', async () => {
     buildPane();
     installSubscribeMock(status());
-    const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+    attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
     await flush();
     expect(gitStatusKeys()).toEqual([WORKSPACE]);
+    expect(peekGitStatus(WORKSPACE)).not.toBeNull();
+  });
 
-    a.release();
-    __resetGitStatusStoreForTest();
+  it('starts with no key after a test leaked one', () => {
     expect(gitStatusKeys()).toEqual([]);
     expect(peekGitStatus(WORKSPACE)).toBeNull();
   });

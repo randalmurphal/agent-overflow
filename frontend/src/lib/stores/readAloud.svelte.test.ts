@@ -7,7 +7,6 @@ import {
   readAloudAvailable,
   readAloudPhase,
   readAloudVoices,
-  resetReadAloudForTest,
   restartReadAloud,
   resumeReadAloud,
   toggleReadAloud,
@@ -66,13 +65,14 @@ async function settle(): Promise<void> {
 
 describe('read-aloud', () => {
   let fake: ReturnType<typeof fakeEngine>;
+  let stopWatch: () => void;
 
   beforeEach(async () => {
     localStorage.clear();
     reloadReadAloudPreferencesForTest();
     setReadAloudPreference('enabled', true);
     fake = fakeEngine();
-    watchReadAloudVoices(fake.engine);
+    stopWatch = watchReadAloudVoices(fake.engine);
     await settle();
   });
 
@@ -189,7 +189,7 @@ describe('read-aloud', () => {
   });
 
   it('is unavailable on a device with no voice', async () => {
-    resetReadAloudForTest();
+    stopWatch();
     const silent = fakeEngine(0);
     watchReadAloudVoices(silent.engine);
     await settle();
@@ -199,7 +199,7 @@ describe('read-aloud', () => {
   });
 
   it('forgets a reading when the device loses its voices, and does not bring it back', async () => {
-    resetReadAloudForTest();
+    stopWatch();
     const device = fakeSpeechEngine();
     watchReadAloudVoices(device.engine);
     await settle();
@@ -228,7 +228,7 @@ describe('read-aloud', () => {
   });
 
   it('disposes voice listener, stops playback, ignores late voice responses, and supports remount', async () => {
-    resetReadAloudForTest();
+    stopWatch();
     let resolveLate!: (list: { id: string; name: string; lang: string; isDefault: boolean }[]) => void;
     let unsubscribed = 0;
     const slowEngine: SpeechEngine = {
@@ -266,7 +266,7 @@ describe('read-aloud', () => {
   });
 
   it('reports rejected voice enumeration via frontend diagnostics', async () => {
-    resetReadAloudForTest();
+    stopWatch();
     resetFrontendErrorCaptureForTest();
     const failingEngine: SpeechEngine = {
       voices: () => Promise.reject(new Error('speech subsystem unavailable')),

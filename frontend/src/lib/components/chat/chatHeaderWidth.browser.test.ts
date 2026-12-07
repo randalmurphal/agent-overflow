@@ -12,7 +12,7 @@ import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { addProjectLocal, resetProjectsForTest } from '../../stores/projects.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
-import { __resetGitStatusStoreForTest, __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
+import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
 import { PANE_DENSITY_MIN_WIDTHS } from '../../utils/paneWidths';
 import { TransportError } from '../../transport/wsClient';
 
@@ -70,7 +70,6 @@ beforeEach(() => {
 afterEach(async () => {
   for (const app of mounted.splice(0)) await unmount(app);
   host.remove();
-  __resetGitStatusStoreForTest();
 });
 
 async function mountHeader(width: number, title = LONG_TITLE) {
