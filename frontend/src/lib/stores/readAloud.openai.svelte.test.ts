@@ -445,20 +445,22 @@ describe('read-aloud in OpenAI voices', () => {
     });
   });
 
-  // The two tests below run in order: the first leaves a reading with no
-  // watch playing, the second sees that the between-test reset stopped it.
-  let unwatched: ReturnType<typeof fakeClipEngines>;
+  describe('an unwatched reading across the reset after a test', () => {
+    // The two tests below run in order: the first leaves a reading with no
+    // watch playing, the second sees that the between-test reset stopped it.
+    let unwatched: ReturnType<typeof fakeClipEngines>;
 
-  it('leaves an OpenAI reading with no watch playing', () => {
-    stopWatch?.();
-    stopWatch = null;
-    unwatched = clips;
-    readAloud('a', REPLY, LAPTOP, 'openai:marin');
-    expect(readAloudPhase('a')).toBe('playing');
-  });
+    it('leaves an OpenAI reading with no watch playing', () => {
+      stopWatch?.();
+      stopWatch = null;
+      unwatched = clips;
+      readAloud('a', REPLY, LAPTOP, 'openai:marin');
+      expect(readAloudPhase('a')).toBe('playing');
+    });
 
-  it('starts with the unwatched reading stopped', () => {
-    expect(unwatched.playbacks[0].stopped).toBe(true);
+    it('starts with the unwatched reading stopped', () => {
+      expect(unwatched.playbacks[0].stopped).toBe(true);
+    });
   });
 
   it('stops OpenAI playback when disabled even when the device has no speech engine', async () => {

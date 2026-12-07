@@ -654,48 +654,50 @@ describe('gitStatusStore — observed branch reconciliation', () => {
     a.release();
   });
 
-  // The three tests below run in order, each leaving a branch write out for
-  // the next to settle after the between-test reset: the second answers the
-  // first's with a row, the third fails the second's.
-  let answerLeaked: (rows: Thread[]) => void = () => {};
-  let failLeaked: (err: Error) => void = () => {};
+  describe('branch writes across the reset after a test', () => {
+    // The three tests below run in order, each leaving a branch write out for
+    // the next to settle after the between-test reset: the second answers the
+    // first's with a row, the third fails the second's.
+    let answerLeaked: (rows: Thread[]) => void = () => {};
+    let failLeaked: (err: Error) => void = () => {};
 
-  it('leaves a branch write out', async () => {
-    buildPane(makeFixtureThread({ branch: 'stale' }));
-    const updateBranch = setBindingMock('UpdateThreadBranch', () => new Promise<Thread[]>((resolve) => { answerLeaked = resolve; }));
-    installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
-    attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
-    await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
-  });
-
-  it('neither syncs the leaked answer nor lets it end the drain that followed', async () => {
-    const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
-    const seen: string[] = [];
-    setBindingMock('UpdateThreadBranch', (_workspace, branch) => {
-      seen.push(branch as string);
-      return new Promise((_resolve, reject) => { failLeaked = reject; });
+    it('leaves a branch write out', async () => {
+      buildPane(makeFixtureThread({ branch: 'stale' }));
+      const updateBranch = setBindingMock('UpdateThreadBranch', () => new Promise<Thread[]>((resolve) => { answerLeaked = resolve; }));
+      installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+      attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+      await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
     });
-    installSubscribeMock(status({ branch: 'main' }));
-    attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
-    await vi.waitFor(() => expect(seen).toEqual(['main']));
 
-    answerLeaked([makeFixtureThread({ branch: 'feature/x' })]);
-    await flush();
-    expect(pane.thread?.branch).toBe('stale');
-    // Behind the write still out, not beside it.
-    emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'next', isDefaultBranch: false }) });
-    await flush();
-    expect(seen).toEqual(['main']);
-  });
+    it('neither syncs the leaked answer nor lets it end the drain that followed', async () => {
+      const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
+      const seen: string[] = [];
+      setBindingMock('UpdateThreadBranch', (_workspace, branch) => {
+        seen.push(branch as string);
+        return new Promise((_resolve, reject) => { failLeaked = reject; });
+      });
+      installSubscribeMock(status({ branch: 'main' }));
+      attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+      await vi.waitFor(() => expect(seen).toEqual(['main']));
 
-  it('does not report the leaked write\'s failure', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
-    const paneError = vi.spyOn(pane, 'setGeneralError');
-    failLeaked(new Error('db locked'));
-    await flush();
-    expect(paneError).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
+      answerLeaked([makeFixtureThread({ branch: 'feature/x' })]);
+      await flush();
+      expect(pane.thread?.branch).toBe('stale');
+      // Behind the write still out, not beside it.
+      emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'next', isDefaultBranch: false }) });
+      await flush();
+      expect(seen).toEqual(['main']);
+    });
+
+    it('does not report the leaked write\'s failure', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
+      const paneError = vi.spyOn(pane, 'setGeneralError');
+      failLeaked(new Error('db locked'));
+      await flush();
+      expect(paneError).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
   });
 
   it('surfaces a persist failure on the panes still in that workspace, and nowhere else', async () => {
@@ -812,26 +814,28 @@ describe('gitStatusStore — test-seam hygiene', () => {
     held.release();
   });
 
-  // The two tests below run in order: the first leaks a live attachment,
-  // the second sees what the between-test reset left of it. The first ends
-  // with its connection down, so the next test's connected pin is an edge
-  // that would re-source an attachment the reset had not dropped, with no
-  // subscribe mock to answer it.
-  it('leaks a live attachment into the reset after it', async () => {
-    buildPane();
-    installSubscribeMock(status());
-    attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
-    await flush();
-    expect(gitStatusKeys()).toEqual([WORKSPACE]);
-    expect(peekGitStatus(WORKSPACE)).not.toBeNull();
-    __setTransportStatusForTest({ status: 'reconnecting', nextAttemptAt: null });
-  });
+  describe('a live attachment across the reset after a test', () => {
+    // The two tests below run in order: the first leaks a live attachment,
+    // the second sees what the between-test reset left of it. The first ends
+    // with its connection down, so the next test's connected pin is an edge
+    // that would re-source an attachment the reset had not dropped, with no
+    // subscribe mock to answer it.
+    it('leaks a live attachment into the reset after it', async () => {
+      buildPane();
+      installSubscribeMock(status());
+      attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+      await flush();
+      expect(gitStatusKeys()).toEqual([WORKSPACE]);
+      expect(peekGitStatus(WORKSPACE)).not.toBeNull();
+      __setTransportStatusForTest({ status: 'reconnecting', nextAttemptAt: null });
+    });
 
-  it('starts with no key after a test leaked one', () => {
-    // Dropped while the mocks were still installed: the next test's pin
-    // re-sourced nothing.
-    expect(getBindingMock('GitStatusSubscribe')).not.toHaveBeenCalled();
-    expect(gitStatusKeys()).toEqual([]);
-    expect(peekGitStatus(WORKSPACE)).toBeNull();
+    it('starts with no key after a test leaked one', () => {
+      // Dropped while the mocks were still installed: the next test's pin
+      // re-sourced nothing.
+      expect(getBindingMock('GitStatusSubscribe')).not.toHaveBeenCalled();
+      expect(gitStatusKeys()).toEqual([]);
+      expect(peekGitStatus(WORKSPACE)).toBeNull();
+    });
   });
 });

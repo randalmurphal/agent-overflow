@@ -634,38 +634,40 @@ describe('a ticket write', () => {
     ticket.release();
   });
 
-  // The two tests below run in order: the first leaves an applied write
-  // waiting for the view it published, the second lets that read land after
-  // the between-test reset.
-  let leakedRead: ReturnType<typeof held<TicketView>>;
-  let leakedKey = '';
+  describe('an applied write across the reset after a test', () => {
+    // The two tests below run in order: the first leaves an applied write
+    // waiting for the view it published, the second lets that read land after
+    // the between-test reset.
+    let leakedRead: ReturnType<typeof held<TicketView>>;
+    let leakedKey = '';
 
-  it('leaves an applied write waiting for its view', async () => {
-    install();
-    leakedRead = held<TicketView>('TrackerTicket');
-    setBindingMock('MoveTrackerIssue', async () => {
-      trackerIssueUpdated(event(11, { changed: true }), HOME_BACKEND);
-      return { parts: [{ step: 'move', state: 'applied' }] } as WriteView;
+    it('leaves an applied write waiting for its view', async () => {
+      install();
+      leakedRead = held<TicketView>('TrackerTicket');
+      setBindingMock('MoveTrackerIssue', async () => {
+        trackerIssueUpdated(event(11, { changed: true }), HOME_BACKEND);
+        return { parts: [{ step: 'move', state: 'applied' }] } as WriteView;
+      });
+      const ticket = attachTrackerTicket(REF, true);
+      await flush();
+      leakedKey = ticket.key;
+      void moveTicket(ctxOf(ticket), '31');
+      await flush();
+      expect(ticketWrite(leakedKey, 'status')?.pending).toBe(true);
     });
-    const ticket = attachTrackerTicket(REF, true);
-    await flush();
-    leakedKey = ticket.key;
-    void moveTicket(ctxOf(ticket), '31');
-    await flush();
-    expect(ticketWrite(leakedKey, 'status')?.pending).toBe(true);
-  });
 
-  it('lands nothing from that write once the view is read', async () => {
-    install();
-    setBindingMock('MoveTrackerIssue', () => new Promise<WriteView>(() => {}));
-    const ticket = attachTrackerTicket(REF, true);
-    await flush();
-    void moveTicket(ctxOf(ticket), '31');
-    expect(ticketWrite(leakedKey, 'status')?.pending).toBe(true);
-    leakedRead.answer({ loaded: true, detail: detail('Late'), read_at: 200 } as TicketView);
-    await flush();
-    expect(ticketWrite(leakedKey, 'status')?.pending).toBe(true);
-    ticket.release();
+    it('lands nothing from that write once the view is read', async () => {
+      install();
+      setBindingMock('MoveTrackerIssue', () => new Promise<WriteView>(() => {}));
+      const ticket = attachTrackerTicket(REF, true);
+      await flush();
+      void moveTicket(ctxOf(ticket), '31');
+      expect(ticketWrite(leakedKey, 'status')?.pending).toBe(true);
+      leakedRead.answer({ loaded: true, detail: detail('Late'), read_at: 200 } as TicketView);
+      await flush();
+      expect(ticketWrite(leakedKey, 'status')?.pending).toBe(true);
+      ticket.release();
+    });
   });
 
   it('says a write whose answer a dropped connection lost may or may not have been made', async () => {
@@ -1107,38 +1109,40 @@ describe('attaching files', () => {
     ticket.release();
   });
 
-  // The two tests below run in order: the first leaves a file being sent
-  // with another waiting, the second lets the send end after the
-  // between-test reset.
-  let leakedPut: ReturnType<typeof heldPuts>;
+  describe('uploads across the reset after a test', () => {
+    // The two tests below run in order: the first leaves a file being sent
+    // with another waiting, the second lets the send end after the
+    // between-test reset.
+    let leakedPut: ReturnType<typeof heldPuts>;
 
-  it('leaves a file being sent with another waiting', async () => {
-    install();
-    setBindingMock('MintTrackerAttachmentUploadTicket', async (_c: string, _i: string, name: string) => `/attachments/tracker/upload?ticket=${name}`);
-    leakedPut = heldPuts();
-    const ticket = attachTrackerTicket(REF, true);
-    await flush();
-    attachTicketFiles(ctxOf(ticket), [file('first.txt', 1), file('second.txt', 1)]);
-    await flush();
-    expect(leakedPut.names).toEqual(['first.txt']);
-  });
+    it('leaves a file being sent with another waiting', async () => {
+      install();
+      setBindingMock('MintTrackerAttachmentUploadTicket', async (_c: string, _i: string, name: string) => `/attachments/tracker/upload?ticket=${name}`);
+      leakedPut = heldPuts();
+      const ticket = attachTrackerTicket(REF, true);
+      await flush();
+      attachTicketFiles(ctxOf(ticket), [file('first.txt', 1), file('second.txt', 1)]);
+      await flush();
+      expect(leakedPut.names).toEqual(['first.txt']);
+    });
 
-  it('sends no file the reset dropped once the file being sent ends, and keeps the queue sent since', async () => {
-    install();
-    const mint = setBindingMock('MintTrackerAttachmentUploadTicket', async (_c: string, _i: string, name: string) => `/attachments/tracker/upload?ticket=${name}`);
-    const puts = heldPuts();
-    const ticket = attachTrackerTicket(REF, true);
-    await flush();
-    attachTicketFiles(ctxOf(ticket), [file('third.txt', 1)]);
-    await flush();
-    leakedPut.answer(json(applied()));
-    await flush();
-    expect(mint.mock.calls.map((c) => c[2])).toEqual(['third.txt']);
-    expect(ticketUploads(ticket.key)).toMatchObject({ name: 'third.txt', index: 1, total: 1 });
-    puts.answer(json(applied()));
-    await flush();
-    expect(ticketUploads(ticket.key)).toBeNull();
-    ticket.release();
+    it('sends no file the reset dropped once the file being sent ends, and keeps the queue sent since', async () => {
+      install();
+      const mint = setBindingMock('MintTrackerAttachmentUploadTicket', async (_c: string, _i: string, name: string) => `/attachments/tracker/upload?ticket=${name}`);
+      const puts = heldPuts();
+      const ticket = attachTrackerTicket(REF, true);
+      await flush();
+      attachTicketFiles(ctxOf(ticket), [file('third.txt', 1)]);
+      await flush();
+      leakedPut.answer(json(applied()));
+      await flush();
+      expect(mint.mock.calls.map((c) => c[2])).toEqual(['third.txt']);
+      expect(ticketUploads(ticket.key)).toMatchObject({ name: 'third.txt', index: 1, total: 1 });
+      puts.answer(json(applied()));
+      await flush();
+      expect(ticketUploads(ticket.key)).toBeNull();
+      ticket.release();
+    });
   });
 });
 
