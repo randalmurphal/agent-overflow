@@ -2,9 +2,12 @@ package codex
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 	"unsafe"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // sessionScopedStateGroups are the Session field groups whose contents describe
@@ -259,4 +262,46 @@ func mapSample(t *testing.T, typ reflect.Type) reflect.Value {
 		return reflect.New(typ).Elem()
 	}
 	return nonZeroSample(t, typ)
+}
+
+// Close stops each background group before it waits for it, so work that
+// starts during Close is refused, and returns only once the running work
+// ended.
+func TestCloseStopsAndJoinsItsBackgroundWork(t *testing.T) {
+	t.Parallel()
+	for name, group := range map[string]func(*Session) *workgroup.Group{
+		"collabAsync":     func(s *Session) *workgroup.Group { return &s.collabAsync },
+		"rolloutObserver": func(s *Session) *workgroup.Group { return &s.rolloutObserver },
+		"settingsSync":    func(s *Session) *workgroup.Group { return &s.settingsSync.work },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fixtureSession(t, testThread, "", nil)
+			g := group(s)
+			leave, ok := g.Enter()
+			if !ok {
+				t.Fatal("the group refused work before Close")
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- s.Close() }()
+			for deadline := time.Now().Add(5 * time.Second); !g.Waiting(); runtime.Gosched() {
+				if time.Now().After(deadline) {
+					leave()
+					t.Fatal("Close never waited for the running work")
+				}
+			}
+			if g.Go(func() {}) {
+				t.Error("work started while Close waited")
+			}
+			select {
+			case err := <-closed:
+				t.Fatalf("Close returned (%v) with work running", err)
+			default:
+			}
+			leave()
+			if err := <-closed; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

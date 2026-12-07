@@ -266,6 +266,12 @@ func TestShutdownWaitsForTheStartupProviderProbes(t *testing.T) {
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
+	// A probe asked for after Shutdown starts nothing it would not join.
+	a.probeStartupProviderStatuses()
+	a.probeStartupAccountInfo()
+	if n := a.startupProbeWG.Members(); n != 0 {
+		t.Errorf("%d startup probes started after Shutdown", n)
+	}
 	// A process Shutdown cancelled was killed before it could mark itself
 	// done; one that outlived Shutdown is still running.
 	starts, err := filepath.Glob(filepath.Join(marks, "start-*"))

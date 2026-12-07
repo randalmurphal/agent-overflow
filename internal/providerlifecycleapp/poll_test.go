@@ -215,6 +215,9 @@ func TestRequestReadingGoesThroughTheGate(t *testing.T) {
 	cancel()
 	service.Close()
 	service.RequestReading(stringProviderClaude)
+	if n := service.work.Members(); n != 0 {
+		t.Fatalf("%d readings started after Close", n)
+	}
 	if got := probes.Load(); got != 2 {
 		t.Fatalf("probes after Close = %d, want 2", got)
 	}

@@ -3241,6 +3241,9 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if app.configReconnectLoops.Members() != 0 {
 			t.Fatal("configReconnectLoops remained active after Shutdown returned")
 		}
+		if app.configReconnectLoops.Go(func() {}) {
+			t.Fatal("configReconnectLoops started a watcher after Shutdown")
+		}
 		actionLockDone := make(chan func(), 1)
 		go func() {
 			actionLockDone <- app.threadLocks().Lock(threadID)

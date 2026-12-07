@@ -94,6 +94,9 @@ func TestRequestWorkAfterTheGroupClosesStartsNothing(t *testing.T) {
 			if a.goThreadRequestSettling(func() { ran = true }) || ran {
 				return "the settlement started"
 			}
+			if n := a.threadRequestSettling.Members(); n != 0 {
+				return fmt.Sprintf("the refused settlement is still counted in threadRequestSettling (%d)", n)
+			}
 			return ""
 		}},
 	} {
