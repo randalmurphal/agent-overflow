@@ -109,6 +109,8 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
   let lastRequestAt = 0;
   let cooldownUntil = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Deadlines read Date.now(), not nowMs(): callers' tests fake Date and the
+  // timers without faking performance.
 
   function running(): boolean {
     return inFlightGen !== null && inFlightGen === generation;

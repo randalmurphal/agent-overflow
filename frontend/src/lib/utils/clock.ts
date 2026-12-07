@@ -4,7 +4,8 @@
  * `Date.now()`; backend-relative time uses `transport/backendClock.ts`.
  *
  * Reads `performance.now()` on every call, so fake timers installed after
- * import (Vitest, Playwright's page clock) move it.
+ * import (Vitest, Playwright's page clock) move it. A Vitest `toFake` list
+ * must name `'performance'` for it to move.
  */
 export function nowMs(): number {
   return performance.now();
