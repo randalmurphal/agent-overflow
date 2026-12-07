@@ -268,7 +268,9 @@ describe('ReviewCILogView tail follow', () => {
   });
 
   /** A log followed at its tail with a two-line editor focused at its
-   * end; `key` is typed there and the log grows. */
+   * end; `key` is typed there and the log grows. Returns once the tail
+   * block shows the growth, or has left the view: a key that scrolls the
+   * log away unmounts that block, and then there is nothing to render. */
   async function typedAtTail(key: string) {
     const mounted = mountLog();
     const { p, scroll, fake } = mounted;
@@ -285,7 +287,10 @@ describe('ReviewCILogView tail follow', () => {
     fake.grow(numberedLines(GROWTH_LINES, FIRST_LINES + 1));
     p.log = fake.state;
     flushSync();
-    await waitFor(() => scroll.textContent?.includes(`line ${FIRST_LINES + GROWTH_LINES}`) === true, 'the grown log');
+    await waitFor(() => {
+      const text = scroll.textContent ?? '';
+      return text.includes(`line ${FIRST_LINES + GROWTH_LINES}`) || !text.includes(`line ${FIRST_LINES}`);
+    }, 'the grown log, or its tail block gone');
     return mounted;
   }
 
