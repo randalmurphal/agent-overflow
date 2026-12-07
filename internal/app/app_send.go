@@ -56,17 +56,11 @@ type sendMessageOptions struct {
 	SendID string
 	// Admission is what the send does when the thread is working.
 	Admission sendAdmission
-	// PreserveDraft keeps the thread's durable composer draft. Set by the
-	// app-internal injectors (the workflow wake) whose text did not come from
-	// the composer: a user send consumes the draft, but a system-injected
-	// message that cleared it would silently destroy text the user typed and
-	// has not sent.
+	// PreserveDraft keeps the thread's durable composer draft. Set by callers
+	// (workflow wakes, plan/diff/PR review-comment sends) whose text did not
+	// come from the composer: a user composer send consumes the draft, while a
+	// non-composer send must not silently destroy unsent composer text.
 	PreserveDraft bool
-	// AnonymousDraftDelete announces the draft delete with no client
-	// identity, so the calling screen re-reads its composer too. Set by the
-	// review-comment sends, whose screen sent from a review pane and never
-	// cleared the thread's composer.
-	AnonymousDraftDelete bool
 	// ExpandComposerCommands admits a leading `/command` word for send-time
 	// expansion (D31). Explicit opt-in, set ONLY where text a human typed
 	// into a composer enters the app: the bound SendMessage /
@@ -921,13 +915,8 @@ func (a *App) sendMessageLocked(
 		// Attributed to the screen that sent: it has already cleared its
 		// composer, and an anonymous frame would make it re-read the row it
 		// just consumed. A saga or queue dispatch reaching here carries no
-		// identity, and every screen re-reads, as before; so does every screen
-		// after a send that did not come from the composer.
-		who := clientOf(ctx)
-		if opts.AnonymousDraftDelete {
-			who = transport.ClientIdentity{}
-		}
-		if draftErr := a.removeThreadDraft(who, threadID, opts.ConsumeDraft); draftErr != nil {
+		// identity, and every screen re-reads, as before.
+		if draftErr := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); draftErr != nil {
 			log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
 		}
 	}

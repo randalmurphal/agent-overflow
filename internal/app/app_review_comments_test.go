@@ -817,12 +817,10 @@ func TestSendDiffReviewCommentsRefusesAThreadContextThatEscapesItsQuote(t *testi
 	}
 }
 
-// A review-comment send deletes the thread's draft, but the screen that sent
-// it did so from a review pane and never cleared its composer. Its
-// draft:updated frame must carry no identity, so that screen re-reads its
-// composer as every other screen does; an identified frame is ignored by the
-// screen it names and leaves the deleted text showing there.
-func TestReviewCommentSendsAnnounceTheDraftDeleteToEveryScreen(t *testing.T) {
+// A review-comment send originates from a review pane or plan sidebar and
+// carries no composer text, so it must preserve the thread's unsent composer
+// draft and emit no draft:updated deletion frame.
+func TestReviewCommentSendsPreserveComposerDraft(t *testing.T) {
 	t.Parallel()
 	phone := transport.ClientIdentity{DeviceID: "device-phone", ConnectionID: "conn-phone-1"}
 	for name, send := range map[string]func(t *testing.T, app *App, threadID string) error{
@@ -863,7 +861,7 @@ func TestReviewCommentSendsAnnounceTheDraftDeleteToEveryScreen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			app := newTestAppWithStore(t)
-			thread := diffReviewSendThread(t, app, "thread-draft-identity")
+			thread := diffReviewSendThread(t, app, "thread-draft-preserve")
 			if err := app.SaveDraft(ctxFromClient(phone), thread.ID, "unsent composer text", nil, nil, nil); err != nil {
 				t.Fatalf("SaveDraft: %v", err)
 			}
@@ -871,12 +869,12 @@ func TestReviewCommentSendsAnnounceTheDraftDeleteToEveryScreen(t *testing.T) {
 			if err := send(t, app, thread.ID); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			evt := broadcasts.expectOne(name)
-			if evt.ThreadID != thread.ID || evt.DeviceID != "" || evt.ConnectionID != "" {
-				t.Fatalf("draft delete frame = %+v, want an anonymous frame for %s", evt, thread.ID)
+			if len(broadcasts.events) != 0 {
+				t.Fatalf("draft:updated broadcasts = %+v, want none", broadcasts.events)
 			}
-			if draft, found, err := app.store.GetThreadDraft(thread.ID); err != nil || found {
-				t.Fatalf("draft after the send = %+v (found %v, %v), want it deleted", draft, found, err)
+			draft, found, err := app.store.GetThreadDraft(thread.ID)
+			if err != nil || !found || draft.Content != "unsent composer text" {
+				t.Fatalf("draft after %s = %+v (found %v, %v), want unsent composer text preserved", name, draft, found, err)
 			}
 		})
 	}

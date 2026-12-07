@@ -186,7 +186,7 @@ func (a *App) SendPlanRevisionComments(ctx context.Context, threadID, planItemID
 			ItemID:   planItemID,
 		},
 		RevisionSourceCommentIDs: commentIDs,
-		AnonymousDraftDelete:     true,
+		PreserveDraft:            true,
 	}); err != nil {
 		return store.Thread{}, err
 	}
@@ -390,7 +390,7 @@ func (a *App) SendDiffReviewComments(ctx context.Context, threadID, scope, sourc
 	if _, err := a.sendMessageWithOptions(context.WithoutCancel(ctx), threadID, "", sendMessageOptions{
 		RevisionSourceDiffReview:     &SourceDiffReview{ThreadID: threadID, Scope: scope, SourceKey: sourceKey, PR: input.PR},
 		RevisionSourceDiffCommentIDs: commentIDs,
-		AnonymousDraftDelete:         true,
+		PreserveDraft:                true,
 	}); err != nil {
 		return store.Thread{}, err
 	}
