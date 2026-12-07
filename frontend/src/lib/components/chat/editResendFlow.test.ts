@@ -34,7 +34,6 @@ import {
   getComposerDraftForPane,
   resetComposerDraftRegistryForTest,
 } from '../../stores/composerDraftRegistry.svelte';
-import { resetForTest as resetThreadStatuses } from '../../stores/threadStatuses.svelte';
 import {
   applyUserMessageReverted,
   resetResendRevertMarkersForTest,
@@ -99,7 +98,6 @@ beforeEach(() => {
   resetPaneLayoutForTest();
   resetCompanionPanesForTest();
   resetPanesForTest();
-  resetThreadStatuses();
   resetComposerDraftSnapshotStateForTest();
   resetComposerDraftRegistryForTest();
   resetResendRevertMarkersForTest();

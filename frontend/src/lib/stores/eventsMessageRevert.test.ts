@@ -16,7 +16,6 @@ import {
   registerComposerDraft,
 } from './composerDraftRegistry.svelte';
 import type { ComposerDraftStore } from './composerDraft.svelte';
-import { resetForTest as resetThreadStatuses } from './threadStatuses.svelte';
 import {
   isThreadWorking,
   projectSendStarted,
@@ -341,7 +340,7 @@ describe('applyUserMessageReverted', () => {
 });
 
 it('fences turn events that arrive after the RPC cut and allows the replacement turn', async () => {
-  resetThreadStatuses(); resetItemEventQueue(); resetResendRevertMarkersForTest();
+  resetItemEventQueue(); resetResendRevertMarkersForTest();
   const pane = await seedPane();
   applyUserMessageReverted({ threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
     historyRev: 30, historyEpoch: 1, itemEventSequence: 10, turnStartedSequence: 8, turnCompletedSequence: 7 });
@@ -355,7 +354,7 @@ it('fences turn events that arrive after the RPC cut and allows the replacement 
 });
 
 it('drops resend markers and revert revision tracking on permanent delete, while archive preserves them', async () => {
-  resetThreadStatuses(); resetItemEventQueue(); resetResendRevertMarkersForTest();
+  resetItemEventQueue(); resetResendRevertMarkersForTest();
   await seedPane();
   const seen: number[] = [];
   const off = onUserMessageReverted((cut) => seen.push(cut.historyRev ?? 0));

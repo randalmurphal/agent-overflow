@@ -4,7 +4,7 @@ import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import type { WorkItem } from '../../types/workflow';
 import ToolsRow from './ToolsRow.svelte';
-import { hydrateWorkflowAttention, resetWorkflowRunsForTest } from '../../stores/workflowRuns.svelte';
+import { hydrateWorkflowAttention } from '../../stores/workflowRuns.svelte';
 import { resetWorkflowsOverlayForTest } from '../../stores/workflowsOverlay.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { buttonClasses } from '../primitives/buttonClasses';
@@ -62,7 +62,6 @@ function resetAll(): void {
   resetBindingMocks();
   resetAppStorageForTest();
   resetWorkflowsOverlayForTest();
-  resetWorkflowRunsForTest();
   endToolPaneDrag();
   setCompactLayoutForTest(false);
   resetToolPanesForTest();

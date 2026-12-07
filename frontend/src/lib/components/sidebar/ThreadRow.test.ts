@@ -17,7 +17,6 @@ import {
   beginThreadLiveStateHydration,
   finishThreadLiveStateHydration,
   projectTurnStarted,
-  resetForTest as resetThreadStatuses,
   setThreadStatus,
 } from '../../stores/threadStatuses.svelte';
 import {
@@ -1522,7 +1521,6 @@ describe('<ThreadRow> on an unreachable machine', () => {
   });
 
   it("keeps a working row live through a drop shorter than the settle time", async () => {
-    resetThreadStatuses();
     const staged = stageBackend();
     noteThread('thread-1', 'laptop');
     projectTurnStarted('thread-1', 'turn-1', 0, 0);
@@ -1538,11 +1536,9 @@ describe('<ThreadRow> on an unreachable machine', () => {
       staged.setStatus('connected');
       await tick();
     }
-    resetThreadStatuses();
   });
 
   it("shows the computer's last-known status still, labelled, and live again on reconnect", async () => {
-    resetThreadStatuses();
     const staged = stageBackend({ status: 'reconnecting' });
     noteThread('thread-1', 'laptop');
     projectTurnStarted('thread-1', 'turn-1', 0, 0);
@@ -1558,7 +1554,6 @@ describe('<ThreadRow> on an unreachable machine', () => {
     await tick();
     expect(dot).toHaveClass('animate-pulse');
     expect(dot).toHaveAttribute('aria-label', 'Working');
-    resetThreadStatuses();
   });
 
   it('keeps an available home row undimmed while another computer is offline', async () => {

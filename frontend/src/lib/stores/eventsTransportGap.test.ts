@@ -81,7 +81,6 @@ import {
 import { applyUsageEvent } from './eventsProvider';
 import {
   applyNewThreadDefaults,
-  resetNewThreadDefaultsForTest,
 } from './newThreadDefaults';
 import {
   loadMachineUpdate,
@@ -799,7 +798,6 @@ describe('transport gap — targeted surface recovery', () => {
     resetReadAloudSourcesForTest();
     resetProviderStatusForTest();
     resetLiveUsageSnapshotsForTest();
-    resetNewThreadDefaultsForTest();
     resetServiceUpdatesForTest();
     resetUpdatesForTest();
     resetRateLimitsForTest();
