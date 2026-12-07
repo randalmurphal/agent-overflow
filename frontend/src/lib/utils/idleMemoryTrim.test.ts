@@ -14,10 +14,11 @@ import { registerIdleCacheTrimmer } from './idleCacheTrim';
 // The drain gate reads the pane registry through revealDrainProbe; tests
 // drive it with a knob instead of mounting panes.
 let drainingPanes = 0;
+let drainAnswered: Promise<void> = Promise.resolve();
 vi.mock('./revealDrainProbe', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./revealDrainProbe')>()),
   revealDrainStats: () =>
-    Promise.resolve({ v: 1 as const, panes: 1, draining: drainingPanes, smoothers: 0, boundaries: 0 }),
+    drainAnswered.then(() => ({ v: 1 as const, panes: 1, draining: drainingPanes, smoothers: 0, boundaries: 0 })),
 }));
 
 // Drives the detector through fake time. The mocked Date.now advances with
@@ -29,6 +30,7 @@ describe('idleMemoryTrim', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     drainingPanes = 0;
+    drainAnswered = Promise.resolve();
     setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('requested'));
   });
 
@@ -157,6 +159,27 @@ describe('idleMemoryTrim', () => {
     }
   });
 
+  it('a stop while the drain probe is pending sends nothing', async () => {
+    let answer!: () => void;
+    drainAnswered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const cacheTrimmer = vi.fn();
+    const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+    try {
+      stop = startIdleMemoryTrim();
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+      stop();
+      stop = null;
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(trimCalls()).toBe(0);
+      expect(cacheTrimmer).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+  });
+
   it('skips repeated local cache trimming during sustained idle without new input', async () => {
     let first = true;
     setBindingMock('RequestWebviewMemoryTrim', () => {
@@ -209,7 +232,7 @@ describe('idleMemoryTrim', () => {
       await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
       expect(trimCalls()).toBe(1);
       expect(vi.getTimerCount()).toBe(0);
-      expect(remove).toHaveBeenCalledWith('keydown', expect.any(Function), { capture: true });
+      expect(remove).toHaveBeenCalledWith('keydown', expect.any(Function), expect.objectContaining({ capture: true }));
       window.dispatchEvent(new Event('keydown'));
       await vi.advanceTimersByTimeAsync(4 * IDLE_TRIM_REATTEMPT_MS);
       expect(trimCalls()).toBe(1);
@@ -250,9 +273,17 @@ describe('idleMemoryTrim', () => {
       stop = startIdleMemoryTrim();
       stop();
       stop = null;
-      setPageGrantsFromBootstrap(false);
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(0);
+      const add = vi.spyOn(window, 'addEventListener');
+      try {
+        setPageGrantsFromBootstrap(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(add).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+        expect(trimCalls()).toBe(0);
+      } finally {
+        add.mockRestore();
+      }
     });
   });
 });

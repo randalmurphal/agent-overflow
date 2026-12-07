@@ -10,7 +10,7 @@
 // One idempotent document-level listener, installed lazily by the first
 // spring factory. Clock goes through nowMs so tests share the mocked
 // performance.now the rAF harnesses drive.
-import { nowMs } from './time';
+import { nowMs } from '../clock';
 
 let lastResumeAt: number | null = null;
 let installed = false;

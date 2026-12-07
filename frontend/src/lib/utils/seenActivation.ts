@@ -1,4 +1,5 @@
 import type { Attachment } from 'svelte/attachments';
+import { createLifetime, type Lifetime } from './lifetime';
 import { isEnterKey } from './localEnter';
 
 // The keys that activate a button.
@@ -23,24 +24,20 @@ function activates(event: KeyboardEvent): boolean {
  */
 export function seenActivation<T>(read: () => T, run: (seen: T, click: MouseEvent) => void): Attachment<HTMLElement> {
   return (node) => {
+    const life = createLifetime();
     let seen: { value: T } | null = null;
-    // Which activation a deferred retire belongs to.
-    let activation = 0;
+    // Owns the window listeners and the deferred retire of one activation.
+    let activation: Lifetime | null = null;
 
     const retire = (): void => {
       seen = null;
-      activation += 1;
-      window.removeEventListener('pointerup', onRelease, true);
-      window.removeEventListener('pointercancel', retire, true);
-      window.removeEventListener('keyup', onKeyUp, true);
+      activation?.dispose();
+      activation = null;
     };
     // The click a release makes is dispatched in the same task as the
     // release: the activation outlives the release only until then.
     const onRelease = (): void => {
-      const ended = activation;
-      setTimeout(() => {
-        if (activation === ended) retire();
-      }, 0);
+      activation?.timeout(retire, 0);
     };
     const onKeyUp = (event: KeyboardEvent): void => {
       if (activates(event)) onRelease();
@@ -48,9 +45,10 @@ export function seenActivation<T>(read: () => T, run: (seen: T, click: MouseEven
     const start = (): void => {
       retire();
       seen = { value: read() };
-      window.addEventListener('pointerup', onRelease, true);
-      window.addEventListener('pointercancel', retire, true);
-      window.addEventListener('keyup', onKeyUp, true);
+      activation = life.child();
+      activation.listen(window, 'pointerup', onRelease, true);
+      activation.listen(window, 'pointercancel', retire, true);
+      activation.listen(window, 'keyup', onKeyUp, true);
     };
     const onPointerDown = (event: PointerEvent): void => {
       if (event.button === 0) start();
@@ -67,17 +65,11 @@ export function seenActivation<T>(read: () => T, run: (seen: T, click: MouseEven
       run(value, event);
     };
 
-    node.addEventListener('pointerdown', onPointerDown);
-    node.addEventListener('keydown', onKeyDown);
-    node.addEventListener('blur', retire);
-    node.addEventListener('click', onClick);
-    return () => {
-      retire();
-      node.removeEventListener('pointerdown', onPointerDown);
-      node.removeEventListener('keydown', onKeyDown);
-      node.removeEventListener('blur', retire);
-      node.removeEventListener('click', onClick);
-    };
+    life.listen(node, 'pointerdown', onPointerDown);
+    life.listen(node, 'keydown', onKeyDown);
+    life.listen(node, 'blur', retire);
+    life.listen(node, 'click', onClick);
+    return life.dispose;
   };
 }
 
@@ -93,25 +85,21 @@ export function delegatedSeenActivation<T>(
   run: (seen: T, click: MouseEvent) => void,
 ): Attachment<HTMLElement> {
   return (container) => {
+    const life = createLifetime();
     let seenControl: HTMLElement | null = null;
     let seenValue: T | null = null;
     let hasSeen = false;
-    let activation = 0;
+    let activation: Lifetime | null = null;
 
     const retire = (): void => {
       seenControl = null;
       seenValue = null;
       hasSeen = false;
-      activation += 1;
-      window.removeEventListener('pointerup', onRelease, true);
-      window.removeEventListener('pointercancel', retire, true);
-      window.removeEventListener('keyup', onKeyUp, true);
+      activation?.dispose();
+      activation = null;
     };
     const onRelease = (): void => {
-      const ended = activation;
-      setTimeout(() => {
-        if (activation === ended) retire();
-      }, 0);
+      activation?.timeout(retire, 0);
     };
     const onKeyUp = (event: KeyboardEvent): void => {
       if (activates(event)) onRelease();
@@ -123,9 +111,10 @@ export function delegatedSeenActivation<T>(
       seenControl = control;
       seenValue = val;
       hasSeen = true;
-      window.addEventListener('pointerup', onRelease, true);
-      window.addEventListener('pointercancel', retire, true);
-      window.addEventListener('keyup', onKeyUp, true);
+      activation = life.child();
+      activation.listen(window, 'pointerup', onRelease, true);
+      activation.listen(window, 'pointercancel', retire, true);
+      activation.listen(window, 'keyup', onKeyUp, true);
     };
     const onPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
@@ -150,16 +139,10 @@ export function delegatedSeenActivation<T>(
       if (value !== null) run(value, event);
     };
 
-    container.addEventListener('pointerdown', onPointerDown);
-    container.addEventListener('keydown', onKeyDown);
-    container.addEventListener('focusout', onFocusOut);
-    container.addEventListener('click', onClick);
-    return () => {
-      retire();
-      container.removeEventListener('pointerdown', onPointerDown);
-      container.removeEventListener('keydown', onKeyDown);
-      container.removeEventListener('focusout', onFocusOut);
-      container.removeEventListener('click', onClick);
-    };
+    life.listen(container, 'pointerdown', onPointerDown);
+    life.listen(container, 'keydown', onKeyDown);
+    life.listen(container, 'focusout', onFocusOut);
+    life.listen(container, 'click', onClick);
+    return life.dispose;
   };
 }

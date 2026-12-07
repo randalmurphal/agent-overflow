@@ -63,6 +63,7 @@
 
   import { tick, type Snippet } from 'svelte';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
+  import { createLifetime } from '../../utils/lifetime';
   import { viewportSize } from '../../utils/viewportSize';
   import {
     hasOpenPopoverOwnedBy,
@@ -477,10 +478,10 @@
         lastAnchorSize = `${r.width}:${r.height}`;
       }
     };
+    const life = createLifetime();
     let rafId = 0;
-    let disposed = false;
     const trackAnchor = () => {
-      if (disposed) return;
+      if (life.disposed) return;
       if (anchor && floatingEl) {
         if (!anchor.isConnected) {
           onClose('anchor-gone');
@@ -524,44 +525,30 @@
           followAnchor(r);
         }
       }
-      if (!disposed) {
+      if (!life.disposed) {
         rafId = requestAnimationFrame(trackAnchor);
       }
     };
     refit();
     rafId = requestAnimationFrame(trackAnchor);
+    life.add(() => cancelAnimationFrame(rafId));
 
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('mousedown', handleMouseDown);
-    document.addEventListener('keydown', handleKeydown);
-    document.addEventListener('focusin', handleFocusIn);
-    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
-    window.addEventListener('resize', handleResize, { passive: true });
+    life.listen(document, 'pointerdown', handlePointerDown);
+    life.listen(document, 'mousedown', handleMouseDown);
+    life.listen(document, 'keydown', handleKeydown);
+    life.listen(document, 'focusin', handleFocusIn);
+    life.listen(window, 'scroll', handleScroll, { passive: true, capture: true });
+    life.listen(window, 'resize', handleResize, { passive: true });
     // The soft keyboard resizes the visual viewport without a window
     // resize; the clamp bounds moved, so refit.
-    window.visualViewport?.addEventListener('resize', handleResize, { passive: true });
+    life.listen(window.visualViewport, 'resize', handleResize, { passive: true });
 
-    const anchorObserver = new ResizeObserver(() => refit());
-    anchorObserver.observe(anchor);
-
+    life.observe(new ResizeObserver(() => refit()), anchor);
     // Observe the floating element too: its content may grow (e.g. async
     // menu items load) and shift the correct flip decision.
-    const floatObserver = new ResizeObserver(() => refit());
-    floatObserver.observe(floatingEl);
+    life.observe(new ResizeObserver(() => refit()), floatingEl);
 
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(rafId);
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('mousedown', handleMouseDown);
-      document.removeEventListener('keydown', handleKeydown);
-      document.removeEventListener('focusin', handleFocusIn);
-      window.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('resize', handleResize);
-      window.visualViewport?.removeEventListener('resize', handleResize);
-      anchorObserver.disconnect();
-      floatObserver.disconnect();
-    };
+    return life.dispose;
   });
 
   // Put focus back where the caller asked when a close would otherwise
@@ -597,19 +584,15 @@
       field.focus({ preventScroll: true });
       return floating.contains(document.activeElement);
     };
-    const observer = new MutationObserver(() => {
-      if (take()) observer.disconnect();
-    });
+    const life = createLifetime();
     // After the tick, so the style that shows the element has landed.
-    let live = true;
     void tick().then(() => {
-      if (!live || take()) return;
-      observer.observe(floating, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-autofocus', 'disabled'] });
+      if (life.disposed || take()) return;
+      life.observe(new MutationObserver((_records, observer) => {
+        if (take()) observer.disconnect();
+      }), floating, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-autofocus', 'disabled'] });
     });
-    return () => {
-      live = false;
-      observer.disconnect();
-    };
+    return life.dispose;
   });
 
   // If the `anchor` prop changes while open (e.g. parent re-creates the

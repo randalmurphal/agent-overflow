@@ -43,6 +43,7 @@ import { runMode } from '../transport/runMode';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { revealDrainStats } from './revealDrainProbe';
 import { trimColdCaches } from './idleCacheTrim';
+import { createLifetime, type Lifetime } from './lifetime';
 
 /** Input silence before a trim request. A pause this long means reading,
  * not typing; a 58ms GC stall under a still hand is invisible. */
@@ -88,20 +89,19 @@ export function startIdleMemoryTrim(): () => void {
   // trim a permanent no-op on the merged build (2026-09-03: zero renderer
   // GCs in an hour, ~50MB of idle renderer growth). Wait for the answer.
   if (runMode() !== 'local') return () => {};
-  let stopped = false;
-  let stopInstalled: (() => void) | null = null;
+  const life = createLifetime();
+  // A stop before the answer leaves `life` disposed, and installing on a
+  // disposed lifetime acquires nothing.
   void pageGrantsResolved().then(() => {
-    if (stopped || !hasScope('host')) return;
-    stopInstalled = installIdleMemoryTrim();
+    if (hasScope('host')) installIdleMemoryTrim(life);
   });
-  return () => {
-    stopped = true;
-    stopInstalled?.();
-    stopInstalled = null;
-  };
+  return life.dispose;
 }
 
-function installIdleMemoryTrim(): () => void {
+const INPUT_LISTENER_OPTIONS = { passive: true, capture: true };
+
+/** Runs until `life` is disposed, by the caller or by a refusal that disarms it. */
+function installIdleMemoryTrim(life: Lifetime): void {
   let lastInputAt = Date.now();
   let lastAttemptAt = 0;
   let lastLocalTrimAt = 0;
@@ -114,17 +114,16 @@ function installIdleMemoryTrim(): () => void {
   // "skipped-no-activity" instead of forcing a ~50ms GC stall that
   // reclaims nothing (717 of those in one overnight window, 2026-08-26).
   let lastTrimAcceptedAt = 0;
-  let disarmed = false;
 
   const onInput = () => {
     lastInputAt = Date.now();
   };
   for (const name of INPUT_EVENTS) {
-    window.addEventListener(name, onInput, { passive: true, capture: true });
+    life.listen(window, name, onInput, INPUT_LISTENER_OPTIONS);
   }
 
   const check = async () => {
-    if (disarmed || document.hidden || inFlight) return;
+    if (document.hidden || inFlight) return;
     let now = Date.now();
     if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
     if (now < retryAfterAt) return;
@@ -135,7 +134,8 @@ function installIdleMemoryTrim(): () => void {
     // on the first quiet check after the drain, not a floor later.
     const drain = await revealDrainStats().catch(() => null);
     if (drain !== null && drain.draining > 0) return;
-    if (disarmed || document.hidden || inFlight) return;
+    // A stop can land while the probe answers.
+    if (life.disposed || document.hidden || inFlight) return;
     // Re-read the clocks: input may have landed during the await, and
     // the stamp must be the send time, not the pre-await time.
     now = Date.now();
@@ -147,7 +147,7 @@ function installIdleMemoryTrim(): () => void {
     // Release cold unretained frontend caches BEFORE sending the trim RPC so
     // the objects are already unreachable when the backend emits webview:trim
     // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
-    // cache trimmers after input resumes or stop() disarms the controller).
+    // cache trimmers after input resumes or the lifetime is disposed).
     // Gate on input since the last LOCAL trim (not backend acceptance) so long
     // active turns returning skipped-active-turn and overnight idle never
     // repeat cache trimmers without new user input.
@@ -164,7 +164,6 @@ function installIdleMemoryTrim(): () => void {
     RequestWebviewMemoryTrim(inputSinceLastTrim).then(
       (outcome) => {
         inFlight = false;
-        if (disarmed) return;
         if (outcome === 'requested') {
           lastTrimAcceptedAt = requestedAt;
           lastAttemptAt = requestedAt;
@@ -174,7 +173,7 @@ function installIdleMemoryTrim(): () => void {
           // retry promptly once the turn finishes.
           retryAfterAt = Date.now() + IDLE_TRIM_ACTIVE_TURN_RETRY_MS;
         } else if (outcome === 'unsupported') {
-          stop();
+          life.dispose();
         } else {
           // 'skipped-no-activity' / 'skipped-recent': honor the normal floor.
           lastAttemptAt = requestedAt;
@@ -182,10 +181,9 @@ function installIdleMemoryTrim(): () => void {
       },
       (err: unknown) => {
         inFlight = false;
-        if (disarmed) return;
         if (isMethodUnavailableError(err)) {
           // Not the desktop webview after all (or an old backend). Final.
-          stop();
+          life.dispose();
           return;
         }
         // Transient (reconnect window, timeout): stay armed, the next
@@ -194,17 +192,5 @@ function installIdleMemoryTrim(): () => void {
       },
     );
   };
-  const timer = setInterval(check, IDLE_TRIM_CHECK_MS);
-
-  let stopped = false;
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    disarmed = true;
-    clearInterval(timer);
-    for (const name of INPUT_EVENTS) {
-      window.removeEventListener(name, onInput, { capture: true });
-    }
-  };
-  return stop;
+  life.interval(check, IDLE_TRIM_CHECK_MS);
 }

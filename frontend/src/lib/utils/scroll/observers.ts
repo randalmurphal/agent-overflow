@@ -30,7 +30,7 @@ import {
   type ResolverState,
 } from './resolver';
 import type { SpringChase } from './springTypes';
-import { nowMs } from './time';
+import { nowMs } from '../clock';
 import { trace } from './trace';
 import type { FollowWriteCaller, ScrollWriteOutcome, WarmReason } from './types';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';

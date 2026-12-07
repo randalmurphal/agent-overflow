@@ -48,6 +48,8 @@
 //
 // Mirrors timelineMemoryDiagnostics.ts: per-pane registry, dev-only build gate.
 
+import { nowMs } from './clock';
+
 const PANE_GEOMETRY_BUILD_GATE =
   import.meta.env.DEV ||
   import.meta.env.MODE === 'test' ||
@@ -160,15 +162,9 @@ let recordingTimer: ReturnType<typeof setInterval> | null = null;
 let recordingStartedAt = 0;
 const recordingRing: PaneGeometryRecordingSample[] = [];
 
-function recordingNow(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
-}
-
 function sampleRecordingRing(): void {
   recordingRing.push({
-    t: Math.round(recordingNow() - recordingStartedAt),
+    t: Math.round(nowMs() - recordingStartedAt),
     panes: dumpAllPaneGeometry(),
   });
   while (recordingRing.length > RECORDING_MAX_SAMPLES) recordingRing.shift();
@@ -184,7 +180,7 @@ export function setPaneGeometryRecording(on?: boolean): boolean {
 
   if (next) {
     recordingRing.length = 0;
-    recordingStartedAt = recordingNow();
+    recordingStartedAt = nowMs();
     sampleRecordingRing();
     recordingTimer = setInterval(sampleRecordingRing, RECORDING_SAMPLE_INTERVAL_MS);
   } else if (recordingTimer !== null) {

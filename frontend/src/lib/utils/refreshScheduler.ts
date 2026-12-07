@@ -109,8 +109,8 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
   let lastRequestAt = 0;
   let cooldownUntil = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const now = (): number => Date.now();
+  // Deadlines read Date.now(), not nowMs(): callers' tests fake Date and the
+  // timers without faking performance.
 
   function running(): boolean {
     return inFlightGen !== null && inFlightGen === generation;
@@ -133,7 +133,7 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
 
   function schedule(): void {
     if (disposed || !dirty || running() || timer !== null) return;
-    timer = setTimeout(onTimer, Math.max(0, targetTime() - now()));
+    timer = setTimeout(onTimer, Math.max(0, targetTime() - Date.now()));
   }
 
   function onTimer(): void {
@@ -143,7 +143,7 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
     // re-schedules the trailing work; arming a second timer here would only
     // race it.
     if (running()) return;
-    const remaining = targetTime() - now();
+    const remaining = targetTime() - Date.now();
     // Re-arm rather than clear-and-re-arm per event: laps are bounded by
     // maxWaitMs/delayMs, not by how many events arrived inside them.
     if (remaining > 0) {
@@ -201,14 +201,14 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
     // not stamp a cooldown onto it, and the trailing work it left behind (if
     // any) belongs to whoever superseded it.
     if (disposed || gen !== generation) return;
-    cooldownUntil = now() + minIntervalMs;
+    cooldownUntil = Date.now() + minIntervalMs;
     if (dirty) schedule();
   }
 
   return {
     request(options) {
       if (disposed) return;
-      const at = now();
+      const at = Date.now();
       if (firstRequestAt === null) firstRequestAt = at;
       lastRequestAt = at;
       dirty = true;

@@ -40,7 +40,6 @@ export interface StaleBundleReloadOptions {
   onHelloChange?: (handler: (hello: TransportHello | null) => void) => () => void;
   fetcher?: typeof fetch;
   reload?: () => void;
-  now?: () => number;
   currentEntryScript?: () => string;
 }
 
@@ -95,7 +94,6 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
   const isNative = opts.isNative ?? isNativeShell;
   if (isNative()) return () => {};
 
-  const now = opts.now ?? (() => Date.now());
   const reload = opts.reload ?? (() => window.location.reload());
   const fetcher = opts.fetcher ?? globalThis.fetch.bind(globalThis);
   const currentEntryScript = opts.currentEntryScript ?? documentEntryScriptSrc;
@@ -125,7 +123,7 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
     if (reloading) return true;
     const prev = readReloadRecord();
     if (prev?.target === target) return false;
-    if (!writeReloadRecord({ target, at: now() })) return false;
+    if (!writeReloadRecord({ target, at: Date.now() })) return false;
     reloading = true;
     reload();
     return true;
