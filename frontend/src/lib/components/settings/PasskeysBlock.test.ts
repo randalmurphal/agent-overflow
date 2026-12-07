@@ -550,4 +550,120 @@ describe('<PasskeysBlock>', () => {
       __resetBiometricStepUpStateForTest();
     }
   });
+
+  it('reports a failed remove, then clears the busy state and reloads the list', async () => {
+    const list = setBindingMock('ListPasskeys', async () => [passkey()]);
+    setBindingMock('DeletePasskey', async () => {
+      throw new Error('credential store locked');
+    });
+    const { findByRole } = render(PasskeysBlock);
+    await fireEvent.click(await findByRole('button', { name: 'Remove' }));
+    const confirm = (await findByRole('button', { name: 'Confirm remove' })) as HTMLButtonElement;
+    const loads = list.mock.calls.length;
+    await fireEvent.click(confirm);
+
+    await vi.waitFor(() =>
+      expect(getToasts().at(-1)?.message).toBe('Failed to remove the passkey: credential store locked'),
+    );
+    await vi.waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(loads));
+    const remove = (await findByRole('button', { name: 'Remove' })) as HTMLButtonElement;
+    await vi.waitFor(() => expect(remove.disabled).toBe(false));
+  });
+
+  describe('biometric confirmation failures', () => {
+    function nativeBiometric(enrolled: boolean, plugin: Partial<BiometricKeyPlugin> = {}): void {
+      Object.defineProperty(window, 'Capacitor', {
+        configurable: true,
+        value: { isNativePlatform: () => true, getPlatform: () => 'android' },
+      });
+      biometricBridge.current = {
+        isAvailable: vi.fn(async () => ({ available: true, strongBoxSupported: true, reason: 'ok' })),
+        hasKey: vi.fn(async () => ({ exists: enrolled, publicKeyThumbprint: enrolled ? 'thumb-s1' : undefined })),
+        enrollKey: vi.fn(),
+        commitEnrollment: vi.fn(),
+        discardEnrollment: vi.fn(async () => ({ discarded: true })),
+        signChallenge: vi.fn(),
+        deleteKey: vi.fn(async () => ({ deleted: true })),
+        ...plugin,
+      } as unknown as BiometricKeyPlugin;
+      setBindingMock('ListPasskeys', async () => []);
+      setBindingMock('DeviceStepUpStatus', async () => ({
+        enrolled,
+        keyLevel: enrolled ? 'strongbox' : undefined,
+        enrolledAtMs: enrolled ? Date.now() - 1_000 : undefined,
+        publicKeyThumbprint: enrolled ? 'thumb-s1' : undefined,
+        canEnroll: !enrolled,
+      }));
+      setBindingMock('BeginDeviceStepUpEnrollment', async () => ({
+        ceremonyId: 'bio-settings-1',
+        challenge: 'AQID',
+        expiresAtMs: Date.now() + 60_000,
+      }));
+    }
+
+    afterEach(() => {
+      biometricBridge.current = null;
+      Reflect.deleteProperty(window, 'Capacitor');
+      __resetBiometricStepUpStateForTest();
+    });
+
+    it('reports nothing when the biometric prompt is dismissed', async () => {
+      const enrollKey = vi.fn(async () => {
+        throw Object.assign(new Error('user cancelled'), { code: 'cancelled' });
+      });
+      nativeBiometric(false, { enrollKey });
+      const before = getToasts().length;
+      const { findByRole } = render(PasskeysBlock);
+      const enable = (await findByRole('button', { name: 'Enable' })) as HTMLButtonElement;
+      await fireEvent.click(enable);
+
+      await vi.waitFor(() => expect(enrollKey).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(enable.disabled).toBe(false));
+      expect(getToasts().slice(before)).toEqual([]);
+    });
+
+    it('reports a failed enable and clears the busy state', async () => {
+      nativeBiometric(false, {
+        enrollKey: vi.fn(async () => {
+          throw new Error('sensor unavailable');
+        }),
+      });
+      const { findByRole } = render(PasskeysBlock);
+      const enable = (await findByRole('button', { name: 'Enable' })) as HTMLButtonElement;
+      await fireEvent.click(enable);
+
+      await vi.waitFor(() =>
+        expect(getToasts().at(-1)?.message).toBe('Failed to enable biometric confirmation: sensor unavailable'),
+      );
+      await vi.waitFor(() => expect(enable.disabled).toBe(false));
+    });
+
+    it('reports a failed remove, then clears the busy state and reloads the status', async () => {
+      nativeBiometric(true);
+      setBindingMock('RemoveDeviceStepUpKey', async () => {
+        throw new Error('computer refused');
+      });
+      const status = setBindingMock('DeviceStepUpStatus', async () => ({
+        enrolled: true,
+        keyLevel: 'strongbox',
+        enrolledAtMs: Date.now() - 1_000,
+        publicKeyThumbprint: 'thumb-s1',
+        canEnroll: false,
+      }));
+      const { findByRole, findByTestId } = render(PasskeysBlock);
+      await findByTestId('biometric-step-up-block');
+      const remove = (await findByRole('button', { name: 'Remove' })) as HTMLButtonElement;
+      await vi.waitFor(() => expect(remove.disabled).toBe(false));
+      await fireEvent.click(remove);
+      const confirm = await findByRole('button', { name: 'Confirm remove' });
+      const loads = status.mock.calls.length;
+      await fireEvent.click(confirm);
+
+      await vi.waitFor(() =>
+        expect(getToasts().at(-1)?.message).toBe('Failed to remove biometric confirmation: computer refused'),
+      );
+      await vi.waitFor(() => expect(status.mock.calls.length).toBeGreaterThan(loads));
+      await vi.waitFor(() => expect(remove.disabled).toBe(false));
+    });
+  });
 });
