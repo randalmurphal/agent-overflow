@@ -120,7 +120,9 @@ func newBootTestAppWithProvider(t *testing.T, providerBinary string) *App {
 	})
 	// An isolated boot needs a fake forge API; a boot sends it nothing.
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("a boot sent a forge request: %s %s", r.Method, r.URL)
+		if fromForgeClient(r) {
+			t.Errorf("a boot sent a forge request: %s %s", r.Method, r.URL)
+		}
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(forge.Close)

@@ -16,6 +16,15 @@ import (
 	gitops "agent-overflow/internal/git"
 )
 
+// fromForgeClient reports whether r came from the app's forge API client,
+// which names itself in its User-Agent (TestIsolatedAppPointsTheForgeAPIAtTheFake).
+// Isolated tests share the host network on macOS and Windows, where another
+// process may probe every local listener: a running Agent Overflow's
+// dev-server scan sends each one a bare GET /.
+func fromForgeClient(r *http.Request) bool {
+	return strings.HasPrefix(r.UserAgent(), "agent-overflow/")
+}
+
 // The git core an isolated App builds carries a forge API transport
 // pointed at the fake forge listener SetForgeAPI installed, with its fixed
 // token; without one the Core is a construction error, not a Core whose
@@ -87,9 +96,11 @@ func TestShutdownClosesTheForgeAPITransport(t *testing.T) {
 	var mu sync.Mutex
 	requests := 0
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		requests++
-		mu.Unlock()
+		if fromForgeClient(r) {
+			mu.Lock()
+			requests++
+			mu.Unlock()
+		}
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer fake.Close()
