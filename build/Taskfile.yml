@@ -24,7 +24,7 @@ tasks:
       - test node_modules/.pnpm/lock.yaml -nt pnpm-lock.yaml
     preconditions:
       - sh: pnpm --version
-        msg: "pnpm not found. Install with `npm i -g pnpm@12.6.0` or via https://pnpm.io/installation."
+        msg: "pnpm not found. Install with `npm i -g pnpm@12.26.0` or via https://pnpm.io/installation."
     cmds:
       - pnpm install --frozen-lockfile
 
