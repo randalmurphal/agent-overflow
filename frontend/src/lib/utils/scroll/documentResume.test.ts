@@ -17,9 +17,12 @@ describe('document resume tracking', () => {
     vi.useRealTimers();
   });
 
-  // Each test starts from the store's reset, so the second run also proves
-  // the reset releases the listener and its install latch together.
+  // Each test starts from the store's reset. The second run proves the reset
+  // released the first run's listener (else it records this resume) and its
+  // install latch (else nothing is installed).
   it.each(['first', 'second'])('installs one document listener however many springs ask (%s run)', () => {
+    showDocument('visible');
+    expect(msSinceDocumentResume(), 'no listener survives an earlier test').toBe(Number.POSITIVE_INFINITY);
     const tracker = trackLiveListeners(document);
 
     installDocumentResumeTracking();
