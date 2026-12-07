@@ -31,6 +31,7 @@ import {
 } from './resolver';
 import type { SpringChase } from './springTypes';
 import { nowMs } from '../clock';
+import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
 import type { FollowWriteCaller, ScrollWriteOutcome, WarmReason } from './types';
 import { reportFrontendDiagnostic } from '../frontendErrorCapture';
@@ -253,7 +254,10 @@ export interface ContentObserver {
 }
 
 export function createContentObserver(deps: ContentObserverDeps): ContentObserver {
-  let contentRO: ResizeObserver | undefined;
+  // The ResizeObserver attach() starts. The warm-up timers live on their
+  // own lifetime: a warm-up is armed before attach() and without one under
+  // an external geometry source.
+  let roLife: Lifetime | null = null;
   let previousHeight: number | undefined;
   let previousWidth: number | undefined;
   let previousViewportHeight: number | undefined;
@@ -265,8 +269,9 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   // observes live content or an armed structural append.
   let coldLoadSettleUntil = 0;
 
-  let quietTimer: ReturnType<typeof setTimeout> | null = null;
-  let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
+  // The failsafe and quiet timers of the current warm-up.
+  let warmupTimers: Lifetime | null = null;
+  let cancelQuietTimer: (() => void) | null = null;
   let hasFirstContentRO = false;
   // Engine-source settle evidence from the most recent sample: the mount
   // window is fully measured AND every first measurement landed within
@@ -284,14 +289,23 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   let lastContentHeightDelta = Number.POSITIVE_INFINITY;
 
   function clearWarmupTimers(): void {
-    if (quietTimer !== null) {
-      clearTimeout(quietTimer);
-      quietTimer = null;
-    }
-    if (failsafeTimer !== null) {
-      clearTimeout(failsafeTimer);
-      failsafeTimer = null;
-    }
+    cancelQuietTimer = null;
+    warmupTimers?.dispose();
+    warmupTimers = null;
+  }
+
+  function clearQuietTimer(): void {
+    cancelQuietTimer?.();
+    cancelQuietTimer = null;
+  }
+
+  function armQuietTimer(delayMs: number): void {
+    clearQuietTimer();
+    warmupTimers ??= createLifetime();
+    cancelQuietTimer = warmupTimers.timeout(() => {
+      cancelQuietTimer = null;
+      markWarm('quiet');
+    }, delayMs);
   }
 
   function markWarm(reason: 'quiet' | 'failsafe' | 'settled'): void {
@@ -332,7 +346,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     // see `PaneScrollController.armWarmup` (stores/threadPaneShared.ts),
     // which the initial-slice application calls synchronously with the
     // item mutation.
-    failsafeTimer = setTimeout(() => markWarm('failsafe'), FAILSAFE_MS);
+    warmupTimers = createLifetime();
+    warmupTimers.timeout(() => markWarm('failsafe'), FAILSAFE_MS);
     // Every warm-up arm is a cold edge (attach, restore forceStick, the
     // slice application's armWarmup): open the cold-load settle window so
     // post-warm cascade/sync growth sync-pins. See COLD_LOAD_SETTLE_MAX_MS.
@@ -389,23 +404,15 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     } else if (heightDelta !== 0) {
       lastContentHeightDelta = Math.abs(heightDelta);
     }
-    if (quietTimer !== null) clearTimeout(quietTimer);
     const quietContextSignal = deps.getQuietContextSignal();
-    if (!quietContextSignal) {
-      quietTimer = setTimeout(() => markWarm('quiet'), QUIET_MS);
-      return;
-    }
-    const settled = quietContextSignal();
-    if (!settled) {
-      quietTimer = null;
-      return;
-    }
-    quietTimer = setTimeout(() => markWarm('quiet'), quietWindowForGeometry());
+    if (!quietContextSignal) armQuietTimer(QUIET_MS);
+    else if (quietContextSignal()) armQuietTimer(quietWindowForGeometry());
+    else clearQuietTimer();
   }
 
   function notifyQuietContextSignalChanged(): void {
     const settled = deps.getQuietContextSignal()?.() ?? false;
-    const haveTimer = quietTimer !== null;
+    const haveTimer = cancelQuietTimer !== null;
     const warm = deps.warm();
     let outcome: 'armed' | 'rearmed' | 'disarmed' | 'noop_warm' | 'noop_no_ro' | 'noop_signal_falsy';
     if (warm) outcome = 'noop_warm';
@@ -426,8 +433,7 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       // typesetting wave is coming" and the mount revoked that license.
       // Only geometry-quiet-with-signal (or the failsafe) may open the
       // gate now.
-      if (quietTimer !== null) clearTimeout(quietTimer);
-      quietTimer = null;
+      clearQuietTimer();
       return;
     }
     if (outcome === 'noop_warm' || outcome === 'noop_no_ro' || outcome === 'noop_signal_falsy') return;
@@ -439,11 +445,10 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       markWarm('settled');
       return;
     }
-    if (quietTimer !== null) clearTimeout(quietTimer);
     // Geometry-gated like bumpQuietTimer: if the surface was still moving in
     // large steps at the last contentRO, the settle signal flipping does not
     // license an early reveal — the cascade outlasts the settle signal.
-    quietTimer = setTimeout(() => markWarm('quiet'), quietWindowForGeometry());
+    armQuietTimer(quietWindowForGeometry());
   }
 
   // One content-geometry delivery through the pipeline, whichever source
@@ -739,6 +744,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   }
 
   function attach(): void {
+    roLife?.dispose();
+    roLife = null;
     // Under an external geometry source the consumer's virtualizer
     // delivers samples itself (deliverSample) — observing contentEl too
     // would double-deliver every height change.
@@ -747,7 +754,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
     if (!contentEl) return;
     if (typeof ResizeObserver === 'undefined') return;
     const scrollEl = deps.cacheObservedBottomTarget?.() ? deps.getScrollEl() : undefined;
-    const ro = new ResizeObserver((entries) => {
+    roLife = createLifetime();
+    const ro = roLife.observe(new ResizeObserver((entries) => {
       let viewportResized = false;
       for (const entry of entries) {
         if (scrollEl && entry.target === scrollEl) {
@@ -759,10 +767,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
       if (viewportResized && deps.getScrollEl() === scrollEl) {
         deps.viewportGeometryChanged('composer-geometry');
       }
-    });
-    ro.observe(contentEl);
-    if (scrollEl && scrollEl !== contentEl) ro.observe(scrollEl);
-    contentRO = ro;
+    }), contentEl);
+    if (scrollEl && scrollEl !== contentEl) roLife.observe(ro, scrollEl);
   }
 
   function deliverSample(sample: ContentGeometrySample): void {
@@ -821,8 +827,8 @@ export function createContentObserver(deps: ContentObserverDeps): ContentObserve
   }
 
   function detach(): void {
-    contentRO?.disconnect();
-    contentRO = undefined;
+    roLife?.dispose();
+    roLife = null;
     clearWarmupTimers();
     deps.setWarm(false);
     deps.setWarmReason(null);

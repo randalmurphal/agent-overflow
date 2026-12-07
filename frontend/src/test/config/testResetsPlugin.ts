@@ -4,7 +4,7 @@
 // is appended to the module's test transform only: product code carries no
 // hook, and the line imports nothing, so a module gains no import-graph
 // edge to the test setup and a test file selects only what it imports.
-import { relative, sep } from 'node:path';
+import { posix, relative, sep } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
 import { namedExports, RESET_NAME, RESET_REGISTRY_KEY, stepExports } from './testResets.ts';
 
@@ -16,8 +16,16 @@ const TEST_FILE = /\.(?:test|spec)\.[tj]s$|\.manual\.ts$/;
 const NAMED = namedExports();
 const STEPS = stepExports();
 const RESET_TEXT = /(?:reset|clear)\w*ForTest|\bcreateStore\b/;
-// The module that exports createStore, however a module imports it.
-const STORE_MODULE = /utils\/store\.svelte(?:\.ts)?$/;
+// The module that exports createStore: its key, and the end of an aliased
+// (non-relative) path to it.
+const STORE_KEY = /^src\/lib\/utils\/store\.svelte(?:\.ts)?$/;
+const STORE_ALIASED = /\/utils\/store\.svelte(?:\.ts)?$/;
+
+/** Whether `source`, imported by the module `key`, is the store module. */
+function importsStore(key: string, source: string): boolean {
+  if (!source.startsWith('.')) return STORE_ALIASED.test(source);
+  return STORE_KEY.test(posix.join(posix.dirname(key), source));
+}
 
 /** The module key testResets.ts names a module by, or null for a module
  * that is never registered. */
@@ -144,7 +152,7 @@ export function calledByName(key: string, code: string): CalledByName {
   const storeInits = new Set<Node>();
   for (const statement of program.body) {
     if (statement.type === 'ImportDeclaration') {
-      const fromStore = STORE_MODULE.test((statement.source as Node).value as string);
+      const fromStore = importsStore(key, (statement.source as Node).value as string);
       for (const specifier of statement.specifiers as Node[]) {
         const local = (specifier.local as Node).name as string;
         imported.add(local);

@@ -10,6 +10,7 @@
 
 import { inScrollbarGutter, navigationKeyScrollDelta, navigationKeyScrolls } from './intent';
 import { touchDragConsumedBelow, wheelConsumedBelow } from './wheelAttribution';
+import { createLifetime } from '../lifetime';
 
 const SIDE_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight']);
 const NAVIGATION_EVENT = 'reader-navigation';
@@ -71,22 +72,14 @@ export function watchReaderScrollInput(host: HTMLElement, scroller: () => HTMLEl
   const navigation = (e: Event) => {
     if (inside(e)) onInput();
   };
-  host.addEventListener(NAVIGATION_EVENT, navigation);
-  host.addEventListener('wheel', wheel, { passive: true });
-  host.addEventListener('keydown', key);
-  host.addEventListener('touchstart', touchStart, { passive: true });
-  host.addEventListener('touchmove', touchMove, { passive: true });
-  host.addEventListener('touchend', touchEnd, { passive: true });
-  host.addEventListener('touchcancel', touchEnd, { passive: true });
-  host.addEventListener('pointerdown', press, { passive: true });
-  return () => {
-    host.removeEventListener(NAVIGATION_EVENT, navigation);
-    host.removeEventListener('wheel', wheel);
-    host.removeEventListener('keydown', key);
-    host.removeEventListener('touchstart', touchStart);
-    host.removeEventListener('touchmove', touchMove);
-    host.removeEventListener('touchend', touchEnd);
-    host.removeEventListener('touchcancel', touchEnd);
-    host.removeEventListener('pointerdown', press);
-  };
+  const life = createLifetime();
+  life.listen(host, NAVIGATION_EVENT, navigation);
+  life.listen(host, 'wheel', wheel, { passive: true });
+  life.listen(host, 'keydown', key);
+  life.listen(host, 'touchstart', touchStart, { passive: true });
+  life.listen(host, 'touchmove', touchMove, { passive: true });
+  life.listen(host, 'touchend', touchEnd, { passive: true });
+  life.listen(host, 'touchcancel', touchEnd, { passive: true });
+  life.listen(host, 'pointerdown', press, { passive: true });
+  return life.dispose;
 }

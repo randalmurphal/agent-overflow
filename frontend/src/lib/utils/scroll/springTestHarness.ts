@@ -4,7 +4,6 @@ import {
   createSpringChase,
 } from './spring';
 import type { ArrivalReadback, SpringChaseDeps, SpringWriteRefusalEvent } from './springTypes';
-import { setDocumentResumeAtForTest } from './documentResume';
 import { ARRIVAL_DISTANCE_PX } from './resolver';
 import {
   clearUiRenderTrace,
@@ -251,7 +250,6 @@ export function velocities(h: Harness, frames: number, ms = 16.67): number[] {
 
 beforeEach(() => {
   now = 0;
-  setDocumentResumeAtForTest(null);
   rafClock = installFakeRafClock();
   __resetSpringFrameBatcherForTest();
 });

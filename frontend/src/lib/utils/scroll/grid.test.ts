@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.unmock('./grid');
 import { documentScrollGrid, measureScrollGrid } from './grid';
+import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 
 describe('scroll grid measurement', () => {
   it.each([1, 0.8, 2/3, 0.5, 1/2.625, 1.25, 2])('measures quantum %s under rounding, flooring, and limited readback precision', (quantum) => {
@@ -51,6 +52,9 @@ describe('scroll grid measurement', () => {
       addEventListener: (_type: string, cb: () => void) => {
         vvListeners.push(cb);
       },
+      removeEventListener: (_type: string, cb: () => void) => {
+        vvListeners.splice(vvListeners.indexOf(cb), 1);
+      },
     };
     const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     Object.defineProperty(window, 'visualViewport', {
@@ -78,6 +82,47 @@ describe('scroll grid measurement', () => {
       if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
       if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
       else delete (window as unknown as Record<string, unknown>).visualViewport;
+    }
+  });
+
+  // Each test starts from the store's reset, so this also proves it runs.
+  it('measures a document once and listens for its resizes once', () => {
+    const tracker = trackLiveListeners(window, window.visualViewport);
+
+    documentScrollGrid(document);
+    documentScrollGrid(document);
+
+    expect(tracker.live()).toBe(window.visualViewport ? 2 : 1);
+    tracker.restore();
+  });
+
+  // Run twice: the second run starts from whatever the first left behind.
+  it.each(['first', 'second'])('a window resize rechecks the computed zoom of a cached grid (%s run)', () => {
+    let quantum = 1;
+    let zoom = '1';
+    const origScrollTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+    let probeTop = 0;
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+      configurable: true,
+      get: () => probeTop,
+      set: (v: number) => {
+        probeTop = Math.round(v / quantum) * quantum;
+      },
+    });
+    const computed = vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ zoom }) as CSSStyleDeclaration);
+    try {
+      window.dispatchEvent(new Event('resize'));
+      expect(documentScrollGrid(document).quantum).toBeCloseTo(1, 5);
+      quantum = 0.5;
+      zoom = '2';
+      expect(documentScrollGrid(document).quantum, 'cached until a resize').toBeCloseTo(1, 5);
+
+      window.dispatchEvent(new Event('resize'));
+
+      expect(documentScrollGrid(document).quantum).toBeCloseTo(0.5, 5);
+    } finally {
+      computed.mockRestore();
+      if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
     }
   });
 });

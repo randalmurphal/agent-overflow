@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 import { setScrollIntentPlatformForTest } from './intent';
 import { watchReaderScrollInput } from './readerInput';
 
@@ -8,7 +9,6 @@ describe('watchReaderScrollInput', () => {
   afterEach(() => {
     stop();
     document.body.innerHTML = '';
-    setScrollIntentPlatformForTest(null);
   });
 
   function setup() {
@@ -120,5 +120,48 @@ describe('watchReaderScrollInput', () => {
     stop();
     row.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }));
     expect(inputs()).toBe(0);
+  });
+
+  it('adds each listener with its options and stop removes every one, once', () => {
+    const host = document.createElement('div');
+    const scroller = document.createElement('div');
+    host.append(scroller);
+    const tracker = trackLiveListeners(host);
+    stop = watchReaderScrollInput(host, () => scroller, () => {});
+
+    const added = vi.mocked(host.addEventListener).mock.calls.map(([type, , options]) =>
+      `${type}${typeof options === 'object' && options.passive ? ' passive' : ''}`);
+    expect(added).toEqual([
+      'reader-navigation',
+      'wheel passive',
+      'keydown',
+      'touchstart passive',
+      'touchmove passive',
+      'touchend passive',
+      'touchcancel passive',
+      'pointerdown passive',
+    ]);
+    expect(tracker.live()).toBe(8);
+    stop();
+    stop();
+    expect(tracker.live()).toBe(0);
+    tracker.restore();
+  });
+
+  it('stopping from inside the input callback ends the watch', () => {
+    const host = document.createElement('div');
+    const scroller = document.createElement('div');
+    host.append(scroller);
+    document.body.append(host);
+    let inputs = 0;
+    stop = watchReaderScrollInput(host, () => scroller, () => {
+      inputs += 1;
+      stop();
+    });
+
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }));
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }));
+
+    expect(inputs).toBe(1);
   });
 });

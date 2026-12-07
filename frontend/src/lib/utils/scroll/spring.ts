@@ -2,6 +2,7 @@
 import { ARRIVAL_DISTANCE_PX, springGateIsOpen, withinArrivalBand } from './resolver';
 import { installDocumentResumeTracking, msSinceDocumentResume } from './documentResume';
 import { nowMs } from '../clock';
+import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
 import { SpringMotion, SPRING_MAX_CATCHUP_STEPS } from './motion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -80,20 +81,6 @@ export function __resetSpringFrameBatcherForTest(): void {
   );
 }
 
-function requestFrame(callback: FrameRequestCallback): number {
-  return typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function'
-    ? springFrameBatcher.request(callback)
-    : window.setTimeout(() => callback(nowMs()), 0);
-}
-
-function cancelFrame(handle: number): void {
-  if (typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function') {
-    springFrameBatcher.cancel(handle);
-  } else {
-    window.clearTimeout(handle);
-  }
-}
-
 export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   installDocumentResumeTracking();
   const motion = new SpringMotion();
@@ -131,7 +118,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   let lastTickTarget = -1;
   let chaseTelemetry: ChaseTelemetry | null = null;
   let chaseCadence: ChaseCadence | null = null;
-  let longTaskObserver: PerformanceObserver | null = null;
+  // Holds the long-task observer of a traced chase.
+  let telemetryLife: Lifetime | null = null;
 
   function beginChaseTelemetry(): void {
     if (!isUiRenderTraceEnabled()) return;
@@ -162,20 +150,20 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       typeof PerformanceObserver !== 'undefined'
       && (PerformanceObserver.supportedEntryTypes ?? []).includes('longtask')
     ) {
+      telemetryLife = createLifetime();
       try {
-        const observer = new PerformanceObserver((list) => {
+        telemetryLife.observe(new PerformanceObserver((list) => {
           const stats = chaseTelemetry;
           if (!stats) return;
           for (const entry of list.getEntries()) {
             stats.longTasks += 1;
             stats.longTaskMs += entry.duration;
           }
-        });
-        observer.observe({ type: 'longtask' });
-        longTaskObserver = observer;
+        }), { type: 'longtask' });
       } catch (error) {
         console.error('Could not observe scroll chase long tasks', error);
-        longTaskObserver = null;
+        // The observer never started; drop it without a disconnect.
+        telemetryLife = null;
       }
     }
   }
@@ -251,10 +239,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     chaseCadence = null;
     lastTickTarget = -1;
     if (cadence) foldGlideChase(cadence);
-    if (longTaskObserver) {
-      longTaskObserver.disconnect();
-      longTaskObserver = null;
-    }
+    telemetryLife?.dispose();
+    telemetryLife = null;
     if (!stats || !isUiRenderTraceEnabled()) return;
     if (stats.ticks < 3 && stats.selectionPausedTicks === 0) return;
     flushChaseTicks(stats, cadence);
@@ -290,7 +276,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
 
   function cancel(): void {
     if (springFrameHandle !== null) {
-      cancelFrame(springFrameHandle);
+      springFrameBatcher.cancel(springFrameHandle);
       springFrameHandle = null;
     }
     springToken = 0;
@@ -433,7 +419,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             target: Math.round(deps.targetScrollTop()),
           }));
         }
-        springFrameHandle = requestFrame(tick);
+        springFrameHandle = springFrameBatcher.request(tick);
         return;
       }
       selectionPauseTraced = false;
@@ -482,7 +468,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       if (writeRefusalLatched) {
         if (now - lastRefusalRetryAt < SPRING_WRITE_REFUSAL_RETRY_INTERVAL_MS) {
           motion.decay(dtFrames);
-          springFrameHandle = requestFrame(tick);
+          springFrameHandle = springFrameBatcher.request(tick);
           return;
         }
         lastRefusalRetryAt = now;
@@ -515,7 +501,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           const outcome = deps.arrival.writeExact('spring.arrive', target, tickArrivalTol);
           if (outcome.status !== 'applied') {
             motion.reset();
-            springFrameHandle = requestFrame(tick);
+            springFrameHandle = springFrameBatcher.request(tick);
             return;
           }
         }
@@ -577,7 +563,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       }
       if (tickYielded) {
         motion.reset();
-        springFrameHandle = requestFrame(tick);
+        springFrameHandle = springFrameBatcher.request(tick);
         return;
       }
       recordChaseTick(
@@ -608,14 +594,14 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             const arrivalTol = Math.max(ARRIVAL_DISTANCE_PX, scrollReadbackTolerance(grid, exactTarget));
             if (Math.abs(exactTarget - liveCurrent) > arrivalTol) {
               lastTargetChangedAt = now;
-              springFrameHandle = requestFrame(tick);
+              springFrameHandle = springFrameBatcher.request(tick);
               return;
             }
             if (deps.arrival.shouldWriteExact(exactTarget, liveCurrent, arrivalTol)) {
               const outcome = deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
               if (outcome.status !== 'applied') {
                 motion.reset();
-                springFrameHandle = requestFrame(tick);
+                springFrameHandle = springFrameBatcher.request(tick);
                 return;
               }
             }
@@ -632,7 +618,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             motion.reset();
             if (chaseTelemetry) chaseTelemetry.sentinelTicks += 1;
           }
-          springFrameHandle = requestFrame(tick);
+          springFrameHandle = springFrameBatcher.request(tick);
           return;
         }
         const live = deps.readBottomGeometry
@@ -643,23 +629,23 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         const arrivalTol = Math.max(ARRIVAL_DISTANCE_PX, scrollReadbackTolerance(grid, exactTarget));
         if (Math.abs(exactTarget - liveCurrent) > arrivalTol) {
           lastTargetChangedAt = now;
-          springFrameHandle = requestFrame(tick);
+          springFrameHandle = springFrameBatcher.request(tick);
           return;
         }
         if (deps.arrival.shouldWriteExact(exactTarget, liveCurrent, arrivalTol)) {
           const outcome = deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
           if (outcome.status !== 'applied') {
             motion.reset();
-            springFrameHandle = requestFrame(tick);
+            springFrameHandle = springFrameBatcher.request(tick);
             return;
           }
         }
         cancel();
         return;
       }
-      springFrameHandle = requestFrame(tick);
+      springFrameHandle = springFrameBatcher.request(tick);
     };
-    springFrameHandle = requestFrame(tick);
+    springFrameHandle = springFrameBatcher.request(tick);
   }
 
   return {

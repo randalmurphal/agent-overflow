@@ -350,9 +350,9 @@ controller), `trace.ts` (shared dev-trace helper), and `time.ts` (`nowMs`).
 The controller file is `index.svelte.ts` imported as
 `utils/scroll/index.svelte` (runes require the `.svelte.ts` suffix, which
 directory-index resolution does not find). `writeProgrammaticScrollTop`
-merged into the single `writeScrollTop` chokepoint; the module-state test
-reset hook moved with its state to `scroll/intent.ts` as
-`resetScrollIntentModuleStateForTest`.
+merged into the single `writeScrollTop` chokepoint; the module state moved
+to `scroll/intent.ts`, where a `createStore()` store now resets it between
+tests.
 The 4b post-task review (six lenses over the full split) found one
 genuine behavioral drift (`quietContextSignal` snapshotted at
 construction instead of read live per call, latent because no consumer

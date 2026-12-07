@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createScrollIntent,
   isSelectingInside,
+  READER_SCROLL_IDLE_MS,
+  SCROLLBAR_DRAG_SESSION_FAILSAFE_MS,
   setScrollIntentPlatformForTest,
   type ScrollIntent,
   type ScrollIntentDeps,
@@ -23,6 +25,7 @@ import { ARRIVAL_DISTANCE_PX, AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import { registerNestedScroller } from './wheelAttribution';
 import { observedScrollTopFromEvent } from './eventObservation';
 import type { AttributedReaderInput } from './types';
+import { trackLiveListeners } from '../../../test/helpers/liveListeners';
 
 const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
 
@@ -1648,6 +1651,171 @@ describe('detach', () => {
 
     expect(h.intent.debugState().recentDownIntentActive).toBe(false);
     expect(h.intent.debugState().scrollbarDragSessionActive).toBe(false);
+  });
+});
+
+describe('listener and timer ownership', () => {
+  // The DOM listeners each phase holds, as `target type [passive] [capture]`,
+  // read from a spy that trackLiveListeners installed.
+  function added(target: EventTarget, name: string): string[] {
+    return vi.mocked(target.addEventListener).mock.calls.map(([type, , options]) => {
+      const o = typeof options === 'object' ? options : { capture: options };
+      return `${name} ${type}${o?.passive ? ' passive' : ''}${o?.capture ? ' capture' : ''}`;
+    });
+  }
+
+  function withScrollbarGutter(h: Harness): void {
+    Object.defineProperty(h.scrollEl, 'offsetWidth', { configurable: true, get: () => 110 });
+    Object.defineProperty(h.scrollEl, 'clientWidth', { configurable: true, get: () => 100 });
+    Object.defineProperty(h.scrollEl, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ left: 0, right: 110, top: 0, bottom: 500, width: 110, height: 500 }),
+    });
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('attach adds each listener with its options, and detach removes every one', () => {
+    const h = build();
+    h.intent.detach();
+    const tracker = trackLiveListeners(h.scrollEl, document, window);
+
+    h.intent.attach(h.scrollEl);
+
+    expect([...added(h.scrollEl, 'el'), ...added(document, 'document'), ...added(window, 'window')]).toEqual([
+      'el wheel passive',
+      'el scroll passive capture',
+      'el pointerdown passive',
+      'el keydown',
+      'el touchstart passive',
+      'el touchmove passive',
+      'el touchend passive',
+      'el touchcancel passive',
+      'el dragstart capture',
+      'document visibilitychange',
+    ]);
+    expect(tracker.live()).toBe(10);
+    h.intent.detach();
+    expect(tracker.live()).toBe(0);
+    tracker.restore();
+  });
+
+  it('attach after detach handles each wheel once', () => {
+    const h = build();
+    h.intent.detach();
+    h.intent.attach(h.scrollEl);
+
+    wheel(h.scrollEl, { deltaY: -10 });
+
+    expect(h.onAttributedReaderInput).toHaveBeenCalledTimes(1);
+  });
+
+  it('attaching to another scroller releases the previous one', () => {
+    const h = build();
+    h.intent.detach();
+    const previous = document.createElement('div');
+    const tracker = trackLiveListeners(previous, h.scrollEl, document);
+    h.intent.attach(previous);
+
+    h.intent.attach(h.scrollEl);
+
+    expect(tracker.live()).toBe(10);
+    wheel(previous, { deltaY: -10 });
+    expect(h.onAttributedReaderInput).not.toHaveBeenCalled();
+    h.intent.detach();
+    expect(tracker.live()).toBe(0);
+    tracker.restore();
+  });
+
+  it.each(['pointerup', 'pointercancel', 'blur', 'failsafe', 'detach'] as const)(
+    'a scrollbar drag session holds capture listeners and a failsafe until %s releases them',
+    async (end) => {
+      const h = build();
+      withScrollbarGutter(h);
+      const tracker = trackLiveListeners(document, window);
+
+      pointerDown(h.scrollEl, { clientX: 105 });
+
+      expect([...added(document, 'document'), ...added(window, 'window')]).toEqual([
+        'document pointerup capture',
+        'document pointercancel capture',
+        'window blur capture',
+      ]);
+      expect(h.intent.debugState().scrollbarDragSessionActive).toBe(true);
+      if (end === 'pointerup' || end === 'pointercancel') document.dispatchEvent(new Event(end));
+      else if (end === 'blur') window.dispatchEvent(new Event('blur'));
+      else if (end === 'failsafe') await elapse(SCROLLBAR_DRAG_SESSION_FAILSAFE_MS);
+      else h.intent.detach();
+
+      expect(h.intent.debugState().scrollbarDragSessionActive).toBe(false);
+      expect(tracker.live()).toBe(0);
+      if (end === 'detach') expect(vi.getTimerCount()).toBe(0);
+      tracker.restore();
+    },
+  );
+
+  it('the failsafe does not end a session that started after it was armed', async () => {
+    const h = build();
+    withScrollbarGutter(h);
+    pointerDown(h.scrollEl, { clientX: 105 });
+    await elapse(SCROLLBAR_DRAG_SESSION_FAILSAFE_MS - 1);
+    document.dispatchEvent(new Event('pointerup'));
+    pointerDown(h.scrollEl, { clientX: 105 });
+
+    await elapse(SCROLLBAR_DRAG_SESSION_FAILSAFE_MS - 1);
+
+    expect(h.intent.debugState().scrollbarDragSessionActive).toBe(true);
+  });
+
+  it('detach leaves no timer armed', async () => {
+    const h = build();
+    h.state.escaped = true;
+    withScrollbarGutter(h);
+    wheel(h.scrollEl, { deltaY: 10 });
+    h.intent.noteOverlayScrollbarMove(4);
+    pointerDown(h.scrollEl, { clientX: 105 });
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    h.intent.detach();
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // Each test starts from the store's reset, which releases the listeners
+  // and the install latch together, so this also proves the reset runs.
+  it('the first intent installs the page selection listeners, once', () => {
+    const tracker = trackLiveListeners(document, window);
+
+    const h = build();
+    createScrollIntent(h.deps);
+
+    expect([...added(document, 'document'), ...added(window, 'window')].filter((l) => !l.includes('visibilitychange'))).toEqual([
+      'document pointerdown capture',
+      'document pointermove capture',
+      'document pointerup capture',
+      'document pointercancel capture',
+      'document dragstart capture',
+      'window blur',
+    ]);
+    h.intent.detach();
+    expect(tracker.live()).toBe(6);
+    tracker.restore();
+  });
+
+  it('overlay scrollbar hooks still settle the reader after the idle tail while detached', async () => {
+    const h = build();
+    h.intent.detach();
+    h.onReaderQuiescent.mockClear();
+
+    h.intent.noteOverlayScrollbarStart();
+    h.intent.noteOverlayScrollbarMove(-5);
+    h.intent.noteOverlayScrollbarEnd(false);
+    expect(h.onReaderQuiescent).not.toHaveBeenCalled();
+    await elapse(READER_SCROLL_IDLE_MS);
+
+    expect(h.onReaderQuiescent).toHaveBeenCalledTimes(1);
   });
 });
 
