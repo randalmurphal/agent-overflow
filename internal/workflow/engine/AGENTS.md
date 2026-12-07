@@ -31,7 +31,8 @@ deliver wake messages.
 - If a continuable provider context is unavailable, reconstruct the same round
   from persisted input on a new phase thread.
 - A human gate requires an explicit resolution. A targeted resume may leave that
-  phase according to the normal route rules.
+  phase according to the normal route rules, and may re-enter it only when the
+  gate's reject loops to it.
 - Provider usage limits are typed parks. Resume must make a real attempt and
   cannot be blocked by stale availability observations.
 - Loop bounds are derived from persisted attempts for a fresh phase entry. A

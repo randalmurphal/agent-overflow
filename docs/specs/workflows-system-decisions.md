@@ -257,7 +257,8 @@ Accepted as v1 product behavior; each becomes spec text in the final fold-in:
 - **Human gates are a route kind** (`human: {approve: X, reject: {loop: ...}}`);
   hitting one parks `needs-human(gate)`; card buttons route directly; rejection
   note rides as feedback.
-- Dry-run checks: targets exist, reachability, loop targets are ancestors,
+- Dry-run checks: targets exist, reachability, loop targets are ancestors
+  (a `human:` reject may also target its own phase, D78),
   loop routes carry `max`, every `when` reference has a producer that dominates
   this phase in the graph (else must be declared optional), no type-mismatched
   comparisons.
@@ -1996,6 +1997,8 @@ on a spent reject budget silently destroyed the gate's still-declared approve.
   dead verb. The guard now blocks only a resume in place or at the parked
   phase itself (the decision belongs to `ResolveHumanGate`), while naming a
   different phase is the human abandoning the gate to redo earlier work.
+  (Amended by D78: the parked phase itself is allowed when the gate's reject
+  loops to it.)
 
 - **D48. Resume continues and preserves; `--phase` starts over; a failed
   join is a failed unit (user ruling: full flexibility, sane defaults,
@@ -2504,7 +2507,7 @@ each pinned by an incident-replay test:
   context, and the definition says which edge asked. The
   knobs are ignored on the loop a `human:` reject synthesizes (scoped out
   explicitly, test-pinned). A reject edge wanting warmth is a future knob,
-  not an accident.
+  not an accident. (Amended by D78: `reject.session` is that knob.)
 
 - **D61. `prompt:` on loop routes, per-round narrowing as syntax.** The
   live campaign's working convergence ratchet ("round ≥3: new minor
@@ -2927,3 +2930,28 @@ each pinned by an incident-replay test:
   **claude-tui** hosts `ao-workflow-tools` and none of the app's other
   servers (`docs/decisions.md`); whether it hosts the thread tools is a
   separate decision.
+
+- **D78. A `human:` reject may loop to the gate's own phase.** Human-gated
+  workflows had to add a phase whose only job was to host the `human:` gate
+  and loop back, because every loop target had to be a strict ancestor (D5).
+  The strict rule stays for autonomous `loop:` routes: re-running a phase on
+  its own gate's verdict is a blind self-retry with no independent judge.
+  A reject is judged by the operator, so `reject.loop` may name the gate's
+  own phase (`ancestorOrSelf` in `validate_graph.go`). Each rejection
+  completes the parked attempt and enters the next attempt of the same
+  phase; required self-inputs stay refused because round 1 has no value.
+
+  `reject.session: fresh | continue` is added with D60's meaning and target
+  rule (`Phase.RunsOwnSession`, shared by validation and the engine);
+  `prompt:` is not, because the operator's note is the round's question.
+  `def.HumanRejectDecision` builds the reject's loop decision, so the trace
+  records the session and every executor (live, parked-intervention
+  recovery, running-item recovery) honours it through `applyLoopRoute`.
+
+  D47's escape for a spent reject bound is a resume naming the reject
+  target. For a self-loop that target is the parked phase, which D47's guard
+  refused. A resume at the parked phase is now allowed only on an undecided
+  `human:` gate whose reject loops to it, and `freshLoopEntry` treats an
+  attempt still holding an undecided human decision as an entry from outside
+  the cycle, so the bound refills. Bare resume stays refused on every human
+  gate. No new column, RPC or migration.

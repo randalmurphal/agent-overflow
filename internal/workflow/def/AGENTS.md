@@ -29,8 +29,11 @@ scheduling, transport, and profile loading outside it.
 - Resolve loop bounds once during `EvaluateGate`, using the same numeric
   coercion rules as ordinary references.
 - `notify`, `session`, and prompt decorations are valid only where their route
-  contract allows them. Validation and `decisionForRoute` must enforce the same
-  rules.
+  contract allows them. Validation, `decisionForRoute` and
+  `HumanRejectDecision` must enforce the same rules; `Phase.RunsOwnSession` is
+  the shared session-target predicate.
+- Only a `human:` reject may loop to its own phase (`ancestorOrSelf`); an
+  autonomous `loop:` targets a strict ancestor.
 - Workflow outputs are synthesized deliverables. Validation must prove required
   outputs are reachable; runtime synthesis still reports missing values.
 
