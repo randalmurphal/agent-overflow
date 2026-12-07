@@ -25,10 +25,15 @@
 // storage, so a reset that re-arms against the runtime or binding mocks
 // (event listeners, default answers) or reads storage sees the next test's.
 //
-// Limit: a module with state and no reset export keeps that state across
-// the tests of one file. About 169 such modules exist; they are not forced
-// to add one. Every module is evaluated afresh for each test file, so no
-// state crosses files either way.
+// Stores: each top-level `const x = createStore()` (lib/utils/store.svelte.ts)
+// registers `x.reset` under the name `x`, which runs after every test before
+// the module's reset exports. POSTURE, FIRST and NOT_BETWEEN_TESTS may name
+// a store binding as they name an export.
+//
+// A module with state and neither a store nor a reset export keeps that
+// state across the tests of one file; lib/moduleStateRatchet.test.ts
+// freezes those under lib/stores/. Every module is evaluated afresh for
+// each test file, so no state crosses files either way.
 //
 // Modules are named by path from frontend/, or from node_modules/ for a
 // package. This file is read by the transform as well as by the registry,
