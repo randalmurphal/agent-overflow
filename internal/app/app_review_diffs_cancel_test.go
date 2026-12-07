@@ -50,6 +50,15 @@ func TestReviewDiffLiveReadsHonorTheirContext(t *testing.T) {
 	_, err = app.ListRecentCommits(ctx, ref)
 	wantCanceled(t, "ListRecentCommits", err)
 
+	// The workspace scope reads only the file on disk, and still answers
+	// the ended request with its error.
+	workspaceReq := DiffContextRequest{Scope: "workspace", Path: "README.txt", StartLine: 1, EndLine: 1}
+	if _, err := app.GetDiffContextLines(t.Context(), ref, workspaceReq); err != nil {
+		t.Fatalf("GetDiffContextLines(workspace, live) error = %v", err)
+	}
+	_, err = app.GetDiffContextLines(ctx, ref, workspaceReq)
+	wantCanceled(t, "GetDiffContextLines(workspace)", err)
+
 	req := DiffContextRequest{Scope: "commit", CommitSHA: head, Path: "README.txt", StartLine: 1, EndLine: 1}
 	if _, err := app.GetDiffContextLines(t.Context(), ref, req); err != nil {
 		t.Fatalf("GetDiffContextLines(live) error = %v", err)
@@ -104,8 +113,13 @@ func TestReviewDiffEditReadsHonorTheirContext(t *testing.T) {
 	_, err = app.HighlightEditPatchWithContext(ctx, thread.ID, highlight)
 	wantCanceled(t, "HighlightEditPatchWithContext", err)
 
-	// A named payload needs no scan, so only the batch loop's own check
-	// stops the verification.
+	// A named payload needs no scan: the read's own check refuses it, and
+	// the batch answers the ended request instead of an empty verdict.
+	named := req
+	named.EditPayloadID = "payload-edit"
+	_, err = app.GetEditDiffContextLines(ctx, thread.ID, named)
+	wantCanceled(t, "GetEditDiffContextLines(named payload)", err)
+
 	verify := VerifyEditDiffsRequest{EditPayloadID: "payload-edit", Files: []EditDiffVerifyFile{{Path: "README.txt", VerifyPatch: patch}}}
 	if res, err := app.VerifyEditDiffs(t.Context(), thread.ID, verify); err != nil || len(res.ExpandablePaths) != 1 {
 		t.Fatalf("VerifyEditDiffs(live) = %v, %v; want [README.txt]", res.ExpandablePaths, err)

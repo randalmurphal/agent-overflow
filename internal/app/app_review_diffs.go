@@ -411,9 +411,6 @@ func (a *App) VerifyEditDiffs(ctx context.Context, threadID string, req VerifyEd
 	}
 	expandable := []string{}
 	for _, file := range files {
-		if err := ctx.Err(); err != nil {
-			return VerifyEditDiffsResult{}, fmt.Errorf("%s: %w", action, err)
-		}
 		payloadID := req.EditPayloadID
 		if payloadID == "" && turnPayloadByPath != nil {
 			if id, ok := turnPayloadByPath[file.Path]; ok {
@@ -431,6 +428,10 @@ func (a *App) VerifyEditDiffs(ctx context.Context, threadID string, req VerifyEd
 			EditPayloadID: payloadID,
 			EditTurnIndex: req.EditTurnIndex,
 		}, highlight.MaxPrimeBytes)
+		// A read the request's end cut is no verdict on the file.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return VerifyEditDiffsResult{}, fmt.Errorf("%s: %w", action, ctxErr)
+		}
 		if err == nil {
 			expandable = append(expandable, file.Path)
 		}
@@ -450,6 +451,9 @@ func (a *App) VerifyEditDiffs(ctx context.Context, threadID string, req VerifyEd
 // verification patch matched via ExpandLeadingTabs, so lines served
 // beside its hunks need the same transform.
 func (a *App) diffContextContent(ctx context.Context, action, workspace, threadID string, req DiffContextRequest, maxBytes int64) (content string, tabExpanded bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, fmt.Errorf("%s: %w", action, err)
+	}
 	switch req.Scope {
 	case "workspace", "branch":
 		// These scopes diff against the working tree — the new side is
