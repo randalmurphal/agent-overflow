@@ -450,13 +450,18 @@ export function installAppearanceEvents(): () => void {
 // Write
 // ---------------------------------------------------------------------------
 
+/** The keys `patch` replaced whose live value is still the one this write
+ * set, with the values they had before it. A key written since is not this
+ * write's to restore. */
 function replacedKeys(
   previous: AppearanceSelection,
   patch: Partial<AppearanceSelection>,
+  written: AppearanceSelection,
+  live: AppearanceSelection,
 ): Partial<AppearanceSelection> {
   const picked: Record<string, unknown> = {};
   for (const key of Object.keys(patch) as (keyof AppearanceSelection)[]) {
-    picked[key] = previous[key];
+    if (live[key] === written[key]) picked[key] = previous[key];
   }
   return picked as Partial<AppearanceSelection>;
 }
@@ -466,10 +471,11 @@ function replacedKeys(
  *
  * The optimistic write is what makes a theme swap feel instant — the applier
  * re-resolves from this state, not from the RPC's answer. A refused or failed
- * write restores exactly the keys this call replaced, OVER LIVE STATE, in the
- * shape `settings.svelte.ts` established: `syncWindowBackground` is a second
- * writer on the same object, so restoring a whole pre-call snapshot would
- * revert a mode change that landed while this RPC was in flight.
+ * write restores the keys this call replaced and no write has changed since,
+ * OVER LIVE STATE, in the shape `settings.svelte.ts` established:
+ * `syncWindowBackground` is a second writer on the same object, so restoring
+ * a whole pre-call snapshot would revert a mode change that landed while
+ * this RPC was in flight.
  */
 export async function setAppearance(patch: Partial<AppearanceSelection>): Promise<void> {
   const previous = selection.current;
@@ -503,7 +509,7 @@ export async function setAppearance(patch: Partial<AppearanceSelection>): Promis
     }
     console.error('Failed to save appearance:', err);
     writeGeneration.current = {};
-    setSelection(normalizeSelection({ ...selection.current, ...replacedKeys(previous, patch) }));
+    setSelection(normalizeSelection({ ...selection.current, ...replacedKeys(previous, patch, next, selection.current) }));
   }
 }
 
