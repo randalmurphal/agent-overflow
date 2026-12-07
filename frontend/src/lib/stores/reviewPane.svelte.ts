@@ -869,11 +869,6 @@ interface ShownDiff {
   readonly headRange: boolean;
 }
 
-function utf8Bytes(text: string): number {
-  if (text.length > EDITOR_QUOTE_MAX_BYTES) return text.length;
-  return utf8ByteLength(text);
-}
-
 /** Interval between publishes of a diff still arriving. */
 export const PROGRESS_PUBLISH_MS = 100;
 
@@ -2785,7 +2780,8 @@ export function createReviewPaneState(
     if (anchor.side !== 'file' && rows.count === 0) return null;
     // The record outlives the chunk its quote may have been read from.
     const quote = keptText.own(anchor.selectedText ?? '');
-    const quoteTooLong = utf8Bytes(quote) > EDITOR_QUOTE_MAX_BYTES;
+    // More UTF-16 units than the cap is more bytes too: a long quote is not encoded.
+    const quoteTooLong = quote.length > EDITOR_QUOTE_MAX_BYTES || utf8ByteLength(quote) > EDITOR_QUOTE_MAX_BYTES;
     return {
       id,
       subject: bundle.subject,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { getToasts } from './toast.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
@@ -713,11 +713,14 @@ async function flushPane(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await tick();
 }
 
-// The tests run in order: the second reads what the reset after the first did.
 describe('reviewPane store — between tests', () => {
   const unsubscribed: string[] = [];
+  // Runs after the reset that follows the test.
+  afterAll(() => {
+    expect(unsubscribed).toEqual(['sub-1']);
+  });
 
-  it('a test leaves a companion state subscribed to its PR', async () => {
+  it('a reset disposes a live companion state while the test\'s binding mocks are installed', async () => {
     installPRMocks();
     setBindingMock('UnsubscribePRUpdates', async (id: string) => {
       unsubscribed.push(id);
@@ -726,10 +729,6 @@ describe('reviewPane store — between tests', () => {
     await waitLoaded(state);
     await state.setScope('pr');
     expect(unsubscribed).toEqual([]);
-  });
-
-  it('the reset disposed it while that test\'s binding mocks were installed', () => {
-    expect(unsubscribed).toEqual(['sub-1']);
   });
 });
 
@@ -3537,6 +3536,28 @@ describe('reviewPane store — edits scope', () => {
     // The fetched context stays; the arrows go.
     expect(state.files[0].body.toPatchLines().some((line) => line.content === ' top 4')).toBe(true);
     expect(rowsOf(state.files[0]).some((row) => row.gap)).toBe(false);
+  });
+
+  it('drops a verification that answers after the pane moved to another edit', async () => {
+    installEditMocks();
+    let answerTurn2!: (paths: string[]) => void;
+    const verify = setBindingMock('VerifyEditDiffs', async (_threadId, req) => {
+      if ((req as { editTurnIndex: number }).editTurnIndex !== 2) return { expandablePaths: [] };
+      return { expandablePaths: await new Promise<string[]>((resolve) => { answerTurn2 = resolve; }) };
+    });
+    const state = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(state);
+    await state.setScope('edits');
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+
+    // Turn 1 shows the same path and verifies none of it.
+    await state.selectEdit('turn:1');
+    await waitLoaded(state);
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+    answerTurn2(['x.go']);
+    await flushPane();
+    expect(state.selectedEditKey).toBe('turn:1');
+    expect(state.files.find((file) => file.path === 'x.go')?.suppressGaps).toBe(true);
   });
 
   it('verifies a large turn in bounded batches', async () => {
