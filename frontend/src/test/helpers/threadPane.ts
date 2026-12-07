@@ -18,7 +18,6 @@
 
 import { vi } from 'vitest';
 import { getQueueForThread, resetForTest as resetSendQueueForTest } from '../../lib/stores/sendQueue.svelte';
-import { resetForTest as resetThreadStatuses } from '../../lib/stores/threadStatuses.svelte';
 import { resetLayoutMetricsForTest } from '../../lib/stores/layoutMetrics.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { resetCompanionPanesForTest } from '../../lib/stores/companionPanes.svelte';
@@ -104,7 +103,6 @@ export function installThreadPaneTestEnv(): void {
   resetPaneLayoutForTest();
   resetCompanionPanesForTest();
   resetThreadTerminalStatesForTest();
-  resetThreadStatuses();
   resetSendQueueForTest();
   setBindingMock('SwitchThread', async (threadId: unknown) =>
     makeThread({ id: typeof threadId === 'string' ? threadId : 'thread-1' }),

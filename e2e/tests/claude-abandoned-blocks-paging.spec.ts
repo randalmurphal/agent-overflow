@@ -350,11 +350,16 @@ async function openLiveCut(harness: HarnessApp, page: Page, hold: PagingHold): P
   await expect.poll(() => hold.markedPushes).toBeGreaterThan(0);
 
   // One older page: the window passes its cap and the cut drops the newest
-  // end, the record first.
+  // end, the record first. Stop scrolling to the top once the first request
+  // is on the wire so a slow poll interval never triggers a second held older
+  // page after the first page's cooldown expires.
   await expect.poll(async () => {
-    await scroller.evaluate(el => { el.scrollTop = 0; });
+    if (hold.olderRequests === 0) {
+      await scroller.evaluate(el => { el.scrollTop = el.scrollTop === 0 ? 200 : 0; });
+    }
     return hold.olderResponses;
   }).toBeGreaterThan(0);
+  expect(hold.olderRequests).toBe(1);
 
   const cutRow = scroller.locator('[data-item-id][data-item-kind="assistant_text"]', { hasText: LIVE_CUT_TEXT });
   const record = scroller.getByTestId('abandoned-blocks-notification');

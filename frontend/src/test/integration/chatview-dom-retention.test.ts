@@ -51,7 +51,7 @@ import {
 } from '../../lib/stores/paneLayout.svelte';
 import { resetLayoutMetricsForTest } from '../../lib/stores/layoutMetrics.svelte';
 import { resetComposerDraftSnapshotStateForTest } from '../../lib/stores/composerDraftSnapshots';
-import { resetForTest as resetThreadStatuses, projectSendStarted } from '../../lib/stores/threadStatuses.svelte';
+import { projectSendStarted } from '../../lib/stores/threadStatuses.svelte';
 import { resetDiffReviewCommentsForTest } from '../../lib/stores/diffReviewComments.svelte';
 import { resetAppStorageForTest } from '../../lib/stores/appStorage';
 import {
@@ -142,7 +142,6 @@ beforeEach(() => {
   resetPanesForTest();
   resetPaneLayoutForTest();
   resetLayoutMetricsForTest();
-  resetThreadStatuses();
   resetComposerDraftSnapshotStateForTest();
   resetAccountInfoForTest();
 });

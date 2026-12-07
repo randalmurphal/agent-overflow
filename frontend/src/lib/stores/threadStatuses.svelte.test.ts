@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { confirmBackgroundKill, pendingBackgroundKillConfirmation } from './backgroundKillConfirmation.svelte';
 import { flushSync } from 'svelte';
 import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 import {
+  __sendsPendingOrderForTest,
+  applySendsPendingFrame,
   beginThreadLiveStateHydration,
   clearThreadStatus,
   finishThreadLiveStateHydration,
@@ -10,6 +12,7 @@ import {
   getThreadStatus,
   getThreadWaitingOn,
   hasPendingSend,
+  interactiveRequestsRevision,
   isThreadLiveStateHydrating,
   isThreadLiveStateHydrationCurrent,
   isThreadWorking,
@@ -38,6 +41,9 @@ import {
   replaceQueueForThread,
   type QueueItem,
 } from './sendQueue.svelte';
+import { __setTransportHelloForTest } from './transportStatus.svelte';
+import { forgetThread, noteThread } from '../transport/entityIndex';
+import type { TransportHello } from '../transport/wsClient';
 
 // Test-only convenience helper: build a QueueItem from a partial
 // shape and replace the thread's Zone 1 mirror with it. Test code
@@ -785,5 +791,60 @@ describe('threadStatuses store', () => {
       finishThreadLiveStateHydration('thread-a', thirdRefreshToken);
       expect(isThreadLiveStateHydrating('thread-a')).toBe(false);
     });
+  });
+});
+
+describe('the store between tests', () => {
+  const sendsPendingHello: TransportHello = {
+    protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+    clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
+  };
+  let hydrationToken = 0;
+  // Runs after the reset that follows the test, and nothing resets after
+  // it, so it undoes what it starts.
+  afterAll(() => {
+    expect(getThreadStatus('errored')).toBe('idle');
+    expect(getActiveTurn('working')).toBeNull();
+    expect(hasPendingSend('sending')).toBe(false);
+    expect(isThreadLiveStateHydrating('hydrating')).toBe(false);
+    expect(isThreadLiveStateHydrationCurrent('hydrating', hydrationToken)).toBe(false);
+    expect(getThreadWaitingOn('routed')).toBe('');
+    expect(interactiveRequestsRevision('routed')).toBe(0);
+    expect(__sendsPendingOrderForTest()).toEqual({ streams: 0, ahead: 0 });
+    // The sends-pending answer is read only for a computer that publishes it.
+    noteThread('remote', 'gpu', 1);
+    __setTransportHelloForTest(sendsPendingHello, 'gpu');
+    try {
+      expect(isThreadWorking('remote')).toBe(false);
+    } finally {
+      __setTransportHelloForTest(null, 'gpu');
+      forgetThread('remote');
+    }
+    // A reset does not rewind the token mint, so a token from before it
+    // never matches one taken after.
+    const token = beginThreadLiveStateHydration('hydrating');
+    finishThreadLiveStateHydration('hydrating', token);
+    expect(token).toBeGreaterThan(hydrationToken);
+    expect(isThreadLiveStateHydrating('hydrating')).toBe(false);
+  });
+
+  it('a reset clears every registry and collection the store holds', () => {
+    projectThreadError('errored');
+    projectTurnStarted('working', 'turn-1', 0, 1);
+    projectSendStarted('sending');
+    hydrationToken = beginThreadLiveStateHydration('hydrating');
+    projectApprovalRequest('routed', 'approval-1', undefined, { threadId: 'spawner', title: 'Planner' });
+    noteThread('remote', 'gpu', 1);
+    __setTransportHelloForTest(sendsPendingHello, 'gpu');
+    applySendsPendingFrame({ threadId: 'remote', pending: true }, 'gpu', 1);
+
+    expect(getThreadStatus('errored')).toBe('error');
+    expect(getActiveTurn('working')).not.toBeNull();
+    expect(hasPendingSend('sending')).toBe(true);
+    expect(isThreadLiveStateHydrationCurrent('hydrating', hydrationToken)).toBe(true);
+    expect(getThreadWaitingOn('routed')).toBe('Planner');
+    expect(interactiveRequestsRevision('routed')).toBeGreaterThan(0);
+    expect(isThreadWorking('remote')).toBe(true);
+    expect(__sendsPendingOrderForTest().streams).toBe(1);
   });
 });

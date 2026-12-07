@@ -6,7 +6,6 @@ import { createThreadPane } from '../../stores/thread.svelte';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
   projectTurnStarted,
-  resetForTest as resetThreadStatuses,
 } from '../../stores/threadStatuses.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { installAnimateShim } from '../../../test/integration/_helpers';
@@ -36,7 +35,6 @@ async function seedThreads(threads: Thread[]): Promise<void> {
 }
 
 beforeEach(async () => {
-  resetThreadStatuses();
   setBindingMock('SwitchThread', async () => {});
   await seedThreads([]);
 });

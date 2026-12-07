@@ -26,7 +26,6 @@ import {
   projectTurnStarted,
   projectTurnCompleted,
   projectThreadError,
-  resetForTest as resetThreadStatuses,
 } from '../../stores/threadStatuses.svelte';
 import {
   applyUserMessageReverted,
@@ -88,7 +87,6 @@ beforeEach(() => {
   resetPaneLayoutForTest();
   resetCompanionPanesForTest();
   resetPanesForTest();
-  resetThreadStatuses();
   resetComposerDraftSnapshotStateForTest();
   resetResendRevertMarkersForTest();
   // The per-thread execute lane is module-level and released on settle;

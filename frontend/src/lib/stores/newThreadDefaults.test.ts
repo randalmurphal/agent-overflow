@@ -1,12 +1,12 @@
 import { errString } from '../utils/errors';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import { registerPaneForTest, resetPanesForTest } from './panes.svelte';
 import {
   applyInitialDraftDefaults,
   applyNewThreadDefaults,
   getNewThreadDefaultsTrackedProjectOpsForTest,
-  resetNewThreadDefaultsForTest,
+  pendingDraftDefaultsForMaterialize,
   updatePlaceholderDefaults,
 } from './newThreadDefaults';
 import { applyTransportGap } from './eventsTransportGap';
@@ -135,7 +135,6 @@ function mockCreateThread(prefix = 'created') {
 
 beforeEach(() => {
   resetPanesForTest();
-  resetNewThreadDefaultsForTest();
   __setTransportHelloForTest(null);
   setBindingMock('UpdateNewThreadDefaults', async (input: { model?: string; runtimeMode?: string }) =>
     makeDefaults({
@@ -150,7 +149,6 @@ beforeEach(() => {
 afterEach(() => {
   for (const id of registeredProjectIds.splice(0)) removeProjectLocal(id);
   resetPanesForTest();
-  resetNewThreadDefaultsForTest();
   __setTransportHelloForTest(null);
 });
 
@@ -316,9 +314,9 @@ describe('draft defaults seeding, revision fencing, and gap recovery', () => {
     expect(pane.thread?.runtimeMode).toBe('full-access');
   });
 
-  it('reconciles live updates + queued gaps during seeding while preserving explicit worktree and branch edits', async () => {
+  it('reconciles a live update and a queued gap that land while an older seed is pending', async () => {
     const proj = registerProject('live-worktree');
-    const createdCalls = mockCreateThread('branch');
+    mockCreateThread('branch');
 
     // Subcase A: rev-2 live + rev-3 gap while older rev-1 seed is pending -> settles to rev 3.
     const seedA = deferred();
@@ -346,10 +344,19 @@ describe('draft defaults seeding, revision fencing, and gap recovery', () => {
     await flushMicrotasks();
     expect(paneA.thread?.model).toBe('gpt-5-rev3');
     expect(paneA.thread?.runtimeMode).toBe('full-access');
+  });
+
+  it('keeps explicit worktree and branch edits made while a seed is pending', async () => {
+    const proj = registerProject('live-worktree');
+    const createdCalls = mockCreateThread('branch');
+    setBindingMock('GetProjectNewThreadDefaults', async () => ({
+      projectId: proj.id,
+      revision: 3,
+      defaults: makeDefaults({ model: 'gpt-5-rev3', runtimeMode: 'full-access', workspacePath: proj.path }),
+    }));
 
     // Subcase B: user picks a worktree while rev-3 seed is pending + rev-3 gap queued.
     // Discarded rev-3 seed records baseline 3-1=2 so rev-3 gap still applies while keeping user's worktree/branch.
-    resetNewThreadDefaultsForTest();
     const seedB = deferred();
     setBindingMock('GetThreadDefaults', () => seedB.promise);
     const paneB = registeredPane('live-gap-b');
@@ -507,9 +514,8 @@ describe('draft defaults seeding, revision fencing, and gap recovery', () => {
     expect(pane.thread?.model).toBe('newer-rev4');
   });
 
-  it('reconciles local picker write echoes, rejections, cross-pane materialization waits, and revisioned vs unversioned gap fences', async () => {
+  it('keeps an explicit pick whose write echo lands before its reply during a higher-revision seed', async () => {
     const proj = registerProject('picker-cases');
-    const createdCalls = mockCreateThread('picker');
 
     // Case 1: Echo before RPC reply during higher-revision machine-wide seed preserves explicit pick.
     const seed1 = deferred();
@@ -533,10 +539,13 @@ describe('draft defaults seeding, revision fencing, and gap recovery', () => {
     await local1;
     expect(pane1.thread?.model).toBe('user-picked');
     expect(pane1.thread?.runtimeMode).toBe('approval-required');
+  });
+
+  it('reconciles picker write rejections, cross-pane materialization waits, and revisioned vs unversioned gap fences', async () => {
+    const proj = registerProject('picker-cases');
+    const createdCalls = mockCreateThread('picker');
 
     // Case 2: Rejected picker write while multiple panes are seeding reconciles parked seed + buffered live rev 4 on every pane.
-    resetPanesForTest();
-    resetNewThreadDefaultsForTest();
     const seeds2 = [deferred(), deferred()];
     let seedIdx = 0;
     setBindingMock('GetThreadDefaults', () => seeds2[seedIdx++].promise);
@@ -912,5 +921,32 @@ describe('applyInitialDraftDefaults baseline check', () => {
     await flushMicrotasks();
     expect(pane.thread?.model).toBe('gpt-5-codex');
     expect(pane.thread?.runtimeMode).toBe('full-access');
+  });
+});
+
+describe('the store between tests', () => {
+  let released = false;
+  // Runs after the reset that follows the test.
+  afterAll(async () => {
+    await flushMicrotasks();
+    expect(released).toBe(true);
+    expect(getNewThreadDefaultsTrackedProjectOpsForTest()).toBe(0);
+  });
+
+  // No pane owns the waiting draft, so closing the test's panes, which
+  // cancels their own drafts' waits, cannot release it.
+  it('leaves a materialization waiting on an unanswered picker write at the end of the test', async () => {
+    const proj = registerProject('reset-wait');
+    const write = deferred();
+    setBindingMock('UpdateNewThreadDefaults', () => write.promise);
+    const pane = placeholderPane('reset-wait', proj.id);
+    void updatePlaceholderDefaults(pane, { model: 'picked' });
+    await flushMicrotasks();
+
+    const wait = pendingDraftDefaultsForMaterialize('draft-without-pane', proj.id);
+    expect(wait).not.toBeNull();
+    void wait?.then(() => { released = true; });
+    await flushMicrotasks();
+    expect(released).toBe(false);
   });
 });
