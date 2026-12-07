@@ -179,16 +179,14 @@ func (a *App) SendPlanRevisionComments(ctx context.Context, threadID, planItemID
 		}
 	}
 
-	// The send runs without the caller's identity on purpose: its draft
-	// delete is then announced anonymously, so every screen re-reads its
-	// composer, the sending one included (removeThreadDraft in
-	// sendMessageWithOptions).
-	if _, err := a.sendMessageWithOptions(context.Background(), threadID, "", sendMessageOptions{
+	// The send runs on ctx's values, not its cancel, as SendMessageWithOptions.
+	if _, err := a.sendMessageWithOptions(context.WithoutCancel(ctx), threadID, "", sendMessageOptions{
 		RevisionSourceProposedPlan: &SourceProposedPlan{
 			ThreadID: threadID,
 			ItemID:   planItemID,
 		},
 		RevisionSourceCommentIDs: commentIDs,
+		AnonymousDraftDelete:     true,
 	}); err != nil {
 		return store.Thread{}, err
 	}
@@ -388,10 +386,11 @@ func (a *App) SendDiffReviewComments(ctx context.Context, threadID, scope, sourc
 	if err := input.PR.Validate(); err != nil {
 		return store.Thread{}, fmt.Errorf("send diff review comments: %w", err)
 	}
-	// Without the caller's identity on purpose, as in SendPlanRevisionComments.
-	if _, err := a.sendMessageWithOptions(context.Background(), threadID, "", sendMessageOptions{
+	// The send runs on ctx's values, not its cancel, as SendMessageWithOptions.
+	if _, err := a.sendMessageWithOptions(context.WithoutCancel(ctx), threadID, "", sendMessageOptions{
 		RevisionSourceDiffReview:     &SourceDiffReview{ThreadID: threadID, Scope: scope, SourceKey: sourceKey, PR: input.PR},
 		RevisionSourceDiffCommentIDs: commentIDs,
+		AnonymousDraftDelete:         true,
 	}); err != nil {
 		return store.Thread{}, err
 	}

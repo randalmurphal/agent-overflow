@@ -816,3 +816,68 @@ func TestSendDiffReviewCommentsRefusesAThreadContextThatEscapesItsQuote(t *testi
 		t.Fatalf("draft = %+v", got)
 	}
 }
+
+// A review-comment send deletes the thread's draft, but the screen that sent
+// it did so from a review pane and never cleared its composer. Its
+// draft:updated frame must carry no identity, so that screen re-reads its
+// composer as every other screen does; an identified frame is ignored by the
+// screen it names and leaves the deleted text showing there.
+func TestReviewCommentSendsAnnounceTheDraftDeleteToEveryScreen(t *testing.T) {
+	t.Parallel()
+	phone := transport.ClientIdentity{DeviceID: "device-phone", ConnectionID: "conn-phone-1"}
+	for name, send := range map[string]func(t *testing.T, app *App, threadID string) error{
+		"SendPlanRevisionComments": func(t *testing.T, app *App, threadID string) error {
+			now := time.Now().UnixMilli()
+			if err := app.store.InsertItemWithPayload(store.Item{
+				ID: "plan-item", ThreadID: threadID, Kind: "tool_call", Role: "assistant", Status: "completed",
+				PayloadID: "plan-payload", ToolName: "plan", CreatedAt: now, UpdatedAt: now,
+			}, store.Payload{ID: "plan-payload", Kind: "proposed_plan", Data: []byte("# Plan\n\nOne"), CreatedAt: now}); err != nil {
+				t.Fatalf("seed plan: %v", err)
+			}
+			comment, err := app.CreateProposedPlanComment(t.Context(), threadID, store.ProposedPlanCommentInput{
+				PlanItemID: "plan-item", StartLine: 3, EndLine: 3, Body: "Make this concrete.",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = app.SendPlanRevisionComments(ctxFromClient(phone), threadID, "plan-item", []string{comment.ID})
+			return err
+		},
+		"SendDiffReviewComments": func(t *testing.T, app *App, threadID string) error {
+			draft, err := app.CreateDiffReviewComment(t.Context(), threadID, diffReviewPRInput("Name this better."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = app.SendDiffReviewComments(ctxFromClient(phone), threadID, draft.Scope, draft.SourceKey, []string{draft.ID}, diffReviewPRContext(draft.ID))
+			return err
+		},
+		"SendPRDiffReviewComments": func(t *testing.T, app *App, threadID string) error {
+			draft, err := app.CreatePRDiffReviewComment(diffReviewSendPR, diffReviewPRInput("Name this better."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = app.SendPRDiffReviewComments(ctxFromClient(phone), diffReviewSendPR, threadID, draft.Scope, draft.SourceKey, []string{draft.ID}, diffReviewPRContext(draft.ID))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app := newTestAppWithStore(t)
+			thread := diffReviewSendThread(t, app, "thread-draft-identity")
+			if err := app.SaveDraft(ctxFromClient(phone), thread.ID, "unsent composer text", nil, nil, nil); err != nil {
+				t.Fatalf("SaveDraft: %v", err)
+			}
+			broadcasts := captureDraftBroadcasts(t, app)
+			if err := send(t, app, thread.ID); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			evt := broadcasts.expectOne(name)
+			if evt.ThreadID != thread.ID || evt.DeviceID != "" || evt.ConnectionID != "" {
+				t.Fatalf("draft delete frame = %+v, want an anonymous frame for %s", evt, thread.ID)
+			}
+			if draft, found, err := app.store.GetThreadDraft(thread.ID); err != nil || found {
+				t.Fatalf("draft after the send = %+v (found %v, %v), want it deleted", draft, found, err)
+			}
+		})
+	}
+}
