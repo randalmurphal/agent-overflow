@@ -124,6 +124,21 @@ describe('store registration', () => {
     }
   });
 
+  it('resolves a relative import against the importing module', () => {
+    for (const [key, from] of [
+      ['src/lib/utils/scroll/intent.ts', '../store.svelte'],
+      ['src/lib/utils/grid.ts', './store.svelte'],
+      ['src/lib/utils/scroll/grid.ts', '../../utils/store.svelte.ts'],
+      [STORE, '../utils/store.svelte'],
+    ]) {
+      const source = `import { createStore } from '${from}';\nconst store = createStore();\nexport function read() {}`;
+      expect(calledByName(key, source).stores, `${key} importing ${from}`).toEqual(new Map([['store', 'store.reset']]));
+    }
+    // Another utils/store.svelte that is not the primitive.
+    const other = "import { createStore } from './store.svelte';\nconst store = createStore();\nexport function read() {}";
+    expect(calledByName('src/lib/components/utils/example.ts', other).stores).toEqual(new Map());
+  });
+
   it('ignores a createStore that is not the store primitive\'s', () => {
     const plain = { auto: [], passed: new Map(), stores: new Map(), owners: [] };
     expect(calledByName(STORE, "import { createStore } from 'redux';\nconst store = createStore();")).toEqual(plain);

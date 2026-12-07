@@ -16,9 +16,7 @@ import type { LedgerObservation } from './ledger';
 import type { SpringChase } from './springTypes';
 import { nowMs } from '../clock';
 import { createLifetime, type Lifetime } from '../lifetime';
-// The test transform finds createStore by an import path ending in
-// utils/store.svelte, so the path names utils/ (src/test/config/testResetsPlugin.ts).
-import { createStore } from '../../utils/store.svelte';
+import { createStore } from '../store.svelte';
 import { trace } from './trace';
 import type { AttributedReaderInput } from './types';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';

@@ -1,7 +1,5 @@
 import { writeCalibratedScrollTop } from './ledger';
-// The test transform finds createStore by an import path ending in
-// utils/store.svelte, so the path names utils/ (src/test/config/testResetsPlugin.ts).
-import { createStore } from '../../utils/store.svelte';
+import { createStore } from '../store.svelte';
 
 // The engine's actual scroll lattice is not necessarily a CSS or device
 // pixel: browser zoom introduces a third scale. Measure a private scroller,
