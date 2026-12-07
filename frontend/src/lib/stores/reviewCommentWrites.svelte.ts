@@ -47,7 +47,8 @@ export interface CommentWritesHost {
   updateFailing(): boolean;
   /** Why a write to the PR is withheld now, or null. */
   withheld(): string | null;
-  /** Reads the PR's threads again, for an answer with no pump (seq 0). */
+  /** Reads the PR's threads again, for an answer with no pump (seq 0).
+   * Never rejects: a failed read shows as the pane's threads error. */
   refreshThreads(): Promise<void>;
   /** Shows the PR comment the viewer posted (`commentId`, the forge's id
    * for it as the read names it): it counts as seen in the Conversation
@@ -261,7 +262,7 @@ export function createCommentWrites(host: CommentWritesHost): CommentWrites {
     if (seq <= 0) {
       // Nothing to wait for (no pump, or its refresh was not observed):
       // the editor closes now, and a read of the threads brings the answer.
-      onSettled(host.refreshThreads().catch(() => {}));
+      onSettled(host.refreshThreads());
       return true;
     }
     if (host.launch() !== launch || peekPRSeq(entity) >= seq) {

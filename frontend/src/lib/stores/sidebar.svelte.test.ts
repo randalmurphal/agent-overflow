@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isSidebarSectionExpanded,
   toggleSidebarSection,
@@ -103,6 +103,20 @@ describe('sidebar store', () => {
       expect(localStorage.getItem('agent-overflow:sidebar:projectSortMode')).toBe('manual');
       setProjectSortMode('createdAt');
       expect(getProjectSortMode()).toBe('createdAt');
+    });
+
+    it('setProjectSortMode still changes the mode when storage refuses the write', () => {
+      setBindingMock('UpdateSettings', async () => null);
+      const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw new DOMException('The disk is full.', 'QuotaExceededError');
+      });
+      try {
+        expect(() => setProjectSortMode('manual')).not.toThrow();
+        expect(write).toHaveBeenCalled();
+        expect(getProjectSortMode()).toBe('manual');
+      } finally {
+        write.mockRestore();
+      }
     });
   });
 

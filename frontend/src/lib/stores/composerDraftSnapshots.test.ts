@@ -159,4 +159,14 @@ describe('composerDraftSnapshots', () => {
     expect(order).toEqual(['captured', 'next']);
   });
 
+  it('a fence through a failed write resolves and leaves the failure to the write\'s caller', async () => {
+    let fail!: (err: Error) => void;
+    const save = queueDraftSave('a', () => new Promise<void>((_, reject) => { fail = reject; }));
+    const failed = expect(save).rejects.toThrow('offline');
+    const fence = waitForActiveDraftSaves('a');
+    fail(new Error('offline'));
+    await expect(fence).resolves.toBeUndefined();
+    await failed;
+  });
+
 });

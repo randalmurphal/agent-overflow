@@ -172,13 +172,6 @@ export function installFrontendErrorCapture(): void {
  * a `console.warn` carrying the same detail, because a non-loopback session
  * cannot persist at all (`ReportFrontendErrorBatch` is host-scoped) and the
  * console line is then the only surviving evidence.
- *
- * Current callers: the transport's outage/staleness summaries
- * (`transport/wsClient.ts`, injected as its diagnostics sink) and the
- * unbounded-loop guards — `utils/subagentGrouping.ts`,
- * `utils/sidebarTreeView.ts`, `utils/reentrantTrampoline.ts`,
- * `components/chat/timelineQuietWork.ts`, and
- * `stores/threadActivityRuns.svelte.ts`.
  */
 export function reportFrontendDiagnostic(message: string, detail = ''): void {
   diagnosticObserverForTest?.(message, detail);
@@ -186,9 +179,8 @@ export function reportFrontendDiagnostic(message: string, detail = ''): void {
     capture({
       kind: 'diagnostic',
       message: redact(truncate(message, MAX_MESSAGE_CHARS)),
-      // Rides in the record's `stack` field: it is the record's free-form
-      // slot, and it is deliberately outside the dedupe signature (only the
-      // first `at …`/`…@…` frame of a real stack contributes), which is
+      // Rides in the record's `stack` field, its free-form slot. A
+      // diagnostic's signature never reads it (`capture`), which is
       // exactly the property the constant-message rule needs.
       stack: redact(truncate(detail, MAX_STACK_CHARS)),
       source: '',
@@ -203,7 +195,9 @@ export function reportFrontendDiagnostic(message: string, detail = ''): void {
 function capture(record: Omit<CapturedErrorRecord, 'at' | 'seen'>): void {
   if (reporterUnavailable) return;
 
-  let signature = `${record.kind}|${record.message}|${firstStackFrame(record.stack)}`;
+  // A diagnostic's `stack` is its detail, whose text varies per occurrence.
+  const frame = record.kind === 'diagnostic' ? '' : firstStackFrame(record.stack);
+  let signature = `${record.kind}|${record.message}|${frame}`;
   if (!signatureCounts.has(signature) && signatureCounts.size >= MAX_DISTINCT_SIGNATURES) {
     signature = `overflow|${record.kind}`;
   }

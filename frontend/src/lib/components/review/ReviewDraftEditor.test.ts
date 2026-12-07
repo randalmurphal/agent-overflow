@@ -22,6 +22,24 @@ function setup() {
   return { onSubmit, onCancel, textarea };
 }
 
+describe('<ReviewDraftEditor> failed submit', () => {
+  // The store shows the failure; the editor stays with its text.
+  it.each([
+    ['rejects', () => Promise.reject(new Error('refused'))],
+    ['throws at once', () => { throw new Error('refused'); }],
+  ])('stays mounted when the submit %s', async (_name, fail) => {
+    const onSubmit = vi.fn(fail);
+    const view = render(ReviewDraftEditor, {
+      props: { editor, body: 'draft text', onBodyChange: vi.fn(), onCancel: vi.fn(), onSubmit },
+    });
+    const textarea = view.container.querySelector('textarea')!;
+    await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(view.container.querySelector('textarea')?.value).toBe('draft text');
+  });
+});
+
 describe('<ReviewDraftEditor> keyboard submit', () => {
   it.each([
     ['submits on Ctrl+Enter', { ctrlKey: true }, [['e1', 'draft text', 'draft']]],

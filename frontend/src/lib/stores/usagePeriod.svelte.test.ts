@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cycleUsagePeriod,
   getUsagePeriod,
@@ -27,6 +27,19 @@ describe('usage period store', () => {
     setUsagePeriod('week');
     expect(getUsagePeriod()).toBe('week');
     expect(localStorage.getItem(STORAGE_KEY)).toBe('week');
+  });
+
+  it('setUsagePeriod still updates the period when storage refuses the write', () => {
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('The disk is full.', 'QuotaExceededError');
+    });
+    try {
+      expect(() => setUsagePeriod('day')).not.toThrow();
+      expect(write).toHaveBeenCalled();
+      expect(getUsagePeriod()).toBe('day');
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it('setUsagePeriod writes through to Go settings (localStorage is not durable)', async () => {

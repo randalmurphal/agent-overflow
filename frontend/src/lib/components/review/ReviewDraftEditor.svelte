@@ -8,6 +8,7 @@
   import { copyToClipboard } from '../../utils/clipboard';
   import { seenActivation } from '../../utils/seenActivation';
   import { rangeLabel } from '../../utils/reviewRange';
+  import { ignoreRejection } from '../../utils/ignoreFailure';
 
   // Stateless by design: the editor is a virtualized row, so scrolling
   // it out of the render window unmounts it. Text lives in the review
@@ -71,11 +72,8 @@
 
   async function submit(mode: 'draft' | 'now'): Promise<void> {
     if (!saveable) return;
-    try {
-      await onSubmit(editor.id, body, mode);
-    } catch {
-      // The store owns the user-facing error; keep this editor mounted.
-    }
+    // The store shows a failure; the editor stays mounted.
+    await ignoreRejection(() => onSubmit(editor.id, body, mode), 'owner-reports');
   }
 
   const draftAction = $derived<EditorAction>({ label: post ? 'Add draft' : 'Add comment', run: () => submit('draft'), disabled: !saveable, title: agentOnlyReason ?? undefined, testid: 'review-draft-editor-add' });

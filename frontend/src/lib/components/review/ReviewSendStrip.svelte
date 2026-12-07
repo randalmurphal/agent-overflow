@@ -4,6 +4,7 @@
   import { EDITOR_PREVIEW_KEY } from '../../stores/reviewEditorPreview.svelte';
   import type { ReviewPaneState } from '../../stores/reviewPane.svelte';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
+  import { ignoreRejection } from '../../utils/ignoreFailure';
 
   // The drafts' send strip: the count, the target (the linked agent or the
   // PR as a review; a pinned review has only the PR), and for a PR review
@@ -45,11 +46,10 @@
         disabled={review.commentsGrant !== 'granted' || review.sendingComments || (review.effectiveSubmitTarget === 'agent' && review.isTurnActive)}
         title={grantBlockedTitle(review.commentsGrant) ?? (review.isTurnActive && review.effectiveSubmitTarget === 'agent' ? 'Send from the chat box while the agent is working' : 'Send comments')}
         data-testid="review-send-comments"
-        onclick={() => {
-          // Both set the pane's error (and submitError) before they reject;
-          // the rejection is for callers that await them.
-          (review.effectiveSubmitTarget === 'pr' ? review.submitPRReview() : review.sendComments()).catch(() => {});
-        }}
+        onclick={() => void ignoreRejection(
+          review.effectiveSubmitTarget === 'pr' ? review.submitPRReview() : review.sendComments(),
+          'owner-reports',
+        )}
       >
         Send comments
       </button>

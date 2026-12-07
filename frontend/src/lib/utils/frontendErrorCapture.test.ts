@@ -257,6 +257,13 @@ describe('frontendErrorCapture', () => {
     expect(state.pendingCount).toBeLessThanOrEqual(100);
   });
 
+  it('keeps one signature for a diagnostic message whatever its detail says', () => {
+    for (let i = 0; i < 20; i++) {
+      reportFrontendDiagnostic('constant message', `push to git@host-${i}.example:repo.git failed\n    at site${i} (app.js:${i}:1)`);
+    }
+    expect(frontendErrorCaptureStateForTest().distinctSignatures).toBe(1);
+  });
+
   it('installs listeners only once', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
     installFrontendErrorCapture();

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 import { browserDictationEnvironment, loudestStretch, recordingMeasurer } from './browserDictation';
 import { SILENCE_PEAK } from './dictationSession.svelte';
 
@@ -82,6 +83,47 @@ describe('the level meter', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('closing the level meter\'s audio context', () => {
+  function stubContext(createAnalyser: () => unknown) {
+    const closed = vi.fn(() => Promise.reject(new Error('device busy')));
+    class Context {
+      sampleRate = RATE;
+      createAnalyser = createAnalyser;
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      close = closed;
+    }
+    vi.stubGlobal('AudioContext', Context);
+    return closed;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('records a refused close instead of dropping it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const observed = vi.fn();
+    setFrontendDiagnosticObserverForTest(observed);
+    const closed = stubContext(() => ({ fftSize: BLOCK, getFloatTimeDomainData() {} }));
+    browserDictationEnvironment.createLevelMeter({} as MediaStream)!.close();
+    expect(closed).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledWith('dictation: closing an audio context failed', 'device busy'));
+    expect(warn).toHaveBeenCalledWith('dictation: closing an audio context failed', expect.any(Error));
+  });
+
+  it('records a refused close after a failed setup and still throws the setup error', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const observed = vi.fn();
+    setFrontendDiagnosticObserverForTest(observed);
+    stubContext(() => { throw new Error('no analyser'); });
+    expect(() => browserDictationEnvironment.createLevelMeter({} as MediaStream)).toThrow('no analyser');
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledWith('dictation: closing an audio context failed', 'device busy'));
   });
 });
 

@@ -31,6 +31,7 @@
 
 import type { ProjectSortMode } from '../types/settings';
 import { THREAD_PREVIEW_LIMIT } from '../utils/sidebarThreadLimits';
+import { ignoreThrow } from '../utils/ignoreFailure';
 import {
   appStorageAdoptLegacyKey,
   appStorageDelete,
@@ -306,20 +307,12 @@ export function listLimitRecord(storageKey: string, legacyKey?: string): ListLim
 
 function writeProjectSortMode(mode: ProjectSortMode): void {
   if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(SORT_MODE_KEY, mode);
-  } catch {
-    // ignore
-  }
+  ignoreThrow(() => localStorage.setItem(SORT_MODE_KEY, mode), 'best-effort');
 }
 
 function removeLocalStorageKey(key: string): void {
   if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
+  ignoreThrow(() => localStorage.removeItem(key), 'best-effort');
 }
 
 removeLocalStorageKey(LEGACY_COLLAPSED_STORAGE_KEY);

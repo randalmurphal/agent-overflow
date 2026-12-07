@@ -40,6 +40,7 @@
   } from '../../stores/bindings';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { reportedAction } from '../../utils/reportedAction';
   import { relativeTime } from '../../utils/format';
   import {
     answerChallenge,
@@ -152,6 +153,10 @@
     void register();
   }
 
+  // Dismissing a passkey or biometric prompt is not a failure and gets no
+  // error: nothing went wrong, somebody changed their mind.
+  const isPasskeyAbandoned = (err: unknown): boolean => err instanceof PasskeyAbandonedError;
+
   // Only the BEGIN is step-up gated, and nothing here says so: the
   // transport runs the ceremony for whatever it refuses
   // (transport/stepUp.ts). On the owner's own screen host presence
@@ -165,7 +170,7 @@
   async function register(): Promise<void> {
     if (acting || addMode !== 'direct') return;
     acting = true;
-    try {
+    await reportedAction('Failed to add a passkey', async () => {
       const label = clientDeviceName();
       const challenge = await call(() => BeginPasskeyRegistration(label));
       const response = await answerChallenge(
@@ -178,18 +183,11 @@
       ));
       addToast('success', `Added a passkey for ${added.label}.`);
       await load();
-    } catch (err) {
-      // Dismissing the prompt is not a failure and gets no error: nothing
-      // went wrong, somebody changed their mind.
-      if (!(err instanceof PasskeyAbandonedError)) {
-        addErrorToast(`Failed to add a passkey: ${errString(err)}`, err);
-      }
-    } finally {
-      acting = false;
-    }
+    }, { expected: isPasskeyAbandoned });
+    acting = false;
   }
 
-  function removePasskey(passkey: PasskeySummary): void {
+  async function removePasskey(passkey: PasskeySummary): Promise<void> {
     if (acting) return;
     if (armed !== passkey.id) {
       armed = passkey.id;
@@ -201,39 +199,27 @@
     }
     if (armTimer) clearTimeout(armTimer);
     armed = null;
-    void (async () => {
-      acting = true;
-      try {
-        // No step-up: removing issues nothing, and the device you can
-        // still reach has to be able to remove the credential on the one
-        // you cannot (internal/app/AGENTS.md).
-        await call(() => DeletePasskey(passkey.id));
-      } catch (err) {
-        addErrorToast(`Failed to remove the passkey: ${errString(err)}`, err);
-      } finally {
-        acting = false;
-        await load();
-      }
-    })();
+    acting = true;
+    // No step-up: removing issues nothing, and the device you can still
+    // reach has to be able to remove the credential on the one you cannot
+    // (internal/app/AGENTS.md).
+    await reportedAction('Failed to remove the passkey', () => call(() => DeletePasskey(passkey.id)));
+    acting = false;
+    await load();
   }
 
   async function enableBiometric(): Promise<void> {
     if (acting || !canEnableBiometric) return;
     acting = true;
-    try {
+    await reportedAction('Failed to enable biometric confirmation', async () => {
       await enrollBiometricStepUp(backend);
       addToast('success', 'Enabled biometric confirmation on this device.');
       await load();
-    } catch (err) {
-      if (!(err instanceof PasskeyAbandonedError)) {
-        addErrorToast(`Failed to enable biometric confirmation: ${errString(err)}`, err);
-      }
-    } finally {
-      acting = false;
-    }
+    }, { expected: isPasskeyAbandoned });
+    acting = false;
   }
 
-  function removeBiometric(): void {
+  async function removeBiometric(): Promise<void> {
     if (acting || !biometricSnap.enrolledOnBackend) return;
     if (armed !== BIOMETRIC_ARM_ID) {
       armed = BIOMETRIC_ARM_ID;
@@ -245,18 +231,13 @@
     }
     if (armTimer) clearTimeout(armTimer);
     armed = null;
-    void (async () => {
-      acting = true;
-      try {
-        await removeBiometricStepUp(backend);
-        addToast('success', 'Removed biometric confirmation from this device.');
-      } catch (err) {
-        addErrorToast(`Failed to remove biometric confirmation: ${errString(err)}`, err);
-      } finally {
-        acting = false;
-        await load();
-      }
-    })();
+    acting = true;
+    await reportedAction('Failed to remove biometric confirmation', async () => {
+      await removeBiometricStepUp(backend);
+      addToast('success', 'Removed biometric confirmation from this device.');
+    });
+    acting = false;
+    await load();
   }
 
   function biometricMeta(): string {
@@ -346,7 +327,7 @@
               variant={armed === BIOMETRIC_ARM_ID ? 'danger' : 'danger-ghost'}
               size="xs"
               disabled={acting}
-              onclick={removeBiometric}
+              onclick={() => void removeBiometric()}
             >
               {armed === BIOMETRIC_ARM_ID ? 'Confirm remove' : 'Remove'}
             </Button>
@@ -401,7 +382,7 @@
           variant={armed === passkey.id ? 'danger' : 'danger-ghost'}
           size="xs"
           disabled={acting}
-          onclick={() => removePasskey(passkey)}
+          onclick={() => void removePasskey(passkey)}
         >
           {armed === passkey.id ? 'Confirm remove' : 'Remove'}
         </Button>
