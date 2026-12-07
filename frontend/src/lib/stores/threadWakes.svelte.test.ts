@@ -440,6 +440,32 @@ describe('thread wakes store', () => {
       });
     }
 
+    it("asks a reopened tray again after a bulk answer, though the closed tray's read settled first", async () => {
+      vi.useFakeTimers();
+      noteThread('agent', HOME_BACKEND);
+      const { list, reads } = heldListings();
+      setBindingMock('ListStandingAgentWakes', async () => [{ threadId: 'agent', rows: [row('l1', { state: 'done' })] }]);
+      const closed = retainThreadWakes('agent');
+      await vi.advanceTimersByTimeAsync(0);
+      closed();
+      const release = retainThreadWakes('agent');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(list).toHaveBeenCalledTimes(2);
+      // The closed tray's read settles while the reopened tray's is out.
+      reads[0]!.answer({ rows: [row('l1')], moreReminders: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      // The reopened tray's read may predate the bulk answer: it is asked again.
+      void refreshAgentWakes();
+      await vi.advanceTimersByTimeAsync(0);
+      reads[1]!.answer({ rows: [row('l1')], moreReminders: 0 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(list).toHaveBeenCalledTimes(3);
+      reads[2]!.answer({ rows: [row('l1', { state: 'done' })], moreReminders: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(threadWakesRetentionForTest()).toEqual({ outstanding: 0, loopsAt: 0, remindersAt: 0, trayReads: 0 });
+      release();
+    });
+
     it("keeps a tray's answer over the sidebar's read of the thread that started before it, frames included", async () => {
       vi.useFakeTimers();
       noteThread('agent', HOME_BACKEND);

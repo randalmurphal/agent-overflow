@@ -129,8 +129,8 @@ const outstanding = store.collection(new Set<number>());
 /** The start sequence of the newest read that wrote each thread's loops, and its reminders, while an older read is out. */
 const loopsAt = store.collection(new Map<string, number>());
 const remindersAt = store.collection(new Map<string, number>());
-/** Each tray's read in flight, by thread. */
-const trayReads = store.collection(new Set<string>());
+/** Each tray's newest read in flight, by thread, with its start sequence. */
+const trayReads = store.collection(new Map<string, number>());
 
 function beginRead(): number {
   const seq = nextRead();
@@ -343,7 +343,7 @@ function askPendingAgain(backend: BackendKey): void {
     pending.delete(threadId);
     ensureAgentWakes(threadId);
   }
-  for (const threadId of trayReads) {
+  for (const threadId of trayReads.keys()) {
     if ((threadBackend(threadId) ?? HOME_BACKEND) === backend) retained.get(threadId)?.refresh.request({ immediate: true });
   }
 }
@@ -430,7 +430,7 @@ function createListingRefresh(threadId: string): RefreshScheduler {
       if (owner !== undefined && getTransportStatusFor(owner).status !== 'connected') return;
       const seq = beginRead();
       const log = openLog((id) => id === threadId);
-      trayReads.add(threadId);
+      trayReads.set(threadId, seq);
       try {
         const wakes = await ListThreadWakes(threadId);
         if (!token.isCurrent()) return;
@@ -442,7 +442,8 @@ function createListingRefresh(threadId: string): RefreshScheduler {
         if (token.isCurrent()) console.error('ActivityRail: ListThreadWakes failed:', err);
       } finally {
         reads.delete(log);
-        trayReads.delete(threadId);
+        // A tray closed and reopened has a newer read out under the same id.
+        if (trayReads.get(threadId) === seq) trayReads.delete(threadId);
         endRead(seq);
       }
     },
