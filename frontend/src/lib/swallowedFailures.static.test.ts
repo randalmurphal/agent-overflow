@@ -20,6 +20,7 @@ import ts from 'typescript';
 import { parse } from 'svelte/compiler';
 import { describe, expect, it } from 'vitest';
 import { expectSiteAllowlistExact, repoPath, scannedSources } from '../test/sourceScan';
+import viteConfig from '../../vite.config.ts?raw';
 
 const sources = scannedSources(import.meta.glob<string>(
   ['/src/**/*.{ts,svelte}', '!/src/test/**', '!**/*.{test,spec}.{ts,js}', '!**/*.manual.ts'],
@@ -116,6 +117,8 @@ const FIX_HINT = [
   '  ignoreRejection(work, reason) or ignoreThrow(run, reason) (utils/ignoreFailure.ts) drops an expected',
   '    failure its owner reports, another owner observes, or that a best-effort write may have;',
   '  a catch that has a fallback says it in code (return or assign the default).',
+  'A module that utils/reportedAction.ts itself loads (the transport, the bindings, the toast and diagnostic',
+  'stores) cannot import it; use utils/ignoreFailure.ts there, or the reporter the module already has.',
 ].join('\n');
 
 describe('swallowed failure detection', () => {
@@ -273,11 +276,24 @@ describe('swallowed failures in the source tree', () => {
 const REPORTED_ACTION = 'lib/utils/reportedAction.ts';
 const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 
+// `vite.config.ts` aliases the generated bindings' runtime to the transport shim.
+const RUNTIME_ALIAS = '@wailsio/runtime';
+const RUNTIME_SHIM = 'lib/transport/runtime.ts';
+
+/** The `src/`-relative path a specifier names in this tree, or null for a package. */
+function localSpecifier(from: string, specifier: string): string | null {
+  if (specifier === RUNTIME_ALIAS) return RUNTIME_SHIM;
+  if (specifier.startsWith('.')) return posix.join(posix.dirname(from), specifier);
+  if (specifier.startsWith('~/')) return specifier.slice('~/'.length); // tsconfig paths
+  if (specifier.startsWith('/src/')) return specifier.slice('/src/'.length); // root-relative
+  return null;
+}
+
 /**
  * The `src/`-relative files `source` loads when it is evaluated: its
- * relative static imports and re-exports that `exists`, resolved as Vite
- * does for this tree. Type-only imports are erased and dynamic imports load
- * later, so neither can close an evaluation cycle.
+ * static imports and re-exports of this tree's files that `exists`,
+ * resolved as Vite does. Type-only imports are erased and dynamic imports
+ * load later, so neither can close an evaluation cycle.
  */
 function staticImports(path: string, source: string, exists: (path: string) => boolean): string[] {
   const scripts = path.endsWith('.svelte') ? [...source.matchAll(SCRIPT_BLOCK)].map((match) => match[1]) : [source];
@@ -288,8 +304,9 @@ function staticImports(path: string, source: string, exists: (path: string) => b
       let specifier: ts.Expression | undefined;
       if (ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly) specifier = statement.moduleSpecifier;
       if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) specifier = statement.moduleSpecifier;
-      if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith('.')) continue;
-      const base = posix.join(posix.dirname(path), specifier.text.split('?')[0]);
+      if (!specifier || !ts.isStringLiteral(specifier)) continue;
+      const base = localSpecifier(path, specifier.text.split('?')[0]);
+      if (base === null) continue;
       const resolved = [base, `${base}.ts`, `${base}/index.ts`].find(exists);
       if (resolved) out.push(resolved);
     }
@@ -340,6 +357,20 @@ describe('reportedAction import cycle', () => {
     expect(importCycle(ENTRY, files).closing).toEqual([]);
   });
 
+  it.each([
+    ['the tsconfig path', "import { run } from '~/lib/utils/entry';"],
+    ['a root-relative path', "import { run } from '/src/lib/utils/entry.ts';"],
+  ])('follows the runtime alias and finds a cycle closed through %s', (_name, back) => {
+    const files = graph({
+      [ENTRY]: "import { Call } from '@wailsio/runtime';\nimport { x } from 'svelte';",
+      [RUNTIME_SHIM]: "import { c } from '~/lib/transport/client';",
+      'lib/transport/client.ts': back,
+    });
+    const { loaded, closing } = importCycle(ENTRY, files);
+    expect([...loaded].sort()).toEqual(['lib/transport/client.ts', RUNTIME_SHIM]);
+    expect(closing).toEqual(['lib/transport/client.ts']);
+  });
+
   it('follows Svelte component scripts and ignores modules the entry does not load', () => {
     const files = graph({
       [ENTRY]: "import View from '../components/View.svelte';",
@@ -356,8 +387,13 @@ describe('reportedAction import cycle', () => {
       return file === undefined ? undefined : sources.text(file);
     };
     const { loaded, closing } = importCycle(REPORTED_ACTION, read);
-    // The walk reaches the transport through the toast and diagnostic stores.
+    // The walk reaches the transport through the toast and diagnostic
+    // stores, and the bindings' runtime through its alias.
     expect(loaded.has('lib/transport/wsClient.ts')).toBe(true);
+    expect(loaded.has(RUNTIME_SHIM)).toBe(true);
+    // The alias this walk follows is the one vite.config.ts declares.
+    expect(viteConfig).toContain(`"${RUNTIME_ALIAS}": transportShim`);
+    expect(viteConfig).toContain(`"src/${RUNTIME_SHIM}"`);
     expect(
       closing,
       'utils/reportedAction.ts loads these modules, so their import of it is an evaluation cycle through transport/wsClient.ts. Use utils/ignoreFailure.ts, or the reporter the module already has.',
