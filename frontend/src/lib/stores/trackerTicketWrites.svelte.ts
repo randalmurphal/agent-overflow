@@ -470,10 +470,21 @@ async function run(
   if (heldWrite(h.key, target)?.pending) return null;
   landing.sending();
   const subject = options.subject ?? null;
-  putWrite(h.key, target, { pending: true, outcome: null, saveAnyway: null, subject });
-  if (options.after) await options.after;
+  const pending: TicketWrite = { pending: true, outcome: null, saveAnyway: null, subject };
+  putWrite(h.key, target, pending);
+  // Only a store reset takes a pending write away: what follows each await
+  // then belongs to nothing on screen.
+  const held = (): boolean => heldWrite(h.key, target) === pending;
+  if (options.after) {
+    await options.after;
+    if (!held()) return null;
+  }
   const outcome = await sendWrite(h.backend, computerName(h.backend), landing.words, send, options.failure);
-  for (const view of landing.settle(outcome)) await view;
+  if (!held()) return outcome;
+  for (const view of landing.settle(outcome)) {
+    await view;
+    if (!held()) return outcome;
+  }
   const again = landing.landed(outcome);
   if (!targetShown(h.key, target)) {
     putWrite(h.key, target, null);
@@ -784,8 +795,10 @@ export function attachTicketFiles(t: TicketWriteContext, files: readonly File[])
 
 async function drainUploads(queue: UploadQueue): Promise<void> {
   const { t } = queue;
+  // A store reset drops the queue: the files left in it are not sent.
+  const current = (): boolean => uploadQueues.get(t.key) === queue;
   try {
-    for (let file = queue.files.shift(); file; file = queue.files.shift()) {
+    for (let file = queue.files.shift(); file && current(); file = queue.files.shift()) {
       queue.sent += 1;
       const target = `${ATTACH_TARGET_PREFIX}${nextUpload()}`;
       uploads.set(t.key, { name: file.name, size: file.size, index: queue.sent, total: queue.sent + queue.files.length, target });
@@ -793,8 +806,10 @@ async function drainUploads(queue: UploadQueue): Promise<void> {
       await write(t, target, () => uploadTrackerAttachmentBytes(t.ref.backend, t.ref.connection, t.ref.issue, sending), false, { failure: uploadFailure, subject: file.name });
     }
   } finally {
-    uploadQueues.delete(t.key);
-    uploads.delete(t.key);
+    if (current()) {
+      uploadQueues.delete(t.key);
+      uploads.delete(t.key);
+    }
   }
 }
 

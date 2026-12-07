@@ -654,6 +654,50 @@ describe('gitStatusStore — observed branch reconciliation', () => {
     a.release();
   });
 
+  // The three tests below run in order, each leaving a branch write out for
+  // the next to settle after the between-test reset: the second answers the
+  // first's with a row, the third fails the second's.
+  let answerLeaked: (rows: Thread[]) => void = () => {};
+  let failLeaked: (err: Error) => void = () => {};
+
+  it('leaves a branch write out', async () => {
+    buildPane(makeFixtureThread({ branch: 'stale' }));
+    const updateBranch = setBindingMock('UpdateThreadBranch', () => new Promise<Thread[]>((resolve) => { answerLeaked = resolve; }));
+    installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+    attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+    await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
+  });
+
+  it('neither syncs the leaked answer nor lets it end the drain that followed', async () => {
+    const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
+    const seen: string[] = [];
+    setBindingMock('UpdateThreadBranch', (_workspace, branch) => {
+      seen.push(branch as string);
+      return new Promise((_resolve, reject) => { failLeaked = reject; });
+    });
+    installSubscribeMock(status({ branch: 'main' }));
+    attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+    await vi.waitFor(() => expect(seen).toEqual(['main']));
+
+    answerLeaked([makeFixtureThread({ branch: 'feature/x' })]);
+    await flush();
+    expect(pane.thread?.branch).toBe('stale');
+    // Behind the write still out, not beside it.
+    emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'next', isDefaultBranch: false }) });
+    await flush();
+    expect(seen).toEqual(['main']);
+  });
+
+  it('does not report the leaked write\'s failure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const pane = buildPane(makeFixtureThread({ branch: 'stale' }));
+    const paneError = vi.spyOn(pane, 'setGeneralError');
+    failLeaked(new Error('db locked'));
+    await flush();
+    expect(paneError).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it('surfaces a persist failure on the panes still in that workspace, and nowhere else', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const here = buildPane(makeFixtureThread({ id: 'thread-1', branch: 'main' }));

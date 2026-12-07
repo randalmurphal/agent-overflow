@@ -529,3 +529,29 @@ describe('syncWindowBackground', () => {
     expect(getBindingMock('SetWindowBackgroundColor')!.mock.calls).toHaveLength(0);
   });
 });
+
+// The two tests below run in order: the first leaves a selection write and
+// a window paint out, the second answers them after the between-test reset.
+describe('appearance across the reset after a test', () => {
+  let refuseLeaked: (err: unknown) => void = () => {};
+  let paintLeaked: () => void = () => {};
+
+  it('leaves a selection write and a window paint out', () => {
+    setBindingMock('SetAppearance', () => new Promise((_resolve, reject) => { refuseLeaked = reject; }));
+    void setAppearance({ mode: 'dark' });
+    setBindingMock('SetWindowBackgroundColor', () => new Promise<void>((resolve) => { paintLeaked = resolve; }));
+    void syncWindowBackground('#101010');
+    expect(getAppearance().mode).toBe('dark');
+  });
+
+  it('takes neither answer', async () => {
+    const persist = getBindingMock('SetAppearance');
+    refuseLeaked(methodNotFound());
+    paintLeaked();
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    expect(isAppearanceWritable()).toBe(true);
+    expect(getAppearance()).toMatchObject({ mode: 'system', windowBackground: '' });
+    expect(persist).not.toHaveBeenCalled();
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+});

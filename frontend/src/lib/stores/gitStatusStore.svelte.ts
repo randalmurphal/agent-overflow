@@ -311,16 +311,20 @@ function bridge(): GitStatusPaneBridge | null {
 // matched. Nothing is written optimistically, so there is no stale local
 // value to repair afterwards — the returned rows are the truth.
 const queuedBranchByWorkspace = store.collection(new Map<string, string>());
-const branchPersistRunning = store.value(() => false);
+// The running drain's token. A store reset clears it, which stops that drain
+// at its next step, so it neither writes nor reports into what follows.
+const branchPersistToken = store.value<object | null>(() => null);
 
 function queueBranchPersist(workspaceKey: string, branch: string): void {
   queuedBranchByWorkspace.set(workspaceKey, branch);
-  if (branchPersistRunning.current) return;
-  branchPersistRunning.current = true;
-  void drainBranchPersistQueue();
+  if (branchPersistToken.current !== null) return;
+  const token = {};
+  branchPersistToken.current = token;
+  void drainBranchPersistQueue(token);
 }
 
-async function drainBranchPersistQueue(): Promise<void> {
+async function drainBranchPersistQueue(token: object): Promise<void> {
+  const current = (): boolean => branchPersistToken.current === token;
   try {
     while (queuedBranchByWorkspace.size > 0) {
       const next = queuedBranchByWorkspace.entries().next();
@@ -340,17 +344,19 @@ async function drainBranchPersistQueue(): Promise<void> {
         const rows = (await withBackendTarget(workspaceKeyBackend(workspaceKey), () =>
           UpdateThreadBranch(workspaceKeyPath(workspaceKey), branch),
         )) as Thread[] | null;
+        if (!current()) return;
         if (rows && rows.length > 0) {
           const paneBridge = bridge();
           for (const row of rows) paneBridge?.syncThreadReply(row, mark);
         }
       } catch (err) {
+        if (!current()) return;
         console.error('Failed to persist observed git branch:', err);
         reportBranchPersistFailure(workspaceKey, err);
       }
     }
   } finally {
-    branchPersistRunning.current = false;
+    if (current()) branchPersistToken.current = null;
   }
 }
 

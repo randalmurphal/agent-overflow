@@ -489,9 +489,12 @@ export async function setAppearance(patch: Partial<AppearanceSelection>): Promis
 
   await pageGrantsResolved();
   if (writesBlocked()) return;
+  // Aborted by a store reset: the answer then belongs to no selection here.
+  const { signal } = store.lifetime;
   try {
     await SetAppearance(toWire(next));
   } catch (err) {
+    if (signal.aborted) return;
     if (isMethodUnavailableError(err)) {
       // A read-only session: keep the local choice (it is the only copy that
       // can exist here) and stop trying to persist it.
@@ -530,6 +533,8 @@ export async function syncWindowBackground(hex: string): Promise<void> {
   if (!HEX_PATTERN.test(hex)) return;
   if (writesBlocked()) return;
   if (hex === selection.current.windowBackground) return;
+  // Aborted by a store reset: the paint's answer then caches nothing.
+  const { signal } = store.lifetime;
   try {
     await SetWindowBackgroundColor(hex);
   } catch (err) {
@@ -540,6 +545,7 @@ export async function syncWindowBackground(hex: string): Promise<void> {
     // but a refused paint in a remote session means the write below is
     // refused too — setAppearance latches on that answer.
   }
+  if (signal.aborted) return;
   await setAppearance({ windowBackground: hex });
 }
 
