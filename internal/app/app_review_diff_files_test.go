@@ -841,7 +841,7 @@ func TestATurnsFileIsItsLastEdit(t *testing.T) {
 		t.Fatalf("the turn's image after an unrecorded later edit = %+v, want unavailable", got.New)
 	}
 	verify := "diff --git a/diagram.svg b/diagram.svg\n--- a/diagram.svg\n+++ b/diagram.svg\n@@ -2 +2 @@\n-<script>alert(0)</script>\n+<script>alert(1)</script>\n"
-	if _, err := app.GetEditDiffContextLines(threadID, DiffContextRequest{
+	if _, err := app.GetEditDiffContextLines(t.Context(), threadID, DiffContextRequest{
 		Scope: "edits", Path: "diagram.svg", StartLine: 1, EndLine: 1, VerifyPatch: verify, EditTurnIndex: 0,
 	}); err == nil {
 		t.Fatal("the turn's context lines came from an earlier edit's snapshot")

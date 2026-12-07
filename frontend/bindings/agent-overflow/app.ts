@@ -3289,6 +3289,7 @@ export function HighlightPatch(req: app$0.HighlightPatchRequest): $CancellablePr
  * 
  * Content resolution is best-effort: if the scope lookup fails (file gone at
  * ref, unreadable path), the unprimed result is returned instead of an error.
+ * A cancelled request is an error, not a failed lookup.
  * Resolving the WORKSPACE is not: an unresolvable ref is a caller error and
  * is returned as one. It reads workspace/ref file content by path, so it
  * rides `files:read`; a session without that grant uses HighlightPatch.

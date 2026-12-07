@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -25,9 +26,9 @@ func (a *App) highlightService() *highlightapp.Service {
 			// answer "which checkout" for their own subject before calling
 			// in, exactly as GetDiffContextLines and GetEditDiffContextLines
 			// do. This closure is only the content read they share.
-			ResolveContext: func(workspace, threadID string, req highlightapp.ContextRequest, maxBytes int64) (string, error) {
+			ResolveContext: func(ctx context.Context, workspace, threadID string, req highlightapp.ContextRequest, maxBytes int64) (string, error) {
 				content, _, err := a.diffContextContent(
-					highlightContextAction, workspace, threadID, DiffContextRequest{
+					ctx, highlightContextAction, workspace, threadID, DiffContextRequest{
 						Scope: req.Scope, CommitSHA: req.CommitSHA, HeadSHA: req.HeadSHA,
 						Path: req.Path, VerifyPatch: req.Patch, EditPayloadID: req.EditPayloadID,
 						EditTurnIndex: req.EditTurnIndex,
@@ -151,12 +152,13 @@ const highlightContextAction = "highlight patch with context"
 //
 // Content resolution is best-effort: if the scope lookup fails (file gone at
 // ref, unreadable path), the unprimed result is returned instead of an error.
+// A cancelled request is an error, not a failed lookup.
 // Resolving the WORKSPACE is not: an unresolvable ref is a caller error and
 // is returned as one. It reads workspace/ref file content by path, so it
 // rides `files:read`; a session without that grant uses HighlightPatch.
 //
 //ao:scope files:read
-func (a *App) HighlightPatchWithContext(ws WorkspaceRef, req HighlightPatchContextRequest) (HighlightResult, error) {
+func (a *App) HighlightPatchWithContext(ctx context.Context, ws WorkspaceRef, req HighlightPatchContextRequest) (HighlightResult, error) {
 	if a.shuttingDown.Load() {
 		return HighlightResult{}, ErrShuttingDown
 	}
@@ -164,7 +166,7 @@ func (a *App) HighlightPatchWithContext(ws WorkspaceRef, req HighlightPatchConte
 	if err != nil {
 		return HighlightResult{}, err
 	}
-	return a.highlightPatchWithContext(workspace, "", req)
+	return a.highlightPatchWithContext(ctx, workspace, "", req)
 }
 
 // HighlightEditPatchWithContext serves the edits scope, whose new side is a
@@ -173,7 +175,7 @@ func (a *App) HighlightPatchWithContext(ws WorkspaceRef, req HighlightPatchConte
 // same reason GetEditDiffContextLines is, and it accepts no other scope.
 //
 //ao:scope files:read
-func (a *App) HighlightEditPatchWithContext(threadID string, req HighlightPatchContextRequest) (HighlightResult, error) {
+func (a *App) HighlightEditPatchWithContext(ctx context.Context, threadID string, req HighlightPatchContextRequest) (HighlightResult, error) {
 	if a.shuttingDown.Load() {
 		return HighlightResult{}, ErrShuttingDown
 	}
@@ -184,11 +186,11 @@ func (a *App) HighlightEditPatchWithContext(threadID string, req HighlightPatchC
 	if err != nil {
 		return HighlightResult{}, err
 	}
-	return a.highlightPatchWithContext(workspace, threadID, req)
+	return a.highlightPatchWithContext(ctx, workspace, threadID, req)
 }
 
-func (a *App) highlightPatchWithContext(workspace, threadID string, req HighlightPatchContextRequest) (HighlightResult, error) {
-	res, err := a.highlightService().PatchWithContext(workspace, threadID, highlightapp.ContextRequest{
+func (a *App) highlightPatchWithContext(ctx context.Context, workspace, threadID string, req HighlightPatchContextRequest) (HighlightResult, error) {
+	res, err := a.highlightService().PatchWithContext(ctx, workspace, threadID, highlightapp.ContextRequest{
 		Scope: req.Scope, CommitSHA: req.CommitSHA, HeadSHA: req.HeadSHA,
 		Path: req.Path, Patch: req.Patch, EditPayloadID: req.EditPayloadID,
 		EditTurnIndex: req.EditTurnIndex,

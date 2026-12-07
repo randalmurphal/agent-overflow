@@ -137,7 +137,8 @@ func (a *App) openReviewDiff(ctx context.Context, conn *transport.ConnState, act
 	// The pin holds the snapshot until it exits, whenever the diff closes.
 	releasePin := sides.Hold()
 	diff := sides.OpenDiff(opts)
-	pinCtx, cancelPin := context.WithTimeout(context.Background(), a.reviewDiffPinWait())
+	// The pin outlives this call, so it ends with the App, not the request.
+	pinCtx, cancelPin := context.WithTimeout(a.lifeCtx(), a.reviewDiffPinWait())
 	record, evicted, err := a.reviewDiffFiles.reserve(sides.Workspace(), conn, scope, cancelPin)
 	if err != nil {
 		cancelPin()

@@ -1,6 +1,7 @@
 package highlightapp
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"time"
@@ -25,7 +26,7 @@ type Config struct {
 	Store             *store.Store
 	IsShuttingDown    func() bool
 	ShutdownError     error
-	ResolveContext    func(workspace, threadID string, req ContextRequest, maxBytes int64) (string, error)
+	ResolveContext    func(ctx context.Context, workspace, threadID string, req ContextRequest, maxBytes int64) (string, error)
 	ReadWorkspaceFile func(workspace, rel string, maxBytes int64) (string, error)
 	EmitLiveCode      func(LiveCodeEvent)
 	EmitDiffSeed      func(DiffSeedEvent)
@@ -91,7 +92,10 @@ func (s *Service) Patch(path, patch string) (Result, error) {
 // a per-scope question the App answers before calling in. threadID is empty
 // for the checkout scopes and carries the thread only for the edits scope,
 // whose new side is that thread's own persisted snapshot.
-func (s *Service) PatchWithContext(workspace, threadID string, req ContextRequest) (Result, error) {
+//
+// A lookup that fails degrades to the unprimed result; ctx ending does not,
+// because the caller is gone or the server is draining.
+func (s *Service) PatchWithContext(ctx context.Context, workspace, threadID string, req ContextRequest) (Result, error) {
 	if s.config.IsShuttingDown() {
 		return Result{}, s.config.ShutdownError
 	}
@@ -102,7 +106,10 @@ func (s *Service) PatchWithContext(workspace, threadID string, req ContextReques
 	var content string
 	var err error
 	if s.config.ResolveContext != nil {
-		content, err = s.config.ResolveContext(workspace, threadID, req, highlight.MaxPrimeBytes)
+		content, err = s.config.ResolveContext(ctx, workspace, threadID, req, highlight.MaxPrimeBytes)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Result{}, ctxErr
 	}
 	var res highlight.Result
 	primed := err == nil && content != ""
