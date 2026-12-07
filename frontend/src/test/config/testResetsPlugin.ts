@@ -43,10 +43,11 @@ function requiresArgument(fn: Node): boolean {
 }
 
 /** The line that runs `call` on the registry, failing when it is missing. */
-function registryLine(key: string, call: string): string {
+function registryLine(key: string, call: string, before = ''): string {
   const missing = `the test reset registry is not installed: the setup file must import src/test/resetRegistry.ts before ${key} loads`;
+  const guard = before === '' ? '' : `\n  ${before}`;
   return `
-;{
+;{${guard}
   const registry = globalThis[Symbol.for(${JSON.stringify(RESET_REGISTRY_KEY)})];
   if (registry === undefined) throw new Error(${JSON.stringify(missing)});
   registry.${call};
@@ -194,16 +195,6 @@ export function calledByName(key: string, code: string): CalledByName {
       throw new Error(`${key} calls createStore() at module load other than as \`const store = createStore()\`; bind the store alone that way (passing \`store\` on to a factory) so the test transform resets it between tests`);
     }
   }
-  const storeLifetime = (node: Node): boolean => {
-    if (node.type !== 'MemberExpression') return false;
-    const owner = node.object as Node;
-    if (owner.type !== 'MemberExpression' || owner.computed || (owner.property as Node).name !== 'lifetime') return false;
-    const store = owner.object as Node;
-    return store.type === 'Identifier' && storeBindings.includes(store.name as string);
-  };
-  if (atModuleLoad(program.body, storeLifetime).length > 0) {
-    throw new Error(`${key} uses a store's lifetime at module load; the first reset releases what it holds and module code never runs again. Acquire on first use or in a startup function, and keep permanent load-time wiring off store.lifetime`);
-  }
   for (const name of named ?? []) {
     if (!exported.has(name) && !storeBindings.includes(name)) throw new Error(`testResets.ts names ${name} in ${key}, which does not export it`);
   }
@@ -235,7 +226,11 @@ export function registration(key: string, code: string): string | null {
   if (passed.size === 0 && stores.size === 0) return settled;
   const members = [...stores, ...passed].map(([name, local]) => `${JSON.stringify(name)}: ${local}`).join(', ');
   const owning = owners.length === 0 ? '' : `, [${owners.join(', ')}]`;
-  return registryLine(key, `loaded(${JSON.stringify(key)}, { ${members} }, ${JSON.stringify(auto)}${owning})`);
+  const lifetimeError = JSON.stringify(`${key} uses a store's lifetime at module load; the first reset releases what it holds and module code never runs again. Acquire on first use or in a startup function, and keep permanent load-time wiring off store.lifetime`);
+  const lifetimeGuard = [...stores.keys()]
+    .map((name) => `if (${name}.lifetime?.size > 0) throw new Error(${lifetimeError});`)
+    .join('\n  ');
+  return registryLine(key, `loaded(${JSON.stringify(key)}, { ${members} }, ${JSON.stringify(auto)}${owning})`, lifetimeGuard);
 }
 
 export function testResetsPlugin(root: string): Plugin {

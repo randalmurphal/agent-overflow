@@ -28,7 +28,16 @@ describe('module state source scan', () => {
       const seen = new Set<string>();
       const seeded = new Map([['a', 1]]);
       const queue: string[] = [];
-      export function push(id: string) { queue.push(id); seeded.set(id, 2); }
+      const pendingByRank: Array<string | undefined> = [];
+      const counters = { hits: 0 };
+      const cache: Record<string, number> = {};
+      export function push(id: string) {
+        queue.push(id);
+        seeded.set(id, 2);
+        pendingByRank[0] ??= id;
+        counters.hits++;
+        delete (cache as Record<string, number>)[id];
+      }
       export function resetSampleForTest() {}
       export const clearSampleForTest = () => {};
       function teardown() {}
@@ -45,11 +54,14 @@ describe('module state source scan', () => {
       'lib/stores/sample.svelte.ts|collection|seen',
       'lib/stores/sample.svelte.ts|collection|seeded',
       'lib/stores/sample.svelte.ts|collection|queue',
+      'lib/stores/sample.svelte.ts|collection|pendingByRank',
+      'lib/stores/sample.svelte.ts|collection|counters',
+      'lib/stores/sample.svelte.ts|collection|cache',
       'lib/stores/sample.svelte.ts|reset|resetSampleForTest',
       'lib/stores/sample.svelte.ts|reset|clearSampleForTest',
       'lib/stores/sample.svelte.ts|reset|__teardownSampleForTest',
     ]);
-    expect(sites.map((site) => site.line)).toEqual([3, 4, 5, 6, 6, 6, 7, 8, 9, 10, 12, 13, 15]);
+    expect(sites.map((site) => site.line)).toEqual([3, 4, 5, 6, 6, 6, 7, 8, 9, 10, 11, 12, 13, 21, 22, 24]);
     expect(describeModuleState(sites[0])).toBe(`lib/stores/sample.svelte.ts:3: state count\n    key: ${sites[0].key}`);
   });
 
@@ -63,6 +75,7 @@ describe('module state source scan', () => {
       const byId = store.collection(new Map<string, number>());
       const NAMES = new Set(['a', 'b']);
       const ORDER = ['a', 'b'];
+      const CONFIG = { limit: 10 };
       const frozen = Object.freeze(new Map([['a', 1]]));
       const owners = new WeakMap<object, string>();
       const doubled = $derived(count.current * 2);
@@ -71,7 +84,7 @@ describe('module state source scan', () => {
         const scratch = new Set<string>();
         scratch.add(name);
         owners.set({}, name);
-        return NAMES.has(name) && ORDER.includes(name);
+        return NAMES.has(name) && ORDER.includes(name) && CONFIG.limit > 0;
       }
       function resetHelperForTest() {}
     `)).toEqual([]);

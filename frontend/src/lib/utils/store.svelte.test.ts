@@ -52,11 +52,18 @@ describe('cells', () => {
     const raw = store.raw(() => ({ items: [1] }));
     const { seen, stop } = track(() => [deep.current.items.length, raw.current.items.length].join());
     try {
-      deep.current.items.push(2);
       raw.current.items.push(2);
       flushSync();
-      // The deep push wakes the effect; the raw push alone would not.
+      // Mutating inside a raw cell does not wake readers.
+      expect(seen).toEqual(['1,1']);
+      deep.current.items.push(2);
+      flushSync();
+      // Mutating inside a deep state cell wakes readers.
       expect(seen).toEqual(['1,1', '2,2']);
+      // Replacing a raw cell wholesale wakes readers.
+      raw.current = { items: [1, 2, 3] };
+      flushSync();
+      expect(seen).toEqual(['1,1', '2,2', '2,3']);
       const before = deep.current;
       store.reset();
       flushSync();

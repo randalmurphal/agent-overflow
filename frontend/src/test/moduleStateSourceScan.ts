@@ -1,10 +1,12 @@
 // Finds the module state under lib/stores/ that no createStore() owns, for
-// `lib/moduleStateRatchet.test.ts`. Only top-level statements are read:
+// `lib/moduleStateRatchet.test.ts`. Only top-level statements are read
+// (class and factory instances are outside this static scan):
 //
 //   state       a binding initialized with `$state(...)` or `$state.raw(...)`
 //   binding     any other `let` or `var`
 //   collection  a `const` Map, Set, SvelteMap or SvelteSet made empty, or a
-//               Map, Set, SvelteMap, SvelteSet or array the file mutates
+//               Map, Set, SvelteMap, SvelteSet, array or object literal the
+//               file mutates
 //   reset       an exported `reset...ForTest`, `clear...ForTest` or
 //               `teardown...ForTest`
 //
@@ -54,18 +56,40 @@ function newCollection(expr: ts.Expression): { empty: boolean } | null {
   return { empty: (expr.arguments?.length ?? 0) === 0 };
 }
 
-/** The names `file` mutates in place: `x.set(...)` and the like, or `x[i] = ...`. */
+/** The root identifier of a property or element write target, unwrapping casts and parens. */
+function mutatedRoot(expr: ts.Expression): string | null {
+  let current = unwrap(expr);
+  if (!ts.isPropertyAccessExpression(current) && !ts.isElementAccessExpression(current)) return null;
+  while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
+    current = unwrap(current.expression);
+  }
+  return ts.isIdentifier(current) ? current.text : null;
+}
+
+/** The names `file` mutates in place: mutator calls, property/element assignments, `++`/`--`, and `delete`. */
 function mutatedNames(file: ts.SourceFile): Set<string> {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && ts.isIdentifier(node.expression.expression) && MUTATORS.has(node.expression.name.text)
-    ) names.add(node.expression.expression.text);
-    if (
-      ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
-      && ts.isElementAccessExpression(node.left) && ts.isIdentifier(node.left.expression)
-    ) names.add(node.left.expression.text);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATORS.has(node.expression.name.text)) {
+      const target = unwrap(node.expression.expression);
+      if (ts.isIdentifier(target)) names.add(target.text);
+    } else if (
+      ts.isBinaryExpression(node)
+      && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+      && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      const root = mutatedRoot(node.left);
+      if (root) names.add(root);
+    } else if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+      && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+    ) {
+      const root = mutatedRoot(node.operand);
+      if (root) names.add(root);
+    } else if (ts.isDeleteExpression(node)) {
+      const root = mutatedRoot(node.expression);
+      if (root) names.add(root);
+    }
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -101,7 +125,7 @@ export function scanModuleState(path: string, source: string): ModuleStateSite[]
           for (const name of names) add('binding', name, declaration);
         } else if (init && ts.isIdentifier(declaration.name)) {
           const made = newCollection(init);
-          const mutable = made !== null || ts.isArrayLiteralExpression(init);
+          const mutable = made !== null || ts.isArrayLiteralExpression(init) || ts.isObjectLiteralExpression(init);
           if (mutable && (made?.empty || (mutated ??= mutatedNames(file)).has(declaration.name.text))) {
             add('collection', declaration.name.text, declaration);
           }

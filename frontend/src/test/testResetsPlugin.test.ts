@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asTransformed } from '../../scripts/knipResetExports';
+import { createStore } from '../lib/utils/store.svelte';
 import { calledByName, moduleKey, registration } from './config/testResetsPlugin';
 import { RESET_REGISTRY_KEY } from './config/testResets';
 
@@ -155,20 +156,45 @@ describe('store registration', () => {
     }
   });
 
-  it('refuses a store lifetime used at module load, and allows it on use', () => {
-    const imports = "import { createStore } from '../utils/store.svelte';\nconst store = createStore();\n";
-    for (const body of [
-      "store.lifetime.listen(window, 'resize', () => {});\nexport function read() {}",
-      'export const signal = store.lifetime.signal;',
-      'export class Clock { static stop = store.lifetime.interval(() => {}, 1000); }',
-    ]) {
-      expect(() => calledByName(STORE, imports + body), body).toThrow(`${STORE} uses a store's lifetime at module load`);
-    }
-    expect(() => calledByName(STORE, imports + [
-      "export function arm() { store.lifetime.listen(window, 'resize', () => {}); }",
-      'export const life = store.lifetime;',
-      'export class Clock { stop = store.lifetime.interval(() => {}, 1000); }',
-    ].join('\n'))).not.toThrow();
+  it('refuses a store lifetime acquired at module load (directly, via factory, or via alias), and allows it on use', () => {
+    const line = registration(STORE, [
+      "import { createStore } from '../utils/store.svelte';",
+      'const store = createStore();',
+      'export function read() {}',
+    ].join('\n'))!;
+    const loaded = () => {};
+
+    // Top-level acquisition, factory acquisition, and alias acquisition all fail at load.
+    const direct = createStore();
+    direct.lifetime.add(() => {});
+    expect(() => evaluate(line, { store: direct, read: 1 }, { loaded })).toThrow(`${STORE} uses a store's lifetime at module load`);
+
+    const fromFactory = createStore();
+    const createClock = (s: ReturnType<typeof createStore>) => {
+      s.lifetime.add(() => {});
+      return { read: () => 1 };
+    };
+    createClock(fromFactory);
+    expect(() => evaluate(line, { store: fromFactory, read: 1 }, { loaded })).toThrow(`${STORE} uses a store's lifetime at module load`);
+
+    const viaAlias = createStore();
+    const life = viaAlias.lifetime;
+    life.add(() => {});
+    expect(() => evaluate(line, { store: viaAlias, read: 1 }, { loaded })).toThrow(`${STORE} uses a store's lifetime at module load`);
+
+    // Holding a reference to `store.lifetime` or acquiring inside a function passes at load.
+    const lazy = createStore();
+    const held = lazy.lifetime;
+    expect(held.size).toBe(0);
+    const seen: unknown[] = [];
+    evaluate(line, { store: lazy, read: 1 }, { loaded: (...args: unknown[]) => seen.push(args) });
+    expect(seen).toHaveLength(1);
+    held.add(() => {});
+    expect(held.size).toBe(1);
+    lazy.reset();
+    direct.reset();
+    fromFactory.reset();
+    viaAlias.reset();
   });
 
   it('counts a default export as an owner, and refuses a store module that exports nothing of its own', () => {
