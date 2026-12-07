@@ -601,7 +601,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 				// method whose first parameter is a thread id but whose
 				// call belongs to the page's own backend can say so.
 				if route == "" {
-					route = inferRoute(fn.Type.Params)
+					route = inferRoute(fn.Type.Params, contextName)
 				}
 				switch {
 				case route == "":
@@ -615,7 +615,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					return nil, fmt.Errorf("%s (%s): %s %s only applies to home-routed methods (got route %q)", name, path, familyDirective, family, route)
 				}
 				if family == "" && route == "home" {
-					family = inferFamily(fn.Type.Params)
+					family = inferFamily(fn.Type.Params, contextName)
 				}
 
 				entries = append(entries, MethodEntry{
@@ -683,7 +683,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 // The comparison is case-insensitive because Go source spells the same
 // parameter threadID and threadId in different files, and a route that
 // depended on which would be a routing decision made by a typo.
-func inferRoute(params *ast.FieldList) string {
+func inferRoute(params *ast.FieldList, contextName string) string {
 	if params == nil {
 		return ""
 	}
@@ -691,7 +691,7 @@ func inferRoute(params *ast.FieldList) string {
 		if len(field.Names) == 0 {
 			continue
 		}
-		if isContextType(field.Type) {
+		if isContextType(field.Type, contextName) {
 			continue
 		}
 		name := strings.ToLower(field.Names[0].Name)
@@ -710,7 +710,7 @@ func inferRoute(params *ast.FieldList) string {
 
 // inferFamily reads a home-routed method's entity ID family from its first
 // non-context parameter name, returning "" when nothing matches.
-func inferFamily(params *ast.FieldList) string {
+func inferFamily(params *ast.FieldList, contextName string) string {
 	if params == nil {
 		return ""
 	}
@@ -718,7 +718,7 @@ func inferFamily(params *ast.FieldList) string {
 		if len(field.Names) == 0 {
 			continue
 		}
-		if isContextType(field.Type) {
+		if isContextType(field.Type, contextName) {
 			continue
 		}
 		name := strings.ToLower(field.Names[0].Name)
@@ -748,17 +748,22 @@ func isWorkspaceRefType(expr ast.Expr) bool {
 	return false
 }
 
-// isContextType reports whether expr is context.Context. A bound method
-// may take one as its leading parameter (transport.ClientFromContext
-// reads the calling screen off it) and the generated TS bindings strip
-// it, so it is never the parameter a route is inferred from.
-func isContextType(expr ast.Expr) bool {
+// isContextType reports whether expr is context.Context, spelled through
+// contextName, the name the method's file imports package context by
+// (contextImportName). A bound method may take one as its leading parameter
+// (transport.ClientFromContext reads the calling screen off it) and the
+// generated TS bindings strip it, so it is never the parameter a route is
+// inferred from.
+func isContextType(expr ast.Expr, contextName string) bool {
+	if contextName == "" {
+		return false
+	}
 	sel, ok := expr.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Context" {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "context"
+	return ok && pkg.Name == contextName
 }
 
 // contextImportName is the name file refers to package context by, or ""
@@ -780,17 +785,9 @@ func contextImportName(file *ast.File) string {
 }
 
 // takesLeadingContext reports whether the first parameter is
-// <contextName>.Context.
+// context.Context.
 func takesLeadingContext(params *ast.FieldList, contextName string) bool {
-	if contextName == "" || params == nil || len(params.List) == 0 {
-		return false
-	}
-	sel, ok := params.List[0].Type.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Context" {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == contextName
+	return params != nil && len(params.List) > 0 && isContextType(params.List[0].Type, contextName)
 }
 
 // checkLeadingContext requires every bound method to take a leading

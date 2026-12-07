@@ -584,8 +584,23 @@ func TestScanReceivers_ReadsTheLeadingContext(t *testing.T) {
 	got := map[string]bool{}
 	for _, e := range entries {
 		got[e.Name] = e.TakesContext
+		// Route and family inference skip the same context the ratchet
+		// recognizes, so an aliased import infers from the next parameter.
+		switch e.Name {
+		case "AliasedThread":
+			if e.Route != "thread" {
+				t.Errorf("AliasedThread: route = %q, want thread", e.Route)
+			}
+		case "AliasedItem":
+			if e.Family != "workflowItem" {
+				t.Errorf("AliasedItem: family = %q, want workflowItem", e.Family)
+			}
+		}
 	}
-	want := map[string]bool{"Leading": true, "Aliased": true, "Trailing": false, "Bare": false, "Impostor": false}
+	want := map[string]bool{
+		"Leading": true, "Aliased": true, "AliasedThread": true, "AliasedItem": true,
+		"Trailing": false, "Bare": false, "Impostor": false,
+	}
 	if len(got) != len(want) {
 		t.Fatalf("scanned %v, want %v", got, want)
 	}

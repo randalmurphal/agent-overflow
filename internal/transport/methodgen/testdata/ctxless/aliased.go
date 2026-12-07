@@ -18,3 +18,14 @@ func (e *Eta) Aliased(ctx stdctx.Context) {}
 //ao:scope host
 //ao:route home
 func (e *Eta) Impostor(ctx context.Context) {}
+
+// AliasedThread infers its route past an aliased context.
+//
+//ao:scope host
+func (e *Eta) AliasedThread(ctx stdctx.Context, threadID string) {}
+
+// AliasedItem infers its family past an aliased context.
+//
+//ao:scope host
+//ao:route home
+func (e *Eta) AliasedItem(ctx stdctx.Context, itemID string) {}
