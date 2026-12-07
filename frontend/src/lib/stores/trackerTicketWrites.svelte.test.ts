@@ -95,3 +95,20 @@ describe('trackerTicketWrites lifecycle', () => {
     }
   });
 });
+
+// The two tests below run in order: the first leaves a write pending, the
+// second sees what the between-test reset left of it.
+describe('trackerTicketWrites across the reset after a test', () => {
+  const ctx = ticketCtx('reset-1');
+  const target = fieldTarget('priority');
+
+  it('leaves a write pending', () => {
+    setBindingMock('EditTrackerIssue', () => new Promise<WriteView>(() => {}));
+    void editTicketFields(ctx, target, [{ field: 'priority', value: { kind: 'option', id: 'p1' } }] as never);
+    expect(ticketWrite(ctx.key, target)?.pending).toBe(true);
+  });
+
+  it('starts with no write held', () => {
+    expect(ticketWrite(ctx.key, target)).toBeNull();
+  });
+});

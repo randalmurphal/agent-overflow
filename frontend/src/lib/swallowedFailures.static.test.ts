@@ -196,7 +196,6 @@ const SWALLOWED_REJECTION_SITES: Record<string, number> = {
   'lib/stores/trackerBoardCarry.svelte.ts': 1,
   'lib/stores/trackerSetup.svelte.ts': 1,
   'lib/stores/trackerTicket.svelte.ts': 1,
-  'lib/stores/trackerTicketWrites.svelte.ts': 1,
   'lib/stores/transportRecovery.ts': 1,
   'lib/transport/computerRoutes.ts': 1,
   'lib/utils/mediaBlobCache.ts': 3,
