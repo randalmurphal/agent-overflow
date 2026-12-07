@@ -50,7 +50,8 @@ func rawGoroutineBudgetCheck() goFileCheck {
 					}
 					t.Errorf("%s: %d raw goroutine or sync.WaitGroup field sites exceed budget %d (%s). "+
 						"Start work its owner joins through internal/workgroup.Group, serialized jobs through "+
-						"internal/serialqueue.Queue, and per-key flights through internal/coalescer.Group",
+						"internal/serialqueue.Queue, and per-key flights through internal/coalescer.Group. "+
+						"A site moved here from another file brings that file's budget with it",
 						path, len(lines), budget, strings.Join(sites, ", "))
 				}
 				if len(lines) < budget {

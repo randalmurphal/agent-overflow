@@ -3,7 +3,8 @@ package treecheck
 // rawGoroutineBudgets is how many raw goroutine and sync.WaitGroup field
 // sites each production file under internal/ may hold
 // (rawGoroutineBudgetCheck). Lower an entry when a site moves to
-// internal/workgroup; never raise one.
+// internal/workgroup; never raise the total. Moving or splitting a file
+// moves its sites' budget to the files that now hold them.
 var rawGoroutineBudgets = map[string]int{
 	"internal/accountswitch/coordinator.go":                1,
 	"internal/accountswitch/waiting.go":                    1,
