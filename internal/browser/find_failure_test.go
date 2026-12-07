@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // An empty open of the engine's bar whose page selection cannot be read
@@ -247,6 +249,43 @@ func TestFindEndsSubmittedDuringCloseAreJoined(t *testing.T) {
 		if n := late.Load(); n != 0 {
 			t.Fatalf("round %d: %d find applies ran after Close returned", round, n)
 		}
+	}
+}
+
+// Close joins a find end being applied when it reaches the find work: it
+// does not return while the apply runs, and returns once the apply ends.
+func TestCloseJoinsARunningFindEnd(t *testing.T) {
+	f := newFindFixture(t, "https://example.test/alpha")
+	f.find(t, "start", "alpha")
+	f.wantCall(t, "start alpha")
+	p, _, err := f.manager.lookupOwnedPage(f.access, PageID(f.pageID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applying := make(chan struct{})
+	released := make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	var held atomic.Bool
+	setFindPoint(f.manager, func(point string) {
+		if point == "apply" && held.CompareAndSwap(false, true) {
+			close(applying)
+			<-released
+		}
+	})
+	f.manager.endHiddenFinds([]*managedPage{p})
+	await(t, applying, "the find end's apply")
+	closed := make(chan error, 1)
+	go func() { closed <- f.manager.Close() }()
+	waitfor.Until(t, "Close to reach the find work's join", func() bool {
+		return f.manager.findWork.Waiting() || len(closed) > 0
+	})
+	if len(closed) > 0 {
+		t.Fatalf("Close answered %v while a find end was applied", <-closed)
+	}
+	release()
+	if err := await(t, closed, "the Manager's close once the apply ended"); err != nil {
+		t.Fatal(err)
 	}
 }
 
