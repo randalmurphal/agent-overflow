@@ -133,6 +133,9 @@ per-token root style writes. Theme architecture is documented in
   animation. Avoid continuously interpolated ambient motion.
 - Use `utils/refreshScheduler.ts` for event-driven refresh so sustained event
   streams cannot defer work forever.
+- Listeners, timers and observers that stop with their owner belong to a
+  `utils/lifetime.ts#createLifetime`; elapsed time reads `utils/clock.ts#nowMs`.
+  `src/lib/lifetimeRatchet.test.ts` freezes the remaining unowned sites.
 - Lazy feature surfaces must keep a stable dynamic-import promise. Verify eager
   entry chunks when changing a lazy boundary.
 - Key global CSS selectors on a class, id, element, or attribute. Avoid
