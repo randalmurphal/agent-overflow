@@ -240,6 +240,9 @@ export async function loadWorkflowsOverlayData(projectIds: readonly string[]): P
         readRuns(true),
         ...attachedBackends().map((entry) => resyncWorkflowEngineState(entry.id)),
       ]);
+      // The project ids below are the newer load's, and so is the revision
+      // its project reads are fenced on.
+      if (superseded()) return;
       const ids = new Set(lastProjectIds.current.filter(Boolean));
       for (const item of runs.current) if (item.projectId) ids.add(item.projectId);
       await loadProjectScopedData([...ids]);
