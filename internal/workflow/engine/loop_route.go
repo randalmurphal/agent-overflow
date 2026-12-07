@@ -36,7 +36,10 @@ const loopContinuationNote = "this round was authored to continue the previous a
 // applyLoopRoute stamps a loop decision's per-round knobs onto the item before
 // its next phase entry. It runs AFTER the teardown that persisted the deciding
 // attempt (so `session: continue` can see that attempt's row) and after the
-// feedback is composed (so a degraded continuation can say so in it).
+// feedback is composed (so a degraded continuation can say so in it). Every
+// executor of a loop decision comes through here: a gate's own evaluation, an
+// operator's reject of a `human:` route, and recovery of either from its
+// persisted trace.
 //
 // A decision that is not a loop leaves everything alone: the knobs are refused
 // on other route kinds by validation, and enforced here as well, because a
@@ -45,25 +48,18 @@ func (e *Engine) applyLoopRoute(item *runtimeItem, decision def.RouteDecision, s
 	if decision.Kind != def.DecisionLoop {
 		return
 	}
-	route, ok := loopRoute(item.workflow, sourcePhaseID, decision.RouteIndex)
-	if !ok || route.Loop == "" {
-		// Either the gate that produced this decision is not in the snapshot — a
-		// corrupt record, not an authoring mistake — or the route index names a
-		// route that is not a loop at all, which is what a HUMAN gate's reject
-		// carries: `resolveHumanGate` synthesizes a loop decision whose index
-		// points at the `human:` route it came from. Neither knob is authorable
-		// there, and reading one off that route would apply a declaration
-		// validation refuses. Both cases re-enter cold and unoverridden, which is
-		// what every loop did before these knobs existed.
-		return
-	}
-	if route.Prompt != "" {
+	// A human reject's decision points at its `human:` route, where a
+	// route-level prompt is refused by validation. One a frozen snapshot carries
+	// anyway is armed here and refused at entry by `consumePromptRoute`, which
+	// renders an override only into its route's own `loop:` target.
+	if route, ok := loopRoute(item.workflow, sourcePhaseID, decision.RouteIndex); ok && route.Prompt != "" {
 		item.nextPromptRoute = &PromptRoute{PhaseID: sourcePhaseID, RouteIndex: decision.RouteIndex}
 	}
-	// The DECISION decides, not the route: `decisionForRoute` sets Session only
-	// for the kinds a loop route can produce, so a mode declared on a route kind
-	// that never continues anything cannot be honoured here even from a snapshot
-	// frozen before validation refused it — the same enforcement `notify:` gets.
+	// The DECISION decides, not the route: `decisionForRoute` and
+	// `def.HumanRejectDecision` set Session only from the edge that loops, so a
+	// mode declared on a route kind that never continues anything cannot be
+	// honoured here even from a snapshot frozen before validation refused it,
+	// the same enforcement `notify:` gets.
 	if decision.Session != def.SessionContinue {
 		return
 	}

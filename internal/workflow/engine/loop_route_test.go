@@ -142,9 +142,10 @@ func TestLoopRouteSessionContinueWithNoPriorSessionRunsCold(t *testing.T) {
 }
 
 // A HUMAN gate's reject synthesizes a loop decision whose route index points at
-// the `human:` route it came from. Neither knob is authorable there, so reading
-// one off that route would apply a declaration validation refuses — the re-entry
-// stays cold and unoverridden.
+// the `human:` route it came from. Route-level knobs are not authorable there (a
+// reject declares its `session:` on the reject itself), so reading one off that
+// route would apply a declaration validation refuses: the re-entry stays cold
+// and unoverridden.
 func TestHumanGateRejectIgnoresLoopKnobsOnItsOwnRoute(t *testing.T) {
 	work := agentPhase("work", nil, []def.Route{{To: "review"}})
 	work.Prompt = "the phase's own body"

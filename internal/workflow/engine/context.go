@@ -301,6 +301,13 @@ func freshLoopEntry(previous *loopWalkStep, phaseID string) bool {
 		return true // RerunFailed re-entered the phase whose gate failed the run.
 	case previous.decision.Kind == def.DecisionAdvance && previous.decision.Target == phaseID:
 		return true
+	case previous.decision.Kind == def.DecisionHuman:
+		// An attempt still holding an undecided human decision was left by a
+		// resume that abandoned the gate (ResolveHumanGate replaces the decision
+		// before the run moves on, and a takeover's row is skipped above). For a
+		// gate whose reject loops to its own phase, that resume re-enters the
+		// same phase, and it is still an entry from outside the cycle.
+		return true
 	default:
 		// A phase change no persisted decision explains is a human Resume aimed
 		// at another phase, which enters that phase from outside.
@@ -326,8 +333,9 @@ func freshLoopEntry(previous *loopWalkStep, phaseID string) bool {
 //
 // The soundness of the reset rule also rests on def's graph validation: a cycle
 // closed by forward routes is rejected (`gate.unbounded-cycle`) and a loop
-// target must strictly dominate its source (`gate.loop-ancestor`), so the only
-// way back to an earlier phase is a bounded loop route.
+// target must dominate its source, or be the source itself for a human reject
+// (`gate.loop-ancestor`), so the only way back into a phase already run is a
+// bounded loop edge.
 func loopCounts(itemID string, phases []store.WorkItemPhaseContext) (map[string]int, error) {
 	counts := make(map[string]int)
 	targets := make(map[string]string) // Loop edge -> the phase it re-enters.
