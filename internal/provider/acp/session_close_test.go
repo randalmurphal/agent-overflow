@@ -1,13 +1,18 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // assertNoAdmittedPrompts fails when a prompt's admission outlived a refused
@@ -168,5 +173,351 @@ func TestSessionCloseWaitsForInFlightChunkEmit(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Session.Close did not return after the emit ended")
+	}
+}
+
+func TestACPMarkClosingCancelsSessionCtxToUnblockQuestionActionMu(t *testing.T) {
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(t, &DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+
+	select {
+	case <-s.sessionCtx.Done():
+		t.Fatal("sessionCtx already cancelled before MarkClosing")
+	default:
+	}
+
+	s.MarkClosing()
+
+	if !s.closing.Load() {
+		t.Fatal("MarkClosing did not set closing flag")
+	}
+	select {
+	case <-s.sessionCtx.Done():
+	default:
+		t.Fatal("MarkClosing did not cancel sessionCtx (would leave questionActionMu holder wedged)")
+	}
+}
+
+// TestACPMarkClosingPreservesSessionCancelObligationInClose proves that when
+// MarkClosing() cancels sessionCtx and local prompt finishers decrement
+// inFlightPrompts back to 0 before Close() runs, Close() STILL sends
+// session/cancel on a pooled server that lacks session/close.
+func TestACPMarkClosingPreservesSessionCancelObligationInClose(t *testing.T) {
+	cancelMarker := t.TempDir() + "/cancel_seen"
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"test","version":"1.0"},"agentCapabilities":{"loadSession":false}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-cancel-check"}}\n' "$id"
+      ;;
+    *'"method":"session/cancel"'*)
+      echo seen > "` + cancelMarker + `"
+      ;;
+    *'"method":"session/close"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"id":'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	bin := writeFakeACPServer(t, script)
+	conn, err := Dial(context.Background(), ConnConfig{
+		Binary:       bin,
+		WorkDir:      t.TempDir(),
+		Reaper:       procutiltest.Reaper(),
+		ProviderName: "acp",
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	sess, err := conn.OpenPooled(context.Background(), "thread-cancel-obl", SessionConfig{
+		WorkDir: t.TempDir(),
+	}, func(provider.ProviderEvent) {}, nil)
+	if err != nil {
+		t.Fatalf("OpenPooled: %v", err)
+	}
+
+	// Simulate an active prompt whose local finisher decrements inFlightPrompts
+	// to 0 right after MarkClosing() cancels sessionCtx, BEFORE Close() runs.
+	sess.mu.Lock()
+	sess.inFlightPrompts = 1
+	sess.mu.Unlock()
+
+	sess.MarkClosing()
+
+	sess.mu.Lock()
+	sess.inFlightPrompts = 0
+	sess.mu.Unlock()
+
+	if err := sess.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	waitfor.Within(t, 10*time.Second, "Close to send session/cancel after MarkClosing let inFlightPrompts drop to 0", func() bool {
+		_, err := os.Stat(cancelMarker)
+		return err == nil
+	})
+}
+
+// TestACPDrainPendingApprovalsHonorsContextOnFullPipe proves that draining
+// pending permission responses during Interrupt or Close uses WriteLineCtx and
+// unblocks promptly when provider stdin is full instead of hanging forever.
+func TestACPDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	proc, err := provider.Spawn(ctx, provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "sleep 60"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer func() { _ = proc.Kill() }()
+
+	conn := newTestConn(t, proc)
+	conn.requestTimeout = time.Second
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(t, &DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+	s.conn = conn
+	s.sessionID = "sess-full-pipe-perm"
+
+	// Fill stdin pipe completely with exact 4096-byte frames.
+	filler := make([]byte, 4095)
+	for i := range filler {
+		filler[i] = 'a'
+	}
+	for i := 0; i < 256; i++ {
+		fillCtx, fillCancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		err := proc.WriteLineCtx(fillCtx, filler)
+		fillCancel()
+		if err != nil {
+			break
+		}
+	}
+
+	// Track a pending permission and exercise Interrupt(ctx) cancellation.
+	s.approvals.Track("perm-1", provider.EventApprovalResolved, nil)
+	s.mu.Lock()
+	s.pendingPerms["perm-1"] = pendingPermission{rpcID: json.RawMessage(`99`)}
+	s.mu.Unlock()
+
+	// The deadline ends the drain write blocked on the full pipe.
+	intCtx, cancelInt := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancelInt()
+	intDone := make(chan error, 1)
+	go func() {
+		intDone <- s.Interrupt(intCtx)
+	}()
+
+	select {
+	case <-intDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ACP Interrupt hung draining pending permission on full stdin pipe")
+	}
+
+	// Exercise actual Session.Close() on the full stdin pipe with a pending permission.
+	s.approvals.Track("perm-2", provider.EventApprovalResolved, nil)
+	s.mu.Lock()
+	s.pendingPerms["perm-2"] = pendingPermission{rpcID: json.RawMessage(`100`)}
+	s.closeTimeout = 100 * time.Millisecond
+	s.mu.Unlock()
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- s.Close()
+	}()
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ACP Session.Close() hung draining pending permission on full stdin pipe")
+	}
+}
+
+// TestACPCloseSurfacesSessionCancelErrorWhenSessionCloseUnsupported verifies
+// that when a pooled ACP server does not support session/close (-32601) and
+// writing session/cancel for an in-flight prompt fails, Session.Close() returns
+// the cancel error instead of silently returning nil.
+func TestACPCloseSurfacesSessionCancelErrorWhenSessionCloseUnsupported(t *testing.T) {
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"test","version":"1.0"},"agentCapabilities":{"loadSession":false}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-cancel-err"}}\n' "$id"
+      ;;
+    *'"method":"session/close"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"id":'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	bin := writeFakeACPServer(t, script)
+	conn, err := Dial(context.Background(), ConnConfig{
+		Binary:       bin,
+		WorkDir:      t.TempDir(),
+		Reaper:       procutiltest.Reaper(),
+		ProviderName: "acp",
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	sess, err := conn.OpenPooled(context.Background(), "thread-cancel-err", SessionConfig{
+		WorkDir: t.TempDir(),
+	}, func(provider.ProviderEvent) {}, nil)
+	if err != nil {
+		t.Fatalf("OpenPooled: %v", err)
+	}
+
+	injected := errors.New("injected session/cancel write failure")
+	conn.testWriteNotification = func(_ context.Context, method string, _ any) error {
+		if method == "session/cancel" {
+			return injected
+		}
+		return nil
+	}
+
+	sess.mu.Lock()
+	sess.inFlightPrompts = 1
+	sess.mu.Unlock()
+
+	closeErr := sess.Close()
+	if closeErr == nil {
+		t.Fatal("Close() = nil, want session/cancel error when session/close is unsupported")
+	}
+	if !errors.Is(closeErr, injected) {
+		t.Fatalf("Close() error = %v, want wrapped %v", closeErr, injected)
+	}
+}
+
+type blockingBeforePromptFlavor struct {
+	*DefaultFlavor
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (f *blockingBeforePromptFlavor) BeforePrompt(_ context.Context, _ string) any {
+	close(f.entered)
+	<-f.release
+	return nil
+}
+
+// TestACPBeforePromptMarkClosingRacePreventsLateAdmission proves that when
+// MarkClosing() runs while Send() is inside BeforePrompt() (before acquiring
+// s.mu to increment inFlightPrompts), dispatchPrompt observes s.closing under
+// s.mu and refuses to admit or write session/prompt onto the wire.
+func TestACPBeforePromptMarkClosingRacePreventsLateAdmission(t *testing.T) {
+	promptMarker := t.TempDir() + "/prompt_seen"
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"test","version":"1.0"},"agentCapabilities":{"loadSession":false}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-before-prompt-race"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      echo seen > "` + promptMarker + `"
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+    *'"method":"session/close"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"id":'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	bin := writeFakeACPServer(t, script)
+	flavor := &blockingBeforePromptFlavor{
+		DefaultFlavor: &DefaultFlavor{Kind: provider.Agy},
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	conn, err := Dial(context.Background(), ConnConfig{
+		Binary:       bin,
+		WorkDir:      t.TempDir(),
+		Reaper:       procutiltest.Reaper(),
+		ProviderName: "acp",
+		Flavor:       flavor,
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	sess, err := conn.OpenPooled(context.Background(), "thread-before-prompt-race", SessionConfig{
+		WorkDir: t.TempDir(),
+	}, func(provider.ProviderEvent) {}, nil)
+	if err != nil {
+		t.Fatalf("OpenPooled: %v", err)
+	}
+
+	sendDone := make(chan error, 1)
+	go func() {
+		sendDone <- sess.Send(context.Background(), "late prompt", provider.SendOptions{})
+	}()
+
+	select {
+	case <-flavor.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Send did not enter BeforePrompt")
+	}
+
+	// MarkClosing runs while Send is suspended inside BeforePrompt (inFlightPrompts == 0).
+	sess.MarkClosing()
+	close(flavor.release)
+
+	select {
+	case sendErr := <-sendDone:
+		if sendErr == nil {
+			t.Fatal("Send() = nil after MarkClosing(), want closed-session error")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Send() did not return after BeforePrompt release")
+	}
+
+	sess.mu.Lock()
+	inFlight := sess.inFlightPrompts
+	sess.mu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("inFlightPrompts = %d after rejected Send, want 0", inFlight)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := os.Stat(promptMarker); err == nil {
+		t.Fatal("session/prompt was written to the wire after MarkClosing()")
 	}
 }

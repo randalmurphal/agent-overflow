@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -101,5 +102,43 @@ func TestChunkCoalescerOrdersFlushStopAndText(t *testing.T) {
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("events =\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestACPContentBlockStopSeparatesConsecutiveModelTurns(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := newUnitSession(t, nil, &events, &mu)
+	s.turnOpen = true
+	s.activeTurnID = "turn-1"
+
+	sendChunk := func(kind, text string) {
+		raw, _ := json.Marshal(ContentBlock{Type: "text", Text: text})
+		s.handleUpdate(SessionUpdate{SessionUpdate: kind, Content: raw})
+	}
+
+	sendChunk("agent_thought_chunk", "Thinking 1")
+	sendChunk("agent_message_chunk", "Reply 1")
+	s.handleUpdate(SessionUpdate{SessionUpdate: "usage_update", Used: 1000, Size: 100000})
+	sendChunk("agent_thought_chunk", "Thinking 2")
+	sendChunk("agent_message_chunk", "Reply 2")
+	s.handleUpdate(SessionUpdate{SessionUpdate: "usage_update", Used: 2000, Size: 100000})
+
+	mu.Lock()
+	defer mu.Unlock()
+	var stops []string
+	for _, ev := range events {
+		if ev.Kind == provider.EventContentBlockStop {
+			var m struct {
+				BlockType string `json:"blockType"`
+			}
+			_ = json.Unmarshal(ev.Meta, &m)
+			stops = append(stops, m.BlockType)
+		}
+	}
+	want := []string{"thinking", "text", "thinking", "text"}
+	if strings.Join(stops, ",") != strings.Join(want, ",") {
+		t.Fatalf("EventContentBlockStop sequence = %v, want %v", stops, want)
 	}
 }

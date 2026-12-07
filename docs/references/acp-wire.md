@@ -57,4 +57,4 @@ Every notification carries `{ sessionId, update: { sessionUpdate, ... } }`:
   - `RuntimeFullAccess`: auto-allows non-question requests.
   - `interaction_*` toolCallIds: always routed to `EventUserInputRequest` regardless of runtime mode.
   - All other requests: tracked in `provider.ApprovalRegistry` and routed to `EventApprovalRequest`.
-- `fs/*` and `terminal/*`: dispatched only when `ConnConfig.FSHandler` / `TerminalHandler` are configured; otherwise rejected with `-32601`.
+- `fs/read_text_file` and `fs/write_text_file`: rejected with `-32601` `"<method> not enabled"`; `terminal/*` and every other client method: rejected with `-32601` `"unsupported client method: <method>"`. The client advertises neither capability.

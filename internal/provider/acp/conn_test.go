@@ -190,3 +190,35 @@ func TestAbortedPartialWriteKillsSubprocess(t *testing.T) {
 	}
 	conn.workers.Wait()
 }
+
+func TestACPPreWriteCancelledSessionNewDoesNotLeakPendingSessionOpen(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	proc, err := provider.Spawn(ctx, provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+		Binary: "sh",
+		Args:   []string{"-c", "sleep 60"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer func() { _ = proc.Kill() }()
+
+	conn := newTestConn(t, proc)
+	conn.requestTimeout = time.Second
+
+	canceledCtx, cancelReq := context.WithCancel(context.Background())
+	cancelReq()
+
+	if _, err := conn.NewRawSession(canceledCtx, SessionNewParams{CWD: t.TempDir()}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("NewRawSession(canceled) err = %v, want context.Canceled", err)
+	}
+
+	conn.pendingMu.Lock()
+	leakedOpen := len(conn.pendingSessionOpen)
+	leakedPending := len(conn.pending)
+	conn.pendingMu.Unlock()
+	if leakedOpen != 0 || leakedPending != 0 {
+		t.Fatalf("pre-write cancelled session/new leaked map entries: pendingSessionOpen=%d pending=%d", leakedOpen, leakedPending)
+	}
+}

@@ -1309,7 +1309,7 @@ func (s *Session) confirmArmedPromptHeld() {
 	}
 	// Close any block still open from a prior prompt so the new user
 	// message lands after that output.
-	s.chunks.closeBlockLocked()
+	s.chunks.closeBlockHeld()
 	for _, r := range toEmit {
 		s.emitPromptConfirmationWithAnchor(r.confirm, r.anchor)
 	}

@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func writeFakeACPServer(t *testing.T, script string) string {
@@ -68,7 +69,6 @@ def req_permission(sid, tool_call, options):
 def handle_prompt(rpc_id, sid, prompt):
     text = " ".join(b.get("text", "") for b in prompt if b.get("type") == "text")
     st = sessions.get(sid, {})
-    st["cancelled"] = False
 
     if text == "CRASH":
         os._exit(1)
@@ -456,6 +456,9 @@ for raw in sys.stdin:
         if st:
             st["cancelled"] = True
     elif method == "session/prompt":
+        # Reset before the prompt thread starts so a session/cancel read
+        # right after this line is never lost.
+        sessions.get(params["sessionId"], {})["cancelled"] = False
         threading.Thread(target=handle_prompt, args=(rpc_id, params["sessionId"], params["prompt"]), daemon=True).start()
     else:
         send({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "Method not found: " + method}})
@@ -789,7 +792,6 @@ func TestACPSteerCancelWakeAndCrashFanOut(t *testing.T) {
 	if err := sess.Send(context.Background(), "WAIT_CANCEL", provider.SendOptions{}); err != nil {
 		t.Fatalf("Send cancel: %v", err)
 	}
-	time.Sleep(40 * time.Millisecond)
 	if err := sess.Interrupt(context.Background()); err != nil {
 		t.Fatalf("Interrupt: %v", err)
 	}
@@ -1342,8 +1344,7 @@ for raw in sys.stdin:
 		return e.Kind == provider.EventError && strings.Contains(e.Content, "steered b rejected")
 	})
 	// Wait for the logical turn to settle so subsequent sub-checks start cleanly.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 10*time.Second, "the overlapping turn to settle", func() bool {
 		settled := false
 		for _, after := range ev.all()[beforeOverlapCount:] {
 			if after.Kind == provider.EventTurnComplete {
@@ -1351,11 +1352,8 @@ for raw in sys.stdin:
 				break
 			}
 		}
-		if settled {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return settled
+	})
 	var confirmedA bool
 	for _, e := range ev.all()[beforeOverlapCount:] {
 		if e.Kind == provider.EventUserText && strings.Contains(string(e.Meta), "send-uuid-a") {
@@ -1712,8 +1710,17 @@ for raw in sys.stdin:
 	if err := sess.Steer(context.Background(), "PROMPT_B", provider.SendOptions{UserMessageUUID: "uuid-b"}); err != nil {
 		t.Fatalf("Steer PROMPT_B: %v", err)
 	}
-	// Wait briefly to ensure B's handoff settles before sending C.
-	time.Sleep(50 * time.Millisecond)
+	// Steer C only after the reader has handled B's handoff: Prompt A's
+	// response, the stray usage_update and the repeated cmd-1 tool_call.
+	waitfor.Within(t, 10*time.Second, "the stray cmd-1 tool_call after B's handoff", func() bool {
+		starts := 0
+		for _, e := range ev.all() {
+			if e.Kind == provider.EventToolStart && e.ItemID == "cmd-1" {
+				starts++
+			}
+		}
+		return starts >= 2
+	})
 	if err := sess.Steer(context.Background(), "PROMPT_C", provider.SendOptions{UserMessageUUID: "uuid-c"}); err != nil {
 		t.Fatalf("Steer PROMPT_C: %v", err)
 	}
@@ -2269,8 +2276,7 @@ for line in sys.stdin:
 		if err := s.Send(context.Background(), "TURN1", provider.SendOptions{UserMessageUUID: "u-t1"}); err != nil {
 			t.Fatalf("Send TURN1: %v", err)
 		}
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
+		waitfor.Within(t, 10*time.Second, "fresh Turn 1 to complete", func() bool {
 			mu.Lock()
 			done := false
 			for _, ev := range events {
@@ -2280,11 +2286,8 @@ for line in sys.stdin:
 				}
 			}
 			mu.Unlock()
-			if done {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			return done
+		})
 		mu.Lock()
 		sawT1User := false
 		for _, ev := range events {

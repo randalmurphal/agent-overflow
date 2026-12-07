@@ -21,8 +21,10 @@ const (
 // mu is also the Session's emit gate: chunks, block stops and prompt
 // confirmations are emitted while it is held, so they reach the consumer in
 // stream order whichever goroutine emits them (the read loop, the coalesce
-// timer or a prompt waiter). Lock order: chunkCoalescer.mu before
-// Session.mu. Code holding Session.mu reads BlockOpen and never takes mu.
+// timer or a prompt waiter). Methods named *Held run with mu held and
+// emit; *Locked ones only change state. Lock order: chunkCoalescer.mu
+// before Session.mu. Code holding Session.mu reads BlockOpen and never takes
+// mu.
 type chunkCoalescer struct {
 	threadID string
 	emit     func(provider.ProviderEvent)
@@ -59,14 +61,14 @@ func (c *chunkCoalescer) Buffer(kind provider.EventKind, text string) {
 	}
 	turnID := c.turnID()
 	if c.activeBlock != "" && c.activeBlock != kind {
-		c.flushLocked(turnID)
-		c.emitStopLocked(c.activeBlock, turnID)
+		c.flushHeld(turnID)
+		c.emitStopHeld(c.activeBlock, turnID)
 	}
 	c.setActiveBlockLocked(kind)
 	c.kind = kind
 	c.buf.WriteString(text)
 	if c.buf.Len() >= chunkCoalesceBytes {
-		c.flushLocked(turnID)
+		c.flushHeld(turnID)
 		return
 	}
 	if !c.timerArmed {
@@ -87,17 +89,17 @@ func (c *chunkCoalescer) Flush() {
 		c.stopTimerLocked()
 		return
 	}
-	c.flushLocked(c.turnID())
+	c.flushHeld(c.turnID())
 }
 
 // CloseBlock flushes the buffered text and closes the open block.
 func (c *chunkCoalescer) CloseBlock() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.closeBlockLocked()
+	c.closeBlockHeld()
 }
 
-// Hold runs fn with the emit gate held. Inside fn, closeBlockLocked flushes
+// Hold runs fn with the emit gate held. Inside fn, closeBlockHeld flushes
 // and closes the open block before fn emits its own events.
 func (c *chunkCoalescer) Hold(fn func()) {
 	c.mu.Lock()
@@ -122,16 +124,16 @@ func (c *chunkCoalescer) Close() {
 	c.setActiveBlockLocked("")
 }
 
-// closeBlockLocked is CloseBlock for a caller that holds the gate.
-func (c *chunkCoalescer) closeBlockLocked() {
+// closeBlockHeld is CloseBlock for a caller that holds the gate.
+func (c *chunkCoalescer) closeBlockHeld() {
 	turnID := c.turnID()
-	c.flushLocked(turnID)
+	c.flushHeld(turnID)
 	stop := c.activeBlock
 	c.setActiveBlockLocked("")
-	c.emitStopLocked(stop, turnID)
+	c.emitStopHeld(stop, turnID)
 }
 
-func (c *chunkCoalescer) flushLocked(turnID string) {
+func (c *chunkCoalescer) flushHeld(turnID string) {
 	c.stopTimerLocked()
 	if c.buf.Len() == 0 {
 		return
@@ -150,7 +152,7 @@ func (c *chunkCoalescer) flushLocked(turnID string) {
 	})
 }
 
-func (c *chunkCoalescer) emitStopLocked(kind provider.EventKind, turnID string) {
+func (c *chunkCoalescer) emitStopHeld(kind provider.EventKind, turnID string) {
 	if kind == "" || c.closing() {
 		return
 	}
