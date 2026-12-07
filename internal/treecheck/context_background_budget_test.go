@@ -6,7 +6,6 @@ import (
 	"go/parser"
 	"go/token"
 	"path"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -90,15 +89,7 @@ func contextBackgroundBudgetCheck() goFileCheck {
 // context.Background and context.TODO in file, through the name file
 // imports package context by.
 func contextBackgroundSites(file *ast.File) (background, todo []token.Pos) {
-	name := ""
-	for _, spec := range file.Imports {
-		if p, _ := strconv.Unquote(spec.Path.Value); p == "context" {
-			name = "context"
-			if spec.Name != nil {
-				name = spec.Name.Name
-			}
-		}
-	}
+	name := importAlias(file, "context")
 	if name == "" || name == "_" || name == "." {
 		return nil, nil
 	}
