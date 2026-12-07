@@ -8,6 +8,11 @@ an allowlist entry when its exception is fixed.
 
 ## Choosing a state primitive
 
+- Declare a module's own state through `utils/store.svelte.ts#createStore`:
+  `state` / `raw` / `value` cells, `collection` for a Map or Set mutated in
+  place, `onReset` for state one of the primitives below holds, and
+  `lifetime` for its timers and listeners. It resets itself between tests;
+  write no `reset…ForTest` export.
 - Use `entityStore.svelte.ts` for a resource that must be acquired, released,
   suspended, and reacquired. `backendForKey` is required: a backend key means
   computer-owned, `null` means frontend-owned, and `undefined` means ownership
