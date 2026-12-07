@@ -88,9 +88,6 @@ export const POSTURE: readonly Step[] = [
   // a test as it does there; a test of the transport's own sentence
   // uninstalls it for its duration.
   step('src/lib/stores/versionMismatch.ts', 'installVersionMismatchWording'),
-  // Git status re-sources whatever is attached when the transport pin
-  // above lands, so its reset follows the pin.
-  step('src/lib/stores/gitStatusStore.svelte.ts', 'store'),
 ];
 
 /** Run first after every test, in this order. */
@@ -116,8 +113,8 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   step('src/lib/stores/pullsPage.svelte.ts', '__resetPullsPageForTest'),
   step('src/lib/stores/pipelinesPage.svelte.ts', '__resetPipelinesPageForTest'),
   // Git status entries hold subscriptions and the `git:status` listener:
-  // drop them while the mocks are still installed. Naming the store in
-  // POSTURE takes it out of the resets after the test, so it is named here.
+  // drop them while the mocks are still installed, before the next test's
+  // transport pin could re-source one.
   step('src/lib/stores/gitStatusStore.svelte.ts', 'store'),
   step('src/test/helpers/backends.ts', 'resetStagedBackends'),
   step('src/test/mocks/wailsio-runtime.ts', 'resetWailsMocks'),
