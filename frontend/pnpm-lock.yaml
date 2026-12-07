@@ -195,6 +195,15 @@ importers:
       '@lucide/svelte':
         specifier: 1.28.0
         version: 1.28.0(patch_hash=c8fd03d5c2f518e82a86b3f90d235bd49380138e87bc2e60b3a7fa2600cdbd61)(svelte@5.57.0(patch_hash=8a5cba7795dd8a86da0a0d5cfe2ad14f80d3da83f7adbe8cf108ff86294f96df))
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 7.3.1
+        version: 7.3.1(svelte@5.57.0(patch_hash=8a5cba7795dd8a86da0a0d5cfe2ad14f80d3da83f7adbe8cf108ff86294f96df))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
+      '@tailwindcss/vite':
+        specifier: 4.3.3
+        version: 4.3.3(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
+      '@tsconfig/svelte':
+        specifier: 5.0.8
+        version: 5.0.8
       '@wailsio/runtime':
         specifier: 3.0.0-beta.1
         version: 3.0.0-beta.1
@@ -225,19 +234,19 @@ importers:
       svelte:
         specifier: 5.57.0
         version: 5.57.0(patch_hash=8a5cba7795dd8a86da0a0d5cfe2ad14f80d3da83f7adbe8cf108ff86294f96df)
+      tailwindcss:
+        specifier: 4.3.3
+        version: 4.3.3(patch_hash=1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff)
       uqr:
         specifier: ^0.1.3
         version: 0.1.3
+      vite:
+        specifier: 8.3.7
+        version: 8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1)
     devDependencies:
-      '@sveltejs/vite-plugin-svelte':
-        specifier: 7.3.1
-        version: 7.3.1(svelte@5.57.0(patch_hash=8a5cba7795dd8a86da0a0d5cfe2ad14f80d3da83f7adbe8cf108ff86294f96df))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
       '@tailwindcss/node':
         specifier: 4.3.3
         version: 4.3.3
-      '@tailwindcss/vite':
-        specifier: 4.3.3
-        version: 4.3.3(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
       '@testing-library/dom':
         specifier: ^10.4.2
         version: 10.4.2
@@ -247,9 +256,6 @@ importers:
       '@testing-library/svelte':
         specifier: 5.4.2
         version: 5.4.2(svelte@5.57.0(patch_hash=8a5cba7795dd8a86da0a0d5cfe2ad14f80d3da83f7adbe8cf108ff86294f96df))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)
-      '@tsconfig/svelte':
-        specifier: 5.0.8
-        version: 5.0.8
       '@types/node':
         specifier: 24.19.1
         version: 24.19.1
@@ -277,15 +283,9 @@ importers:
       svelte-check:
         specifier: 4.7.6
         version: 4.7.6(picomatch@4.0.7)(svelte@5.57.0(patch_hash=8a5cba7795dd8a86da0a0d5cfe2ad14f80d3da83f7adbe8cf108ff86294f96df))(typescript@6.0.3)
-      tailwindcss:
-        specifier: 4.3.3
-        version: 4.3.3(patch_hash=1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
-      vite:
-        specifier: 8.3.7
-        version: 8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4)(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))

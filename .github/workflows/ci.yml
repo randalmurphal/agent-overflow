@@ -114,6 +114,7 @@ jobs:
       - name: Install the Wails CLI
         run: go install tool
       - run: make bindings-check
+      - run: make frontend-build-prod-deps
       - uses: ./.github/actions/cache-save
 
   build-macos:

@@ -174,9 +174,10 @@ manual run runs every spec. A push to `main`
 runs every job but the upgrade lineage check, which its pull request ran,
 and then `cache-cleanup`. A manual run runs every job but dependency review
 and `cache-cleanup`. The jobs are one Linux job for `fmt-check`,
-`tidy-check`, `go-vet`, `go-build`, `provider-smoke-compile` and
-`bindings-check`, a macOS `go-build` and `exhaustive` pass, one job for
-`go-lint`, `go-lint-whole-tree` and `go-vuln`, the
+`tidy-check`, `go-vet`, `go-build`, `provider-smoke-compile`,
+`bindings-check` and `frontend-build-prod-deps`, a macOS `go-build` and
+`exhaustive` pass, one job for `go-lint`, `go-lint-whole-tree` and
+`go-vuln`, the
 frontend job (`check`, `build`, `frontend-deadcode`, `frontend-lint`),
 `go-test` in three shards by package weight
 (`GO_TEST_PKGS`, `GO_TEST_EXCLUDE`) plus `make go-test-noremote`, the
