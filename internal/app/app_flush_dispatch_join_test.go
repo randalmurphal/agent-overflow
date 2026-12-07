@@ -776,7 +776,7 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 			if message.sourceKey != "" {
 				input.SourceKey = message.sourceKey
 			}
-			draft, err := app.CreateDiffReviewComment(d.thread.ID, input)
+			draft, err := app.CreateDiffReviewComment(t.Context(), d.thread.ID, input)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1123,7 +1123,7 @@ func TestRequeueLeavesACommentEditedMeanwhileADraft(t *testing.T) {
 			t.Parallel()
 			d := startReviewDispatch(t, "requeue-edited-meanwhile")
 			d.requeue(t, failure)
-			if _, err := d.app.UpdateDiffReviewComment(d.thread.ID, d.drafts[1].ID, store.DiffReviewCommentUpdate{Body: edited}); err != nil {
+			if _, err := d.app.UpdateDiffReviewComment(t.Context(), d.thread.ID, d.drafts[1].ID, store.DiffReviewCommentUpdate{Body: edited}); err != nil {
 				t.Fatal(err)
 			}
 			d.resend(t)
@@ -1218,7 +1218,7 @@ func TestUndeliveredDirectSendRestoresTheTextWithoutItsReviewComments(t *testing
 	var ids []string
 	var bodies []string
 	for _, body := range []string{"Rename the counter.", "Check the nil map."} {
-		draft, err := app.CreateDiffReviewComment(thread.ID, diffReviewPRInput(body))
+		draft, err := app.CreateDiffReviewComment(t.Context(), thread.ID, diffReviewPRInput(body))
 		if err != nil {
 			t.Fatal(err)
 		}

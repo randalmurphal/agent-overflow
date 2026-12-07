@@ -175,7 +175,7 @@ func (c *reviewSubmitCase) draft(t *testing.T, threadOwned bool, line int, body 
 		err     error
 	)
 	if threadOwned {
-		created, err = c.app.CreateDiffReviewComment(c.thread.ID, input)
+		created, err = c.app.CreateDiffReviewComment(t.Context(), c.thread.ID, input)
 	} else {
 		created, err = c.app.CreatePRDiffReviewComment(c.pr, input)
 	}

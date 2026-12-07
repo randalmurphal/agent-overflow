@@ -493,7 +493,7 @@ func TestProposedPlanStateChangesBroadcastTheThreadRow(t *testing.T) {
 		seedBroadcastProposedPlan(t, app, thread.ID)
 		broadcasts := captureThreadBroadcasts(t, app)
 
-		if _, err := app.CreateProposedPlanComment(thread.ID, store.ProposedPlanCommentInput{
+		if _, err := app.CreateProposedPlanComment(t.Context(), thread.ID, store.ProposedPlanCommentInput{
 			PlanItemID: "plan-item", StartLine: 1, EndLine: 1, Body: "tighten this",
 		}); err != nil {
 			t.Fatalf("CreateProposedPlanComment: %v", err)
