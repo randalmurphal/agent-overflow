@@ -23,20 +23,6 @@ const (
 	defaultCloseTimeout   = 5 * time.Second
 )
 
-// FSHandler optionally handles client-side ACP fs/* server requests when
-// ClientCapabilities.FS is advertised. Leave nil for agents that handle file
-// I/O natively (such as agy).
-type FSHandler interface {
-	ReadTextFile(ctx context.Context, params json.RawMessage) (any, error)
-	WriteTextFile(ctx context.Context, params json.RawMessage) (any, error)
-}
-
-// TerminalHandler optionally handles client-side ACP terminal/* server requests
-// when ClientCapabilities.Terminal is advertised.
-type TerminalHandler interface {
-	Handle(ctx context.Context, method string, params json.RawMessage) (any, error)
-}
-
 // ConnConfig configures a multiplexed ACP subprocess connection.
 type ConnConfig struct {
 	Binary             string
@@ -52,8 +38,6 @@ type ConnConfig struct {
 	ClientCapabilities ClientCapabilities
 	RequestTimeout     time.Duration
 	Flavor             Flavor
-	FSHandler          FSHandler
-	TerminalHandler    TerminalHandler
 }
 
 // ErrSessionBusy is returned by ReplayLoad when the requested native session
@@ -190,14 +174,12 @@ type pendingOpenEntry struct {
 // Conn hosts one multiplexed ACP server subprocess and demultiplexes many
 // Session conversations by sessionId. Implements provider.Connection.
 type Conn struct {
-	proc            *provider.Process
-	cancel          context.CancelFunc
-	binary          string
-	providerName    string
-	flavor          Flavor
-	requestTimeout  time.Duration
-	fsHandler       FSHandler
-	terminalHandler TerminalHandler
+	proc           *provider.Process
+	cancel         context.CancelFunc
+	binary         string
+	providerName   string
+	flavor         Flavor
+	requestTimeout time.Duration
 
 	caps        AgentCapabilities
 	agentInfo   AgentInfo
@@ -273,8 +255,6 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 		providerName:       providerName,
 		flavor:             flavor,
 		requestTimeout:     timeout,
-		fsHandler:          cfg.FSHandler,
-		terminalHandler:    cfg.TerminalHandler,
 		pending:            make(map[int64]chan json.RawMessage),
 		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
 		pendingOnResponse:  make(map[int64]func(rawLine []byte)),
@@ -1037,46 +1017,14 @@ func (c *Conn) handleServerRequest(id json.RawMessage, method string, params jso
 		}
 		sess.handlePermissionRequest(id, req)
 
-	case "fs/read_text_file":
-		if c.fsHandler == nil {
-			_ = c.writeErrorResponse(id, ErrCodeMethodNotFound, "fs/read_text_file not enabled")
-			return
-		}
-		go c.dispatchAsyncHandler(id, func(ctx context.Context) (any, error) {
-			return c.fsHandler.ReadTextFile(ctx, params)
-		})
-
-	case "fs/write_text_file":
-		if c.fsHandler == nil {
-			_ = c.writeErrorResponse(id, ErrCodeMethodNotFound, "fs/write_text_file not enabled")
-			return
-		}
-		go c.dispatchAsyncHandler(id, func(ctx context.Context) (any, error) {
-			return c.fsHandler.WriteTextFile(ctx, params)
-		})
+	case "fs/read_text_file", "fs/write_text_file":
+		_ = c.writeErrorResponse(id, ErrCodeMethodNotFound, method+" not enabled")
 
 	default:
-		if strings.HasPrefix(method, "terminal/") && c.terminalHandler != nil {
-			go c.dispatchAsyncHandler(id, func(ctx context.Context) (any, error) {
-				return c.terminalHandler.Handle(ctx, method, params)
-			})
-			return
-		}
 		if err := c.writeErrorResponse(id, ErrCodeMethodNotFound, fmt.Sprintf("unsupported client method: %s", method)); err != nil {
 			log.Printf("acp: write error response for %s: %v", method, err)
 		}
 	}
-}
-
-func (c *Conn) dispatchAsyncHandler(id json.RawMessage, fn func(context.Context) (any, error)) {
-	ctx, cancel := context.WithTimeout(context.Background(), c.requestTimeout)
-	defer cancel()
-	res, err := fn(ctx)
-	if err != nil {
-		_ = c.writeErrorResponse(id, ErrCodeInternalError, err.Error())
-		return
-	}
-	_ = c.writeResponse(id, res)
 }
 
 func normalizeCleanPath(p string) string {

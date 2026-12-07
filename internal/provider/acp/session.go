@@ -231,7 +231,6 @@ type Session struct {
 	childToolUses            map[string]int
 	trackedSubagents         map[string]SubagentLaunchContext
 	trackedSubagentResumes   map[string]pendingSubagentResume
-	activeSubagentWatchers   int
 	pendingPerms             map[string]pendingPermission
 	pendingToolQuestions     map[string]pendingToolQuestion
 	suppressedTodoTools      map[string]bool
@@ -249,8 +248,6 @@ type Session struct {
 	needsCancelOnClose bool
 	closing            atomic.Bool
 	teardownEmitted    atomic.Bool
-	readDone           chan struct{}
-	readDoneOnce       sync.Once
 }
 
 var _ provider.Session = (*Session)(nil)
@@ -326,7 +323,6 @@ func (c *Conn) open(
 		bgCmdWakeCh:            make(chan struct{}, 1),
 		sessionCtx:             sessionCtx,
 		sessionCancel:          sessionCancel,
-		readDone:               make(chan struct{}),
 	}
 
 	mcpServers := cfg.MCPServers
@@ -2102,7 +2098,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		if heldForQuestion {
 			s.resolvePendingToolQuestions("declined", nil)
 		}
-		s.drainPendingApprovalsCtx(ctx, "lost", false, true)
+		s.drainPendingApprovalsCtx(ctx, false, true)
 		writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
 			SessionID: sessionID,
 		})
@@ -2129,7 +2125,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		})
 		return writeErr
 	}
-	s.drainPendingApprovalsCtx(ctx, "lost", false, true)
+	s.drainPendingApprovalsCtx(ctx, false, true)
 	writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
 		SessionID: sessionID,
 	})
@@ -2141,9 +2137,6 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		return writeErr
 	}
 	if waitCh != nil {
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		timer := time.NewTimer(interruptSettleTimeout)
 		defer timer.Stop()
 		select {
@@ -2497,7 +2490,7 @@ func (s *Session) Close() error {
 	}
 	s.stopChunkTimer()
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeTimeout)
-	s.drainPendingApprovalsCtx(drainCtx, "lost", true, true)
+	s.drainPendingApprovalsCtx(drainCtx, true, true)
 	cancelDrain()
 
 	var err error
@@ -2533,7 +2526,6 @@ func (s *Session) Close() error {
 	s.subagentWG.Wait()
 	s.bgCmdWG.Wait()
 	s.emitTeardownOnce(nil, true)
-	s.finishReadDone()
 	s.releasePoolRef()
 	return err
 }
@@ -2571,21 +2563,14 @@ func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
 	s.signalInFlightZeroLocked()
 	s.mu.Unlock()
 	s.stopChunkTimer()
-	s.drainPendingApprovalsCtx(context.Background(), "lost", true, false)
+	s.drainPendingApprovalsCtx(context.Background(), true, false)
 	s.emitTeardownOnce(exitMeta, connClosing || wasClosing)
-	s.finishReadDone()
 }
 
 func (s *Session) releasePoolRef() {
 	if s.releaseConn != nil {
 		s.releaseConnOnce.Do(s.releaseConn)
 	}
-}
-
-func (s *Session) finishReadDone() {
-	s.readDoneOnce.Do(func() {
-		close(s.readDone)
-	})
 }
 
 func (s *Session) emitTeardownOnce(exitMeta json.RawMessage, intentional bool) {
@@ -2595,7 +2580,7 @@ func (s *Session) emitTeardownOnce(exitMeta json.RawMessage, intentional bool) {
 	provider.EmitTeardownStatusWithMeta(s.emitEvent, s.threadID, exitMeta, intentional)
 }
 
-func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decision string, closeRegistry bool, writeWire bool) {
+func (s *Session) drainPendingApprovalsCtx(ctx context.Context, closeRegistry bool, writeWire bool) {
 	released := s.approvals.Drain(closeRegistry)
 	s.mu.Lock()
 	perms := s.pendingPerms
@@ -2615,7 +2600,7 @@ func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decision string,
 			Kind:      r.ResolveKind,
 			ThreadID:  s.threadID,
 			ItemID:    r.RequestID,
-			Meta:      r.Meta(decision),
+			Meta:      r.Meta("lost"),
 			Timestamp: time.Now(),
 		})
 	}
@@ -3856,9 +3841,6 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	pendingResume, hadResume := s.trackedSubagentResumes[tc.ToolCallID]
 	delete(s.trackedSubagentResumes, tc.ToolCallID)
 	watchSubagent = wasTracked && tc.Status == "completed" && !s.closing.Load()
-	if watchSubagent {
-		s.activeSubagentWatchers++
-	}
 	turnID := s.activeTurnID
 	s.mu.Unlock()
 
@@ -3866,9 +3848,6 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	var resumeChildID string
 	if !watchSubagent && hadResume && pendingResume.handle != nil {
 		if tc.Status == "completed" && !s.closing.Load() && pendingResume.handle.Claim(tc.ToolCallID) {
-			s.mu.Lock()
-			s.activeSubagentWatchers++
-			s.mu.Unlock()
 			watchSubagent = true
 			resumeHandle = pendingResume.handle
 			resumeChildID = pendingResume.info.ChildID
@@ -4017,17 +3996,12 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 		spawnSubagent := !s.closed
 		if spawnSubagent {
 			s.subagentWG.Add(1)
-		} else if s.activeSubagentWatchers > 0 {
-			s.activeSubagentWatchers--
 		}
 		s.mu.Unlock()
 		if spawnSubagent {
 			go func() {
 				defer func() {
 					s.mu.Lock()
-					if s.activeSubagentWatchers > 0 {
-						s.activeSubagentWatchers--
-					}
 					delete(s.childToolUses, tc.ToolCallID)
 					s.mu.Unlock()
 					s.subagentWG.Done()

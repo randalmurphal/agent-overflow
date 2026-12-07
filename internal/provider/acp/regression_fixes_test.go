@@ -61,7 +61,6 @@ func newUnitSession(flavor Flavor, collect *[]provider.ProviderEvent, mu *sync.M
 		lastCompactionIdx:    -1,
 		sessionCtx:           ctx,
 		sessionCancel:        cancel,
-		readDone:             make(chan struct{}),
 		onEvent: func(ev provider.ProviderEvent) {
 			mu.Lock()
 			*collect = append(*collect, ev)
@@ -392,7 +391,6 @@ func TestACPOnResponseMultiSteerArmsNextConfirmAndSkipsCancelled(t *testing.T) {
 	if len(events) != 1 || events[0].Kind != provider.EventUserText || events[0].Content != "second" {
 		t.Fatalf("unexpected confirmation events: %+v", events)
 	}
-	_ = time.Now()
 }
 
 type slowAfterPromptFlavor struct {
