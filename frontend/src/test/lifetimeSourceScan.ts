@@ -23,7 +23,7 @@ export interface Site {
 
 export const SITE_POINTERS: Record<SiteKind, string> = {
   timer: 'Own the timer with life.timeout() / life.interval() from lib/utils/lifetime.ts (or use utils/debounce.ts, utils/refreshScheduler.ts, stores/minuteClock.svelte.ts).',
-  listener: 'Own the listener with life.listen() from lib/utils/lifetime.ts (a page-lifetime listener in an install*() function that owns a Lifetime), or use a declarative Svelte handler or <svelte:window>.',
+  listener: 'Own the listener with life.listen() from lib/utils/lifetime.ts (a page-lifetime listener in a startup function that owns a Lifetime, like utils/idleMemoryTrim.ts#startIdleMemoryTrim), or use a declarative Svelte handler or <svelte:window>.',
   observer: 'Own the observer with life.observe(new XObserver(...), target) from lib/utils/lifetime.ts.',
   clock: 'Read monotonic time with nowMs() from lib/utils/clock.ts.',
 };
@@ -202,5 +202,5 @@ export function compareToBaseline(sites: Site[], baseline: readonly string[]): {
 }
 
 export function describeSite(site: Site): string {
-  return `${site.path}:${site.line} in ${site.symbol}: ${site.signature}\n    ${SITE_POINTERS[site.kind]}`;
+  return `${site.path}:${site.line} in ${site.symbol}: ${site.signature}\n    key: ${site.key}\n    ${SITE_POINTERS[site.kind]}`;
 }

@@ -134,8 +134,9 @@ per-token root style writes. Theme architecture is documented in
 - Use `utils/refreshScheduler.ts` for event-driven refresh so sustained event
   streams cannot defer work forever.
 - Listeners, timers and observers belong to a `utils/lifetime.ts#createLifetime`;
-  one that lasts the page is created in an `install*()` function (as in
-  `main.ts`), never at module load. Elapsed time reads `utils/clock.ts#nowMs`.
+  one that lasts the page is created by a function the app calls at startup
+  (as in `utils/idleMemoryTrim.ts#startIdleMemoryTrim`), never at module
+  load. Elapsed time reads `utils/clock.ts#nowMs`.
   `src/lib/lifetimeRatchet.test.ts` freezes the remaining unowned sites.
 - Lazy feature surfaces must keep a stable dynamic-import promise. Verify eager
   entry chunks when changing a lazy boundary.

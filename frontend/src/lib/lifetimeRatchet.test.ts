@@ -40,7 +40,7 @@ describe('lifetime source scan', () => {
     expect(SITE_POINTERS.listener).toContain('life.listen()');
     expect(SITE_POINTERS.observer).toContain('life.observe(');
     expect(SITE_POINTERS.clock).toContain('lib/utils/clock.ts');
-    expect(describeSite(sites[0])).toBe(`lib/sample.ts:3 in arm: setTimeout(…, 100)\n    ${SITE_POINTERS.timer}`);
+    expect(describeSite(sites[0])).toBe(`lib/sample.ts:3 in arm: setTimeout(…, 100)\n    key: ${sites[0].key}\n    ${SITE_POINTERS.timer}`);
   });
 
   it('ignores comments, strings and owned sites', () => {
@@ -121,7 +121,7 @@ describe('lifetime ratchet', () => {
     expect(
       unexpected.map(describeSite),
       'New unowned sites. Use the primitive named under each site. A site that only moved or changed keeps its '
-        + 'exemption by replacing its old key in src/test/lifetimeRatchetBaseline.json.',
+        + 'exemption by replacing its old key in src/test/lifetimeRatchetBaseline.json with the key printed here.',
     ).toEqual([]);
   });
 
