@@ -30,9 +30,6 @@ func newUsageProbeGate(
 		ctxFn:       ctxFn,
 		minInterval: probeMinInterval,
 		now:         time.Now,
-		afterFunc: func(delay time.Duration, callback func()) {
-			time.AfterFunc(delay, callback)
-		},
 	}
 }
 
@@ -112,8 +109,12 @@ func (s *Service) newGate(probe func(context.Context) error) *usageProbeGate {
 			gate.minInterval = gap
 		}
 	}
+	after := s.afterFunc
+	if after == nil {
+		after = func(delay time.Duration, run func()) { time.AfterFunc(delay, run) }
+	}
 	gate.afterFunc = func(delay time.Duration, callback func()) {
-		time.AfterFunc(delay, func() {
+		after(delay, func() {
 			if leave, ok := s.work.Enter(); ok {
 				defer leave()
 				callback()

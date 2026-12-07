@@ -124,6 +124,9 @@ type Service struct {
 
 	// work joins the poll loops, requested readings and trailing gate runs.
 	work workgroup.Group
+	// afterFunc schedules a gate's trailing run: time.AfterFunc unless a
+	// test fires the runs itself.
+	afterFunc func(time.Duration, func())
 }
 
 func New(deps Deps) *Service {
