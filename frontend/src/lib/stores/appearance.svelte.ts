@@ -36,13 +36,14 @@
 // stamp, written from the APPLIED cascade. Two keys on purpose — one records
 // what was chosen, the other what it looked like.
 //
-// GENERATIONS. Two monotonic counters keep concurrent answers from lying:
+// GENERATIONS. Two tokens, a fresh object each time, keep concurrent answers
+// from lying:
 //
-//   loadGeneration  — stamped when a `GetThemeFiles` is issued. A landing
-//                     answer whose stamp is not the newest is DROPPED, so two
+//   loadGeneration  — replaced when a `GetThemeFiles` is issued. A landing
+//                     answer whose token is not the newest is DROPPED, so two
 //                     overlapping `theme:changed` refetches cannot land out of
 //                     order and leave the older file content on screen.
-//   writeGeneration — bumped by every local selection write. An in-flight
+//   writeGeneration — replaced by every local selection write. An in-flight
 //                     refetch that was issued before it still contributes its
 //                     FILES, but no longer adopts the wire's SELECTION: it
 //                     read the file before the user's pick was persisted, and
@@ -58,6 +59,8 @@ import {
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { appendFNV1a32, FNV_OFFSET_BASIS_32 } from '../utils/fnv1a';
 import { errString } from '../utils/errors';
+import { ignoreThrow } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 import { SetAppearance, SetWindowBackgroundColor, ThemeAppearance } from './bindings';
 import { readAppearanceFiles, usesFrontendAssetLibrary } from './appearanceFiles';
 import { onFrontendAssetsChanged } from './frontendAssets';
@@ -112,9 +115,11 @@ const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
 // State
 // ---------------------------------------------------------------------------
 
-const INITIAL_SELECTION = readLocalSelection();
+const store = createStore();
 
-let selection = $state.raw<AppearanceSelection>(INITIAL_SELECTION);
+// Read from storage at load and again at reset, so a reset starts from what
+// storage holds, as a load does. The narrow boxes below restore after it.
+const selection = store.raw<AppearanceSelection>(readLocalSelection);
 /**
  * The mode, in a box of its own.
  *
@@ -125,30 +130,30 @@ let selection = $state.raw<AppearanceSelection>(INITIAL_SELECTION);
  * of them for a full re-resolve plus a `CSS.supports` pass that settled
  * identical. One narrow box costs one assignment per mode change.
  */
-let selectionMode = $state<AppearanceMode>(INITIAL_SELECTION.mode);
-let selectionUiTheme = $state<string>(INITIAL_SELECTION.uiTheme);
-let selectionCodeTheme = $state<string>(INITIAL_SELECTION.codeTheme);
-let themes = $state.raw<readonly ParsedTheme[]>([]);
-let fileWarnings = $state.raw<readonly string[]>([]);
-let directory = $state('');
-let readAvailable = $state(true);
-let writesRefused = $state(false);
-let loaded = $state(false);
+const selectionMode = store.state<AppearanceMode>(() => selection.current.mode);
+const selectionUiTheme = store.state<string>(() => selection.current.uiTheme);
+const selectionCodeTheme = store.state<string>(() => selection.current.codeTheme);
+const themes = store.raw<readonly ParsedTheme[]>(() => []);
+const fileWarnings = store.raw<readonly string[]>(() => []);
+const directory = store.state(() => '');
+const readAvailable = store.state(() => true);
+const writesRefused = store.state(() => false);
+const loaded = store.state(() => false);
 /** A transient load failure, as a sentence. Null when there is nothing wrong. */
-let loadError = $state<string | null>(null);
+const loadError = store.state<string | null>(() => null);
 // Bumped when an answer actually CHANGED a theme file's content, never merely
 // because an answer arrived. It is the third component of the palette
 // identity, and every bump remounts every mermaid diagram ({#key}) and
 // re-atlases every terminal — so a boot with no user themes, or a
 // `theme:changed` for an unrelated file, must not move it.
-let revision = $state(0);
+const revision = store.state(() => 0);
 
-let loadGeneration = 0;
-let writeGeneration = 0;
-let filesStamp = digestFiles([]);
+const loadGeneration = store.value<object>(() => ({}));
+const writeGeneration = store.value<object>(() => ({}));
+const filesStamp = store.value(() => digestFiles([]));
 
 export function getAppearance(): AppearanceSelection {
-  return selection;
+  return selection.current;
 }
 
 /**
@@ -156,30 +161,30 @@ export function getAppearance(): AppearanceSelection {
  * `getAppearance().mode` — see `selectionMode`'s comment.
  */
 export function getAppearanceMode(): AppearanceMode {
-  return selectionMode;
+  return selectionMode.current;
 }
 
 /** Narrow UI/code theme boxes so `windowBackground` sync writes never wake theme apply. */
 export function getAppearanceUiTheme(): string {
-  return selectionUiTheme;
+  return selectionUiTheme.current;
 }
 
 export function getAppearanceCodeTheme(): string {
-  return selectionCodeTheme;
+  return selectionCodeTheme.current;
 }
 
 export function getAppearanceThemes(): readonly ParsedTheme[] {
-  return themes;
+  return themes.current;
 }
 
 /** Backend-side file warnings (unreadable, oversized, badly named). */
 export function getAppearanceFileWarnings(): readonly string[] {
-  return fileWarnings;
+  return fileWarnings.current;
 }
 
 /** Absolute path of `<configDir>/themes`, or '' in a degraded session. */
 export function getThemeDirectory(): string {
-  return directory;
+  return directory.current;
 }
 
 /**
@@ -189,7 +194,7 @@ export function getThemeDirectory(): string {
  * {@link isAppearanceWritable}.
  */
 export function isThemeDirectoryAvailable(): boolean {
-  return readAvailable;
+  return readAvailable.current;
 }
 
 /**
@@ -203,7 +208,7 @@ export function isAppearanceWritable(): boolean {
 
 /** A transient failure to read the theme files, as a user-facing sentence. */
 export function getAppearanceLoadError(): string | null {
-  return loadError;
+  return loadError.current;
 }
 
 /**
@@ -214,15 +219,15 @@ export function getAppearanceLoadError(): string | null {
  * flash the stamp exists to prevent.
  */
 export function isAppearanceLoaded(): boolean {
-  return loaded;
+  return loaded.current;
 }
 
 export function getAppearanceRevision(): number {
-  return revision;
+  return revision.current;
 }
 
 function writesBlocked(): boolean {
-  return writesRefused || !hasScope('host');
+  return writesRefused.current || !hasScope('host');
 }
 
 // ---------------------------------------------------------------------------
@@ -265,20 +270,17 @@ function readLocalSelection(): AppearanceSelection {
 
 function writeLocalSelection(value: AppearanceSelection): void {
   if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-  } catch {
-    // Best-effort: the config file is the durable copy where there is one,
-    // and a browser session that cannot persist just re-picks next launch.
-  }
+  // The config file is the durable copy where there is one, and a browser
+  // session that cannot persist just re-picks next launch.
+  ignoreThrow(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(value)), 'best-effort');
 }
 
 /** The ONE selection write. Keeps the narrow mode box from ever drifting. */
 function setSelection(next: AppearanceSelection): void {
-  selection = next;
-  if (selectionMode !== next.mode) selectionMode = next.mode;
-  if (selectionUiTheme !== next.uiTheme) selectionUiTheme = next.uiTheme;
-  if (selectionCodeTheme !== next.codeTheme) selectionCodeTheme = next.codeTheme;
+  selection.current = next;
+  if (selectionMode.current !== next.mode) selectionMode.current = next.mode;
+  if (selectionUiTheme.current !== next.uiTheme) selectionUiTheme.current = next.uiTheme;
+  if (selectionCodeTheme.current !== next.codeTheme) selectionCodeTheme.current = next.codeTheme;
   writeLocalSelection(next);
 }
 
@@ -311,9 +313,9 @@ function digestFiles(files: readonly WireThemeFile[]): string {
 
 function bumpRevisionIfContentMoved(files: readonly WireThemeFile[]): void {
   const stamp = digestFiles(files);
-  if (stamp === filesStamp) return;
-  filesStamp = stamp;
-  revision += 1;
+  if (stamp === filesStamp.current) return;
+  filesStamp.current = stamp;
+  revision.current += 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,15 +341,15 @@ function applyFiles(files: ThemeFiles, adoptSelection: boolean): void {
     parsed.push(parseTheme(file.id, file.raw));
   }
 
-  themes = parsed;
-  directory = files.dir ?? '';
-  fileWarnings = [...(files.warnings ?? []), ...rejected];
+  themes.current = parsed;
+  directory.current = files.dir ?? '';
+  fileWarnings.current = [...(files.warnings ?? []), ...rejected];
   if (adoptSelection) {
     setSelection(normalizeSelection((files.appearance ?? {}) as Record<string, unknown>));
   }
-  readAvailable = true;
-  loaded = true;
-  loadError = null;
+  readAvailable.current = true;
+  loaded.current = true;
+  loadError.current = null;
   bumpRevisionIfContentMoved(accepted);
 }
 
@@ -357,13 +359,13 @@ function applyFiles(files: ThemeFiles, adoptSelection: boolean): void {
  * session refused the read is refused both writes too.
  */
 function degradeRefused(): void {
-  themes = [];
-  directory = '';
-  fileWarnings = [];
-  readAvailable = false;
-  writesRefused = true;
-  loaded = true;
-  loadError = null;
+  themes.current = [];
+  directory.current = '';
+  fileWarnings.current = [];
+  readAvailable.current = false;
+  writesRefused.current = true;
+  loaded.current = true;
+  loadError.current = null;
   bumpRevisionIfContentMoved([]);
 }
 
@@ -377,8 +379,8 @@ function degradeRefused(): void {
  * transport reconnect retries.
  */
 function degradeFailed(err: unknown): void {
-  loaded = true;
-  loadError = `The theme files could not be read (${errString(err)}). The app is using what it last loaded.`;
+  loaded.current = true;
+  loadError.current = `The theme files could not be read (${errString(err)}). The app is using what it last loaded.`;
 }
 
 /**
@@ -388,18 +390,19 @@ function degradeFailed(err: unknown): void {
  * rendering.
  */
 export async function loadAppearance(): Promise<void> {
-  const generation = (loadGeneration += 1);
-  const writesAtIssue = writeGeneration;
+  const generation = {};
+  loadGeneration.current = generation;
+  const writesAtIssue = writeGeneration.current;
   try {
     const files = await readAppearanceFiles();
-    if (generation !== loadGeneration) return;
+    if (generation !== loadGeneration.current) return;
     // The FILES always land; the SELECTION only when this answer is still the
     // newest word on it — not when the session cannot persist a selection at
     // all (the wire's copy is then another machine's), and not when a local
     // pick was made after this request went out (the answer predates it).
-    applyFiles(files, !writesBlocked() && writeGeneration === writesAtIssue);
+    applyFiles(files, !writesBlocked() && writeGeneration.current === writesAtIssue);
   } catch (err) {
-    if (generation !== loadGeneration) return;
+    if (generation !== loadGeneration.current) return;
     if (isMethodUnavailableError(err)) {
       degradeRefused();
       return;
@@ -469,8 +472,8 @@ function replacedKeys(
  * revert a mode change that landed while this RPC was in flight.
  */
 export async function setAppearance(patch: Partial<AppearanceSelection>): Promise<void> {
-  const previous = selection;
-  const next = normalizeSelection({ ...selection, ...patch });
+  const previous = selection.current;
+  const next = normalizeSelection({ ...previous, ...patch });
   if (
     next.mode === previous.mode &&
     next.uiTheme === previous.uiTheme &&
@@ -481,7 +484,7 @@ export async function setAppearance(patch: Partial<AppearanceSelection>): Promis
   }
   // Supersede the selection half of any refetch already in flight: it read the
   // file before this pick existed.
-  writeGeneration += 1;
+  writeGeneration.current = {};
   setSelection(next);
 
   await pageGrantsResolved();
@@ -492,12 +495,12 @@ export async function setAppearance(patch: Partial<AppearanceSelection>): Promis
     if (isMethodUnavailableError(err)) {
       // A read-only session: keep the local choice (it is the only copy that
       // can exist here) and stop trying to persist it.
-      writesRefused = true;
+      writesRefused.current = true;
       return;
     }
     console.error('Failed to save appearance:', err);
-    writeGeneration += 1;
-    setSelection(normalizeSelection({ ...selection, ...replacedKeys(previous, patch) }));
+    writeGeneration.current = {};
+    setSelection(normalizeSelection({ ...selection.current, ...replacedKeys(previous, patch) }));
   }
 }
 
@@ -526,7 +529,7 @@ function toWire(value: AppearanceSelection): ThemeAppearance {
 export async function syncWindowBackground(hex: string): Promise<void> {
   if (!HEX_PATTERN.test(hex)) return;
   if (writesBlocked()) return;
-  if (hex === selection.windowBackground) return;
+  if (hex === selection.current.windowBackground) return;
   try {
     await SetWindowBackgroundColor(hex);
   } catch (err) {
@@ -552,25 +555,6 @@ export async function syncWindowBackground(hex: string): Promise<void> {
  */
 export function getThemeParseWarnings(): readonly ThemeWarning[] {
   const out: ThemeWarning[] = [];
-  for (const theme of themes) out.push(...theme.warnings);
+  for (const theme of themes.current) out.push(...theme.warnings);
   return out;
-}
-
-/** Test-only reset. */
-export function resetAppearanceForTest(): void {
-  selection = DEFAULT_SELECTION;
-  selectionMode = DEFAULT_SELECTION.mode;
-  selectionUiTheme = DEFAULT_SELECTION.uiTheme;
-  selectionCodeTheme = DEFAULT_SELECTION.codeTheme;
-  themes = [];
-  fileWarnings = [];
-  directory = '';
-  readAvailable = true;
-  writesRefused = false;
-  loaded = false;
-  loadError = null;
-  revision = 0;
-  loadGeneration = 0;
-  writeGeneration = 0;
-  filesStamp = digestFiles([]);
 }

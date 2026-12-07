@@ -215,7 +215,6 @@ const SWALLOWED_CATCH_SITES: Record<string, number> = {
   'lib/native/networkTrust.ts': 2,
   'lib/stores/agentComputers.svelte.ts': 1,
   'lib/stores/appStorage.ts': 2,
-  'lib/stores/appearance.svelte.ts': 1,
   'lib/stores/computerRouteUpdates.ts': 1,
   'lib/stores/conversationTransfers.svelte.ts': 1,
   'lib/stores/frontendAssets.ts': 3,
