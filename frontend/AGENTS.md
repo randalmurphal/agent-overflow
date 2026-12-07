@@ -173,13 +173,17 @@ use `vi.mock`, `vi.doMock`, `vi.unmock` or `vi.resetModules` run in the
 `unit-isolated` project automatically.
 
 Declare module state through `utils/store.svelte.ts#createStore` (cells,
-collections, `onReset`, `lifetime`): a top-level store resets itself after
-every test, and a factory taking a store gives a unit test an isolated
-instance on `test/helpers/testStore.ts`. `src/lib/moduleStateRatchet.test.ts`
-freezes the store modules' remaining unowned state. A legacy export named
-`reset…ForTest` or `clear…ForTest` that takes no argument still runs by name;
-`src/test/config/testResets.ts` owns the order, the steps that take arguments
-and the exceptions. Tests read
+collections, `onReset`, `lifetime`) bound as `const store = createStore()`
+at module top level: it resets itself after every test, and the test
+transform refuses any other module-load store. A factory taking a store
+(`createX(store)`) gives a unit test an isolated instance on
+`test/helpers/testStore.ts`. A test that needs a reset mid-test uses that
+instance's `store.reset()`; a test that only cleared state between tests
+drops the call; product behavior goes through the module's own clear API.
+`src/lib/moduleStateRatchet.test.ts` freezes the store modules' remaining
+unowned state. A legacy export named `reset…ForTest` or `clear…ForTest` that
+takes no argument still runs by name; `src/test/config/testResets.ts` owns
+the order, the steps that take arguments and the exceptions. Tests read
 repository files through imports (`?raw`, JSON, `import.meta.glob`), never
 `node:fs`, so `vitest --changed` selects them; oxlint enforces it.
 
