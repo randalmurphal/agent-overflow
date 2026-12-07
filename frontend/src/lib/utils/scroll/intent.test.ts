@@ -1712,6 +1712,23 @@ describe('listener and timer ownership', () => {
     expect(h.onAttributedReaderInput).toHaveBeenCalledTimes(1);
   });
 
+  it('attaching to another scroller releases the previous one', () => {
+    const h = build();
+    h.intent.detach();
+    const previous = document.createElement('div');
+    const tracker = trackLiveListeners(previous, h.scrollEl, document);
+    h.intent.attach(previous);
+
+    h.intent.attach(h.scrollEl);
+
+    expect(tracker.live()).toBe(10);
+    wheel(previous, { deltaY: -10 });
+    expect(h.onAttributedReaderInput).not.toHaveBeenCalled();
+    h.intent.detach();
+    expect(tracker.live()).toBe(0);
+    tracker.restore();
+  });
+
   it.each(['pointerup', 'pointercancel', 'blur', 'failsafe', 'detach'] as const)(
     'a scrollbar drag session holds capture listeners and a failsafe until %s releases them',
     async (end) => {

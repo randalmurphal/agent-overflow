@@ -15,6 +15,7 @@ import type { ChokepointWriteKind } from './chokepoint';
 import type { LedgerObservation } from './ledger';
 import type { SpringChase } from './springTypes';
 import { nowMs } from '../clock';
+import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
 import type { AttributedReaderInput } from './types';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -293,7 +294,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   // cleared on absolute placements (`place`), and `-1` when no down input is live.
   let downIntentShownEnd = -1;
   let recentDownIntentVersion = 0;
-  let recentDownIntentClearTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelRecentDownIntentTimer: (() => void) | null = null;
 
   // The travel the live down gesture's inputs have requested (cleared by
   // `endDownGestureAim` once both `downLandingPending` and `recentDownIntent`
@@ -311,10 +312,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   let downLandingTravelPx = 0;
   let downLandingOneEvent = false;
 
-  let scrollbarDragSessionActive = false;
+  // The live scrollbar drag's end listeners and failsafe; null when none.
+  let dragSession: Lifetime | null = null;
   let scrollbarDragSessionVersion = 0;
-  let scrollbarDragSessionFailsafeTimer: ReturnType<typeof setTimeout> | null = null;
-  let detachScrollbarDragEnd: (() => void) | undefined;
 
   let touchStartY: number | null = null;
   let touchStartX: number | null = null;
@@ -333,22 +333,25 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   // Transient reader-scroll activity window (gates quiet housekeeping and
   // schedules `onReaderQuiescent` once momentum settles).
   let readerScrollActiveUntil = 0;
-  let readerScrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelReaderScrollIdleTimer: (() => void) | null = null;
 
-  let detachListeners: (() => void) | undefined;
+  // Owns the attached listeners, the drag session and every timer. detach()
+  // releases it and starts a fresh one: the overlay scrollbar hooks arm
+  // timers while detached.
+  let life = createLifetime();
+  let attachLife: Lifetime | null = null;
 
   function scheduleReaderScrollIdleCheck(): void {
-    if (readerScrollIdleTimer !== null) return;
+    if (cancelReaderScrollIdleTimer !== null) return;
     const remaining = Math.max(0, readerScrollActiveUntil - nowMs());
-    readerScrollIdleTimer = setTimeout(onReaderScrollIdleTimer, remaining);
+    cancelReaderScrollIdleTimer = life.timeout(onReaderScrollIdleTimer, remaining);
   }
 
   function onReaderScrollIdleTimer(): void {
-    readerScrollIdleTimer = null;
-    if (touchActive || scrollbarDragSessionActive || overlayScrollbarDragging) return;
-    const remaining = readerScrollActiveUntil - nowMs();
-    if (remaining > 0) {
-      readerScrollIdleTimer = setTimeout(onReaderScrollIdleTimer, remaining);
+    cancelReaderScrollIdleTimer = null;
+    if (touchActive || dragSession !== null || overlayScrollbarDragging) return;
+    if (readerScrollActiveUntil > nowMs()) {
+      scheduleReaderScrollIdleCheck();
       return;
     }
     readerScrollActiveUntil = 0;
@@ -366,24 +369,22 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     uncommittedUpwardPx = 0;
     touchActive = false;
     overlayScrollbarDragging = false;
-    if (readerScrollIdleTimer !== null) {
-      clearTimeout(readerScrollIdleTimer);
-      readerScrollIdleTimer = null;
-    }
+    cancelReaderScrollIdleTimer?.();
+    cancelReaderScrollIdleTimer = null;
     if (notifyQuiescent) deps.onReaderQuiescent();
   }
 
   function readerScrollActive(): boolean {
     return (
       touchActive
-      || scrollbarDragSessionActive
+      || dragSession !== null
       || overlayScrollbarDragging
       || readerScrollActiveUntil > nowMs()
     );
   }
 
   function isAttributedMovement(now: number): boolean {
-    if (touchActive || scrollbarDragSessionActive || overlayScrollbarDragging) return true;
+    if (touchActive || dragSession !== null || overlayScrollbarDragging) return true;
     if (hasRecentDownIntent() || downLandingPending) return true;
     if (wheelSession !== null && wheelSession.owner === 'self' && now - wheelSession.lastInputAt <= GESTURE_SESSION_GAP_MS) {
       return true;
@@ -395,10 +396,8 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     recentDownIntentUntil = 0;
     if (!downLandingPending) endDownGestureAim();
     if (opts.bumpVersion ?? true) recentDownIntentVersion += 1;
-    if (recentDownIntentClearTimer) {
-      clearTimeout(recentDownIntentClearTimer);
-      recentDownIntentClearTimer = null;
-    }
+    cancelRecentDownIntentTimer?.();
+    cancelRecentDownIntentTimer = null;
   }
 
   function clearDownLanding(): void {
@@ -447,10 +446,10 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
   function extendRecentDownIntent(): void {
     recentDownIntentUntil = nowMs() + RECENT_DOWN_INTENT_WINDOW_MS;
-    if (recentDownIntentClearTimer) clearTimeout(recentDownIntentClearTimer);
+    cancelRecentDownIntentTimer?.();
     const expiresAt = recentDownIntentUntil;
     const version = recentDownIntentVersion;
-    recentDownIntentClearTimer = setTimeout(() => {
+    cancelRecentDownIntentTimer = life.timeout(() => {
       if (
         recentDownIntentVersion === version
         && recentDownIntentUntil === expiresAt
@@ -459,14 +458,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   }
 
   function clearScrollbarDragSession(opts: { invalidateCapturedScrolls?: boolean } = {}): void {
-    scrollbarDragSessionActive = false;
+    dragSession?.dispose();
+    dragSession = null;
     if (opts.invalidateCapturedScrolls ?? true) scrollbarDragSessionVersion += 1;
-    detachScrollbarDragEnd?.();
-    detachScrollbarDragEnd = undefined;
-    if (scrollbarDragSessionFailsafeTimer) {
-      clearTimeout(scrollbarDragSessionFailsafeTimer);
-      scrollbarDragSessionFailsafeTimer = null;
-    }
     if (readerScrollActiveUntil > nowMs()) scheduleReaderScrollIdleCheck();
   }
 
@@ -478,20 +472,13 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     clearScrollbarDragSession({ invalidateCapturedScrolls: false });
     const el = deps.getScrollEl();
     if (el) deps.seedKnownTopIfUnset();
-    scrollbarDragSessionActive = true;
     scrollbarDragSessionVersion += 1;
-    document.addEventListener('pointerup', handleScrollbarDragEnd, { capture: true });
-    document.addEventListener('pointercancel', handleScrollbarDragEnd, { capture: true });
-    window.addEventListener('blur', handleScrollbarDragEnd, { capture: true });
-    detachScrollbarDragEnd = () => {
-      document.removeEventListener('pointerup', handleScrollbarDragEnd, { capture: true });
-      document.removeEventListener('pointercancel', handleScrollbarDragEnd, { capture: true });
-      window.removeEventListener('blur', handleScrollbarDragEnd, { capture: true });
-    };
-    scrollbarDragSessionFailsafeTimer = setTimeout(
-      handleScrollbarDragEnd,
-      SCROLLBAR_DRAG_SESSION_FAILSAFE_MS,
-    );
+    const session = life.child();
+    dragSession = session;
+    session.listen(document, 'pointerup', handleScrollbarDragEnd, { capture: true });
+    session.listen(document, 'pointercancel', handleScrollbarDragEnd, { capture: true });
+    session.listen(window, 'blur', handleScrollbarDragEnd, { capture: true });
+    session.timeout(handleScrollbarDragEnd, SCROLLBAR_DRAG_SESSION_FAILSAFE_MS);
   }
 
   function restickFromUserInput(source: 'wheel' | 'key' | 'touch' | 'scroll' | 'scrollbar', proof: ArrivalProof): void {
@@ -588,7 +575,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   }
 
   function setEscapedFromLock(next: boolean): void {
-    if (!next && !scrollbarDragSessionActive) clearScrollbarDragSession();
+    if (!next && dragSession === null) clearScrollbarDragSession();
     if (!next) {
       wheelSession = null;
       touchSession = null;
@@ -927,7 +914,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
       touchReaderScrollActivity();
     }
 
-    if (scrollbarDragSessionActive && obs.delta < 0) {
+    if (dragSession !== null && obs.delta < 0) {
       escapeFromUserInput('pointer', -1);
     }
 
@@ -955,10 +942,10 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
 
     // A native scrollbar drag records no down travel; dragging the thumb to
     // the end is the request, so it keeps the full landing band.
-    const tolerance = scrollbarDragSessionActive ? AUTO_FOLLOW_BOTTOM_EPSILON_PX : gestureTolerance;
+    const tolerance = dragSession !== null ? AUTO_FOLLOW_BOTTOM_EPSILON_PX : gestureTolerance;
     const landedAtBottom =
       obs.distFromBottom <= tolerance
-      && (hasRecentDownIntent() || scrollbarDragSessionActive || downLandingAtEvent);
+      && (hasRecentDownIntent() || dragSession !== null || downLandingAtEvent);
     const reachedShownEnd =
       downLandingAtEvent
       && shownEndAtEvent >= 0
@@ -1137,35 +1124,27 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   }
 
   function attach(el: HTMLElement): void {
-    el.addEventListener('wheel', handleWheel, { passive: true });
+    attachLife?.dispose();
+    const listeners = life.child();
+    attachLife = listeners;
+    listeners.listen(el, 'wheel', handleWheel, { passive: true });
     // Capture on the target runs before the virtualizer's ordinary listener.
     // That lets both owners share this machine's one scrollTop observation.
-    el.addEventListener('scroll', handleScroll, { passive: true, capture: true });
-    el.addEventListener('pointerdown', handlePointerDown, { passive: true });
-    el.addEventListener('keydown', handleKeydown);
-    el.addEventListener('touchstart', handleTouchStart, { passive: true });
-    el.addEventListener('touchmove', handleTouchMove, { passive: true });
-    el.addEventListener('touchend', handleTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', handleTouchEnd, { passive: true });
-    el.addEventListener('dragstart', handleDragStart, { capture: true });
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    detachListeners = () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      el.removeEventListener('dragstart', handleDragStart, { capture: true });
-      el.removeEventListener('wheel', handleWheel);
-      el.removeEventListener('scroll', handleScroll, { capture: true });
-      el.removeEventListener('pointerdown', handlePointerDown);
-      el.removeEventListener('keydown', handleKeydown);
-      el.removeEventListener('touchstart', handleTouchStart);
-      el.removeEventListener('touchmove', handleTouchMove);
-      el.removeEventListener('touchend', handleTouchEnd);
-      el.removeEventListener('touchcancel', handleTouchEnd);
-    };
+    listeners.listen(el, 'scroll', handleScroll, { passive: true, capture: true });
+    listeners.listen(el, 'pointerdown', handlePointerDown, { passive: true });
+    listeners.listen(el, 'keydown', handleKeydown);
+    listeners.listen(el, 'touchstart', handleTouchStart, { passive: true });
+    listeners.listen(el, 'touchmove', handleTouchMove, { passive: true });
+    listeners.listen(el, 'touchend', handleTouchEnd, { passive: true });
+    listeners.listen(el, 'touchcancel', handleTouchEnd, { passive: true });
+    listeners.listen(el, 'dragstart', handleDragStart, { capture: true });
+    listeners.listen(document, 'visibilitychange', handleVisibilityChange);
   }
 
   function detach(): void {
-    detachListeners?.();
-    detachListeners = undefined;
+    life.dispose();
+    life = createLifetime();
+    attachLife = null;
     deps.spring.clearStructuralAppend();
     clearRecentDownIntent();
     clearDownLanding();
@@ -1204,7 +1183,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     debugState: () => ({
       recentDownIntentActive: hasRecentDownIntent(),
       recentDownIntentUntil: Math.round(recentDownIntentUntil),
-      scrollbarDragSessionActive,
+      scrollbarDragSessionActive: dragSession !== null,
       scrollbarDragSessionVersion,
       restoreSnapArmed: deps.restoreConsentArmed(),
       readerScrollActive: readerScrollActive(),

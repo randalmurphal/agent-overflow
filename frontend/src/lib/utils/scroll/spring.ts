@@ -2,6 +2,7 @@
 import { ARRIVAL_DISTANCE_PX, springGateIsOpen, withinArrivalBand } from './resolver';
 import { installDocumentResumeTracking, msSinceDocumentResume } from './documentResume';
 import { nowMs } from '../clock';
+import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
 import { SpringMotion, SPRING_MAX_CATCHUP_STEPS } from './motion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -117,7 +118,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   let lastTickTarget = -1;
   let chaseTelemetry: ChaseTelemetry | null = null;
   let chaseCadence: ChaseCadence | null = null;
-  let longTaskObserver: PerformanceObserver | null = null;
+  // Holds the long-task observer of a traced chase.
+  let telemetryLife: Lifetime | null = null;
 
   function beginChaseTelemetry(): void {
     if (!isUiRenderTraceEnabled()) return;
@@ -148,20 +150,20 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       typeof PerformanceObserver !== 'undefined'
       && (PerformanceObserver.supportedEntryTypes ?? []).includes('longtask')
     ) {
+      telemetryLife = createLifetime();
       try {
-        const observer = new PerformanceObserver((list) => {
+        telemetryLife.observe(new PerformanceObserver((list) => {
           const stats = chaseTelemetry;
           if (!stats) return;
           for (const entry of list.getEntries()) {
             stats.longTasks += 1;
             stats.longTaskMs += entry.duration;
           }
-        });
-        observer.observe({ type: 'longtask' });
-        longTaskObserver = observer;
+        }), { type: 'longtask' });
       } catch (error) {
         console.error('Could not observe scroll chase long tasks', error);
-        longTaskObserver = null;
+        // The observer never started; drop it without a disconnect.
+        telemetryLife = null;
       }
     }
   }
@@ -237,10 +239,8 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
     chaseCadence = null;
     lastTickTarget = -1;
     if (cadence) foldGlideChase(cadence);
-    if (longTaskObserver) {
-      longTaskObserver.disconnect();
-      longTaskObserver = null;
-    }
+    telemetryLife?.dispose();
+    telemetryLife = null;
     if (!stats || !isUiRenderTraceEnabled()) return;
     if (stats.ticks < 3 && stats.selectionPausedTicks === 0) return;
     flushChaseTicks(stats, cadence);

@@ -193,6 +193,19 @@ describe('content observer resource ownership', () => {
     expect(MockResizeObserver.instances[1].disconnects).toBe(1);
   });
 
+  it('a repeated attach disconnects the previous observer', () => {
+    const h = observed();
+    h.subject.attach();
+
+    h.subject.attach();
+
+    expect(MockResizeObserver.instances).toHaveLength(2);
+    expect(MockResizeObserver.instances[0].disconnects).toBe(1);
+    expect(MockResizeObserver.instances[1].disconnects).toBe(0);
+    h.subject.detach();
+    expect(MockResizeObserver.instances[1].disconnects).toBe(1);
+  });
+
   it('an external geometry source creates no observer', () => {
     const h = makeObserver();
 
