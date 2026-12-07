@@ -27,15 +27,19 @@ type syntheticWorktreeTree struct {
 }
 
 // IsGitRepository reports whether workspace is inside a (non-bare) git work
-// tree. Returns false — never an error — for any scenario in which a diff
-// would be invalid: no git binary, not a repo, a bare repo, detached file
-// system. Callers use the returned bool to decide whether to skip diffing.
-func IsGitRepository(ctx context.Context, workspace string) bool {
+// tree. It answers false with no error for every case in which a diff would
+// be invalid: no git binary, not a repo, a bare repo, a detached file system.
+// The one error is ctx ending, because a killed probe is not a negative
+// answer.
+func IsGitRepository(ctx context.Context, workspace string) (bool, error) {
 	stdout, _, code, err := runGit(ctx, workspace, nil, true, "rev-parse", "--is-inside-work-tree")
-	if err != nil || code != 0 {
-		return false
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, fmt.Errorf("gitdiff: probe git repository: %w", ctxErr)
 	}
-	return strings.TrimSpace(stdout) == "true"
+	if err != nil || code != 0 {
+		return false, nil
+	}
+	return strings.TrimSpace(stdout) == "true", nil
 }
 
 // headCommit returns the commit HEAD names, or "" on a fresh-init repo

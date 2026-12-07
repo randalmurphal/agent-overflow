@@ -100,7 +100,11 @@ func (a *App) ListCommitFiles(ctx context.Context, ws WorkspaceRef) (CommitFiles
 	if err != nil {
 		return CommitFiles{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return CommitFiles{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return CommitFiles{Files: []CommitFile{}}, nil
 	}
 	tempRoot, err := a.reviewDiffSnapshotRoot()
@@ -139,7 +143,11 @@ func (a *App) OpenCommitFileDiff(ctx context.Context, ws WorkspaceRef, paths []s
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return ReviewDiffOpened{}, fmt.Errorf("%s: workspace is not a git repository", action)
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{}, func(tempRoot string) (*gitdiff.Sides, error) {

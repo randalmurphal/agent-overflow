@@ -2,6 +2,7 @@ package gitdiff
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,11 +14,24 @@ import (
 func TestIsGitRepository(t *testing.T) {
 	t.Parallel()
 	repo := testutil.InitGitRepo(t)
-	if !IsGitRepository(context.Background(), repo) {
-		t.Fatal("expected a git repo to be detected")
+	if ok, err := IsGitRepository(context.Background(), repo); !ok || err != nil {
+		t.Fatalf("IsGitRepository(repo) = %v, %v; want true, nil", ok, err)
 	}
-	if IsGitRepository(context.Background(), t.TempDir()) {
-		t.Fatal("expected a plain directory to not be a repo")
+	if ok, err := IsGitRepository(context.Background(), t.TempDir()); ok || err != nil {
+		t.Fatalf("IsGitRepository(plain dir) = %v, %v; want false, nil", ok, err)
+	}
+}
+
+// A probe its context ended is not a negative answer: the caller would
+// otherwise report an empty diff as a success.
+func TestIsGitRepositoryReportsItsContextEnding(t *testing.T) {
+	t.Parallel()
+	repo := testutil.InitGitRepo(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ok, err := IsGitRepository(ctx, repo)
+	if ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("IsGitRepository(cancelled) = %v, %v; want false, context.Canceled", ok, err)
 	}
 }
 

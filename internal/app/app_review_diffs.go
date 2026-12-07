@@ -48,7 +48,11 @@ func (a *App) OpenWorkspaceDiff(ctx context.Context, ws WorkspaceRef, ignoreWhit
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return emptyReviewDiffOpened(), nil
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
@@ -78,7 +82,11 @@ func (a *App) OpenBranchBaseDiff(ctx context.Context, ws WorkspaceRef, baseBranc
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return emptyReviewDiffOpened(), nil
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
@@ -110,7 +118,11 @@ func (a *App) ListBranchCommits(ws WorkspaceRef, baseBranch string) (BranchCommi
 	if err != nil {
 		return BranchCommitList{}, err
 	}
-	if !gitdiff.IsGitRepository(context.Background(), workspace) {
+	isRepo, err := gitdiff.IsGitRepository(context.Background(), workspace)
+	if err != nil {
+		return BranchCommitList{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		none := 0
 		return BranchCommitList{Commits: []BranchCommit{}, Total: &none}, nil
 	}
@@ -137,7 +149,11 @@ func (a *App) ListRecentCommits(ws WorkspaceRef) ([]BranchCommit, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !gitdiff.IsGitRepository(context.Background(), workspace) {
+	isRepo, err := gitdiff.IsGitRepository(context.Background(), workspace)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return []BranchCommit{}, nil
 	}
 	commits, err := gitdiff.ListRecentCommits(context.Background(), workspace, recentCommitLimit)
@@ -164,7 +180,11 @@ func (a *App) OpenCommitDiff(ctx context.Context, ws WorkspaceRef, sha string, i
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return ReviewDiffOpened{}, fmt.Errorf("%s: workspace is not a git repository", action)
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
