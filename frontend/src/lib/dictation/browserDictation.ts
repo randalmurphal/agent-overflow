@@ -126,13 +126,13 @@ export const browserDictationEnvironment: DictationEnvironment = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-/** RMS loudness of the microphone, read on demand. Null where the engine
- * has no Web Audio, which only disables the silence check and the ring. */
 /** Releases the context's audio device; a refusal is recorded, not thrown. */
 function closeContext(context: AudioContext): Promise<void> {
   return backgroundAction('dictation: closing an audio context failed', () => context.close());
 }
 
+/** RMS loudness of the microphone, read on demand. Null where the engine
+ * has no Web Audio, which only disables the silence check and the ring. */
 function createLevelMeter(stream: MediaStream): LevelMeter | null {
   const Context = globalThis.AudioContext;
   if (Context === undefined) return null;
