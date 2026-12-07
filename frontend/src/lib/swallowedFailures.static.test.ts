@@ -199,7 +199,6 @@ const SWALLOWED_REJECTION_SITES: Record<string, number> = {
   'lib/stores/trackerTicketWrites.svelte.ts': 1,
   'lib/stores/transportRecovery.ts': 1,
   'lib/transport/computerRoutes.ts': 1,
-  'lib/transport/wsClient.ts': 4,
   'lib/utils/mediaBlobCache.ts': 3,
   'lib/utils/patchChunks.ts': 1,
 };
@@ -231,7 +230,6 @@ const SWALLOWED_CATCH_SITES: Record<string, number> = {
   'lib/transport/homeEndpoint.ts': 2,
   'lib/transport/rememberedIdentity.ts': 2,
   'lib/transport/renewalLease.ts': 1,
-  'lib/transport/wsClient.ts': 4,
   'lib/utils/cssColorProbe.ts': 1,
   'lib/utils/diffSpanCache.svelte.ts': 1,
   'lib/utils/staleBundleReload.ts': 1,

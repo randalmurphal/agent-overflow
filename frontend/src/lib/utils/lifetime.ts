@@ -30,6 +30,13 @@ export type LifetimeListenOptions =
 type Release = () => void;
 type Observing = { observe(...args: never[]): void; disconnect(): void };
 type Handler<T, E> = ((this: T, event: E) => unknown) | { handleEvent(event: E): unknown };
+type ListenTarget = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
+
+/** A socket's events: the browser `WebSocket`, the native shell's `PinnedSocket` and the test fake. */
+export interface WebSocketEventTarget {
+  addEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void): void;
+  removeEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void): void;
+}
 
 export interface Lifetime {
   readonly disposed: boolean;
@@ -45,6 +52,7 @@ export interface Lifetime {
   listen<K extends keyof HTMLElementEventMap>(target: HTMLElement | null | undefined, type: K, handler: Handler<HTMLElement, HTMLElementEventMap[K]>, options?: LifetimeListenOptions): Release;
   listen<K extends keyof VisualViewportEventMap>(target: VisualViewport | null | undefined, type: K, handler: Handler<VisualViewport, VisualViewportEventMap[K]>, options?: LifetimeListenOptions): Release;
   listen<K extends keyof MediaQueryListEventMap>(target: MediaQueryList | null | undefined, type: K, handler: Handler<MediaQueryList, MediaQueryListEventMap[K]>, options?: LifetimeListenOptions): Release;
+  listen<K extends keyof WebSocketEventMap>(target: WebSocketEventTarget | null | undefined, type: K, handler: (event: WebSocketEventMap[K]) => void): Release;
   listen(target: EventTarget | null | undefined, type: string, handler: EventListenerOrEventListenerObject, options?: LifetimeListenOptions): Release;
   /** Runs `fn` once after `ms` unless released or disposed first. */
   timeout(fn: () => void, ms: number): Release;
@@ -102,7 +110,7 @@ class LifetimeImpl implements Lifetime {
   }
 
   // One signature for every overload: each typed handler is a DOM listener.
-  listen(target: EventTarget | null | undefined, type: string, handler: Handler<never, never>, options?: LifetimeListenOptions): Release {
+  listen(target: ListenTarget | null | undefined, type: string, handler: Handler<never, never>, options?: LifetimeListenOptions): Release {
     if (!target || this.#live === null) return NOOP;
     const listener = handler as EventListenerOrEventListenerObject;
     target.addEventListener(type, listener, options);

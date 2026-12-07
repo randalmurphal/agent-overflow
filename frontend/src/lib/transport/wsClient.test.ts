@@ -44,7 +44,7 @@
 //     armed per-connection by the first ping frame (version-skew guard,
 //     reset across sockets); heartbeats keep the socket alive; remote
 //     backends with in-flight RPCs are exempt mid-transfer
-//   - superseded-socket identity guard: a stale socket's late events
+//   - a retired socket's listeners leave with it, so its late events
 //     can't clobber the live connection
 //   - backoff caps: local vs remote ceiling, sticky across bootstrap
 //     invalidation
@@ -114,7 +114,8 @@ import { clearPairedSession, hasPairedSession, pairedSessionHeaders, redeemPairi
 import { FakeCtor, flushMicrotasks, MockWebSocket } from '../../test/helpers/mockWebSocket';
 import { setHomeEndpoint } from './homeEndpoint';
 import { DamagedTrustError } from '../native/networkTrust';
-import { MAX_REPLAY_BUFFER_CHARS } from './replayBuffer';
+import { MAX_REPLAY_BUFFER_CHARS, ReplayBuffer } from './replayBuffer';
+import { collectGarbage } from '../../test/helpers/gc';
 import { installDispatchRefusalWording, setDispatchRefusalDiagnosticsSink, UNREADABLE_SENTENCE } from './dispatchRefusal';
 import wsClientSource from './wsClient.ts?raw';
 import connSource from '../../../../internal/transport/conn.go?raw';
@@ -3554,7 +3555,7 @@ describe('WSClient', () => {
     client.close();
   });
 
-  it('a superseded socket closing late cannot clobber the live connection', async () => {
+  it('a retired socket closing late cannot clobber the live connection', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
@@ -5083,16 +5084,10 @@ describe('WSClient', () => {
   });
 
   // A dying socket's close event landing during the pre-socket stage of
-  // a fresh connect must not queue a second attempt: the fresh attempt's
-  // socket is already past 'open' when the queued one dials, so the
-  // supersede guard never reaps it and BOTH sockets stay attached (seen
-  // live as two registry entries for one page after a pairing redial).
-  //
-  // Driven through the stale watchdog's force-close (a bare
-  // `ws.close()`) rather than the pairing redial, which is where it was
-  // found: the redial now DETACHES the socket it retires, so its close
-  // takes the superseded branch and never reaches the schedule this
-  // pins. Every other close still does.
+  // a fresh connect must not queue a second attempt: the queued one would
+  // dial a second socket beside the fresh attempt's. Driven through a
+  // bare `ws.close()`, not the pairing redial: the redial detaches the
+  // socket it retires, so that close never reaches the schedule.
   it('does not dial a second socket when a close lands mid-connect', async () => {
     localStorage.clear();
     try {
@@ -5173,10 +5168,8 @@ describe('WSClient', () => {
 
   // Staging the whole transition main.ts drives: the pairing screen
   // hands over, the redial retires the pre-pairing socket, and the app
-  // mounts. The bug this pins is that the app used to mount while the
-  // redial was still in flight, so the retiring socket's close rejected
-  // boot RPCs that never rode it — a burst of failures for a pairing
-  // that worked (2026-08-31).
+  // mounts. Calls issued in that window never rode the retiring socket,
+  // so its close must not fail them.
   it('does not reject calls issued while the pre-pairing socket is being retired', async () => {
     localStorage.clear();
     try {
@@ -7086,6 +7079,442 @@ describe('pending RPC settlement', () => {
   });
 });
 
+describe('client and socket lifetimes', () => {
+  const PAGE_EVENTS = new Set(['visibilitychange', 'resume', 'online', 'pageshow']);
+
+  beforeEach(() => {
+    MockWebSocket.reset();
+    sessionStorage.clear();
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  // Page-lifecycle listeners the client holds: added minus removed.
+  function trackPageListeners(): () => number {
+    const spies = [document, window].map((target) => ({
+      add: vi.spyOn(target, 'addEventListener'),
+      remove: vi.spyOn(target, 'removeEventListener'),
+    }));
+    const count = (calls: unknown[][]) => calls.filter(([type]) => PAGE_EVENTS.has(type as string)).length;
+    return () => spies.reduce((sum, { add, remove }) => sum + count(add.mock.calls) - count(remove.mock.calls), 0);
+  }
+
+  function track(p: Promise<unknown>): { settled: boolean; value?: unknown; error?: unknown } {
+    const state: { settled: boolean; value?: unknown; error?: unknown } = { settled: false };
+    p.then(
+      (value) => Object.assign(state, { settled: true, value }),
+      (error: unknown) => Object.assign(state, { settled: true, error }),
+    );
+    return state;
+  }
+
+  function rpcId(ws: MockWebSocket, methodId: number): string {
+    return ws.sent.find((f) => f.type === 'rpc' && f.methodId === methodId)!.id as string;
+  }
+
+  async function openLatest(): Promise<MockWebSocket> {
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = MockWebSocket.instances.at(-1)!;
+    ws.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    return ws;
+  }
+
+  function expectClientClosed(state: { settled: boolean; error?: unknown }): void {
+    expect(state.settled).toBe(true);
+    expect(state.error).toBeInstanceOf(DisconnectedError);
+    expect((state.error as DisconnectedError).message).toBe('client closed');
+    expect((state.error as DisconnectedError).terminal).toBe(true);
+  }
+
+  it('holds the page listeners until close() and releases them once', () => {
+    const pageListeners = trackPageListeners();
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    expect(pageListeners()).toBe(4);
+    client.close();
+    client.close();
+    expect(pageListeners()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('close() on an open socket settles everything as client closed before the socket closes', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    const statuses: string[] = [];
+    client.onStatusChange((snapshot) => statuses.push(snapshot.status));
+    const call = track(client.callByID(1, []));
+    // Synchronous close, as the native shell's socket delivers it.
+    const ws = await openLatest();
+    expect(ws.sent.some((f) => f.type === 'rpc')).toBe(true);
+    statuses.length = 0;
+
+    client.close();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(call);
+    expect(ws.readyState).toBe(3);
+    expect(ws.listenerCount()).toBe(0);
+    expect(statuses).not.toContain('reconnecting');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(client.isClosed()).toBe(true);
+  });
+
+  it('close() while the socket is connecting rejects the attempt as client closed', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    const ready = track(client.ready());
+    const call = track(client.callByID(1, []));
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = MockWebSocket.instances[0]!;
+    expect(ws.readyState).toBe(0);
+
+    client.close();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(ready);
+    expectClientClosed(call);
+    expect(ws.listenerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('close() during a queued backoff rejects whoever awaits it', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('foo', () => {});
+    const first = await openLatest();
+    first.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getStatus().status).toBe('reconnecting');
+    const ready = track(client.ready());
+
+    client.close();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(ready);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it('close() during a disarmed dormant backoff rejects whoever awaits it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('foo', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    // Climb on sockets that never open until the ladder goes dormant.
+    const started = Date.now();
+    while (Date.now() - started <= DORMANT_AFTER_MS) {
+      MockWebSocket.instances.at(-1)!.triggerClose();
+      await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+    }
+    MockWebSocket.instances.at(-1)!.triggerClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getStatus().dormant).toBe(true);
+    client.setLease('background');
+    expect(client.getStatus().nextAttemptAt).toBeNull();
+    const ready = track(client.ready());
+
+    client.close();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(ready);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('close() mid-bootstrap constructs no socket and arms nothing', async () => {
+    let release!: () => void;
+    const stalled = () => new Promise<{ wsUrl: string; token: string }>((resolve) => {
+      release = () => resolve({ wsUrl: 'ws://example/ws', token: 't' });
+    });
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap: stalled });
+    const ready = track(client.ready());
+    await vi.advanceTimersByTimeAsync(0);
+
+    client.close();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(ready);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('close() mid-redialAfterPairing resolves the redial and leaves no timer', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    track(client.ready());
+    await openLatest();
+    const redial = track(client.redialAfterPairing());
+    await vi.advanceTimersByTimeAsync(0);
+    // The unpaired socket was retired and the redial is waiting on a new one.
+    expect(MockWebSocket.instances).toHaveLength(2);
+    expect(redial.settled).toBe(false);
+
+    client.close();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(redial.settled).toBe(true);
+    expect(redial.error).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // The peer began the close handshake and demand dialed a replacement
+  // before the close event landed: that late close belongs to a socket
+  // the client no longer has.
+  it('a closing socket replaced before its close event lands reaches nothing', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    track(client.callByID(1, []));
+    const first = await openLatest();
+    first.deferClose = true;
+    first.close();
+    expect(first.readyState).toBe(2);
+    const call = track(client.callByID(2, []));
+    const second = await openLatest();
+    expect(second).not.toBe(first);
+    expect(first.listenerCount()).toBe(0);
+
+    first.flushClose();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(client.getStatus().status).toBe('connected');
+    expect(call.settled).toBe(false);
+    second.pushFrame({ type: 'rpc', id: rpcId(second, 2), result: 'ok' });
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+    expect(call.value).toBe('ok');
+    expect(MockWebSocket.instances).toHaveLength(2);
+    client.close();
+  });
+
+  it.each(['session ended', 'redial', 'client close'] as const)(
+    'a socket retired by %s hears nothing afterwards',
+    async (path) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      const call = track(client.callByID(1, []));
+      const ws = await openLatest();
+      // A browser socket: the close event arrives after close() returns.
+      ws.deferClose = true;
+      const id = rpcId(ws, 1);
+      if (path === 'session ended') ws.pushFrame({ type: 'session-ended', error: { code: 'auth_failed' } });
+      else if (path === 'redial') void client.redialAfterPairing();
+      else client.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ws.listenerCount()).toBe(0);
+      const status = client.getStatus();
+      const sockets = MockWebSocket.instances.length;
+
+      ws.pushFrame({ type: 'rpc', id, result: 'late' });
+      ws.triggerError();
+      ws.flushClose();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(client.getStatus()).toBe(status);
+      expect(call.value).not.toBe('late');
+      expect(MockWebSocket.instances).toHaveLength(sockets);
+      client.close();
+    },
+  );
+
+  // The renewal outlived its socket: whatever it learned is the next
+  // dial's to act on, not a reason to latch or reconnect now.
+  it('a renewal that ends after its socket retired does not act on the client', async () => {
+    localStorage.clear();
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b', endpoint: 'http://example', token: 'link-token' },
+        'Test browser',
+        (async () => new Response(JSON.stringify({
+          sessionId: 'sess-1',
+          credential: 'cred-1',
+          // Outside the renewal margin at the dial, inside it one check later.
+          expiresAtMs: Date.now() + 85_000,
+          refreshSecret: 'refresh-1',
+          refreshExpiresAtMs: Date.now() + 3600_000,
+        }), { status: 200 })) as unknown as typeof fetch,
+      );
+      let finishRenewal: ((response: Response) => void) | null = null;
+      vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+        if (path === '/auth/token') return new Promise<Response>((resolve) => { finishRenewal = resolve; });
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }));
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      track(client.ready());
+      await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+      const ws = await openLatest();
+      ws.pushFrame({ type: 'replay' });
+      await vi.advanceTimersByTimeAsync(SESSION_RENEWAL_CHECK_INTERVAL_MS);
+      await vi.waitFor(() => expect(finishRenewal).not.toBeNull());
+
+      ws.triggerClose();
+      expect(client.getStatus().status).toBe('reconnecting');
+      finishRenewal!(new Response(JSON.stringify({ reason: 'revoked_session' }), { status: 401 }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(client.getStatus().status).toBe('reconnecting');
+      client.close();
+    } finally {
+      clearPairedSession();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a replay handler that closes the client stops the close path from reconnecting', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.onReplay((phase) => {
+      if (phase === 'cancel') client.close();
+    });
+    const statuses: string[] = [];
+    client.onStatusChange((snapshot) => statuses.push(snapshot.status));
+    track(client.ready());
+    const ws = await openLatest();
+    statuses.length = 0;
+
+    ws.triggerClose();
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+
+    expect(client.isClosed()).toBe(true);
+    expect(statuses).not.toContain('reconnecting');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  // The watchdog measures silence on the wall clock: a machine that slept
+  // past the threshold wakes to a dead socket, and a monotonic clock that
+  // paused with it would keep that socket for another full threshold.
+  it('counts wall-clock time the timers did not see toward the stale verdict', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    track(client.ready());
+    const ws = await openLatest();
+    ws.pushFrame({ type: 'replay' });
+    ws.pushFrame({ type: 'ping' });
+
+    vi.setSystemTime(Date.now() + STALE_TRAFFIC_THRESHOLD_MS);
+    await vi.advanceTimersByTimeAsync(STALE_CHECK_INTERVAL_MS);
+
+    expect(ws.readyState).toBe(3);
+    expect(client.getStatus().status).toBe('reconnecting');
+    client.close();
+  });
+
+  // Retiring the closing socket during the replacement dial cancels its
+  // replay, and that handler may close the client.
+  it('a replay handler that closes the client while a closing socket is replaced dials nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    track(client.ready());
+    const first = await openLatest();
+    client.onReplay((phase) => {
+      if (phase === 'cancel') client.close();
+    });
+    first.deferClose = true;
+    first.close();
+
+    const ready = track(client.ready());
+    await vi.advanceTimersByTimeAsync(0);
+
+    expectClientClosed(ready);
+    expect(client.isClosed()).toBe(true);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(first.listenerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // A renewal in flight holds its socket record past the socket's end; the
+  // replay that socket was buffering must not stay reachable through it.
+  it('releases a retired socket\'s replay buffer while a renewal is in flight', async () => {
+    localStorage.clear();
+    const push = ReplayBuffer.prototype.push;
+    let bufferRef: WeakRef<ReplayBuffer> | null = null;
+    ReplayBuffer.prototype.push = function (this: ReplayBuffer, ...args: Parameters<ReplayBuffer['push']>) {
+      bufferRef ??= new WeakRef(this);
+      return push.apply(this, args);
+    };
+    const renewal: { finish: ((response: Response) => void) | null } = { finish: null };
+    try {
+      await redeemPairing(
+        { v: 1, backendId: 'b', endpoint: 'http://example', token: 'link-token' },
+        'Test browser',
+        (async () => new Response(JSON.stringify({
+          sessionId: 'sess-1',
+          credential: 'cred-1',
+          expiresAtMs: Date.now() + 85_000,
+          refreshSecret: 'refresh-1',
+          refreshExpiresAtMs: Date.now() + 3600_000,
+        }), { status: 200 })) as unknown as typeof fetch,
+      );
+      vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+        if (path === '/auth/token') return new Promise<Response>((resolve) => { renewal.finish = resolve; });
+        return new Response(JSON.stringify({ ticket: 'tik-1' }), { status: 200 });
+      }));
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+      track(client.ready());
+      await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+      const ws = await openLatest();
+      // Buffered behind the replay, which never completes.
+      ws.pushFrame({ type: 'event', channel: 'notification:activated', seq: 1, data: { id: 'n' } });
+      expect(bufferRef).not.toBeNull();
+      // Inside the renewal margin; a resume checks the session at once.
+      vi.setSystemTime(Date.now() + 30_000);
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(renewal.finish).not.toBeNull());
+
+      client.close();
+      await collectGarbage();
+
+      expect(bufferRef!.deref()).toBeUndefined();
+    } finally {
+      ReplayBuffer.prototype.push = push;
+      renewal.finish?.(new Response(JSON.stringify({ reason: 'temporarily_unavailable' }), { status: 503 }));
+      clearPairedSession();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps one set of timers and listeners across reconnect cycles', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('foo', () => {});
+    const first = await openLatest();
+    const timers = vi.getTimerCount();
+    expect(timers).toBeGreaterThan(0);
+    let previous = first;
+    for (let cycle = 0; cycle < 3; cycle++) {
+      previous.triggerClose();
+      expect(previous.listenerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+      const next = MockWebSocket.instances.at(-1)!;
+      expect(next).not.toBe(previous);
+      next.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.getStatus().status).toBe('connected');
+      expect(vi.getTimerCount()).toBe(timers);
+      expect(next.listenerCount()).toBe(4);
+      previous = next;
+    }
+    client.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('acquires no timer or listener per inbound frame', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    const seen: unknown[] = [];
+    client.subscribe('thread:updated', (data) => seen.push(data));
+    const ws = await openLatest();
+    ws.pushFrame({ type: 'replay' });
+    const timers = vi.getTimerCount();
+    const listeners = ws.listenerCount();
+    for (let seq = 1; seq <= 50; seq++) {
+      ws.pushFrame({ type: 'event', channel: 'thread:updated', seq, data: seq });
+      ws.pushFrame({ type: 'ping' });
+    }
+    expect(seen).toHaveLength(50);
+    expect(vi.getTimerCount()).toBe(timers);
+    expect(ws.listenerCount()).toBe(listeners);
+    client.close();
+  });
+});
+
 describe('transport contracts', () => {
   // The server refuses a call past its per-connection cap; the client's
   // wire cap must stay strictly below it (see MAX_WIRE_RPCS).
@@ -7101,5 +7530,11 @@ describe('transport contracts', () => {
   // gaps that restart recovery cannot see and dispatch them twice.
   it('dispatches transport:gap from emitGap only', () => {
     expect(wsClientSource.match(/dispatchToSubscribers\(\s*(?:TRANSPORT_GAP_CHANNEL\b|['"]transport:gap['"])/g)).toHaveLength(1);
+  });
+
+  // A socket has listeners exactly while it is installed: connect()
+  // installs it and retireSocket() removes it, and nothing else assigns.
+  it('assigns the installed socket only in connect and retireSocket', () => {
+    expect(wsClientSource.match(/this\.socket\s*=(?!=)/g)).toEqual(['this.socket =', 'this.socket =']);
   });
 });

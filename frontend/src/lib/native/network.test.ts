@@ -148,6 +148,26 @@ describe('native sockets', () => {
     expect(ws.readyState).toBe(3);
   });
 
+  it('stops delivering to a listener once it is removed', async () => {
+    const { PinnedSocket } = await import('./networkSocket');
+    const ws = new PinnedSocket('wss://gpu.test/ws', PIN);
+    const removed: string[] = [];
+    const kept: string[] = [];
+    const onRemoved = (event: MessageEvent) => removed.push(event.data);
+    ws.addEventListener('message', onRemoved);
+    ws.addEventListener('message', (event) => kept.push(event.data));
+    await vi.waitFor(() => expect(bridge.socketOpen).toHaveBeenCalledTimes(1));
+    const event = bridge.addListener.mock.calls[0][1];
+    const { id } = bridge.socketOpen.mock.calls[0][0];
+    event({ id, type: 'open', data: '', code: 0 });
+    event({ id, type: 'message', data: 'one', code: 0 });
+    ws.removeEventListener('message', onRemoved);
+    event({ id, type: 'message', data: 'two', code: 0 });
+    expect(removed).toEqual(['one']);
+    expect(kept).toEqual(['one', 'two']);
+    ws.close();
+  });
+
   it('delivers batches in wire order and acknowledges each socket after dispatch', async () => {
     const { PinnedSocket } = await import('./networkSocket');
     const first = new PinnedSocket('wss://gpu.test/ws', PIN);

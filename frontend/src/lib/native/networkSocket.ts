@@ -43,6 +43,10 @@ export class PinnedSocket {
     this.events.addEventListener(type, listener as EventListener);
   }
 
+  removeEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void): void {
+    this.events.removeEventListener(type, listener as EventListener);
+  }
+
   send(data: string): void {
     if (this.readyState !== 1 || !this.plugin) throw new Error('Connection is not open');
     void this.plugin.socketSend({ id: this.id, data }).catch((error) => this.fail(String(error)));

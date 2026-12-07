@@ -27,11 +27,11 @@ export class MockWebSocket {
   // Drives the send-failure branch in tests.
   sendError: Error | null = null;
 
-  private listeners = {
-    open: new Set<() => void>(),
-    close: new Set<(ev: CloseEvent) => void>(),
-    error: new Set<(ev: Event) => void>(),
-    message: new Set<(ev: MessageEvent) => void>(),
+  private readonly listeners: { [K in keyof WebSocketEventMap]: Set<(event: WebSocketEventMap[K]) => void> } = {
+    open: new Set(),
+    close: new Set(),
+    error: new Set(),
+    message: new Set(),
   };
 
   constructor(url: string) {
@@ -67,22 +67,25 @@ export class MockWebSocket {
     this.triggerClose(code, reason);
   }
 
-  addEventListener(type: 'open', listener: () => void): void;
-  addEventListener(type: 'close', listener: (ev: CloseEvent) => void): void;
-  addEventListener(type: 'error', listener: (ev: Event) => void): void;
-  addEventListener(type: 'message', listener: (ev: MessageEvent) => void): void;
-  addEventListener(type: string, listener: unknown): void {
-    if (type === 'open') this.listeners.open.add(listener as () => void);
-    else if (type === 'close') this.listeners.close.add(listener as (ev: CloseEvent) => void);
-    else if (type === 'error') this.listeners.error.add(listener as (ev: Event) => void);
-    else if (type === 'message') this.listeners.message.add(listener as (ev: MessageEvent) => void);
+  addEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void): void {
+    this.listeners[type].add(listener);
+  }
+
+  removeEventListener<K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void): void {
+    this.listeners[type].delete(listener);
+  }
+
+  /** Listeners still attached, across every event type. */
+  listenerCount(): number {
+    return this.listeners.open.size + this.listeners.close.size + this.listeners.error.size + this.listeners.message.size;
   }
 
   // Test-driver helpers ----------------------------------------------------
 
   acceptOpen(): void {
     this.readyState = 1; // OPEN
-    for (const fn of Array.from(this.listeners.open)) fn();
+    const ev = new Event('open');
+    for (const fn of Array.from(this.listeners.open)) fn(ev);
   }
 
   pushFrame(frame: unknown): void {
