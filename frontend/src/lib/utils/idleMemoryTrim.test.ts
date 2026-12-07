@@ -273,9 +273,17 @@ describe('idleMemoryTrim', () => {
       stop = startIdleMemoryTrim();
       stop();
       stop = null;
-      setPageGrantsFromBootstrap(false);
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(0);
+      const add = vi.spyOn(window, 'addEventListener');
+      try {
+        setPageGrantsFromBootstrap(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(add).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+        expect(trimCalls()).toBe(0);
+      } finally {
+        add.mockRestore();
+      }
     });
   });
 });

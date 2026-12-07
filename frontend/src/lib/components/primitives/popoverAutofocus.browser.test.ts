@@ -8,6 +8,7 @@ import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
 import Popover from './Popover.svelte';
 import { waitFor } from '../../../test/helpers/browserFrames';
+import { rawProps } from '../../../test/helpers/rawProps.svelte';
 
 const mounted: object[] = [];
 const made: HTMLElement[] = [];
@@ -31,6 +32,7 @@ function open(html: string, props: Record<string, unknown> = {}): HTMLButtonElem
 }
 
 const floating = () => document.querySelector<HTMLElement>('[data-popover]');
+const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 describe('a popover whose content names its first field', () => {
   it('gives that field the keyboard once it shows', async () => {
@@ -66,6 +68,52 @@ describe('a popover whose content names its first field', () => {
     const anchor = open('<input id="named" data-autofocus />', { takesKeyboard: false });
     await waitFor(() => floating()?.style.visibility === '', 'the popover placed');
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(document.activeElement).toBe(anchor);
+  });
+
+  it('stops watching once a field took the keyboard', async () => {
+    // Fields that do not resize the popover, so no refit re-runs the effect
+    // and only the watch's own disconnect can stop it.
+    const anchor = open('<div id="host" style="position: relative; width: 120px; height: 40px;"></div>');
+    await waitFor(() => floating()?.style.visibility === '', 'the popover placed');
+    // The watch starts a tick after placement; a field added sooner is taken there.
+    await frames();
+    const field = (): HTMLInputElement => {
+      const input = document.createElement('input');
+      input.setAttribute('data-autofocus', '');
+      input.style.cssText = 'position: absolute; inset: 0; width: 10px; height: 10px;';
+      return input;
+    };
+    const first = field();
+    document.getElementById('host')!.appendChild(first);
+    await waitFor(() => document.activeElement === first, 'the late field focused');
+    anchor.focus();
+    document.getElementById('host')!.appendChild(field());
+    await frames();
+    expect(document.activeElement).toBe(anchor);
+  });
+
+  it('takes no focus when it stops taking the keyboard before the field could', async () => {
+    const anchor = document.createElement('button');
+    anchor.style.cssText = 'position: fixed; top: 100px; left: 100px; width: 80px; height: 24px;';
+    document.body.appendChild(anchor);
+    made.push(anchor);
+    anchor.focus();
+    const props = rawProps({
+      anchor,
+      open: true,
+      onClose: () => {},
+      panel: true,
+      takesKeyboard: true,
+      children: createRawSnippet(() => ({ render: () => '<input id="named" data-autofocus />' })),
+    });
+    mounted.push(mount(Popover, { target: document.body, props }));
+    flushSync();
+    // Before the tick the autofocus effect waits on.
+    props.takesKeyboard = false;
+    flushSync();
+    await frames();
+    expect(floating()?.style.visibility).toBe('');
     expect(document.activeElement).toBe(anchor);
   });
 });
