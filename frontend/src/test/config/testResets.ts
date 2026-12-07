@@ -111,7 +111,8 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   // Pipelines pages hold subscriptions through effects that react to the
   // resets below (a scope or backend reset re-runs their grant gate): let
   // them go while the mocks are still installed.
-  step('src/lib/stores/reviewPane.svelte.ts', '__resetReviewPaneStateForTest'),
+  step('src/lib/stores/reviewPane.svelte.ts', 'store'),
+  step('src/lib/stores/reviewPanePinned.svelte.ts', 'store'),
   step('src/lib/stores/pullsPage.svelte.ts', '__resetPullsPageForTest'),
   step('src/lib/stores/pipelinesPage.svelte.ts', '__resetPipelinesPageForTest'),
   step('src/test/helpers/backends.ts', 'resetStagedBackends'),

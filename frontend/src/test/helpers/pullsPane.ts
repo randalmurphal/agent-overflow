@@ -12,7 +12,6 @@ import { __resetPullsPageAgentForTest } from '../../lib/stores/pullsPageAgent.sv
 import { resetPullsFiltersForTest } from '../../lib/stores/pullsPageFilters.svelte';
 import { __resetPipelinesPageForTest } from '../../lib/stores/pipelinesPage.svelte';
 import { __resetPipelineCIForTest } from '../../lib/stores/pipelineCI.svelte';
-import { __resetReviewPaneStateForTest } from '../../lib/stores/reviewPane.svelte';
 import { __resetPRReviewStoreForTest } from '../../lib/stores/prReviewStore.svelte';
 import { resetAppStorageForTest } from '../../lib/stores/appStorage';
 import { resetPanesForTest } from '../../lib/stores/panes.svelte';
@@ -174,7 +173,6 @@ export function resetPullsPane(): void {
   __resetPullsPageAgentForTest();
   __resetPipelinesPageForTest();
   __resetPipelineCIForTest();
-  __resetReviewPaneStateForTest();
   __resetPRReviewStoreForTest();
   resetPullsFiltersForTest();
   resetPullsCommandsForTest();

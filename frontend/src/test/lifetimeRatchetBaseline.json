@@ -330,7 +330,6 @@
   "lib/stores/readAloudSource.svelte.ts|installReadAloudSourceRefresh|listener|window.addEventListener('focus')",
   "lib/stores/reconcileConversationMutation.ts|conversationMutationReconciler.timer|timer|setTimeout(…, 5000)",
   "lib/stores/reviewFind.svelte.ts|createReviewFind.start|timer|setTimeout(…, mode === 'query' ? REVIEW_FIND_REMOTE_DEBOUNCE_MS : 0)",
-  "lib/stores/reviewPane.svelte.ts|createReviewPaneState.readPatch.onProgress.now|clock|performance.now()",
   "lib/stores/screenPresence.ts|installScreenPresence|listener|document.addEventListener('visibilitychange')",
   "lib/stores/screenPresence.ts|installScreenPresence|listener|window.addEventListener('blur')",
   "lib/stores/screenPresence.ts|installScreenPresence|listener|window.addEventListener('focus')",

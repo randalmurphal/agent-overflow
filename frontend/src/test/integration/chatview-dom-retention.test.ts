@@ -52,7 +52,6 @@ import {
 import { resetLayoutMetricsForTest } from '../../lib/stores/layoutMetrics.svelte';
 import { resetComposerDraftSnapshotStateForTest } from '../../lib/stores/composerDraftSnapshots';
 import { resetForTest as resetThreadStatuses, projectSendStarted } from '../../lib/stores/threadStatuses.svelte';
-import { __resetReviewPaneStateForTest } from '../../lib/stores/reviewPane.svelte';
 import { resetDiffReviewCommentsForTest } from '../../lib/stores/diffReviewComments.svelte';
 import { resetAppStorageForTest } from '../../lib/stores/appStorage';
 import {
@@ -191,7 +190,6 @@ describe('closed review companion DOM is collectable', () => {
     // store state keeps living. The rendered diff must still be
     // collectable.
     resetAppStorageForTest();
-    __resetReviewPaneStateForTest();
     resetDiffReviewCommentsForTest();
     const diff = [
       'diff --git a/src/app.ts b/src/app.ts',

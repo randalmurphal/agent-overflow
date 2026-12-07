@@ -11,6 +11,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { evictDiffSpansForThread } from '../utils/diffSpanCache.svelte';
 import { prKey, type PRRef } from '../utils/prReference';
 import { composeWorkspaceKey, workspaceRefForProject } from '../utils/workspaceKey';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * A review of one PR with no thread, for the Pull requests page: the
@@ -45,7 +46,11 @@ export function reviewSubjectForPR(input: {
 // subscriptions. Reactive, since the page derives from the current state
 // (its drafts count); each owner's list is replaced wholesale.
 const PINNED_STATES_PER_OWNER = 2;
-const pinnedStatesByOwner = new SvelteMap<string, readonly ReviewPaneState[]>();
+const store = createStore();
+const pinnedStatesByOwner = store.collection(new SvelteMap<string, readonly ReviewPaneState[]>());
+store.onReset(() => {
+  for (const owner of untrack(() => [...pinnedStatesByOwner.keys()])) disposePRReviewStates(owner);
+});
 
 /**
  * The state for a pinned subject, created or reused, made the owner's
@@ -93,8 +98,4 @@ function disposePinnedState(state: ReviewPaneState): void {
 /** Tests: the pinned states an owner holds, the one on screen first. */
 export function __pinnedReviewStatesForTest(ownerPaneId: string): readonly ReviewPaneState[] {
   return untrack(() => pinnedStatesByOwner.get(ownerPaneId)) ?? [];
-}
-
-export function __resetPinnedReviewStatesForTest(): void {
-  for (const owner of untrack(() => [...pinnedStatesByOwner.keys()])) disposePRReviewStates(owner);
 }

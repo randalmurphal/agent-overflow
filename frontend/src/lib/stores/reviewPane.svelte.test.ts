@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { getToasts } from './toast.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
@@ -10,11 +10,12 @@ import {
 } from './diffReviewComments.svelte';
 import { projectTurnStarted } from './threadStatuses.svelte';
 import { CI_SECTION_INLINE_MAX_BYTES } from './ciSubject.svelte';
+import { RELOCATION_BUDGET_ROWS } from '../utils/editorPlacement';
 import { peekCIAction } from './ciActions.svelte';
 import {
-  __resetReviewPaneStateForTest,
   __setRelocationBudgetForTest,
   disposeReviewStateForPane,
+  PROGRESS_PUBLISH_MS,
   openReviewCompanion,
   reviewSubjectForPane,
   reviewStateForPane,
@@ -576,6 +577,56 @@ describe('reviewPane store', () => {
     expect(state.comments.map((comment) => comment.id)).toEqual(['comment-1']);
   });
 
+  it('a closed review whose comment read answers late leaves the active diff source to the review that replaced it', async () => {
+    const first = patchFor('src/app.ts', 1);
+    const second = patchFor('src/app.ts', 2);
+    let answerFirst!: () => void;
+    const listComments = setBindingMock('ListDiffReviewComments', async (_thread: string, _scope: string, sourceKey: string) => {
+      if (sourceKey === diffSourceKey(first)) await new Promise<void>((resolve) => { answerFirst = resolve; });
+      return [];
+    });
+    setReviewDiffMock('OpenWorkspaceDiff', async () => first);
+    const closed = reviewStateForPane('pane-1', subjectFor());
+    await vi.waitFor(() => expect(listComments).toHaveBeenCalledTimes(1));
+    disposeReviewStateForPane('pane-1', closed);
+
+    setReviewDiffMock('OpenWorkspaceDiff', async () => second);
+    const replacement = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(replacement);
+    answerFirst();
+    await flushPane();
+    expect(activeDiffReviewSourceForThread('thread-1')).toEqual({ threadId: 'thread-1', scope: 'workspace', sourceKey: diffSourceKey(second) });
+  });
+
+  it('a closed review whose draft save answers late leaves the active diff source to the review that replaced it', async () => {
+    const first = patchFor('src/app.ts', 1);
+    const second = patchFor('src/app.ts', 2);
+    let answerSave!: () => void;
+    const createComment = setBindingMock('CreateDiffReviewComment', async () => {
+      await new Promise<void>((resolve) => { answerSave = resolve; });
+      return draft({ sourceKey: diffSourceKey(first) });
+    });
+    setBindingMock('ListDiffReviewComments', async () => []);
+    setReviewDiffMock('OpenWorkspaceDiff', async () => first);
+
+    const closed = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(closed);
+    const editorId = closed.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 1, selectedText: 'line 1' });
+    expect(editorId).not.toBeNull();
+    const pendingSave = closed.createComment(editorId!, 'late note');
+    await vi.waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
+    disposeReviewStateForPane('pane-1', closed);
+
+    setReviewDiffMock('OpenWorkspaceDiff', async () => second);
+    const replacement = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(replacement);
+
+    answerSave();
+    await pendingSave;
+    await flushPane();
+    expect(activeDiffReviewSourceForThread('thread-1')).toEqual({ threadId: 'thread-1', scope: 'workspace', sourceKey: diffSourceKey(second) });
+  });
+
   it('sendComments no-ops while a turn is active', async () => {
     const patch = patchFor('src/app.ts', 1);
     const sourceKey = diffSourceKey(patch);
@@ -711,6 +762,25 @@ function installLogFollows(lines: number, seq = 5) {
 async function flushPane(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await tick();
 }
+
+describe('reviewPane store — between tests', () => {
+  const unsubscribed: string[] = [];
+  // Runs after the reset that follows the test.
+  afterAll(() => {
+    expect(unsubscribed).toEqual(['sub-1']);
+  });
+
+  it('a reset disposes a live companion state while the test\'s binding mocks are installed', async () => {
+    installPRMocks();
+    setBindingMock('UnsubscribePRUpdates', async (id: string) => {
+      unsubscribed.push(id);
+    });
+    const state = reviewStateForPane('pane-1', prSubject());
+    await waitLoaded(state);
+    await state.setScope('pr');
+    expect(unsubscribed).toEqual([]);
+  });
+});
 
 describe('reviewPane store — PR scope', () => {
   it('enter subscribes and loads the PR diff; leaving unsubscribes exactly once', async () => {
@@ -2868,6 +2938,54 @@ describe('reviewPane store — streamed diffs', () => {
     expect(state.error).toBeNull();
   });
 
+  it('publishes an arriving diff at most once per interval of the monotonic clock', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const five = ['a', 'b', 'c', 'd', 'e'].map((name) => patchFor(`src/${name}.ts`, 3)).join('\n');
+      // One file per chunk: each chunk's header proves the file before it.
+      const size = five.indexOf('diff --git a/src/b.ts');
+      const diff = fakeDiff(five);
+      const gates: Array<() => void> = [];
+      setBindingMock('OpenWorkspaceDiff', async () => ({ id: 'diff-1', chunk: diff.read(0, size), headSha: '' }));
+      setBindingMock('ReadReviewDiff', async (_id: string, offset: number) => {
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return diff.read(offset, size);
+      });
+      setBindingMock('ReleaseReviewDiff', async () => undefined);
+      const state = reviewStateForPane('pane-1', subjectFor());
+      const paths = () => state.files.map((file) => file.path);
+      // Not vi.waitFor: under fake timers it advances the clock as it polls.
+      // Date is not faked here, so it bounds the wait.
+      const readsAsked = async (count: number): Promise<void> => {
+        const deadline = Date.now() + 5_000;
+        while (gates.length < count) {
+          if (Date.now() > deadline) throw new Error(`expected ${count} reads, saw ${gates.length}`);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+      };
+      const nextChunk = async (read: number): Promise<void> => {
+        gates[read - 1]();
+        await readsAsked(read + 1);
+      };
+
+      await readsAsked(1);
+      await nextChunk(1);
+      expect(paths()).toEqual(['src/a.ts']);
+      // b.ts is complete, but no time has passed since a.ts was published.
+      await nextChunk(2);
+      expect(paths()).toEqual(['src/a.ts']);
+      vi.advanceTimersByTime(PROGRESS_PUBLISH_MS);
+      await nextChunk(3);
+      expect(paths()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+
+      gates[3]();
+      await waitLoaded(state);
+      expect(paths()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the files that arrived while the rest of the diff loads', async () => {
     const second = patch.indexOf('diff --git a/src/c.ts');
     const { unblock, release } = installChunkedDiff('OpenWorkspaceDiff', patch, second, { hold: second });
@@ -3475,6 +3593,28 @@ describe('reviewPane store — edits scope', () => {
     expect(rowsOf(state.files[0]).some((row) => row.gap)).toBe(false);
   });
 
+  it('drops a verification that answers after the pane moved to another edit', async () => {
+    installEditMocks();
+    let answerTurn2!: (paths: string[]) => void;
+    const verify = setBindingMock('VerifyEditDiffs', async (_threadId, req) => {
+      if ((req as { editTurnIndex: number }).editTurnIndex !== 2) return { expandablePaths: [] };
+      return { expandablePaths: await new Promise<string[]>((resolve) => { answerTurn2 = resolve; }) };
+    });
+    const state = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(state);
+    await state.setScope('edits');
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+
+    // Turn 1 shows the same path and verifies none of it.
+    await state.selectEdit('turn:1');
+    await waitLoaded(state);
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+    answerTurn2(['x.go']);
+    await flushPane();
+    expect(state.selectedEditKey).toBe('turn:1');
+    expect(state.files.find((file) => file.path === 'x.go')?.suppressGaps).toBe(true);
+  });
+
   it('verifies a large turn in bounded batches', async () => {
     installEditMocks();
     const modified = (path: string, filler = 0) => [
@@ -3514,6 +3654,30 @@ describe('reviewPane store — edits scope', () => {
       expect(encoder.encode(JSON.stringify(call)).byteLength).toBeLessThanOrEqual(8 * 1024 * 1024);
     }
     expect(batches.length).toBe(4);
+  });
+
+  it('leaves a batch that fails to verify unexpandable and verifies the rest', async () => {
+    installEditMocks();
+    const modified = (path: string) => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, '@@ -5,2 +5,2 @@', ' x', '-old', '+new'].join('\n');
+    // 450 files: batches of 200, 200 and 50.
+    setReviewDiffMock('OpenTurnEditsDiff', async () => Array.from({ length: 450 }, (_, index) => modified(`src/f${String(index).padStart(3, '0')}.go`)).join('\n'));
+    let calls = 0;
+    const verify = setBindingMock('VerifyEditDiffs', async (_threadId, req) => {
+      calls += 1;
+      if (calls === 1) throw new Error('verification refused');
+      return { expandablePaths: (req as { files: { path: string }[] }).files.map((file) => file.path) };
+    });
+    const state = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(state);
+    await state.setScope('edits');
+
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(3));
+    const refused = new Set((verify.mock.calls[0][1] as { files: { path: string }[] }).files.map((file) => file.path));
+    await vi.waitFor(() => {
+      expect(state.files.filter((file) => file.suppressGaps === undefined)).toHaveLength(250);
+    });
+    expect(state.files.filter((file) => file.suppressGaps).map((file) => file.path).sort()).toEqual([...refused].sort());
+    expect(state.error).toBeNull();
   });
 
   it('skips patches over the per-file cap, sends qualifying solo entries for exact transport adjudication, and bounds multi-file batches under 8 MiB', async () => {
@@ -5408,70 +5572,58 @@ describe('reviewPane store — open new-comment editors', () => {
         ['same', HEAD_A, null], ['moved', moved, null], ['file left', other, null], ['empty', '', null],
         ['file left, budget spent', other, 1], ['moved, budget spent', `${moved}\n${other}`, 1],
       ] as const) {
-        __resetReviewPaneStateForTest();
-        const restore = budget === null ? () => {} : __setRelocationBudgetForTest(budget);
-        try {
-          const { state, id } = await editorThen(next);
-          const built = buildReviewRows({ files: state.files, viewMode: 'stacked', collapsedPaths: new Set(), drafts: [], openEditors: state.openEditors });
-          expect(built.rowKeys.filter((key) => key === `d:${id}`), label).toHaveLength(1);
-          const editor = state.openEditors[0]!;
-          expect(editor.state === 'gone', label).toBe(!state.files.some((file) => file.path === editor.filePath));
-        } finally {
-          restore();
-        }
+        __setRelocationBudgetForTest(budget ?? RELOCATION_BUDGET_ROWS);
+        const { state, id } = await editorThen(next);
+        const built = buildReviewRows({ files: state.files, viewMode: 'stacked', collapsedPaths: new Set(), drafts: [], openEditors: state.openEditors });
+        expect(built.rowKeys.filter((key) => key === `d:${id}`), label).toHaveLength(1);
+        const editor = state.openEditors[0]!;
+        expect(editor.state === 'gone', label).toBe(!state.files.some((file) => file.path === editor.filePath));
+        disposeReviewStateForPane('pane-1', state);
       }
     });
 
     it('detaches an editor whose line is longer than the byte allowance and still shows the diff', async () => {
-      const restore = __setRelocationBudgetForTest(1_000_000, 100_000);
-      try {
-        const long = `b${'x'.repeat(200_000)}`;
-        const patch = ['diff --git a/src/app.ts b/src/app.ts', 'new file mode 100644', 'index 0000000..1111111', '--- /dev/null', '+++ b/src/app.ts', '@@ -0,0 +1,3 @@', '+a', `+${long}`, '+c'].join('\n');
-        const { state } = await workspaceWith(() => patch);
-        const id = state.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 2, selectedText: long })!;
-        await state.reload();
-        await waitLoaded(state);
-        expect(state.files.map((file) => file.path)).toEqual(['src/app.ts']);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
-        expect(state.error).toBeNull();
-      } finally {
-        restore();
-      }
+      __setRelocationBudgetForTest(1_000_000, 100_000);
+      const long = `b${'x'.repeat(200_000)}`;
+      const patch = ['diff --git a/src/app.ts b/src/app.ts', 'new file mode 100644', 'index 0000000..1111111', '--- /dev/null', '+++ b/src/app.ts', '@@ -0,0 +1,3 @@', '+a', `+${long}`, '+c'].join('\n');
+      const { state } = await workspaceWith(() => patch);
+      const id = state.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 2, selectedText: long })!;
+      await state.reload();
+      await waitLoaded(state);
+      expect(state.files.map((file) => file.path)).toEqual(['src/app.ts']);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
+      expect(state.error).toBeNull();
     });
 
     it('detaches an editor in a file longer than the row allowance, sizing nothing by that file, and still shows the diff', async () => {
-      const restore = __setRelocationBudgetForTest(1_000);
+      __setRelocationBudgetForTest(1_000);
       const rows = 5_000;
       const big = ['diff --git a/src/app.ts b/src/app.ts', 'index aaaaaaa..eeeeeee 100644', '--- a/src/app.ts', '+++ b/src/app.ts', `@@ -1,2 +1,${rows} @@`, ...Array.from({ length: rows }, (_, index) => `+line ${index}`)].join('\n');
       // Every row-table length the relocation could ask for; the parser
       // grows its own arrays by powers of two.
       const lengths: number[] = [];
-      try {
-        let patch = HEAD_A;
-        const { state } = await workspaceWith(() => patch);
-        const id = state.openDraftEditor(report)!;
-        patch = big;
-        for (const name of ['Uint8Array', 'Int32Array'] as const) {
-          vi.stubGlobal(name, new Proxy(globalThis[name], {
-            construct(target, args, newTarget) {
-              if (typeof args[0] === 'number') lengths.push(args[0]);
-              return Reflect.construct(target, args, newTarget) as object;
-            },
-          }));
-        }
-        try {
-          await state.reload();
-          await waitLoaded(state);
-        } finally {
-          vi.unstubAllGlobals();
-        }
-        expect(state.files.map((file) => file.body.lineCount)).toEqual([rows + 5]);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
-        expect(state.error).toBeNull();
-        expect(lengths).not.toContain(rows + 5);
-      } finally {
-        restore();
+      let patch = HEAD_A;
+      const { state } = await workspaceWith(() => patch);
+      const id = state.openDraftEditor(report)!;
+      patch = big;
+      for (const name of ['Uint8Array', 'Int32Array'] as const) {
+        vi.stubGlobal(name, new Proxy(globalThis[name], {
+          construct(target, args, newTarget) {
+            if (typeof args[0] === 'number') lengths.push(args[0]);
+            return Reflect.construct(target, args, newTarget) as object;
+          },
+        }));
       }
+      try {
+        await state.reload();
+        await waitLoaded(state);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(state.files.map((file) => file.body.lineCount)).toEqual([rows + 5]);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
+      expect(state.error).toBeNull();
+      expect(lengths).not.toContain(rows + 5);
     });
 
     // A tripwire: JS cannot see whether a string is a slice holding its
@@ -5489,16 +5641,12 @@ describe('reviewPane store — open new-comment editors', () => {
     });
 
     it('detaches what the relocation budget does not reach and still shows the diff', async () => {
-      const restore = __setRelocationBudgetForTest(1);
-      try {
-        const other = changed('1111111..2222222', '@@ -1,1 +1,1 @@', ['-x', '+y'], 'src/other.ts');
-        const { state, id } = await editorThen(`${HEAD_A}\n${other}`);
-        expect(state.files.map((file) => file.path)).toEqual(['src/app.ts', 'src/other.ts']);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'detached', anchor: null }]);
-        expect(state.error).toBeNull();
-      } finally {
-        restore();
-      }
+      __setRelocationBudgetForTest(1);
+      const other = changed('1111111..2222222', '@@ -1,1 +1,1 @@', ['-x', '+y'], 'src/other.ts');
+      const { state, id } = await editorThen(`${HEAD_A}\n${other}`);
+      expect(state.files.map((file) => file.path)).toEqual(['src/app.ts', 'src/other.ts']);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'detached', anchor: null }]);
+      expect(state.error).toBeNull();
     });
   });
 
@@ -5618,7 +5766,7 @@ describe('reviewPane store — open new-comment editors', () => {
       await waitLoaded(first.state);
       expect(first.state.openEditors[0]).toMatchObject({ id: first.id, state: 'placed', anchor: report });
 
-      __resetReviewPaneStateForTest();
+      disposeReviewStateForPane('pane-1', first.state);
       const second = await detachedAfter(`${MOVED}\n${OTHER}`);
       second.state.useSuggestedLine(second.id, second.state.openEditors[0]!);
       second.setPatch(`${HEAD}\n${OTHER}`);
@@ -5809,15 +5957,11 @@ describe('reviewPane store — open new-comment editors', () => {
     });
 
     it('publishes the diff with the relocation budget spent and every renamed file\'s text evicted', async () => {
-      const restore = __setRelocationBudgetForTest(1, 1);
-      try {
-        const { state, id, reread, count } = await renamedWithEvictedText(40);
-        expect(state.files).toHaveLength(count + 1);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/moved.ts', state: 'detached', anchor: null }]);
-        expect(reread).toEqual([]);
-      } finally {
-        restore();
-      }
+      __setRelocationBudgetForTest(1, 1);
+      const { state, id, reread, count } = await renamedWithEvictedText(40);
+      expect(state.files).toHaveLength(count + 1);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/moved.ts', state: 'detached', anchor: null }]);
+      expect(reread).toEqual([]);
     });
   });
 

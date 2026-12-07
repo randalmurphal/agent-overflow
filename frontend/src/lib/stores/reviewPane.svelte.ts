@@ -128,6 +128,9 @@ import type {
   Thread,
 } from '../types/models';
 import { randomId } from '../utils/randomId';
+import { createStore } from '../utils/store.svelte';
+import { nowMs } from '../utils/clock';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import {
   HIGHLIGHT_MAX_PATCH_CHARS,
   PaintedSpans,
@@ -194,10 +197,10 @@ import { lineCommentReason, lineCommentTarget, rangePROrphans, rangeSaveAnchor, 
 
 export type ReviewScope = DiffReviewScope;
 
-const verifyUtf8Encoder = new TextEncoder();
+const utf8Encoder = new TextEncoder();
 
-function verifyUtf8ByteLength(value: string): number {
-  return verifyUtf8Encoder.encode(value).byteLength;
+function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
 }
 
 /** One row of the Conversation section's chronological feed: a review
@@ -675,7 +678,13 @@ function codeFence(text: string): string {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-const statesBySourcePane = new Map<string, ReviewPaneState>();
+const store = createStore();
+// Each companion pane's review state. A reset disposes every live state:
+// they hold backend diff handles and PR subscriptions.
+const statesBySourcePane = store.collection(new Map<string, ReviewPaneState>());
+store.onReset(() => {
+  for (const state of statesBySourcePane.values()) state.dispose();
+});
 // The PR a pane in pr scope holds after the forge stops listing it, by
 // thread row. A merge from the companion pane moves the thread to Base
 // (the worktree cleanup), which replaces this state with one for the new
@@ -684,15 +693,15 @@ const statesBySourcePane = new Map<string, ReviewPaneState>();
 // until closed (docs/specs/pull-requests.md#actions). It goes when the
 // pane leaves pr scope, the review companion closes for good, or the
 // thread is removed.
-const heldPRByRow = new Map<string, PRRef>();
+const heldPRByRow = store.collection(new Map<string, PRRef>());
 // Registered on the first state, not at module load: this module sits in
 // an import cycle with the companion and thread stores, so at load one of
 // them can still be initializing.
-let heldPRObserversInstalled = false;
+const heldPRObserversInstalled = store.value(() => false);
 function installHeldPRObservers(): void {
-  if (heldPRObserversInstalled) return;
-  heldPRObserversInstalled = true;
-  addCompanionClosedObserver((sourcePaneId, kind, threadId) => {
+  if (heldPRObserversInstalled.current) return;
+  heldPRObserversInstalled.current = true;
+  store.lifetime.add(addCompanionClosedObserver((sourcePaneId, kind, threadId) => {
     if (kind !== 'review') return;
     const state = statesBySourcePane.get(sourcePaneId);
     const row = threadId ?? state?.rowId;
@@ -701,12 +710,12 @@ function installHeldPRObservers(): void {
     // mounts: dispose the pre-registered state immediately so PR polls and
     // buffers cannot leak.
     if (state) disposeReviewStateForPane(sourcePaneId, state);
-  });
+  }));
   // A deleted or archived thread takes its hidden companions with it
   // (companionStash), with no live companion left to close.
-  addThreadRemovedObserver((threadId) => {
+  store.lifetime.add(addThreadRemovedObserver((threadId) => {
     heldPRByRow.delete(threadId);
-  });
+  }));
 }
 
 // Stable identity for "this pane is on no PR": ReviewDiffBody re-anchors
@@ -857,18 +866,13 @@ interface ShownDiff {
   readonly headRange: boolean;
 }
 
-function utf8Bytes(text: string): number {
-  if (text.length > EDITOR_QUOTE_MAX_BYTES) return text.length;
-  return new TextEncoder().encode(text).length;
-}
+/** Interval between publishes of a diff still arriving. */
+export const PROGRESS_PUBLISH_MS = 100;
 
-/** Relocation's allowance; tests narrow it. */
-const relocationBudget = { rows: RELOCATION_BUDGET_ROWS, bytes: RELOCATION_BUDGET_BYTES };
-export function __setRelocationBudgetForTest(rows: number, bytes = RELOCATION_BUDGET_BYTES): () => void {
-  const before = { ...relocationBudget };
-  relocationBudget.rows = rows;
-  relocationBudget.bytes = bytes;
-  return () => Object.assign(relocationBudget, before);
+/** Relocation's allowance; tests narrow it until the next reset. */
+const relocationBudget = store.value(() => ({ rows: RELOCATION_BUDGET_ROWS, bytes: RELOCATION_BUDGET_BYTES }));
+export function __setRelocationBudgetForTest(rows: number, bytes = RELOCATION_BUDGET_BYTES): void {
+  relocationBudget.current = { rows, bytes };
 }
 
 // The backend's SubmitPRReview posts named drafts and marks them itself
@@ -2204,10 +2208,10 @@ export function createReviewPaneState(
         try {
           const read = await refreshPRDiffReviewComments(pinnedDrafts, scope, nextSourceKey);
           pruneDraftEdits(nextSourceKey, read);
-          if (seq !== loadSeq) return;
+          if (seq !== loadSeq || disposed) return;
           error = null;
         } catch (err) {
-          if (seq !== loadSeq) return;
+          if (seq !== loadSeq || disposed) return;
           error = userFacingError(err);
         }
         return;
@@ -2224,11 +2228,11 @@ export function createReviewPaneState(
       }
       try {
         pruneDraftEdits(nextSourceKey, await refreshDiffReviewComments(threadId, scope, nextSourceKey));
-        if (seq !== loadSeq) return;
+        if (seq !== loadSeq || disposed) return;
         setActiveDiffReviewSource(threadId, scope, nextSourceKey);
         error = null;
       } catch (err) {
-        if (seq !== loadSeq) return;
+        if (seq !== loadSeq || disposed) return;
         error = userFacingError(err);
       }
     } catch (err) {
@@ -2257,8 +2261,6 @@ export function createReviewPaneState(
     }
   }
 
-  // Interval between publishes of a diff still arriving.
-  const PROGRESS_PUBLISH_MS = 100;
   // One VerifyEditDiffs call: the files the backend verifies per call and
   // the 8 MiB multi-file JSON-encoded batching target. A qualifying single
   // file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose JSON-escaped frame
@@ -2328,7 +2330,7 @@ export function createReviewPaneState(
     // as they land; the complete load recomputes it for every file.
     const onProgress = (parser: PatchParser): void => {
       if (!progressive || parser.files.length === sectionsShown) return;
-      const now = performance.now();
+      const now = nowMs();
       if (sectionsShown > 0 && now - publishedAt < PROGRESS_PUBLISH_MS) return;
       if (sectionsShown === 0) collapsedPaths = new SvelteSet<string>();
       const files = view(parser.files);
@@ -2515,7 +2517,7 @@ export function createReviewPaneState(
     const editTurnIndex = context.editTurnIndex ?? -1;
     // Baseline JSON-RPC call envelope for multi-file batch packing (generated
     // bindings dispatch via callByID with methodId rather than method name).
-    const baseEnvelopeBytes = verifyUtf8ByteLength(JSON.stringify({
+    const baseEnvelopeBytes = utf8ByteLength(JSON.stringify({
       type: 'rpc',
       id: '00000000-0000-0000-0000-000000000000',
       methodId: 4294967295,
@@ -2524,7 +2526,8 @@ export function createReviewPaneState(
 
     const sendBatch = async (files: { path: string; verifyPatch: string }[]): Promise<void> => {
       if (files.length === 0) return;
-      try {
+      // A batch that fails to verify stays unexpandable: the honest degrade.
+      await ignoreRejection(async () => {
         const result = await VerifyEditDiffs(threadId, {
           editPayloadId,
           editTurnIndex,
@@ -2534,10 +2537,7 @@ export function createReviewPaneState(
         for (const path of result.expandablePaths ?? []) {
           editExpandablePaths.add(path);
         }
-      } catch {
-        if (seq !== loadSeq || disposed) return;
-        // Unverified stays unexpandable — the honest degrade.
-      }
+      }, 'best-effort');
     };
 
     // Load segments in bounded residency windows, then pack outgoing RPC
@@ -2569,8 +2569,8 @@ export function createReviewPaneState(
       let outgoing: { path: string; verifyPatch: string }[] = [];
       let outgoingBytes = baseEnvelopeBytes;
       for (const entry of materialized) {
-        if (verifyUtf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
-        const entryBytes = verifyUtf8ByteLength(JSON.stringify(entry));
+        if (utf8ByteLength(entry.verifyPatch) > HIGHLIGHT_MAX_PATCH_CHARS) continue;
+        const entryBytes = utf8ByteLength(JSON.stringify(entry));
         if (baseEnvelopeBytes + entryBytes > VERIFY_BATCH_BYTES) {
           // A single qualifying file (`<= HIGHLIGHT_MAX_PATCH_CHARS` raw) whose
           // JSON-escaped frame exceeds the 8 MiB multi-file target is sent solo;
@@ -2717,7 +2717,7 @@ export function createReviewPaneState(
       });
     }
     try {
-      return await relocateEditors(targets, next, new RelocationBudget(relocationBudget.rows, relocationBudget.bytes), () => seq !== loadSeq || disposed);
+      return await relocateEditors(targets, next, new RelocationBudget(relocationBudget.current.rows, relocationBudget.current.bytes), () => seq !== loadSeq || disposed);
     } catch (err) {
       if (err instanceof RelocationCancelled) return null;
       if (!(err instanceof PatchTextLost)) reportFrontendDiagnostic('review diff: open comment editors could not be placed', String(err));
@@ -2777,7 +2777,8 @@ export function createReviewPaneState(
     if (anchor.side !== 'file' && rows.count === 0) return null;
     // The record outlives the chunk its quote may have been read from.
     const quote = keptText.own(anchor.selectedText ?? '');
-    const quoteTooLong = utf8Bytes(quote) > EDITOR_QUOTE_MAX_BYTES;
+    // More UTF-16 units than the cap is more bytes too: a long quote is not encoded.
+    const quoteTooLong = quote.length > EDITOR_QUOTE_MAX_BYTES || utf8ByteLength(quote) > EDITOR_QUOTE_MAX_BYTES;
     return {
       id,
       subject: bundle.subject,
@@ -2979,7 +2980,9 @@ export function createReviewPaneState(
     if (pinnedDrafts !== null) return void await createPRDiffReviewComment(pinnedDrafts, input);
     const owner = commentThreadId();
     await createDiffReviewComment(owner, input);
-    setActiveDiffReviewSource(owner, input.scope, input.sourceKey);
+    if (!disposed && scope === input.scope && sourceKey === input.sourceKey) {
+      setActiveDiffReviewSource(owner, input.scope, input.sourceKey);
+    }
   }
 
   async function updateComment(commentId: string, body: string): Promise<void> {
@@ -4061,12 +4064,6 @@ function userFacingError(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
   return 'Review diff failed.';
-}
-
-export function __resetReviewPaneStateForTest(): void {
-  for (const state of statesBySourcePane.values()) state.dispose();
-  statesBySourcePane.clear();
-  heldPRByRow.clear();
 }
 
 export type { CommentAnchor };

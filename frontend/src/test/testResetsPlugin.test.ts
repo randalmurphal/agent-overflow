@@ -223,17 +223,18 @@ describe('store registration', () => {
   });
 
   it('lets testResets.ts name a store binding as it names an export', () => {
-    // FIRST names reviewPane's __resetReviewPaneStateForTest, NOT_BETWEEN_TESTS
-    // paneLayout's resetPaneLayoutForTest; here each is a store binding.
+    // FIRST names reviewPane's store, NOT_BETWEEN_TESTS paneLayout's
+    // resetPaneLayoutForTest; here each is a store binding.
     const first = calledByName('src/lib/stores/reviewPane.svelte.ts', [
       "import { createStore } from '../utils/store.svelte';",
-      'export const __resetReviewPaneStateForTest = createStore();',
+      'const store = createStore();',
+      'export function read() {}',
     ].join('\n'));
     expect(first).toEqual({
       auto: [],
       passed: new Map(),
-      stores: new Map([['__resetReviewPaneStateForTest', '__resetReviewPaneStateForTest.reset']]),
-      owners: ['__resetReviewPaneStateForTest'],
+      stores: new Map([['store', 'store.reset']]),
+      owners: ['read'],
     });
     const kept = calledByName('src/lib/stores/paneLayout.svelte.ts', [
       "import { createStore } from '../utils/store.svelte';",

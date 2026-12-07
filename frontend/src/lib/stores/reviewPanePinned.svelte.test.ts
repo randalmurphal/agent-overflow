@@ -3,7 +3,7 @@
 // permission gate on the subject's computer, the PR-owned drafts, and the
 // calls that need a chat refusing.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { reviewStateForPane, type CommentAnchor, type ReviewPaneState } from './reviewPane.svelte';
 import {
@@ -304,6 +304,24 @@ describe('a pinned review', () => {
     await tick();
     expect(state.prRef?.number).toBe(5);
     expect(state.prDetail?.state).toBe('merged');
+  });
+});
+
+describe('pinned states between tests', () => {
+  const unsubscribed: string[] = [];
+  // Runs after the reset that follows the test.
+  afterAll(() => {
+    expect(unsubscribed).toEqual(['sub-5']);
+    expect(__pinnedReviewStatesForTest(OWNER)).toEqual([]);
+  });
+
+  it('a reset disposes a live pinned review while the test\'s binding mocks are installed', async () => {
+    installPRMocks();
+    setBindingMock('UnsubscribePRUpdates', async (id: string) => {
+      unsubscribed.push(id);
+    });
+    await waitLoaded(pinned(5));
+    expect(unsubscribed).toEqual([]);
   });
 });
 
