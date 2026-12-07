@@ -160,6 +160,9 @@ func TestChunkCoalescerReportsBlockClosedBeforeFinalFlush(t *testing.T) {
 			openDuringFlush = append(openDuringFlush, c.BlockOpen())
 		}
 	})
+	// Hold the coalesce timer off so the closing flush carries the text.
+	c.timer = time.AfterFunc(time.Hour, func() {})
+	c.timerArmed = true
 	c.Buffer(provider.EventTextDelta, "tail")
 	c.CloseBlock()
 	c.Close()

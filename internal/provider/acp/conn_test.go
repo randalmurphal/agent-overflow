@@ -112,14 +112,13 @@ func TestPooledReleaseClosesConnOnReaderAfterCrash(t *testing.T) {
 	t.Parallel()
 	conn := dialFakeACP(t, t.Context())
 	released := make(chan error, 1)
-	sess, err := conn.OpenPooled(t.Context(), "thread-crash", SessionConfig{WorkDir: t.TempDir()},
+	_, err := conn.OpenPooled(t.Context(), "thread-crash", SessionConfig{WorkDir: t.TempDir()},
 		func(provider.ProviderEvent) {}, func() { released <- conn.Close() })
 	if err != nil {
 		t.Fatalf("OpenPooled: %v", err)
 	}
-	if err := sess.Send(t.Context(), "CRASH", provider.SendOptions{}); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
+	// The subprocess dies on its own: the kill does not set closing.
+	_ = conn.proc.Kill()
 	select {
 	case <-released:
 	case <-time.After(10 * time.Second):
