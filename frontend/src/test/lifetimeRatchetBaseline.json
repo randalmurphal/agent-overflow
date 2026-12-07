@@ -478,7 +478,7 @@
   "lib/utils/payloadExpansion.svelte.ts|withTimeout|timer|setTimeout(…, timeoutMs)",
   "lib/utils/readBeforeDeadline.ts|readBeforeDeadline.timer|timer|setTimeout(…, milliseconds)",
   "lib/utils/refreshScheduler.ts|createRefreshScheduler.onTimer|timer|setTimeout(…, remaining)",
-  "lib/utils/refreshScheduler.ts|createRefreshScheduler.schedule|timer|setTimeout(…, Math.max(0, targetTime() - nowMs()))",
+  "lib/utils/refreshScheduler.ts|createRefreshScheduler.schedule|timer|setTimeout(…, Math.max(0, targetTime() - Date.now()))",
   "lib/utils/reviewFindScan.ts|scanReviewFind.now|clock|performance.now()",
   "lib/utils/scroll/documentResume.ts|installDocumentResumeTracking|listener|document.addEventListener('visibilitychange')",
   "lib/utils/scroll/grid.ts|documentScrollGrid|listener|win.addEventListener('resize')",

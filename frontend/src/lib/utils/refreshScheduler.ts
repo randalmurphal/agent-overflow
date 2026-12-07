@@ -41,7 +41,6 @@
 // point rather than the bug.
 
 import { untrack } from 'svelte';
-import { nowMs } from './clock';
 import { errString } from './errors';
 import { reportFrontendDiagnostic } from './frontendErrorCapture';
 
@@ -132,7 +131,7 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
 
   function schedule(): void {
     if (disposed || !dirty || running() || timer !== null) return;
-    timer = setTimeout(onTimer, Math.max(0, targetTime() - nowMs()));
+    timer = setTimeout(onTimer, Math.max(0, targetTime() - Date.now()));
   }
 
   function onTimer(): void {
@@ -142,7 +141,7 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
     // re-schedules the trailing work; arming a second timer here would only
     // race it.
     if (running()) return;
-    const remaining = targetTime() - nowMs();
+    const remaining = targetTime() - Date.now();
     // Re-arm rather than clear-and-re-arm per event: laps are bounded by
     // maxWaitMs/delayMs, not by how many events arrived inside them.
     if (remaining > 0) {
@@ -200,14 +199,14 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
     // not stamp a cooldown onto it, and the trailing work it left behind (if
     // any) belongs to whoever superseded it.
     if (disposed || gen !== generation) return;
-    cooldownUntil = nowMs() + minIntervalMs;
+    cooldownUntil = Date.now() + minIntervalMs;
     if (dirty) schedule();
   }
 
   return {
     request(options) {
       if (disposed) return;
-      const at = nowMs();
+      const at = Date.now();
       if (firstRequestAt === null) firstRequestAt = at;
       lastRequestAt = at;
       dirty = true;
