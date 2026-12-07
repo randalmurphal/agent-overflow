@@ -64,6 +64,8 @@ interface DraftDefaultsSeedState {
   resolveSettled: () => void;
 }
 
+const store = createStore();
+
 // Per-pane revision cursor scoped by (draftId, backend launch epoch) so:
 //  - a fresh draft opened on project A remembers the machine-wide defaults
 //    revision it was seeded at, preventing an older historical project-A write
@@ -72,8 +74,7 @@ interface DraftDefaultsSeedState {
 //    revisions 1..N from the new process are never ignored;
 //  - closing or replacing a draft placeholder automatically invalidates the
 //    old cursor without leaking dead entries.
-const store = createStore();
-// Weak, so a closed pane's entries go with it; a reset replaces the map.
+// A WeakMap cannot be cleared, so a reset replaces it.
 const paneCursor = store.value(() => new WeakMap<ThreadPane, PaneDefaultsCursor>());
 // Highest defaults revision observed per backend launch epoch, retained as a
 // fallback floor if a subsequent destination seed RPC fails.

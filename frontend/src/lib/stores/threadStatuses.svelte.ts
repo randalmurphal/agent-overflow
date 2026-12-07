@@ -118,6 +118,8 @@ export type ThreadLiveStatus =
   | 'setup-failed'
   | 'interrupted';
 
+const store = createStore();
+
 // Every per-thread live signal that the sidebar / working indicator
 // reads on mostly-ABSENT keys lives in a per-thread box registry
 // (keyedSignalRegistry.svelte.ts — see its header for the fan-out
@@ -132,7 +134,6 @@ export type ThreadLiveStatus =
 // The plain Maps and Sets below are bookkeeping read without tracking;
 // readers are notified only through the per-thread registries, so they
 // stay plain collections on the store, never SvelteMap or SvelteSet.
-const store = createStore();
 const statuses = createKeyedSignalRegistry<ThreadLiveStatus>('idle');
 const liveStateHydratingThreads = createKeyedSignalRegistry<boolean>(false);
 const pendingSendThreads = createKeyedSignalRegistry<boolean>(false);

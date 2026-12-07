@@ -42,7 +42,7 @@ import {
   type QueueItem,
 } from './sendQueue.svelte';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
-import { noteThread } from '../transport/entityIndex';
+import { forgetThread, noteThread } from '../transport/entityIndex';
 import type { TransportHello } from '../transport/wsClient';
 
 // Test-only convenience helper: build a QueueItem from a partial
@@ -800,7 +800,8 @@ describe('the store between tests', () => {
     clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
   };
   let hydrationToken = 0;
-  // Runs after the reset that follows the test.
+  // Runs after the reset that follows the test, and nothing resets after
+  // it, so it undoes what it starts.
   afterAll(() => {
     expect(getThreadStatus('errored')).toBe('idle');
     expect(getActiveTurn('working')).toBeNull();
@@ -817,10 +818,14 @@ describe('the store between tests', () => {
       expect(isThreadWorking('remote')).toBe(false);
     } finally {
       __setTransportHelloForTest(null, 'gpu');
+      forgetThread('remote');
     }
     // A reset does not rewind the token mint, so a token from before it
     // never matches one taken after.
-    expect(beginThreadLiveStateHydration('hydrating')).toBeGreaterThan(hydrationToken);
+    const token = beginThreadLiveStateHydration('hydrating');
+    finishThreadLiveStateHydration('hydrating', token);
+    expect(token).toBeGreaterThan(hydrationToken);
+    expect(isThreadLiveStateHydrating('hydrating')).toBe(false);
   });
 
   it('a reset clears every registry and collection the store holds', () => {
