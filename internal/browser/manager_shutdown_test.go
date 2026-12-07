@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -237,5 +238,82 @@ func TestAPopupReportedAfterCloseRegistersNoAdmission(t *testing.T) {
 	manager.mu.Unlock()
 	if held {
 		t.Fatal("the closed Manager holds the report of a popup it will not list")
+	}
+}
+
+// heldDisposeEngine is the fake engine whose profiles' Dispose waits for
+// release, which its Stop runs the way engine teardown releases a waiting
+// command.
+type heldDisposeEngine struct {
+	*fakeEngine
+	release  func()
+	released chan struct{}
+	disposed atomic.Int32
+}
+
+func newHeldDisposeEngine(t *testing.T) *heldDisposeEngine {
+	e := &heldDisposeEngine{fakeEngine: newFakeEngine(), released: make(chan struct{})}
+	e.release = sync.OnceFunc(func() { close(e.released) })
+	t.Cleanup(e.release)
+	return e
+}
+
+func (e *heldDisposeEngine) NewProfile(ctx context.Context, opts profileOptions) (engineProfile, error) {
+	profile, err := e.fakeEngine.NewProfile(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &heldProfile{engineProfile: profile, owner: e}, nil
+}
+
+func (e *heldDisposeEngine) Stop() {
+	e.release()
+	e.fakeEngine.Stop()
+}
+
+type heldProfile struct {
+	engineProfile
+	owner *heldDisposeEngine
+}
+
+func (p *heldProfile) Dispose(ctx context.Context) error {
+	<-p.owner.released
+	defer p.owner.disposed.Add(1)
+	return p.engineProfile.Dispose(ctx)
+}
+
+func newHeldDisposeManager(t *testing.T) (*Manager, *heldDisposeEngine) {
+	t.Helper()
+	manager := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{FakeEngine: true})
+	engine := newHeldDisposeEngine(t)
+	manager.engine = engine
+	access := manager.Bind(Caller{ThreadID: "t", Workspace: t.TempDir()})
+	if _, err := manager.Open(t.Context(), access, "https://example.test/", OpenOptions{}); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	return manager, engine
+}
+
+// Off the UI thread Close disposes the profiles on their own goroutines and
+// stops the engine only once every disposal ended.
+func TestCloseJoinsTheProfileDisposals(t *testing.T) {
+	manager, engine := newHeldDisposeManager(t)
+	closesAfter(t, manager, "the profile's disposal", engine.release)
+	if got := engine.disposed.Load(); got != 1 {
+		t.Fatalf("%d profiles disposed, want 1", got)
+	}
+}
+
+// A disposal that outlives the caller's deadline is reported as that
+// deadline, and the engine's stop, which releases it, is waited for.
+func TestClosingTheBrowserReportsADisposalPastTheDeadline(t *testing.T) {
+	manager, engine := newHeldDisposeManager(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := manager.ClearSiteData(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("clear site data = %v, want the caller's deadline", err)
+	}
+	if got := engine.disposed.Load(); got != 1 {
+		t.Fatalf("%d profiles disposed after the engine stopped, want 1", got)
 	}
 }

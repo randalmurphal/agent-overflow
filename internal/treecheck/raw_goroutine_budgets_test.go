@@ -66,7 +66,6 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/browser/hosted_pane.go":                      1,
 	"internal/browser/hosted_report_lanes.go":              3,
 	"internal/browser/keys.go":                             2,
-	"internal/browser/manager_shutdown.go":                 1,
 	"internal/browser/native_popups.go":                    2,
 	"internal/browser/popup_parked.go":                     2,
 	"internal/browser/restore.go":                          1,
