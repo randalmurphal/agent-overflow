@@ -88,6 +88,8 @@ it.each([false, true])('keeps the focused member painted while collapsing and ch
   view.getByTestId('thread-group-row-expand').click();
   await tick();
   await sampleFocusedRow(view.container, 'alpha', 350);
+  // The collapsed member leaves through an exit transition.
+  await settled(view.container);
   expect(view.getByTestId('thread-group-row').getAttribute('data-expanded')).toBe('false');
   expect(view.getByTestId('thread-group-row-count').textContent?.trim()).toBe('2');
   expect([...getCollapsedGroups()]).toEqual(['group']);
