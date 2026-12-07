@@ -6,6 +6,7 @@ import { toastLostWrite, writeFailure, type LostWriteText } from './lostWrite';
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { prReferenceWire, type PRRef } from '../utils/prReference';
+import { backgroundAction } from '../utils/reportedAction';
 import type { ReviewPRIdentity } from './reviewPRIdentity.svelte';
 import type { ReviewComment, ReviewThread } from '../types/models';
 
@@ -261,7 +262,7 @@ export function createCommentWrites(host: CommentWritesHost): CommentWrites {
     if (seq <= 0) {
       // Nothing to wait for (no pump, or its refresh was not observed):
       // the editor closes now, and a read of the threads brings the answer.
-      onSettled(host.refreshThreads().catch(() => {}));
+      onSettled(backgroundAction('review comment write: threads refresh failed', () => host.refreshThreads()));
       return true;
     }
     if (host.launch() !== launch || peekPRSeq(entity) >= seq) {
