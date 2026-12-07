@@ -7,31 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/workgroup"
 )
-
-// The App's groups whose members start from whatever goroutine does the
-// work: an emit, a send, a queued message's handoff, a subscribe or a
-// provider event, while shutdown, the harness or a test waits on the
-// group. The listing stops compiling when one of them is anything but a
-// workgroup.Group, whose Wait allows that.
-var _ = func(a *App) []*workgroup.Group {
-	return []*workgroup.Group{
-		&a.threadRequestsWG,
-		&a.agentNoticeWork.wg,
-		&a.flushDispatch.wg,
-		&a.flushDispatch.activeStoreWG,
-		&a.flushDispatch.postSendWG,
-		&a.prUpdates.wg,
-		&a.terminalThreads.wg,
-		&a.reviewDiffFiles.pins,
-		&a.browser.applyWG,
-		&a.permissionModeFollowWG,
-		&a.markThreadRead.wg,
-		&a.memoryReports.wg,
-		&a.sendsPending.wg,
-	}
-}
 
 // Once threadRequestsWG is closed, each path that starts request work
 // starts nothing and undoes what it claimed for the start. Only the
