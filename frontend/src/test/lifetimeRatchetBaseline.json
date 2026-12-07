@@ -479,7 +479,6 @@
   "lib/utils/scroll/readerInput.ts|watchReaderScrollInput|listener|host.addEventListener('wheel')",
   "lib/utils/scroll/readerInput.ts|watchReaderScrollInput|listener|host.addEventListener(NAVIGATION_EVENT)",
   "lib/utils/scroll/spring.ts|createSpringChase.beginChaseTelemetry.observer|observer|new PerformanceObserver",
-  "lib/utils/scroll/spring.ts|requestFrame|timer|window.setTimeout(…, 0)",
   "lib/utils/scrollLeaseDuringTransition.ts|leaseDuringSettle|timer|setTimeout(…, 32)",
   "lib/utils/scrollLeaseDuringTransition.ts|leaseDuringSettle|timer|setTimeout(…, transitionMs)",
   "lib/utils/staleBundleReload.ts|installStaleBundleReload|listener|window.addEventListener('vite:preloadError')",

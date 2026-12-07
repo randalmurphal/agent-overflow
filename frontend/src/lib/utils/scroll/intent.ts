@@ -1098,7 +1098,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
   }
 
   function handleVisibilityChange(): void {
-    if (typeof document !== 'undefined' && document.hidden) {
+    if (document.hidden) {
       clearReaderScrollActivity(true);
     }
   }
@@ -1148,13 +1148,9 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     el.addEventListener('touchend', handleTouchEnd, { passive: true });
     el.addEventListener('touchcancel', handleTouchEnd, { passive: true });
     el.addEventListener('dragstart', handleDragStart, { capture: true });
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     detachListeners = () => {
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       el.removeEventListener('dragstart', handleDragStart, { capture: true });
       el.removeEventListener('wheel', handleWheel);
       el.removeEventListener('scroll', handleScroll, { capture: true });

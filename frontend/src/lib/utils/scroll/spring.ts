@@ -80,20 +80,6 @@ export function __resetSpringFrameBatcherForTest(): void {
   );
 }
 
-function requestFrame(callback: FrameRequestCallback): number {
-  return typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function'
-    ? springFrameBatcher.request(callback)
-    : window.setTimeout(() => callback(nowMs()), 0);
-}
-
-function cancelFrame(handle: number): void {
-  if (typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function') {
-    springFrameBatcher.cancel(handle);
-  } else {
-    window.clearTimeout(handle);
-  }
-}
-
 export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   installDocumentResumeTracking();
   const motion = new SpringMotion();
@@ -290,7 +276,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
 
   function cancel(): void {
     if (springFrameHandle !== null) {
-      cancelFrame(springFrameHandle);
+      springFrameBatcher.cancel(springFrameHandle);
       springFrameHandle = null;
     }
     springToken = 0;
@@ -433,7 +419,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             target: Math.round(deps.targetScrollTop()),
           }));
         }
-        springFrameHandle = requestFrame(tick);
+        springFrameHandle = springFrameBatcher.request(tick);
         return;
       }
       selectionPauseTraced = false;
@@ -482,7 +468,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       if (writeRefusalLatched) {
         if (now - lastRefusalRetryAt < SPRING_WRITE_REFUSAL_RETRY_INTERVAL_MS) {
           motion.decay(dtFrames);
-          springFrameHandle = requestFrame(tick);
+          springFrameHandle = springFrameBatcher.request(tick);
           return;
         }
         lastRefusalRetryAt = now;
@@ -515,7 +501,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           const outcome = deps.arrival.writeExact('spring.arrive', target, tickArrivalTol);
           if (outcome.status !== 'applied') {
             motion.reset();
-            springFrameHandle = requestFrame(tick);
+            springFrameHandle = springFrameBatcher.request(tick);
             return;
           }
         }
@@ -577,7 +563,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       }
       if (tickYielded) {
         motion.reset();
-        springFrameHandle = requestFrame(tick);
+        springFrameHandle = springFrameBatcher.request(tick);
         return;
       }
       recordChaseTick(
@@ -608,14 +594,14 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             const arrivalTol = Math.max(ARRIVAL_DISTANCE_PX, scrollReadbackTolerance(grid, exactTarget));
             if (Math.abs(exactTarget - liveCurrent) > arrivalTol) {
               lastTargetChangedAt = now;
-              springFrameHandle = requestFrame(tick);
+              springFrameHandle = springFrameBatcher.request(tick);
               return;
             }
             if (deps.arrival.shouldWriteExact(exactTarget, liveCurrent, arrivalTol)) {
               const outcome = deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
               if (outcome.status !== 'applied') {
                 motion.reset();
-                springFrameHandle = requestFrame(tick);
+                springFrameHandle = springFrameBatcher.request(tick);
                 return;
               }
             }
@@ -632,7 +618,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
             motion.reset();
             if (chaseTelemetry) chaseTelemetry.sentinelTicks += 1;
           }
-          springFrameHandle = requestFrame(tick);
+          springFrameHandle = springFrameBatcher.request(tick);
           return;
         }
         const live = deps.readBottomGeometry
@@ -643,23 +629,23 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
         const arrivalTol = Math.max(ARRIVAL_DISTANCE_PX, scrollReadbackTolerance(grid, exactTarget));
         if (Math.abs(exactTarget - liveCurrent) > arrivalTol) {
           lastTargetChangedAt = now;
-          springFrameHandle = requestFrame(tick);
+          springFrameHandle = springFrameBatcher.request(tick);
           return;
         }
         if (deps.arrival.shouldWriteExact(exactTarget, liveCurrent, arrivalTol)) {
           const outcome = deps.arrival.writeExact('spring.arrive', exactTarget, arrivalTol);
           if (outcome.status !== 'applied') {
             motion.reset();
-            springFrameHandle = requestFrame(tick);
+            springFrameHandle = springFrameBatcher.request(tick);
             return;
           }
         }
         cancel();
         return;
       }
-      springFrameHandle = requestFrame(tick);
+      springFrameHandle = springFrameBatcher.request(tick);
     };
-    springFrameHandle = requestFrame(tick);
+    springFrameHandle = springFrameBatcher.request(tick);
   }
 
   return {
