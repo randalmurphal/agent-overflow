@@ -18,8 +18,14 @@
 // listeners are detached with `removeEventListener` (never an abort signal),
 // so fake timers and the test worker's listener tracking see every resource.
 
-/** `once` would leave a dead cleanup entry; `signal` would detach without `removeEventListener`. */
-export type LifetimeListenOptions = boolean | Omit<AddEventListenerOptions, 'once' | 'signal'>;
+/**
+ * `once` would leave a dead cleanup entry; `signal` would detach without
+ * `removeEventListener`. A one-shot listener releases itself:
+ * `const off = life.listen(target, type, (event) => { off(); ... })`.
+ */
+export type LifetimeListenOptions =
+  | boolean
+  | (Omit<AddEventListenerOptions, 'once' | 'signal'> & { once?: never; signal?: never });
 
 type Release = () => void;
 type Observing = { observe(...args: never[]): void; disconnect(): void };
@@ -29,7 +35,7 @@ export interface Lifetime {
   readonly disposed: boolean;
   /** Live resources still owned; 0 once disposed. */
   readonly size: number;
-  /** Aborted when the lifetime is disposed. Allocated on first read. */
+  /** Aborted once dispose has released every resource. Allocated on first read. */
   readonly signal: AbortSignal;
   /** Runs `cleanup` at dispose, or now if already disposed. The returned release runs it early, at most once. */
   add(cleanup: () => void): Release;
@@ -117,6 +123,7 @@ class LifetimeImpl implements Lifetime {
   }
 
   interval(fn: () => void, ms: number): Release {
+    if (this.#live === null) return NOOP;
     const handle = setInterval(fn, ms);
     return this.add(() => clearInterval(handle));
   }
@@ -143,7 +150,6 @@ class LifetimeImpl implements Lifetime {
     if (live === null) return;
     this.#live = null;
     this.#observed = null;
-    this.#controller?.abort();
     const releases = [...live];
     let errors: unknown[] | null = null;
     for (let i = releases.length - 1; i >= 0; i--) {
@@ -153,6 +159,8 @@ class LifetimeImpl implements Lifetime {
         (errors ??= []).push(err);
       }
     }
+    // After the releases, so an abort handler runs with nothing still attached.
+    this.#controller?.abort();
     if (errors === null) return;
     if (errors.length === 1) throw errors[0];
     throw new AggregateError(errors, 'lifetime dispose failed');

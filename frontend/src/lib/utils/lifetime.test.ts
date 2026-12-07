@@ -69,6 +69,8 @@ describe('createLifetime', () => {
     life.dispose();
     const target = new EventTarget();
     const add = vi.spyOn(target, 'addEventListener');
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
     const fn = vi.fn();
     const observer = fakeObserver();
     const cleanup = vi.fn();
@@ -82,6 +84,8 @@ describe('createLifetime', () => {
     vi.advanceTimersByTime(10);
 
     expect(add).not.toHaveBeenCalled();
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    expect(setIntervalSpy).not.toHaveBeenCalled();
     expect(fn).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     expect(observer.observe).not.toHaveBeenCalled();
@@ -90,6 +94,8 @@ describe('createLifetime', () => {
     expect(kid.disposed).toBe(true);
     expect(life.signal.aborted).toBe(true);
     expect(life.size).toBe(0);
+    setTimeoutSpy.mockRestore();
+    setIntervalSpy.mockRestore();
   });
 
   it('runs every cleanup when some throw, then rethrows', () => {
@@ -119,6 +125,32 @@ describe('createLifetime', () => {
     expect(thrown).toBeInstanceOf(AggregateError);
     expect((thrown as AggregateError).errors.map((err: Error) => err.message)).toEqual(['second', 'first']);
     expect(two.disposed).toBe(true);
+  });
+
+  it('aborts its signal only after releasing everything it owns', () => {
+    const life = createLifetime();
+    const target = new EventTarget();
+    const handler = vi.fn();
+    life.listen(target, 'ping', handler);
+    const kid = life.child();
+    let kidDisposedAtAbort: boolean | null = null;
+    life.signal.addEventListener('abort', () => {
+      target.dispatchEvent(new Event('ping'));
+      kidDisposedAtAbort = kid.disposed;
+    });
+    life.dispose();
+    expect(handler).not.toHaveBeenCalled();
+    expect(kidDisposedAtAbort).toBe(true);
+  });
+
+  it('aborts its signal even when a cleanup throws', () => {
+    const life = createLifetime();
+    const signal = life.signal;
+    life.add(() => {
+      throw new Error('boom');
+    });
+    expect(() => life.dispose()).toThrow('boom');
+    expect(signal.aborted).toBe(true);
   });
 
   it('aborts its signal on dispose and allocates it only when read', () => {
@@ -176,6 +208,13 @@ describe('listen', () => {
     life.listen(target, 'ping', () => {}, { once: true });
     // @ts-expect-error a signal detaches without removeEventListener
     life.listen(target, 'ping', () => {}, { signal: new AbortController().signal });
+    const typed: AddEventListenerOptions = { passive: true };
+    // @ts-expect-error an options variable may carry once
+    life.listen(target, 'ping', () => {}, typed);
+    const inferred = { passive: true, once: true };
+    // @ts-expect-error an inferred object carrying once is rejected too
+    life.listen(target, 'ping', () => {}, inferred);
+    life.listen(target, 'ping', () => {}, { passive: true, capture: true });
     life.dispose();
   });
 
