@@ -43,37 +43,35 @@ func (f *testChildAndCompactionFlavor) DetectCompaction(_ context.Context, _ str
 	return bestIdx, best
 }
 
-func newUnitSession(flavor Flavor, collect *[]provider.ProviderEvent, mu *sync.Mutex) *Session {
+// newUnitSession builds a Session on a Conn without a subprocess, for tests
+// that drive its handlers directly. Its workers are joined when the test
+// ends.
+func newUnitSession(t *testing.T, flavor Flavor, collect *[]provider.ProviderEvent, mu *sync.Mutex) *Session {
+	t.Helper()
 	if flavor == nil {
 		flavor = DefaultFlavor{Kind: provider.Agy}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	return &Session{
-		threadID:             "t-unit",
-		sessionID:            "11111111-1111-4111-8111-111111111111",
-		flavor:               flavor,
-		startedTools:         make(map[string]NormalizedToolStart),
-		childStartedTools:    make(map[string]NormalizedToolStart),
-		childLaunchByConvID:  make(map[string]string),
-		trackedSubagents:     make(map[string]SubagentLaunchContext),
-		pendingPerms:         make(map[string]pendingPermission),
-		pendingToolQuestions: make(map[string]pendingToolQuestion),
-		lastCompactionIdx:    -1,
-		sessionCtx:           ctx,
-		sessionCancel:        cancel,
-		onEvent: func(ev provider.ProviderEvent) {
-			mu.Lock()
-			*collect = append(*collect, ev)
-			mu.Unlock()
-		},
-	}
+	s := newTestConn(t, nil).newSession("t-unit", flavor, func(ev provider.ProviderEvent) {
+		mu.Lock()
+		*collect = append(*collect, ev)
+		mu.Unlock()
+	}, nil)
+	s.sessionID = "11111111-1111-4111-8111-111111111111"
+	t.Cleanup(func() {
+		s.closing.Store(true)
+		s.sessionCancel()
+		s.prompts.Close()
+		s.subagentWatchers.Close()
+		s.bgCmdWatchers.Close()
+	})
+	return s
 }
 
 func TestACPContentBlockStopSeparatesConsecutiveModelTurns(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 
@@ -118,7 +116,7 @@ func TestACPChildToolCallRoutingAndDrop(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(flavor, &events, &mu)
+	s := newUnitSession(t, flavor, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 
@@ -183,7 +181,7 @@ func TestACPCompactionEmitsBoundaryBeforeTokenUsageOnContextDrop(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(flavor, &events, &mu)
+	s := newUnitSession(t, flavor, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 
@@ -220,7 +218,7 @@ func TestACPSteerReturnsErrNoActiveTurnWhenIdle(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	err := s.Steer(context.Background(), "follow up", provider.SendOptions{})
 	if !errors.Is(err, ErrNoActiveTurn) {
 		t.Fatalf("Steer when idle err = %v, want ErrNoActiveTurn", err)
@@ -231,7 +229,7 @@ func TestACPFinishPromptNeverConfirmsCancelledOrClosing(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 	s.inFlightPrompts = 1
@@ -252,7 +250,7 @@ func TestACPFinishPromptAsyncRPCErrorIncludesFailedProviderItemID(t *testing.T) 
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 	s.inFlightPrompts = 1
@@ -280,7 +278,7 @@ func TestACPSpontaneousWakeDoesNotCloseWhileToolActive(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.turnOpen = true
 	s.spontaneousTurnOpen = true
 	s.activeTurnID = "wake-1"
@@ -357,7 +355,7 @@ func TestACPOnResponseMultiSteerArmsNextConfirmAndSkipsCancelled(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 
@@ -414,7 +412,7 @@ func TestACPInterruptWaitsForAfterPromptAndTurnComplete(t *testing.T) {
 		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
 		delay:         60 * time.Millisecond,
 	}
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-1"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -451,7 +449,7 @@ func TestACPSteerFlushesPromptOneBeforeConfirmingPromptTwo(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 
@@ -495,7 +493,7 @@ func TestACPPermissionCancelEmitsCommandCancelledForUnconfirmedSteer(t *testing.
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.sessionID = "sess-1"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -524,7 +522,7 @@ func TestACPSpontaneousWakeClosesWithBackgroundToolOpen(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.sessionID = "sess-1"
 	s.turnOpen = true
 	s.spontaneousTurnOpen = true
@@ -559,7 +557,7 @@ func TestACPAPIErrorEmitsAPIErrorEnumAndExpectTurnComplete(t *testing.T) {
 			},
 		},
 	}
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-1"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -587,7 +585,7 @@ func TestACPChildInteractionQuestionNotAutoApprovedAndCarriesParentID(t *testing
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(nil, &events, &mu)
+	s := newUnitSession(t, nil, &events, &mu)
 	s.sessionID = "4d5f2b49-97b2-49e7-a214-7aff00575443"
 	s.permissionPolicy = PolicyAutoAllowNonQuestion
 	childUUID := "8d1d87ec-d2f0-472e-8626-2c83eefc2bc1"
@@ -639,7 +637,7 @@ func TestACPCompactionEmitsBeforePostCompactionTextOnColdResume(t *testing.T) {
 		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
 		checkpointIdx: 12,
 	}
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-cold"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -733,7 +731,7 @@ func TestACPBackgroundCommandEmitsTerminalSiblingInsteadOfInPlaceComplete(t *tes
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(&bgCommandStubFlavor{DefaultFlavor: DefaultFlavor{Kind: provider.Agy}}, &events, &mu)
+	s := newUnitSession(t, &bgCommandStubFlavor{DefaultFlavor: DefaultFlavor{Kind: provider.Agy}}, &events, &mu)
 	s.sessionID = "sess-1"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -784,7 +782,7 @@ func TestACPNestedSubagentRoutesGrandchildToChildLaunch(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = parentID
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -874,17 +872,10 @@ func TestACPConcurrentRunCommandsPromoteOnlyTimedOutCommand(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-concurrent"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
-	s.pendingBgCommands = make(map[string]pendingBackgroundCommand)
-	s.bgCmdWakeCh = make(chan struct{}, 1)
-	defer func() {
-		s.closing.Store(true)
-		s.sessionCancel()
-		s.bgCmdWG.Wait()
-	}()
 
 	// Launch two concurrent commands: cmd-fast finishes inline, cmd-slow backgrounds after 50ms.
 	s.handleToolCallStart(&ToolCallUpdate{
@@ -990,17 +981,10 @@ func TestACPBgCmdWatcherSkipsPendingApprovalAndCatchesNearTimeoutCompletion(t *t
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-gate"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
-	s.pendingBgCommands = make(map[string]pendingBackgroundCommand)
-	s.bgCmdWakeCh = make(chan struct{}, 1)
-	defer func() {
-		s.closing.Store(true)
-		s.sessionCancel()
-		s.bgCmdWG.Wait()
-	}()
 
 	// Block cmd-gated on a pending approval before starting it so the watcher
 	// must skip lookups even after its short timeout expires.
@@ -1143,7 +1127,7 @@ func TestACPTodoToolSuppressedAndRoutedToEventTodoUpdate(t *testing.T) {
 	fl := todoTestFlavor{DefaultFlavor: DefaultFlavor{Kind: provider.Agy}}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 
@@ -1314,15 +1298,8 @@ func TestACPNonCommandAsyncToolsPromoteToBackgroundAndCloseSpontaneousWake(t *te
 		}
 		var mu sync.Mutex
 		var events []provider.ProviderEvent
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-sched"
-		s.pendingBgCommands = make(map[string]pendingBackgroundCommand)
-		s.bgCmdWakeCh = make(chan struct{}, 1)
-		defer func() {
-			s.closing.Store(true)
-			s.sessionCancel()
-			s.bgCmdWG.Wait()
-		}()
 
 		// Fast synchronous read_file finishes well under 250ms -> zero DB lookups, inline completion.
 		s.handleUpdate(SessionUpdate{
@@ -1429,15 +1406,8 @@ func TestACPNonCommandAsyncToolsPromoteToBackgroundAndCloseSpontaneousWake(t *te
 		}
 		var mu sync.Mutex
 		var events []provider.ProviderEvent
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-future-async"
-		s.pendingBgCommands = make(map[string]pendingBackgroundCommand)
-		s.bgCmdWakeCh = make(chan struct{}, 1)
-		defer func() {
-			s.closing.Store(true)
-			s.sessionCancel()
-			s.bgCmdWG.Wait()
-		}()
 
 		s.handleUpdate(SessionUpdate{
 			SessionUpdate: "tool_call",
@@ -1506,15 +1476,8 @@ func TestACPNonCommandAsyncToolsPromoteToBackgroundAndCloseSpontaneousWake(t *te
 		}
 		var mu sync.Mutex
 		var events []provider.ProviderEvent
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-mixed-wake"
-		s.pendingBgCommands = make(map[string]pendingBackgroundCommand)
-		s.bgCmdWakeCh = make(chan struct{}, 1)
-		defer func() {
-			s.closing.Store(true)
-			s.sessionCancel()
-			s.bgCmdWG.Wait()
-		}()
 
 		s.handleUpdate(SessionUpdate{
 			SessionUpdate: "tool_call",
@@ -1592,7 +1555,7 @@ func TestACPPreWriteCancelledSessionNewDoesNotLeakPendingSessionOpen(t *testing.
 func TestACPMarkClosingCancelsSessionCtxToUnblockQuestionActionMu(t *testing.T) {
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(&DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+	s := newUnitSession(t, &DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 
 	select {
 	case <-s.sessionCtx.Done():
@@ -1619,7 +1582,7 @@ func TestACPMarkClosingCancelsSessionCtxToUnblockQuestionActionMu(t *testing.T) 
 func TestACPPreCanceledSendAndInterruptDoNotBlockOnQuestionActionMu(t *testing.T) {
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(&DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+	s := newUnitSession(t, &DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 	s.sessionID = "sess-qmu"
 
 	s.questionActionMu.Lock()
@@ -1751,7 +1714,7 @@ func TestACPDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 	conn.requestTimeout = time.Second
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(&DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+	s := newUnitSession(t, &DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 	s.conn = conn
 	s.sessionID = "sess-full-pipe-perm"
 
@@ -2093,17 +2056,12 @@ func TestACPSendMessageResumesIdleSubagentAsCarrierAndCollectsWakeUsage(t *testi
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-parent"
 	s.model = "gemini-4-neon"
 	s.turnOpen = true
 	s.spontaneousTurnOpen = true
 	s.activeTurnID = "acp-wake-1"
-	defer func() {
-		s.closing.Store(true)
-		s.sessionCancel()
-		s.subagentWG.Wait()
-	}()
 
 	s.handleToolCallStart(&ToolCallUpdate{
 		ToolCallID: "call_send_2",
@@ -2190,7 +2148,7 @@ func TestACPSendMessageToRunningSubagentStaysOrdinaryRow(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-parent"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -2255,7 +2213,7 @@ func TestACPFinishPromptScrubsAndReleasesOrphanedResumeHandles(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-parent"
 	s.turnOpen = true
 	s.inFlightPrompts = 1

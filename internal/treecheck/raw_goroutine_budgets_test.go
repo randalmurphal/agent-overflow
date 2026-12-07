@@ -122,7 +122,6 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/procutil/drain_unix.go":                      2,
 	"internal/procutil/group_run.go":                       3,
 	"internal/provider/acp/conn.go":                        1,
-	"internal/provider/acp/session.go":                     7,
 	"internal/provider/agy/catalog.go":                     1,
 	"internal/provider/agy/login.go":                       2,
 	"internal/provider/agy/usage.go":                       3,
