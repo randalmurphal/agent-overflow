@@ -174,9 +174,10 @@ export function installFrontendErrorCapture(): void {
  * console line is then the only surviving evidence.
  *
  * Current callers: the transport's outage/staleness summaries
- * (`transport/wsClient.ts`, injected as its diagnostics sink) and the
- * unbounded-loop guards — `utils/subagentGrouping.ts`,
- * `utils/sidebarTreeView.ts`, `utils/reentrantTrampoline.ts`,
+ * (`transport/wsClient.ts`, injected as its diagnostics sink),
+ * `utils/reportedAction.ts#backgroundAction`, and the unbounded-loop
+ * guards — `utils/subagentGrouping.ts`, `utils/sidebarTreeView.ts`,
+ * `utils/reentrantTrampoline.ts`,
  * `components/chat/timelineQuietWork.ts`, and
  * `stores/threadActivityRuns.svelte.ts`.
  */
