@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import lifetimeBaseline from '../../../test/lifetimeRatchetBaseline.json';
 
 const scrollSources = import.meta.glob<string>('./*.ts', {
   query: '?raw',
@@ -140,8 +141,15 @@ describe('scroll architecture static contracts', () => {
     // landing band is a per-gesture tolerance chosen outside it.
     expect(functionBody(intentCode, 'recordRecentDownIntent')).not.toMatch(/\bAUTO_FOLLOW_BOTTOM_EPSILON_PX\b/);
     expect(functionBody(intentCode, 'recordRecentDownIntent')).toMatch(/bottomClampTolerancePx\(\)/);
-    // Scroll events classify synchronously: no deferred check.
-    expect(functionBody(intentCode, 'handleScroll')).not.toMatch(/\bsetTimeout\b|\bqueueMicrotask\b|\brequestAnimationFrame\b/);
+    // Scroll events classify synchronously: no deferred check, raw or
+    // through a lifetime's timer.
+    expect(functionBody(intentCode, 'handleScroll')).not.toMatch(/\bsetTimeout\b|\bqueueMicrotask\b|\brequestAnimationFrame\b|\.(?:timeout|interval)\s*\(/);
+  });
+
+  it('owns every scroll listener, timer and observer through a lifetime', () => {
+    // lifetimeRatchet.test.ts fails a new unowned site; this keeps one from
+    // being exempted again by adding its key to the baseline.
+    expect(lifetimeBaseline.filter((key) => key.startsWith('lib/utils/scroll/'))).toEqual([]);
   });
 
   it('keeps grid calibration and spring motion bound to writeCalibratedScrollTop and off scrollBy/writeShift', () => {
