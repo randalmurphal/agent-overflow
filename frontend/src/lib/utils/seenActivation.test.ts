@@ -84,6 +84,18 @@ describe('seenActivation', () => {
     expect(runs).toEqual(['after']);
   });
 
+  it('does not let an earlier release retire a newer press', () => {
+    const { node, runs, set } = setup();
+    press(node);
+    release();
+    set('second');
+    press(node);
+    set('third');
+    vi.advanceTimersByTime(0);
+    click(node);
+    expect(runs).toEqual(['second']);
+  });
+
   it('retires on pointercancel and on blur', () => {
     const { node, runs, set } = setup();
     press(node);
@@ -207,6 +219,19 @@ describe('delegatedSeenActivation', () => {
     vi.advanceTimersByTime(0);
     click(a);
     expect(runs).toEqual(['focus', 'released']);
+  });
+
+  it('does not let an earlier release retire a newer press on a control', () => {
+    const { control, runs, set } = setupDelegated();
+    const a = control('a');
+    press(a);
+    release();
+    set(a, 'a2');
+    press(a);
+    set(a, 'a3');
+    vi.advanceTimersByTime(0);
+    click(a);
+    expect(runs).toEqual(['a2']);
   });
 
   it('leaves no window listener once an activation ends', () => {

@@ -51,6 +51,7 @@ describe('lifetime source scan', () => {
       life.timeout(tick, 1);
       life.listen(window, 'resize', refit);
       life.observe(new ResizeObserver(refit), el);
+      signal.addEventListener('abort', onAbort, { once: true });
       const t = nowMs();
     `)).toEqual([]);
   });

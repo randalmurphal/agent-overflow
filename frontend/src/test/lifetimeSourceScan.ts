@@ -32,6 +32,9 @@ export const SITE_POINTERS: Record<SiteKind, string> = {
 const OWNERS: Record<string, SiteKind[]> = {
   'lib/utils/lifetime.ts': ['timer', 'listener', 'observer'],
   'lib/utils/clock.ts': ['clock'],
+  'lib/utils/debounce.ts': ['timer'],
+  'lib/utils/refreshScheduler.ts': ['timer'],
+  'lib/stores/minuteClock.svelte.ts': ['timer', 'listener'],
 };
 
 const MENTIONS = /setTimeout|setInterval|addEventListener|Observer|performance/;
@@ -90,6 +93,7 @@ function classify(node: ts.Node): { kind: SiteKind; signature: string } | null {
     if (ts.isPropertyAccessExpression(callee)) {
       if (callee.name.text === 'addEventListener') {
         const type = node.arguments[0];
+        if (type && ts.isStringLiteralLike(type) && type.text === 'abort') return null;
         return { kind: 'listener', signature: `${text(callee.expression)}.addEventListener(${type ? text(type) : ''})` };
       }
       if (callee.name.text === 'now' && globalName(callee.expression) === 'performance') {
