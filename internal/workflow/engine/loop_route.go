@@ -67,12 +67,12 @@ func (e *Engine) applyLoopRoute(item *runtimeItem, decision def.RouteDecision, s
 	if decision.Session != def.SessionContinue {
 		return
 	}
-	if target, found := findPhase(item.workflow, decision.Target); !found || !consumesPriorSession(target) {
-		// A `shape: call` target runs no turn of its own, so there is no session
-		// for it to continue and nothing in its entry would consume the id. The
-		// declaration is refused statically, but a frozen snapshot is decoded and
-		// never re-validated, so it is refused HERE too — before the field is set,
-		// because an id nothing consumes is an id the phase after the call would.
+	if target, found := findPhase(item.workflow, decision.Target); !found || !target.RunsOwnSession() {
+		// A tool, call, or fan-out target runs no session of its own to continue.
+		// The declaration is refused statically by the same predicate, but a
+		// frozen snapshot is decoded and never re-validated, so it is refused HERE
+		// too, before the field is set: an id nothing consumes is an id the phase
+		// after the target would.
 		e.logEvent(LogEvent{
 			Event: LogEventLoopSession, ItemID: item.item.ID, ProjectID: item.item.ProjectID,
 			PhaseID: decision.Target,

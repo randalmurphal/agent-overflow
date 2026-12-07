@@ -121,11 +121,8 @@ func buildGraph(workflow Workflow, phaseIndex map[string]int, findings *[]Findin
 // Refused rather than ignored, because a knob that silently does nothing is one
 // the author only discovers by watching a run behave as though it were absent.
 //
-// Both additionally require a target that runs ONE session of its own: a
-// `driver: tool` phase runs a command, a `shape: call` phase delegates to a
-// child workflow, and a `shape: fan-out` phase runs no turn at all — its units
-// and its join each hold their own session and their own prompt. Neither knob
-// has anything to name in those cases.
+// Both additionally require a target that runs ONE session of its own
+// (Phase.RunsOwnSession); describeSessionlessPhase names which shape it is not.
 func loopRouteKnobFindings(workflow Workflow, phaseIndex map[string]int, route Route, element string) []Finding {
 	var findings []Finding
 	if route.Loop == "" {
@@ -139,38 +136,43 @@ func loopRouteKnobFindings(workflow Workflow, phaseIndex map[string]int, route R
 		}
 		return findings
 	}
-	if route.Session != "" && route.Session != SessionFresh && route.Session != SessionContinue {
-		findings = append(findings, finding("gate.session", element,
-			fmt.Sprintf("session must be %q or %q", SessionFresh, SessionContinue)))
-	}
-	if route.Session != SessionContinue && route.Prompt == "" {
-		return findings
-	}
-	index, ok := phaseIndex[route.Loop]
-	if !ok {
-		// The target does not exist; `gate.target` already says so, and blaming a
-		// knob for it would report one mistake twice.
-		return findings
-	}
-	target := workflow.Phases[index]
-	if phaseRunsOwnSession(target) {
-		return findings
-	}
-	if route.Session == SessionContinue {
-		findings = append(findings, finding("gate.session", element,
-			fmt.Sprintf("session: continue needs a loop target that runs one session of its own; phase %q %s", target.ID, describeSessionlessPhase(target))))
-	}
-	if route.Prompt != "" {
+	findings = append(findings, loopSessionFindings(workflow, phaseIndex, route.Loop, route.Session, element)...)
+	if target, ok := sessionlessTarget(workflow, phaseIndex, route.Loop); ok && route.Prompt != "" {
 		findings = append(findings, finding("gate.prompt", element,
 			fmt.Sprintf("prompt overrides the body of the phase this loop re-enters, and phase %q %s", target.ID, describeSessionlessPhase(target))))
 	}
 	return findings
 }
 
-// phaseRunsOwnSession reports whether one phase attempt is one agent turn on one
-// provider session — the shape both loop-route knobs address.
-func phaseRunsOwnSession(phase Phase) bool {
-	return !phase.IsCall() && phase.EffectiveShape() == ShapeSingle && phase.Driver == DriverAgent
+// loopSessionFindings checks one loop edge's `session:` mode: a closed
+// vocabulary, and `continue` only into a target that runs one session of its
+// own.
+func loopSessionFindings(workflow Workflow, phaseIndex map[string]int, loop string, session RouteSession, element string) []Finding {
+	switch session {
+	case "", SessionFresh:
+		return nil
+	case SessionContinue:
+	default:
+		return []Finding{finding("gate.session", element,
+			fmt.Sprintf("session must be %q or %q", SessionFresh, SessionContinue))}
+	}
+	target, ok := sessionlessTarget(workflow, phaseIndex, loop)
+	if !ok {
+		return nil
+	}
+	return []Finding{finding("gate.session", element,
+		fmt.Sprintf("session: continue needs a loop target that runs one session of its own; phase %q %s", target.ID, describeSessionlessPhase(target)))}
+}
+
+// sessionlessTarget resolves a loop target that runs no session of its own. A
+// target that does not exist reports false: `gate.target` already says so, and
+// blaming a knob for it would report one mistake twice.
+func sessionlessTarget(workflow Workflow, phaseIndex map[string]int, loop string) (Phase, bool) {
+	index, ok := phaseIndex[loop]
+	if !ok || workflow.Phases[index].RunsOwnSession() {
+		return Phase{}, false
+	}
+	return workflow.Phases[index], true
 }
 
 // describeSessionlessPhase completes the sentence "phase %q …" for a target

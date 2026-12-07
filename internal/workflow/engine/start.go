@@ -171,11 +171,6 @@ func entryPromptRoute(item *runtimeItem, entry phaseEntry, phaseID string) *Prom
 	return consumePromptRoute(item.workflow, item.nextPromptRoute, phaseID)
 }
 
-// consumesPriorSession reports whether entering this phase can hand a prior
-// provider session to something that starts a turn on it. Only a call phase
-// cannot: it starts a child run and rests.
-func consumesPriorSession(phase def.Phase) bool { return !phase.IsCall() }
-
 // enterPhase records the next phase attempt and starts it as soon as the
 // global pause is clear and its resources are free. A held phase leaves the
 // item running and waiting, never parked.
@@ -235,12 +230,12 @@ func (e *Engine) enterPhase(item *runtimeItem, entry phaseEntry) error {
 	// only when the armed route's loop target is the phase being entered.
 	item.promptRoute = entryPromptRoute(item, entry, phase.ID)
 	item.nextPromptRoute = nil
-	if !consumesPriorSession(phase) {
-		// A call phase runs no turn of its own: it starts a child run and rests.
-		// Nothing in this attempt will ever hand a prior session to a runner, so
-		// an id still set here would be consumed by whatever phase starts NEXT.
-		// Every other shape consumes it at its own start — `startRunner` for a
-		// single-shape phase, the join for a fan-out.
+	if !phase.RunsOwnSession() {
+		// Only a single-shape agent phase hands a prior session to a turn through
+		// this entry. A call phase starts a child run and rests, a tool phase runs
+		// a command, and a fan-out's join is continued by `continueFanOutJoin`,
+		// never through here. An id still set would be consumed by whatever phase
+		// starts NEXT.
 		item.priorThreadID = ""
 	}
 	attempt := nextAttempt(priorPhases, phase.ID)
@@ -528,8 +523,7 @@ func (e *Engine) finishUnitStart(item *runtimeItem, command runnerStartCommand) 
 		// send actually dispatches settles both through `AckFeedbackRendered`.
 		return nil
 	}
-	if errors.Is(command.err, ErrProviderContextUnavailable) && unit.kind == UnitJoin &&
-		(item.entry == entryContinuation || (item.entry == entryFresh && item.priorThreadID != "")) {
+	if errors.Is(command.err, ErrProviderContextUnavailable) && unit.kind == UnitJoin && item.entry == entryContinuation {
 		if item.takeoverFinalize {
 			return e.parkUnavailableTakeover(item, command.err)
 		}
@@ -542,20 +536,13 @@ func (e *Engine) restartJoinWithoutProviderContext(item *runtimeItem, join *unit
 	if err := e.releaseUnitResources(item, join); err != nil {
 		return errors.Join(e.parkStartFailure(item, errors.Join(cause, err)), cause, err)
 	}
-	feedback := join.feedback
-	message := "reconstructing the fan-out join because its provider context is unavailable"
-	if item.entry == entryContinuation {
-		feedback = continuationUnavailableFeedback(feedback)
-	} else {
-		feedback = appendFeedbackNote(feedback, loopContinuationNote)
-		message = "reconstructing the warm fan-out join because its provider context is unavailable"
-	}
+	feedback := continuationUnavailableFeedback(join.feedback)
 	if err := e.reopenUnit(item, join, feedback); err != nil {
 		return errors.Join(e.parkStartFailure(item, errors.Join(cause, err)), cause, err)
 	}
 	item.priorThreadID = ""
 	item.entry = entryRestart
-	e.noteResume(item, message)
+	e.noteResume(item, "reconstructing the fan-out join because its provider context is unavailable")
 	return errors.Join(e.startWaiting(), e.advanceFanOut(item))
 }
 

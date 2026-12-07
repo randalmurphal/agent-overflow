@@ -126,6 +126,16 @@ func (p Phase) EffectiveShape() Shape {
 	return p.Shape
 }
 
+// RunsOwnSession reports whether one attempt of this phase is one agent turn on
+// one provider session: the only shape a loop re-entry can continue warm or
+// give a route-level prompt override. A tool phase runs a command, a call phase
+// delegates to a child run, and a fan-out's units and join each hold their own
+// session. Validation and the engine both ask this predicate so a frozen
+// snapshot the validator never saw is held to the same rule.
+func (p Phase) RunsOwnSession() bool {
+	return !p.IsCall() && p.EffectiveShape() == ShapeSingle && p.Driver == DriverAgent
+}
+
 // DynamicFanOut reports whether the phase stamps its units from one template
 // over an array variable instead of declaring them statically. Any of the three
 // dynamic fields counts, so a half-authored dynamic form is validated as a
@@ -310,16 +320,19 @@ const (
 	SessionContinue RouteSession = "continue"
 )
 
-// EffectiveSession resolves a route's declared session mode, defaulting to
-// SessionFresh. Every consumer goes through it, so an unset field and an
-// explicit `fresh` can never be read differently — and a frozen snapshot that
-// predates the field resolves to the behaviour it actually ran under.
-func (r Route) EffectiveSession() RouteSession {
-	if r.Session == SessionContinue {
+// Effective resolves a declared session mode, defaulting to SessionFresh.
+// Every consumer goes through it, so an unset field and an explicit `fresh`
+// can never be read differently, and a frozen snapshot that predates the field
+// resolves to the behaviour it actually ran under.
+func (s RouteSession) Effective() RouteSession {
+	if s == SessionContinue {
 		return SessionContinue
 	}
 	return SessionFresh
 }
+
+// EffectiveSession is the route's `session:` resolved by RouteSession.Effective.
+func (r Route) EffectiveSession() RouteSession { return r.Session.Effective() }
 
 type HumanRoute struct {
 	Approve string      `yaml:"approve" json:"approve"`
