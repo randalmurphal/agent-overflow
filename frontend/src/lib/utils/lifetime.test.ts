@@ -257,6 +257,8 @@ describe('listen on a socket', () => {
     expect(socket.listeners.size).toBe(2);
     life.dispose();
     expect(socket.listeners.size).toBe(0);
+    // @ts-expect-error a socket emits no keydown
+    life.listen(socket, 'keydown', () => {});
   });
 });
 

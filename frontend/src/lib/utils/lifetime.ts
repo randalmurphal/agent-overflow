@@ -53,7 +53,7 @@ export interface Lifetime {
   listen<K extends keyof VisualViewportEventMap>(target: VisualViewport | null | undefined, type: K, handler: Handler<VisualViewport, VisualViewportEventMap[K]>, options?: LifetimeListenOptions): Release;
   listen<K extends keyof MediaQueryListEventMap>(target: MediaQueryList | null | undefined, type: K, handler: Handler<MediaQueryList, MediaQueryListEventMap[K]>, options?: LifetimeListenOptions): Release;
   listen<K extends keyof WebSocketEventMap>(target: WebSocketEventTarget | null | undefined, type: K, handler: (event: WebSocketEventMap[K]) => void): Release;
-  listen(target: ListenTarget | null | undefined, type: string, handler: EventListenerOrEventListenerObject, options?: LifetimeListenOptions): Release;
+  listen(target: EventTarget | null | undefined, type: string, handler: EventListenerOrEventListenerObject, options?: LifetimeListenOptions): Release;
   /** Runs `fn` once after `ms` unless released or disposed first. */
   timeout(fn: () => void, ms: number): Release;
   /** Runs `fn` every `ms` until released or disposed. */
