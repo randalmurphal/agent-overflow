@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   clearThreadSelection,
   getSelectedThreadIds,
@@ -10,10 +10,6 @@ import {
 } from './threadFilter.svelte';
 
 describe('threadFilter store', () => {
-  beforeEach(() => {
-    setThreadFilterQuery('');
-    clearThreadSelection();
-  });
 
   it('stores and returns query', () => {
     setThreadFilterQuery('AUTH');
@@ -47,5 +43,19 @@ describe('threadFilter store', () => {
     expect(getSelectedThreadIds().has('keep-me')).toBe(true);
     setThreadFilterQuery('');
     expect(getSelectedThreadIds().has('keep-me')).toBe(true);
+  });
+});
+
+// The tests run in order: the second sees what the first left. The store
+// resets itself between tests; no test clears it.
+describe('threadFilter between tests', () => {
+  it('a test leaves a query and a selection', () => {
+    setThreadFilterQuery('left behind');
+    setThreadSelection(['a']);
+  });
+
+  it('the next test starts with neither', () => {
+    expect(getThreadFilterQuery()).toBe('');
+    expect(getSelectedThreadIds().size).toBe(0);
   });
 });

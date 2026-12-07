@@ -104,7 +104,6 @@ import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import {
   getUsageRefreshVersion,
   onThreadUsageRefresh,
-  resetUsageRefreshForTest,
 } from './usageRefresh.svelte';
 import {
   attachMcpServers,
@@ -793,7 +792,6 @@ describe('transport gap — targeted surface recovery', () => {
     resetConversationTransfersForTest();
     resetDiffReviewCommentsForTest();
     resetProposedPlanCacheForTests();
-    resetUsageRefreshForTest();
     __resetMcpServersStoreForTest();
     __resetRemoteJobsForTest();
     resetSubagentProgressForTest();

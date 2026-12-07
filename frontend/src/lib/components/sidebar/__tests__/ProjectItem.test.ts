@@ -64,7 +64,6 @@ function thread(id: string, overrides: Partial<Thread> = {}): Thread {
 
 describe('<ProjectItem>', () => {
   beforeEach(() => {
-    setThreadFilterQuery('');
     setBindingMock('SwitchThread', async (threadId: string) => thread(threadId));
     setBindingMock('ListRecentTurns', async () => []);
   });

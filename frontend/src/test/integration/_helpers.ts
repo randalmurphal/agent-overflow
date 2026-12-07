@@ -15,10 +15,6 @@ import { resetKeybindingsStore } from '../../lib/stores/keybindings.svelte';
 import { resetPanesForTest } from '../../lib/stores/panes.svelte';
 import { resetPaneLayoutForTest } from '../../lib/stores/paneLayout.svelte';
 import { resetPaneLayoutPersistenceForTest } from '../../lib/stores/paneLayoutPersistence';
-import {
-  clearThreadSelection,
-  setThreadFilterQuery,
-} from '../../lib/stores/threadFilter.svelte';
 import { setBindingMock } from '../mocks/bindings-app';
 import type { Project, ProjectWithCounts, Thread } from '../../lib/types/models';
 import type { GitStatus } from '../../lib/types/git';
@@ -70,8 +66,6 @@ export function resetAppState(): void {
   resetPanesForTest();
   resetPaneLayoutForTest();
   resetPaneLayoutPersistenceForTest();
-  setThreadFilterQuery('');
-  clearThreadSelection();
   // Reset the projects-first sidebar state so tests that expect a clean
   // project list / collapsed chevrons don't inherit from a prior case.
   resetProjectsForTest();

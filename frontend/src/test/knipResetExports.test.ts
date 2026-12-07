@@ -46,4 +46,14 @@ describe('dropCalledByName', () => {
     expect(Object.keys(options.issues.exports[file])).toEqual(['resetTransportStatusForTest']);
     expect(options.counters.exports).toBe(1);
   });
+
+  it('keeps reporting an exported store nothing imports', async () => {
+    const options = await dropCalledByName(findings(['store', 'resetLocalForTest']), ROOT, async () => [
+      "import { createStore } from '../utils/store.svelte';",
+      'export const store = createStore();',
+      'export function resetLocalForTest(): void {}',
+    ].join('\n'));
+    expect(Object.keys(options.issues.exports[FILE])).toEqual(['store']);
+    expect(options.counters.exports).toBe(1);
+  });
 });

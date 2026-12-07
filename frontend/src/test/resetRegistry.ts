@@ -20,7 +20,10 @@ import { FIRST, POSTURE, RESET_REGISTRY_KEY, STORAGE, type Exports, type Step } 
 // A module instance, held weakly: through its exported functions, which
 // stay reachable while anything references the instance. An instance
 // something still references is reset after every test; one nothing
-// references is dropped once it is collected.
+// references is dropped once it is collected. A store's reset is not
+// exported, so the module's own exports (its owners) keep it alive: each
+// owner maps to the registered functions in a WeakMap, which holds them
+// only while the owner lives.
 type Loaded = {
   readonly key: string;
   readonly exports: ReadonlyMap<string, WeakRef<WeakKey>>;
@@ -48,7 +51,8 @@ function weakly(exports: Exports): Map<string, WeakRef<WeakKey>> {
 }
 
 export type ResetRegistry = {
-  loaded(key: string, exports: Exports, auto: readonly string[]): void;
+  /** `owners`: values the module exports, which keep `exports` alive. */
+  loaded(key: string, exports: Exports, auto: readonly string[], owners?: readonly unknown[]): void;
   /** A source module with nothing to register finished loading. */
   settled(): void;
   /** Keys of the modules this file loaded, in load order. */
@@ -107,6 +111,7 @@ function install(): ResetRegistry {
   let during = 'while the test file loaded';
   let file = 'its test file';
   const unanswered = unansweredCalls();
+  const owned = new WeakMap<WeakKey, Exports>();
 
   function takeUnanswered(): string[] {
     return unanswered.splice(0).map(({ binding, during: at }) => `${binding}, ${at}`);
@@ -190,7 +195,10 @@ function install(): ResetRegistry {
   });
 
   return {
-    loaded(key, exports, auto) {
+    loaded(key, exports, auto, owners = []) {
+      for (const owner of owners) {
+        if ((typeof owner === 'object' && owner !== null) || typeof owner === 'function') owned.set(owner, exports);
+      }
       const loaded = { key, exports: weakly(exports), auto };
       modules.push(loaded);
       for (const step of POSTURE) if (step.module === key) pending.push({ loaded, step });

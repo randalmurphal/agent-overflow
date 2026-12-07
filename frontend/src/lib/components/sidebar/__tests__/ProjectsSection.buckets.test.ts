@@ -12,7 +12,6 @@ import { updateThreadTitle } from '../../../stores/threads.svelte';
 import { listCatalogTreesForTest, loadSidebarCatalogs } from '../../../stores/sidebarCatalogs';
 
 import { resetPaneLayoutForTest } from '../../../stores/paneLayout.svelte';
-import { setThreadFilterQuery } from '../../../stores/threadFilter.svelte';
 import { buildSidebarThreadTree } from '../../../utils/sidebarTree';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
 import type { Project, Thread } from '../../../types/models';
@@ -33,7 +32,6 @@ const thread = (id: string, projectId: string): Thread => ({
 beforeEach(async () => {
   applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
   resetPaneLayoutForTest();
-  setThreadFilterQuery('');
   setBindingMock('ListProjects', async () => [
     { project: project('alpha'), threadCount: 2 },
     { project: project('beta'), threadCount: 2 },

@@ -5,6 +5,7 @@ import App from '../../App.svelte';
 // the mount rather than for a first import transforming the surface's
 // component graph, which is load-dependent.
 import '../../lib/components/settings/SettingsOverlay.svelte';
+import '../../lib/components/settings/ClaudeSettings.svelte';
 import '../../lib/components/workflows/WorkflowsPane.svelte';
 import '../../lib/components/accounts/AccountSwitcher.svelte';
 import {

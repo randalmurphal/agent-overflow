@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { moduleKey, registration } from './config/testResetsPlugin';
+import { asTransformed } from '../../scripts/knipResetExports';
+import { createStore } from '../lib/utils/store.svelte';
+import { calledByName, moduleKey, registration } from './config/testResetsPlugin';
 import { RESET_REGISTRY_KEY } from './config/testResets';
 
 const STORE = 'src/lib/stores/example.svelte.ts';
@@ -83,6 +85,164 @@ describe('registration', () => {
     evaluate(line!, {}, { settled: () => settled++ });
     expect(settled).toBe(1);
     expect(registration('some-package/index.js', 'export function resetCountForTest() {}')).toBeNull();
+  });
+});
+
+describe('store registration', () => {
+  const reset = () => {};
+  const other = () => {};
+
+  it('registers a top-level store by its binding, ahead of the reset exports, kept alive by the module\'s own exports', () => {
+    const line = registration(STORE, [
+      "import { createStore } from '../utils/store.svelte';",
+      "import { helper } from './helper';",
+      'const store = createStore();',
+      'export function getCount() {}',
+      'export const { getMinuteNow, nested: { deep } } = make(store);',
+      'export const [first, ...rest] = pair(store);',
+      'export function resetOtherForTest() {}',
+      'export { helper };',
+      'function factory() { const local = createStore(); return local; }',
+    ].join('\n'));
+    const seen: unknown[] = [];
+    evaluate(line!, { store: { reset }, resetOtherForTest: other, getCount: 1, getMinuteNow: 2, deep: 3, first: 5, rest: 6, helper: 4 }, {
+      loaded: (...args: unknown[]) => seen.push(args),
+    });
+    // The function-local store is not registered; the imported helper does
+    // not own this module.
+    expect(seen).toEqual([[STORE, { store: reset, resetOtherForTest: other }, ['store', 'resetOtherForTest'], [1, 2, 3, 5, 6, other]]]);
+  });
+
+  it('finds createStore imported under another name or through a namespace', () => {
+    for (const source of [
+      "import { createStore as makeStore } from '$lib/utils/store.svelte.ts';\nconst cells = makeStore();\nexport function read() {}",
+      "import * as stores from '../../lib/utils/store.svelte';\nconst cells = stores.createStore();\nexport function read() {}",
+    ]) {
+      const seen: unknown[] = [];
+      evaluate(registration(STORE, source)!, { cells: { reset }, read: 1 }, { loaded: (...args: unknown[]) => seen.push(args) });
+      expect(seen).toEqual([[STORE, { cells: reset }, ['cells'], [1]]]);
+    }
+  });
+
+  it('ignores a createStore that is not the store primitive\'s', () => {
+    const plain = { auto: [], passed: new Map(), stores: new Map(), owners: [] };
+    expect(calledByName(STORE, "import { createStore } from 'redux';\nconst store = createStore();")).toEqual(plain);
+    expect(calledByName(STORE, 'function createStore() {}\nconst store = createStore();')).toEqual(plain);
+  });
+
+  it('refuses a store made at module load other than as a bound const', () => {
+    const imports = "import { createStore } from '../utils/store.svelte';\nimport * as stores from '../utils/store.svelte';\n";
+    for (const body of [
+      'export const { getTicks } = createClock(createStore());',
+      'const clock = createClock(stores.createStore());\nexport function read() {}',
+      'let store = createStore();\nexport function read() {}',
+      'const holder = { store: createStore() };\nexport function read() {}',
+      'export default createStore();',
+      'const store = createStore();\nconst other = createStore().state(() => 0);\nexport function read() {}',
+    ]) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(
+        `${STORE} calls createStore() at module load other than as \`const store = createStore()\``,
+      );
+    }
+    // A call in a function body, a method or a class runs later, not at load.
+    expect(() => calledByName(STORE, imports + [
+      'export function make() { return createStore(); }',
+      'export const later = () => createClock(createStore());',
+      'export class Holder { store = createStore(); }',
+    ].join('\n'))).not.toThrow();
+    // A static field or block runs as the class loads.
+    for (const body of ['export class Holder { static store = createStore(); }', 'export class Holder { static { createStore(); } }']) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(`${STORE} calls createStore() at module load`);
+    }
+  });
+
+  it('refuses a store lifetime acquired at module load (directly, via factory, or via alias), and allows it on use', () => {
+    const line = registration(STORE, [
+      "import { createStore } from '../utils/store.svelte';",
+      'const store = createStore();',
+      'export function read() {}',
+    ].join('\n'))!;
+    const loaded = () => {};
+
+    // Top-level acquisition, factory acquisition, and alias acquisition all fail at load.
+    const direct = createStore();
+    direct.lifetime.add(() => {});
+    expect(() => evaluate(line, { store: direct, read: 1 }, { loaded })).toThrow(`${STORE} uses a store's lifetime at module load`);
+
+    const fromFactory = createStore();
+    const createClock = (s: ReturnType<typeof createStore>) => {
+      s.lifetime.add(() => {});
+      return { read: () => 1 };
+    };
+    createClock(fromFactory);
+    expect(() => evaluate(line, { store: fromFactory, read: 1 }, { loaded })).toThrow(`${STORE} uses a store's lifetime at module load`);
+
+    const viaAlias = createStore();
+    const life = viaAlias.lifetime;
+    life.add(() => {});
+    expect(() => evaluate(line, { store: viaAlias, read: 1 }, { loaded })).toThrow(`${STORE} uses a store's lifetime at module load`);
+
+    // Holding a reference to `store.lifetime` or acquiring inside a function passes at load.
+    const lazy = createStore();
+    const held = lazy.lifetime;
+    expect(held.size).toBe(0);
+    const seen: unknown[] = [];
+    evaluate(line, { store: lazy, read: 1 }, { loaded: (...args: unknown[]) => seen.push(args) });
+    expect(seen).toHaveLength(1);
+    held.add(() => {});
+    expect(held.size).toBe(1);
+    lazy.reset();
+    direct.reset();
+    fromFactory.reset();
+    viaAlias.reset();
+  });
+
+  it('counts a default export as an owner, and refuses a store module that exports nothing of its own', () => {
+    const imports = "import { createStore } from '../utils/store.svelte';\nimport { helper } from './helper';\nconst store = createStore();\n";
+    expect(calledByName(STORE, imports + 'export default function read() {}').owners).toEqual(['read']);
+    expect(calledByName(STORE, imports + 'function read() {}\nexport default read;').owners).toEqual(['read']);
+    for (const body of ['export default () => 0;', 'export { helper };', '']) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(
+        `${STORE} has a createStore() binding but exports no binding of its own`,
+      );
+    }
+  });
+
+  it('reads the module as the Svelte compiler emits it', async () => {
+    const path = '/repo/frontend/src/lib/stores/example.svelte.ts';
+    const code = await asTransformed(path, [
+      "import { createStore, type Store } from '../utils/store.svelte';",
+      'function createClock(store: Store) {',
+      '  let ticks = $state(0);',
+      '  return { getTicks: () => ticks + store.lifetime.size };',
+      '}',
+      'const store = createStore();',
+      'export const { getTicks } = createClock(store);',
+    ].join('\n'));
+    expect(calledByName(STORE, code)).toEqual({ auto: ['store'], passed: new Map(), stores: new Map([['store', 'store.reset']]), owners: ['getTicks'] });
+  });
+
+  it('lets testResets.ts name a store binding as it names an export', () => {
+    // FIRST names reviewPane's __resetReviewPaneStateForTest, NOT_BETWEEN_TESTS
+    // paneLayout's resetPaneLayoutForTest; here each is a store binding.
+    const first = calledByName('src/lib/stores/reviewPane.svelte.ts', [
+      "import { createStore } from '../utils/store.svelte';",
+      'export const __resetReviewPaneStateForTest = createStore();',
+    ].join('\n'));
+    expect(first).toEqual({
+      auto: [],
+      passed: new Map(),
+      stores: new Map([['__resetReviewPaneStateForTest', '__resetReviewPaneStateForTest.reset']]),
+      owners: ['__resetReviewPaneStateForTest'],
+    });
+    const kept = calledByName('src/lib/stores/paneLayout.svelte.ts', [
+      "import { createStore } from '../utils/store.svelte';",
+      'const resetPaneLayoutForTest = createStore();',
+    ].join('\n'));
+    expect(kept).toEqual({ auto: [], passed: new Map(), stores: new Map(), owners: [] });
+    expect(() => calledByName('src/lib/stores/paneLayout.svelte.ts', 'export function other() {}')).toThrow(
+      'testResets.ts names resetPaneLayoutForTest in src/lib/stores/paneLayout.svelte.ts, which does not export it',
+    );
   });
 });
 

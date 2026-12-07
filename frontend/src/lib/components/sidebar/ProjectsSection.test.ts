@@ -104,7 +104,6 @@ describe('ProjectsSection assistants and projects', () => {
 
   beforeEach(async () => {
     applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
-    setThreadFilterQuery('');
     closeNewAssistantDialog();
     setBindingMock('ListThreadWakes', async () => ({ rows: [], moreReminders: false }));
     setBindingMock('ListProjects', async () => [
@@ -116,7 +115,6 @@ describe('ProjectsSection assistants and projects', () => {
   });
 
   afterEach(() => {
-    setThreadFilterQuery('');
     closeNewAssistantDialog();
   });
 

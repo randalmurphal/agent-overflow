@@ -8,6 +8,12 @@ an allowlist entry when its exception is fixed.
 
 ## Choosing a state primitive
 
+- Declare a module's own state through `utils/store.svelte.ts#createStore`:
+  `state` / `raw` / `value` cells, `collection` for a Map or Set mutated in
+  place, `onReset` for state one of the primitives below holds, and
+  `lifetime` for its timers and listeners, acquired on use or in a startup
+  function (a reset releases them, and module-load code never runs again).
+  It resets itself between tests; write no `reset…ForTest` export.
 - Use `entityStore.svelte.ts` for a resource that must be acquired, released,
   suspended, and reacquired. `backendForKey` is required: a backend key means
   computer-owned, `null` means frontend-owned, and `undefined` means ownership
@@ -32,12 +38,15 @@ an allowlist entry when its exception is fixed.
   without one of these.
 - Entity values are stored in `$state.raw`. Writers must replace values
   wholesale through `apply`; never mutate a held object in place.
-- Reactive collections: use `SvelteMap` / `SvelteSet` for keyed collections
-  mutated in place, or `$state.raw<ReadonlyMap<...>>` / `$state.raw<ReadonlySet<...>>`
-  for wholesale snapshots and registries whose entries are deleted in the same
-  flush that unmounts components reading them (`SvelteMap.delete` mutates the
-  backing map immediately, so teardown deriveds see `undefined` instead of
-  Svelte's `old_values` snapshot). Never wrap native `Map` or `Set` in `$state(...)`.
+- Reactive collections: use `store.collection(new SvelteMap())` /
+  `store.collection(new SvelteSet())` for keyed collections mutated in place, or
+  `store.raw<ReadonlyMap<...>>(() => new Map())` /
+  `store.raw<ReadonlySet<...>>(() => new Set())` for wholesale snapshots and
+  registries whose entries are deleted in the same flush that unmounts
+  components reading them (`SvelteMap.delete` mutates the backing map
+  immediately, so teardown deriveds see `undefined` instead of Svelte's
+  `old_values` snapshot). Never wrap native `Map` or `Set` in `store.state(...)`
+  or `$state(...)`.
 
 Allocate reactive state at attachment or module setup boundaries, not lazily
 inside a getter read by `$derived`. Read fallback snapshots with `untrack` when a

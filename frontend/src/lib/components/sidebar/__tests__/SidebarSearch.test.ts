@@ -30,7 +30,6 @@ async function holdModifier(): Promise<void> {
 describe('<SidebarSearch>', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    setThreadFilterQuery('');
     resetKeybindingsStore();
     setKeybindingsForTest([FOCUS_SEARCH_ROW]);
   });
