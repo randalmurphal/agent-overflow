@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/workgroup"
 )
 
 // assertNoAdmittedPrompts fails when a prompt's admission outlived a refused
@@ -128,7 +129,6 @@ func TestConnCloseUnderRunningPromptReportsNoCancellation(t *testing.T) {
 	if err := conn.Close(); err != nil {
 		t.Fatalf("Conn.Close: %v", err)
 	}
-	sess.prompts.Wait()
 	for _, e := range ev.all() {
 		if e.Kind == provider.EventError && strings.Contains(e.Content, "context canceled") {
 			t.Fatalf("Conn.Close surfaced a cancellation as a turn error: %+v", e)
@@ -519,5 +519,75 @@ done
 	}
 	if _, err := os.Stat(promptMarker); err == nil {
 		t.Fatal("session/prompt was written to the wire after MarkClosing()")
+	}
+}
+
+// When the Conn goes away under a Session, the Session joins its workers
+// before its teardown status: consumers retire a session on that status, so
+// a prompt finishing in AfterPrompt must not emit after it.
+func TestConnLossJoinsSessionWorkersBeforeTeardownStatus(t *testing.T) {
+	t.Parallel()
+	conn := dialFakeACP(t, t.Context())
+	fl := &slowAfterPromptFlavor{
+		DefaultFlavor: DefaultFlavor{Kind: "acp"},
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	ev := newEventCollector()
+	sess, err := conn.Open(t.Context(), "thread-conn-loss", SessionConfig{WorkDir: t.TempDir(), Flavor: fl}, ev.record)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := sess.Send(t.Context(), "hello", provider.SendOptions{}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	<-fl.entered
+
+	closed := make(chan error, 1)
+	go func() { closed <- conn.Close() }()
+	sawStatus := func() bool {
+		for _, e := range ev.all() {
+			if e.Kind == provider.EventSessionStatus {
+				return true
+			}
+		}
+		return false
+	}
+	waitfor.Within(t, 10*time.Second, "the teardown status or a join of the running prompt", func() bool {
+		return sawStatus() || sess.prompts.Waiting()
+	})
+	close(fl.release)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Conn.Close: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Conn.Close did not return")
+	}
+
+	for name, g := range map[string]*workgroup.Group{
+		"prompts": &sess.prompts, "subagentWatchers": &sess.subagentWatchers, "bgCmdWatchers": &sess.bgCmdWatchers,
+	} {
+		if g.Go(func() {}) {
+			t.Errorf("%s admitted a worker after the Conn was lost", name)
+		}
+	}
+	// Let a waiter that outlived the teardown finish emitting before the
+	// order is checked.
+	sess.prompts.Wait()
+	all := ev.all()
+	status := -1
+	for i, e := range all {
+		if e.Kind == provider.EventSessionStatus {
+			status = i
+			break
+		}
+	}
+	if status < 0 {
+		t.Fatal("no teardown status after the Conn closed")
+	}
+	if later := all[status+1:]; len(later) != 0 {
+		t.Fatalf("events after the teardown status: %+v", later)
 	}
 }

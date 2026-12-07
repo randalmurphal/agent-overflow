@@ -1756,19 +1756,11 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 				delete(s.pendingBgCommands, id)
 			}
 		}
-		for id, pr := range s.trackedSubagentResumes {
-			if pr.handle != nil {
-				releasedResumes = append(releasedResumes, pr.handle)
-			}
-			delete(s.trackedSubagentResumes, id)
-		}
+		releasedResumes = s.takeSubagentResumesLocked()
 		clear(s.suppressedTodoTools)
 	}
 	s.mu.Unlock()
-
-	for _, h := range releasedResumes {
-		h.Release()
-	}
+	releaseResumes(releasedResumes)
 
 	if closing || s.closing.Load() {
 		return
@@ -2195,7 +2187,7 @@ func (s *Session) RespondToApproval(_ context.Context, resp provider.ApprovalRes
 	if !s.approvals.Claim(resp.RequestID, provider.EventApprovalResolved) {
 		return provider.ErrStaleInteractiveRequest
 	}
-	if err := s.conn.writeResponse(s.conn.opCtx, pending.rpcID, result); err != nil {
+	if err := s.replyPermission(pending.rpcID, result); err != nil {
 		// Re-track so the caller can retry after a transient write failure.
 		s.approvals.Track(resp.RequestID, provider.EventApprovalResolved, nil)
 		return err
@@ -2205,6 +2197,7 @@ func (s *Session) RespondToApproval(_ context.Context, resp provider.ApprovalRes
 	s.resetBgCommandAfterApprovalLocked(pending.toolCallID)
 	s.mu.Unlock()
 	if decision == "cancel" && sessionID != "" {
+		// Bounded by the Conn's lifetime for the reason replyPermission gives.
 		_ = s.conn.writeNotification(s.conn.opCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
 	}
 	return nil
@@ -2253,7 +2246,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		if !s.approvals.Claim(resp.RequestID, provider.EventUserInputResolved) {
 			return provider.ErrStaleInteractiveRequest
 		}
-		if err := s.conn.writeResponse(s.conn.opCtx, pendingPermPeek.rpcID, result); err != nil {
+		if err := s.replyPermission(pendingPermPeek.rpcID, result); err != nil {
 			s.approvals.Track(resp.RequestID, provider.EventUserInputResolved, nil)
 			return err
 		}
@@ -2430,26 +2423,13 @@ func (s *Session) closeTimeoutDuration() time.Duration {
 // Close detaches this session from its Conn, sending session/close on it.
 func (s *Session) Close() error {
 	s.mu.Lock()
-	s.closing.Store(true)
-	s.prompts.Stop()
-	s.subagentWatchers.Stop()
-	s.bgCmdWatchers.Stop()
+	releasedResumes := s.stopWorkersLocked()
 	sessionID := s.sessionID
 	inFlight := s.inFlightPrompts > 0 || s.needsCancelOnClose
 	s.needsCancelOnClose = false
 	closeTimeout := s.closeTimeoutDuration()
-	var releasedResumes []SubagentResumeHandle
-	for id, pr := range s.trackedSubagentResumes {
-		if pr.handle != nil {
-			releasedResumes = append(releasedResumes, pr.handle)
-		}
-		delete(s.trackedSubagentResumes, id)
-	}
 	s.mu.Unlock()
-
-	for _, h := range releasedResumes {
-		h.Release()
-	}
+	releaseResumes(releasedResumes)
 
 	s.sessionCancel()
 	s.chunks.Close()
@@ -2484,12 +2464,46 @@ func (s *Session) Close() error {
 	if sessionID != "" {
 		s.conn.unregisterSession(sessionID, s)
 	}
-	s.prompts.Wait()
-	s.subagentWatchers.Wait()
-	s.bgCmdWatchers.Wait()
+	s.waitWorkers()
 	s.emitTeardownOnce(nil, true)
 	s.releasePoolRef()
 	return err
+}
+
+// stopWorkersLocked marks the session closing and refuses new workers, so a
+// worker admitted before it is joined by waitWorkers and none starts after.
+// It returns the prepared subagent resumes for the caller to release after
+// unlocking.
+func (s *Session) stopWorkersLocked() []SubagentResumeHandle {
+	s.closing.Store(true)
+	s.prompts.Stop()
+	s.subagentWatchers.Stop()
+	s.bgCmdWatchers.Stop()
+	return s.takeSubagentResumesLocked()
+}
+
+// waitWorkers joins every worker; sessionCtx must already be cancelled.
+func (s *Session) waitWorkers() {
+	s.prompts.Wait()
+	s.subagentWatchers.Wait()
+	s.bgCmdWatchers.Wait()
+}
+
+func (s *Session) takeSubagentResumesLocked() []SubagentResumeHandle {
+	var handles []SubagentResumeHandle
+	for id, pr := range s.trackedSubagentResumes {
+		if pr.handle != nil {
+			handles = append(handles, pr.handle)
+		}
+		delete(s.trackedSubagentResumes, id)
+	}
+	return handles
+}
+
+func releaseResumes(handles []SubagentResumeHandle) {
+	for _, h := range handles {
+		h.Release()
+	}
 }
 
 // MarkClosing records that an intentional teardown of this session has begun
@@ -2517,11 +2531,17 @@ func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
 	wasClosing := s.closing.Swap(true)
 	s.sessionCancel()
 	s.mu.Lock()
+	releasedResumes := s.stopWorkersLocked()
 	s.cancelling = false
 	s.signalInFlightZeroLocked()
 	s.mu.Unlock()
+	releaseResumes(releasedResumes)
 	s.chunks.Close()
 	s.drainPendingApprovalsLocal()
+	// readLoop closed every pending response before this call and
+	// sessionCtx is cancelled, so the workers unwind; nothing may emit
+	// after the teardown status.
+	s.waitWorkers()
 	s.emitTeardownOnce(exitMeta, connClosing || wasClosing)
 }
 
@@ -4435,7 +4455,7 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 				break
 			}
 		}
-		_ = s.conn.writeResponse(s.conn.opCtx, rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.replyPermission(rpcID, RequestPermissionResult{Outcome: outcome})
 		return
 	}
 
@@ -4453,14 +4473,14 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 		if cls.OptionID != "" {
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: cls.OptionID}
 		}
-		_ = s.conn.writeResponse(s.conn.opCtx, rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.replyPermission(rpcID, RequestPermissionResult{Outcome: outcome})
 
 	case PermissionAutoDeny:
 		outcome := PermissionOutcome{Outcome: "cancelled"}
 		if cls.OptionID != "" {
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: cls.OptionID}
 		}
-		_ = s.conn.writeResponse(s.conn.opCtx, rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.replyPermission(rpcID, RequestPermissionResult{Outcome: outcome})
 
 	case PermissionAskUserInput:
 		s.mu.Lock()
@@ -4505,6 +4525,14 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 			Timestamp:       time.Now(),
 		})
 	}
+}
+
+// replyPermission answers a session/request_permission call. The write is
+// bounded by the Conn's lifetime, not a caller's context: a caller that
+// cancels partway through the line corrupts stdin framing, and writeLine
+// then kills the subprocess every pooled sibling session shares.
+func (s *Session) replyPermission(rpcID json.RawMessage, result RequestPermissionResult) error {
+	return s.conn.writeResponse(s.conn.opCtx, rpcID, result)
 }
 
 func (s *Session) emitEvent(evt provider.ProviderEvent) {
