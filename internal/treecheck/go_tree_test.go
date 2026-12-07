@@ -50,6 +50,8 @@ func TestEveryGoFile(t *testing.T) {
 		cookieNamedByHandCheck(),
 		trackerStringTagCheck(),
 		wholeTreeReadersCheck(),
+		rawGoroutineBudgetCheck(),
+		racePkgsCoverageCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
