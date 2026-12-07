@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,26 +17,13 @@ import (
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
 	defaultRequestTimeout = 30 * time.Second
 	defaultCloseTimeout   = 5 * time.Second
 )
-
-// FSHandler optionally handles client-side ACP fs/* server requests when
-// ClientCapabilities.FS is advertised. Leave nil for agents that handle file
-// I/O natively (such as agy).
-type FSHandler interface {
-	ReadTextFile(ctx context.Context, params json.RawMessage) (any, error)
-	WriteTextFile(ctx context.Context, params json.RawMessage) (any, error)
-}
-
-// TerminalHandler optionally handles client-side ACP terminal/* server requests
-// when ClientCapabilities.Terminal is advertised.
-type TerminalHandler interface {
-	Handle(ctx context.Context, method string, params json.RawMessage) (any, error)
-}
 
 // ConnConfig configures a multiplexed ACP subprocess connection.
 type ConnConfig struct {
@@ -52,8 +40,6 @@ type ConnConfig struct {
 	ClientCapabilities ClientCapabilities
 	RequestTimeout     time.Duration
 	Flavor             Flavor
-	FSHandler          FSHandler
-	TerminalHandler    TerminalHandler
 }
 
 // ErrSessionBusy is returned by ReplayLoad when the requested native session
@@ -190,14 +176,27 @@ type pendingOpenEntry struct {
 // Conn hosts one multiplexed ACP server subprocess and demultiplexes many
 // Session conversations by sessionId. Implements provider.Connection.
 type Conn struct {
-	proc            *provider.Process
-	cancel          context.CancelFunc
-	binary          string
-	providerName    string
-	flavor          Flavor
-	requestTimeout  time.Duration
-	fsHandler       FSHandler
-	terminalHandler TerminalHandler
+	proc *provider.Process
+	// procCancel ends the context the process was spawned with. Close calls
+	// it only after proc.Close so the process gets its graceful stdin EOF,
+	// SIGTERM, SIGKILL ladder instead of exec's immediate kill.
+	procCancel context.CancelFunc
+	// opCtx bounds every write and remote close the Conn makes on its own
+	// and parents each Session's context. readLoop cancels it only after
+	// every Session is marked closing, so a waiting prompt reports the lost
+	// connection rather than a bare cancellation.
+	opCtx    context.Context
+	opCancel context.CancelFunc
+	// workers runs the Conn's auxiliary goroutines. readLoop is not one: a
+	// crash makes readLoop release pooled sessions, and the pool may call
+	// Close on that same goroutine, so Close joins readLoop through
+	// readDone.
+	workers workgroup.Group
+
+	binary         string
+	providerName   string
+	flavor         Flavor
+	requestTimeout time.Duration
 
 	caps        AgentCapabilities
 	agentInfo   AgentInfo
@@ -217,14 +216,42 @@ type Conn struct {
 	closeOnce             sync.Once
 	testWriteNotification func(ctx context.Context, method string, params any) error
 	closeErr              error
-	done                  chan struct{}
+	// done closes once every Session on the Conn has stopped; readDone
+	// closes after they have also joined their workers and emitted their
+	// teardown status.
+	done     chan struct{}
+	readDone chan struct{}
+}
+
+// newConn builds a Conn around proc whose operations live until parent ends
+// or the connection tears down. It starts nothing.
+func newConn(parent context.Context, proc *provider.Process) *Conn {
+	opCtx, opCancel := context.WithCancel(parent)
+	return &Conn{
+		proc:               proc,
+		procCancel:         func() {},
+		opCtx:              opCtx,
+		opCancel:           opCancel,
+		requestTimeout:     defaultRequestTimeout,
+		pending:            make(map[int64]chan json.RawMessage),
+		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
+		pendingOnResponse:  make(map[int64]func(rawLine []byte)),
+		sessions:           make(map[string]*Session),
+		replays:            make(map[string]*replayCapture),
+		done:               make(chan struct{}),
+		readDone:           make(chan struct{}),
+	}
 }
 
 var _ provider.Connection = (*Conn)(nil)
 
 // Dial spawns an ACP subprocess, starts its readLoop, and completes the
-// protocolVersion=1 initialize handshake.
+// protocolVersion=1 initialize handshake. ctx bounds the handshake only; the
+// Conn lives until Close or until the subprocess exits.
 func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
+	if ctx == nil {
+		return nil, errors.New("acp: Dial requires a context")
+	}
 	binary := strings.TrimSpace(cfg.Binary)
 	if binary == "" {
 		return nil, errors.New("acp: binary path is required")
@@ -250,8 +277,9 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 		timeout = defaultRequestTimeout
 	}
 
-	childCtx, cancel := context.WithCancel(context.Background())
-	proc, err := provider.Spawn(childCtx, provider.Watched(cfg.Reaper), provider.SpawnConfig{
+	lifetime := context.WithoutCancel(ctx)
+	procCtx, procCancel := context.WithCancel(lifetime)
+	proc, err := provider.Spawn(procCtx, provider.Watched(cfg.Reaper), provider.SpawnConfig{
 		Binary:           binary,
 		Args:             cfg.Args,
 		Dir:              cfg.WorkDir,
@@ -262,26 +290,16 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 		Provider:         providerName,
 	})
 	if err != nil {
-		cancel()
+		procCancel()
 		return nil, fmt.Errorf("acp: spawn %s: %w", binary, err)
 	}
 
-	c := &Conn{
-		proc:               proc,
-		cancel:             cancel,
-		binary:             binary,
-		providerName:       providerName,
-		flavor:             flavor,
-		requestTimeout:     timeout,
-		fsHandler:          cfg.FSHandler,
-		terminalHandler:    cfg.TerminalHandler,
-		pending:            make(map[int64]chan json.RawMessage),
-		pendingSessionOpen: make(map[int64]*pendingOpenEntry),
-		pendingOnResponse:  make(map[int64]func(rawLine []byte)),
-		sessions:           make(map[string]*Session),
-		replays:            make(map[string]*replayCapture),
-		done:               make(chan struct{}),
-	}
+	c := newConn(lifetime, proc)
+	c.procCancel = procCancel
+	c.binary = binary
+	c.providerName = providerName
+	c.flavor = flavor
+	c.requestTimeout = timeout
 
 	go c.readLoop()
 
@@ -316,6 +334,7 @@ func (c *Conn) PID() int {
 	return c.proc.PID()
 }
 
+// Done closes when the connection can no longer carry a request.
 func (c *Conn) Done() <-chan struct{} {
 	return c.done
 }
@@ -325,19 +344,17 @@ func (c *Conn) Capabilities() AgentCapabilities { return c.caps }
 func (c *Conn) AgentInfo() AgentInfo            { return c.agentInfo }
 func (c *Conn) AuthMethods() []AuthMethod       { return append([]AuthMethod(nil), c.authMethods...) }
 
-// Close shuts down the ACP subprocess and waits for readLoop teardown to finish.
+// Close shuts down the ACP subprocess, waits for readLoop teardown and joins
+// the Conn's workers.
 func (c *Conn) Close() error {
 	c.closeOnce.Do(func() {
 		c.closing.Store(true)
-		if c.proc != nil {
-			c.closeErr = c.proc.Close()
-		}
-		if c.cancel != nil {
-			c.cancel()
-		}
-		if c.done != nil {
-			<-c.done
-		}
+		c.workers.Stop()
+		c.closeErr = c.proc.Close()
+		c.procCancel()
+		<-c.readDone
+		c.opCancel()
+		c.workers.Wait()
 	})
 	return c.closeErr
 }
@@ -426,9 +443,7 @@ func (c *Conn) ReplayLoad(ctx context.Context, params SessionLoadParams, maxUpda
 		// no concurrent resume or second replay can enter the close gap and
 		// get closed by our cleanup.
 		if loadSucceeded {
-			closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
-			_, _ = c.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: params.SessionID})
-			cancel()
+			c.discardRemoteSession(params.SessionID)
 		}
 		c.routesMu.Lock()
 		if c.replays[params.SessionID] == cap {
@@ -587,9 +602,6 @@ func (c *Conn) startRequestWithSessionOpen(ctx context.Context, method string, p
 }
 
 func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params any, timeout time.Duration, openSess *Session, trackOrphanClose bool, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	id := c.nextID.Add(1)
 	ch := make(chan json.RawMessage, 1)
 
@@ -648,11 +660,7 @@ func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params 
 		// remote session created after cancellation still gets closed.
 		c.pendingMu.Unlock()
 		if orphanID != "" {
-			go func(sid string) {
-				closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
-				_, _ = c.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: sid})
-				cancel()
-			}(orphanID)
+			c.discardRemoteSessionAsync(orphanID)
 		}
 	}
 
@@ -674,16 +682,11 @@ func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params 
 	if timeout > 0 {
 		writeCtx, cancelWrite = context.WithTimeout(ctx, timeout)
 	}
-	err = c.proc.WriteLineCtx(writeCtx, data)
+	err = c.writeLine(writeCtx, data)
 	if cancelWrite != nil {
 		cancelWrite()
 	}
 	if err != nil {
-		if errors.Is(err, provider.ErrStdinWriteAborted) && c.proc != nil {
-			// Kill the wedged subprocess without setting c.closing so readLoop
-			// notifies any sibling sessions sharing this pooled Conn.
-			go func() { _ = c.proc.Kill() }()
-		}
 		abandon()
 		// Nothing complete reached the wire (or the wedged process is being
 		// killed), so no late session/new response can arrive for id. Remove
@@ -743,16 +746,48 @@ func (c *Conn) startRequestWithHooks(ctx context.Context, method string, params 
 	}, nil
 }
 
-func (c *Conn) writeNotification(method string, params any) error {
-	return c.writeNotificationCtx(context.Background(), method, params)
+// writeLine writes one JSON-RPC frame. When ctx aborts a write partway
+// through a line, stdin framing is corrupt and the subprocess is killed
+// without setting closing, so readLoop reports the loss to every Session
+// sharing this Conn.
+func (c *Conn) writeLine(ctx context.Context, data []byte) error {
+	err := c.proc.WriteLineCtx(ctx, data)
+	if errors.Is(err, provider.ErrStdinWriteAborted) {
+		c.workers.Go(func() { _ = c.proc.Kill() })
+	}
+	return err
 }
 
-func (c *Conn) writeNotificationCtx(ctx context.Context, method string, params any) error {
+// closeRemoteSession sends session/close bounded by timeout and the Conn's
+// lifetime.
+func (c *Conn) closeRemoteSession(sessionID string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(c.opCtx, timeout)
+	defer cancel()
+	_, err := c.sendRequest(ctx, "session/close", SessionCloseParams{SessionID: sessionID})
+	return err
+}
+
+// discardRemoteSession closes a session nothing will use again. A server
+// without session/close, an already closed session and a torn-down Conn need
+// nothing more; any other failure leaves the session open on the server
+// until the subprocess exits, which is logged.
+func (c *Conn) discardRemoteSession(sessionID string) {
+	err := c.closeRemoteSession(sessionID, defaultCloseTimeout)
+	if err == nil || IsMethodNotFound(err) || IsSessionNotFound(err) || c.opCtx.Err() != nil {
+		return
+	}
+	slog.Warn("acp: close discarded session", "provider", c.providerName, "session_id", sessionID, "error", err)
+}
+
+// discardRemoteSessionAsync runs discardRemoteSession on a worker so the
+// reader goroutine and cancelled waiters never block on it.
+func (c *Conn) discardRemoteSessionAsync(sessionID string) {
+	c.workers.Go(func() { c.discardRemoteSession(sessionID) })
+}
+
+func (c *Conn) writeNotification(ctx context.Context, method string, params any) error {
 	if c.testWriteNotification != nil {
 		return c.testWriteNotification(ctx, method, params)
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	msg := map[string]any{
 		"jsonrpc": "2.0",
@@ -765,21 +800,10 @@ func (c *Conn) writeNotificationCtx(ctx context.Context, method string, params a
 	if err != nil {
 		return fmt.Errorf("acp: marshal notification %s: %w", method, err)
 	}
-	err = c.proc.WriteLineCtx(ctx, data)
-	if errors.Is(err, provider.ErrStdinWriteAborted) && c.proc != nil {
-		go func() { _ = c.proc.Kill() }()
-	}
-	return err
+	return c.writeLine(ctx, data)
 }
 
-func (c *Conn) writeResponse(id json.RawMessage, result any) error {
-	return c.writeResponseCtx(context.Background(), id, result)
-}
-
-func (c *Conn) writeResponseCtx(ctx context.Context, id json.RawMessage, result any) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (c *Conn) writeResponse(ctx context.Context, id json.RawMessage, result any) error {
 	msg := struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
@@ -793,11 +817,7 @@ func (c *Conn) writeResponseCtx(ctx context.Context, id json.RawMessage, result 
 	if err != nil {
 		return fmt.Errorf("acp: marshal response: %w", err)
 	}
-	err = c.proc.WriteLineCtx(ctx, data)
-	if errors.Is(err, provider.ErrStdinWriteAborted) && c.proc != nil {
-		go func() { _ = c.proc.Kill() }()
-	}
-	return err
+	return c.writeLine(ctx, data)
 }
 
 func (c *Conn) writeErrorResponse(id json.RawMessage, code int, message string) error {
@@ -818,7 +838,7 @@ func (c *Conn) writeErrorResponse(id json.RawMessage, code int, message string) 
 	if err != nil {
 		return fmt.Errorf("acp: marshal error response: %w", err)
 	}
-	return c.proc.WriteLine(data)
+	return c.writeLine(c.opCtx, data)
 }
 
 func (c *Conn) registerSession(sessionID string, s *Session) bool {
@@ -874,12 +894,22 @@ func (c *Conn) readLoop() {
 			exitErr := provider.WaitProcessExitErr(c.proc)
 			exitMeta = provider.MarshalProcessExitMeta(exitErr, c.proc.StderrTail())
 		}
-		for _, s := range sessions {
-			s.onConnClosed(exitMeta, connClosing)
+		// Stop every Session before joining any, so one Session's slow
+		// worker cannot keep a sibling running or the dead Conn looking
+		// usable to the pool.
+		intentional := make([]bool, len(sessions))
+		for i, s := range sessions {
+			intentional[i] = s.stopOnConnLost() || connClosing
 		}
+		c.workers.Stop()
+		c.opCancel()
 		close(c.done)
-		// Release pool refs AFTER c.done closes so ConnPool.release never
-		// self-deadlocks waiting on readLoop during an unexpected crash.
+		for i, s := range sessions {
+			s.finishOnConnLost(exitMeta, intentional[i])
+		}
+		close(c.readDone)
+		// Release pool refs after readDone closes: the pool may call Close
+		// on this goroutine, and Close waits for readDone.
 		for _, s := range sessions {
 			s.releasePoolRef()
 		}
@@ -972,14 +1002,9 @@ func (c *Conn) dispatchLine(line []byte) {
 			}
 			openEntry.mu.Unlock()
 			if abandoned && sid != "" {
-				// Request was cancelled before registration; close the
-				// orphaned remote session asynchronously without blocking
-				// the reader loop.
-				go func(orphanID string) {
-					closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
-					_, _ = c.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: orphanID})
-					cancel()
-				}(sid)
+				// The request was cancelled before registration; close the
+				// orphaned remote session without blocking the reader loop.
+				c.discardRemoteSessionAsync(sid)
 			}
 			return
 		}
@@ -1030,53 +1055,21 @@ func (c *Conn) handleServerRequest(id json.RawMessage, method string, params jso
 		sess := c.sessions[req.SessionID]
 		c.routesMu.Unlock()
 		if sess == nil {
-			_ = c.writeResponse(id, RequestPermissionResult{
+			_ = c.writeResponse(c.opCtx, id, RequestPermissionResult{
 				Outcome: PermissionOutcome{Outcome: "cancelled"},
 			})
 			return
 		}
 		sess.handlePermissionRequest(id, req)
 
-	case "fs/read_text_file":
-		if c.fsHandler == nil {
-			_ = c.writeErrorResponse(id, ErrCodeMethodNotFound, "fs/read_text_file not enabled")
-			return
-		}
-		go c.dispatchAsyncHandler(id, func(ctx context.Context) (any, error) {
-			return c.fsHandler.ReadTextFile(ctx, params)
-		})
-
-	case "fs/write_text_file":
-		if c.fsHandler == nil {
-			_ = c.writeErrorResponse(id, ErrCodeMethodNotFound, "fs/write_text_file not enabled")
-			return
-		}
-		go c.dispatchAsyncHandler(id, func(ctx context.Context) (any, error) {
-			return c.fsHandler.WriteTextFile(ctx, params)
-		})
+	case "fs/read_text_file", "fs/write_text_file":
+		_ = c.writeErrorResponse(id, ErrCodeMethodNotFound, method+" not enabled")
 
 	default:
-		if strings.HasPrefix(method, "terminal/") && c.terminalHandler != nil {
-			go c.dispatchAsyncHandler(id, func(ctx context.Context) (any, error) {
-				return c.terminalHandler.Handle(ctx, method, params)
-			})
-			return
-		}
 		if err := c.writeErrorResponse(id, ErrCodeMethodNotFound, fmt.Sprintf("unsupported client method: %s", method)); err != nil {
 			log.Printf("acp: write error response for %s: %v", method, err)
 		}
 	}
-}
-
-func (c *Conn) dispatchAsyncHandler(id json.RawMessage, fn func(context.Context) (any, error)) {
-	ctx, cancel := context.WithTimeout(context.Background(), c.requestTimeout)
-	defer cancel()
-	res, err := fn(ctx)
-	if err != nil {
-		_ = c.writeErrorResponse(id, ErrCodeInternalError, err.Error())
-		return
-	}
-	_ = c.writeResponse(id, res)
 }
 
 func normalizeCleanPath(p string) string {

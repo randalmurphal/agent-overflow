@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func writeFakeACPServer(t *testing.T, script string) string {
@@ -68,7 +69,6 @@ def req_permission(sid, tool_call, options):
 def handle_prompt(rpc_id, sid, prompt):
     text = " ".join(b.get("text", "") for b in prompt if b.get("type") == "text")
     st = sessions.get(sid, {})
-    st["cancelled"] = False
 
     if text == "CRASH":
         os._exit(1)
@@ -456,6 +456,9 @@ for raw in sys.stdin:
         if st:
             st["cancelled"] = True
     elif method == "session/prompt":
+        # Reset before the prompt thread starts so a session/cancel read
+        # right after this line is never lost.
+        sessions.get(params["sessionId"], {})["cancelled"] = False
         threading.Thread(target=handle_prompt, args=(rpc_id, params["sessionId"], params["prompt"]), daemon=True).start()
     else:
         send({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "Method not found: " + method}})
@@ -789,7 +792,6 @@ func TestACPSteerCancelWakeAndCrashFanOut(t *testing.T) {
 	if err := sess.Send(context.Background(), "WAIT_CANCEL", provider.SendOptions{}); err != nil {
 		t.Fatalf("Send cancel: %v", err)
 	}
-	time.Sleep(40 * time.Millisecond)
 	if err := sess.Interrupt(context.Background()); err != nil {
 		t.Fatalf("Interrupt: %v", err)
 	}
@@ -1043,17 +1045,12 @@ func TestReplayUpdatesToEventsCompletesInlineTerminalToolCalls(t *testing.T) {
 func TestSessionConfigSyncAndToolUpdateStreamingAndCancel(t *testing.T) {
 	t.Parallel()
 	var events []provider.ProviderEvent
-	s := &Session{
-		threadID:         "t-sync",
-		flavor:           DefaultFlavor{Kind: provider.Agy},
-		onEvent:          func(e provider.ProviderEvent) { events = append(events, e) },
-		startedTools:     make(map[string]NormalizedToolStart),
-		trackedSubagents: make(map[string]SubagentLaunchContext),
-		model:            "gemini-4-neon",
-		reasoningEffort:  "medium",
-		activeTurnID:     "turn-1",
-		turnOpen:         true,
-	}
+	s := newTestConn(t, nil).newSession("t-sync", DefaultFlavor{Kind: provider.Agy},
+		func(e provider.ProviderEvent) { events = append(events, e) }, nil)
+	s.model = "gemini-4-neon"
+	s.reasoningEffort = "medium"
+	s.activeTurnID = "turn-1"
+	s.turnOpen = true
 
 	// 1. config_option_update syncs model and reasoningEffort live.
 	s.handleUpdate(SessionUpdate{
@@ -1167,8 +1164,9 @@ func TestReadOnlyPolicyFailsClosedAndAvailableDecisionsMatchOptions(t *testing.T
 	}
 
 	// 4. Distinct Session instances generate distinct turn IDs so reconnect never collides.
-	s1 := &Session{instanceID: newSessionInstanceID(), turnSeq: 1}
-	s2 := &Session{instanceID: newSessionInstanceID(), turnSeq: 1}
+	conn := newTestConn(t, nil)
+	s1 := conn.newSession("t1", DefaultFlavor{}, nil, nil)
+	s2 := conn.newSession("t2", DefaultFlavor{}, nil, nil)
 	if s1.nextTurnID("turn") == s2.nextTurnID("turn") {
 		t.Fatalf("distinct sessions produced identical turn ID %q", s1.nextTurnID("turn"))
 	}
@@ -1346,8 +1344,7 @@ for raw in sys.stdin:
 		return e.Kind == provider.EventError && strings.Contains(e.Content, "steered b rejected")
 	})
 	// Wait for the logical turn to settle so subsequent sub-checks start cleanly.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 10*time.Second, "the overlapping turn to settle", func() bool {
 		settled := false
 		for _, after := range ev.all()[beforeOverlapCount:] {
 			if after.Kind == provider.EventTurnComplete {
@@ -1355,11 +1352,8 @@ for raw in sys.stdin:
 				break
 			}
 		}
-		if settled {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return settled
+	})
 	var confirmedA bool
 	for _, e := range ev.all()[beforeOverlapCount:] {
 		if e.Kind == provider.EventUserText && strings.Contains(string(e.Meta), "send-uuid-a") {
@@ -1716,8 +1710,17 @@ for raw in sys.stdin:
 	if err := sess.Steer(context.Background(), "PROMPT_B", provider.SendOptions{UserMessageUUID: "uuid-b"}); err != nil {
 		t.Fatalf("Steer PROMPT_B: %v", err)
 	}
-	// Wait briefly to ensure B's handoff settles before sending C.
-	time.Sleep(50 * time.Millisecond)
+	// Steer C only after the reader has handled B's handoff: Prompt A's
+	// response, the stray usage_update and the repeated cmd-1 tool_call.
+	waitfor.Within(t, 10*time.Second, "the stray cmd-1 tool_call after B's handoff", func() bool {
+		starts := 0
+		for _, e := range ev.all() {
+			if e.Kind == provider.EventToolStart && e.ItemID == "cmd-1" {
+				starts++
+			}
+		}
+		return starts >= 2
+	})
 	if err := sess.Steer(context.Background(), "PROMPT_C", provider.SendOptions{UserMessageUUID: "uuid-c"}); err != nil {
 		t.Fatalf("Steer PROMPT_C: %v", err)
 	}
@@ -1757,7 +1760,7 @@ func TestACPAgySteerHandoffPromotesWhenToolBackgroundsAndCancelsAllStaged(t *tes
 	//    the background command continues running).
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+	s := newUnitSession(t, DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
 	s.startedTools["cmd-1"] = NormalizedToolStart{ToolName: "Bash", ItemType: "command_execution"}
@@ -1796,7 +1799,7 @@ func TestACPAgySteerHandoffPromotesWhenToolBackgroundsAndCancelsAllStaged(t *tes
 	//    EventCommandLifecycle(cancelled) so neither strands above the composer.
 	var mu2 sync.Mutex
 	var events2 []provider.ProviderEvent
-	s2 := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events2, &mu2)
+	s2 := newUnitSession(t, DefaultFlavor{Kind: provider.Agy}, &events2, &mu2)
 	s2.sessionID = "sess-2"
 	s2.turnOpen = true
 	s2.activeTurnID = "turn-2"
@@ -1861,7 +1864,7 @@ func TestEmitPromptConfirmationAttachesResolvedStepAnchor(t *testing.T) {
 		DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
 		anchor:        "agy-step:8428:8873ac7c582f494d9896cf0e640961ab",
 	}
-	s := newUnitSession(fl, &events, &mu)
+	s := newUnitSession(t, fl, &events, &mu)
 	s.sessionID = "sess-anchor"
 	c := &pendingPromptConfirm{
 		uuid:        "u-anchor-1",
@@ -1891,7 +1894,7 @@ func TestFailedSteeredPromptIsNeverArmedOrConfirmed(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+	s := newUnitSession(t, DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 	s.sessionID = "sess-steer-err"
 	s.turnOpen = true
 	s.activeTurnID = "turn-1"
@@ -1968,7 +1971,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-steer-order"
 
 		// 1. Spontaneous background wake opens and starts streaming pre-steer thinking.
@@ -2037,7 +2040,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			SessionUpdate: "agent_thought_chunk",
 			Content:       json.RawMessage(`{"type":"text","text":"post-steer thought"}`),
 		})
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 
 		// Verify ResolvePromptStepAnchor was called exactly once for the ready step
 		// (pre-resolved anchor reused by emitPromptConfirmationWithAnchor).
@@ -2085,7 +2088,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-steer-split"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -2138,7 +2141,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			SessionUpdate: "agent_message_chunk",
 			Content:       json.RawMessage(`{"type":"text","text":"Reply to steer"}`),
 		})
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 
 		mu.Lock()
 		defer mu.Unlock()
@@ -2172,7 +2175,7 @@ func TestSteerConfirmationWaitsForProviderStepAnchor(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-steer-fallback"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -2273,8 +2276,7 @@ for line in sys.stdin:
 		if err := s.Send(context.Background(), "TURN1", provider.SendOptions{UserMessageUUID: "u-t1"}); err != nil {
 			t.Fatalf("Send TURN1: %v", err)
 		}
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
+		waitfor.Within(t, 10*time.Second, "fresh Turn 1 to complete", func() bool {
 			mu.Lock()
 			done := false
 			for _, ev := range events {
@@ -2284,11 +2286,8 @@ for line in sys.stdin:
 				}
 			}
 			mu.Unlock()
-			if done {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			return done
+		})
 		mu.Lock()
 		sawT1User := false
 		for _, ev := range events {
@@ -2343,7 +2342,7 @@ func TestACPSteeredHeadPromptRetainedAcrossBackToBackFinishSteer(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-back-to-back"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -2452,7 +2451,7 @@ func TestACPSteeredHeadPromptRetainedAcrossBackToBackFinishSteer(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-init-head"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -2517,7 +2516,7 @@ func TestACPSteeredHeadPromptRetainedAcrossBackToBackFinishSteer(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-ooo-finish"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -2585,7 +2584,7 @@ func TestACPUnconfirmedSiblingResolvedOnErrorOrCancel(t *testing.T) {
 				canVerify:     tc.canVerify,
 				anchorByID:    anchors,
 			}
-			s := newUnitSession(fl, &events, &mu)
+			s := newUnitSession(t, fl, &events, &mu)
 			s.sessionID = "sess-err-sibling"
 			s.turnOpen = true
 			s.activeTurnID = "turn-1"
@@ -2660,7 +2659,7 @@ func TestACPUnconfirmedSiblingResolvedOnErrorOrCancel(t *testing.T) {
 			canVerify:     true,
 			anchorByID:    map[string]string{"persisted-a": "agy-step:300:h300"},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-cancel-sibling"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -2718,7 +2717,7 @@ func TestACPUnconfirmedSiblingResolvedOnErrorOrCancel(t *testing.T) {
 		t.Parallel()
 		var mu sync.Mutex
 		var events []provider.ProviderEvent
-		s := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+		s := newUnitSession(t, DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
 
@@ -2903,7 +2902,7 @@ for line in sys.stdin:
 					canVerify:     true,
 					anchorByID:    anchors,
 				}
-				s := newUnitSession(fl, &events, &mu)
+				s := newUnitSession(t, fl, &events, &mu)
 				s.sessionID = "sess-mixed-ooo"
 				s.turnOpen = true
 				s.activeTurnID = "turn-1"
@@ -3049,7 +3048,7 @@ for line in sys.stdin:
 					DefaultFlavor: DefaultFlavor{Kind: provider.Agy},
 					steps:         tc.steps,
 				}
-				s := newUnitSession(fl, &events, &mu)
+				s := newUnitSession(t, fl, &events, &mu)
 				s.sessionID = "sess-mono"
 				s.turnOpen = true
 				s.activeTurnID = "turn-1"
@@ -3117,7 +3116,7 @@ for line in sys.stdin:
 				{idx: 21, text: "steer-C", anchor: "agy-step:21:hc"},
 			},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-nonhead-order"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -3286,7 +3285,7 @@ for line in sys.stdin:
 			canVerify:     true,
 			anchorByID:    map[string]string{},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-older-err"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -3336,7 +3335,7 @@ for line in sys.stdin:
 		t.Parallel()
 		var mu sync.Mutex
 		var events []provider.ProviderEvent
-		s := newUnitSession(DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+		s := newUnitSession(t, DefaultFlavor{Kind: provider.Agy}, &events, &mu)
 		s.sessionID = "sess-refusal-ooo"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -3387,7 +3386,7 @@ for line in sys.stdin:
 				{idx: 31, text: "armed-C", anchor: "agy-step:31:hc"},
 			},
 		}
-		s := newUnitSession(fl, &events, &mu)
+		s := newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-staged-fifo"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -3403,7 +3402,7 @@ for line in sys.stdin:
 		s.inFlightConfirms = []*pendingPromptConfirm{cA, cB, cC}
 
 		// A has an open streaming block when B settles early -> B goes to stagedSteerConfirms.
-		s.bufferChunk(provider.EventTextDelta, "stream A")
+		s.chunks.Buffer(provider.EventTextDelta, "stream A")
 		settleA := s.makeWirePromptSettler(cA)
 		settleB := s.makeWirePromptSettler(cB)
 		settleB([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`))
@@ -3427,7 +3426,7 @@ for line in sys.stdin:
 		mu.Unlock()
 
 		// Once A's block closes and B promotes, both confirm in strict dispatch order with exact anchors.
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		s.mu.Lock()
 		s.promoteStagedSteersLocked()
 		s.mu.Unlock()
@@ -3475,7 +3474,7 @@ for line in sys.stdin:
 				s.mu.Unlock()
 			},
 		}
-		s = newUnitSession(fl, &events, &mu)
+		s = newUnitSession(t, fl, &events, &mu)
 		s.sessionID = "sess-cached-anchor"
 		s.turnOpen = true
 		s.activeTurnID = "turn-1"
@@ -3578,32 +3577,27 @@ func TestSessionModeUpdatesViaConfigOptionAndStaleEchoReset(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var events []provider.ProviderEvent
-	s := &Session{
-		threadID:        "thr-mode",
-		flavor:          DefaultFlavor{Kind: provider.Agy},
-		runtimeMode:     provider.RuntimeFullAccess,
-		interactionMode: provider.ModeChat,
-		currentModeID:   "ask",
-		availableModes: []SessionMode{
-			{ID: "ask", Name: "Ask"},
-			{ID: "auto", Name: "Auto"},
-			{ID: "plan", Name: "Plan"},
-		},
-		onEvent: func(ev provider.ProviderEvent) {
-			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-		},
+	conn := newTestConn(t, nil)
+	s := conn.newSession("thr-mode", DefaultFlavor{Kind: provider.Agy}, func(ev provider.ProviderEvent) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	}, nil)
+	s.runtimeMode = provider.RuntimeFullAccess
+	s.interactionMode = provider.ModeChat
+	s.currentModeID = "ask"
+	s.availableModes = []SessionMode{
+		{ID: "ask", Name: "Ask"},
+		{ID: "auto", Name: "Auto"},
+		{ID: "plan", Name: "Plan"},
 	}
 
 	if !s.SupportsInteractionMode(provider.ModePlan) {
 		t.Fatal("SupportsInteractionMode(plan) = false, want true when plan mode is advertised")
 	}
-	noPlan := &Session{
-		flavor:         DefaultFlavor{Kind: provider.Agy},
-		runtimeMode:    provider.RuntimeFullAccess,
-		availableModes: []SessionMode{{ID: "ask", Name: "Ask"}, {ID: "auto", Name: "Auto"}},
-	}
+	noPlan := conn.newSession("thr-no-plan", DefaultFlavor{Kind: provider.Agy}, nil, nil)
+	noPlan.runtimeMode = provider.RuntimeFullAccess
+	noPlan.availableModes = []SessionMode{{ID: "ask", Name: "Ask"}, {ID: "auto", Name: "Auto"}}
 	if noPlan.SupportsInteractionMode(provider.ModePlan) {
 		t.Fatal("SupportsInteractionMode(plan) = true, want false when plan mode is not advertised")
 	}
@@ -3857,18 +3851,12 @@ func TestFailedOrCancelledToolCompleteDropsDiffAndPlan(t *testing.T) {
 	// must complete cleanly without emitting EventDiff or item.changes.
 	var liveMu sync.Mutex
 	var liveEvents []provider.ProviderEvent
-	liveSession := &Session{
-		threadID:          "t-live",
-		activeTurnID:      "turn-1",
-		flavor:            df,
-		startedTools:      make(map[string]NormalizedToolStart),
-		childStartedTools: make(map[string]NormalizedToolStart),
-		onEvent: func(ev provider.ProviderEvent) {
-			liveMu.Lock()
-			liveEvents = append(liveEvents, ev)
-			liveMu.Unlock()
-		},
-	}
+	liveSession := newTestConn(t, nil).newSession("t-live", df, func(ev provider.ProviderEvent) {
+		liveMu.Lock()
+		liveEvents = append(liveEvents, ev)
+		liveMu.Unlock()
+	}, nil)
+	liveSession.activeTurnID = "turn-1"
 	liveSession.handleUpdate(SessionUpdate{
 		SessionUpdate: "tool_call",
 		ToolCallID:    "live-inline-fail",

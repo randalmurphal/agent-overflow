@@ -17,13 +17,10 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
-const (
-	chunkCoalesceWindow    = 35 * time.Millisecond
-	chunkCoalesceBytes     = 2048
-	interruptSettleTimeout = 5 * time.Second
-)
+const interruptSettleTimeout = 5 * time.Second
 
 // SessionConfig holds thread-scoped configuration for opening an ACP Session on
 // a shared or dedicated Conn.
@@ -127,13 +124,6 @@ type pendingPromptConfirm struct {
 	confirmed         atomic.Bool
 }
 
-type chunkBuffer struct {
-	kind       provider.EventKind // EventTextDelta or EventThinking
-	buf        strings.Builder
-	timer      *time.Timer
-	timerArmed bool
-}
-
 type pendingBackgroundCommand struct {
 	ownerSessionID       string
 	rawToolCallID        string
@@ -169,39 +159,67 @@ type Session struct {
 	// question mid-write or leave an orphaned follow-up prompt.
 	questionActionMu sync.Mutex
 
-	// chunkEmitMu serializes chunk flushes, EventContentBlockStop, and
-	// EventUserText prompt confirmations across the read loop, the 35ms
-	// coalesce timer, and finishPrompt/Interrupt goroutines. Always acquired
-	// BEFORE s.mu and never while holding s.mu.
-	chunkEmitMu sync.Mutex
+	// chunks coalesces streamed chunks; its lock is the emit gate for
+	// chunks, block stops and prompt confirmations. Taken before mu.
+	chunks chunkCoalescer
 
 	// bgCmdEmitMu serializes background-command promotion (EventToolStart with
 	// meta_update_only) against command completion (EventBackgroundTaskTerminal /
 	// EventToolComplete) so promotion never races after completion. Always
-	// acquired BEFORE s.mu and never while holding s.mu or chunkEmitMu.
+	// acquired BEFORE s.mu and never while holding s.mu or the chunks gate.
 	bgCmdEmitMu sync.Mutex
 
-	mu                       sync.Mutex
-	sessionID                string
-	model                    string
-	reasoningEffort          string
-	runtimeMode              provider.RuntimeMode
-	interactionMode          provider.InteractionMode
-	permissionPolicy         PermissionPolicy
-	availableModes           []SessionMode
-	configOptions            []ConfigOption
-	currentModeID            string
-	lastRequestedModeID      string
-	lastContextSize          int
-	lastUsedTokens           int
-	preCompactUsedTokens     int
-	lastCompactionIdx        int
-	compactionCheckPending   bool
-	compactionPendingCompact bool
+	mu                  sync.Mutex
+	sessionID           string
+	model               string
+	reasoningEffort     string
+	runtimeMode         provider.RuntimeMode
+	interactionMode     provider.InteractionMode
+	permissionPolicy    PermissionPolicy
+	availableModes      []SessionMode
+	configOptions       []ConfigOption
+	currentModeID       string
+	lastRequestedModeID string
+	lastContextSize     int
+	lastUsedTokens      int
+	lastCompactionIdx   int
+	closeTimeout        time.Duration
+	turnState
+	startedTools           map[string]NormalizedToolStart
+	childStartedTools      map[string]NormalizedToolStart
+	childLaunchByConvID    map[string]string
+	childToolUses          map[string]int
+	trackedSubagents       map[string]SubagentLaunchContext
+	trackedSubagentResumes map[string]pendingSubagentResume
+	pendingPerms           map[string]pendingPermission
+	pendingToolQuestions   map[string]pendingToolQuestion
+	suppressedTodoTools    map[string]bool
+	pendingBgCommands      map[string]pendingBackgroundCommand
+	bgCmdWatcherRunning    bool
+	bgCmdWakeCh            chan struct{}
+	needsCancelOnClose     bool
+
+	// prompts runs each prompt's response waiter, subagentWatchers each
+	// subagent watch and bgCmdWatchers the background-command watcher.
+	// Close stops all three under mu, so a member admitted before Close set
+	// closing is joined and a later one is refused.
+	prompts          workgroup.Group
+	subagentWatchers workgroup.Group
+	bgCmdWatchers    workgroup.Group
+
+	// sessionCtx ends when the session closes or its Conn tears down.
+	sessionCtx      context.Context
+	sessionCancel   context.CancelFunc
+	closing         atomic.Bool
+	teardownEmitted atomic.Bool
+}
+
+// turnState is the logical turn and the prompts inside it. Session.mu
+// guards it.
+type turnState struct {
 	inFlightPrompts          int
 	activeFinishers          int
 	wireInFlightPrompts      int
-	closeTimeout             time.Duration
 	cancelling               bool
 	inFlightZeroCh           chan struct{}
 	confirmSeq               uint64
@@ -224,33 +242,112 @@ type Session struct {
 	promptModelUsage         []provider.ModelTokenUsage
 	turnHasOutputSchema      bool
 	turnLastAssistantText    strings.Builder
-	activeBlockKind          provider.EventKind
-	startedTools             map[string]NormalizedToolStart
-	childStartedTools        map[string]NormalizedToolStart
-	childLaunchByConvID      map[string]string
-	childToolUses            map[string]int
-	trackedSubagents         map[string]SubagentLaunchContext
-	trackedSubagentResumes   map[string]pendingSubagentResume
-	activeSubagentWatchers   int
-	pendingPerms             map[string]pendingPermission
-	pendingToolQuestions     map[string]pendingToolQuestion
-	suppressedTodoTools      map[string]bool
-	pendingBgCommands        map[string]pendingBackgroundCommand
-	bgCmdWatcherRunning      bool
-	bgCmdWakeCh              chan struct{}
-	chunk                    chunkBuffer
-	promptWG                 sync.WaitGroup
-	subagentWG               sync.WaitGroup
-	bgCmdWG                  sync.WaitGroup
+	compactionCheckPending   bool
+	compactionPendingCompact bool
+	preCompactUsedTokens     int
+}
 
-	sessionCtx         context.Context
-	sessionCancel      context.CancelFunc
-	closed             bool
-	needsCancelOnClose bool
-	closing            atomic.Bool
-	teardownEmitted    atomic.Bool
-	readDone           chan struct{}
-	readDoneOnce       sync.Once
+func (t *turnState) resetTurnWireOutcomeLocked() {
+	t.lastWireConfirm = nil
+	t.lastWireStopReason = ""
+	t.lastWireError = false
+	t.lastWireErrorMsg = ""
+}
+
+// closeTurnLocked ends the logical turn and drops its wire outcome and
+// accumulated usage.
+func (t *turnState) closeTurnLocked() {
+	t.turnOpen = false
+	t.spontaneousTurnOpen = false
+	t.spontaneousWakeUsageSeen = false
+	t.resetTurnWireOutcomeLocked()
+	t.promptUsage = provider.TokenUsage{}
+	t.promptUsageSeen = false
+	t.promptModelUsage = nil
+}
+
+// endPromptTurnLocked is closeTurnLocked plus the state a prompt keeps while
+// it owns the turn.
+func (t *turnState) endPromptTurnLocked() {
+	t.closeTurnLocked()
+	t.turnHasOutputSchema = false
+	t.turnLastAssistantText.Reset()
+	t.turnBeforeToken = nil
+	t.turnBeforeSet = false
+	t.compactionCheckPending = false
+	t.compactionPendingCompact = false
+	t.preCompactUsedTokens = 0
+}
+
+func (t *turnState) signalInFlightZeroLocked() {
+	if t.inFlightZeroCh != nil {
+		close(t.inFlightZeroCh)
+		t.inFlightZeroCh = nil
+	}
+}
+
+// dropAdmittedPromptLocked returns the counters a prompt took at admission
+// when its response waiter will never run, and reports whether no prompt
+// remains in flight.
+func (t *turnState) dropAdmittedPromptLocked() (idle bool) {
+	if t.inFlightPrompts > 0 {
+		t.inFlightPrompts--
+	}
+	if t.activeFinishers > 0 {
+		t.activeFinishers--
+	}
+	if t.inFlightPrompts == 0 && t.activeFinishers == 0 {
+		t.signalInFlightZeroLocked()
+	}
+	return t.inFlightPrompts == 0
+}
+
+// openTurnLocked starts a logical turn and returns its ID. A "wake" turn is
+// one the server started without a prompt.
+func (s *Session) openTurnLocked(kind string) string {
+	s.turnSeq++
+	s.closeTurnLocked()
+	s.activeTurnID = s.nextTurnID(kind)
+	s.turnOpen = true
+	s.spontaneousTurnOpen = kind == "wake"
+	return s.activeTurnID
+}
+
+// newSession builds a Session on c. Its context ends when it closes or when
+// the Conn's operations end. The caller sets the configured fields before
+// the Session is registered on c.
+func (c *Conn) newSession(threadID string, flavor Flavor, onEvent func(provider.ProviderEvent), releaseConn func()) *Session {
+	ctx, cancel := context.WithCancel(c.opCtx)
+	s := &Session{
+		conn:                   c,
+		releaseConn:            releaseConn,
+		threadID:               threadID,
+		instanceID:             newSessionInstanceID(),
+		flavor:                 flavor,
+		onEvent:                onEvent,
+		lastCompactionIdx:      -1,
+		startedTools:           make(map[string]NormalizedToolStart),
+		childStartedTools:      make(map[string]NormalizedToolStart),
+		childLaunchByConvID:    make(map[string]string),
+		childToolUses:          make(map[string]int),
+		trackedSubagents:       make(map[string]SubagentLaunchContext),
+		trackedSubagentResumes: make(map[string]pendingSubagentResume),
+		pendingPerms:           make(map[string]pendingPermission),
+		pendingToolQuestions:   make(map[string]pendingToolQuestion),
+		suppressedTodoTools:    make(map[string]bool),
+		pendingBgCommands:      make(map[string]pendingBackgroundCommand),
+		bgCmdWakeCh:            make(chan struct{}, 1),
+		sessionCtx:             ctx,
+		sessionCancel:          cancel,
+	}
+	s.chunks.init(threadID, s.emitEvent, s.activeTurn, s.closing.Load)
+	return s
+}
+
+func (s *Session) activeTurn() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeTurnID
 }
 
 var _ provider.Session = (*Session)(nil)
@@ -292,7 +389,6 @@ func (c *Conn) open(
 	requestedEffort := strings.TrimSpace(cfg.ReasoningEffort)
 	_, initialPolicy := flavor.MapRuntimeMode(rtMode, imMode, nil)
 
-	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	disabledTools := make(map[string]struct{}, len(cfg.DisabledTools))
 	for _, tool := range cfg.DisabledTools {
 		if t := strings.ToLower(strings.TrimSpace(tool)); t != "" {
@@ -300,34 +396,12 @@ func (c *Conn) open(
 		}
 	}
 
-	s := &Session{
-		conn:                   c,
-		releaseConn:            releaseConn,
-		threadID:               threadID,
-		instanceID:             newSessionInstanceID(),
-		workDir:                cfg.WorkDir,
-		flavor:                 flavor,
-		onEvent:                onEvent,
-		disabledTools:          disabledTools,
-		runtimeMode:            rtMode,
-		interactionMode:        imMode,
-		permissionPolicy:       initialPolicy,
-		lastCompactionIdx:      -1,
-		startedTools:           make(map[string]NormalizedToolStart),
-		childStartedTools:      make(map[string]NormalizedToolStart),
-		childLaunchByConvID:    make(map[string]string),
-		childToolUses:          make(map[string]int),
-		trackedSubagents:       make(map[string]SubagentLaunchContext),
-		trackedSubagentResumes: make(map[string]pendingSubagentResume),
-		pendingPerms:           make(map[string]pendingPermission),
-		pendingToolQuestions:   make(map[string]pendingToolQuestion),
-		suppressedTodoTools:    make(map[string]bool),
-		pendingBgCommands:      make(map[string]pendingBackgroundCommand),
-		bgCmdWakeCh:            make(chan struct{}, 1),
-		sessionCtx:             sessionCtx,
-		sessionCancel:          sessionCancel,
-		readDone:               make(chan struct{}),
-	}
+	s := c.newSession(threadID, flavor, onEvent, releaseConn)
+	s.workDir = cfg.WorkDir
+	s.disabledTools = disabledTools
+	s.runtimeMode = rtMode
+	s.interactionMode = imMode
+	s.permissionPolicy = initialPolicy
 
 	mcpServers := cfg.MCPServers
 	if mcpServers == nil {
@@ -345,7 +419,7 @@ func (c *Conn) open(
 		s.sessionID = cfg.ResumeSessionID
 		s.mu.Unlock()
 		if !c.registerSession(cfg.ResumeSessionID, s) {
-			sessionCancel()
+			s.sessionCancel()
 			if releaseConn != nil {
 				s.releasePoolRef()
 			}
@@ -368,7 +442,7 @@ func (c *Conn) open(
 		}, s)
 	}
 	cleanupOpen := func(closeRemote bool, sid string) {
-		sessionCancel()
+		s.sessionCancel()
 		// dispatchLine may already have registered a fresh sessionId on s even
 		// if ctx cancelled or decoding failed before openRes was unpacked.
 		s.mu.Lock()
@@ -378,9 +452,7 @@ func (c *Conn) open(
 			sid = registeredSID
 		}
 		if sid != "" && (closeRemote || (!resuming && registeredSID != "")) {
-			closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
-			_, _ = c.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: sid})
-			cancel()
+			c.discardRemoteSession(sid)
 		}
 		if sid != "" {
 			c.unregisterSession(sid, s)
@@ -720,9 +792,6 @@ func (s *Session) Steer(ctx context.Context, content string, opts provider.SendO
 }
 
 func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.SendOptions, requireActiveTurn bool) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if s.closing.Load() {
 		return errors.New("acp: session is closed")
 	}
@@ -979,13 +1048,6 @@ func hasLaterStepAnchor(rest []*pendingPromptConfirm) bool {
 	return false
 }
 
-func (s *Session) resetTurnWireOutcomeLocked() {
-	s.lastWireConfirm = nil
-	s.lastWireStopReason = ""
-	s.lastWireError = false
-	s.lastWireErrorMsg = ""
-}
-
 func (s *Session) parkArmedConfirmsLocked() {
 	for _, c := range s.armedConfirms {
 		s.stagedSteerConfirms = appendUniqueConfirmLocked(s.stagedSteerConfirms, c)
@@ -1047,7 +1109,7 @@ func (s *Session) promoteStagedSteersLocked() {
 	if len(s.stagedSteerConfirms) == 0 || s.cancelling || s.spontaneousTurnOpen {
 		return
 	}
-	if s.hasForegroundStartedToolsLocked() || s.activeBlockKind != "" {
+	if s.hasForegroundStartedToolsLocked() || s.chunks.BlockOpen() {
 		return
 	}
 	var kept []*pendingPromptConfirm
@@ -1108,7 +1170,7 @@ func (s *Session) makeWirePromptSettler(confirm *pendingPromptConfirm) func(rawL
 				// User Message #2. Skip closing when agy's FinishSteer settles
 				// Prompt #1 mid-step while foreground tools or agy streaming
 				// output are still in progress.
-				s.closeActiveContentBlock()
+				s.chunks.CloseBlock()
 			}
 			// Do not arm the next steered prompt on session/cancel (which cancels
 			// all in-flight prompts); DO rearm when the head prompt ends normally,
@@ -1146,7 +1208,7 @@ func (s *Session) makeWirePromptSettler(confirm *pendingPromptConfirm) func(rawL
 				// emits it or the final finishPrompt drains it at remaining == 0.
 				// While cancelling, park in stagedSteerConfirms so streaming does
 				// not confirm mid-interrupt yet a failed/timed-out Interrupt keeps it.
-				if s.cancelling || (!confirm.requireStepAnchor && (wasStaged || s.hasForegroundStartedToolsLocked() || s.activeBlockKind != "")) {
+				if s.cancelling || (!confirm.requireStepAnchor && (wasStaged || s.hasForegroundStartedToolsLocked() || s.chunks.BlockOpen())) {
 					s.armedConfirms = removeConfirmSliceLocked(s.armedConfirms, confirm)
 					s.stagedSteerConfirms = appendUniqueConfirmLocked(s.stagedSteerConfirms, confirm)
 				} else {
@@ -1174,13 +1236,13 @@ func (s *Session) confirmArmedPrompt() {
 	s.mu.Lock()
 	empty := len(s.armedConfirms) == 0
 	s.mu.Unlock()
-	if empty {
-		return
+	if !empty {
+		s.chunks.Hold(s.confirmArmedPromptHeld)
 	}
+}
 
-	s.chunkEmitMu.Lock()
-	defer s.chunkEmitMu.Unlock()
-
+// confirmArmedPromptHeld runs under the chunks gate.
+func (s *Session) confirmArmedPromptHeld() {
 	s.mu.Lock()
 	if len(s.armedConfirms) == 0 {
 		s.mu.Unlock()
@@ -1231,8 +1293,6 @@ func (s *Session) confirmArmedPrompt() {
 	}
 
 	var toEmit []readyPromptConfirm
-	var flushKind, stopKind provider.EventKind
-	var flushText, turnID string
 	s.mu.Lock()
 	for _, r := range ready {
 		if !containsConfirmLocked(s.armedConfirms, r.confirm) {
@@ -1243,32 +1303,15 @@ func (s *Session) confirmArmedPrompt() {
 			toEmit = append(toEmit, r)
 		}
 	}
-	if len(toEmit) > 0 {
-		// Flush and close any still-open content block from a prior prompt before
-		// emitting EventUserText so the new user message lands after prior output.
-		flushKind, flushText, stopKind, turnID = s.drainAndCloseActiveBlockLocked()
-	}
 	s.mu.Unlock()
 	if len(toEmit) == 0 {
 		return
 	}
-	if !s.closing.Load() {
-		if flushText != "" {
-			s.emitChunk(flushKind, turnID, flushText)
-		}
-		if stopKind != "" {
-			s.emitContentBlockStop(stopKind, turnID)
-		}
-	}
+	// Close any block still open from a prior prompt so the new user
+	// message lands after that output.
+	s.chunks.closeBlockHeld()
 	for _, r := range toEmit {
 		s.emitPromptConfirmationWithAnchor(r.confirm, r.anchor)
-	}
-}
-
-func (s *Session) signalInFlightZeroLocked() {
-	if s.inFlightZeroCh != nil {
-		close(s.inFlightZeroCh)
-		s.inFlightZeroCh = nil
 	}
 }
 
@@ -1303,7 +1346,7 @@ func buildDetachedQuestionAnswers(questions []provider.UserInputQuestion, reply 
 
 func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, hasOutputSchema bool, userMsgUUID, userContent string, detachQuestions bool) error {
 	s.mu.Lock()
-	if s.closed || s.closing.Load() {
+	if s.closing.Load() {
 		s.mu.Unlock()
 		return errors.New("acp: session is closed")
 	}
@@ -1339,12 +1382,12 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	var detachedTools map[string]NormalizedToolStart
 	var detachTurnID string
 	s.mu.Lock()
-	// Re-check closing/closed under s.mu after BeforePrompt so MarkClosing
+	// Re-check closing under s.mu after BeforePrompt so MarkClosing
 	// (which sets closing and latches needsCancelOnClose under s.mu) and prompt
 	// admission are strictly ordered: either inFlightPrompts++ runs first so
 	// MarkClosing latches needsCancelOnClose, or closing is seen here and no
 	// prompt is admitted or written to the wire.
-	if s.closed || s.closing.Load() {
+	if s.closing.Load() {
 		s.mu.Unlock()
 		return errors.New("acp: session is closed")
 	}
@@ -1388,17 +1431,9 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.turnBeforeSet = true
 	}
 	if !s.turnOpen {
-		s.turnSeq++
-		s.activeTurnID = s.nextTurnID("turn")
-		s.turnOpen = true
-		s.spontaneousTurnOpen = false
-		s.resetTurnWireOutcomeLocked()
-		s.promptUsage = provider.TokenUsage{}
-		s.promptUsageSeen = false
-		s.promptModelUsage = nil
+		openTurnID = s.openTurnLocked("turn")
 		s.turnHasOutputSchema = hasOutputSchema
 		s.turnLastAssistantText.Reset()
-		openTurnID = s.activeTurnID
 	} else {
 		// A user prompt steered during an open spontaneous wake takes ownership
 		// of the turn so a trailing wake usage_update cannot prematurely close
@@ -1446,19 +1481,10 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	if err != nil {
 		settleWire(nil)
 		s.mu.Lock()
-		if s.inFlightPrompts > 0 {
-			s.inFlightPrompts--
-		}
-		if s.activeFinishers > 0 {
-			s.activeFinishers--
-		}
-		if s.inFlightPrompts == 0 {
+		if s.dropAdmittedPromptLocked() {
 			s.turnBeforeToken = nil
 			s.turnBeforeSet = false
 			s.compactionPendingCompact = false
-			if s.activeFinishers == 0 {
-				s.signalInFlightZeroLocked()
-			}
 		}
 		if openTurnID != "" && s.inFlightPrompts == 0 {
 			s.turnOpen = false
@@ -1495,31 +1521,29 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.emitResolvedDetachedToolQuestions(detachedQuestions, detachTurnID, "answered", userContent)
 	}
 
-	s.mu.Lock()
-	if s.closed {
-		if s.inFlightPrompts > 0 {
-			s.inFlightPrompts--
-		}
-		if s.activeFinishers > 0 {
-			s.activeFinishers--
-		}
-		if s.inFlightPrompts == 0 && s.activeFinishers == 0 {
-			s.signalInFlightZeroLocked()
-		}
+	if !s.prompts.Go(func() {
+		rawResp, waitErr := wait(s.sessionCtx)
+		settleWire(nil)
+		s.finishPrompt(rawResp, waitErr, beforeToken, confirm)
+	}) {
+		// Close began after the prompt reached the wire; its session/cancel
+		// and session/close end the prompt on the server.
+		s.abandonResponse(wait)
+		s.mu.Lock()
+		s.dropAdmittedPromptLocked()
 		s.mu.Unlock()
 		settleWire(nil)
 		return errors.New("acp: session is closed")
 	}
-	s.promptWG.Add(1)
-	s.mu.Unlock()
-	go func() {
-		defer s.promptWG.Done()
-		rawResp, waitErr := wait(s.sessionCtx)
-		settleWire(nil)
-		s.finishPrompt(rawResp, waitErr, beforeToken, confirm)
-	}()
-
 	return nil
+}
+
+// abandonResponse drops the pending entry of a request whose response no
+// waiter will read.
+func (s *Session) abandonResponse(wait func(context.Context) (json.RawMessage, error)) {
+	ctx, cancel := context.WithCancel(s.sessionCtx)
+	cancel()
+	_, _ = wait(ctx)
 }
 
 func acpAPIErrorEnum(code string) string {
@@ -1558,7 +1582,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 
 	closing := s.closing.Load()
 	if closing {
-		s.stopChunkTimer()
+		s.chunks.Close()
 	} else {
 		// Advance the spontaneous-wake cursor while this prompt still owns the
 		// turn (before inFlightPrompts hits 0 and turnOpen becomes false) so a
@@ -1714,20 +1738,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 		if s.turnHasOutputSchema {
 			structuredOutput = extractStructuredJSONObject(s.turnLastAssistantText.String())
 		}
-		s.promptUsage = provider.TokenUsage{}
-		s.promptUsageSeen = false
-		s.promptModelUsage = nil
-		s.turnHasOutputSchema = false
-		s.turnLastAssistantText.Reset()
-		s.turnBeforeToken = nil
-		s.turnBeforeSet = false
-		s.compactionCheckPending = false
-		s.compactionPendingCompact = false
-		s.preCompactUsedTokens = 0
-		s.turnOpen = false
-		s.spontaneousTurnOpen = false
-		s.spontaneousWakeUsageSeen = false
-		s.resetTurnWireOutcomeLocked()
+		s.endPromptTurnLocked()
 		// Scrub orphaned foreground tool entries whose terminal tool_call_update
 		// never arrived (cancel/error/crash) so they neither retain large raw
 		// inputs nor permanently poison hasForegroundStartedToolsLocked.
@@ -1745,19 +1756,11 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 				delete(s.pendingBgCommands, id)
 			}
 		}
-		for id, pr := range s.trackedSubagentResumes {
-			if pr.handle != nil {
-				releasedResumes = append(releasedResumes, pr.handle)
-			}
-			delete(s.trackedSubagentResumes, id)
-		}
+		releasedResumes = s.takeSubagentResumesLocked()
 		clear(s.suppressedTodoTools)
 	}
 	s.mu.Unlock()
-
-	for _, h := range releasedResumes {
-		h.Release()
-	}
+	releaseResumes(releasedResumes)
 
 	if closing || s.closing.Load() {
 		return
@@ -1767,7 +1770,7 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	// remains in flight; when a predecessor prompt settles while Prompt #2 is
 	// already running, onResp already closed Prompt #1's block on the read loop.
 	if remaining == 0 {
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 	}
 
 	// Fallback confirmation for prompts that completed cleanly without
@@ -1776,22 +1779,22 @@ func (s *Session) finishPrompt(rawResp json.RawMessage, waitErr error, beforeTok
 	// returned early while Prompt #1 kept streaming stay staged until the
 	// model actually begins its next step.
 	if len(fallbackConfirms) > 0 {
-		s.chunkEmitMu.Lock()
-		for _, c := range fallbackConfirms {
-			s.emitPromptConfirmation(c)
-		}
-		s.chunkEmitMu.Unlock()
+		s.chunks.Hold(func() {
+			for _, c := range fallbackConfirms {
+				s.emitPromptConfirmation(c)
+			}
+		})
 	}
 
 	// Resolve unconfirmed prompts after a non-Interrupt cancel or final-prompt
 	// RPC error: confirm those already persisted in native history and cancel
 	// those absent or unverifiable so steered messages never strand pending.
 	if len(verifyOrCancelConfirms) > 0 {
-		s.chunkEmitMu.Lock()
-		for _, c := range verifyOrCancelConfirms {
-			s.resolveCancelledOrSiblingConfirm(c, sessionID, turnID)
-		}
-		s.chunkEmitMu.Unlock()
+		s.chunks.Hold(func() {
+			for _, c := range verifyOrCancelConfirms {
+				s.resolveCancelledOrSiblingConfirm(c, sessionID, turnID)
+			}
+		})
 	}
 
 	for _, c := range cancelledConfirms {
@@ -2030,9 +2033,6 @@ func combineWakeUsage(prior *provider.TokenUsage, priorModels []provider.ModelTo
 // and waits briefly for in-flight prompts to settle so a subsequent resend
 // after Stop does not race into the cancelling turn.
 func (s *Session) Interrupt(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if s.closing.Load() {
 		return errors.New("acp: session is closed")
 	}
@@ -2077,20 +2077,7 @@ func (s *Session) Interrupt(ctx context.Context) error {
 			totalUsage = &u
 		}
 		totalModelUsage = s.promptModelUsage
-		s.promptUsage = provider.TokenUsage{}
-		s.promptUsageSeen = false
-		s.promptModelUsage = nil
-		s.turnOpen = false
-		s.spontaneousTurnOpen = false
-		s.spontaneousWakeUsageSeen = false
-		s.resetTurnWireOutcomeLocked()
-		s.turnHasOutputSchema = false
-		s.turnLastAssistantText.Reset()
-		s.turnBeforeToken = nil
-		s.turnBeforeSet = false
-		s.compactionCheckPending = false
-		s.compactionPendingCompact = false
-		s.preCompactUsedTokens = 0
+		s.endPromptTurnLocked()
 	}
 	s.mu.Unlock()
 	if sessionID == "" {
@@ -2098,12 +2085,12 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		return nil
 	}
 	if heldForQuestion || spontaneousOnly {
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		if heldForQuestion {
 			s.resolvePendingToolQuestions("declined", nil)
 		}
-		s.drainPendingApprovalsCtx(ctx, "lost", false, true)
-		writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
+		s.drainPendingApprovals(ctx, false)
+		writeErr := s.conn.writeNotification(ctx, "session/cancel", SessionCancelParams{
 			SessionID: sessionID,
 		})
 		s.questionActionMu.Unlock()
@@ -2129,8 +2116,8 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		})
 		return writeErr
 	}
-	s.drainPendingApprovalsCtx(ctx, "lost", false, true)
-	writeErr := s.conn.writeNotificationCtx(ctx, "session/cancel", SessionCancelParams{
+	s.drainPendingApprovals(ctx, false)
+	writeErr := s.conn.writeNotification(ctx, "session/cancel", SessionCancelParams{
 		SessionID: sessionID,
 	})
 	s.questionActionMu.Unlock()
@@ -2141,9 +2128,6 @@ func (s *Session) Interrupt(ctx context.Context) error {
 		return writeErr
 	}
 	if waitCh != nil {
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		timer := time.NewTimer(interruptSettleTimeout)
 		defer timer.Stop()
 		select {
@@ -2203,7 +2187,7 @@ func (s *Session) RespondToApproval(_ context.Context, resp provider.ApprovalRes
 	if !s.approvals.Claim(resp.RequestID, provider.EventApprovalResolved) {
 		return provider.ErrStaleInteractiveRequest
 	}
-	if err := s.conn.writeResponse(pending.rpcID, result); err != nil {
+	if err := s.replyPermission(pending.rpcID, result); err != nil {
 		// Re-track so the caller can retry after a transient write failure.
 		s.approvals.Track(resp.RequestID, provider.EventApprovalResolved, nil)
 		return err
@@ -2213,7 +2197,8 @@ func (s *Session) RespondToApproval(_ context.Context, resp provider.ApprovalRes
 	s.resetBgCommandAfterApprovalLocked(pending.toolCallID)
 	s.mu.Unlock()
 	if decision == "cancel" && sessionID != "" {
-		_ = s.conn.writeNotification("session/cancel", SessionCancelParams{SessionID: sessionID})
+		// Bounded by the Conn's lifetime for the reason replyPermission gives.
+		_ = s.conn.writeNotification(s.conn.opCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
 	}
 	return nil
 }
@@ -2261,7 +2246,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		if !s.approvals.Claim(resp.RequestID, provider.EventUserInputResolved) {
 			return provider.ErrStaleInteractiveRequest
 		}
-		if err := s.conn.writeResponse(pendingPermPeek.rpcID, result); err != nil {
+		if err := s.replyPermission(pendingPermPeek.rpcID, result); err != nil {
 			s.approvals.Track(resp.RequestID, provider.EventUserInputResolved, nil)
 			return err
 		}
@@ -2326,7 +2311,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		placeholder := &pendingPromptConfirm{}
 		placeholder.confirmed.Store(true)
 		s.mu.Lock()
-		if s.closed || s.closing.Load() {
+		if s.closing.Load() {
 			if cur, ok := s.pendingToolQuestions[resp.RequestID]; ok {
 				cur.answering = false
 				s.pendingToolQuestions[resp.RequestID] = cur
@@ -2345,14 +2330,7 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 			s.turnBeforeSet = true
 		}
 		if !s.turnOpen {
-			s.turnSeq++
-			s.activeTurnID = s.nextTurnID("turn")
-			s.turnOpen = true
-			s.spontaneousTurnOpen = false
-			s.resetTurnWireOutcomeLocked()
-			s.promptUsage = provider.TokenUsage{}
-			s.promptUsageSeen = false
-			openedTurnID = s.activeTurnID
+			openedTurnID = s.openTurnLocked("turn")
 		}
 		s.mu.Unlock()
 		followUpSettle = s.makeWirePromptSettler(placeholder)
@@ -2360,20 +2338,11 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 		if err != nil {
 			followUpSettle(nil)
 			s.mu.Lock()
-			if s.inFlightPrompts > 0 {
-				s.inFlightPrompts--
-			}
-			if s.activeFinishers > 0 {
-				s.activeFinishers--
-			}
-			if s.inFlightPrompts == 0 {
+			if s.dropAdmittedPromptLocked() {
 				s.turnBeforeToken = nil
 				s.turnBeforeSet = false
 				if openedTurnID != "" {
 					s.turnOpen = false
-				}
-				if s.activeFinishers == 0 {
-					s.signalInFlightZeroLocked()
 				}
 			}
 			if cur, ok := s.pendingToolQuestions[resp.RequestID]; ok {
@@ -2430,35 +2399,16 @@ func (s *Session) RespondToUserInput(ctx context.Context, resp provider.UserInpu
 			Timestamp:      time.Now(),
 		})
 	}
-	if followUpWait != nil {
+	if followUpWait != nil && !s.prompts.Go(func() {
+		rawResp, waitErr := followUpWait(s.sessionCtx)
+		followUpSettle(nil)
+		s.finishPrompt(rawResp, waitErr, followUpBefore, nil)
+	}) {
+		s.abandonResponse(followUpWait)
 		s.mu.Lock()
-		spawnFollowUp := !s.closed
-		if spawnFollowUp {
-			s.promptWG.Add(1)
-		} else {
-			if s.inFlightPrompts > 0 {
-				s.inFlightPrompts--
-			}
-			if s.activeFinishers > 0 {
-				s.activeFinishers--
-			}
-			if s.inFlightPrompts == 0 && s.activeFinishers == 0 {
-				s.signalInFlightZeroLocked()
-			}
-		}
+		s.dropAdmittedPromptLocked()
 		s.mu.Unlock()
-		if spawnFollowUp {
-			go func() {
-				defer s.promptWG.Done()
-				rawResp, waitErr := followUpWait(s.sessionCtx)
-				if followUpSettle != nil {
-					followUpSettle(nil)
-				}
-				s.finishPrompt(rawResp, waitErr, followUpBefore, nil)
-			}()
-		} else if followUpSettle != nil {
-			followUpSettle(nil)
-		}
+		followUpSettle(nil)
 	}
 	return nil
 }
@@ -2473,31 +2423,18 @@ func (s *Session) closeTimeoutDuration() time.Duration {
 // Close detaches this session from its Conn, sending session/close on it.
 func (s *Session) Close() error {
 	s.mu.Lock()
-	s.closed = true
-	s.closing.Store(true)
+	releasedResumes := s.stopWorkersLocked()
 	sessionID := s.sessionID
 	inFlight := s.inFlightPrompts > 0 || s.needsCancelOnClose
 	s.needsCancelOnClose = false
 	closeTimeout := s.closeTimeoutDuration()
-	var releasedResumes []SubagentResumeHandle
-	for id, pr := range s.trackedSubagentResumes {
-		if pr.handle != nil {
-			releasedResumes = append(releasedResumes, pr.handle)
-		}
-		delete(s.trackedSubagentResumes, id)
-	}
 	s.mu.Unlock()
+	releaseResumes(releasedResumes)
 
-	for _, h := range releasedResumes {
-		h.Release()
-	}
-
-	if s.sessionCancel != nil {
-		s.sessionCancel()
-	}
-	s.stopChunkTimer()
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeTimeout)
-	s.drainPendingApprovalsCtx(drainCtx, "lost", true, true)
+	s.sessionCancel()
+	s.chunks.Close()
+	drainCtx, cancelDrain := context.WithTimeout(s.conn.opCtx, closeTimeout)
+	s.drainPendingApprovals(drainCtx, true)
 	cancelDrain()
 
 	var err error
@@ -2512,13 +2449,11 @@ func (s *Session) Close() error {
 	if connAlive && sessionID != "" {
 		var cancelErr error
 		if inFlight {
-			cancelCtx, cancelNotif := context.WithTimeout(context.Background(), closeTimeout)
-			cancelErr = s.conn.writeNotificationCtx(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
+			cancelCtx, cancelNotif := context.WithTimeout(s.conn.opCtx, closeTimeout)
+			cancelErr = s.conn.writeNotification(cancelCtx, "session/cancel", SessionCancelParams{SessionID: sessionID})
 			cancelNotif()
 		}
-		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
-		_, closeErr := s.conn.sendRequest(closeCtx, "session/close", SessionCloseParams{SessionID: sessionID})
-		cancel()
+		closeErr := s.conn.closeRemoteSession(sessionID, closeTimeout)
 		if closeErr != nil && !IsMethodNotFound(closeErr) && !IsSessionNotFound(closeErr) {
 			err = closeErr
 		} else if IsMethodNotFound(closeErr) && cancelErr != nil {
@@ -2529,13 +2464,46 @@ func (s *Session) Close() error {
 	if sessionID != "" {
 		s.conn.unregisterSession(sessionID, s)
 	}
-	s.promptWG.Wait()
-	s.subagentWG.Wait()
-	s.bgCmdWG.Wait()
+	s.waitWorkers()
 	s.emitTeardownOnce(nil, true)
-	s.finishReadDone()
 	s.releasePoolRef()
 	return err
+}
+
+// stopWorkersLocked marks the session closing and refuses new workers, so a
+// worker admitted before it is joined by waitWorkers and none starts after.
+// It returns the prepared subagent resumes for the caller to release after
+// unlocking.
+func (s *Session) stopWorkersLocked() []SubagentResumeHandle {
+	s.closing.Store(true)
+	s.prompts.Stop()
+	s.subagentWatchers.Stop()
+	s.bgCmdWatchers.Stop()
+	return s.takeSubagentResumesLocked()
+}
+
+// waitWorkers joins every worker; sessionCtx must already be cancelled.
+func (s *Session) waitWorkers() {
+	s.prompts.Wait()
+	s.subagentWatchers.Wait()
+	s.bgCmdWatchers.Wait()
+}
+
+func (s *Session) takeSubagentResumesLocked() []SubagentResumeHandle {
+	var handles []SubagentResumeHandle
+	for id, pr := range s.trackedSubagentResumes {
+		if pr.handle != nil {
+			handles = append(handles, pr.handle)
+		}
+		delete(s.trackedSubagentResumes, id)
+	}
+	return handles
+}
+
+func releaseResumes(handles []SubagentResumeHandle) {
+	for _, h := range handles {
+		h.Release()
+	}
 }
 
 // MarkClosing records that an intentional teardown of this session has begun
@@ -2556,36 +2524,40 @@ func (s *Session) MarkClosing() {
 	}
 	s.closing.Store(true)
 	s.mu.Unlock()
-	if s.sessionCancel != nil {
-		s.sessionCancel()
-	}
+	s.sessionCancel()
 }
 
-func (s *Session) onConnClosed(exitMeta json.RawMessage, connClosing bool) {
-	wasClosing := s.closing.Swap(true)
-	if s.sessionCancel != nil {
-		s.sessionCancel()
-	}
+// stopOnConnLost is the first half of a lost connection's teardown: it
+// marks the session closing, cancels its context, refuses new workers and
+// resolves outstanding requests without writing. It reports whether the
+// session was already closing.
+func (s *Session) stopOnConnLost() (wasClosing bool) {
+	wasClosing = s.closing.Swap(true)
+	s.sessionCancel()
 	s.mu.Lock()
+	releasedResumes := s.stopWorkersLocked()
 	s.cancelling = false
 	s.signalInFlightZeroLocked()
 	s.mu.Unlock()
-	s.stopChunkTimer()
-	s.drainPendingApprovalsCtx(context.Background(), "lost", true, false)
-	s.emitTeardownOnce(exitMeta, connClosing || wasClosing)
-	s.finishReadDone()
+	releaseResumes(releasedResumes)
+	s.chunks.Close()
+	s.drainPendingApprovalsLocal()
+	return wasClosing
+}
+
+// finishOnConnLost joins the workers stopOnConnLost refused, then emits the
+// teardown status, after which the session emits nothing. readLoop closed
+// every pending response first and sessionCtx is cancelled, so the workers
+// unwind.
+func (s *Session) finishOnConnLost(exitMeta json.RawMessage, intentional bool) {
+	s.waitWorkers()
+	s.emitTeardownOnce(exitMeta, intentional)
 }
 
 func (s *Session) releasePoolRef() {
 	if s.releaseConn != nil {
 		s.releaseConnOnce.Do(s.releaseConn)
 	}
-}
-
-func (s *Session) finishReadDone() {
-	s.readDoneOnce.Do(func() {
-		close(s.readDone)
-	})
 }
 
 func (s *Session) emitTeardownOnce(exitMeta json.RawMessage, intentional bool) {
@@ -2595,30 +2567,48 @@ func (s *Session) emitTeardownOnce(exitMeta json.RawMessage, intentional bool) {
 	provider.EmitTeardownStatusWithMeta(s.emitEvent, s.threadID, exitMeta, intentional)
 }
 
-func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decision string, closeRegistry bool, writeWire bool) {
+// drainPendingApprovals answers every outstanding permission request with
+// "cancelled" on the wire, bounded by ctx, and resolves it as lost.
+// closeRegistry also refuses later requests.
+func (s *Session) drainPendingApprovals(ctx context.Context, closeRegistry bool) {
+	released, perms := s.takePendingApprovals(closeRegistry)
+	for _, r := range released {
+		if p, ok := perms[r.RequestID]; ok {
+			_ = s.conn.writeResponse(ctx, p.rpcID, RequestPermissionResult{
+				Outcome: PermissionOutcome{Outcome: "cancelled"},
+			})
+		}
+		s.emitApprovalLost(r)
+	}
+}
+
+// drainPendingApprovalsLocal resolves every outstanding request as lost
+// without writing: the connection that carried them is gone.
+func (s *Session) drainPendingApprovalsLocal() {
+	released, _ := s.takePendingApprovals(true)
+	for _, r := range released {
+		s.emitApprovalLost(r)
+	}
+}
+
+func (s *Session) takePendingApprovals(closeRegistry bool) ([]provider.ResolvedApproval, map[string]pendingPermission) {
 	released := s.approvals.Drain(closeRegistry)
 	s.mu.Lock()
 	perms := s.pendingPerms
 	s.pendingPerms = make(map[string]pendingPermission)
 	s.pendingToolQuestions = make(map[string]pendingToolQuestion)
 	s.mu.Unlock()
+	return released, perms
+}
 
-	for _, r := range released {
-		if writeWire {
-			if p, ok := perms[r.RequestID]; ok {
-				_ = s.conn.writeResponseCtx(ctx, p.rpcID, RequestPermissionResult{
-					Outcome: PermissionOutcome{Outcome: "cancelled"},
-				})
-			}
-		}
-		s.emitEvent(provider.ProviderEvent{
-			Kind:      r.ResolveKind,
-			ThreadID:  s.threadID,
-			ItemID:    r.RequestID,
-			Meta:      r.Meta(decision),
-			Timestamp: time.Now(),
-		})
-	}
+func (s *Session) emitApprovalLost(r provider.ResolvedApproval) {
+	s.emitEvent(provider.ProviderEvent{
+		Kind:      r.ResolveKind,
+		ThreadID:  s.threadID,
+		ItemID:    r.RequestID,
+		Meta:      r.Meta("lost"),
+		Timestamp: time.Now(),
+	})
 }
 
 func (s *Session) emitResolvedDetachedToolQuestions(qs map[string]pendingToolQuestion, turnID, decision, replyText string) {
@@ -2752,7 +2742,7 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 		s.confirmArmedPrompt()
 		s.ensureSpontaneousTurnOpen()
 		s.checkPendingCompaction()
-		s.bufferChunk(provider.EventThinking, block.Text)
+		s.chunks.Buffer(provider.EventThinking, block.Text)
 
 	case "agent_message_chunk":
 		block, ok := u.decodeContentBlock()
@@ -2767,7 +2757,7 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 			s.turnLastAssistantText.WriteString(block.Text)
 		}
 		s.mu.Unlock()
-		s.bufferChunk(provider.EventTextDelta, block.Text)
+		s.chunks.Buffer(provider.EventTextDelta, block.Text)
 
 	case "tool_call":
 		tc := u.toToolCallUpdate()
@@ -2777,7 +2767,7 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 		}
 		if !isChild {
 			s.confirmArmedPrompt()
-			s.closeActiveContentBlock()
+			s.chunks.CloseBlock()
 			s.ensureSpontaneousTurnOpen()
 			s.checkPendingCompaction()
 			s.mu.Lock()
@@ -2798,14 +2788,14 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 			return
 		}
 		if !isChild {
-			s.flushChunks()
+			s.chunks.Flush()
 		}
 		switch {
 		case isTerminalToolCallStatus(tc.Status):
 			s.handleToolCallComplete(&tc, parentID)
 		case tc.Status == "pending":
 			if !isChild {
-				s.closeActiveContentBlock()
+				s.chunks.CloseBlock()
 				s.ensureSpontaneousTurnOpen()
 			}
 			s.handleToolCallPending(&tc, parentID)
@@ -2815,11 +2805,11 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 
 	case "plan":
 		s.confirmArmedPrompt()
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		s.handlePlanUpdate(u.Entries)
 
 	case "compaction_update":
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		s.mu.Lock()
 		sessionID := s.sessionID
 		turnID := s.activeTurnID
@@ -2850,7 +2840,7 @@ func (s *Session) handleUpdate(u SessionUpdate) {
 		})
 
 	case "usage_update":
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		s.mu.Lock()
 		s.promoteStagedSteersLocked()
 		s.mu.Unlock()
@@ -2913,15 +2903,7 @@ func (s *Session) ensureSpontaneousTurnOpen() {
 	s.mu.Lock()
 	s.spontaneousWakeUsageSeen = false
 	if !s.turnOpen && s.inFlightPrompts == 0 {
-		s.turnSeq++
-		s.activeTurnID = s.nextTurnID("wake")
-		s.turnOpen = true
-		s.spontaneousTurnOpen = true
-		s.resetTurnWireOutcomeLocked()
-		s.promptUsage = provider.TokenUsage{}
-		s.promptUsageSeen = false
-		s.promptModelUsage = nil
-		openTurnID = s.activeTurnID
+		openTurnID = s.openTurnLocked("wake")
 		sessionID = s.sessionID
 	}
 	s.mu.Unlock()
@@ -2938,167 +2920,6 @@ func (s *Session) ensureSpontaneousTurnOpen() {
 			Timestamp: time.Now(),
 		})
 	}
-}
-
-func (s *Session) bufferChunk(kind provider.EventKind, text string) {
-	s.chunkEmitMu.Lock()
-	defer s.chunkEmitMu.Unlock()
-
-	var flushKind provider.EventKind
-	var flushText string
-	var stopPrevKind provider.EventKind
-	var curText string
-	var turnID string
-
-	s.mu.Lock()
-	turnID = s.activeTurnID
-	if s.activeBlockKind != "" && s.activeBlockKind != kind {
-		stopPrevKind = s.activeBlockKind
-		if s.chunk.buf.Len() > 0 {
-			flushKind = s.chunk.kind
-			flushText = s.chunk.buf.String()
-			s.chunk.buf.Reset()
-			if s.chunk.timer != nil && s.chunk.timerArmed {
-				s.chunk.timer.Stop()
-				s.chunk.timerArmed = false
-			}
-		}
-	}
-	s.activeBlockKind = kind
-	s.chunk.kind = kind
-	s.chunk.buf.WriteString(text)
-	if s.chunk.buf.Len() >= chunkCoalesceBytes {
-		curText = s.chunk.buf.String()
-		s.chunk.buf.Reset()
-		if s.chunk.timer != nil && s.chunk.timerArmed {
-			s.chunk.timer.Stop()
-			s.chunk.timerArmed = false
-		}
-	} else if !s.chunk.timerArmed {
-		if s.chunk.timer == nil {
-			s.chunk.timer = time.AfterFunc(chunkCoalesceWindow, s.flushChunks)
-		} else {
-			s.chunk.timer.Reset(chunkCoalesceWindow)
-		}
-		s.chunk.timerArmed = true
-	}
-	s.mu.Unlock()
-
-	if s.closing.Load() {
-		return
-	}
-	if flushText != "" {
-		s.emitChunk(flushKind, turnID, flushText)
-	}
-	if stopPrevKind != "" {
-		s.emitContentBlockStop(stopPrevKind, turnID)
-	}
-	if curText != "" {
-		s.emitChunk(kind, turnID, curText)
-	}
-}
-
-// drainAndCloseActiveBlockLocked atomically drains any buffered chunk and
-// clears s.activeBlockKind. Caller holds both s.chunkEmitMu and s.mu.
-func (s *Session) drainAndCloseActiveBlockLocked() (flushKind provider.EventKind, flushText string, stopKind provider.EventKind, turnID string) {
-	if s.chunk.timer != nil && s.chunk.timerArmed {
-		s.chunk.timer.Stop()
-		s.chunk.timerArmed = false
-	}
-	turnID = s.activeTurnID
-	if s.chunk.buf.Len() > 0 {
-		flushKind = s.chunk.kind
-		flushText = s.chunk.buf.String()
-		s.chunk.buf.Reset()
-	}
-	stopKind = s.activeBlockKind
-	s.activeBlockKind = ""
-	return flushKind, flushText, stopKind, turnID
-}
-
-func (s *Session) emitContentBlockStop(kind provider.EventKind, turnID string) {
-	if s.closing.Load() || kind == "" {
-		return
-	}
-	blockType := "text"
-	if kind == provider.EventThinking {
-		blockType = "thinking"
-	}
-	meta, _ := json.Marshal(map[string]any{"blockType": blockType})
-	s.emitEvent(provider.ProviderEvent{
-		Kind:      provider.EventContentBlockStop,
-		ThreadID:  s.threadID,
-		TurnID:    turnID,
-		Meta:      meta,
-		Timestamp: time.Now(),
-	})
-}
-
-func (s *Session) closeActiveContentBlock() {
-	s.chunkEmitMu.Lock()
-	defer s.chunkEmitMu.Unlock()
-
-	s.mu.Lock()
-	flushKind, flushText, stopKind, turnID := s.drainAndCloseActiveBlockLocked()
-	s.mu.Unlock()
-
-	if s.closing.Load() {
-		return
-	}
-	if flushText != "" {
-		s.emitChunk(flushKind, turnID, flushText)
-	}
-	if stopKind != "" {
-		s.emitContentBlockStop(stopKind, turnID)
-	}
-}
-
-func (s *Session) flushChunks() {
-	s.chunkEmitMu.Lock()
-	defer s.chunkEmitMu.Unlock()
-
-	s.mu.Lock()
-	if s.chunk.timer != nil && s.chunk.timerArmed {
-		s.chunk.timer.Stop()
-		s.chunk.timerArmed = false
-	}
-	if s.chunk.buf.Len() == 0 {
-		s.mu.Unlock()
-		return
-	}
-	kind := s.chunk.kind
-	text := s.chunk.buf.String()
-	turnID := s.activeTurnID
-	s.chunk.buf.Reset()
-	s.mu.Unlock()
-
-	if s.closing.Load() {
-		return
-	}
-	s.emitChunk(kind, turnID, text)
-}
-
-func (s *Session) stopChunkTimer() {
-	s.mu.Lock()
-	if s.chunk.timer != nil {
-		s.chunk.timer.Stop()
-		s.chunk.timer = nil
-	}
-	s.chunk.timerArmed = false
-	s.mu.Unlock()
-}
-
-func (s *Session) emitChunk(kind provider.EventKind, turnID, text string) {
-	if text == "" {
-		return
-	}
-	s.emitEvent(provider.ProviderEvent{
-		Kind:      kind,
-		ThreadID:  s.threadID,
-		TurnID:    turnID,
-		Content:   text,
-		Timestamp: time.Now(),
-	})
 }
 
 func looksLikeUUID(s string) bool {
@@ -3128,7 +2949,7 @@ func (s *Session) registerChildLaunch(childConvID, launchToolCallID string) {
 		return
 	}
 	s.mu.Lock()
-	if s.childLaunchByConvID == nil || len(s.childLaunchByConvID) >= maxSessionChildLaunchEntries {
+	if len(s.childLaunchByConvID) >= maxSessionChildLaunchEntries {
 		s.childLaunchByConvID = make(map[string]string)
 	}
 	s.childLaunchByConvID[childConvID] = launchToolCallID
@@ -3208,9 +3029,6 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 	if entries, isTodo := s.flavor.ExtractTodoUpdate(tc); isTodo {
 		s.mu.Lock()
 		turnID := s.activeTurnID
-		if s.suppressedTodoTools == nil {
-			s.suppressedTodoTools = make(map[string]bool)
-		}
 		emitted := parentToolUseID != "" || len(entries) > 0
 		s.suppressedTodoTools[tc.ToolCallID] = emitted
 		s.mu.Unlock()
@@ -3251,13 +3069,11 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 		}
 	}
 
+	var replacedResume SubagentResumeHandle
 	s.mu.Lock()
 	if norm.SubagentLaunch && s.flavor.CanTrackSubagent(ownerSessionID) {
 		norm.IsBackground = true
 		launchCallID := tc.ToolCallID
-		if s.trackedSubagents == nil {
-			s.trackedSubagents = make(map[string]SubagentLaunchContext)
-		}
 		s.trackedSubagents[tc.ToolCallID] = SubagentLaunchContext{
 			SessionID:           ownerSessionID,
 			ThreadID:            s.threadID,
@@ -3276,11 +3092,8 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 			},
 		}
 	} else if preparedHandle != nil {
-		if s.trackedSubagentResumes == nil {
-			s.trackedSubagentResumes = make(map[string]pendingSubagentResume)
-		}
-		if prev, exists := s.trackedSubagentResumes[tc.ToolCallID]; exists && prev.handle != nil {
-			prev.handle.Release()
+		if prev, exists := s.trackedSubagentResumes[tc.ToolCallID]; exists {
+			replacedResume = prev.handle
 		}
 		s.trackedSubagentResumes[tc.ToolCallID] = pendingSubagentResume{
 			ownerSessionID:  ownerSessionID,
@@ -3299,12 +3112,6 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 	if parentToolUseID == "" {
 		s.startedTools[tc.ToolCallID] = norm
 	} else {
-		if s.childStartedTools == nil {
-			s.childStartedTools = make(map[string]NormalizedToolStart)
-		}
-		if s.childToolUses == nil {
-			s.childToolUses = make(map[string]int)
-		}
 		s.childStartedTools[tc.ToolCallID] = norm
 		s.childToolUses[parentToolUseID]++
 		childToolUses = s.childToolUses[parentToolUseID]
@@ -3313,9 +3120,6 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 	if !norm.SubagentLaunch && norm.ItemType != "AskUserQuestion" && s.flavor.CanLookupBackgroundCommands(ownerSessionID) {
 		now := time.Now()
 		liveDelay, completionDelay := computeBgCommandDelays(norm)
-		if s.pendingBgCommands == nil {
-			s.pendingBgCommands = make(map[string]pendingBackgroundCommand)
-		}
 		minStepIdx := -1
 		if ownerSessionID == s.sessionID {
 			if beforeIdx, ok := s.turnBeforeToken.(int); ok {
@@ -3337,6 +3141,9 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 		startBgWatch = s.armBgCmdWatcherLocked()
 	}
 	s.mu.Unlock()
+	if replacedResume != nil {
+		replacedResume.Release()
+	}
 
 	meta := buildToolStartMeta(norm)
 	s.emitEvent(provider.ProviderEvent{
@@ -3350,7 +3157,9 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 		Timestamp:       time.Now(),
 	})
 	if startBgWatch {
-		go s.runBgCmdWatcher()
+		// Go refuses only once closing is set, after which
+		// armBgCmdWatcherLocked never reads bgCmdWatcherRunning.
+		s.bgCmdWatchers.Go(s.runBgCmdWatcher)
 	}
 
 	if parentToolUseID != "" && childToolUses > 0 {
@@ -3498,12 +3307,11 @@ func (s *Session) resetBgCommandAfterApprovalLocked(toolCallID string) {
 }
 
 func (s *Session) armBgCmdWatcherLocked() bool {
-	if s.closed || s.closing.Load() {
+	if s.closing.Load() {
 		return false
 	}
 	if !s.bgCmdWatcherRunning {
 		s.bgCmdWatcherRunning = true
-		s.bgCmdWG.Add(1)
 		return true
 	}
 	s.nudgeBgCmdWatcherLocked()
@@ -3511,9 +3319,6 @@ func (s *Session) armBgCmdWatcherLocked() bool {
 }
 
 func (s *Session) nudgeBgCmdWatcherLocked() {
-	if s.bgCmdWakeCh == nil {
-		return
-	}
 	select {
 	case s.bgCmdWakeCh <- struct{}{}:
 	default:
@@ -3610,14 +3415,8 @@ func (s *Session) promoteBackgroundCommandWithClose(toolCallID, parentToolUseID,
 }
 
 func (s *Session) runBgCmdWatcher() {
-	defer s.bgCmdWG.Done()
 	timer := time.NewTimer(time.Hour)
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
+	timer.Stop()
 	defer timer.Stop()
 
 	for {
@@ -3722,12 +3521,6 @@ func (s *Session) runBgCmdWatcher() {
 		wait := time.Until(nextWake)
 		if wait <= 0 {
 			continue
-		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
 		}
 		timer.Reset(wait)
 
@@ -3856,9 +3649,6 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	pendingResume, hadResume := s.trackedSubagentResumes[tc.ToolCallID]
 	delete(s.trackedSubagentResumes, tc.ToolCallID)
 	watchSubagent = wasTracked && tc.Status == "completed" && !s.closing.Load()
-	if watchSubagent {
-		s.activeSubagentWatchers++
-	}
 	turnID := s.activeTurnID
 	s.mu.Unlock()
 
@@ -3866,9 +3656,6 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	var resumeChildID string
 	if !watchSubagent && hadResume && pendingResume.handle != nil {
 		if tc.Status == "completed" && !s.closing.Load() && pendingResume.handle.Claim(tc.ToolCallID) {
-			s.mu.Lock()
-			s.activeSubagentWatchers++
-			s.mu.Unlock()
 			watchSubagent = true
 			resumeHandle = pendingResume.handle
 			resumeChildID = pendingResume.info.ChildID
@@ -4012,35 +3799,19 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 		evt.ParentToolUseID = parentToolUseID
 		s.emitEvent(evt)
 	}
-	if watchSubagent {
-		s.mu.Lock()
-		spawnSubagent := !s.closed
-		if spawnSubagent {
-			s.subagentWG.Add(1)
-		} else if s.activeSubagentWatchers > 0 {
-			s.activeSubagentWatchers--
+	if watchSubagent && !s.subagentWatchers.Go(func() {
+		defer func() {
+			s.mu.Lock()
+			delete(s.childToolUses, tc.ToolCallID)
+			s.mu.Unlock()
+		}()
+		if resumeHandle != nil {
+			resumeHandle.Watch(s.sessionCtx, trackedLaunch)
+		} else {
+			s.flavor.WatchSubagent(s.sessionCtx, trackedLaunch)
 		}
-		s.mu.Unlock()
-		if spawnSubagent {
-			go func() {
-				defer func() {
-					s.mu.Lock()
-					if s.activeSubagentWatchers > 0 {
-						s.activeSubagentWatchers--
-					}
-					delete(s.childToolUses, tc.ToolCallID)
-					s.mu.Unlock()
-					s.subagentWG.Done()
-				}()
-				if resumeHandle != nil {
-					resumeHandle.Watch(s.sessionCtx, trackedLaunch)
-				} else {
-					s.flavor.WatchSubagent(s.sessionCtx, trackedLaunch)
-				}
-			}()
-		} else if resumeHandle != nil {
-			resumeHandle.Release()
-		}
+	}) && resumeHandle != nil {
+		resumeHandle.Release()
 	}
 }
 
@@ -4503,13 +4274,7 @@ func (s *Session) tryCloseSpontaneousWake(sessionID string) {
 			priorUsage = &u
 		}
 		priorModelUsage = s.promptModelUsage
-		s.spontaneousTurnOpen = false
-		s.spontaneousWakeUsageSeen = false
-		s.turnOpen = false
-		s.resetTurnWireOutcomeLocked()
-		s.promptUsage = provider.TokenUsage{}
-		s.promptUsageSeen = false
-		s.promptModelUsage = nil
+		s.closeTurnLocked()
 		turnID = s.activeTurnID
 		model = s.model
 	} else {
@@ -4687,7 +4452,7 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 	parentID, isChild, _ := s.resolveChildParentToolUseID(req.ToolCall.ToolCallID)
 	if !isChild {
 		s.confirmArmedPrompt()
-		s.closeActiveContentBlock()
+		s.chunks.CloseBlock()
 		s.ensureSpontaneousTurnOpen()
 	}
 
@@ -4699,7 +4464,7 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 				break
 			}
 		}
-		_ = s.conn.writeResponse(rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.replyPermission(rpcID, RequestPermissionResult{Outcome: outcome})
 		return
 	}
 
@@ -4717,14 +4482,14 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 		if cls.OptionID != "" {
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: cls.OptionID}
 		}
-		_ = s.conn.writeResponse(rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.replyPermission(rpcID, RequestPermissionResult{Outcome: outcome})
 
 	case PermissionAutoDeny:
 		outcome := PermissionOutcome{Outcome: "cancelled"}
 		if cls.OptionID != "" {
 			outcome = PermissionOutcome{Outcome: "selected", OptionID: cls.OptionID}
 		}
-		_ = s.conn.writeResponse(rpcID, RequestPermissionResult{Outcome: outcome})
+		_ = s.replyPermission(rpcID, RequestPermissionResult{Outcome: outcome})
 
 	case PermissionAskUserInput:
 		s.mu.Lock()
@@ -4769,6 +4534,14 @@ func (s *Session) handlePermissionRequest(rpcID json.RawMessage, req RequestPerm
 			Timestamp:       time.Now(),
 		})
 	}
+}
+
+// replyPermission answers a session/request_permission call. The write is
+// bounded by the Conn's lifetime, not a caller's context: a caller that
+// cancels partway through the line corrupts stdin framing, and writeLine
+// then kills the subprocess every pooled sibling session shares.
+func (s *Session) replyPermission(rpcID json.RawMessage, result RequestPermissionResult) error {
+	return s.conn.writeResponse(s.conn.opCtx, rpcID, result)
 }
 
 func (s *Session) emitEvent(evt provider.ProviderEvent) {
