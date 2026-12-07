@@ -68,4 +68,14 @@ describe('ignoreThrow', () => {
     // @ts-expect-error a reason must be an IgnoredFailure.
     ignoreThrow(() => undefined, 'because');
   });
+
+  it('accepts only a synchronous function', async () => {
+    // A rejection here would escape ignoreThrow; these must not compile.
+    // @ts-expect-error an async function returns a promise.
+    ignoreThrow(async () => {}, 'best-effort');
+    const settled = Promise.resolve();
+    // @ts-expect-error a promise-returning function.
+    ignoreThrow(() => settled, 'best-effort');
+    await settled;
+  });
 });

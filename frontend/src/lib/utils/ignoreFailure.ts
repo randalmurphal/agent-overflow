@@ -34,8 +34,14 @@ export async function ignoreRejection(
   }
 }
 
-/** Runs synchronous `run` and drops what it throws, for `reason`. */
-export function ignoreThrow(run: () => void, reason: IgnoredFailure): void {
+/** A synchronous result: a promise here would reject where nothing catches it. */
+type Synchronous<R> = R extends PromiseLike<unknown> ? never : R;
+
+/**
+ * Runs synchronous `run` and drops what it throws, for `reason`. A
+ * function that returns a promise does not compile; use `ignoreRejection`.
+ */
+export function ignoreThrow<R>(run: () => Synchronous<R>, reason: IgnoredFailure): void {
   void reason;
   try {
     run();
