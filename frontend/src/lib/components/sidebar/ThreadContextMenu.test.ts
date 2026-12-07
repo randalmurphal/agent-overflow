@@ -13,7 +13,7 @@ import { setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { answerAsV0019, methodNotFound } from '../../../test/helpers/olderComputer';
-import { clearThreadSelection, getSelectedThreadIds, setThreadSelection } from '../../stores/threadFilter.svelte';
+import { getSelectedThreadIds, setThreadSelection } from '../../stores/threadFilter.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { getThreadById, replaceAllThreads } from '../../stores/threads.svelte';
 import { closeAssistantProjectsDialog, getAssistantProjectsAgentId } from '../../stores/newAssistant.svelte';
@@ -76,9 +76,6 @@ function confirmButton(root: HTMLElement): HTMLButtonElement | undefined {
 }
 
 describe('<ThreadContextMenu> single-row menu', () => {
-  beforeEach(() => {
-    clearThreadSelection();
-  });
 
   it('renders the full item set in order when fork-able and not a child', () => {
     const { baseElement } = renderMenu(makeFixtureThread());
@@ -162,9 +159,6 @@ describe('<ThreadContextMenu> Archive Thread', () => {
     await loadSettings();
   }
 
-  beforeEach(() => {
-    clearThreadSelection();
-  });
 
   it('archives immediately and closes the menu when confirmArchive is off', async () => {
     await primeSettings({ confirmArchive: false });
@@ -240,7 +234,6 @@ describe('<ThreadContextMenu> without threads:operate', () => {
   const INERT = 'Not granted to this device';
 
   beforeEach(async () => {
-    clearThreadSelection();
     upsertThreadGroup({ id: 'g-1', projectId: 'project-1', name: 'One', createdAt: 0, updatedAt: 0 });
     await pairViewOnly();
   });
@@ -322,7 +315,6 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
   }
 
   beforeEach(() => {
-    clearThreadSelection();
     // deleteThreadAction best-effort stops the session before deleting.
     setBindingMock('StopSession', async () => {});
   });
@@ -627,7 +619,6 @@ describe('<ThreadContextMenu> Check for Provider Updates', () => {
   // that has run a turn has a sessionRef, so that gate would offer the item
   // on threads with no source file to check.
   beforeEach(() => {
-    clearThreadSelection();
     setPageGrantsFromBootstrap(false);
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListProjects', async () => []);
@@ -802,7 +793,6 @@ describe('<ThreadContextMenu> group items', () => {
   }
 
   beforeEach(() => {
-    clearThreadSelection();
     upsertThreadGroup({
       id: 'g-zebra',
       projectId: 'project-1',
@@ -1004,7 +994,6 @@ describe('<ThreadContextMenu> group items', () => {
 describe('<ThreadContextMenu> standing agent', () => {
   beforeEach(() => {
     applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
-    clearThreadSelection();
     upsertThreadGroup({ id: 'g-alpha', projectId: 'project-1', name: 'Alpha', createdAt: 0, updatedAt: 0 });
   });
 
@@ -1265,7 +1254,6 @@ describe('<ThreadContextMenu> the linked ticket', () => {
 
   beforeEach(() => {
     applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
-    clearThreadSelection();
   });
 
   afterEach(() => {

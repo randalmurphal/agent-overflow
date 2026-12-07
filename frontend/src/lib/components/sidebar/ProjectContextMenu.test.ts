@@ -439,7 +439,6 @@ describe('<ProjectContextMenu> New Group…', () => {
   beforeEach(() => {
     applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
     setPageGrantsFromBootstrap(false);
-    setThreadFilterQuery('');
     for (const toast of Array.from(getToasts())) removeToast(toast.id);
   });
 

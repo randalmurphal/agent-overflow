@@ -30,7 +30,7 @@ function thread(id: string, projectId: string, groupId?: string): Thread {
 }
 beforeEach(() => {
   replaceAllThreads([]);
-  showAllSidebarDevices(); setThreadFilterQuery('');
+  showAllSidebarDevices();
   setBackendIdentityFromBootstrap('local-id', 'gen', 'Mac');
 });
 afterEach(() => { setCompactLayoutForTest(false); showAllSidebarDevices(); });

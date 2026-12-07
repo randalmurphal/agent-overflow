@@ -91,7 +91,6 @@ describe('<ProjectsSection>', () => {
     resetPanesForTest();
     resetPaneLayoutForTest();
     resetThreadGroupsForTest();
-    setThreadFilterQuery('');
     setBindingMock('ListProjects', async () => []);
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListThreadGroups', async () => []);
@@ -555,7 +554,6 @@ describe('<ProjectsSection> threads and their groups', () => {
     resetPanesForTest();
     resetThreadGroupsForTest();
     resetCatalogLoadForTest();
-    setThreadFilterQuery('');
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListThreadGroups', async () => []);
     // The project rows this suite's threads hang from, then back to a
