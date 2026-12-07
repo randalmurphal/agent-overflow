@@ -1213,15 +1213,14 @@ export class WSClient {
   // accept-then-close backend still climbs the ladder after the
   // allowance, and refilled only by a connection that proved stable.
   private openFlapRetries = 0;
-  // Non-null exactly while a backoff timer is queued (no attempt in
-  // flight). fire() cancels the timer and runs the scheduled attempt
-  // NOW, settling the same connectPromise the timer would have — so
-  // awaiters queued behind the backoff are carried through instead of
-  // stranded. Timer and callback live in one field so they cannot fall
-  // out of lockstep. Cleared when the attempt fires (from either path)
-  // and on close(). This is how fresh demand — a user RPC, a page
-  // resume, the banner's Retry — skips the remaining backoff instead
-  // of waiting it out.
+  // Non-null exactly while an attempt is queued and not yet in flight.
+  // Its timers may be disarmed (a backgrounded dormant ladder) while it
+  // stays queued. fire() disposes them and runs the attempt NOW, settling
+  // the same connectPromise the timer would have, so awaiters queued
+  // behind the backoff are carried through instead of stranded. Cleared
+  // when the attempt fires, from the timer, demand or close(). This is how
+  // fresh demand (a user RPC, a page resume, the banner's Retry) skips
+  // the remaining backoff instead of waiting it out.
   private queuedAttempt: {
     // Owns the backoff timer and the sleep-gap watch. Disposed when the
     // attempt fires, or early to disarm it while it stays queued.
