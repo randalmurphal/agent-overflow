@@ -1,6 +1,7 @@
 import type { Attachment } from '../types/attachment';
 import type { DraftSnapshot, TerminalChip } from '../types/draft';
 import type { SourceProposedPlan } from '../types/models';
+import { ignoreRejection } from '../utils/ignoreRejection';
 
 const MAX_CACHED_DRAFTS = 100;
 
@@ -270,7 +271,7 @@ export async function waitForActiveDraftSaves(threadId: string): Promise<void> {
   const owner = draftWriters.get(threadId);
   const through = owner?.pending.at(-1) ?? owner?.active;
   if (through) through.replaceable = false;
-  await through?.promise.catch(() => {});
+  await ignoreRejection(through?.promise, 'observed-elsewhere');
 }
 
 export function resetComposerDraftSnapshotStateForTest(): void {
