@@ -16,6 +16,31 @@ import (
 	gitops "agent-overflow/internal/git"
 )
 
+// fromForgeClient reports whether r came from the app's forge API client,
+// which names itself in its User-Agent (TestIsolatedAppPointsTheForgeAPIAtTheFake).
+// Isolated tests share the host network on macOS and Windows, where another
+// process may probe every local listener: a running Agent Overflow's
+// dev-server scan sends each one a bare GET /.
+func fromForgeClient(r *http.Request) bool {
+	return strings.HasPrefix(r.UserAgent(), "agent-overflow/")
+}
+
+// newForgeFake serves handler as a fake forge until the test ends. A request
+// not from the forge client (fromForgeClient) is answered 404 and never
+// reaches handler.
+func newForgeFake(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !fromForgeClient(r) {
+			http.NotFound(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(fake.Close)
+	return fake
+}
+
 // The git core an isolated App builds carries a forge API transport
 // pointed at the fake forge listener SetForgeAPI installed, with its fixed
 // token; without one the Core is a construction error, not a Core whose
@@ -24,14 +49,13 @@ func TestIsolatedAppPointsTheForgeAPIAtTheFake(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var seen []*http.Request
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fake := newForgeFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.Clone(r.Context()))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"login":"ao-viewer"}`))
 	}))
-	defer fake.Close()
 
 	app := &App{version: "1.2.3"}
 	ConfigureIsolation(app, IsolationConfig{})
@@ -86,13 +110,12 @@ func TestDesktopAppBuildsAForgeAPITransport(t *testing.T) {
 func TestShutdownClosesTheForgeAPITransport(t *testing.T) {
 	var mu sync.Mutex
 	requests := 0
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fake := newForgeFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		requests++
 		mu.Unlock()
 		_, _ = w.Write([]byte(`{}`))
 	}))
-	defer fake.Close()
 
 	app, rec := newFullyWiredTestApp(t)
 	app.version = "1.2.3"
@@ -166,8 +189,7 @@ func githubAPITestCore(t *testing.T, handler http.HandlerFunc) *gitops.Core {
 // with the App's own options.
 func githubAPITestService(t *testing.T, handler http.HandlerFunc) *forgeapi.Service {
 	t.Helper()
-	fake := httptest.NewServer(handler)
-	t.Cleanup(fake.Close)
+	fake := newForgeFake(t, handler)
 	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: fake.URL, Token: "test-token"}})
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/workgroup"
 )
 
 // sessionScopedStateGroups are the Session field groups whose contents describe
@@ -127,7 +130,7 @@ var sessionCloseFieldDispositions = map[string]string{
 	"binary":         "identity",
 	"controlMu":      "root control-operation lock",
 	"settingsWireMu": "settings and turn pipe-write ordering lock",
-	"settingsSync":   "one joined worker, cleared pending flags, and a closed admission gate",
+	"settingsSync":   "one joined worker, cleared pending flags, and a stopped admission group",
 	"mu":             "the lock",
 	"eventMu":        "the event-callback lock",
 
@@ -145,21 +148,17 @@ var sessionCloseFieldDispositions = map[string]string{
 	"skillsChangedHandler":          "construction-time handler",
 
 	// Join/serialization infrastructure Close waits on or latches.
-	"approvals":              "provider.ApprovalRegistry; Close drains it via clearPendingApprovals",
-	"childLifecycleMu":       "lock",
-	"earlyFramesMu":          "leaf mutex guarding earlyFrames queue and earlyFlushing",
-	"earlyFramesCond":        "condvar waking backpressured readers on pop or Close",
-	"earlyPending":           "atomic flag cleared by Close",
-	"earlyFlushing":          "drain-loop guard cleared by Close under earlyFramesMu",
-	"earlyFrames":            "bounded early-frame slice cleared by Close",
-	"earlyFramesBytes":       "byte tally for earlyFrames cleared by Close",
-	"rolloutObserverMu":      "leaf lock",
-	"rolloutObserverClosing": "the rollout-observer latch",
-	"rolloutObserverWG":      "joined by Close",
-	"collabMetadataReads":    "serialization channel",
-	"collabAsyncMu":          "lock",
-	"collabAsyncClosing":     "the collab-async latch",
-	"collabAsyncWG":          "joined by Close",
+	"approvals":           "provider.ApprovalRegistry; Close drains it via clearPendingApprovals",
+	"childLifecycleMu":    "lock",
+	"earlyFramesMu":       "leaf mutex guarding earlyFrames queue and earlyFlushing",
+	"earlyFramesCond":     "condvar waking backpressured readers on pop or Close",
+	"earlyPending":        "atomic flag cleared by Close",
+	"earlyFlushing":       "drain-loop guard cleared by Close under earlyFramesMu",
+	"earlyFrames":         "bounded early-frame slice cleared by Close",
+	"earlyFramesBytes":    "byte tally for earlyFrames cleared by Close",
+	"rolloutObserver":     "stopped and joined by Close",
+	"collabMetadataReads": "serialization channel",
+	"collabAsync":         "stopped and joined by Close",
 
 	// Atomic wire facts; honest answers after Close.
 	"codexThreadID":     "identity, atomic",
@@ -263,4 +262,42 @@ func mapSample(t *testing.T, typ reflect.Type) reflect.Value {
 		return reflect.New(typ).Elem()
 	}
 	return nonZeroSample(t, typ)
+}
+
+// Close stops each background group before it waits for it, so work that
+// starts during Close is refused, and returns only once the running work
+// ended.
+func TestCloseStopsAndJoinsItsBackgroundWork(t *testing.T) {
+	t.Parallel()
+	for name, group := range map[string]func(*Session) *workgroup.Group{
+		"collabAsync":     func(s *Session) *workgroup.Group { return &s.collabAsync },
+		"rolloutObserver": func(s *Session) *workgroup.Group { return &s.rolloutObserver },
+		"settingsSync":    func(s *Session) *workgroup.Group { return &s.settingsSync.work },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fixtureSession(t, testThread, "", nil)
+			g := group(s)
+			leave, ok := g.Enter()
+			if !ok {
+				t.Fatal("the group refused work before Close")
+			}
+			t.Cleanup(leave)
+			closed := make(chan error, 1)
+			go func() { closed <- s.Close() }()
+			waitfor.Until(t, "Close to wait for the running work", g.Waiting)
+			if g.Go(func() {}) {
+				t.Error("work started while Close waited")
+			}
+			select {
+			case err := <-closed:
+				t.Fatalf("Close returned (%v) with work running", err)
+			default:
+			}
+			leave()
+			if err := <-closed; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

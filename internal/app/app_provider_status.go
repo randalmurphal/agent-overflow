@@ -27,11 +27,7 @@ func (a *App) probeStartupProviderStatuses() {
 	if a.settings == nil {
 		return
 	}
-	a.startupProbeWG.Add(1)
-	go func() {
-		defer a.startupProbeWG.Done()
-		_, _ = a.GetProviderStatuses()
-	}()
+	a.startupProbeWG.Go(func() { _, _ = a.GetProviderStatuses() })
 }
 
 // emitProviderStatusOnSessionStartError inspects why a session start

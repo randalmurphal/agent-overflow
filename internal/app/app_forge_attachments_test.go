@@ -6,7 +6,6 @@ import (
 	"image/png"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +33,7 @@ func gitlabUploads(t *testing.T, payload func() []byte) (*gitops.Core, *atomic.I
 	t.Helper()
 	var requests atomic.Int32
 	want := "/gitlab/api/v4/projects/group%2Fwidget/uploads/" + testForgeUploadSecret + "/hero.png"
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fake := newForgeFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gitlab/api/v4/metadata" {
 			// The release read every GitLab request needs, not counted.
 			w.Header().Set("Content-Type", "application/json")
@@ -50,7 +49,6 @@ func gitlabUploads(t *testing.T, payload func() []byte) (*gitops.Core, *atomic.I
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(payload())
 	}))
-	t.Cleanup(fake.Close)
 	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: fake.URL, Token: "test-token"}})
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +430,7 @@ func TestFetchForgeAttachmentSeparatesCacheByPortAuthority(t *testing.T) {
 	payloadA := sizedPNG(t, 4, 4)
 	payloadB := sizedPNG(t, 6, 4)
 	var requestsA, requestsB atomic.Int32
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fake := newForgeFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gitlab/api/v4/metadata" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"version":"19.3.0-ee","enterprise":true}`))
@@ -451,7 +449,6 @@ func TestFetchForgeAttachmentSeparatesCacheByPortAuthority(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	t.Cleanup(fake.Close)
 	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: fake.URL, Token: "test-token"}})
 	if err != nil {
 		t.Fatal(err)

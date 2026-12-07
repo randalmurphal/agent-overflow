@@ -434,7 +434,7 @@ func (s *Session) startQueueReconcile() {
 	s.queueListInflight = true
 	s.mu.Unlock()
 
-	if !s.startCollabAsync(func() {
+	if !s.collabAsync.Go(func() {
 		for {
 			if s.closing.Load() {
 				s.mu.Lock()
@@ -472,7 +472,7 @@ func (s *Session) startQueueReconcile() {
 // transcript. A notice AO cannot substantiate is worse than a missing one.
 func (s *Session) listQueueForForeignSubmissions() {
 	// Derived from the session's context and cancelled when readDone closes:
-	// Close joins this worker via collabAsyncWG, and on a shared Conn s.ctx
+	// Close joins this worker via collabAsync, and on a shared Conn s.ctx
 	// outlives the individual session, so watching readDone ensures teardown
 	// cancels an in-flight QueueList immediately rather than waiting out
 	// defaultRequestTimeout.

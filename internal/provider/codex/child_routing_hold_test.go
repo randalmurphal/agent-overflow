@@ -457,7 +457,7 @@ func TestForkAnnouncementWithOneSessionWaitsUnseen(t *testing.T) {
 			if got := fx.heldFrames("fork-thread"); got != 1 {
 				t.Fatalf("connection held %d fork frames, want 1", got)
 			}
-			s.collabAsyncWG.Wait()
+			s.collabAsync.Wait()
 			if after := len(fx.written(before)); after != before {
 				t.Fatalf("the announcement made the connection write %d lines: %q", after-before, fx.written(after)[before:])
 			}

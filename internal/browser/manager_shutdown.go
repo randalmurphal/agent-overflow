@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // ClearSiteData closes every engine page first, then deletes the site data
@@ -103,9 +104,7 @@ func (m *Manager) Close() error {
 	// end by saving its thread's tabs. On the engine's
 	// UI thread it cannot be waited for: its engine calls dispatch to this
 	// very thread, and the engine is already stopped.
-	m.lifeGate.Lock()
-	m.lifeClosed = true
-	m.lifeGate.Unlock()
+	m.lifeWork.Stop()
 	if ui, ok := m.engine.(engineUIThread); !ok || !ui.OnUIThread() {
 		m.lifeWork.Wait()
 		// A finish the engine reported before it stopped reaches its
@@ -120,10 +119,7 @@ func (m *Manager) Close() error {
 	m.waitPublishes()
 	// The browser's close submitted the end of every page's find; what an
 	// engine reports after it has no page left to end a find on.
-	m.findGate.Lock()
-	m.findClosed = true
-	m.findGate.Unlock()
-	m.findWork.Wait()
+	m.findWork.Close()
 	// Last: the publishes it waited for wrote through the artifact root.
 	return errors.Join(err, m.closeArtifacts())
 }
@@ -214,7 +210,7 @@ func (m *Manager) closeBrowserLocked(caller context.Context) error {
 	closeCtx, closeCancel := context.WithTimeout(caller, 20*time.Second)
 	defer closeCancel()
 	errs := make(chan error, len(scopes))
-	done := make(chan struct{})
+	var disposals workgroup.Group
 	if ui, ok := m.engine.(engineUIThread); ok && ui.OnUIThread() {
 		// The caller is the UI thread itself (Wails runs ServiceShutdown on it
 		// and blocks it). Every native call below is a dispatch to that thread:
@@ -225,24 +221,16 @@ func (m *Manager) closeBrowserLocked(caller context.Context) error {
 				errs <- err
 			}
 		}
-		close(done)
 	} else {
-		var wg sync.WaitGroup
 		for _, scope := range scopes {
-			wg.Go(func() {
+			disposals.Go(func() {
 				if err := scope.profile.Dispose(closeCtx); err != nil {
 					errs <- err
 				}
 			})
 		}
-		go func() { wg.Wait(); close(done) }()
 	}
-	timedOut := false
-	select {
-	case <-done:
-	case <-closeCtx.Done():
-		timedOut = true
-	}
+	timedOut := disposals.WaitContext(closeCtx) != nil
 	if ui, ok := m.engine.(engineUIThread); !ok || !ui.OnUIThread() {
 		// A profile released by a page's close is disposed off that close;
 		// the engine stops after it. On the UI thread that disposal waits for
@@ -257,11 +245,12 @@ func (m *Manager) closeBrowserLocked(caller context.Context) error {
 	}
 	m.engine.Stop()
 	if timedOut {
-		// Engine teardown releases any command that was still waiting.
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
+		// Engine teardown releases any command that was still waiting. A
+		// disposal still running after that is closeCtx's timeout, reported
+		// below.
+		released, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = disposals.WaitContext(released)
+		cancel()
 	}
 	for _, discard := range parked {
 		m.finishDiscard(discard)

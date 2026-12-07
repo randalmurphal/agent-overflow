@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/workgroup"
 )
 
 // The remote update trigger (docs/specs/remote-access.md §7, "Headless serve
@@ -104,7 +105,7 @@ type serviceUpdateState struct {
 	// which ConfigureServiceUpdates creates because it runs before Start
 	// assigns the app context. checksStopped refuses a loop once Shutdown
 	// has stopped them.
-	checks        workGroup
+	checks        workgroup.Group
 	stopChecks    context.CancelFunc
 	checksStopped bool
 	// checkTicks replaces the hourly ticker when non-nil. Test seam, set

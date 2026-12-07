@@ -228,13 +228,13 @@ func TestShutdownJoinsTheLoopsTheUnattendedWorkLeavesRunning(t *testing.T) {
 	if err := a.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if got := a.unattendedLoops.members(); got != 5 {
+	if got := a.unattendedLoops.Members(); got != 5 {
 		t.Errorf("unattended loops after the boot = %d, want 5", got)
 	}
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
-	if got := a.unattendedLoops.members(); got != 0 {
+	if got := a.unattendedLoops.Members(); got != 0 {
 		t.Errorf("unattended loops after Shutdown = %d, want 0", got)
 	}
 }
@@ -265,6 +265,12 @@ func TestShutdownWaitsForTheStartupProviderProbes(t *testing.T) {
 	waitUntil(t, 30*time.Second, func() bool { return count("start") > count("done") })
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
+	}
+	// A probe asked for after Shutdown starts nothing it would not join.
+	a.probeStartupProviderStatuses()
+	a.probeStartupAccountInfo()
+	if n := a.startupProbeWG.Members(); n != 0 {
+		t.Errorf("%d startup probes started after Shutdown", n)
 	}
 	// A process Shutdown cancelled was killed before it could mark itself
 	// done; one that outlived Shutdown is still running.

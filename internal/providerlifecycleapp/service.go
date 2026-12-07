@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/usagebackoff"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -122,9 +123,10 @@ type Service struct {
 	agyGate        *usageProbeGate
 
 	// work joins the poll loops, requested readings and trailing gate runs.
-	workMu     sync.Mutex
-	workClosed bool
-	work       sync.WaitGroup
+	work workgroup.Group
+	// afterFunc schedules a gate's trailing run: time.AfterFunc unless a
+	// test fires the runs itself.
+	afterFunc func(time.Duration, func())
 }
 
 func New(deps Deps) *Service {
@@ -161,41 +163,6 @@ func (s *Service) Note(providerName, accountID string, err error) {
 // LoadBackoff restores durable server holds during startup.
 func (s *Service) LoadBackoff(path string) { s.backoff.Load(path) }
 
-// goMember runs fn on its own goroutine unless Close has begun.
-func (s *Service) goMember(fn func()) {
-	if !s.addMember() {
-		return
-	}
-	go func() {
-		defer s.work.Done()
-		fn()
-	}()
-}
-
-// runMember runs fn on the caller's goroutine unless Close has begun.
-func (s *Service) runMember(fn func()) {
-	if !s.addMember() {
-		return
-	}
-	defer s.work.Done()
-	fn()
-}
-
-func (s *Service) addMember() bool {
-	s.workMu.Lock()
-	defer s.workMu.Unlock()
-	if s.workClosed {
-		return false
-	}
-	s.work.Add(1)
-	return true
-}
-
 // Close refuses later poll loops and readings and waits for the running ones.
 // The poll loops end only when the service context ends, so cancel it first.
-func (s *Service) Close() {
-	s.workMu.Lock()
-	s.workClosed = true
-	s.workMu.Unlock()
-	s.work.Wait()
-}
+func (s *Service) Close() { s.work.Close() }

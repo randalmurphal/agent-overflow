@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -325,8 +324,7 @@ func TestPRUpdateRefusedReadCarriesItsSentence(t *testing.T) {
 // pointed at handler.
 func isolatedForgeCore(t *testing.T, app *App, handler http.Handler) {
 	t.Helper()
-	fake := httptest.NewServer(handler)
-	t.Cleanup(fake.Close)
+	fake := newForgeFake(t, handler)
 	app.version = "1.2.3"
 	ConfigureIsolation(app, IsolationConfig{})
 	SetForgeAPI(app, ForgeAPI{BaseURL: fake.URL, Token: "fake-token-1"})

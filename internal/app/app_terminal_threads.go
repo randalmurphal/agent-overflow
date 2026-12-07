@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/workgroup"
 )
 
 // A terminal thread (mode terminal) lives as long as its shells. When its
@@ -41,7 +42,7 @@ type terminalThreads struct {
 	started map[string]struct{}
 	// wg is the ends, which start from each PTY's exit while shutdown or a
 	// test waits on them; Close is shutdown's refusal.
-	wg workGroup
+	wg workgroup.Group
 }
 
 func (t *terminalThreads) noteStarted(threadID string) {

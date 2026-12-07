@@ -2984,7 +2984,7 @@ func TestShutdownJoinsBgLoopsAndClearsLazyCaches(t *testing.T) {
 		// without ever registering a waiter on bgLoops.
 		<-reachedCancelStep
 		waitDeadline := time.Now().Add(3 * time.Second)
-		for !app.bgLoops.hasWaiters() {
+		for !app.bgLoops.Waiting() {
 			select {
 			case <-reachedStoreClose:
 				close(release)
@@ -3212,7 +3212,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// Prove the leader is actively parked on unlockMut (not already exited
 		// or past restore): the watcher is still running and the undelivered item
 		// is still queued awaiting the mutation lock.
-		if app.configReconnectLoops.Idle() {
+		if app.configReconnectLoops.Members() == 0 {
 			t.Fatal("pendingConfigReconnectWatcher exited before blocking on thread mutation lock")
 		}
 		if got := len(app.triageRouter().PeekUndeliveredSends(threadID)); got != 1 {
@@ -3238,8 +3238,11 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// Still holding unlockMut: prove the watcher actually exited on appCtx
 		// cancellation, released the thread action lock, registered no replacement,
 		// and late PutIfOpen is refused after Step 4's CloseAndSnapshot.
-		if !app.configReconnectLoops.Idle() {
+		if app.configReconnectLoops.Members() != 0 {
 			t.Fatal("configReconnectLoops remained active after Shutdown returned")
+		}
+		if app.configReconnectLoops.Go(func() {}) {
+			t.Fatal("configReconnectLoops started a watcher after Shutdown")
 		}
 		actionLockDone := make(chan func(), 1)
 		go func() {
@@ -3327,7 +3330,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// closed SQLite.
 		close(releaseClose)
 		waitDeadline := time.Now().Add(3 * time.Second)
-		for !app.configReconnectLoops.Idle() {
+		for app.configReconnectLoops.Members() != 0 {
 			if time.Now().After(waitDeadline) {
 				t.Fatal("reconnect leader did not exit after provider Close unblocked")
 			}
@@ -3377,7 +3380,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		if err := app.Shutdown(context.Background()); err != nil {
 			t.Fatalf("Shutdown: %v", err)
 		}
-		if !app.flushDispatch.activeStoreWG.Idle() {
+		if app.flushDispatch.activeStoreWG.Members() != 0 {
 			t.Fatal("activeStoreWG remained non-idle after Shutdown")
 		}
 		logged := readLogs()
@@ -3451,7 +3454,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// calls a.store.GetStandingAgent on a closed database.
 		close(releaseStart)
 		waitDeadline := time.Now().Add(3 * time.Second)
-		for !app.configReconnectLoops.Idle() {
+		for app.configReconnectLoops.Members() != 0 {
 			if time.Now().After(waitDeadline) {
 				t.Fatal("reconnect leader did not exit after startSessionFn unblocked")
 			}
@@ -3564,7 +3567,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		unlockMut()
 		unlockMut = nil
 
-		if !app.flushDispatch.activeStoreWG.Idle() {
+		if app.flushDispatch.activeStoreWG.Members() != 0 {
 			t.Fatal("activeStoreWG remained non-idle after Shutdown")
 		}
 		if logged := readLogs(); strings.Contains(logged, "database is closed") {
@@ -3729,7 +3732,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("reconcileCodexAfterStart did not exit after Probe() returned")
 		}
-		if !app.flushDispatch.activeStoreWG.Idle() {
+		if app.flushDispatch.activeStoreWG.Members() != 0 {
 			t.Fatal("activeStoreWG remained non-idle after Shutdown")
 		}
 		if logged := readLogs(); strings.Contains(logged, "database is closed") {

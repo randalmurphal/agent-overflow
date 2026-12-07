@@ -60,7 +60,7 @@ func (s *Session) registerChildMailboxTail(threadID, path string) {
 	s.rolloutTail.childWatcherStarted = true
 	s.mu.Unlock()
 	if start {
-		s.startCollabAsync(s.watchChildMailboxes)
+		s.collabAsync.Go(s.watchChildMailboxes)
 	}
 	s.armRolloutSubagentNotificationTail("reusable child attached")
 }

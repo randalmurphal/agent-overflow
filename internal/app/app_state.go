@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/workgroup"
 )
 
 // The App struct's concern groups.
@@ -84,13 +85,13 @@ type appFlushDispatchState struct {
 	restoreAborted atomic.Bool
 	// activeStoreWG tracks flush-restore workers executing SQLite read/write
 	// work. Closed and joined by drainFlushDispatch (Shutdown Step 4a2).
-	activeStoreWG workGroup
+	activeStoreWG workgroup.Group
 	// postSendWG tracks flush-dispatch post-send settlement reserved BEFORE
 	// the write reaches the provider and held through durable queue row
 	// retirement (settleFlushGroup). Completely independent of activeStoreWG;
 	// closed and joined by closeStoreRestoreGate right before Shutdown Step 9
 	// closes SQLite.
-	postSendWG workGroup
+	postSendWG workgroup.Group
 	// testBeforeRestoreDraftRead is an optional test-only hook invoked right
 	// before restoreQueuedDraft reads the composer draft from SQLite.
 	testBeforeRestoreDraftRead func(threadID string)
@@ -106,7 +107,7 @@ type appFlushDispatchState struct {
 	// wg tracks dispatch workers, stale-handoff restores, and undelivered-send
 	// restores. Closed by drainFlushDispatch during shutdown after provider
 	// sessions and their event queues drain, before SQLite closes.
-	wg workGroup
+	wg workgroup.Group
 	// handoffMu serializes RegisterQueueItem's enqueue→flush handoff
 	// against pendingFlushWorkCount's read of the queued / in-flight
 	// counters. tryFlushQueue deletes a batch from the triage queue before
@@ -151,7 +152,7 @@ type appPRUpdateState struct {
 	// cleanup act on. Both maps are guarded by mu; wg tracks pump goroutines
 	// so Shutdown drains them before returning. A pump starts from any
 	// goroutine (a subscribe, a CI action) while that drain or a test waits,
-	// so wg is a workGroup; it is never closed, so Go always starts its
+	// so wg is a workgroup.Group; it is never closed, so Go always starts its
 	// member. seq stamps every stored pump
 	// state so a subscriber can order the frames it sees against the state
 	// its subscribe returned; it is GLOBAL rather than per-pump because a
@@ -162,7 +163,7 @@ type appPRUpdateState struct {
 	pumps     map[string]*prUpdatePump
 	handles   map[string]*prUpdateHandle
 	seq       uint64
-	wg        workGroup
+	wg        workgroup.Group
 	interval  time.Duration
 	retryBase time.Duration
 	// ciLiveInterval, ciFollowInterval and ciLogWaitInterval are the CI
@@ -257,7 +258,7 @@ type appBrowserState struct {
 	// applyWG is the settings applies, which start from any settings save
 	// while shutdown or a test waits on them. It is never closed, so Go
 	// always starts its member.
-	applyWG            workGroup
+	applyWG            workgroup.Group
 	settingsGeneration atomic.Uint64
 	liveEnabled        atomic.Bool
 }
@@ -280,7 +281,7 @@ type appMarkThreadReadState struct {
 	// doesn't queue behind the store's single writer connection. Stamps
 	// start from any focus while shutdown or a test waits on them; Close is
 	// shutdown's refusal, and joins them before the store closes.
-	wg workGroup
+	wg workgroup.Group
 }
 
 // appMemoryReportsState joins the reads of a thread's memory for its
@@ -288,7 +289,7 @@ type appMarkThreadReadState struct {
 // (goMemoryReport), which start while shutdown or a test waits on them.
 // Close is shutdown's refusal.
 type appMemoryReportsState struct {
-	wg workGroup
+	wg workgroup.Group
 }
 
 // appAgentNoticeWorkState joins what a notice runs after it is accepted
@@ -297,7 +298,7 @@ type appAgentNoticeWorkState struct {
 	mu sync.Mutex
 	// wg is the work notices start from any goroutine while shutdown, the
 	// harness or a test waits on it; Close is shutdown's refusal.
-	wg workGroup
+	wg workgroup.Group
 	// failing is the threads whose last notice start failed and that have
 	// not started since, with when that start was tried. Each holds the
 	// start-failure notification. The store keeps the same set

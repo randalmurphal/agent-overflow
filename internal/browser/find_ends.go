@@ -90,33 +90,17 @@ func (m *Manager) endFindLocked(p *managedPage) {
 // every search before it.
 func (m *Manager) submitFindEnd(p *managedPage, set func(*findEnds)) {
 	p.ends.mu.Lock()
+	defer p.ends.mu.Unlock()
 	set(&p.ends)
-	start := !p.ends.running && m.admitFindWork()
-	if start {
+	// The goroutine reads running under p.ends.mu, so it sees it set.
+	if !p.ends.running && m.findWork.Go(func() { m.applyFindEnds(p) }) {
 		p.ends.running = true
 	}
-	p.ends.mu.Unlock()
-	if start {
-		go m.applyFindEnds(p)
-	}
-}
-
-// admitFindWork counts one goroutine of find work for Close to join, or
-// answers false once Close has begun joining it.
-func (m *Manager) admitFindWork() bool {
-	m.findGate.Lock()
-	defer m.findGate.Unlock()
-	if m.findClosed {
-		return false
-	}
-	m.findWork.Add(1)
-	return true
 }
 
 // applyFindEnds is a transition of its own for submitted ends, repeated
 // until none is left.
 func (m *Manager) applyFindEnds(p *managedPage) {
-	defer m.findWork.Done()
 	for {
 		p.mu.Lock()
 		ctx, cancel := operationContext(context.Background(), p.ctx, m.findTimeout)

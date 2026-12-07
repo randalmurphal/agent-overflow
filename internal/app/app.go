@@ -63,6 +63,7 @@ import (
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/uitrace"
 	"agent-overflow/internal/workflowapp"
+	"agent-overflow/internal/workgroup"
 	"agent-overflow/internal/workingsprite"
 	"agent-overflow/internal/workspacefiles"
 	"agent-overflow/internal/worktreeapp"
@@ -252,13 +253,13 @@ type App struct {
 	// threadRequestsWG joins the request sweep goroutine at shutdown, the
 	// way remoteWatchWG joins the remote completion watcher, with the
 	// settlements, wake runs and emits it counts. They start from any
-	// goroutine while it may be waited on, so it is a workGroup.
-	threadRequestsWG workGroup
+	// goroutine while it may be waited on, so it is a workgroup.Group.
+	threadRequestsWG workgroup.Group
 	// threadRequestSettling counts, inside threadRequestsWG, the
 	// settlements and wake deliveries in flight (goThreadRequestSettling),
 	// so a caller can wait for what a settlement sets off without waiting
 	// out the sweep.
-	threadRequestSettling workGroup
+	threadRequestSettling workgroup.Group
 	// agentWakes is the wake supervisor's in-process state: the runs and
 	// long-running watch processes in flight. Zero value ready. See
 	// app_agent_wakes.go.
@@ -280,24 +281,24 @@ type App struct {
 	// startupProbeWG joins the startup provider status probe
 	// (probeStartupProviderStatuses), the startup account probes and the
 	// Claude probe's retry loop (probeStartupAccountInfo).
-	startupProbeWG sync.WaitGroup
+	startupProbeWG workgroup.Group
 	// unattendedLoops joins the goroutines the boot's unattended work leaves
 	// running that no narrower owner joins: the worktree watch's first read,
 	// the provider binary watcher, the domain certificate loop and the
 	// tailnet loop. Each ends with the app context.
-	unattendedLoops workGroup
+	unattendedLoops workgroup.Group
 	// bgLoops joins long-lived App background goroutines (system stats sampler,
 	// dev-server preview scanner) so Shutdown joins them before closing gateways,
 	// provider sessions, or SQLite.
-	bgLoops workGroup
+	bgLoops workgroup.Group
 	// configReconnectLoops joins deferred config-reconnect watchers before Step 4
 	// snapshots provider sessions (bounded by sessionShutdownTimeout).
-	configReconnectLoops workGroup
+	configReconnectLoops workgroup.Group
 	// permissionModeFollowWG joins the goroutines that move a thread onto
 	// the permission mode Claude moved to (followClaudePermissionMode). They
 	// start from the provider event worker while shutdown waits on them. It
 	// is never closed, so Go always starts its member.
-	permissionModeFollowWG workGroup
+	permissionModeFollowWG workgroup.Group
 	// threadSearchIndex is the boot-time search index build.
 	threadSearchIndex threadSearchIndexBuild
 	// pendingThreadDeletes completes interrupted thread deletes at boot.

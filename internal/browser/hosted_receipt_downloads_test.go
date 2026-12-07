@@ -560,7 +560,7 @@ func receiptRow(t *testing.T, state receiptState, kind receiptKind, action recei
 				process()
 			case processedBeforeSettling:
 				gate := make(chan struct{})
-				l.manager.pageEnds.report(l.manager.goLife, ids.PageHandle(p.page), func() bool { return true }, func() { <-gate })
+				l.manager.pageEnds.report(l.manager.lifeWork.Go, ids.PageHandle(p.page), func() bool { return true }, func() { <-gate })
 				settle = sync.OnceFunc(func() { close(gate) })
 				t.Cleanup(settle)
 				if action.stops {
@@ -628,10 +628,7 @@ func receiptRow(t *testing.T, state receiptState, kind receiptKind, action recei
 // close has stopped the browser and begun waiting for the work it joins.
 func awaitLifeClosed(m *Manager) {
 	for deadline := time.Now().Add(hostedTestDeadline); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		m.lifeGate.Lock()
-		closed := m.lifeClosed
-		m.lifeGate.Unlock()
-		if closed {
+		if m.lifeWork.Waiting() {
 			return
 		}
 	}

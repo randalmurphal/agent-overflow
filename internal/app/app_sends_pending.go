@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/workgroup"
 )
 
 // SendsPendingEvent is the provider:sends_pending payload: whether a thread
@@ -56,7 +57,7 @@ type appSendsPendingState struct {
 	// wg is the worker, which a mark from any goroutine starts while
 	// shutdown or a test waits on it. It is never closed (stopped refuses
 	// the marks), so Go always starts its member.
-	wg workGroup
+	wg workgroup.Group
 	// publishMu guards pending, every thread last published as pending,
 	// which ListThreadLiveActivity reports. Held across the emit so the set
 	// never runs ahead of the frames, and so publishers emit in the order

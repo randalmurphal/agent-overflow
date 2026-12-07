@@ -29,7 +29,7 @@ func (s *Session) scheduleCollabProfileRead(providerThreadID, parentToolUseID st
 	if !s.beginCollabProfileRead(providerThreadID) {
 		return
 	}
-	if !s.startCollabAsync(func() {
+	if !s.collabAsync.Go(func() {
 		defer s.finishCollabProfileRead(providerThreadID)
 		ctx := s.ctx
 		if ctx == nil {

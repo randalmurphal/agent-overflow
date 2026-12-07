@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -301,8 +300,7 @@ func TestExternalWorktreeRemovalForgetsItsOpenPR(t *testing.T) {
 	}}}}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(engine)
-	t.Cleanup(srv.Close)
+	srv := newForgeFake(t, engine)
 	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: srv.URL, Token: mergeForgeToken}})
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +617,7 @@ func TestRemoveOtherWorktreeResumesGitStatusWhenRemovalFails(t *testing.T) {
 	if _, err := f.app.RemoveOtherWorktree(WorkspaceRef{ProjectID: f.project.ID, WorkspacePath: f.repo}, worktree, true); err == nil {
 		t.Fatal("RemoveOtherWorktree succeeded in a directory it cannot delete from")
 	}
-	got := waitForGitStatusEvent(t, events, mu, sub.Cwd, 5*time.Second)
+	got := waitForGitStatusEvent(t, events, mu, sub.Cwd)
 	if got.Status.FileCount != 3 {
 		t.Fatalf("git:status after the failed removal = %+v, want the current state", got.Status)
 	}

@@ -23,7 +23,7 @@ func (s *Service) StartProbeLoop(loop ProbeLoop) {
 		interval = defaultProbeInterval
 	}
 	ctx := s.context()
-	s.goMember(func() {
+	s.work.Go(func() {
 		if loop.ProbeImmediately {
 			loop.Probe()
 		}
@@ -120,7 +120,7 @@ func (s *Service) RequestReading(providerName string) {
 	default:
 		return
 	}
-	s.goMember(gate.Request)
+	s.work.Go(gate.Request)
 }
 
 const (

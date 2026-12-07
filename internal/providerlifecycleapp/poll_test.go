@@ -178,14 +178,14 @@ func TestRequestReadingGoesThroughTheGate(t *testing.T) {
 			},
 		},
 	})
-	gate := service.claudeUsageGate()
 	var timerMu sync.Mutex
 	var timers []func()
-	gate.afterFunc = func(_ time.Duration, callback func()) {
+	service.afterFunc = func(_ time.Duration, run func()) {
 		timerMu.Lock()
-		timers = append(timers, func() { service.runMember(callback) })
+		timers = append(timers, run)
 		timerMu.Unlock()
 	}
+	gate := service.claudeUsageGate()
 
 	service.RequestReading(string(provider.ClaudeTUI))
 	<-started
@@ -215,8 +215,76 @@ func TestRequestReadingGoesThroughTheGate(t *testing.T) {
 	cancel()
 	service.Close()
 	service.RequestReading(stringProviderClaude)
+	if n := service.work.Members(); n != 0 {
+		t.Fatalf("%d readings started after Close", n)
+	}
 	if got := probes.Load(); got != 2 {
 		t.Fatalf("probes after Close = %d, want 2", got)
+	}
+}
+
+// Close waits for a trailing run its timer started, and a trailing run
+// whose timer fires after Close probes nothing.
+func TestTrailingRunsAreJoinedByCloseAndRefusedAfterIt(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{}, 4)
+	release := make(chan struct{}, 4)
+	var probes atomic.Int32
+	service := New(Deps{
+		ProbeMinInterval: func() time.Duration { return time.Nanosecond },
+		Accounts: AccountDeps{
+			Selection: func(string) Selection { return Selection{AccountID: "selected"} },
+			RefreshUsage: func(context.Context, string, string) error {
+				probes.Add(1)
+				started <- struct{}{}
+				<-release
+				return nil
+			},
+		},
+	})
+	timers := make(chan func(), 4)
+	service.afterFunc = func(_ time.Duration, run func()) { timers <- run }
+	gate := service.claudeUsageGate()
+	// trail asks for a reading while one runs, which queues a trailing run.
+	trail := func() {
+		gate.Request()
+		gate.mu.Lock()
+		defer gate.mu.Unlock()
+		if !gate.trailing {
+			t.Fatal("the request did not queue a trailing run")
+		}
+	}
+
+	go gate.Request()
+	<-started
+	trail()
+	release <- struct{}{}
+	first := <-timers
+	go first()
+	<-started
+	trail()
+
+	closed := make(chan struct{})
+	go func() {
+		service.Close()
+		close(closed)
+	}()
+	waitfor.Until(t, "Close to wait for the trailing run", service.work.Waiting)
+	select {
+	case <-closed:
+		t.Fatal("Close returned with a trailing run probing")
+	default:
+	}
+	release <- struct{}{}
+	<-closed
+
+	second := <-timers
+	second()
+	if got := probes.Load(); got != 2 {
+		t.Fatalf("probes = %d, want 2: a trailing run fired after Close probed", got)
+	}
+	if n := service.work.Members(); n != 0 {
+		t.Fatalf("%d members after Close", n)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +21,7 @@ import (
 // transport.
 func useForgefake(t *testing.T, app *App, engine http.Handler, opts ...gitops.CoreOption) {
 	t.Helper()
-	srv := httptest.NewServer(engine)
-	t.Cleanup(srv.Close)
+	srv := newForgeFake(t, engine)
 	svc, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: srv.URL, Token: mergeForgeToken}})
 	if err != nil {
 		t.Fatal(err)

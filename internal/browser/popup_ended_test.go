@@ -66,7 +66,7 @@ func TestAClosedPopupsDownloadsGoWithItsOpenerThatLeavesBeforeTheCloseIsProcesse
 	processing := make(chan struct{})
 	process := sync.OnceFunc(func() { close(processing) })
 	t.Cleanup(process)
-	manager.pageEnds.report(manager.goLife, "popup", func() bool { return true }, func() { <-processing })
+	manager.pageEnds.report(manager.lifeWork.Go, "popup", func() bool { return true }, func() { <-processing })
 	manager.pageClosed("popup")
 	holder := listedPage(t, manager, opener)
 	if err := manager.CloseCompanionPage(t.Context(), access, holder.id); err != nil {

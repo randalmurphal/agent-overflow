@@ -11,29 +11,14 @@ type usageProbeGate struct {
 	ctxFn       func() context.Context
 	minInterval time.Duration
 
-	now       func() time.Time
-	afterFunc func(time.Duration, func())
+	now      func() time.Time
+	schedule func(time.Duration, func())
 
 	mu        sync.Mutex
 	lastStart time.Time
 	inFlight  bool
 	trailing  bool
 	timerSet  bool
-}
-
-func newUsageProbeGate(
-	probe func(context.Context) error,
-	ctxFn func() context.Context,
-) *usageProbeGate {
-	return &usageProbeGate{
-		probe:       probe,
-		ctxFn:       ctxFn,
-		minInterval: probeMinInterval,
-		now:         time.Now,
-		afterFunc: func(delay time.Duration, callback func()) {
-			time.AfterFunc(delay, callback)
-		},
-	}
 }
 
 func (g *usageProbeGate) Request() { g.request(false) }
@@ -80,7 +65,7 @@ func (g *usageProbeGate) scheduleLocked(wait time.Duration) {
 	if wait < 0 {
 		wait = 0
 	}
-	g.afterFunc(wait, func() { g.request(true) })
+	g.schedule(wait, func() { g.request(true) })
 }
 
 func (s *Service) claudeUsageGate() *usageProbeGate {
@@ -106,16 +91,35 @@ func (s *Service) agyUsageGate() *usageProbeGate {
 
 // newGate builds a gate whose trailing runs Close joins.
 func (s *Service) newGate(probe func(context.Context) error) *usageProbeGate {
-	gate := newUsageProbeGate(probe, s.context)
+	minInterval := probeMinInterval
 	if s.deps.ProbeMinInterval != nil {
 		if gap := s.deps.ProbeMinInterval(); gap > 0 {
-			gate.minInterval = gap
+			minInterval = gap
 		}
 	}
-	gate.afterFunc = func(delay time.Duration, callback func()) {
-		time.AfterFunc(delay, func() { s.runMember(callback) })
+	return &usageProbeGate{
+		probe:       probe,
+		ctxFn:       s.context,
+		minInterval: minInterval,
+		now:         time.Now,
+		schedule:    s.scheduleTrailing,
 	}
-	return gate
+}
+
+// scheduleTrailing runs a gate's trailing request after delay as a member of
+// s.work, so Close waits for it and a run firing after Close does nothing.
+func (s *Service) scheduleTrailing(delay time.Duration, callback func()) {
+	run := func() {
+		if leave, ok := s.work.Enter(); ok {
+			defer leave()
+			callback()
+		}
+	}
+	if s.afterFunc != nil {
+		s.afterFunc(delay, run)
+		return
+	}
+	time.AfterFunc(delay, run)
 }
 
 func (s *Service) RequestClaudeUsage() { s.claudeUsageGate().Request() }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -74,7 +73,7 @@ func TestGitLabReleaseClientUsesTheAppsForgeAPI(t *testing.T) {
 	var mu sync.Mutex
 	var seen []*http.Request
 	delay := make(chan time.Duration, 1)
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fake := newForgeFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.Clone(context.Background()))
 		mu.Unlock()
@@ -85,7 +84,6 @@ func TestGitLabReleaseClientUsesTheAppsForgeAPI(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`[{"tag_name":"v1"}]`))
 	}))
-	t.Cleanup(fake.Close)
 	a := &App{}
 	client := a.gitlabReleaseClient("gitlab.example.com")
 	var out bytes.Buffer

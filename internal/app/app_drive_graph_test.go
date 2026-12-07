@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -82,29 +83,43 @@ type listedDrivePackage struct {
 
 const appPackagePath = "agent-overflow/internal/app"
 
-// goBuildCache is the build cache go would use before TestMain detached the
-// process home, so the graph's `go list -export` reads the cache the test
-// build just filled instead of compiling every dependency again.
-var goBuildCache string
+// goEnv is what go resolved before TestMain detached the process home: its
+// persisted settings file and the build and module caches, as KEY=value
+// entries. The graph's `go list -export` reads the caches the test build
+// just filled instead of compiling every dependency again and downloading
+// every module into the detached home, whose read-only module files its
+// removal cannot delete.
+var goEnv []string
 
-func resolveGoBuildCache() string {
-	if cache := os.Getenv("GOCACHE"); cache != "" {
-		return cache
-	}
-	dir, err := os.UserCacheDir()
+// goEnvCarried are the variables goEnv carries. Each value is go's own
+// resolution, so a setting persisted with `go env -w` is kept, not replaced
+// by a default.
+var goEnvCarried = []string{"GOENV", "GOCACHE", "GOMODCACHE"}
+
+func resolveGoEnv() ([]string, error) {
+	out, err := exec.Command("go", append([]string{"env", "-json"}, goEnvCarried...)...).Output()
 	if err != nil {
-		return ""
+		return nil, fmt.Errorf("go env: %w", err)
 	}
-	return filepath.Join(dir, "go-build")
+	var values map[string]string
+	if err := json.Unmarshal(out, &values); err != nil {
+		return nil, fmt.Errorf("decode go env: %w", err)
+	}
+	env := make([]string, 0, len(goEnvCarried))
+	for _, name := range goEnvCarried {
+		if values[name] == "" {
+			return nil, fmt.Errorf("go env reported no %s", name)
+		}
+		env = append(env, name+"="+values[name])
+	}
+	return env, nil
 }
 
 // buildDriveGraph type-checks internal/app and every module package it
 // links from source, against their imports' export data.
 func buildDriveGraph() (*driveGraph, error) {
 	cmd := exec.Command("go", "list", "-e", "-json", "-export", "-compiled", "-deps", appPackagePath)
-	if goBuildCache != "" {
-		cmd.Env = append(os.Environ(), "GOCACHE="+goBuildCache)
-	}
+	cmd.Env = append(os.Environ(), goEnv...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -733,6 +748,29 @@ func EitherCalm()    { forwardEither(nil, calm) }
 	} {
 		if got := reaches(want.from, want.to); got != want.reach {
 			t.Errorf("%s reaches %s: %v, want %v", want.from, want.to, got, want.reach)
+		}
+	}
+}
+
+// A module cache persisted in go's settings file, as `go env -w` writes
+// it, is the one the graph's go list gets, not a default under the home.
+// Serial: it sets the environment.
+func TestTheDriveGraphKeepsGoPersistedModuleCache(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "go.env")
+	modCache := filepath.Join(dir, "mod")
+	if err := os.WriteFile(settings, []byte("GOMODCACHE="+modCache+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOENV", settings)
+	t.Setenv("GOMODCACHE", "")
+	env, err := resolveGoEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"GOENV=" + settings, "GOMODCACHE=" + modCache} {
+		if !slices.Contains(env, want) {
+			t.Errorf("resolveGoEnv() = %q, want it to carry %s", env, want)
 		}
 	}
 }
