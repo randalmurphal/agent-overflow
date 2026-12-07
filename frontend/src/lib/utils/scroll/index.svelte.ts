@@ -78,7 +78,7 @@ import { createStickStateDevHook } from './devHook';
 import { createReconnectRecovery } from './reconnect';
 import { createSpringChase } from './spring';
 import type { SpringWriteRefusalEvent } from './springTypes';
-import { nowMs } from './time';
+import { nowMs } from '../clock';
 import { trace } from './trace';
 import type {
   AttributedReaderInput,

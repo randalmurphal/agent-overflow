@@ -1,7 +1,7 @@
 // Chase lifecycle, geometry arbitration and recovery. Continuous motion lives in motion.ts.
 import { ARRIVAL_DISTANCE_PX, springGateIsOpen, withinArrivalBand } from './resolver';
 import { installDocumentResumeTracking, msSinceDocumentResume } from './documentResume';
-import { nowMs } from './time';
+import { nowMs } from '../clock';
 import { trace } from './trace';
 import { SpringMotion, SPRING_MAX_CATCHUP_STEPS } from './motion';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';

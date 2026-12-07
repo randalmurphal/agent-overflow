@@ -40,6 +40,7 @@ import knockCue from '../assets/sounds/knock.wav?url';
 import marimbaCue from '../assets/sounds/marimba.wav?url';
 import popCue from '../assets/sounds/pop.wav?url';
 import swooshCue from '../assets/sounds/swoosh.wav?url';
+import { nowMs } from '../utils/clock';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { customSoundUrl, ensureCustomSounds, onCustomSoundsChanged } from './sounds.svelte';
@@ -97,10 +98,6 @@ let unlocked = false;
 export interface NotificationSoundEvent {
   event: string;
   cue: string;
-}
-
-function now(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
 }
 
 /**
@@ -210,7 +207,7 @@ export function playNotificationCue(cue: string, event?: string): void {
     reportFrontendDiagnostic(NOT_UNLOCKED, cue);
     return;
   }
-  const at = now();
+  const at = nowMs();
   if (at - lastPlayedAt < NOTIFICATION_SOUND_COOLDOWN_MS) return;
   const resolved = resolveCue(cue, event);
   if (!resolved) return;

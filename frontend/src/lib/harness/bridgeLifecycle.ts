@@ -1,3 +1,4 @@
+import { nowMs } from '../utils/clock';
 import { errString } from '../utils/errors';
 // Lifecycle state for the frontend harness bridge. The query dispatcher keeps
 // this module behind its protocol facade, while the mutation clock and
@@ -44,10 +45,6 @@ let lingerTimer: ReturnType<typeof setTimeout> | null = null;
  */
 export const MUTATION_CLOCK_LINGER_MS = 5_000;
 
-function now(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
 /**
  * Arms the mutation clock for a query that reports settledness, and pushes
  * the linger out. Idempotent while armed: re-arming inside the linger keeps
@@ -63,10 +60,10 @@ export function armMutationClock(): void {
   // installed at all (no MutationObserver, no document), because the
   // alternative — a `lastMutationAt` of 0 — reads as hours of quiet and
   // would answer `settled:true` off an observation nobody made.
-  lastMutationAt = now();
+  lastMutationAt = nowMs();
   if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
   observer = new MutationObserver(() => {
-    lastMutationAt = now();
+    lastMutationAt = nowMs();
   });
   observer.observe(document.documentElement, {
     subtree: true,
@@ -206,5 +203,5 @@ export function lastHarnessBridgeTeardownReceipt(): HarnessBridgeTeardownReceipt
 
 /** Milliseconds since the last observed DOM mutation. */
 export function sinceLastMutationMs(): number {
-  return Math.max(0, now() - lastMutationAt);
+  return Math.max(0, nowMs() - lastMutationAt);
 }

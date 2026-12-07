@@ -41,6 +41,7 @@
 // point rather than the bug.
 
 import { untrack } from 'svelte';
+import { nowMs } from './clock';
 import { errString } from './errors';
 import { reportFrontendDiagnostic } from './frontendErrorCapture';
 
@@ -110,8 +111,6 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
   let cooldownUntil = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const now = (): number => Date.now();
-
   function running(): boolean {
     return inFlightGen !== null && inFlightGen === generation;
   }
@@ -133,7 +132,7 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
 
   function schedule(): void {
     if (disposed || !dirty || running() || timer !== null) return;
-    timer = setTimeout(onTimer, Math.max(0, targetTime() - now()));
+    timer = setTimeout(onTimer, Math.max(0, targetTime() - nowMs()));
   }
 
   function onTimer(): void {
@@ -143,7 +142,7 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
     // re-schedules the trailing work; arming a second timer here would only
     // race it.
     if (running()) return;
-    const remaining = targetTime() - now();
+    const remaining = targetTime() - nowMs();
     // Re-arm rather than clear-and-re-arm per event: laps are bounded by
     // maxWaitMs/delayMs, not by how many events arrived inside them.
     if (remaining > 0) {
@@ -201,14 +200,14 @@ export function createRefreshScheduler(config: RefreshSchedulerConfig): RefreshS
     // not stamp a cooldown onto it, and the trailing work it left behind (if
     // any) belongs to whoever superseded it.
     if (disposed || gen !== generation) return;
-    cooldownUntil = now() + minIntervalMs;
+    cooldownUntil = nowMs() + minIntervalMs;
     if (dirty) schedule();
   }
 
   return {
     request(options) {
       if (disposed) return;
-      const at = now();
+      const at = nowMs();
       if (firstRequestAt === null) firstRequestAt = at;
       lastRequestAt = at;
       dirty = true;

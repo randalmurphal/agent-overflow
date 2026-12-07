@@ -14,7 +14,7 @@ import { AUTO_FOLLOW_BOTTOM_EPSILON_PX } from './resolver';
 import type { ChokepointWriteKind } from './chokepoint';
 import type { LedgerObservation } from './ledger';
 import type { SpringChase } from './springTypes';
-import { nowMs } from './time';
+import { nowMs } from '../clock';
 import { trace } from './trace';
 import type { AttributedReaderInput } from './types';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
