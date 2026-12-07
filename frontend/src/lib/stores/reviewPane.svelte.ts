@@ -2980,7 +2980,9 @@ export function createReviewPaneState(
     if (pinnedDrafts !== null) return void await createPRDiffReviewComment(pinnedDrafts, input);
     const owner = commentThreadId();
     await createDiffReviewComment(owner, input);
-    setActiveDiffReviewSource(owner, input.scope, input.sourceKey);
+    if (!disposed && scope === input.scope && sourceKey === input.sourceKey) {
+      setActiveDiffReviewSource(owner, input.scope, input.sourceKey);
+    }
   }
 
   async function updateComment(commentId: string, body: string): Promise<void> {

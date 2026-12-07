@@ -598,6 +598,35 @@ describe('reviewPane store', () => {
     expect(activeDiffReviewSourceForThread('thread-1')).toEqual({ threadId: 'thread-1', scope: 'workspace', sourceKey: diffSourceKey(second) });
   });
 
+  it('a closed review whose draft save answers late leaves the active diff source to the review that replaced it', async () => {
+    const first = patchFor('src/app.ts', 1);
+    const second = patchFor('src/app.ts', 2);
+    let answerSave!: () => void;
+    const createComment = setBindingMock('CreateDiffReviewComment', async () => {
+      await new Promise<void>((resolve) => { answerSave = resolve; });
+      return draft({ sourceKey: diffSourceKey(first) });
+    });
+    setBindingMock('ListDiffReviewComments', async () => []);
+    setReviewDiffMock('OpenWorkspaceDiff', async () => first);
+
+    const closed = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(closed);
+    const editorId = closed.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 1, selectedText: 'line 1' });
+    expect(editorId).not.toBeNull();
+    const pendingSave = closed.createComment(editorId!, 'late note');
+    await vi.waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
+    disposeReviewStateForPane('pane-1', closed);
+
+    setReviewDiffMock('OpenWorkspaceDiff', async () => second);
+    const replacement = reviewStateForPane('pane-1', subjectFor());
+    await waitLoaded(replacement);
+
+    answerSave();
+    await pendingSave;
+    await flushPane();
+    expect(activeDiffReviewSourceForThread('thread-1')).toEqual({ threadId: 'thread-1', scope: 'workspace', sourceKey: diffSourceKey(second) });
+  });
+
   it('sendComments no-ops while a turn is active', async () => {
     const patch = patchFor('src/app.ts', 1);
     const sourceKey = diffSourceKey(patch);
