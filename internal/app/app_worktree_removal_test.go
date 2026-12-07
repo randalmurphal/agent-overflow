@@ -617,7 +617,7 @@ func TestRemoveOtherWorktreeResumesGitStatusWhenRemovalFails(t *testing.T) {
 	if _, err := f.app.RemoveOtherWorktree(WorkspaceRef{ProjectID: f.project.ID, WorkspacePath: f.repo}, worktree, true); err == nil {
 		t.Fatal("RemoveOtherWorktree succeeded in a directory it cannot delete from")
 	}
-	got := waitForGitStatusEvent(t, events, mu, sub.Cwd, 5*time.Second)
+	got := waitForGitStatusEvent(t, events, mu, sub.Cwd)
 	if got.Status.FileCount != 3 {
 		t.Fatalf("git:status after the failed removal = %+v, want the current state", got.Status)
 	}

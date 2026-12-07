@@ -12,6 +12,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitwatch"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -110,23 +111,16 @@ func gitStatusEventsFor(events *[]recordedEmission, mu *sync.Mutex, cwd string) 
 	return matches
 }
 
-// waitForGitStatusEvent blocks until at least one git:status emission for
-// cwd arrives, or the timeout fires. Returns the first matching event (or
-// t.Fatal-s on timeout). Uses 50ms polling to avoid time.Sleep-style
-// synchronization while keeping the test fast on the happy path.
-func waitForGitStatusEvent(t *testing.T, events *[]recordedEmission, mu *sync.Mutex, cwd string, timeout time.Duration) GitStatusEvent {
+// waitForGitStatusEvent waits, within the test's wait budget, for a
+// git:status emission for cwd and returns the first.
+func waitForGitStatusEvent(t *testing.T, events *[]recordedEmission, mu *sync.Mutex, cwd string) GitStatusEvent {
 	t.Helper()
-	deadline := time.After(timeout)
-	for {
-		if matches := gitStatusEventsFor(events, mu, cwd); len(matches) > 0 {
-			return matches[0]
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("no git:status event received for cwd %q within %s", cwd, timeout)
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	var got []GitStatusEvent
+	waitfor.Until(t, "a git:status event for "+cwd, func() bool {
+		got = gitStatusEventsFor(events, mu, cwd)
+		return len(got) > 0
+	})
+	return got[0]
 }
 
 // gitWatchPumpRefs reports the App-side refcount on cwd's pump, and
@@ -163,7 +157,7 @@ func TestGitStatusSubscribeReturnsInitialAndStreamsUpdates(t *testing.T) {
 		t.Fatalf("write trigger file: %v", err)
 	}
 
-	got := waitForGitStatusEvent(t, events, mu, res.Cwd, 5*time.Second)
+	got := waitForGitStatusEvent(t, events, mu, res.Cwd)
 	if !got.Status.HasChanges {
 		t.Fatalf("event Status.HasChanges = false, want true")
 	}
@@ -342,7 +336,7 @@ func TestGitStatusSubscribeSharesOnePumpPerCwd(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	got := waitForGitStatusEvent(t, events, mu, resA.Cwd, 5*time.Second)
+	got := waitForGitStatusEvent(t, events, mu, resA.Cwd)
 	if !got.Status.HasChanges {
 		t.Fatalf("event Status.HasChanges = false, want true")
 	}
@@ -364,18 +358,11 @@ func TestGitStatusSubscribeSharesOnePumpPerCwd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(threadA.WorkspacePath, "shared-trigger-2.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	deadline := time.After(5 * time.Second)
-	for {
+	// The pump still emits after one of its two callers unsubscribed.
+	waitfor.Until(t, "the remaining caller's git:status event", func() bool {
 		matches := gitStatusEventsFor(events, mu, resA.Cwd)
-		if len(matches) > 0 && matches[len(matches)-1].Status.AheadCount == 3 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("pump stopped emitting after one of two callers unsubscribed")
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+		return len(matches) > 0 && matches[len(matches)-1].Status.AheadCount == 3
+	})
 
 	if err := app.GitStatusUnsubscribe(context.Background(), resB.ID); err != nil {
 		t.Fatalf("unsubscribe B: %v", err)
