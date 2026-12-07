@@ -1825,6 +1825,59 @@ func TestACPDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 	}
 }
 
+// A pooled session whose process is gone, or condemned by an aborted stdin
+// write, closes without error before the connection's read loop has seen the
+// exit: no session is left that session/close could have failed to close.
+func TestACPCloseReportsNoErrorForAGoneOrCondemnedProcess(t *testing.T) {
+	for name, condemn := range map[string]func(*testing.T, context.Context, *provider.Process){
+		"a stdin write was aborted partway": func(t *testing.T, ctx context.Context, proc *provider.Process) {
+			// A line larger than the pipe buffer is cut off by its deadline.
+			writeCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			if err := proc.WriteLineCtx(writeCtx, []byte(strings.Repeat("a", 1<<20))); !errors.Is(err, provider.ErrStdinWriteAborted) {
+				t.Fatalf("WriteLineCtx of a line larger than the pipe = %v; want ErrStdinWriteAborted", err)
+			}
+		},
+		"the process exited": func(_ *testing.T, _ context.Context, proc *provider.Process) {
+			_ = proc.Kill()
+			<-proc.Done()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			proc, err := provider.Spawn(ctx, provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+				Binary: "sh",
+				Args:   []string{"-c", "sleep 60"},
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			defer func() { _ = proc.Kill() }()
+			var mu sync.Mutex
+			var events []provider.ProviderEvent
+			s := newUnitSession(&DefaultFlavor{Kind: provider.Agy}, &events, &mu)
+			// No read loop runs, so the connection never reads as closed.
+			s.conn = &Conn{
+				proc:               proc,
+				pending:            make(map[int64]chan json.RawMessage),
+				pendingSessionOpen: make(map[int64]*pendingOpenEntry),
+				pendingOnResponse:  make(map[int64]func([]byte)),
+				sessions:           make(map[string]*Session),
+				replays:            make(map[string]*replayCapture),
+				requestTimeout:     time.Second,
+				done:               make(chan struct{}),
+			}
+			s.sessionID = "sess-gone-process"
+			s.closeTimeout = 100 * time.Millisecond
+			condemn(t, ctx, proc)
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close() = %v; want nil", err)
+			}
+		})
+	}
+}
+
 // TestACPCloseSurfacesSessionCancelErrorWhenSessionCloseUnsupported verifies
 // that when a pooled ACP server does not support session/close (-32601) and
 // writing session/cancel for an in-flight prompt fails, Session.Close() returns

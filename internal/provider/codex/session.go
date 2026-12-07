@@ -1214,6 +1214,15 @@ func (s *Session) closeShared() error {
 	connClosed := func() bool {
 		return s.conn.isClosed()
 	}
+	// connGone reports that the process behind a failed request is gone or
+	// condemned, so its threads need no unsubscribe. isClosed says so only
+	// once the read loop has seen the exit; before that, a write says it:
+	// one to a process that exited, or one the connection aborted, which
+	// makes Conn.writeLine kill the process.
+	connGone := func(err error) bool {
+		return connClosed() || errors.Is(err, errConnClosed) ||
+			errors.Is(err, provider.ErrProcessExited) || errors.Is(err, provider.ErrStdinWriteAborted)
+	}
 
 	if !connClosed() && rootThreadID != "" {
 		// 1. Best-effort interrupt of active root and child turns.
@@ -1240,7 +1249,7 @@ func (s *Session) closeShared() error {
 		// 2. Best-effort background terminal cleanup for this thread only.
 		if !connClosed() {
 			cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
-			if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !connClosed() && !errors.Is(err, errConnClosed) && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
+			if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !connGone(err) && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
 				log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
 			}
 			cancelClean()
@@ -1259,13 +1268,13 @@ func (s *Session) closeShared() error {
 				break
 			}
 			if s.conn.isThreadLoaded(childID) {
-				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil && !connClosed() && !errors.Is(err, errConnClosed) {
+				if err := s.conn.unsubscribeAndWait(unsubParent, childID); err != nil && !connGone(err) {
 					closeErrs = append(closeErrs, err)
 				}
 			}
 		}
 		if !connClosed() {
-			if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil && !connClosed() && !errors.Is(err, errConnClosed) {
+			if err := s.conn.unsubscribeAndWait(unsubParent, rootThreadID); err != nil && !connGone(err) {
 				closeErrs = append(closeErrs, err)
 			}
 		}

@@ -53,6 +53,9 @@ var ErrLineTooLong = errors.New("provider: stdout line exceeded maximum size")
 // with ErrStdinWriteAborted until the subprocess is torn down.
 var ErrStdinWriteAborted = errors.New("provider: stdin write aborted by context cancellation")
 
+// ErrProcessExited is returned by WriteLineCtx for a process that has exited.
+var ErrProcessExited = errors.New("provider: process already exited")
+
 // Process manages a subprocess with stdin/stdout pipes.
 type Process struct {
 	cmd        *exec.Cmd
@@ -322,7 +325,7 @@ func (p *Process) WriteLineCtx(ctx context.Context, data []byte) error {
 	}
 	select {
 	case <-p.done:
-		return fmt.Errorf("provider: process already exited")
+		return ErrProcessExited
 	default:
 	}
 	if p.stdinTainted.Load() {
@@ -335,7 +338,7 @@ func (p *Process) WriteLineCtx(ctx context.Context, data []byte) error {
 	select {
 	case p.writeSem <- struct{}{}:
 	case <-p.done:
-		return fmt.Errorf("provider: process already exited")
+		return ErrProcessExited
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -343,7 +346,7 @@ func (p *Process) WriteLineCtx(ctx context.Context, data []byte) error {
 
 	select {
 	case <-p.done:
-		return fmt.Errorf("provider: process already exited")
+		return ErrProcessExited
 	default:
 	}
 	if p.stdinTainted.Load() {
