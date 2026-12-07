@@ -67,7 +67,10 @@ table; its boundary list names the paths it deliberately does not follow.
 
 A leading `context.Context` gives a bound method access to the connection
 principal and is omitted from generated TypeScript signatures. Regenerate both
-binding sets after adding it.
+binding sets after adding it. Every new bound method takes one: `methodgen`
+refuses a bound method without it unless its name is in
+`internal/transport/methodgen/legacy_ctxless.go`, which only shrinks.
+Remove a method's name there when it gains one.
 
 That context ends at server shutdown, not when the caller disconnects, unless
 the method is marked `//ao:callerbound`. Mark only a method whose context
