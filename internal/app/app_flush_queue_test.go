@@ -2544,7 +2544,7 @@ func TestResendFailureRequeuesTheRenderedReviewComments(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	draft, err := app.CreateDiffReviewComment(thread.ID, diffReviewPRInput("Rename the counter."))
+	draft, err := app.CreateDiffReviewComment(t.Context(), thread.ID, diffReviewPRInput("Rename the counter."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3775,7 +3775,7 @@ func TestDispatchFlush_QuietRowDoesNotDeliverItsReviewDrafts(t *testing.T) {
 			if err := app.store.CreateThread(thread); err != nil {
 				t.Fatalf("CreateThread: %v", err)
 			}
-			draft, err := app.CreateDiffReviewComment(thread.ID, diffReviewPRInput("Name this better."))
+			draft, err := app.CreateDiffReviewComment(t.Context(), thread.ID, diffReviewPRInput("Name this better."))
 			if err != nil {
 				t.Fatal(err)
 			}

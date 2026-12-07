@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/highlight"
@@ -48,7 +47,11 @@ func (a *App) OpenWorkspaceDiff(ctx context.Context, ws WorkspaceRef, ignoreWhit
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return emptyReviewDiffOpened(), nil
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
@@ -78,7 +81,11 @@ func (a *App) OpenBranchBaseDiff(ctx context.Context, ws WorkspaceRef, baseBranc
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return emptyReviewDiffOpened(), nil
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
@@ -101,7 +108,7 @@ type BranchCommitList = gitdiff.CommitList
 // non-git workspaces.
 //
 //ao:scope git:operate
-func (a *App) ListBranchCommits(ws WorkspaceRef, baseBranch string) (BranchCommitList, error) {
+func (a *App) ListBranchCommits(ctx context.Context, ws WorkspaceRef, baseBranch string) (BranchCommitList, error) {
 	const action = "list branch commits"
 	if strings.TrimSpace(baseBranch) == "" {
 		return BranchCommitList{}, fmt.Errorf("%s: base branch is required", action)
@@ -110,11 +117,15 @@ func (a *App) ListBranchCommits(ws WorkspaceRef, baseBranch string) (BranchCommi
 	if err != nil {
 		return BranchCommitList{}, err
 	}
-	if !gitdiff.IsGitRepository(context.Background(), workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return BranchCommitList{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		none := 0
 		return BranchCommitList{Commits: []BranchCommit{}, Total: &none}, nil
 	}
-	list, err := gitdiff.ListCommits(context.Background(), workspace, baseBranch)
+	list, err := gitdiff.ListCommits(ctx, workspace, baseBranch)
 	if err != nil {
 		return BranchCommitList{}, fmt.Errorf("%s: %w", action, err)
 	}
@@ -131,16 +142,20 @@ const recentCommitLimit = 100
 // list. Empty for non-git workspaces.
 //
 //ao:scope git:operate
-func (a *App) ListRecentCommits(ws WorkspaceRef) ([]BranchCommit, error) {
+func (a *App) ListRecentCommits(ctx context.Context, ws WorkspaceRef) ([]BranchCommit, error) {
 	const action = "list recent commits"
 	workspace, err := a.reviewWorkspace(action, ws)
 	if err != nil {
 		return nil, err
 	}
-	if !gitdiff.IsGitRepository(context.Background(), workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return []BranchCommit{}, nil
 	}
-	commits, err := gitdiff.ListRecentCommits(context.Background(), workspace, recentCommitLimit)
+	commits, err := gitdiff.ListRecentCommits(ctx, workspace, recentCommitLimit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
@@ -164,7 +179,11 @@ func (a *App) OpenCommitDiff(ctx context.Context, ws WorkspaceRef, sha string, i
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	if !gitdiff.IsGitRepository(ctx, workspace) {
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
+	if err != nil {
+		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return ReviewDiffOpened{}, fmt.Errorf("%s: workspace is not a git repository", action)
 	}
 	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
@@ -221,10 +240,6 @@ const maxDiffContextLines = 1000
 // expansion so a pathological file cannot trigger unbounded allocation.
 const maxDiffContextFileBytes int64 = 16 << 20
 
-// diffContextGitTimeout matches git.Core's 45s default subprocess deadline for
-// commit- and PR-scope `git show` reads.
-const diffContextGitTimeout = 45 * time.Second
-
 // GetDiffContextLines returns new-side source lines for review-diff
 // hunk-gap expansion in the LIVE scopes — workspace, branch, commit and pr —
 // whose new side is content the referenced checkout already holds. The edits
@@ -233,7 +248,7 @@ const diffContextGitTimeout = 45 * time.Second
 // session granted `files:read`, and no other.
 //
 //ao:scope files:read
-func (a *App) GetDiffContextLines(ws WorkspaceRef, req DiffContextRequest) (DiffContextResult, error) {
+func (a *App) GetDiffContextLines(ctx context.Context, ws WorkspaceRef, req DiffContextRequest) (DiffContextResult, error) {
 	const action = "get diff context lines"
 	if a.shuttingDown.Load() {
 		return DiffContextResult{}, ErrShuttingDown
@@ -242,7 +257,7 @@ func (a *App) GetDiffContextLines(ws WorkspaceRef, req DiffContextRequest) (Diff
 	if err != nil {
 		return DiffContextResult{}, err
 	}
-	return a.diffContextLines(action, workspace, "", req)
+	return a.diffContextLines(ctx, action, workspace, "", req)
 }
 
 // GetEditDiffContextLines serves the edits scope, whose new side is a
@@ -251,7 +266,7 @@ func (a *App) GetDiffContextLines(ws WorkspaceRef, req DiffContextRequest) (Diff
 // are verified against the request's patch before a line is served.
 //
 //ao:scope files:read
-func (a *App) GetEditDiffContextLines(threadID string, req DiffContextRequest) (DiffContextResult, error) {
+func (a *App) GetEditDiffContextLines(ctx context.Context, threadID string, req DiffContextRequest) (DiffContextResult, error) {
 	const action = "get edit diff context lines"
 	if a.shuttingDown.Load() {
 		return DiffContextResult{}, ErrShuttingDown
@@ -263,7 +278,7 @@ func (a *App) GetEditDiffContextLines(threadID string, req DiffContextRequest) (
 	if err != nil {
 		return DiffContextResult{}, err
 	}
-	return a.diffContextLines(action, workspace, threadID, req)
+	return a.diffContextLines(ctx, action, workspace, threadID, req)
 }
 
 // liveDiffWorkspace resolves the checkout a live review scope reads from.
@@ -295,14 +310,14 @@ func (a *App) threadDiffWorkspace(action, threadID string) (string, error) {
 	return workspace, nil
 }
 
-func (a *App) diffContextLines(action, workspace, threadID string, req DiffContextRequest) (DiffContextResult, error) {
+func (a *App) diffContextLines(ctx context.Context, action, workspace, threadID string, req DiffContextRequest) (DiffContextResult, error) {
 	if req.StartLine < 1 || req.EndLine < req.StartLine {
 		return DiffContextResult{}, fmt.Errorf("%s: invalid line range %d-%d", action, req.StartLine, req.EndLine)
 	}
 	if req.EndLine-req.StartLine+1 > maxDiffContextLines {
 		return DiffContextResult{}, fmt.Errorf("%s: range exceeds %d lines", action, maxDiffContextLines)
 	}
-	content, tabExpanded, err := a.diffContextContent(action, workspace, threadID, req, maxDiffContextFileBytes)
+	content, tabExpanded, err := a.diffContextContent(ctx, action, workspace, threadID, req, maxDiffContextFileBytes)
 	if err != nil {
 		return DiffContextResult{}, err
 	}
@@ -369,7 +384,7 @@ const maxVerifyEditDiffFiles = 200
 // too, so the arrows it sees match the expansions it can perform.
 //
 //ao:scope files:read
-func (a *App) VerifyEditDiffs(threadID string, req VerifyEditDiffsRequest) (VerifyEditDiffsResult, error) {
+func (a *App) VerifyEditDiffs(ctx context.Context, threadID string, req VerifyEditDiffsRequest) (VerifyEditDiffsResult, error) {
 	const action = "verify edit diffs"
 	if a.shuttingDown.Load() {
 		return VerifyEditDiffsResult{}, ErrShuttingDown
@@ -388,9 +403,9 @@ func (a *App) VerifyEditDiffs(threadID string, req VerifyEditDiffsRequest) (Veri
 		for _, f := range files {
 			want[f.Path] = struct{}{}
 		}
-		if resolved, err := a.lastTurnEditOfPaths(context.Background(), threadID, req.EditTurnIndex, want); err == nil {
+		if resolved, err := a.lastTurnEditOfPaths(ctx, threadID, req.EditTurnIndex, want); err == nil {
 			turnPayloadByPath = resolved
-		} else {
+		} else if ctx.Err() == nil {
 			log.Printf("app: scan turn edits of %s/%d: %v", threadID, req.EditTurnIndex, err)
 		}
 	}
@@ -406,13 +421,17 @@ func (a *App) VerifyEditDiffs(threadID string, req VerifyEditDiffsRequest) (Veri
 				payloadID = noEditPayloadSentinel
 			}
 		}
-		_, _, err := a.diffContextContent(action, workspace, threadID, DiffContextRequest{
+		_, _, err := a.diffContextContent(ctx, action, workspace, threadID, DiffContextRequest{
 			Scope:         "edits",
 			Path:          file.Path,
 			VerifyPatch:   file.VerifyPatch,
 			EditPayloadID: payloadID,
 			EditTurnIndex: req.EditTurnIndex,
 		}, highlight.MaxPrimeBytes)
+		// A read the request's end cut is no verdict on the file.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return VerifyEditDiffsResult{}, fmt.Errorf("%s: %w", action, ctxErr)
+		}
 		if err == nil {
 			expandable = append(expandable, file.Path)
 		}
@@ -431,7 +450,10 @@ func (a *App) VerifyEditDiffs(threadID string, req VerifyEditDiffsRequest) (Veri
 // probe worth an extra process). tabExpanded is edits-scope only: the
 // verification patch matched via ExpandLeadingTabs, so lines served
 // beside its hunks need the same transform.
-func (a *App) diffContextContent(action, workspace, threadID string, req DiffContextRequest, maxBytes int64) (content string, tabExpanded bool, err error) {
+func (a *App) diffContextContent(ctx context.Context, action, workspace, threadID string, req DiffContextRequest, maxBytes int64) (content string, tabExpanded bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, fmt.Errorf("%s: %w", action, err)
+	}
 	switch req.Scope {
 	case "workspace", "branch":
 		// These scopes diff against the working tree — the new side is
@@ -452,8 +474,6 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if sha == "" {
 			return "", false, fmt.Errorf("%s: commit SHA is required", action)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), diffContextGitTimeout)
-		defer cancel()
 		content, err := gitdiff.ShowFileAtCommit(ctx, workspace, sha, req.Path, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
@@ -470,8 +490,6 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if sha == "" {
 			return "", false, fmt.Errorf("%s: head SHA is required", action)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), diffContextGitTimeout)
-		defer cancel()
 		content, err := gitdiff.ShowFileAtCommit(ctx, workspace, sha, req.Path, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
@@ -492,8 +510,11 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if req.VerifyPatch == "" || len(req.VerifyPatch) > highlight.MaxRequestBytes {
 			return "", false, fmt.Errorf("%s: edit diff verification patch is required", action)
 		}
-		if content, ok := a.editFileSnapshot(threadID, req); ok &&
-			(maxBytes <= 0 || int64(len(content)) <= maxBytes) {
+		content, ok, err := a.editFileSnapshot(ctx, threadID, req)
+		if err != nil {
+			return "", false, fmt.Errorf("%s: %w", action, err)
+		}
+		if ok && (maxBytes <= 0 || int64(len(content)) <= maxBytes) {
 			if matched, expanded := highlight.PatchContentMatch(req.VerifyPatch, content); matched {
 				return content, expanded, nil
 			}
@@ -502,7 +523,7 @@ func (a *App) diffContextContent(action, workspace, threadID string, req DiffCon
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %w", action, err)
 		}
-		content, err := readWorkspaceFile(workspace, rel, maxBytes)
+		content, err = readWorkspaceFile(workspace, rel, maxBytes)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: %s: %w", action, rel, err)
 		}
@@ -524,34 +545,38 @@ const noEditPayloadSentinel = "\x00none"
 // request's edit selection. Store read errors log and report no
 // snapshot — the workspace fallback may still verify, and refusing
 // expansion over a cache-read hiccup would retire arrows needlessly.
-func (a *App) editFileSnapshot(threadID string, req DiffContextRequest) (string, bool) {
+// The one error is ctx ending during the turn scan.
+func (a *App) editFileSnapshot(ctx context.Context, threadID string, req DiffContextRequest) (string, bool, error) {
 	if req.EditPayloadID == noEditPayloadSentinel {
-		return "", false
+		return "", false, nil
 	}
 	if req.EditPayloadID != "" {
 		content, found, err := a.store.GetEditFileSnapshot(threadID, req.EditPayloadID, req.Path)
 		if err != nil {
 			log.Printf("app: read edit file snapshot %s %s: %v", req.EditPayloadID, req.Path, err)
-			return "", false
+			return "", false, nil
 		}
-		return content, found
+		return content, found, nil
 	}
 	// The turn's last edit of the path decides: an earlier edit's snapshot
 	// is not the file the turn left.
-	payloadID, found, err := a.lastTurnEditOfPath(context.Background(), threadID, req.EditTurnIndex, req.Path)
+	payloadID, found, err := a.lastTurnEditOfPath(ctx, threadID, req.EditTurnIndex, req.Path)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", false, ctxErr
+		}
 		log.Printf("app: find turn edit of %s/%d %s: %v", threadID, req.EditTurnIndex, req.Path, err)
-		return "", false
+		return "", false, nil
 	}
 	if !found {
-		return "", false
+		return "", false, nil
 	}
 	content, found, err := a.store.GetEditFileSnapshot(threadID, payloadID, req.Path)
 	if err != nil {
 		log.Printf("app: read turn edit file snapshot %s/%d %s: %v", threadID, req.EditTurnIndex, req.Path, err)
-		return "", false
+		return "", false, nil
 	}
-	return content, found
+	return content, found, nil
 }
 
 // readWorkspaceFile reads a workspace-confined file that a coding agent may be

@@ -70,8 +70,8 @@ func (a *App) ListProposedPlanComments(threadID, planItemID string) ([]store.Pro
 }
 
 //ao:scope threads:operate
-func (a *App) CreateProposedPlanComment(threadID string, input store.ProposedPlanCommentInput) (store.ProposedPlanComment, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+func (a *App) CreateProposedPlanComment(ctx context.Context, threadID string, input store.ProposedPlanCommentInput) (store.ProposedPlanComment, error) {
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return store.ProposedPlanComment{}, err
 	}
@@ -110,8 +110,8 @@ func (a *App) CreateProposedPlanComment(threadID string, input store.ProposedPla
 }
 
 //ao:scope threads:operate
-func (a *App) UpdateProposedPlanComment(threadID, commentID string, input store.ProposedPlanCommentUpdate) (store.ProposedPlanComment, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+func (a *App) UpdateProposedPlanComment(ctx context.Context, threadID, commentID string, input store.ProposedPlanCommentUpdate) (store.ProposedPlanComment, error) {
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return store.ProposedPlanComment{}, err
 	}
@@ -128,8 +128,8 @@ func (a *App) UpdateProposedPlanComment(threadID, commentID string, input store.
 }
 
 //ao:scope threads:operate
-func (a *App) DeleteProposedPlanComment(threadID, commentID string) error {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+func (a *App) DeleteProposedPlanComment(ctx context.Context, threadID, commentID string) error {
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return err
 	}
@@ -179,12 +179,14 @@ func (a *App) SendPlanRevisionComments(ctx context.Context, threadID, planItemID
 		}
 	}
 
-	if _, err := a.sendMessageWithOptions(context.Background(), threadID, "", sendMessageOptions{
+	// The send runs on ctx's values, not its cancel, as SendMessageWithOptions.
+	if _, err := a.sendMessageWithOptions(context.WithoutCancel(ctx), threadID, "", sendMessageOptions{
 		RevisionSourceProposedPlan: &SourceProposedPlan{
 			ThreadID: threadID,
 			ItemID:   planItemID,
 		},
 		RevisionSourceCommentIDs: commentIDs,
+		PreserveDraft:            true,
 	}); err != nil {
 		return store.Thread{}, err
 	}
@@ -263,8 +265,8 @@ func (a *App) ListDiffReviewComments(threadID, scope, sourceKey string) ([]store
 }
 
 //ao:scope threads:operate
-func (a *App) CreateDiffReviewComment(threadID string, input store.DiffReviewCommentInput) (store.DiffReviewComment, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+func (a *App) CreateDiffReviewComment(ctx context.Context, threadID string, input store.DiffReviewCommentInput) (store.DiffReviewComment, error) {
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return store.DiffReviewComment{}, err
 	}
@@ -316,8 +318,8 @@ func createDraftError(action string, err error) error {
 }
 
 //ao:scope threads:operate
-func (a *App) UpdateDiffReviewComment(threadID, commentID string, input store.DiffReviewCommentUpdate) (store.DiffReviewComment, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+func (a *App) UpdateDiffReviewComment(ctx context.Context, threadID, commentID string, input store.DiffReviewCommentUpdate) (store.DiffReviewComment, error) {
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return store.DiffReviewComment{}, err
 	}
@@ -331,8 +333,8 @@ func (a *App) UpdateDiffReviewComment(threadID, commentID string, input store.Di
 }
 
 //ao:scope threads:operate
-func (a *App) DeleteDiffReviewComment(threadID, commentID string) error {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+func (a *App) DeleteDiffReviewComment(ctx context.Context, threadID, commentID string) error {
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return err
 	}
@@ -384,9 +386,11 @@ func (a *App) SendDiffReviewComments(ctx context.Context, threadID, scope, sourc
 	if err := input.PR.Validate(); err != nil {
 		return store.Thread{}, fmt.Errorf("send diff review comments: %w", err)
 	}
-	if _, err := a.sendMessageWithOptions(context.Background(), threadID, "", sendMessageOptions{
+	// The send runs on ctx's values, not its cancel, as SendMessageWithOptions.
+	if _, err := a.sendMessageWithOptions(context.WithoutCancel(ctx), threadID, "", sendMessageOptions{
 		RevisionSourceDiffReview:     &SourceDiffReview{ThreadID: threadID, Scope: scope, SourceKey: sourceKey, PR: input.PR},
 		RevisionSourceDiffCommentIDs: commentIDs,
+		PreserveDraft:                true,
 	}); err != nil {
 		return store.Thread{}, err
 	}

@@ -271,11 +271,11 @@ func TestListBranchCommitsCarriesItsTotal(t *testing.T) {
 	writeRepoBytes(t, repo, "one.txt", []byte("1\n"))
 	testutil.RunGit(t, repo, "add", "-A")
 	testutil.RunGit(t, repo, "commit", "-qm", "one")
-	list, err := app.ListBranchCommits(testWorkspaceRef(t, app, repo), "main")
+	list, err := app.ListBranchCommits(t.Context(), testWorkspaceRef(t, app, repo), "main")
 	if err != nil || len(list.Commits) != 1 || list.Total == nil || *list.Total != 1 {
 		t.Fatalf("ListBranchCommits() = %d commits of %v, %v; want 1 of 1", len(list.Commits), list.Total, err)
 	}
-	none, err := app.ListBranchCommits(testWorkspaceRef(t, app, t.TempDir()), "main")
+	none, err := app.ListBranchCommits(t.Context(), testWorkspaceRef(t, app, t.TempDir()), "main")
 	if err != nil || none.Commits == nil || len(none.Commits) != 0 || none.Total == nil || *none.Total != 0 {
 		t.Fatalf("a workspace that is not a repository = %+v, %v; want an empty, complete list", none, err)
 	}

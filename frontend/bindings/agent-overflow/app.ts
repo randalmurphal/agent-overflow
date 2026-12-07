@@ -3289,6 +3289,7 @@ export function HighlightPatch(req: app$0.HighlightPatchRequest): $CancellablePr
  * 
  * Content resolution is best-effort: if the scope lookup fails (file gone at
  * ref, unreadable path), the unprimed result is returned instead of an error.
+ * A cancelled request is an error, not a failed lookup.
  * Resolving the WORKSPACE is not: an unresolvable ref is a caller error and
  * is returned as one. It reads workspace/ref file content by path, so it
  * rides `files:read`; a session without that grant uses HighlightPatch.
@@ -4050,11 +4051,10 @@ export function MarkPRReady(pr: git$0.PRReference): $CancellablePromise<app$0.PR
  * is owned by the store so the App layer stays free of nowMillis() calls,
  * matching ArchiveThread / UpdateTitle etc.
  * 
- * The deadline is the App's to supply, not the caller's: bound methods
- * are the frontend's wire surface and take no context. Five seconds
- * matches the store's busy_timeout — a wait past that is a wedged writer,
- * and the frontend has already patched its own read state optimistically,
- * so returning the error beats holding the RPC open.
+ * The deadline is the App's to supply. Five seconds matches the store's
+ * busy_timeout: a wait past that is a wedged writer, and the frontend has
+ * already patched its own read state optimistically, so returning the error
+ * beats holding the RPC open.
  * 
  * Broadcasts the stamped row so the other devices' sidebars stop showing the
  * pill too. Opening a thread whose marker already covers its newest turn

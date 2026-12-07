@@ -28,7 +28,7 @@ func TestSubmitPRReviewStoppedByItsBudgetSaysWhatPosted(t *testing.T) {
 	t.Parallel()
 	c := newReviewSubmitCase(t, "github")
 	line := c.draft(t, true, 3, "Guard this.")
-	file, err := c.app.CreateDiffReviewComment(c.thread.ID, store.DiffReviewCommentInput{Scope: string(store.DiffReviewScopePR), SourceKey: prDraftSource(c.pr), FilePath: "main.go", Side: "file", Body: "Split this file."})
+	file, err := c.app.CreateDiffReviewComment(t.Context(), c.thread.ID, store.DiffReviewCommentInput{Scope: string(store.DiffReviewScopePR), SourceKey: prDraftSource(c.pr), FilePath: "main.go", Side: "file", Body: "Split this file."})
 	if err != nil {
 		t.Fatal(err)
 	}

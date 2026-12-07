@@ -147,7 +147,7 @@ func TestHighlightPatchWithContextWorkspaceScope(t *testing.T) {
 	// Membership resolves from git's on-disk layout, so no git binary is
 	// needed to answer it.
 	t.Setenv("PATH", "")
-	res, err := app.HighlightPatchWithContext(ref, HighlightPatchContextRequest{
+	res, err := app.HighlightPatchWithContext(t.Context(), ref, HighlightPatchContextRequest{
 		Scope: "workspace",
 		Path:  "route.py",
 		Patch: testDocstringPatch,
@@ -186,7 +186,7 @@ func TestHighlightPatchWithContextFallsBackWithoutContent(t *testing.T) {
 	// the RPC degrades to the unprimed result instead of erroring.
 	app := newTestAppWithStore(t)
 	ref := testWorkspaceRef(t, app, t.TempDir())
-	res, err := app.HighlightPatchWithContext(ref, HighlightPatchContextRequest{
+	res, err := app.HighlightPatchWithContext(t.Context(), ref, HighlightPatchContextRequest{
 		Scope: "workspace",
 		Path:  "route.py",
 		Patch: testDocstringPatch,
@@ -215,7 +215,7 @@ func TestHighlightPatchWithContextRefusesUnresolvableRefs(t *testing.T) {
 			ProjectID: project.ProjectID, WorkspacePath: t.TempDir(),
 		},
 	} {
-		if _, err := app.HighlightPatchWithContext(ref, HighlightPatchContextRequest{
+		if _, err := app.HighlightPatchWithContext(t.Context(), ref, HighlightPatchContextRequest{
 			Scope: "workspace", Path: "route.py", Patch: testDocstringPatch,
 		}); err == nil {
 			t.Fatalf("%s: HighlightPatchWithContext accepted an unresolvable ref", name)
@@ -236,12 +236,12 @@ func TestHighlightPatchWithContextScopesAreExclusive(t *testing.T) {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 
-	if _, err := app.HighlightPatchWithContext(ref, HighlightPatchContextRequest{
+	if _, err := app.HighlightPatchWithContext(t.Context(), ref, HighlightPatchContextRequest{
 		Scope: "edits", Path: "route.py", Patch: testDocstringPatch,
 	}); err == nil {
 		t.Fatal("HighlightPatchWithContext accepted the edits scope")
 	}
-	if _, err := app.HighlightEditPatchWithContext(thread.ID, HighlightPatchContextRequest{
+	if _, err := app.HighlightEditPatchWithContext(t.Context(), thread.ID, HighlightPatchContextRequest{
 		Scope: "workspace", Path: "route.py", Patch: testDocstringPatch,
 	}); err == nil {
 		t.Fatal("HighlightEditPatchWithContext accepted a live scope")
@@ -267,10 +267,10 @@ func TestHighlightGuardsShutdown(t *testing.T) {
 	if _, err := app.HighlightPatch(HighlightPatchRequest{Path: "a.go", Patch: ""}); err == nil {
 		t.Error("HighlightPatch should refuse during shutdown")
 	}
-	if _, err := app.HighlightPatchWithContext(WorkspaceRef{}, HighlightPatchContextRequest{}); err == nil {
+	if _, err := app.HighlightPatchWithContext(t.Context(), WorkspaceRef{}, HighlightPatchContextRequest{}); err == nil {
 		t.Error("HighlightPatchWithContext should refuse during shutdown")
 	}
-	if _, err := app.HighlightEditPatchWithContext("t", HighlightPatchContextRequest{}); err == nil {
+	if _, err := app.HighlightEditPatchWithContext(t.Context(), "t", HighlightPatchContextRequest{}); err == nil {
 		t.Error("HighlightEditPatchWithContext should refuse during shutdown")
 	}
 }
@@ -294,7 +294,7 @@ func TestHighlightEditPatchWithContextEditsScope(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	res, err := app.HighlightEditPatchWithContext(thread.ID, HighlightPatchContextRequest{
+	res, err := app.HighlightEditPatchWithContext(t.Context(), thread.ID, HighlightPatchContextRequest{
 		Scope: "edits",
 		Path:  "route.py",
 		Patch: testDocstringPatch,
@@ -311,7 +311,7 @@ func TestHighlightEditPatchWithContextEditsScope(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "route.py"), []byte("completely different\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile(drift) error = %v", err)
 	}
-	drifted, err := app.HighlightEditPatchWithContext(thread.ID, HighlightPatchContextRequest{
+	drifted, err := app.HighlightEditPatchWithContext(t.Context(), thread.ID, HighlightPatchContextRequest{
 		Scope: "edits",
 		Path:  "route.py",
 		Patch: testDocstringPatch,

@@ -149,6 +149,7 @@ func (a *App) SendPRDiffReviewComments(ctx context.Context, pr gitops.PRReferenc
 	if _, err := a.sendMessageWithOptions(context.WithoutCancel(ctx), threadID, "", sendMessageOptions{
 		RevisionSourceDiffReview:     &SourceDiffReview{PRKey: pr.Key(), Scope: scope, SourceKey: sourceKey, PR: input.PR},
 		RevisionSourceDiffCommentIDs: ids,
+		PreserveDraft:                true,
 	}); err != nil {
 		return store.Thread{}, err
 	}

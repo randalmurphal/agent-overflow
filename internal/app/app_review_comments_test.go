@@ -243,7 +243,7 @@ func TestCreateProposedPlanCommentRejectsOutOfRangeLines(t *testing.T) {
 		t.Fatalf("seed plan: %v", err)
 	}
 
-	_, err := app.CreateProposedPlanComment(thread.ID, store.ProposedPlanCommentInput{
+	_, err := app.CreateProposedPlanComment(t.Context(), thread.ID, store.ProposedPlanCommentInput{
 		PlanItemID: "plan-item",
 		StartLine:  3,
 		EndLine:    4,
@@ -285,7 +285,7 @@ func TestCreateProposedPlanCommentDerivesSelectedTextFromPayload(t *testing.T) {
 		t.Fatalf("seed plan: %v", err)
 	}
 
-	comment, err := app.CreateProposedPlanComment(thread.ID, store.ProposedPlanCommentInput{
+	comment, err := app.CreateProposedPlanComment(t.Context(), thread.ID, store.ProposedPlanCommentInput{
 		PlanItemID: "plan-item",
 		StartLine:  3,
 		EndLine:    3,
@@ -378,7 +378,7 @@ func TestSendDiffReviewCommentsSendsTheThreadsDraftsWithThePRContext(t *testing.
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	thread := diffReviewSendThread(t, app, "thread-diff-review-send")
-	draft, err := app.CreateDiffReviewComment(thread.ID, diffReviewPRInput("Name this better."))
+	draft, err := app.CreateDiffReviewComment(t.Context(), thread.ID, diffReviewPRInput("Name this better."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestSendPRDiffReviewCommentsSendsAPRsDraftsToAThread(t *testing.T) {
 	if draft.PRKey != diffReviewSendPR.Key() || draft.ThreadID != "" {
 		t.Fatalf("draft = %+v", draft)
 	}
-	threadOwned, err := app.CreateDiffReviewComment(thread.ID, diffReviewPRInput("The thread's own."))
+	threadOwned, err := app.CreateDiffReviewComment(t.Context(), thread.ID, diffReviewPRInput("The thread's own."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestDiffReviewClaimLeavesAnEditMadeDuringTheSendADraft(t *testing.T) {
 		if prOwned {
 			draft, err = app.CreatePRDiffReviewComment(diffReviewSendPR, diffReviewPRInput("Before."))
 		} else {
-			draft, err = app.CreateDiffReviewComment(thread.ID, diffReviewPRInput("Before."))
+			draft, err = app.CreateDiffReviewComment(t.Context(), thread.ID, diffReviewPRInput("Before."))
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -593,7 +593,7 @@ func TestDiffReviewClaimLeavesAnEditMadeDuringTheSendADraft(t *testing.T) {
 		if prOwned {
 			_, err = app.UpdatePRDiffReviewComment(diffReviewSendPR, draft.ID, store.DiffReviewCommentUpdate{Body: "After."})
 		} else {
-			_, err = app.UpdateDiffReviewComment(thread.ID, draft.ID, store.DiffReviewCommentUpdate{Body: "After."})
+			_, err = app.UpdateDiffReviewComment(t.Context(), thread.ID, draft.ID, store.DiffReviewCommentUpdate{Body: "After."})
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -711,7 +711,7 @@ func claimReviewDraftFor(t *testing.T, app *App, threadID, itemID string, turnIn
 	if prOwned {
 		draft, err = app.CreatePRDiffReviewComment(diffReviewSendPR, diffReviewPRInput("PR note for "+itemID+"."))
 	} else {
-		draft, err = app.CreateDiffReviewComment(threadID, diffReviewPRInput("Thread note for "+itemID+"."))
+		draft, err = app.CreateDiffReviewComment(t.Context(), threadID, diffReviewPRInput("Thread note for "+itemID+"."))
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -755,7 +755,7 @@ func TestBootKeepsACommentPublishedAfterTheMessageThatClaimedIt(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			if _, err := app.UpdateDiffReviewComment(thread.ID, draft.ID, store.DiffReviewCommentUpdate{Body: "Edited."}); err != nil {
+			if _, err := app.UpdateDiffReviewComment(t.Context(), thread.ID, draft.ID, store.DiffReviewCommentUpdate{Body: "Edited."}); err != nil {
 				t.Fatal(err)
 			}
 			if err := app.MarkDiffReviewCommentsSent(thread.ID, draft.Scope, draft.SourceKey, []string{draft.ID}, thread.ID+":9"); err != nil {
@@ -789,7 +789,7 @@ func TestSendDiffReviewCommentsRefusesAThreadContextThatEscapesItsQuote(t *testi
 	app := newTestAppWithStore(t)
 	thread := diffReviewSendThread(t, app, "thread-diff-review-escape")
 	input := store.DiffReviewCommentInput{Scope: string(store.DiffReviewScopePR), SourceKey: "pr:github:acme/widgets#5", Side: "reply", ReplyThreadID: "PRRT_1", Body: "Agreed."}
-	own, err := app.CreateDiffReviewComment(thread.ID, input)
+	own, err := app.CreateDiffReviewComment(t.Context(), thread.ID, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,5 +814,68 @@ func TestSendDiffReviewCommentsRefusesAThreadContextThatEscapesItsQuote(t *testi
 	}
 	if got, _ := app.store.GetDiffReviewComment(store.ThreadReviewOwner(thread.ID), own.ID); got.Status != "draft" {
 		t.Fatalf("draft = %+v", got)
+	}
+}
+
+// A review-comment send originates from a review pane or plan sidebar and
+// carries no composer text, so it must preserve the thread's unsent composer
+// draft and emit no draft:updated deletion frame.
+func TestReviewCommentSendsPreserveComposerDraft(t *testing.T) {
+	t.Parallel()
+	phone := transport.ClientIdentity{DeviceID: "device-phone", ConnectionID: "conn-phone-1"}
+	for name, send := range map[string]func(t *testing.T, app *App, threadID string) error{
+		"SendPlanRevisionComments": func(t *testing.T, app *App, threadID string) error {
+			now := time.Now().UnixMilli()
+			if err := app.store.InsertItemWithPayload(store.Item{
+				ID: "plan-item", ThreadID: threadID, Kind: "tool_call", Role: "assistant", Status: "completed",
+				PayloadID: "plan-payload", ToolName: "plan", CreatedAt: now, UpdatedAt: now,
+			}, store.Payload{ID: "plan-payload", Kind: "proposed_plan", Data: []byte("# Plan\n\nOne"), CreatedAt: now}); err != nil {
+				t.Fatalf("seed plan: %v", err)
+			}
+			comment, err := app.CreateProposedPlanComment(t.Context(), threadID, store.ProposedPlanCommentInput{
+				PlanItemID: "plan-item", StartLine: 3, EndLine: 3, Body: "Make this concrete.",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = app.SendPlanRevisionComments(ctxFromClient(phone), threadID, "plan-item", []string{comment.ID})
+			return err
+		},
+		"SendDiffReviewComments": func(t *testing.T, app *App, threadID string) error {
+			draft, err := app.CreateDiffReviewComment(t.Context(), threadID, diffReviewPRInput("Name this better."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = app.SendDiffReviewComments(ctxFromClient(phone), threadID, draft.Scope, draft.SourceKey, []string{draft.ID}, diffReviewPRContext(draft.ID))
+			return err
+		},
+		"SendPRDiffReviewComments": func(t *testing.T, app *App, threadID string) error {
+			draft, err := app.CreatePRDiffReviewComment(diffReviewSendPR, diffReviewPRInput("Name this better."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = app.SendPRDiffReviewComments(ctxFromClient(phone), diffReviewSendPR, threadID, draft.Scope, draft.SourceKey, []string{draft.ID}, diffReviewPRContext(draft.ID))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app := newTestAppWithStore(t)
+			thread := diffReviewSendThread(t, app, "thread-draft-preserve")
+			if err := app.SaveDraft(ctxFromClient(phone), thread.ID, "unsent composer text", nil, nil, nil); err != nil {
+				t.Fatalf("SaveDraft: %v", err)
+			}
+			broadcasts := captureDraftBroadcasts(t, app)
+			if err := send(t, app, thread.ID); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if len(broadcasts.events) != 0 {
+				t.Fatalf("draft:updated broadcasts = %+v, want none", broadcasts.events)
+			}
+			draft, found, err := app.store.GetThreadDraft(thread.ID)
+			if err != nil || !found || draft.Content != "unsent composer text" {
+				t.Fatalf("draft after %s = %+v (found %v, %v), want unsent composer text preserved", name, draft, found, err)
+			}
+		})
 	}
 }

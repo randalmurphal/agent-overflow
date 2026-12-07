@@ -63,7 +63,7 @@ func TestGetDiffContextLinesWorkspaceScope(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	result, err := app.GetDiffContextLines(ref, DiffContextRequest{
+	result, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 		Scope:     "workspace",
 		Path:      "src/main.go",
 		StartLine: 11,
@@ -84,7 +84,7 @@ func TestGetDiffContextLinesWorkspaceScope(t *testing.T) {
 
 	// Range past EOF clamps and flags EOF; trailing newline does not
 	// count as an extra line.
-	tail, err := app.GetDiffContextLines(ref, DiffContextRequest{
+	tail, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 		Scope:     "workspace",
 		Path:      "src/main.go",
 		StartLine: 41,
@@ -99,7 +99,7 @@ func TestGetDiffContextLinesWorkspaceScope(t *testing.T) {
 
 	// Fully past EOF: empty but EOF-flagged, not an error (a trailing
 	// gap probe when the last hunk already reached the file end).
-	past, err := app.GetDiffContextLines(ref, DiffContextRequest{
+	past, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 		Scope:     "workspace",
 		Path:      "src/main.go",
 		StartLine: 51,
@@ -135,7 +135,7 @@ func TestGetDiffContextLinesCommitScope(t *testing.T) {
 	// commit's tree, not the file on disk.
 	writeAndCommit("one\nedited\nthree\nfour\n", "second")
 
-	result, err := app.GetDiffContextLines(ref, DiffContextRequest{
+	result, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 		Scope:     "commit",
 		CommitSHA: strings.TrimSpace(sha),
 		Path:      "notes.txt",
@@ -152,7 +152,7 @@ func TestGetDiffContextLinesCommitScope(t *testing.T) {
 		t.Fatalf("meta = {eof:%v total:%d}, want {true 3}", result.EOF, result.TotalLines)
 	}
 
-	if _, err := app.GetDiffContextLines(ref, DiffContextRequest{
+	if _, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 		Scope:     "commit",
 		Path:      "notes.txt",
 		StartLine: 1,
@@ -180,13 +180,13 @@ func TestGetDiffContextLinesValidation(t *testing.T) {
 		{Scope: "edits", Path: "a.txt", StartLine: 1, EndLine: 5},
 	}
 	for _, req := range cases {
-		if _, err := app.GetDiffContextLines(ref, req); err == nil {
+		if _, err := app.GetDiffContextLines(t.Context(), ref, req); err == nil {
 			t.Fatalf("GetDiffContextLines(%+v) expected error", req)
 		}
 	}
 
 	// And the edits entry point serves only its own scope.
-	if _, err := app.GetEditDiffContextLines("thread-diff-context-validate", DiffContextRequest{
+	if _, err := app.GetEditDiffContextLines(t.Context(), "thread-diff-context-validate", DiffContextRequest{
 		Scope: "workspace", Path: "a.txt", StartLine: 1, EndLine: 5,
 	}); err == nil {
 		t.Fatal("GetEditDiffContextLines accepted a live scope")
@@ -245,7 +245,7 @@ func TestGetDiffContextLinesEditsScope(t *testing.T) {
 
 	// Verified: the workspace still matches this historical patch, so
 	// its lines serve as context.
-	result, err := app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	result, err := app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope:       "edits",
 		Path:        "notes.txt",
 		StartLine:   1,
@@ -260,7 +260,7 @@ func TestGetDiffContextLinesEditsScope(t *testing.T) {
 	}
 
 	// No verification patch → default-closed refusal.
-	if _, err := app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	if _, err := app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope: "edits", Path: "notes.txt", StartLine: 1, EndLine: 5,
 	}); err == nil {
 		t.Fatal("missing VerifyPatch must refuse")
@@ -269,7 +269,7 @@ func TestGetDiffContextLinesEditsScope(t *testing.T) {
 	// The file drifted (line 11 rewritten since the edit) → refusal, so
 	// current lines can never masquerade as historical context.
 	writeFile(strings.Join(lines[:10], "\n") + "\nrewritten since\n" + strings.Join(lines[11:], "\n") + "\n")
-	if _, err := app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	if _, err := app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope: "edits", Path: "notes.txt", StartLine: 1, EndLine: 5, VerifyPatch: verifyPatch,
 	}); err == nil {
 		t.Fatal("drifted workspace must refuse edits-scope expansion")
@@ -308,7 +308,7 @@ func TestVerifyEditDiffs(t *testing.T) {
 		t.Fatalf("PutEditFileSnapshot() error = %v", err)
 	}
 
-	result, err := app.VerifyEditDiffs(thread.ID, VerifyEditDiffsRequest{
+	result, err := app.VerifyEditDiffs(t.Context(), thread.ID, VerifyEditDiffsRequest{
 		EditPayloadID: "payload-v",
 		EditTurnIndex: -1,
 		Files: []EditDiffVerifyFile{
@@ -370,7 +370,7 @@ func TestGetDiffContextLinesEditsScopeSnapshotFirst(t *testing.T) {
 	}
 
 	// Single-edit selection resolves that payload's snapshot.
-	result, err := app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	result, err := app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope: "edits", Path: "notes.txt", StartLine: 1, EndLine: 5,
 		VerifyPatch: verifyPatch, EditPayloadID: "payload-late", EditTurnIndex: -1,
 	})
@@ -384,7 +384,7 @@ func TestGetDiffContextLinesEditsScopeSnapshotFirst(t *testing.T) {
 	// Whole-turn selection resolves the LAST matching snapshot of the
 	// path in item order (both payloads sit in the same turn; the later
 	// one wins and is the one that verifies).
-	result, err = app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	result, err = app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope: "edits", Path: "notes.txt", StartLine: 10, EndLine: 12,
 		VerifyPatch: verifyPatch, EditTurnIndex: 0,
 	})
@@ -398,7 +398,7 @@ func TestGetDiffContextLinesEditsScopeSnapshotFirst(t *testing.T) {
 	// A snapshot that does not match the verification patch (the early
 	// edit's state predates the verified section) must not serve — and
 	// with no workspace file either, the request refuses.
-	if _, err := app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	if _, err := app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope: "edits", Path: "notes.txt", StartLine: 1, EndLine: 5,
 		VerifyPatch: verifyPatch, EditPayloadID: "payload-early", EditTurnIndex: -1,
 	}); err == nil {
@@ -411,7 +411,7 @@ func TestGetDiffContextLinesEditsScopeSnapshotFirst(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "notes.txt"), []byte(historical), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	result, err = app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	result, err = app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope: "edits", Path: "notes.txt", StartLine: 1, EndLine: 5,
 		VerifyPatch: verifyPatch, EditPayloadID: "payload-early", EditTurnIndex: -1,
 	})
@@ -458,7 +458,7 @@ func TestGetDiffContextLinesEditsScopeTabMangledPatch(t *testing.T) {
 		"+  call()\n" +
 		"   after()\n"
 
-	result, err := app.GetEditDiffContextLines(thread.ID, DiffContextRequest{
+	result, err := app.GetEditDiffContextLines(t.Context(), thread.ID, DiffContextRequest{
 		Scope:       "edits",
 		Path:        "x.go",
 		StartLine:   1,
@@ -517,7 +517,7 @@ func TestGetDiffContextLinesRejectsSymlinkEscape(t *testing.T) {
 
 	for _, rel := range []string{"leaf-escape.txt", "dir-escape/nested.txt"} {
 		for _, scope := range []string{"workspace", "branch"} {
-			if _, err := app.GetDiffContextLines(ref, DiffContextRequest{
+			if _, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 				Scope:     scope,
 				Path:      rel,
 				StartLine: 1,
@@ -529,7 +529,7 @@ func TestGetDiffContextLinesRejectsSymlinkEscape(t *testing.T) {
 	}
 
 	for _, rel := range []string{"intra-link.txt", "abs-intra-link.txt"} {
-		got, err := app.GetDiffContextLines(ref, DiffContextRequest{
+		got, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 			Scope:     "workspace",
 			Path:      rel,
 			StartLine: 1,
@@ -557,7 +557,7 @@ func TestGetDiffContextLinesRejectsSymlinkEscape(t *testing.T) {
 	if err := os.Symlink(outsidePy, filepath.Join(workspace, "escape.py")); err != nil {
 		t.Fatalf("Symlink(escape.py) error = %v", err)
 	}
-	res, err := app.HighlightPatchWithContext(ref, HighlightPatchContextRequest{
+	res, err := app.HighlightPatchWithContext(t.Context(), ref, HighlightPatchContextRequest{
 		Scope: "workspace",
 		Path:  "escape.py",
 		Patch: testDocstringPatch,
@@ -589,7 +589,7 @@ func TestGetDiffContextLinesRejectsOversizedFile(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	if _, err := app.GetDiffContextLines(ref, DiffContextRequest{
+	if _, err := app.GetDiffContextLines(t.Context(), ref, DiffContextRequest{
 		Scope:     "workspace",
 		Path:      "huge.txt",
 		StartLine: 1,

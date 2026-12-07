@@ -62,6 +62,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -354,6 +355,9 @@ type MethodEntry struct {
 	// family for client-side routing (ROUTE_BY_ID_FAMILY in methodRoutes.ts).
 	Family      string
 	FamilyField string
+	// TakesContext reports a leading context.Context parameter. It is not
+	// rendered: checkLeadingContext reads it.
+	TakesContext bool
 }
 
 // defaultBudget is how long a method that declares no //ao:budget may run
@@ -396,6 +400,11 @@ func main() {
 
 	entries, err := scanReceivers(root, receiverSpecs, skip, scopes, routes)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "methodgen: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := checkLeadingContext(entries, legacyCtxlessMethods); err != nil {
 		fmt.Fprintf(os.Stderr, "methodgen: %v\n", err)
 		os.Exit(1)
 	}
@@ -463,7 +472,7 @@ func main() {
 // a full six-gate run (2026-08-30). The gate reads this manifest's files
 // so the cache key covers what the generator actually parsed.
 func writeInputManifest(root string, specs []receiverSpec, target string) error {
-	paths := []string{internalMethodsPath(root), scopesPath(root), routesPath(root)}
+	paths := []string{internalMethodsPath(root), scopesPath(root), routesPath(root), legacyCtxlessPath(root)}
 	for _, spec := range specs {
 		// The DIRECTORY as well as its files. Go's cache hashes a file by
 		// content but a directory by its entry list, and only the second
@@ -548,6 +557,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 			if strings.HasSuffix(file.Name.Name, "_test") {
 				continue
 			}
+			contextName := contextImportName(file)
 
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
@@ -591,7 +601,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 				// method whose first parameter is a thread id but whose
 				// call belongs to the page's own backend can say so.
 				if route == "" {
-					route = inferRoute(fn.Type.Params)
+					route = inferRoute(fn.Type.Params, contextName)
 				}
 				switch {
 				case route == "":
@@ -605,7 +615,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					return nil, fmt.Errorf("%s (%s): %s %s only applies to home-routed methods (got route %q)", name, path, familyDirective, family, route)
 				}
 				if family == "" && route == "home" {
-					family = inferFamily(fn.Type.Params)
+					family = inferFamily(fn.Type.Params, contextName)
 				}
 
 				entries = append(entries, MethodEntry{
@@ -620,6 +630,8 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					Budget:      ann.budget,
 					Family:      family,
 					FamilyField: familyField,
+
+					TakesContext: takesLeadingContext(fn.Type.Params, contextName),
 				})
 			}
 		}
@@ -671,7 +683,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 // The comparison is case-insensitive because Go source spells the same
 // parameter threadID and threadId in different files, and a route that
 // depended on which would be a routing decision made by a typo.
-func inferRoute(params *ast.FieldList) string {
+func inferRoute(params *ast.FieldList, contextName string) string {
 	if params == nil {
 		return ""
 	}
@@ -679,7 +691,7 @@ func inferRoute(params *ast.FieldList) string {
 		if len(field.Names) == 0 {
 			continue
 		}
-		if isContextType(field.Type) {
+		if isContextType(field.Type, contextName) {
 			continue
 		}
 		name := strings.ToLower(field.Names[0].Name)
@@ -698,7 +710,7 @@ func inferRoute(params *ast.FieldList) string {
 
 // inferFamily reads a home-routed method's entity ID family from its first
 // non-context parameter name, returning "" when nothing matches.
-func inferFamily(params *ast.FieldList) string {
+func inferFamily(params *ast.FieldList, contextName string) string {
 	if params == nil {
 		return ""
 	}
@@ -706,7 +718,7 @@ func inferFamily(params *ast.FieldList) string {
 		if len(field.Names) == 0 {
 			continue
 		}
-		if isContextType(field.Type) {
+		if isContextType(field.Type, contextName) {
 			continue
 		}
 		name := strings.ToLower(field.Names[0].Name)
@@ -736,17 +748,91 @@ func isWorkspaceRefType(expr ast.Expr) bool {
 	return false
 }
 
-// isContextType reports whether expr is context.Context. A bound method
-// may take one as its leading parameter (transport.ClientFromContext
-// reads the calling screen off it) and the generated TS bindings strip
-// it, so it is never the parameter a route is inferred from.
-func isContextType(expr ast.Expr) bool {
+// isContextType reports whether expr is context.Context, spelled through
+// contextName, the name the method's file imports package context by
+// (contextImportName). A bound method may take one as its leading parameter
+// (transport.ClientFromContext reads the calling screen off it) and the
+// generated TS bindings strip it, so it is never the parameter a route is
+// inferred from.
+func isContextType(expr ast.Expr, contextName string) bool {
+	if contextName == "" {
+		return false
+	}
 	sel, ok := expr.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Context" {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "context"
+	return ok && pkg.Name == contextName
+}
+
+// contextImportName is the name file refers to package context by, or ""
+// when file does not import it by a usable name.
+func contextImportName(file *ast.File) string {
+	for _, spec := range file.Imports {
+		if path, _ := strconv.Unquote(spec.Path.Value); path != "context" {
+			continue
+		}
+		if spec.Name == nil {
+			return "context"
+		}
+		if spec.Name.Name == "_" || spec.Name.Name == "." {
+			return ""
+		}
+		return spec.Name.Name
+	}
+	return ""
+}
+
+// takesLeadingContext reports whether the first parameter is
+// context.Context.
+func takesLeadingContext(params *ast.FieldList, contextName string) bool {
+	return params != nil && len(params.List) > 0 && isContextType(params.List[0].Type, contextName)
+}
+
+// checkLeadingContext requires every bound method to take a leading
+// context.Context, except the names in legacy, which predate the rule.
+// legacy only shrinks: a listed method that now takes a context, or a
+// listed name no bound method has, fails until it is removed.
+func checkLeadingContext(entries []MethodEntry, legacy []string) error {
+	listed := make(map[string]bool, len(legacy))
+	var problems []string
+	for _, name := range legacy {
+		if listed[name] {
+			problems = append(problems, fmt.Sprintf("%s is listed twice in legacyCtxlessMethods", name))
+		}
+		listed[name] = true
+	}
+	var missing []string
+	bound := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		bound[entry.Name] = true
+		switch {
+		case !entry.TakesContext && !listed[entry.Name]:
+			missing = append(missing, entry.Name)
+		case entry.TakesContext && listed[entry.Name]:
+			problems = append(problems, fmt.Sprintf("%s takes a leading context; remove it from legacyCtxlessMethods", entry.Name))
+		}
+	}
+	for _, name := range legacy {
+		if !bound[name] {
+			problems = append(problems, fmt.Sprintf("%s is no bound method; remove it from legacyCtxlessMethods", name))
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		problems = append(problems, fmt.Sprintf("%d bound method(s) take no leading ctx context.Context: %s\n"+
+			"Add `ctx context.Context` as the first parameter; generated TypeScript strips it. "+
+			"It carries the caller's identity and ends at server shutdown, not at the caller's "+
+			"disconnect (internal/transport/callcontext.go). Work that outlives the call derives "+
+			"from the App lifetime (lifeCtx) instead",
+			len(missing), strings.Join(missing, ", ")))
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return errors.New(strings.Join(problems, "\n"))
+	}
+	return nil
 }
 
 // methodAnnotations reads the //ao: directives out of one method's doc

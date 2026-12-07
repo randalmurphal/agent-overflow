@@ -56,11 +56,10 @@ type sendMessageOptions struct {
 	SendID string
 	// Admission is what the send does when the thread is working.
 	Admission sendAdmission
-	// PreserveDraft keeps the thread's durable composer draft. Set by the
-	// app-internal injectors (the workflow wake) whose text did not come from
-	// the composer: a user send consumes the draft, but a system-injected
-	// message that cleared it would silently destroy text the user typed and
-	// has not sent.
+	// PreserveDraft keeps the thread's durable composer draft. Set by callers
+	// (workflow wakes, plan/diff/PR review-comment sends) whose text did not
+	// come from the composer: a user composer send consumes the draft, while a
+	// non-composer send must not silently destroy unsent composer text.
 	PreserveDraft bool
 	// ExpandComposerCommands admits a leading `/command` word for send-time
 	// expansion (D31). Explicit opt-in, set ONLY where text a human typed

@@ -304,7 +304,11 @@ func (a *App) prCloneWorkspace(action string, ws WorkspaceRef) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !gitdiff.IsGitRepository(context.Background(), workspace) {
+	isRepo, err := gitdiff.IsGitRepository(context.Background(), workspace)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", action, err)
+	}
+	if !isRepo {
 		return "", fmt.Errorf("%s: workspace is not a git repository", action)
 	}
 	return workspace, nil

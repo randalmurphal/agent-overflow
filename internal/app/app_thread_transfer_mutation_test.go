@@ -51,9 +51,13 @@ func TestThreadTransferFencesUserMutationsUntilCopySeals(t *testing.T) {
 		"fork":               func() error { return mustErr(a.ForkThread(ctx, thread.ID, nil)) },
 		"message fork":       func() error { return mustErr(a.ForkThreadFromMessage(ctx, thread.ID, "message")) },
 		"queue":              func() error { return mustErr(a.RegisterQueueItem(ctx, thread.ID, "late prompt", SendMessageOptions{})) },
-		"plan comment":       func() error { return mustErr(a.CreateProposedPlanComment(thread.ID, store.ProposedPlanCommentInput{})) },
-		"diff comment":       func() error { return mustErr(a.CreateDiffReviewComment(thread.ID, store.DiffReviewCommentInput{})) },
-		"group":              func() error { return mustErr(a.SetThreadGroup([]string{thread.ID}, "")) },
+		"plan comment": func() error {
+			return mustErr(a.CreateProposedPlanComment(ctx, thread.ID, store.ProposedPlanCommentInput{}))
+		},
+		"diff comment": func() error {
+			return mustErr(a.CreateDiffReviewComment(ctx, thread.ID, store.DiffReviewCommentInput{}))
+		},
+		"group": func() error { return mustErr(a.SetThreadGroup([]string{thread.ID}, "")) },
 	}
 	for name, action := range operations {
 		t.Run(name, func(t *testing.T) {

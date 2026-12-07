@@ -373,7 +373,7 @@ func TestDiffReviewCommentWritesAnnounceTheirSet(t *testing.T) {
 	}
 
 	snapshot := captureOrderedEmissions(app, string(eventchan.ReviewCommentsChanged))
-	created, err := app.CreateDiffReviewComment(thread.ID, store.DiffReviewCommentInput{
+	created, err := app.CreateDiffReviewComment(t.Context(), thread.ID, store.DiffReviewCommentInput{
 		Scope:     string(store.DiffReviewScopeWorkspace),
 		SourceKey: "workspace",
 		FilePath:  "main.go",
@@ -384,7 +384,7 @@ func TestDiffReviewCommentWritesAnnounceTheirSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDiffReviewComment() error = %v", err)
 	}
-	if err := app.DeleteDiffReviewComment(thread.ID, created.ID); err != nil {
+	if err := app.DeleteDiffReviewComment(t.Context(), thread.ID, created.ID); err != nil {
 		t.Fatalf("DeleteDiffReviewComment() error = %v", err)
 	}
 

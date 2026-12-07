@@ -292,7 +292,7 @@ func TestSubmitPRReviewReportsAHeldReplyWhoseThreadIsGone(t *testing.T) {
 func (c *reviewSubmitCase) createDraft(threadOwned bool, input store.DiffReviewCommentInput) (store.DiffReviewComment, error) {
 	input.Scope, input.SourceKey = string(store.DiffReviewScopePR), prDraftSource(c.pr)
 	if threadOwned {
-		return c.app.CreateDiffReviewComment(c.thread.ID, input)
+		return c.app.CreateDiffReviewComment(context.Background(), c.thread.ID, input)
 	}
 	return c.app.CreatePRDiffReviewComment(c.pr, input)
 }

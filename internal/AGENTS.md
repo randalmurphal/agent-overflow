@@ -57,6 +57,10 @@ routes responsibilities; it is not a duplicate package or symbol catalog.
 - Provider parsing must not acquire a dependency on store or triage.
   Provider-neutral import events belong in `importir`; persistence belongs
   in `sessionimport`.
+- Take a context from the caller or from the owner's lifetime.
+  `context.Background()` belongs to process roots; treecheck's
+  `ContextBackgroundDoesNotGrow` budgets the remaining sites per file and
+  forbids `context.TODO()`.
 - Resolve provider homes through the supplied account/session owner. Do not
   infer a default home in a helper or introduce a global mutable owner.
 - Extend an existing owner before creating a package. Add a package comment
