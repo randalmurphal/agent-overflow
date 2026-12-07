@@ -249,7 +249,7 @@ func (m *Manager) pageInfoReport(p *managedPage, url, title string, order uint64
 	// change that touched neither); that alone pushes nothing.
 	m.publishPages(p.owner.id)
 	// Lifecycle work, which Close joins; a Manager closing reads nothing.
-	m.goLife(func() { m.refreshHistoryState(p, stamp) })
+	m.lifeWork.Go(func() { m.refreshHistoryState(p, stamp) })
 }
 
 // pageDocumentTitle is pageHooks.DocumentTitle. Like an engine report it is

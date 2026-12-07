@@ -183,7 +183,7 @@ func TestRequestReadingGoesThroughTheGate(t *testing.T) {
 	var timers []func()
 	gate.afterFunc = func(_ time.Duration, callback func()) {
 		timerMu.Lock()
-		timers = append(timers, func() { service.runMember(callback) })
+		timers = append(timers, callback)
 		timerMu.Unlock()
 	}
 

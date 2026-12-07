@@ -49,7 +49,7 @@ func (m *Manager) CloseThread(ctx context.Context, threadID ThreadID) error {
 		for _, c := range closes {
 			m.startClose(c.scope, c.close)
 		}
-		if !m.goLife(retired.run) {
+		if !m.lifeWork.Go(retired.run) {
 			retired.run()
 		}
 	}

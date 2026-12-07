@@ -113,7 +113,12 @@ func (s *Service) newGate(probe func(context.Context) error) *usageProbeGate {
 		}
 	}
 	gate.afterFunc = func(delay time.Duration, callback func()) {
-		time.AfterFunc(delay, func() { s.runMember(callback) })
+		time.AfterFunc(delay, func() {
+			if leave, ok := s.work.Enter(); ok {
+				defer leave()
+				callback()
+			}
+		})
 	}
 	return gate
 }

@@ -103,9 +103,7 @@ func (m *Manager) Close() error {
 	// end by saving its thread's tabs. On the engine's
 	// UI thread it cannot be waited for: its engine calls dispatch to this
 	// very thread, and the engine is already stopped.
-	m.lifeGate.Lock()
-	m.lifeClosed = true
-	m.lifeGate.Unlock()
+	m.lifeWork.Stop()
 	if ui, ok := m.engine.(engineUIThread); !ok || !ui.OnUIThread() {
 		m.lifeWork.Wait()
 		// A finish the engine reported before it stopped reaches its
@@ -120,10 +118,7 @@ func (m *Manager) Close() error {
 	m.waitPublishes()
 	// The browser's close submitted the end of every page's find; what an
 	// engine reports after it has no page left to end a find on.
-	m.findGate.Lock()
-	m.findClosed = true
-	m.findGate.Unlock()
-	m.findWork.Wait()
+	m.findWork.Close()
 	// Last: the publishes it waited for wrote through the artifact root.
 	return errors.Join(err, m.closeArtifacts())
 }

@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/browser/turnorder"
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/google/uuid"
 )
@@ -80,12 +81,8 @@ type Manager struct {
 	// just before the action waits for the page lock, so a test can hold
 	// the lock until the action is waiting on it or past its deadline.
 	findWaitHook atomic.Pointer[func(ctx context.Context)]
-	// findWork joins the goroutines that apply submitted find ends. Each is
-	// admitted under findGate unless findClosed, which Close sets under it
-	// before it waits, so no Add follows the Wait.
-	findWork   sync.WaitGroup
-	findGate   sync.Mutex
-	findClosed bool
+	// findWork joins the goroutines that apply submitted find ends.
+	findWork workgroup.Group
 	// findTimeout is findActionTimeout; a test shortens it.
 	findTimeout time.Duration
 	profileDir  string
@@ -124,13 +121,11 @@ type Manager struct {
 	// retiring holds the teardown of each thread lifetime CloseThread
 	// detached, until it has finished (thread_close.go). Guarded by mu.
 	retiring map[*threadBrowser]*threadTeardown
-	// lifeWork joins the work that runs after its caller returned (goLife):
-	// page closes and profile disposals, what a page's reported close or
-	// crash does (pageEndQueue), a popup's adoption. Each is admitted under
-	// lifeGate unless lifeClosed, which Close sets under it before it waits.
-	lifeWork   sync.WaitGroup
-	lifeGate   sync.Mutex
-	lifeClosed bool
+	// lifeWork joins the work that runs after its caller returned: page
+	// closes and profile disposals, what a page's reported close or crash
+	// does (pageEndQueue), a popup's adoption. Close stops it before it
+	// waits.
+	lifeWork workgroup.Group
 	// recordDir holds the durable copy of the suspended pages, one file per
 	// thread (page_records.go). persistMu orders its writes: each takes its
 	// snapshot under mu while holding persistMu, so an older snapshot never

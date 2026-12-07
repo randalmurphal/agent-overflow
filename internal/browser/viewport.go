@@ -318,6 +318,6 @@ func (m *Manager) presentLaidOut(p *managedPage) {
 	}
 	m.mu.Unlock()
 	if awaiting {
-		m.goLife(func() { m.syncPanePresentation(p.owner.id) })
+		m.lifeWork.Go(func() { m.syncPanePresentation(p.owner.id) })
 	}
 }

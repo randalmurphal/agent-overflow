@@ -184,10 +184,10 @@ func TestCloseWaitsForAPagesReportedEnd(t *testing.T) {
 	working := make(chan struct{})
 	release := sync.OnceFunc(func() { close(working) })
 	t.Cleanup(release)
-	manager.pageEnds.report(manager.goLife, "page", func() bool { return true }, func() { <-working })
+	manager.pageEnds.report(manager.lifeWork.Go, "page", func() bool { return true }, func() { <-working })
 	closesAfter(t, manager, "the page's reported end", release)
 	ran := false
-	manager.pageEnds.report(manager.goLife, "page", func() bool { return true }, func() { ran = true })
+	manager.pageEnds.report(manager.lifeWork.Go, "page", func() bool { return true }, func() { ran = true })
 	manager.pageEnds.mu.Lock()
 	queued := len(manager.pageEnds.jobs)
 	manager.pageEnds.mu.Unlock()

@@ -117,7 +117,7 @@ func (m *Manager) runFaviconReads(p *managedPage) {
 		for m.readFaviconOnce(p) {
 		}
 	}
-	if !m.goLife(run) {
+	if !m.lifeWork.Go(run) {
 		// The Manager is closing; nothing reads again.
 		p.metaMu.Lock()
 		p.load.reading = false
