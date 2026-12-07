@@ -15,7 +15,7 @@ import { appStorageGet, reinitAppStorageForTest } from './appStorage';
 import { HIDE_RESOLVED_KEY } from './reviewHideResolved.svelte';
 import { getToasts } from './toast.svelte';
 import { type ReviewPaneState } from './reviewPane.svelte';
-import { __resetPinnedReviewStatesForTest, reviewStateForPR, reviewSubjectForPR } from './reviewPanePinned.svelte';
+import { disposePRReviewStates, reviewStateForPR, reviewSubjectForPR } from './reviewPanePinned.svelte';
 import { applyPRUpdatedEvent } from './prReviewStore.svelte';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -412,14 +412,14 @@ describe('Hide resolved threads', () => {
       first.setHideResolved(true);
       expect(appStorageGet(HIDE_RESOLVED_KEY, HOME_BACKEND)).toBe('1');
 
-      __resetPinnedReviewStatesForTest();
+      disposePRReviewStates('tools-1');
       const later = await open([OLD, DONE, MID]);
       expect(later.hideResolved).toBe(true);
       expect(ids(later)).toEqual(['t-mid', 't-old']);
       expect(later.hiddenResolvedCount).toBe(1);
 
       // A restart: the store re-reads what this device saved.
-      __resetPinnedReviewStatesForTest();
+      disposePRReviewStates('tools-1');
       reinitAppStorageForTest();
       const restarted = await open([OLD, DONE, MID]);
       expect(restarted.hideResolved).toBe(true);
@@ -467,7 +467,7 @@ describe('Hide resolved threads', () => {
       // The line calls the same setter the menu does.
       state.setHideResolved(false);
       expect(appStorageGet(HIDE_RESOLVED_KEY, HOME_BACKEND)).toBe('0');
-      __resetPinnedReviewStatesForTest();
+      disposePRReviewStates('tools-1');
       expect((await open([OLD, DONE, MID])).hideResolved).toBe(false);
     });
 

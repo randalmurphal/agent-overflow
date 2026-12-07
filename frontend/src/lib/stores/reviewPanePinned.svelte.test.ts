@@ -307,6 +307,25 @@ describe('a pinned review', () => {
   });
 });
 
+// The tests run in order: the second reads what the reset after the first did.
+describe('pinned states between tests', () => {
+  const unsubscribed: string[] = [];
+
+  it('a test leaves a pinned review subscribed to its PR', async () => {
+    installPRMocks();
+    setBindingMock('UnsubscribePRUpdates', async (id: string) => {
+      unsubscribed.push(id);
+    });
+    await waitLoaded(pinned(5));
+    expect(unsubscribed).toEqual([]);
+  });
+
+  it('the reset disposed it while that test\'s binding mocks were installed', () => {
+    expect(unsubscribed).toEqual(['sub-5']);
+    expect(__pinnedReviewStatesForTest(OWNER)).toEqual([]);
+  });
+});
+
 describe('pinned retention per owner pane', () => {
   it('keeps the selected PR and the one before it, and disposes the rest', async () => {
     const { subscribe, unsubscribe } = installPRMocks();
