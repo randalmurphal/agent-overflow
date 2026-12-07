@@ -173,7 +173,6 @@ const SWALLOWED_REJECTION_SITES: Record<string, number> = {
   'lib/components/issues/listPress.ts': 1,
   'lib/components/settings/SettingsRail.svelte': 2,
   'lib/components/settings/pairingTurns.ts': 1,
-  'lib/dictation/browserDictation.ts': 4,
   'lib/dictation/dictationSession.svelte.ts': 3,
   'lib/native/clipSpeech.ts': 2,
   'lib/native/computerRouteProbe.ts': 1,

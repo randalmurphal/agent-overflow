@@ -4,6 +4,7 @@
 import { isNativeShell } from '../native/platform';
 import { pauseReadAloud } from '../stores/readAloud.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { backgroundAction } from '../utils/reportedAction';
 import type { DictationEnvironment, LevelMeter, PcmStream, RecorderLike, RecordingFormat } from './dictationSession.svelte';
 import { PCM_CAPTURE_PROCESSOR } from './pcmDownsampler';
 import pcmCaptureUrl from './pcmCapture.worklet.ts?worker&url';
@@ -127,6 +128,11 @@ export const browserDictationEnvironment: DictationEnvironment = {
 
 /** RMS loudness of the microphone, read on demand. Null where the engine
  * has no Web Audio, which only disables the silence check and the ring. */
+/** Releases the context's audio device; a refusal is recorded, not thrown. */
+function closeContext(context: AudioContext): Promise<void> {
+  return backgroundAction('dictation: closing an audio context failed', () => context.close());
+}
+
 function createLevelMeter(stream: MediaStream): LevelMeter | null {
   const Context = globalThis.AudioContext;
   if (Context === undefined) return null;
@@ -139,7 +145,7 @@ function createLevelMeter(stream: MediaStream): LevelMeter | null {
     source = context.createMediaStreamSource(stream);
     source.connect(analyser);
   } catch (err) {
-    void context.close().catch(() => {});
+    void closeContext(context);
     throw err;
   }
   const samples = new Float32Array(analyser.fftSize);
@@ -153,7 +159,7 @@ function createLevelMeter(stream: MediaStream): LevelMeter | null {
     stretchSeconds: samples.length / context.sampleRate,
     close() {
       source.disconnect();
-      void context.close().catch(() => {});
+      void closeContext(context);
     },
   };
 }
@@ -196,7 +202,7 @@ async function openPcm(stream: MediaStream): Promise<PcmStream> {
         source.disconnect();
         node.disconnect();
         mute.disconnect();
-        void context.close().catch(() => {});
+        void closeContext(context);
       },
     };
     node.port.onmessage = (event: MessageEvent) => {
@@ -207,7 +213,7 @@ async function openPcm(stream: MediaStream): Promise<PcmStream> {
     await context.resume();
     return pcm;
   } catch (err) {
-    void context.close().catch(() => {});
+    void closeContext(context);
     throw err;
   }
 }
