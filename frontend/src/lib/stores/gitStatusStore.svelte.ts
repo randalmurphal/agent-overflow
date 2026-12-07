@@ -311,8 +311,9 @@ function bridge(): GitStatusPaneBridge | null {
 // matched. Nothing is written optimistically, so there is no stale local
 // value to repair afterwards — the returned rows are the truth.
 const queuedBranchByWorkspace = store.collection(new Map<string, string>());
-// The running drain's token. A store reset clears it, which stops that drain
-// at its next step, so it neither writes nor reports into what follows.
+// The running drain's token. The reset between tests clears it (nothing
+// resets this store in the app), which stops that drain at its next step, so
+// it neither writes nor reports into the next test.
 const branchPersistToken = store.value<object | null>(() => null);
 
 function queueBranchPersist(workspaceKey: string, branch: string): void {

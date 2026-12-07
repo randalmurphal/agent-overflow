@@ -472,8 +472,9 @@ async function run(
   const subject = options.subject ?? null;
   const pending: TicketWrite = { pending: true, outcome: null, saveAnyway: null, subject };
   putWrite(h.key, target, pending);
-  // Only a store reset takes a pending write away: what follows each await
-  // then belongs to nothing on screen.
+  // Only the reset between tests takes a pending write away (nothing resets
+  // this store in the app): what follows each await then belongs to
+  // nothing on screen.
   const held = (): boolean => heldWrite(h.key, target) === pending;
   if (options.after) {
     await options.after;
@@ -795,7 +796,8 @@ export function attachTicketFiles(t: TicketWriteContext, files: readonly File[])
 
 async function drainUploads(queue: UploadQueue): Promise<void> {
   const { t } = queue;
-  // A store reset drops the queue: the files left in it are not sent.
+  // The reset between tests drops the queue (nothing resets this store in
+  // the app): the files left in it are not sent.
   const current = (): boolean => uploadQueues.get(t.key) === queue;
   try {
     for (let file = queue.files.shift(); file && current(); file = queue.files.shift()) {
