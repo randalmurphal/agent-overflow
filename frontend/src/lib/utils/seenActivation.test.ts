@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { trackLiveListeners } from '../../test/helpers/liveListeners';
 import { delegatedSeenActivation, seenActivation } from './seenActivation';
 
 let detach: (() => void) | null = null;
@@ -28,29 +29,14 @@ const key = (node: Element, type: 'keydown' | 'keyup', name: string, repeat = fa
   node.dispatchEvent(new KeyboardEvent(type, { key: name, repeat, bubbles: true }));
 const click = (node: Element) => node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
-/** Window listeners still registered after `fn`, replaying adds and removes in call order. */
+/** Window listeners `fn` leaves registered. */
 function liveWindowListeners(fn: () => void): number {
-  const add = vi.spyOn(window, 'addEventListener');
-  const remove = vi.spyOn(window, 'removeEventListener');
+  const tracker = trackLiveListeners(window);
   try {
     fn();
-    const capture = (options: unknown) => (typeof options === 'boolean' ? options : Boolean((options as { capture?: boolean } | undefined)?.capture));
-    const calls = [
-      ...add.mock.calls.map((args, i) => ({ order: add.mock.invocationCallOrder[i], live: true, args })),
-      ...remove.mock.calls.map((args, i) => ({ order: remove.mock.invocationCallOrder[i], live: false, args })),
-    ].sort((a, b) => a.order - b.order);
-    const live = new Map<unknown, Set<string>>();
-    for (const { live: adding, args: [type, listener, options] } of calls) {
-      const keys = live.get(listener) ?? new Set<string>();
-      live.set(listener, keys);
-      const id = `${type}|${capture(options)}`;
-      if (adding) keys.add(id);
-      else keys.delete(id);
-    }
-    return [...live.values()].reduce((total, keys) => total + keys.size, 0);
+    return tracker.live();
   } finally {
-    add.mockRestore();
-    remove.mockRestore();
+    tracker.restore();
   }
 }
 
@@ -139,6 +125,16 @@ describe('seenActivation', () => {
     expect(runs).toEqual([]);
   });
 
+  it('leaves no window listener once an activation ends', () => {
+    const { node } = setup();
+    expect(liveWindowListeners(() => {
+      press(node);
+      click(node);
+      key(node, 'keydown', 'Enter');
+      window.dispatchEvent(new PointerEvent('pointercancel'));
+    })).toBe(0);
+  });
+
   it('reattaches cleanly after detach', () => {
     const { node, runs } = setup();
     detach?.();
@@ -211,6 +207,17 @@ describe('delegatedSeenActivation', () => {
     vi.advanceTimersByTime(0);
     click(a);
     expect(runs).toEqual(['focus', 'released']);
+  });
+
+  it('leaves no window listener once an activation ends', () => {
+    const { control } = setupDelegated();
+    const a = control('a');
+    expect(liveWindowListeners(() => {
+      press(a);
+      click(a);
+      press(a);
+      a.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    })).toBe(0);
   });
 
   it('keeps the first capture across a held key on the same control', () => {

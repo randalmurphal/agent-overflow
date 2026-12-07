@@ -1,11 +1,14 @@
 // Popover in real Chromium: with `panel` its floating wrapper paints an
 // opaque surface with a border, so content that is not a Menu reads over
-// the page behind it; without it the wrapper paints nothing.
+// the page behind it; without it the wrapper paints nothing. Closing or
+// unmounting an open popover releases every listener and observer it took.
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { render } from '@testing-library/svelte';
 import '../../../../app.css';
 import Harness from './PopoverHarness.svelte';
+import { trackLiveListeners } from '../../../../test/helpers/liveListeners';
 
 const mounted: object[] = [];
 
@@ -42,4 +45,63 @@ it('paints nothing of its own otherwise, leaving the surface to a Menu', async (
   expect(alpha(style.backgroundColor)).toBe(0);
   expect(style.borderTopWidth).toBe('0px');
   expect(style.boxShadow).toBe('none');
+});
+
+/** Observation targets taken from now on that are still watched, per observer. */
+function trackObservers() {
+  const targets = new Map<object, Set<Node>>();
+  const spies = [ResizeObserver, MutationObserver].flatMap((Observer) => {
+    const proto = Observer.prototype as { observe(target: Node, ...rest: never[]): void; disconnect(): void; unobserve?(target: Node): void };
+    const { observe, disconnect, unobserve } = proto;
+    const spies = [
+      vi.spyOn(proto, 'observe').mockImplementation(function (this: object, target, ...rest) {
+        targets.set(this, (targets.get(this) ?? new Set()).add(target));
+        observe.call(this, target, ...rest);
+      }),
+      vi.spyOn(proto, 'disconnect').mockImplementation(function (this: object) {
+        targets.delete(this);
+        disconnect.call(this);
+      }),
+    ];
+    if (unobserve) {
+      spies.push(vi.spyOn(proto as Required<typeof proto>, 'unobserve').mockImplementation(function (this: object, target) {
+        targets.get(this)?.delete(target);
+        unobserve.call(this, target);
+      }));
+    }
+    return spies;
+  });
+  const count = () => [...targets.values()].reduce((total, set) => total + set.size, 0);
+  return { watched: count, restore: () => spies.forEach((spy) => spy.mockRestore()) };
+}
+
+it.each(['close', 'unmount'] as const)('releases its listeners and observers on %s', async (ending) => {
+  const listeners = trackLiveListeners(document, window, window.visualViewport);
+  const observers = trackObservers();
+  const onClose = vi.fn();
+  try {
+    const view = render(Harness, { props: { open: false, onClose } });
+    await tick();
+    const before = listeners.live();
+    await view.rerender({ open: true, onClose });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    // pointerdown, mousedown, keydown, focusin, scroll, resize, visual viewport resize.
+    expect(listeners.live() - before).toBeGreaterThanOrEqual(7);
+    // The anchor and the floating element, each resize-observed, plus the
+    // floating element's autofocus watch.
+    expect(observers.watched()).toBeGreaterThanOrEqual(3);
+
+    if (ending === 'close') await view.rerender({ open: false, onClose });
+    else view.unmount();
+    await tick();
+
+    expect(listeners.live()).toBe(ending === 'close' ? before : 0);
+    expect(observers.watched()).toBe(0);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    listeners.restore();
+    observers.restore();
+  }
 });
