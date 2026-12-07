@@ -188,6 +188,14 @@ describe('read-aloud', () => {
     expect(fake.playbacks).toHaveLength(1);
   });
 
+  it('hands readers the engine\'s own voice list', async () => {
+    stopWatch();
+    const list = [{ id: 'v0', name: 'Voice 0', lang: 'en-US', isDefault: true }];
+    watchReadAloudVoices({ ...fake.engine, voices: async () => list });
+    await settle();
+    expect(readAloudVoices()).toBe(list);
+  });
+
   it('is unavailable on a device with no voice', async () => {
     stopWatch();
     const silent = fakeEngine(0);
@@ -277,6 +285,36 @@ describe('read-aloud', () => {
     const stop = watchReadAloudVoices(failingEngine);
     await settle();
     expect(frontendErrorCaptureStateForTest().pendingCount).toBe(before + 1);
+    stop();
+  });
+});
+
+// The two tests below run in order: the first leaves a watch and a reading
+// running, the second sees what the between-test reset left of them.
+describe('read-aloud across the reset after a test', () => {
+  let leaked: ReturnType<typeof fakeEngine>;
+  let unsubscribed = 0;
+
+  it('leaves a watch and a reading running', async () => {
+    reloadReadAloudPreferencesForTest();
+    setReadAloudPreference('enabled', true);
+    leaked = fakeEngine();
+    watchReadAloudVoices({ ...leaked.engine, onVoicesChanged: () => () => { unsubscribed += 1; } });
+    await settle();
+    readAloud('a', REPLY, THREAD);
+    expect(readAloudPhase('a')).toBe('playing');
+  });
+
+  it('starts with the watch ended, the reading stopped and the voices gone', async () => {
+    expect(unsubscribed).toBe(1);
+    expect(leaked.playbacks[0].stopped).toBe(true);
+    expect(readAloudPhase('a')).toBe('idle');
+    expect(readAloudVoices()).toEqual([]);
+    // The watch is free again: a new one is not the no-op of an overlap.
+    const next = fakeEngine();
+    const stop = watchReadAloudVoices(next.engine);
+    await settle();
+    expect(readAloudVoices()).toHaveLength(1);
     stop();
   });
 });

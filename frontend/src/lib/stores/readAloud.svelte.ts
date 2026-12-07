@@ -32,6 +32,8 @@ import { isReadAloudSwitchedOff, readAloudClipFetcher, readAloudSourceVoices, re
 import { addErrorToast } from './toast.svelte';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import type { Lifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 export type ReadAloudPhase = 'idle' | 'playing' | 'paused';
 
@@ -65,7 +67,9 @@ export function openAIVoiceOf(voiceId: string): string | null {
 /** Seconds `readAloudBack` moves back when the voice can seek. */
 export const READ_ALOUD_BACK_SECONDS = 10;
 
-const player = $state<{
+const store = createStore();
+
+const player = store.state<{
   key: string | null;
   phase: ReadAloudPhase;
   // The piece sounding or about to sound: a section for an OpenAI route, a
@@ -75,8 +79,9 @@ const player = $state<{
   waiting: boolean;
   route: ReadAloudRoute | null;
   owner: ReadAloudOwner | null;
-}>({ key: null, phase: 'idle', index: 0, waiting: false, route: null, owner: null });
-const voices = $state<{ list: SpeechVoice[] }>({ list: [] });
+}>(() => ({ key: null, phase: 'idle', index: 0, waiting: false, route: null, owner: null }));
+// Replaced whole on each enumeration, so a reader sees the engine's own list.
+const voices = store.raw<readonly SpeechVoice[]>(() => []);
 
 // The reading's pieces and how they map to its sections. Replaced whole
 // with every reading, so readers of it track the change.
@@ -89,34 +94,24 @@ interface Layout {
   blocks: readonly { first: number; last: number }[];
 }
 const EMPTY_LAYOUT: Layout = { pieces: [], sectionOf: [], firstPiece: [], blocks: [] };
-let layout = $state.raw<Layout>(EMPTY_LAYOUT);
+const layout = store.raw<Layout>(() => EMPTY_LAYOUT);
 
-let engine: SpeechEngine | null = null;
+const engine = store.value<SpeechEngine | null>(() => null);
 // The voice of the reading in progress, kept while paused when it holds
 // its place (it offers pause and resume).
-let playback: SpeechPlayback | null = null;
-let watchingVoices = false;
-let voiceGeneration = 0;
-let unwatchVoices: (() => void) | null = null;
-let stopAvailabilityWatch: (() => void) | null = null;
-
-function stopVoiceWatch(): void {
-  voiceGeneration += 1;
-  unwatchVoices?.();
-  unwatchVoices = null;
-  stopAvailabilityWatch?.();
-  stopAvailabilityWatch = null;
-  watchingVoices = false;
-  stopReadAloud();
-  engine = null;
-  voices.list = [];
-}
+const playback = store.value<SpeechPlayback | null>(() => null);
+// The voice watch in progress, a child of the store's lifetime, so a reset
+// ends it as its disposer does.
+const watch = store.value<Lifetime | null>(() => null);
 
 const clipEngineFor = (backend: BackendKey): SpeechEngine => clipSpeechEngine({
   voices: () => readAloudSourceVoices(backend).map((voice) => ({ id: voice.id, name: voice.name, lang: '', isDefault: false })),
   fetchClip: readAloudClipFetcher(backend),
 });
-let openAIEngineFor: (backend: BackendKey) => SpeechEngine = clipEngineFor;
+const openAIEngineFor = store.value<(backend: BackendKey) => SpeechEngine>(() => clipEngineFor);
+
+// A playback that no watch holds (an OpenAI reading) stops at reset too.
+store.onReset(stopVoice);
 
 /**
  * Start listening for this device's voices and tracking playback availability.
@@ -124,53 +119,54 @@ let openAIEngineFor: (backend: BackendKey) => SpeechEngine = clipEngineFor;
  * the availability effect root. Idempotent while active.
  */
 export function watchReadAloudVoices(source: SpeechEngine | null = speechEngine()): () => void {
-  if (watchingVoices) return () => {};
-  watchingVoices = true;
-  const generation = ++voiceGeneration;
-  engine = source;
+  if (watch.current) return () => {};
+  const life = store.lifetime.child();
+  watch.current = life;
+  engine.current = source;
+  // Added first, so it runs last: after the listener and the effect are gone.
+  life.add(() => {
+    watch.current = null;
+    stopReadAloud();
+    engine.current = null;
+    voices.current = [];
+  });
 
   // Turning read-aloud off, the device losing its voices, or an OpenAI
   // reading's computer no longer offering its voice or no longer owning its
   // text stops a reading in progress and forgets its place. Installed even
   // when this device has no local speech engine so remote OpenAI readings
   // still stop when disabled or detached.
-  stopAvailabilityWatch = $effect.root(() => {
+  life.add($effect.root(() => {
     $effect(() => {
-      const route = player.route;
-      const owner = player.owner;
+      const route = player.current.route;
+      const owner = player.current.owner;
       if (route && owner && !servable(route, owner)) untrack(stopReadAloud);
     });
-  });
+  }));
 
-  if (engine) {
-    const activeEngine = engine;
+  if (source) {
     const refresh = (): void => {
-      void activeEngine.voices().then(
+      void source.voices().then(
         (list) => {
-          if (generation !== voiceGeneration) return;
-          voices.list = list;
+          if (life.disposed) return;
+          voices.current = list;
         },
         (err) => {
-          if (generation !== voiceGeneration) return;
+          if (life.disposed) return;
           reportFrontendDiagnostic('readAloud: failed to enumerate device voices', errString(err));
         },
       );
     };
-    unwatchVoices = activeEngine.onVoicesChanged(refresh);
+    life.add(source.onVoicesChanged(refresh));
     refresh();
   }
 
-  let disposed = false;
-  return () => {
-    if (disposed || generation !== voiceGeneration) return;
-    disposed = true;
-    stopVoiceWatch();
-  };
+  return life.dispose;
 }
 
 /** This device's voices; empty until known, and on a device with none. */
 export function readAloudVoices(): readonly SpeechVoice[] {
-  return voices.list;
+  return voices.current;
 }
 
 function offersOpenAIVoice(backend: BackendKey, voice: string): boolean {
@@ -182,7 +178,7 @@ function offersOpenAIVoice(backend: BackendKey, voice: string): boolean {
  * voices. */
 export function readAloudAvailable(backend: BackendKey | null): boolean {
   if (!readAloudPreferences().enabled) return false;
-  return voices.list.length > 0 || (backend !== null && readAloudSourceVoices(backend).length > 0);
+  return voices.current.length > 0 || (backend !== null && readAloudSourceVoices(backend).length > 0);
 }
 
 /** How a reading of `backend`'s text in `voiceId` would speak now, or null
@@ -193,7 +189,7 @@ export function readAloudRoute(backend: BackendKey | null, voiceId: string): Rea
   if (backend !== null && wanted !== null && offersOpenAIVoice(backend, wanted)) {
     return { kind: 'openai', backend, voice: wanted };
   }
-  if (engine && voices.list.length > 0) return { kind: 'device', voiceId: wanted === null ? voiceId : '' };
+  if (engine.current && voices.current.length > 0) return { kind: 'device', voiceId: wanted === null ? voiceId : '' };
   const offered = backend === null ? [] : readAloudSourceVoices(backend);
   if (backend !== null && offered.length > 0) return { kind: 'openai', backend, voice: offered[0].id };
   return null;
@@ -204,7 +200,7 @@ export function readAloudRoute(backend: BackendKey | null, voiceId: string): Rea
 // still belongs to that computer.
 function servable(route: ReadAloudRoute, owner: ReadAloudOwner): boolean {
   if (!readAloudPreferences().enabled) return false;
-  if (route.kind === 'device') return engine !== null && voices.list.length > 0;
+  if (route.kind === 'device') return engine.current !== null && voices.current.length > 0;
   return offersOpenAIVoice(route.backend, route.voice) && ownerMachine(owner) === route.backend;
 }
 
@@ -216,32 +212,32 @@ export function replyReadingKey(threadId: string, itemId: string): string {
 
 /** `key`'s phase: idle unless it is the reply being read. */
 export function readAloudPhase(key: string): ReadAloudPhase {
-  return player.key === key ? player.phase : 'idle';
+  return player.current.key === key ? player.current.phase : 'idle';
 }
 
 /** Whether `key` is playing but the piece it started or jumped to has not
  * sounded yet. */
 export function readAloudWaiting(key: string): boolean {
-  return player.key === key && player.phase === 'playing' && player.waiting;
+  return player.current.key === key && player.current.phase === 'playing' && player.current.waiting;
 }
 
 /** The key being read or paused, or null. */
 export function readAloudKey(): string | null {
-  return player.key;
+  return player.current.key;
 }
 
 /** Where `key`'s reading is: the section sounding or about to sound, and
  * how many there are. Null unless `key` is the reply being read or paused. */
 export function readAloudPosition(key: string): { section: number; sections: number } | null {
-  if (player.key !== key || player.phase === 'idle') return null;
-  return { section: currentSection(), sections: layout.blocks.length };
+  if (player.current.key !== key || player.current.phase === 'idle') return null;
+  return { section: currentSection(), sections: layout.current.blocks.length };
 }
 
 /** The top-level blocks each section of `key`'s reading covers, in order,
  * as indexes into `renderedBlocks`; empty unless `key` is the reply being
  * read or paused. */
 export function readAloudSectionBlocks(key: string): readonly { first: number; last: number }[] {
-  return player.key === key && player.phase !== 'idle' ? layout.blocks : EMPTY_LAYOUT.blocks;
+  return player.current.key === key && player.current.phase !== 'idle' ? layout.current.blocks : EMPTY_LAYOUT.blocks;
 }
 
 /** Read `markdown` aloud as `key` from its first section, stopping
@@ -256,10 +252,10 @@ export function readAloud(key: string, markdown: string, owner: ReadAloudOwner, 
     reset();
     return;
   }
-  layout = layoutOf(sections, route);
-  player.key = key;
-  player.route = route;
-  player.owner = owner;
+  layout.current = layoutOf(sections, route);
+  player.current.key = key;
+  player.current.route = route;
+  player.current.owner = owner;
   speakFrom(0);
 }
 
@@ -285,27 +281,27 @@ function layoutOf(sections: SpeakableSection[], route: ReadAloudRoute): Layout {
 /** Pause the voice. One that can hold its place holds it mid-sentence;
  * otherwise it stops and the place is the start of its sentence. */
 export function pauseReadAloud(): void {
-  if (player.phase !== 'playing') return;
-  if (playback?.pause && playback.resume) {
-    playback.pause();
-    player.phase = 'paused';
+  if (player.current.phase !== 'playing') return;
+  if (playback.current?.pause && playback.current.resume) {
+    playback.current.pause();
+    player.current.phase = 'paused';
     return;
   }
   stopVoice();
-  player.phase = 'paused';
-  player.waiting = false;
+  player.current.phase = 'paused';
+  player.current.waiting = false;
 }
 
 /** Read on from where it paused: mid-sentence when the voice held its
  * place, otherwise from the start of the sentence. */
 export function resumeReadAloud(): void {
   if (!resumable()) return;
-  if (playback?.resume) {
-    player.phase = 'playing';
-    playback.resume();
+  if (playback.current?.resume) {
+    player.current.phase = 'playing';
+    playback.current.resume();
     return;
   }
-  speakFrom(player.index);
+  speakFrom(player.current.index);
 }
 
 /** Read the paused reply again from its first section. */
@@ -318,8 +314,8 @@ export function restartReadAloud(): void {
  * or paused, and play. Does nothing when nothing is being read or
  * `section` is out of range. */
 export function readAloudFromSection(section: number): void {
-  if (!movable() || !Number.isInteger(section) || section < 0 || section >= layout.firstPiece.length) return;
-  jumpTo(layout.firstPiece[section]);
+  if (!movable() || !Number.isInteger(section) || section < 0 || section >= layout.current.firstPiece.length) return;
+  jumpTo(layout.current.firstPiece[section]);
 }
 
 /** The section before the current one; in the first section, its start. */
@@ -339,8 +335,8 @@ export function readAloudNextSection(): void {
  * 'sentence' when it can only start the sentence again, null when nothing
  * is being read. */
 export function readAloudBackStep(): 'seconds' | 'sentence' | null {
-  if (player.phase === 'idle') return null;
-  return playback?.seekBack ? 'seconds' : 'sentence';
+  if (player.current.phase === 'idle') return null;
+  return playback.current?.seekBack ? 'seconds' : 'sentence';
 }
 
 /** Move back: READ_ALOUD_BACK_SECONDS within the section, or to the start
@@ -349,29 +345,29 @@ export function readAloudBackStep(): 'seconds' | 'sentence' | null {
  * so nothing changes. */
 export function readAloudBack(): void {
   if (!movable()) return;
-  if (playback?.seekBack) {
-    playback.seekBack(READ_ALOUD_BACK_SECONDS);
+  if (playback.current?.seekBack) {
+    playback.current.seekBack(READ_ALOUD_BACK_SECONDS);
     return;
   }
-  if (player.phase === 'playing') {
+  if (player.current.phase === 'playing') {
     stopVoice();
-    speakFrom(player.index);
+    speakFrom(player.current.index);
   }
 }
 
 function currentSection(): number {
-  return layout.sectionOf[player.index] ?? 0;
+  return layout.current.sectionOf[player.current.index] ?? 0;
 }
 
 // Play from `piece` and end in 'playing': through the playback when it can
 // skip, otherwise by speaking again from there. Called from a click or a
 // key, so a new clip playback starts inside the gesture.
 function jumpTo(piece: number): void {
-  if (playback?.skipTo) {
-    player.index = piece;
-    player.phase = 'playing';
-    player.waiting = player.route?.kind === 'openai';
-    playback.skipTo(piece);
+  if (playback.current?.skipTo) {
+    player.current.index = piece;
+    player.current.phase = 'playing';
+    player.current.waiting = player.current.route?.kind === 'openai';
+    playback.current.skipTo(piece);
     return;
   }
   stopVoice();
@@ -381,11 +377,11 @@ function jumpTo(piece: number): void {
 // Whether the reading in progress can be moved or resumed: something is
 // being read or paused and its route can still serve it.
 function movable(): boolean {
-  return player.phase !== 'idle' && player.route !== null && player.owner !== null && servable(player.route, player.owner);
+  return player.current.phase !== 'idle' && player.current.route !== null && player.current.owner !== null && servable(player.current.route, player.current.owner);
 }
 
 function resumable(): boolean {
-  return player.phase === 'paused' && movable();
+  return player.current.phase === 'paused' && movable();
 }
 
 /** Stop and forget the place. */
@@ -397,41 +393,41 @@ export function stopReadAloud(): void {
 /** The chord: pause what is playing or resume what is paused. False when
  * nothing is being read. */
 export function toggleReadAloud(): boolean {
-  if (player.phase === 'playing') pauseReadAloud();
-  else if (player.phase === 'paused') resumeReadAloud();
+  if (player.current.phase === 'playing') pauseReadAloud();
+  else if (player.current.phase === 'paused') resumeReadAloud();
   else return false;
   return true;
 }
 
 function speakFrom(index: number): void {
-  const route = player.route;
-  const speaker = route?.kind === 'openai' ? openAIEngineFor(route.backend) : engine;
+  const route = player.current.route;
+  const speaker = route?.kind === 'openai' ? openAIEngineFor.current(route.backend) : engine.current;
   if (!route || !speaker) return;
   const prefs = readAloudPreferences();
-  player.index = index;
-  player.phase = 'playing';
-  player.waiting = route.kind === 'openai';
+  player.current.index = index;
+  player.current.phase = 'playing';
+  player.current.waiting = route.kind === 'openai';
   const voiceId = route.kind === 'openai' ? route.voice : route.voiceId;
   // An engine may report the first piece before `speak` returns.
   let current: SpeechPlayback | null = null;
-  current = speaker.speak(layout.pieces, index, { voiceId, rate: prefs.rate, volume: prefs.volume }, (at) => {
-    if (current !== null && playback !== current) return;
-    player.index = at;
-    player.waiting = false;
+  current = speaker.speak(layout.current.pieces, index, { voiceId, rate: prefs.rate, volume: prefs.volume }, (at) => {
+    if (current !== null && playback.current !== current) return;
+    player.current.index = at;
+    player.current.waiting = false;
   });
-  playback = current;
+  playback.current = current;
   current.done.then(
     () => {
       // Stopping drops the handle before it stops the voice, so a current
       // playback that ends, paused or not, finished or stopped from
       // outside (another page cancelling speech), is over.
-      if (playback !== current) return;
-      playback = null;
+      if (playback.current !== current) return;
+      playback.current = null;
       reset();
     },
     (err: unknown) => {
-      if (playback !== current) return;
-      playback = null;
+      if (playback.current !== current) return;
+      playback.current = null;
       reset();
       if (route.kind === 'device') addErrorToast('Read aloud stopped: this device’s voice failed.', err);
       // The computer's switch went off or was written there on purpose: the
@@ -443,28 +439,22 @@ function speakFrom(index: number): void {
 }
 
 function stopVoice(): void {
-  const current = playback;
-  playback = null;
+  const current = playback.current;
+  playback.current = null;
   current?.stop();
 }
 
 function reset(): void {
-  player.key = null;
-  player.phase = 'idle';
-  player.index = 0;
-  player.waiting = false;
-  player.route = null;
-  player.owner = null;
-  layout = EMPTY_LAYOUT;
-}
-
-/** Forget everything, including the engine. Tests only. */
-export function resetReadAloudForTest(): void {
-  stopVoiceWatch();
-  openAIEngineFor = clipEngineFor;
+  player.current.key = null;
+  player.current.phase = 'idle';
+  player.current.index = 0;
+  player.current.waiting = false;
+  player.current.route = null;
+  player.current.owner = null;
+  layout.current = EMPTY_LAYOUT;
 }
 
 /** Read OpenAI voices through `factory`'s engine. Tests only. */
 export function useOpenAIEngineForTest(factory: (backend: BackendKey) => SpeechEngine): void {
-  openAIEngineFor = factory;
+  openAIEngineFor.current = factory;
 }
