@@ -1,26 +1,7 @@
-import { errString } from '../utils/errors';
-import { presentAuthReason } from './authReason';
-import { parseErrorDetail, type ErrorDetail } from './errorDetail';
-import {
-  captureRefusingComputer,
-  dispatchDiagnostic,
-  dispatchRefusalKind,
-  dispatchRefusalMessage,
-  FORWARDED_ADVICE,
-  forwardedRefusal,
-  parseDispatchMark,
-  UNREADABLE_SENTENCE,
-  UNSUPPORTED_SENTENCE,
-  type DispatchRefusalKind,
-} from './dispatchRefusal';
-import { createNetworkSocket } from './networkSocket';
-import { networkFetch } from './networkFetch';
-import { DamagedTrustError } from '../native/networkTrust';
-// Long-lived WebSocket client for the Phase B transport. The shim in
-// ./runtime.ts re-exports the @wailsio/runtime surface but routes every
-// call through this client so the same generated bindings and event-store
-// code work whether we ship inside a Wails webview or against a remote
-// HTTP+WS server.
+// Long-lived WebSocket client for one backend. The shim in ./runtime.ts
+// re-exports the @wailsio/runtime surface and routes every call through
+// a client, so the same generated bindings and event-store code work in
+// a Wails webview and against a remote HTTP+WS server.
 //
 // Wire protocol is defined in /internal/transport/frame.go; the frame
 // shapes live in ./frames.ts. Frames are JSON text messages of these
@@ -39,7 +20,7 @@ import { DamagedTrustError } from '../native/networkTrust';
 //     {type:"ping"}                                         // keepalive heartbeat
 //
 // The client owns:
-//   - The (single) WebSocket connection and its lifecycle.
+//   - Its WebSocket connection and its lifecycle.
 //   - In-flight RPC tracking, by request id.
 //   - Per-channel last-seen seq: the replay-on-reconnect cursor, the
 //     dedup check, AND mid-connection drop detection (a forward skip in
@@ -48,9 +29,26 @@ import { DamagedTrustError } from '../native/networkTrust';
 //   - Subscriber fanout (Events.On registers here; the transport pumps
 //     incoming event frames into the registered handlers).
 //
-// Anything that needs the WS goes through this module's exported
-// `wsClient` singleton — there is no second path.
+// ./backends.ts holds one client per attached backend.
 
+import { errString } from '../utils/errors';
+import { presentAuthReason } from './authReason';
+import { parseErrorDetail, type ErrorDetail } from './errorDetail';
+import {
+  captureRefusingComputer,
+  dispatchDiagnostic,
+  dispatchRefusalKind,
+  dispatchRefusalMessage,
+  FORWARDED_ADVICE,
+  forwardedRefusal,
+  parseDispatchMark,
+  UNREADABLE_SENTENCE,
+  UNSUPPORTED_SENTENCE,
+  type DispatchRefusalKind,
+} from './dispatchRefusal';
+import { createNetworkSocket } from './networkSocket';
+import { networkFetch } from './networkFetch';
+import { DamagedTrustError } from '../native/networkTrust';
 import { documentHidden } from '../utils/pageVisibility';
 import {
   type Bootstrap,
@@ -128,6 +126,11 @@ function withClientIdentity(wsUrl: string): string {
 // reads too; they are re-exported here so the transport's callers and
 // tests derive boundaries from the same source rather than hard-coding
 // numerals.
+//
+// Every elapsed-time check here reads Date.now(), not nowMs(): watchdog
+// silence, replay and RPC deadlines, backoff stability, demand floors,
+// dormancy and sleep gaps must all count time the OS spent suspended,
+// which performance.now() does not on WebKit, Linux or Android.
 export {
   RECONNECT_FLOOR_MS,
   RECONNECT_INITIAL_MS,
@@ -1879,26 +1882,12 @@ export class WSClient {
    * holds the local page cookie, that is the LOCAL channel, and
    * revoking the new device would never reach it.
    *
-   * **It returns a promise because the app mounts on the other side of
-   * it** (`src/main.ts`). Mounting while this is still in flight issues
-   * every boot RPC against a transport mid-transition, and there are two
-   * ways that ends in a burst of failures shown for a pairing that in
-   * fact worked (2026-08-31, the owner's first paired browser):
-   *
-   *  - the retiring socket's close reaches `handleSocketClose`'s LIVE
-   *    branch, whose `failPending` rejects every entry in `pending` —
-   *    including the boot calls registered a tick earlier that never
-   *    rode that socket — and then schedules a reconnect racing the dial
-   *    those same calls are awaiting;
-   *  - the first post-pairing attempt fails once, and its single
-   *    rejection settles all ~20 awaiting boot RPCs at once. The ladder
-   *    recovers a moment later, which is why the app came up "mostly"
-   *    and a manual refresh fixed it.
-   *
-   * Neither is a transport fault to report; the app booted a beat early.
-   * The wait is BOUNDED (`REDIAL_SETTLE_BUDGET_MS`) — a backend that is
-   * down must still mount the app, whose reconnecting banner is the
-   * designed surface for it.
+   * It returns a promise because the app mounts on the other side of it
+   * (`src/main.ts`): boot RPCs issued mid-transition would be failed by
+   * the retiring socket or by a first post-pairing attempt that fails
+   * once, for a pairing that worked. The wait is bounded
+   * (`REDIAL_SETTLE_BUDGET_MS`): a backend that is down must still mount
+   * the app, whose reconnecting banner is the designed surface for it.
    */
   async redialAfterPairing(): Promise<void> {
     // The credential that just landed published the grants it carries, and
@@ -2066,18 +2055,14 @@ export class WSClient {
     // A single huge response frame on a slow remote link yields no
     // message event until fully received — and it blocks the
     // heartbeats queued behind it on the wire. So a RECENTLY issued RPC
-    // against a remote backend suspends the verdict, and its own 60s
+    // against a remote backend suspends the verdict, and its own
     // timeout arbitrates instead of this killing a socket mid-transfer.
     //
-    // Recently, not merely outstanding. Any pending call used to suspend
-    // it, which made the watchdog unreachable on exactly the connections
-    // it exists for: a half-open remote socket keeps its in-flight calls
-    // pending forever (no response is coming and no close event is
-    // either), so the one thing that would have force-closed it was
-    // switched off by the same failure. A call issued longer ago than the
-    // silence threshold cannot be the transfer holding the heartbeats
-    // back: a transfer that had not delivered a byte in that window is
-    // the stall itself.
+    // Recently, not merely outstanding: a half-open remote socket keeps
+    // its in-flight calls pending forever, so an outstanding call would
+    // switch the watchdog off on exactly the connections it exists for.
+    // A call issued longer ago than the silence threshold cannot be the
+    // transfer holding the heartbeats back; it is the stall itself.
     //
     // And not at all until a socket a resume found open has delivered one
     // frame since: the calls a waking screen issues are the ones a
@@ -2094,9 +2079,10 @@ export class WSClient {
     this.forceReconnect('no traffic on an open socket');
   }
 
-  // A failed socket is retired immediately. Browser close handshakes can wait
-  // on the same broken peer; late frames and close callbacks belong to the
-  // retired socket and are ignored by the ordinary identity guards.
+  // A failed socket is retired immediately rather than when its close event
+  // lands: a browser close handshake can wait on the same broken peer.
+  // Retiring detaches its listeners, so late frames and that close event
+  // reach nothing.
   private forceReconnect(reason: string): void {
     const socket = this.socket;
     if (socket === null) return;
@@ -2630,12 +2616,10 @@ export class WSClient {
     const text = typeof ev.data === 'string' ? ev.data : '';
     if (!text) return;
     if (text.length > this.maxFrameBytes) {
-      // Don't silently drop: previous behavior left the matching
-      // RPC pending until its 30 s timeout fired, leaving the UI
-      // stuck in `loading=true`. Surface it now — extract the RPC
-      // id with a tolerant regex (a full JSON parse of an
-      // oversized payload would itself fail), reject the matching
-      // pending RPC, and fail loud.
+      // Not dropped silently: the matching RPC would wait out its
+      // timeout. Extract its id with a tolerant regex (a full JSON parse
+      // of an oversized payload would itself fail), reject it, and
+      // fail loud.
       const id = extractRpcIdFromOversizedFrame(text);
       const err = new TransportError(
         'frame_too_large',
@@ -3781,9 +3765,9 @@ export class WSClient {
   // one re-send on the next open. A terminal failure, or a closed client,
   // rejects them like everything else: there is no next open to wait
   // for. A call that already used its re-send is rejected too, so it gets
-  // at most one; a call never written has not used it. Nothing is written here: the socket may still read OPEN
-  // (forceReconnect), so the slots are released first and no claim below
-  // starts a flush. The queue flushes on the next open.
+  // at most one; a call never written has not used it. Nothing is written
+  // here: the slots are released first, so no claim below starts a flush.
+  // The queue flushes on the next open.
   //
   // One error instance is shared across the drained set on purpose: the
   // cause genuinely IS shared (one socket died), and minting N copies of
@@ -3874,12 +3858,9 @@ function storeNotificationActivationSeq(scope: string, seq: number): void {
 }
 
 // generateId returns a random request id. Through `utils/randomId`, never
-// `crypto.randomUUID` directly: that API is SECURE-CONTEXT ONLY, and a
+// `crypto.randomUUID` directly: that API is secure-context only, and a
 // plain-HTTP LAN page is a shipped context for this client
-// (docs/specs/remote-access.md §15 constraint 6). Calling it there throws,
-// and since this mints the id of every RPC, the throw landed on the first
-// call of the boot fan-out and left a freshly paired browser staring at a
-// blank page.
+// (docs/specs/remote-access.md §15 constraint 6).
 function generateId(): string {
   return randomId();
 }

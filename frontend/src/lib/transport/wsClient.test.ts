@@ -5167,10 +5167,8 @@ describe('WSClient', () => {
 
   // Staging the whole transition main.ts drives: the pairing screen
   // hands over, the redial retires the pre-pairing socket, and the app
-  // mounts. The bug this pins is that the app used to mount while the
-  // redial was still in flight, so the retiring socket's close rejected
-  // boot RPCs that never rode it — a burst of failures for a pairing
-  // that worked (2026-08-31).
+  // mounts. Calls issued in that window never rode the retiring socket,
+  // so its close must not fail them.
   it('does not reject calls issued while the pre-pairing socket is being retired', async () => {
     localStorage.clear();
     try {
@@ -7380,6 +7378,25 @@ describe('client and socket lifetimes', () => {
     expect(MockWebSocket.instances).toHaveLength(1);
   });
 
+  // The watchdog measures silence on the wall clock: a machine that slept
+  // past the threshold wakes to a dead socket, and a monotonic clock that
+  // paused with it would keep that socket for another full threshold.
+  it('counts wall-clock time the timers did not see toward the stale verdict', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    track(client.ready());
+    const ws = await openLatest();
+    ws.pushFrame({ type: 'replay' });
+    ws.pushFrame({ type: 'ping' });
+
+    vi.setSystemTime(Date.now() + STALE_TRAFFIC_THRESHOLD_MS);
+    await vi.advanceTimersByTimeAsync(STALE_CHECK_INTERVAL_MS);
+
+    expect(ws.readyState).toBe(3);
+    expect(client.getStatus().status).toBe('reconnecting');
+    client.close();
+  });
+
   it('keeps one set of timers and listeners across reconnect cycles', async () => {
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     client.subscribe('foo', () => {});
@@ -7438,5 +7455,13 @@ describe('transport contracts', () => {
   // gaps that restart recovery cannot see and dispatch them twice.
   it('dispatches transport:gap from emitGap only', () => {
     expect(wsClientSource.match(/dispatchToSubscribers\(\s*(?:TRANSPORT_GAP_CHANNEL\b|['"]transport:gap['"])/g)).toHaveLength(1);
+  });
+
+  // A socket has listeners exactly while it is installed: connect()
+  // installs it and retireSocket() removes it, and nothing else assigns.
+  it('assigns the installed socket only in connect and retireSocket', () => {
+    expect(wsClientSource.match(/this\.socket\s*=(?!=)/g)).toEqual(['this.socket =', 'this.socket =']);
+    expect(wsClientSource).toMatch(/this\.retireSocket\(\);\s*this\.socket = socket;/);
+    expect(wsClientSource).toMatch(/if \(current === null\) return null;\s*this\.socket = null;/);
   });
 });
