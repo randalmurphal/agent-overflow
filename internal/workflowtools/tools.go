@@ -14,22 +14,37 @@ import (
 // servers ride the same transport, configured to tolerate a call that long.
 const MaxWaitSeconds = threadtools.MaxWaitSeconds
 
-// toolSpec is one tool: its name, the grants that admit a phase session to
-// it, and its schema. An interactive session may call every tool. A phase
-// session may call a tool when it holds one of its grants, or when the tool
-// names none. A grant-free tool never widens what a phase can do: the reads
-// were reachable through the filesystem before, and the two that write are
-// withheld from read-only phases, which keep exactly the envelope memory
-// channel they had.
+// toolSpec is one tool: its name, what it changes, the grants that admit a
+// phase session to it, and its schema. An interactive session may call every
+// tool. A phase session may call a tool when it holds one of its grants, or
+// when the tool names none. A grant-free tool never widens what a phase can
+// do: the reads were reachable through the filesystem before, and the two
+// that write are withheld from read-only phases, which keep exactly the
+// envelope memory channel they had.
 type toolSpec struct {
 	name   string
+	effect toolEffect
 	grants []def.Grant
-	// writes marks a tool that writes files or campaign memory. A read-only
-	// phase never had a channel for either beyond its envelope, so these are
-	// withheld from it whatever it was granted.
-	writes bool
 	schema func(maxWait int) map[string]any
 }
+
+// toolEffect is what a tool changes. The zero value is unclassified and is
+// treated as a write everywhere it is read, so a new tool without one fails
+// closed.
+type toolEffect uint8
+
+const (
+	effectUnset toolEffect = iota
+	// effectRead changes nothing.
+	effectRead
+	// effectRun starts or steers a workflow run. A read-only phase may hold
+	// the grant for it: the run's own phases carry their own access.
+	effectRun
+	// effectWrite writes files or campaign memory. A read-only phase never
+	// had a channel for either beyond its envelope, so these are withheld
+	// from it whatever it was granted.
+	effectWrite
+)
 
 // readGrants admit the reads of one run: a phase that started a run may read
 // it, and introspect widens that to the project.
@@ -41,23 +56,23 @@ func staticSchema(fn func() map[string]any) func(int) map[string]any {
 
 // toolTable is every tool, in the order tools/list returns them.
 var toolTable = []toolSpec{
-	{name: "workflow_list", schema: staticSchema(workflowListSchema)},
-	{name: "workflow_validate", schema: staticSchema(workflowValidateSchema)},
-	{name: "workflow_schema", schema: staticSchema(workflowSchemaSchema)},
-	{name: "workflow_new", writes: true, schema: staticSchema(workflowNewSchema)},
-	{name: "run_start", grants: []def.Grant{def.GrantStartRun}, schema: runStartSchema},
-	{name: "run_status", grants: readGrants, schema: runStatusSchema},
-	{name: "run_watch", grants: readGrants, schema: runWatchSchema},
-	{name: "run_output", grants: readGrants, schema: staticSchema(runOutputSchema)},
-	{name: "run_inspect", grants: readGrants, schema: staticSchema(runInspectSchema)},
-	{name: "run_narrative", grants: readGrants, schema: staticSchema(runNarrativeSchema)},
-	{name: "run_list", grants: []def.Grant{def.GrantIntrospect}, schema: staticSchema(runListSchema)},
-	{name: "run_control", grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runControlSchema)},
-	{name: "run_amend", grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runAmendSchema)},
-	{name: "run_guide", grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runGuideSchema)},
-	{name: "run_resolve", grants: []def.Grant{def.GrantResolve}, schema: staticSchema(runResolveSchema)},
-	{name: "memory_add", writes: true, schema: staticSchema(memoryAddSchema)},
-	{name: "memory_list", schema: staticSchema(memoryListSchema)},
+	{name: "workflow_list", effect: effectRead, schema: staticSchema(workflowListSchema)},
+	{name: "workflow_validate", effect: effectRead, schema: staticSchema(workflowValidateSchema)},
+	{name: "workflow_schema", effect: effectRead, schema: staticSchema(workflowSchemaSchema)},
+	{name: "workflow_new", effect: effectWrite, schema: staticSchema(workflowNewSchema)},
+	{name: "run_start", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: runStartSchema},
+	{name: "run_status", effect: effectRead, grants: readGrants, schema: runStatusSchema},
+	{name: "run_watch", effect: effectRead, grants: readGrants, schema: runWatchSchema},
+	{name: "run_output", effect: effectRead, grants: readGrants, schema: staticSchema(runOutputSchema)},
+	{name: "run_inspect", effect: effectRead, grants: readGrants, schema: staticSchema(runInspectSchema)},
+	{name: "run_narrative", effect: effectRead, grants: readGrants, schema: staticSchema(runNarrativeSchema)},
+	{name: "run_list", effect: effectRead, grants: []def.Grant{def.GrantIntrospect}, schema: staticSchema(runListSchema)},
+	{name: "run_control", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runControlSchema)},
+	{name: "run_amend", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runAmendSchema)},
+	{name: "run_guide", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runGuideSchema)},
+	{name: "run_resolve", effect: effectRun, grants: []def.Grant{def.GrantResolve}, schema: staticSchema(runResolveSchema)},
+	{name: "memory_add", effect: effectWrite, schema: staticSchema(memoryAddSchema)},
+	{name: "memory_list", effect: effectRead, schema: staticSchema(memoryListSchema)},
 }
 
 // ToolNames is every tool, in table order.
@@ -67,6 +82,27 @@ func ToolNames() []string {
 		names = append(names, spec.name)
 	}
 	return names
+}
+
+// IsKnownTool reports whether name is one of the workflow tools.
+func IsKnownTool(name string) bool {
+	_, ok := lookupTool(name)
+	return ok
+}
+
+// RunsReadOnly reports whether the named tool changes nothing, so a session
+// confined to reading may call it.
+func RunsReadOnly(name string) bool {
+	spec, ok := lookupTool(name)
+	if !ok {
+		return false
+	}
+	switch spec.effect {
+	case effectRead:
+		return true
+	case effectUnset, effectRun, effectWrite:
+	}
+	return false
 }
 
 func lookupTool(name string) (toolSpec, bool) {

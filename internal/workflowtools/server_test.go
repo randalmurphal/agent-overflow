@@ -806,3 +806,30 @@ func TestSchemaReturnsTheAuthoringSchema(t *testing.T) {
 		t.Fatalf("schema = %v, err = %v", schema, err)
 	}
 }
+
+// Every tool is classified, so none fails closed by accident, and the tools
+// a read-only session may call are pinned: widening them takes an edit here.
+func TestEveryToolIsClassifiedAndReadOnlyIsPinned(t *testing.T) {
+	readOnly := []string{"workflow_list", "workflow_validate", "workflow_schema", "run_status", "run_watch", "run_output", "run_inspect", "run_narrative", "run_list", "memory_list"}
+	for _, spec := range toolTable {
+		if spec.effect == effectUnset {
+			t.Errorf("%s has no effect", spec.name)
+		}
+		if !IsKnownTool(spec.name) {
+			t.Errorf("%s is not known", spec.name)
+		}
+		if got, want := RunsReadOnly(spec.name), slices.Contains(readOnly, spec.name); got != want {
+			t.Errorf("RunsReadOnly(%s) = %v, want %v", spec.name, got, want)
+		}
+	}
+	for _, name := range []string{"", "run_delete", "mcp_ao-workflow-tools_run_list"} {
+		if IsKnownTool(name) || RunsReadOnly(name) {
+			t.Errorf("unknown tool %q is known or read-only", name)
+		}
+	}
+	// An unclassified tool is withheld from a read-only phase.
+	phase := Caller{ThreadID: "phase", Phase: true, ReadOnly: true}
+	if phase.refusal(toolSpec{name: "unclassified"}) == nil {
+		t.Fatal("a read-only phase may call an unclassified tool")
+	}
+}
