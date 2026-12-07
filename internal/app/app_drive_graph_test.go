@@ -82,29 +82,39 @@ type listedDrivePackage struct {
 
 const appPackagePath = "agent-overflow/internal/app"
 
-// goBuildCache is the build cache go would use before TestMain detached the
-// process home, so the graph's `go list -export` reads the cache the test
-// build just filled instead of compiling every dependency again.
-var goBuildCache string
+// goCaches are the build and module caches go would use before TestMain
+// detached the process home, as GOCACHE and GOMODCACHE entries. The graph's
+// `go list -export` reads the caches the test build just filled instead of
+// compiling every dependency again and downloading every module into the
+// detached home, whose read-only module files its removal cannot delete.
+var goCaches []string
 
-func resolveGoBuildCache() string {
+func resolveGoCaches() []string {
+	var env []string
 	if cache := os.Getenv("GOCACHE"); cache != "" {
-		return cache
+		env = append(env, "GOCACHE="+cache)
+	} else if dir, err := os.UserCacheDir(); err == nil {
+		env = append(env, "GOCACHE="+filepath.Join(dir, "go-build"))
 	}
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return ""
+	gopath := filepath.SplitList(os.Getenv("GOPATH"))
+	switch {
+	case os.Getenv("GOMODCACHE") != "":
+		env = append(env, "GOMODCACHE="+os.Getenv("GOMODCACHE"))
+	case len(gopath) > 0 && gopath[0] != "":
+		env = append(env, "GOMODCACHE="+filepath.Join(gopath[0], "pkg", "mod"))
+	default:
+		if home, err := os.UserHomeDir(); err == nil {
+			env = append(env, "GOMODCACHE="+filepath.Join(home, "go", "pkg", "mod"))
+		}
 	}
-	return filepath.Join(dir, "go-build")
+	return env
 }
 
 // buildDriveGraph type-checks internal/app and every module package it
 // links from source, against their imports' export data.
 func buildDriveGraph() (*driveGraph, error) {
 	cmd := exec.Command("go", "list", "-e", "-json", "-export", "-compiled", "-deps", appPackagePath)
-	if goBuildCache != "" {
-		cmd.Env = append(os.Environ(), "GOCACHE="+goBuildCache)
-	}
+	cmd.Env = append(os.Environ(), goCaches...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

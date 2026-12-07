@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 	if err := testparallel.CapDefault(); err != nil {
 		panic(err)
 	}
-	goBuildCache = resolveGoBuildCache()
+	goCaches = resolveGoCaches()
 	removeHome, err := detachTestProcessHome()
 	if err != nil {
 		panic(err)
