@@ -57,7 +57,7 @@ func TestAResumedChildsRepeatedAnswerIsDeliveredAgain(t *testing.T) {
 	fx.feed(childTurnStarted("child-a", "child-turn-2"))
 	fx.feed(v1CompletionCarrier("carrier-2", "child-a", "Done."))
 
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	deliveries := 0
 	for _, event := range events() {
 		if event.Kind == provider.EventSubagentNotification && event.ItemID == "spawn-a" {

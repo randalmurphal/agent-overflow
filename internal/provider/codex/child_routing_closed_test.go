@@ -47,7 +47,7 @@ func TestLateFrameAfterCloseAgent(t *testing.T) {
 	}
 
 	deadlines.fire(t, 0)
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	got := events()
 	for _, event := range got {
 		if event.ItemID == "late" || event.ItemID == "cmd" {
@@ -77,7 +77,7 @@ func TestChildWithoutASpawnNeverReachesASession(t *testing.T) {
 		t.Fatalf("connection held %d frames, want 2", got)
 	}
 	deadlines.fire(t, 0)
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	if len(events()) != 0 {
 		t.Fatalf("a session saw the frame: %+v", events())
 	}
@@ -116,7 +116,7 @@ func TestAResumedChildDeliversUnderItsOriginalSpawnCard(t *testing.T) {
 	fx, s, events := v1RootSession(t)
 	deadlines := fx.deadlines()
 	v1Spawn(fx, "spawn-a", "child-a")
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	fx.feed(childDelta("child-a", "before-close", "first"))
 	fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
 	fx.feed(childDelta("child-a", "while-closed", "held"))
@@ -127,7 +127,7 @@ func TestAResumedChildDeliversUnderItsOriginalSpawnCard(t *testing.T) {
 	fx.feed(v1CollabLine("resume-a", "resumeAgent", "completed", "child-a"))
 	fx.feed(childDelta("child-a", "after-resume", "second"))
 	fx.feed(childApproval("child-a", 92))
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 
 	if got := fx.heldFrames("child-a"); got != 0 {
 		t.Fatalf("connection still holds %d of the resumed child's frames", got)
@@ -190,7 +190,7 @@ func TestAFailedResumeLeavesTheChildClosed(t *testing.T) {
 	}
 
 	deadlines.fire(t, 0)
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	got := events()
 	if countItem(got, "late") != 0 || countItem(got, "cmd") != 0 {
 		t.Fatalf("the closed child's frame reached the thread: %+v", got)
@@ -208,7 +208,7 @@ func TestAResumeOfALiveChildIsItsOwnRow(t *testing.T) {
 	v1Spawn(fx, "spawn-a", "child-a")
 	fx.feed(v1CollabLine("resume-a", "resumeAgent", "completed", "child-a"))
 	fx.feed(childDelta("child-a", "answer", "still live"))
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	got := events()
 	if eventIndex(got, "resume-a", provider.EventToolComplete) < 0 {
 		t.Fatalf("the resume row was not its own row: %+v", got)
@@ -232,7 +232,7 @@ func TestAReopenedParentRoutesAClosedThenResumedChild(t *testing.T) {
 		ItemID: "spawn-a",
 		Meta:   []byte(`{"input":{"tool":"spawn_agent","receiverThreadIds":["child-a"]}}`),
 	}})
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	fx.feed(childDelta("child-a", "after-reopen", "routed"))
 	fx.feed(v1CollabLine("close-b", "closeAgent", "completed", "child-a"))
 	fx.feed(childDelta("child-a", "while-closed", "held"))
@@ -240,7 +240,7 @@ func TestAReopenedParentRoutesAClosedThenResumedChild(t *testing.T) {
 		t.Fatalf("connection held %d of the closed child's frames, want 1", got)
 	}
 	fx.feed(v1CollabLine("resume-b", "resumeAgent", "completed", "child-a"))
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 
 	got := events()
 	for _, itemID := range []string{"after-reopen", "while-closed"} {
@@ -261,7 +261,7 @@ func TestARootTurnEndRetiresAClosedChildsRawCalls(t *testing.T) {
 	v1Spawn(fx, "spawn-a", "child-a")
 	v1Spawn(fx, "spawn-b", "child-b")
 	fx.feed(v1CollabLine("close-b", "closeAgent", "completed", "child-b"))
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	s.mu.Lock()
 	if s.rawCalls.byID == nil {
 		s.rawCalls.byID = make(map[string]rawToolCall)
@@ -295,7 +295,7 @@ func TestStoppingAClosedChildReportsItTerminal(t *testing.T) {
 	fx, s, _ := v1RootSession(t)
 	v1Spawn(fx, "spawn-a", "child-a")
 	fx.feed(v1CollabLine("close-a", "closeAgent", "completed", "child-a"))
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	before := len(fx.written(0))
 
 	stopped, err := s.InterruptSubagent(context.Background(), "spawn-a")

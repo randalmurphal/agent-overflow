@@ -6,15 +6,16 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const settingsPushTimeout = 5 * time.Second
 
 type settingsSyncState struct {
 	mu      sync.Mutex
-	wg      sync.WaitGroup
+	work    workgroup.Group
 	running bool
-	closing bool
 	pending ThreadSettingsPush
 }
 
@@ -27,7 +28,7 @@ func (s *Session) QueueThreadSettings(push ThreadSettingsPush) {
 	}
 	s.settingsSync.mu.Lock()
 	defer s.settingsSync.mu.Unlock()
-	if s.settingsSync.closing || s.closing.Load() {
+	if s.closing.Load() {
 		return
 	}
 	pending := &s.settingsSync.pending
@@ -37,18 +38,15 @@ func (s *Session) QueueThreadSettings(push ThreadSettingsPush) {
 	if s.settingsSync.running {
 		return
 	}
-	s.settingsSync.running = true
-	s.settingsSync.wg.Add(1)
-	go s.syncThreadSettings()
+	s.settingsSync.running = s.settingsSync.work.Go(s.syncThreadSettings)
 }
 
 func (s *Session) syncThreadSettings() {
-	defer s.settingsSync.wg.Done()
 	for {
 		s.settingsSync.mu.Lock()
 		push := s.settingsSync.pending
 		s.settingsSync.pending = ThreadSettingsPush{}
-		if push.Empty() || s.settingsSync.closing {
+		if push.Empty() || s.closing.Load() {
 			s.settingsSync.running = false
 			s.settingsSync.mu.Unlock()
 			return

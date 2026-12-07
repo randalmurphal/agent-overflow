@@ -68,7 +68,7 @@ func TestQueuedSettingsCoalesceAndPreserveLatestTurn(t *testing.T) {
 		s.QueueThreadSettings(ThreadSettingsPush{Model: true, Effort: true, ServiceTier: true})
 	}
 	release()
-	s.settingsSync.wg.Wait()
+	s.settingsSync.work.Wait()
 	pushes := capturedRequestParams(t, capture, threadSettingsUpdateMethod)
 	if len(pushes) != 2 {
 		t.Fatalf("got %d pushes, want one in flight and one coalesced", len(pushes))
@@ -87,7 +87,7 @@ func TestQueuedSettingsCoalesceAndPreserveLatestTurn(t *testing.T) {
 		t.Fatalf("wrong next turn: %+v", turns)
 	}
 	s.QueueThreadSettings(ThreadSettingsPush{Model: true})
-	s.settingsSync.wg.Wait()
+	s.settingsSync.work.Wait()
 	if len(capturedRequestParams(t, capture, threadSettingsUpdateMethod)) != 2 {
 		t.Fatal("pushed into active turn")
 	}
@@ -99,7 +99,7 @@ func TestTimedOutSettingsOnStillClearsOnNextTurn(t *testing.T) {
 	SetRequestTimeoutForTest(s, 50*time.Millisecond)
 	s.ApplyLiveUpdate(LiveUpdate{Model: "gpt-5.5", ServiceTier: "priority"})
 	s.QueueThreadSettings(ThreadSettingsPush{ServiceTier: true})
-	s.settingsSync.wg.Wait()
+	s.settingsSync.work.Wait()
 	s.ApplyLiveUpdate(LiveUpdate{Model: "gpt-5.5"})
 	release()
 	SetRequestTimeoutForTest(s, 3*time.Second)
@@ -123,7 +123,7 @@ func TestQueuedSettingsRejectionIsTimelineErrorAndCloseJoins(t *testing.T) {
 	s.onEvent = func(evt provider.ProviderEvent) { events <- evt }
 	s.eventMu.Unlock()
 	s.QueueThreadSettings(ThreadSettingsPush{Model: true})
-	s.settingsSync.wg.Wait()
+	s.settingsSync.work.Wait()
 	select {
 	case evt := <-events:
 		if evt.Kind != provider.EventError {
@@ -182,7 +182,7 @@ func TestSendDoesNotWaitForSettingsAckAndIgnoresItsLateTierReceipt(t *testing.T)
 	}
 	ack := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":{}}`, requestID))
 	s.conn.dispatchLine(ack)
-	s.settingsSync.wg.Wait()
+	s.settingsSync.work.Wait()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.turnConfig.assertedServiceTier != "" || s.turnConfig.attemptedServiceTier != "" {

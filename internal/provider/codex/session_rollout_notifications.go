@@ -87,23 +87,9 @@ func (s *Session) armRolloutSubagentNotificationTail(reason string) {
 		s.warnCollabHistory("Codex mailbox observation could not start", err)
 		return
 	}
-	s.startRolloutObserver(func() {
+	s.rolloutObserver.Go(func() {
 		s.watchRolloutSubagentNotifications(s.ctx, resolved, offset)
 	})
-}
-
-func (s *Session) startRolloutObserver(work func()) bool {
-	s.rolloutObserverMu.Lock()
-	defer s.rolloutObserverMu.Unlock()
-	if s.rolloutObserverClosing {
-		return false
-	}
-	s.rolloutObserverWG.Add(1)
-	go func() {
-		defer s.rolloutObserverWG.Done()
-		work()
-	}()
-	return true
 }
 
 func (s *Session) watchRolloutSubagentNotifications(ctx context.Context, path string, offset int64) {

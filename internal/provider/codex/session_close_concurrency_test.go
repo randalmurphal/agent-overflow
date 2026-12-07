@@ -20,10 +20,10 @@ import (
 )
 
 // TestRolloutObserverArmRacesCloseWithoutPanicOrLeak exercises concurrent
-// armRolloutSubagentNotificationTail (both direct and via collabAsyncWG's
-// registerChildMailboxTail) racing Session.Close(). Under -race, an unlatched
-// rolloutObserverWG.Add(1) or waiting rolloutObserverWG before collabAsyncWG
-// panics with WaitGroup reuse or triggers a data race.
+// armRolloutSubagentNotificationTail (both direct and via collabAsync's
+// registerChildMailboxTail) racing Session.Close(). Under -race, an observer
+// started after Close's Stop, or waiting rolloutObserver before collabAsync,
+// leaks a goroutine or triggers a data race.
 func TestRolloutObserverArmRacesCloseWithoutPanicOrLeak(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -64,7 +64,7 @@ func TestRolloutObserverArmRacesCloseWithoutPanicOrLeak(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			s.startCollabAsync(func() {
+			s.collabAsync.Go(func() {
 				s.registerChildMailboxTail(childID, childRollout)
 			})
 		}()
@@ -151,7 +151,7 @@ func TestQueueReconcileJoinedByCloseAndSuppressesPostCloseEmit(t *testing.T) {
 
 	// Calling startQueueReconcile after Close must be a no-op and emit nothing.
 	s.startQueueReconcile()
-	s.collabAsyncWG.Wait()
+	s.collabAsync.Wait()
 	if got := postCloseEvents.Load(); got != 0 {
 		t.Fatalf("emitted %d foreign-queue notifications after Close()", got)
 	}

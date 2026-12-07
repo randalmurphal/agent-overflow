@@ -1172,7 +1172,7 @@ func (s *Session) scheduleCollabMetadataRead(providerThreadID, parentToolUseID s
 	if !s.acquireCollabMetadataRead(ctx) {
 		return
 	}
-	if !s.startCollabAsync(func() {
+	if !s.collabAsync.Go(func() {
 		defer s.releaseCollabMetadataRead()
 		s.readChildThreadMetadata(providerThreadID, parentToolUseID, launchMeta)
 	}) {

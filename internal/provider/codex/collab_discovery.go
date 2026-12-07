@@ -105,7 +105,7 @@ func (s *Session) discoverResumedChildren() {
 	if !s.appServerAtLeast("0.153.4") {
 		return
 	}
-	s.startCollabAsync(func() {
+	s.collabAsync.Go(func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
 		defer cancel()
 		cursor := ""

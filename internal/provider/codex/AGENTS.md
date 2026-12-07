@@ -15,9 +15,10 @@ session-scoped state group and settle pending requests.
 Lock order is `controlMu -> mu -> childLifecycleMu -> eventMu`.
 `settingsWireMu` also precedes `mu`, never nests with `controlMu`, and only
 orders settings and turn pipe writes. `settingsSync.mu` is a leaf lock.
-`ApprovalRegistry`, `collabAsyncMu`, and `rolloutObserverMu` are leaf locks. Only `eventMu` may
-remain held across `onEvent`; `mu` never may. Keep read-loop coordination
-values on their existing atomics.
+`ApprovalRegistry` is a leaf lock. `collabAsync`, `rolloutObserver` and
+`settingsSync.work` are `workgroup.Group`s whose `Go` may be called under any
+lock. Only `eventMu` may remain held across `onEvent`; `mu` never may. Keep
+read-loop coordination values on their existing atomics.
 
 `NewSession` completes initialize, version checks, and exactly one
 `thread/start` or `thread/resume` before exposing the session. A resume sends

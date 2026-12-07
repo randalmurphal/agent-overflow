@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // session.go — the shared Session state and the accessors over it: the struct
@@ -270,7 +271,7 @@ type childRuntimeState struct {
 // for unresolved children (collab_rehydrate.go). It has no arbitrary total
 // child limit: persisted ownership is non-recursive, while the single worker
 // bounds concurrent provider requests. Guarded by mu and zeroed by Close,
-// which has already waited for the recovery goroutines (collabAsyncWG).
+// which has already waited for the recovery goroutines (collabAsync).
 type sessionCollabHistoryState struct {
 	queue            []collabHistoryJob
 	running          bool
@@ -369,12 +370,12 @@ type Session struct {
 	// reverse direction. controlMu serializes history-sensitive root and child
 	// control requests and is held across their RPC waits; the read loop never
 	// takes it.
-	// The approvals registry's own lock, collabAsyncMu, and rolloutObserverMu
-	// are LEAVES — no other Session lock may be acquired while any is held
-	// (ApprovalRegistry.Drain returns its entries so drainPendingApprovals
-	// emits with the lock already released; startCollabAsync and
-	// startRolloutObserver only start a goroutine, which enters the order on
-	// its own stack).
+	// The approvals registry's own lock is a LEAF — no other Session lock
+	// may be acquired while it is held (ApprovalRegistry.Drain returns its
+	// entries so drainPendingApprovals emits with the lock already
+	// released). collabAsync and rolloutObserver may be started under any
+	// lock: Go only starts a goroutine, which enters the order on its own
+	// stack.
 	//
 	// Two edges are actually exercised. Close takes childLifecycleMu under mu
 	// to drop childLifecycleRevision. observeAndEmitChildLifecycle and
@@ -462,22 +463,13 @@ type Session struct {
 	// assignment under mu would be a lock-order violation.
 	childLifecycleMu       sync.Mutex
 	childLifecycleRevision map[string]uint64
-	// rolloutObserverMu closes the Add/Wait race on rolloutObserverWG; leaf
-	// lock in the lock order above, matching collabAsyncMu.
-	rolloutObserverMu      sync.Mutex
-	rolloutObserverClosing bool
-	rolloutObserverWG      sync.WaitGroup
-	collabMetadataReads    chan struct{}
-	// Collaboration metadata enrichment and reopen-history traversal run in
-	// session-scoped background work. collabAsyncMu closes the Add/Wait race;
-	// collabHistory above is guarded by mu and feeds one sequential recovery.
-	// collabAsyncMu is a LEAF in the lock order above — the work it guards is
-	// handed to a goroutine, which enters the order on its own stack.
-	// collabAsyncClosing stays beside it for the same reason
-	// childLifecycleRevision does: it is guarded by that leaf lock, not by mu.
-	collabAsyncMu       sync.Mutex
-	collabAsyncClosing  bool
-	collabAsyncWG       sync.WaitGroup
+	// rolloutObserver joins the rollout mailbox observer.
+	rolloutObserver     workgroup.Group
+	collabMetadataReads chan struct{}
+	// collabAsync joins the session-scoped background work: collaboration
+	// metadata enrichment and reopen-history traversal. collabHistory above
+	// is guarded by mu and feeds one sequential recovery.
+	collabAsync         workgroup.Group
 	planBuffersByItemID map[string]*planBuffer
 	planBuffersByTurnID map[string]*planBuffer
 	// probeFn is a test-only override for Probe(). When non-nil, Probe
@@ -1105,15 +1097,11 @@ func (s *Session) MarkClosing() {
 func (s *Session) Close() error {
 	s.closing.Store(true)
 	s.settingsSync.mu.Lock()
-	s.settingsSync.closing = true
 	s.settingsSync.pending = ThreadSettingsPush{}
 	s.settingsSync.mu.Unlock()
-	s.collabAsyncMu.Lock()
-	s.collabAsyncClosing = true
-	s.collabAsyncMu.Unlock()
-	s.rolloutObserverMu.Lock()
-	s.rolloutObserverClosing = true
-	s.rolloutObserverMu.Unlock()
+	s.settingsSync.work.Stop()
+	s.collabAsync.Stop()
+	s.rolloutObserver.Stop()
 	// Wake any reader goroutine backpressured on earlyFrames BEFORE closeShared
 	// sends unsubscribe RPCs that rely on readLoop delivering thread/closed.
 	s.earlyFramesMu.Lock()
@@ -1136,11 +1124,11 @@ func (s *Session) Close() error {
 		s.finishReadDone()
 	}
 
-	// Wait collabAsyncWG before rolloutObserverWG: collab-async workers can
+	// Wait collabAsync before rolloutObserver: collab-async workers can
 	// reach armRolloutSubagentNotificationTail via registerChildMailboxTail.
-	s.collabAsyncWG.Wait()
-	s.rolloutObserverWG.Wait()
-	s.settingsSync.wg.Wait()
+	s.collabAsync.Wait()
+	s.rolloutObserver.Wait()
+	s.settingsSync.work.Wait()
 	// Drop the session-scoped state so the closed Session doesn't hold onto
 	// per-turn / per-child-thread entries indefinitely. The dispatch
 	// goroutine and rollout observer have exited by this point, so no

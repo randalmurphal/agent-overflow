@@ -507,7 +507,7 @@ func newUnarmedRolloutTailSession(t *testing.T, providerThreadID, rollout string
 	s.prepareRolloutSubagentNotificationTail(rollout)
 	t.Cleanup(func() {
 		cancel()
-		s.rolloutObserverWG.Wait()
+		s.rolloutObserver.Wait()
 	})
 	return s
 }
@@ -591,9 +591,7 @@ func TestResumingAClosedChildArmsTheRolloutTailAtItsEnd(t *testing.T) {
 	events := make(chan provider.ProviderEvent, 16)
 	s := newUnarmedRolloutTailSession(t, "root-provider-thread", rollout, events)
 	// Keep the reopen at the ownership boundary: no metadata reads.
-	s.collabAsyncMu.Lock()
-	s.collabAsyncClosing = true
-	s.collabAsyncMu.Unlock()
+	s.collabAsync.Stop()
 	s.rehydrateCollabOwnership([]ResumeCollabLaunch{{
 		ItemID: "spawn-a",
 		Meta:   []byte(`{"input":{"tool":"spawn_agent","receiverThreadIds":["child-a"]}}`),

@@ -30,7 +30,7 @@ func TestResumedIdleChildMailboxObservesAppendAndStopsWithSession(t *testing.T) 
 		t.Fatal(err)
 	}
 	s.registerChildMailboxTail("child", path)
-	t.Cleanup(func() { cancel(); s.collabAsyncWG.Wait() })
+	t.Cleanup(func() { cancel(); s.collabAsync.Wait() })
 	deliveredAt := time.Date(2026, 9, 8, 10, 11, 12, 0, time.UTC)
 	envelope := func(id string) []byte {
 		b, err := json.Marshal(map[string]any{"timestamp": deliveredAt, "type": "response_item", "payload": map[string]any{"id": id, "type": "agent_message", "author": "/root", "recipient": "/root/worker", "content": []map[string]string{{"type": "input_text", "text": "Message Type: MESSAGE\nTask name: /root/worker\nSender: /root\nPayload:\nhello"}}}})
@@ -72,7 +72,7 @@ func TestResumedIdleChildMailboxObservesAppendAndStopsWithSession(t *testing.T) 
 	wait()
 	cancel()
 	done := make(chan struct{})
-	go func() { s.collabAsyncWG.Wait(); close(done) }()
+	go func() { s.collabAsync.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(time.Second):

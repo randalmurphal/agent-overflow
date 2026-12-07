@@ -141,7 +141,7 @@ func (s *Session) enqueueCollabHistoryJob(job collabHistoryJob) {
 	s.collabHistory.running = true
 	s.mu.Unlock()
 
-	if !s.startCollabAsync(s.runCollabHistoryQueue) {
+	if !s.collabAsync.Go(s.runCollabHistoryQueue) {
 		s.mu.Lock()
 		s.collabHistory.running = false
 		s.mu.Unlock()
@@ -361,20 +361,6 @@ func (s *Session) collabHistoryGenerationCurrent(generation uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return generation == s.collabHistory.generation && !s.closing.Load()
-}
-
-func (s *Session) startCollabAsync(work func()) bool {
-	s.collabAsyncMu.Lock()
-	defer s.collabAsyncMu.Unlock()
-	if s.collabAsyncClosing {
-		return false
-	}
-	s.collabAsyncWG.Add(1)
-	go func() {
-		defer s.collabAsyncWG.Done()
-		work()
-	}()
-	return true
 }
 
 func (s *Session) warnCollabHistory(message string, err error) {

@@ -690,9 +690,7 @@ func TestCollabResumeOwnershipRecoveryHasNoTotalChildLimit(t *testing.T) {
 	s := newMultiAgentV2RoutingSession(t, func(provider.ProviderEvent) {})
 	// Keep the test at the ownership boundary: the latch Close sets stops the
 	// asynchronous metadata reads after every edge has been registered.
-	s.collabAsyncMu.Lock()
-	s.collabAsyncClosing = true
-	s.collabAsyncMu.Unlock()
+	s.collabAsync.Stop()
 	const childCount = 300
 	launches := make([]ResumeCollabLaunch, 0, childCount)
 	for i := 0; i < childCount; i++ {
