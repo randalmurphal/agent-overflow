@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"path/filepath"
 	"testing"
 
@@ -27,6 +28,7 @@ func sessionToolURLs(t *testing.T, a *App, thread store.Thread, token string) ma
 		appbrowser.ServerName: browser[appbrowser.ServerName].(map[string]any)["url"].(string),
 		remoteMCPName:         remote[remoteMCPName].(map[string]any)["url"].(string),
 		threadMCPName:         threadMCPEndpoint(t, a, thread, token),
+		workflowMCPName:       workflowMCPEndpoint(t, a, thread, token),
 	}
 }
 
@@ -61,6 +63,7 @@ func TestSessionEndRevokesEveryToolURL(t *testing.T) {
 				_ = manager.Close()
 				_ = a.threadMCPServer().Close()
 				_ = a.remoteMCPServer().Close()
+				_ = a.workflowMCPServer().Close()
 			})
 			thread := makeWorkspaceThread(t, a, uuid.NewString())
 
@@ -72,9 +75,13 @@ func TestSessionEndRevokesEveryToolURL(t *testing.T) {
 			tc.end(a, thread.ID, token)
 			requireToolURLStatus(t, urls, 404, "ended session")
 
-			// The next session of the same thread gets working URLs.
+			// The next session of the same thread gets the same, working
+			// URLs, so a client that names tools after the URL keeps them.
 			next := uuid.NewString()
 			nextURLs := sessionToolURLs(t, a, thread, next)
+			if !maps.Equal(nextURLs, urls) {
+				t.Errorf("restarted session URLs changed:\n%v\nwant\n%v", nextURLs, urls)
+			}
 			requireToolURLStatus(t, nextURLs, 200, "restarted session")
 
 			// A late teardown of the ended session leaves the next one alone.

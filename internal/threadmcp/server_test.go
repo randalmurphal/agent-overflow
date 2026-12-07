@@ -86,6 +86,85 @@ func TestCapabilitiesRotateAndCloseCannotReopen(t *testing.T) {
 	}
 }
 
+// A thread keeps its URL across the sessions that follow a revoke or a
+// retire, is refused while no session holds it, and gets a new URL once it
+// has been unregistered.
+func TestThreadRouteSurvivesRevokeAndRetireButNotUnregister(t *testing.T) {
+	server := New("test-tools", "", func(string) []map[string]any { return nil }, nil)
+	t.Cleanup(func() { _ = server.Close() })
+	register := func(session string) string {
+		t.Helper()
+		config, err := server.RegisterThread("thread", session, "access")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return config["test-tools"].(map[string]any)["url"].(string)
+	}
+	requireStatus := func(url string, want int, when string) {
+		t.Helper()
+		if got := listStatus(t, url); got != want {
+			t.Fatalf("%s: status %d, want %d", when, got, want)
+		}
+	}
+	first := register("first")
+	if again := register("first"); again != first {
+		t.Fatal("re-registering the holding session rotated the URL")
+	}
+	requireStatus(first, http.StatusOK, "live")
+
+	server.RevokeThread("thread", "first")
+	if server.HasThread("thread") || server.HoldsSession("thread", "first") {
+		t.Fatal("revoked thread still reports a holder")
+	}
+	requireStatus(first, http.StatusNotFound, "revoked")
+	if next := register("second"); next != first {
+		t.Fatal("session after a revoke got a new URL")
+	}
+	requireStatus(first, http.StatusOK, "after revoke")
+	if !server.HoldsSession("thread", "second") || server.HoldsSession("thread", "first") {
+		t.Fatal("re-registered route is not held by the new session alone")
+	}
+
+	server.Retire("thread")
+	if server.HasThread("thread") {
+		t.Fatal("retired thread still reports a holder")
+	}
+	requireStatus(first, http.StatusNotFound, "retired")
+	if next := register("third"); next != first {
+		t.Fatal("session after a retire got a new URL")
+	}
+	requireStatus(first, http.StatusOK, "after retire")
+
+	server.UnregisterThread("thread")
+	requireStatus(first, http.StatusNotFound, "unregistered")
+	fresh := register("fourth")
+	if fresh == first {
+		t.Fatal("registration after unregister reused the deleted thread's URL")
+	}
+	requireStatus(first, http.StatusNotFound, "old URL after re-registration")
+	requireStatus(fresh, http.StatusOK, "fresh URL")
+
+	other, err := server.RegisterThread("other", "fourth", "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other["test-tools"].(map[string]any)["url"] == fresh {
+		t.Fatal("two threads share a route")
+	}
+}
+
+// listStatus posts a tools/list to url and returns the status code.
+func listStatus(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Post(url, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
 // streamedCallServer registers one thread on a server whose handler waits for
 // release before answering, and returns the capability URL.
 func streamedCallServer(t *testing.T, handler func(http.ResponseWriter, Request)) string {
