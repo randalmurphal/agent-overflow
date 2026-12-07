@@ -1,0 +1,285 @@
+import { flushSync } from 'svelte';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { trackLiveListeners } from '../../test/helpers/liveListeners';
+import { testStore } from '../../test/helpers/testStore';
+import { createStore } from './store.svelte';
+import source from './store.svelte.ts?raw';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Runs `read` in an effect and returns what each run saw. */
+function track<T>(read: () => T): { seen: T[]; stop: () => void } {
+  const seen: T[] = [];
+  const stop = $effect.root(() => {
+    $effect(() => {
+      seen.push(read());
+    });
+  });
+  flushSync();
+  return { seen, stop };
+}
+
+describe('cells', () => {
+  it('restores a state cell into the signal its readers already track', () => {
+    const store = testStore();
+    const count = store.state(() => 1);
+    const doubled = $derived(count.current * 2);
+    const readDoubled = () => doubled;
+    const { seen, stop } = track(() => count.current);
+    try {
+      count.current = 5;
+      flushSync();
+      expect(readDoubled()).toBe(10);
+      store.reset();
+      flushSync();
+      expect(count.current).toBe(1);
+      // A derived made before the reset, read outside any effect, and an
+      // effect made before it both follow the restored value.
+      expect(readDoubled()).toBe(2);
+      expect(seen).toEqual([1, 5, 1]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('makes state deep and raw shallow, and re-runs init at each reset', () => {
+    const store = testStore();
+    const init = vi.fn(() => ({ items: [1] }));
+    const deep = store.state(init);
+    const raw = store.raw(() => ({ items: [1] }));
+    const { seen, stop } = track(() => [deep.current.items.length, raw.current.items.length].join());
+    try {
+      deep.current.items.push(2);
+      raw.current.items.push(2);
+      flushSync();
+      // The deep push wakes the effect; the raw push alone would not.
+      expect(seen).toEqual(['1,1', '2,2']);
+      const before = deep.current;
+      store.reset();
+      flushSync();
+      expect(init).toHaveBeenCalledTimes(2);
+      expect(deep.current).not.toBe(before);
+      expect(seen.at(-1)).toBe('1,1');
+    } finally {
+      stop();
+    }
+  });
+
+  it('wakes only the readers of the written cell, and none for an unchanged primitive at reset', () => {
+    const store = testStore();
+    const a = store.state(() => 'a');
+    const b = store.state(() => 0);
+    const readsA = track(() => a.current);
+    const readsB = track(() => b.current);
+    try {
+      b.current = 1;
+      flushSync();
+      expect(readsA.seen).toEqual(['a']);
+      expect(readsB.seen).toEqual([0, 1]);
+      store.reset();
+      flushSync();
+      expect(readsA.seen).toEqual(['a']);
+      expect(readsB.seen).toEqual([0, 1, 0]);
+    } finally {
+      readsA.stop();
+      readsB.stop();
+    }
+  });
+
+  it('keeps a value cell out of reactivity, so a derived may write it', () => {
+    const store = testStore();
+    const armed = store.value(() => false);
+    const tick = store.state(() => 0);
+    const reads = $derived.by(() => {
+      armed.current = true;
+      return tick.current;
+    });
+    const { seen, stop } = track(() => reads);
+    try {
+      expect(armed.current).toBe(true);
+      expect(seen).toEqual([0]);
+      store.reset();
+      flushSync();
+      expect(armed.current).toBe(false);
+      // Restoring the value woke nothing.
+      expect(seen).toEqual([0]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('clears each collection in place at reset', () => {
+    const store = testStore();
+    const map = new SvelteMap<string, number>();
+    expect(store.collection(map)).toBe(map);
+    const set = store.collection(new SvelteSet<string>());
+    const plain = store.collection(new Map<string, number>());
+    map.set('a', 1);
+    set.add('a');
+    plain.set('a', 1);
+    const { seen, stop } = track(() => map.size + set.size);
+    try {
+      store.reset();
+      flushSync();
+      expect([map.size, set.size, plain.size]).toEqual([0, 0, 0]);
+      expect(seen).toEqual([2, 0]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('refuses a Map or Set in a state cell and a mutable one in a raw cell', () => {
+    const store = createStore();
+    // @ts-expect-error a Map in deep state: use store.collection(new SvelteMap())
+    store.state(() => new Map<string, number>());
+    // @ts-expect-error a nullable Set in deep state
+    store.state<Set<string> | null>(() => null);
+    // @ts-expect-error a ReadonlyMap is still a collection in deep state
+    store.state<ReadonlyMap<string, number>>(() => new Map());
+    // @ts-expect-error a SvelteSet in deep state
+    store.state(() => new SvelteSet<string>());
+    // @ts-expect-error a mutable Map in a raw cell
+    store.raw(() => new Map<string, number>());
+    // @ts-expect-error a nullable mutable Set in a raw cell
+    store.raw<Set<string> | null>(() => null);
+    // @ts-expect-error a SvelteMap in a raw cell
+    store.raw(() => new SvelteMap<string, number>());
+    store.raw<ReadonlySet<string>>(() => new Set());
+    store.raw<ReadonlyMap<string, number> | null>(() => null);
+    store.state<string | null>(() => null);
+  });
+});
+
+describe('lifetime', () => {
+  it('releases listeners and timers at reset and keeps a held reference working after it', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const listeners = trackLiveListeners(window);
+    try {
+      const store = testStore();
+      const life = store.lifetime;
+      const ticks = vi.fn();
+      life.listen(window, 'resize', () => {});
+      life.interval(ticks, 10);
+      expect(life.size).toBe(2);
+      expect(listeners.live()).toBe(1);
+      store.reset();
+      expect(listeners.live()).toBe(0);
+      expect(life.size).toBe(0);
+      expect(life.disposed).toBe(false);
+      vi.advanceTimersByTime(50);
+      expect(ticks).not.toHaveBeenCalled();
+      // The same facade acquires on a fresh lifetime.
+      life.listen(window, 'resize', () => {});
+      expect(listeners.live()).toBe(1);
+      store.reset();
+      expect(listeners.live()).toBe(0);
+    } finally {
+      listeners.restore();
+    }
+  });
+
+  it('aborts a signal read before the reset', () => {
+    const store = testStore();
+    const signal = store.lifetime.signal;
+    store.reset();
+    expect(signal.aborted).toBe(true);
+    expect(store.lifetime.signal.aborted).toBe(false);
+  });
+
+  it('acquires nothing from a cleanup that runs during the reset', () => {
+    const listeners = trackLiveListeners(window);
+    try {
+      const store = testStore();
+      const late = vi.fn();
+      const during: boolean[] = [];
+      store.lifetime.add(() => {
+        during.push(store.lifetime.disposed);
+        store.lifetime.listen(window, 'resize', () => {});
+        store.lifetime.add(late);
+      });
+      store.reset();
+      expect(during).toEqual([true]);
+      expect(listeners.live()).toBe(0);
+      expect(late).toHaveBeenCalledTimes(1);
+      expect(store.lifetime.size).toBe(0);
+    } finally {
+      listeners.restore();
+    }
+  });
+});
+
+describe('reset', () => {
+  it('disposes the lifetime, then runs hooks in order, then restores cells', () => {
+    const store = testStore();
+    const order: string[] = [];
+    const cell = store.state(() => 'initial');
+    store.lifetime.add(() => order.push(`dispose sees ${cell.current}`));
+    store.onReset(() => order.push(`first hook sees ${cell.current}`));
+    store.onReset(() => order.push('second hook'));
+    cell.current = 'changed';
+    store.reset();
+    expect(order).toEqual(['dispose sees changed', 'first hook sees changed', 'second hook']);
+    expect(cell.current).toBe('initial');
+  });
+
+  it('ignores a reset started from inside a reset', () => {
+    const store = testStore();
+    const hook = vi.fn(() => store.reset());
+    store.onReset(hook);
+    store.lifetime.add(() => store.reset());
+    store.reset();
+    expect(hook).toHaveBeenCalledTimes(1);
+  });
+
+  it('finishes every step when one throws, rethrows, and resets again afterwards', () => {
+    const store = createStore();
+    const cell = store.state(() => 0);
+    const map = store.collection(new Map([['a', 1]]));
+    const failure = new Error('hook failed');
+    let fail = true;
+    store.onReset(() => {
+      if (fail) throw failure;
+    });
+    cell.current = 3;
+    expect(() => store.reset()).toThrow(failure);
+    expect(cell.current).toBe(0);
+    expect(map.size).toBe(0);
+    fail = false;
+    cell.current = 4;
+    store.reset();
+    expect(cell.current).toBe(0);
+  });
+
+  it('reports several failures together', () => {
+    const store = createStore();
+    const cell = store.state(() => 'initial');
+    store.lifetime.add(() => {
+      throw new Error('cleanup failed');
+    });
+    store.onReset(() => {
+      throw new Error('hook failed');
+    });
+    cell.current = 'changed';
+    let caught: unknown;
+    try {
+      store.reset();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors.map((error: Error) => error.message)).toEqual(['cleanup failed', 'hook failed']);
+    expect(cell.current).toBe('initial');
+    expect(store.lifetime.disposed).toBe(false);
+  });
+});
+
+describe('module', () => {
+  it('imports only the lifetime and reads no test hook from the runtime', () => {
+    const imports = [...source.matchAll(/^import\s[^;]*?from\s+'([^']+)'/gm)].map((match) => match[1]);
+    expect(imports).toEqual(['./lifetime']);
+    expect(source).not.toMatch(/globalThis|import\.meta\.env/);
+  });
+});
