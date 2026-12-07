@@ -100,10 +100,10 @@ func buildGraph(workflow Workflow, phaseIndex map[string]int, findings *[]Findin
 				validateUnboundedCycle(workflow, phaseIndex, forward, i, routeIndex, route.Human.Approve, findings)
 			}
 			if route.Loop != "" {
-				validateLoopAncestor(workflow, phaseIndex, dominators, i, routeIndex, route.Loop, findings)
+				validateLoopAncestor(workflow, phaseIndex, dominators, i, routeIndex, route.Loop, strictAncestor, findings)
 			}
 			if route.Human != nil && route.Human.Reject != nil {
-				validateLoopAncestor(workflow, phaseIndex, dominators, i, routeIndex, route.Human.Reject.Loop, findings)
+				validateLoopAncestor(workflow, phaseIndex, dominators, i, routeIndex, route.Human.Reject.Loop, ancestorOrSelf, findings)
 			}
 		}
 	}
@@ -115,11 +115,14 @@ func buildGraph(workflow Workflow, phaseIndex map[string]int, findings *[]Findin
 // cold one) and `prompt:` (render a different body for the one attempt this
 // route creates).
 //
-// Both are refused outside a `loop:` route, and for the same reason: a forward,
-// park, or human route enters a phase from OUTSIDE its cycle, where there is no
-// previous round of that phase to continue and no per-round question to narrow.
-// Refused rather than ignored, because a knob that silently does nothing is one
-// the author only discovers by watching a run behave as though it were absent.
+// Both are refused as route-level fields outside a `loop:` route: a forward or
+// park route enters a phase from outside its cycle, where there is no previous
+// round to continue, and a `human:` route's approve does the same. A human
+// route's reject is a loop edge and declares `session:` on the reject itself;
+// it takes no `prompt:`, because the operator's note is that round's narrower
+// question. Refused rather than ignored, because a knob that silently does
+// nothing is one the author only discovers by watching a run behave as though
+// it were absent.
 //
 // Both additionally require a target that runs ONE session of its own
 // (Phase.RunsOwnSession); describeSessionlessPhase names which shape it is not.
@@ -128,11 +131,14 @@ func loopRouteKnobFindings(workflow Workflow, phaseIndex map[string]int, route R
 	if route.Loop == "" {
 		if route.Session != "" {
 			findings = append(findings, finding("gate.session", element,
-				"session is valid only on a loop route: every other route enters a phase from outside its cycle, where there is no previous round of that phase to continue"))
+				"session is valid only on a loop route or under a human route's reject: every other edge enters a phase from outside its cycle, where there is no previous round of that phase to continue"))
 		}
 		if route.Prompt != "" {
 			findings = append(findings, finding("gate.prompt", element,
 				"prompt is valid only on a loop route: it overrides the body of the phase a round re-enters, and every other route enters a phase for the first time this cycle"))
+		}
+		if route.Human != nil && route.Human.Reject != nil {
+			findings = append(findings, loopSessionFindings(workflow, phaseIndex, route.Human.Reject.Loop, route.Human.Reject.Session, element)...)
 		}
 		return findings
 	}
@@ -226,15 +232,43 @@ func validateUnboundedCycle(workflow Workflow, phaseIndex map[string]int, edges 
 	}
 }
 
-func validateLoopAncestor(workflow Workflow, phaseIndex map[string]int, dominators []map[int]bool, from, routeIndex int, target string, findings *[]Finding) {
+// loopTargetRule is the dominance a loop edge's target must have over the
+// phase whose gate declares it. Every loop-edge site names its rule.
+type loopTargetRule int
+
+const (
+	// strictAncestor is the rule for an autonomous `loop:` route. Its target
+	// must dominate the source and be a different phase: a gate that re-runs
+	// its own phase on its own verdict is a blind self-retry with no
+	// independent judge between rounds.
+	strictAncestor loopTargetRule = iota + 1
+	// ancestorOrSelf is the rule for a `human:` route's reject. The operator is
+	// the independent judge, so re-entering the gate's own phase for a revision
+	// round is legal, and saves a phase that exists only to host the gate.
+	ancestorOrSelf
+)
+
+// validateLoopAncestor enforces rule on one loop edge. Both rules keep the
+// bound meaningful: every way back into the target is a counted loop edge
+// (forward cycles are `gate.unbounded-cycle`), which is what loopCounts in the
+// engine relies on to attribute traversals to one entry of the target.
+func validateLoopAncestor(workflow Workflow, phaseIndex map[string]int, dominators []map[int]bool, from, routeIndex int, target string, rule loopTargetRule, findings *[]Finding) {
 	to, ok := phaseIndex[target]
 	if !ok {
 		return
 	}
-	element := fmt.Sprintf("workflow %q phase %q route %d", workflow.ID, workflow.Phases[from].ID, routeIndex)
-	if to == from || from >= len(dominators) || !dominators[from][to] {
-		*findings = append(*findings, finding("gate.loop-ancestor", element, fmt.Sprintf("loop target %q is not a strict ancestor", target)))
+	if rule == ancestorOrSelf && to == from {
+		return
 	}
+	if to != from && from < len(dominators) && dominators[from][to] {
+		return
+	}
+	element := fmt.Sprintf("workflow %q phase %q route %d", workflow.ID, workflow.Phases[from].ID, routeIndex)
+	message := fmt.Sprintf("loop target %q is not a strict ancestor", target)
+	if rule == ancestorOrSelf {
+		message = fmt.Sprintf("human reject loop target %q is neither this phase nor an ancestor of it", target)
+	}
+	*findings = append(*findings, finding("gate.loop-ancestor", element, message))
 }
 
 func walk(node int, edges [][]int, seen []bool) {

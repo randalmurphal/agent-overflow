@@ -101,9 +101,10 @@ func doneExitPhases(workflow Workflow) []bool {
 
 // completionPathAvoiding finds one path from the first phase to a `done` exit
 // that never enters `avoid`, rendered as `a -> b -> done`. It walks the FORWARD
-// edges only: loop routes re-enter a strict ancestor (`gate.loop-ancestor`), so
-// a lap adds no phase a forward path did not already visit, and including them
-// would only produce a longer witness for the same defect.
+// edges only: a loop edge re-enters an ancestor or, for a human reject, the
+// gate's own phase (`gate.loop-ancestor`), so a lap adds no phase a forward
+// path did not already visit, and including them would only produce a longer
+// witness for the same defect.
 func completionPathAvoiding(workflow Workflow, graph workflowGraph, exits []bool, avoid int) (string, bool) {
 	if len(workflow.Phases) == 0 || avoid == 0 {
 		// The first phase runs on every path there is.

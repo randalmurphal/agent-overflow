@@ -219,7 +219,7 @@
         },
         "session": {
           "enum": ["fresh", "continue"],
-          "description": "Whether the attempt this loop creates runs on the target phase's own previous session (continue) or on a new one (fresh, the default). Valid only on a loop route, and only where the target runs one session of its own — not a tool, call, or fan-out phase. Use continue on a fix edge, where re-entering cold loses what the phase just tried; leave review phases fresh, where remembering the last verdict is the anchoring the loop exists to break. A previous session that is gone falls back to fresh with the fact recorded on the attempt."
+          "description": "Whether the attempt this loop creates runs on the target phase's own previous session (continue) or on a new one (fresh, the default). Valid only on a loop route (a human route declares it under reject), and only where the target runs one session of its own — not a tool, call, or fan-out phase. Use continue on a fix edge, where re-entering cold loses what the phase just tried; leave review phases fresh, where remembering the last verdict is the anchoring the loop exists to break. A previous session that is gone falls back to fresh with the fact recorded on the attempt."
         },
         "prompt": {
           "type": "string",
@@ -232,10 +232,15 @@
       "properties": {"approve": {"type": "string", "minLength": 1}, "reject": {"$ref": "#/$defs/loopTarget"}}
     },
     "loopTarget": {
+      "description": "A human route's reject edge. loop names the phase the rejection re-enters: the gate's own phase for a revision round, or a phase that dominates it. An autonomous loop route may not target its own phase; the operator's rejection is what makes a same-phase round legal here.",
       "type": "object", "additionalProperties": false, "required": ["loop", "max"],
       "properties": {
         "loop": {"type": "string"}, "max": {"$ref": "#/$defs/loopBound"},
-        "feedback": {"type": "array", "items": {"type": "string"}}
+        "feedback": {"type": "array", "items": {"type": "string"}},
+        "session": {
+          "enum": ["fresh", "continue"],
+          "description": "Whether the round this rejection creates runs on the target phase's own previous session (continue) or on a new one (fresh, the default). Valid only where the target runs one session of its own — not a tool, call, or fan-out phase. A previous session that is gone falls back to fresh with the fact recorded on the attempt."
+        }
       }
     },
     "loopBound": {

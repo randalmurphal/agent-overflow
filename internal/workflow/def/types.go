@@ -284,8 +284,8 @@ type Route struct {
 	Notify bool `yaml:"notify,omitempty" json:"notify,omitempty"`
 	// Session decides whether the attempt this loop creates runs on the target
 	// phase's OWN previous session or on a new one. It is legal on a `loop:`
-	// route alone: every other route kind enters a different phase, which has no
-	// session of its own to continue.
+	// route alone; a `human:` route declares it on its reject (LoopTarget), the
+	// one edge of that route that re-enters a phase it has already run.
 	//
 	// `fresh` is the default and the behaviour every loop had before this field:
 	// cold re-entry, which is what a review phase wants — an adjudicator that
@@ -339,11 +339,20 @@ type HumanRoute struct {
 	Reject  *LoopTarget `yaml:"reject" json:"reject"`
 }
 
+// LoopTarget is a human route's reject edge. Unlike an autonomous `loop:`, its
+// target may be the gate's own phase: the operator's rejection is the
+// independent judgement that makes a same-phase revision round meaningful.
 type LoopTarget struct {
 	Loop     string    `yaml:"loop" json:"loop"`
 	Max      LoopBound `yaml:"max" json:"max"`
 	Feedback []string  `yaml:"feedback,omitempty" json:"feedback,omitempty"`
+	// Session is the reject round's `session:` mode, with the meaning and
+	// target-shape rule a loop route's has.
+	Session RouteSession `yaml:"session,omitempty" json:"session,omitempty"`
 }
+
+// EffectiveSession is the reject's `session:` resolved by RouteSession.Effective.
+func (t LoopTarget) EffectiveSession() RouteSession { return t.Session.Effective() }
 
 // Predicate is a closed recursive predicate language. Exactly one field is set.
 type Predicate struct {
