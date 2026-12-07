@@ -1,5 +1,6 @@
 // Finds the timer, listener, observer and monotonic-clock sites that no
-// Lifetime or nowMs() owns, for `lib/lifetimeRatchet.test.ts`.
+// Lifetime or nowMs() owns, for `lib/lifetimeRatchet.test.ts`: in .ts files,
+// in both Svelte scripts and in the script expressions of Svelte markup.
 //
 // A site's key is `<path>|<enclosing symbol>|<kind>|<signature>`, with `#n`
 // on the nth identical site inside one symbol. Line numbers are not part of
@@ -22,7 +23,7 @@ export interface Site {
 
 export const SITE_POINTERS: Record<SiteKind, string> = {
   timer: 'Own the timer with life.timeout() / life.interval() from lib/utils/lifetime.ts (or use utils/debounce.ts, utils/refreshScheduler.ts, stores/minuteClock.svelte.ts).',
-  listener: 'Own the listener with life.listen() from lib/utils/lifetime.ts, or use a declarative Svelte handler or <svelte:window>.',
+  listener: 'Own the listener with life.listen() from lib/utils/lifetime.ts (a page-lifetime listener in an install*() function that owns a Lifetime), or use a declarative Svelte handler or <svelte:window>.',
   observer: 'Own the observer with life.observe(new XObserver(...), target) from lib/utils/lifetime.ts.',
   clock: 'Read monotonic time with nowMs() from lib/utils/clock.ts.',
 };
@@ -114,19 +115,47 @@ interface Script {
   code: string;
   /** Lines before the script in the file. */
   lineOffset: number;
-  /** Symbol prefix that keeps `<script module>` apart from the instance script. */
+  /** Symbol prefix that keeps `<script module>` and markup apart from the instance script. */
   prefix: string;
+}
+
+const linesBefore = (source: string, offset: number): number => source.slice(0, offset).split('\n').length - 1;
+
+/**
+ * The script expressions in Svelte markup: attribute values, `{@attach}`,
+ * block tests and the like. Svelte parses them as JavaScript nodes, which
+ * carry `loc`; markup nodes do not.
+ */
+function markupExpressions(node: unknown, found: Array<{ start: number; end: number }>): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) markupExpressions(child, found);
+    return;
+  }
+  const record = node as Record<string, unknown>;
+  if ('loc' in record && typeof record.start === 'number' && typeof record.end === 'number') {
+    found.push({ start: record.start, end: record.end });
+    return;
+  }
+  for (const [key, value] of Object.entries(record)) {
+    if (key !== 'metadata') markupExpressions(value, found);
+  }
 }
 
 function scriptsOf(path: string, source: string): Script[] {
   if (!path.endsWith('.svelte')) return [{ code: source, lineOffset: 0, prefix: '' }];
-  const ast = parse(source);
+  const ast = parse(source, { modern: true });
   const scripts: Script[] = [];
   for (const [script, prefix] of [[ast.module, 'module:'], [ast.instance, '']] as const) {
     if (!script) continue;
-    const start = script.content.start as number;
-    const end = script.content.end as number;
-    scripts.push({ code: source.slice(start, end), lineOffset: source.slice(0, start).split('\n').length - 1, prefix });
+    const { start, end } = script.content as unknown as { start: number; end: number };
+    scripts.push({ code: source.slice(start, end), lineOffset: linesBefore(source, start), prefix });
+  }
+  const expressions: Array<{ start: number; end: number }> = [];
+  markupExpressions(ast.fragment, expressions);
+  for (const { start, end } of expressions) {
+    const code = source.slice(start, end);
+    if (MENTIONS.test(code)) scripts.push({ code: `(${code});`, lineOffset: linesBefore(source, start), prefix: 'markup:' });
   }
   return scripts;
 }

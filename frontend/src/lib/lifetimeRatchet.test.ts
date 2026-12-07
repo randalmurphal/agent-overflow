@@ -61,7 +61,7 @@ describe('lifetime source scan', () => {
     expect(scanSource('lib/utils/clock.ts', source).map((site) => site.kind)).toEqual(['timer', 'listener', 'observer']);
   });
 
-  it('reads both Svelte scripts and skips markup', () => {
+  it('reads both Svelte scripts and the expressions in markup, not its text', () => {
     const sites = scanSource('lib/Sample.svelte', [
       '<script module>',
       '  const started = performance.now();',
@@ -71,13 +71,20 @@ describe('lifetime source scan', () => {
       "    window.addEventListener('resize', refit);",
       '  });',
       '</script>',
+      '<p title="setTimeout(close, 10)">setTimeout(close, 10) new ResizeObserver(f)</p>',
+      '<!-- window.addEventListener("x", f) -->',
       '<button onclick={() => setTimeout(close, 10)}>x</button>',
+      "<div {@attach (node) => node.addEventListener('wheel', onWheel)}></div>",
+      '{#if performance.now() > 0}<i></i>{/if}',
     ].join('\n'));
     expect(keys(sites)).toEqual([
       'lib/Sample.svelte|module:started|clock|performance.now()',
       "lib/Sample.svelte|<top>|listener|window.addEventListener('resize')",
+      'lib/Sample.svelte|markup:<top>|timer|setTimeout(…, 10)',
+      "lib/Sample.svelte|markup:<top>|listener|node.addEventListener('wheel')",
+      'lib/Sample.svelte|markup:<top>|clock|performance.now()',
     ]);
-    expect(sites.map((site) => site.line)).toEqual([2, 6]);
+    expect(sites.map((site) => site.line)).toEqual([2, 6, 11, 12, 13]);
   });
 
   it('numbers identical sites within one symbol', () => {
