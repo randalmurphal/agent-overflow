@@ -1783,6 +1783,27 @@ describe('listener and timer ownership', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // Each test starts from the store's reset, which releases the listeners
+  // and the install latch together, so this also proves the reset runs.
+  it('the first intent installs the page selection listeners, once', () => {
+    const tracker = trackLiveListeners(document, window);
+
+    const h = build();
+    createScrollIntent(h.deps);
+
+    expect([...added(document, 'document'), ...added(window, 'window')].filter((l) => !l.includes('visibilitychange'))).toEqual([
+      'document pointerdown capture',
+      'document pointermove capture',
+      'document pointerup capture',
+      'document pointercancel capture',
+      'document dragstart capture',
+      'window blur',
+    ]);
+    h.intent.detach();
+    expect(tracker.live()).toBe(6);
+    tracker.restore();
+  });
+
   it('overlay scrollbar hooks still settle the reader after the idle tail while detached', async () => {
     const h = build();
     h.intent.detach();

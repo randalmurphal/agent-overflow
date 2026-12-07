@@ -4,7 +4,6 @@ import {
   type UseStickToBottomController,
   type UseStickToBottomOptions,
 } from './index.svelte';
-import { resetScrollIntentModuleStateForTest } from './intent';
 import { registerNestedScroller } from './wheelAttribution';
 import { RETAIN_ANIMATION_DURATION_MS } from './spring';
 import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../liveContentActivity';
@@ -4149,7 +4148,6 @@ describe('createUseStickToBottomController — spring chase', () => {
 
       // Fresh controller + geometry for the dropped-frames run.
       controller.detach();
-      resetScrollIntentModuleStateForTest();
       MockResizeObserver.instances = [];
       controller = createUseStickToBottomController({ liveContentActive: () => liveContent });
       geom.scrollHeight = 1000;

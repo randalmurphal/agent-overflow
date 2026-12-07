@@ -16,6 +16,9 @@ import type { LedgerObservation } from './ledger';
 import type { SpringChase } from './springTypes';
 import { nowMs } from '../clock';
 import { createLifetime, type Lifetime } from '../lifetime';
+// The test transform finds createStore by an import path ending in
+// utils/store.svelte, so the path names utils/ (src/test/config/testResetsPlugin.ts).
+import { createStore } from '../../utils/store.svelte';
 import { trace } from './trace';
 import type { AttributedReaderInput } from './types';
 import { isUiRenderTraceEnabled } from '../uiRenderTrace';
@@ -49,45 +52,40 @@ const MAC_EDITOR_SCROLL_KEYS: ReadonlySet<string> = new Set(['PageUp', 'PageDown
 const SPACE_INTERACTIVE_SELECTOR =
   'button, a[href], summary, input, select, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"]';
 
+const store = createStore();
+
 // Whether the primary button is held, for selection tracking. READ from the
 // browser's own button bitmask on every pointer event, never LATCHED from a
 // mousedown/mouseup pair (a native drag-and-drop or release outside the window
 // drops mouseup).
-let primaryButtonHeld = false;
-let listenersInstalled = false;
+const primaryButtonHeld = store.value(() => false);
+// The selection listeners, installed by the first intent, last the page.
+const listenersInstalled = store.value(() => false);
+const platformIsMacForTest = store.value<boolean | null>(() => null);
 
 function syncPrimaryButton(event: PointerEvent): void {
   if (event.pointerType === 'touch') return;
-  primaryButtonHeld = (event.buttons & 1) !== 0;
+  primaryButtonHeld.current = (event.buttons & 1) !== 0;
 }
 
 function releasePrimaryButton(): void {
-  primaryButtonHeld = false;
+  primaryButtonHeld.current = false;
 }
 
 function installModuleSelectionListeners(): void {
-  if (listenersInstalled) return;
-  if (typeof document === 'undefined') return;
-  listenersInstalled = true;
+  if (listenersInstalled.current || typeof document === 'undefined') return;
+  listenersInstalled.current = true;
   const capture = { capture: true } as const;
-  document.addEventListener('pointerdown', syncPrimaryButton, capture);
-  document.addEventListener('pointermove', syncPrimaryButton, capture);
-  document.addEventListener('pointerup', syncPrimaryButton, capture);
-  document.addEventListener('pointercancel', syncPrimaryButton, capture);
-  document.addEventListener('dragstart', releasePrimaryButton, capture);
-  window.addEventListener('blur', releasePrimaryButton);
-}
-
-let platformIsMacForTest: boolean | null = null;
-
-/** Test-only escape hatch to reset the module-global state. */
-export function resetScrollIntentModuleStateForTest(): void {
-  primaryButtonHeld = false;
-  platformIsMacForTest = null;
+  store.lifetime.listen(document, 'pointerdown', syncPrimaryButton, capture);
+  store.lifetime.listen(document, 'pointermove', syncPrimaryButton, capture);
+  store.lifetime.listen(document, 'pointerup', syncPrimaryButton, capture);
+  store.lifetime.listen(document, 'pointercancel', syncPrimaryButton, capture);
+  store.lifetime.listen(document, 'dragstart', releasePrimaryButton, capture);
+  store.lifetime.listen(window, 'blur', releasePrimaryButton);
 }
 
 export function setScrollIntentPlatformForTest(isMac: boolean | null): void {
-  platformIsMacForTest = isMac;
+  platformIsMacForTest.current = isMac;
 }
 
 // Input types whose navigation keys move a caret or change a value.
@@ -128,7 +126,7 @@ function isSpaceInteractiveTarget(target: EventTarget | null): boolean {
 export function navigationKeyScrolls(e: KeyboardEvent): boolean {
   if (!isEditableTarget(e.target)) return true;
   if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
-  return MAC_EDITOR_SCROLL_KEYS.has(e.key) && (platformIsMacForTest ?? isMacPlatform());
+  return MAC_EDITOR_SCROLL_KEYS.has(e.key) && (platformIsMacForTest.current ?? isMacPlatform());
 }
 
 /** The editor is a scroll container that can still move this way. */
@@ -179,7 +177,7 @@ export function inScrollbarGutter(scrollEl: HTMLElement, e: PointerEvent): boole
 }
 
 export function isSelectingInside(scrollEl: HTMLElement): boolean {
-  if (!primaryButtonHeld) return false;
+  if (!primaryButtonHeld.current) return false;
   if (typeof window === 'undefined') return false;
   const sel = window.getSelection?.();
   if (!sel || sel.rangeCount === 0) return false;
@@ -1081,7 +1079,7 @@ export function createScrollIntent(deps: ScrollIntentDeps): ScrollIntent {
     const target = e.target instanceof Element ? e.target : null;
     if (target?.closest('[draggable="true"]')) return;
     e.preventDefault();
-    primaryButtonHeld = (e.buttons & 1) !== 0;
+    primaryButtonHeld.current = (e.buttons & 1) !== 0;
   }
 
   function handleVisibilityChange(): void {

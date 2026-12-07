@@ -7,26 +7,31 @@
 // command flush) is spring-routed by design during live follow
 // (resolver.ts positiveWillPin) and must keep its full bounded glide.
 //
-// One idempotent document-level listener, installed lazily by the first
+// One document-level listener for the page, installed lazily by the first
 // spring factory. Clock goes through nowMs so tests share the mocked
 // performance.now the rAF harnesses drive.
 import { nowMs } from '../clock';
+// The test transform finds createStore by an import path ending in
+// utils/store.svelte, so the path names utils/ (src/test/config/testResetsPlugin.ts).
+import { createStore } from '../../utils/store.svelte';
 
-let lastResumeAt: number | null = null;
-let installed = false;
+const store = createStore();
+const lastResumeAt = store.value<number | null>(() => null);
+const installed = store.value(() => false);
 
 export function installDocumentResumeTracking(): void {
-  if (installed || typeof document === 'undefined') return;
-  installed = true;
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') lastResumeAt = nowMs();
+  if (installed.current || typeof document === 'undefined') return;
+  installed.current = true;
+  store.lifetime.listen(document, 'visibilitychange', () => {
+    if (document.visibilityState === 'visible') lastResumeAt.current = nowMs();
   });
 }
 
 export function msSinceDocumentResume(): number {
-  return lastResumeAt === null ? Number.POSITIVE_INFINITY : nowMs() - lastResumeAt;
+  const at = lastResumeAt.current;
+  return at === null ? Number.POSITIVE_INFINITY : nowMs() - at;
 }
 
 export function setDocumentResumeAtForTest(value: number | null): void {
-  lastResumeAt = value;
+  lastResumeAt.current = value;
 }

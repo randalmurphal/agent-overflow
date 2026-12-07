@@ -9,7 +9,6 @@ describe('watchReaderScrollInput', () => {
   afterEach(() => {
     stop();
     document.body.innerHTML = '';
-    setScrollIntentPlatformForTest(null);
   });
 
   function setup() {

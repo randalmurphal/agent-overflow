@@ -1,4 +1,7 @@
 import { writeCalibratedScrollTop } from './ledger';
+// The test transform finds createStore by an import path ending in
+// utils/store.svelte, so the path names utils/ (src/test/config/testResetsPlugin.ts).
+import { createStore } from '../../utils/store.svelte';
 
 // The engine's actual scroll lattice is not necessarily a CSS or device
 // pixel: browser zoom introduces a third scale. Measure a private scroller,
@@ -70,13 +73,15 @@ interface DocumentGrid {
   computedZoom: string;
   grid: ScrollGrid | null;
 }
-const documents = new WeakMap<Document, DocumentGrid>();
+const store = createStore();
+// Each document's grid, with its resize listeners on the store's lifetime.
+const documents = store.value(() => new WeakMap<Document, DocumentGrid>());
 
 /** One cached measurement per document/scale, with no per-frame DOM geometry reads. */
 export function documentScrollGrid(doc: Document): ScrollGrid {
   const win = doc.defaultView;
   if (!win) throw new Error('Scroll grid requires a document with a window');
-  let state = documents.get(doc);
+  let state = documents.current.get(doc);
   if (!state) {
     state = {
       dirty: true,
@@ -86,11 +91,11 @@ export function documentScrollGrid(doc: Document): ScrollGrid {
       computedZoom: '',
       grid: null,
     };
-    documents.set(doc, state);
+    documents.current.set(doc, state);
     const ownedState = state;
     const markDirty = () => { ownedState.dirty = true; };
-    win.addEventListener('resize', markDirty, { passive: true });
-    win.visualViewport?.addEventListener('resize', markDirty, { passive: true });
+    store.lifetime.listen(win, 'resize', markDirty, { passive: true });
+    store.lifetime.listen(win.visualViewport, 'resize', markDirty, { passive: true });
   }
   const ratio = win.devicePixelRatio;
   const visualScale = win.visualViewport?.scale ?? 1;
