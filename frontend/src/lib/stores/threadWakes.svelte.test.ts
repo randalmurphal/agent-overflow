@@ -544,3 +544,30 @@ describe('thread wakes store', () => {
     });
   });
 });
+
+// The two tests below run in order: the first leaves a tray's read out, the
+// second answers it after the between-test reset released the tray.
+describe('thread wakes across the reset after a test', () => {
+  let answer: (wakes: ThreadWakes) => void = () => {};
+
+  it('leaves a tray read out', async () => {
+    replaceAllThreads([thread('plain')]);
+    vi.useFakeTimers();
+    try {
+      const read = setBindingMock('ListThreadWakes', () => new Promise<ThreadWakes>((resolve) => { answer = resolve; }));
+      retainThreadWakes('plain');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops that read\'s answer', async () => {
+    answer({ rows: [row('l1')], moreReminders: 0 });
+    await flush();
+    expect(getAgentWakeRows('plain')).toEqual([]);
+    expect(getThreadWakeListing('plain')).toBeNull();
+    expect(threadWakesRetentionForTest()).toEqual({ outstanding: 0, loopsAt: 0, remindersAt: 0, trayReads: 0 });
+  });
+});

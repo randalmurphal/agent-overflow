@@ -46,6 +46,7 @@ import { threadBackend } from '../transport/entityIndex';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import type { BackendKey } from '../transport/backendKey';
 import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
 import { getThreadById } from './threads.svelte';
 import { onStandingAgentEnded } from './standingAgentEnded';
 
@@ -76,24 +77,31 @@ export interface ThreadWakeListing {
 
 const NO_ROWS: readonly ThreadWakeRow[] = Object.freeze([]);
 
-const loops = new SvelteMap<string, LoopEntry>();
-const reminders = new SvelteMap<string, ReminderEntry>();
+const store = createStore();
+
+const loops = store.collection(new SvelteMap<string, LoopEntry>());
+const reminders = store.collection(new SvelteMap<string, ReminderEntry>());
 /**
  * Standing agents whose loops the sidebar holds, read or listed, with or
  * without live rows, and those whose own read is out. Plain sets: a row's
  * mount effect consults them, and a reactive read there would rerun every
  * mounted row's effect on any thread's change.
  */
-const agents = new Set<string>();
+const agents = store.collection(new Set<string>());
 /** Each thread's read in flight, by a ticket only that read holds, naming the computer it asked. */
-const pending = new Map<string, { backend: BackendKey }>();
+const pending = store.collection(new Map<string, { backend: BackendKey }>());
 
 interface Retention {
   count: number;
   refresh: RefreshScheduler;
 }
 /** Threads a tray shows, with the scheduler of their reads. */
-const retained = new Map<string, Retention>();
+const retained = store.collection(new Map<string, Retention>());
+// Stopped before the reset clears `retained`, so no read of a released
+// tray lands after it.
+store.onReset(() => {
+  for (const retention of retained.values()) retention.refresh.dispose();
+});
 
 /**
  * The frames that landed while a read was out, latest per row, replayed
@@ -107,19 +115,25 @@ interface FrameLog {
   covers: (threadId: string, backend: string) => boolean;
   changes: Map<string, { change: ThreadWakeChange; backend: string }>;
 }
-const reads = new Set<FrameLog>();
+const reads = store.collection(new Set<FrameLog>());
 
-let sequence = 0;
+// Counts on across resets, so a read still out from before one never shares
+// a sequence with a read after it.
+function tokenMint(): () => number {
+  let last = 0;
+  return () => (last += 1);
+}
+const nextRead = tokenMint();
 /** The start sequences of the reads still out. */
-const outstanding = new Set<number>();
+const outstanding = store.collection(new Set<number>());
 /** The start sequence of the newest read that wrote each thread's loops, and its reminders, while an older read is out. */
-const loopsAt = new Map<string, number>();
-const remindersAt = new Map<string, number>();
+const loopsAt = store.collection(new Map<string, number>());
+const remindersAt = store.collection(new Map<string, number>());
 /** Each tray's read in flight, by thread. */
-const trayReads = new Set<string>();
+const trayReads = store.collection(new Set<string>());
 
 function beginRead(): number {
-  const seq = ++sequence;
+  const seq = nextRead();
   outstanding.add(seq);
   return seq;
 }
@@ -255,7 +269,7 @@ function applyListing(threadId: string, backend: BackendKey, wakes: ThreadWakes 
 }
 
 /** Each computer's bulk read in flight, by a ticket only that read holds. */
-const bulkReads = new Map<BackendKey, object>();
+const bulkReads = store.collection(new Map<BackendKey, object>());
 
 /**
  * Boot-time / resync wholesale load: every attached computer, or `only`.
@@ -554,21 +568,4 @@ onBackendDetached(({ threadIds }) => {
 /** Test helper: what the read ordering retains, by kind. */
 export function threadWakesRetentionForTest(): { outstanding: number; loopsAt: number; remindersAt: number; trayReads: number } {
   return { outstanding: outstanding.size, loopsAt: loopsAt.size, remindersAt: remindersAt.size, trayReads: trayReads.size };
-}
-
-/** Test helper. */
-export function resetThreadWakesForTest(): void {
-  for (const retention of retained.values()) retention.refresh.dispose();
-  retained.clear();
-  reads.clear();
-  bulkReads.clear();
-  outstanding.clear();
-  loopsAt.clear();
-  remindersAt.clear();
-  trayReads.clear();
-  sequence = 0;
-  loops.clear();
-  reminders.clear();
-  agents.clear();
-  pending.clear();
 }
