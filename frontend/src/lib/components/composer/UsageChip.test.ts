@@ -6,7 +6,7 @@ import { applyUsageEvent } from '../../stores/eventsProvider';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { resetBindingMocks, setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { UsageBucket } from '../../stores/bindings';
-import { bumpUsageRefresh, resetUsageRefreshForTest } from '../../stores/usageRefresh.svelte';
+import { bumpUsageRefresh } from '../../stores/usageRefresh.svelte';
 
 function lifetimeBucket(overrides: Partial<UsageBucket> = {}): UsageBucket {
   return new UsageBucket({
@@ -258,7 +258,6 @@ it('preserves known totals and displays a failed refresh', async () => {
 
 it('labels a Codex thread estimate in the popover', async () => {
   resetBindingMocks();
-  resetUsageRefreshForTest();
   const pane = await buildPane(makeThread());
   setBindingMock('GetUsageStats', async (query: unknown) => (query as { groupBy?: string }).groupBy === 'model'
     ? [modelBucket()]
