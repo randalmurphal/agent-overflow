@@ -98,6 +98,8 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   step('src/lib/stores/diffReviewComments.svelte.ts', 'resetDiffReviewCommentsForTest'),
   // Unmount before any store resets, so no component reacts to them.
   step('@testing-library/svelte/src/pure.js', 'cleanup'),
+  // A test store's cleanups may call the binding mocks.
+  step('src/test/helpers/testStore.ts', 'resetTestStores'),
   step('src/test/helpers/buildVariant.ts', 'resetBuildVariantPage'),
   // Clear every pane the test created, as closing it does: a pane's replica
   // write-back fires 2s after its sync, into the next test's replica.
