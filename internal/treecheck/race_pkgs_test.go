@@ -67,9 +67,11 @@ func racePkgsCoverageCheck() goFileCheck {
 }
 
 // racePkgPatterns reads the package patterns of the `RACE_PKGS ?= ...` line.
+// Make ends the value at a `#` comment.
 func racePkgPatterns(makefile string) ([]string, error) {
 	for line := range strings.Lines(makefile) {
 		if value, ok := strings.CutPrefix(line, "RACE_PKGS ?= "); ok {
+			value, _, _ = strings.Cut(value, "#")
 			return strings.Fields(value), nil
 		}
 	}
@@ -94,7 +96,7 @@ func racePkgsCover(patterns []string, dir string) bool {
 
 func TestRacePkgsCover(t *testing.T) {
 	t.Parallel()
-	patterns, err := racePkgPatterns("X ?= y\nRACE_PKGS ?= ./internal/provider/... ./internal/workgroup .\n")
+	patterns, err := racePkgPatterns("X ?= y\nRACE_PKGS ?= ./internal/provider/... ./internal/workgroup . # ./internal/app\n")
 	if err != nil {
 		t.Fatal(err)
 	}
