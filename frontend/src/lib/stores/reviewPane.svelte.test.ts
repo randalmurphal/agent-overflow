@@ -10,9 +10,9 @@ import {
 } from './diffReviewComments.svelte';
 import { projectTurnStarted } from './threadStatuses.svelte';
 import { CI_SECTION_INLINE_MAX_BYTES } from './ciSubject.svelte';
+import { RELOCATION_BUDGET_ROWS } from '../utils/editorPlacement';
 import { peekCIAction } from './ciActions.svelte';
 import {
-  __resetReviewPaneStateForTest,
   __setRelocationBudgetForTest,
   disposeReviewStateForPane,
   openReviewCompanion,
@@ -711,6 +711,26 @@ function installLogFollows(lines: number, seq = 5) {
 async function flushPane(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await tick();
 }
+
+// The tests run in order: the second reads what the reset after the first did.
+describe('reviewPane store — between tests', () => {
+  const unsubscribed: string[] = [];
+
+  it('a test leaves a companion state subscribed to its PR', async () => {
+    installPRMocks();
+    setBindingMock('UnsubscribePRUpdates', async (id: string) => {
+      unsubscribed.push(id);
+    });
+    const state = reviewStateForPane('pane-1', prSubject());
+    await waitLoaded(state);
+    await state.setScope('pr');
+    expect(unsubscribed).toEqual([]);
+  });
+
+  it('the reset disposed it while that test\'s binding mocks were installed', () => {
+    expect(unsubscribed).toEqual(['sub-1']);
+  });
+});
 
 describe('reviewPane store — PR scope', () => {
   it('enter subscribes and loads the PR diff; leaving unsubscribes exactly once', async () => {
@@ -5408,70 +5428,58 @@ describe('reviewPane store — open new-comment editors', () => {
         ['same', HEAD_A, null], ['moved', moved, null], ['file left', other, null], ['empty', '', null],
         ['file left, budget spent', other, 1], ['moved, budget spent', `${moved}\n${other}`, 1],
       ] as const) {
-        __resetReviewPaneStateForTest();
-        const restore = budget === null ? () => {} : __setRelocationBudgetForTest(budget);
-        try {
-          const { state, id } = await editorThen(next);
-          const built = buildReviewRows({ files: state.files, viewMode: 'stacked', collapsedPaths: new Set(), drafts: [], openEditors: state.openEditors });
-          expect(built.rowKeys.filter((key) => key === `d:${id}`), label).toHaveLength(1);
-          const editor = state.openEditors[0]!;
-          expect(editor.state === 'gone', label).toBe(!state.files.some((file) => file.path === editor.filePath));
-        } finally {
-          restore();
-        }
+        __setRelocationBudgetForTest(budget ?? RELOCATION_BUDGET_ROWS);
+        const { state, id } = await editorThen(next);
+        const built = buildReviewRows({ files: state.files, viewMode: 'stacked', collapsedPaths: new Set(), drafts: [], openEditors: state.openEditors });
+        expect(built.rowKeys.filter((key) => key === `d:${id}`), label).toHaveLength(1);
+        const editor = state.openEditors[0]!;
+        expect(editor.state === 'gone', label).toBe(!state.files.some((file) => file.path === editor.filePath));
+        disposeReviewStateForPane('pane-1', state);
       }
     });
 
     it('detaches an editor whose line is longer than the byte allowance and still shows the diff', async () => {
-      const restore = __setRelocationBudgetForTest(1_000_000, 100_000);
-      try {
-        const long = `b${'x'.repeat(200_000)}`;
-        const patch = ['diff --git a/src/app.ts b/src/app.ts', 'new file mode 100644', 'index 0000000..1111111', '--- /dev/null', '+++ b/src/app.ts', '@@ -0,0 +1,3 @@', '+a', `+${long}`, '+c'].join('\n');
-        const { state } = await workspaceWith(() => patch);
-        const id = state.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 2, selectedText: long })!;
-        await state.reload();
-        await waitLoaded(state);
-        expect(state.files.map((file) => file.path)).toEqual(['src/app.ts']);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
-        expect(state.error).toBeNull();
-      } finally {
-        restore();
-      }
+      __setRelocationBudgetForTest(1_000_000, 100_000);
+      const long = `b${'x'.repeat(200_000)}`;
+      const patch = ['diff --git a/src/app.ts b/src/app.ts', 'new file mode 100644', 'index 0000000..1111111', '--- /dev/null', '+++ b/src/app.ts', '@@ -0,0 +1,3 @@', '+a', `+${long}`, '+c'].join('\n');
+      const { state } = await workspaceWith(() => patch);
+      const id = state.openDraftEditor({ filePath: 'src/app.ts', side: 'new', newLine: 2, selectedText: long })!;
+      await state.reload();
+      await waitLoaded(state);
+      expect(state.files.map((file) => file.path)).toEqual(['src/app.ts']);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
+      expect(state.error).toBeNull();
     });
 
     it('detaches an editor in a file longer than the row allowance, sizing nothing by that file, and still shows the diff', async () => {
-      const restore = __setRelocationBudgetForTest(1_000);
+      __setRelocationBudgetForTest(1_000);
       const rows = 5_000;
       const big = ['diff --git a/src/app.ts b/src/app.ts', 'index aaaaaaa..eeeeeee 100644', '--- a/src/app.ts', '+++ b/src/app.ts', `@@ -1,2 +1,${rows} @@`, ...Array.from({ length: rows }, (_, index) => `+line ${index}`)].join('\n');
       // Every row-table length the relocation could ask for; the parser
       // grows its own arrays by powers of two.
       const lengths: number[] = [];
-      try {
-        let patch = HEAD_A;
-        const { state } = await workspaceWith(() => patch);
-        const id = state.openDraftEditor(report)!;
-        patch = big;
-        for (const name of ['Uint8Array', 'Int32Array'] as const) {
-          vi.stubGlobal(name, new Proxy(globalThis[name], {
-            construct(target, args, newTarget) {
-              if (typeof args[0] === 'number') lengths.push(args[0]);
-              return Reflect.construct(target, args, newTarget) as object;
-            },
-          }));
-        }
-        try {
-          await state.reload();
-          await waitLoaded(state);
-        } finally {
-          vi.unstubAllGlobals();
-        }
-        expect(state.files.map((file) => file.body.lineCount)).toEqual([rows + 5]);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
-        expect(state.error).toBeNull();
-        expect(lengths).not.toContain(rows + 5);
-      } finally {
-        restore();
+      let patch = HEAD_A;
+      const { state } = await workspaceWith(() => patch);
+      const id = state.openDraftEditor(report)!;
+      patch = big;
+      for (const name of ['Uint8Array', 'Int32Array'] as const) {
+        vi.stubGlobal(name, new Proxy(globalThis[name], {
+          construct(target, args, newTarget) {
+            if (typeof args[0] === 'number') lengths.push(args[0]);
+            return Reflect.construct(target, args, newTarget) as object;
+          },
+        }));
       }
+      try {
+        await state.reload();
+        await waitLoaded(state);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(state.files.map((file) => file.body.lineCount)).toEqual([rows + 5]);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', state: 'detached', anchor: null }]);
+      expect(state.error).toBeNull();
+      expect(lengths).not.toContain(rows + 5);
     });
 
     // A tripwire: JS cannot see whether a string is a slice holding its
@@ -5489,16 +5497,19 @@ describe('reviewPane store — open new-comment editors', () => {
     });
 
     it('detaches what the relocation budget does not reach and still shows the diff', async () => {
-      const restore = __setRelocationBudgetForTest(1);
-      try {
-        const other = changed('1111111..2222222', '@@ -1,1 +1,1 @@', ['-x', '+y'], 'src/other.ts');
-        const { state, id } = await editorThen(`${HEAD_A}\n${other}`);
-        expect(state.files.map((file) => file.path)).toEqual(['src/app.ts', 'src/other.ts']);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'detached', anchor: null }]);
-        expect(state.error).toBeNull();
-      } finally {
-        restore();
-      }
+      __setRelocationBudgetForTest(1);
+      const other = changed('1111111..2222222', '@@ -1,1 +1,1 @@', ['-x', '+y'], 'src/other.ts');
+      const { state, id } = await editorThen(`${HEAD_A}\n${other}`);
+      expect(state.files.map((file) => file.path)).toEqual(['src/app.ts', 'src/other.ts']);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'detached', anchor: null }]);
+      expect(state.error).toBeNull();
+    });
+
+    // Runs after the test above: the reset between them restored the budget.
+    it('relocates with the full budget again in the next test', async () => {
+      const other = changed('1111111..2222222', '@@ -1,1 +1,1 @@', ['-x', '+y'], 'src/other.ts');
+      const { state, id } = await editorThen(`${HEAD_A}\n${other}`);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/app.ts', side: 'new', state: 'placed' }]);
     });
   });
 
@@ -5618,7 +5629,7 @@ describe('reviewPane store — open new-comment editors', () => {
       await waitLoaded(first.state);
       expect(first.state.openEditors[0]).toMatchObject({ id: first.id, state: 'placed', anchor: report });
 
-      __resetReviewPaneStateForTest();
+      disposeReviewStateForPane('pane-1', first.state);
       const second = await detachedAfter(`${MOVED}\n${OTHER}`);
       second.state.useSuggestedLine(second.id, second.state.openEditors[0]!);
       second.setPatch(`${HEAD}\n${OTHER}`);
@@ -5809,15 +5820,11 @@ describe('reviewPane store — open new-comment editors', () => {
     });
 
     it('publishes the diff with the relocation budget spent and every renamed file\'s text evicted', async () => {
-      const restore = __setRelocationBudgetForTest(1, 1);
-      try {
-        const { state, id, reread, count } = await renamedWithEvictedText(40);
-        expect(state.files).toHaveLength(count + 1);
-        expect(state.openEditors).toMatchObject([{ id, filePath: 'src/moved.ts', state: 'detached', anchor: null }]);
-        expect(reread).toEqual([]);
-      } finally {
-        restore();
-      }
+      __setRelocationBudgetForTest(1, 1);
+      const { state, id, reread, count } = await renamedWithEvictedText(40);
+      expect(state.files).toHaveLength(count + 1);
+      expect(state.openEditors).toMatchObject([{ id, filePath: 'src/moved.ts', state: 'detached', anchor: null }]);
+      expect(reread).toEqual([]);
     });
   });
 

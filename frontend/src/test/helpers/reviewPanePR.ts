@@ -7,7 +7,6 @@ import { fireEvent, render, waitFor, type RenderResult } from '@testing-library/
 import { expect } from 'vitest';
 import ReviewPane from '../../lib/components/review/ReviewPane.svelte';
 import { makeStubPanelContext } from './panelContext';
-import { __resetReviewPaneStateForTest } from '../../lib/stores/reviewPane.svelte';
 import { resetDiffReviewCommentsForTest } from '../../lib/stores/diffReviewComments.svelte';
 import { resetAppStorageForTest } from '../../lib/stores/appStorage';
 import { resetToastsForTest } from '../../lib/stores/toast.svelte';
@@ -73,7 +72,6 @@ function patch(): string {
 /** Resets every store the pane touches and installs the diff mocks. */
 export function resetReviewPanePR(): void {
   resetAppStorageForTest();
-  __resetReviewPaneStateForTest();
   resetDiffReviewCommentsForTest();
   resetPanesForTest();
   resetToastsForTest();

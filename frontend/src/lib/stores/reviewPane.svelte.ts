@@ -128,6 +128,7 @@ import type {
   Thread,
 } from '../types/models';
 import { randomId } from '../utils/randomId';
+import { createStore } from '../utils/store.svelte';
 import {
   HIGHLIGHT_MAX_PATCH_CHARS,
   PaintedSpans,
@@ -675,7 +676,16 @@ function codeFence(text: string): string {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-const statesBySourcePane = new Map<string, ReviewPaneState>();
+const store = createStore();
+// Each companion pane's review state. A reset disposes every live state
+// (backend diff handles, PR subscriptions); the map is emptied first so a
+// state's dispose finds no sibling sharing its row and evicts its spans.
+const statesBySourcePane = store.collection(new Map<string, ReviewPaneState>());
+store.onReset(() => {
+  const live = [...statesBySourcePane.values()];
+  statesBySourcePane.clear();
+  for (const state of live) state.dispose();
+});
 // The PR a pane in pr scope holds after the forge stops listing it, by
 // thread row. A merge from the companion pane moves the thread to Base
 // (the worktree cleanup), which replaces this state with one for the new
@@ -684,15 +694,15 @@ const statesBySourcePane = new Map<string, ReviewPaneState>();
 // until closed (docs/specs/pull-requests.md#actions). It goes when the
 // pane leaves pr scope, the review companion closes for good, or the
 // thread is removed.
-const heldPRByRow = new Map<string, PRRef>();
+const heldPRByRow = store.collection(new Map<string, PRRef>());
 // Registered on the first state, not at module load: this module sits in
 // an import cycle with the companion and thread stores, so at load one of
 // them can still be initializing.
-let heldPRObserversInstalled = false;
+const heldPRObserversInstalled = store.value(() => false);
 function installHeldPRObservers(): void {
-  if (heldPRObserversInstalled) return;
-  heldPRObserversInstalled = true;
-  addCompanionClosedObserver((sourcePaneId, kind, threadId) => {
+  if (heldPRObserversInstalled.current) return;
+  heldPRObserversInstalled.current = true;
+  store.lifetime.add(addCompanionClosedObserver((sourcePaneId, kind, threadId) => {
     if (kind !== 'review') return;
     const state = statesBySourcePane.get(sourcePaneId);
     const row = threadId ?? state?.rowId;
@@ -701,12 +711,12 @@ function installHeldPRObservers(): void {
     // mounts: dispose the pre-registered state immediately so PR polls and
     // buffers cannot leak.
     if (state) disposeReviewStateForPane(sourcePaneId, state);
-  });
+  }));
   // A deleted or archived thread takes its hidden companions with it
   // (companionStash), with no live companion left to close.
-  addThreadRemovedObserver((threadId) => {
+  store.lifetime.add(addThreadRemovedObserver((threadId) => {
     heldPRByRow.delete(threadId);
-  });
+  }));
 }
 
 // Stable identity for "this pane is on no PR": ReviewDiffBody re-anchors
@@ -862,13 +872,10 @@ function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
-/** Relocation's allowance; tests narrow it. */
-const relocationBudget = { rows: RELOCATION_BUDGET_ROWS, bytes: RELOCATION_BUDGET_BYTES };
-export function __setRelocationBudgetForTest(rows: number, bytes = RELOCATION_BUDGET_BYTES): () => void {
-  const before = { ...relocationBudget };
-  relocationBudget.rows = rows;
-  relocationBudget.bytes = bytes;
-  return () => Object.assign(relocationBudget, before);
+/** Relocation's allowance; tests narrow it until the next reset. */
+const relocationBudget = store.value(() => ({ rows: RELOCATION_BUDGET_ROWS, bytes: RELOCATION_BUDGET_BYTES }));
+export function __setRelocationBudgetForTest(rows: number, bytes = RELOCATION_BUDGET_BYTES): void {
+  relocationBudget.current = { rows, bytes };
 }
 
 // The backend's SubmitPRReview posts named drafts and marks them itself
@@ -2717,7 +2724,7 @@ export function createReviewPaneState(
       });
     }
     try {
-      return await relocateEditors(targets, next, new RelocationBudget(relocationBudget.rows, relocationBudget.bytes), () => seq !== loadSeq || disposed);
+      return await relocateEditors(targets, next, new RelocationBudget(relocationBudget.current.rows, relocationBudget.current.bytes), () => seq !== loadSeq || disposed);
     } catch (err) {
       if (err instanceof RelocationCancelled) return null;
       if (!(err instanceof PatchTextLost)) reportFrontendDiagnostic('review diff: open comment editors could not be placed', String(err));
@@ -4061,12 +4068,6 @@ function userFacingError(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
   return 'Review diff failed.';
-}
-
-export function __resetReviewPaneStateForTest(): void {
-  for (const state of statesBySourcePane.values()) state.dispose();
-  statesBySourcePane.clear();
-  heldPRByRow.clear();
 }
 
 export type { CommentAnchor };
