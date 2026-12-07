@@ -88,6 +88,20 @@ function callsCreateStore(init: Node | null | undefined, factories: Set<string>,
   return object.type === 'Identifier' && namespaces.has(object.name as string) && property.name === 'createStore';
 }
 
+// Nodes whose bodies run later than module load.
+const DEFERRED = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassBody']);
+
+/** The nodes of `node` that run at module load and satisfy `match`. */
+function atModuleLoad(node: unknown, match: (node: Node) => boolean, out: Node[] = []): Node[] {
+  if (Array.isArray(node)) {
+    for (const child of node) atModuleLoad(child, match, out);
+  } else if (node !== null && typeof node === 'object' && typeof (node as Node).type === 'string' && !DEFERRED.has((node as Node).type)) {
+    if (match(node as Node)) out.push(node as Node);
+    for (const value of Object.values(node)) if (value !== null && typeof value === 'object') atModuleLoad(value, match, out);
+  }
+  return out;
+}
+
 export type CalledByName = {
   /** What runs after every test, by registered name: stores first. */
   auto: string[];
@@ -124,6 +138,7 @@ export function calledByName(key: string, code: string): CalledByName {
   const factories = new Set<string>();
   const namespaces = new Set<string>();
   const storeBindings: string[] = [];
+  const storeInits = new Set<Node>();
   for (const statement of program.body) {
     if (statement.type === 'ImportDeclaration') {
       const fromStore = STORE_MODULE.test((statement.source as Node).value as string);
@@ -152,8 +167,15 @@ export function calledByName(key: string, code: string): CalledByName {
         if (id.type !== 'Identifier') continue;
         declared.set(id.name as string, declarator.init as Node);
         if (isExported) exported.set(id.name as string, id.name as string);
-        if (declaration.kind === 'const' && callsCreateStore(declarator.init as Node, factories, namespaces)) storeBindings.push(id.name as string);
+        if (declaration.kind === 'const' && callsCreateStore(declarator.init as Node, factories, namespaces)) {
+          storeBindings.push(id.name as string);
+          storeInits.add(declarator.init as Node);
+        }
       }
+    } else if (statement.type === 'ExportDefaultDeclaration') {
+      const value = statement.declaration as Node;
+      const name = value.type === 'Identifier' ? value.name : (value.id as Node | null | undefined)?.name;
+      if (typeof name === 'string') exportedLocals.add(name);
     }
     if (statement.type === 'ExportNamedDeclaration' && statement.source == null) {
       for (const specifier of statement.specifiers as Node[]) {
@@ -162,6 +184,12 @@ export function calledByName(key: string, code: string): CalledByName {
         exported.set((name.name ?? name.value) as string, local.name as string);
         exportedLocals.add(local.name as string);
       }
+    }
+  }
+  if (factories.size > 0 || namespaces.size > 0) {
+    const unbound = atModuleLoad(program.body, (node) => callsCreateStore(node, factories, namespaces) && !storeInits.has(node));
+    if (unbound.length > 0) {
+      throw new Error(`${key} calls createStore() at module load other than as \`const store = createStore()\`; bind the store alone that way (passing \`store\` on to a factory) so the test transform resets it between tests`);
     }
   }
   for (const name of named ?? []) {
@@ -176,6 +204,9 @@ export function calledByName(key: string, code: string): CalledByName {
     .filter((name) => !stores.has(name))
     .map((name) => [name, exported.get(name)!]));
   const owners = stores.size === 0 ? [] : [...exportedLocals].filter((name) => !imported.has(name));
+  if (stores.size > 0 && owners.length === 0) {
+    throw new Error(`${key} has a createStore() binding but exports no binding of its own; its exports keep the store registered, so export a named function, class or value`);
+  }
   return { auto, passed, stores, owners };
 }
 

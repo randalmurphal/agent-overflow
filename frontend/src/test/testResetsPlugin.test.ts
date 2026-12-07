@@ -129,6 +129,39 @@ describe('store registration', () => {
     expect(calledByName(STORE, 'function createStore() {}\nconst store = createStore();')).toEqual(plain);
   });
 
+  it('refuses a store made at module load other than as a bound const', () => {
+    const imports = "import { createStore } from '../utils/store.svelte';\nimport * as stores from '../utils/store.svelte';\n";
+    for (const body of [
+      'export const { getTicks } = createClock(createStore());',
+      'const clock = createClock(stores.createStore());\nexport function read() {}',
+      'let store = createStore();\nexport function read() {}',
+      'const holder = { store: createStore() };\nexport function read() {}',
+      'export default createStore();',
+      'const store = createStore();\nconst other = createStore().state(() => 0);\nexport function read() {}',
+    ]) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(
+        `${STORE} calls createStore() at module load other than as \`const store = createStore()\``,
+      );
+    }
+    // A call in a function body, a method or a class runs later, not at load.
+    expect(() => calledByName(STORE, imports + [
+      'export function make() { return createStore(); }',
+      'export const later = () => createClock(createStore());',
+      'export class Holder { store = createStore(); }',
+    ].join('\n'))).not.toThrow();
+  });
+
+  it('counts a default export as an owner, and refuses a store module that exports nothing of its own', () => {
+    const imports = "import { createStore } from '../utils/store.svelte';\nimport { helper } from './helper';\nconst store = createStore();\n";
+    expect(calledByName(STORE, imports + 'export default function read() {}').owners).toEqual(['read']);
+    expect(calledByName(STORE, imports + 'function read() {}\nexport default read;').owners).toEqual(['read']);
+    for (const body of ['export default () => 0;', 'export { helper };', '']) {
+      expect(() => calledByName(STORE, imports + body), body).toThrow(
+        `${STORE} has a createStore() binding but exports no binding of its own`,
+      );
+    }
+  });
+
   it('reads the module as the Svelte compiler emits it', async () => {
     const path = '/repo/frontend/src/lib/stores/example.svelte.ts';
     const code = await asTransformed(path, [
