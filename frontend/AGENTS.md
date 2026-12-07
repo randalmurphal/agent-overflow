@@ -110,8 +110,12 @@ surface can show its details and copy a report with the backend log
 
 Wrap new top-level regions in `shared/RenderBoundary.svelte`. Report production
 errors through `reportFrontendDiagnostic`; console-only errors are invisible in
-normal builds. Clipboard failures go through
-`utils/clipboard.ts#reportCopyFailure`. Diagnostic messages stay stable, and
+normal builds. Run a user action whose failure must toast with
+`utils/reportedAction.ts#reportedAction`, background work with
+`backgroundAction`, and drop a rejection its owner already reports with
+`utils/ignoreRejection.ts`; `lib/swallowedFailures.static.test.ts` refuses
+new empty catch clauses and do-nothing rejection handlers. Clipboard failures
+go through `utils/clipboard.ts#reportCopyFailure`. Diagnostic messages stay stable, and
 details must exclude message payloads, copied content, credentials, and RPC
 bodies.
 
