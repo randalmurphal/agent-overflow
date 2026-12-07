@@ -127,9 +127,12 @@ func (c *chunkCoalescer) Close() {
 // closeBlockHeld is CloseBlock for a caller that holds the gate.
 func (c *chunkCoalescer) closeBlockHeld() {
 	turnID := c.turnID()
-	c.flushHeld(turnID)
+	// Report the block closed before emitting its tail: staged steer
+	// promotion reads BlockOpen without the gate and must not see a block
+	// that is only finishing.
 	stop := c.activeBlock
 	c.setActiveBlockLocked("")
+	c.flushHeld(turnID)
 	c.emitStopHeld(stop, turnID)
 }
 

@@ -29,7 +29,8 @@ func TestChunkCoalescerCloseWaitsForInFlightEmit(t *testing.T) {
 			<-release
 		})
 	})
-	go c.Buffer(provider.EventTextDelta, strings.Repeat("x", chunkCoalesceBytes))
+	// Short text arms the coalesce timer, whose flush blocks in the emit.
+	c.Buffer(provider.EventTextDelta, "timer flush")
 	<-entered
 
 	closed := make(chan struct{})
@@ -62,6 +63,10 @@ func TestChunkCoalescerRefusesTextAfterClose(t *testing.T) {
 	})
 	c.Buffer(provider.EventTextDelta, "before")
 	c.Close()
+	// The timer may legally have flushed "before" ahead of Close.
+	mu.Lock()
+	events = nil
+	mu.Unlock()
 	c.Buffer(provider.EventTextDelta, "after")
 	c.Flush()
 	c.CloseBlock()
@@ -140,5 +145,25 @@ func TestACPContentBlockStopSeparatesConsecutiveModelTurns(t *testing.T) {
 	want := []string{"thinking", "text", "thinking", "text"}
 	if strings.Join(stops, ",") != strings.Join(want, ",") {
 		t.Fatalf("EventContentBlockStop sequence = %v, want %v", stops, want)
+	}
+}
+
+// The block reads as closed before its final text is emitted, so staged
+// steer promotion running alongside the emit is not held back by a block
+// that is only finishing.
+func TestChunkCoalescerReportsBlockClosedBeforeFinalFlush(t *testing.T) {
+	t.Parallel()
+	var c *chunkCoalescer
+	var openDuringFlush []bool
+	c = newTestCoalescer(func(e provider.ProviderEvent) {
+		if e.Kind == provider.EventTextDelta {
+			openDuringFlush = append(openDuringFlush, c.BlockOpen())
+		}
+	})
+	c.Buffer(provider.EventTextDelta, "tail")
+	c.CloseBlock()
+	c.Close()
+	if len(openDuringFlush) != 1 || openDuringFlush[0] {
+		t.Fatalf("BlockOpen during the closing flush = %v, want [false]", openDuringFlush)
 	}
 }
