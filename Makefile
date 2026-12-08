@@ -291,6 +291,12 @@ GO_FILE_SET := {{.ImportPath}} {{.GoFiles}} {{.CgoFiles}} {{.CFiles}} {{.CXXFile
 # and prints each package whose line is not in both.
 GO_FILE_SETS_DIFFER := sort | uniq -u | cut -d' ' -f1 | sort -u
 GO_TEST_MAINS := {{if eq .Name "main"}}{{.ImportPath}}{{range .Deps}}|{{.}}{{end}}{{"\n"}}{{end}}
+# GO_NOREMOTE_SAME are packages whose test binaries must not change under
+# the tag: the store and the triage router link no remote-access variant.
+# The run fails naming the package and the dependency that pulled one in.
+# The changed packages reach awk through its environment, since some awks
+# refuse a newline in a -v value.
+GO_NOREMOTE_SAME := agent-overflow/internal/store agent-overflow/internal/triage
 go-test-noremote:
 	@set -e; \
 	case ' $(GO_TEST_FLAGS) ' in *' -tags'*|*' --tags'*) echo "ERROR: go-test-noremote sets the tags itself and cannot add others (GO_TEST_FLAGS=$(GO_TEST_FLAGS))"; exit 2;; esac; \
@@ -299,14 +305,18 @@ go-test-noremote:
 	tagged=$$(go list -tags noremote -f '$(GO_FILE_SET)' $(GO_PACKAGE_ROOTS)); \
 	mains=$$(go list -tags noremote -test -f '$(GO_TEST_MAINS)' $(GO_PACKAGE_ROOTS)); \
 	differ=$$(printf '%s\n%s\n' "$$plain" "$$tagged" | $(GO_FILE_SETS_DIFFER)); \
-	packages=$$(printf '%s\n' "$$mains" | awk -F'|' -v differ="$$differ" ' \
-		BEGIN { n = split(differ, list, "\n"); for (i = 1; i <= n; i++) changed[list[i]] = 1 } \
+	packages=$$(printf '%s\n' "$$mains" | differ="$$differ" awk -F'|' -v same='$(GO_NOREMOTE_SAME)' ' \
+		BEGIN { n = split(ENVIRON["differ"], list, "\n"); for (i = 1; i <= n; i++) changed[list[i]] = 1; \
+			n = split(same, list, " "); for (i = 1; i <= n; i++) excluded[list[i]] = 1 } \
 		$$1 ~ /^agent-overflow(\/.*)?\.test$$/ { \
-			pkg = substr($$1, 1, length($$1) - 5); hit = (pkg in changed); \
-			for (i = 2; i <= NF && !hit; i++) { dep = $$i; sub(/ \[.*$$/, "", dep); hit = (dep in changed) } \
-			if (hit) print pkg }' | sort -u); \
+			pkg = substr($$1, 1, length($$1) - 5); why = (pkg in changed) ? pkg : ""; \
+			for (i = 2; i <= NF && why == ""; i++) { dep = $$i; sub(/ \[.*$$/, "", dep); if (dep in changed) why = dep } \
+			if (why == "") next; \
+			if (pkg in excluded) { print "ERROR: " pkg " is in GO_NOREMOTE_SAME, but its test binary links " why ", whose files differ under -tags noremote" > "/dev/stderr"; failed = 1 } \
+			print pkg } \
+		END { if (failed) exit 1 }'); \
 	if [ -z "$$packages" ]; then echo "ERROR: no test binary changes under -tags noremote"; exit 1; fi; \
-	echo "go-test-noremote: $$(echo "$$packages" | wc -l) packages:" $$packages; \
+	echo "go-test-noremote: $$(echo "$$packages" | wc -l | tr -d ' ') packages:" $$packages; \
 	$(MAKE) go-test GO_TEST_PKGS="$$(echo $$packages)" GO_TEST_TAGS=noremote
 
 # Static checks. Each is one CI job (.github/workflows/ci.yml) and runs the
