@@ -66,7 +66,7 @@ export async function expectRunningThenParked(harness: HarnessApp, page: Page, r
   const row = thread.getByTestId('workflow-run-tray-row');
   await expect(row).toHaveAttribute('data-item-id', runId);
   await expect(row).toHaveAttribute('data-run-state', 'running');
-  await expect(row).toHaveAccessibleName(`Open ${GOAL} in workflows`);
+  await expect(row).toHaveAccessibleName(`Running: Open ${GOAL} in workflows`);
 
   const parked = waitForWorkflowState(harness, runId, 'needs-human', 'gate');
   await setGlobalPause(harness, false);
@@ -75,6 +75,7 @@ export async function expectRunningThenParked(harness: HarnessApp, page: Page, r
   await expect(toggle).toHaveAccessibleName('Background 1, needs attention');
   await expect(row).toHaveAttribute('data-run-state', 'needs-human');
   await expect(row.getByTestId('workflow-run-tray-row-state')).toHaveText('Review gate');
+  await expect(row).toHaveAccessibleName(`Review gate: Open ${GOAL} in workflows`);
   await expect(thread.getByTestId('activity-rail-background-running-label')).toHaveText('1 needs attention');
 }
 

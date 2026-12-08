@@ -7,7 +7,7 @@
   import type { WorkItem } from '../../types/workflow';
   import { workflowAge, workflowMetaLine } from '../../stores/workflowData';
   import { getWorkflowLivePhase } from '../../stores/workflowRuns.svelte';
-  import { openWorkflowRunDetail } from '../../stores/workflowsOverlay.svelte';
+  import { openWorkflowRunBeside } from '../../stores/workflowsOverlay.svelte';
   import { workflowRunSignal } from '../../utils/workflowRunSignal';
   import Icon from '../primitives/Icon.svelte';
   import Workflow from '@lucide/svelte/icons/workflow';
@@ -21,6 +21,7 @@
 
   let signal = $derived(workflowRunSignal(run.state, run.reason));
   let title = $derived(run.goal || run.workflowId);
+  let accessibleName = $derived(`${signal.label ? `${signal.label}: ` : ''}Open ${title} in workflows`);
   let live = $derived(run.state === 'running' ? getWorkflowLivePhase(run.id) : undefined);
 
   let meta = $derived.by(() => {
@@ -37,8 +38,8 @@
 <button
   type="button"
   class="ao-tool-row flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-control)] border border-border-subtle bg-transparent px-2 py-1 text-left transition-colors hover:bg-surface-2/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:min-h-9 compact:select-none"
-  onclick={() => openWorkflowRunDetail(run.id, { newPane: true, sweep: false })}
-  aria-label={`Open ${title} in workflows`}
+  onclick={() => openWorkflowRunBeside(run.id)}
+  aria-label={accessibleName}
   data-testid="workflow-run-tray-row"
   data-item-id={run.id}
   data-run-state={run.state}

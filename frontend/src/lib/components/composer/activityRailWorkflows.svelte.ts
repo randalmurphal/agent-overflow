@@ -20,7 +20,6 @@ export interface WorkflowController {
   readonly runningCount: number;
   /** Runs parked on a human (`needs-human`). */
   readonly attentionCount: number;
-  readonly threadId: string | null;
 }
 
 export function createWorkflowController(
@@ -34,13 +33,12 @@ export function createWorkflowController(
   const rows = $derived(boundWorkflowRunsForThread(getWorkflowRuns(), threadId));
   const count = $derived(rows.length);
   const runningCount = $derived(rows.filter((row) => row.state === 'running').length);
-  const attentionCount = $derived(count - runningCount);
+  const attentionCount = $derived(rows.filter((row) => row.state === 'needs-human').length);
 
   return {
     get rows() { return rows; },
     get count() { return count; },
     get runningCount() { return runningCount; },
     get attentionCount() { return attentionCount; },
-    get threadId() { return threadId; },
   };
 }

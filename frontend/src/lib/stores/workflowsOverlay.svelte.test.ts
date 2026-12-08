@@ -12,7 +12,7 @@ import {
   isWorkflowSweepActive,
   isWorkflowsDetailOpen,
   isWorkflowsPaneFocused,
-  openWorkflowRunDetail,
+  openWorkflowRunBeside,
   openWorkflowRunInPane,
   openWorkflowsPane,
   parsePersistedOverlayState,
@@ -114,12 +114,18 @@ describe('workflows navigation', () => {
     createPane('right');
     focusPane('left');
     pushWorkflowRunDetail('run-1', { sweep: true, sweepIndex: 2 });
-    openWorkflowRunDetail('run-3', { newPane: true });
+    openWorkflowRunBeside('run-3');
     expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['left', 'tool-workflows', 'right']);
     expect(isWorkflowsPaneFocused()).toBe(true);
     expect(getWorkflowsOverlayRunId()).toBe('run-3');
     expect(isWorkflowSweepActive()).toBe(false);
     expect(getWorkflowSweepIndex()).toBe(-1);
+  });
+
+  it('ignores an empty run id without opening the pane beside', () => {
+    openWorkflowRunBeside('');
+    expect(isToolOpen('workflows')).toBe(false);
+    expect(getWorkflowsOverlayStack()).toEqual([{ level: 'home' }]);
   });
 
   it('opens a deep link straight into the sweep at that run', () => {

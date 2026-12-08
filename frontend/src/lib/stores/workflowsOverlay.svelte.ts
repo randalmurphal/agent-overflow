@@ -368,24 +368,23 @@ export function consumeWorkflowsOverlayEscape(): WorkflowsEscapeOutcome {
 }
 
 /**
- * Open the workflows pane at one run's detail. `newPane` opens the pane
- * beside the focused one instead of in its place; `sweep` steps on to the
- * next parked run once this one is resolved.
- */
-export function openWorkflowRunDetail(
-  itemId: string,
-  options: { newPane?: boolean; sweep?: boolean; sweepIndex?: number } = {},
-): void {
-  openWorkflowsPane(options.newPane ? { newPane: true } : {});
-  pushWorkflowRunDetail(itemId, { sweep: options.sweep ?? false, sweepIndex: options.sweepIndex ?? -1 });
-}
-
-/**
  * Open the workflows pane at one run's detail, inside the sweep — the
  * OS-notification deep link (§7) and the needs-attention row both land here.
  */
 export function openWorkflowRunInPane(itemId: string, sweepIndex = -1): void {
-  openWorkflowRunDetail(itemId, { sweep: true, sweepIndex });
+  openWorkflowsPane();
+  pushWorkflowRunDetail(itemId, { sweep: true, sweepIndex });
+}
+
+/**
+ * Open the workflows pane at one run's detail beside the focused pane,
+ * outside the sweep: a surface inside a thread (the composer's tray) keeps
+ * its thread, and resolving the run stays on it.
+ */
+export function openWorkflowRunBeside(itemId: string): void {
+  if (!itemId) return;
+  openWorkflowsPane({ newPane: true });
+  pushWorkflowRunDetail(itemId, { sweep: false, sweepIndex: -1 });
 }
 
 /**

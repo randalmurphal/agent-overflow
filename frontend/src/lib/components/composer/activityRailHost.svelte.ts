@@ -88,13 +88,23 @@ export function createActivityRailHost(
   const wakes = createWakeController(getPane);
   const workflows = createWorkflowController(getPane);
   const agents = createAgentController(getPane, () => clock.now);
+  const trayCount = $derived(bg.count + wakes.count + workflows.count);
+  const trayRunningCount = $derived(bg.runningCount + wakes.runningCount + workflows.runningCount);
+  const trayRunningRowCount = $derived(bg.runningCount + wakes.runningRowCount + workflows.runningCount);
+  const tray: ActivityRailTraySummary = {
+    get count() { return trayCount; },
+    get runningCount() { return trayRunningCount; },
+    get runningRowCount() { return trayRunningRowCount; },
+    get attentionCount() { return workflows.attentionCount; },
+  };
+
   // The Agents body's elapsed labels need the clock while it is open, and a
   // settled row's linger needs it until the row leaves.
   const clock = createSharedNowClock(() => {
     const wantsClockForWorking =
       getActiveTurn(getPane().threadId) !== null && !hasInputRequest();
     const wantsClockForBackground =
-      getPane().activityRailBackgroundOpen || bg.hasPendingCompletion;
+      (getPane().activityRailBackgroundOpen && tray.count > 0) || bg.hasPendingCompletion;
     const wantsClockForAgents =
       (getPane().activityRailAgentsOpen && agents.shown > 0) || agents.hasPendingSettled;
     return wantsClockForWorking || wantsClockForBackground || wantsClockForAgents;
@@ -110,16 +120,6 @@ export function createActivityRailHost(
     if (!isCompactLayout() || !threadId) return null;
     return new UsageQuery({ threadId });
   });
-  const trayCount = $derived(bg.count + wakes.count + workflows.count);
-  const trayRunningCount = $derived(bg.runningCount + wakes.runningCount + workflows.runningCount);
-  const trayRunningRowCount = $derived(bg.runningCount + wakes.runningRowCount + workflows.runningCount);
-  const tray: ActivityRailTraySummary = {
-    get count() { return trayCount; },
-    get runningCount() { return trayRunningCount; },
-    get runningRowCount() { return trayRunningRowCount; },
-    get attentionCount() { return workflows.attentionCount; },
-  };
-
   const hasSpend = $derived((usage.buckets?.[0] ?? null) !== null || usage.error !== null);
 
   const railVisible = $derived(

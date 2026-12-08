@@ -43,7 +43,6 @@ describe('workflow controller', () => {
       run('done', { state: 'done' }),
       run('elsewhere', { originThreadId: 'thread-b' }),
     ]);
-    expect(controller.threadId).toBe('thread-a');
     expect(controller.rows.map((row) => row.id)).toEqual(['parked-1', 'running-1']);
     expect(controller.count).toBe(2);
     expect(controller.runningCount).toBe(1);
@@ -76,7 +75,6 @@ describe('workflow controller', () => {
     expect(controller.rows.map((row) => row.id)).toEqual(['a-1']);
     expect(controller.attentionCount).toBe(0);
     pane.hasDraftPlaceholder = true;
-    expect(controller.threadId).toBeNull();
     expect(controller.count).toBe(0);
   });
 

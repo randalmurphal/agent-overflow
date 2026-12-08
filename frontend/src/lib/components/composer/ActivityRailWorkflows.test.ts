@@ -13,6 +13,7 @@ import { getWorkflowsOverlayRunId, isWorkflowSweepActive } from '../../stores/wo
 import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { installToolPanes, isToolOpen, resetToolPanesForTest } from '../../stores/toolPanes.svelte';
 import type { WorkItem } from '../../types/workflow';
+import { __runningElapsedTickerActiveForTest } from '../chat/useRunningElapsed.svelte';
 
 const THREAD = 'thread-wf';
 
@@ -66,7 +67,7 @@ describe('bound workflow runs in the background tray', () => {
     expect(view.getByTestId('activity-rail-background-running-label').textContent?.trim()).toBe('1 running');
     const row = view.getByTestId('workflow-run-tray-row');
     expect(row.dataset.runState).toBe('running');
-    expect(row.getAttribute('aria-label')).toBe('Open goal run-1 in workflows');
+    expect(row.getAttribute('aria-label')).toBe('Running: Open goal run-1 in workflows');
     expect(row.querySelector('[data-testid="workflow-run-tray-row-state"]')?.textContent).toBe('Running');
     expect(row.querySelector('[data-testid="workflow-run-tray-row-meta"]')?.textContent).toBe('phase 2/3 · 5m');
     expect(row.querySelector('[data-testid="workflow-run-tray-row-signal"]')).toBeNull();
@@ -94,6 +95,7 @@ describe('bound workflow runs in the background tray', () => {
     const rows = view.getAllByTestId('workflow-run-tray-row');
     expect(rows.map((row) => row.dataset.itemId)).toEqual(['parked', 'run-1']);
     expect(rows[0].querySelector('[data-testid="workflow-run-tray-row-state"]')?.textContent).toBe('Review gate');
+    expect(rows[0].getAttribute('aria-label')).toBe('Review gate: Open goal parked in workflows');
     expect(rows[0].querySelector('[data-testid="workflow-run-tray-row-signal"]')).not.toBeNull();
     expect(rows[0].querySelector('[data-testid="workflow-run-tray-row-meta"]')?.textContent).toBe('review · parked 2h');
 
@@ -105,6 +107,18 @@ describe('bound workflow runs in the background tray', () => {
     applyWorkflowItemState({ itemId: 'run-1', projectId: 'p1', from: 'running', to: 'done' });
     await tick();
     expect(view.queryByTestId('activity-rail')).toBeNull();
+  });
+
+  // The tray stays open in the thread's prefs after its last row leaves and
+  // the rail hides; nothing on screen reads the clock then.
+  it('releases the shared clock when the open tray loses its last row', async () => {
+    const { view } = await mountRail([run('run-1')]);
+    await fireEvent.click(await view.findByTestId('activity-rail-background-toggle'));
+    expect(__runningElapsedTickerActiveForTest()).toBe(true);
+    applyWorkflowItemState({ itemId: 'run-1', projectId: 'p1', from: 'running', to: 'done' });
+    await tick();
+    expect(view.queryByTestId('activity-rail')).toBeNull();
+    expect(__runningElapsedTickerActiveForTest()).toBe(false);
   });
 
   it('reads "needs attention", not idle, when the only rows are parked', async () => {

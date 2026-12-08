@@ -68,6 +68,8 @@ export async function resolveWorkflowRun(
       cancelWorkflowAutoAdvance();
       advanceTimer = setTimeout(() => {
         advanceTimer = null;
+        // The person may have left the sweep since (a run opened outside it).
+        if (!isWorkflowSweepActive()) return;
         advanceWorkflowSweep(1, item.id);
       }, WORKFLOW_AUTO_ADVANCE_MS);
     }
