@@ -189,10 +189,12 @@ export function goPackages({ paths, graph, readers, harnessPackages }) {
 
 // readsScripts tells whether a path can change the result of make
 // script-tests: a path no class matches that no Go package owns (the
-// Makefile, scripts/, build/, .github/), or a file a ci-suites table names.
+// Makefile, scripts/, build/, .github/), a file a ci-suites table names, or
+// the e2e shard timings and spec files the shard plan reads.
 function readsScripts(path, harnessPackages, graph) {
   if (classify(path, harnessPackages) === 'other' && owner(path, graph) === null) return true;
-  return path in toolingSpecs || Object.values(vitestChecks).some(reads => reads(path));
+  return path in toolingSpecs || Object.values(vitestChecks).some(reads => reads(path)) ||
+    path === 'e2e/shard-timings.json' || /^e2e\/tests\/.+\.spec\.ts$/.test(path);
 }
 
 // plan lists the steps, { goal, vars }, that check paths, the cheap static

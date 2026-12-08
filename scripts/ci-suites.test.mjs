@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { e2eGrepInvert, grepInvert, harnessTestPackages, jobs, loadedBy, plan, skippedSpecs, suites, toolingSpecs, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
+import { E2E_SHARDS, e2eGrepInvert, e2eShards, grepInvert, harnessTestPackages, jobs, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 import { PROJECT_INPUTS, READERS, TRIGGERS } from '../frontend/scripts/vitest-changed.check.mjs';
 
 const harness = harnessTestPackages('# packages\nE2E_TEST_PACKAGES := ./internal/frontendclient ./internal/store\n');
@@ -66,6 +66,7 @@ test('the upgrade lineage check runs for the store, its corpus, the check and th
 const stalled = 'e2e/tests/stalled-page-capture.spec.ts';
 const recovery = 'e2e/tests/upgrade-corpus-recovery.spec.ts';
 const coverage = 'e2e/tests/upgrade-corpus-coverage.spec.ts';
+const shardPlan = 'e2e/tests/shard-plan.spec.ts';
 const skipped = paths => skippedSpecs(paths, harness);
 
 test('the tooling specs are the Playwright specs the table names', () => {
@@ -74,11 +75,11 @@ test('the tooling specs are the Playwright specs the table names', () => {
 
 test('a pull request skips a tooling spec only when no path it changes can change the spec', () => {
   const cases = [
-    [['frontend/src/lib/stores/x.svelte.ts', 'frontend/src/lib/a.test.ts', 'frontend/package.json', 'docs/x.md'], [stalled, recovery, coverage]],
+    [['frontend/src/lib/stores/x.svelte.ts', 'frontend/src/lib/a.test.ts', 'frontend/package.json', 'docs/x.md'], [stalled, recovery, coverage, shardPlan]],
     // Another gate spec is in no spec's imports.
-    [['e2e/tests/pane-find.spec.ts', 'e2e/tests/compact-pane-find.spec.ts', 'frontend/src/lib/x.ts'], [stalled, recovery, coverage]],
-    [['internal/app/app.go', 'internal/app/app_test.go', 'internal/store/store_test.go', 'cmd/ao-harness-e2e/main.go', 'go.sum'], [stalled]],
-    [['internal/store/migrations.go', 'e2e/tests/pane-find.spec.ts'], [stalled]],
+    [['e2e/tests/pane-find.spec.ts', 'e2e/tests/compact-pane-find.spec.ts', 'frontend/src/lib/x.ts'], [stalled, recovery, coverage, shardPlan]],
+    [['internal/app/app.go', 'internal/app/app_test.go', 'internal/store/store_test.go', 'cmd/ao-harness-e2e/main.go', 'go.sum'], [stalled, shardPlan]],
+    [['internal/store/migrations.go', 'e2e/tests/pane-find.spec.ts'], [stalled, shardPlan]],
   ];
   for (const [paths, want] of cases) assert.deepEqual(skipped(paths).sort(), want.sort(), paths.join(' '));
 });
@@ -89,6 +90,13 @@ test('each path that can change the stalled-page capture spec runs it', () => {
     'e2e/tests/stalled-page/playwright.config.ts', 'e2e/playwright.config.ts', 'e2e/test-files.ts', 'e2e/tests/x.manual.spec.ts',
     'build/test-inputs.mk', 'scripts/playwright-browsers.sh', 'ci/Dockerfile', 'Makefile']) {
     assert.ok(!skipped(['frontend/src/lib/x.ts', path]).includes(stalled), path);
+  }
+});
+
+test('each path that can change the shard plan spec runs it', () => {
+  for (const path of [shardPlan, 'e2e/shard-timings.json', 'e2e/playwright.config.ts', 'e2e/test-files.ts', 'e2e/src/shard-filter.ts',
+    'e2e/package.json', 'e2e/tests/base-test.ts', 'scripts/ci-suites.mjs', 'build/test-inputs.mk', 'Makefile']) {
+    assert.ok(!skipped(['frontend/src/lib/x.ts', path]).includes(shardPlan), path);
   }
 });
 
@@ -114,10 +122,104 @@ test('the skip pattern matches the skipped files in the title Playwright greps, 
   }
   assert.equal(grepInvert([]), '');
   const frontendOnly = ['frontend/src/lib/x.ts'];
-  assert.equal(e2eGrepInvert('pull_request', frontendOnly, harness), grepInvert([stalled, recovery, coverage]));
+  assert.equal(e2eGrepInvert('pull_request', frontendOnly, harness), grepInvert([stalled, recovery, coverage, shardPlan]));
   assert.equal(e2eGrepInvert('pull_request', ['Makefile'], harness), '');
   assert.equal(e2eGrepInvert('push', undefined, harness), '');
   assert.equal(e2eGrepInvert('workflow_dispatch', undefined, harness), '');
+});
+
+const timings = JSON.parse(readFileSync(new URL('../e2e/shard-timings.json', import.meta.url), 'utf8'));
+const liveSpecs = readdirSync(new URL('../e2e/tests/', import.meta.url), { recursive: true })
+  .filter(file => file.endsWith('.spec.ts') && !file.endsWith('.manual.spec.ts')).sort();
+const shardSeconds = shards => shards.map(specs => specs.reduce((sum, spec) => sum + (timings[spec] ?? 0), 0));
+
+test('the e2e shards split every gate spec but the skipped tooling specs into lists of about equal time', () => {
+  for (const [event, paths, skips] of [['push', undefined, []], ['workflow_dispatch', undefined, []],
+    ['pull_request', ['frontend/src/lib/x.ts'], [stalled, recovery, coverage, shardPlan]], ['pull_request', ['Makefile'], []]]) {
+    const shards = e2eShards(event, paths, harness);
+    assert.equal(shards.length, E2E_SHARDS, event);
+    const want = liveSpecs.filter(spec => !skips.includes(`e2e/tests/${spec}`));
+    assert.deepEqual(shards.flat().sort(), want, `${event} ${paths}: every spec in one shard`);
+    for (const specs of shards) assert.deepEqual(specs, [...specs].sort(), 'each shard lists its files in order');
+    const seconds = shardSeconds(shards);
+    const mean = seconds.reduce((sum, value) => sum + value, 0) / seconds.length;
+    assert.ok(Math.max(...seconds) <= 1.15 * mean, `${event} ${paths}: shard seconds ${seconds}`);
+  }
+});
+
+test('the shard timings name the gate specs in seconds', () => {
+  const names = Object.keys(timings);
+  assert.deepEqual(names, [...names].sort(), 'sorted');
+  for (const [spec, seconds] of Object.entries(timings)) assert.ok(Number.isInteger(seconds) && seconds > 0, `${spec}: ${seconds}`);
+  // A spec added since the timings were taken counts as their median; a
+  // run of `ci-suites.mjs timings` brings them up to date.
+  const timed = liveSpecs.filter(spec => spec in timings);
+  assert.ok(timed.length >= 0.8 * liveSpecs.length, `${timed.length} of ${liveSpecs.length} gate specs are timed`);
+});
+
+test('the longest spec file goes to the shard with the least time, and an untimed one counts as the median', () => {
+  const specs = Array.from({ length: E2E_SHARDS + 2 }, (_, i) => `s${i}.spec.ts`);
+  const weights = { 's0.spec.ts': 100, 's1.spec.ts': 90, 's2.spec.ts': 80, 's3.spec.ts': 70, 's4.spec.ts': 60, 's5.spec.ts': 50,
+    's6.spec.ts': 40, 's7.spec.ts': 30, 's8.spec.ts': 5, 'gone.spec.ts': 1000 };
+  // s9 counts as 60, the median of s0 to s8, after s4 by name. The eight
+  // longest fill the shards; s7 joins the 40 seconds of s6, and s8 the 50
+  // of s5. A file the timings name that is gone takes no shard.
+  assert.deepEqual(e2eShards('push', undefined, harness, specs, weights),
+    [['s0.spec.ts'], ['s1.spec.ts'], ['s2.spec.ts'], ['s3.spec.ts'], ['s4.spec.ts'], ['s9.spec.ts'], ['s5.spec.ts', 's8.spec.ts'], ['s6.spec.ts', 's7.spec.ts']]);
+  assert.throws(() => e2eShards('push', undefined, harness, specs.slice(0, E2E_SHARDS - 1), weights), /shard 8 names no spec files/);
+  assert.throws(() => e2eShards('push', undefined, harness, [...specs, 'a b.spec.ts'], weights), /not a spec file under e2e\/tests/);
+});
+
+test('a shard list is the shard count of non-empty lists of spec files, each in one list', () => {
+  const good = Array.from({ length: E2E_SHARDS }, (_, i) => [`dir/s${i}.spec.ts`]);
+  validateShards(good);
+  for (const [shards, error] of [
+    [good.slice(1), /not 8 lists/],
+    [{}, /not 8 lists/],
+    [[[], ...good.slice(1)], /shard 1 names no spec files/],
+    [[['dir/s1.spec.ts'], ...good.slice(1)], /dir\/s1.spec.ts is in more than one e2e shard/],
+    [[['../x.spec.ts'], ...good.slice(1)], /not a spec file/],
+    [[['/abs/x.spec.ts'], ...good.slice(1)], /not a spec file/],
+    [[['x.ts'], ...good.slice(1)], /not a spec file/],
+    [[[7], ...good.slice(1)], /not a spec file/],
+  ]) assert.throws(() => validateShards(shards), error, JSON.stringify(shards).slice(0, 60));
+});
+
+test('the shard command prints the files of one shard from the plan, and refuses anything else', () => {
+  const cwd = new URL('..', import.meta.url);
+  const shards = e2eShards('push', undefined, harness);
+  const printed = execFileSync('node', ['scripts/ci-suites.mjs', 'plan', 'push'], { cwd, encoding: 'utf8' });
+  assert.equal(/^e2e-shards=(.*)$/m.exec(printed)[1], JSON.stringify(shards));
+  const shard = (index, SHARDS) => execFileSync('node', ['scripts/ci-suites.mjs', 'shard', index], { cwd, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SHARDS } });
+  for (let index = 1; index <= E2E_SHARDS; index++) assert.equal(shard(String(index), JSON.stringify(shards)), `${shards[index - 1].join('\n')}\n`);
+  for (const [index, SHARDS, error] of [['0', JSON.stringify(shards), /no e2e shard 0/], ['9', JSON.stringify(shards), /no e2e shard 9/],
+    ['1.5', JSON.stringify(shards), /no e2e shard 1.5/], ['1', '', /SHARDS holds no e2e shards/], ['1', JSON.stringify(shards.slice(1)), /not 8 lists/]]) {
+    assert.throws(() => shard(index, SHARDS), err => error.test(err.stderr), `${index} ${SHARDS.slice(0, 20)}`);
+  }
+});
+
+test('the timings are each spec file\'s mean seconds per run, a shared flow\'s tests counted in the spec file that runs them', () => {
+  const listing = { suites: [
+    { file: 'a.spec.ts', specs: [{ file: 'a.spec.ts', line: 3, column: 1, title: 'one', tests: [{ projectName: 'desktop' }] }],
+      suites: [{ title: 'group', specs: [{ file: 'a.spec.ts', line: 9, column: 3, title: 'two', tests: [{ projectName: 'desktop' }] }] }] },
+    { file: 'b.spec.ts', specs: [{ file: 'b-flow.ts', line: 5, column: 5, title: 'flow', tests: [{ projectName: 'desktop' }] }] },
+    { file: 'c.spec.ts', specs: [{ file: 'b-flow.ts', line: 5, column: 5, title: 'flow', tests: [{ projectName: 'desktop' }] }] },
+    { file: 'compact-b.spec.ts', specs: [{ file: 'b-flow.ts', line: 5, column: 5, title: 'flow', tests: [{ projectName: 'compact' }, { projectName: 'mobile-webkit' }] }] },
+    { file: 'quiet.spec.ts', specs: [{ file: 'quiet.spec.ts', line: 1, column: 1, title: 'never ran', tests: [{ projectName: 'desktop' }] }] },
+  ] };
+  const line = (project, test, duration) => `Job\tUNKNOWN STEP\t2026-12-08T12:56:12.9Z   ✓    2 [${project}] › tests/${test} (${duration})`;
+  const first = [line('desktop', 'a.spec.ts:3:1 › one', '1.5s'), line('desktop', 'a.spec.ts:9:3 › group › two', '2m'),
+    line('desktop', 'b-flow.ts:5:5 › flow', '10s'), line('desktop', 'b-flow.ts:5:5 › flow', '20s'),
+    line('compact', 'b-flow.ts:5:5 › flow', '400ms'), line('mobile-webkit', 'b-flow.ts:5:5 › flow', '3.2s'),
+    line('desktop', 'removed.spec.ts:1:1 › gone', '9s'), '  -    4 [desktop] › tests/a.spec.ts:3:1 › one'].join('\n');
+  const second = [line('desktop', 'a.spec.ts:3:1 › one', '2.5s'), `  ✘   7 [desktop] › tests/a.spec.ts:9:3 › group › two (60s)\r`].join('\n');
+  assert.deepEqual(timingsFromLogs(listing, [first, second]), {
+    'a.spec.ts': 92, // 2 + 90
+    'b.spec.ts': 15,
+    'c.spec.ts': 15,
+    'compact-b.spec.ts': 4, // 0.4 + 3.2
+  });
+  assert.throws(() => timingsFromLogs(listing, ['no tests here']), /no test of the listing is in the logs/);
 });
 
 // Where each Vitest tooling check runs, and the package script a person
