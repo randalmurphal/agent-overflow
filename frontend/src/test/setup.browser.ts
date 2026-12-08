@@ -9,7 +9,7 @@
 // happy-dom projects (config/testResets.ts). What stays here is the
 // browser's own posture: real storage, fonts and the page focus outlive a
 // test.
-import { resetRegistry } from './resetRegistry';
+import { installFileHooks, resetRegistry } from './resetRegistry';
 import { beforeAll, beforeEach } from 'vitest';
 import { cleanup } from '@testing-library/svelte';
 import { SHIPPED_FONT_FACES } from '../fonts';
@@ -23,6 +23,7 @@ import { installWaitForBackoff } from './waitForBackoff';
 // registration of its own; hand its cleanup to the registry under the same key.
 resetRegistry.loaded('@testing-library/svelte/src/pure.js', { cleanup }, []);
 
+installFileHooks();
 installWaitForBackoff();
 
 // Layout assertions measure text. Without the app's own faces they would

@@ -1,23 +1,26 @@
 // Command palette open/close state. Kept as a tiny module so any component
 // can trigger the palette without prop drilling.
 
-let open = $state(false);
-let targetPaneId: string | null = $state(null);
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
+const open = store.state(() => false);
+const targetPaneId = store.state<string | null>(() => null);
 
 export function isPaletteOpen(): boolean {
-  return open;
+  return open.current;
 }
 
 export function getPaletteTargetPaneId(): string | null {
-  return targetPaneId;
+  return targetPaneId.current;
 }
 
 export function openPalette(paneId: string | null = null): void {
-  targetPaneId = paneId;
-  open = true;
+  targetPaneId.current = paneId;
+  open.current = true;
 }
 
 export function closePalette(): void {
-  open = false;
-  targetPaneId = null;
+  open.current = false;
+  targetPaneId.current = null;
 }

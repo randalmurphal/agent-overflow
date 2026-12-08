@@ -164,13 +164,18 @@ watchdog` error naming the silent file, or saying no file was running
 (`src/test/stalledPageWatchdog.ts`); `pnpm run check:stall-watchdog` checks
 the watchdog against blocked and live pages.
 
-Files in the `unit` Vitest project share a worker process, so a test must
-restore every global and prototype method it changes; prefer `vi.stubGlobal`.
-`src/test/sharedGlobals.ts` fails a file that leaves one replaced, and
-`src/test/sharedWorker.ts` fails one whose dynamic import is still in flight
-10 s after its last test or rejects after it: await what a test starts. Files that
-use `vi.mock`, `vi.doMock`, `vi.unmock` or `vi.resetModules` run in the
-`unit-isolated` project automatically.
+Files in the `unit` Vitest project share a worker process, which evaluates
+each app module once, so module state and load-time wiring outlive a file.
+A test must restore every global and prototype method it changes; prefer
+`vi.stubGlobal`. A test that stands in for a module's load-time wiring
+puts the module's back. `src/test/sharedGlobals.ts` fails a file that
+leaves one replaced, and `src/test/sharedWorker.ts` fails one whose dynamic
+import is still in flight 10 s after its last test or rejects after it:
+await what a test starts. A helper module that registers test hooks
+exports a function its test files call. Files that use `vi.mock`,
+`vi.doMock`, `vi.unmock` or `vi.resetModules` run in the `unit-isolated`
+project automatically. A source component compiles in runes mode: one that
+uses no rune declares `<svelte:options runes />`.
 
 Declare module state through `utils/store.svelte.ts#createStore` (cells,
 collections, `onReset`, `lifetime`) bound as `const store = createStore()`

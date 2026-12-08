@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { frame, makeHarness, type Harness } from './springTestHarness';
+import { frame, makeHarness, type Harness, installSpringHarness } from './springTestHarness';
 import { ARRIVAL_DISTANCE_PX } from './resolver';
+
+installSpringHarness();
 
 describe('glide shaping and quantized landing', () => {
   function parkAt(h: Harness, target: number): void {

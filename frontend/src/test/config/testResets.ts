@@ -31,9 +31,9 @@
 // a store binding as they name an export.
 //
 // A module with state and neither a store nor a reset export keeps that
-// state across the tests of one file; lib/moduleStateRatchet.test.ts
-// freezes those under lib/stores/. Every module is evaluated afresh for
-// each test file, so no state crosses files either way.
+// state across tests, and in the `unit` project across the files of a
+// worker, which evaluates each module once; lib/moduleStateRatchet.test.ts
+// freezes those under lib/stores/.
 //
 // Modules are named by path from frontend/, or from node_modules/ for a
 // package. This file is read by the transform as well as by the registry,
@@ -79,6 +79,9 @@ export const POSTURE: readonly Step[] = [
   // every connection-gated store. A test that cares about an outage drives it.
   step<typeof TransportStatus, '__setTransportStatusForTest'>('src/lib/stores/transportStatus.svelte.ts', '__setTransportStatusForTest', (set) =>
     set({ status: 'connected', nextAttemptAt: null })),
+  // No socket in a unit test ever says hello; a test that needs one states
+  // it, and the next test starts without it.
+  step<typeof TransportStatus, '__setTransportHelloForTest'>('src/lib/stores/transportStatus.svelte.ts', '__setTransportHelloForTest', (set) => set(null)),
   // With no bootstrap fetch nothing resolves the page's grants, and scopes.ts
   // throws in test mode on a read before they resolve. Pin the embedded
   // webview's answer: the owner's own screen, every scope.
@@ -133,10 +136,7 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
 export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
   'src/lib/stores/paneLayout.svelte.ts#resetPaneLayoutForTest': 'sets the default main pane, which the module does not hold when it loads',
   'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
-  'src/lib/stores/watchedThreads.ts#resetWatchedThreadSourcesForTest': 'drops the watch sources other modules register when they load, which they do not register again',
-  'src/lib/transport/clientPurge.ts#__resetClientPurgeForTest': 'drops the purge steps other modules register when they load, which they do not register again',
   'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
-  'src/lib/transport/backendClock.ts#resetBackendClocksForTest': 'drops the clock each backend entry registers when it is made; the home entry outlives the between-test steps and does not register again',
 };
 
 function byModule(ids: Iterable<readonly [string, string]>): Map<string, Set<string>> {

@@ -25,7 +25,7 @@ import {
   setupHighlightLiveEvents,
   type HighlightDiffSeedEvent,
 } from './eventsHighlight';
-import { refreshWatchedThreads, registerWatchedThreadSource, resetWatchedThreadSourcesForTest } from './watchedThreads';
+import { refreshWatchedThreads, registerWatchedThreadSource } from './watchedThreads';
 import { __resetClientLeaseForTest, setClientLease } from '../transport/lease';
 
 const SOURCE = 'def f():\n    pass';
@@ -202,7 +202,6 @@ describe('setupHighlightLiveEvents', () => {
     } finally {
       unregister();
       off();
-      resetWatchedThreadSourcesForTest();
     }
   });
 });

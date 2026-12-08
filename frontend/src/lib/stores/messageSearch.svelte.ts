@@ -2,23 +2,26 @@
 // search (mod+shift+f). Mirrors palette / cheatSheet. Finding inside one pane
 // is the pane's find bar (paneFind.svelte.ts), not this dialog.
 
-let open = $state(false);
-let targetPaneId: string | null = $state(null);
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
+const open = store.state(() => false);
+const targetPaneId = store.state<string | null>(() => null);
 
 export function isMessageSearchOpen(): boolean {
-  return open;
+  return open.current;
 }
 
 export function getMessageSearchTargetPaneId(): string | null {
-  return targetPaneId;
+  return targetPaneId.current;
 }
 
 export function openMessageSearch(paneId: string | null = null): void {
-  targetPaneId = paneId;
-  open = true;
+  targetPaneId.current = paneId;
+  open.current = true;
 }
 
 export function closeMessageSearch(): void {
-  open = false;
-  targetPaneId = null;
+  open.current = false;
+  targetPaneId.current = null;
 }

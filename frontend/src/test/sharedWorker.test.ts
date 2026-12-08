@@ -48,7 +48,6 @@ function retirement(steps: string[], options: { sleep?: Retirement['sleep']; tea
       steps.push('reset document');
       if (passes++ === 0) options.teardown?.();
     },
-    resetModules: () => steps.push('reset modules'),
     globalChanges: () => [],
     importBoundMs: 10_000,
     sleep: options.sleep ?? bound().sleep,
@@ -75,12 +74,12 @@ it("releases what a file's import installs after the file's tests, once the impo
   gate.resolve();
   await imported;
   expect(await retired).toEqual([]);
-  expect(steps).toEqual(['restore vitest', 'reset document', 'reset modules']);
+  expect(steps).toEqual(['restore vitest', 'reset document']);
   target.dispatchEvent(new Event('ping'));
   expect(calls, "the import's listener is released").toBe(0);
 });
 
-it('keeps the file open through its document teardown, and drains what teardown imports before modules reset', async () => {
+it('keeps the file open through its document teardown, and drains what teardown imports before it closes', async () => {
   const { files, target } = worker();
   const { file } = files.open('a.test.ts');
   const teardownImport = deferred();
@@ -96,7 +95,7 @@ it('keeps the file open through its document teardown, and drains what teardown 
   expect(steps, 'the second pass waits for the teardown import').toEqual(['restore vitest', 'reset document']);
   teardownImport.resolve();
   expect(await retired).toEqual([]);
-  expect(steps).toEqual(['restore vitest', 'reset document', 'teardown import settled', 'restore vitest', 'reset document', 'reset modules']);
+  expect(steps).toEqual(['restore vitest', 'reset document', 'teardown import settled', 'restore vitest', 'reset document']);
   target.dispatchEvent(new Event('ping'));
   expect(calls, "the teardown's listener was the file's and is released with it").toBe(0);
   expect(files.open('b.test.ts').leftovers, 'nothing is charged to the next file').toBeNull();
@@ -116,7 +115,7 @@ it('fails a file whose import outlasts the bound, naming the import, and still r
     "a.test.ts left dynamic imports in flight 10000ms after its last test: src/lib/x.ts: import('./never'). " +
       'Await the import, or the condition that waits for it, in the test that starts it.',
   ]);
-  expect(steps).toEqual(['restore vitest', 'reset document', 'reset modules']);
+  expect(steps).toEqual(['restore vitest', 'reset document']);
 });
 
 it('starts no bound for a file with no import in flight, and cancels the bound once the imports settle', async () => {
@@ -161,7 +160,7 @@ it("keeps a retirement that gave up on its own file's state: the next file's imp
   expect(steps, "b's retirement waits for b's import").toEqual([]);
   bImport.resolve();
   expect(await bRetired).toEqual([]);
-  expect(steps).toEqual(['restore vitest', 'reset document', 'reset modules']);
+  expect(steps).toEqual(['restore vitest', 'reset document']);
 });
 
 it('waits for an import that a settled import started', async () => {
@@ -221,6 +220,57 @@ it('releases a listener added while no file is open at once, and fails the next 
     /^after a\.test\.ts retired and before b\.test\.ts started, code installed a resource, released at once:\n {2}a 'ping' listener, installed at\n    at [^\n]*sharedWorker\.test\.ts/,
   );
   expect(files.open('c.test.ts').leftovers, 'the next file after that opens clean').toBeNull();
+});
+
+it("keeps what a module installs while its top level runs for the worker's later files", async () => {
+  const { files, target } = worker();
+  let calls = 0;
+  files.moduleLoading(true);
+  target.addEventListener('ping', () => (calls += 1));
+  files.moduleLoading(false);
+  const { file } = files.open('a.test.ts');
+  files.moduleLoading(true);
+  target.addEventListener('ping', () => (calls += 10));
+  files.moduleLoading(false);
+  expect(await retireFile(file, files, retirement([]))).toEqual([]);
+  expect(files.open('b.test.ts').leftovers, 'a listener a module installed while no file was open').toBeNull();
+  target.dispatchEvent(new Event('ping'));
+  expect(calls).toBe(11);
+});
+
+it('opens a file with no module loading, though a module whose top level threw never said it ended', async () => {
+  const { files, target } = worker();
+  files.moduleLoading(true);
+  const { file } = files.open('a.test.ts');
+  let calls = 0;
+  target.addEventListener('ping', () => (calls += 1));
+  await retireFile(file, files, retirement([]));
+  target.dispatchEvent(new Event('ping'));
+  expect(calls, "the file's own listener is released with it").toBe(0);
+});
+
+it("charges what a module installs after a top-level await to the open file", async () => {
+  const { files, target } = worker();
+  const { file } = files.open('a.test.ts');
+  let calls = 0;
+  files.moduleLoading(true);
+  await Promise.resolve();
+  target.addEventListener('ping', () => (calls += 1));
+  files.moduleLoading(false);
+  await retireFile(file, files, retirement([]));
+  target.dispatchEvent(new Event('ping'));
+  expect(calls, 'released with the file that was open').toBe(0);
+});
+
+it("keeps Svelte's delegated event handler for the worker", async () => {
+  const { files, target } = worker();
+  let calls = 0;
+  const handlers = { handle_event_propagation: () => (calls += 1) };
+  const { file } = files.open('a.test.ts');
+  target.addEventListener('click', handlers.handle_event_propagation);
+  await retireFile(file, files, retirement([]));
+  target.dispatchEvent(new Event('click'));
+  expect(calls).toBe(1);
 });
 
 it('wraps each dynamic import in the tracker call, on its own lines', () => {

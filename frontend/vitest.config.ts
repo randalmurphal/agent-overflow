@@ -54,7 +54,7 @@ const unitInclude = ['src/**/*.{test,spec}.{ts,js}'];
 // Real-browser layout tests run in the `browser` project below.
 const unitExclude = [...configDefaults.exclude, 'src/**/*.browser.{test,spec}.{ts,js}'];
 
-// `unit` files share workers and re-evaluate app modules per file, but
+// `unit` files share workers, which evaluate each app module once, and
 // Vitest keeps a mocked module's exports by module id for the life of the
 // worker, so a later file mocking the same module would get the earlier
 // file's mock. Files that mock, unmock or re-evaluate modules therefore run

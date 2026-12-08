@@ -7,6 +7,7 @@ import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';
 import { invalidateCatalogStamp, observeCatalogStamp } from '../replica/catalogStamp';
 import {
+  CATALOG_RETRY_DELAYS_MS,
   catalogProvenance,
   catalogTreeOf,
   markCatalogTree,
@@ -32,6 +33,11 @@ afterEach(() => {
 });
 
 const KINDS: readonly CatalogKind[] = ['projects', 'threads', 'groups'];
+// A failed read arms the catalog reader's retry (catalogLoad.svelte.ts),
+// whose answer is a round that asks for a write. The sidebar's reader is
+// registered whenever its module has loaded in the worker, so a test that
+// fails a read and then expects no write looks no further than the retry.
+const BEFORE_RETRY_MS = CATALOG_RETRY_DELAYS_MS[0]! - 1;
 const group = (id: string): ThreadGroup => ({ id, name: id, projectId: 'p', createdAt: 0, updatedAt: 0 });
 const project = (id: string): ProjectWithCounts => ({
   project: { id, name: id, path: `/${id}`, sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false }, threadCount: 0,
@@ -109,7 +115,7 @@ it('writes nothing for kept rows a read adopted when nothing asked for a write',
   stores();
   const kept = { kind: 'tree', tree: 'read-1' } as const;
   for (const kind of KINDS) settleCatalogRead(kind, 'gpu', { answered: false, error: new Error('offline'), kept, changed: false });
-  await vi.advanceTimersByTimeAsync(3 * CATALOG_WRITE_SPACING_MS);
+  await vi.advanceTimersByTimeAsync(BEFORE_RETRY_MS);
   expect(replica.tree).not.toHaveBeenCalled();
 });
 
@@ -122,7 +128,7 @@ it('writes nothing while one catalog is partial', async () => {
   settleCatalogRead('threads', 'gpu', { answered: false, error: new Error('offline'), kept, changed: false });
   settleCatalogRead('groups', 'gpu', { answered: false, error: new Error('offline'), kept: PARTIAL_PROVENANCE, changed: false });
   groups.changed('gpu');
-  await vi.advanceTimersByTimeAsync(3 * CATALOG_WRITE_SPACING_MS);
+  await vi.advanceTimersByTimeAsync(BEFORE_RETRY_MS);
   expect(catalogProvenance('gpu', 'groups')).toEqual(PARTIAL_PROVENANCE);
   expect(replica.tree).not.toHaveBeenCalled();
 });

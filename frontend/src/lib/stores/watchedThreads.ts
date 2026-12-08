@@ -151,9 +151,3 @@ export function watchThreadsBeforeMount(threadIds: readonly string[]): void {
   setWatchedThreadsEverywhere([...composeWatchedThreads(), ...threadIds], composeWatchedScopes());
 }
 
-/** Test seam: drops every registered source and the composed set with it. */
-export function resetWatchedThreadSourcesForTest(): void {
-  sources.clear();
-  scopeSources.clear();
-  composedListeners.clear();
-}

@@ -1,3 +1,5 @@
+<svelte:options runes />
+
 <script lang="ts">
   import AgentComputersSection from './AgentComputersSection.svelte';
 </script>

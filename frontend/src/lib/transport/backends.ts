@@ -1008,10 +1008,9 @@ export function syncAttachedBackends(): void {
  * The page's own backend is staged the same way, under
  * `manifestBackends.HOME_DESCRIPTOR`: `src/test/setup.ts` loads the real
  * `wsClient` before any test file's `vi.mock` registers, so mocking that
- * module alone never reaches the registry. What is staged for home is KEPT
- * across `__resetBackendsForTest` — the reset re-attaches home over it —
- * because a file stages it once at module level and expects it for every
- * test; every other staged client is forgotten by the reset.
+ * module alone never reaches the registry. `__resetBackendsForTest` forgets
+ * every staged client and points home back at `wsClient`, so a suite
+ * stages home before each test that needs it.
  */
 export function __attachBackendForTest(
   descriptor: BackendDescriptor,
@@ -1035,9 +1034,7 @@ export function __resetBackendsForTest(): void {
   for (const entry of entries.slice()) {
     if (!entry.home) detachBackend(entry.id);
   }
-  for (const id of stagedClients.keys()) {
-    if (id !== HOME_BACKEND) stagedClients.delete(id);
-  }
+  stagedClients.clear();
   installedProver = null;
   clientLease = 'active';
   watchedThreadIds = [];
@@ -1048,6 +1045,7 @@ export function __resetBackendsForTest(): void {
   // under the same UUID.
   const home = byId.get(HOME_BACKEND);
   if (home !== undefined) {
+    home.client = wsClient;
     for (const [key, held] of byId) {
       if (held === home && key !== HOME_BACKEND) byId.delete(key);
     }

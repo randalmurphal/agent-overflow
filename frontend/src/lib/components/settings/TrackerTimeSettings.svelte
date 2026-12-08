@@ -1,3 +1,5 @@
+<svelte:options runes />
+
 <script lang="ts">
   // Settings > Issues > Time: where the project's logged time goes
   // (docs/specs/issues.md, "Setup"): the ticket meetings go on, the

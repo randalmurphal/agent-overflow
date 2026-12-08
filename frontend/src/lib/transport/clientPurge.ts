@@ -73,7 +73,3 @@ export function purgeClientState(scope: PurgeScope): void {
   }
 }
 
-/** Test seam: forget every registered step. */
-export function __resetClientPurgeForTest(): void {
-  steps.clear();
-}

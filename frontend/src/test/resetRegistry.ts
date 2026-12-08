@@ -1,19 +1,25 @@
-// Runs the between-test steps of config/testResets.ts for the modules a test
-// file loaded. Each module registers itself as it loads (the registration
+// Runs the between-test steps of config/testResets.ts for the modules a
+// worker loaded. Each module registers itself as it loads (the registration
 // config/testResetsPlugin.ts appends to its test transform), so the setup
 // file imports no app module. Import this first in a setup file: a module
 // that loads before it fails its registration.
+//
+// The registry is one per realm (a worker of `unit`, `unit-node` and
+// `browser`, a file of the isolated projects), as the modules it resets
+// are: a worker that runs many files evaluates each module once, so a
+// module's resets run after every test of every later file too. Vitest
+// evaluates each setup file afresh for each test file, and its hooks
+// belong to that file: every setup file calls `installFileHooks()`.
 //
 // It also fails the test that called a binding with no mock installed
 // (mocks/bindings-app.ts records each such call here). A call is charged to
 // the test running when it was made, or, made between tests, to the test
 // that ended last. The check at the end of each test and of each file fails
 // on every call recorded since the last check: a call made between tests
-// fails the next test. The record lives on the
-// worker's global, so a call a file's modules make after the file ended
+// fails the next test, and one a file's modules make after the file ended
 // fails the next file run in the same worker. A call made after the last
-// file of a worker, or after a file with a context of its own (unit-isolated,
-// browser) ended, has no later check to fail.
+// file of a worker, or after a file with a context of its own
+// (unit-isolated) ended, has no later check to fail.
 import { afterAll, afterEach, beforeEach } from 'vitest';
 import { FIRST, POSTURE, RESET_REGISTRY_KEY, STORAGE, type Exports, type Step } from './config/testResets';
 
@@ -55,24 +61,20 @@ export type ResetRegistry = {
   loaded(key: string, exports: Exports, auto: readonly string[], owners?: readonly unknown[]): void;
   /** A source module with nothing to register finished loading. */
   settled(): void;
-  /** Keys of the modules this file loaded, in load order. */
+  /** Keys of the modules loaded in this realm, in load order. */
   keys(): string[];
   /** A binding was called with no mock installed. */
   unansweredBinding(name: string): void;
   /** The unanswered calls recorded since the last check, each with the
    * test it is charged to, and clears them. */
   takeUnansweredBindings(): string[];
+  /** Registers the between-test hooks of the test file being collected. */
+  installFileHooks(): void;
+  /** Whether `installFileHooks` ran since the last call, which clears it. */
+  takeFileHooksInstalled(): boolean;
 };
 
 type UnansweredCall = { readonly binding: string; readonly during: string };
-
-// One list per worker global, shared by every file's registry instance.
-const UNANSWERED = Symbol.for('agent-overflow.test.unansweredBindings');
-
-function unansweredCalls(): UnansweredCall[] {
-  const holder = globalThis as { [UNANSWERED]?: UnansweredCall[] };
-  return (holder[UNANSWERED] ??= []);
-}
 
 function unansweredError(calls: readonly string[]): Error | null {
   if (calls.length === 0) return null;
@@ -98,9 +100,9 @@ function fail(errors: unknown[]): void {
   if (errors.length > 1) throw new AggregateError(errors, `${errors.length} between-test steps failed`);
 }
 
-function install(): ResetRegistry {
-  // In load order. A module evaluated again in the same file (after
-  // vi.resetModules) is a second instance.
+function createRegistry(): ResetRegistry {
+  // In load order. A module evaluated again (after vi.resetModules) is a
+  // second instance.
   let modules: Loaded[] = [];
   // POSTURE steps of modules that loaded, in load order, that have not run:
   // a step that reads a module still loading (an import cycle) waits for
@@ -110,7 +112,8 @@ function install(): ResetRegistry {
   // Whom an unanswered binding call made now is charged to.
   let during = 'while the test file loaded';
   let file = 'its test file';
-  const unanswered = unansweredCalls();
+  let hooked = false;
+  const unanswered: UnansweredCall[] = [];
   const owned = new WeakMap<WeakKey, Exports>();
 
   function takeUnanswered(): string[] {
@@ -150,49 +153,52 @@ function install(): ResetRegistry {
     }
   }
 
-  beforeEach(async ({ task }) => {
-    file = task.file.name;
-    during = `in "${task.fullTestName}" (${file})`;
-    pending = [];
-    const errors: unknown[] = [];
-    await runSteps(POSTURE, errors);
-    fail(errors);
-  });
+  function installFileHooks(): void {
+    hooked = true;
+    beforeEach(async ({ task }) => {
+      file = task.file.name;
+      during = `in "${task.fullTestName}" (${file})`;
+      pending = [];
+      const errors: unknown[] = [];
+      await runSteps(POSTURE, errors);
+      fail(errors);
+    });
 
-  afterEach(async ({ task }) => {
-    const errors: unknown[] = pending.map(({ loaded, step }) => new Error(
-      `${loaded.key} loaded during the test, and its posture step ${step.name} could not run before the test ended: it read a module that was still loading`,
-    ));
-    pending = [];
-    await runSteps(FIRST, errors);
-    const ran = new Set<unknown>();
-    // A copy: a reset may load a module.
-    for (const loaded of modules.slice()) {
-      const exports = exportsOf(loaded);
-      if (exports === null) continue;
-      for (const name of loaded.auto) {
-        const fn = exports[name] as () => unknown;
-        if (ran.has(fn)) continue;
-        ran.add(fn);
-        try {
-          await fn();
-        } catch (error) {
-          errors.push(error);
+    afterEach(async ({ task }) => {
+      const errors: unknown[] = pending.map(({ loaded, step }) => new Error(
+        `${loaded.key} loaded during the test, and its posture step ${step.name} could not run before the test ended: it read a module that was still loading`,
+      ));
+      pending = [];
+      await runSteps(FIRST, errors);
+      const ran = new Set<unknown>();
+      // A copy: a reset may load a module.
+      for (const loaded of modules.slice()) {
+        const exports = exportsOf(loaded);
+        if (exports === null) continue;
+        for (const name of loaded.auto) {
+          const fn = exports[name] as () => unknown;
+          if (ran.has(fn)) continue;
+          ran.add(fn);
+          try {
+            await fn();
+          } catch (error) {
+            errors.push(error);
+          }
         }
       }
-    }
-    modules = modules.filter((loaded) => exportsOf(loaded) !== null);
-    const calls = unansweredError(takeUnanswered());
-    if (calls) errors.push(calls);
-    during = `after "${task.fullTestName}" (${task.file.name}) ended`;
-    fail(errors);
-  });
+      modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+      const calls = unansweredError(takeUnanswered());
+      if (calls) errors.push(calls);
+      during = `after "${task.fullTestName}" (${task.file.name}) ended`;
+      fail(errors);
+    });
 
-  afterAll(() => {
-    const calls = unansweredError(takeUnanswered());
-    during = `after ${file} ended`;
-    if (calls) throw calls;
-  });
+    afterAll(() => {
+      const calls = unansweredError(takeUnanswered());
+      during = `after ${file} ended`;
+      if (calls) throw calls;
+    });
+  }
 
   return {
     loaded(key, exports, auto, owners = []) {
@@ -212,8 +218,22 @@ function install(): ResetRegistry {
       unanswered.push({ binding: name, during });
     },
     takeUnansweredBindings: takeUnanswered,
+    installFileHooks,
+    takeFileHooksInstalled() {
+      const installed = hooked;
+      hooked = false;
+      return installed;
+    },
   };
 }
 
-export const resetRegistry: ResetRegistry = install();
-(globalThis as { [key: symbol]: ResetRegistry })[Symbol.for(RESET_REGISTRY_KEY)] = resetRegistry;
+// On the realm's global, where each module's registration line finds it;
+// a second evaluation of this module (vi.resetModules) keeps the first.
+const realm = globalThis as { [key: symbol]: ResetRegistry | undefined };
+export const resetRegistry: ResetRegistry = (realm[Symbol.for(RESET_REGISTRY_KEY)] ??= createRegistry());
+
+/** Registers the between-test hooks for the test file being collected.
+ * Every setup file of a project that uses the registry calls it. */
+export function installFileHooks(): void {
+  resetRegistry.installFileHooks();
+}

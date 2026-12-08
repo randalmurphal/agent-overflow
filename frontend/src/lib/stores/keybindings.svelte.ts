@@ -26,6 +26,7 @@ import {
   tryParseWhen,
 } from './keybindingParser';
 import { isMacPlatform } from '../utils/platform';
+import { createStore } from '../utils/store.svelte';
 
 export interface KeybindingRule {
   key: string;
@@ -88,10 +89,11 @@ export interface KeybindingPersistence {
   write(rules: KeybindingRule[]): Promise<void>;
   reset(): Promise<void>;
 }
-let localPersistence: KeybindingPersistence | null = null;
+const store = createStore();
+const localPersistence = store.value<KeybindingPersistence | null>(() => null);
 
 export function setKeybindingPersistence(persistence: KeybindingPersistence | null): void {
-  localPersistence = persistence;
+  localPersistence.current = persistence;
 }
 
 function compileEffectiveRules(): void {
@@ -328,7 +330,7 @@ export async function resyncKeybindings(): Promise<void> {
 
 async function readKeybindings(announce: boolean): Promise<void> {
   try {
-    const result = await (localPersistence ? localPersistence.read() : GetKeybindings());
+    const result = await (localPersistence.current ? localPersistence.current.read() : GetKeybindings());
     rules = Array.isArray(result?.bindings) ? result.bindings : [];
     // `||`, not `??`: the field is `omitempty` on the wire, so an absent
     // field and an empty string both mean "nothing to report" — and one
@@ -377,8 +379,8 @@ function isNonOverrideRule(rule: KeybindingRule): boolean {
 
 /** Replace the persisted keybinding overrides with the provided effective rules. */
 export async function saveKeybindings(next: KeybindingRule[]): Promise<void> {
-  if (localPersistence) {
-    await localPersistence.write(next);
+  if (localPersistence.current) {
+    await localPersistence.current.write(next);
     await loadKeybindings();
     return;
   }
@@ -400,7 +402,7 @@ export async function saveKeybindings(next: KeybindingRule[]): Promise<void> {
 }
 
 export async function resetKeybindingsToDefaults(): Promise<void> {
-  if (localPersistence) await localPersistence.reset();
+  if (localPersistence.current) await localPersistence.current.reset();
   else await ResetKeybindings();
   await loadKeybindings();
 }

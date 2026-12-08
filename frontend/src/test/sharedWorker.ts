@@ -17,7 +17,11 @@ import { errString } from '../lib/utils/errors';
 //     teardown starts settle too, until a pass starts none;
 //   - the listeners its code added to `window`, `document` or a media
 //     query list, and the timers it left pending, are released;
-//   - app modules are re-evaluated for the next file (`vi.resetModules`);
+//   - the test file's own module is dropped from the worker's module
+//     graph. Every other module stays evaluated for the worker's later
+//     files: the between-test steps (resetRegistry.ts) return its state to
+//     what it held after loading, and what a module installs while it
+//     loads belongs to the worker, not to the file that first imported it;
 //   - a file that replaces a global, a DOM prototype member or a host
 //     object property must put it back itself; sharedGlobals.ts fails the
 //     file that leaves one changed.
@@ -36,7 +40,6 @@ export type Retirement = {
   /** Vitest's own per-file state: stubs, mocks, fake timers. */
   restoreVitest(): void;
   resetDocument(): Promise<void>;
-  resetModules(): void;
   /** The globals the file left changed. */
   globalChanges(): string[];
   /** How long the file's imports may take to settle, in all. */
@@ -94,7 +97,6 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
     ));
   }
   files.close(file);
-  retirement.resetModules();
   const changes = retirement.globalChanges();
   if (changes.length > 0) {
     errors.push(new Error(
@@ -202,10 +204,25 @@ export class OpenFile {
   }
 }
 
+// Svelte's delegated event handler. A mount adds it to `document` once
+// per event name and keeps a count across mounts in the Svelte runtime,
+// which outlives the file, so the worker owns it: releasing it with a file
+// would leave a later mount counting a listener that is gone.
+const SVELTE_DELEGATE = 'handle_event_propagation';
+
+function workerOwnedListener(listener: EventListenerOrEventListenerObject): boolean {
+  return typeof listener === 'function' && listener.name === SVELTE_DELEGATE;
+}
+
 /** The worker's wrappers around listener methods, timer functions and
- * dynamic imports, and the one file open, which each call is charged to. */
+ * dynamic imports, and the one file open, which each call is charged to.
+ * What a module installs while its top level runs (`moduleLoading`) is the
+ * worker's: the module is evaluated once per worker and never runs that
+ * code again. */
 export class WorkerFiles {
   private current: OpenFile | null = null;
+  private loading = false;
+  private loads = 0;
   private retired = 'no file';
   private leftovers: string[] = [];
   private readonly real: RealTimers;
@@ -220,6 +237,8 @@ export class WorkerFiles {
   open(name: string): { readonly file: OpenFile; readonly leftovers: Error | null } {
     const file = new OpenFile(name);
     this.current = file;
+    // A module whose top level threw never reported its end.
+    this.loading = false;
     const leftovers = this.leftovers;
     this.leftovers = [];
     if (leftovers.length === 0) return { file, leftovers: null };
@@ -241,6 +260,19 @@ export class WorkerFiles {
       for (const { target, type, capture } of entries) target.removeEventListener(type, listener, capture);
     }
     file.listeners.clear();
+  }
+
+  /** Whether a source module's top level is running, as the test
+   * transform reports it (config/testResetsPlugin.ts). Only its synchronous
+   * part: a top-level `await` lets other code run, and what the module
+   * installs after one is the open file's. */
+  moduleLoading(loading: boolean): void {
+    this.loading = loading;
+    if (!loading) return;
+    const load = ++this.loads;
+    void Promise.resolve().then(() => {
+      if (this.loads === load) this.loading = false;
+    });
   }
 
   /** Charges a dynamic import to the open file; hands back the same
@@ -269,6 +301,7 @@ export class WorkerFiles {
 
   /** The file the timer is charged to, or null when it was released. */
   private addTimer(handle: Timer, kind: TimerKind): OpenFile | null {
+    if (this.loading) return null;
     if (this.current !== null) {
       this.current.timers.set(handle, kind);
       return this.current;
@@ -283,6 +316,7 @@ export class WorkerFiles {
   }
 
   private listenerAdded(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, options: boolean | AddEventListenerOptions | undefined, remove: EventTarget['removeEventListener']): void {
+    if (this.loading || workerOwnedListener(listener)) return;
     const file = this.current;
     if (file === null) {
       remove.call(target, type, listener, options);

@@ -248,19 +248,24 @@ export function velocities(h: Harness, frames: number, ms = 16.67): number[] {
   return out;
 }
 
-beforeEach(() => {
-  now = 0;
-  rafClock = installFakeRafClock();
-  __resetSpringFrameBatcherForTest();
-});
+/** Gives each test of the calling file a fresh fake clock and trace. A
+ * test file calls it at its top level: this module is evaluated once per
+ * worker, so hooks registered as it loads would reach only the first file. */
+export function installSpringHarness(): void {
+  beforeEach(() => {
+    now = 0;
+    rafClock = installFakeRafClock();
+    __resetSpringFrameBatcherForTest();
+  });
 
-afterEach(() => {
-  rafClock?.restore();
-  rafClock = null;
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  // Clear BEFORE disabling: setUiRenderTraceEnabled(false) force-flushes
-  // pending lines through the (unavailable-in-unit-tests) file binding.
-  clearUiRenderTrace();
-  setUiRenderTraceEnabled(false);
-});
+  afterEach(() => {
+    rafClock?.restore();
+    rafClock = null;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    // Clear BEFORE disabling: setUiRenderTraceEnabled(false) force-flushes
+    // pending lines through the (unavailable-in-unit-tests) file binding.
+    clearUiRenderTrace();
+    setUiRenderTraceEnabled(false);
+  });
+}

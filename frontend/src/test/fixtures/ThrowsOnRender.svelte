@@ -1,3 +1,5 @@
+<svelte:options runes />
+
 <script lang="ts">
   // Stands in for any component whose render throws, so a boundary
   // test can stage the failure without a real bug to reproduce. It

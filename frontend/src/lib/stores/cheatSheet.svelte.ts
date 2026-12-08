@@ -1,16 +1,19 @@
 // Keyboard-shortcut cheat-sheet open/close state. Mirrors the palette
 // store — any component can flip the sheet from anywhere.
 
-let open = $state(false);
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
+const open = store.state(() => false);
 
 export function isCheatSheetOpen(): boolean {
-  return open;
+  return open.current;
 }
 
 export function openCheatSheet(): void {
-  open = true;
+  open.current = true;
 }
 
 export function closeCheatSheet(): void {
-  open = false;
+  open.current = false;
 }

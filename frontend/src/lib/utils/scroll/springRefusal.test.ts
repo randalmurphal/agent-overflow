@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { frame, makeHarness, displacements, now, type Harness } from './springTestHarness';
+import { frame, makeHarness, displacements, now, type Harness, installSpringHarness } from './springTestHarness';
 import { SPRING_WRITE_REFUSAL_LATCH_TICKS, SPRING_WRITE_REFUSAL_RETRY_INTERVAL_MS } from './spring';
 import { setDocumentResumeAtForTest } from './documentResume';
 import { clearUiRenderTrace, getUiRenderTraceRecords, setUiRenderTraceEnabled } from '../uiRenderTrace';
+
+installSpringHarness();
 
 describe('write-refusal guard', () => {
   // Models bug-report-20260818T003129Z: an element with real geometry

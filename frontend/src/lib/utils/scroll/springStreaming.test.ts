@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { frame, makeHarness } from './springTestHarness';
+import { frame, makeHarness, installSpringHarness } from './springTestHarness';
+
+installSpringHarness();
 
 const rates = [60, 90, 120, 144, 165, 240, 360, 480];
 

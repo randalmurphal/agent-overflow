@@ -4,13 +4,32 @@
 // is appended to the module's test transform only: product code carries no
 // hook, and the line imports nothing, so a module gains no import-graph
 // edge to the test setup and a test file selects only what it imports.
+//
+// A source module's top level is also bracketed for the `unit` runner
+// (sharedWorker.ts), which charges what it installs to the worker rather
+// than to the file open when it loaded. Vite hoists the module's imports
+// above the opening call, so the bracket holds its own statements only.
+// The opening call shares the module's first line, so stack line numbers
+// do not move.
+//
+// A component that uses no rune compiles in Svelte's legacy mode, and the
+// first one a page loads turns legacy mode on for the whole runtime: every
+// effect outside a component then runs by legacy rules, in the app and in
+// a test worker's later files. A source component that compiles that way
+// fails its transform.
+//
+// Svelte's runtime latches its delegated-event slot until a timer it sets
+// clears it. Charged to the file that clicked, or faked by its test, that
+// timer would be dropped and the latch would hold the last clicked element
+// for the worker; the timer takes the worker's own setTimeout instead.
 import { posix, relative, sep } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
+import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './sharedWorkerKeys.ts';
 import { namedExports, RESET_NAME, RESET_REGISTRY_KEY, stepExports } from './testResets.ts';
 
 type Node = { type: string; [key: string]: unknown };
 
-const TEST_FILE = /\.(?:test|spec)\.[tj]s$|\.manual\.ts$/;
+const TEST_FILE = /\.(?:test|spec|fixture)\.[tj]s$|\.manual\.ts$/;
 // What testResets.ts names, read once: every transformed module looks
 // itself up here.
 const NAMED = namedExports();
@@ -241,6 +260,29 @@ export function registration(key: string, code: string): string | null {
   return registryLine(key, `loaded(${JSON.stringify(key)}, { ${members} }, ${JSON.stringify(auto)}${owning})`, lifetimeGuard);
 }
 
+const moduleLoad = (loading: boolean) => `;globalThis[Symbol.for(${JSON.stringify(MODULE_LOAD_KEY)})]?.(${loading});`;
+const MODULE_LOAD_START = moduleLoad(true);
+const MODULE_LOAD_END = `\n${moduleLoad(false)}\n`;
+
+const SVELTE_EVENTS = 'svelte/src/internal/client/dom/elements/events.js';
+const LEGACY_MODE_IMPORT = /["']svelte\/internal\/flags\/legacy["']/;
+
+/** Refuses `code`, the compiled source component `key`, when it would turn
+ * on Svelte's legacy mode. */
+export function refuseLegacyMode(key: string, code: string): void {
+  if (key.endsWith('.svelte') && LEGACY_MODE_IMPORT.test(code)) {
+    throw new Error(`${key} compiles in Svelte's legacy mode, which turns legacy mode on for every effect the page runs: give it <svelte:options runes />`);
+  }
+}
+
+/** `code`, Svelte's event module, with its one timer on the worker's own
+ * setTimeout when the runner provides one. */
+export function workerOwnedSvelteTimer(code: string): string {
+  const calls = code.split('setTimeout(').length - 1;
+  if (calls !== 1) throw new Error(`${SVELTE_EVENTS} calls setTimeout ${calls} times, expected the one that clears its event slot: update testResetsPlugin.ts for this Svelte`);
+  return code.replace('setTimeout(', `(globalThis[Symbol.for(${JSON.stringify(WORKER_TIMEOUT_KEY)})] ?? setTimeout)(`);
+}
+
 export function testResetsPlugin(root: string): Plugin {
   return {
     name: 'test-resets',
@@ -249,8 +291,11 @@ export function testResetsPlugin(root: string): Plugin {
       if (id.includes('?')) return null;
       const key = moduleKey(root, id);
       if (key === null) return null;
+      if (key === SVELTE_EVENTS) code = workerOwnedSvelteTimer(code);
+      if (key.startsWith('src/')) refuseLegacyMode(key, code);
       const line = registration(key, code);
-      return line === null ? null : { code: code + line, map: null };
+      if (!key.startsWith('src/')) return key === SVELTE_EVENTS || line !== null ? { code: code + (line ?? ''), map: null } : null;
+      return { code: `${MODULE_LOAD_START}${code}${MODULE_LOAD_END}${line ?? ''}`, map: null };
     },
   };
 }

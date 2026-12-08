@@ -1,4 +1,5 @@
 import { isCompactLayout } from '../stores/layoutMode.svelte';
+import { createStore } from './store.svelte';
 
 // The budget for patch text the review surfaces hold, across every open
 // diff. A diff that fits holds all of its text and releases its handle. A
@@ -33,28 +34,29 @@ interface Entry {
   chunk: number;
 }
 
-let heldBytes = 0;
-let pinnedBytes = 0;
-let budgetForTest: number | null = null;
+const store = createStore();
+const held = store.value(() => 0);
+const pinnedHeld = store.value(() => 0);
+const budgetForTest = store.value<number | null>(() => null);
 // Every evictable resident chunk is in exactly one of these two lists and
 // leaves it the moment it stops being evictable: an entry keeps its store,
 // and so all of that store's text, alive.
 // Chunks not read since they arrived, in arrival order.
-const unread = new Map<string, Entry>();
+const unread = store.collection(new Map<string, Entry>());
 // Chunks read since they arrived, least recently read first.
-const read = new Map<string, Entry>();
+const read = store.collection(new Map<string, Entry>());
 
 // Bumped when evicted text is read again. Readers that met evicted text
 // read this, so they run again once the text is back.
-let version = $state(0);
+const version = store.state(() => 0);
 
 /** Reactive: changes whenever evicted patch text becomes resident again. */
 export function patchTextVersion(): number {
-  return version;
+  return version.current;
 }
 
 function budget(): number {
-  if (budgetForTest !== null) return budgetForTest;
+  if (budgetForTest.current !== null) return budgetForTest.current;
   return isCompactLayout() ? COMPACT_PATCH_TEXT_BUDGET_BYTES : PATCH_TEXT_BUDGET_BYTES;
 }
 
@@ -73,18 +75,18 @@ function drop(id: string): Entry | undefined {
 export const patchMemory = {
   /** Counts text a store now holds. */
   add(bytes: number): void {
-    heldBytes += bytes;
+    held.current += bytes;
   },
 
   /** Stops counting text a store no longer holds. */
   remove(bytes: number): void {
-    heldBytes -= bytes;
+    held.current -= bytes;
   },
 
   /** Changes the bytes of text both held and pinned, which the budget
    * leaves out. */
   pin(delta: number): void {
-    pinnedBytes += delta;
+    pinnedHeld.current += delta;
   },
 
   /** Makes a resident chunk evictable: as unread text when it just
@@ -109,27 +111,27 @@ export const patchMemory = {
 
   /** Evicts chunks until the held text fits. */
   enforce(): void {
-    const limit = budget() + pinnedBytes;
-    if (heldBytes <= limit) return;
+    const limit = budget() + pinnedHeld.current;
+    if (held.current <= limit) return;
     // Unread text goes latest first; a Map only walks forward.
     const arrived = [...unread];
-    for (let index = arrived.length - 1; index >= 0 && heldBytes > limit; index -= 1) {
+    for (let index = arrived.length - 1; index >= 0 && held.current > limit; index -= 1) {
       const [id, entry] = arrived[index];
       if (entry.store.pinned(entry.chunk)) continue;
       unread.delete(id);
-      heldBytes -= entry.store.evict(entry.chunk);
+      held.current -= entry.store.evict(entry.chunk);
     }
     for (const [id, entry] of read) {
-      if (heldBytes <= limit) break;
+      if (held.current <= limit) break;
       if (entry.store.pinned(entry.chunk)) continue;
       read.delete(id);
-      heldBytes -= entry.store.evict(entry.chunk);
+      held.current -= entry.store.evict(entry.chunk);
     }
   },
 
   /** Reports that evicted text, or something built from it, is back. */
   restored(): void {
-    version += 1;
+    version.current += 1;
   },
 };
 
@@ -143,13 +145,13 @@ export function patchTextReadAheadBytes(): number {
 
 /** Held text in bytes: what tests read to see the budget kept. */
 export function patchTextHeldBytes(): number {
-  return heldBytes;
+  return held.current;
 }
 
 /** Held and pinned text in bytes, which the budget leaves out: what tests
  * read to see a reader's pins stay bounded. */
 export function patchTextPinnedBytes(): number {
-  return pinnedBytes;
+  return pinnedHeld.current;
 }
 
 /** Chunks the budget can still reach: what tests read to see a store let
@@ -160,5 +162,5 @@ export function patchTextEvictableChunks(): number {
 }
 
 export function setPatchTextBudgetForTest(bytes: number | null): void {
-  budgetForTest = bytes;
+  budgetForTest.current = bytes;
 }
