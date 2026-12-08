@@ -22,6 +22,7 @@ import { uploadDictationPiece } from '../transport/attachmentTransfer';
 import { hasScope } from '../transport/scopes';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 import { TransportError } from '../transport/wsClient';
 import { bytesToBase64 } from '../utils/base64';
 import type { BackendKey } from '../transport/backendKey';
@@ -29,10 +30,11 @@ import type { DictationRemote, DictationSession, DictationSourceKind } from '../
 
 // What each computer can dictate with once asked, absent until then. A
 // sign-in, sign-out or Settings > Voice change there re-reads it.
-const sources = new SvelteMap<BackendKey, DictationSourceSet>();
+const store = createStore();
+const sources = store.collection(new SvelteMap<BackendKey, DictationSourceSet>());
 // Each read's generation per computer. Only the newest read applies, so an
 // answer from before a sign-in or a detach never lands after it.
-const generations = new Map<BackendKey, number>();
+const generations = store.collection(new Map<BackendKey, number>());
 
 /** The computer's code for a live recording that switching live off ended
  * (internal/dictation, LiveSwitchedOffCode). */
@@ -163,7 +165,7 @@ interface ComposerDictation {
   shown: () => boolean;
 }
 
-const sessions = new Map<string, ComposerDictation>();
+const sessions = store.collection(new Map<string, ComposerDictation>());
 
 export function registerComposerDictation(
   paneId: string,
