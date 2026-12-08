@@ -293,7 +293,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		readDone:                 make(chan struct{}),
 		start:                    newStartOutcome(cfg),
 		parser:                   NewParser(),
-		leafTracker:              newClaudeLeafTracker(cfg.ResumeAt),
+		leafTracker:              newClaudeLeafTracker(cfg.ResumeAt, maxLiveLeafSeenUUIDs),
 		allowsBypassPermissions:  slices.Contains(cfg.PermissionFlags, "--allow-dangerously-skip-permissions"),
 		spawnedWithFastModeOptIn: cfg.FastMode,
 		configModel:              cfg.Model,
