@@ -65,6 +65,11 @@ export default defineConfig({
     // sourcemap.mjs`). Never set it for a release build: the maps get
     // embedded into the binary's assets like any other dist file.
     sourcemap: process.env.AO_SOURCEMAP === '1' ? 'hidden' : false,
+    // Font files stay separate assets. Inlined into the stylesheet they
+    // become render-blocking base64, and every face is paid for even though
+    // a browser fetches a `unicode-range` subset only when the page draws
+    // one of its characters.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
     rolldownOptions: {
       output: {
         codeSplitting: {
