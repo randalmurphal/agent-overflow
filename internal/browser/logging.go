@@ -36,7 +36,7 @@ func (m *Manager) ConsoleLogs(_ context.Context, access Access, opts ConsoleOpti
 	if err := m.bound(access); err != nil {
 		return nil, err
 	}
-	p, _, err := m.lookupOrSelectPage(context.Background(), access, opts.PageID)
+	p, _, err := m.lookupOrSelectPage(m.ctx, access, opts.PageID)
 	if err != nil {
 		return nil, err
 	}

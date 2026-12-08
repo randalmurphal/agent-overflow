@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/orphanreaper/orphanreapertest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/helperproc"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // chromiumBackendHelperEnv makes TestChromiumBackendHelper the backend that
@@ -90,14 +91,9 @@ func TestABackendsDeathEndsEveryProcessOfItsChromium(t *testing.T) {
 	}
 	_ = backend.Wait()
 
-	deadline := time.Now().Add(10 * time.Second)
-	for (processAlive(leader) || processAlive(child)) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if processAlive(leader) || processAlive(child) {
-		t.Fatalf("after the backend died: browser process running %v, its child running %v",
-			processAlive(leader), processAlive(child))
-	}
+	waitfor.Within(t, 10*time.Second, "browser processes to exit", func() bool {
+		return !processAlive(leader) && !processAlive(child)
+	})
 }
 
 // processAlive reports whether pid can still run: it exists and has not

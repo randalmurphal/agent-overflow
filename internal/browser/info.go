@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"log"
 
 	"agent-overflow/internal/browser/ids"
@@ -272,7 +271,7 @@ func (m *Manager) pageDocumentTitle(p *managedPage, url, title string) {
 // operation's read that began later carries the history state itself and
 // stands, and an address commit does not touch its answer.
 func (m *Manager) refreshHistoryState(p *managedPage, stamp uint64) {
-	ctx, cancel := operationContext(context.Background(), p.driver.Lifetime(), operationTimeout)
+	ctx, cancel := operationContext(m.ctx, p.driver.Lifetime(), operationTimeout)
 	defer cancel()
 	back, forward, err := p.driver.HistoryState(ctx)
 	if err != nil {

@@ -77,7 +77,17 @@ func TestNativeEngineRealPopupsPassTheWorkspacePolicy(t *testing.T) {
 				}
 				// The outside file must then stay out for a while longer, in every
 				// popup the Manager has adopted and in every subframe of one.
-				for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+				tick := time.NewTicker(100 * time.Millisecond)
+				defer tick.Stop()
+				deadline := time.NewTimer(2 * time.Second)
+				defer deadline.Stop()
+				for running := true; running; {
+					select {
+					case <-deadline.C:
+						running = false
+						continue
+					case <-tick.C:
+					}
 					if smokePopupsShow(ctx, t, manager, access, openerPage.ID, "outside-secret") {
 						t.Fatal("a popup shows the outside file")
 					}

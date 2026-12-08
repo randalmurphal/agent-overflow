@@ -11,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 )
 
 // trackerManagerRig is a real Manager keeping downloads as artifacts whose
@@ -33,6 +36,7 @@ type trackerManagerRig struct {
 	jarDir    string
 	tracker   *downloadTracker
 	room      *downloadRoom
+	work      workgroup.Group
 	gate      chan struct{}
 	admitGate chan struct{}
 	in        chan struct{}
@@ -95,7 +99,7 @@ func newTrackerManagerRig(t *testing.T) *trackerManagerRig {
 			return admission
 		},
 		DownloadProgress: manager.downloadProgress,
-	}, func(downloadID) {}, gatedRoom{downloadRoom: room, rig: r})
+	}, func(downloadID) {}, gatedRoom{downloadRoom: room, rig: r}, &r.work)
 	t.Cleanup(r.tracker.stop)
 	return r
 }
@@ -278,7 +282,8 @@ func TestAParkedDownloadOverTheCapWhoseCancelFailedLosesTheFileItFinished(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	tracker := newDownloadTracker(engineEvents{DownloadStarted: manager.downloadStarted, DownloadProgress: manager.downloadProgress}, func(downloadID) {}, room)
+	var work workgroup.Group
+	tracker := newDownloadTracker(engineEvents{DownloadStarted: manager.downloadStarted, DownloadProgress: manager.downloadProgress}, func(downloadID) {}, room, &work)
 	engine.mu.Lock()
 	profile := engine.profile
 	engine.mu.Unlock()
@@ -312,37 +317,26 @@ func TestAParkedDownloadOverTheCapWhoseCancelFailedLosesTheFileItFinished(t *tes
 		t.Fatal(err)
 	}
 	tracker.willBegin(cdpbrowser.EventDownloadWillBegin{GUID: "G-1", FrameID: "popup-frame", URL: "https://example.test/G-1", SuggestedFilename: "G-1.txt"})
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the popup's download was never parked", func() bool {
 		manager.parkMu.Lock()
 		_, parked := manager.parkedIDs["G-1"]
 		manager.parkMu.Unlock()
-		if parked {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the popup's download was never parked")
-		}
-	}
+		return parked
+	})
 	tracker.progress(cdpbrowser.EventDownloadProgress{GUID: "G-1", ReceivedBytes: maxDownloadBytes + 1, State: cdpbrowser.DownloadProgressStateInProgress})
 	awaitRemoved(t, handedOver)
 	if got := engine.cancels(); !slices.Equal(got, []downloadID{"G-1"}) {
 		t.Fatalf("the stop asked to cancel %q, want G-1", got)
 	}
 	tracker.progress(cdpbrowser.EventDownloadProgress{GUID: "G-1", ReceivedBytes: maxDownloadBytes + 1, TotalBytes: maxDownloadBytes + 1, State: cdpbrowser.DownloadProgressStateCompleted})
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		if _, err := os.Lstat(handedOver); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Chromium's finish never handed the file over")
-		}
-	}
+	waitfor.Until(t, "Chromium's finish never handed the file over", func() bool {
+		_, err := os.Lstat(handedOver)
+		return err == nil
+	})
 	manager.adoptPopup(engine.popup(opener, "popup"))
 	wantDownloads(t, manager, "popup", fmt.Sprintf("G-1 canceled %d", maxDownloadBytes+1))
 	awaitRemoved(t, handedOver)
-	for deadline := time.Now().Add(hostedTestDeadline); manager.artifactBytes.Used() != before; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d artifact bytes are reserved, want %d", manager.artifactBytes.Used(), before)
-		}
-	}
+	waitfor.Until(t, "artifact bytes to return to the previous level", func() bool {
+		return manager.artifactBytes.Used() == before
+	})
 }

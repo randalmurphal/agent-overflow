@@ -25,6 +25,7 @@ import (
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/uicall"
 	"agent-overflow/internal/keybindings"
+	"agent-overflow/internal/workgroup"
 )
 
 // The only cgo in the WKWebView engine. Everything above it — the engine, the
@@ -176,11 +177,12 @@ func aoWKVSnapshotDone(callID C.uint64_t, pixels unsafe.Pointer, width, height, 
 func aoWKVAllow(pageID, _ C.uint64_t, decision unsafe.Pointer, uri *C.char, download C.int) {
 	target := wkTakeString(uri)
 	page := uint64(pageID)
+	work := wkWorkGroup(page)
 	// Answered OFF the main thread: navigation authority is the Manager's, and
-	// asking it takes Manager locks — blocking the main thread on a Go lock is
+	// asking it takes Manager locks -- blocking the main thread on a Go lock is
 	// how the whole window freezes behind one browser operation. The delegate
 	// deferred the decision with a copied block held for exactly this.
-	go func() {
+	work.Go(func() {
 		verdict := C.int(C.AO_POLICY_CANCEL)
 		if wkNavigationAllowed(page, target) {
 			// The Manager's authority is over the URL; whether an allowed URL
@@ -194,7 +196,7 @@ func aoWKVAllow(pageID, _ C.uint64_t, decision unsafe.Pointer, uri *C.char, down
 		// gone takes the page with it, so an unanswered decision dies with the
 		// process rather than blocking anything.
 		releasePolicyAnswer.release(uiThread, func() { C.ao_wkv_policy_finish(decision, verdict) })
-	}()
+	})
 }
 
 // wkNavigationAllowed answers one navigation in a view with the policy of
@@ -231,7 +233,7 @@ func aoWKVPageInfo(pageID C.uint64_t, uri *C.char, title *C.char) {
 	// Numbered here, on the main thread, in the order the view changed; the
 	// Manager takes its own locks, so the report leaves the thread.
 	order := page.infoOrder.Add(1)
-	go page.hooks.Info(location, name, order)
+	page.engine.work.Go(func() { page.hooks.Info(location, name, order) })
 }
 
 //export aoWKVPageLoading
@@ -243,7 +245,7 @@ func aoWKVPageLoading(pageID C.uint64_t, loading C.int) {
 	// Numbered here, on the main thread, in the order the view changed; the
 	// Manager takes its own locks, so the report leaves the thread.
 	order := page.loadOrder.Add(1)
-	go page.hooks.Loading(loading != 0, order)
+	page.engine.work.Go(func() { page.hooks.Loading(loading != 0, order) })
 }
 
 //export aoWKVDocumentCommitted
@@ -324,12 +326,12 @@ func aoWKVPopup(openerID, openerPopup, profileID C.uint64_t, view unsafe.Pointer
 	}
 	profile := wkLookupProfile(uint64(profileID))
 	if opener == "" || profile == nil {
-		// Nothing can own it, so nothing may keep it alive — but not YET. This
+		// Nothing can own it, so nothing may keep it alive -- but not YET. This
 		// export runs inside -createWebViewWithConfiguration:, which is about to
 		// return this very view to WebKit; releasing it here would hand WebKit a
-		// dead object. The goroutine's dispatch lands on a later main-thread
-		// turn, after the delegate has returned.
-		go wkCloseView(view)
+		// dead object. The dispatch lands on a later main-thread turn, after the
+		// delegate has returned.
+		wkOrphanWork.Go(func() { wkCloseView(view) })
 		return 0
 	}
 	n, handle := profile.engine.holdPopup(view, opener)
@@ -376,15 +378,17 @@ func aoWKVDownloadDestination(profileID, pageID, popupID, downloadID C.uint64_t,
 	// staging directory, file system work the main thread must not wait on;
 	// the decision is completed on it afterwards, by whichever of its
 	// worker and Dispose takes it first.
-	go destination.Settle(uiThread, func() bool { return !uiThread.Alive() || profile.isDisposed() },
-		func() destination.Staged { return stageFor(profile.stage, profile.releaseStaged, handle) },
-		func(staged destination.Staged) bool {
-			pending, ok := profile.destinations.Take(handle)
-			if ok {
-				profile.decideDownload(pending, staged.Path, staged.Err)
-			}
-			return ok
-		})
+	profile.engine.work.Go(func() {
+		destination.Settle(uiThread, func() bool { return !uiThread.Alive() || profile.isDisposed() },
+			func() destination.Staged { return stageFor(profile.stage, profile.releaseStaged, handle) },
+			func(staged destination.Staged) bool {
+				pending, ok := profile.destinations.Take(handle)
+				if ok {
+					profile.decideDownload(pending, staged.Path, staged.Err)
+				}
+				return ok
+			})
+	})
 }
 
 // wkCancelDestinations cancels and releases, on the main thread, the
@@ -497,6 +501,25 @@ func wkLookupProfile(id uint64) *wkProfile {
 		return value.(*wkProfile)
 	}
 	return nil
+}
+
+// wkWorkGroup returns the engine's work group for a page id. When the page
+// is gone an open group that never closes stands in, as the work it starts
+// is bounded by the missing page and will return promptly.
+var wkOrphanWork workgroup.Group
+
+func wkWorkGroup(pageID uint64) *workgroup.Group {
+	if p := wkLookupPage(pageID); p != nil {
+		return p.engine.work
+	}
+	return &wkOrphanWork
+}
+
+func wkProfileWorkGroup(profileID uint64) *workgroup.Group {
+	if p := wkLookupProfile(profileID); p != nil {
+		return p.engine.work
+	}
+	return &wkOrphanWork
 }
 
 // ---------------------------------------------------------------------------

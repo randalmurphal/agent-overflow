@@ -7,6 +7,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -79,26 +80,18 @@ func TestAPopupSealedAtReceiptIsNeverListed(t *testing.T) {
 		defer close(received)
 		l.report(popupID, webview2host.ReportClosed, "")
 	}()
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		if state, _ := l.engine.pages.state(ids.PageHandle(popupID)); state == hostedPopupClosing {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the popup's close was never received")
-		}
-	}
+	waitfor.Until(t, "the popup's close to be received", func() bool {
+		state, _ := l.engine.pages.state(ids.PageHandle(popupID))
+		return state == hostedPopupClosing
+	})
 	releaseHistory()
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		if d, _ := l.manager.admissions.Disposition(ids.PageHandle(popupID)); d != popupadmit.Pending {
-			if d == popupadmit.Listed {
-				t.Fatal("the Manager listed a popup sealed at receipt")
-			}
-			break
+	waitfor.Until(t, "the popup's admission to be decided", func() bool {
+		d, _ := l.manager.admissions.Disposition(ids.PageHandle(popupID))
+		if d == popupadmit.Listed {
+			t.Fatal("the Manager listed a popup sealed at receipt")
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the popup's listing never committed")
-		}
-	}
+		return d != popupadmit.Pending
+	})
 	awaitClosed(t, received, "the close's receipt under the engine's lock")
 	l.engine.mu.Unlock()
 	locked = false
@@ -112,35 +105,27 @@ func TestAPopupSealedAtReceiptIsNeverListed(t *testing.T) {
 // session.
 func awaitSessionCall(t *testing.T, endpoint *fakeCDPEndpoint, session, method string) {
 	t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Until(t, method+" on "+session, func() bool {
 		for _, call := range endpoint.calls() {
 			if call.Method == method && call.SessionID == session {
-				return
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the endpoint never received %s on %s", method, session)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return false
+	})
 }
 
 // awaitCall waits until the fake endpoint received a command of method.
 func awaitCall(t *testing.T, calls func() []fakeCDPCall, method string) {
 	t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Until(t, method, func() bool {
 		for _, call := range calls() {
 			if call.Method == method {
-				return
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the endpoint never received %s", method)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return false
+	})
 }
 
 // returnsWithin runs fn and fails unless it returns within limit.

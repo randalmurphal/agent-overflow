@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"fmt"
 	"log"
 
@@ -93,7 +92,7 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 	p, handle := r.page, r.popup.Handle
 	p.touch()
-	driver, err := r.scope.profile.AttachPage(context.Background(), handle, m.pageHooks(p))
+	driver, err := r.scope.profile.AttachPage(m.ctx, handle, m.pageHooks(p))
 	if err != nil {
 		return nil, fmt.Errorf("attach: %w", err)
 	}
@@ -141,7 +140,7 @@ func (m *Manager) commitPopup(r popupReservation, driver pageDriver, setupErr er
 		log.Printf("browser: adopt popup %s: %v", handle, setupErr)
 	}
 	m.parkMu.Lock()
-	_ = m.lockStructure(context.Background(), r.opener.owner)
+	_ = m.lockStructure(m.ctx, r.opener.owner)
 	listable := m.popupListableLocked(r.scope, r.popup)
 	var verdict popupadmit.Verdict
 	if listable {

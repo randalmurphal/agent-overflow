@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // basePane and basePaneDark are the pane surface colors the tests report.
@@ -108,17 +110,10 @@ func baseRect(color string) PaneRect {
 
 func waitForBase(t *testing.T, log *baseLog, handle, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "page "+handle+" to have base "+want, func() bool {
 		got, _ := log.of(handle)
-		if got == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("page %s has base %q, want %q", handle, got, want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return got == want
+	})
 }
 
 func ownedPage(t *testing.T, m *Manager, access Access, pageID string) *managedPage {
@@ -266,21 +261,14 @@ func holdBase(t *testing.T, m *Manager, log *baseLog, match func(handle, color s
 // shown before the base want was recorded for it.
 func assertBaseBeforeShow(t *testing.T, log *baseLog, handle, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		events := log.snapshot()
-		show := slices.Index(events, "show:"+handle)
-		if show >= 0 {
-			base := slices.Index(events, "base:"+handle+":"+want)
-			if base < 0 || base > show {
-				t.Fatalf("page %s was shown before its base %s: %v", handle, want, events)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("page %s was never shown: %v", handle, events)
-		}
-		time.Sleep(5 * time.Millisecond)
+	waitfor.Until(t, "page "+handle+" to be shown", func() bool {
+		return slices.Index(log.snapshot(), "show:"+handle) >= 0
+	})
+	events := log.snapshot()
+	base := slices.Index(events, "base:"+handle+":"+want)
+	show := slices.Index(events, "show:"+handle)
+	if base < 0 || base > show {
+		t.Fatalf("page %s was shown before its base %s: %v", handle, want, events)
 	}
 }
 
@@ -296,7 +284,7 @@ func TestAShowWaitsForTheBaseUnderWay(t *testing.T) {
 	receive(t, entered, "the white base to be applied")
 	activated := make(chan error, 1)
 	go func() { activated <- manager.ActivateCompanionPage(t.Context(), access, PageID(secondID)) }()
-	time.Sleep(200 * time.Millisecond)
+	<-time.After(200 * time.Millisecond)
 	if slices.Contains(log.snapshot(), "show:"+handle) {
 		t.Fatalf("the page was shown while its white base was being applied: %v", log.snapshot())
 	}
@@ -326,7 +314,7 @@ func TestANewTabIsNotShownBeforeItsFirstBase(t *testing.T) {
 	receive(t, entered, "the new tab's first base to be applied")
 	reported := make(chan error, 1)
 	go func() { reported <- manager.SetPaneRect(MountID(mountID), baseRect(basePane)) }()
-	time.Sleep(200 * time.Millisecond)
+	<-time.After(200 * time.Millisecond)
 	for _, event := range log.snapshot() {
 		if handle, ok := strings.CutPrefix(event, "show:"); ok && !slices.Contains(known, handle) {
 			t.Fatalf("the new tab was shown before its first base: %v", log.snapshot())

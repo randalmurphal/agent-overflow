@@ -108,7 +108,7 @@ func TestAParkedDownloadStoppedAndThenRefusedIsCanceledOnce(t *testing.T) {
 	awaitRemoved(t, file)
 	manager.removeClosedPage(ids.PageHandle(opener))
 	manager.removeClosedPage("popup")
-	time.Sleep(50 * time.Millisecond)
+	<-time.After(50 * time.Millisecond)
 	if got := engine.cancels(); len(got) != 1 {
 		t.Fatalf("the engine was asked to cancel %q, want dl-1 once", got)
 	}

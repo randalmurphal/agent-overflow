@@ -128,11 +128,19 @@ func runInNativeWindow(m *testing.M) int {
 // awaitNativeHandle waits for the window's platform handle, which the loop
 // creates after NewWithOptions returns.
 func awaitNativeHandle(window *application.WebviewWindow) bool {
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		var ready bool
 		if uiThread.Run(func() { ready = window.NativeWindow() != nil }) == uicall.Ran && ready {
 			return true
 		}
+		select {
+		case <-deadline.C:
+			return false
+		case <-tick.C:
+		}
 	}
-	return false
 }

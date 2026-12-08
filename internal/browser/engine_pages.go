@@ -40,10 +40,7 @@ func (m *Manager) popupOpened(popup enginePopup) {
 		done()
 		return
 	}
-	go func() {
-		defer done()
-		m.runAdoption(popup)
-	}()
+	m.lifeWork.GoEntered(done, func() { m.runAdoption(popup) })
 }
 
 // pageClosed is engineEvents.PageClosed. A popup not listed yet keeps the
@@ -210,7 +207,7 @@ func (m *Manager) crashedPopupListed(p *managedPage, released *jarScope) {
 // engine answers (endPopupReservation); a page the engine failed to close
 // stays the engine's, closed at its profile's disposal.
 func (m *Manager) discardPopup(handle ids.PageHandle) (retired bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), popupDiscardTimeout)
+	ctx, cancel := context.WithTimeout(m.ctx, popupDiscardTimeout)
 	defer cancel()
 	if err := m.engine.DiscardPage(ctx, handle); err != nil {
 		log.Printf("browser: discard popup %s: %v", handle, err)
@@ -236,7 +233,7 @@ func (m *Manager) endPopupReservation(scope *jarScope, p *managedPage, handle id
 	if !release {
 		return
 	}
-	if err := m.disposeScope(context.Background(), scope); err != nil {
+	if err := m.disposeScope(m.ctx, scope); err != nil {
 		m.reportTeardown(p.owner.id, p.id, err)
 	}
 }
@@ -246,7 +243,7 @@ func (m *Manager) endPopupReservation(scope *jarScope, p *managedPage, handle id
 // read stands. A failed read leaves both off until the next navigation's.
 func (m *Manager) readAdoptedHistory(p *managedPage) {
 	stamp := p.readStamp()
-	ctx, cancel := operationContext(context.Background(), p.driver.Lifetime(), operationTimeout)
+	ctx, cancel := operationContext(m.ctx, p.driver.Lifetime(), operationTimeout)
 	defer cancel()
 	back, forward, err := p.driver.HistoryState(ctx)
 	if err != nil {
@@ -288,7 +285,7 @@ func (m *Manager) removeClosedPage(handle ids.PageHandle) {
 	p := m.pageByHandleLocked(handle)
 	m.mu.Unlock()
 	if p != nil {
-		_ = m.lockStructure(context.Background(), p.owner)
+		_ = m.lockStructure(m.ctx, p.owner)
 	} else {
 		m.mu.Lock()
 	}

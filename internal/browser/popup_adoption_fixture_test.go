@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // adoptionEngine attaches each popup as a fake page under the popup's own
@@ -301,14 +302,10 @@ func engineArtifact(t *testing.T, m *Manager, id string) string {
 // awaitRemoved waits for path to be gone.
 func awaitRemoved(t *testing.T, path string) {
 	t.Helper()
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s is still on disk", path)
-		}
-	}
+	waitfor.Within(t, hostedTestDeadline, path+" to be removed", func() bool {
+		_, err := os.Stat(path)
+		return errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // pageInfoOf answers the info of the tab whose driver has handle.

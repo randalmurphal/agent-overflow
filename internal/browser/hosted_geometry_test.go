@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -36,20 +37,13 @@ func (r *hostedScaleRig) overrides() int {
 // idle waits until no view scale is being applied to the page.
 func (r *hostedScaleRig) idle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Until(t, "the scale drain to go idle", func() bool {
 		r.l.engine.mu.Lock()
 		st := r.l.engine.scales[r.page]
 		busy := st != nil && st.busy
 		r.l.engine.mu.Unlock()
-		if !busy {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the scale drain never went idle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return !busy
+	})
 }
 
 // scale answers the scale the page's override draws it at.

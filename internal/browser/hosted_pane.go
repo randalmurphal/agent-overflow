@@ -189,9 +189,10 @@ func (e *hostedEngine) applyViewScale(handle ids.PageHandle, want viewScale) {
 	st.want, st.asked = want, true
 	start := !st.busy
 	st.busy = true
+	work := e.work
 	e.mu.Unlock()
 	if start {
-		go e.drainViewScale(handle, st)
+		work.Go(func() { e.drainViewScale(handle, st) })
 	}
 }
 

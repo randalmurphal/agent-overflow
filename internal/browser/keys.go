@@ -33,7 +33,7 @@ func pageEscapeAnnounced(pressed keybindings.Accelerator, press keyPress) bool {
 func (m *Manager) keyChord(handle ids.PageHandle, pressed keybindings.Accelerator, press keyPress) bool {
 	if pressed == pageEscape {
 		if pageEscapeAnnounced(pressed, press) {
-			go m.emitEscape(handle)
+			m.lifeWork.Go(func() { m.emitEscape(handle) })
 		}
 		return false
 	}
@@ -51,7 +51,7 @@ func (m *Manager) keyChord(handle ids.PageHandle, pressed keybindings.Accelerato
 			log.Printf("browser: hand keyboard focus to the app for %s: %v", handle, err)
 		}
 	}
-	go m.emitAccelerator(handle, bound)
+	m.lifeWork.Go(func() { m.emitAccelerator(handle, bound) })
 	return true
 }
 

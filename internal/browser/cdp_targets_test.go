@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/chromedp/cdproto/target"
 )
@@ -212,12 +213,7 @@ func TestHostedTargetsGoWithTheirConnection(t *testing.T) {
 	}}})
 	await := func(what string, done func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(hostedTestDeadline); !done(); {
-			if time.Now().After(deadline) {
-				t.Fatal(what)
-			}
-			time.Sleep(time.Millisecond)
-		}
+		waitfor.Within(t, hostedTestDeadline, what, done)
 	}
 	await("the popup's opener was never recorded", func() bool {
 		return slices.Equal(l.engine.currentTargets().owners("PT-9"), []frameID{"PT-9", "T-opener"})

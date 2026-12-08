@@ -5,7 +5,8 @@ import (
 	"os"
 	"slices"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A download that begins while its page is leaving is refused when the page
@@ -142,8 +143,7 @@ func testEveryPageTeardownSettlesItsRunningDownloads(t *testing.T, saving downlo
 
 			tc.teardown(t, manager, access, page)
 
-			deadline := time.Now().Add(3 * time.Second)
-			for {
+			waitfor.Until(t, "the teardown to settle", func() bool {
 				listed := threadDownloads(manager, access)
 				running := slices.ContainsFunc(listed, func(d ThreadDownload) bool { return d.State == downloadStateRunning })
 				settled := (tc.listGone && len(listed) == 0) || (!tc.listGone && len(listed) == 1 && listed[0].State == downloadStateCanceled)
@@ -152,14 +152,8 @@ func testEveryPageTeardownSettlesItsRunningDownloads(t *testing.T, saving downlo
 				profile.mu.Unlock()
 				_, statErr := os.Stat(partial)
 				partialGone := errors.Is(statErr, os.ErrNotExist)
-				if !running && settled && !held && partialGone && authority.pool.Pool().Used() == 0 && manager.artifactBytes.Used() == baseline {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("after the teardown the thread lists %+v, the engine holds it: %v, its partial file is gone: %v, the workspace reserves %d bytes and the artifacts %d over %d", listed, held, partialGone, authority.pool.Pool().Used(), manager.artifactBytes.Used(), baseline)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+				return !running && settled && !held && partialGone && authority.pool.Pool().Used() == 0 && manager.artifactBytes.Used() == baseline
+			})
 			if !tc.listGone {
 				if err := manager.ClearThreadDownloads(access); err != nil {
 					t.Fatal(err)

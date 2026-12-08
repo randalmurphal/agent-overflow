@@ -22,6 +22,7 @@ import (
 // (paneHost, engineFileURL and the rest), so forwarding the base interface
 // loses nothing; TestHeadlessEngineHasNoOptionalCapabilities holds that.
 type headlessRetryEngine struct {
+	ctx       context.Context
 	configDir string
 	events    engineEvents
 	// mu serializes retries, so two refreshes cannot both build an engine.
@@ -47,7 +48,7 @@ func (e *headlessRetryEngine) retry(opts HeadlessChromiumOptions) (bool, error) 
 	if e.live.Load() != nil {
 		return false, nil
 	}
-	engine, err := newHeadlessChromiumEngine(e.configDir, opts, e.events)
+	engine, err := newHeadlessChromiumEngine(e.ctx, e.configDir, opts, e.events)
 	if err != nil {
 		return true, err
 	}

@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // statePushes counts the thread state pushes a Manager publishes and keeps
@@ -56,14 +58,24 @@ func (c *statePushes) take() int {
 // arrived, or the deadline passed, and the Manager's lifecycle work has
 // finished: a push can come from it (refreshHistoryState).
 func (c *statePushes) settle(want int) int {
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
 		c.mu.Lock()
 		n := c.n
 		c.mu.Unlock()
 		if n >= want {
 			break
 		}
+		select {
+		case <-timer.C:
+			goto done
+		case <-tick.C:
+		}
 	}
+done:
 	c.m.lifeWork.Wait()
 	return c.take()
 }
@@ -391,11 +403,9 @@ func TestAWriteRacingAPushIsPushed(t *testing.T) {
 	}()
 	wg.Wait()
 	want := "title " + strconv.Itoa(writes-1)
-	for deadline := time.Now().Add(3 * time.Second); pushes.shownTitle(page.ID) != want; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the newest push shows %q, want %q", pushes.shownTitle(page.ID), want)
-		}
-	}
+	waitfor.Within(t, 3*time.Second, "the newest push to show the last title", func() bool {
+		return pushes.shownTitle(page.ID) == want
+	})
 }
 
 // An engine numbers its info reports where it orders them, and a native

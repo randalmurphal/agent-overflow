@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -168,14 +169,10 @@ func TestAFocusRequestNeverFocusesAnotherTab(t *testing.T) {
 	}
 	// The other tab shows once it has laid out at the pane's size.
 	other := w.handle(w.a, w.aOther)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, shown := w.e.state(); shown[other] {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the other tab was never shown")
-		}
-	}
+	waitfor.Until(t, "the other tab was never shown", func() bool {
+		_, shown := w.e.state()
+		return shown[other]
+	})
 	if err := w.m.FocusCompanionPage(w.a, w.aMount, PageID(w.aPage), 1); err != nil {
 		t.Fatalf("focus: %v", err)
 	}

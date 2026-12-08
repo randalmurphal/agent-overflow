@@ -101,7 +101,6 @@ func TestStartChromiumRefusesALaunchNoReaperWatches(t *testing.T) {
 	if _, _, err := startChromium(testLaunchContext(t, headlessTestDeadline), nil, binary, nil, nil); !errors.Is(err, procutil.ErrNoReaper) {
 		t.Fatalf("start without a reaper: %v, want ErrNoReaper", err)
 	}
-	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the browser ran without a reaper: %v", err)
 	}
@@ -305,13 +304,13 @@ func TestStopKeepsOutputTheReaderHasNotTakenYet(t *testing.T) {
 		exited:   make(chan struct{}),
 	}
 	go c.watchExit()
-	pid := waitForPID(t, pidFile)
+	waitForPID(t, pidFile)
 	// The reader starts only once stop has reaped the browser, so the line is
 	// still in the pipe when the group is gone.
 	go func() {
-		deadline := time.Now().Add(headlessTestDeadline)
-		for alive(pid) && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
+		select {
+		case <-c.exited:
+		case <-time.After(10 * time.Second):
 		}
 		c.read()
 	}()

@@ -196,7 +196,9 @@ func TestNativeEngineRealDownloads(t *testing.T) {
 			}
 		}
 		// The engine's finish is now behind the held queue.
-		time.Sleep(time.Second)
+		wait := time.NewTimer(time.Second)
+		<-wait.C
+		wait.Stop()
 		if err := os.Remove(staged); err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +332,9 @@ func TestNativeEngineRealDownloads(t *testing.T) {
 				t.Fatalf("the tab is at %s, want the downloaded file", opened.URL)
 			}
 			// A type the engine cannot show would download again instead.
-			time.Sleep(time.Second)
+			wait := time.NewTimer(time.Second)
+			<-wait.C
+			wait.Stop()
 			if after := len(manager.CompanionState(access.Caller()).Downloads); after != before {
 				t.Fatalf("opening %s started another download", item.Name)
 			}

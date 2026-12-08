@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 
 	"agent-overflow/internal/browser/ids"
@@ -188,7 +190,9 @@ func headlessUnownedRig(t *testing.T, wait time.Duration, lifetime context.Conte
 	if err := os.WriteFile(file, []byte("bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return p.downloadTracker(lifetime, newHeadlessTargets(p), room), file, func() int {
+	var work workgroup.Group
+	t.Cleanup(work.Close)
+	return p.downloadTracker(lifetime, newHeadlessTargets(p), room, &work), file, func() int {
 		mu.Lock()
 		defer mu.Unlock()
 		return offers
@@ -219,7 +223,7 @@ func TestAnUnownedHeadlessDownloadIsCanceledWithItsFileOnceItsWaitEnds(t *testin
 		if settled < 2 {
 			t.Fatalf("the start was offered %d times, want it offered again while it waited", settled)
 		}
-		time.Sleep(20 * requestOwnerPoll)
+		<-time.After(20 * requestOwnerPoll)
 		if offers() != settled {
 			t.Fatal("the start was still offered after it was refused")
 		}
@@ -237,7 +241,7 @@ func TestAnUnownedHeadlessDownloadIsCanceledWithItsFileOnceItsWaitEnds(t *testin
 		}
 		d.willBegin(cdpbrowser.EventDownloadWillBegin{GUID: "G1", FrameID: "F-unknown"})
 		end()
-		time.Sleep(20 * requestOwnerPoll)
+		<-time.After(20 * requestOwnerPoll)
 		// The writer, still running, finishes the file in the interval.
 		if err := os.Rename(partial, file); err != nil {
 			t.Fatalf("the partial file went before the browser stopped: %v", err)

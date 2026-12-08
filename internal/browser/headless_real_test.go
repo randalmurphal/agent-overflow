@@ -49,7 +49,7 @@ func TestHeadlessChromiumReal(t *testing.T) {
 	// the developer's own.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	engine, err := newHeadlessChromiumEngine(t.TempDir(), HeadlessChromiumOptions{Reaper: procutiltest.Reaper()}, engineEvents{
+	engine, err := newHeadlessChromiumEngine(t.Context(), t.TempDir(), HeadlessChromiumOptions{Reaper: procutiltest.Reaper()}, engineEvents{
 		PopupOpened:      func(enginePopup) {},
 		PageClosed:       func(ids.PageHandle) {},
 		PageCrashed:      func(ids.PageHandle, string) {},

@@ -68,6 +68,10 @@ const (
 // page belongs to the engine behind `browserEngine` / `pageDriver` (driver.go).
 type Manager struct {
 	engine browserEngine
+	// ctx is the Manager's lifetime context, cancelled at the end of Close.
+	// Internal operations derive from it; external callers supply their own.
+	ctx    context.Context
+	cancel context.CancelFunc
 	// accelerators is ManagerOptions.Accelerators; read per keypress on the
 	// engine's UI thread by keyChord.
 	accelerators func() keybindings.AcceleratorSet
@@ -350,7 +354,10 @@ type CDPRelay interface {
 }
 
 func NewManager(configDir string, config Config, opts ManagerOptions) *Manager {
+	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
+		ctx:            ctx,
+		cancel:         cancel,
 		artifactBytes:  quota.NewPool("browser artifacts", maxArtifactRootBytes),
 		workspacePools: quota.NewRegistry("workspace downloads", maxWorkspaceDownloadBytes),
 		config:         config,
@@ -374,7 +381,7 @@ func NewManager(configDir string, config Config, opts ManagerOptions) *Manager {
 	}
 	m.selectionGapTimer = turnorder.NewGapTimer
 	m.accelerators = opts.Accelerators
-	m.engine = selectEngine(configDir, opts, engineEvents{
+	m.engine = selectEngine(ctx, configDir, opts, engineEvents{
 		PopupOpened:       m.popupOpened,
 		PageClosed:        m.pageClosed,
 		PageCrashed:       m.pageCrashedReport,
@@ -459,7 +466,7 @@ func (m *Manager) Reconfigure(config Config) error {
 		// disabled browser keeps no browser state, and a page restored into
 		// the other site-data mode would not be the page that was open. The
 		// threads' jar settings stay unless the browser is off.
-		return m.forgetAllPages(context.Background(), config.Enabled, nil)
+		return m.forgetAllPages(m.ctx, config.Enabled, nil)
 	}
 	return nil
 }

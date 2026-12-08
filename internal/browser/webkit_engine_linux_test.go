@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 )
 
 // holdDownloadEvents stops the engine's download reports from reaching the
@@ -33,7 +34,7 @@ func holdDownloadEvents(t *testing.T, manager *Manager) (release func()) {
 // The windowless half of that rule is tag-free, in manager_test.go.
 
 func TestNativeEngineNeedsAWindowToExist(t *testing.T) {
-	if engine := newNativeEngine(t.TempDir(), ManagerOptions{}, engineEvents{}); engine != nil {
+	if engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{}, engineEvents{}); engine != nil {
 		t.Fatal("without a window provider there must be no native engine at all")
 	}
 }
@@ -42,7 +43,7 @@ func TestNativeEngineRefusesToStartBeforeTheWindowExists(t *testing.T) {
 	// The provider exists from boot but answers nil until the app loop has
 	// created the window. Starting then must fail cleanly — never reach GTK,
 	// and never leave the engine reporting itself as running.
-	engine := newNativeEngine(t.TempDir(), ManagerOptions{
+	engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{
 		NativeWindow: func() unsafe.Pointer { return nil },
 	}, engineEvents{})
 	if engine == nil {
@@ -62,7 +63,7 @@ func TestNativeEngineRefusesToStartBeforeTheWindowExists(t *testing.T) {
 }
 
 func TestNativeEngineRefusesProfilesWhileStopped(t *testing.T) {
-	engine := newNativeEngine(t.TempDir(), ManagerOptions{
+	engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{
 		NativeWindow: func() unsafe.Pointer { return nil },
 	}, engineEvents{})
 	if _, err := engine.NewProfile(context.Background(), profileOptions{Jar: jarKey(t.TempDir()), Ephemeral: true}); err == nil {
@@ -107,7 +108,7 @@ func TestWebKitNavigationPolicyIsThePagesOrItsOpeners(t *testing.T) {
 // opener it was held with, and an adopted one's by its page. A download of
 // any other page names none.
 func TestWebKitDownloadsNameTheirPopup(t *testing.T) {
-	engine := newNativeEngine(t.TempDir(), ManagerOptions{
+	engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{
 		NativeWindow: func() unsafe.Pointer { return nil },
 	}, engineEvents{}).(*webkitEngine)
 	profile := &webkitProfile{engine: engine, handle: "profile-1"}
@@ -139,4 +140,30 @@ func TestWebKitDownloadsNameTheirPopup(t *testing.T) {
 // (heldAdoption). Call it before the Manager opens a page.
 func holdPopupAdoption(manager *Manager, hold time.Duration) {
 	manager.engine.(*webkitEngine).events.PopupOpened = heldAdoption(manager, hold)
+}
+
+// After native engine Stop, the engine's CGO callback work group must still
+// accept work: an idle stop followed by a new tab dispatches navigation
+// policy and page-info callbacks through e.work. If stopWork aliased
+// e.work, Go returns false and callbacks are silently dropped.
+func TestNativeEngineWorkGroupSurvivesStop(t *testing.T) {
+	e := &webkitEngine{
+		ctx:  t.Context(),
+		work: new(workgroup.Group),
+	}
+	e.popups = newHeldPopups()
+
+	// Simulate an idle stop.
+	e.popups.stopWork(false, true)
+
+	// e.work must still admit and execute work.
+	done := make(chan struct{})
+	if !e.work.Go(func() { close(done) }) {
+		t.Fatal("e.work.Go returned false after Stop: CGO callbacks would be silently dropped")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the work never ran")
+	}
 }

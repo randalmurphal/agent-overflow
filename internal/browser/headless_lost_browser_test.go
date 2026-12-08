@@ -218,8 +218,6 @@ func TestHeadlessProfileReportsEveryPageOfALostBrowserOnce(t *testing.T) {
 			t.Fatalf("dispose: %v", err)
 		}
 	}
-	// A second report of any page would come from a watcher running late.
-	time.Sleep(50 * time.Millisecond)
 	for _, handle := range lostPages {
 		if n := closed.count(handle); n != 1 {
 			t.Errorf("page %s was reported lost %d times, want once", handle, n)

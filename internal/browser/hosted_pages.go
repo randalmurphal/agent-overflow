@@ -233,6 +233,7 @@ type hostedPages struct {
 	// owners is the page of each download id a record holds, running or
 	// ended, so a report naming another page's id is refused.
 	owners map[downloadID]ids.PageHandle
+	ctx    context.Context
 	lanes  *reportLanes
 	// process runs one accepted report on its lane; watch starts the
 	// status loop, which runs until stop closes or no download runs;
@@ -249,12 +250,13 @@ type hostedPages struct {
 	receivedDownloads uint64
 }
 
-func newHostedPages(process func(context.Context, *acceptedWork), watch func(stop <-chan struct{}), observe func(page ids.PageHandle, closed bool, crash string, openers []ids.PageHandle)) *hostedPages {
+func newHostedPages(ctx context.Context, process func(context.Context, *acceptedWork), watch func(stop <-chan struct{}), observe func(page ids.PageHandle, closed bool, crash string, openers []ids.PageHandle)) *hostedPages {
 	return &hostedPages{
+		ctx:     ctx,
 		records: make(map[ids.PageHandle]*hostedPageRecord),
 		debts:   make(map[ids.PageHandle]*pageDebt),
 		owners:  make(map[downloadID]ids.PageHandle),
-		lanes:   newReportLanes(),
+		lanes:   newReportLanes(ctx),
 		process: process,
 		watch:   watch,
 		observe: observe,

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
@@ -38,15 +40,15 @@ const orderSlack = 256
 
 // onTargetEvent subscribes to ev on the target of ctx now, so no event sent
 // after it returns is lost, and handles each event on one goroutine until
-// ctx ends.
-func onTargetEvent[E any](ctx context.Context, ev cdp.Event[E], logf func(string, ...any), handle func(E)) {
-	consumeEvents(ctx, ev.Method, chromedp.Events(ctx, ev), logf, handle)
+// ctx ends. The goroutine is a member of work, so the owner joins it.
+func onTargetEvent[E any](ctx context.Context, work *workgroup.Group, ev cdp.Event[E], logf func(string, ...any), handle func(E)) {
+	consumeEvents(ctx, work, ev.Method, chromedp.Events(ctx, ev), logf, handle)
 }
 
 // onBrowserEvent is onTargetEvent for the browser-level session of ctx. The
 // first subscription on a context connects its browser, and a connection
 // that fails is returned rather than logged.
-func onBrowserEvent[E any](ctx context.Context, ev cdp.Event[E], logf func(string, ...any), handle func(E)) error {
+func onBrowserEvent[E any](ctx context.Context, work *workgroup.Group, ev cdp.Event[E], logf func(string, ...any), handle func(E)) error {
 	events := chromedp.BrowserEvents(ctx, ev)
 	if c := chromedp.FromContext(ctx); c == nil || c.Browser == nil {
 		// BrowserEvents could not connect the browser, and its iterator
@@ -56,16 +58,16 @@ func onBrowserEvent[E any](ctx context.Context, ev cdp.Event[E], logf func(strin
 		}
 		return errNoBrowserConnection
 	}
-	consumeEvents(ctx, ev.Method, events, logf, handle)
+	consumeEvents(ctx, work, ev.Method, events, logf, handle)
 	return nil
 }
 
-// consumeEvents ranges over one method's events on its own goroutine. The
+// consumeEvents ranges over one method's events on a goroutine of work. The
 // stream ends with the error of ctx when the page or browser goes away. Any
 // other error is a payload that did not decode, which ends this method's
 // stream for the rest of the session, so it is logged.
-func consumeEvents[E any](ctx context.Context, method string, events iter.Seq2[E, error], logf func(string, ...any), handle func(E)) {
-	go func() {
+func consumeEvents[E any](ctx context.Context, work *workgroup.Group, method string, events iter.Seq2[E, error], logf func(string, ...any), handle func(E)) {
+	work.Go(func() {
 		for event, err := range events {
 			if err != nil {
 				if ctx.Err() == nil {
@@ -75,7 +77,7 @@ func consumeEvents[E any](ctx context.Context, method string, events iter.Seq2[E
 			}
 			handle(event)
 		}
-	}()
+	})
 }
 
 // boundedMap keeps at most limit entries and drops the oldest insertion to

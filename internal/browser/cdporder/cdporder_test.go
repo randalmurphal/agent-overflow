@@ -58,7 +58,7 @@ func TestWatchHandsOverTheWireOrder(t *testing.T) {
 			mu.Lock()
 			n := len(got)
 			mu.Unlock()
-			time.Sleep(delays[n%len(delays)])
+			<-time.After(delays[n%len(delays)])
 			line := m.Method + " " + string(m.Params)
 			if m.Reply {
 				line = "reply " + line
@@ -99,7 +99,7 @@ func TestWatchHandsOverTheWireOrder(t *testing.T) {
 		if err := tap.Read(t.Context(), &read); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		<-time.After(20 * time.Millisecond)
 		mu.Lock()
 		if len(got) != len(want) {
 			t.Errorf("a stopped watch handled %q", got[len(want):])

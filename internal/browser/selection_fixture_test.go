@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"agent-overflow/internal/browser/turnorder"
 )
 
@@ -49,13 +51,9 @@ func (c *gapClock) expire(t *testing.T) {
 // awaitTimers waits until n gap waits have started.
 func (c *gapClock) awaitTimers(t *testing.T, n int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for c.timers() < n {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d gap waits started, want %d", c.timers(), n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("%d gap waits to start", n), func() bool {
+		return c.timers() >= n
+	})
 }
 
 // newSelectionManager opens tabs a, b, c and d for the user, attaches a pane
@@ -114,13 +112,9 @@ func waiting(m *Manager, mount string) int {
 
 func awaitWaiting(t *testing.T, m *Manager, mount string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for waiting(m, mount) != n {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d selections waiting in the mount, want %d", waiting(m, mount), n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("%d selections waiting in the mount", n), func() bool {
+		return waiting(m, mount) == n
+	})
 }
 
 // assertSelectionsSettled fails when a mount still holds a waiter or a turn.

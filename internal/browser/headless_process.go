@@ -18,6 +18,7 @@ import (
 	"github.com/chromedp/chromedp/remote"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/workgroup"
 )
 
 // chromiumProcess is one Chromium the headless engine started: the process
@@ -66,6 +67,9 @@ type chromiumProcess struct {
 	// could hand to another process would let the group kill reach an
 	// unrelated group.
 	exited chan struct{}
+
+	// workers joins the exit watcher and the output reader.
+	workers workgroup.Group
 
 	stopOnce sync.Once
 	stopErr  error
@@ -120,8 +124,8 @@ func startChromium(ctx context.Context, reaper procutil.Reaper, binary string, a
 		drained:  make(chan struct{}),
 		exited:   make(chan struct{}),
 	}
-	go c.watchExit()
-	go c.read()
+	c.workers.Go(c.watchExit)
+	c.workers.Go(c.read)
 	// The child has its own copy of the write end. Closing this one is what
 	// lets the reader see EOF once the child and anything it started are
 	// gone.
@@ -209,13 +213,13 @@ func (c *chromiumProcess) read() {
 // it to do so. The request goes over a connection of its own: chromedp sends
 // Browser.close only for a browser it launched itself. An error means the
 // browser did not exit in time; stop kills it either way.
-func (c *chromiumProcess) close(timeout time.Duration) error {
+func (c *chromiumProcess) close(parent context.Context, timeout time.Duration) error {
 	select {
 	case <-c.exited:
 		return nil
 	default:
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	conn, err := remote.DialContext(ctx, c.wsURL)
 	if err != nil {

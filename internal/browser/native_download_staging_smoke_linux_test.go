@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/uicall"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestNativeEngineRealDownloadStagingLeavesTheGTKThreadFree holds a real
@@ -170,27 +171,20 @@ func TestNativeEngineRealProfileCloseEndsADownloadBeingStaged(t *testing.T) {
 	if err := manager.CloseThread(ctx, access.ThreadID()); err != nil {
 		t.Fatalf("close the thread's pages: %v", err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); webkitDownloadsAlive() != before; {
-		if time.Now().After(deadline) {
-			t.Fatalf("downloads alive: %d before, %d with its profile closed and its staging blocked", before, webkitDownloadsAlive())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitfor.Within(t, 30*time.Second, "downloads alive to return to baseline", func() bool {
+		return webkitDownloadsAlive() == before
+	})
 	release.Do(func() { close(unblock) })
-	for deadline := time.Now().Add(30 * time.Second); ; {
+	waitfor.Within(t, 30*time.Second, "the staged file to be released", func() bool {
 		mu.Lock()
-		got := append([]downloadID(nil), released...)
-		mu.Unlock()
-		if len(got) > 0 {
-			if len(got) != 1 || got[0] != id {
-				t.Fatalf("released the staged files of %v, want %s once", got, id)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the staged file the late staging named was never released")
-		}
-		time.Sleep(20 * time.Millisecond)
+		defer mu.Unlock()
+		return len(released) > 0
+	})
+	mu.Lock()
+	got := append([]downloadID(nil), released...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != id {
+		t.Fatalf("released the staged files of %v, want %s once", got, id)
 	}
 	if path := manager.stagedPath(id); path != "" {
 		t.Fatalf("the download still holds its staged file %s", path)

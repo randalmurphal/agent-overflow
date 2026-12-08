@@ -4,6 +4,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/serialqueue"
+	"agent-overflow/internal/workgroup"
 )
 
 // The WKWebView engine's process half (spec §6); its profile half is
@@ -41,17 +43,21 @@ import (
 // WebKit owns, and everything older has only the non-persistent store. So the
 // AO-owned `browser-profiles/` tree (spec §4) has no macOS counterpart, and
 // inventing an empty one would be a directory that documents a lie.
-func newNativeEngine(_ string, opts ManagerOptions, events engineEvents) browserEngine {
+func newNativeEngine(ctx context.Context, _ string, opts ManagerOptions, events engineEvents) browserEngine {
 	if opts.NativeWindow == nil {
 		return nil
 	}
-	return &wkEngine{
-		window: opts.NativeWindow, events: events,
-		popups: newHeldPopups(), slots: make(map[int]bool),
+	e := &wkEngine{
+		ctx: ctx, window: opts.NativeWindow, events: events,
+		slots: make(map[int]bool),
+		work:  new(workgroup.Group),
 	}
+	e.popups = newHeldPopups()
+	return e
 }
 
 type wkEngine struct {
+	ctx    context.Context
 	window func() unsafe.Pointer
 	events engineEvents
 
@@ -60,6 +66,11 @@ type wkEngine struct {
 	startMu sync.Mutex
 	started bool
 
+	// work joins goroutines the engine starts outside page-level readers:
+	// CGO callback dispatches and popup releases. Stop waits for them
+	// off the UI thread; on it, Stop refuses new work and the queued
+	// closes complete once the thread processes them.
+	work   *workgroup.Group
 	popups *heldPopups
 	pane   nativePanes
 	// mu guards slots, the park view rows in use (claimSlot).
@@ -104,14 +115,13 @@ func (e *wkEngine) Stop() {
 	e.startMu.Lock()
 	e.started = false
 	e.startMu.Unlock()
-	// The window and its park view stay: the SPA lives in it, and re-attaching
-	// is idempotent. Only pages AO created are torn down, and profiles have
-	// already been disposed by their owner. A held popup closes through the
-	// receipt its discard settles, so a discard made meanwhile answers
-	// once the close has run (heldPopups.closeAll).
-	ctx, cancel := context.WithTimeout(context.Background(), nativeCallTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), nativeCallTimeout)
 	defer cancel()
-	if err := e.popups.closeAll(ctx, wkCloseViewSettled, wkOnMainThread()); err != nil {
+	onUI := wkOnMainThread()
+	err := e.popups.closeAll(ctx, wkCloseViewSettled, onUI)
+	settled := err == nil || !errors.Is(err, context.DeadlineExceeded)
+	e.popups.stopWork(onUI, settled)
+	if err != nil {
 		log.Printf("browser: close the held popups at stop: %v", err)
 	}
 }

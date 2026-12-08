@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"agent-overflow/internal/browser/ids"
 )
 
@@ -413,19 +415,12 @@ func TestALaggingPageIsLaidOutBeforeItIsShown(t *testing.T) {
 			if err := tc.activate(f, f.ids[0]); err != nil {
 				t.Fatalf("activate: %v", err)
 			}
-			deadline := time.Now().Add(5 * time.Second)
-			for {
+			waitfor.Until(t, "the page to be shown", func() bool {
 				mu.Lock()
 				n := len(shownAt)
 				mu.Unlock()
-				if n > 0 {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("the page was never shown; engine calls %v", f.engine.take())
-				}
-				time.Sleep(time.Millisecond)
-			}
+				return n > 0
+			})
 			mu.Lock()
 			defer mu.Unlock()
 			for _, size := range shownAt {
@@ -478,7 +473,7 @@ func TestAPageThatRefusesTheSizeIsStillShown(t *testing.T) {
 	f.pages[1].mu.Lock()
 	attempts := len(f.pages[1].viewports)
 	f.pages[1].mu.Unlock()
-	time.Sleep(20 * time.Millisecond)
+	<-time.After(20 * time.Millisecond)
 	f.pages[1].mu.Lock()
 	later := len(f.pages[1].viewports)
 	f.pages[1].mu.Unlock()

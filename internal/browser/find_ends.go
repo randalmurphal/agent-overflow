@@ -78,7 +78,7 @@ func (m *Manager) endFindLocked(p *managedPage) {
 	p.ends.mu.Lock()
 	p.ends.all = true
 	p.ends.mu.Unlock()
-	ctx, cancel := operationContext(context.Background(), p.ctx, m.findTimeout)
+	ctx, cancel := operationContext(m.ctx, p.ctx, m.findTimeout)
 	defer cancel()
 	_ = m.settleFindLocked(ctx, p)
 }
@@ -103,7 +103,7 @@ func (m *Manager) submitFindEnd(p *managedPage, set func(*findEnds)) {
 func (m *Manager) applyFindEnds(p *managedPage) {
 	for {
 		p.mu.Lock()
-		ctx, cancel := operationContext(context.Background(), p.ctx, m.findTimeout)
+		ctx, cancel := operationContext(m.ctx, p.ctx, m.findTimeout)
 		m.findPoint("apply")
 		_ = m.settleFindLocked(ctx, p)
 		cancel()

@@ -54,12 +54,15 @@ func (m *Manager) resolvePage(ctx context.Context, access Access, pageID PageID,
 		call := rec.restoring
 		started := call == nil
 		if started {
-			// The restore runs on its own bounded context, so a caller that
-			// gives up does not fail the restore for the others waiting on it.
-			restoreCtx, cancel := context.WithTimeout(context.Background(), restoreTimeout)
+			restoreCtx, cancel := context.WithTimeout(m.ctx, restoreTimeout)
 			call = &restoreCall{done: make(chan struct{}), cancel: cancel}
 			rec.restoring = call
-			go m.runRestore(restoreCtx, access, rec, call, skipLoad)
+			if !m.lifeWork.Go(func() { m.runRestore(restoreCtx, access, rec, call, skipLoad) }) {
+				rec.restoring = nil
+				cancel()
+				m.mu.Unlock()
+				return nil, nil, errors.New("browser: still shutting down")
+			}
 		}
 		m.mu.Unlock()
 		if started {

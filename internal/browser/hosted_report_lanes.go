@@ -3,10 +3,10 @@ package browser
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 )
 
 // The launcher's reports are acknowledged apart from their processing. The
@@ -90,20 +90,19 @@ type reportLane struct {
 type reportLanes struct {
 	byKey map[ids.PageHandle]*reportLane
 	// ctx ends at Stop, which ends a path conversion under way; workers
-	// counts the lane goroutines, which Stop joins.
+	// joins the lane goroutines, which Stop waits for.
 	ctx     context.Context
 	cancel  context.CancelFunc
-	workers *sync.WaitGroup
+	workers workgroup.Group
 	stopped bool
 }
 
-func newReportLanes() *reportLanes {
-	ctx, cancel := context.WithCancel(context.Background())
+func newReportLanes(parent context.Context) *reportLanes {
+	ctx, cancel := context.WithCancel(parent)
 	return &reportLanes{
-		byKey:   make(map[ids.PageHandle]*reportLane),
-		ctx:     ctx,
-		cancel:  cancel,
-		workers: new(sync.WaitGroup),
+		byKey:  make(map[ids.PageHandle]*reportLane),
+		ctx:    ctx,
+		cancel: cancel,
 	}
 }
 
@@ -185,14 +184,12 @@ func (p *hostedPages) submitLocked(w *acceptedWork) {
 		return
 	}
 	lane.busy = true
-	lanes.workers.Add(1)
-	go p.runLane(lanes, lane)
+	lanes.workers.Go(func() { p.runLane(lanes, lane) })
 }
 
 // runLane processes lane's work in order until none waits, or until Stop
 // ends the lanes it belongs to, then releases the lane.
 func (p *hostedPages) runLane(lanes *reportLanes, lane *reportLane) {
-	defer lanes.workers.Done()
 	for {
 		p.mu.Lock()
 		if done := lane.current; done != nil {
@@ -234,8 +231,7 @@ func (p *hostedPages) releaseLocked(lanes *reportLanes, w *acceptedWork) {
 			}
 		default:
 			gate.busy = true
-			lanes.workers.Add(1)
-			go p.runLane(lanes, gate)
+			lanes.workers.Go(func() { p.runLane(lanes, gate) })
 		}
 	}
 	w.releases = nil
@@ -249,7 +245,8 @@ func (p *hostedPages) stopLanesLocked() func() {
 	lanes := p.lanes
 	lanes.stopped = true
 	lanes.cancel()
-	p.lanes = newReportLanes()
+	lanes.workers.Stop()
+	p.lanes = newReportLanes(p.ctx)
 	return lanes.workers.Wait
 }
 

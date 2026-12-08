@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestHeadlessChromiumRealNavigationPolicy holds a real Chromium, driven by
@@ -91,14 +92,7 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 	}
 	await := func(t *testing.T, what string, done func() bool) {
 		t.Helper()
-		waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		for !done() {
-			if waitCtx.Err() != nil {
-				t.Fatalf("%s never happened", what)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+		waitfor.Until(t, what, done)
 	}
 
 	type side struct {
@@ -170,11 +164,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 		if n := len(smokePopups(ctx, t, manager, s.access, s.pageID)); n != 3 {
 			t.Fatalf("%d popups became tabs, want 3", n)
 		}
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
-				t.Fatal("a popup shows the outside file")
-			}
-		}
+		assertNotWithin(t, 2*time.Second, "a popup shows the outside file", func() bool {
+			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside))
+		})
 		if got := evalString(s.access, s.pageID, `window.r1 + " " + window.r2`); got != "[object Window] null" {
 			t.Errorf("window.open answered %q, want a window and null for noopener", got)
 		}
@@ -197,11 +189,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 		await(t, "the opener's own file to load in the no-gesture popup", func() bool {
 			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+s.ownName)
 		})
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
-				t.Fatal("a no-gesture popup shows the outside file")
-			}
-		}
+		assertNotWithin(t, 2*time.Second, "a no-gesture popup shows the outside file", func() bool {
+			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside))
+		})
 	})
 
 	t.Run("documents", func(t *testing.T) {
@@ -231,10 +221,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 			server.URL + "/redirect",
 		} {
 			navigate(target)
-			time.Sleep(time.Second)
-			if got := body(); strings.Contains(got, "secret-") {
-				t.Errorf("navigating to %s loaded %q", target, got)
-			}
+			assertNotWithin(t, 2*time.Second, "navigating to "+target+" loaded a secret", func() bool {
+				return strings.Contains(body(), "secret-")
+			})
 		}
 		if _, err := manager.Open(ctx, s.access, "chrome://version", OpenOptions{PageID: PageID(s.pageID)}); err == nil {
 			t.Error("the Manager opened chrome://version")
@@ -293,4 +282,25 @@ func smokePopupsShow(ctx context.Context, t *testing.T, manager *Manager, access
 		}
 	}
 	return false
+}
+
+// assertNotWithin polls bad for window and fails the test if it ever returns
+// true. It preserves a negative observation window so a slow forbidden event
+// does not pass undetected.
+func assertNotWithin(t *testing.T, window time.Duration, failure string, bad func() bool) {
+	t.Helper()
+	deadline := time.NewTimer(window)
+	defer deadline.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if bad() {
+			t.Fatal(failure)
+		}
+		select {
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
+	}
 }

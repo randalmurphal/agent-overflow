@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestNativeEngineRealCrashKeepsTheTab ends a real WebKitGTK page's web
@@ -47,12 +49,10 @@ func TestNativeEngineRealCrashKeepsTheTab(t *testing.T) {
 		t.Fatalf("end the web process: %v", err)
 	}
 	var tab PageInfo
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	waitfor.Within(t, 30*time.Second, "the crashed tab to show its error", func() bool {
 		tab, _ = findTab(manager, access, page.ID)
-		if tab.Error != "" || time.Now().After(deadline) {
-			break
-		}
-	}
+		return tab.Error != ""
+	})
 	if !tab.Suspended || !strings.Contains(tab.Error, "terminated") || tab.URL != page.URL {
 		t.Fatalf("tab after the web process ended = %+v, want it failed at %s", tab, page.URL)
 	}

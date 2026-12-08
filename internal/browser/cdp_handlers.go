@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/cdporder"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/cdp"
@@ -25,11 +26,11 @@ import (
 // installHandlers subscribes to the page's events before enabling the
 // domains that send them, so none is lost.
 func (p *cdpPage) installHandlers() error {
-	ctx, logf := p.ctx, log.Printf
+	ctx, logf, work := p.ctx, log.Printf, &p.readers
 	session := chromedp.FromContext(ctx).Target
-	onTargetEvent(ctx, page.JavascriptDialogOpening, logf, func(event page.EventJavascriptDialogOpening) {
+	onTargetEvent(ctx, work, page.JavascriptDialogOpening, logf, func(event page.EventJavascriptDialogOpening) {
 		accept := event.Type == page.DialogTypeBeforeunload
-		answerCtx, cancel := operationContext(context.Background(), ctx, 3*time.Second)
+		answerCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		if _, err := cdp.Call(answerCtx, session, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}); err != nil && ctx.Err() == nil {
 			logf("browser: answer a %s dialog: %v", event.Type, err)
@@ -55,7 +56,7 @@ func (p *cdpPage) installHandlers() error {
 	// chromedp offers: console API calls and browser log entries reach the
 	// log in the order the page wrote them.
 	messages := chromedp.Console(ctx)
-	go func() {
+	work.Go(func() {
 		for message, err := range messages {
 			if err != nil {
 				if ctx.Err() == nil {
@@ -67,14 +68,14 @@ func (p *cdpPage) installHandlers() error {
 				p.hooks.Console(entry)
 			}
 		}
-	}()
-	onTargetEvent(ctx, network.RequestWillBeSent, logf, func(event network.EventRequestWillBeSent) {
+	})
+	onTargetEvent(ctx, work, network.RequestWillBeSent, logf, func(event network.EventRequestWillBeSent) {
 		p.network.started(event.RequestID, event.RedirectResponse != nil, time.Now())
 	})
-	onTargetEvent(ctx, network.LoadingFinished, logf, func(event network.EventLoadingFinished) {
+	onTargetEvent(ctx, work, network.LoadingFinished, logf, func(event network.EventLoadingFinished) {
 		p.network.ended(event.RequestID, time.Now())
 	})
-	onTargetEvent(ctx, network.LoadingFailed, logf, func(event network.EventLoadingFailed) {
+	onTargetEvent(ctx, work, network.LoadingFailed, logf, func(event network.EventLoadingFailed) {
 		p.network.ended(event.RequestID, time.Now())
 	})
 	if err := p.watchDocumentTitle(); err != nil {
@@ -214,18 +215,18 @@ var navigationPolicyPatterns = []*fetch.RequestPattern{
 
 // answerPausedRequest continues a request the navigation policy paused when
 // allow permits its URL and fails it otherwise. session is the one that
-// paused it. The answer runs on its own goroutine, bounded by lifetime, so a
-// slow check or round trip does not hold the requests paused behind it.
-func answerPausedRequest(lifetime context.Context, session cdp.Session, event fetch.EventRequestPaused, allow func(url string) bool) {
+// paused it. The answer runs on a goroutine of work, bounded by lifetime,
+// so a slow check or round trip does not hold the requests paused behind it.
+func answerPausedRequest(lifetime context.Context, work *workgroup.Group, session cdp.Session, event fetch.EventRequestPaused, allow func(url string) bool) {
 	if event.Request == nil {
 		return
 	}
 	requestID, rawURL := event.RequestID, event.Request.URL
-	go func() {
+	work.Go(func() {
 		// Decided before the answer's own bound starts: the decision may
 		// wait for the request's owner (awaitRequestOwner).
 		allowed := allow(rawURL)
-		ctx, cancel := operationContext(context.Background(), lifetime, 5*time.Second)
+		ctx, cancel := context.WithTimeout(lifetime, 5*time.Second)
 		defer cancel()
 		var err error
 		if allowed {
@@ -239,7 +240,7 @@ func answerPausedRequest(lifetime context.Context, session cdp.Session, event fe
 		if err != nil && lifetime.Err() == nil {
 			log.Printf("browser: answer paused request %s: %v", requestID, err)
 		}
-	}()
+	})
 }
 
 // requestOwnerWait bounds how long a paused request that needs an owner's

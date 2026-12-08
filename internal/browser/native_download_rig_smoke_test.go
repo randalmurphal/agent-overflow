@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The fixtures TestNativeEngineRealDownloads drives its scenarios with: the
@@ -217,13 +219,7 @@ func (r *smokeDownloadRig) folder() []string {
 func (r *smokeDownloadRig) unchanged(want []string) {
 	t := r.t
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got := r.folder()
-		if slices.Equal(got, want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Downloads folder holds %q, want %q", got, want)
-		}
-	}
+	waitfor.Within(t, 5*time.Second, "the download folder to match", func() bool {
+		return slices.Equal(r.folder(), want)
+	})
 }

@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // fileGateEngine is the jar engine with a renderer file mapping
@@ -288,19 +290,12 @@ func TestARestoreWaitsForItsThreadsJarTeardown(t *testing.T) {
 		if err := s.manager.CloseCompanionPage(t.Context(), s.access, PageID(live.ID)); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		waitfor.Until(t, "the old profile to start disposing", func() bool {
 			s.manager.mu.Lock()
 			disposing := len(s.manager.disposing) == 1 && len(s.manager.scopes) == maxWorkspaceContexts-1
 			s.manager.mu.Unlock()
-			if disposing {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the old profile never started disposing")
-			}
-			time.Sleep(time.Millisecond)
-		}
+			return disposing
+		})
 		setJar(t, s.manager, s.access, JarThread)
 		expectWaiting(t, s, restore(s.manager, s.access, suspended.ID), release, suspended.ID, "thread:a")
 	})

@@ -11,7 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
@@ -88,13 +89,7 @@ func assertRealPageOperations(t *testing.T, engine *headlessEngine) {
 	}
 	eventually := func(what string, done func() bool) {
 		t.Helper()
-		deadline := time.Now().Add(headlessTestDeadline)
-		for !done() {
-			if time.Now().After(deadline) {
-				t.Fatalf("never saw %s", what)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		waitfor.Within(t, headlessTestDeadline, what, done)
 	}
 	read := func(expression string) string {
 		t.Helper()

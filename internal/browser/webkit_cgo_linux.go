@@ -24,6 +24,7 @@ import (
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/uicall"
 	"agent-overflow/internal/keybindings"
+	"agent-overflow/internal/workgroup"
 )
 
 // The only cgo in the WebKitGTK engine. Everything above it — the engine, the
@@ -160,11 +161,12 @@ func aoWebKitSnapshotDone(callID C.uint64_t, pixels unsafe.Pointer, width, heigh
 func aoWebKitAllow(pageID C.uint64_t, decision unsafe.Pointer, uri *C.char) {
 	target := webkitTakeString(uri)
 	page := uint64(pageID)
+	work := webkitWorkGroup(page)
 	// Answered OFF the GTK thread: navigation authority is the Manager's, and
 	// asking it takes Manager locks — blocking the GTK thread on a Go lock is
 	// how the whole window freezes behind one browser operation. The delegate
 	// deferred the decision with a reference held for exactly this.
-	go func() {
+	work.Go(func() {
 		allow := C.int(0)
 		if webkitNavigationAllowed(page, target) {
 			allow = 1
@@ -173,7 +175,7 @@ func aoWebKitAllow(pageID C.uint64_t, decision unsafe.Pointer, uri *C.char) {
 		// is gone takes the page with it, so an unanswered decision dies
 		// with the process rather than blocking anything.
 		releasePolicyAnswer.release(uiThread, func() { C.ao_wk_policy_finish(decision, allow) })
-	}()
+	})
 }
 
 // webkitNavigationAllowed answers one navigation in a view with the policy
@@ -210,7 +212,7 @@ func aoWebKitPageInfo(pageID C.uint64_t, uri *C.char, title *C.char) {
 	// Numbered here, on the GTK thread, in the order the view changed; the
 	// Manager takes its own locks, so the report leaves the thread.
 	order := page.infoOrder.Add(1)
-	go page.hooks.Info(location, name, order)
+	page.engine.work.Go(func() { page.hooks.Info(location, name, order) })
 }
 
 //export aoWebKitPageLoading
@@ -222,7 +224,7 @@ func aoWebKitPageLoading(pageID C.uint64_t, loading C.int) {
 	// Numbered here, on the GTK thread, in the order the view changed; the
 	// Manager takes its own locks, so the report leaves the thread.
 	order := page.loadOrder.Add(1)
-	go page.hooks.Loading(loading != 0, order)
+	page.engine.work.Go(func() { page.hooks.Loading(loading != 0, order) })
 }
 
 //export aoWebKitDocumentCommitted
@@ -304,14 +306,14 @@ func aoWebKitPopup(openerID, openerPopup, profileID C.uint64_t, view unsafe.Poin
 	}
 	profile := webkitLookupProfile(uint64(profileID))
 	if opener == "" || profile == nil {
-		// Nothing can own it, so nothing may keep it alive — but not YET, and
+		// Nothing can own it, so nothing may keep it alive -- but not YET, and
 		// not from here. This export runs on the GTK thread inside `create`,
 		// which is about to return this very widget to WebKit: unreffing it now
 		// would hand WebKit a finalized object. And a close posted from here
 		// would queue behind the delegate it is running inside, freezing the UI
-		// for a full nativeCallTimeout. The goroutine's dispatch lands on a later GTK
-		// turn, which is both safe and immediate.
-		go webkitCloseView(view)
+		// for a full nativeCallTimeout. The dispatch lands on a later GTK turn,
+		// which is both safe and immediate.
+		webkitOrphanWork.Go(func() { webkitCloseView(view) })
 		return 0
 	}
 	n, handle := profile.engine.holdPopup(view, opener)
@@ -358,15 +360,17 @@ func aoWebKitDownloadDestination(profileID, pageID, popupID, downloadID C.uint64
 	// staging directory, file system work this GTK thread must not wait on;
 	// the decision is completed on it afterwards, by whichever of its
 	// worker and Dispose takes it first.
-	go destination.Settle(uiThread, func() bool { return !uiThread.Alive() || profile.isDisposed() },
-		func() destination.Staged { return stageFor(profile.stage, profile.releaseStaged, handle) },
-		func(staged destination.Staged) bool {
-			pending, ok := profile.destinations.Take(handle)
-			if ok {
-				profile.decideDownload(pending, staged.Path, staged.Err)
-			}
-			return ok
-		})
+	profile.engine.work.Go(func() {
+		destination.Settle(uiThread, func() bool { return !uiThread.Alive() || profile.isDisposed() },
+			func() destination.Staged { return stageFor(profile.stage, profile.releaseStaged, handle) },
+			func(staged destination.Staged) bool {
+				pending, ok := profile.destinations.Take(handle)
+				if ok {
+					profile.decideDownload(pending, staged.Path, staged.Err)
+				}
+				return ok
+			})
+	})
 }
 
 // webkitCancelDestinations cancels and releases, on the GTK thread, the
@@ -488,6 +492,26 @@ func webkitLookupProfile(id uint64) *webkitProfile {
 		return value.(*webkitProfile)
 	}
 	return nil
+}
+
+// webkitWorkGroup returns the engine's work group for a page id. When the
+// page is gone the callback's goroutine still runs: an open group that never
+// closes stands in, as the work it starts is bounded by the missing page and
+// will return promptly.
+var webkitOrphanWork workgroup.Group
+
+func webkitWorkGroup(pageID uint64) *workgroup.Group {
+	if p := webkitLookupPage(pageID); p != nil {
+		return p.engine.work
+	}
+	return &webkitOrphanWork
+}
+
+func webkitProfileWorkGroup(profileID uint64) *workgroup.Group {
+	if p := webkitLookupProfile(profileID); p != nil {
+		return p.engine.work
+	}
+	return &webkitOrphanWork
 }
 
 // ---------------------------------------------------------------------------

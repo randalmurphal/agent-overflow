@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 )
 
 // heldPopupView is a popup view a WebKit engine holds until the Manager
@@ -28,8 +29,11 @@ type heldPopupView struct {
 // context and a later discard of the same popup joins the first, never
 // answering done while the close is still queued on the UI thread. Its
 // lock covers map bookkeeping only: nothing under it calls the UI thread.
+// The instance is stable across Stop: pending receipts survive so a retry
+// of DiscardPage after Stop still observes the pending close.
 type heldPopups struct {
 	mu        sync.Mutex
+	work      *workgroup.Group
 	held      map[ids.PageHandle]heldPopupView
 	releasing map[ids.PageHandle]*popupRelease
 }
@@ -47,7 +51,7 @@ type popupRelease struct {
 var errNativeReleasePending = errors.New("the popup's close is still queued on the UI thread, which runs it")
 
 func newHeldPopups() *heldPopups {
-	return &heldPopups{held: make(map[ids.PageHandle]heldPopupView), releasing: make(map[ids.PageHandle]*popupRelease)}
+	return &heldPopups{work: new(workgroup.Group), held: make(map[ids.PageHandle]heldPopupView), releasing: make(map[ids.PageHandle]*popupRelease)}
 }
 
 // hold keeps view under handle.
@@ -121,10 +125,28 @@ func (h *heldPopups) discard(ctx context.Context, handle ids.PageHandle, release
 			return nil
 		}
 		receipt = h.releaseLocked(handle)
-		go func() { h.settle(handle, receipt, release(held.view)) }()
+		work := h.work
+		work.Go(func() { h.settle(handle, receipt, release(held.view)) })
 	}
 	h.mu.Unlock()
 	return h.await(ctx, handle, receipt)
+}
+
+// stopWork replaces the work group so new discards use a fresh one and
+// joins the old one. On the UI thread or when closeAll did not settle
+// cleanly, the old group is only Stopped (no Wait) so Stop never blocks
+// past its bound. The old group stays alive: workers complete once the
+// UI thread processes their queued closes.
+func (h *heldPopups) stopWork(onUI bool, settled bool) {
+	h.mu.Lock()
+	old := h.work
+	h.work = new(workgroup.Group)
+	h.mu.Unlock()
+	if onUI || !settled {
+		old.Stop()
+	} else {
+		old.Close()
+	}
 }
 
 // closeAll closes every popup still held, for an engine's stop, each
@@ -141,6 +163,7 @@ func (h *heldPopups) closeAll(ctx context.Context, release func(unsafe.Pointer) 
 		receipt *popupRelease
 	}
 	h.mu.Lock()
+	work := h.work
 	began := make(map[ids.PageHandle]*popupRelease, len(h.releasing))
 	for handle, receipt := range h.releasing {
 		began[handle] = receipt
@@ -155,7 +178,7 @@ func (h *heldPopups) closeAll(ctx context.Context, release func(unsafe.Pointer) 
 		if here {
 			h.settle(c.handle, c.receipt, release(c.view))
 		} else {
-			go func() { h.settle(c.handle, c.receipt, release(c.view)) }()
+			work.Go(func() { h.settle(c.handle, c.receipt, release(c.view)) })
 		}
 	}
 	for _, c := range closes {

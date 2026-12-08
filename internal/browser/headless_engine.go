@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/workgroup"
 )
 
 // The headless Chromium engine: the SERVE-mode implementation of the
@@ -79,6 +80,7 @@ type HeadlessChromiumOptions struct {
 }
 
 type headlessEngine struct {
+	ctx       context.Context
 	configDir string
 	// binary is resolved ONCE, at selection: a boot that found no browser
 	// has no engine at all, so every profile below shares one answer.
@@ -92,6 +94,11 @@ type headlessEngine struct {
 	attachTimeout time.Duration
 	// setups are the page attaches under way, which Interrupt ends.
 	setups cdpPageSetups
+	// work joins goroutines the engine starts outside a launched browser's
+	// readers: lost-page reports and browser watchers started from the
+	// relaunch path. Stop waits for them. A pointer so Stop replaces it
+	// without racing concurrent callers.
+	work *workgroup.Group
 
 	// tempRoot is where an ephemeral profile's directory is created and
 	// the only directory Start sweeps. Empty in a unit test's engine,
@@ -117,7 +124,7 @@ type headlessEngine struct {
 // newHeadlessChromiumEngine resolves the browser or explains why it could
 // not. The error is what selectEngine logs before falling back to no
 // engine at all; nothing here starts a process.
-func newHeadlessChromiumEngine(configDir string, opts HeadlessChromiumOptions, events engineEvents) (*headlessEngine, error) {
+func newHeadlessChromiumEngine(ctx context.Context, configDir string, opts HeadlessChromiumOptions, events engineEvents) (*headlessEngine, error) {
 	if opts.Reaper == nil {
 		return nil, procutil.ErrNoReaper
 	}
@@ -126,12 +133,14 @@ func newHeadlessChromiumEngine(configDir string, opts HeadlessChromiumOptions, e
 		return nil, err
 	}
 	return &headlessEngine{
+		ctx:          ctx,
 		configDir:    configDir,
 		tempRoot:     os.TempDir(),
 		binary:       binary,
 		reaper:       opts.Reaper,
 		events:       events,
 		logf:         log.Printf,
+		work:         new(workgroup.Group),
 		closeTimeout: chromiumCloseTimeout,
 		profiles:     make(map[*headlessProfile]struct{}),
 		pageProfile:  make(map[ids.PageHandle]*headlessProfile),
@@ -200,10 +209,13 @@ func (e *headlessEngine) Stop() {
 	e.started = false
 	e.mu.Unlock()
 	for _, p := range e.liveProfiles() {
-		if err := p.Dispose(context.Background()); err != nil {
+		if err := p.Dispose(context.WithoutCancel(e.ctx)); err != nil {
 			e.logf("browser: profile %s did not stop cleanly: %v", p.Handle(), err)
 		}
 	}
+	old := e.work
+	e.work = new(workgroup.Group)
+	old.Close()
 }
 
 func (e *headlessEngine) liveProfiles() []*headlessProfile {

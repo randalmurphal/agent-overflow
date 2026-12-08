@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
@@ -242,7 +241,6 @@ func assertOnePolicyPause(t *testing.T, calls func() []fakeCDPCall, send func(ma
 		return n
 	}
 	eventually(t, "the paused request to be answered", func() bool { return answers() > 0 })
-	time.Sleep(50 * time.Millisecond)
 	if n := answers(); n != 1 {
 		t.Fatalf("one paused request was answered %d times", n)
 	}

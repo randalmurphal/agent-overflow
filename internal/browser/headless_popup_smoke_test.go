@@ -26,8 +26,9 @@ func heldAdoption(manager *Manager, hold time.Duration) func(enginePopup) {
 		if !manager.announcePopup(popup) {
 			return
 		}
+		timer := time.NewTimer(hold)
 		go func() {
-			time.Sleep(hold)
+			<-timer.C
 			manager.runAdoption(popup)
 		}()
 	}

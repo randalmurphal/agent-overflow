@@ -315,7 +315,7 @@ func (m *Manager) openPageLocked(ctx context.Context, access Caller, p *managedP
 		release := m.releaseScopeLocked(scope)
 		m.mu.Unlock()
 		if release {
-			err = errors.Join(err, asTeardown(m.disposeScope(context.Background(), scope)))
+			err = errors.Join(err, asTeardown(m.disposeScope(m.ctx, scope)))
 		}
 		return nil, err
 	}
@@ -395,7 +395,7 @@ func (m *Manager) createScope(jar jarIdentity) (*jarScope, error) {
 		pages: make(map[PageID]*managedPage), closing: make(map[PageID]*pageClose),
 		creating: make(map[*managedPage]struct{}),
 	}
-	profile, err := m.engine.NewProfile(context.Background(), profileOptions{
+	profile, err := m.engine.NewProfile(m.ctx, profileOptions{
 		Jar: jar.key, DownloadDir: downloadDir, OpenDownloadDir: openDownloadDir, StageDownload: stage, ReleaseStaged: releaseStaged, Ephemeral: jar.ephemeral,
 		Allow: func(owners []frameID, rawURL string) (bool, bool) { return m.jarAllows(scope, owners, rawURL) },
 	})

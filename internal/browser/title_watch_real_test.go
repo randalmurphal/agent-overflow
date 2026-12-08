@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
@@ -294,15 +295,16 @@ func assertRealDocumentTitleChanges(t *testing.T, engine *headlessEngine) {
 // answers it.
 func pageValue[T any](t *testing.T, ctx context.Context, expression string) T {
 	t.Helper()
-	var zero T
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	var zero, result T
+	waitfor.Within(t, 10*time.Second, "the page to answer "+expression, func() bool {
 		value, err := chromedp.Run(ctx, chromedp.Evaluate[T](expression))
 		if err == nil && any(value) != any(zero) {
-			return value
+			result = value
+			return true
 		}
-	}
-	t.Fatalf("the page never answered %s", expression)
-	return zero
+		return false
+	})
+	return result
 }
 
 // titleWatchCallbacks reads the watcher's callback count from its own

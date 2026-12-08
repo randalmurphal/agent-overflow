@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -300,19 +301,19 @@ func (l *popupLauncher) tabs(threadID string) map[ids.PageHandle]*managedPage {
 // false, has none and the launcher was asked to close it.
 func (l *popupLauncher) awaitTab(threadID, handle string, want bool) *managedPage {
 	l.t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	var result *managedPage
+	waitfor.Within(l.t, hostedTestDeadline, fmt.Sprintf("thread %s tab for %s (want %v)", threadID, handle, want), func() bool {
 		p, has := l.tabs(threadID)[ids.PageHandle(handle)]
-		switch {
-		case want && has:
-			return p
-		case !want && !has && l.closed(handle):
-			return nil
-		case time.Now().After(deadline):
-			l.t.Fatalf("thread %s tab for %s: has %v, closed %v, want a tab %v", threadID, handle, has, l.closed(handle), want)
+		if want && has {
+			result = p
+			return true
 		}
-		time.Sleep(time.Millisecond)
-	}
+		if !want && !has && l.closed(handle) {
+			return true
+		}
+		return false
+	})
+	return result
 }
 
 func (l *popupLauncher) closed(pageID string) bool {
@@ -325,32 +326,24 @@ func (l *popupLauncher) closed(pageID string) bool {
 // adoption or discard.
 func (l *popupLauncher) settledEngine() {
 	l.t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Within(l.t, hostedTestDeadline, "the engine to settle its popups", func() bool {
 		l.engine.mu.Lock()
-		var stale []string
+		defer l.engine.mu.Unlock()
 		for id := range l.engine.popups {
 			if _, live := l.engine.pageProfile[id]; !live {
-				stale = append(stale, string(id))
+				return false
 			}
 		}
-		for _, id := range l.engine.pages.attachingPages() {
-			stale = append(stale, "attaching "+string(id))
+		if len(l.engine.pages.attachingPages()) > 0 {
+			return false
 		}
 		for target, id := range l.engine.popupByTarget {
 			if popup := l.engine.popups[id]; popup == nil || popup.target != target {
-				stale = append(stale, string(target))
+				return false
 			}
 		}
-		l.engine.mu.Unlock()
-		if len(stale) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			l.t.Fatalf("the engine keeps popups attaching or whose pages went: %v", stale)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return true
+	})
 }
 
 // access binds a caller of thread, in a workspace of its own, on l's
@@ -366,14 +359,8 @@ func (l *popupLauncher) tabInfo(p *managedPage) PageInfo {
 
 func (l *popupLauncher) awaitTabGone(threadID, handle string) {
 	l.t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
-		if _, has := l.tabs(threadID)[ids.PageHandle(handle)]; !has {
-			return
-		}
-		if time.Now().After(deadline) {
-			l.t.Fatalf("the tab for %s stayed", handle)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(l.t, hostedTestDeadline, fmt.Sprintf("the tab for %s to go", handle), func() bool {
+		_, has := l.tabs(threadID)[ids.PageHandle(handle)]
+		return !has
+	})
 }

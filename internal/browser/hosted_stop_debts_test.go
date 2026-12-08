@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -110,17 +110,12 @@ const (
 // awaitForgotten waits until the engine has no record of page.
 func awaitForgotten(t *testing.T, engine *hostedEngine, page ids.PageHandle) {
 	t.Helper()
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+	waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("engine to forget page %s", page), func() bool {
 		engine.pages.mu.Lock()
+		defer engine.pages.mu.Unlock()
 		_, kept := engine.pages.records[page]
-		engine.pages.mu.Unlock()
-		if !kept {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Stop never forgot page %s", page)
-		}
-	}
+		return !kept
+	})
 }
 
 // The cross of the page's state as Stop takes over and when its discard

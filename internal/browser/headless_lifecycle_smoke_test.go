@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/dom"
@@ -73,7 +74,7 @@ func TestHeadlessChromiumRealLoadingAndFrames(t *testing.T) {
 	}
 	downloads := make(chan begun, 4)
 	var owner atomic.Pointer[pageDriver]
-	engine, err := newHeadlessChromiumEngine(t.TempDir(), HeadlessChromiumOptions{Reaper: procutiltest.Reaper()}, engineEvents{
+	engine, err := newHeadlessChromiumEngine(t.Context(), t.TempDir(), HeadlessChromiumOptions{Reaper: procutiltest.Reaper()}, engineEvents{
 		PopupOpened:     func(enginePopup) {},
 		PageClosed:      func(ids.PageHandle) {},
 		PageCrashed:     func(ids.PageHandle, string) {},
@@ -128,11 +129,7 @@ func TestHeadlessChromiumRealLoadingAndFrames(t *testing.T) {
 	p := driver.(*cdpPage)
 	await := func(what string, ok func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s", what)
-			}
-		}
+		waitfor.Until(t, what, ok)
 	}
 	run := func(expression string) {
 		t.Helper()
@@ -149,7 +146,6 @@ func TestHeadlessChromiumRealLoadingAndFrames(t *testing.T) {
 	await("the home page to stop loading", func() bool { l, r := state(); return r && !l })
 	run(fmt.Sprintf(`location.href = %q`, server.URL+"/stream"))
 	await("the streaming page to load", func() bool { l, _ := state(); return l })
-	time.Sleep(200 * time.Millisecond)
 	if l, _ := state(); !l {
 		t.Fatal("the page reads idle while its body streams")
 	}

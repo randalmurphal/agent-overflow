@@ -7,6 +7,7 @@ import (
 
 	"agent-overflow/internal/browser/cdporder"
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/fetch"
@@ -27,6 +28,9 @@ type launchedBrowser struct {
 	// AO's cancels on it, and close has it remove what the process left in
 	// its download directory once the process has stopped.
 	downloads *downloadTracker
+	// readers joins the CDP event reader goroutines of this connection
+	// (subscribe). They end when ctx is done.
+	readers workgroup.Group
 }
 
 // close ends the connection, then kills the browser and returns once nothing
@@ -36,6 +40,7 @@ type launchedBrowser struct {
 // unlinked file.
 func (b *launchedBrowser) close() error {
 	b.cancel()
+	b.readers.Close()
 	b.allocCancel()
 	var err error
 	if b.process != nil {
@@ -77,7 +82,7 @@ func (p *headlessProfile) ensureBrowser() (context.Context, error) {
 	}
 	p.retireLostBrowser()
 
-	launchCtx, launchCancel := context.WithTimeout(context.Background(), headlessLaunchTimeout)
+	launchCtx, launchCancel := context.WithTimeout(p.engine.ctx, headlessLaunchTimeout)
 	defer launchCancel()
 	if err := p.armLaunch(launchCancel); err != nil {
 		return nil, err
@@ -114,21 +119,23 @@ func (p *headlessProfile) launch(launchCtx context.Context) (*launchedBrowser, e
 	// NoModifyURL: the DevTools line is already the browser websocket URL.
 	// chromedp's default would resolve its host again, or query
 	// /json/version for a URL without a /devtools/browser/ path.
-	allocCtx, allocCancel := cdporder.NewAllocator(context.Background(), wsURL)
+	allocCtx, allocCancel := cdporder.NewAllocator(p.engine.ctx, wsURL)
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(func(format string, args ...any) {
 		p.engine.logf("browser: chromedp: "+format, args...)
 	}))
 	targets := newHeadlessTargets(p)
 	launched := &launchedBrowser{
 		ctx: browserCtx, cancel: browserCancel, allocCancel: allocCancel, process: process,
-		downloads: p.downloadTracker(browserCtx, targets, room),
 	}
+	launched.downloads = p.downloadTracker(browserCtx, targets, room, &launched.readers)
 
 	// chromedp bounds the handshake with nothing but the dial's own
 	// timeout, so the wait is ours: a Chromium that starts and never
 	// answers is an error, never a hang.
 	connected := make(chan error, 1)
-	go func() { connected <- p.connect(browserCtx, targets, launched.downloads, room.path()) }()
+	launched.readers.Go(func() {
+		connected <- p.connect(browserCtx, targets, launched.downloads, room.path(), &launched.readers)
+	})
 	select {
 	case err = <-connected:
 	case <-launchCtx.Done():
@@ -143,8 +150,8 @@ func (p *headlessProfile) launch(launchCtx context.Context) (*launchedBrowser, e
 // connect dials the launched browser with this profile's event handlers,
 // pins its downloads to downloadDir, the process's own (downloadRoom), and
 // installs the jar's navigation policy.
-func (p *headlessProfile) connect(browserCtx context.Context, targets *headlessTargets, downloads *downloadTracker, downloadDir string) error {
-	if err := dialCDPBrowser(browserCtx, func() error { return p.subscribe(browserCtx, targets, downloads) }); err != nil {
+func (p *headlessProfile) connect(browserCtx context.Context, targets *headlessTargets, downloads *downloadTracker, downloadDir string, work *workgroup.Group) error {
+	if err := dialCDPBrowser(browserCtx, func() error { return p.subscribe(browserCtx, targets, downloads, work) }); err != nil {
 		return p.launchFailed(err)
 	}
 	// Downloads land ONLY in the process's directory under the AO artifact
@@ -181,7 +188,7 @@ func (p *headlessProfile) adopt(launched *launchedBrowser) error {
 		return errors.New("browser: the workspace profile already has a browser")
 	}
 	p.current = launched
-	go p.watchBrowser(launched.ctx)
+	p.engine.work.Go(func() { p.watchBrowser(launched.ctx) })
 	return nil
 }
 
@@ -209,7 +216,7 @@ func (p *headlessProfile) retireLostBrowser() {
 		p.engine.logf("browser: profile %s did not stop the browser it lost: %v", p.handle, err)
 	}
 	if len(pages) > 0 {
-		go p.reportLost(pages)
+		p.engine.work.Go(func() { p.reportLost(pages) })
 	}
 }
 
@@ -260,6 +267,9 @@ const browserLostReason = "browser process exited"
 // order: the page was not closed by anyone, so its tab stays, failed at its
 // address, and a tool call or its Reload restores it in a new browser.
 func (p *headlessProfile) reportLost(pages []ids.PageHandle) {
+	if p.engine.events.PageCrashed == nil {
+		return
+	}
 	for _, handle := range pages {
 		p.engine.events.PageCrashed(handle, browserLostReason)
 	}

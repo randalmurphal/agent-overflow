@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/workgroup"
 )
 
 // The headless engine is exercised against a FAKE Chromium: a shell script
@@ -220,6 +221,7 @@ func waitForPID(t *testing.T, pidFile string) int {
 func newTestHeadlessEngine(t *testing.T, binary string) *headlessEngine {
 	t.Helper()
 	engine := &headlessEngine{
+		ctx:       t.Context(),
 		configDir: t.TempDir(),
 		// The engine's own temp root, so an ephemeral profile lands here
 		// and Start's sweep never reads the machine's real one.
@@ -228,6 +230,7 @@ func newTestHeadlessEngine(t *testing.T, binary string) *headlessEngine {
 		reaper:   procutiltest.Reaper(),
 		events:   engineEvents{},
 		logf:     func(format string, args ...any) { t.Logf(format, args...) },
+		work:     new(workgroup.Group),
 		// Long enough that a fake that exits when asked is never killed
 		// instead.
 		closeTimeout: headlessTestDeadline,

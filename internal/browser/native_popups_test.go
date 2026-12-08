@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"agent-overflow/internal/browser/uicall"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // queuedLoop is a UI loop whose posts wait until the test runs them, as a
@@ -93,12 +94,10 @@ func TestANativeDiscardAnswersWithinItsDeadlineAndARetryJoinsIt(t *testing.T) {
 	waited := make(chan error, 1)
 	go func() { waited <- popups.discard(waiting, "popup", release) }()
 	<-waiting.waiting
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the close to run", func() bool {
 		loop.drain()
-		if closes.Load() > 0 || time.Now().After(deadline) {
-			break
-		}
-	}
+		return closes.Load() > 0
+	})
 	if err := <-waited; !errors.Is(err, closed) {
 		t.Fatalf("the discard waiting for the close answered %v, want its outcome", err)
 	}
@@ -135,17 +134,12 @@ func TestAStopsPopupCloseIsTheOneADiscardJoins(t *testing.T) {
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- popups.closeAll(t.Context(), release, false) }()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the stop to begin the held popup's close", func() bool {
 		popups.mu.Lock()
 		closing := popups.releasing["held"] != nil
 		popups.mu.Unlock()
-		if closing {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the stop never began the held popup's close")
-		}
-	}
+		return closing
+	})
 	during, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 	defer cancel()
 	if err := popups.discard(during, "held", release); !errors.Is(err, errNativeReleasePending) {
@@ -156,12 +150,10 @@ func TestAStopsPopupCloseIsTheOneADiscardJoins(t *testing.T) {
 		t.Fatalf("the stop returned %v before the closes ran", err)
 	default:
 	}
-	for deadline := time.Now().Add(5 * time.Second); closes.Load() < 2; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the closes to run", func() bool {
 		loop.drain()
-		if time.Now().After(deadline) {
-			t.Fatal("the closes never ran")
-		}
-	}
+		return closes.Load() >= 2
+	})
 	if err := <-stopped; !errors.Is(err, closed) {
 		t.Fatalf("the stop answered %v, want the closes' outcome", err)
 	}
@@ -191,5 +183,143 @@ func TestAStopOnTheUIThreadClosesItsPopupsInline(t *testing.T) {
 	}
 	if held := popups.take("held"); held.view != nil {
 		t.Fatal("the stop left the popup held")
+	}
+}
+
+// An off-thread discard posts its close to the UI thread and waits for it.
+// Stop on the UI thread must not deadlock: the queued close has not run, the
+// discard worker is in the work group, and waiting for the work group would
+// block the very thread the queued close needs to run on. stopWork handles
+// this: on the UI thread it refuses new work without waiting.
+func TestAStopOnTheUIThreadDoesNotDeadlockWithAQueuedDiscard(t *testing.T) {
+	loop := &queuedLoop{}
+	const dispatch = 100 * time.Millisecond
+	thread := uicall.NewThread(loop.post, func() bool { return true }, dispatch)
+	release := func(unsafe.Pointer) error {
+		if !thread.Settle(func() {}) {
+			return errors.New("the loop went away")
+		}
+		return nil
+	}
+	popups := newHeldPopups()
+	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
+
+	discardDone := make(chan error, 1)
+	go func() {
+		discardDone <- popups.discard(t.Context(), "popup", release)
+	}()
+	waitfor.Within(t, 2*time.Second, "the discard to post its close", func() bool {
+		loop.mu.Lock()
+		n := len(loop.queued)
+		loop.mu.Unlock()
+		return n > 0
+	})
+
+	// Simulate Stop on the UI thread using the production path.
+	stopDone := make(chan struct{})
+	go func() {
+		defer close(stopDone)
+		_ = popups.closeAll(t.Context(), release, true)
+		popups.stopWork(true, true)
+	}()
+	waitfor.Within(t, 2*time.Second, "stopWork to return without deadlock", func() bool {
+		select {
+		case <-stopDone:
+			return true
+		default:
+			return false
+		}
+	})
+
+	loop.drain()
+	select {
+	case <-discardDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the discard never finished after the loop was drained")
+	}
+}
+
+// A discard that began before Stop retains its receipt: a retry after Stop
+// observes the pending close and waits for it rather than reporting the popup
+// gone.
+func TestADiscardRetryAfterStopObservesPendingReceipt(t *testing.T) {
+	loop := &queuedLoop{}
+	const dispatch = 100 * time.Millisecond
+	thread := uicall.NewThread(loop.post, func() bool { return true }, dispatch)
+	release := func(unsafe.Pointer) error {
+		if !thread.Settle(func() {}) {
+			return errors.New("the loop went away")
+		}
+		return nil
+	}
+	popups := newHeldPopups()
+	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
+
+	discardDone := make(chan error, 1)
+	go func() {
+		discardDone <- popups.discard(t.Context(), "popup", release)
+	}()
+	waitfor.Within(t, 2*time.Second, "the discard to post its close", func() bool {
+		loop.mu.Lock()
+		n := len(loop.queued)
+		loop.mu.Unlock()
+		return n > 0
+	})
+
+	// Stop (UI thread) replaces the work group but retains pending receipts.
+	_ = popups.closeAll(t.Context(), release, true)
+	popups.stopWork(true, true)
+
+	// A retry of the discard should still see the pending receipt.
+	retryCtx, retryCancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer retryCancel()
+	retryErr := popups.discard(retryCtx, "popup", release)
+	if retryErr == nil || !errors.Is(retryErr, context.DeadlineExceeded) {
+		t.Fatalf("retry before the close settled = %v, want deadline exceeded (pending receipt)", retryErr)
+	}
+
+	loop.drain()
+	select {
+	case <-discardDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the discard never finished after the loop was drained")
+	}
+}
+
+// An off-thread Stop where closeAll times out uses stopWork(false, false)
+// which Stops without waiting, so it never blocks past its bound.
+func TestAnOffThreadStopThatTimesOutDoesNotBlock(t *testing.T) {
+	popups := newHeldPopups()
+	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
+
+	gate := make(chan struct{})
+	release := func(unsafe.Pointer) error {
+		<-gate
+		return nil
+	}
+
+	discardDone := make(chan error, 1)
+	go func() {
+		discardDone <- popups.discard(t.Context(), "popup", release)
+	}()
+	waitfor.Within(t, 2*time.Second, "the discard to start", func() bool {
+		popups.mu.Lock()
+		n := len(popups.releasing)
+		popups.mu.Unlock()
+		return n > 0
+	})
+
+	// Off-thread Stop with a very short timeout: closeAll times out,
+	// stopWork(false, false) must not block.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	_ = popups.closeAll(ctx, release, false)
+	popups.stopWork(false, false)
+
+	close(gate)
+	select {
+	case <-discardDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the discard never settled after the gate opened")
 	}
 }

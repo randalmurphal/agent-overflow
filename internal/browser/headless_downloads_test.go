@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 )
 
@@ -19,10 +21,11 @@ type trackerRig struct {
 
 func newTrackerRig(allow bool) *trackerRig {
 	r := &trackerRig{recorder: newDownloadRecorder(allow), files: newFakeDownloadFiles(), canceled: make(chan downloadID, 1024)}
+	var work workgroup.Group
 	r.downloadTracker = newDownloadTracker(r.recorder.events(), func(id downloadID) {
 		r.recorder.cancel(id)
 		r.canceled <- id
-	}, r.files)
+	}, r.files, &work)
 	return r
 }
 
@@ -133,7 +136,9 @@ func TestDownloadTrackerKeepsAnAdmittedDownloadToItsEnd(t *testing.T) {
 		return refuse(start)
 	}
 	p.engine.events = events
-	d := p.downloadTracker(t.Context(), newHeadlessTargets(p), newFakeDownloadFiles())
+	var work workgroup.Group
+	t.Cleanup(work.Close)
+	d := p.downloadTracker(t.Context(), newHeadlessTargets(p), newFakeDownloadFiles(), &work)
 	d.cancel = func(downloadID) {}
 	d.willBegin(cdpbrowser.EventDownloadWillBegin{GUID: "kept", FrameID: "F1"})
 	for i := range 2*orderSlack + 1 {

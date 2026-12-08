@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 
 	"github.com/chromedp/cdproto/target"
@@ -182,16 +183,11 @@ func TestHostedPopupReportValidation(t *testing.T) {
 	if got := sink.drain(); len(got) != 0 {
 		t.Fatalf("directives %+v", got)
 	}
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Within(t, hostedTestDeadline, "PopupOpened to report one popup", func() bool {
 		mu.Lock()
-		n := len(opened)
-		mu.Unlock()
-		if n == 1 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer mu.Unlock()
+		return len(opened) >= 1
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if len(opened) != 1 || opened[0] != (enginePopup{Profile: "prof", Opener: "opener", Handle: "popup-b"}) {
@@ -332,16 +328,10 @@ func TestHostedPopupReportsMadeDuringAdoptionReachItsTab(t *testing.T) {
 		t.Errorf("the popup's tab reads %q at %q, want the newest report", got.Title, got.URL)
 	}
 	// Delivered once the tab is listed, which awaitTab may see first.
-	for deadline := time.Now().Add(hostedTestDeadline); ; {
+	waitfor.Within(t, hostedTestDeadline, "the popup's download to appear", func() bool {
 		downloads := l.manager.CompanionState(access.Caller()).Downloads
-		if len(downloads) == 1 && downloads[0].State == downloadStateRunning {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the thread's downloads are %+v, want the popup's", downloads)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return len(downloads) == 1 && downloads[0].State == downloadStateRunning
+	})
 	l.engine.mu.Lock()
 	noFind := l.engine.noFind[ids.PageHandle(popupID)]
 	l.engine.mu.Unlock()
@@ -378,17 +368,10 @@ func TestHostedPopupCrashDuringAdoptionReachesItsTab(t *testing.T) {
 	case <-time.After(hostedTestDeadline):
 		t.Fatal("the adoption never ended")
 	}
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Within(t, hostedTestDeadline, "the popup's crashed tab to appear", func() bool {
 		state := l.manager.CompanionState(access.Caller())
-		if len(state.Pages) == 2 && state.Pages[1].Suspended && state.Pages[1].Error != "" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("tabs %+v, want the popup's crashed", state.Pages)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return len(state.Pages) == 2 && state.Pages[1].Suspended && state.Pages[1].Error != ""
+	})
 	l.settledEngine()
 }
 
@@ -423,19 +406,12 @@ func TestHostedPopupCrashAndCloseDuringAdoptionLeaveNoTab(t *testing.T) {
 				l.report(popupID, kind, detail)
 			}
 			release()
-			deadline := time.Now().Add(hostedTestDeadline)
-			for {
+			waitfor.Within(t, hostedTestDeadline, "the popup's crash/close outcome", func() bool {
 				state := l.manager.CompanionState(access.Caller())
 				crashed := len(state.Pages) == 2 && state.Pages[1].Suspended && state.Pages[1].Error != ""
 				gone := len(state.Pages) == 1 && l.closed(popupID)
-				if (tc.wantCrashed && crashed) || (!tc.wantCrashed && gone) {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("tabs %+v (the popup's page closed: %v), want the popup's crashed: %v", state.Pages, l.closed(popupID), tc.wantCrashed)
-				}
-				time.Sleep(time.Millisecond)
-			}
+				return (tc.wantCrashed && crashed) || (!tc.wantCrashed && gone)
+			})
 			l.settledEngine()
 		})
 	}
@@ -609,7 +585,12 @@ func TestHostedPausedRequestWaitsForItsOwner(t *testing.T) {
 					}, t.Logf)
 				}()
 				if pausedFirst {
-					time.Sleep(20 * time.Millisecond)
+					waitfor.Within(t, hostedTestDeadline, "allowRequest to be called at least once", func() bool {
+						r.mu.Lock()
+						n := len(r.asked)
+						r.mu.Unlock()
+						return n > 0
+					})
 					select {
 					case got := <-answered:
 						t.Fatalf("a request with no owner was answered %v at once", got)
@@ -687,19 +668,13 @@ func TestHostedBrowserPolicyAnswersPausedRequests(t *testing.T) {
 	}
 	endpoint.send(pausedRequest("R-1", "T-page", "https://example.test/"))
 	endpoint.send(pausedRequest("R-2", "T-page", "file:///etc/passwd"))
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
-		continued := browserCallParams[requestAnswer](t, endpoint.calls(), "Fetch.continueRequest")
-		failed := browserCallParams[requestAnswer](t, endpoint.calls(), "Fetch.failRequest")
-		if len(continued) == 1 && len(failed) == 1 {
-			if continued[0].RequestID != "R-1" || failed[0].RequestID != "R-2" {
-				t.Fatalf("continued %+v, failed %+v", continued, failed)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("continued %+v, failed %+v", continued, failed)
-		}
-		time.Sleep(time.Millisecond)
+	var continued, failed []requestAnswer
+	waitfor.Within(t, hostedTestDeadline, "both paused requests to be answered", func() bool {
+		continued = browserCallParams[requestAnswer](t, endpoint.calls(), "Fetch.continueRequest")
+		failed = browserCallParams[requestAnswer](t, endpoint.calls(), "Fetch.failRequest")
+		return len(continued) == 1 && len(failed) == 1
+	})
+	if continued[0].RequestID != "R-1" || failed[0].RequestID != "R-2" {
+		t.Fatalf("continued %+v, failed %+v", continued, failed)
 	}
 }

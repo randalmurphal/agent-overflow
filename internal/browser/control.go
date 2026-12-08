@@ -73,7 +73,7 @@ func (m *Manager) selectTab(access Access, turn *turnorder.Turn, pageID PageID) 
 // writing its saved copy, which holds the active tab.
 func (m *Manager) selectTabWhere(access Access, turn *turnorder.Turn, pick func(tabs []threadTab, activePageID PageID) int) (PageID, error) {
 	defer turn.Release()
-	if err := m.lockStructure(context.Background(), access.tb); err != nil {
+	if err := m.lockStructure(m.ctx, access.tb); err != nil {
 		return "", err
 	}
 	if err := access.admitLocked(); err != nil {
@@ -317,7 +317,7 @@ func (m *Manager) Pages(ctx context.Context, access Access) ([]PageInfo, error) 
 // selection is a structural change: it waits out a jar switch writing the
 // active tab (lockStructure).
 func (m *Manager) ensureActivePage(tb *threadBrowser, pageID PageID) bool {
-	_ = m.lockStructure(context.Background(), tb)
+	_ = m.lockStructure(m.ctx, tb)
 	defer m.mu.Unlock()
 	return m.ensureActivePageLocked(tb, pageID)
 }
@@ -338,7 +338,7 @@ func (m *Manager) ensureActivePageLocked(tb *threadBrowser, pageID PageID) bool 
 // (recentTabLocked), and a lifetime with none hides its companion. It waits
 // out a jar switch writing the active tab (lockStructure).
 func (m *Manager) repairActivePage(tb *threadBrowser) {
-	_ = m.lockStructure(context.Background(), tb)
+	_ = m.lockStructure(m.ctx, tb)
 	m.repairActivePageLocked(tb)
 	m.mu.Unlock()
 }

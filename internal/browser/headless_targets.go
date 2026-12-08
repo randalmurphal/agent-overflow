@@ -5,6 +5,7 @@ import (
 
 	"agent-overflow/internal/browser/cdporder"
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/chromedp/cdproto"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
@@ -31,11 +32,11 @@ import (
 // binds a popup, is handled before its crash or destroy, and a popup's
 // creation before a download it starts, so neither is reported before the
 // page it names exists.
-func (p *headlessProfile) subscribe(browserCtx context.Context, targets *headlessTargets, downloads *downloadTracker) error {
+func (p *headlessProfile) subscribe(browserCtx context.Context, targets *headlessTargets, downloads *downloadTracker, work *workgroup.Group) error {
 	logf := p.engine.logf
 	// The first subscription connects the browser, which the ordered
 	// input needs.
-	if err := onBrowserEvent(browserCtx, fetch.RequestPaused, logf, func(event fetch.EventRequestPaused) {
+	if err := onBrowserEvent(browserCtx, work, fetch.RequestPaused, logf, func(event fetch.EventRequestPaused) {
 		session := chromedp.FromContext(browserCtx).Browser
 		// A page's main frame id is its target id, so a top-level request
 		// names its page, and a popup's is followed by the openers whose
@@ -43,7 +44,7 @@ func (p *headlessProfile) subscribe(browserCtx context.Context, targets *headles
 		// resolves a subframe to the page that reported it. A frame no page
 		// answers to yet waits for one (awaitRequestOwner).
 		frame := frameID(event.FrameID)
-		answerPausedRequest(browserCtx, session, event, func(rawURL string) bool {
+		answerPausedRequest(browserCtx, work, session, event, func(rawURL string) bool {
 			return awaitRequestOwner(browserCtx, p.engine.ownerWait, func() (bool, bool) { return p.allow(targets.owners(frame), rawURL) }, logf)
 		})
 	}); err != nil {
@@ -115,8 +116,8 @@ func (p *headlessProfile) browserEvent(m cdporder.Message, targets *headlessTarg
 // whose popup's destroy was handled first still names it (downloadOwners).
 // files is the browser process's own download directory, which the tracker
 // settles (downloadTracker).
-func (p *headlessProfile) downloadTracker(browserCtx context.Context, targets *headlessTargets, files downloadFiles) *downloadTracker {
-	downloads := newDownloadTracker(p.engine.events, trackerCanceler(p.CancelDownload, p.engine.logf), files)
+func (p *headlessProfile) downloadTracker(browserCtx context.Context, targets *headlessTargets, files downloadFiles, work *workgroup.Group) *downloadTracker {
+	downloads := newDownloadTracker(p.engine.events, trackerCanceler(p.CancelDownload, p.engine.logf, work), files, work)
 	downloads.popup = func(frame frameID) downloadStart {
 		owners := targets.downloadOwners(frame)
 		if len(owners) < 2 {
