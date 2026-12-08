@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -67,11 +68,16 @@ func nearbyTestExchange(t *testing.T, endpoint, label, platform string) (pairboo
 	return testPairing(t).nearby(endpoint, label, platform)
 }
 
+// backends closes the manager when the test ends. Its session renewals
+// write lock files into dir and run until Close, which an App test never
+// reaches through the App's shutdown; dir was made before the call, so
+// the close comes before its removal.
 func (f pairingFixture) backends(dir, label, platform string) (*attachedbackends.Manager, error) {
 	manager, err := attachedbackends.New(dir, label, platform)
 	if err != nil {
 		return nil, err
 	}
+	f.t.Cleanup(manager.Close)
 	manager.SetPairingBound(f.bound)
 	return manager, nil
 }
@@ -119,7 +125,6 @@ func TestTheTestHelpersGiveEveryPairingStepItsBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(manager.Close)
 	invite, _ := backend.mintLink(t, "full")
 	if _, err := manager.Add(t.Context(), invite.URL); !errors.Is(err, exhausted) {
 		t.Errorf("a manager's pairing = %v, want the fixture's error", err)
@@ -134,6 +139,31 @@ func TestTheTestHelpersGiveEveryPairingStepItsBound(t *testing.T) {
 	if _, _, err := none.nearby("https://"+backend.srv.Addr(), "Exhausted", "linux"); !errors.Is(err, exhausted) {
 		t.Errorf("a nearby exchange = %v, want the fixture's error", err)
 	}
+}
+
+// A manager the helper builds is closed by the time the profile directory
+// made for it is removed, so no renewal writes into a removed TempDir.
+func TestTestBackendsCloseBeforeTheirProfileIsRemoved(t *testing.T) {
+	t.Parallel()
+	t.Run("owner", func(t *testing.T) {
+		profile := t.TempDir()
+		var manager *attachedbackends.Manager
+		// Registered after the TempDir and before the helper's cleanups,
+		// so it runs after them and before the removal.
+		t.Cleanup(func() {
+			err := manager.CallOwnDevice(context.Background(), "unpaired", "ListOwnDevices", nil)
+			if !errors.Is(err, attachedbackends.ErrClosed) {
+				t.Errorf("the manager answered %v as its profile was removed, want ErrClosed", err)
+			}
+		})
+		var err error
+		if manager, err = newTestBackends(t, profile, "Host", "test"); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.CallOwnDevice(t.Context(), "unpaired", "ListOwnDevices", nil); errors.Is(err, attachedbackends.ErrClosed) {
+			t.Fatal("the manager was closed during the test")
+		}
+	})
 }
 
 // The packages export these constructors to product code, so a test can
