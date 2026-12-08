@@ -224,7 +224,7 @@ func TestWireItemRefreshDrainWaitsForSettles(t *testing.T) {
 // TestWireItemRefreshAccountingUnderConcurrency drives notes, timer
 // flushes, synchronous flushes and thread teardown against each other
 // under the race detector. The assertion is that the drains return: a
-// leaked or doubled refreshWG slot would hang or panic here.
+// leaked or doubled refreshGroup membership would hang or panic here.
 func TestWireItemRefreshAccountingUnderConcurrency(t *testing.T) {
 	st := storetest.Clone(t)
 	router := NewRouter(st, func(eventchan.Event) {})
@@ -279,6 +279,6 @@ func TestWireItemRefreshAccountingUnderConcurrency(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the refresh drain did not return: a refreshWG slot leaked")
+		t.Fatal("the refresh drain did not return: a refreshGroup membership leaked")
 	}
 }

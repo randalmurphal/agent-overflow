@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
@@ -2149,57 +2150,33 @@ func (r *Router) Wait(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	done := make(chan struct{})
-	go func() {
-		r.inflight.Wait()
-		// Settle goroutines outlive their spawning Handle call (the
-		// caller has already returned), so wait for them too before
-		// flushing stream persistence — flushAllStreamPersistence
-		// writes to SQLite and must not race a settle's persistItem.
-		r.settleWG.Wait()
-		r.DrainWireItemRefresh()
-		close(done)
-	}()
-	select {
-	case <-done:
-		r.flushAllUsage()
-		return r.flushAllStreamPersistence()
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := r.inflight.WaitContext(ctx); err != nil {
+		return err
 	}
+	// Settles outlive the Handle call that started them, and
+	// flushAllStreamPersistence must not race a settle's write.
+	if err := r.settleGroup.WaitContext(ctx); err != nil {
+		return err
+	}
+	if err := r.drainWireItemRefreshContext(ctx); err != nil {
+		return err
+	}
+	r.flushAllUsage()
+	return r.flushAllStreamPersistence()
 }
 
-// threadSettles is one thread's settle goroutines in flight. idle closes
-// when the count returns to zero.
-type threadSettles struct {
-	n    int
-	idle chan struct{}
-}
-
-// goSettle runs settle on a settle goroutine of threadID, counted by
-// settleWG for shutdown and by the thread's entry for its in-turn barrier.
+// goSettle runs settle on a settle goroutine of threadID, joined by
+// settleGroup for shutdown and by the thread's settles for its in-turn
+// barrier. The thread's membership starts before goSettle returns, so a
+// waitThreadSettles that follows always sees it.
 func (r *Router) goSettle(threadID string, settle func()) {
-	r.settleWG.Add(1)
-	r.settleMu.Lock()
-	ts := r.settles[threadID]
-	if ts == nil {
-		ts = &threadSettles{idle: make(chan struct{})}
-		r.settles[threadID] = ts
-	}
-	ts.n++
-	r.settleMu.Unlock()
-	go func() {
-		defer r.settleWG.Done()
-		defer func() {
-			r.settleMu.Lock()
-			defer r.settleMu.Unlock()
-			if ts.n--; ts.n == 0 {
-				close(ts.idle)
-				delete(r.settles, threadID)
-			}
-		}()
+	leaveThread := mustEnter(&r.identity(threadID).settles)
+	if !r.settleGroup.Go(func() {
+		defer leaveThread()
 		settle()
-	}()
+	}) {
+		panic(errGroupStopped)
+	}
 }
 
 // waitThreadSettles blocks until threadID has no settle goroutine in
@@ -2208,24 +2185,36 @@ func (r *Router) goSettle(threadID string, settle func()) {
 // it. It must not run on a settle goroutine or under the thread's drain
 // lock, which a settle takes to finish (finishSettle).
 func (r *Router) waitThreadSettles(threadID string) {
-	r.settleMu.Lock()
-	ts := r.settles[threadID]
-	r.settleMu.Unlock()
-	if ts != nil {
-		<-ts.idle
+	if id := r.identityIfPresent(threadID); id != nil {
+		id.settles.Wait()
 	}
 }
 
 // WaitForPendingSettles blocks until every settle goroutine of every
 // thread (goSettle) has completed. Used by app shutdown so SQLite
 // isn't closed underneath an in-flight settle. Unlike Wait, this does
-// NOT drain in-flight Handle calls — call Wait for the full shutdown
+// NOT drain in-flight Handle calls; call Wait for the full shutdown
 // drain.
 func (r *Router) WaitForPendingSettles() {
 	if r == nil {
 		return
 	}
-	r.settleWG.Wait()
+	r.settleGroup.Wait()
+}
+
+// errGroupStopped reports a member refused by one of the Router's
+// workgroups. The Router never stops them: shutdown joins its members
+// with Wait while late provider frames still arrive, so a refusal is a
+// programming error.
+var errGroupStopped = errors.New("triage: router workgroup stopped")
+
+// mustEnter admits the caller as a member of g and returns its leave.
+func mustEnter(g *workgroup.Group) func() {
+	leave, ok := g.Enter()
+	if !ok {
+		panic(errGroupStopped)
+	}
+	return leave
 }
 
 // CleanupThread removes all accumulator state for a thread. Call this when a

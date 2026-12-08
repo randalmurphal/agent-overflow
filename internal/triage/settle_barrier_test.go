@@ -60,10 +60,10 @@ func TestSnapshotBlockWaitsOnlyForItsThreadsSettles(t *testing.T) {
 			t.Errorf("%s rows = %+v, want one completed %q", threadID, items, want)
 		}
 	}
-	router.settleMu.Lock()
-	defer router.settleMu.Unlock()
-	if len(router.settles) != 0 {
-		t.Errorf("settle counts left after every settle finished: %v", router.settles)
+	for _, threadID := range []string{"t1", "t2"} {
+		if n := router.identity(threadID).settles.Members(); n != 0 {
+			t.Errorf("%s has %d settle members after every settle finished", threadID, n)
+		}
 	}
 }
 

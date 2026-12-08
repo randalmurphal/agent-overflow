@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -425,6 +426,11 @@ type threadIdentity struct {
 	// Lock order: after anchorLock and drainLock, before r.mu. Never
 	// replaced (same reasoning as anchorLock).
 	streamFlushMu sync.Mutex
+	// settles joins the thread's settle goroutines (goSettle), so its
+	// in-turn barrier (waitThreadSettles) waits on its own settles and not
+	// on every thread's. A leaf. Never replaced (same reasoning as
+	// anchorLock).
+	settles workgroup.Group
 
 	// claimedFlushItems holds batch items mid-handoff between the
 	// queue delete in tryFlushQueue and the dispatcher's synchronous

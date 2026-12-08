@@ -257,7 +257,7 @@ func TestCodexCompletionOnlyToolBetweenCompletedMessages(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	router.settleWG.Wait()
+	router.settleGroup.Wait()
 
 	meta, _ := json.Marshal(map[string]any{
 		"toolName": "close_agent",

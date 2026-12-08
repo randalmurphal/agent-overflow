@@ -48,9 +48,9 @@ func TestCodexRuntimeActivityPreservesProviderMessage(t *testing.T) {
 					handle(provider.ProviderEvent{Kind: deltaKind, ItemID: "answer", ParentToolUseID: scope, Content: "answer."})
 					stop := provider.ProviderEvent{Kind: provider.EventContentBlockStop, ItemID: "answer", ParentToolUseID: scope, Content: "One complete answer.", ContentPresent: true, Meta: []byte(`{"blockType":"` + stream + `"}`)}
 					handle(stop)
-					router.settleWG.Wait()
+					router.settleGroup.Wait()
 					handle(stop)
-					router.settleWG.Wait()
+					router.settleGroup.Wait()
 					items := findItemsByKind(t, st, "t1", itemKind)
 					if len(items) != 1 || items[0].Summary != "One complete answer." || items[0].Status != statusCompleted {
 						t.Fatalf("provider message fragmented or duplicated: %+v", items)

@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/usermessage"
+	"agent-overflow/internal/workgroup"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -142,31 +143,21 @@ type Router struct {
 	// every Handle call AFTER the routing switch runs. Stored atomically
 	// so the production path pays only one atomic load with no mutex lock.
 	eventHook atomic.Pointer[func(provider.ProviderEvent)]
-	// inflight counts Handle() calls currently in progress. Wait drains
-	// this to zero so app shutdown can flush observability + persistence
-	// without racing against events mid-persist. Counter is bumped at
-	// the top of Handle and decremented via defer so a panic still
-	// releases the wait.
-	inflight sync.WaitGroup
-	// settleWG counts every settle goroutine in flight (goSettle).
-	// Block-stop and stream-item settles run on their own goroutine so
-	// the provider read-loop doesn't pay the SQLite-write latency
-	// mid-turn (the freeze hot path between a thinking block ending and
-	// the next agent output streaming in). It is the shutdown drain
-	// (Wait, WaitForPendingSettles), so SQLite isn't closed underneath an
-	// in-flight settle; in-turn paths wait on their own thread's settles
-	// (settles below).
-	settleWG sync.WaitGroup
-	// settles counts each thread's settle goroutines in flight
-	// (goSettle), so a thread's in-turn barrier (waitThreadSettles) waits
-	// on its own settles and not on every thread's. Guarded by settleMu;
-	// an entry exists only while its count is positive.
-	settleMu sync.Mutex
-	settles  map[string]*threadSettles
-	// refreshWG tracks the armed anchor refresh timers and their running
-	// flushes; DrainWireItemRefresh is its drain. wire_items.go says why
-	// it is not settleWG.
-	refreshWG sync.WaitGroup
+	// inflight joins the Handle calls in progress. Wait drains it so app
+	// shutdown flushes observability and persistence only after every
+	// event mid-persist has been written.
+	inflight workgroup.Group
+	// settleGroup joins every settle goroutine (goSettle). Block-stop and
+	// stream-item settles run off the provider read loop so it does not pay
+	// the SQLite write mid-turn. It is the shutdown drain (Wait,
+	// WaitForPendingSettles), so SQLite is not closed under a settle;
+	// in-turn paths wait only on their own thread's settles
+	// (threadIdentity.settles).
+	settleGroup workgroup.Group
+	// refreshGroup joins the armed anchor refresh timers and their running
+	// flushes; DrainWireItemRefresh is its drain. wire_items.go says why it
+	// is not settleGroup.
+	refreshGroup workgroup.Group
 	// wireRefresh holds each thread's pending anchor refresh: the rows
 	// pushed since the last one and the timer that will run it. Guarded
 	// by r.mu. An entry exists only while a refresh is pending, and it is
@@ -396,7 +387,6 @@ func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
 		threads:                    make(map[string]*threadState),
 		identities:                 make(map[string]*threadIdentity),
 		wireRefresh:                make(map[string]*wireItemRefresh),
-		settles:                    make(map[string]*threadSettles),
 		unknownSessionStatusLogged: make(map[string]struct{}),
 		delays: routerDelays{
 			wireRefreshQuiet:     wireRefreshQuiet,
@@ -526,8 +516,7 @@ func (r *Router) Handle(evt provider.ProviderEvent) error {
 // host. A stop alone does not retire a session, so a stopped thread's own
 // trailing frames still report true, as the host's teardown needs them.
 func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, err error) {
-	r.inflight.Add(1)
-	defer r.inflight.Done()
+	defer mustEnter(&r.inflight)()
 	// Deferred before the hook so it runs after it: the final check sees
 	// every replacement committed while the frame was being handled.
 	defer func() { current = evt.SessionToken == "" || r.SessionCurrent(evt.ThreadID, evt.SessionToken) }()
@@ -565,8 +554,7 @@ func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, e
 // in app_send.go and reconnect-failure errors via emitErrorToThread.
 // Wire events from provider read loops must keep going through Handle.
 func (r *Router) HandleSynthetic(evt provider.ProviderEvent) error {
-	r.inflight.Add(1)
-	defer r.inflight.Done()
+	defer mustEnter(&r.inflight)()
 	defer r.fireEventHook(evt)
 	return r.dispatchReportingRefusals(evt)
 }

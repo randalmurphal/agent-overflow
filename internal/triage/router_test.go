@@ -10,6 +10,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,8 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/workgroup"
 )
 
 // TestHandleEveryEventKindCovered guards against silent drops of newly-added
@@ -379,25 +382,13 @@ func TestRouterWaitReturnsImmediatelyWhenIdle(t *testing.T) {
 	}
 }
 
-// TestRouterWaitBlocksUntilInflightHandleReturns tests the drain
-// contract under load: a Handle() in progress holds Wait open until
-// the Handle returns. We drive this with a stub store-free event
-// (ErrUnhandledEventKind returns fast) and then a blocking handler
-// emulation via a goroutine that paces the Done.
-//
-// Rather than monkey-patching the router, we inject a handler that
-// blocks by feeding an event kind whose handler does real work
-// (payload persistence) but the store write is just a memory insert
-// on the test store. That is NOT blocking on its own, so we instead
-// call Wait while a slow synthetic "Handle" is active via a helper
-// that mirrors the inflight add/done.
+// TestRouterWaitBlocksUntilInflightHandleReturns: a Handle in progress
+// holds Wait open until it returns. The test enters r.inflight as Handle
+// does at its top.
 func TestRouterWaitBlocksUntilInflightHandleReturns(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 
-	// Simulate an in-flight Handle call by bumping the inflight counter
-	// directly. This mirrors exactly what Handle does at its entrypoint
-	// — test stays honest because Wait reads the same waitgroup.
-	router.inflight.Add(1)
+	leave := mustEnter(&router.inflight)
 
 	waitDone := make(chan error, 1)
 	go func() {
@@ -406,14 +397,14 @@ func TestRouterWaitBlocksUntilInflightHandleReturns(t *testing.T) {
 		waitDone <- router.Wait(ctx)
 	}()
 
-	// Wait must not resolve while the counter is held.
+	waitfor.Until(t, "Wait to block on the in-flight Handle", router.inflight.Waiting)
 	select {
 	case err := <-waitDone:
-		t.Fatalf("Wait returned %v while inflight > 0; expected to block", err)
-	case <-time.After(50 * time.Millisecond):
+		t.Fatalf("Wait returned %v while a Handle was in flight; expected to block", err)
+	default:
 	}
 
-	router.inflight.Done()
+	leave()
 
 	select {
 	case err := <-waitDone:
@@ -421,7 +412,7 @@ func TestRouterWaitBlocksUntilInflightHandleReturns(t *testing.T) {
 			t.Fatalf("Wait() after drain error = %v, want nil", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("Wait did not return after inflight dropped to zero")
+		t.Fatal("Wait did not return after the in-flight Handle returned")
 	}
 }
 
@@ -432,8 +423,8 @@ func TestRouterWaitBlocksUntilInflightHandleReturns(t *testing.T) {
 func TestRouterWaitHonoursContextDeadline(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 
-	router.inflight.Add(1)
-	defer router.inflight.Done() // release after test so the test's own cleanup doesn't hang
+	leave := mustEnter(&router.inflight)
+	defer leave()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -447,6 +438,126 @@ func TestRouterWaitHonoursContextDeadline(t *testing.T) {
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("Wait took %v; expected near the 100ms timeout", elapsed)
 	}
+}
+
+// TestRouterWaitAdmitsHandleStartedDuringWait starts Handle calls while
+// Wait is draining, the shape of a provider frame that lands during app
+// shutdown. Every Wait returns and none races its counter.
+func TestRouterWaitAdmitsHandleStartedDuringWait(t *testing.T) {
+	router, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	var handlers sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		handlers.Add(1)
+		go func() {
+			defer handlers.Done()
+			<-start
+			for n := 0; n < 25; n++ {
+				if err := router.Handle(provider.ProviderEvent{
+					Kind: provider.EventTextDelta, ThreadID: "t1", Content: "x", Timestamp: time.Now(),
+				}); err != nil {
+					t.Errorf("handle: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	for n := 0; n < 25; n++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := router.Wait(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("Wait %d: %v", n, err)
+		}
+	}
+	handlers.Wait()
+	if err := router.Wait(context.Background()); err != nil {
+		t.Fatalf("final Wait: %v", err)
+	}
+	if n := router.inflight.Members(); n != 0 {
+		t.Fatalf("inflight members after every Handle returned = %d, want 0", n)
+	}
+}
+
+// TestRouterWaitTimeoutLeavesRefreshJoinable: a wire refresh Wait started
+// is still running when Wait's ctx ends. Wait returns the ctx error and
+// the later DrainWireItemRefresh (shutdown's last join before the store
+// closes) waits for that refresh to finish.
+func TestRouterWaitTimeoutLeavesRefreshJoinable(t *testing.T) {
+	st := storetest.Clone(t)
+	gate := make(chan struct{})
+	var blocked atomic.Bool
+	entered := make(chan struct{})
+	emit := func(evt eventchan.Event) {
+		if blocked.Load() && evt.Name() == ItemStreamChannel.Channel() {
+			if blocked.CompareAndSwap(true, false) {
+				close(entered)
+			}
+			<-gate
+		}
+	}
+	router := NewRouter(st, emit)
+	holdWireRefresh(router)
+	createTestThread(t, st, "t1")
+	item := store.Item{
+		ID: "row-1", ThreadID: "t1", Kind: "assistant_text", Role: "assistant",
+		Status: statusCompleted, Summary: "done", CreatedAt: 1, UpdatedAt: 1,
+	}
+	if _, err := st.AppendItem(item); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	blocked.Store(true)
+	router.noteWireItemEmitted("t1", "row-1", store.UnstampedItemRev)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- router.Wait(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(gate)
+		t.Fatal("Wait did not start the pending refresh")
+	}
+	cancel()
+	if err := <-waitErr; !errors.Is(err, context.Canceled) {
+		close(gate)
+		t.Fatalf("Wait() = %v, want context.Canceled", err)
+	}
+
+	drained := make(chan struct{})
+	go func() {
+		router.DrainWireItemRefresh()
+		close(drained)
+	}()
+	waitfor.Until(t, "DrainWireItemRefresh to wait on the running refresh", router.refreshGroup.Waiting)
+	select {
+	case <-drained:
+		close(gate)
+		t.Fatal("DrainWireItemRefresh returned while Wait's refresh was still running")
+	default:
+	}
+	close(gate)
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		t.Fatal("DrainWireItemRefresh did not return after the refresh finished")
+	}
+}
+
+// TestMustEnterPanicsOnStoppedGroup: the Router never stops its groups,
+// so a refused member is a programming error, not a silent skip.
+func TestMustEnterPanicsOnStoppedGroup(t *testing.T) {
+	var g workgroup.Group
+	g.Stop()
+	defer func() {
+		if recover() != errGroupStopped {
+			t.Fatal("mustEnter on a stopped group did not panic with errGroupStopped")
+		}
+	}()
+	mustEnter(&g)
 }
 
 type emitted struct {

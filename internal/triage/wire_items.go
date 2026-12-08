@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"context"
 	"log"
 	"time"
 
@@ -45,7 +46,7 @@ import (
 // carries store.UnstampedItemRev and takes neither path: the settle patch
 // is what makes the client's copy a stored row again.
 //
-// The refresh timers are tracked by r.refreshWG, not r.settleWG, so the
+// The refresh timers are joined by r.refreshGroup, not r.settleGroup, so the
 // shutdown's settle drain does not sit out a quiet period:
 // DrainWireItemRefresh runs every pending refresh at once and waits only
 // for the ones already running.
@@ -62,6 +63,10 @@ type wireItemRefresh struct {
 	emitted  map[string]int64
 	timer    *time.Timer
 	deadline time.Time
+	// leave ends the timer's refreshGroup membership: the timer's callback
+	// calls it when it returns, or a synchronous flush that stopped the
+	// timer before it fired.
+	leave func()
 }
 
 func (r *Router) emitItemUpsert(item store.Item) {
@@ -267,9 +272,9 @@ func (r *Router) noteWireItemEmitted(threadID, itemID string, rev int64) {
 	now := time.Now()
 	if pending.timer == nil {
 		pending.deadline = now.Add(r.delays.wireRefreshMaxWait)
-		r.refreshWG.Add(1)
+		pending.leave = mustEnter(&r.refreshGroup)
 		pending.timer = time.AfterFunc(r.delays.wireRefreshQuiet, func() {
-			defer r.refreshWG.Done()
+			defer pending.leave()
 			r.refreshWireItems(threadID, r.takeWireRefresh(threadID, pending, false))
 		})
 		return
@@ -284,7 +289,7 @@ func (r *Router) noteWireItemEmitted(threadID, itemID string, rev int64) {
 
 // takeWireRefresh hands a pending set to its flush. The timer's own
 // callback passes its entry and cancel=false: it takes the entry only if
-// no synchronous flush took it first, and its refreshWG slot is released
+// no synchronous flush took it first, and its refreshGroup membership ends
 // by the callback. A synchronous flush passes nil (whatever is pending)
 // and cancel=true, and releases the slot itself when it beat the timer;
 // a timer that already fired keeps the slot and finds nothing to do.
@@ -297,7 +302,7 @@ func (r *Router) takeWireRefresh(threadID string, want *wireItemRefresh, cancel 
 	}
 	delete(r.wireRefresh, threadID)
 	if cancel && pending.timer != nil && pending.timer.Stop() {
-		r.refreshWG.Done()
+		pending.leave()
 	}
 	return pending.emitted
 }
@@ -318,9 +323,26 @@ func (r *Router) DrainWireItemRefresh() {
 	if r == nil {
 		return
 	}
-	r.settleWG.Wait()
+	r.settleGroup.Wait()
 	r.flushAllWireItemRefresh()
-	r.refreshWG.Wait()
+	r.refreshGroup.Wait()
+}
+
+// drainWireItemRefreshContext is DrainWireItemRefresh for Wait, which has
+// already joined the settles, bounded by ctx. The flush runs as a
+// refreshGroup member, so a flush still running when ctx ends is joined by
+// a later DrainWireItemRefresh.
+func (r *Router) drainWireItemRefreshContext(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	r.mu.Lock()
+	pending := len(r.wireRefresh) > 0
+	r.mu.Unlock()
+	if pending && !r.refreshGroup.Go(r.flushAllWireItemRefresh) {
+		panic(errGroupStopped)
+	}
+	return r.refreshGroup.WaitContext(ctx)
 }
 
 // flushAllWireItemRefresh runs every thread's pending refresh now.
