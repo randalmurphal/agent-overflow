@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -7,7 +7,7 @@
 # only caller-supplied copies of provider homes.
 help:
 	@printf '%s\n' \
-		'Build:   make build | make check | make verify | make frontend-build' \
+		'Build:   make build | make check | make verify | make frontend-build | make frontend-build-prod-deps' \
 		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make vitest-test-selection | make vitest-stall-watchdog | make script-tests' \
 		'Affected: make affected [BASE=origin/main] | make affected-plan' \
 		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
@@ -426,10 +426,11 @@ bindings-check:
 # newer (a merge, a branch switch), every target that runs the frontend
 # reinstalls first, and a current install costs one stat. `make install`
 # stays the first-time setup because it also fetches the Go tools and the
-# Playwright Chromium.
+# Playwright Chromium. pnpm leaves its record untouched when the install
+# already matches the lockfile, so the rule touches it.
 FRONTEND_DEPS := frontend/node_modules/.pnpm/lock.yaml
 $(FRONTEND_DEPS): frontend/pnpm-lock.yaml
-	cd frontend && pnpm install --frozen-lockfile
+	cd frontend && pnpm install --frozen-lockfile && touch node_modules/.pnpm/lock.yaml
 
 # frontend-lint runs oxlint over the frontend (frontend/.oxlintrc.json)
 # with warnings denied across the whole tree.
@@ -446,6 +447,17 @@ frontend-deadcode: $(FRONTEND_DEPS)
 # production bundle to frontend/dist, which the root package embeds.
 svelte-check frontend-build: $(FRONTEND_DEPS)
 	cd frontend && pnpm run $(if $(filter svelte-check,$@),check,build)
+
+# frontend-build-prod-deps builds the production bundle as a release build
+# does, with only `dependencies` installed, then restores the full install.
+# It fails when the build loads a `devDependencies` package or when the
+# build task installs them (build/Taskfile.yml install:frontend:deps): a
+# builder whose mirror holds only `dependencies` can do neither
+# (frontend/AGENTS.md, Tests and dependencies).
+frontend-build-prod-deps: $(FRONTEND_DEPS)
+	{ (cd frontend && pnpm install --prod --frozen-lockfile) && $(WAILS3) task common:build:frontend:no-bindings && \
+		(cd frontend && node -e 'const dev = Object.keys(require("./package.json").devDependencies ?? {}).filter(name => require("fs").existsSync("node_modules/" + name)); if (dev.length) { console.error("ERROR: the build installed devDependencies: " + dev.join(", ")); process.exit(1); }'); \
+		status=$$?; (cd frontend && pnpm install --frozen-lockfile) && exit $$status; }
 
 # test-race exercises the concurrency-sensitive packages under -race.
 # Scoped to packages with non-trivial goroutine wiring rather than the

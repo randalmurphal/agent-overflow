@@ -102,9 +102,12 @@ func TestARemoteRowReportsWhereItsThreadIsAndWhatItWaitsOn(t *testing.T) {
 	askOn(t, pair.dest, routed, "question-1", true)
 	askOn(t, pair.dest, plain.ID, "approval-2", false)
 	askOn(t, pair.dest, shownWorker, "approval-3", false)
+	// That computer reads a thread's placement and its prompt one after the
+	// other, so an answer may carry the new prompt with the old placement.
 	listing := pair.listRowsUntil(t, func(rows ThreadAgentRows) bool {
 		pair.poll(t)
-		return rowOf(rows, pair.spawn.Token).BlockedOn == "approval" && rowOf(rows, second.Token).BlockedOn == "question" &&
+		shown := rowOf(rows, pair.spawn.Token)
+		return shown.Placement == store.PlacementStandalone && shown.BlockedOn == "approval" && rowOf(rows, second.Token).BlockedOn == "question" &&
 			rowOf(rows, sent.Token).State == threadtools.RequestBlocked && rowOf(rows, shownSpawn.Token).BlockedOn == "approval"
 	})
 	if made := rowOf(listing, shownSpawn.Token); made.Placement != store.PlacementStandalone ||

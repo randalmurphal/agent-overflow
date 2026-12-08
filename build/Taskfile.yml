@@ -15,16 +15,21 @@ tasks:
   install:frontend:deps:
     summary: Install frontend dependencies
     dir: frontend
-    sources:
-      - package.json
-      - pnpm-lock.yaml
-    generates:
-      - node_modules
+    # Follows the lockfile, as the Makefile's FRONTEND_DEPS does: pnpm
+    # records the lockfile it installed at node_modules/.pnpm/lock.yaml, and
+    # an install newer than the checked-in lockfile is left alone. That
+    # install may hold only `dependencies` (`pnpm install --prod`), which is
+    # all the build loads (frontend/AGENTS.md, Tests and dependencies). pnpm
+    # leaves its record untouched when the install already matches the
+    # lockfile, so the task touches it.
+    status:
+      - test node_modules/.pnpm/lock.yaml -nt pnpm-lock.yaml
     preconditions:
       - sh: pnpm --version
-        msg: "pnpm not found. Install with `npm i -g pnpm@12.6.0` or via https://pnpm.io/installation."
+        msg: "pnpm not found. Install with `npm i -g pnpm@12.26.0` or via https://pnpm.io/installation."
     cmds:
       - pnpm install --frozen-lockfile
+      - touch node_modules/.pnpm/lock.yaml
 
   build:frontend:
     label: build:frontend (DEV={{.DEV}})

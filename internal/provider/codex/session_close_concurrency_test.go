@@ -624,6 +624,63 @@ func TestCodexDrainPendingApprovalsHonorsContextOnFullPipe(t *testing.T) {
 	}
 }
 
+// A pooled session whose process is gone, or condemned by an aborted stdin
+// write, closes without error before the connection's read loop has seen the
+// exit: that process's threads need no unsubscribe. The condemned process is
+// killed.
+func TestCodexCloseReportsNoErrorForAGoneOrCondemnedProcess(t *testing.T) {
+	t.Parallel()
+	for name, condemn := range map[string]func(*testing.T, context.Context, *provider.Process){
+		"a stdin write was aborted partway": func(t *testing.T, ctx context.Context, proc *provider.Process) {
+			// A line larger than the pipe buffer is cut off by its deadline.
+			writeCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			if err := proc.WriteLineCtx(writeCtx, bytes.Repeat([]byte("a"), 1<<20)); !errors.Is(err, provider.ErrStdinWriteAborted) {
+				t.Fatalf("WriteLineCtx of a line larger than the pipe = %v; want ErrStdinWriteAborted", err)
+			}
+		},
+		"the process exited": func(_ *testing.T, _ context.Context, proc *provider.Process) {
+			_ = proc.Kill()
+			<-proc.Done()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			proc, err := provider.Spawn(ctx, provider.Watched(procutiltest.Reaper()), provider.SpawnConfig{
+				Binary: "sh",
+				Args:   []string{"-c", "sleep 60"},
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			defer func() { _ = proc.Kill() }()
+			// No read loop runs, so the connection never reads as closed.
+			conn := &Conn{
+				proc:          proc,
+				pending:       make(map[int64]chan json.RawMessage),
+				done:          make(chan struct{}),
+				loaded:        make(map[string]struct{}),
+				closedWaiters: make(map[string][]chan struct{}),
+			}
+			rootID := "codex-gone-process"
+			s := conn.newSession(ctx, "ao-codex-gone-process", Config{ResumeThreadID: rootID}, func(provider.ProviderEvent) {}, false, nil, nil)
+			s.codexThreadID.Store(&rootID)
+			s.closeTimeoutOverride = 100 * time.Millisecond
+			condemn(t, ctx, proc)
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close() = %v; want nil", err)
+			}
+			select {
+			case <-proc.Done():
+			case <-time.After(5 * time.Second):
+				t.Fatal("the condemned process is still running after Close()")
+			}
+		})
+	}
+}
+
 // delayedExitTransport gates StderrTail after stdout EOF so tests deterministically
 // hold readLoop after c.pending closes and before c.done closes (no 100ms timeout race).
 type delayedExitTransport struct {

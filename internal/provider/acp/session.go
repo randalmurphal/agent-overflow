@@ -2454,7 +2454,12 @@ func (s *Session) Close() error {
 			cancelNotif()
 		}
 		closeErr := s.conn.closeRemoteSession(sessionID, closeTimeout)
-		if closeErr != nil && !IsMethodNotFound(closeErr) && !IsSessionNotFound(closeErr) {
+		// The connection reads as alive until its read loop has seen the
+		// exit. Before that, a write says the process is gone or condemned:
+		// one to a process that exited, or one the connection aborted, which
+		// makes it kill the process. No session is left there to close.
+		gone := errors.Is(closeErr, provider.ErrProcessExited) || errors.Is(closeErr, provider.ErrStdinWriteAborted)
+		if closeErr != nil && !gone && !IsMethodNotFound(closeErr) && !IsSessionNotFound(closeErr) {
 			err = closeErr
 		} else if IsMethodNotFound(closeErr) && cancelErr != nil {
 			err = fmt.Errorf("acp: close could not cancel in-flight prompt (session/close unsupported): %w", cancelErr)
