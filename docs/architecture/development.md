@@ -185,8 +185,9 @@ Vitest projects as `make vitest-unit` and `make vitest-browser` (on a
 pull request with `VITEST_BASE`, so only the test files its diff can
 affect run), and one
 `make harness-build` whose output eight Playwright shards run with
-`bin/ao-harness-e2e --shard=N/8`, three workers each (`AO_E2E_WORKERS`)
-and the plan's `--grep-invert` of the skipped tooling specs.
+`bin/ao-harness-e2e`, three workers each (`AO_E2E_WORKERS`), selecting each
+shard's time-balanced spec list via `AO_E2E_SHARD_FILE` (planned from
+`e2e/shard-timings.json` with skipped tooling specs omitted on pull requests).
 `upgrade-lineage` runs `scripts/release-upgrade-check.sh` on the same binaries when the change reaches the store, the check or the
 version ([release upgrade check](release-upgrade-check.md)). The `rest`
 shard also runs `make script-tests`. `CI result` passes only when every

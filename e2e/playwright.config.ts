@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+import { applyShardFilter } from './src/shard-filter.ts';
 import { MANUAL_SPEC, PROJECT_FILES, TEST_DIR } from './test-files.ts';
 
 // The harness suite boots one real backend per worker (see
@@ -21,9 +23,12 @@ function workerCount(): number {
   return count;
 }
 
+// A CI runner runs the spec files AO_E2E_SHARD_FILE names (src/shard-filter.ts).
+const files = applyShardFilter(path.resolve(import.meta.dirname, TEST_DIR), MANUAL_SPEC, PROJECT_FILES);
+
 export default defineConfig({
   // The files each project runs are ./test-files.ts, which the wait scan
-  // reads too.
+  // reads too, narrowed to a CI runner's share.
   testDir: TEST_DIR,
   testIgnore: MANUAL_SPEC,
   timeout: 60_000,
@@ -46,17 +51,17 @@ export default defineConfig({
     {
       name: 'desktop',
       use: { ...devices['Desktop Chrome'] },
-      ...PROJECT_FILES.desktop,
+      ...files.desktop,
     },
     {
       name: 'compact',
       use: { ...devices['Pixel 7'] },
-      ...PROJECT_FILES.compact,
+      ...files.compact,
     },
     {
       name: 'mobile-webkit',
       use: { ...devices['iPhone 13'] },
-      ...PROJECT_FILES['mobile-webkit'],
+      ...files['mobile-webkit'],
       grepInvert: /@chromium-lifecycle/,
     },
   ],

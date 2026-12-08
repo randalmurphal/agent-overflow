@@ -85,10 +85,12 @@ test('the frontend and Vitest steps are ci-suites rule for every class', () => {
 
 test('script-tests runs for the paths the scripts read', () => {
   for (const path of ['Makefile', 'scripts/ci-suites.mjs', 'build/test-inputs.mk', '.github/workflows/ci.yml',
-    'frontend/vitest.config.ts', 'frontend/scripts/vitest-changed.mjs', 'e2e/tests/stalled-page-capture.spec.ts']) {
+    'frontend/vitest.config.ts', 'frontend/scripts/vitest-changed.mjs', 'e2e/tests/stalled-page-capture.spec.ts',
+    // The e2e shard plan reads the spec timings.
+    'e2e/shard-timings.json', 'e2e/tests/shard-plan.spec.ts']) {
     assert.ok(goals(fixturePlan([path])).includes('script-tests'), path);
   }
-  for (const path of ['internal/app/testdata/x.json', 'tools/gen/testdata/x.json', 'frontend/src/lib/a.ts', 'e2e/tests/pane-find.spec.ts', 'internal/app/app.go']) {
+  for (const path of ['internal/app/testdata/x.json', 'tools/gen/testdata/x.json', 'frontend/src/lib/a.ts', 'e2e/tests/pane-find.spec.ts', 'e2e/tests/pane-find-helpers.ts', 'internal/app/app.go']) {
     assert.ok(!goals(fixturePlan([path])).includes('script-tests'), path);
   }
 });

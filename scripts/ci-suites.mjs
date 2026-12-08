@@ -6,12 +6,19 @@
 //   node scripts/ci-suites.mjs plan EVENT [PATHS_FILE]
 //       (the toolchain job) prints plan=JSON for GITHUB_OUTPUT: every job
 //       of ci.yml but toolchain and ci-result, each true or false;
-//       e2e-grep-invert=, the Playwright --grep-invert pattern of the
-//       tooling specs the change cannot reach, empty to run every spec; and
 //       vitest-checks=JSON: each check of the Vitest tooling (vitestChecks
-//       below), true or false, which a step of the vitest job reads. A pull
-//       request needs PATHS_FILE; a push or a manual run runs every suite,
-//       every spec and every check.
+//       below), true or false, which a step of the vitest job reads; and
+//       e2e-shards=JSON: the spec files each runner of the e2e job runs,
+//       less the tooling specs the change cannot reach (e2eShards below). A pull request needs PATHS_FILE; a push or a
+//       manual run runs every suite, every spec and every check.
+//   node scripts/ci-suites.mjs shard N   (each runner of the e2e job, with
+//       the plan's e2e-shards in SHARDS) prints the spec files of shard N,
+//       one per line, for AO_E2E_SHARD_FILE (e2e/src/shard-filter.ts).
+//   node scripts/ci-suites.mjs timings LISTING LOG...   writes
+//       e2e/shard-timings.json from the logs of a green run's e2e shards
+//       (`gh run view --job ID --log`) and LISTING, the output of
+//       `pnpm exec playwright test --list --reporter=json` in e2e/ on the
+//       commit that run tested.
 //   node scripts/ci-suites.mjs verdict   (the CI result job, with PLAN and
 //       NEEDS in the environment) fails unless every job the plan selected
 //       succeeded and every job it excluded was skipped.
@@ -33,8 +40,8 @@
 // when the change holds a path of a class it reads. A path no class
 // matches runs every suite. Each class lists only what a suite provably
 // does not read, so a new kind of file costs time, never coverage.
-import { readFileSync } from 'node:fs';
-import { dirname, join, posix, resolve } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PROJECT_INPUTS, READERS, TRIGGERS } from '../frontend/scripts/vitest-changed.check.mjs';
 
@@ -112,22 +119,29 @@ export function suites(paths, harnessPackages) {
 
 // toolingSpecs names each Playwright spec that tests the suite's own
 // tooling rather than the app, with the classes of path that cannot change
-// its result. A pull request whose every path is in those classes, or is
-// another gate spec, skips the spec in every shard; any other path, a new
-// kind of file included, runs it. Another gate spec cannot reach it:
-// Playwright refuses a test file that imports another test file of the
-// run. A manual spec is no test file of the gate run, so it is not exempt.
+// its result. A pull request whose every path is in those classes leaves
+// the spec out of every shard; any other path, a new kind of file
+// included, runs it. Class gate-spec is another gate spec, which cannot
+// reach a tooling spec: Playwright refuses a test file that imports another
+// test file of the run. A shard runs only its own files, so only the
+// unsharded listing of shard-plan.spec.ts applies that refusal across
+// shards and to the skipped specs, and a gate spec runs it. A manual spec
+// is no test file of the gate run, so it is not exempt.
 export const toolingSpecs = {
   // A nested Playwright run, spawned with node, of tests/stalled-page/
   // against a synthetic page server: it boots no backend and opens no app
   // page. It reads e2e/ (the fixtures, src/page-stall.ts, Playwright's
   // version in e2e/package.json and the lockfile) and the browsers, which
   // are in class other.
-  'e2e/tests/stalled-page-capture.spec.ts': ['docs', 'frontend', 'frontend-test', 'go', 'go-test'],
+  'e2e/tests/stalled-page-capture.spec.ts': ['docs', 'frontend', 'frontend-test', 'go', 'go-test', 'gate-spec'],
   // They take no page: the store, the update commands, the mock scenarios
   // and their e2e helpers decide them.
-  'e2e/tests/upgrade-corpus-recovery.spec.ts': ['docs', 'frontend', 'frontend-test'],
-  'e2e/tests/upgrade-corpus-coverage.spec.ts': ['docs', 'frontend', 'frontend-test'],
+  'e2e/tests/upgrade-corpus-recovery.spec.ts': ['docs', 'frontend', 'frontend-test', 'gate-spec'],
+  'e2e/tests/upgrade-corpus-coverage.spec.ts': ['docs', 'frontend', 'frontend-test', 'gate-spec'],
+  // Nested Playwright listings that start nothing: the suite's files and
+  // config (e2e/), and this planner and its timings. Every gate spec is
+  // one of its files.
+  'e2e/tests/shard-plan.spec.ts': ['docs', 'frontend', 'frontend-test', 'go', 'go-test'],
 };
 
 const gateSpec = path => /^e2e\/tests\/.+\.spec\.ts$/.test(path) && !path.endsWith('.manual.spec.ts');
@@ -136,21 +150,104 @@ const gateSpec = path => /^e2e\/tests\/.+\.spec\.ts$/.test(path) && !path.endsWi
 // cannot change.
 export function skippedSpecs(paths, harnessPackages) {
   return Object.entries(toolingSpecs)
-    .filter(([spec, classes]) => paths.every(path => path !== spec && (gateSpec(path) || classes.includes(classify(path, harnessPackages)))))
+    .filter(([spec, classes]) => paths.every(path => path !== spec && classes.includes(gateSpec(path) ? 'gate-spec' : classify(path, harnessPackages))))
     .map(([spec]) => spec);
 }
 
-// grepInvert matches the tests of these spec files by the file part of
-// the title Playwright greps (project, file, describes, title, tags, joined
-// by spaces), or is empty.
-export function grepInvert(specs) {
-  if (specs.length === 0) return '';
-  const files = specs.map(spec => spec.slice('e2e/tests/'.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return `(^| )(${files.join('|')})( |$)`;
+// E2E_SHARDS is the number of runners the e2e job of ci.yml splits the
+// Playwright suite across, its matrix.
+export const E2E_SHARDS = 8;
+const TIMINGS = 'e2e/shard-timings.json';
+// A spec file a shard names: a path under e2e/tests/, no `..` and no spaces.
+const SHARD_SPEC = /^[\w-]+(\.[\w-]+)*(\/[\w-]+(\.[\w-]+)*)*\.spec\.ts$/;
+
+// gateSpecs lists the gate's spec files, relative to e2e/tests/.
+function gateSpecs() {
+  return readdirSync(join(root, 'e2e/tests'), { recursive: true })
+    .map(file => `e2e/tests/${file.split(sep).join('/')}`)
+    .filter(gateSpec)
+    .map(path => path.slice('e2e/tests/'.length))
+    .sort();
 }
 
-export function e2eGrepInvert(event, paths, harnessPackages) {
-  return event === 'pull_request' ? grepInvert(skippedSpecs(paths, harnessPackages)) : '';
+// e2eShards splits the gate's spec files, less the tooling specs a pull
+// request skips, into E2E_SHARDS lists of about equal time, by the seconds
+// each file took in a recent run (e2e/shard-timings.json). Each file runs
+// whole on one runner: its tests share the worker's backend in order. A
+// file the timings do not name counts as the median of the files they do.
+// Longest first, each file goes to the shard with the least time so far.
+export function e2eShards(event, paths, harnessPackages, specs = gateSpecs(),
+  timings = JSON.parse(readFileSync(join(root, TIMINGS), 'utf8'))) {
+  const skipped = new Set(event === 'pull_request' ? skippedSpecs(paths, harnessPackages) : []);
+  const planned = specs.filter(spec => !skipped.has(`e2e/tests/${spec}`));
+  const timed = planned.filter(spec => spec in timings).map(spec => timings[spec]).sort((a, b) => a - b);
+  const median = timed.length > 0 ? timed[Math.floor(timed.length / 2)] : 1;
+  const files = planned.map(spec => ({ spec, seconds: timings[spec] ?? median }))
+    .sort((a, b) => b.seconds - a.seconds || (a.spec < b.spec ? -1 : 1));
+  const shards = Array.from({ length: E2E_SHARDS }, () => ({ seconds: 0, specs: [] }));
+  for (const { spec, seconds } of files) {
+    const lightest = shards.reduce((least, shard) => (shard.seconds < least.seconds ? shard : least));
+    lightest.seconds += seconds;
+    lightest.specs.push(spec);
+  }
+  const result = shards.map(shard => shard.specs.sort());
+  validateShards(result);
+  return result;
+}
+
+// validateShards fails unless shards is E2E_SHARDS non-empty lists of spec
+// files under e2e/tests/, each file in one list only.
+export function validateShards(shards) {
+  if (!Array.isArray(shards) || shards.length !== E2E_SHARDS) throw new Error(`the e2e shards are not ${E2E_SHARDS} lists: ${JSON.stringify(shards)?.slice(0, 200)}`);
+  const seen = new Set();
+  for (const [index, specs] of shards.entries()) {
+    if (!Array.isArray(specs) || specs.length === 0) throw new Error(`e2e shard ${index + 1} names no spec files`);
+    for (const spec of specs) {
+      if (typeof spec !== 'string' || !SHARD_SPEC.test(spec)) throw new Error(`e2e shard ${index + 1} names ${JSON.stringify(spec)}, not a spec file under e2e/tests/`);
+      if (seen.has(spec)) throw new Error(`${spec} is in more than one e2e shard`);
+      seen.add(spec);
+    }
+  }
+}
+
+// timingsFromLogs reads the seconds each spec file took from the logs of
+// a run's e2e shards: the list reporter's line for each test, `[project] ›
+// tests/<file>:<line>:<column> › <titles> <tags> (<duration>)`. The file
+// there is where the test is declared, which for a shared flow is the flow,
+// so the listing (`playwright test --list --reporter=json` over the same
+// tree) names the spec file that runs each test. A test that ran in several
+// logs, or that several spec files run, counts its mean time in each file.
+export function timingsFromLogs(listing, texts) {
+  const owners = new Map();
+  const visit = (suite, spec, titles) => {
+    for (const child of suite.specs ?? []) {
+      for (const run of child.tests) {
+        const title = `${run.projectName} › ${child.file}:${child.line}:${child.column} › ${[...titles, child.title].join(' › ')}`;
+        // The reporter appends each tag the line does not already hold.
+        const tags = (child.tags ?? []).map(tag => `@${tag}`).filter(tag => !title.includes(tag));
+        const key = [title, ...tags].join(' ');
+        owners.set(key, [...(owners.get(key) ?? []), spec]);
+      }
+    }
+    for (const child of suite.suites ?? []) visit(child, spec, [...titles, child.title]);
+  };
+  for (const file of listing.suites) visit(file, file.file, []);
+  const runs = new Map();
+  const unit = { ms: 0.001, s: 1, m: 60 };
+  for (const text of texts) {
+    for (const [, project, test, amount, scale] of text.matchAll(/[✓✘] +\d+ \[([\w-]+)\] › tests\/(.+) \((\d+(?:\.\d+)?)(ms|s|m)\)\r?$/gm)) {
+      const key = `${project} › ${test}`;
+      runs.set(key, [...(runs.get(key) ?? []), Number(amount) * unit[scale]]);
+    }
+  }
+  const seconds = {};
+  for (const [key, durations] of runs) {
+    const mean = durations.reduce((sum, value) => sum + value, 0) / durations.length;
+    for (const spec of owners.get(key) ?? []) seconds[spec] = (seconds[spec] ?? 0) + mean;
+  }
+  const specs = Object.keys(seconds).sort();
+  if (specs.length === 0) throw new Error('no test of the listing is in the logs');
+  return Object.fromEntries(specs.map(spec => [spec, Math.max(1, Math.round(seconds[spec]))]));
 }
 
 // vitestChecks names each check of the Vitest tooling that the vitest job
@@ -286,8 +383,27 @@ function main([command, ...args]) {
     const paths = pathsFile === undefined ? undefined : readFileSync(pathsFile, 'utf8').split('\n').filter(Boolean);
     const harness = harnessTestPackages();
     console.log(`plan=${JSON.stringify(plan(event, paths, harness))}`);
-    console.log(`e2e-grep-invert=${e2eGrepInvert(event, paths, harness)}`);
     console.log(`vitest-checks=${JSON.stringify(vitestCheckRuns(event, paths, harness))}`);
+    console.log(`e2e-shards=${JSON.stringify(e2eShards(event, paths, harness))}`);
+    return;
+  }
+  if (command === 'shard' && args.length === 1) {
+    const index = Number(args[0]);
+    if (!Number.isInteger(index) || index < 1 || index > E2E_SHARDS) throw new Error(`no e2e shard ${args[0]}; there are ${E2E_SHARDS}`);
+    let shards;
+    try {
+      shards = JSON.parse(process.env.SHARDS ?? '');
+    } catch (error) {
+      throw new Error(`SHARDS holds no e2e shards: ${error.message}`);
+    }
+    validateShards(shards);
+    console.log(shards[index - 1].join('\n'));
+    return;
+  }
+  if (command === 'timings' && args.length >= 2) {
+    const [listing, ...logs] = args;
+    const timings = timingsFromLogs(JSON.parse(readFileSync(listing, 'utf8')), logs.map(log => readFileSync(log, 'utf8')));
+    writeFileSync(join(root, TIMINGS), `${JSON.stringify(timings, null, 2)}\n`);
     return;
   }
   if (command === 'verdict' && args.length === 0) {
@@ -297,7 +413,7 @@ function main([command, ...args]) {
     if (problems.length > 0) throw new Error(problems.join('; '));
     return;
   }
-  throw new Error('usage: ci-suites.mjs plan EVENT [PATHS_FILE] | verdict');
+  throw new Error('usage: ci-suites.mjs plan EVENT [PATHS_FILE] | shard N | timings LISTING LOG... | verdict');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
