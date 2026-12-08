@@ -22,10 +22,13 @@
 	// unstyled. One promise for every mount while it is pending or loaded;
 	// a failed load is forgotten, so the next mount tries again.
 	let katexLoad: Promise<KatexModule> | null = null;
+	const defaultFetchKatex = (): Promise<KatexModule> =>
+		Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([mod]) => mod.default);
+	let fetchKatex: () => Promise<KatexModule> = defaultFetchKatex;
 	function loadKatex(): Promise<KatexModule> {
-		katexLoad ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(
-			([mod]) => {
-				loadedKatex ??= mod.default;
+		katexLoad ??= fetchKatex().then(
+			(mod) => {
+				loadedKatex ??= mod;
 				return loadedKatex;
 			},
 			(error: unknown) => {
@@ -34,6 +37,14 @@
 			}
 		);
 		return katexLoad;
+	}
+
+	/** Replaces the KaTeX chunk loader in tests and clears cached module state. */
+	export function setKatexLoaderForTest(loader: (() => Promise<KatexModule>) | null): void {
+		fetchKatex = loader ?? defaultFetchKatex;
+		loadedKatex = null;
+		katexLoad = null;
+		_katexHtmlCache.clear();
 	}
 
 	registerIdleCacheTrimmer(() =>
