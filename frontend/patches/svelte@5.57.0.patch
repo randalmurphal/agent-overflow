@@ -995,7 +995,7 @@ index 6b48bc8a2320b895773eb0d222eb7bed92a5e0e9..323a31ac973e85fc06db8c4208a32e90
  	}
  }
 diff --git a/src/internal/client/reactivity/effects.js b/src/internal/client/reactivity/effects.js
-index e69a639a94b2378b849842ccc26f3cb91e58aae2..a9263bd667c76318f5257eeae2c70e218c33df8f 100644
+index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daaca8e8f47f 100644
 --- a/src/internal/client/reactivity/effects.js
 +++ b/src/internal/client/reactivity/effects.js
 @@ -42,7 +42,12 @@ import * as e from '../errors.js';
@@ -1155,16 +1155,25 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..a9263bd667c76318f5257eeae2c70e21
  	var effect = signal.first;
  	signal.first = signal.last = null;
  
-@@ -487,7 +593,7 @@ export function destroy_effect_children(signal, remove_dom = false) {
+@@ -486,8 +592,16 @@ export function destroy_effect_children(signal, remove_dom = false) {
+ 		if ((effect.f & ROOT_EFFECT) !== 0) {
  			// this is now an independent root
  			effect.parent = null;
++			// PATCH(agent-overflow root-detach-unlink): a detached root keeps
++			// no sibling links either. Batch#traverse climbs from a root's
++			// last descendant through `next`, so a stale link walks it into
++			// the next detached root and toggles that root's CLEAN bit twice
++			// (once there, once as its own scheduled root), leaving it dirty:
++			// every later schedule of an effect under it then bails at
++			// "branch is already dirty" and the subtree stops updating.
++			effect.prev = effect.next = null;
  		} else {
 -			destroy_effect(effect, remove_dom);
 +			destroy_effect(effect, remove_dom, errors);
  		}
  
  		effect = next;
-@@ -496,15 +602,33 @@ export function destroy_effect_children(signal, remove_dom = false) {
+@@ -496,15 +610,33 @@ export function destroy_effect_children(signal, remove_dom = false) {
  
  /**
   * @param {Effect} signal
@@ -1200,7 +1209,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..a9263bd667c76318f5257eeae2c70e21
  		}
  		effect = next;
  	}
-@@ -513,9 +637,38 @@ export function destroy_block_effect_children(signal) {
+@@ -513,9 +645,38 @@ export function destroy_block_effect_children(signal) {
  /**
   * @param {Effect} effect
   * @param {boolean} [remove_dom]
@@ -1240,7 +1249,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..a9263bd667c76318f5257eeae2c70e21
  	var removed = false;
  
  	if (
-@@ -528,7 +681,7 @@ export function destroy_effect(effect, remove_dom = true) {
+@@ -528,7 +689,7 @@ export function destroy_effect(effect, remove_dom = true) {
  	}
  
  	effect.f |= DESTROYING;
@@ -1249,7 +1258,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..a9263bd667c76318f5257eeae2c70e21
  	remove_reactions(effect, 0);
  
  	var transitions = effect.nodes && effect.nodes.t;
-@@ -539,7 +692,26 @@ export function destroy_effect(effect, remove_dom = true) {
+@@ -539,7 +700,26 @@ export function destroy_effect(effect, remove_dom = true) {
  		}
  	}
  
