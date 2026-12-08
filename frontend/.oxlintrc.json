@@ -11,7 +11,6 @@
     "oxc/no-accumulating-spread": "error",
     "typescript/no-explicit-any": "error",
     "unicorn/prefer-set-has": "error",
-    "unicorn/require-post-message-target-origin": "error",
     "no-restricted-imports": ["error", {
       "paths": [
         { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." },

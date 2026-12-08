@@ -25,7 +25,6 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (event: MessageEvent) => {
       if (event.data !== 'flush') return;
       this.downsampler.flush();
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePort, which has no target origin
       this.port.postMessage('flushed');
     };
   }

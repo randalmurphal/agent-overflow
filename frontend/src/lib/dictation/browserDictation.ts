@@ -194,7 +194,6 @@ async function openPcm(stream: MediaStream): Promise<PcmStream> {
           flushed = null;
           resolve();
         };
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePort, which has no target origin
         node.port.postMessage('flush');
       }),
       close: () => {

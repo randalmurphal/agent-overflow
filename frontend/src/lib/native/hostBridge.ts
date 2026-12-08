@@ -19,13 +19,11 @@ export function postToHostBridge(message: string): boolean {
   const w = window as Window & HostBridgeWindow;
   const webview = w.chrome?.webview;
   if (typeof webview?.postMessage === 'function') {
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- WebView2 host channel, not window.postMessage
     webview.postMessage(message);
     return true;
   }
   const external = w.webkit?.messageHandlers?.external;
   if (typeof external?.postMessage === 'function') {
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- WKWebView script message handler, not window.postMessage
     external.postMessage(message);
     return true;
   }
