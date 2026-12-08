@@ -12,13 +12,15 @@ import (
 // completeUnit records one unit's outcome and re-evaluates the attempt. The
 // join's outcome is the phase's outcome; a work unit's non-done outcome is a
 // unit failure, which stops further launches and eventually parks.
-func (e *Engine) completeUnit(item *runtimeItem, key RunKey, outcome Outcome) error {
+func (e *Engine) completeUnit(item *runtimeItem, key RunKey, unitTry int, outcome Outcome) error {
 	fan := item.fan
 	if fan == nil {
 		return nil // The attempt was torn down; this completion is stale.
 	}
 	unit := fan.find(key.UnitID)
-	if unit == nil || unit.status != store.WorkItemUnitRunning {
+	// A completion for an earlier try of a unit since retried is stale too:
+	// the try it served was torn down when the retry reopened the unit.
+	if unit == nil || unit.status != store.WorkItemUnitRunning || unit.attempt != unitTry {
 		return nil
 	}
 	clearUnitStart(unit)

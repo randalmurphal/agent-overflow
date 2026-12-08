@@ -45,10 +45,14 @@ type WorkItem struct {
 	// boundary (D36). It is only ever set on a ROOT run — the tree is the unit a
 	// human stops — and the engine consumes it: the boundary that fires clears
 	// it, so arming is a one-shot rather than a mode a resume would re-trip on.
-	SoftStop            bool   `json:"softStop,omitempty"`
-	CreatedAt           int64  `json:"createdAt"`
-	StartedAt           int64  `json:"startedAt,omitempty"`
-	EndedAt             int64  `json:"endedAt,omitempty"`
+	SoftStop  bool  `json:"softStop,omitempty"`
+	CreatedAt int64 `json:"createdAt"`
+	StartedAt int64 `json:"startedAt,omitempty"`
+	EndedAt   int64 `json:"endedAt,omitempty"`
+	// Computer is the placement default this run inherited from the call
+	// edge that created it (`def.EffectiveComputer`). It is frozen at the edge
+	// and empty for a run started directly.
+	Computer            string `json:"computer,omitempty"`
 	CurrentPhaseID      string `json:"currentPhaseId,omitempty"`
 	CurrentPhaseOrdinal int    `json:"currentPhaseOrdinal,omitempty"`
 	PhaseCount          int    `json:"phaseCount,omitempty"`
@@ -86,13 +90,13 @@ const workItemColumns = `id, project_id, goal, workflow_id, workflow_scope,
 snapshot, state, reason, seeds, step_mode, worktree_path,
 branch, base_branch, budget, source, source_ref, triage_thread_id, origin_thread_id,
 disposition, digest, parent_item_id, parent_phase_id, parent_unit_id, parent_attempt, call_depth,
-soft_stop, created_at, started_at, ended_at`
+soft_stop, created_at, started_at, ended_at, computer`
 
 const workItemSummaryListColumns = `w.id, w.project_id, w.goal, w.workflow_id, w.workflow_scope,
 '', w.state, w.reason, '', w.step_mode, w.worktree_path,
 w.branch, w.base_branch, '', w.source, w.source_ref, w.triage_thread_id, w.origin_thread_id,
 w.disposition, '', w.parent_item_id, w.parent_phase_id, w.parent_unit_id, w.parent_attempt, w.call_depth,
-w.soft_stop, w.created_at, w.started_at, w.ended_at`
+w.soft_stop, w.created_at, w.started_at, w.ended_at, w.computer`
 
 // The list projection's "phase N of M": WHERE the run is, in its frozen
 // definition's declared order.
@@ -142,7 +146,7 @@ func scanWorkItem(scanner interface{ Scan(...any) error }, includeProgress bool)
 		&item.WorktreePath, &item.Branch, &item.BaseBranch, &budget, &item.Source,
 		&item.SourceRef, &item.TriageThreadID, &item.OriginThreadID, &disposition, &digest,
 		&item.ParentItemID, &item.ParentPhaseID, &item.ParentUnitID, &item.ParentAttempt, &item.CallDepth,
-		&softStop, &item.CreatedAt, &item.StartedAt, &item.EndedAt,
+		&softStop, &item.CreatedAt, &item.StartedAt, &item.EndedAt, &item.Computer,
 	}
 	if includeProgress {
 		fields = append(fields, &item.CurrentPhaseID, &item.CurrentPhaseOrdinal, &item.PhaseCount)
@@ -163,14 +167,14 @@ func scanWorkItem(scanner interface{ Scan(...any) error }, includeProgress bool)
 func (s *Store) CreateWorkItem(item WorkItem) error {
 	_, err := s.db.Exec(
 		`INSERT INTO work_items (`+workItemColumns+`)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.ProjectID, item.Goal, item.WorkflowID, item.WorkflowScope,
 		jsonText(item.Snapshot), item.State, item.Reason,
 		jsonText(item.Seeds), boolToInt(item.StepMode), item.WorktreePath, item.Branch,
 		item.BaseBranch, jsonText(item.Budget), item.Source, item.SourceRef,
 		item.TriageThreadID, item.OriginThreadID, jsonText(item.Disposition), jsonText(item.Digest),
 		item.ParentItemID, item.ParentPhaseID, item.ParentUnitID, item.ParentAttempt, item.CallDepth,
-		boolToInt(item.SoftStop), item.CreatedAt, item.StartedAt, item.EndedAt,
+		boolToInt(item.SoftStop), item.CreatedAt, item.StartedAt, item.EndedAt, item.Computer,
 	)
 	if err != nil {
 		return fmt.Errorf("store: create work item %s: %w", item.ID, err)

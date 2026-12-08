@@ -116,6 +116,23 @@ describe('WorkflowEvidence exhausted limits', () => {
     expect(rendered.getByTestId('wf-failure-evidence')).toBeTruthy();
   });
 
+  it('points a computer-unavailable park at its cause and says resume tries that computer again', () => {
+    const view = detail({
+      phases: [{ phaseId: 'build', attempt: 1, status: 'parked', startedAt: 3, endedAt: 3, cause: 'GPU box is not reachable, so phase "build" was not sent' }],
+    } as unknown as Partial<WorkflowItemDetail>);
+    view.item.reason = 'computer-unavailable';
+    const rendered = render(WorkflowEvidence, { ...props(view), kind: 'paused' as const });
+
+    const receipt = rendered.getByTestId('workflow-paused-receipt');
+    expect(receipt).toHaveTextContent('computer unavailable — see the cause above; resume tries that computer again');
+    expect(receipt.textContent).not.toMatch(/element|asks it about/);
+    // "Above" is true: the cause naming the computer renders before the receipt.
+    const cause = rendered.getByTestId('workflow-park-cause');
+    expect(cause).toHaveTextContent('GPU box is not reachable');
+    expect(cause.compareDocumentPosition(receipt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rendered.getByTestId('wf-failure-evidence')).toBeTruthy();
+  });
+
   it('tells a spent workflow loop from a provider retry failure', () => {
     const view = detail({ phases: [] });
     view.item.reason = 'loop-limit-exhausted';

@@ -100,6 +100,7 @@ var composerRepair = []composerRow{
 	{"stuck → run_control resume", "re-enters the parked phase fresh once the blocker the phase named is cleared; refresh_def re-reads the definition when the fix was an edit to it"},
 	{"provider-retries-exhausted → run_control resume", "continues the parked attempt on the session its turn died in once the transient provider failure clears"},
 	{"provider-usage-limited → run_control resume", "tries the parked attempt immediately; use after usage resets or after switching accounts, and no recorded limit blocks the attempt"},
+	{"computer-unavailable → run_control resume", "once what the cause names is fixed on that computer (online, paired, updated, or granted what it refused), asks it about the parked work before sending it again; never moves the work to another computer"},
 	{"loop-limit-exhausted → run_control resume with phase_id", "naming an earlier phase re-enters the cycle from outside and refills its bound"},
 	{"retries-exhausted (legacy) → run_inspect", "resume preserves the old continuation behavior; resume with phase_id for a spent loop bound"},
 	{"state failed → run_control rerun", "starts the failed run's last phase again"},

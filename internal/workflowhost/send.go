@@ -105,7 +105,13 @@ func (r *Runner) sendIfActive(
 		// settles the ack against the run's CURRENT attempt and only ever clears a
 		// flag, so a late or duplicate ack for a torn-down attempt is a no-op
 		// rather than a wrong stamp.
-		go r.ackFeedbackRendered(attempt.key)
+		if attempt.hosted == nil {
+			go r.ackFeedbackRendered(attempt.key)
+		} else {
+			// The sending computer settles its feedback when it reads this
+			// from the receipt; no engine runs here.
+			attempt.hosted.markRendered()
+		}
 	}
 	return drop, err
 }

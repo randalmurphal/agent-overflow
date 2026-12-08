@@ -713,6 +713,12 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "WorkflowMergeItem", ID: 3006532931, Scope: "threads:autonomy", Route: "home", Budget: 12 * time.Minute},                          // main.App.WorkflowMergeItem
 	{Name: "WorkflowPauseItem", ID: 3764767257, Scope: "threads:autonomy", Route: "home"},                                                    // main.App.WorkflowPauseItem
 	{Name: "WorkflowPauseItemAndEndSessions", ID: 124764894, Scope: "threads:autonomy", Route: "home"},                                       // main.App.WorkflowPauseItemAndEndSessions
+	{Name: "WorkflowRemoteCollect", ID: 611089272, Scope: "threads:operate", Route: "selected", Remote: true, Budget: 1 * time.Minute},       // main.App.WorkflowRemoteCollect
+	{Name: "WorkflowRemoteDispatch", ID: 3430394608, Scope: "threads:operate", Route: "selected", Remote: true, Budget: 1 * time.Minute},     // main.App.WorkflowRemoteDispatch
+	{Name: "WorkflowRemoteDownload", ID: 652915726, Scope: "threads:read", Route: "selected", Remote: true, Budget: 3 * time.Minute},         // main.App.WorkflowRemoteDownload
+	{Name: "WorkflowRemoteObjects", ID: 561303554, Scope: "git:operate", Route: "selected", Remote: true, Budget: 3 * time.Minute},           // main.App.WorkflowRemoteObjects
+	{Name: "WorkflowRemoteStatus", ID: 1478449704, Scope: "threads:read", Route: "selected", Remote: true, Budget: 1 * time.Minute},          // main.App.WorkflowRemoteStatus
+	{Name: "WorkflowRemoteStop", ID: 2141025934, Scope: "threads:operate", Route: "selected", Remote: true, Budget: 1 * time.Minute},         // main.App.WorkflowRemoteStop
 	{Name: "WorkflowRequestSoftStop", ID: 2570221545, Scope: "threads:autonomy", Route: "home"},                                              // main.App.WorkflowRequestSoftStop
 	{Name: "WorkflowRerunItem", ID: 1986594501, Scope: "threads:autonomy", Route: "home"},                                                    // main.App.WorkflowRerunItem
 	{Name: "WorkflowResolveGate", ID: 3348479803, Scope: "threads:autonomy", Route: "home"},                                                  // main.App.WorkflowResolveGate

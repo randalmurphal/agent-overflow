@@ -24,6 +24,7 @@
 // explicit parameter (the shared 1Hz clock threads it in), which is what makes
 // every rule here exhaustively table-testable.
 
+import { attemptPlacement, placementOf, type RunMapPlacement } from './workflowPlacement';
 import { compositeKey } from './compositeKey';
 import { formatTokens, formatUsd, workflowSpanMs } from './format';
 import type {
@@ -326,6 +327,7 @@ export function ghostAttempt(node: RunMapSegmentNode): RunMapAttempt {
     touched: false,
     interventionKind: '',
     threadId: '',
+    placement: node.placement,
     startedAt: 0,
     endedAt: 0,
     fan: null,
@@ -477,8 +479,11 @@ function nodeBase(
 ): RunMapNodeBase {
   const label = phaseLabelOf(phaseId, skeleton);
   const key = nodeKeyOf(run.itemId, phaseId);
+  // A record names the computer it ran on; one that does not (a fan-out,
+  // whose units carry their own) shows where its definition places it.
+  const placement = placementOf(skeleton?.computer, skeleton?.computerName);
   const attempts = records.map((record) =>
-    attemptNode(index, run, record, label, records.length > 1, context));
+    attemptNode(index, run, record, label, records.length > 1, context, placement));
   const ghost = attempts.length === 0;
   const status: RunMapPhaseStatus = ghost ? { kind: 'ghost' } : attempts[attempts.length - 1].status;
   const signal = PHASE_SIGNALS[status.kind];
@@ -492,6 +497,7 @@ function nodeBase(
     ghost,
     skipped,
     notInDefinition,
+    placement,
     status,
     signal,
     attempts,
@@ -528,6 +534,7 @@ function attemptNode(
   phaseLabel: string,
   retried: boolean,
   context: SegmentContext,
+  declared: RunMapPlacement | null,
 ): RunMapAttempt {
   const status = phaseStatusOf(record);
   const signal = PHASE_SIGNALS[status.kind];
@@ -547,6 +554,7 @@ function attemptNode(
     touched: (record.interventionKind ?? '') !== '',
     interventionKind: record.interventionKind ?? '',
     threadId: record.threadId ?? '',
+    placement: attemptPlacement(record, declared),
     startedAt: record.startedAt ?? 0,
     endedAt: record.endedAt ?? 0,
     fan: units.length > 0 ? fanNode(index, run, record, units, phaseLabel, context) : null,
@@ -591,6 +599,7 @@ function unitChip(
     struck: status.kind === 'dropped',
     unitAttempt: unit.unitAttempt,
     threadId: unit.threadId ?? '',
+    placement: placementOf(unit.computer, unit.computerName),
     childRunCount,
     startedAt: unit.startedAt ?? 0,
     endedAt: unit.endedAt ?? 0,

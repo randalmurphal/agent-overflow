@@ -37,6 +37,7 @@ var parkedReasons = []struct {
 	{reasonStuck, ""},
 	{reasonProviderRetriesExhausted, ""},
 	{reasonProviderUsageLimited, ""},
+	{reasonComputerUnavailable, ""},
 	{reasonLoopLimitExhausted, ""},
 	{reasonRetriesExhausted, ""},
 }

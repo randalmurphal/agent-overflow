@@ -32,6 +32,7 @@ const (
 	reasonRetriesExhausted         = "retries-exhausted"
 	reasonProviderRetriesExhausted = "provider-retries-exhausted"
 	reasonProviderUsageLimited     = "provider-usage-limited"
+	reasonComputerUnavailable      = "computer-unavailable"
 	reasonLoopLimitExhausted       = "loop-limit-exhausted"
 
 	// The two decision kinds a `gate` park can rest under, mirrored from
@@ -167,6 +168,10 @@ func repairSentence(itemID, state, reason, gateDecision, gateLabel string) strin
 	case reasonProviderUsageLimited:
 		return fmt.Sprintf(
 			"%s tries the parked attempt immediately; use it after usage resets or after switching accounts. Recorded limit state never blocks the attempt, so an early resume simply receives another provider refusal if usage is still unavailable.",
+			resumeCommand(itemID))
+	case reasonComputerUnavailable:
+		return fmt.Sprintf(
+			"The detail above names the computer the phase or unit is placed on and why it could not take or finish the work: offline, not paired, an older version, or a refusal naming what it needs. Once that is fixed on that computer, %s asks it about the parked work first and sends it again only when that computer holds none; the run never moves the work to another computer.",
 			resumeCommand(itemID))
 	case reasonLoopLimitExhausted:
 		return fmt.Sprintf(

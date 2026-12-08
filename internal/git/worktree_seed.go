@@ -113,7 +113,7 @@ func (c *Core) CreateWorktreeFromFreshRef(
 		seed.FromRemote = true
 		startPoint = "refs/remotes/" + remoteRef
 	}
-	seed.Tip, err = c.createWorktreeAt(cwd, path, startPoint, newBranch, seed.FromRemote)
+	seed.Tip, err = c.createWorktreeAt(cwd, path, startPoint, newBranch, seed.FromRemote, nil)
 	return seed, err
 }
 

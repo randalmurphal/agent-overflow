@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/attachment"
+	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
@@ -216,8 +217,9 @@ func TestAFailingBootStepFailsTheBootAfterTheOtherSteps(t *testing.T) {
 // The goroutines the unattended work leaves running with no narrower owner
 // are ones Shutdown joins. The worktree watch's first read and the issue
 // trackers' cleanup wait for the first catalog reads, which no client
-// makes here, and the binary watcher, the domain certificate loop and the
-// tailnet loop run until shutdown.
+// makes here, and the binary watcher, the domain certificate loop, the
+// tailnet loop and, with remote access, the workflow remote dispatch
+// reconciler run until shutdown.
 func TestShutdownJoinsTheLoopsTheUnattendedWorkLeavesRunning(t *testing.T) {
 	a := newBootTestApp(t)
 	t.Cleanup(func() {
@@ -228,8 +230,12 @@ func TestShutdownJoinsTheLoopsTheUnattendedWorkLeavesRunning(t *testing.T) {
 	if err := a.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if got := a.unattendedLoops.Members(); got != 5 {
-		t.Errorf("unattended loops after the boot = %d, want 5", got)
+	want := 5
+	if buildvariant.RemoteAccess {
+		want++
+	}
+	if got := a.unattendedLoops.Members(); got != want {
+		t.Errorf("unattended loops after the boot = %d, want %d", got, want)
 	}
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)

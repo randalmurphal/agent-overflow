@@ -28,6 +28,14 @@ import (
 // call's ordering for the same reason: the only gap a crash can open is a
 // running unit with no child, which recovery re-invokes. The reverse order would
 // leave a child run no unit row claims.
+// unitCallComputer is the placement default a call unit passes to the run it
+// calls: the unit's own, else its fan-out's, else what this run inherited.
+func unitCallComputer(item *runtimeItem, unit *unitRun) string {
+	phase, _ := findPhase(item.workflow, item.phaseID)
+	definition := unit.definition
+	return def.EffectiveComputer(phase, &definition, item.item.Computer)
+}
+
 func (e *Engine) startUnitCall(item *runtimeItem, unit *unitRun) error {
 	vars, err := e.unitVars(item, unit)
 	if err != nil {
@@ -44,6 +52,7 @@ func (e *Engine) startUnitCall(item *runtimeItem, unit *unitRun) error {
 			phaseID: item.phaseID, unitID: unit.id, maxDepth: unit.definition.MaxDepth,
 		},
 		target: unit.definition.CallTarget(), declared: unit.definition.Args, vars: vars,
+		computer: unitCallComputer(item, unit),
 	}
 	// Planned before the unit row moves, so a call that cannot be made is not a
 	// unit failure: nothing runnable was ever produced, the row is untouched, and

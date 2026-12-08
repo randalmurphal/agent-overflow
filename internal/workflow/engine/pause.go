@@ -283,7 +283,10 @@ func (e *Engine) resumeItem(itemID string) error {
 	context := resumeContextAvailable
 	if threadID == "" {
 		context = resumeContextNotStarted
-		if current.ThreadID != "" {
+		switch {
+		case placedPhase(item):
+			context = resumeContextPlaced
+		case current.ThreadID != "":
 			context = resumeContextUnavailable
 		}
 	}
@@ -325,8 +328,12 @@ func (e *Engine) resumeItem(itemID string) error {
 // the thread was deleted or because no resumable provider cursor was recorded.
 
 func missingSessionReason(context resumeContext) string {
-	if context == resumeContextUnavailable {
+	switch context {
+	case resumeContextUnavailable:
 		return "the attempt's provider session is unavailable"
+	case resumeContextPlaced:
+		return "the phase runs on another computer, which starts it fresh"
+	case resumeContextAvailable, resumeContextNotStarted:
 	}
 	return "the parked attempt held no provider session to continue"
 }
@@ -408,6 +415,9 @@ const (
 	resumeContextAvailable resumeContext = iota
 	resumeContextUnavailable
 	resumeContextNotStarted
+	// resumeContextPlaced is a phase that runs on a paired computer: its turn
+	// never had a session here, and that computer starts it fresh.
+	resumeContextPlaced
 )
 
 func resumeNote(reason Reason, context resumeContext) string {
@@ -423,6 +433,8 @@ func resumeNote(reason Reason, context resumeContext) string {
 		note = "resumed after provider retries were exhausted"
 	case ReasonProviderUsageLimited:
 		note = "resumed after the provider usage limit was reached"
+	case ReasonComputerUnavailable:
+		note = "resumed after the computer it runs on was unavailable"
 	case ReasonLoopLimitExhausted:
 		note = "resumed after the workflow loop limit was exhausted"
 	case ReasonRetriesExhausted:
@@ -437,6 +449,8 @@ func resumeNote(reason Reason, context resumeContext) string {
 		return note + "; " + continuationUnavailableNote
 	case resumeContextNotStarted:
 		return note + "; the parked attempt never started a provider turn, so run its full prompt now"
+	case resumeContextPlaced:
+		return note + "; this phase runs on another computer, which starts it fresh, so run its full prompt now"
 	case resumeContextAvailable:
 		fallthrough
 	default:

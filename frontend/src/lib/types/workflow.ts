@@ -37,6 +37,7 @@ export type WorkflowRunReason =
   | 'retries-exhausted'
   | 'provider-retries-exhausted'
   | 'provider-usage-limited'
+  | 'computer-unavailable'
   | 'loop-limit-exhausted'
   | 'check-failed-genuine'
   | 'agent-error'

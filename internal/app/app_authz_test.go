@@ -217,6 +217,9 @@ var threadDrivingProvenElsewhere = map[string]string{
 	"ThreadToolCall":  "TestThreadToolsWritesNeedAutonomyForAnAutonomousThread",
 	"ThreadToolQuery": "TestThreadToolQueryRunsOnlyReadTools",
 	"ThreadToolWatch": "TestThreadToolWatchRunsOnlyAThreadWait",
+	// A hosted element's thread is created for the dispatch; the mode it
+	// runs in is the one judged.
+	"WorkflowRemoteDispatch": "TestRemoteWorkflowDispatchIsAuthorizedByTheCallersScopes",
 }
 
 // TestThreadToolQueryRunsOnlyReadTools. ThreadToolQuery shares the forwarded

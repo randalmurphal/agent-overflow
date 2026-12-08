@@ -88,6 +88,9 @@ type WorkItemTreeRun struct {
 	// budget is enforced against the whole tree — but it is read for every
 	// member because narrowing it to one row would need a second query.
 	Budget json.RawMessage
+	// Computer is the placement default the run inherited from its call
+	// edge (WorkItem.Computer).
+	Computer string
 }
 
 // workItemTreeCTE walks one run tree DOWNWARD from its root through the call
@@ -218,7 +221,7 @@ func scanWorkItemTreeRuns(
 	rows, err := q.Query(
 		workItemTreeDepthCTE+`SELECT w.id, w.project_id, w.workflow_id, w.parent_item_id, w.parent_phase_id,
 		 w.parent_unit_id, w.parent_attempt, w.call_depth, w.state, w.reason, w.soft_stop,
-		 w.started_at, w.ended_at, w.snapshot, w.budget, MIN(tree.depth) AS tree_depth
+		 w.started_at, w.ended_at, w.snapshot, w.budget, w.computer, MIN(tree.depth) AS tree_depth
 		 FROM tree JOIN work_items AS w ON w.id = tree.id
 		 GROUP BY tree.id
 		 ORDER BY tree_depth ASC, w.created_at ASC, w.id ASC
@@ -244,7 +247,7 @@ func scanWorkItemTreeRuns(
 		if err := rows.Scan(
 			&run.ID, &run.ProjectID, &run.WorkflowID, &run.ParentItemID, &run.ParentPhaseID,
 			&run.ParentUnitID, &run.ParentAttempt, &run.CallDepth, &run.State, &run.Reason,
-			&softStop, &run.StartedAt, &run.EndedAt, &snapshot, &budget, &treeDepth,
+			&softStop, &run.StartedAt, &run.EndedAt, &snapshot, &budget, &run.Computer, &treeDepth,
 		); err != nil {
 			return fmt.Errorf("store: scan work item tree runs %s: scan: %w", rootID, err)
 		}

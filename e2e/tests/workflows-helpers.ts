@@ -13,6 +13,8 @@ export interface WorkflowPhase {
   attempt: number;
   threadId?: string;
   outputEnvelope?: unknown;
+  /** The engine's diagnosis of a park it made itself. */
+  cause?: string;
   status: string;
 }
 

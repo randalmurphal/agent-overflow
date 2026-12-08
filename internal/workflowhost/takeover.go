@@ -43,7 +43,11 @@ func (r *Runner) StopForTakeover(ctx context.Context, key engine.RunKey) (json.R
 	runKey := workflowRunKey(key)
 	r.mu.Lock()
 	_, isTool := r.tools[runKey]
+	remote, isRemote := r.remotes[runKey]
 	r.mu.Unlock()
+	if isRemote {
+		return nil, fmt.Errorf("workflow runner: attempt %s runs on %s and has no thread on this computer to take over", runKey, remote.computerName)
+	}
 	if isTool {
 		return nil, fmt.Errorf("workflow runner: attempt %s runs a deterministic command and has no session to take over", runKey)
 	}

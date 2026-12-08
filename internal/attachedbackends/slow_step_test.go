@@ -91,27 +91,32 @@ func peerSteps(t *testing.T, logs *testutil.SyncLogBuffer, p *stalledPeer) []tes
 // Each step of a call to a paired computer that runs past the threshold logs
 // its duration and outcome once; a call's step names the method.
 func TestSlowStep_PeerStepPastThresholdLogsItsDuration(t *testing.T) {
+	const threshold = 20 * time.Millisecond
 	for _, tc := range []struct {
 		name    string
 		peer    stalledPeer
 		refused bool
 		step    string
 		outcome string
+		atLeast time.Duration
 	}{
-		{"dial", stalledPeer{dial: peerStall}, false, stepPeerDial, "ok"},
-		{"refused dial", stalledPeer{dial: peerStall, refuseUpgrade: true}, true, stepPeerDial, "refused"},
-		{"hello", stalledPeer{hello: peerStall}, false, stepPeerHello, "ok"},
-		{"call", stalledPeer{call: peerStall}, false, stepPeerCall + ".ListOwnDevices", "ok"},
+		{"dial", stalledPeer{dial: peerStall}, false, stepPeerDial, "ok", peerStall},
+		{"refused dial", stalledPeer{dial: peerStall, refuseUpgrade: true}, true, stepPeerDial, "refused", peerStall},
+		// The peer's hello stall starts when it accepts the socket, before
+		// the dialer returns and starts the hello step's clock, so the step
+		// is bounded only by the threshold it passed.
+		{"hello", stalledPeer{hello: peerStall}, false, stepPeerHello, "ok", threshold},
+		{"call", stalledPeer{call: peerStall}, false, stepPeerCall + ".ListOwnDevices", "ok", peerStall},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testutil.LowerSlowStepThreshold(t, 20*time.Millisecond)
+			testutil.LowerSlowStepThreshold(t, threshold)
 			m, p := newStalledPeer(t, &tc.peer)
 			logs := testutil.CaptureLogOutput(t)
 
 			if err := listOwnDevices(t, m, p.id); (err != nil) != tc.refused {
 				t.Fatalf("CallOwnDevice = %v, want refused %t", err, tc.refused)
 			}
-			testutil.ExpectOneSlowStep(t, peerSteps(t, logs, p), tc.step, tc.outcome, peerStall)
+			testutil.ExpectOneSlowStep(t, peerSteps(t, logs, p), tc.step, tc.outcome, tc.atLeast)
 		})
 	}
 }

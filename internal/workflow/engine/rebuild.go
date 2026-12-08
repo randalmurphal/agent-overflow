@@ -235,7 +235,7 @@ func (e *Engine) recoverTerminal(item *runtimeItem, phase store.WorkItemPhase) e
 		case "stuck":
 			kind = OutcomeStuck
 		}
-		return e.complete(RunKey{ItemID: item.item.ID, PhaseID: phase.PhaseID, Attempt: phase.Attempt}, Outcome{Kind: kind, Envelope: phase.OutputEnvelope})
+		return e.complete(RunKey{ItemID: item.item.ID, PhaseID: phase.PhaseID, Attempt: phase.Attempt}, 0, Outcome{Kind: kind, Envelope: phase.OutputEnvelope})
 	}
 	if phase.Status == "parked" {
 		switch envelope.Status {

@@ -159,6 +159,10 @@ type PromptContext struct {
 	// content is one an author can forget to write.
 	AccountsForUnits bool
 	AccountedUnits   []string
+	// EnvelopeMemory is set for an element running on a computer other than
+	// its run's: memory_add there has no run to write into, so the
+	// envelope's `memory` field is its channel whatever its access.
+	EnvelopeMemory bool
 }
 
 // BuildPrompt interpolates an inlined runtime phase prompt and appends the
@@ -315,7 +319,7 @@ func PromptSuffix(context PromptContext) (string, error) {
 		prompt.WriteString("Leave your work committed on this branch before you finish: later phases, worktree cuts, and fan-out merges read this branch's commits, never its working tree. Leave nothing uncommitted unless your prompt says otherwise.\n")
 	}
 	writeGoalChainSection(&prompt, context.Goals)
-	writeMemorySection(&prompt, access, context.Memory)
+	writeMemorySection(&prompt, access, context.EnvelopeMemory, context.Memory)
 	if err := writeFeedbackSection(&prompt, context.Feedback); err != nil {
 		return "", fmt.Errorf("workflow prompt suffix: %w", err)
 	}
@@ -436,15 +440,18 @@ func writeFeedbackSection(prompt *strings.Builder, feedback *engine.Feedback) er
 // contract that names a channel and then shows no log would read as a broken
 // promise, and an element told to record notes nothing collects is worse than
 // one never asked.
-func writeMemorySection(prompt *strings.Builder, access def.Access, digest MemoryDigest) {
+func writeMemorySection(prompt *strings.Builder, access def.Access, envelopeOnly bool, digest MemoryDigest) {
 	if strings.TrimSpace(string(digest)) == "" {
 		return
 	}
-	if access == def.AccessWrite {
+	switch {
+	case envelopeOnly:
+		prompt.WriteString("Record durable lessons for later work in this campaign in the `memory` field of your final envelope: an array of {kind, text, files}, kind one of " + memory.KindList() + ". This element runs on a different computer from its run, so the memory_add tool is not available to you and this field is your channel. Write each note for an element with NO context: it will see your text and nothing else. Null when there is nothing worth recording.\n")
+	case access == def.AccessWrite:
 		prompt.WriteString("Record durable lessons for later work in this campaign as you learn them:\n")
 		prompt.WriteString("  memory_add(kind: " + strings.Join(memory.Kinds, "|") + ", text: \"<text>\", files?: [\"<path>\"])  (ao-workflow-tools)\n")
 		prompt.WriteString("Call it when you learn the thing, not at the end: a note recorded during the work outlives an attempt that later fails. Write each note for an element with NO context: it will see your text and nothing else. Leave the envelope's `memory` field null.\n")
-	} else {
+	default:
 		prompt.WriteString("Record durable lessons for later work in this campaign in the `memory` field of your final envelope: an array of {kind, text, files}, kind one of " + memory.KindList() + ". You run read-only, so the memory_add tool is not available to you and this field is your channel. Write each note for an element with NO context: it will see your text and nothing else. Null when there is nothing worth recording.\n")
 	}
 	prompt.WriteString(string(digest))

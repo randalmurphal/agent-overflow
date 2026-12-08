@@ -71,6 +71,8 @@ type workflowToolAttempt struct {
 	complete func(engine.Outcome)
 	cancel   context.CancelFunc
 	started  time.Time
+	// reaped is closed once the process is reaped, or was never started.
+	reaped chan struct{}
 
 	// lastOutput is nanoseconds since the epoch, written by the output writer
 	// on every chunk and read by the watchdog timer.
@@ -121,15 +123,18 @@ func (r *Runner) startToolPhase(ctx context.Context, request engine.RunRequest, 
 	if err := prepareWorkflowToolFiles(narrativePath, envelopePath); err != nil {
 		return errors.Join(engine.ErrSetupFailed, err)
 	}
-	if err := r.store.AttachWorkItemPhaseRun(
-		request.Key.ItemID, request.Key.PhaseID, request.Key.Attempt, "", narrativePath,
-	); err != nil {
+	if err := r.attachRun(request.Key, "", func() error {
+		return r.store.AttachWorkItemPhaseRun(
+			request.Key.ItemID, request.Key.PhaseID, request.Key.Attempt, "", narrativePath,
+		)
+	}); err != nil {
 		return fmt.Errorf("workflow runner: attach tool phase run: %w", err)
 	}
 	return r.startToolRun(ctx, workflowToolRun{
 		workflowCompletion: workflowCompletion{
 			key: request.Key, workflow: request.Workflow, narrativePath: narrativePath,
 			workspace: prepared.Path, projectPath: prepared.Project.Path,
+			hosted: r.hostedFor(request.Key),
 		},
 		label: label, contract: def.PhaseEnvelope(request.Phase),
 		binding: binding, argv: argv, envelopePath: envelopePath,
@@ -154,7 +159,7 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 	attempt := &workflowToolAttempt{
 		workflowToolRun: run,
 		output:          procutil.NewTailBuffer(workflowToolOutputTailBytes),
-		complete:        complete, cancel: cancel, started: r.now(),
+		complete:        complete, cancel: cancel, started: r.now(), reaped: make(chan struct{}),
 	}
 	attempt.lastOutput.Store(attempt.started.UnixNano())
 
@@ -196,6 +201,7 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 	})
 	if err != nil {
 		r.toolReapers.Done()
+		close(attempt.reaped)
 		r.stopToolAttempt(runKey, workflowToolTornDown)
 		startErr := fmt.Errorf("workflow runner: start tool %s command %s: %w", run.label, workflowrunner.FormatArgv(run.argv), err)
 		r.writeToolNarrative(attempt, workflowrunner.ToolReport{
@@ -226,6 +232,7 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 // teardown owns the transition, so a killed command still explains itself.
 func (r *Runner) awaitToolPhase(runKey string, attempt *workflowToolAttempt, group *procutil.Group) {
 	defer r.toolReapers.Done()
+	defer close(attempt.reaped)
 	process, waitErr := group.Wait()
 	attempt.cancel()
 	stop := r.detachToolAttempt(runKey, attempt)
@@ -305,8 +312,11 @@ func (r *Runner) awaitToolPhase(runKey string, attempt *workflowToolAttempt, gro
 	// (a check that only fails on a cold cache, say) has the same channel an
 	// agent does.
 	var notes []memory.Draft
+	withMemory := payload
 	notes, payload = def.SplitEnvelopeMemory(payload)
-	r.host.RecordEnvelopeMemory(attempt.key, notes)
+	if attempt.hosted == nil {
+		r.host.RecordEnvelopeMemory(attempt.key, notes)
+	}
 	r.writeToolNarrative(attempt, report)
 	outcome, err := workflowrunner.OutcomeFromEnvelope(payload)
 	if err != nil {
@@ -314,7 +324,11 @@ func (r *Runner) awaitToolPhase(runKey string, attempt *workflowToolAttempt, gro
 		attempt.complete(engine.Outcome{Kind: engine.OutcomeExecutionFailure, Envelope: payload})
 		return
 	}
-	if outcome.Kind == engine.OutcomeDone {
+	if attempt.hosted != nil {
+		// The sending computer records the notes against its run.
+		outcome.Envelope = withMemory
+	}
+	if outcome.Kind == engine.OutcomeDone && attempt.hosted == nil {
 		r.settleDone(attempt.workflowCompletion, outcome.Envelope)
 	}
 	attempt.complete(outcome)

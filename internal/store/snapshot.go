@@ -373,7 +373,8 @@ func (s *Store) restoreFromScratch(ctx context.Context, scratch string) (identit
 // request another computer is already running, and the receipt that will
 // answer it, are promises this store made outside the history the snapshot
 // describes, and so are the owner operations owed to a paired computer.
-// The time draft joins them too: an entry posted or sent since the
+// Remote workflow dispatches and the receipts that accept them are the same
+// kind of promise between computers. The time draft joins them too: an entry posted or sent since the
 // snapshot would be offered again, and approving it would log the time
 // twice. The activity the recorder measured joins them: it is this
 // computer's record of the person's day since the snapshot, which the
@@ -390,7 +391,8 @@ func restoreSkipsTable(table string) bool {
 	switch table {
 	case "thread_transfers", "thread_transfer_sessions", "remote_jobs", "remote_watches",
 		"thread_requests", "thread_request_receipts", "thread_receipt_nudges", "thread_owner_ops", "spawn_revisions",
-		"tracker_time_entries", "activity_spans", "thread_days":
+		"tracker_time_entries", "activity_spans", "thread_days",
+		"workflow_remote_dispatches", "workflow_remote_receipts":
 		return true
 	}
 	return strings.HasPrefix(table, "thread_search")

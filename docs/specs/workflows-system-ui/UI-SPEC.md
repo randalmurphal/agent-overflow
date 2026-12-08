@@ -180,6 +180,17 @@ a special case. Retried phases render one node per attempt (`audit`, `fix`,
 `audit ·2`) and historical attempts stay openable (§4.6). Any node with a thread
 opens it (R3); a folded wave row expands inline from the model already built.
 
+A phase or unit placed on another computer shows `on <computer>` on its node,
+its unit chip and its lane header, folded or open, wrapping inside the column
+at any width; a computer this one is not paired with reads `(not paired)`. A
+recorded attempt shows where it ran, and only work that has not ended shows
+where the definition places it. Its thread is on that computer, so `Open phase
+thread` and `Take over unit` are disabled on it with the reason shown beside
+them, not only in a tooltip. A `computer-unavailable` park shows its cause on
+the attempt and offers resume, which asks that computer about the parked work
+first. Settings, Remote access shows this computer's ID and each paired
+computer's ID with a copy button: the value `computer:` takes.
+
 Colour is R1's and only R1's: amber for human-blocked, red for failed, running
 is the standing spinner plus weight. The `now ▸` marker is the surface's one
 `--accent` use, and it marks POSITION, not status.
@@ -388,7 +399,7 @@ focused workflows pane (`workflowsPaneFocused`, run detail
 | `Esc` | home | disarm confirm → close dialog; otherwise nothing |
 | `Backspace` | run detail | back to home |
 | `j`/`→`/`↓` · `k`/`←`/`↑` | run detail, parked set | next / previous needs-attention run (wraps) |
-| `a` | gate / question / failed / blocked / paused (including provider-usage-limited) / unit-failed / taken-over / done | primary action (approve / focus answer / rerun / resume / retry unit / finish takeover / merge) |
+| `a` | gate / question / failed / blocked / paused (including provider-usage-limited and computer-unavailable) / unit-failed / taken-over / done | primary action (approve / focus answer / rerun / resume / retry unit / finish takeover / merge) |
 | `r` | gate / failed / blocked / paused / unit-failed / taken-over / done / cancelled | request changes / discard (opens the §4.5 preview) |
 | `t` | unit-failed | take over the failed unit, the only `t` binding left (D32) |
 | `u` | unit-failed | retry every failed unit of the attempt at once (D33), the usage-limit recovery, where pressing `a` once per unit is the same repair typed N times |

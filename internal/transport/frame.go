@@ -144,6 +144,15 @@ const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 // piggybacked emission rather than a legacy standalone marker.
 const CapabilityGapOmitsData = "gap-omits-data.v1"
 
+// CapabilityWorkflowRemote names remote workflow execution: a paired
+// computer may send this backend one workflow element to run
+// (WorkflowRemoteDispatch, WorkflowRemoteStatus, WorkflowRemoteStop,
+// WorkflowRemoteCollect, WorkflowRemoteObjects, WorkflowRemoteDownload).
+// A computer whose run places an element on a backend without it parks
+// the run naming that computer and asking for it to be updated, and sends
+// nothing.
+const CapabilityWorkflowRemote = "workflow.remote.v1"
+
 var serverCapabilities = []string{
 	CapabilityRemoteNotifications,
 	CapabilityPasskeys,
@@ -167,6 +176,7 @@ var serverCapabilities = []string{
 	CapabilityGitTags,
 	CapabilityRunMembersOnSight,
 	CapabilityGapOmitsData,
+	CapabilityWorkflowRemote,
 }
 
 // serverCapabilitiesWithBrowser is that list plus the one flag whose
@@ -234,11 +244,12 @@ const CapabilityFilePreview = "preview.files.v1"
 // subtractions, and both are test isolation only: an isolated boot
 // standing in for a build that predates a thread peer protocol generation
 // drops it and every later one, and one standing in for a build before
-// CapabilityRunMembersOnSight drops that, so a caller takes the path
-// an older destination gives it. Config.ThreadToolsOlderThan and
-// Config.OmitRunMembersOnSight say when, and only a test or a harness
-// boot sets them.
-func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, threadToolsOlderThan string, omitRunMembersOnSight bool) []string {
+// CapabilityRunMembersOnSight or CapabilityWorkflowRemote drops those named
+// in omit, so a caller takes the path an older destination gives it.
+// Config.ThreadToolsOlderThan, Config.OmitRunMembersOnSight and
+// Config.OmitWorkflowRemote say when, and only a test or a harness boot sets
+// them.
+func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, threadToolsOlderThan string, omit []string) []string {
 	var capabilities []string
 	if browserAvailable != nil && browserAvailable() {
 		if transfers {
@@ -258,8 +269,8 @@ func advertisedCapabilities(browserAvailable func() bool, transfers, filePreview
 	if first := slices.Index(threadToolsGenerations, threadToolsOlderThan); first >= 0 {
 		omitted = threadToolsGenerations[first:]
 	}
-	if omitRunMembersOnSight {
-		omitted = append(slices.Clone(omitted), CapabilityRunMembersOnSight)
+	if len(omit) > 0 {
+		omitted = append(slices.Clone(omitted), omit...)
 	}
 	if len(omitted) == 0 {
 		return capabilities

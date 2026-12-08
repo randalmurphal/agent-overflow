@@ -31,6 +31,11 @@ filesystem invalidation in internal/gitwatch.
   submodules and no credential prompt. The URL never leaves this computer. An isolated Core
   serves the clone from the harness origin (`AddIsolatedCloneOrigin`).
 
+Git run over content another computer chose (a hosted workflow checkout,
+its branches, and the handoff refs a sender pins and adopts) is inert
+(`inert.go`): no global or system configuration, hooks and fsmonitor off, and
+every filter driver the repository configures emptied.
+
 Every `git worktree` command runSpec runs holds a process-wide lock per
 repository common dir (`worktree_admin_lock.go`), because Git dies reading a
 linked worktree's admin directory that a concurrent add has not finished.

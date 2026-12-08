@@ -661,6 +661,12 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3006532931: 'home', // WorkflowMergeItem
 	3764767257: 'home', // WorkflowPauseItem
 	124764894: 'home', // WorkflowPauseItemAndEndSessions
+	611089272: 'selected', // WorkflowRemoteCollect
+	3430394608: 'selected', // WorkflowRemoteDispatch
+	652915726: 'selected', // WorkflowRemoteDownload
+	561303554: 'selected', // WorkflowRemoteObjects
+	1478449704: 'selected', // WorkflowRemoteStatus
+	2141025934: 'selected', // WorkflowRemoteStop
 	2570221545: 'home', // WorkflowRequestSoftStop
 	1986594501: 'home', // WorkflowRerunItem
 	3348479803: 'home', // WorkflowResolveGate
@@ -752,6 +758,12 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	141171752: 180000, // VoteTrackerPoker
 	1792283305: 1320000, // WorkflowCreateItemPR
 	3006532931: 720000, // WorkflowMergeItem
+	611089272: 60000, // WorkflowRemoteCollect
+	3430394608: 60000, // WorkflowRemoteDispatch
+	652915726: 180000, // WorkflowRemoteDownload
+	561303554: 180000, // WorkflowRemoteObjects
+	1478449704: 60000, // WorkflowRemoteStatus
+	2141025934: 60000, // WorkflowRemoteStop
 };
 
 export type IdFamily =

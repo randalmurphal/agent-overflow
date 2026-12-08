@@ -139,6 +139,8 @@ func TestComposeParkedRunNamesTheVerbThatRepairsIt(t *testing.T) {
 		{"provider-retries-exhausted", "", "", "`run_control(run_id: \"run-11\", action: \"resume\")` continues the parked attempt on the provider session its last turn died in"},
 		{"provider-usage-limited", "", "", "`run_control(run_id: \"run-11\", action: \"resume\")` tries the parked attempt immediately"},
 		{"provider-usage-limited", "", "", "Recorded limit state never blocks the attempt"},
+		{"computer-unavailable", "", "", "`run_control(run_id: \"run-11\", action: \"resume\")` asks it about the parked work first"},
+		{"computer-unavailable", "", "", "never moves the work to another computer"},
 		{"loop-limit-exhausted", "", "", "The workflow's loop limit is spent."},
 		{"loop-limit-exhausted", "", "", "`run_control(run_id: \"run-11\", action: \"resume\", phase_id: \"<phase-id>\")` naming an EARLIER phase"},
 		// Legacy rows cannot be classified safely, so their repair names both

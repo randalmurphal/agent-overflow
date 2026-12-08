@@ -47,6 +47,7 @@ describe('workflowResolutionKind', () => {
     // that contract, while a workflow loop limit has no provider turn to keep.
     ['needs-human', 'provider-retries-exhausted', 'paused'],
     ['needs-human', 'provider-usage-limited', 'paused'],
+    ['needs-human', 'computer-unavailable', 'paused'],
     ['needs-human', 'retries-exhausted', 'paused'],
     ['needs-human', 'loop-limit-exhausted', 'blocked'],
     ['needs-human', '', 'blocked'],

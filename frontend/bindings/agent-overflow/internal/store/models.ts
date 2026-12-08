@@ -3295,6 +3295,13 @@ export class WorkItem {
     "createdAt": number;
     "startedAt"?: number;
     "endedAt"?: number;
+
+    /**
+     * Computer is the placement default this run inherited from the call
+     * edge that created it (`def.EffectiveComputer`). It is frozen at the edge
+     * and empty for a run started directly.
+     */
+    "computer"?: string;
     "currentPhaseId"?: string;
     "currentPhaseOrdinal"?: number;
     "phaseCount"?: number;

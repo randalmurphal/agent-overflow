@@ -494,10 +494,38 @@ func (c *Core) CountWorkingTreeChanges(cwd string) (int, error) {
 // counted. Files the index marks assume-unchanged or skip-worktree are not
 // either; that is index state, not config.
 func (c *Core) WorkingTreeChanges(cwd string, limit int) (paths []string, total int, err error) {
-	stdout, _, err := c.Execute(cwd, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+	stdout, _, err := c.Execute(cwd, workingTreeStatusArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
+	paths, total = parseWorkingTreeChanges(stdout, limit)
+	return paths, total, nil
+}
+
+var workingTreeStatusArgs = []string{"status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none"}
+
+// CountWorkingTreeChangesInert is CountWorkingTreeChanges run inert
+// (inert.go), for a worktree holding another computer's commits: the status
+// runs no fsmonitor and no clean filter.
+func (c *Core) CountWorkingTreeChangesInert(ctx context.Context, cwd string) (int, error) {
+	stdout, _, err := c.executeInert(ctx, cwd, workingTreeStatusArgs...)
+	if err != nil {
+		return 0, err
+	}
+	_, total := parseWorkingTreeChanges(stdout, 0)
+	return total, nil
+}
+
+// RemoveWorktreeInert removes a clean worktree, without force, running git
+// inert (inert.go).
+func (c *Core) RemoveWorktreeInert(ctx context.Context, cwd, path string) error {
+	if _, stderr, err := c.executeInert(ctx, cwd, "worktree", "remove", "--", path); err != nil {
+		return fmt.Errorf("git worktree remove failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
+	}
+	return nil
+}
+
+func parseWorkingTreeChanges(stdout string, limit int) (paths []string, total int) {
 	fields := strings.Split(stdout, "\x00")
 	for index := 0; index < len(fields); index++ {
 		entry := fields[index]
@@ -515,7 +543,7 @@ func (c *Core) WorkingTreeChanges(cwd string, limit int) (paths []string, total 
 			paths = append(paths, path)
 		}
 	}
-	return paths, total, nil
+	return paths, total
 }
 
 // DeleteBranch removes a local branch. `force` uses `-D`, which is what a

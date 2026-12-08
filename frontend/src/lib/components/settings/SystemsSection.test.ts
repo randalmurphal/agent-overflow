@@ -15,6 +15,7 @@ import {
   storedBackendEndpoint,
 } from '../../transport/homeEndpoint';
 import { getToasts } from '../../stores/toast.svelte';
+import { HOME_BACKEND } from '../../transport/backendKey';
 
 const LAPTOP = {
   id: 'laptop',
@@ -175,6 +176,37 @@ describe('<SystemsSection>', () => {
     await fireEvent.submit(row.getByLabelText('Nickname').closest('form')!);
     await waitFor(() => expect(backendNickname('laptop')).toBe(''));
 
+  });
+
+  // A workflow's `computer:` names a computer by this ID, so each row offers
+  // it to copy: this computer's and every paired one's.
+  it('shows a copyable ID for this computer and each paired one', async () => {
+    const HOME_UUID = '11111111-2222-4333-8444-555555555555';
+    stageBackend({ id: HOME_BACKEND, name: 'Mac', backendId: HOME_UUID });
+    stageBackend();
+    setBindingMock('ListBackends', async () => [LAPTOP]);
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true, writable: true });
+    try {
+      const view = render(SystemsSection);
+      const home = within(view.getByTestId('home-computer'));
+      expect(home.getByTestId('computer-id')).toHaveTextContent(HOME_UUID);
+      const paired = within(await view.findByTestId('attached-system'));
+      expect(paired.getByTestId('computer-id')).toHaveTextContent(LAPTOP.backendId);
+
+      await fireEvent.click(paired.getByRole('button', { name: 'Copy computer ID' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(LAPTOP.backendId));
+      await fireEvent.click(home.getByRole('button', { name: 'Copy computer ID' }));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(HOME_UUID));
+
+      // A refused write is said, not swallowed.
+      writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await fireEvent.click(within(paired.getByTestId('computer-id')).getByRole('button'));
+      await waitFor(() => expect(getToasts().map((toast) => toast.message)).toContain('Failed to copy'));
+    } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 
   it('explains rather than loading in a --connect window', async () => {

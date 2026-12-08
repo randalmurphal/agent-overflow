@@ -83,6 +83,7 @@ const attentionLabels: Record<WorkflowRunReason, string> = {
   'retries-exhausted': 'Retries spent',
   'provider-retries-exhausted': 'Provider retries spent',
   'provider-usage-limited': 'Provider usage limited',
+  'computer-unavailable': 'Computer unavailable',
   'loop-limit-exhausted': 'Loop limit spent',
   'check-failed-genuine': 'Check failed',
   'agent-error': 'Agent error',

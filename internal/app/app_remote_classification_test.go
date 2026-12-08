@@ -36,6 +36,7 @@ var remoteOwnerFiles = []string{
 	"app_ssh.go",
 	"app_tailnet.go",
 	"app_thread_transfer.go",
+	"app_workflow_remote.go",
 }
 
 // remoteOwnerLocalMethods stay callable in every build. They read state,

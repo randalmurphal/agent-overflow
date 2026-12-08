@@ -60,8 +60,8 @@ func reasonAllowed(reason Reason) bool {
 	switch reason {
 	case ReasonGate, ReasonQuestion, ReasonStuck, ReasonStalled,
 		ReasonBudgetExhausted, ReasonRetriesExhausted,
-		ReasonProviderRetriesExhausted, ReasonProviderUsageLimited, ReasonLoopLimitExhausted,
-		ReasonCheckFailedGenuine, ReasonAgentError, ReasonWiringError,
+		ReasonProviderRetriesExhausted, ReasonProviderUsageLimited, ReasonComputerUnavailable,
+		ReasonLoopLimitExhausted, ReasonCheckFailedGenuine, ReasonAgentError, ReasonWiringError,
 		ReasonDisposition, ReasonSetupFailed, ReasonInterrupted, ReasonTakenOver,
 		ReasonUnitFailed, ReasonChildFailed, ReasonPaused, ReasonCheckpoint:
 		return true
@@ -285,13 +285,13 @@ func (e *Engine) logTeardown(item *runtimeItem, request teardownRequest, cause s
 	})
 }
 
-func (e *Engine) complete(key RunKey, outcome Outcome) error {
+func (e *Engine) complete(key RunKey, unitTry int, outcome Outcome) error {
 	item, ok := e.items[key.ItemID]
 	if !ok || item.phaseID != key.PhaseID || item.attempt != key.Attempt || State(item.item.State) != StateRunning {
 		return nil // A completion racing a persisted teardown is stale, not an error.
 	}
 	if key.UnitID != "" {
-		return e.completeUnit(item, key, outcome)
+		return e.completeUnit(item, key, unitTry, outcome)
 	}
 	if item.runnerStartCancel != nil {
 		item.runnerStartCancel()
@@ -354,6 +354,11 @@ func (e *Engine) completePhaseOutcome(item *runtimeItem, key RunKey, outcome Out
 		return e.teardown(item, teardownRequest{
 			output: outcome.Envelope, cause: outcomeDetailCause(outcome), phaseStatus: "parked",
 			nextState: StateNeedsHuman, reason: ReasonSetupFailed,
+		})
+	case OutcomeComputerUnavailable:
+		return e.teardown(item, teardownRequest{
+			output: outcome.Envelope, cause: outcomeDetailCause(outcome), phaseStatus: "parked",
+			nextState: StateNeedsHuman, reason: ReasonComputerUnavailable,
 		})
 	case OutcomeStopped:
 		return e.teardown(item, teardownRequest{output: outcome.Envelope, phaseStatus: "parked", nextState: StateNeedsHuman, reason: ReasonInterrupted})

@@ -66,6 +66,7 @@ var budgetReachBoundaries = map[string]string{
 	"param:(*agent-overflow/internal/app.workerPrompts).run#0":      "runs on the worker prompts' serial queue",
 	appMethodKey + "queueThreadAgentEmit":                           "batches agent-row frames for a drain that only emits them",
 	"param:" + appMethodKey + "goAgentNoticeWork#1":                 "runs on joined notice work; a message is accepted once queued",
+	appMethodKey + "runWorkflowRemoteReceipt":                       "runs on the hosting work group; a dispatch is answered once its receipt is accepted",
 }
 
 // budgetReachMethodBoundaries stop one method's walk where the graph joins

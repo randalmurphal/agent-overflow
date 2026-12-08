@@ -460,6 +460,12 @@ type Config struct {
 	// also groups by the absorbed rule (app.IsolationConfig).
 	OmitRunMembersOnSight bool
 
+	// OmitWorkflowRemote leaves CapabilityWorkflowRemote out of the hello
+	// frame, so this backend stands in for a build that predates remote
+	// workflow execution. Test isolation only: main.go sets it on the same
+	// harness boot as OmitRunMembersOnSight.
+	OmitWorkflowRemote bool
+
 	// CrossOriginIsolate makes every asset response carry
 	// cross-origin isolation headers (COOP/COEP/CORP) so the SPA runs
 	// crossOriginIsolated and measureUserAgentSpecificMemory works.
@@ -2675,7 +2681,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			// Resolved per accept, not at boot: the browser Manager picks
 			// its engine during the App's startup, which runs after this
 			// Config is built.
-			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews, s.cfg.ThreadToolsOlderThan, s.cfg.OmitRunMembersOnSight),
+			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews, s.cfg.ThreadToolsOlderThan, s.cfg.omittedCapabilities()),
 			BackendID:    backendID,
 			LaunchID:     s.launchID,
 			BackendName:  backendName,
@@ -2708,4 +2714,17 @@ func (s *Server) computerRoutes(backendID string) []computerroute.Route {
 		return nil
 	}
 	return computerroute.Merge(nil, s.cfg.ComputerRoutes())
+}
+
+// omittedCapabilities are the capabilities a harness boot standing in for an
+// older build leaves out of its hello frame.
+func (c Config) omittedCapabilities() []string {
+	var omit []string
+	if c.OmitRunMembersOnSight {
+		omit = append(omit, CapabilityRunMembersOnSight)
+	}
+	if c.OmitWorkflowRemote {
+		omit = append(omit, CapabilityWorkflowRemote)
+	}
+	return omit
 }

@@ -146,6 +146,15 @@ var methodServerBounds = map[string]time.Duration{
 	"ClearTrackerPokerVotes":    transport.MethodBudget("ClearTrackerPokerVotes"),
 	// trackerRun: the attachment's stream into its file, cut at the budget.
 	"SaveTrackerAttachment": transport.MethodBudget("SaveTrackerAttachment"),
+	// Remote workflow execution: the git reads of a dispatch or a status
+	// read, each bounded by the git default; the object import or pack build
+	// a chunk can start (two minutes each, internal/git transfer_objects.go).
+	"WorkflowRemoteDispatch": transport.DefaultMethodBudget,
+	"WorkflowRemoteStatus":   transport.DefaultMethodBudget,
+	"WorkflowRemoteStop":     transport.DefaultMethodBudget,
+	"WorkflowRemoteCollect":  transport.DefaultMethodBudget,
+	"WorkflowRemoteObjects":  2*time.Minute + transport.DefaultMethodBudget,
+	"WorkflowRemoteDownload": 2*time.Minute + transport.DefaultMethodBudget,
 }
 
 // hooked is one git or forge CLI command that runs a user's hook, stopped.

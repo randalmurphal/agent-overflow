@@ -129,15 +129,21 @@ func (e *Engine) answer(itemID, answer string) error {
 		return fmt.Errorf("answer question %q phases: %w", itemID, err)
 	}
 	current, ok := phaseAttempt(phases, item.phaseID, item.attempt)
-	if !ok || current.ThreadID == "" {
+	placed := ok && current.ThreadID == "" && placedPhase(item)
+	if !ok || (current.ThreadID == "" && !placed) {
 		return fmt.Errorf("answer question %q: parked attempt thread is missing", itemID)
 	}
-	threadID, err := e.resumableThread(item, current.ThreadID, "answer question")
-	if err != nil {
-		return err
+	threadID := ""
+	if !placed {
+		if threadID, err = e.resumableThread(item, current.ThreadID, "answer question"); err != nil {
+			return err
+		}
 	}
 	feedback := &Feedback{Note: answer}
-	if threadID == "" {
+	switch {
+	case placed:
+		feedback = appendFeedbackNote(feedback, placedContinuationNote)
+	case threadID == "":
 		feedback = appendFeedbackNote(feedback, continuationUnavailableNote)
 	}
 	// Emitted here for the reason noteResume is: the answer has been accepted and
@@ -145,7 +151,11 @@ func (e *Engine) answer(itemID, answer string) error {
 	// about to do, before it does any of it. The answer TEXT is deliberately not
 	// in it — it is model-facing prose a human authored, it is already persisted
 	// as the attempt's feedback, and the engine log carries engine prose only.
-	e.noteHumanVerb(LogEventAnswer, item, threadID, answerNote(threadID))
+	note := answerNote(threadID)
+	if placed {
+		note = "the phase runs on another computer, which starts it fresh with the answer: dispatching to the runner"
+	}
+	e.noteHumanVerb(LogEventAnswer, item, threadID, note)
 	return e.continueParkedAttempt(item, threadID, feedback, false, "answer question")
 }
 

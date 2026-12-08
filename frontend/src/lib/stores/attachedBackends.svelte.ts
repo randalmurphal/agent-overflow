@@ -27,6 +27,7 @@ import { hasScope } from '../transport/scopes';
 import { relativeTime } from '../utils/format';
 import { backendUnreachableSettled, getTransportStatusFor } from './transportStatus.svelte';
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
+import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 
 const NICKNAMES_KEY = 'computer-nicknames';
 const MAX_NICKNAMES = 128;
@@ -41,6 +42,13 @@ let nicknames = $state.raw(readNicknames());
 onFrontendValueChanged(NICKNAMES_KEY, () => { nicknames = readNicknames(); });
 let identityRevision = $state(0);
 onBackendIdentity(() => { identityRevision++; });
+// Each attached computer's stable ID, by key, so a reader of one computer's
+// ID wakes only when that computer's identity changes.
+const computerIds = createKeyedSignalRegistry<string>('');
+function syncComputerId(key: BackendKey): void {
+  computerIds.set(key, backendById(key)?.backendId ?? '');
+}
+onBackendIdentity((_identity, key) => { syncComputerId(key); });
 
 let list = $state.raw<readonly BackendEntry[]>(registryBackends().slice());
 let displayNames = $derived.by(() => {
@@ -53,6 +61,9 @@ onBackendsChanged(() => {
   // objects, because a backend's identity, scopes and status are getters
   // on them and a copy would freeze all three.
   list = registryBackends().slice();
+  const attached = new Set(list.map((entry) => entry.id));
+  for (const key of computerIds.keys()) if (!attached.has(key)) computerIds.drop(key);
+  for (const entry of list) syncComputerId(entry.id);
 });
 
 /** Every attached backend, home first. Reactive; safe in a `$derived`. */
@@ -78,6 +89,14 @@ export function hasMultipleBackends(): boolean {
 export function attachedBackendEntry(key: BackendKey): BackendEntry | undefined {
   for (const entry of list) if (entry.id === key) return entry;
   return undefined;
+}
+
+/**
+ * A computer's stable identity (its backend UUID): the ID a workflow's
+ * `computer:` names it by. Reactive; empty until the computer has said it.
+ */
+export function backendComputerId(key: BackendKey): string {
+  return computerIds.get(key);
 }
 
 /**

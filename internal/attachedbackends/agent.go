@@ -319,6 +319,9 @@ func unsupportedPeerError(capability string, cause error) error {
 	if strings.HasPrefix(capability, "thread-tools.") {
 		return errorsx.Public("thread_unsupported", "This destination version does not support agent thread tools. Update Agent Overflow on that computer.", cause)
 	}
+	if capability == transport.CapabilityWorkflowRemote {
+		return errorsx.Public("workflow_remote_unsupported", "This computer runs a version of Agent Overflow that cannot run workflow phases or units for another computer. Update Agent Overflow on that computer.", cause)
+	}
 	return errorsx.Public("remote_unsupported", "This destination version does not support remote commands. Update Agent Overflow on that computer.", cause)
 }
 

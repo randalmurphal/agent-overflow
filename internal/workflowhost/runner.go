@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 	workflowrunner "agent-overflow/internal/workflow/runner"
+	"agent-overflow/internal/workgroup"
 )
 
 // Runner is the app-side `engine.Runner`: it turns one piece of engine work
@@ -63,9 +64,23 @@ type Runner struct {
 	// space is item ids, and the two must never contend.
 	workspaceLocks *keyedlock.Registry
 
-	mu    sync.Mutex
-	runs  map[string]*workflowAttempt
-	tools map[string]*workflowToolAttempt
+	mu   sync.Mutex
+	runs map[string]*workflowAttempt
+	// hosted holds the hosted elements whose Start is running (hosted.go).
+	hosted map[string]*hostedElement
+	// remotes holds the elements running on paired computers (remote.go).
+	remotes map[string]*remoteAttempt
+	// sending holds the dispatches whose dispatch call is in flight: a stop
+	// owed for one is sent only once the call has ended, so it cannot reach
+	// the computer ahead of the work it stops.
+	sending map[string]bool
+	// remote reaches paired computers; nil refuses placed elements.
+	remote       RemotePeer
+	remoteTiming RemoteTiming
+	// remoteWork joins the goroutines that watch, stop and collect remote
+	// dispatches; StopRemotes joins them before the store closes.
+	remoteWork workgroup.Group
+	tools      map[string]*workflowToolAttempt
 	// toolsStopped refuses a tool start once StopTools ran; toolReapers counts
 	// the registered attempts whose process has not been reaped.
 	toolsStopped bool
@@ -99,6 +114,9 @@ type workflowCompletion struct {
 	narrativePath string
 	workspace     string
 	projectPath   string
+	// hosted is set for an element a paired computer sent here: its run is
+	// on that computer, which applies the run-side effects of its outcome.
+	hosted *hostedElement
 }
 
 // producesPhaseEnvelope reports whether this work's envelope is the phase's own
@@ -206,6 +224,8 @@ func New(
 		interrupt:      interrupt,
 		workspaceLocks: keyedlock.New(),
 		runs:           make(map[string]*workflowAttempt), tools: make(map[string]*workflowToolAttempt),
+		hosted: make(map[string]*hostedElement), remotes: make(map[string]*remoteAttempt), sending: map[string]bool{},
+		remoteTiming:  DefaultRemoteTiming,
 		schemas:       make(map[string]json.RawMessage),
 		takeovers:     make(map[string]workflowTakeover),
 		workItems:     make(map[string]string),
@@ -255,6 +275,9 @@ func (r *Runner) Start(ctx context.Context, request engine.RunRequest, entered f
 func (r *Runner) start(ctx context.Context, request engine.RunRequest, complete func(engine.Outcome)) error {
 	if err := request.Launch.Validate(); err != nil {
 		return fmt.Errorf("workflow runner: %w", err)
+	}
+	if r.placedRemotely(request) {
+		return r.startRemote(ctx, request, complete)
 	}
 	if request.Key.UnitID != "" {
 		return r.startUnit(ctx, request, complete)
@@ -316,7 +339,7 @@ func (r *Runner) start(ctx context.Context, request engine.RunRequest, complete 
 		Effort: request.Phase.Effort,
 		Access: request.Phase.EffectiveAccess(), Workspace: preparedWorkspace,
 	}
-	promptContext := r.host.WorkflowPromptAncestry(request.Key.ItemID, request.Workflow)
+	promptContext := r.promptAncestry(request)
 	promptContext.NarrativePath = narrativePath
 	promptContext.Access = request.Phase.EffectiveAccess()
 	r.markStartStep(request.Key, workflowStartStepSessionProof)
@@ -327,12 +350,14 @@ func (r *Runner) start(ctx context.Context, request engine.RunRequest, complete 
 			return workflowrunner.BuildPrompt(request.Phase, request.Vars, context)
 		},
 		attach: func(threadID string) error {
-			if err := r.store.AttachWorkItemPhaseRun(
-				request.Key.ItemID, request.Key.PhaseID, request.Key.Attempt, threadID, narrativePath,
-			); err != nil {
-				return fmt.Errorf("workflow runner: attach phase run: %w", err)
-			}
-			return nil
+			return r.attachRun(request.Key, threadID, func() error {
+				if err := r.store.AttachWorkItemPhaseRun(
+					request.Key.ItemID, request.Key.PhaseID, request.Key.Attempt, threadID, narrativePath,
+				); err != nil {
+					return fmt.Errorf("workflow runner: attach phase run: %w", err)
+				}
+				return nil
+			})
 		},
 	})
 	if err != nil {
@@ -350,6 +375,7 @@ func (r *Runner) start(ctx context.Context, request engine.RunRequest, complete 
 		workflowCompletion: workflowCompletion{
 			key: request.Key, workflow: request.Workflow, narrativePath: narrativePath,
 			workspace: workspace, projectPath: preparedWorkspace.Project.Path,
+			hosted: r.hostedFor(request.Key),
 		},
 		threadID: prepared.threadID,
 		schema:   append(json.RawMessage(nil), schema...), contract: contract,
@@ -465,6 +491,11 @@ func (r *Runner) installAttempt(ctx context.Context, attempt *workflowAttempt, p
 // IO used to hold this method, and with it the command loop, indefinitely.
 func (r *Runner) Stop(_ context.Context, key engine.RunKey) (json.RawMessage, error) {
 	runKey := workflowRunKey(key)
+	// An element on another computer is stopped there by a goroutine; the
+	// stop is recorded as owed first, so an unreachable computer gets it later.
+	if r.stopRemote(runKey) {
+		return nil, nil
+	}
 	// A tool phase has no turn to interrupt: teardown kills its process group
 	// and the reaping goroutine writes the attempt narrative.
 	if _, stopped := r.stopToolAttempt(runKey, workflowToolTornDown); stopped {
@@ -561,9 +592,14 @@ func (r *Runner) finishDetachedAttempt(attempt *workflowAttempt, outcome engine.
 	// was about to appear.
 	if workflowOutcomeCarriesEnvelope(outcome.Kind) {
 		r.settleAttemptNarrative(attempt, authored, original)
-		r.host.RecordEnvelopeMemory(attempt.key, notes)
+		if attempt.hosted != nil {
+			// The sending computer records the notes against its run.
+			outcome.Envelope = original
+		} else {
+			r.host.RecordEnvelopeMemory(attempt.key, notes)
+		}
 	}
-	if outcome.Kind == engine.OutcomeDone {
+	if outcome.Kind == engine.OutcomeDone && attempt.hosted == nil {
 		go func() {
 			r.settleDone(attempt.workflowCompletion, outcome.Envelope)
 			attempt.complete(outcome)
@@ -583,7 +619,7 @@ func workflowOutcomeCarriesEnvelope(kind engine.OutcomeKind) bool {
 	case engine.OutcomeDone, engine.OutcomeQuestion, engine.OutcomeStuck:
 		return true
 	case engine.OutcomeStalled, engine.OutcomeTransientExhausted, engine.OutcomeProviderUsageLimited,
-		engine.OutcomeExecutionFailure, engine.OutcomeStopped, engine.OutcomeSetupFailure:
+		engine.OutcomeExecutionFailure, engine.OutcomeStopped, engine.OutcomeSetupFailure, engine.OutcomeComputerUnavailable:
 		fallthrough
 	default:
 		return false

@@ -294,6 +294,9 @@ type App struct {
 	// dev-server preview scanner) so Shutdown joins them before closing gateways,
 	// provider sessions, or SQLite.
 	bgLoops workgroup.Group
+	// workflowRemote is the workflow elements paired computers run here
+	// (app_workflow_remote.go); its starts are joined at shutdown.
+	workflowRemote workflowRemoteHosting
 	// configReconnectLoops joins deferred config-reconnect watchers before Step 4
 	// snapshots provider sessions (bounded by sessionShutdownTimeout).
 	configReconnectLoops workgroup.Group
