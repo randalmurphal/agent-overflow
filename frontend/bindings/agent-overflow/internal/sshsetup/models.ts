@@ -5,11 +5,174 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+/**
+ * InstallOffer is the answer for a host with no Agent Overflow.
+ */
+export class InstallOffer {
+    /**
+     * Version is the release setup can install; empty when it cannot.
+     */
+    "version"?: string;
+
+    /**
+     * Manual tells the person how to install it by hand.
+     */
+    "manual"?: string;
+
+    /** Creates a new InstallOffer instance. */
+    constructor($$source: Partial<InstallOffer> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InstallOffer instance from a string or object.
+     */
+    static createFrom($$source: any = {}): InstallOffer {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new InstallOffer($$parsedSource as Partial<InstallOffer>);
+    }
+}
+
+/**
+ * Probe is what one read-only SSH command learned about a host.
+ */
+export class Probe {
+    "target": string;
+
+    /**
+     * OS is "linux", "darwin", or the remote `uname -s` lowercased.
+     */
+    "os": string;
+    "arch": string;
+    "wsl": boolean;
+
+    /**
+     * Path is the resolved remote executable, empty when none was found.
+     */
+    "path"?: string;
+    "executable": string;
+
+    /**
+     * Detail is the executable's own scrubbed output when it could not run
+     * the setup commands.
+     */
+    "detail"?: string;
+
+    /**
+     * Service is the background service's state; Backend reports whether an
+     * app or service answers on the host right now, whichever runs it.
+     */
+    "service": string;
+    "backend": boolean;
+    "route"?: string;
+    "url"?: string;
+    "https": boolean;
+    "tailnet": boolean;
+
+    /**
+     * Linger is only meaningful on Linux.
+     */
+    "linger": string;
+
+    /**
+     * Install says what setup can do about a missing executable: offer the
+     * named release, or tell the person how to install it themselves.
+     */
+    "install": InstallOffer;
+
+    /** Creates a new Probe instance. */
+    constructor($$source: Partial<Probe> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("os" in $$source)) {
+            this["os"] = "";
+        }
+        if (!("arch" in $$source)) {
+            this["arch"] = "";
+        }
+        if (!("wsl" in $$source)) {
+            this["wsl"] = false;
+        }
+        if (!("executable" in $$source)) {
+            this["executable"] = "";
+        }
+        if (!("service" in $$source)) {
+            this["service"] = "";
+        }
+        if (!("backend" in $$source)) {
+            this["backend"] = false;
+        }
+        if (!("https" in $$source)) {
+            this["https"] = false;
+        }
+        if (!("tailnet" in $$source)) {
+            this["tailnet"] = false;
+        }
+        if (!("linger" in $$source)) {
+            this["linger"] = "";
+        }
+        if (!("install" in $$source)) {
+            this["install"] = (new InstallOffer());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Probe instance from a string or object.
+     */
+    static createFrom($$source: any = {}): Probe {
+        const $$createField14_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("install" in $$parsedSource) {
+            $$parsedSource["install"] = $$createField14_0($$parsedSource["install"]);
+        }
+        return new Probe($$parsedSource as Partial<Probe>);
+    }
+}
+
+/**
+ * Request names one SSH host and the setup a person agreed to. Each setup
+ * choice is applied only when the probe the flow runs first shows it is
+ * needed.
+ */
 export class Request {
     "target": string;
+
+    /**
+     * Binary is the remote executable: a command name (looked up remotely),
+     * "~/path" under the remote home, or a path. Empty means DefaultBinary.
+     */
     "binary": string;
-    "startService": boolean;
-    "lan": boolean;
+
+    /**
+     * InstallBinary installs the verified headless Linux amd64 binary to
+     * ~/.local/bin/agent-overflow when none is installed.
+     */
+    "installBinary"?: boolean;
+
+    /**
+     * InstallService installs the background service when none is.
+     */
+    "installService"?: boolean;
+
+    /**
+     * EnableLinger runs `loginctl enable-linger` so a Linux service keeps
+     * running after logout.
+     */
+    "enableLinger"?: boolean;
+
+    /**
+     * LAN opens the remote backend to its local network while pairing.
+     */
+    "lan"?: boolean;
+
+    /**
+     * Tailnet joins the remote backend to the owner's tailnet.
+     */
+    "tailnet"?: boolean;
 
     /** Creates a new Request instance. */
     constructor($$source: Partial<Request> = {}) {
@@ -18,12 +181,6 @@ export class Request {
         }
         if (!("binary" in $$source)) {
             this["binary"] = "";
-        }
-        if (!("startService" in $$source)) {
-            this["startService"] = false;
-        }
-        if (!("lan" in $$source)) {
-            this["lan"] = false;
         }
 
         Object.assign(this, $$source);
@@ -38,12 +195,41 @@ export class Request {
     }
 }
 
+/**
+ * Status is one setup as the dialog polls it. It never carries the
+ * invitation; the verification number appears only while a person must
+ * compare it themselves.
+ */
 export class Status {
     "id": string;
     "state": string;
     "target": string;
-    "invitation"?: string;
+    "step"?: string;
+
+    /**
+     * VerificationNumber is set in the verification state, which a setup
+     * enters only when the redemption endpoint is not authenticated.
+     */
     "verificationNumber"?: string;
+
+    /**
+     * SignInURL is the remote tailnet node's sign-in link while setup waits
+     * for the owner to approve it.
+     */
+    "signInUrl"?: string;
+
+    /**
+     * ComputerID names the attached computer once it is connected.
+     */
+    "computerId"?: string;
+
+    /**
+     * Binary is the remote executable this setup ran, in the form a later
+     * Start over SSH names it: the installed ~/.local/bin/agent-overflow
+     * after an install, else the request's.
+     */
+    "binary"?: string;
+    "notices"?: string[];
     "error"?: string;
 
     /** Creates a new Status instance. */
@@ -65,7 +251,15 @@ export class Status {
      * Creates a new Status instance from a string or object.
      */
     static createFrom($$source: any = {}): Status {
+        const $$createField8_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("notices" in $$parsedSource) {
+            $$parsedSource["notices"] = $$createField8_0($$parsedSource["notices"]);
+        }
         return new Status($$parsedSource as Partial<Status>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = InstallOffer.createFrom;
+const $$createType1 = $Create.Array($Create.Any);

@@ -107,8 +107,8 @@ func TestAConnectionThatOpensAfterItsPairingEndedIsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The owner still authorizes, as it does until a replacement retires it.
-	held.leave(errPairingReplaced)
-	if rpc, err := held.openRPC(ctx, transport.CapabilityThreadTools); !errors.Is(err, errPairingReplaced) {
+	held.leave(ErrPairingReplaced)
+	if rpc, err := held.openRPC(ctx, transport.CapabilityThreadTools); !errors.Is(err, ErrPairingReplaced) {
 		t.Fatalf("a connection opened after the carrier left = %v, %v; want the verdict", rpc, err)
 	}
 	if got := p.nextClosed(t); got != 1 {

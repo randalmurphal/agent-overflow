@@ -24,3 +24,22 @@ func TestRedactErrorRemovesTheTokenInEveryForm(t *testing.T) {
 		t.Fatalf("RedactError with no token = %q", got)
 	}
 }
+
+// Remote text keeps its words: hosts and prose stay, and every URL's
+// userinfo, path, query and fragment, credential assignments, authorization
+// headers and long opaque tokens go.
+func TestScrubTextKeepsWordsAndDropsSecrets(t *testing.T) {
+	link := "http://192.0.2.4:8123/#pair=eyJ2IjoxLCJiYWNrZW5kSWQiOiJyZW1vdGUiLCJ0b2tlbiI6Im9uZS10aW1lIn0"
+	got := ScrubText("open " + link + " Bearer abc.def token=xyz https://user:hunter2@login.tailscale.com/a/abcdef " +
+		"ssh://ignored wss://op:pw@relay.example/ws?ticket=t1 " + strings.Repeat("Q", 40) + " ok: Permission denied (publickey)")
+	for _, secret := range []string{"#pair", "eyJ2", "abc.def", "xyz", "/a/abcdef", "hunter2", "user:", "op:pw", "t1", strings.Repeat("Q", 40)} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("kept %q: %s", secret, got)
+		}
+	}
+	for _, word := range []string{"http://192.0.2.4:8123/", "login.tailscale.com", "relay.example", "Permission denied (publickey)"} {
+		if !strings.Contains(got, word) {
+			t.Fatalf("lost %q: %s", word, got)
+		}
+	}
+}

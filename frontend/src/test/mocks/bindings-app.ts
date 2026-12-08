@@ -607,6 +607,8 @@ export const WorkflowUnbindThread = dispatch('WorkflowUnbindThread');
 export const GetContextSettings = dispatch('GetContextSettings');
 export const GetNetworkSettings = dispatch('GetNetworkSettings');
 export const SetNetworkSettings = dispatch('SetNetworkSettings');
+export const GetHostNetworkStatus = dispatch('GetHostNetworkStatus');
+export const SetHostNetworkAccess = dispatch('SetHostNetworkAccess');
 export const ForgetTailnetNode = dispatch('ForgetTailnetNode');
 export const RenewCanonicalDomainCert = dispatch('RenewCanonicalDomainCert');
 
@@ -726,6 +728,7 @@ export const RemoveBackend = dispatch('RemoveBackend');
 export const RenameBackend = dispatch('RenameBackend');
 export const RepairBackendAddress = dispatch('RepairBackendAddress');
 export const ShutdownBackend = dispatch('ShutdownBackend');
+export const ProbeSSHHost = dispatch('ProbeSSHHost');
 export const StartSSHConnection = dispatch('StartSSHConnection');
 export const GetSSHConnection = dispatch('GetSSHConnection');
 export const ConfirmSSHConnection = dispatch('ConfirmSSHConnection');

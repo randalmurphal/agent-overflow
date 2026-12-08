@@ -10,6 +10,7 @@ DRY_RUN=0
 UNINSTALL=0
 DOWNLOAD=0
 NOREMOTE=0
+HEADLESS=0
 VERSION=""
 SOURCE=""
 REPO=${AO_INSTALL_REPO:-randalmurphal/agent-overflow}
@@ -21,12 +22,16 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd || printf '%s' "$SCRIPT_DIR")
 
 # Every temporary path starts with TMP_PREFIX, or with BUNDLE_PREFIX once the
-# macOS install names it, and is removed on exit by that prefix.
+# macOS install names it, and is removed on exit by that prefix. STAGED is
+# the binary install_replacing copies beside its destination until it is
+# moved into place, removed on exit too, so a signal mid-copy leaves none.
 TMP_PREFIX=${TMPDIR:-/tmp}/agent-overflow-install.$$.
 BUNDLE_PREFIX=""
+STAGED=""
 cleanup() {
 	rm -rf "$TMP_PREFIX"*
 	[ -z "$BUNDLE_PREFIX" ] || rm -rf "$BUNDLE_PREFIX"*
+	[ -z "$STAGED" ] || rm -f "$STAGED"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -37,6 +42,7 @@ Usage:
   ./install.sh [--linux|--macos|--wsl] [PATH] [--download] [--version VERSION] [--source SOURCE] [--repo OWNER/REPO] [--dry-run]
   ./install.sh --wsl --noremote --download --source SOURCE [--version VERSION] [--dry-run]
   ./install.sh --linux PATH [--prefix DIR|--system] [--dry-run]
+  ./install.sh --headless [--linux PATH] [--prefix DIR|--system] [--download] [--version VERSION] [--source SOURCE] [--dry-run]
   ./install.sh --macos PATH [--system] [--dry-run]
   ./install.sh --wsl PATH [--dry-run]
   ./install.sh --uninstall [--linux|--macos|--wsl] [--prefix DIR|--system] [--dry-run]
@@ -53,6 +59,12 @@ artifacts come from SOURCE instead:
 --noremote installs the Windows/WSL launcher built without remote access,
 agent-overflow-wsl-noremote-amd64.exe. It applies only to --wsl, and its
 downloads need --source because that release is not published on GitHub.
+
+--headless installs the Linux binary without a desktop window,
+agent-overflow-headless-linux-amd64, for a server reached over SSH. It writes
+no desktop entry or icon and removes ones a desktop install left for the same
+binary. It applies only to Linux; without it a Linux install stays the desktop
+app.
 
 Examples:
   curl -fsSL https://github.com/randalmurphal/agent-overflow/releases/latest/download/install.sh | sh
@@ -102,6 +114,10 @@ while [ "$#" -gt 0 ]; do
 			;;
 		--noremote)
 			NOREMOTE=1
+			shift
+			;;
+		--headless)
+			HEADLESS=1
 			shift
 			;;
 		--version)
@@ -283,7 +299,11 @@ artifact_name_for_mode() {
 	case "$MODE" in
 		linux)
 			require_amd64
-			printf '%s\n' agent-overflow-linux-amd64
+			if [ "$HEADLESS" -eq 1 ]; then
+				printf '%s\n' agent-overflow-headless-linux-amd64
+			else
+				printf '%s\n' agent-overflow-linux-amd64
+			fi
 			;;
 		wsl)
 			require_amd64
@@ -387,7 +407,7 @@ prepare_download_artifact() {
 	copy_release_file "$release_artifact_name" "$DOWNLOAD_DIR/$release_artifact_name"
 	verify_checksum "$DOWNLOAD_DIR/$release_artifact_name" "$release_artifact_name" "$DOWNLOAD_DIR/SHASUMS256"
 
-	if [ "$MODE" = linux ]; then
+	if [ "$MODE" = linux ] && [ "$HEADLESS" -eq 0 ]; then
 		copy_release_file appicon.png "$DOWNLOAD_DIR/appicon.png"
 		verify_checksum "$DOWNLOAD_DIR/appicon.png" appicon.png "$DOWNLOAD_DIR/SHASUMS256"
 	fi
@@ -410,6 +430,41 @@ copy_mode() {
 	run mkdir -p "$dst_dir"
 	run cp "$src" "$dst"
 	run chmod "$mode" "$dst"
+}
+
+# install_replacing installs src at dst through a temp file in dst's
+# directory and a rename, so a symlink at dst is replaced rather than written
+# through and nothing at dst is ever half-written. A directory at dst is
+# refused.
+install_replacing() {
+	src=$1
+	dst=$2
+	mode=$3
+	[ -f "$src" ] || { echo "ERROR: missing source file: $src" >&2; exit 1; }
+	if [ -d "$dst" ]; then
+		echo "ERROR: $dst is a directory; move it aside, then install again" >&2
+		exit 1
+	fi
+	dst_dir=`dirname "$dst"`
+	dst_name=`basename "$dst"`
+	run mkdir -p "$dst_dir"
+	if [ "$DRY_RUN" -eq 1 ]; then
+		staged="$dst_dir/.$dst_name.tmp.XXXXXX"
+		printf '%s
+' "cp $src $staged" "chmod $mode $staged" "mv -f $staged $dst"
+		return
+	fi
+	staged=`mktemp "$dst_dir/.$dst_name.tmp.XXXXXX"` || { echo "ERROR: could not create a temp file in $dst_dir" >&2; exit 1; }
+	STAGED=$staged
+	if cp "$src" "$staged" && chmod "$mode" "$staged" && mv -f "$staged" "$dst"; then
+		STAGED=""
+		printf '%s\n' "installed $src as $dst"
+		return
+	fi
+	rm -f "$staged"
+	STAGED=""
+	echo "ERROR: could not install $dst" >&2
+	exit 1
 }
 
 write_linux_desktop() {
@@ -477,12 +532,24 @@ install_linux() {
 	icon_file=$share_dir/icons/hicolor/128x128/apps/agent-overflow.png
 	binary=$bin_dir/agent-overflow
 
+	# Either install's uninstall removes the same paths: they share the binary,
+	# and a desktop entry left behind would launch nothing.
 	if [ "$UNINSTALL" -eq 1 ]; then
 		run rm -f "$binary" "$desktop_file" "$icon_file"
 		return
 	fi
 
 	[ -n "$ARTIFACT" ] || { echo "ERROR: --linux requires a binary path or --download" >&2; exit 2; }
+	if [ "$HEADLESS" -eq 1 ]; then
+		install_replacing "$ARTIFACT" "$binary" 0755
+		# A desktop install's entry for this binary would now open no window.
+		if [ -e "$desktop_file" ] || [ -e "$icon_file" ]; then
+			run rm -f "$desktop_file" "$icon_file"
+			printf 'Replaced desktop install at %s\n' "$binary"
+		fi
+		printf 'Installed Agent Overflow (headless) to %s\n' "$binary"
+		return
+	fi
 	copy_mode "$ARTIFACT" "$binary" 0755
 	icon_src=`asset_path appicon.png`
 	copy_mode "$icon_src" "$icon_file" 0644
@@ -625,6 +692,19 @@ install_wsl() {
 	printf 'Created Start Menu shortcut at %s\n' "$shortcut_win"
 	printf 'Launcher config and logs live under %%APPDATA%%\\agent-overflow\n'
 }
+
+if [ "$HEADLESS" -eq 1 ]; then
+	[ "$NOREMOTE" -eq 0 ] || { echo "ERROR: --headless cannot be combined with --noremote" >&2; exit 2; }
+	case "$MODE" in
+		""|linux) ;;
+		*) echo "ERROR: --headless applies only to Linux; it cannot be combined with --$MODE" >&2; exit 2 ;;
+	esac
+	if [ -z "$MODE" ]; then
+		# WSL is Linux too: a headless install there is the Linux binary.
+		[ "`uname -s`" = Linux ] || { echo "ERROR: --headless applies only to Linux" >&2; exit 2; }
+		MODE=linux
+	fi
+fi
 
 if [ -z "$MODE" ]; then
 	MODE=`detect_mode`

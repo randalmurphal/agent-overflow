@@ -126,7 +126,7 @@ func TestRemoteMCPCommandsCrossPairedTLSAndRespectOwnership(t *testing.T) {
 	if err := destination.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Await(ctx, peer.ID); err != nil {
+	if err := manager.Await(ctx, peer.ID, peer.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	project, err := destination.app.store.CreateProject(store.Project{ID: uuid.NewString(), Name: "target", Path: t.TempDir()})

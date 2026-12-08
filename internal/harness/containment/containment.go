@@ -10,6 +10,12 @@ import (
 
 var ErrUnsupported = errors.New("harness containment is unsupported on this platform")
 
+// ServiceSubgroup is the leaf cgroup the installed Linux service unit puts
+// its processes in (systemd DelegateSubgroup=). A cgroup v2 parent with live
+// processes cannot enable controllers for its children, so a launch from
+// inside that leaf creates its group beside it, in the delegated unit root.
+const ServiceSubgroup = "ao-backend"
+
 // Group owns the kernel resource boundary for one launch. Configure must be
 // called before cmd.Start. Adopt must be called immediately after Start,
 // before the process is waited on. It returns once the process runs the

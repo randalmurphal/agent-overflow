@@ -37,7 +37,7 @@ func TestAgentRemoteCommandUsesItsOwnPairedIdentityAndSurvivesSourceLoss(t *test
 	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Await(ctx, attached.ID); err != nil {
+	if err := manager.Await(ctx, attached.ID, attached.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if attached.ID != link.BackendID {
@@ -144,7 +144,7 @@ func TestAgentRemoteEnableChecksPairingAndDestinationScope(t *testing.T) {
 			if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 				t.Fatal(err)
 			}
-			if err := manager.Await(ctx, peer.ID); err != nil {
+			if err := manager.Await(ctx, peer.ID, peer.SessionID); err != nil {
 				t.Fatal(err)
 			}
 			err = source.SetAgentComputerEnabled(ctx, peer.ID, true)
@@ -162,7 +162,8 @@ func TestAgentRemoteEnableChecksPairingAndDestinationScope(t *testing.T) {
 				t.Fatal("confirmed pairing cannot recover:", err)
 			}
 			repairInvite, _ := backend.mintLink(t, "full")
-			if _, err := manager.Add(ctx, repairInvite.URL); err != nil {
+			repaired, err := manager.Add(ctx, repairInvite.URL)
+			if err != nil {
 				t.Fatal(err)
 			}
 			enabled, err := manager.AgentAccess()
@@ -172,7 +173,7 @@ func TestAgentRemoteEnableChecksPairingAndDestinationScope(t *testing.T) {
 			if err := backend.app.ConfirmDevicePairing(context.Background(), repairInvite.LinkID); err != nil {
 				t.Fatal(err)
 			}
-			if err := manager.Await(ctx, peer.ID); err != nil {
+			if err := manager.Await(ctx, peer.ID, repaired.SessionID); err != nil {
 				t.Fatal(err)
 			}
 			if err := source.SetAgentComputerEnabled(ctx, peer.ID, true); err != nil {

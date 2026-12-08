@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/secret"
 	"agent-overflow/internal/store"
 )
 
@@ -100,7 +101,7 @@ func (a *App) AddBackend(pairingLink string) (BackendAttachment, error) {
 	if err != nil {
 		return BackendAttachment{}, err
 	}
-	a.awaitAttachment(attachment.ID)
+	a.awaitAttachment(attachment)
 	return attachment, nil
 }
 
@@ -117,29 +118,46 @@ func (a *App) RepairBackendAddress(ctx context.Context, id, endpoint string) (st
 	return a.backends.RepairAddress(ctx, id, endpoint)
 }
 
-// awaitAttachment runs one confirmation wait and announces how it ended.
+// awaitAttachment runs one confirmation wait on its own goroutine.
 //
 // On the App's own context so a shutdown mid-wait ends it rather than
 // leaving a goroutine holding a pinned TLS transport open for ten
-// minutes.
-func (a *App) awaitAttachment(id string) {
+// minutes. Its outcome is announced on backend:attach.
+func (a *App) awaitAttachment(attachment BackendAttachment) {
 	go func() {
-		outcome := BackendAttachOutcome{ID: id, Attached: true}
-		if err := a.backends.Await(a.lifeCtx(), id); err != nil {
-			// Logged as well as announced: this is the one error in the
-			// pairing flow nobody is standing in front of, and the page
-			// that asked may be long closed.
-			log.Printf("app: attach backend %s: %v", id, err)
-			outcome.Attached = false
-			outcome.Error = err.Error()
-		}
-		if outcome.Attached {
-			a.backends.WakeOwnDevices()
-		}
-		a.emit(attachedbackends.AttachChannel.With(outcome))
-		a.signalRemotePeers()
-		a.emit(eventchan.AgentComputersChangedSignal.Event())
+		// The outcome is announced and logged by settleAttachment.
+		_ = a.settleAttachment(a.lifeCtx(), attachment)
 	}()
+}
+
+// settleAttachment waits for one confirmation and announces how it ended,
+// to every page and to the SSH setup that started it.
+func (a *App) settleAttachment(ctx context.Context, attachment BackendAttachment) error {
+	id := attachment.ID
+	outcome := BackendAttachOutcome{ID: id, Attached: true}
+	err := a.backends.Await(ctx, id, attachment.SessionID)
+	if errors.Is(err, attachedbackends.ErrPairingReplaced) {
+		// A later pairing with the computer took this one's place, and its
+		// own wait announces how it ends; this one says nothing that could
+		// clear that pairing's row.
+		return err
+	}
+	if err != nil {
+		// Logged as well as announced: this is the one error in the
+		// pairing flow nobody is standing in front of, and the page
+		// that asked may be long closed. The far computer's words can
+		// carry credential-shaped text, so both copies are redacted.
+		reason := secret.ScrubText(err.Error())
+		log.Printf("app: attach backend %s: %s", id, reason)
+		outcome.Attached = false
+		outcome.Error = reason
+	} else {
+		a.backends.WakeOwnDevices()
+	}
+	a.emit(attachedbackends.AttachChannel.With(outcome))
+	a.signalRemotePeers()
+	a.emit(eventchan.AgentComputersChangedSignal.Event())
+	return err
 }
 
 // RemoveBackend forgets one machine. The device key survives — it names

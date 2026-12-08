@@ -1,12 +1,8 @@
 package app
 
 import (
-	"context"
-	"io"
 	"log"
-	"net/http"
 	"runtime"
-	"time"
 
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/forgeapi"
@@ -62,27 +58,12 @@ func initWSLUpdaterIn(a *App, currentVersion, markerDir string, failure appupdat
 // call: the updater is configured before Start builds a.git, and a Core
 // without one answers gitops.ErrNoForgeAPI.
 func (a *App) gitlabReleaseClient(host string) appupdate.GitLabClient {
-	return gitlabReleaseClient{app: a, host: host}
-}
-
-type gitlabReleaseClient struct {
-	app  *App
-	host string
-}
-
-func (c gitlabReleaseClient) Stream(ctx context.Context, path string, dst io.Writer, limit int64) error {
-	svc := c.app.gitCore().ForgeAPI()
-	if svc == nil {
-		return gitops.ErrNoForgeAPI
-	}
-	req := forgeapi.Request{Path: path, Header: http.Header{"Accept": {"*/*"}}}
-	// The ctx deadline bounds the call, body included: a launcher download
-	// outlasts the transport's default read timeout.
-	if deadline, ok := ctx.Deadline(); ok {
-		req.Timeout = time.Until(deadline)
-	}
-	_, err := svc.GitLab(c.host).Stream(ctx, req, dst, limit)
-	return err
+	return appupdate.ForgeGitLab(func() (*forgeapi.Service, error) {
+		if svc := a.gitCore().ForgeAPI(); svc != nil {
+			return svc, nil
+		}
+		return nil, gitops.ErrNoForgeAPI
+	})(host)
 }
 
 // ReportUnsuccessfulUpdate records the notice for an update from this

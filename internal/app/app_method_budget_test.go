@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/providerupdate"
+	"agent-overflow/internal/sshsetup"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflowapp"
@@ -75,6 +76,9 @@ var methodServerBounds = map[string]time.Duration{
 	// A check already running for the provider finishes first.
 	"CheckProviderUpdates":   2 * providerupdate.CheckTimeout,
 	"GetProviderUpdateNotes": 2 * providerupdate.NotesTimeout,
+	// The SSH probe, then the release feed lookup for a host with nothing
+	// installed.
+	"ProbeSSHHost": sshsetup.ProbeTimeout + sshsetup.ReleaseCheckTimeout,
 	// A by-tag resolve or another check holds the updater for one check.
 	"CheckForUpdate": 2 * appupdate.UpdaterCheckTimeout,
 	// The spend and the reading after it, then the credential commit.

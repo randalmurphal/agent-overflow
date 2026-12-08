@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { pairViewOnly, resetToLocalPage } from '../../test/helpers/scopes';
 import { stageBackend } from '../../test/helpers/backends';
@@ -171,6 +171,16 @@ describe('systems store', () => {
     applyBackendAttach({ id: 'laptop', attached: true });
     expect(getPendingAttachments()).toEqual([]);
     expect(getToasts().map((toast) => toast.message)).toEqual(['Attached Laptop']);
+  });
+
+  // An SSH setup redeems in the backend: its outcome refreshes the list and
+  // names no raw id in a toast; the dialog says it connected.
+  it('refreshes for a pairing this page did not start without a toast', async () => {
+    const list = setBindingMock('ListBackends', async () => [LAPTOP]);
+    applyBackendAttach({ id: 'laptop', attached: true });
+    await vi.waitFor(() => expect(backendById('laptop')).toBeDefined());
+    expect(list).toHaveBeenCalled();
+    expect(getToasts()).toEqual([]);
   });
 
   it('reports a refused pairing by name and attaches nothing', async () => {

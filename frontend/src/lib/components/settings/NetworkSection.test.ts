@@ -185,6 +185,21 @@ describe('<NetworkSection>', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it('names the local network command when this connection cannot confirm a network change', async () => {
+    setBindingMock('GetNetworkSettings', async () => networkSettings({ token: '' }));
+    const host = render(NetworkSection);
+    await host.findByRole('switch', { name: 'Toggle remote access' });
+    expect(host.queryByTestId('network-console-command')).toBeNull();
+    cleanup();
+
+    await pairFullAccess();
+    const remote = render(NetworkSection);
+    const hint = await remote.findByTestId('network-console-command');
+    expect(hint.textContent).toContain('agent-overflow network tailnet enable');
+    // The settings still load and edit through the grant the device holds.
+    await remote.findByRole('switch', { name: 'Toggle remote access' });
+  });
+
   it('reflects the bind-all preference loaded from the backend', async () => {
     setBindingMock('GetNetworkSettings', async () =>
       networkSettings({ bindAll: true, url: 'http://192.168.1.10:54321/' }),

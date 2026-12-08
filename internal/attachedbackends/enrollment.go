@@ -14,8 +14,9 @@ import (
 // session only if the computer is still wanted (commitEnrollment).
 type enrollment struct {
 	purpose enrollmentPurpose
-	// unpairedOnly is a person's pairing by address, which must not replace
-	// a pairing this computer already holds (admitEnrollment).
+	// unpairedOnly is a pairing that must not replace one this computer
+	// already holds (admitEnrollment): a person's pairing by address, or an
+	// SSH setup's (AddUnpaired).
 	unpairedOnly bool
 	// state is guarded by Manager.mu and changes only through moveEnrollment.
 	state enrollmentState
@@ -85,9 +86,9 @@ var (
 	// or already holds an own-device pairing. Its caller answers it as
 	// not added, with no error.
 	errNotWanted = errors.New("attachedbackends: the introduction is no longer wanted")
-	// errAlreadyConnected refuses a pairing by address with a computer this
+	// ErrAlreadyConnected refuses a pairing by address with a computer this
 	// one already holds a pairing with.
-	errAlreadyConnected = errors.New("this computer is already connected; use its existing connection")
+	ErrAlreadyConnected = errors.New("this computer is already connected; use its existing connection")
 )
 
 // beginEnrollment claims id for one enrollment. While another enrollment for
@@ -222,7 +223,7 @@ func (m *Manager) admitEnrollment(id string, e *enrollment, stored deviceclient.
 		return err
 	}
 	if e.unpairedOnly && loadErr == nil {
-		return errAlreadyConnected
+		return ErrAlreadyConnected
 	}
 	return nil
 }

@@ -57,7 +57,7 @@ func newRemoteWaitFixture(t *testing.T) *remoteWaitFixture {
 	if err = f.receiver.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err = manager.Await(ctx, peer.ID); err != nil {
+	if err = manager.Await(ctx, peer.ID, peer.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if err = f.source.SetAgentComputerEnabled(ctx, peer.ID, true); err != nil {

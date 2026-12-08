@@ -156,3 +156,161 @@ func TestFallbackIsNotAKiller(t *testing.T) {
 		t.Fatal("the RLIMIT fallback implements Killer without owning a kill handle")
 	}
 }
+
+// TestPrepareInsideDelegatedUnit runs only inside a systemd unit started with
+// Delegate=yes, as the installed Linux service is. Run it with:
+//
+//	go test -c -trimpath -o /tmp/containment.test ./internal/harness/containment
+//	systemd-run --user --wait --pipe -p Delegate=yes -p DelegateSubgroup=ao-backend \
+//	  -E AO_CONTAINMENT_DELEGATED=1 /tmp/containment.test \
+//	  -test.run TestPrepareInsideDelegatedUnit -test.v
+func TestPrepareInsideDelegatedUnit(t *testing.T) {
+	if os.Getenv("AO_CONTAINMENT_DELEGATED") != "1" {
+		t.Skip("set AO_CONTAINMENT_DELEGATED=1 inside a Delegate=yes systemd unit")
+	}
+	const limit = 32 << 20
+	group, mode, err := PrepareWithFallback(limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := group.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if mode != "cgroup-v2" {
+		t.Fatalf("enforcement = %q, want cgroup-v2 in a delegated unit", mode)
+	}
+	path := group.(*linuxGroup).path
+	got, err := os.ReadFile(filepath.Join(path, "memory.max"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != fmt.Sprint(limit) {
+		t.Fatalf("memory.max = %q, want %d", got, limit)
+	}
+	// A second launch finds the controller already enabled.
+	second, mode, err := PrepareWithFallback(limit)
+	if err != nil || mode != "cgroup-v2" {
+		t.Fatalf("second launch: %q, %v", mode, err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A child that holds more than the limit is killed by the kernel, not
+	// left to grow: tail -c buffers the last 64 MiB of a pipe in memory.
+	cmd := exec.Command("/bin/sh", "-c", "cat /proc/self/cgroup; head -c 67108864 /dev/zero | tail -c 67108864 >/dev/null")
+	if err := group.Configure(cmd); err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
+	if !strings.Contains(string(out), filepath.Base(path)) {
+		t.Fatalf("child ran outside the group: %s", out)
+	}
+	events, readErr := os.ReadFile(filepath.Join(path, "memory.events"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	t.Logf("child: err=%v out=%q memory.events=%q", err, out, events)
+	if err == nil || !strings.Contains(string(events), "oom_group_kill 1") {
+		t.Fatalf("allocation past memory.max was not OOM-killed: err=%v events=%q", err, events)
+	}
+}
+
+func TestLaunchParentStaysInAnUndelegatedCgroup(t *testing.T) {
+	current := filepath.Join(t.TempDir(), "app.slice", "foo.scope")
+	if err := os.MkdirAll(current, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := launchParent(current)
+	if err != nil || got != current {
+		t.Fatalf("launchParent = %q, %v; want %q", got, err, current)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(current), "cgroup.subtree_control")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("touched the parent of an undelegated cgroup: %v", err)
+	}
+}
+
+func TestLaunchParentEnablesMemoryInTheDelegatedRootOnce(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "agent-overflow.service")
+	leaf := filepath.Join(root, ServiceSubgroup)
+	if err := os.MkdirAll(leaf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	control := filepath.Join(root, "cgroup.subtree_control")
+	if err := os.WriteFile(control, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := launchParent(leaf)
+	if err != nil || got != root {
+		t.Fatalf("launchParent = %q, %v; want %q", got, err, root)
+	}
+	if data, _ := os.ReadFile(control); string(data) != "+memory" {
+		t.Fatalf("subtree_control write = %q, want +memory", data)
+	}
+	// Already enabled (as the kernel reads it back): no second write, which
+	// a delegated root whose controller a sibling launch enabled must allow.
+	if err := os.WriteFile(control, []byte("cpu memory\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := launchParent(leaf); err != nil || got != root {
+		t.Fatalf("repeat launchParent = %q, %v", got, err)
+	}
+	if data, _ := os.ReadFile(control); string(data) != "cpu memory\n" {
+		t.Fatalf("rewrote an enabled controller: %q", data)
+	}
+}
+
+func TestLaunchParentReportsARefusedDelegation(t *testing.T) {
+	leaf := filepath.Join(t.TempDir(), "unit.service", ServiceSubgroup)
+	if err := os.MkdirAll(leaf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// No subtree_control file: not a cgroup the caller can delegate in.
+	if _, err := launchParent(leaf); err == nil || !strings.Contains(err.Error(), "delegate memory below") {
+		t.Fatalf("launchParent error = %v", err)
+	}
+}
+
+func TestPruneSparesAGroupItsLiveCreatorHasNotStartedYet(t *testing.T) {
+	parent := t.TempDir()
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(parent, fmt.Sprintf("agent-overflow-%d-1", os.Getpid()))
+	orphan := filepath.Join(parent, fmt.Sprintf("agent-overflow-%d-2", dead.Process.Pid))
+	for _, dir := range []string{live, orphan} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An empty cgroup is removable with its interface files in it; a plain
+	// directory is not, so the sweep's removal error names each group it
+	// tried to remove.
+	err := pruneOrphanGroups(parent)
+	if err != nil && strings.Contains(err.Error(), filepath.Base(live)) {
+		t.Fatalf("swept a group whose creator is alive: %v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), filepath.Base(orphan)) {
+		t.Fatalf("sweep did not reach the dead creator's group: %v", err)
+	}
+}
+
+// Two launches sweeping one parent: a group the other sweep removed between
+// this one's listing and its read is gone, not a failure that would drop
+// this launch to the fallback.
+func TestPruneToleratesAGroupAnotherSweepRemoved(t *testing.T) {
+	parent := t.TempDir()
+	// No cgroup.procs: the directory listed, then went, as a concurrent
+	// sweep's removal leaves it to this one. PID 0 has no live creator.
+	if err := os.Mkdir(filepath.Join(parent, "agent-overflow-0-gone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneOrphanGroups(parent); err != nil {
+		t.Fatalf("prune = %v", err)
+	}
+}

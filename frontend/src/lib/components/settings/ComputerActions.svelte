@@ -18,7 +18,7 @@
     if (!profile || starting) return;
     starting = true;
     try {
-      await StartSSHComputer({ ...profile, startService: true, lan: false });
+      await StartSSHComputer({ target: profile.target, binary: profile.binary });
       addToast('success', 'Service started. Reconnecting when it is ready.');
     } catch (err) { addErrorToast(errString(err), err); }
     finally { starting = false; }

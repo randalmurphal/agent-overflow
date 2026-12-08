@@ -143,7 +143,7 @@ func (m *Manager) applyCache(tx *computerTx) (installed bool) {
 		m.verdicts[tx.id] = *tx.verdict
 	}
 	if tx.arriving != nil {
-		verdict = errPairingReplaced
+		verdict = ErrPairingReplaced
 		delete(m.verdicts, tx.id)
 		if !m.closed {
 			m.wire(tx.arriving, tx.id)
@@ -382,6 +382,7 @@ func (m *Manager) commitEnrollment(e *enrollment, link deviceclient.Link, redeem
 			Name:               displayName(saved),
 			Endpoint:           link.Endpoint,
 			VerificationNumber: pairing.VerificationNumber,
+			SessionID:          saved.SessionID,
 		}
 		return nil
 	})
@@ -466,6 +467,85 @@ func (m *Manager) Remove(id string) error {
 		m.notifyChanged(SetChange{Action: SetRemoved, ID: id})
 	}
 	return err
+}
+
+// abandonCheck bounds the renewal Abandon asks before it forgets a pairing.
+const abandonCheck = 10 * time.Second
+
+// AbandonOutcome is what Abandon did with a pairing.
+type AbandonOutcome int
+
+const (
+	// AbandonKept: the pairing stays. The far computer confirmed it, still
+	// awaits its owner's confirmation, or did not answer; the pairing's own
+	// wait settles it.
+	AbandonKept AbandonOutcome = iota
+	// AbandonRemoved: the far computer says the pairing is gone, and it was
+	// forgotten here too.
+	AbandonRemoved
+	// AbandonReplaced: a later pairing with the computer replaced it, and
+	// nothing was touched.
+	AbandonReplaced
+)
+
+// Abandon forgets a pairing this computer redeemed and never sent a
+// confirmation for, such as a cancelled SSH setup's, once the far computer
+// says it is gone. It acts on that exact pairing only: a later pairing with
+// the computer (another sessionID) is never touched, and the pairing is
+// forgotten only when one renewal answers that the far computer ended or
+// refused it. Anything else, including a pairing still awaiting its owner's
+// confirmation, is kept, since that owner can still approve it.
+func (m *Manager) Abandon(ctx context.Context, id, sessionID string) (AbandonOutcome, error) {
+	if sessionID == "" {
+		return AbandonKept, errors.New("attachedbackends: abandon names no pairing")
+	}
+	held, err := m.carrier(ctx, id)
+	if errors.Is(err, deviceclient.ErrNoSession) {
+		return AbandonReplaced, nil
+	}
+	if err != nil {
+		return AbandonKept, err
+	}
+	if held.client.Session().SessionID != sessionID {
+		return AbandonReplaced, nil
+	}
+	check, cancel := context.WithTimeout(ctx, abandonCheck)
+	err = held.client.Renew(check)
+	cancel()
+	if !errors.Is(err, deviceclient.ErrSessionEnded) {
+		return AbandonKept, nil
+	}
+	// The renewal's refusal already deleted the stored session; retire the
+	// carrier and announce the removal, unless a later pairing has been
+	// saved meanwhile.
+	removed := false
+	outcome, err := m.transact(id, func(tx *computerTx) error {
+		stored, err := tx.stored()
+		switch {
+		case errors.Is(err, deviceclient.ErrNoSession):
+		case err != nil:
+			return err
+		case stored.SessionID != sessionID:
+			return nil
+		default:
+			if err := tx.removeSession(); err != nil {
+				return err
+			}
+		}
+		if tx.cached() == held {
+			tx.drop(errPairingForgotten)
+		}
+		removed = true
+		return nil
+	})
+	if !outcome.committed || !removed {
+		if err != nil {
+			return AbandonKept, err
+		}
+		return AbandonReplaced, nil
+	}
+	m.notifyChanged(SetChange{Action: SetRemoved, ID: id})
+	return AbandonRemoved, err
 }
 
 // retireOwnProfile forgets one own-device profile the way a tombstone does,

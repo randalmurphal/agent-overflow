@@ -141,12 +141,19 @@ mint a link at all. It logs one line:
 `agent-overflow pair` connects to an already running backend using its private
 local rendezvous. It prints a one-time invitation and asks for the six-digit
 number after redemption. Compare both screens before entering it. `--lan`
-enables LAN access and preserves existing tailnet/TLS settings; omit it when
-the configured tailnet route is already available. This works for the first
+turns on LAN access and changes no other network setting; omit it when the
+configured tailnet route is already available. This works for the first
 or any later device, including over SSH, without opening a desktop window or
 restarting the service. Closing this console cancels an unfinished invitation
 and leaves the backend running. `--json` carries the same ceremony as bounded
 setup records for a desktop SSH client; confirmation remains on stdin.
+
+`agent-overflow network status` reports how other devices reach the running
+backend, and `network tailnet enable|disable` and `network lan enable|disable`
+change one toggle. They use the same local rendezvous, so they work over SSH on
+a host with no browser, where Settings → Network on a plain HTTP page cannot
+complete the step-up it requires. `tailnet enable` waits briefly and prints the
+node's sign-in link. `--json` prints one record without the launch credential.
 
 ## Running it as a service
 
@@ -156,7 +163,7 @@ agent-overflow service start
 agent-overflow service stop
 agent-overflow service update [--binary <path>]
 agent-overflow service uninstall
-agent-overflow service status
+agent-overflow service status [--json]
 ```
 
 `install` writes the unit file and tells the platform's service manager to run
@@ -166,7 +173,7 @@ the backend is its child (see [The supervisor](#the-supervisor)). Installing
 over an older unit rewrites it, so an install that predates the supervisor is
 migrated by running `install` again. Running it again replaces what is installed. `status` reports
 what the manager says, and exits 1 when the backend is not running, so it reads
-in a shell conditional. `uninstall` stops the service and deletes the unit and
+in a shell conditional; `--json` prints it as one record. `uninstall` stops the service and deletes the unit and
 NOTHING else — the config root, the history and the paired devices are all
 still there, and installing again picks them back up.
 
@@ -185,7 +192,7 @@ login/logout limits are described below.
 
 | Platform | What gets installed |
 |---|---|
-| Linux | A systemd USER unit at `$XDG_CONFIG_HOME/systemd/user/agent-overflow.service` (`~/.config/...` by default), starting `<binary> supervise`. `Restart=on-failure`, `WantedBy=default.target`. |
+| Linux | A systemd USER unit at `$XDG_CONFIG_HOME/systemd/user/agent-overflow.service` (`~/.config/...` by default), starting `<binary> supervise`. `Restart=on-failure`, `WantedBy=default.target`, `Delegate=yes` with the backend in the `ao-backend` leaf (`DelegateSubgroup=`) so harness launches below it get a cgroup v2 memory limit. |
 | macOS | A launchd LaunchAgent at `~/Library/LaunchAgents/com.agentoverflow.serve.plist`, `RunAtLoad` with `KeepAlive` on a bad exit. |
 | Windows | Refused, naming the reason: the Windows install is a launcher that already supervises its backend inside WSL. Install the service INSIDE the WSL distribution, from the Linux binary there. |
 
@@ -597,8 +604,13 @@ server; use whichever you already have on a workstation.
 
 It is a single file with nothing beside it. Put it on `PATH`
 (`~/.local/bin/agent-overflow` is the conventional spot) and it is installed.
-`scripts/install.sh` is for the DESKTOP artifacts — it writes a desktop entry
-and an icon, which a server has no use for — so it is not the route here.
+`scripts/install.sh --headless` does that: it downloads the headless artifact,
+verifies it against `SHASUMS256` and installs it to the usual bin directory
+(`--prefix` and `--system` apply) without a desktop entry or icon, removing
+ones a desktop install left for that binary. Without `--headless` a Linux
+install stays the desktop app, so running the installer over SSH on a
+workstation never replaces its window. `--headless` is Linux-only and refuses
+`--wsl`, `--macos` and `--noremote`.
 
 **The in-app updater is not what updates a serve host.** It is wired by the
 desktop boot and by the WSL launcher's backend, and `serve` is neither, so it
@@ -619,18 +631,54 @@ OpenSSH; there is no password storage in AO. If this is the first SSH connection
 to that host, establish it once in a terminal and verify its host key. An
 unknown or changed key is refused, with the SSH error shown in the dialog.
 
-Install AO on the remote computer first. For persistent hosting, run
-`agent-overflow service install`; use `agent-overflow serve` for a manual host.
-The dialog can start an already installed service and optionally enable LAN
-access. If the executable is not on the remote noninteractive PATH, enter its
-absolute path under Startup & network. The backend runs on macOS, Linux or WSL.
+The dialog checks the computer first and changes nothing until you agree: its
+platform, whether the AO executable is installed and can run, whether its
+backend or service runs, how it can be reached, and on Linux whether lingering
+is on. The executable is looked up on the remote PATH, then at
+`~/.local/bin/agent-overflow`, `/opt/homebrew/bin/agent-overflow` and the macOS
+app bundle; another one can be named as a path or `~/path`. The check asks it
+only for `help`, since an older release opens its desktop app for a verb it
+does not know; one too old for setup is named, with how to update it. Every
+remote command runs under `sh -c` with its inputs passed as arguments, never
+evaluated, with agent forwarding and SSH connection sharing off.
 
-The dialog compares both sides of the pairing number before confirmation and
-remembers the SSH alias and executable on this desktop. An offline computer
-then offers Start over SSH, which starts its service using the existing pairing.
-Closing the console does not stop the service. If the whole machine is powered
-off, it must be powered on before SSH can reach it. Phones connect directly to
-paired hosts and do not use the desktop's SSH credentials.
+The review then offers only what that computer needs:
+
+- On Linux x86-64 with nothing installed, install this computer's own release
+  as the headless binary at `~/.local/bin/agent-overflow`. This computer
+  downloads it and checks it against its release feed's `SHASUMS256`, then
+  streams it over SSH; the remote checks the same digest before publishing it
+  and never replaces an existing file. A development build, macOS, WSL and
+  other architectures get install instructions instead.
+- Start a stopped service, or install the service when none is.
+- On Linux with lingering off, `loginctl enable-linger` so the service
+  outlives logout, on unless unticked. When the host refuses it, the dialog
+  names the command to run there and pairing goes on.
+- Join the owner's tailnet (showing the node's sign-in link until it joins, or
+  its error when it cannot start), or pair over the local network, which stays
+  offered for a computer not on that tailnet. A running computer that answers
+  only itself needs one of them; one not running yet is checked once it starts.
+  The invitation names the network chosen, with `pair --network`.
+
+Connecting pairs the two computers as own devices. When the invitation names a
+pinned certificate or an https endpoint, the redemption reaches the computer the
+SSH host key vouched for, so the dialog compares the numbers itself and finishes
+without asking. A cleartext endpoint keeps the person's comparison: the number
+is shown and sent only after they confirm. A setup is reported connected once
+the remote console confirmed the pairing and this computer's connection is
+active. A computer this one is already paired with is reported, never paired
+over. Closing the dialog before confirmation cancels the setup: the remote
+console withdraws its invitation, and this computer forgets the pairing once
+the other computer says it is gone. A later pairing is never touched, and one
+its owner approved meanwhile, or that does not answer, is kept. After
+confirmation the setup finishes on its own, and its outcome is shown when the
+dialog has closed.
+
+The dialog remembers the SSH alias and executable on this desktop. An offline
+computer then offers Start over SSH, which starts its service using the existing
+pairing. Closing the console does not stop the service. If the whole machine is
+powered off, it must be powered on before SSH can reach it. Phones connect
+directly to paired hosts and do not use the desktop's SSH credentials.
 
 Every backend takes an OS-held `backend.lock` before opening its data. A current
 supervisor owns this lock through update snapshots, trial boots and rollback.

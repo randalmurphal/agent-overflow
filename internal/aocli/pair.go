@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/localcontrol"
-	"agent-overflow/internal/network"
 	"agent-overflow/internal/rpcclient"
 )
 
@@ -23,6 +22,20 @@ import (
 func pairingAlreadyAllowed(err error) bool {
 	var refused *rpcclient.Error
 	return errors.As(err, &refused) && refused.Code == "pairing_already_allowed"
+}
+
+// errOlderBackend answers a method the running backend does not have: this
+// binary is newer than the app or service it reached.
+var errOlderBackend = errors.New("the running Agent Overflow is older than this command. Restart it (agent-overflow service stop, then agent-overflow service start, or reopen the app) and try again")
+
+// olderBackend maps the running backend's refusal of a method it lacks to
+// errOlderBackend, and leaves every other error as it was.
+func olderBackend(err error) error {
+	var refused *rpcclient.Error
+	if errors.As(err, &refused) && refused.Code == "method_not_found" {
+		return errOlderBackend
+	}
+	return err
 }
 
 type pairingCaller interface {
@@ -47,8 +60,12 @@ func pairCommand(args []string, root string, stdin io.Reader, stdout, stderr io.
 	configRoot := flags.String("config-root", root, "override the app data root")
 	class := flags.String("class", "browser", "device class")
 	wait := flags.Duration("wait", 0, "wait for backend startup (e.g. 30s)")
+	pairNetwork := flags.String("network", "", "the network the invitation names: lan or tailnet")
 	if code, done := parseServiceFlags(flags, args, pairUsage, stdout, stderr); done {
 		return code
+	}
+	if *pairNetwork != "" && *pairNetwork != "lan" && *pairNetwork != "tailnet" {
+		return operationalError(stderr, errors.New("network must be lan or tailnet"))
 	}
 	if *class != "browser" && *class != "android" && *class != "desktop" {
 		return operationalError(stderr, errors.New("class must be browser, android or desktop"))
@@ -70,7 +87,7 @@ func pairCommand(args []string, root string, stdin io.Reader, stdout, stderr io.
 		return operationalError(stderr, err)
 	}
 	defer client.Close()
-	if err := runPairingConsole(ctx, client, *class, *lan, *machine, stdin, stdout, 500*time.Millisecond); err != nil {
+	if err := runPairingConsole(ctx, client, *class, *lan, *pairNetwork, *machine, stdin, stdout, 500*time.Millisecond); err != nil {
 		return operationalError(stderr, err)
 	}
 	return exitOK
@@ -105,26 +122,29 @@ func connectLocalControl(ctx context.Context, root string, wait time.Duration) (
 	}
 }
 
-func runPairingConsole(ctx context.Context, client pairingCaller, class string, lan, machine bool, stdin io.Reader, stdout io.Writer, poll time.Duration) error {
+// runPairingConsole mints one own-device invitation and settles it. network
+// names the network the invitation's address is on ("lan" or "tailnet"), so
+// a running tailnet cannot take the place of a local network the person
+// chose; empty lets the backend choose.
+func runPairingConsole(ctx context.Context, client pairingCaller, class string, lan bool, network string, machine bool, stdin io.Reader, stdout io.Writer, poll time.Duration) error {
 	call := func(method string, result any, params ...any) error {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		return client.Call(callCtx, method, result, params...)
+		return olderBackend(client.Call(callCtx, method, result, params...))
 	}
 	if lan {
-		var settings network.Settings
-		if err := call("GetNetworkSettings", &settings); err != nil {
+		// The backend patches only the LAN toggle under its own apply lock,
+		// so a settings save made meanwhile is not overwritten.
+		if err := call("SetHostNetworkAccess", nil, "lan", true); err != nil {
 			return err
-		}
-		if !settings.BindAll {
-			settings.BindAll = true
-			if err := call("SetNetworkSettings", nil, settings); err != nil {
-				return err
-			}
 		}
 	}
 	var invite consoleInvite
-	if err := call("MintOwnDevicePairing", &invite, class); err != nil {
+	if network == "" {
+		if err := call("MintOwnDevicePairing", &invite, class); err != nil {
+			return err
+		}
+	} else if err := call("MintOwnDevicePairingOnNetwork", &invite, class, network); err != nil {
 		return err
 	}
 	confirmed := false

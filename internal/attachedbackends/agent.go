@@ -272,7 +272,7 @@ func pairingRefusal(err error) error {
 	switch {
 	case errors.Is(err, errPairingEnded):
 		return errorsx.Public("remote_pairing_expired", "The destination no longer accepts this pairing. Reconnect it in Remote access.", err)
-	case errors.Is(err, errPairingReplaced):
+	case errors.Is(err, ErrPairingReplaced):
 		return errorsx.Public("remote_pairing_replaced", "This computer was paired again while the call was on its way. Retry it.", err)
 	case errors.Is(err, deviceclient.ErrNoSession):
 		return errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Remote access before retrying.", err)

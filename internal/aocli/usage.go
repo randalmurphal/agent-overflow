@@ -35,6 +35,11 @@ const rootUsageHostCommands = `Host commands (run on the machine the backend liv
   service start      Start an installed backend without a window
   service stop       Stop it while keeping the service installed
   pair --lan         Connect a device to the running backend
+  network status     Report how other devices reach the running backend
+  network tailnet enable|disable
+                     Join or leave your tailnet without a browser here
+  network lan enable|disable
+                     Allow or refuse connections from the local network
   service uninstall  Stop it and remove the service
   service status     Report what the service manager says about it
 
@@ -125,11 +130,12 @@ config root, the history and the paired devices are all still there, and
 installing again picks them back up.
 `
 
-const serviceStatusUsage = `Usage: agent-overflow service status
+const serviceStatusUsage = `Usage: agent-overflow service status [--json]
 
 Reports whether the service manager knows about the backend, whether it starts
 on its own, and whether it is up. Exits 1 when it is not running, so it reads
-in a shell conditional.
+in a shell conditional. --json prints one {manager, installed, enabled,
+running} record with the same exit codes.
 `
 
 const threadUsage = `Usage: agent-overflow thread send [--wait 30s] <thread-id> <text>
@@ -143,12 +149,33 @@ in the thread. The app must be running here.
 --wait waits for a starting backend (at most 2m).
 `
 
-const pairUsage = `Usage: agent-overflow pair [--lan] [--class browser|android|desktop] [--json] [--wait 30s]
+const pairUsage = `Usage: agent-overflow pair [--lan] [--network lan|tailnet] [--class browser|android|desktop] [--json] [--wait 30s]
 
 Pair a device with this computer's running app or background service.
 Compare the number on both devices, then enter the six digits here.
 --wait waits for a starting backend (at most 2m).
---lan enables access on the local network. Existing tailnet settings remain.
+--lan enables access on the local network, as "agent-overflow network lan
+enable" does. Other network settings are unchanged.
+--network names the network the invitation's address is on, rather than the
+one the backend prefers.
 --json emits invitation, verification, and paired records for SSH setup;
 confirmation is still required on stdin. No launch credential is printed.
+`
+
+const networkUsage = `Usage: agent-overflow network status [--json] [--wait 30s]
+       agent-overflow network tailnet enable|disable [--json] [--wait 30s]
+       agent-overflow network lan enable|disable [--json] [--wait 30s]
+
+Reads or changes how other devices reach this computer's running app or
+background service. It changes only the toggle it names; the port, domain and
+certificate settings are unchanged. It works from a terminal on this computer,
+including over SSH, where Settings -> Network may need a passkey this
+connection cannot provide.
+
+tailnet enable waits up to 20s for the node to start and prints the sign-in
+link when the tailnet still needs your approval. Open it on any device.
+lan enable listens on the local network in cleartext HTTP; prefer the tailnet
+on a network you do not trust.
+--json prints one status record. No launch credential is printed.
+--wait waits for a starting backend (at most 2m).
 `

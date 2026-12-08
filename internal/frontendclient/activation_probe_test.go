@@ -59,7 +59,7 @@ func TestServeHandsTheActivationProbeToItsComputers(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := s.service.computers.Await(ctx, id); !errors.Is(err, context.DeadlineExceeded) {
+	if err := s.service.computers.Await(ctx, id, "s1"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Await through an outage = %v, want the deadline", err)
 	}
 	if got := renewals.Load(); got < 5 {

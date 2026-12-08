@@ -38,7 +38,7 @@ func TestSetActivationProbePacesAwait(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := manager.Await(ctx, "aaa"); !errors.Is(err, context.DeadlineExceeded) {
+	if err := manager.Await(ctx, "aaa", "s1"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Await through an outage = %v, want the deadline", err)
 	}
 	if got := renewals.Load(); got < 5 {

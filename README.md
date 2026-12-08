@@ -58,7 +58,8 @@ also accepts local artifacts and `--uninstall`; see its
 [options](scripts/install.sh).
 
 A separate `agent-overflow-headless-linux-amd64` artifact runs without GTK or
-WebKit. For a server or a computer used without a desktop window, follow the
+WebKit; `install.sh --headless` installs it. For a server or a computer used
+without a desktop window, follow the
 [headless setup guide](docs/architecture/serve-mode.md).
 
 ## Start a conversation

@@ -375,3 +375,31 @@ func (w *cappedWriter) Write(b []byte) (int, error) {
 	w.remaining -= int64(n)
 	return n, err
 }
+
+// ForgeGitLab is the GitLab release client over the forge API transport
+// service answers at each call, authenticated with the user's glab login
+// for host. Each surface that reads a GitLab release feed (the desktop's
+// updater, an SSH install) builds its client here.
+func ForgeGitLab(service func() (*forgeapi.Service, error)) func(host string) GitLabClient {
+	return func(host string) GitLabClient { return forgeGitLab{service: service, host: host} }
+}
+
+type forgeGitLab struct {
+	service func() (*forgeapi.Service, error)
+	host    string
+}
+
+func (c forgeGitLab) Stream(ctx context.Context, path string, dst io.Writer, limit int64) error {
+	svc, err := c.service()
+	if err != nil {
+		return err
+	}
+	req := forgeapi.Request{Path: path, Header: http.Header{"Accept": {"*/*"}}}
+	// The ctx deadline bounds the call, body included: a download outlasts
+	// the transport's default read timeout.
+	if deadline, ok := ctx.Deadline(); ok {
+		req.Timeout = time.Until(deadline)
+	}
+	_, err = svc.GitLab(c.host).Stream(ctx, req, dst, limit)
+	return err
+}

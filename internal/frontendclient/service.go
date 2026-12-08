@@ -12,9 +12,11 @@ import (
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/externalurl"
+	"agent-overflow/internal/forgeapi"
 	"agent-overflow/internal/highlight"
 	"agent-overflow/internal/highlightapp"
 	"agent-overflow/internal/keybindings"
+	"agent-overflow/internal/secret"
 	"agent-overflow/internal/soundlib"
 	"agent-overflow/internal/sshsetup"
 	"agent-overflow/internal/theme"
@@ -26,19 +28,23 @@ import (
 // Only these methods are registered on the local controller. Their names use
 // the existing App wire IDs; all actual behavior stays in its owning package.
 type service struct {
-	ctx                context.Context
-	cancel             context.CancelFunc
-	cfg                Config
-	computers          *attachedbackends.Manager
-	bus                *transport.EventBus
-	theme              *theme.Service
-	workingSprite      *workingsprite.Service
-	sound              *soundlib.Service
-	keys               *keybindings.Service
-	highlight          *highlightapp.Service
-	updater            *appupdate.Service
-	errors             *uitrace.Tracer
-	ssh                *sshsetup.Manager
+	ctx           context.Context
+	cancel        context.CancelFunc
+	cfg           Config
+	computers     *attachedbackends.Manager
+	bus           *transport.EventBus
+	theme         *theme.Service
+	workingSprite *workingsprite.Service
+	sound         *soundlib.Service
+	keys          *keybindings.Service
+	highlight     *highlightapp.Service
+	updater       *appupdate.Service
+	errors        *uitrace.Tracer
+	ssh           *sshsetup.Manager
+	// forge is the forge API transport the SSH install's GitLab release
+	// feed reads through, as the desktop's does. Nothing dials until a
+	// request; close ends it.
+	forge              *forgeapi.Service
 	nameWatch          *assetwatch.DeviceNameWatcher
 	themeWatch         *assetwatch.ThemeWatcher
 	workingSpriteWatch *assetwatch.WorkingSpriteWatcher
@@ -49,7 +55,9 @@ type service struct {
 }
 
 func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, computers *attachedbackends.Manager, bus *transport.EventBus) (*service, error) {
-	s := &service{ctx: ctx, cancel: cancel, cfg: cfg, computers: computers, bus: bus, ssh: sshsetup.New(sshsetup.OSRunner{})}
+	s := &service{ctx: ctx, cancel: cancel, cfg: cfg, computers: computers, bus: bus}
+	gitlab := appupdate.ForgeGitLab(func() (*forgeapi.Service, error) { return s.forge, nil })
+	s.ssh = sshsetup.New(ctx, sshsetup.Deps{Runner: sshsetup.OSRunner{}, Attacher: sshAttacher{s}, Release: sshsetup.NewRelease(cfg.Version, gitlab)})
 	s.highlight = highlightapp.New(highlightapp.Config{IsShuttingDown: func() bool { return ctx.Err() != nil }})
 	s.updater = appupdate.New(cfg.Version, appupdate.Deps{
 		Context:        func() context.Context { return ctx },
@@ -113,6 +121,9 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	if cfg.ConfigureUpdater != nil {
 		cfg.ConfigureUpdater(s.updater)
 	}
+	if s.forge, err = forgeapi.New(forgeapi.Options{Version: cfg.Version, TokenSource: forgeapi.CLITokenSource{Run: forgeapi.ExecProcess}}); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -137,6 +148,7 @@ func (s *service) close() {
 	s.jobs.Wait()
 	s.computers.WaitOwnDevices()
 	s.computers.Close()
+	s.forge.Close()
 	for _, entry := range []struct {
 		name string
 		fn   func() error
@@ -172,17 +184,56 @@ func (s *service) AddBackend(link string) (attachedbackends.Attachment, error) {
 		return attachment, errors.New("This frontend is closing.")
 	}
 	s.jobs.Go(func() {
-		err := s.computers.Await(s.ctx, attachment.ID)
-		outcome := attachedbackends.AttachOutcome{ID: attachment.ID, Attached: err == nil}
-		if err != nil {
-			outcome.Error = err.Error()
-		}
-		if outcome.Attached {
-			s.computers.WakeOwnDevices()
-		}
-		s.emit(attachedbackends.AttachChannel.With(outcome))
+		// The outcome is announced on backend:attach.
+		_ = s.settleAttachment(s.ctx, attachment)
 	})
 	return attachment, nil
+}
+
+// settleAttachment waits for one confirmation and announces how it ended.
+func (s *service) settleAttachment(ctx context.Context, attachment attachedbackends.Attachment) error {
+	err := s.computers.Await(ctx, attachment.ID, attachment.SessionID)
+	if errors.Is(err, attachedbackends.ErrPairingReplaced) {
+		// A later pairing's own wait announces how it ends.
+		return err
+	}
+	outcome := attachedbackends.AttachOutcome{ID: attachment.ID, Attached: err == nil}
+	if err != nil {
+		// The far computer's words can carry credential-shaped text.
+		outcome.Error = secret.ScrubText(err.Error())
+	} else {
+		s.computers.WakeOwnDevices()
+	}
+	s.emit(attachedbackends.AttachChannel.With(outcome))
+	return err
+}
+
+// sshAttacher is the SSH setup's pairing owner on this frontend: the same
+// profiles, wait and events as AddBackend.
+type sshAttacher struct{ s *service }
+
+func (a sshAttacher) Attach(ctx context.Context, invitation string) (sshsetup.Attachment, error) {
+	attachment, err := a.s.computers.AddUnpaired(ctx, invitation)
+	if errors.Is(err, attachedbackends.ErrAlreadyConnected) {
+		return sshsetup.Attachment{}, sshsetup.ErrAlreadyConnected
+	}
+	if err != nil {
+		return sshsetup.Attachment{}, err
+	}
+	return sshsetup.Attachment{ID: attachment.ID, Name: attachment.Name, VerificationNumber: attachment.VerificationNumber, SessionID: attachment.SessionID}, nil
+}
+func (a sshAttacher) Await(ctx context.Context, attachment sshsetup.Attachment) error {
+	return a.s.settleAttachment(ctx, attachedbackends.Attachment{ID: attachment.ID, Name: attachment.Name, SessionID: attachment.SessionID})
+}
+func (a sshAttacher) Abandon(ctx context.Context, attachment sshsetup.Attachment) (sshsetup.Abandoned, error) {
+	outcome, err := a.s.computers.Abandon(ctx, attachment.ID, attachment.SessionID)
+	switch outcome {
+	case attachedbackends.AbandonRemoved:
+		return sshsetup.AbandonRemoved, err
+	case attachedbackends.AbandonReplaced:
+		return sshsetup.AbandonReplaced, err
+	}
+	return sshsetup.AbandonKept, err
 }
 
 func (s *service) RepairBackendAddress(ctx context.Context, id, endpoint string) (string, error) {
@@ -194,19 +245,21 @@ func (s *service) RepairBackendAddress(ctx context.Context, id, endpoint string)
 // requests to abandon. The signature matches so one wire shape serves both.
 func (s *service) RemoveBackend(id string, _ bool) error   { return s.computers.Remove(id) }
 func (s *service) RenameBackend(id, nickname string) error { return s.computers.Rename(id, nickname) }
-func (s *service) StartSSHConnection(request sshsetup.Request) (sshsetup.Status, error) {
-	return s.ssh.Begin(s.ctx, request)
+func (s *service) ProbeSSHHost(ctx context.Context, request sshsetup.Request) (sshsetup.Probe, error) {
+	return s.ssh.Probe(ctx, request)
 }
-func (s *service) GetSSHConnection(id string) (sshsetup.Status, error) { return s.ssh.Get(id) }
-func (s *service) ConfirmSSHConnection(ctx context.Context, id, number string) error {
-	return s.ssh.Confirm(ctx, id, number)
+func (s *service) StartSSHConnection(_ context.Context, request sshsetup.Request) (sshsetup.Status, error) {
+	return s.ssh.Begin(request)
 }
-func (s *service) CancelSSHConnection(id string) error { s.ssh.Cancel(id); return nil }
+func (s *service) GetSSHConnection(_ context.Context, id string) (sshsetup.Status, error) {
+	return s.ssh.Get(id)
+}
+func (s *service) ConfirmSSHConnection(_ context.Context, id string) error { return s.ssh.Confirm(id) }
+func (s *service) CancelSSHConnection(_ context.Context, id string) error {
+	s.ssh.Cancel(id)
+	return nil
+}
 func (s *service) StartSSHComputer(ctx context.Context, request sshsetup.Request) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
 	return s.ssh.Start(ctx, request)
 }
 

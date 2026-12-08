@@ -3046,6 +3046,70 @@ export const HighlightResult = highlightapp$0.Result;
 export type HighlightResult = highlightapp$0.Result;
 
 /**
+ * HostNetworkStatus is what the local `agent-overflow network` console and an
+ * SSH setup read: how another device reaches this computer. It is built for
+ * that purpose rather than serialized from network.Settings, so no launch
+ * credential, certificate path or DNS hook can ride it.
+ */
+export class HostNetworkStatus {
+    /**
+     * Route names the best address another device can use: "tailnet",
+     * "https" (a canonical domain with a browser-valid certificate),
+     * "lan", or "local" when the backend answers this computer only.
+     */
+    "route": string;
+
+    /**
+     * URL is that address, credential-free; empty for "local".
+     */
+    "url"?: string;
+
+    /**
+     * HTTPS reports whether URL is https.
+     */
+    "https": boolean;
+    "lan": boolean;
+    "lanUrl"?: string;
+    "lanError"?: string;
+    "tailnet": boolean;
+    "tailnetState"?: string;
+    "tailnetUrl"?: string;
+
+    /**
+     * SignInURL is the node's temporary Tailscale sign-in link while it waits
+     * for the owner to approve it.
+     */
+    "signInUrl"?: string;
+    "tailnetError"?: string;
+
+    /** Creates a new HostNetworkStatus instance. */
+    constructor($$source: Partial<HostNetworkStatus> = {}) {
+        if (!("route" in $$source)) {
+            this["route"] = "";
+        }
+        if (!("https" in $$source)) {
+            this["https"] = false;
+        }
+        if (!("lan" in $$source)) {
+            this["lan"] = false;
+        }
+        if (!("tailnet" in $$source)) {
+            this["tailnet"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HostNetworkStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HostNetworkStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HostNetworkStatus($$parsedSource as Partial<HostNetworkStatus>);
+    }
+}
+
+/**
  * ImportOrigin says where a session came from before the provider that now
  * holds it. Display only — nothing in the import path branches on it.
  */
