@@ -1,10 +1,10 @@
 // A browser can refuse web storage outright (disabled, blocked site data, a
-// sandboxed frame), and then every call throws, even reading the global.
-// Production code reaches `localStorage` or `sessionStorage` only inside a
-// `try` block or an `ignoreThrow` callback, or through the guarded
-// accessors in `stores/appStorage.ts` (`readLocalValue`, `removeLocalValue`,
-// `localKeysWithPrefix`). The sites below throw on purpose: their state must
-// fail closed, so a refusal stops the operation that needed it.
+// sandboxed frame), and then every call throws, even reading the global,
+// `typeof localStorage` included. Production code reaches `localStorage` or
+// `sessionStorage` only inside a `try` block or an `ignoreThrow` callback,
+// or through the guarded accessors in `utils/webStorage.ts`. The sites
+// below throw on purpose: their state must fail closed, so a refusal stops
+// the operation that needed it.
 
 import ts from 'typescript';
 import { parse } from 'svelte/compiler';
@@ -25,7 +25,7 @@ function storageAccess(node: ts.Node): boolean {
     if (!STORAGE.has(node.text)) return false;
     const parent = node.parent;
     if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
-    if (ts.isTypeOfExpression(parent) || ts.isTypeReferenceNode(parent)) return false;
+    if (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent)) return false;
     return !((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name === node);
   }
   return ts.isPropertyAccessExpression(node) && STORAGE.has(node.name.text)
@@ -86,6 +86,8 @@ describe('unguarded storage detection', () => {
     ['a.ts', 'function f() { try { g(); } catch { localStorage.removeItem("k"); } }'],
     ['a.ts', 'run(() => localStorage.clear());'],
     ['a.ts', 'const adapter = { store: localStorage };'],
+    ['a.ts', 'if (typeof localStorage === "undefined") skip();'],
+    ['a.ts', 'if (typeof window.sessionStorage !== "object") skip();'],
     ['a.svelte', '<script lang="ts">\n  localStorage.getItem("k");\n</script>'],
   ])('flags %s: %s', (file, source) => {
     expect(unguardedStorage(file, source)).toHaveLength(1);
@@ -95,9 +97,10 @@ describe('unguarded storage detection', () => {
     ['a.ts', 'try { localStorage.getItem("k"); } catch { fallback(); }'],
     ['a.ts', 'try { run(() => sessionStorage.getItem("k")); } catch { fallback(); }'],
     ['a.ts', 'ignoreThrow(() => localStorage.setItem("k", "v"), "best-effort");'],
-    ['a.ts', 'if (typeof localStorage === "undefined") skip();'],
+    ['a.ts', 'try { if (typeof localStorage === "undefined") skip(); } catch { fallback(); }'],
     ['a.ts', 'const s: { localStorage: Storage } = { localStorage: store };'],
-    ['a.ts', 'readLocalValue("localStorage");'],
+    ['a.ts', 'let s: typeof localStorage | null = null;'],
+    ['a.ts', 'readStorageValue("localStorage");'],
   ])('permits %s: %s', (file, source) => {
     expect(unguardedStorage(file, source)).toEqual([]);
   });
@@ -127,8 +130,8 @@ describe('raw storage', () => {
       offenders,
       FAILS_CLOSED,
       'Web storage throws when the browser refuses it.',
-      'Read best-effort keys through readLocalValue / removeLocalValue / localKeysWithPrefix (stores/appStorage.ts), '
-        + 'write inside try with a reported failure, or drop a best-effort write with ignoreThrow.',
+      'Use the guarded accessors in utils/webStorage.ts for best-effort keys, '
+        + 'or saveReported (stores/frontendStorage.ts) for a write whose failure the person must see.',
     );
   });
 });

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { refuseStorage } from '../../test/helpers/refusedStorage';
 import {
   clearCachedDeviceIdForTest,
   getConnectionId,
@@ -37,6 +38,19 @@ describe('clientIdentity', () => {
     reresolveDeviceIdForTest();
     expect(getDeviceId()).not.toBe('nope!bad id');
     expect(getDeviceId()).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+  });
+
+  // A browser that refuses storage throws on any read of the global, so
+  // resolution (which runs at module load) must not reach it unguarded.
+  it('mints a device id when the browser refuses storage', () => {
+    const restore = refuseStorage('localStorage');
+    try {
+      expect(isValidClientId(reresolveDeviceIdForTest())).toBe(true);
+      clearCachedDeviceIdForTest();
+    } finally {
+      restore();
+    }
+    expect(isValidClientId(getDeviceId())).toBe(true);
   });
 
   // The connection id is minted per page load and never persisted: two tabs

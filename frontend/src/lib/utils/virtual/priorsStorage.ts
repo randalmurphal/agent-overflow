@@ -40,7 +40,7 @@ import {
   setSizePriorsStorageAdapter,
 } from './priors';
 import { documentHidden } from '../pageVisibility';
-import { localKeysWithPrefix, localStorageAvailable, readLocalValue, removeLocalValue } from '../../stores/appStorage';
+import { readStorageValue, removeStorageValue, storageAvailable, storageKeysWithPrefix } from '../webStorage';
 
 const PREFIX = 'agent-overflow.sizePriors.';
 const VERSION_PREFIX = `${PREFIX}v3.`;
@@ -91,8 +91,7 @@ let warnedQuota = false;
 function ensureIndexLoaded(): void {
   if (indexLoaded) return;
   indexLoaded = true;
-  if (!localStorageAvailable()) return;
-  const raw = readLocalValue(INDEX_KEY);
+  const raw = readStorageValue(INDEX_KEY);
   if (!raw) return;
   let parsed: unknown;
   try {
@@ -109,7 +108,7 @@ function ensureIndexLoaded(): void {
 }
 
 function warnAndDrop(key: string): void {
-  removeLocalValue(key);
+  removeStorageValue(key);
   console.warn(`priorsStorage: malformed entry at "${key}", dropping`);
 }
 
@@ -196,7 +195,7 @@ function writeItem(key: string, serialize: () => string): boolean {
     const oldest = indexOrder.shift();
     if (oldest === undefined) break;
     indexDirty = true;
-    removeLocalValue(entryKey(oldest));
+    removeStorageValue(entryKey(oldest));
   }
   if (!warnedQuota) {
     warnedQuota = true;
@@ -212,7 +211,7 @@ function writeItem(key: string, serialize: () => string): boolean {
 function flush(): void {
   flushTimer = undefined;
   flushDeadlineAt = 0;
-  if (disabled || !localStorageAvailable()) {
+  if (disabled || !storageAvailable()) {
     pendingEntries.clear();
     indexDirty = false;
     return;
@@ -253,7 +252,7 @@ function flush(): void {
   while (indexOrder.length > MAX_STORED_THREADS) {
     const oldest = indexOrder.shift();
     if (oldest === undefined) break;
-    removeLocalValue(entryKey(oldest));
+    removeStorageValue(entryKey(oldest));
     indexDirty = true;
   }
 
@@ -323,10 +322,9 @@ function validateStoredEntry(parsed: unknown): SizePriorsEntry | undefined {
 }
 
 function load(threadId: string): SizePriorsEntry | undefined {
-  if (!localStorageAvailable()) return undefined;
   ensureIndexLoaded();
   const key = entryKey(threadId);
-  const raw = readLocalValue(key);
+  const raw = readStorageValue(key);
   if (!raw) return undefined;
 
   let parsed: unknown;
@@ -351,7 +349,7 @@ function load(threadId: string): SizePriorsEntry | undefined {
 }
 
 function persist(threadId: string, entry: SizePriorsEntry): void {
-  if (disabled || !localStorageAvailable()) return;
+  if (disabled || !storageAvailable()) return;
   ensureIndexLoaded();
   pendingEntries.set(threadId, entry);
   bumpRecency(threadId);
@@ -360,9 +358,8 @@ function persist(threadId: string, entry: SizePriorsEntry): void {
 
 function remove(threadId: string): void {
   pendingEntries.delete(threadId);
-  if (!localStorageAvailable()) return;
   ensureIndexLoaded();
-  removeLocalValue(entryKey(threadId));
+  removeStorageValue(entryKey(threadId));
   const i = indexOrder.indexOf(threadId);
   if (i !== -1) {
     indexOrder.splice(i, 1);
@@ -372,8 +369,8 @@ function remove(threadId: string): void {
 }
 
 function sweepStaleVersions(): void {
-  for (const key of localKeysWithPrefix(PREFIX)) {
-    if (!key.startsWith(VERSION_PREFIX)) removeLocalValue(key);
+  for (const key of storageKeysWithPrefix(PREFIX)) {
+    if (!key.startsWith(VERSION_PREFIX)) removeStorageValue(key);
   }
 }
 
@@ -393,7 +390,7 @@ const adapter: SizePriorsStorageAdapter = { load, persist, remove };
 export function installSizePriorsPersistence(): void {
   sweepStaleVersions();
   setSizePriorsStorageAdapter(adapter);
-  if (!localStorageAvailable()) return;
+  if (!storageAvailable()) return;
   window.addEventListener('pagehide', flushNow);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 }
@@ -412,5 +409,5 @@ export function __resetSizePriorsStorageForTest(): void {
   indexDirty = false;
   disabled = false;
   warnedQuota = false;
-  for (const key of localKeysWithPrefix(VERSION_PREFIX)) removeLocalValue(key);
+  for (const key of storageKeysWithPrefix(VERSION_PREFIX)) removeStorageValue(key);
 }

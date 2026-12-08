@@ -31,7 +31,7 @@
 
 import type { ProjectSortMode } from '../types/settings';
 import { THREAD_PREVIEW_LIMIT } from '../utils/sidebarThreadLimits';
-import { ignoreThrow } from '../utils/ignoreFailure';
+import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
 import {
   appStorageAdoptLegacyKey,
   appStorageDelete,
@@ -129,16 +129,8 @@ function writeStringSet(key: string, set: ReadonlySet<string>): void {
 }
 
 function readProjectSortMode(): ProjectSortMode {
-  if (typeof localStorage === 'undefined') return DEFAULT_PROJECT_SORT_MODE;
-  try {
-    const raw = localStorage.getItem(SORT_MODE_KEY);
-    if (raw && PROJECT_SORT_MODES.has(raw)) {
-      return raw as ProjectSortMode;
-    }
-    return DEFAULT_PROJECT_SORT_MODE;
-  } catch {
-    return DEFAULT_PROJECT_SORT_MODE;
-  }
+  const raw = readStorageValue(SORT_MODE_KEY);
+  return raw && PROJECT_SORT_MODES.has(raw) ? raw as ProjectSortMode : DEFAULT_PROJECT_SORT_MODE;
 }
 
 function parseListLimits(raw: string): Record<string, number> | null {
@@ -306,22 +298,16 @@ export function listLimitRecord(storageKey: string, legacyKey?: string): ListLim
 }
 
 function writeProjectSortMode(mode: ProjectSortMode): void {
-  if (typeof localStorage === 'undefined') return;
-  ignoreThrow(() => localStorage.setItem(SORT_MODE_KEY, mode), 'best-effort');
+  writeStorageValue(SORT_MODE_KEY, mode);
 }
 
-function removeLocalStorageKey(key: string): void {
-  if (typeof localStorage === 'undefined') return;
-  ignoreThrow(() => localStorage.removeItem(key), 'best-effort');
-}
-
-removeLocalStorageKey(LEGACY_COLLAPSED_STORAGE_KEY);
-removeLocalStorageKey(LEGACY_EXPANDED_STORAGE_KEY);
+removeStorageValue(LEGACY_COLLAPSED_STORAGE_KEY);
+removeStorageValue(LEGACY_EXPANDED_STORAGE_KEY);
 const collapsedGroups = keySetRecord(COLLAPSED_GROUPS_KEY);
 const collapsedSections = keySetRecord(COLLAPSED_SECTIONS_KEY);
 // Dropped rather than adopted: the pre-inversion key listed the thread lists
 // the user had EXPANDED, and the inverse of that needs every list there is.
-removeLocalStorageKey(LEGACY_EXPANDED_THREAD_LISTS_KEY);
+removeStorageValue(LEGACY_EXPANDED_THREAD_LISTS_KEY);
 // How many rows a group's members and the Assistants section's rows show,
 // by group id and by ASSISTANTS_LIST_KEY.
 const threadListLimits = listLimitRecord(
@@ -476,9 +462,9 @@ export function resetSidebarForTest(): void {
   collapsedSections.resetForTest();
   threadListLimits.resetForTest();
   projectSortMode = DEFAULT_PROJECT_SORT_MODE;
-  removeLocalStorageKey(SORT_MODE_KEY);
-  removeLocalStorageKey(LEGACY_COLLAPSED_STORAGE_KEY);
-  removeLocalStorageKey(LEGACY_EXPANDED_STORAGE_KEY);
-  removeLocalStorageKey(LEGACY_EXPANDED_THREAD_LISTS_KEY);
-  removeLocalStorageKey(LEGACY_THREAD_LIST_LIMITS_KEY);
+  removeStorageValue(SORT_MODE_KEY);
+  removeStorageValue(LEGACY_COLLAPSED_STORAGE_KEY);
+  removeStorageValue(LEGACY_EXPANDED_STORAGE_KEY);
+  removeStorageValue(LEGACY_EXPANDED_THREAD_LISTS_KEY);
+  removeStorageValue(LEGACY_THREAD_LIST_LIMITS_KEY);
 }
