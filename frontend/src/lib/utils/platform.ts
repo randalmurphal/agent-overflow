@@ -11,3 +11,8 @@
 export function isMacPlatform(): boolean {
   return typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
 }
+
+/** The glyph for the `mod` key of a chord: Command on Apple platforms, Control elsewhere. */
+export function modKeySymbol(): string {
+  return isMacPlatform() ? '⌘' : '⌃';
+}
