@@ -80,11 +80,15 @@
     kind,
     nextPhaseId,
     softStop,
-    resolved: disposition !== null,
+    disposed: disposition !== null,
     checkout: workflowHasCheckout(item, detail, disposition),
     cleanupFailed: disposition?.cleanupFailed === true,
   }));
   let receipt = $derived(getWorkflowReceipt(item.id));
+  // A session receipt replaces the row, but a merge or PR from this row can
+  // leave the tree's worktrees on disk (`cleanup: manual`), and removing them
+  // is the one action left: it stays beside the receipt.
+  let receiptRow = $derived(receipt ? row.filter((action) => action.id === 'cleanup') : []);
   let armed = $derived(getWorkflowArmedAction());
   let latestThreadId = $derived([...(detail.phases ?? [])].reverse().find((phase) => phase.threadId)?.threadId ?? '');
   // Work placed on another computer has its thread there, so its phase thread
@@ -244,10 +248,24 @@
   };
 </script>
 
+{#snippet actionButton(action: WorkflowActionButton)}
+  <button
+    class={['rounded-md px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50', variantClass[action.variant]].join(' ')}
+    onclick={() => run(action)}
+    disabled={ungranted || busy || !!unavailable[action.id]}
+    title={unavailable[action.id] || ungrantedTitle}
+    data-testid="workflow-action"
+    data-action-id={action.id}
+  >{label(action)}{#if action.key}<kbd class="ml-1.5 opacity-60">{action.key}</kbd>{/if}</button>
+{/snippet}
+
 <footer class="sticky bottom-0 border-t border-border-subtle bg-surface-1" data-testid="workflow-action-row">
   {#if receipt}
     <div class="flex items-center gap-3 bg-success/10 px-4 py-3 text-sm text-success" data-testid="workflow-resolved-receipt">
       <span class="min-w-0 flex-1">✓ {receipt.message}</span>
+      {#each receiptRow as action (action.id)}
+        {@render actionButton(action)}
+      {/each}
       <button
         class="rounded-md border border-success/30 px-2 py-1 text-xs"
         onclick={() => { popWorkflowsOverlay(); }}
@@ -305,14 +323,7 @@
 
     <div class="flex flex-wrap items-center gap-2 px-4 py-3">
       {#each row as action (action.id)}
-        <button
-          class={['rounded-md px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50', variantClass[action.variant]].join(' ')}
-          onclick={() => run(action)}
-          disabled={ungranted || busy || !!unavailable[action.id]}
-          title={unavailable[action.id] || ungrantedTitle}
-          data-testid="workflow-action"
-          data-action-id={action.id}
-        >{label(action)}{#if action.key}<kbd class="ml-1.5 opacity-60">{action.key}</kbd>{/if}</button>
+        {@render actionButton(action)}
       {/each}
     </div>
     {#each unavailableNotes as note (note)}

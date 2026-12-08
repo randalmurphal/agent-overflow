@@ -141,16 +141,16 @@ describe('workflowActionRow', () => {
     ['cancelled', false, false, ['back']],
     // An undisposed cancelled run keeps its discard beside the cleanup.
     ['cancelled', true, true, ['discard', 'cleanup', 'back']],
-  ] as const)('a %s run with checkout=%s and no-receipt=%s offers %j', (kind, checkout, unresolved, expected) => {
-    const row = workflowActionRow({ kind, resolved: !unresolved, checkout });
+  ] as const)('a %s run with checkout=%s and no-receipt=%s offers %j', (kind, checkout, undisposed, expected) => {
+    const row = workflowActionRow({ kind, disposed: !undisposed, checkout });
     expect(row.map((action) => action.id)).toEqual([...expected]);
   });
 
   it('arms the cleanup, binds it to no key, and says retry after a failed one', () => {
-    const fresh = workflowActionRow({ kind: 'done', resolved: true, checkout: true })[0];
+    const fresh = workflowActionRow({ kind: 'done', disposed: true, checkout: true })[0];
     expect(fresh).toMatchObject({ id: 'cleanup', label: 'Remove worktree', arms: true });
     expect(fresh.key).toBeUndefined();
-    const retry = workflowActionRow({ kind: 'done', resolved: true, checkout: true, cleanupFailed: true })[0];
+    const retry = workflowActionRow({ kind: 'done', disposed: true, checkout: true, cleanupFailed: true })[0];
     expect(retry).toMatchObject({ id: 'cleanup', label: 'Retry cleanup', arms: true });
   });
 
@@ -165,17 +165,15 @@ describe('workflowActionRow', () => {
 });
 
 describe('workflowHasCheckout', () => {
-  const none = { units: [] };
-  it('sees the run worktree, a unit worktree, or a checkout an earlier cleanup kept', () => {
-    expect(workflowHasCheckout({ worktreePath: '/wt/run' }, none, null)).toBe(true);
-    expect(workflowHasCheckout({ worktreePath: '' }, { units: [{ worktreePath: '/wt/unit' } as WorkItemUnit] }, null)).toBe(true);
-    expect(workflowHasCheckout({ worktreePath: '' }, none, { cleanupFailed: true })).toBe(true);
-    expect(workflowHasCheckout({ worktreePath: '' }, none, { cleanupFailed: undefined })).toBe(false);
+  it("sees a checkout anywhere in the root's tree, or one an earlier cleanup kept", () => {
+    expect(workflowHasCheckout({}, { treeCheckout: true }, null)).toBe(true);
+    expect(workflowHasCheckout({}, { treeCheckout: false }, { cleanupFailed: true })).toBe(true);
+    expect(workflowHasCheckout({}, { treeCheckout: false }, { cleanupFailed: undefined })).toBe(false);
   });
 
   // A called run's checkouts are cleaned with its root's tree.
   it('never offers a called run a cleanup of its own', () => {
-    expect(workflowHasCheckout({ parentItemId: 'root', worktreePath: '/wt/run' }, none, null)).toBe(false);
+    expect(workflowHasCheckout({ parentItemId: 'root' }, { treeCheckout: true }, null)).toBe(false);
   });
 });
 

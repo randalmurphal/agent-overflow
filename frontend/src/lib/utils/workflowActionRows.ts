@@ -217,7 +217,7 @@ export interface WorkflowActionRowInput {
    * The run carries a disposition receipt, so merge, PR and discard are spent:
    * the backend refuses each of them on a run that has one.
    */
-  resolved?: boolean;
+  disposed?: boolean;
   /** A worktree of the run may still be on disk (`workflowHasCheckout`). */
   checkout?: boolean;
   /** An earlier cleanup left a checkout behind; the action retries it. */
@@ -225,19 +225,18 @@ export interface WorkflowActionRowInput {
 }
 
 /**
- * Whether a ROOT run may still hold a worktree on disk: its own, a fan-out
- * unit's, or one an earlier cleanup kept. A called run's checkouts belong to
- * the root's cleanup, so a called run never offers one.
+ * Whether a ROOT run's tree may still hold a worktree on disk: its own, a
+ * fan-out unit's, a called run's at any depth (`treeCheckout`), or one an
+ * earlier cleanup kept. A called run's checkouts belong to the root's cleanup,
+ * so a called run never offers one.
  */
 export function workflowHasCheckout(
-  item: Pick<WorkItem, 'parentItemId' | 'worktreePath'>,
-  detail: Pick<WorkflowItemDetail, 'units'>,
+  item: Pick<WorkItem, 'parentItemId'>,
+  detail: Pick<WorkflowItemDetail, 'treeCheckout'>,
   disposition: Pick<WorkflowDispositionReceipt, 'cleanupFailed'> | null,
 ): boolean {
   if (item.parentItemId) return false;
-  return Boolean(item.worktreePath)
-    || (detail.units ?? []).some((unit) => Boolean(unit.worktreePath))
-    || disposition?.cleanupFailed === true;
+  return detail.treeCheckout === true || disposition?.cleanupFailed === true;
 }
 
 /**
@@ -267,7 +266,7 @@ export function workflowActionRow(input: WorkflowActionRowInput): WorkflowAction
       return [];
     case 'failed':
       // A discarded failed run has nothing left to rerun or discard.
-      if (input.resolved) return [...cleanupAction(input), { id: 'back', label: 'Back', variant: 'ghost' }];
+      if (input.disposed) return [...cleanupAction(input), { id: 'back', label: 'Back', variant: 'ghost' }];
       return [
         { id: 'rerun', label: 'Rerun with guidance', key: 'a', variant: 'primary' },
         { id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' },
@@ -317,7 +316,7 @@ export function workflowActionRow(input: WorkflowActionRowInput): WorkflowAction
         { id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' },
       ];
     case 'done':
-      if (input.resolved) return [...cleanupAction(input), { id: 'back', label: 'Back', variant: 'ghost' }];
+      if (input.disposed) return [...cleanupAction(input), { id: 'back', label: 'Back', variant: 'ghost' }];
       return [
         { id: 'merge', label: 'Merge to base', key: 'a', variant: 'primary' },
         { id: 'create-pr', label: 'Create PR', variant: 'secondary' },
@@ -349,7 +348,7 @@ export function workflowActionRow(input: WorkflowActionRowInput): WorkflowAction
     }
     case 'cancelled':
       return [
-        ...(input.resolved ? [] : [{ id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' } as const]),
+        ...(input.disposed ? [] : [{ id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' } as const]),
         ...cleanupAction(input),
         { id: 'back', label: 'Back', variant: 'ghost' },
       ];

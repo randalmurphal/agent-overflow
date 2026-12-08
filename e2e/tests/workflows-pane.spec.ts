@@ -698,7 +698,7 @@ test('discard previews exactly what it would destroy before it destroys it', asy
   await expect(page.getByTestId('workflow-all-clear-summary')).toContainText('1 discarded');
 });
 
-test('a disposed run offers only its worktree cleanup, and the cleanup keeps the branch', async ({
+test('a run merged from its footer keeps its worktree cleanup beside the receipt', async ({
   harness,
   page,
 }) => {
@@ -711,27 +711,28 @@ test('a disposed run offers only its worktree cleanup, and the cleanup keeps the
   );
   const item = await startWorkflow(harness, project.projectId, 'cleanup-flow', 'Landed run');
   await waitForWorkflowState(harness, item.id, 'done');
-  // `cleanup: manual`: the merge lands the branch and leaves the worktree.
-  await harness.rpc('WorkflowMergeItem', item.id);
-  const merged = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
-  const worktreePath = merged.item.worktreePath ?? '';
-  const branch = merged.item.branch ?? '';
+  const done = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
+  const worktreePath = done.item.worktreePath ?? '';
+  const branch = done.item.branch ?? '';
   expect(worktreePath).not.toBe('');
 
   await harness.open(page);
   await page.getByTestId('sidebar-tool-workflows').click();
-  // A disposed run is resolved, so home files it under Recent.
-  await page.getByTestId('workflow-recent-toggle').click();
   await page.getByTestId('workflow-run-row').filter({ hasText: 'Landed run' }).click();
   await expect(page.getByTestId('workflow-run-detail')).toHaveAttribute('data-item-id', item.id);
 
-  // Merge, Create PR and Discard are spent once the receipt exists.
+  // `cleanup: manual`: the merge lands the branch and leaves the worktree, and
+  // the session receipt that replaces the row keeps the cleanup reachable.
+  await page.locator('[data-action-id="merge"]').click();
+  await expect(page.getByTestId('workflow-resolved-receipt')).toContainText('Merged to');
+  // The merge toast sits over the footer's right edge until it times out.
+  const mergedToast = page.getByTestId('toast').filter({ hasText: 'Merged to' });
+  await mergedToast.getByRole('button', { name: 'Dismiss Notification' }).click();
+  await expect(mergedToast).toHaveCount(0);
   const actions = page.getByTestId('workflow-action');
-  await expect(actions).toHaveCount(2);
-  await expect(page.locator('[data-action-id="merge"]')).toHaveCount(0);
-  await expect(page.locator('[data-action-id="discard"]')).toHaveCount(0);
   const cleanup = page.locator('[data-action-id="cleanup"]');
   await expect(cleanup).toHaveText('Remove worktree');
+  await expect(actions).toHaveCount(1);
 
   // It arms first: the first press removes nothing.
   await cleanup.click();
@@ -740,12 +741,66 @@ test('a disposed run offers only its worktree cleanup, and the cleanup keeps the
   expect(armed.item.worktreePath).toBe(worktreePath);
 
   await cleanup.click();
-  await expect(page.getByRole('alert')).toContainText('1 worktree removed — branches kept');
+  await expect(page.getByRole('alert').filter({ hasText: 'worktree removed' })).toContainText('1 worktree removed — branches kept');
   await expect(cleanup).toHaveCount(0);
-  await expect(actions).toHaveCount(1);
+  await expect(page.getByTestId('workflow-resolved-receipt')).toBeVisible();
   const cleaned = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
   expect(cleaned.item.worktreePath ?? '').toBe('');
   expect(cleaned.item.branch).toBe(branch);
+});
+
+test('a cancelled run cleaned up and then discarded loses the branch its cleanup kept', async ({
+  harness,
+  page,
+}) => {
+  await setClaudeScenario(harness, 'overlay-cancel-cleanup', [
+    { steps: [{ waitSignal: { name: 'hold-running' } }, { emit: { lines: [doneResult({ complete: true })] } }] },
+  ]);
+  const project = await seedWorkflow(
+    harness,
+    'overlay-cancel-cleanup-project',
+    'cancel-cleanup-flow',
+    singlePhaseWorkflow('cancel-cleanup-flow', '        - to: done', 'write'),
+  );
+  const item = await startWorkflow(harness, project.projectId, 'cancel-cleanup-flow', 'Stopped run');
+  await harness.waitForEvent<HarnessMockEvent>(
+    'harness:mock',
+    (event) =>
+      event.scenario === 'overlay-cancel-cleanup' &&
+      event.report.kind === 'waiting_signal' &&
+      event.report.detail === 'hold-running',
+  );
+  await harness.rpc('WorkflowCancelItem', item.id);
+  await waitForWorkflowState(harness, item.id, 'cancelled');
+  const cancelled = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
+  const branch = cancelled.item.branch ?? '';
+  expect(cancelled.item.worktreePath ?? '').not.toBe('');
+
+  await harness.open(page);
+  await page.getByTestId('sidebar-tool-workflows').click();
+  await page.getByTestId('workflow-recent-toggle').click();
+  await page.getByTestId('workflow-run-row').filter({ hasText: 'Stopped run' }).click();
+  await expect(page.getByTestId('workflow-run-detail')).toHaveAttribute('data-item-id', item.id);
+
+  const cleanup = page.locator('[data-action-id="cleanup"]');
+  await cleanup.click();
+  await cleanup.click();
+  await expect(cleanup).toHaveCount(0);
+  const cleaned = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
+  expect(cleaned.item.worktreePath ?? '').toBe('');
+  expect(cleaned.item.branch).toBe(branch);
+
+  // The checkout is gone, but its branch is still the run's to discard.
+  await page.locator('[data-action-id="discard"]').click();
+  const dialog = page.getByTestId('workflow-discard-dialog');
+  await expect(dialog.getByTestId('workflow-discard-worktree')).toHaveCount(1);
+  await expect(dialog.getByTestId('workflow-discard-worktree')).toContainText(branch);
+  await expect(dialog.getByTestId('workflow-discard-worktree')).toContainText('checkout already gone');
+  await page.getByTestId('workflow-discard-confirm').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Discarded' })).toBeVisible();
+  const discarded = await harness.rpc<WorkflowDetail & { item: { disposition?: unknown } }>('WorkflowGetItem', item.id);
+  expect(discarded.item.branch ?? '').toBe('');
+  expect(JSON.stringify(discarded.item.disposition)).toContain(branch);
 });
 
 test('New run starts a workflow from the pane', async ({ harness, page }) => {

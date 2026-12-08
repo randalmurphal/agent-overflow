@@ -24,12 +24,13 @@ function item(over: Partial<WorkItem> = {}): WorkItem {
   } as WorkItem;
 }
 
-function detail(): WorkflowItemDetail {
+function detail(over: Partial<WorkflowItemDetail> = {}): WorkflowItemDetail {
   return {
     item: { id: 'run-1' },
     checkPhaseIds: [],
     phases: [{ itemId: 'run-1', phaseId: 'port', attempt: 1, status: 'parked', startedAt: 1, threadId: 'thread-port' }],
     units: [], outputs: {}, artifacts: [], usage: { costUsd: 2 },
+    ...over,
   } as unknown as WorkflowItemDetail;
 }
 
@@ -143,7 +144,7 @@ describe('WorkflowActionRow', () => {
     const view = mount({
       state: 'done', reason: '', worktreePath: '/wt/run-1',
       disposition: { action: 'pr', prRef: 'https://example.test/pr/1', policy: 'manual', at: 1 },
-    } as Partial<WorkItem>);
+    } as Partial<WorkItem>, { detail: detail({ treeCheckout: true }) });
     const ids = [...view.container.querySelectorAll('[data-action-id]')].map((button) => button.getAttribute('data-action-id'));
     expect(ids).toEqual(['cleanup', 'back']);
     expect(actionButton(view, 'cleanup').textContent).toContain('Remove worktree');
@@ -161,6 +162,35 @@ describe('WorkflowActionRow', () => {
     retry.unmount();
     const clean = mount({ ...disposed, worktreePath: '', disposition: { action: 'merged', policy: 'manual', at: 1 } } as Partial<WorkItem>);
     expect(clean.container.querySelector('[data-action-id="cleanup"]')).toBeNull();
+  });
+
+  // A cancelled root with no checkout of its own can still hold its called
+  // runs' checkouts; the tree-wide answer is what offers the cleanup.
+  it("offers a cancelled root the cleanup of its tree's checkouts", () => {
+    const view = mount({ state: 'cancelled', reason: '', worktreePath: '' }, { detail: detail({ treeCheckout: true }) });
+    expect(actionButton(view, 'cleanup').textContent).toContain('Remove worktree');
+    view.unmount();
+    const empty = mount({ state: 'cancelled', reason: '', worktreePath: '' }, { detail: detail({ treeCheckout: false }) });
+    expect(empty.container.querySelector('[data-action-id="cleanup"]')).toBeNull();
+  });
+
+  // A merge or PR from this row records a session receipt, which replaces the
+  // row; under `cleanup: manual` the worktree is still there, and removing it
+  // stays reachable beside the receipt.
+  it('keeps the cleanup beside the receipt of a merge that left the worktree', async () => {
+    setBindingMock('WorkflowCleanupItem', async () => ({ removed: ['/wt/run-1'], retained: [] }));
+    recordWorkflowReceipt({ itemId: 'run-1', kind: 'merged', message: 'Merged to main', costUsd: 1 });
+    const view = mount({
+      state: 'done', reason: '', worktreePath: '/wt/run-1',
+      disposition: { action: 'merged', policy: 'manual', at: 1 },
+    } as Partial<WorkItem>, { detail: detail({ treeCheckout: true }) });
+    expect(view.getByTestId('workflow-resolved-receipt')).toHaveTextContent('Merged to main');
+    const ids = [...view.container.querySelectorAll('[data-action-id]')].map((button) => button.getAttribute('data-action-id'));
+    expect(ids).toEqual(['cleanup']);
+    await fireEvent.click(actionButton(view, 'cleanup'));
+    await waitFor(() => expect(actionButton(view, 'cleanup').textContent).toContain('confirm?'));
+    await fireEvent.click(actionButton(view, 'cleanup'));
+    await waitFor(() => expect(getBindingMock('WorkflowCleanupItem')).toHaveBeenCalledWith('run-1'));
   });
 
   it('arms Stop this run before it fires, and the label says so', async () => {

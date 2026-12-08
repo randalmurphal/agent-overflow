@@ -90,9 +90,10 @@
             class="divide-y divide-border-subtle rounded-md border border-border-subtle"
             data-testid="workflow-discard-worktrees"
           >
-            {#each preview.worktrees as worktree (worktree.unitId ? `${worktree.path}::${worktree.unitId}` : worktree.path)}
+            <!-- A row with no path is a branch whose checkout a cleanup already removed. -->
+            {#each preview.worktrees as worktree (`${worktree.path}::${worktree.unitId}::${worktree.branch}`)}
               <li class="px-3 py-2" data-testid="workflow-discard-worktree">
-                <p class="truncate font-mono text-xs text-fg">{worktree.path}</p>
+                <p class="truncate font-mono text-xs text-fg">{worktree.path || worktree.branch}</p>
                 <p class="truncate text-[0.6875rem] text-fg-muted">{worktreeLossSummary(worktree)}</p>
               </li>
             {/each}
