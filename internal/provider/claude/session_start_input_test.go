@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // acceptingCLI answers every control request at once, get_context_usage with
@@ -134,13 +135,9 @@ exec sleep 600
 		t.Fatalf("load: %v", err)
 	}
 	go func() { _ = s.Send(context.Background(), strings.Repeat("x", 1<<20), provider.SendOptions{}) }()
-	deadline := time.Now().Add(10 * time.Second)
-	for s.start.inputs().promptsInFlight == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the prompt write never began")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, "prompt write to begin", func() bool {
+		return s.start.inputs().promptsInFlight > 0
+	})
 	// A proof that read the count would block on stdin; the session's close
 	// at cleanup ends that write.
 	if err := resultWithin(t, awaitStartAsync(s, context.Background())); !errors.Is(err, ErrContentUnproven) || !strings.Contains(err.Error(), "being written") {

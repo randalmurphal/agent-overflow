@@ -1161,14 +1161,10 @@ func (s *Session) collabReceiverMetadataForThreads(receiverThreadIDs []string) [
 }
 
 func (s *Session) scheduleCollabMetadataRead(providerThreadID, parentToolUseID string, launchMeta collabLaunchMeta) {
-	if !s.hasTransport() || strings.TrimSpace(providerThreadID) == "" || strings.TrimSpace(parentToolUseID) == "" {
+	if s.ctx == nil || !s.hasTransport() || strings.TrimSpace(providerThreadID) == "" || strings.TrimSpace(parentToolUseID) == "" {
 		return
 	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !s.acquireCollabMetadataRead(ctx) {
+	if !s.acquireCollabMetadataRead(s.ctx) {
 		return
 	}
 	if !s.collabAsync.Go(func() {
@@ -1180,11 +1176,7 @@ func (s *Session) scheduleCollabMetadataRead(providerThreadID, parentToolUseID s
 }
 
 func (s *Session) readChildThreadMetadata(providerThreadID, parentToolUseID string, launchMeta collabLaunchMeta) {
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	meta, ok, err := s.readChildThreadMetadataWithRetry(ctx, providerThreadID)
+	meta, ok, err := s.readChildThreadMetadataWithRetry(s.ctx, providerThreadID)
 	if err != nil {
 		log.Printf("codex: read child thread metadata for spawn %s: %v", parentToolUseID, err)
 		return

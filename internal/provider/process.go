@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -67,6 +68,8 @@ type Process struct {
 	// groupErr is set before done closes when processes the leader left in
 	// its group could not be ended; the group then stays watched.
 	groupErr         error
+	workers          workgroup.Group
+	ctx              context.Context
 	writeSem         chan struct{}
 	stdinTainted     atomic.Bool
 	eventLogger      *logging.Logger
@@ -74,6 +77,8 @@ type Process struct {
 	threadID         string
 	provider         string
 	stderrTail       *stderrTee
+	stderrRead       *os.File
+	stderrCloseOnce  sync.Once
 	// stderrDrained closes when the stderr drain reached EOF.
 	stderrDrained chan struct{}
 	// killOnce guards the one-shot kill triggered on oversized lines so
@@ -236,31 +241,14 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	// the session.
 	_ = stderrWrite.Close()
 
-	// Drain stderr until EOF. Owns closing the read end. Exits when
-	// every writer fd is gone (the provider and any inheriting
-	// descendants), which may be after cmd.Wait returns — that's fine,
-	// the goroutine holds no Process state beyond the tee.
-	go func() {
-		defer close(stderrDrained)
-		defer stderrRead.Close()
-		buf := make([]byte, 4096)
-		for {
-			n, err := stderrRead.Read(buf)
-			if n > 0 {
-				_, _ = stderrTail.Write(buf[:n])
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-
 	p := &Process{
 		cmd:              cmd,
 		stdinFile:        stdinWrite,
 		stdoutFile:       stdoutRead,
+		ctx:              ctx,
 		writeSem:         make(chan struct{}, 1),
 		stderrTail:       stderrTail,
+		stderrRead:       stderrRead,
 		stderrDrained:    stderrDrained,
 		done:             make(chan struct{}),
 		eventLogger:      cfg.EventLogger,
@@ -275,12 +263,32 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 	// previous Scanner sizing; the reader grows internally as needed.
 	p.stdout = bufio.NewReaderSize(stdoutPipeReader{p: p}, 64*1024)
 
+	// Drain stderr until EOF or fd close. closeStderr gives it a bounded
+	// grace for final diagnostics, then closes the fd so the read returns
+	// even when a detached grandchild holds the write end open. The
+	// goroutine owns a deferred closeStderrFd so the fd is not leaked on a
+	// natural exit where the caller waits on Done without calling Close.
+	p.workers.Go(func() {
+		defer close(stderrDrained)
+		defer p.closeStderrFd()
+		buf := make([]byte, 4096)
+		for {
+			n, err := stderrRead.Read(buf)
+			if n > 0 {
+				_, _ = stderrTail.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+
 	// Wait goroutine: detect process exit. Wait sees only the leader; what
 	// it left in the group (an MCP server, a backgrounded helper) has nobody
 	// to manage it, so it is ended here, and the group is released only once
 	// it is empty. Both land before done closes, so a returned Close has
 	// nothing left running or watched.
-	go func() {
+	p.workers.Go(func() {
 		p.err = cmd.Wait()
 		p.groupErr = p.settleGroup(reaper)
 		close(p.done)
@@ -289,7 +297,7 @@ func Spawn(ctx context.Context, lifetime Lifetime, cfg SpawnConfig) (*Process, e
 		// (POLLHUP) leave stdoutFile open so buffered frames drain to io.EOF.
 		p.CloseStdin()
 		p.releaseStdoutAfterExit()
-	}()
+	})
 
 	return p, nil
 }
@@ -310,9 +318,10 @@ func (p *Process) settleGroup(reaper procutil.Reaper) error {
 	return nil
 }
 
-// WriteLine writes a line to stdin (appends newline).
+// WriteLine writes a line to stdin (appends newline), bounded by the
+// process's lifecycle context.
 func (p *Process) WriteLine(data []byte) error {
-	return p.WriteLineCtx(context.Background(), data)
+	return p.WriteLineCtx(p.ctx, data)
 }
 
 // WriteLineCtx writes a newline-terminated line to stdin while honoring ctx
@@ -320,9 +329,6 @@ func (p *Process) WriteLine(data []byte) error {
 // SetWriteDeadline). If ctx cancels a blocked write, the stdin stream framing
 // may be partial; stdinTainted is latched and ErrStdinWriteAborted is returned.
 func (p *Process) WriteLineCtx(ctx context.Context, data []byte) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	select {
 	case <-p.done:
 		return ErrProcessExited
@@ -688,13 +694,39 @@ func (p *Process) Kill() error {
 	p.signalGroup(syscall.SIGKILL)
 	<-p.done
 	p.releaseStdoutAfterExit()
+	p.closeStderr()
+	p.workers.Close()
 	return errors.Join(p.err, p.groupErr)
 }
 
 // closed is Close's result once done has closed.
 func (p *Process) closed() error {
 	p.releaseStdoutAfterExit()
+	p.closeStderr()
+	p.workers.Close()
 	return errors.Join(p.closeResult(p.err), p.groupErr)
+}
+
+// closeStderr gives the stderr drain goroutine a bounded grace to capture
+// final diagnostics, then closes the fd so the read returns even when a
+// detached grandchild holds the write end open.
+func (p *Process) closeStderr() {
+	select {
+	case <-p.stderrDrained:
+	case <-time.After(stderrDrainWait):
+	}
+	p.closeStderrFd()
+}
+
+// closeStderrFd closes the parent-side stderr read fd. Idempotent via
+// stderrCloseOnce so the drain goroutine's defer and Close/Kill's
+// closeStderr never double-close.
+func (p *Process) closeStderrFd() {
+	p.stderrCloseOnce.Do(func() {
+		if p.stderrRead != nil {
+			_ = p.stderrRead.Close()
+		}
+	})
 }
 
 // closeResult treats a subprocess exit (any code or signal) as a

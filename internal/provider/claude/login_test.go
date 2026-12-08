@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The fake speaks the sign-in control channel and nothing else, exactly as
@@ -377,12 +378,7 @@ func TestAuthenticateAfterTheProcessDiesReportsWhy(t *testing.T) {
 
 func waitForRequestCount(t *testing.T, fake *loginFake, want int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(fake.requests(t)) >= want {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("the fake never saw %d requests (saw %#v)", want, fake.requests(t))
+	waitfor.Within(t, 5*time.Second, "login fake to see requests", func() bool {
+		return len(fake.requests(t)) >= want
+	})
 }

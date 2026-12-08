@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"net/http/httptest"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordingDriver is a fake agentTurnDriver that counts begin/end calls and
@@ -125,7 +127,7 @@ func sseUpstream(t *testing.T, status int, gotBody *[]byte) *httptest.Server {
 
 func newTestGateway(t *testing.T, upstream string, drive agentTurnDriver, onClassify func(requestClass, int, []byte)) *gateway {
 	t.Helper()
-	gw, err := newGateway(upstream, drive, func(err error) { t.Logf("gateway error: %v", err) }, onClassify)
+	gw, err := newGateway(t.Context(), upstream, drive, func(err error) { t.Logf("gateway error: %v", err) }, onClassify)
 	if err != nil {
 		t.Fatalf("newGateway: %v", err)
 	}
@@ -208,7 +210,7 @@ func TestGatewayCapsOversizedRequestBody(t *testing.T) {
 	var forwarded []byte
 	up := sseUpstream(t, http.StatusOK, &forwarded)
 	drive := newRecordingDriver()
-	gw, err := newGateway(up.URL, drive, func(err error) { t.Logf("gateway error: %v", err) }, nil)
+	gw, err := newGateway(t.Context(), up.URL, drive, func(err error) { t.Logf("gateway error: %v", err) }, nil)
 	if err != nil {
 		t.Fatalf("newGateway: %v", err)
 	}
@@ -225,9 +227,9 @@ func TestGatewayCapsOversizedRequestBody(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413 (over-limit body must be refused)", resp.StatusCode)
 	}
-	// Refused before the upstream request is built — give any (erroneous) async
-	// begin a beat to land before asserting zero turns and zero forwarding.
-	time.Sleep(20 * time.Millisecond)
+	// Refused before the upstream request is built: the handler returns the 413
+	// synchronously without entering reconstruction, so turns and forwarding are
+	// zero immediately.
 	if begins, _, _ := drive.snapshot(); begins != 0 {
 		t.Errorf("opened %d turns, want 0 (over-limit body must not reconstruct)", begins)
 	}
@@ -381,8 +383,6 @@ func TestGatewayGatesNonAgentTraffic(t *testing.T) {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 
-			// Give any (erroneous) async begin a beat to land before asserting zero.
-			time.Sleep(20 * time.Millisecond)
 			begins, _, _ := drive.snapshot()
 			if begins != 0 {
 				t.Errorf("%s: opened %d turns, want 0", tc.name, begins)
@@ -475,15 +475,11 @@ func TestGatewayClassifyCallbackReportsEveryMessagesRequest(t *testing.T) {
 
 func waitDriver(t *testing.T, d *recordingDriver, wantEnds int) (begins, ends int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 2*time.Second, "driver ends", func() bool {
 		begins, ends, _ = d.snapshot()
-		if ends >= wantEnds {
-			return begins, ends
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %d end(s); begins=%d ends=%d", wantEnds, begins, ends)
+		return ends >= wantEnds
+	})
+	begins, ends, _ = d.snapshot()
 	return begins, ends
 }
 
@@ -491,7 +487,7 @@ func waitDriver(t *testing.T, d *recordingDriver, wantEnds int) (begins, ends in
 // than leaving them open for the transport's idle timeout.
 func TestGatewayCloseClosesIdleUpstreamConnections(t *testing.T) {
 	up := sseUpstream(t, http.StatusOK, nil)
-	gw, err := newGateway(up.URL, newRecordingDriver(), func(err error) { t.Logf("gateway error: %v", err) }, nil)
+	gw, err := newGateway(t.Context(), up.URL, newRecordingDriver(), func(err error) { t.Logf("gateway error: %v", err) }, nil)
 	if err != nil {
 		t.Fatalf("newGateway: %v", err)
 	}

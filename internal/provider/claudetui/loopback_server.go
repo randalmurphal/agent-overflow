@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // stopGrace is how long stop lets active requests finish before it cancels
@@ -24,7 +26,12 @@ type loopbackServer struct {
 	server  *http.Server
 	onError func(error)
 	// cancel ends the context every request's context derives from.
-	cancel    context.CancelFunc
+	cancel context.CancelFunc
+	// shutdownCtx is detached from the session's cancellation so the
+	// graceful shutdown timeout in stop() outlives the caller's ctx.
+	shutdownCtx context.Context
+	workers     workgroup.Group
+	// serveDone closes when the serve goroutine returns.
 	serveDone chan struct{}
 
 	mu      sync.Mutex
@@ -34,10 +41,11 @@ type loopbackServer struct {
 }
 
 // newLoopbackServer serves handler on ln once started. configure may set
-// server options beyond the handler and the base context.
-func newLoopbackServer(name string, ln net.Listener, handler http.HandlerFunc, onError func(error), configure func(*http.Server)) *loopbackServer {
-	ctx, cancel := context.WithCancel(context.Background())
-	l := &loopbackServer{name: name, ln: ln, onError: onError, cancel: cancel}
+// server options beyond the handler and the base context. ctx is the
+// session's lifetime; it parents request contexts and the shutdown timeout.
+func newLoopbackServer(ctx context.Context, name string, ln net.Listener, handler http.HandlerFunc, onError func(error), configure func(*http.Server)) *loopbackServer {
+	reqCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	l := &loopbackServer{name: name, ln: ln, onError: onError, cancel: cancel, shutdownCtx: context.WithoutCancel(ctx)}
 	l.idle = sync.NewCond(&l.mu)
 	l.server = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +56,7 @@ func newLoopbackServer(name string, ln net.Listener, handler http.HandlerFunc, o
 			defer l.leave()
 			handler(w, r)
 		}),
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext: func(net.Listener) context.Context { return reqCtx },
 	}
 	if configure != nil {
 		configure(l.server)
@@ -64,12 +72,12 @@ func (l *loopbackServer) url() string {
 // start serves until stop. A serve failure other than the stop is surfaced.
 func (l *loopbackServer) start() {
 	l.serveDone = make(chan struct{})
-	go func() {
+	l.workers.Go(func() {
 		defer close(l.serveDone)
 		if err := l.server.Serve(l.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			l.onError(fmt.Errorf("%s serve: %w", l.name, err))
 		}
-	}()
+	})
 }
 
 func (l *loopbackServer) enter() bool {
@@ -100,7 +108,7 @@ func (l *loopbackServer) leave() {
 // ended, so nothing it served can touch the session afterwards. Safe to call
 // once.
 func (l *loopbackServer) stop() error {
-	ctx, cancel := context.WithTimeout(context.Background(), stopGrace)
+	ctx, cancel := context.WithTimeout(l.shutdownCtx, stopGrace)
 	defer cancel()
 	err := l.server.Shutdown(ctx)
 	l.mu.Lock()
@@ -125,8 +133,6 @@ func (l *loopbackServer) stop() error {
 	}
 	l.mu.Unlock()
 	l.cancel()
-	if l.serveDone != nil {
-		<-l.serveDone
-	}
+	l.workers.Close()
 	return err
 }

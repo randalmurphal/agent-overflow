@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/providertest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestFullAccessToolRequestDoesNotAutoApproveInPlanMode(t *testing.T) {
@@ -178,13 +179,10 @@ func TestSessionRespondToUserInputIncludesQuestionsInUpdatedInput(t *testing.T) 
 	}
 
 	var captured []byte
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+	waitfor.Within(t, 2*time.Second, "capture file to contain data", func() bool {
 		captured, err = os.ReadFile(capturePath)
-		if err == nil && len(captured) > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return err == nil && len(captured) > 0
+	})
 	if len(captured) == 0 {
 		t.Fatalf("capture file was empty: %v", err)
 	}

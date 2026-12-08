@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const testThread = "thread-test"
@@ -72,36 +73,31 @@ func waitEvent(t *testing.T, ch <-chan provider.ProviderEvent) provider.Provider
 // action, so a test's timing starts after the script is running.
 func waitForFakeCLI(t *testing.T, readyPath string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		if _, err := os.Stat(readyPath); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the fake CLI did not start: %s was never created", readyPath)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, 30*time.Second, "fake CLI ready marker", func() bool {
+		_, err := os.Stat(readyPath)
+		return err == nil
+	})
 }
 
 func waitCapturedLines(t *testing.T, path string, want int) []string {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	var result []string
+	waitfor.Within(t, 3*time.Second, "captured lines", func() bool {
 		data, err := os.ReadFile(path)
-		if err == nil {
-			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-			if len(lines) >= want && lines[0] != "" {
-				return lines
+		if err != nil {
+			if !os.IsNotExist(err) {
+				t.Fatalf("read capture file: %v", err)
 			}
-		} else if !os.IsNotExist(err) {
-			t.Fatalf("read capture file: %v", err)
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	data, _ := os.ReadFile(path)
-	t.Fatalf("timed out waiting for %d captured lines in %s; got %q", want, path, string(data))
-	return nil
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		if len(lines) >= want && lines[0] != "" {
+			result = lines
+			return true
+		}
+		return false
+	})
+	return result
 }
 
 // testStdinSentinel is a line no production path writes.
@@ -116,23 +112,27 @@ func capturedLinesBeforeSentinel(t *testing.T, s *Session, capturePath string) [
 	if err := s.proc.WriteLine([]byte(testStdinSentinel)); err != nil {
 		t.Fatalf("write stdin sentinel: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	waitfor.Within(t, 3*time.Second, "stdin sentinel in capture", func() bool {
 		data, err := os.ReadFile(capturePath)
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatalf("read capture file: %v", err)
 		}
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		for i, line := range lines {
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 			if line == testStdinSentinel {
-				return lines[:i]
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stdin sentinel never captured in %s; got %q", capturePath, data)
+		return false
+	})
+	data, _ := os.ReadFile(capturePath)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for i, line := range lines {
+		if line == testStdinSentinel {
+			return lines[:i]
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
+	t.Fatal("unreachable: sentinel found by waitfor but not by extraction")
+	return nil
 }
 
 func (s *Session) maybeHandleFullAccessToolRequest(line []byte) (bool, error) {

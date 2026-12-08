@@ -1190,10 +1190,15 @@ func (s *Session) closeShared() error {
 	}
 	s.mu.Unlock()
 
+	if s.ctx == nil {
+		return nil
+	}
+	shutdownCtx := context.WithoutCancel(s.ctx)
+
 	// Settle any pending approvals with turnTransition so the server drops
 	// them cleanly before we unsubscribe, bounded so a full stdin pipe cannot
 	// hang Close indefinitely.
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeTimeout)
+	drainCtx, cancelDrain := context.WithTimeout(shutdownCtx, closeTimeout)
 	s.drainPendingApprovalsCtx(drainCtx, "cancel", true, true)
 	cancelDrain()
 	s.endSessionStartDeliveryAtTeardown()
@@ -1215,7 +1220,7 @@ func (s *Session) closeShared() error {
 	if !connClosed() && rootThreadID != "" {
 		// 1. Best-effort interrupt of active root and child turns.
 		if activeTurnID != "" {
-			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+			intCtx, cancel := context.WithTimeout(shutdownCtx, closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": rootThreadID,
 				"turnId":   activeTurnID,
@@ -1226,7 +1231,7 @@ func (s *Session) closeShared() error {
 			if connClosed() {
 				break
 			}
-			intCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+			intCtx, cancel := context.WithTimeout(shutdownCtx, closeTimeout)
 			_, _ = s.conn.sendRequest(intCtx, "turn/interrupt", map[string]any{
 				"threadId": target.threadID,
 				"turnId":   target.turnID,
@@ -1236,7 +1241,7 @@ func (s *Session) closeShared() error {
 
 		// 2. Best-effort background terminal cleanup for this thread only.
 		if !connClosed() {
-			cleanCtx, cancelClean := context.WithTimeout(context.Background(), closeTimeout)
+			cleanCtx, cancelClean := context.WithTimeout(shutdownCtx, closeTimeout)
 			if err := s.CleanBackgroundTerminals(cleanCtx, ""); err != nil && !connGone(err) && !IsMethodUnsupported(err, "thread/backgroundTerminals/clean") {
 				log.Printf("codex: shared close background terminal clean %s: %v", rootThreadID, err)
 			}
@@ -1246,10 +1251,10 @@ func (s *Session) closeShared() error {
 		// 3. Unsubscribe loaded children, then the root thread, waiting for thread/closed.
 		// If the shared connection dies before or during unsubscribe, every thread
 		// on that process is already gone, matching the !connClosed() guard above.
-		unsubParent := context.Background()
+		unsubParent := shutdownCtx
 		var cancelUnsub context.CancelFunc
 		if s.closeTimeoutOverride > 0 {
-			unsubParent, cancelUnsub = context.WithTimeout(context.Background(), s.closeTimeoutOverride)
+			unsubParent, cancelUnsub = context.WithTimeout(shutdownCtx, s.closeTimeoutOverride)
 		}
 		for _, childID := range childIDs {
 			if connClosed() {

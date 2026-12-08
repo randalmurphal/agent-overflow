@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -111,7 +112,7 @@ func ProbeUsage(ctx context.Context, cfg UsageProbeConfig) (snap provider.RateLi
 		authMu       sync.Mutex
 		authRequired bool
 		stdoutBuf    bytes.Buffer
-		killWG       sync.WaitGroup
+		workers      workgroup.Group
 	)
 	markAuth := func() {
 		authMu.Lock()
@@ -119,16 +120,12 @@ func ProbeUsage(ctx context.Context, cfg UsageProbeConfig) (snap provider.RateLi
 		authRequired = true
 		authMu.Unlock()
 		if !already {
-			killWG.Add(1)
-			go func() {
-				defer killWG.Done()
-				_ = proc.Kill()
-			}()
+			workers.Go(func() { _ = proc.Kill() })
 		}
 	}
 
 	readDone := make(chan struct{})
-	go func() {
+	workers.Go(func() {
 		defer close(readDone)
 		for {
 			lineBytes, readErr := proc.ReadLine()
@@ -151,13 +148,11 @@ func ProbeUsage(ctx context.Context, cfg UsageProbeConfig) (snap provider.RateLi
 				return
 			}
 		}
-	}()
+	})
 
-	// Poll stderr tail while the process runs so an auth prompt written solely
-	// to stderr aborts within ~50ms instead of hanging until timeout.
 	stderrStop := make(chan struct{})
 	stderrDone := make(chan struct{})
-	go func() {
+	workers.Go(func() {
 		defer close(stderrDone)
 		ticker := time.NewTicker(stderrAuthPollPeriod)
 		defer ticker.Stop()
@@ -172,13 +167,13 @@ func ProbeUsage(ctx context.Context, cfg UsageProbeConfig) (snap provider.RateLi
 				}
 			}
 		}
-	}()
+	})
 
 	<-proc.Done()
 	close(stderrStop)
 	<-stderrDone
 	<-readDone
-	killWG.Wait()
+	workers.Close()
 
 	stderrText := proc.StderrTail()
 

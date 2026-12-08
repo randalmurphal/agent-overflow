@@ -33,11 +33,10 @@ func (s *Session) handleDynamicToolCall(rpcID int64, handler DynamicToolHandler,
 		return
 	}
 
-	// DynamicToolHandler takes no context and may block on caller-owned state
-	// or locks held across Close(), so this goroutine is intentionally not
-	// joined in Close(). Skip writing a response if teardown started before
-	// the handler returned.
-	go func() {
+	// DynamicToolHandler takes no context and may block on caller-owned state.
+	// collabAsync joins it during Close after closing is set, and the guard
+	// below skips the write when teardown started before the handler returned.
+	s.collabAsync.Go(func() {
 		content, success, err := handler(toolName, args)
 		if s.closing.Load() {
 			return
@@ -56,7 +55,7 @@ func (s *Session) handleDynamicToolCall(rpcID int64, handler DynamicToolHandler,
 		if writeErr := s.writeResponse(rpcID, result); writeErr != nil && !s.closing.Load() {
 			log.Printf("codex: failed to send dynamic tool result for %q: %v", toolName, writeErr)
 		}
-	}()
+	})
 }
 
 // handleServerRequest processes server-initiated requests (approvals).

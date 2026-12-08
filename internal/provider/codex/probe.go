@@ -30,6 +30,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // ProbeConfig customizes a short-lived account probe invocation.
@@ -184,6 +185,8 @@ func runAccountProbe(ctx context.Context, cfg ProbeConfig, spend bool) (_ provid
 	if err != nil {
 		return provider.AccountInfo{}, "", fmt.Errorf("codex: probe spawn: %w", err)
 	}
+	var readers workgroup.Group
+	defer readers.Close()
 	defer func() { retErr = errors.Join(retErr, proc.Close()) }()
 
 	// 1) initialize request
@@ -206,7 +209,7 @@ func runAccountProbe(ctx context.Context, cfg ProbeConfig, spend bool) (_ provid
 		return provider.AccountInfo{}, "", fmt.Errorf("codex: probe write initialized: %w", err)
 	}
 
-	lines := startLineReader(probeCtx, proc)
+	lines := startLineReader(probeCtx, proc, &readers)
 
 	// 3) a spend first reads whose login this is, and sends the consume only
 	// with what the caller admits for it; its answer comes before the
@@ -348,9 +351,9 @@ type readResult struct {
 // startLineReader reads the probe's stdout on one goroutine for the whole
 // probe, so the consume wait and the rate-limit read share it. It stops after
 // the first read error or when ctx ends.
-func startLineReader(ctx context.Context, proc interface{ ReadLine() ([]byte, error) }) <-chan readResult {
+func startLineReader(ctx context.Context, proc interface{ ReadLine() ([]byte, error) }, readers *workgroup.Group) <-chan readResult {
 	ch := make(chan readResult, 1)
-	go readProbeLines(ctx, proc, ch)
+	readers.Go(func() { readProbeLines(ctx, proc, ch) })
 	return ch
 }
 

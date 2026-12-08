@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,6 +23,7 @@ import (
 
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The newline is the write's own: a caller's buffer with spare capacity
@@ -734,20 +736,15 @@ func TestStderrTailCapturesFinalOutput(t *testing.T) {
 
 	<-p.Done()
 
-	// The drain goroutine consumes stderr independently of cmd.Wait, so
-	// poll briefly rather than asserting on the first read. Production
-	// has the same grace via WaitProcessExitErr's 100ms reap window.
-	var tail string
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		tail = p.StderrTail()
-		if strings.Contains(tail, "unknown option '--thinking-display'") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("StderrTail = %q, want captured stderr line", tail)
-		}
-		time.Sleep(10 * time.Millisecond)
+	// The drain goroutine signals stderrDrained when it reaches EOF.
+	select {
+	case <-p.stderrDrained:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stderr drain did not finish")
+	}
+	tail := p.StderrTail()
+	if !strings.Contains(tail, "unknown option '--thinking-display'") {
+		t.Fatalf("StderrTail = %q, want captured stderr line", tail)
 	}
 
 	data := MarshalProcessExitMeta(p.Err(), tail)
@@ -1344,6 +1341,23 @@ func waitForScriptReady(t *testing.T, p *Process) {
 	}
 }
 
+func awaitWriteSemHeld(t *testing.T, p *Process) {
+	t.Helper()
+	waitfor.Within(t, 2*time.Second, "writer to acquire writeSem", func() bool {
+		select {
+		case p.writeSem <- struct{}{}:
+			<-p.writeSem
+			runtime.Gosched()
+			return false
+		default:
+			return true
+		}
+	})
+	// The writer holds writeSem but may not yet be blocked on the pipe
+	// write. No production-observable signal exists for that transition.
+	time.Sleep(10 * time.Millisecond)
+}
+
 func TestWriteLineCtxUnblocksOnCancelAndTaintsStdin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -1444,7 +1458,10 @@ exec cat`
 	go func() {
 		writeErrCh <- p.WriteLineCtx(writeCtx, []byte("cancelled-zero-byte"))
 	}()
-	time.Sleep(40 * time.Millisecond)
+	// Wait for the writer goroutine to acquire writeSem and block on the
+	// pipe write. When we cannot acquire writeSem ourselves, the writer
+	// holds it and is blocked on the full pipe.
+	awaitWriteSemHeld(t, p)
 	cancelWrite()
 	select {
 	case err := <-writeErrCh:

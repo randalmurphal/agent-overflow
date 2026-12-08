@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // ProbeConfig customizes a short-lived account probe invocation.
@@ -192,6 +193,11 @@ func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, e
 	if err != nil {
 		return provider.AccountInfo{}, fmt.Errorf("claude: probe spawn: %w", err)
 	}
+	// readers joins the ReadLine goroutine inside readControlInitResponse.
+	// Registered BEFORE proc.Close so LIFO defer order closes the
+	// process (which produces EOF on the pipes) before joining the reader.
+	var readers workgroup.Group
+	defer readers.Close()
 	// Settle BEFORE Close on every exit path, successful or not: Close starts
 	// by closing stdin, and under `--max-turns 0` that is what makes the CLI
 	// exit. A probe that failed or timed out can have started a rotation just
@@ -216,7 +222,7 @@ func ProbeAccount(ctx context.Context, cfg ProbeConfig) (provider.AccountInfo, e
 		return provider.AccountInfo{}, fmt.Errorf("claude: probe write initialize: %w", err)
 	}
 
-	response, err := readControlInitResponse(readCtx, proc)
+	response, err := readControlInitResponse(readCtx, proc, &readers)
 	if err != nil {
 		return provider.AccountInfo{}, err
 	}
@@ -273,14 +279,14 @@ type initResponse struct {
 // events (e.g. SessionStart hook envelopes), and returns the parsed
 // initialize response. ReadLine runs in a
 // helper goroutine so ctx cancellation can interrupt blocked reads.
-func readControlInitResponse(ctx context.Context, proc *provider.Process) (initResponse, error) {
+func readControlInitResponse(ctx context.Context, proc *provider.Process, readers *workgroup.Group) (initResponse, error) {
 	type readResult struct {
 		line []byte
 		err  error
 	}
 	ch := make(chan readResult, 1)
 
-	go func() {
+	readers.Go(func() {
 		for {
 			line, err := proc.ReadLine()
 			select {
@@ -292,7 +298,7 @@ func readControlInitResponse(ctx context.Context, proc *provider.Process) (initR
 				return
 			}
 		}
-	}()
+	})
 
 	for {
 		select {

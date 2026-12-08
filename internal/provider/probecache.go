@@ -85,6 +85,7 @@ func EnvFingerprint(env map[string]string) string {
 type ProbeCache struct {
 	mu      sync.Mutex
 	ttl     time.Duration
+	now     func() time.Time
 	entries map[ProbeCacheKey]probeCacheEntry
 }
 
@@ -97,6 +98,7 @@ type probeCacheEntry struct {
 func NewProbeCache(ttl time.Duration) *ProbeCache {
 	return &ProbeCache{
 		ttl:     ttl,
+		now:     time.Now,
 		entries: make(map[ProbeCacheKey]probeCacheEntry),
 	}
 }
@@ -111,7 +113,7 @@ func (c *ProbeCache) Get(key ProbeCacheKey) (AccountInfo, bool) {
 	if !ok {
 		return AccountInfo{}, false
 	}
-	if time.Since(entry.storeAt) > c.ttl {
+	if c.now().Sub(entry.storeAt) > c.ttl {
 		delete(c.entries, key)
 		return AccountInfo{}, false
 	}
@@ -123,7 +125,7 @@ func (c *ProbeCache) Set(key ProbeCacheKey, info AccountInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := time.Now()
+	now := c.now()
 	for k, e := range c.entries {
 		if now.Sub(e.storeAt) > c.ttl {
 			delete(c.entries, k)

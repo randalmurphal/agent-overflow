@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // Codex sign-in over the app-server. Two variants of one RPC:
@@ -78,7 +79,8 @@ type LoginStart struct {
 // allows a single login per process, so the caller owns one of these per
 // attempt and closes it when the attempt ends, whichever way it ended.
 type LoginSession struct {
-	proc *provider.Process
+	proc    *provider.Process
+	workers workgroup.Group
 
 	mu      sync.Mutex
 	pending map[int64]chan rpcOutcome
@@ -160,7 +162,7 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 		waiters:        make(map[string]chan loginOutcome),
 		settled:        make(map[string]loginOutcome),
 	}
-	go session.readLoop()
+	session.workers.Go(session.readLoop)
 
 	if _, err := session.call(ctx, "initialize", codexInitializeParams(
 		"agent_overflow_login",
@@ -304,6 +306,7 @@ func (s *LoginSession) Cancel(ctx context.Context, loginID string) error {
 func (s *LoginSession) Close() error {
 	s.closeOnce.Do(func() {
 		s.closeErr = s.proc.Close()
+		s.workers.Close()
 		if s.cleanupWorkDir != nil {
 			s.closeErr = errors.Join(s.closeErr, s.cleanupWorkDir())
 		}

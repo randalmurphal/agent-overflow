@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 type probeTestReader struct {
@@ -94,7 +96,9 @@ func TestStartLineReaderStopsAfterEarlyResponse(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		r := &probeTestReader{make(chan readResult), make(chan struct{}, 1)}
-		out := startLineReader(ctx, r)
+		var readers workgroup.Group
+		defer readers.Close()
+		out := startLineReader(ctx, r, &readers)
 		<-r.entered
 		r.reads <- readResult{line: []byte("response")}
 		if got := string((<-out).line); got != "response" {

@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // queueFakeScript builds a fake app-server that answers initialize with the
@@ -339,19 +340,15 @@ func TestQueueChangedIsSilentForASubmissionTheAppOwns(t *testing.T) {
 	feed(t, s, []byte(`{"jsonrpc":"2.0","method":"thread/queue/changed","params":{"threadId":"codex-thread-q"}}`))
 
 	// The reconcile lists asynchronously; give it room to reach a verdict.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 2*time.Second, "ownership predicate to be queried", func() bool {
 		mu.Lock()
 		seen, askedCount := notices, len(asked)
 		mu.Unlock()
 		if seen > 0 {
 			t.Fatal("a submission the app layer owns raised an 'external queue' notice")
 		}
-		if askedCount > 0 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return askedCount > 0
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if len(asked) == 0 || asked[0] != "user:1" {
@@ -381,19 +378,12 @@ func TestQueueChangedWithNoOwnershipPredicateReportsEverySubmission(t *testing.T
 
 	feed(t, s, []byte(`{"jsonrpc":"2.0","method":"thread/queue/changed","params":{"threadId":"codex-thread-q"}}`))
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 3*time.Second, "external-queue notice", func() bool {
 		mu.Lock()
 		seen := notices
 		mu.Unlock()
-		if seen == 1 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	t.Fatalf("got %d external-queue notices with a nil ownership predicate, want 1", notices)
+		return seen == 1
+	})
 }
 
 // TestQueueChangedReportsAForeignSubmissionOnce is the other side: a row AO
@@ -419,16 +409,12 @@ func TestQueueChangedReportsAForeignSubmissionOnce(t *testing.T) {
 		feed(t, s, []byte(`{"jsonrpc":"2.0","method":"thread/queue/changed","params":{"threadId":"codex-thread-q"}}`))
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 3*time.Second, "foreign-submission notice", func() bool {
 		mu.Lock()
 		seen := len(notices)
 		mu.Unlock()
-		if seen >= 1 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return seen >= 1
+	})
 	time.Sleep(200 * time.Millisecond)
 
 	mu.Lock()

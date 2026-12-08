@@ -25,7 +25,10 @@ func (s *Session) trackPendingApprovalScoped(rpcID int64, resolveKind provider.E
 // with `decision: "lost"` (the session-died-mid-prompt signal triage
 // uses to flip rows to errored).
 func (s *Session) clearPendingApprovals() {
-	ctx, cancel := context.WithTimeout(context.Background(), codexCloseInterruptTimeout)
+	if s.ctx == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), codexCloseInterruptTimeout)
 	defer cancel()
 	s.drainPendingApprovalsCtx(ctx, "lost", true, true)
 }
@@ -49,7 +52,10 @@ func (s *Session) clearPendingApprovals() {
 // closeSession=false is the Interrupt path — the session keeps running
 // and may receive new approval requests.
 func (s *Session) drainPendingApprovals(decisionWord string, closeSession bool, writeResponse bool) {
-	s.drainPendingApprovalsCtx(context.Background(), decisionWord, closeSession, writeResponse)
+	if s.ctx == nil {
+		return
+	}
+	s.drainPendingApprovalsCtx(context.WithoutCancel(s.ctx), decisionWord, closeSession, writeResponse)
 }
 
 func (s *Session) drainPendingApprovalsCtx(ctx context.Context, decisionWord string, closeSession bool, writeResponse bool) {

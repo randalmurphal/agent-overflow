@@ -1055,10 +1055,13 @@ func TestCatalogCacheGetOrProbeCoalescesConcurrentMisses(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	results := make([][]provider.ModelInfo, 4)
+	waiterDone := make([]chan struct{}, 4)
 	for i := range 4 {
+		waiterDone[i] = make(chan struct{})
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
+			defer close(waiterDone[idx])
 			ctx := context.Background()
 			if idx == 0 {
 				ctx = cancelCtx
@@ -1067,9 +1070,8 @@ func TestCatalogCacheGetOrProbeCoalescesConcurrentMisses(t *testing.T) {
 		}(i)
 	}
 	<-started
-	// Cancelling one waiter must return context.Canceled without aborting siblings.
 	cancel()
-	time.Sleep(20 * time.Millisecond)
+	<-waiterDone[0]
 	close(release)
 	wg.Wait()
 

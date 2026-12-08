@@ -47,7 +47,7 @@ func newConnFixture(t testing.TB) *connFixture {
 		open:    make(map[int64]string),
 	}
 	fx.pipe = newLinePipe(fx.observeWrite)
-	fx.conn = newConnWithProcess(fx.pipe, nil, "codex")
+	fx.conn = newConnWithProcess(fx.pipe, context.Background(), nil, "codex")
 	fixtures.Store(fx.conn, fx)
 	go fx.conn.readLoop()
 	t.Cleanup(func() {

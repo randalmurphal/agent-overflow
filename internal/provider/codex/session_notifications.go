@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"log"
@@ -319,7 +318,7 @@ func (s *Session) classifyAndEmitNotification(
 		// routes it to the right prompt and ignores echoes of our own response.
 		for _, event := range events {
 			if released, pending := s.approvals.Cancel(event.ItemID); pending {
-				s.resolveDrainedApproval(context.Background(), released, "lost", false, true)
+				s.resolveDrainedApproval(s.ctx, released, "lost", false, true)
 			}
 		}
 		return

@@ -476,22 +476,18 @@ func (s *Session) listQueueForForeignSubmissions() {
 	// outlives the individual session, so watching readDone ensures teardown
 	// cancels an in-flight QueueList immediately rather than waiting out
 	// defaultRequestTimeout.
-	baseCtx := s.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(baseCtx, defaultRequestTimeout)
+	ctx, cancel := context.WithTimeout(s.ctx, defaultRequestTimeout)
 	defer cancel()
 	if s.readDone != nil {
 		done := make(chan struct{})
 		defer close(done)
-		go func() {
+		s.collabAsync.Go(func() {
 			select {
 			case <-s.readDone:
 				cancel()
 			case <-done:
 			}
-		}()
+		})
 	}
 	submissions, err := s.QueueList(ctx)
 	if err != nil {

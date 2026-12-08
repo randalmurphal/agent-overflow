@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -66,10 +67,12 @@ var errConnClosed = errors.New("session stopped before request completed")
 // Conn owns one live `codex app-server` subprocess, its JSON-RPC framing,
 // request correlation, initialize handshake, and multi-session frame routing.
 type Conn struct {
-	proc   connTransport
-	cancel context.CancelFunc
-	binary string
-	done   chan struct{}
+	proc    connTransport
+	ctx     context.Context
+	cancel  context.CancelFunc
+	binary  string
+	workers workgroup.Group
+	done    chan struct{}
 
 	closing           atomic.Bool
 	readExited        atomic.Bool
@@ -131,7 +134,7 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 		logLabel = "codex-conn"
 	}
 
-	childCtx, cancel := context.WithCancel(context.Background())
+	childCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	proc, err := provider.Spawn(childCtx, provider.Watched(cfg.Reaper), provider.SpawnConfig{
 		Binary:           binary,
 		Args:             codexSharedAppServerArgs(),
@@ -147,7 +150,7 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 		return nil, fmt.Errorf("codex: spawn: %w", err)
 	}
 
-	c := newConnWithProcess(proc, cancel, binary)
+	c := newConnWithProcess(proc, childCtx, cancel, binary)
 	go c.readLoop()
 
 	initResp, err := c.sendRequest(ctx, "initialize",
@@ -175,9 +178,10 @@ func (c *Conn) recordInitialize(initResp json.RawMessage) {
 	c.threadQueueNative.Store(provider.CodexCLIVersionAtLeast(version, threadQueueMinimumCodexVersion))
 }
 
-func newConnWithProcess(proc connTransport, cancel context.CancelFunc, binary string) *Conn {
+func newConnWithProcess(proc connTransport, ctx context.Context, cancel context.CancelFunc, binary string) *Conn {
 	return &Conn{
 		proc:          proc,
+		ctx:           ctx,
 		cancel:        cancel,
 		binary:        binary,
 		done:          make(chan struct{}),
@@ -261,6 +265,7 @@ func (c *Conn) Close() error {
 		if c.done != nil {
 			<-c.done
 		}
+		c.workers.Close()
 	})
 	return c.closeErr
 }
@@ -573,9 +578,6 @@ func (c *Conn) startRequest(ctx context.Context, method string, params any) (fun
 }
 
 func (c *Conn) writeLine(ctx context.Context, data []byte) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -602,14 +604,11 @@ func (c *Conn) abortWedgedProcess() {
 		return
 	}
 	if k, ok := c.proc.(interface{ Kill() error }); ok {
-		go func() { _ = k.Kill() }()
+		c.workers.Go(func() { _ = k.Kill() })
 	}
 }
 
 func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (func(context.Context) (json.RawMessage, error), error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -755,7 +754,7 @@ func (c *Conn) writeResponse(id int64, result any) error {
 }
 
 func (c *Conn) writeErrorResponseWithData(id int64, code int, message string, data any) error {
-	return c.writeErrorResponseWithDataCtx(context.Background(), id, code, message, data)
+	return c.writeErrorResponseWithDataCtx(c.ctx, id, code, message, data)
 }
 
 func (c *Conn) writeErrorResponseWithDataCtx(ctx context.Context, id int64, code int, message string, data any) error {

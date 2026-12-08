@@ -544,6 +544,7 @@ func (f *Flavor) statChildTranscriptSize(childID string) int64 {
 type agyResumeHandle struct {
 	flavor           *Flavor
 	ownerSessionID   string
+	ctx              context.Context
 	info             acp.SubagentResumeInfo
 	hasColdSnapshot  bool
 	initialOffset    int64
@@ -611,7 +612,7 @@ func (h *agyResumeHandle) Claim(carrierToolCallID string) bool {
 		// active round has already entered settlement or has an unseen terminal
 		// signal on disk.
 		nonBlockingSignal(nudgeCh)
-		if !alreadySettling && !f.hasPendingChildSettlementOnDisk(h.ownerSessionID, childID, consumedCopy, since, requireAfterSince) {
+		if !alreadySettling && !f.hasPendingChildSettlementOnDisk(h.ctx, h.ownerSessionID, childID, consumedCopy, since, requireAfterSince) {
 			return false
 		}
 
@@ -851,6 +852,7 @@ func (f *Flavor) PrepareSubagentResume(ctx context.Context, ownerSessionID strin
 	return &agyResumeHandle{
 		flavor:         f,
 		ownerSessionID: ownerSessionID,
+		ctx:            ctx,
 		info: acp.SubagentResumeInfo{
 			ChildID:          childID,
 			TranscriptRootID: transcriptRootID,
@@ -2055,11 +2057,11 @@ func (f *Flavor) childSettledOnDisk(ownerSessionID, childID string) bool {
 	return true
 }
 
-func (f *Flavor) hasPendingChildSettlementOnDisk(ownerSessionID, childID string, consumedSignals map[string]struct{}, since time.Time, requireAfterSince bool) bool {
+func (f *Flavor) hasPendingChildSettlementOnDisk(ctx context.Context, ownerSessionID, childID string, consumedSignals map[string]struct{}, since time.Time, requireAfterSince bool) bool {
 	if rec, ok := f.readSubagentRecord(ownerSessionID, childID); ok && rec.State == "SUBAGENT_STATE_KILLED" {
 		return true
 	}
-	_, ok := f.scanParentInbox(context.Background(), ownerSessionID, childID, since, copyStringSet(consumedSignals), requireAfterSince)
+	_, ok := f.scanParentInbox(ctx, ownerSessionID, childID, since, copyStringSet(consumedSignals), requireAfterSince)
 	return ok
 }
 

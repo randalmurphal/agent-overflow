@@ -14,6 +14,7 @@ import (
 func newTestRelay(t *testing.T, fed chan<- json.RawMessage) *hookRelay {
 	t.Helper()
 	relay, err := newHookRelay(
+		t.Context(),
 		func(env json.RawMessage) {
 			if fed != nil {
 				fed <- env
@@ -53,6 +54,7 @@ func TestHookRelayCompactionDispatch(t *testing.T) {
 	armCh := make(chan struct{}, 1)
 	finalizeCh := make(chan [2]string, 1)
 	relay, err := newHookRelay(
+		t.Context(),
 		func(json.RawMessage) {},
 		func(string, string, string) {},
 		compactionHooks{

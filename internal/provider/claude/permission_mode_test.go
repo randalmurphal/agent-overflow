@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // permissionModeCLIScript is a fake CLI that reports permission-mode changes
@@ -144,27 +145,23 @@ func (p permissionModeSession) stdinSoFar(t *testing.T) []string {
 	if err := p.s.proc.WriteLine([]byte(testStdinSentinel)); err != nil {
 		t.Fatalf("write stdin sentinel: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		lines := read()
-		if sentinels(lines) >= want {
-			var out []string
-			seen := 0
-			for _, line := range lines {
-				if line == testStdinSentinel {
-					if seen++; seen == want {
-						return out
-					}
-					continue
-				}
-				out = append(out, line)
+	waitfor.Within(t, 3*time.Second, "stdin sentinel to appear in capture", func() bool {
+		return sentinels(read()) >= want
+	})
+	lines := read()
+	var out []string
+	seen := 0
+	for _, line := range lines {
+		if line == testStdinSentinel {
+			if seen++; seen == want {
+				return out
 			}
+			continue
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stdin sentinel %d never captured in %s", want, p.capture)
-		}
-		time.Sleep(5 * time.Millisecond)
+		out = append(out, line)
 	}
+	t.Fatal("unreachable: sentinel count satisfied but extraction failed")
+	return nil
 }
 
 // noModeEvent proves no permission-mode event was forwarded for everything

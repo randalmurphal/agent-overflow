@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const outcomeSession = "11111111-2222-4333-8444-555555555555"
@@ -404,13 +405,10 @@ func TestAwaitStartReadsContentOnlyBeforeTheFirstInput(t *testing.T) {
 		s := start(t, heldContentCLI(marker))
 		done := make(chan error, 1)
 		go func() { done <- awaitStartWithin(t, s) }()
-		deadline := time.Now().Add(10 * time.Second)
-		for _, err := os.Stat(marker); err != nil; _, err = os.Stat(marker) {
-			if time.Now().After(deadline) {
-				t.Fatal("the content was never asked for")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waitfor.Within(t, 10*time.Second, "content marker to appear", func() bool {
+			_, err := os.Stat(marker)
+			return err == nil
+		})
 		send(t, s, true)
 		if err := <-done; !errors.Is(err, ErrContentUnproven) {
 			t.Fatalf("AwaitStart = %v, want the content unproven", err)

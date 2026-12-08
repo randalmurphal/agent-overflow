@@ -22,6 +22,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // exitRecorder records a session's events and closes disconnected when the
@@ -163,13 +164,9 @@ func addrOf(rawURL string) string {
 // so this polls, bounded.
 func waitRefused(t *testing.T, addr string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for dialable(addr) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s still accepts connections", addr)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, "listener to close", func() bool {
+		return !dialable(addr)
+	})
 }
 
 func allStacks() string {
@@ -189,8 +186,12 @@ func allStacks() string {
 // ends the wait early as a failure.
 func waitParked(t *testing.T, state, fn string, want int, failed <-chan error) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Within(t, 5*time.Second, "goroutines parked in "+fn, func() bool {
+		select {
+		case err := <-failed:
+			t.Fatalf("returned (%v) instead of waiting in %s", err, fn)
+		default:
+		}
 		parked := 0
 		for _, g := range strings.Split(allStacks(), "\n\n") {
 			header, rest, _ := strings.Cut(g, "\n")
@@ -198,19 +199,8 @@ func waitParked(t *testing.T, state, fn string, want int, failed <-chan error) {
 				parked++
 			}
 		}
-		if parked >= want {
-			return
-		}
-		select {
-		case err := <-failed:
-			t.Fatalf("returned (%v) instead of waiting in %s", err, fn)
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines wait in %s, want %d\n%s", parked, fn, want, allStacks())
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return parked >= want
+	})
 }
 
 const closeFrame = "agent-overflow/internal/provider/claudetui.(*Session).closeFrom("
@@ -281,6 +271,31 @@ func waitDone(t *testing.T, s *Session) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the session did not complete")
 	}
+}
+
+// waitPID polls until the session has a non-zero PID (the PTY child has
+// started), bounded by a 2s deadline.
+func waitPID(t *testing.T, s *Session) {
+	t.Helper()
+	waitfor.Within(t, 2*time.Second, "PTY child to start", func() bool {
+		return s.PID() != 0
+	})
+}
+
+// waitWriteBlocked waits for the write goroutine to have entered its
+// blocking write on the full PTY buffer, using the goroutine stack as the
+// observable since a kernel write has no channel-based notification.
+func waitWriteBlocked(t *testing.T, errCh <-chan error) {
+	t.Helper()
+	const writeFn = "provider/claudetui.(*Session).writePTY("
+	waitfor.Within(t, 2*time.Second, "write goroutine to block", func() bool {
+		select {
+		case err := <-errCh:
+			t.Fatalf("write returned immediately instead of blocking: %v", err)
+		default:
+		}
+		return strings.Contains(allStacks(), writeFn)
+	})
 }
 
 // assertReleased waits for the session to complete, then checks everything
@@ -888,7 +903,7 @@ func TestMarkClosingAndCancelledWritePTYCtxUnblocksAndClosesCleanly(t *testing.T
 	// reading so a large write stalls on the master fd (as a wedged Ink TUI does).
 	cfg := tuiExitConfig(t, "#!/bin/sh\nstty raw -echo 2>/dev/null || true\nexec sleep 60\n", promptDir)
 	s := newTestSession(t, context.Background(), cfg, rec)
-	time.Sleep(80 * time.Millisecond)
+	waitPID(t, s)
 
 	writeCtx, cancelWrite := context.WithCancel(context.Background())
 	writeErrCh := make(chan error, 1)
@@ -897,7 +912,7 @@ func TestMarkClosingAndCancelledWritePTYCtxUnblocksAndClosesCleanly(t *testing.T
 		writeErrCh <- s.writePTYCtx(writeCtx, []byte(strings.Repeat("x", 512*1024)))
 	}()
 
-	time.Sleep(80 * time.Millisecond)
+	waitWriteBlocked(t, writeErrCh)
 	s.MarkClosing()
 	cancelWrite()
 

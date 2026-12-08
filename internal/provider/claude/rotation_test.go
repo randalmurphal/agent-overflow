@@ -190,11 +190,8 @@ func TestProbeAccountLetsARotationLandAfterCallerCancellation(t *testing.T) {
 		"exit 0\n"
 	mockexec.Write(t, path, script)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		cancel()
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
 	if _, err := ProbeAccount(ctx, ProbeConfig{
 		Reaper:         procutiltest.Reaper(),
 		Retention:      UserHomeRetention(0),
