@@ -12364,6 +12364,13 @@ export class WorkflowItemDetailView {
      */
     "spend": WorkflowRunSpend;
 
+    /**
+     * TreeCheckout says a resolved ROOT run's tree still records a checkout
+     * anywhere (its own, a unit's, a called run's): what a cleanup would act
+     * on. It is false for a called run and for a run not yet at rest.
+     */
+    "treeCheckout": boolean;
+
     /** Creates a new WorkflowItemDetailView instance. */
     constructor($$source: Partial<WorkflowItemDetailView> = {}) {
         if (!("item" in $$source)) {
@@ -12392,6 +12399,9 @@ export class WorkflowItemDetailView {
         }
         if (!("spend" in $$source)) {
             this["spend"] = (new WorkflowRunSpend());
+        }
+        if (!("treeCheckout" in $$source)) {
+            this["treeCheckout"] = false;
         }
 
         Object.assign(this, $$source);

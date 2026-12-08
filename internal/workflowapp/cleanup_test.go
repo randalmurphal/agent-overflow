@@ -2,6 +2,7 @@ package workflowapp
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,9 @@ type cleanupFixture struct {
 	mu       sync.Mutex
 	removals []string
 	errors   []engine.ErrorEvent
+	// followUp is what the remover reports failing after git removed a
+	// checkout, as the app's thread and terminal follow-up can.
+	followUp error
 }
 
 func newCleanupFixture(t *testing.T) *cleanupFixture {
@@ -48,11 +52,15 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		},
 		ParkDisposition:    func(string) error { return nil },
 		ResolveDisposition: func(string) error { return nil },
-		RemoveWorktreeKeepingBranch: func(_, projectPath, path string) error {
+		RemoveWorktreeKeepingBranch: func(_, projectPath, path string) (bool, error) {
 			f.mu.Lock()
 			f.removals = append(f.removals, path)
+			followUp := f.followUp
 			f.mu.Unlock()
-			return f.core.RemoveWorktree(projectPath, path)
+			if err := f.core.RemoveWorktree(projectPath, path); err != nil {
+				return false, err
+			}
+			return true, followUp
 		},
 		EmitError: func(event engine.ErrorEvent) {
 			f.mu.Lock()
@@ -299,7 +307,7 @@ func TestCleanupKeepsWhatItCannotRemoveAndRetryClearsTheMark(t *testing.T) {
 	for _, kept := range result.Retained {
 		reasons[kept.Path] = kept.Reason
 	}
-	if len(reasons) != 2 || reasons[rootPath] != gitops.RetainedDirtyReason(1) || reasons[strayPath] != retainedNotRegistered {
+	if len(reasons) != 2 || reasons[rootPath] != gitops.RetainedDirtyReason(1) || reasons[strayPath] != RetainedNotRegistered {
 		t.Fatalf("retained = %+v", result.Retained)
 	}
 	if !f.receipt("root").CleanupFailed {
@@ -370,5 +378,121 @@ func TestAutoCleanupAfterLandingKeepsAnUncommittedUnitCheckout(t *testing.T) {
 	}
 	if len(f.errors) != 1 || f.errors[0].ItemID != "root" {
 		t.Fatalf("errors = %+v, want one report of the failed cleanup", f.errors)
+	}
+}
+
+// git removing a checkout whose follow-up then fails (its threads or
+// terminals) leaves nothing on disk: the checkout is reported removed, its
+// stored path clears, the receipt loses its mark, and the follow-up failure
+// still reaches the caller.
+func TestCleanupCountsARemovalWhoseFollowUpFailedAsRemoved(t *testing.T) {
+	t.Parallel()
+	f := newCleanupFixture(t)
+	rootPath, rootBranch := f.checkout("root")
+	f.followUp = errors.New("close terminals failed")
+	f.run(store.WorkItem{
+		ID: "root", State: string(engine.StateDone), WorktreePath: rootPath, Branch: rootBranch,
+		Disposition: receiptJSON(t, DispositionReceipt{Action: string(dispositionMerge), Policy: dispositionManual, At: 1, CleanupFailed: true}),
+	})
+
+	result, err := f.service.CleanupItem("root")
+	if err == nil || !strings.Contains(err.Error(), "close terminals failed") {
+		t.Fatalf("CleanupItem error = %v, want the follow-up failure", err)
+	}
+	if !slices.Equal(result.Removed, []string{rootPath}) || len(result.Retained) != 0 {
+		t.Fatalf("result = %+v, want the checkout removed and nothing kept", result)
+	}
+	if stored := f.get("root"); stored.WorktreePath != "" || stored.Branch != rootBranch {
+		t.Fatalf("root workspace = %q %q, want path cleared and branch kept", stored.WorktreePath, stored.Branch)
+	}
+	if f.receipt("root").CleanupFailed {
+		t.Fatal("receipt says a checkout is still on disk")
+	}
+}
+
+// Cleanup keeps a cancelled run's branches; discarding the run afterwards
+// still owes them. The preview names each kept branch, the discard deletes
+// them, and the records stop naming them.
+func TestDiscardAfterCleanupDeletesTheKeptBranches(t *testing.T) {
+	t.Parallel()
+	f := newCleanupFixture(t)
+	rootPath, rootBranch := f.checkout("root")
+	unitPath, unitBranch := f.checkout("unit")
+	f.run(store.WorkItem{ID: "root", State: string(engine.StateCancelled), WorktreePath: rootPath, Branch: rootBranch})
+	f.unit("root", "u1", unitPath, unitBranch)
+	if _, err := f.service.CleanupItem("root"); err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := f.service.DiscardPreview("root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	branches := make([]string, 0, len(preview.Worktrees))
+	for _, worktree := range preview.Worktrees {
+		if worktree.Path != "" || worktree.Present {
+			t.Errorf("preview row %+v names a checkout that is gone", worktree)
+		}
+		branches = append(branches, worktree.Branch)
+	}
+	if want := []string{rootBranch, unitBranch}; !slices.Equal(branches, want) {
+		t.Fatalf("preview branches = %v, want %v", branches, want)
+	}
+
+	receipt, err := f.service.DiscardItem(t.Context(), "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Discarded == nil || !slices.Equal(receipt.Discarded.DeletedBranches, []string{rootBranch, unitBranch}) {
+		t.Fatalf("discard receipt = %+v, want both kept branches deleted", receipt.Discarded)
+	}
+	for _, branch := range []string{rootBranch, unitBranch} {
+		if f.branchExists(branch) {
+			t.Errorf("branch %s survived the discard", branch)
+		}
+	}
+	if stored := f.get("root"); stored.Branch != "" {
+		t.Fatalf("root branch = %q, want cleared", stored.Branch)
+	}
+}
+
+// A root with no checkout of its own still holds its tree's: a called run's
+// counts until a cleanup removes it, and one the cleanup kept still counts.
+func TestTreeHoldsCheckoutSeesDescendantCheckouts(t *testing.T) {
+	t.Parallel()
+	f := newCleanupFixture(t)
+	childPath, childBranch := f.checkout("child")
+	grandPath, grandBranch := f.checkout("grandchild")
+	f.run(store.WorkItem{ID: "root", State: string(engine.StateCancelled)})
+	f.run(store.WorkItem{ID: "child", ParentItemID: "root", ParentPhaseID: "call", ParentAttempt: 1, CallDepth: 1,
+		State: string(engine.StateCancelled), WorktreePath: childPath, Branch: childBranch})
+	f.run(store.WorkItem{ID: "grandchild", ParentItemID: "child", ParentPhaseID: "call", ParentAttempt: 1, CallDepth: 2,
+		State: string(engine.StateCancelled), WorktreePath: grandPath, Branch: grandBranch})
+	writeCleanupFile(t, grandPath, "draft.txt", "not committed\n")
+	holds := func() bool {
+		t.Helper()
+		held, err := f.service.TreeHoldsCheckout("root", f.project.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	if !holds() {
+		t.Fatal("a root whose called runs hold checkouts reports none")
+	}
+	if _, err := f.service.CleanupItem("root"); err != nil {
+		t.Fatal(err)
+	}
+	if !holds() {
+		t.Fatal("the kept grandchild checkout is not reported")
+	}
+	if err := os.Remove(filepath.Join(grandPath, "draft.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.CleanupItem("root"); err != nil {
+		t.Fatal(err)
+	}
+	if holds() {
+		t.Fatal("a tree with every checkout removed still reports one")
 	}
 }

@@ -526,6 +526,9 @@ type WorkflowCleanupResult struct {
 //ao:scope threads:autonomy
 //ao:route home
 func (a *App) WorkflowCleanupItem(ctx context.Context, itemID string) (WorkflowCleanupResult, error) {
+	if a.shuttingDown.Load() {
+		return WorkflowCleanupResult{}, ErrShuttingDown
+	}
 	if err := a.authorizeScopedRunAction(ctx, itemID, "clean up workflow run"); err != nil {
 		return WorkflowCleanupResult{}, err
 	}

@@ -57,9 +57,10 @@ type Deps struct {
 	ResumeRun           func(context.Context, string) error
 	// RemoveWorktreeKeepingBranch removes one of the project's worktrees
 	// without force: a dirty checkout or one a working thread occupies is
-	// refused, and the branch is kept. It takes thread locks, so it is never
-	// called while one is held.
-	RemoveWorktreeKeepingBranch func(projectID, projectPath, path string) error
+	// refused, and the branch is kept. removed reports that git deleted it,
+	// so an error with removed true is a failed follow-up (CheckoutRemover).
+	// It takes thread locks, so it is never called while one is held.
+	RemoveWorktreeKeepingBranch func(projectID, projectPath, path string) (removed bool, err error)
 	// OriginChanged hears a run's binding move, with the thread it
 	// reported to before and the one it reports to now.
 	OriginChanged func(store.WorkItemOriginChange)

@@ -506,6 +506,13 @@ type errWorktreeRemovedFollowUp struct{ err error }
 func (e *errWorktreeRemovedFollowUp) Error() string { return "worktree removed but " + e.err.Error() }
 func (e *errWorktreeRemovedFollowUp) Unwrap() error { return e.err }
 
+// worktreeRemoved reports whether git deleted the checkout, given what
+// removeProjectWorktree returned: a follow-up failure comes after the deletion.
+func worktreeRemoved(err error) bool {
+	var followUp *errWorktreeRemovedFollowUp
+	return err == nil || errors.As(err, &followUp)
+}
+
 // removeWorkflowWorktree removes a checkout a workflow owns, for its own
 // cleanup: disposition, discard, unit retirement and provisioning rollback.
 // The workflow has already decided, with its own force semantics, so no idle

@@ -58,9 +58,9 @@ func (a *App) workflowApplication() *workflowapp.Service {
 				}
 				return workflowEngine.Cancel(itemID)
 			},
-			RemoveWorktreeKeepingBranch: func(projectID, projectPath, path string) error {
+			RemoveWorktreeKeepingBranch: func(projectID, projectPath, path string) (bool, error) {
 				_, err := a.removeProjectWorktree(projectID, projectPath, path, worktreeRemovalPolicy{keepsBranch: true})
-				return err
+				return worktreeRemoved(err), err
 			},
 			InvalidateWorkspace: func(path string) {
 				if a.workspaceFiles != nil {

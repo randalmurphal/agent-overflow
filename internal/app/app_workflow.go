@@ -794,6 +794,10 @@ type WorkflowItemDetailView struct {
 	// table priced their token-only rows at, through the one ledger pricing rule
 	// the workflow budget check also enforces with.
 	Spend WorkflowRunSpend `json:"spend"`
+	// TreeCheckout says a resolved ROOT run's tree still records a checkout
+	// anywhere (its own, a unit's, a called run's): what a cleanup would act
+	// on. It is false for a called run and for a run not yet at rest.
+	TreeCheckout bool `json:"treeCheckout"`
 }
 
 // WorkflowRunSpend is one run tree's dollars, with the halves kept apart so a
@@ -876,7 +880,12 @@ func (a *App) WorkflowGetItem(itemID string) (WorkflowItemDetailView, error) {
 			StartedAt: unit.StartedAt, EndedAt: unit.EndedAt,
 		})
 	}
+	treeCheckout, err := a.workflowTreeCheckout(item)
+	if err != nil {
+		return WorkflowItemDetailView{}, err
+	}
 	return WorkflowItemDetailView{
+		TreeCheckout: treeCheckout,
 		Item: WorkflowItemView{
 			ID: item.ID, ProjectID: item.ProjectID, Goal: item.Goal,
 			WorkflowID: item.WorkflowID, WorkflowScope: item.WorkflowScope,
@@ -900,6 +909,24 @@ func (a *App) WorkflowGetItem(itemID string) (WorkflowItemDetailView, error) {
 			UnpricedRows:     priced.UnpricedRows,
 		},
 	}, nil
+}
+
+// workflowTreeCheckout reads TreeCheckout. Only a root at rest can be cleaned
+// up, so no other run pays for the tree walk.
+func (a *App) workflowTreeCheckout(item store.WorkItem) (bool, error) {
+	if item.ParentItemID != "" {
+		return false, nil
+	}
+	switch engine.State(item.State) {
+	case engine.StateDone, engine.StateFailed, engine.StateCancelled:
+	case engine.StateRunning, engine.StateNeedsHuman:
+		return false, nil
+	}
+	project, err := a.store.GetProject(item.ProjectID)
+	if err != nil {
+		return false, fmt.Errorf("workflow item %s project: %w", item.ID, err)
+	}
+	return a.workflowApplication().TreeHoldsCheckout(item.ID, project.Path)
 }
 
 // workflowSnapshotPhaseIDs projects the two phase classifications the detail

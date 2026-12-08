@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +36,9 @@ func TestWorkflowCleanupItemFinishesAManualCleanupOnRetry(t *testing.T) {
 	}
 	if _, err := app.WorkflowMergeItem(t.Context(), item.ID); err != nil {
 		t.Fatal(err)
+	}
+	if detail, err := app.WorkflowGetItem(item.ID); err != nil || !detail.TreeCheckout {
+		t.Fatalf("disposed detail treeCheckout = %v, %v; want true", detail.TreeCheckout, err)
 	}
 	writeDispositionFile(t, item.WorktreePath, "notes.txt", "not committed\n")
 
@@ -72,6 +77,9 @@ func TestWorkflowCleanupItemFinishesAManualCleanupOnRetry(t *testing.T) {
 	}
 	if _, err := os.Stat(item.WorktreePath); !os.IsNotExist(err) {
 		t.Fatalf("worktree stat = %v, want not-exist", err)
+	}
+	if detail, err := app.WorkflowGetItem(item.ID); err != nil || detail.TreeCheckout {
+		t.Fatalf("cleaned detail treeCheckout = %v, %v; want false", detail.TreeCheckout, err)
 	}
 	if err := testutil.RunGitAllowError(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+item.Branch); err != nil {
 		t.Fatalf("branch %s was deleted: %v", item.Branch, err)
@@ -175,4 +183,43 @@ func storedWorkflowReceipt(t *testing.T, app *App, itemID string) WorkflowDispos
 		t.Fatal(err)
 	}
 	return receipt
+}
+
+// Cleanup removes files, so it starts nothing once shutdown has begun.
+func TestWorkflowCleanupItemRefusesDuringShutdown(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	repo := initMainGitRepo(t)
+	projectRow := testutil.EnsureProject(t, app.store, repo)
+	item := createDoneWorkflowWorktree(t, app, projectRow, "shutdown-cleanup")
+	if _, err := app.WorkflowMergeItem(t.Context(), item.ID); err != nil {
+		t.Fatal(err)
+	}
+	app.shuttingDown.Store(true)
+	defer app.shuttingDown.Store(false)
+	if _, err := app.WorkflowCleanupItem(t.Context(), item.ID); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("cleanup during shutdown = %v, want ErrShuttingDown", err)
+	}
+	if _, err := os.Stat(item.WorktreePath); err != nil {
+		t.Fatalf("worktree stat = %v, want it kept", err)
+	}
+}
+
+// What removeProjectWorktree returns says whether git deleted the checkout:
+// a follow-up failure comes after the deletion, any other error refused it.
+func TestWorktreeRemovedReadsTheRemovalOutcome(t *testing.T) {
+	t.Parallel()
+	followUp := fmt.Errorf("cleanup: %w", &errWorktreeRemovedFollowUp{err: errors.New("close terminals failed")})
+	for _, test := range []struct {
+		err  error
+		want bool
+	}{
+		{err: nil, want: true},
+		{err: followUp, want: true},
+		{err: errors.New("worktree has uncommitted changes"), want: false},
+	} {
+		if got := worktreeRemoved(test.err); got != test.want {
+			t.Errorf("worktreeRemoved(%v) = %v, want %v", test.err, got, test.want)
+		}
+	}
 }

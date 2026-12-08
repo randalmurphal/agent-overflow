@@ -23,9 +23,12 @@ import (
 // gone from disk counts as removed, so a retry finishes what an earlier
 // attempt left.
 
+// The reasons a non-forced cleanup gives for leaving a checkout on disk, in
+// the words the user reads. Workflow cleanup and project deletion report them,
+// and project deletion's preview predicts them, so they are written once.
 const (
-	retainedNotRegistered  = "git no longer tracks this path as a worktree of the project"
-	retainedRepositoryGone = "the project's repository is no longer on disk, so git cannot remove this checkout"
+	RetainedNotRegistered  = "git no longer tracks this path as a worktree of the project"
+	RetainedRepositoryGone = "the project's repository is no longer on disk, so git cannot remove this checkout"
 )
 
 // RetainedWorktree is a checkout cleanup left on disk, and why.
@@ -39,6 +42,71 @@ type RetainedWorktree struct {
 type CleanupResult struct {
 	Removed  []string
 	Retained []RetainedWorktree
+	// FollowUp is what failed after git removed a checkout (moving its
+	// threads, closing its terminals). The checkout is gone, so it is in
+	// Removed and never in Retained.
+	FollowUp error
+}
+
+// CheckoutRemover removes one registered checkout without force. An error with
+// removed false is a refusal and keeps the checkout; with removed true git
+// deleted it and a follow-up (moving its threads, closing its terminals)
+// failed after.
+type CheckoutRemover func(path string) (removed bool, err error)
+
+// RemoveCheckouts removes every checkout in targets that git registers, never
+// forced, and reports the ones still on disk afterwards with why. A target
+// with no path (a kept branch) or at the project checkout itself is skipped. A
+// target already gone from disk counts as cleared without being named in
+// Removed. The error is a registry read failure, before anything was removed.
+func (s *Service) RemoveCheckouts(
+	projectPath string, targets []WorktreeTarget, label string, remove CheckoutRemover,
+) (CleanupResult, error) {
+	result := CleanupResult{Removed: make([]string, 0), Retained: make([]RetainedWorktree, 0)}
+	checkouts := make([]WorktreeTarget, 0, len(targets))
+	for _, target := range targets {
+		if strings.TrimSpace(target.Path) != "" && !gitops.SameFilesystemPath(projectPath, target.Path) {
+			checkouts = append(checkouts, target)
+		}
+	}
+	if len(checkouts) == 0 {
+		return result, nil
+	}
+	registry, err := s.ReadWorktrees(projectPath, label)
+	if err != nil {
+		return result, err
+	}
+	var followUps []error
+	for _, target := range checkouts {
+		branch, registered := RegisteredWorktreeBranch(registry, target)
+		if !registered {
+			// git no longer knows this path, or there is no repository left to
+			// ask. A directory still there is reported, so nobody is told a
+			// cleanup happened that did not.
+			if !WorktreeDirectoryPresent(target.Path) {
+				continue
+			}
+			reason := RetainedNotRegistered
+			if !registry.Present {
+				reason = RetainedRepositoryGone
+			}
+			result.Retained = append(result.Retained, RetainedWorktree{Path: target.Path, Branch: branch, Reason: reason})
+			continue
+		}
+		removed, err := remove(target.Path)
+		if err != nil && !removed {
+			result.Retained = append(result.Retained, RetainedWorktree{
+				Path: target.Path, Branch: branch, Reason: s.explainRetained(target.Path, err),
+			})
+			continue
+		}
+		result.Removed = append(result.Removed, target.Path)
+		if err != nil {
+			followUps = append(followUps, fmt.Errorf("removed %s: %w", target.Path, err))
+		}
+	}
+	result.FollowUp = errors.Join(followUps...)
+	return result, nil
 }
 
 // CleanupItem removes the checkouts of a resolved root run's tree. A run is
@@ -81,12 +149,15 @@ func (s *Service) CleanupItem(itemID string) (CleanupResult, error) {
 		return CleanupResult{}, err
 	}
 	result, cleanupErr := s.cleanupTreeLocked(project, members)
+	// A follow-up failure leaves nothing on disk, so it does not mark the
+	// receipt; it still reaches the caller.
+	failed := cleanupErr != nil || len(result.Retained) > 0
+	cleanupErr = errors.Join(cleanupErr, result.FollowUp)
 	if len(item.Disposition) > 0 {
 		var receipt DispositionReceipt
 		if err := json.Unmarshal(item.Disposition, &receipt); err != nil {
 			return result, errors.Join(cleanupErr, fmt.Errorf("workflow cleanup %s: decode receipt: %w", item.ID, err))
 		}
-		failed := cleanupErr != nil || len(result.Retained) > 0
 		if receipt.CleanupFailed != failed {
 			receipt.CleanupFailed = failed
 			if err := s.persistReceipt(item.ID, receipt); err != nil {
@@ -139,45 +210,33 @@ func describeState(item store.WorkItem) string {
 // Branches are kept, so each member's branch and base stay on its record.
 // The caller holds dispositionMu.
 func (s *Service) cleanupTreeLocked(project store.Project, members []store.WorkItem) (CleanupResult, error) {
-	result := CleanupResult{Removed: make([]string, 0), Retained: make([]RetainedWorktree, 0)}
 	targets, err := s.treeWorktrees(members, "", project.Path)
 	if err != nil {
-		return result, err
+		return CleanupResult{Removed: make([]string, 0), Retained: make([]RetainedWorktree, 0)}, err
 	}
-	if len(targets) == 0 {
-		return result, nil
-	}
-	if s.deps.RemoveWorktreeKeepingBranch == nil {
-		return result, errors.New("workflow cleanup: worktree remover unavailable")
-	}
-	registry, err := s.ReadWorktrees(project.Path, "workflow cleanup")
+	result, err := s.RemoveCheckouts(project.Path, targets, "workflow cleanup", func(path string) (bool, error) {
+		if s.deps.RemoveWorktreeKeepingBranch == nil {
+			return false, errors.New("workflow cleanup: worktree remover unavailable")
+		}
+		return s.deps.RemoveWorktreeKeepingBranch(project.ID, project.Path, path)
+	})
 	if err != nil {
 		return result, err
 	}
-	// cleared is the canonical path of every target no longer on disk.
+	// Every checkout target not retained is gone from disk now: removed here,
+	// or already gone before.
+	kept := make(map[string]bool, len(result.Retained))
+	for _, retained := range result.Retained {
+		kept[gitops.CanonicalPath(retained.Path)] = true
+	}
 	cleared := make(map[string]bool, len(targets))
 	for _, target := range targets {
-		branch, registered := RegisteredWorktreeBranch(registry, target)
-		if !registered {
-			if !WorktreeDirectoryPresent(target.Path) {
-				cleared[gitops.CanonicalPath(target.Path)] = true
-				continue
-			}
-			reason := retainedNotRegistered
-			if !registry.Present {
-				reason = retainedRepositoryGone
-			}
-			result.Retained = append(result.Retained, RetainedWorktree{Path: target.Path, Branch: branch, Reason: reason})
+		if strings.TrimSpace(target.Path) == "" {
 			continue
 		}
-		if err := s.deps.RemoveWorktreeKeepingBranch(project.ID, project.Path, target.Path); err != nil {
-			result.Retained = append(result.Retained, RetainedWorktree{
-				Path: target.Path, Branch: branch, Reason: s.explainRetained(target.Path, err),
-			})
-			continue
+		if key := gitops.CanonicalPath(target.Path); !kept[key] {
+			cleared[key] = true
 		}
-		cleared[gitops.CanonicalPath(target.Path)] = true
-		result.Removed = append(result.Removed, target.Path)
 	}
 	return result, s.clearRemovedWorkspaces(members, cleared)
 }

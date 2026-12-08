@@ -4,10 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/projectapp"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/workflowapp"
 )
 
 // The mutating half of project deletion (decision D25).
@@ -158,81 +156,35 @@ func (a *App) workflowRunThreadIDs(item store.WorkItem) ([]string, error) {
 }
 
 // removeProjectRunWorktrees removes each checkout the app created for the
-// project's runs, and returns the ones that are still there afterwards.
+// project's runs through workflowapp's non-forced removal, and returns the
+// ones that are still there afterwards.
 //
 // The run records' workspace pointers are deliberately not cleared: the rows
-// are deleted a few statements later in the same call. The only window in which
-// a pointer outlives its checkout is between a deletion that aborted after this
-// ran and the retry that follows it, and the retry re-derives everything from
-// the registry — a checkout already removed is simply no longer registered.
-// Writing to rows that are about to be dropped, to close a window nothing reads
-// through, is code that cannot matter.
+// are deleted a few statements later in the same call. A deletion that aborted
+// after this ran is retried from the registry, where a checkout already removed
+// is simply no longer registered.
 func (a *App) removeProjectRunWorktrees(
 	projectPath string, targets []workflowWorktreeTarget,
 ) ([]RetainedWorktree, error) {
-	retained := make([]RetainedWorktree, 0)
-	if len(targets) == 0 {
-		return retained, nil
-	}
-	registry, err := a.readProjectWorktrees(projectPath, "project deletion cleanup")
+	result, err := a.workflowApplication().RemoveCheckouts(
+		projectPath, targets, "project deletion cleanup",
+		func(path string) (bool, error) {
+			if err := a.gitCore().RemoveWorktree(projectPath, path); err != nil {
+				return false, err
+			}
+			if a.workspaceFiles != nil {
+				a.workspaceFiles.Invalidate(path)
+			}
+			a.forgetClaudeRetentionLog(path)
+			return true, nil
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
-	for _, target := range targets {
-		if gitops.SameFilesystemPath(projectPath, target.Path) {
-			// projectWorkflowCheckouts already filters the user's own checkout
-			// out; the mutating step re-checks because acting on it is the one
-			// mistake here that could not be undone.
-			continue
-		}
-		branch, registered := workflowapp.RegisteredWorktreeBranch(registry, target)
-		if !registered {
-			// There is nothing to ask git — it no longer knows this path, or
-			// there is no repository left to ask, which is the same absent
-			// registry. A directory still sitting there is reported, so the user
-			// is never told a cleanup happened that did not.
-			if !workflowapp.WorktreeDirectoryPresent(target.Path) {
-				continue
-			}
-			reason := retainedNotRegistered
-			if !registry.Present {
-				reason = retainedRepositoryGone
-			}
-			retained = append(retained, RetainedWorktree{Path: target.Path, Branch: branch, Reason: reason})
-			continue
-		}
-		// Non-force on purpose. `git worktree remove` refuses a checkout carrying
-		// uncommitted or untracked work, and that refusal is the whole safety
-		// valve here: the app created this directory so it cleans it up, but it
-		// does not get to destroy what the user left inside it.
-		if err := a.gitCore().RemoveWorktree(projectPath, target.Path); err != nil {
-			retained = append(retained, RetainedWorktree{
-				Path: target.Path, Branch: branch,
-				Reason: a.explainRetainedWorktree(target.Path, err),
-			})
-			continue
-		}
-		if a.workspaceFiles != nil {
-			a.workspaceFiles.Invalidate(target.Path)
-		}
-		a.forgetClaudeRetentionLog(target.Path)
+	retained := make([]RetainedWorktree, 0, len(result.Retained))
+	for _, kept := range result.Retained {
+		retained = append(retained, RetainedWorktree(kept))
 	}
 	return retained, nil
-}
-
-// explainRetainedWorktree says why a checkout survived its own removal, by
-// asking the checkout what state it is in rather than by reading git's message.
-//
-// Matching git's refusal text would be a string match against a sentence that
-// is localized and free to change between versions. The working-tree question
-// is instead the same one `git worktree remove` asks itself, so a dirty answer
-// explains the refusal structurally and in words the user can act on. When it
-// does not explain it — the checkout is clean, or the question itself failed —
-// git broke rather than refused, and its own words are reported unchanged
-// rather than replaced by a guess.
-func (a *App) explainRetainedWorktree(path string, removeErr error) string {
-	if _, total, err := a.gitCore().WorkingTreeChanges(path, 0); err == nil && total > 0 {
-		return gitops.RetainedDirtyReason(total)
-	}
-	return removeErr.Error()
 }
