@@ -324,7 +324,8 @@ func TestSweepRemovesAbandonedDirectoriesWithoutALock(t *testing.T) {
 
 // TestSweepDoesNotFollowASymbolicLink: a link named like an owned
 // directory stays, and so does everything in the directory it points to,
-// whether that has an unheld lock file or is old enough to be abandoned.
+// whether that has an unheld lock file or is old enough to be abandoned;
+// Held counts no link.
 func TestSweepDoesNotFollowASymbolicLink(t *testing.T) {
 	parent := t.TempDir()
 	targets := t.TempDir()
@@ -351,6 +352,9 @@ func TestSweepDoesNotFollowASymbolicLink(t *testing.T) {
 		kept = append(kept, link, content)
 	}
 
+	if n, err := Held(parent, "ownedtemp-test-"); err != nil || n != 0 {
+		t.Errorf("Held = %d, %v; want no link counted", n, err)
+	}
 	if err := Sweep(parent, "ownedtemp-test-"); err != nil {
 		t.Fatal(err)
 	}

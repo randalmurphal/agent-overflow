@@ -19,7 +19,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"agent-overflow/internal/filelock"
@@ -170,13 +169,31 @@ func Held(parent, prefix string) (int, error) {
 		if removed {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, lockName)); err == nil {
-			held++
-		} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		owned, err := heldDir(dir)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("inspect %s: %w", dir, err))
+		} else if owned {
+			held++
 		}
 	}
 	return held, errors.Join(errs...)
+}
+
+// heldDir reports whether dir is a directory itself, not a symbolic link,
+// with a lock file.
+func heldDir(dir string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	_, err = os.Lstat(filepath.Join(dir, lockName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // removeIfOwnerGone removes dir when nobody owns it and reports whether it
