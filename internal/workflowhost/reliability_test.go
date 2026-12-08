@@ -52,7 +52,7 @@ func TestToolSilenceWindowPrecedenceAndDefault(t *testing.T) {
 		phaseWatchdog   string
 		agent, tool     time.Duration
 	}{
-		{name: "defaults", agent: defaultWorkflowWatchdog, tool: defaultWorkflowToolWatchdog},
+		{name: "defaults", agent: 15 * time.Minute, tool: 60 * time.Minute},
 		{name: "profile", profileWatchdog: "90m", agent: 90 * time.Minute, tool: 90 * time.Minute},
 		{name: "phase", profileWatchdog: "90m", phaseWatchdog: "3m", agent: 3 * time.Minute, tool: 3 * time.Minute},
 	}
@@ -70,9 +70,6 @@ func TestToolSilenceWindowPrecedenceAndDefault(t *testing.T) {
 		if agent != test.agent || time.Duration(tool) != test.tool {
 			t.Errorf("%s: agent %v tool %v, want %v and %v", test.name, agent, time.Duration(tool), test.agent, test.tool)
 		}
-	}
-	if defaultWorkflowToolWatchdog <= defaultWorkflowWatchdog {
-		t.Fatalf("tool default %v is not longer than the agent default %v", defaultWorkflowToolWatchdog, defaultWorkflowWatchdog)
 	}
 	broken := &profile.Profile{Reliability: profile.ReliabilityDefaults{Watchdog: "soon"}}
 	if _, err := toolSilenceFor(broken, def.Phase{ID: "phase"}); err == nil {
