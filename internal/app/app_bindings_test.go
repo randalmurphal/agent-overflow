@@ -1111,23 +1111,24 @@ func TestUpdateThreadModelRejectsBlankModel(t *testing.T) {
 	}
 }
 
+// newTestAppWithStore builds an App over a scratch clone of the migrated
+// image (storetest.Clone) rather than a fresh store.New: this fixture runs
+// ~600 times per suite and each of those would otherwise replay the whole
+// migration chain. A test that reopens the database uses
+// newTestAppWithStorePath.
 func newTestAppWithStore(t *testing.T) *App {
 	t.Helper()
-	app, _ := newTestAppWithStorePath(t)
-	return app
+	return newTestAppWithOpenStore(t, storetest.Clone(t))
 }
 
 // newTestAppWithStorePath is newTestAppWithStore plus the database path,
-// for the handful of tests that need a second handle on the same file
-// (contending for SQLite's write lock from outside the App).
+// opened durably with store.New, for tests that need a second handle on
+// the same file (contending for SQLite's write lock from outside the App)
+// or that shut the App down and reopen the file as a restart does.
 func newTestAppWithStorePath(t *testing.T) (*App, string) {
 	t.Helper()
-
-	// A scratch clone of the migrated image rather than a fresh store.New:
-	// this fixture runs ~600 times per suite and each of those would
-	// otherwise replay the whole migration chain.
-	st, dbPath := storetest.CloneFile(t)
-	return newTestAppWithOpenStore(t, st), dbPath
+	dbPath := storetest.ClonePath(t)
+	return newTestAppAtStorePath(t, dbPath), dbPath
 }
 
 // newTestAppAtStorePath is newTestAppWithStore over the database at
