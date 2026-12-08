@@ -59,7 +59,7 @@ import {
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { appendFNV1a32, FNV_OFFSET_BASIS_32 } from '../utils/fnv1a';
 import { errString } from '../utils/errors';
-import { ignoreThrow } from '../utils/ignoreFailure';
+import { readStorageValue, writeStorageValue } from '../utils/webStorage';
 import { createStore } from '../utils/store.svelte';
 import { SetAppearance, SetWindowBackgroundColor, ThemeAppearance } from './bindings';
 import { readAppearanceFiles, usesFrontendAssetLibrary } from './appearanceFiles';
@@ -256,10 +256,9 @@ function normalizeSelection(raw: Partial<Record<keyof AppearanceSelection, unkno
 }
 
 function readLocalSelection(): AppearanceSelection {
-  if (typeof localStorage === 'undefined') return DEFAULT_SELECTION;
+  const raw = readStorageValue(STORAGE_KEY);
+  if (!raw) return DEFAULT_SELECTION;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SELECTION;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return DEFAULT_SELECTION;
     return normalizeSelection(parsed as Record<string, unknown>);
@@ -269,10 +268,9 @@ function readLocalSelection(): AppearanceSelection {
 }
 
 function writeLocalSelection(value: AppearanceSelection): void {
-  if (typeof localStorage === 'undefined') return;
   // The config file is the durable copy where there is one, and a browser
   // session that cannot persist just re-picks next launch.
-  ignoreThrow(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(value)), 'best-effort');
+  writeStorageValue(STORAGE_KEY, JSON.stringify(value));
 }
 
 /** The ONE selection write. Keeps the narrow mode box from ever drifting. */

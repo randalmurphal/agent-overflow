@@ -4,11 +4,18 @@
   "plugins": ["unicorn", "typescript", "oxc", "import"],
   "rules": {
     "eslint/no-empty": "error",
+    "eslint/eqeqeq": ["error", "always", { "null": "ignore" }],
+    "eslint/preserve-caught-error": "error",
     "import/no-empty-named-blocks": "error",
     "import/default": "off",
+    "oxc/no-accumulating-spread": "error",
+    "typescript/no-explicit-any": "error",
+    "unicorn/prefer-set-has": "error",
     "no-restricted-imports": ["error", {
       "paths": [
-        { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." }
+        { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." },
+        { "name": "svelte/store", "message": "Declare state with runes or utils/store.svelte.ts#createStore, not Svelte stores." },
+        { "name": "svelte", "importNames": ["createEventDispatcher"], "message": "Pass callback props instead of dispatching component events." }
       ]
     }]
   },
@@ -21,15 +28,23 @@
         "src/test/mocks/wailsio-runtime.ts"
       ],
       "rules": {
-        "no-restricted-imports": "off"
+        "no-restricted-imports": ["error", {
+          "paths": [
+            { "name": "svelte/store", "message": "Declare state with runes or utils/store.svelte.ts#createStore, not Svelte stores." },
+            { "name": "svelte", "importNames": ["createEventDispatcher"], "message": "Pass callback props instead of dispatching component events." }
+          ]
+        }]
       }
     },
     {
       "files": ["src/**/*.test.ts", "src/**/*.test.js", "src/**/*.spec.ts", "src/**/*.spec.js", "src/**/*.manual.ts", "src/test/**"],
       "rules": {
+        "typescript/no-explicit-any": "off",
         "no-restricted-imports": ["error", {
           "paths": [
             { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." },
+            { "name": "svelte/store", "message": "Declare state with runes or utils/store.svelte.ts#createStore, not Svelte stores." },
+            { "name": "svelte", "importNames": ["createEventDispatcher"], "message": "Pass callback props instead of dispatching component events." },
             { "name": "node:fs", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },
             { "name": "node:fs/promises", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },
             { "name": "fs", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },

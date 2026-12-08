@@ -1,4 +1,4 @@
-<script lang="ts">
+<script lang="ts" generics="T">
 	import type { Snippet } from 'svelte';
 
 	let {
@@ -7,8 +7,8 @@
 		props
 	}: {
 		children: Snippet;
-		render?: Snippet<[any]>;
-		props: Record<string, any>;
+		render?: Snippet<[NoInfer<T>]>;
+		props: T;
 	} = $props();
 </script>
 

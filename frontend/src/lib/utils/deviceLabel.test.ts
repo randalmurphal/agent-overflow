@@ -12,7 +12,15 @@ describe('devicePlatform', () => {
     ['Unknown', 'Other OS', 'Other OS'],
     ['Unknown', '', ''],
   ])('describes %s without mistaking the kernel for the OS', (ua, raw, expected) => {
-    expect(devicePlatform(ua, raw)).toBe(expected);
+    expect(devicePlatform(ua, raw, 0)).toBe(expected);
+  });
+
+  it('tells an iPad presenting a Mac user agent by its touch screen', () => {
+    const desktopSafari = 'Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari';
+    expect(devicePlatform(desktopSafari, 'MacIntel', 5)).toBe('iPadOS');
+    expect(devicePlatform(desktopSafari, 'MacIntel', 0)).toBe('macOS');
+    expect(suggestDeviceLabel(`Mozilla/5.0 (${desktopSafari}`, 5)).toBe('iPad');
+    expect(suggestDeviceLabel(`Mozilla/5.0 (${desktopSafari}`, 0)).toBe('Mac browser');
   });
 });
 

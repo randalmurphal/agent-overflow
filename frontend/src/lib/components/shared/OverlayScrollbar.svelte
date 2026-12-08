@@ -454,6 +454,7 @@
         throw new AggregateError(
           [startError, cleanupError],
           'overlay scrollbar drag start failed and rollback failed',
+          { cause: cleanupError },
         );
       }
       throw startError;

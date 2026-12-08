@@ -22,7 +22,7 @@
 
 {#if entries.length > 0 || artifacts.length > 0}
   <section class="space-y-1.5" data-testid="wf-outputs">
-    <h3 class="text-[11px] font-semibold uppercase tracking-wider text-fg-muted">Outputs</h3>
+    <h3 class="text-[0.6875rem] font-semibold uppercase tracking-wider text-fg-muted">Outputs</h3>
     {#if entries.length > 0}
       <dl class="divide-y divide-border-subtle rounded-md border border-border-subtle" data-testid="wf-output-values">
         {#each entries as [name, value] (name)}

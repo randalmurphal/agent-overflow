@@ -26,6 +26,8 @@
 // saves its successor before send and compares the generation after fetch.
 // This protects a suspended tab whose lease expires during the exchange.
 
+import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
+
 /** What the guarded work is told about its own standing. */
 export interface LeaseHold {
   /**
@@ -66,13 +68,7 @@ interface LeaseEntry {
 }
 
 function readEntry(key: string): LeaseEntry | null {
-  if (typeof localStorage === 'undefined') return null;
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  const raw = readStorageValue(key);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as LeaseEntry;
@@ -86,15 +82,11 @@ function readEntry(key: string): LeaseEntry | null {
 }
 
 function writeEntry(key: string, entry: LeaseEntry | null): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    if (entry === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(entry));
-  } catch {
-    // Storage refused (private mode, quota). Exclusion then degrades to
-    // the in-realm guard the caller already has, which is what this
-    // browser had before this file existed.
-  }
+  // Storage refused (private mode, quota). Exclusion then degrades to
+  // the in-realm guard the caller already has, which is what this
+  // browser had before this file existed.
+  if (entry === null) removeStorageValue(key);
+  else writeStorageValue(key, JSON.stringify(entry));
 }
 
 // Whether a live lease is held by somebody other than `ours`. An empty

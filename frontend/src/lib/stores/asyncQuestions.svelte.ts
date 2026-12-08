@@ -7,6 +7,8 @@ import { TransportError } from '../transport/wsClient';
 import { isAlreadyHandled } from '../transport/alreadyHandled';
 import type { BackendKey } from '../transport/backendKey';
 import { randomId } from '../utils/randomId';
+import { readStorageValue } from '../utils/webStorage';
+import { saveReported } from './frontendStorage';
 
 export type { AsyncQuestion } from './bindings';
 export const questionKey = (q: Pick<AsyncQuestion, 'itemId' | 'index'>): string => JSON.stringify([q.itemId, q.index]);
@@ -51,6 +53,8 @@ const drafts = new Map<string, { draft: AsyncQuestionDraft; refs: number }>();
 
 // Mounted consumers and in-flight submissions share one draft; late replies from
 // a previous mount cannot overwrite edits made after returning to the thread.
+// A draft storage refused to save stays in memory while the app is open, so
+// its answers and a timed-out submission's send id survive a thread switch.
 export function attachAsyncQuestionDraft(threadId: string) {
   const backend = threadBackend(threadId);
   if (backend === undefined) throw new Error('The question’s computer is not known yet');
@@ -58,7 +62,7 @@ export function attachAsyncQuestionDraft(threadId: string) {
   let entry = drafts.get(key);
   const collect = () => {
     const current = drafts.get(key);
-    if (current && current.refs === 0 && !current.draft.sending) drafts.delete(key);
+    if (current && current.refs === 0 && !current.draft.sending && !current.draft.unsaved) drafts.delete(key);
   };
   if (!entry) {
     entry = { draft: createDraft(threadId, backend, `agent-overflow:question-draft:${key}`, collect), refs: 0 };
@@ -71,7 +75,7 @@ export function attachAsyncQuestionDraft(threadId: string) {
 
 function createDraft(threadId: string, backend: BackendKey, storageKey: string, collect: () => void) {
   let saved: SavedDraft = { answers: {}, active: '', pending: null };
-  const raw = localStorage.getItem(storageKey);
+  const raw = readStorageValue(storageKey);
   if (raw !== null) {
     const parsed = JSON.parse(raw) as SavedDraft;
     if (!parsed || !parsed.answers || typeof parsed.answers !== 'object' || Array.isArray(parsed.answers) || typeof parsed.active !== 'string'
@@ -88,11 +92,18 @@ function createDraft(threadId: string, backend: BackendKey, storageKey: string, 
   let active = $state(saved.active);
   let pending = $state<Submission | null>(saved.pending);
   let sending = $state(false);
-  function save(): void { localStorage.setItem(storageKey, JSON.stringify({ answers, active, pending })); }
+  // Set while storage holds an older draft than memory. A failed save is
+  // reported once per streak and never fails the operation that made it.
+  const saveFailed = { current: false };
+  function save(): void {
+    saveReported(saveFailed, 'This device could not save your answers. They may be lost when the app closes.',
+      (storage) => storage.setItem(storageKey, JSON.stringify({ answers, active, pending })));
+  }
   return {
     get answers() { return answers; },
     get active() { return active; },
     get sending() { return sending; },
+    get unsaved() { return saveFailed.current; },
     get retrying() { return pending !== null; },
     isPending(q: Pick<AsyncQuestion, 'itemId' | 'index'>) {
       return pending?.answers.some(a => questionKey(a) === questionKey(q)) ?? false;
@@ -123,7 +134,7 @@ function createDraft(threadId: string, backend: BackendKey, storageKey: string, 
       } catch (error) {
         if (isAlreadyHandled(error)) {
           pending = null; save(); refreshAsyncQuestions(threadId);
-          throw new Error('Some questions were already answered or dismissed on another screen. Your other answers are saved; review and send them again.');
+          throw new Error('Some questions were already answered or dismissed on another screen. Your other answers are saved; review and send them again.', { cause: error });
         }
         if (error instanceof TransportError && error.code !== 'timeout') {
           pending = null; save(); refreshAsyncQuestions(threadId);

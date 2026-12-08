@@ -97,7 +97,7 @@ export async function renderCueWav(file: File, engine?: CueAudioEngine): Promise
     // decode nothing.
     decoded = await context.decodeAudioData(source.slice(0));
   } catch (cause) {
-    throw new Error(`That file could not be decoded as audio (${errorText(cause)}).`);
+    throw new Error(`That file could not be decoded as audio (${errorText(cause)}).`, { cause });
   } finally {
     // An AudioContext holds a hardware output stream open. Closing is
     // best-effort: a context the engine already tore down rejects, and that is
@@ -138,7 +138,7 @@ async function resampleToMono(decoded: AudioBuffer, audio: CueAudioEngine): Prom
   try {
     rendered = await offline.startRendering();
   } catch (cause) {
-    throw new Error(`That file could not be converted (${errorText(cause)}).`);
+    throw new Error(`That file could not be converted (${errorText(cause)}).`, { cause });
   }
   // A copy, not the engine's view: the rendered buffer's storage belongs to a
   // context this function is done with, and the samples are mutated in place

@@ -72,6 +72,7 @@ import {
 import { answerChallenge, type PasskeyChallenge } from './passkey';
 import { notifyPairedSessionChanged, onPairedSessionChanged } from './pairedSessionEvents';
 import { renewalLeaseKey, withRenewalLease } from './renewalLease';
+import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
 
 // Mirrors internal/transport/authroutes.go. Names, not policy: the
 // backend decides what they mean.
@@ -206,25 +207,12 @@ function authCredentials(backend: BackendKey = HOME_BACKEND): RequestCredentials
   return backendCredentials(backend);
 }
 
-function readLocal(key: string): string | null {
-  if (typeof localStorage === 'undefined') return null;
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
 function writeLocal(key: string, value: string | null): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    // Storage refused (private mode, quota). The session then lives for
-    // this page's lifetime only, which degrades to "pair again next
-    // visit" rather than anything broken.
-  }
+  // Storage refused (private mode, quota). The session then lives for
+  // this page's lifetime only, which degrades to "pair again next
+  // visit" rather than anything broken.
+  if (value === null) removeStorageValue(key);
+  else writeStorageValue(key, value);
 }
 
 /**
@@ -234,7 +222,7 @@ function writeLocal(key: string, value: string | null): void {
  * table, so a re-mint would read as a different device.
  */
 export function deviceKeyThumbprint(): string {
-  const held = readLocal(DEVICE_KEY_STORE_KEY);
+  const held = readStorageValue(DEVICE_KEY_STORE_KEY);
   if (held && /^[A-Za-z0-9_-]{43}$/.test(held)) return held;
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -337,7 +325,7 @@ export function acceptPairingEndpoint(
 }
 
 function readStoredSession(backend: BackendKey = HOME_BACKEND): StoredSession | null {
-  const raw = readLocal(sessionStoreKey(backend));
+  const raw = readStorageValue(sessionStoreKey(backend));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as StoredSession;

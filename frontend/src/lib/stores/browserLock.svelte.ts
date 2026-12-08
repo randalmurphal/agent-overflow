@@ -28,7 +28,7 @@ export function installBrowserLock(changed: (locked: boolean) => void): () => vo
       try {
         response = await answerChallenge(challenge, 'get');
       } catch (error) {
-        if (error instanceof PasskeyAbandonedError) throw new Error('The prompt was canceled or declined. Try again when you are ready.');
+        if (error instanceof PasskeyAbandonedError) throw new Error('The prompt was canceled or declined. Try again when you are ready.', { cause: error });
         throw error;
       }
       await withBackendTarget(HOME_BACKEND, () => VerifyBrowserUnlock(challenge.ceremonyId, JSON.parse(response)));

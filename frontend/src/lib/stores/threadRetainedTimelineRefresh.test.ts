@@ -51,6 +51,8 @@ it('rebuilds the retained extent across byte-limited pages using only fresh rows
   expect(result.hasMoreOlder).toBe(false);
   expect(read).toHaveBeenCalledTimes(13);
   expect(fresh.items).toHaveLength(10);
+  expect(fresh.oldestCursor).toEqual(cursor(90));
+  expect(fresh.hasMoreOlder).toBe(true);
 });
 
 it('refreshes both retained edges when reading an older window', async () => {

@@ -483,7 +483,7 @@ export async function enrollBiometricStepUp(
         ) {
           await plugin.commitEnrollment({ alias: backend, candidateId: signed.candidateId });
           if (!isSameLifecycle()) {
-            throw new Error('Computer session changed during biometric enrollment.');
+            throw new Error('Computer session changed during biometric enrollment.', { cause: err });
           }
           return setBiometricStepUpState(backend, {
             hardwareAvailable: true,

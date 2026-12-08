@@ -3,6 +3,12 @@
    `rendered.container` and `theme.code.container` do not emit 40–96rem
    viewport media queries that trigger full-document style recalcs on resize. */
 @source not inline("container");
+/* Tests, test helpers and operator drivers are not the app: classes they
+   name (fixtures, harness markup) must not reach the shipped stylesheet.
+   styles/tailwindSources.test.ts checks the scanned file set. */
+@source not "**/*.{test,spec}.{ts,js}";
+@source not "**/*.manual.ts";
+@source not "./test";
 @import "./styles/tokens.css";
 @import "./styles/syntax.css";
 
@@ -33,6 +39,16 @@
      to the whole screen, including animated/composited descendants. */
   opacity: 0;
   pointer-events: none;
+}
+/* The hidden screen keeps its layout but runs none of its standing
+   indicators, which would otherwise keep ticking under the shown screen.
+   Removing the animation rather than pausing it restarts it on reveal, and
+   that `animationstart` puts it back on the wall-clock beat
+   (utils/ambientPhase.ts). `!important` outranks WorkingSprite's inline
+   `animation`. */
+.layout-compact[data-compact-screen="thread"] .compact-screen-list :is(.animate-pulse, .stepped-spin, .working-led, .working-sprite-strip),
+.layout-compact[data-compact-screen="list"] .compact-screen-thread :is(.animate-pulse, .stepped-spin, .working-led, .working-sprite-strip) {
+  animation-name: none !important;
 }
 
 :root {
@@ -1190,29 +1206,6 @@ input[type="search"]::-webkit-search-cancel-button {
   font-family: inherit;
 }
 
-/* Mermaid diagrams upgrade from raw source blocks to SVG when visible. */
-.markdown-body pre.mermaid {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-}
-.markdown-body pre.mermaid.mermaid-pending {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-}
-.markdown-body .mermaid-placeholder {
-  font-family: var(--font-sans);
-  font-size: 0.8125rem;
-}
-.markdown-body pre.mermaid.mermaid-rendered {
-  background: transparent;
-  border-style: none;
-  padding: 0.25rem 0;
-  overflow-x: auto;
-  max-width: 100%;
-}
-
 /* Mermaid 12's neo look draws a light drop shadow under nodes, sequence
    actors and loop tabs; its colour is hardcoded in mermaid's stylesheet,
    so on dark it is a halo. Mermaid's own rules start with the SVG id and
@@ -1389,22 +1382,6 @@ svg[data-mermaid-svg] .labelBox {
 }
 
 .markdown-body pre { position: relative; }
-/* Wrapper for the mounted <CopyButton> primitive. The button itself
-   owns its visual chrome via Tailwind classes — this rule only handles
-   absolute positioning + hover-reveal. */
-.markdown-body .code-copy-mount {
-  position: absolute;
-  top: 0.25rem;
-  right: 0.25rem;
-  z-index: 1;
-  opacity: 0;
-  transition: opacity 0.12s ease-out;
-}
-.markdown-body pre:hover > .code-copy-mount,
-.markdown-body .code-copy-mount:focus-within,
-.layout-compact .markdown-body .code-copy-mount {
-  opacity: 1;
-}
 
 .ansi-body { color: inherit; }
 .ansi-body .ansi-fg-30 { color: var(--ansi-fg-30); }

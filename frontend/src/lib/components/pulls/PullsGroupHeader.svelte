@@ -3,7 +3,9 @@
 
   // A group heading in the page's lists ("Needs you · 3", a project's name
   // over its rows or its error). PullsListBody draws the heading of the
-  // group under the viewport top over the list while its rows scroll.
+  // group under the viewport top over the list while its rows scroll. It is
+  // opaque rather than a translucent blur, so scrolling the rows under it
+  // repaints no backdrop filter.
 
   interface Props {
     label: string;
@@ -16,7 +18,7 @@
 </script>
 
 <div
-  class="flex items-center justify-between border-b border-border-subtle bg-surface-0/95 px-3 py-1.5 backdrop-blur-sm"
+  class="flex items-center justify-between border-b border-border-subtle bg-surface-0 px-3 py-1.5"
   data-testid={testid}
 >
   <MicroLabel as="h3">{label}</MicroLabel>

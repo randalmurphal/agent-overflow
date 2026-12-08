@@ -1821,6 +1821,25 @@ describe('mode.cycle command', () => {
   });
 });
 
+describe('command palette icon', () => {
+  beforeEach(() => {
+    clearCommandRegistry();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['MacIntel', '⌘'],
+    ['Win32', '⌃'],
+    ['Linux x86_64', '⌃'],
+  ])('shows the mod key of %s', (platform, icon) => {
+    vi.stubGlobal('navigator', { ...navigator, platform });
+    registerBuiltinCommands(makeBuiltinHooks());
+    expect(getCommand('palette.open')?.icon).toBe(icon);
+  });
+});
+
 describe('git commit/PR command safety', () => {
   beforeEach(() => {
     clearCommandRegistry();

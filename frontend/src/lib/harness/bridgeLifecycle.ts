@@ -142,14 +142,14 @@ function isTeardownReceipt(value: unknown): value is HarnessBridgeTeardownReceip
 }
 
 function readPersistedTeardownReceipt(): HarnessBridgeTeardownReceipt | null {
-  if (typeof sessionStorage === 'undefined') return null;
   try {
-    const raw = sessionStorage.getItem(HARNESS_TEARDOWN_RECEIPT_STORAGE_KEY);
+    const storage = globalThis.sessionStorage;
+    const raw = storage?.getItem(HARNESS_TEARDOWN_RECEIPT_STORAGE_KEY) ?? null;
     if (raw === null) return null;
     const parsed: unknown = JSON.parse(raw);
     if (isTeardownReceipt(parsed)) return parsed;
     console.error('harness bridge: persisted teardown receipt has an invalid shape');
-    sessionStorage.removeItem(HARNESS_TEARDOWN_RECEIPT_STORAGE_KEY);
+    storage.removeItem(HARNESS_TEARDOWN_RECEIPT_STORAGE_KEY);
   } catch (error) {
     console.error('harness bridge: persisted teardown receipt could not be read:', error);
   }
@@ -160,9 +160,10 @@ let lastTeardownReceipt: HarnessBridgeTeardownReceipt | null = readPersistedTear
 
 
 function retainTeardownReceipt(receipt: HarnessBridgeTeardownReceipt): HarnessBridgeTeardownReceipt {
-  if (typeof sessionStorage === 'undefined') return receipt;
   try {
-    sessionStorage.setItem(HARNESS_TEARDOWN_RECEIPT_STORAGE_KEY, JSON.stringify(receipt));
+    const storage = globalThis.sessionStorage;
+    if (!storage) return receipt;
+    storage.setItem(HARNESS_TEARDOWN_RECEIPT_STORAGE_KEY, JSON.stringify(receipt));
   } catch (error) {
     const persisted = {
       ...receipt,

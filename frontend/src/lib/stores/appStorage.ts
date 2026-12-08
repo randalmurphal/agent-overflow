@@ -7,7 +7,9 @@ import { onPurgeClientState } from '../transport/clientPurge';
 import { readBeforeDeadline } from '../utils/readBeforeDeadline';
 import { COMPUTER_READ_DEADLINE_MS } from '../pageTiming';
 import { GetUIState } from './bindings';
-import { addErrorToast } from './toast.svelte';
+import { saveReported } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
+import { readStorageValue, removeStorageValue } from '../utils/webStorage';
 
 const BUCKET_KEY = 'agent-overflow:uistate:bucket';
 const MIGRATED_KEY = 'agent-overflow:uistate:frontend';
@@ -21,14 +23,13 @@ interface ViewStore {
   loading: Promise<boolean> | null;
   generation: number;
 }
-let saveFailureShown = false;
+const reporting = createStore();
+const saveFailureShown = reporting.value(() => false);
 const keyFor = (key: string, backend: BackendKey) => backend ? `${key}:${backend}` : key;
-function readLocal(key: string): string | null {
-  try { return localStorage.getItem(key); } catch { return null; }
-}
+
 function readBucket(backend: BackendKey): Map<string, string> {
   try {
-    const parsed: unknown = JSON.parse(readLocal(keyFor(BUCKET_KEY, backend)) ?? '{}');
+    const parsed: unknown = JSON.parse(readStorageValue(keyFor(BUCKET_KEY, backend)) ?? '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return new Map();
     return new Map(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
   } catch { return new Map(); }
@@ -36,7 +37,7 @@ function readBucket(backend: BackendKey): Map<string, string> {
 function storeFor(backend: BackendKey): ViewStore {
   let store = stores.get(backend);
   if (!store) {
-    const migrated = readLocal(keyFor(MIGRATED_KEY, backend)) === '1';
+    const migrated = readStorageValue(keyFor(MIGRATED_KEY, backend)) === '1';
     store = { backend, bucket: readBucket(backend), hydrated: migrated, migratedWritten: migrated,
       touched: new Set(), loading: null, generation: 0 };
     stores.set(backend, store);
@@ -44,19 +45,13 @@ function storeFor(backend: BackendKey): ViewStore {
   return store;
 }
 function persist(store: ViewStore): void {
-  try {
-    localStorage.setItem(keyFor(BUCKET_KEY, store.backend), JSON.stringify(Object.fromEntries(store.bucket)));
+  saveReported(saveFailureShown, 'This device could not save its layout. Changes may be lost when the app closes.', (storage) => {
+    storage.setItem(keyFor(BUCKET_KEY, store.backend), JSON.stringify(Object.fromEntries(store.bucket)));
     if (!store.migratedWritten) {
-      localStorage.setItem(keyFor(MIGRATED_KEY, store.backend), '1');
+      storage.setItem(keyFor(MIGRATED_KEY, store.backend), '1');
       store.migratedWritten = true;
     }
-    saveFailureShown = false;
-  } catch (err) {
-    if (!saveFailureShown) {
-      saveFailureShown = true;
-      addErrorToast('This device could not save its layout. Changes may be lost when the app closes.', err);
-    }
-  }
+  });
 }
 export function appStorageGet(key: string, backend: BackendKey = HOME_BACKEND): string | null {
   return storeFor(backend).bucket.get(key) ?? null;
@@ -78,9 +73,10 @@ export function appStorageDelete(key: string, backend: BackendKey = HOME_BACKEND
 export function appStorageAdoptLegacyKey(key: string, legacyKey: string, parse: (raw: string) => string | null): string | null {
   const existing = appStorageGet(key);
   if (existing !== null) return existing;
-  const raw = readLocal(legacyKey);
+  const raw = readStorageValue(legacyKey);
   if (raw === null) return null;
-  try { localStorage.removeItem(legacyKey); } catch { /* adoption remains idempotent */ }
+  // A removal storage refuses leaves the legacy key; adoption is idempotent.
+  removeStorageValue(legacyKey);
   const value = parse(raw);
   if (value !== null) appStorageSet(key, value);
   return value;
@@ -115,13 +111,11 @@ export async function flushAppStorage(_backend: BackendKey = HOME_BACKEND): Prom
 onPurgeClientState((scope) => {
   for (const store of stores.values()) if (scope === null || scope === store.backend) ++store.generation;
 });
-export function reinitAppStorageForTest(): void { stores.clear(); saveFailureShown = false; }
+export function reinitAppStorageForTest(): void { stores.clear(); saveFailureShown.current = false; }
 export function resetAppStorageForTest(): void {
   for (const backend of new Set([HOME_BACKEND, ...stores.keys()])) {
-    try {
-      localStorage.removeItem(keyFor(BUCKET_KEY, backend));
-      localStorage.removeItem(keyFor(MIGRATED_KEY, backend));
-    } catch { /* absent storage */ }
+    removeStorageValue(keyFor(BUCKET_KEY, backend));
+    removeStorageValue(keyFor(MIGRATED_KEY, backend));
   }
   reinitAppStorageForTest();
 }

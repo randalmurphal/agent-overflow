@@ -25,6 +25,7 @@ import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { backendById } from '../transport/backends';
 import type { TransportHello } from '../transport/wsClient';
+import { readStorageValue, writeStorageValue } from './webStorage';
 
 const RELOAD_GUARD_KEY = 'agent-overflow:staleBundleReload';
 const MODULE_SCRIPT_SRC_RE =
@@ -44,10 +45,9 @@ export interface StaleBundleReloadOptions {
 }
 
 function readReloadRecord(): ReloadRecord | null {
-  if (typeof sessionStorage === 'undefined') return null;
+  const raw = readStorageValue(RELOAD_GUARD_KEY, 'sessionStorage');
+  if (!raw) return null;
   try {
-    const raw = sessionStorage.getItem(RELOAD_GUARD_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ReloadRecord>;
     if (typeof parsed.target !== 'string' || !parsed.target) return null;
     if (typeof parsed.at !== 'number' || !Number.isFinite(parsed.at)) return null;
@@ -57,16 +57,10 @@ function readReloadRecord(): ReloadRecord | null {
   }
 }
 
+// Storage refused (private mode, quota) answers false. Fail closed: without
+// a durable cross-navigation guard, reloading risks an infinite loop on mount.
 function writeReloadRecord(record: ReloadRecord): boolean {
-  if (typeof sessionStorage === 'undefined') return false;
-  try {
-    sessionStorage.setItem(RELOAD_GUARD_KEY, JSON.stringify(record));
-    return true;
-  } catch {
-    // Storage refused (private mode, quota). Fail closed: without a durable
-    // cross-navigation guard, reloading risks an infinite loop on mount.
-    return false;
-  }
+  return writeStorageValue(RELOAD_GUARD_KEY, JSON.stringify(record), 'sessionStorage');
 }
 
 function extractModuleScriptSrc(html: string): string {

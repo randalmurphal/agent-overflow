@@ -9,6 +9,8 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 import { stageBackend } from '../../../test/helpers/backends';
 import { setCompactLayoutForTest, showCompactThread, showCompactList } from '../../stores/layoutMode.svelte';
+import { startAmbientPhase } from '../../utils/ambientPhase';
+import { AMBIENT_SLOT_MS } from '../../utils/ambientTicker';
 
 let host: HTMLDivElement;
 const mounted: ReturnType<typeof mount>[] = [];
@@ -117,9 +119,11 @@ it.each([320, 360, 412])('keeps the facts line on its own row with the worktree 
 
 it('isolates inactive screen painting without zeroing its layout, through repeated screen changes', async () => {
   host.style.cssText = 'position:relative;width:360px;height:700px';
-  host.innerHTML = '<aside class="compact-screen compact-screen-list"><div style="visibility:visible;transform:translateZ(0)">Animated sidebar row</div></aside><main class="compact-screen compact-screen-thread">Thread content</main>';
+  host.innerHTML = '<aside class="compact-screen compact-screen-list"><div style="visibility:visible;transform:translateZ(0)">Animated sidebar row<span class="animate-pulse">•</span></div></aside><main class="compact-screen compact-screen-thread"><span class="animate-pulse">Thread content</span></main>';
   const sidebar = host.querySelector('aside')!;
   const thread = host.querySelector('main')!;
+  const sidebarPulse = sidebar.querySelector('.animate-pulse')!;
+  const threadPulse = thread.querySelector('.animate-pulse')!;
   const initialHeight = sidebar.getBoundingClientRect().height;
   for (let lap = 0; lap < 3; lap++) {
     showCompactThread();
@@ -127,10 +131,60 @@ it('isolates inactive screen painting without zeroing its layout, through repeat
     expect(getComputedStyle(sidebar).opacity).toBe('0');
     expect(getComputedStyle(thread).opacity).toBe('1');
     expect(sidebar.getBoundingClientRect().height).toBe(initialHeight);
+    expect(sidebarPulse.getAnimations()).toEqual([]);
+    expect(threadPulse.getAnimations()).toHaveLength(1);
     showCompactList();
     await tick();
     expect(getComputedStyle(sidebar).opacity).toBe('1');
     expect(getComputedStyle(thread).opacity).toBe('0');
+    expect(sidebarPulse.getAnimations()).toHaveLength(1);
+    expect(threadPulse.getAnimations()).toEqual([]);
+  }
+});
+
+it('restarts a hidden screen\'s indicators on the wall-clock beat when it shows again', async () => {
+  const stopPhase = startAmbientPhase();
+  try {
+    host.style.cssText = 'position:relative;width:360px;height:700px';
+    // Small and on screen: Chromium defers animation events off screen.
+    // The sprite strip carries its animation inline, as WorkingSprite does.
+    host.innerHTML = '<aside class="compact-screen compact-screen-list"><svg class="stepped-spin" width="2" height="2"></svg>'
+      + '<span class="working-sprite-strip" style="animation:working-sprite-run 1000ms steps(10) infinite"></span></aside>'
+      + '<main class="compact-screen compact-screen-thread"></main>';
+    const spinner = host.querySelector('aside .stepped-spin')!;
+    const sprite = host.querySelector('aside .working-sprite-strip')!;
+    // An aligned animation's local time is wall-clock time modulo its period.
+    const phaseDistance = (): number => {
+      const time = spinner.getAnimations()[0]?.currentTime;
+      if (typeof time !== 'number') return Infinity;
+      const apart = Math.abs((time % 1500) - (Date.now() % 1500));
+      return Math.min(apart, 1500 - apart);
+    };
+    // Alignment runs in the frame `animationstart` is delivered in.
+    const onBeat = async (): Promise<number> => {
+      const deadline = Date.now() + 2000;
+      while (phaseDistance() >= AMBIENT_SLOT_MS && Date.now() < deadline) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      return phaseDistance();
+    };
+    showCompactList();
+    await tick();
+    expect(sprite.getAnimations()).toHaveLength(1);
+    expect(await onBeat(), 'shown spinner is off the wall-clock beat').toBeLessThan(AMBIENT_SLOT_MS);
+    showCompactThread();
+    await tick();
+    expect(spinner.getAnimations()).toEqual([]);
+    expect(sprite.getAnimations()).toEqual([]);
+    // Hidden long enough that an animation held through it would be
+    // plainly off the beat when it shows again.
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    showCompactList();
+    await tick();
+    expect(sprite.getAnimations()).toHaveLength(1);
+    expect(await onBeat(), 'revealed spinner is off the wall-clock beat').toBeLessThan(AMBIENT_SLOT_MS);
+  } finally {
+    stopPhase();
   }
 });
 

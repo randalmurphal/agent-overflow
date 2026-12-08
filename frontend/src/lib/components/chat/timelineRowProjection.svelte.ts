@@ -89,18 +89,24 @@ export function createTimelineRowProjection(
   // actually mounted.
   // An agent's message is not held for its echo: it is in no composer
   // preview to stand in for it, so the timeline shows it once dispatched.
-  let pendingFlushIDs = $derived(JSON.stringify(
-    getFlushedForThread(options.getPane().threadId)
+  // A registry write that leaves the same IDs pending keeps the same set, so
+  // a lifecycle change alone does not re-derive the timeline.
+  let lastPendingIds: ReadonlySet<string> = new Set();
+  const pendingFlushIds = $derived.by(() => {
+    const next = new Set(getFlushedForThread(options.getPane().threadId)
       .filter((entry) => !entry.agentMessage)
-      .map((entry) => entry.userItemId),
-  ));
+      .map((entry) => entry.userItemId));
+    const same = next.size === lastPendingIds.size && [...next].every((id) => lastPendingIds.has(id));
+    if (!same) lastPendingIds = next;
+    return lastPendingIds;
+  });
   let groupedNodes = $derived.by(() => {
     void options.getPane().timelineRevision;
     // The live snapshot owns pending delivery. A quiet SQLite reservation
     // must not become history merely because navigation loaded its row.
     // After session loss the registry is empty; retained history continues
     // to follow the provider's normal recovery path.
-    const pendingIds = new Set<string>(JSON.parse(pendingFlushIDs));
+    const pendingIds = pendingFlushIds;
     // The transcript is the loaded window and nothing else: rows a held
     // agent scope keeps outside its edges (see `itemsWithinLoadedWindow`)
     // render only on that scope's surface. The edges move with the

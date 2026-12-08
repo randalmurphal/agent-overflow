@@ -139,7 +139,7 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
   copy.setAttribute('aria-hidden', 'true');
   Object.assign(copy.style, {
     position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, margin: '0', zIndex: '90',
-    pointerEvents: 'none', transformOrigin: `${gx}px ${gy}px`, willChange: 'transform',
+    pointerEvents: 'none', transformOrigin: `${gx}px ${gy}px`,
   });
   copy.classList.add('shadow-sheet');
   document.body.appendChild(copy);

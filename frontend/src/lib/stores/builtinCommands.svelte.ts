@@ -112,6 +112,7 @@ import {
 } from './settingsOverlay.svelte';
 import { isCompactLayout } from './layoutMode.svelte';
 import { hasScope } from '../transport/scopes';
+import { modKeySymbol } from '../utils/platform';
 
 export interface BuiltinCommandHooks {
   openThreadForm: () => void;
@@ -236,7 +237,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     id: 'palette.open',
     label: 'Command Palette: Open',
     description: 'Open the command palette.',
-    icon: '⌘',
+    icon: modKeySymbol(),
     editableReachable: true,
     run: (ctx) => {
       if (isPaletteOpen()) closePalette();

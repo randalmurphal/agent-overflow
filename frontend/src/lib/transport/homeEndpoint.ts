@@ -37,6 +37,7 @@
 import { isNativeShell } from '../native/platform';
 import { forgetCertificatePin } from '../native/networkTrust';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
+import { writeStorageValue } from '../utils/webStorage';
 
 /** localStorage key holding every backend's endpoint, home under `''`. */
 const ENDPOINTS_STORE_KEY = 'agent-overflow:backendEndpoints';
@@ -262,10 +263,9 @@ export function homeWsUrl(wsUrl: string): string {
 // app knows over a storage hiccup (the policy `ownDeviceConnections.ts`
 // states for membership). Damaged ENTRIES still drop individually.
 function readEndpointMap(): Record<string, string> | null {
-  if (typeof localStorage === 'undefined') return {};
   let raw: string | null;
   try {
-    raw = localStorage.getItem(ENDPOINTS_STORE_KEY);
+    raw = globalThis.localStorage?.getItem(ENDPOINTS_STORE_KEY) ?? null;
   } catch {
     return null;
   }
@@ -295,13 +295,9 @@ function readEndpointMap(): Record<string, string> | null {
 }
 
 function writeEndpointMap(map: Record<string, string>): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(ENDPOINTS_STORE_KEY, JSON.stringify(map));
-  } catch {
-    // Storage refused (private mode, quota). The endpoints then live for
-    // this launch only, which degrades to "pair again next launch".
-  }
+  // Storage refused (private mode, quota). The endpoints then live for
+  // this launch only, which degrades to "pair again next launch".
+  writeStorageValue(ENDPOINTS_STORE_KEY, JSON.stringify(map));
 }
 
 /**

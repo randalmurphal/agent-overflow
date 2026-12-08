@@ -17,6 +17,7 @@
 import type { CommandContext } from '../stores/commandRegistry.svelte';
 import { browserPaneReservesChord } from '../stores/browserCommands.svelte';
 import { isMacPlatform } from '../utils/platform';
+import { postToHostBridge } from './hostBridge';
 
 const MESSAGE_PREFIX = 'ao:shell:';
 const CAPABILITY_GLOBAL = '__aoShellChords';
@@ -37,8 +38,6 @@ let reportSeq = 0;
 interface ShellWindow {
   [CAPABILITY_GLOBAL]?: unknown;
   [HANDLER_GLOBAL]?: (name: string) => void;
-  chrome?: { webview?: { postMessage?: (message: string) => void } };
-  webkit?: { messageHandlers?: { external?: { postMessage?: (message: string) => void } } };
 }
 
 function shellWindow(): Window & ShellWindow {
@@ -59,21 +58,9 @@ function shellDocument(): number | null {
 
 /** Posts to the shell when it routes chords; false when it does not. */
 function post(message: (document: number) => string): boolean {
-  const w = shellWindow();
   const document = shellDocument();
   if (document === null) return false;
-  // Each bridge method needs its owning receiver.
-  const webview = w.chrome?.webview;
-  if (typeof webview?.postMessage === 'function') {
-    webview.postMessage(message(document));
-    return true;
-  }
-  const external = w.webkit?.messageHandlers?.external;
-  if (typeof external?.postMessage === 'function') {
-    external.postMessage(message(document));
-    return true;
-  }
-  return false;
+  return postToHostBridge(message(document));
 }
 
 /**

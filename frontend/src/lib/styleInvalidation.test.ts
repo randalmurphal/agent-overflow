@@ -92,16 +92,69 @@ function hasFeature(compound: string): boolean {
   // Class, id, or attribute selector anywhere in the compound.
   if (/[.#[]/.test(compound)) return true;
   // Features inside :is()/:where()/:not()/:has() arguments already
-  // matched above via class/attr; a tag inside them matches here too.
-  const inner = compound.match(/:(?:is|where|not|has)\(([^)]*)\)/);
-  if (inner && /[a-zA-Z]/.test(inner[1])) return true;
+  // matched above via class/attr. A tag counts when it starts an argument;
+  // a pseudo-class argument (`:not(:last-child)`) carries none.
+  for (const inner of compound.matchAll(/:(?:is|where|not|has)\(([^)]*)\)/g)) {
+    if (inner[1].split(',').some((arg) => /^[\s>+~]*[a-zA-Z]/.test(arg))) return true;
+  }
   // Leading type selector (a tag name), e.g. `li:first-child`, `tr:nth-child(even)`.
   return /^[a-zA-Z][a-zA-Z0-9-]*/.test(compound);
 }
 
+// Featureless structural compounds kept on purpose. Each is the direct child
+// of a class-keyed parent, so a sibling change is checked through that
+// parent's child-affected flags rather than document-wide. A new entry needs
+// the same shape and a reason a class key cannot replace it.
+const PARENT_LOCAL_STRUCTURAL = new Map([
+  // The settings pages' section rule: its children are sections, paragraphs,
+  // lists and components across every page, with no shared class.
+  ['.settings-sections > :not(:first-child)', ':not(:first-child)'],
+]);
+
+// A universal subject under keyed ancestors (`.a[x] .b *`) makes every
+// change to an ancestor's key restyle its whole subtree. Kept on purpose
+// only where no ancestor key changes after the subtree is built.
+const UNIVERSAL_SUBJECT = new Set([
+  // Mermaid's rendered SVG is replaced whole; its attributes never change.
+  'svg[data-mermaid-svg] [data-look="neo"] *',
+]);
+
+/** Whether a selector's subject is a featureless universal under an ancestor. */
+function universalSubject(selector: string): boolean {
+  const compounds = compoundsOf(selector);
+  const subject = compounds.at(-1) ?? '';
+  return compounds.length > 1 && subject.startsWith('*') && !hasFeature(subject);
+}
+
+describe('compound features', () => {
+  it.each([
+    ['li:first-child', true],
+    ['.row:last-child', true],
+    [':is(li, .row):first-child', true],
+    [':where(p):last-child', true],
+    [':last-child', false],
+    [':not(:last-child)', false],
+    [':is(:first-child, :last-child)', false],
+    [':not(:first-child):is(:last-child)', false],
+  ])('%s has a feature: %s', (compound, featured) => {
+    expect(hasFeature(compound)).toBe(featured);
+  });
+
+  it.each([
+    ['.layout-compact[data-compact-screen="thread"] .compact-screen-list *', true],
+    ['.panel > *', true],
+    ['.panel *::before', true],
+    ['*', false],
+    ['.panel .row', false],
+    ['.panel :is(.a, .b)', false],
+  ])('%s has a universal subject: %s', (selector, universal) => {
+    expect(universalSubject(selector)).toBe(universal);
+  });
+});
+
 describe('global stylesheets avoid universal invalidation sets', () => {
   for (const sheet of SHEETS) {
-    it(`${sheet} has no featureless structural-pseudo or universal-sibling compound`, () => {
+    it(`${sheet} has no featureless structural-pseudo, universal-subject or universal-sibling compound`, () => {
       const css = sheetSource(sheet);
       const offenders: string[] = [];
       for (const prelude of selectorPreludes(css)) {
@@ -117,9 +170,13 @@ describe('global stylesheets avoid universal invalidation sets', () => {
           }
           // (a) structural pseudo in a featureless compound
           for (const compound of compoundsOf(trimmed)) {
+            if (PARENT_LOCAL_STRUCTURAL.get(trimmed) === compound) continue;
             if (STRUCTURAL_PSEUDO.test(compound) && !hasFeature(compound)) {
               offenders.push(`${sheet}: "${trimmed}" — featureless compound "${compound}"`);
             }
+          }
+          if (universalSubject(trimmed) && !UNIVERSAL_SUBJECT.has(trimmed)) {
+            offenders.push(`${sheet}: "${trimmed}" — universal subject`);
           }
           // (b) universal compound on the right of a sibling combinator
           if (/[+~]\s*\*/.test(trimmed)) {

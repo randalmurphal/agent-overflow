@@ -231,6 +231,7 @@ export class StreamingAssistantRevealRouter {
         throw new AggregateError(
           recoveryErrors,
           `streaming assistant reveal registration recovery failed for ${itemId}`,
+          { cause: error },
         );
       }
       if (!restored) {
@@ -564,6 +565,7 @@ export class StreamingAssistantRevealRouter {
       throw new AggregateError(
         [error, resetError],
         `streaming assistant reveal ${phase} and reset failed for ${itemId}`,
+        { cause: resetError },
       );
     }
     throw error;
@@ -608,6 +610,7 @@ export class StreamingAssistantRevealRouter {
         throw new AggregateError(
           [resetFailure, commitFailure],
           `streaming assistant reveal ${phase} recovery failed for ${itemId}`,
+          { cause: commitFailure },
         );
       }
       this.throwAfterReset(itemId, commitFailure, 'fallback commit');

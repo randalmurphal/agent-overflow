@@ -170,6 +170,7 @@ export function browserProject(name: string, include: string[], exclude: string[
     optimizeDeps: {
       include: [
         '@testing-library/svelte',
+        'katex',
         '@lucide/svelte/icons/circle',
         '@lucide/svelte/icons/circle-check',
         '@lucide/svelte/icons/text-wrap',

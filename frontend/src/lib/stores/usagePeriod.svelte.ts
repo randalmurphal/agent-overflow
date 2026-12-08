@@ -19,7 +19,7 @@
 // cell whenever yesterday evening had usage.
 
 import { getSettings, updateSettingsPatch } from './settings.svelte';
-import { ignoreThrow } from '../utils/ignoreFailure';
+import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
 
 const STORAGE_KEY = 'agent-overflow:usage:period';
 const DEFAULT_PERIOD: UsagePeriod = 'month';
@@ -47,21 +47,15 @@ function isUsagePeriod(value: unknown): value is UsagePeriod {
  * import and can't be re-driven from a test.
  */
 export function readPersistedPeriod(): UsagePeriod {
-  if (typeof localStorage === 'undefined') return DEFAULT_PERIOD;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (isUsagePeriod(raw)) return raw;
-    if (typeof raw === 'string' && raw in LEGACY_PERIODS) return LEGACY_PERIODS[raw];
-    return DEFAULT_PERIOD;
-  } catch {
-    return DEFAULT_PERIOD;
-  }
+  const raw = readStorageValue(STORAGE_KEY);
+  if (isUsagePeriod(raw)) return raw;
+  if (typeof raw === 'string' && raw in LEGACY_PERIODS) return LEGACY_PERIODS[raw];
+  return DEFAULT_PERIOD;
 }
 
 function write(value: UsagePeriod): void {
-  if (typeof localStorage === 'undefined') return;
   // The in-memory period still updates.
-  ignoreThrow(() => localStorage.setItem(STORAGE_KEY, value), 'best-effort');
+  writeStorageValue(STORAGE_KEY, value);
 }
 
 let period: UsagePeriod = $state(readPersistedPeriod());
@@ -129,6 +123,5 @@ export function periodFromMillis(selected: UsagePeriod, nowMs: number): number {
 /** Test helper — restore the default + wipe storage between unit tests. */
 export function resetUsagePeriodForTest(): void {
   period = DEFAULT_PERIOD;
-  if (typeof localStorage === 'undefined') return;
-  ignoreThrow(() => localStorage.removeItem(STORAGE_KEY), 'best-effort');
+  removeStorageValue(STORAGE_KEY);
 }

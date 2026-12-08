@@ -29,6 +29,12 @@ const FINDING_PATTERNS: readonly FindingPattern[] = [
     ignore: (match) => EMPTY_OR_NONE_CSS_VALUE.test(match[1].trim()),
   },
   {
+    // A style object: `Object.assign(el.style, { willChange: ... })`.
+    kind: 'willChange object property',
+    expression: /(?:^|[{,])\s*willChange\s*:\s*([^,}\n]+)/gm,
+    ignore: (match) => EMPTY_OR_NONE_CSS_VALUE.test(match[1].trim()),
+  },
+  {
     kind: 'will-change setProperty',
     expression: /\.setProperty\(\s*(['"])will-change\1\s*,\s*([^,)\n]+)/g,
     ignore: (match) => EMPTY_OR_NONE_CSS_VALUE.test(match[2].trim()),

@@ -2,31 +2,45 @@
 // These values survive forgetting the first host and remain writable while
 // every host is offline. Never store credentials here.
 import { addErrorToast } from './toast.svelte';
+import { createStore, type Cell } from '../utils/store.svelte';
+import { readStorageValue } from '../utils/webStorage';
 
 const PREFIX = 'agent-overflow:frontend:';
-let failureShown = false;
+const store = createStore();
+const failureShown = store.value(() => false);
+
+/**
+ * Writes state the person would miss to browser storage. The first failure
+ * of a streak toasts `message` with the error; a success ends the streak.
+ * Answers whether the write landed; a refusal never throws.
+ */
+export function saveReported(failed: Cell<boolean>, message: string, write: (storage: Storage) => void): boolean {
+  try {
+    write(localStorage);
+    failed.current = false;
+    return true;
+  } catch (err) {
+    if (!failed.current) {
+      failed.current = true;
+      addErrorToast(message, err);
+    }
+    return false;
+  }
+}
 
 export function readFrontendValue(key: string): unknown {
+  const raw = readStorageValue(PREFIX + key);
+  if (raw === null) return null;
   try {
-    const raw = localStorage.getItem(PREFIX + key);
-    return raw === null ? null : JSON.parse(raw);
+    return JSON.parse(raw);
   } catch {
     return null;
   }
 }
 
 export function writeFrontendValue(key: string, value: unknown): boolean {
-  try {
-    localStorage.setItem(PREFIX + key, JSON.stringify(value));
-    failureShown = false;
-    return true;
-  } catch (err) {
-    if (!failureShown) {
-      failureShown = true;
-      addErrorToast('This device could not save its preferences. Changes may be lost when the app closes.', err);
-    }
-    return false;
-  }
+  return saveReported(failureShown, 'This device could not save its preferences. Changes may be lost when the app closes.',
+    (storage) => storage.setItem(PREFIX + key, JSON.stringify(value)));
 }
 
 /** Other windows of this frontend share preferences through the browser. */

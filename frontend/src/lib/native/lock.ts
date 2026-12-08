@@ -30,19 +30,14 @@
 import { appPlugin, biometricPlugin } from './plugins';
 import { isNativeShell } from './platform';
 import { DEFAULT_LOCK_WINDOW_MS, shouldLock } from '../utils/lockTiming';
+import { readStorageValue } from '../utils/webStorage';
 export { DEFAULT_LOCK_WINDOW_MS, shouldLock } from '../utils/lockTiming';
 
 const LOCK_WINDOW_STORE_KEY = 'agent-overflow:lockWindowMs';
 
 /** The window this device is set to, clamped to something sane. */
 export function lockWindowMs(): number {
-  if (typeof localStorage === 'undefined') return DEFAULT_LOCK_WINDOW_MS;
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(LOCK_WINDOW_STORE_KEY);
-  } catch {
-    return DEFAULT_LOCK_WINDOW_MS;
-  }
+  const raw = readStorageValue(LOCK_WINDOW_STORE_KEY);
   // Trimmed and emptiness-checked BEFORE the parse, because `Number('')`
   // is 0 and 0 is a legitimate setting meaning "prompt every time" — so a
   // half-written entry would silently become the strictest possible lock

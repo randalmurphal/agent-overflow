@@ -65,6 +65,7 @@ import {
   type ResolvedThemeRef,
 } from './themeResolve';
 import { WINDOW_GROUND_KEY, cssVarName } from './tokenRegistry';
+import { writeStorageValue } from '../utils/webStorage';
 
 /** The one element the whole user theme lives in. */
 export const USER_THEME_STYLE_ID = 'user-theme';
@@ -398,17 +399,10 @@ export function readWindowGroundHex(): string | undefined {
  * are two short strings.
  */
 export function stampBootTheme(mode: ResolvedMode, background: string | undefined, cssText: string): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(
-      THEME_BOOT_STORAGE_KEY,
-      JSON.stringify({
-        c: mode,
-        b: background ?? '',
-        s: cssText.length <= THEME_BOOT_MAX_CSS ? cssText : '',
-      }),
-    );
-  } catch {
-    // A full or disabled origin store costs a first-frame flash, nothing else.
-  }
+  // A full or disabled origin store costs a first-frame flash, nothing else.
+  writeStorageValue(THEME_BOOT_STORAGE_KEY, JSON.stringify({
+    c: mode,
+    b: background ?? '',
+    s: cssText.length <= THEME_BOOT_MAX_CSS ? cssText : '',
+  }));
 }

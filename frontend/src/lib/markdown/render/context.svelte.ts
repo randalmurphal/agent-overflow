@@ -215,8 +215,8 @@ export type StreamdownProps = {
     mdxComponents?: Record<string, Component<{
         token: MdxToken;
         children: Snippet;
-        props: any;
-    }, any, any>>;
+        props: Record<string, unknown>;
+    }>>;
     /**
      * Host-owned renderers for the three async element kinds. The library
      * ships none: without a component the block renders its source text.
@@ -226,15 +226,15 @@ export type StreamdownProps = {
             token: Tokens.Code;
             id: string;
             textAppend?: ProvenAppend;
-        }, any, any>;
+        }>;
         mermaid?: Component<{
             token: Tokens.Code;
             id: string;
-        }, any, any>;
+        }>;
         math?: Component<{
             token: MathToken;
             id: string;
-        }, any, any>;
+        }>;
     };
     onsettled?: () => void;
 } & Partial<Snippets>;
