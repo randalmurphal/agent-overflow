@@ -460,6 +460,36 @@ const TICKET_FIRST_USE_MODULES = [
   'lib/components/issues/WorklogForm.svelte',
 ] as const;
 
+// Rule 4d — an import() splits a chunk off only when its target is outside
+// the startup graph. One that names a module `main.ts` already reaches
+// statically costs an await and loads nothing. Each entry here is such a
+// call kept on purpose, with the number of calls and why.
+const INEFFECTIVE_DYNAMIC_IMPORT_ALLOWLIST: Record<string, { count: number; reason: string }> = {
+  'lib/harness/bridge.ts': {
+    count: 3,
+    reason: 'a static import would pull the pane and thread stores into every unit test that loads the bridge',
+  },
+  'lib/stores/reviewDiffFiles.ts': { count: 1, reason: 'attachmentTransfer is already eager through dictation' },
+  'lib/utils/revealDrainProbe.ts': {
+    count: 1,
+    reason: 'keeps the drain arithmetic unit-testable without instantiating the pane registry',
+  },
+  'main.ts': { count: 5, reason: 'pairing boot imports modules main.ts already imports' },
+};
+
+// Rule 4e — packages that load with the feature that uses them: the
+// terminal, diagrams, math, the pairing QR code and the phone shell's
+// plugins. Rule 4d sees only local modules, so a static import of one of
+// these from anything the entry reaches is caught here. A name ending in
+// `/` is a scope.
+const LAZY_PACKAGES = ['@xterm/', 'mermaid', 'katex', 'uqr', '@capacitor/', '@aparajita/'] as const;
+
+function lazyPackageOf(specifier: string): string | null {
+  return LAZY_PACKAGES.find((name) => name.endsWith('/')
+    ? specifier.startsWith(name)
+    : specifier === name || specifier.startsWith(`${name}/`)) ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Rule 5 — an event-driven refresh uses the scheduler, never a plain debounce.
 //
@@ -579,9 +609,17 @@ function isBindingsModule(fromFile: string, specifier: string): boolean {
 // a non-greedy clause match can never run past the statement it started in.
 const STATIC_IMPORT = /(?:^|[;{}\n])\s*(?:import|export)\s+([^;]*?)\s+from\s*(['"])([^'"]+)\2/g;
 const SIDE_EFFECT_IMPORT = /(?:^|[;{}\n])\s*import\s*(['"])([^'"]+)\1/g;
-const DYNAMIC_IMPORT = /\bimport\s*\(\s*(['"])([^'"]+)\1\s*\)/g;
+const MENTIONS_IMPORT_CALL = /\bimport\s*\(/;
+// Markup has no syntax tree here, so a call is told from a type by what is
+// around it: `typeof import('x')` and `import('x').T` are types, a call
+// followed by a Promise method is a call.
+const MARKUP_DYNAMIC_IMPORT = /\bimport\s*\(\s*(['"])([^'"]+)\1\s*\)(?:\s*\.\s*([A-Za-z_$][\w$]*))?/g;
+const PROMISE_METHODS = new Set(['then', 'catch', 'finally']);
 
-function parseImports(source: string): ParsedImport[] {
+/** `file`'s imports. `file` names the language: a component's markup can
+ * hold `import()` calls (a `load` prop, an `{#await import(...)}` block),
+ * a module's cannot. */
+function parseImports(source: string, file: string): ParsedImport[] {
   const imports: ParsedImport[] = [];
   for (const match of source.matchAll(STATIC_IMPORT)) {
     imports.push({ specifier: match[3]!, ...parseClause(match[1]!), dynamic: false, typeOnly: isTypeOnlyClause(match[1]!) });
@@ -589,10 +627,36 @@ function parseImports(source: string): ParsedImport[] {
   for (const match of source.matchAll(SIDE_EFFECT_IMPORT)) {
     imports.push({ specifier: match[2]!, names: [], wholeModule: false, dynamic: false, typeOnly: false });
   }
-  for (const match of source.matchAll(DYNAMIC_IMPORT)) {
-    imports.push({ specifier: match[2]!, names: [], wholeModule: true, dynamic: true, typeOnly: false });
+  for (const specifier of dynamicImportSpecifiers(file, source)) {
+    imports.push({ specifier, names: [], wholeModule: true, dynamic: true, typeOnly: false });
   }
   return imports;
+}
+
+/** The specifiers of `file`'s runtime `import()` calls. Scripts are read by
+ * syntax tree, so a comment and a type (`typeof import('x')`,
+ * `import('x').T`) are not calls. */
+function dynamicImportSpecifiers(file: string, text: string): string[] {
+  if (!MENTIONS_IMPORT_CALL.test(text)) return [];
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [argument] = node.arguments;
+      if (argument && ts.isStringLiteralLike(argument)) specifiers.push(argument.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const code of scriptBlocksOf(file, text)) {
+    if (MENTIONS_IMPORT_CALL.test(code)) visit(ts.createSourceFile(file, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS));
+  }
+  if (!file.endsWith('.svelte')) return specifiers;
+  const markup = text.replace(HTML_COMMENT_RE, '').replace(SCRIPT_BLOCK_RE, '');
+  for (const match of markup.matchAll(MARKUP_DYNAMIC_IMPORT)) {
+    if (/\btypeof\s*$/.test(markup.slice(Math.max(0, match.index - 16), match.index))) continue;
+    if (match[3] !== undefined && !PROMISE_METHODS.has(match[3])) continue;
+    specifiers.push(match[2]!);
+  }
+  return specifiers;
 }
 
 interface ParsedExports {
@@ -1021,7 +1085,7 @@ describe('architecture', () => {
     return {
       file,
       path: repoPath(file),
-      imports: parseImports(text),
+      imports: parseImports(text, file),
       exports: parseExports(text),
       callsEventsOn: EVENTS_ON_CALL.test(text),
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
@@ -1175,7 +1239,7 @@ describe('architecture', () => {
     const source = sources.find((item) => item.path === 'lib/components/sidebar/AssistantProjectsPicker.svelte');
     expect(source).toBeDefined();
     const check = (imports: string): void => expectSiteAllowlistExact(
-      sidebarProjectFindings({ ...source!, imports: parseImports(imports) }, new Set()),
+      sidebarProjectFindings({ ...source!, imports: parseImports(imports, source!.file) }, new Set()),
       { 'lib/components/sidebar/AssistantProjectsPicker.svelte#lib/stores/projects#getProjects': SIDEBAR_PROJECT_READ_ALLOWLIST['lib/components/sidebar/AssistantProjectsPicker.svelte#lib/stores/projects#getProjects']! },
       'New violations.', 'Use the sidebar entry.',
     );
@@ -1449,44 +1513,140 @@ describe('architecture', () => {
     );
   });
 
+  // An import names a module without its extension, and `x.svelte.ts` as
+  // `x.svelte`: every name a file can be imported by leads to it.
+  const sourcesByModule = new Map<string, (typeof sources)[number][]>();
+  for (const source of sources) {
+    const names = [source.file.replace(/\.(ts|svelte)$/, '')];
+    if (source.file.endsWith('.svelte.ts')) names.push(source.file.slice(0, -'.svelte.ts'.length));
+    for (const name of names) sourcesByModule.set(name, [...(sourcesByModule.get(name) ?? []), source]);
+  }
+
+  interface StaticGraph {
+    readonly reached: (path: string) => boolean;
+    readonly chain: (path: string) => string;
+    /** Each package specifier imported for its value, with the module that imported it first. */
+    readonly packages: ReadonlyMap<string, string>;
+  }
+  const staticGraphs = new Map<string, StaticGraph>();
+
   /** The modules `entryFile`'s static, non-type imports reach, each with
-   * the chain that reached it first. */
-  function staticGraph(entryFile: string): { reached: (path: string) => boolean; chain: (path: string) => string } {
-    // An import names a module without its extension, and `x.svelte.ts` as
-    // `x.svelte`: every name a file can be imported by leads to it.
-    const byModule = new Map<string, (typeof sources)[number][]>();
-    for (const source of sources) {
-      const names = [source.file.replace(/\.(ts|svelte)$/, '')];
-      if (source.file.endsWith('.svelte.ts')) names.push(source.file.slice(0, -'.svelte.ts'.length));
-      for (const name of names) byModule.set(name, [...(byModule.get(name) ?? []), source]);
-    }
+   * the chain that reached it first, and the packages they import. */
+  function staticGraph(entryFile: string): StaticGraph {
+    const known = staticGraphs.get(entryFile);
+    if (known) return known;
     const entry = sources.find((source) => source.file === entryFile);
     expect(entry, `${entryFile} is where the walk starts`).toBeDefined();
     // Each module reached, with the module that reached it first.
     const reachedFrom = new Map<string, string>([[entry!.path, '']]);
+    const packages = new Map<string, string>();
     const queue = [entry!];
     while (queue.length > 0) {
       const source = queue.shift()!;
       for (const parsed of source.imports) {
         if (parsed.dynamic || parsed.typeOnly) continue;
         const local = resolveLocalModule(source.file, parsed.specifier);
-        if (local === null) continue;
-        for (const target of byModule.get(local) ?? []) {
+        if (local === null) {
+          if (!packages.has(parsed.specifier)) packages.set(parsed.specifier, source.path);
+          continue;
+        }
+        for (const target of sourcesByModule.get(local) ?? []) {
           if (reachedFrom.has(target.path)) continue;
           reachedFrom.set(target.path, source.path);
           queue.push(target);
         }
       }
     }
-    return {
+    const graph: StaticGraph = {
       reached: (path) => reachedFrom.has(path),
       chain: (path) => {
         const out = [path];
         for (let at = reachedFrom.get(path); at; at = reachedFrom.get(at)) out.push(at);
         return out.reverse().join(' → ');
       },
+      packages,
     };
+    staticGraphs.set(entryFile, graph);
+    return graph;
   }
+
+  it('reads runtime import() calls and nothing else as dynamic imports', () => {
+    const dynamic = (file: string, text: string): string[] =>
+      parseImports(text, file).filter((parsed) => parsed.dynamic).map((parsed) => parsed.specifier);
+    expect(dynamic('/m.ts', [
+      "type A = typeof import('./a');",
+      "type B = (typeof import('./b'))['k'];",
+      "let c: import('./c').T;",
+      "// import('./d')",
+      "/* import('./e') */",
+      "const f = import('./f');",
+      "void import('./g').then((m) => m);",
+      "void import('./h').catch(() => {});",
+      "const i = (await import('./i')).default;",
+    ].join('\n'))).toEqual(['./f', './g', './h', './i']);
+    expect(dynamic('/C.svelte', [
+      "<script lang=\"ts\">",
+      "  // import('./a')",
+      "  let b: typeof import('./b');",
+      "  const c = () => import('./c.svelte');",
+      "</script>",
+      "<!-- {#await import('./d.svelte')} -->",
+      "{#snippet row(x: import('svelte').Snippet)}{/snippet}",
+      "<LazyOverlay load={() => import('./e.svelte')} />",
+      "{#await import('./f.svelte') then m}<m.default />{/await}",
+      "{#if typeof import('./g') === 'object'}{/if}",
+      "<button onclick={() => import('./h').then((m) => m.run())}>h</button>",
+    ].join('\n'))).toEqual(['./c.svelte', './e.svelte', './f.svelte', './h']);
+  });
+
+  it('opens every lazy chunk with an import() of a module the startup graph does not reach', () => {
+    const graph = staticGraph(APP_ENTRY);
+    const offenders = new Map<string, string[]>();
+    let doors = 0;
+    for (const source of sources) {
+      for (const parsed of source.imports) {
+        if (!parsed.dynamic) continue;
+        const local = resolveLocalModule(source.file, parsed.specifier);
+        if (local === null) continue;
+        const eager = (sourcesByModule.get(local) ?? []).find((target) => graph.reached(target.path));
+        if (!eager) {
+          doors += 1;
+          continue;
+        }
+        offenders.set(source.path, [
+          ...(offenders.get(source.path) ?? []),
+          `import('${parsed.specifier}') opens no chunk: ${graph.chain(eager.path)}`,
+        ]);
+      }
+    }
+    // Without this the rule would pass over a parser that found no doors.
+    expect(doors, 'the scan finds the lazy doors').toBeGreaterThan(15);
+    expectSiteAllowlistExact(
+      offenders,
+      INEFFECTIVE_DYNAMIC_IMPORT_ALLOWLIST,
+      'An import() names a module the startup graph already loads, so it splits nothing.',
+      'Import it statically, or remove the static path that pulls the target into the startup graph.',
+    );
+  });
+
+  it('keeps the heavy lazy packages out of the startup graph', () => {
+    const graph = staticGraph(APP_ENTRY);
+    // Without these the rule would pass over a walk that saw no packages.
+    expect(graph.packages.has('svelte'), 'the walk reaches svelte').toBe(true);
+    expect([...graph.packages.keys()].some((specifier) => specifier.startsWith('@lucide/svelte')), 'the walk reaches the icons').toBe(true);
+    const offenders = [...graph.packages]
+      .filter(([specifier]) => lazyPackageOf(specifier) !== null)
+      .map(([specifier, importer]) => `${graph.chain(importer)} → ${specifier}`);
+    expect(
+      offenders,
+      'A package that loads with its feature is in the startup graph. Import it from the feature\'s lazy chunk or with import().',
+    ).toEqual([]);
+    // A package the tree no longer imports at run time is a stale entry.
+    const imported = new Set(sources.flatMap((source) => source.imports
+      .filter((parsed) => !parsed.typeOnly)
+      .map((parsed) => lazyPackageOf(parsed.specifier))));
+    expect(LAZY_PACKAGES.filter((name) => !imported.has(name)), 'every listed package is still imported').toEqual([]);
+  });
 
   it('keeps the Issues stores out of the startup graph', () => {
     const graph = staticGraph(APP_ENTRY);
