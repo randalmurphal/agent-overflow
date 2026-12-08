@@ -270,38 +270,40 @@ describe('closed pane under PaneHost is collectable while siblings live', () => 
 
     const target = document.body.appendChild(document.createElement('div'));
     const app = mount(PaneHost, { target, props: {} });
-    flushSync();
-    await tick();
-    await settle();
-    await settle();
-
-    async function closePane(): Promise<WeakRef<Element>[]> {
-      const sectionA = target.querySelector('[data-pane-id="pane-ph-a"]');
-      const textareaA = sectionA?.querySelector('textarea[aria-label="Message Input"]');
-      expect(sectionA, 'probe precondition: pane A section mounted').not.toBeNull();
-      expect(textareaA, 'probe precondition: pane A composer mounted').not.toBeNull();
-      const refs = [new WeakRef(sectionA!), new WeakRef(textareaA!)];
-
-      setPaneLayoutItemsForTest([
-        { id: 'pane-ph-b', paneId: 'pane-ph-b', kind: 'thread', widthPx: 400 },
-      ]);
+    try {
       flushSync();
-      destroyPane('pane-ph-a');
-      flushSync();
+      await tick();
       await settle();
-      return refs;
+      await settle();
+
+      async function closePane(): Promise<WeakRef<Element>[]> {
+        const sectionA = target.querySelector('[data-pane-id="pane-ph-a"]');
+        const textareaA = sectionA?.querySelector('textarea[aria-label="Message Input"]');
+        expect(sectionA, 'probe precondition: pane A section mounted').not.toBeNull();
+        expect(textareaA, 'probe precondition: pane A composer mounted').not.toBeNull();
+        const refs = [new WeakRef(sectionA!), new WeakRef(textareaA!)];
+
+        setPaneLayoutItemsForTest([
+          { id: 'pane-ph-b', paneId: 'pane-ph-b', kind: 'thread', widthPx: 400 },
+        ]);
+        flushSync();
+        destroyPane('pane-ph-a');
+        flushSync();
+        await settle();
+        return refs;
+      }
+
+      const refs = await closePane();
+      await collectHard();
+
+      // Pane B must still be alive and mounted throughout.
+      expect(target.querySelector('[data-pane-id="pane-ph-b"]')).not.toBeNull();
+      expect(survivors(refs), 'closed pane DOM still strongly reachable with sibling alive').toBe(0);
+    } finally {
+      unmount(app);
+      flushSync();
+      target.remove();
     }
-
-    const refs = await closePane();
-    await collectHard();
-
-    // Pane B must still be alive and mounted throughout.
-    expect(target.querySelector('[data-pane-id="pane-ph-b"]')).not.toBeNull();
-    expect(survivors(refs), 'closed pane DOM still strongly reachable with sibling alive').toBe(0);
-
-    unmount(app);
-    flushSync();
-    target.remove();
   });
 });
 
