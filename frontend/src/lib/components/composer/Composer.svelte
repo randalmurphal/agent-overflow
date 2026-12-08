@@ -1204,6 +1204,7 @@
         {pane}
         bg={activityRail.bg}
         wakes={activityRail.wakes}
+        workflows={activityRail.workflows}
         tray={activityRail.tray}
         agents={activityRail.agents}
         clock={activityRail.clock}

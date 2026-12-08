@@ -1495,6 +1495,23 @@ describe('architecture', () => {
     ).toEqual([]);
   });
 
+  // The Workflows pane is the dynamic import in ToolPane.svelte. Surfaces
+  // outside it that show runs (the composer's tray rows) read the stores
+  // and never import a component of the pane, which would fold the pane
+  // into the startup chunk.
+  it('keeps the Workflows pane\'s components out of the startup graph', () => {
+    const graph = staticGraph(APP_ENTRY);
+    expect(graph.reached('lib/components/composer/WorkflowRunTrayRow.svelte'), 'the walk reaches the composer\'s workflow rows').toBe(true);
+    const offenders = sources
+      .map((source) => source.path)
+      .filter((path) => path.startsWith('lib/components/workflows/') && graph.reached(path))
+      .map(graph.chain);
+    expect(
+      offenders,
+      'A Workflows pane component is in the startup graph. Read the workflow stores instead, or load it through the pane\'s dynamic import in ToolPane.svelte.',
+    ).toEqual([]);
+  });
+
   it('keeps planning poker, the link form and the Log time form out of the ticket\'s chunk', () => {
     const graph = staticGraph(TICKET_SCREEN);
     expect(graph.reached('lib/components/issues/TicketLinks.svelte'), 'the walk reaches the linked tickets').toBe(true);

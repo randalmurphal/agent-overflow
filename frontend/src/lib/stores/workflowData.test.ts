@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkItem, WorkflowDefinitionListing, WorkflowResolvedReceipt } from '../types/workflow';
 import { findNeedle } from '../utils/findMatch';
 import {
+  boundWorkflowRunsForThread,
   formatWorkflowCost,
   groupWorkflowRunsByProject,
   isWorkflowParked,
@@ -249,5 +250,38 @@ describe('home groups and the list find needle', () => {
     expect(ids('port', 'p2')).toEqual([['p2', ['r3'], []]]);
     expect(ids('nothing at all')).toEqual([]);
     expect(workflowHomeRowCount(workflowHomeGroups(source, findNeedle('nothing at all')))).toBe(0);
+  });
+});
+
+describe('boundWorkflowRunsForThread', () => {
+  const bound = (id: string, state: string, extra: Partial<WorkItem> = {}) =>
+    item(id, state, 0, { originThreadId: 't1', ...extra });
+
+  it('keeps live root runs bound to the thread, parked first, then running in start order', () => {
+    const rows = [
+      bound('run-late', 'running', { startedAt: 30 }),
+      bound('park-new', 'needs-human', { reason: 'gate', startedAt: 50 }),
+      bound('run-early', 'running', { startedAt: 10 }),
+      bound('park-old', 'needs-human', { reason: 'question', startedAt: 5 }),
+      bound('done', 'done'),
+      bound('failed', 'failed'),
+      bound('cancelled', 'cancelled'),
+      bound('merged', 'needs-human', { disposition: MERGED }),
+      bound('child', 'running', { parentItemId: 'run-early' }),
+      item('other-thread', 'running', 0, { originThreadId: 't2' }),
+      item('unbound', 'running', 0),
+    ];
+    expect(boundWorkflowRunsForThread(rows, 't1').map((row) => row.id))
+      .toEqual(['park-old', 'park-new', 'run-early', 'run-late']);
+  });
+
+  it('breaks ties by id and returns one shared empty array when nothing matches', () => {
+    const rows = [bound('b', 'running', { startedAt: 1 }), bound('a', 'running', { startedAt: 1 })];
+    expect(boundWorkflowRunsForThread(rows, 't1').map((row) => row.id)).toEqual(['a', 'b']);
+    const none = boundWorkflowRunsForThread(rows, 't2');
+    expect(none).toEqual([]);
+    expect(boundWorkflowRunsForThread([], 't1')).toBe(none);
+    expect(boundWorkflowRunsForThread(rows, null)).toBe(none);
+    expect(boundWorkflowRunsForThread(rows, '')).toBe(none);
   });
 });

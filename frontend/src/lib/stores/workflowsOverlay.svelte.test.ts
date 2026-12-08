@@ -12,6 +12,7 @@ import {
   isWorkflowSweepActive,
   isWorkflowsDetailOpen,
   isWorkflowsPaneFocused,
+  openWorkflowRunDetail,
   openWorkflowRunInPane,
   openWorkflowsPane,
   parsePersistedOverlayState,
@@ -100,6 +101,25 @@ describe('workflows navigation', () => {
     expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['left', 'tool-workflows']);
     expect(getPaneLayoutItems()[1].widthPx).toBe(640);
     expect(getWorkflowsOverlayRunId()).toBe('run-3');
+  });
+
+  // The composer's tray opens a run beside the thread it was started from,
+  // outside the sweep: resolving it must not step to another parked run.
+  it('opens a run beside the focused pane, outside the sweep', () => {
+    setPaneLayoutItemsForTest([
+      { id: 'left', paneId: 'left', kind: 'thread', widthPx: 560 },
+      { id: 'right', paneId: 'right', kind: 'thread', widthPx: 640 },
+    ]);
+    createPane('left');
+    createPane('right');
+    focusPane('left');
+    pushWorkflowRunDetail('run-1', { sweep: true, sweepIndex: 2 });
+    openWorkflowRunDetail('run-3', { newPane: true });
+    expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['left', 'tool-workflows', 'right']);
+    expect(isWorkflowsPaneFocused()).toBe(true);
+    expect(getWorkflowsOverlayRunId()).toBe('run-3');
+    expect(isWorkflowSweepActive()).toBe(false);
+    expect(getWorkflowSweepIndex()).toBe(-1);
   });
 
   it('opens a deep link straight into the sweep at that run', () => {

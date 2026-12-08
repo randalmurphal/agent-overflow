@@ -35,6 +35,7 @@ import {
 } from './activityRailBackground.svelte';
 import { createWakeController, type WakeController } from './activityRailWakes.svelte';
 import { createAgentController, type AgentController } from './activityRailAgents.svelte';
+import { createWorkflowController, type WorkflowController } from './activityRailWorkflows.svelte';
 
 /** The Background tray's totals over every contributor. */
 export interface ActivityRailTraySummary {
@@ -53,10 +54,13 @@ export interface ActivityRailHost {
   readonly bg: BackgroundController;
   /** The thread's loops, watches and reminders, listed in the same tray. */
   readonly wakes: WakeController;
+  /** The workflow runs the thread started bound to itself, listed in the
+   *  same tray. */
+  readonly workflows: WorkflowController;
   /** The threads this thread is waiting on and the messages queued for it
    *  by other agents: the Agents segment. */
   readonly agents: AgentController;
-  /** The Background tray's totals over `bg` and `wakes`. */
+  /** The Background tray's totals over `bg`, `wakes` and `workflows`. */
   readonly tray: ActivityRailTraySummary;
   readonly clock: SharedNowClock;
   /** The thread's lifetime usage, fetched only under compact, where the
@@ -82,6 +86,7 @@ export function createActivityRailHost(
   // prune.
   const bg = createBackgroundController(getPane, () => clock.now);
   const wakes = createWakeController(getPane);
+  const workflows = createWorkflowController(getPane);
   const agents = createAgentController(getPane, () => clock.now);
   // The Agents body's elapsed labels need the clock while it is open, and a
   // settled row's linger needs it until the row leaves.
@@ -105,14 +110,14 @@ export function createActivityRailHost(
     if (!isCompactLayout() || !threadId) return null;
     return new UsageQuery({ threadId });
   });
-  const trayCount = $derived(bg.count + wakes.count);
-  const trayRunningCount = $derived(bg.runningCount + wakes.runningCount);
-  const trayRunningRowCount = $derived(bg.runningCount + wakes.runningRowCount);
+  const trayCount = $derived(bg.count + wakes.count + workflows.count);
+  const trayRunningCount = $derived(bg.runningCount + wakes.runningCount + workflows.runningCount);
+  const trayRunningRowCount = $derived(bg.runningCount + wakes.runningRowCount + workflows.runningCount);
   const tray: ActivityRailTraySummary = {
     get count() { return trayCount; },
     get runningCount() { return trayRunningCount; },
     get runningRowCount() { return trayRunningRowCount; },
-    get attentionCount() { return 0; },
+    get attentionCount() { return workflows.attentionCount; },
   };
 
   const hasSpend = $derived((usage.buckets?.[0] ?? null) !== null || usage.error !== null);
@@ -129,6 +134,7 @@ export function createActivityRailHost(
   return {
     get bg() { return bg; },
     get wakes() { return wakes; },
+    get workflows() { return workflows; },
     get agents() { return agents; },
     get tray() { return tray; },
     get clock() { return clock; },

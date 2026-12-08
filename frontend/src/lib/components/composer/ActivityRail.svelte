@@ -15,9 +15,10 @@
   //    toggle is `pane.activityRailTodosOpen` so it survives thread
   //    switches in-session.
   //  - Background segment: visible when there are tray-eligible
-  //    background items or the thread has loops, watches or reminders.
-  //    Toggle expands an inline body listing the rows with
-  //    provider-aware stop affordances, then the schedule's rows.
+  //    background items, workflow runs bound to the thread, or loops,
+  //    watches or reminders. Toggle expands an inline body listing the
+  //    rows with provider-aware stop affordances, then the workflow runs,
+  //    then the schedule's rows. A run parked on a human tints the toggle.
   //  - Agents segment: visible when the thread is waiting on other threads
   //    it spawned, sent to or asked, or other agents queued messages for
   //    it. Toggle expands the Agents body (ActivityRailAgentsBody).
@@ -60,6 +61,7 @@
   import type { BackgroundController } from './activityRailBackground.svelte';
   import type { ActivityRailTraySummary } from './activityRailHost.svelte';
   import type { WakeController } from './activityRailWakes.svelte';
+  import type { WorkflowController } from './activityRailWorkflows.svelte';
   import type { AgentController } from './activityRailAgents.svelte';
   import ActivityRailAgentsBody from './ActivityRailAgentsBody.svelte';
   import { stableTurnKey } from '../../workingIndicator/pick';
@@ -80,7 +82,10 @@
     bg: BackgroundController;
     /** Composer-owned loops, watches and reminders of the thread. */
     wakes: WakeController;
-    /** Composer-owned Background tray totals over `bg` and `wakes`. */
+    /** Composer-owned workflow runs the thread started bound to itself. */
+    workflows: WorkflowController;
+    /** Composer-owned Background tray totals over `bg`, `wakes` and
+     *  `workflows`. */
     tray: ActivityRailTraySummary;
     /** Composer-owned Agents rows of the thread. */
     agents: AgentController;
@@ -101,6 +106,7 @@
     pane,
     bg,
     wakes,
+    workflows,
     tray,
     agents,
     clock,
@@ -282,6 +288,7 @@
         segment="background"
         count={tray.count}
         running={tray.runningCount > 0}
+        attention={tray.attentionCount > 0}
         open={backgroundOpen}
         onToggle={() => pane.toggleActivityRailBackground()}
         controls="activity-rail-background-body"
@@ -322,7 +329,9 @@
       threadId={bg.threadId}
       {pane}
       runningCount={tray.runningRowCount}
+      attentionCount={tray.attentionCount}
       {wakes}
+      {workflows}
       now={clock.now}
     />
   {/if}

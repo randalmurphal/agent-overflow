@@ -106,6 +106,36 @@ export function workflowAttentionCount(items: readonly WorkItem[]): number {
   return count;
 }
 
+const EMPTY_WORKFLOW_RUNS: readonly WorkItem[] = [];
+
+function boundRunRank(item: WorkItem): number {
+  return item.state === 'needs-human' ? 0 : 1;
+}
+
+/**
+ * The live root runs a thread started bound to itself (`run_start` with
+ * `notify`): running or parked on a human, unresolved. Parked runs come
+ * first, longest parked first; running runs follow in start order. An empty
+ * result is one shared array, so a thread with no bound runs allocates
+ * nothing.
+ */
+export function boundWorkflowRunsForThread(
+  items: readonly WorkItem[],
+  threadId: string | null | undefined,
+): readonly WorkItem[] {
+  if (!threadId) return EMPTY_WORKFLOW_RUNS;
+  const bound = items.filter((item) => item.originThreadId === threadId
+    && isWorkflowRootRun(item)
+    && !isWorkflowResolved(item)
+    && (item.state === 'running' || item.state === 'needs-human'));
+  if (bound.length === 0) return EMPTY_WORKFLOW_RUNS;
+  return bound.sort((left, right) => boundRunRank(left) - boundRunRank(right)
+    || (left.state === 'needs-human'
+      ? restedAt(left) - restedAt(right)
+      : (left.startedAt || left.createdAt) - (right.startedAt || right.createdAt))
+    || left.id.localeCompare(right.id));
+}
+
 export type WorkflowRunSection = 'attention' | 'running' | 'recent';
 
 export function workflowRunSection(item: WorkItem): WorkflowRunSection {
