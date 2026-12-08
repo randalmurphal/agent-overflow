@@ -4,7 +4,6 @@
   // Refetches on filter/period change and usageRefresh bumps.
 
   import { UsageQuery } from '../../stores/bindings';
-  import { getUsageRefreshVersion } from '../../stores/usageRefresh.svelte';
   import { getUsagePeriod, periodFromMillis } from '../../stores/usagePeriod.svelte';
   import { createUsageStats, localTzOffsetMinutes } from '../../stores/usageQuery.svelte';
   import { formatTokens } from '../../utils/format';
@@ -26,7 +25,6 @@
     const currentProvider = provider;
     const currentProjectId = projectId;
     const fromMillis = periodFromMillis(getUsagePeriod(), Date.now());
-    getUsageRefreshVersion();
     return new UsageQuery({
       groupBy: 'model',
       fromMillis,

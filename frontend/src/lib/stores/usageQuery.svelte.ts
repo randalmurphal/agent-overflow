@@ -1,6 +1,9 @@
 // Mounted usage surfaces read persisted totals through one serialized refresh.
 // Repeated progress events coalesce without starving a slow RPC. Query/owner
 // changes invalidate old replies; reconnect snapshots use the same reader.
+// A usage event never re-runs `getQuery` reactively: it requests a refresh,
+// and the refresh re-reads `getQuery` once, so a time-derived bound (today's
+// midnight) stays current without a query per streamed event.
 import { untrack } from 'svelte';
 import { errString } from '../utils/errors';
 import { GetUsageStats, type UsageBucket, type UsageQuery } from './bindings';
@@ -12,7 +15,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { combineUsageBuckets } from '../utils/usageBuckets';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { onThreadUsageRefresh } from './usageRefresh.svelte';
+import { onGlobalUsageRefresh, onThreadUsageRefresh } from './usageRefresh.svelte';
 import { onBackendRecovery, holdBackendRecovery } from './transportRecovery';
 
 export interface UsageStats {
@@ -35,7 +38,9 @@ export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats 
   let loading = $state(false);
   let error = $state<string | null>(null);
   let reportedError = $state<string | null>(null);
-  let subscribedThreadId = $state<string | undefined>(undefined);
+  // The usage changes this query refreshes on: one thread's (its id), every
+  // thread's for an aggregate query (''), or none while there is no query.
+  let subscribedThreadId = $state<string | null>(null);
   let previousKey = '';
   let query: UsageQuery | null = null;
   let targets: { key: BackendKey; name: string }[] = [];
@@ -47,7 +52,9 @@ export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats 
     name: 'usage stats refresh', delayMs: 100, maxWaitMs: 500, minIntervalMs: 250,
     async run(token) {
       if (!query) return;
-      const captured = query;
+      // The effect has already applied every reactive input; this re-read
+      // only moves time-derived fields such as `fromMillis`.
+      const captured = untrack(getQuery) ?? query;
       const owners = targets;
       const missing = offline;
       loading = true;
@@ -87,7 +94,7 @@ export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats 
     const key = JSON.stringify([requested, owner, online?.map((computer) => computer.key)]);
     untrack(() => {
       query = requested;
-      const nextThreadId = requested?.threadId || undefined;
+      const nextThreadId = requested ? requested.threadId || '' : null;
       if (subscribedThreadId !== nextThreadId) subscribedThreadId = nextThreadId;
       offline = missing;
       pending = starting;
@@ -118,7 +125,9 @@ export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats 
 
   $effect(() => {
     const threadId = subscribedThreadId;
-    if (threadId) return onThreadUsageRefresh(threadId, (message) => { reportedError = message ?? null; scheduler.request(); });
+    if (threadId === null) return;
+    if (threadId === '') return onGlobalUsageRefresh(() => scheduler.request());
+    return onThreadUsageRefresh(threadId, (message) => { reportedError = message ?? null; scheduler.request(); });
   });
 
   $effect(() => {

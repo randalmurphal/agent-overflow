@@ -47,7 +47,14 @@
   import type { PatchFile } from '../../utils/patchFiles';
   import type { Item } from '../../types/models';
   import { lineTintClass } from '../../utils/diffLineTint';
-  import { diffSpanCacheGeneration, getSpansForLine, requestFileSpans } from '../../utils/diffSpanCache.svelte';
+  import {
+    diffSpanCacheGeneration,
+    getSpansForFile,
+    needsFileSpanRetry,
+    requestFileSpans,
+    resolvePatchLineSpan,
+    retainFileSpanPin,
+  } from '../../utils/diffSpanCache.svelte';
   import { openReviewForItem, isPromoteModifier } from './reviewTrigger';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
   import { classifyToolName } from './toolCardHeader';
@@ -181,13 +188,25 @@
     return `${previousPath} → ${file.path}`;
   });
 
+  // Resolve the file's span array once per block, subscribed to this file's
+  // entry only, instead of once per line.
+  let fileSpans = $derived(getSpansForFile(file));
+
+  // Keep an expanded block's entry resident: it no longer re-requests on
+  // every sibling landing, so LRU pressure from siblings must not evict it.
   $effect(() => {
     if (!effectiveExpanded || !hasBody) return;
-    // Generation dependency: an eviction (LRU pressure, same-thread
-    // reload) re-runs this effect so a still-mounted card re-requests
-    // instead of staying plain; on a cache hit the re-run is a cheap
-    // Map lookup.
-    diffSpanCacheGeneration();
+    return retainFileSpanPin(file);
+  });
+
+  $effect(() => {
+    if (!effectiveExpanded || !hasBody) return;
+    // A highlighted block wakes only when its own entry changes: `fileSpans`
+    // tracks the file's base key, which an eviction or reset also moves, so
+    // the block re-requests. A block still missing its entry (in flight, or
+    // its request failed) also follows every landing, so a failure retries;
+    // it drops that subscription once its own entry lands.
+    if (fileSpans === null || needsFileSpanRetry(file)) diffSpanCacheGeneration();
     const fileNow = file;
     const id = threadId;
     untrack(() => {
@@ -405,7 +424,7 @@
                     style="width: var(--gutter-w)"
                     aria-hidden="true"
                   >{row.lineNo > 0 ? row.lineNo : ''}</span><span class="pl-1 pr-3 flex-1 min-w-0"
-                    ><DiffLineContent line={row.line} spans={getSpansForLine(file, row.line)} /></span>
+                    ><DiffLineContent line={row.line} spans={resolvePatchLineSpan(file, row.line, fileSpans)} /></span>
                 </div>
               {/if}
             {/each}

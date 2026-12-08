@@ -24,7 +24,6 @@
   import UsageModelTable from './UsageModelTable.svelte';
   import UsageCodexAccount from './UsageCodexAccount.svelte';
   import { UsageQuery } from '../../stores/bindings';
-  import { getUsageRefreshVersion } from '../../stores/usageRefresh.svelte';
   import { createUsageStats } from '../../stores/usageQuery.svelte';
   import { getProject, getProjectLabelText } from '../../stores/projects.svelte';
   import { getUsagePeriod, setUsagePeriod, VALID_PERIODS, type UsagePeriod } from '../../stores/usagePeriod.svelte';
@@ -66,7 +65,6 @@
   // filters change.
   const projectStats = createUsageStats(() => {
     if (!open) return null;
-    getUsageRefreshVersion();
     return new UsageQuery({ groupBy: 'project' });
   });
 

@@ -175,19 +175,29 @@ let resetGeneration = $state(0);
 let nextBaseVersion = 0;
 const baseGenerations = new SvelteMap<string, number>();
 const baseEntryCounts = new Map<string, number>();
-// Refcounted base-key pins held by mounted ReviewLineBlockRow components.
-// Because highlighted review blocks subscribe only to `evictionGeneration`
-// rather than every sibling completion `generation`, `entry.gen >= generation`
-// alone cannot protect over-budget mounted files from evicting each other in
-// a refetch loop; mountedBaseCounts keeps every mounted review file pinned
-// against LRU eviction while it remains rendered.
+// Refcounted base-key pins held by mounted span consumers (review line
+// blocks, expanded chat diff blocks). Because they subscribe only to
+// `evictionGeneration` rather than every sibling completion `generation`,
+// `entry.gen >= generation` alone cannot protect over-budget mounted files
+// from evicting each other in a refetch loop; mountedBaseCounts keeps every
+// mounted file pinned against LRU eviction while it remains rendered.
 const mountedBaseCounts = new Map<string, number>();
 
 /** Pin a mounted ReviewFile's base key against LRU eviction until unmount. */
 export function retainReviewFileSpanPin(file: ReviewFile): () => void {
   const key = file.body.contentKey();
   if (key === null) return () => {};
-  const base = `${file.path} ${key}`;
+  return retainBasePin(`${file.path} ${key}`);
+}
+
+/** Pin an expanded chat diff block's base key against LRU eviction until it
+ * collapses or unmounts. */
+export function retainFileSpanPin(file: PatchFile): () => void {
+  if (file.lines.length === 0) return () => {};
+  return retainBasePin(ensureFileKey(file));
+}
+
+function retainBasePin(base: string): () => void {
   mountedBaseCounts.set(base, (mountedBaseCounts.get(base) ?? 0) + 1);
   let released = false;
   return () => {
@@ -820,7 +830,6 @@ export function getSpansForLine(
   context?: PatchScopeContext | null,
   painted?: PaintedSpans | null,
 ): EncodedLine | null {
-  void resetGeneration;
   // Register the array's key and line index synchronously (memoized
   // per array identity): a rebuilt array whose content key already has
   // a landed entry — reload followed by the same expansion — must
@@ -828,7 +837,7 @@ export function getSpansForLine(
   // render and its cache hit does not bump the generation, so there is
   // no later repaint to fix a miss here.
   const base = ensureFileKey(file);
-  void baseGenerations.get(base);
+  trackBase(base);
   const direct = entryForKey(base, context);
   if (direct) {
     const index = lineIndexes.get(file.lines)?.get(line);
@@ -837,6 +846,44 @@ export function getSpansForLine(
     return span;
   }
   return painted?.lookup(file.path, line) ?? null;
+}
+
+/** Subscribe the running reaction to `base`'s entry, and to a test reset. */
+function trackBase(base: string): void {
+  void resetGeneration;
+  void baseGenerations.get(base);
+}
+
+/**
+ * Block-level reactive lookup for a chat diff file: the file's full
+ * `EncodedLine[]` once per block, subscribed to its own base key only, so
+ * sibling files landing never wake it. Null while pending.
+ */
+export function getSpansForFile(file: PatchFile): EncodedLine[] | null {
+  if (file.lines.length === 0) return null;
+  const base = ensureFileKey(file);
+  trackBase(base);
+  return entries.get(base)?.spans ?? null;
+}
+
+/** Whether `file` still needs its entry (missing, evicted or incomplete) and
+ * so its request effect should subscribe to `diffSpanCacheGeneration()`.
+ * Non-reactive. */
+export function needsFileSpanRetry(file: PatchFile): boolean {
+  if (file.lines.length === 0) return false;
+  const entry = entries.get(ensureFileKey(file));
+  return entry === undefined || entry.incompleteAt !== undefined;
+}
+
+/** Non-reactive per-line span resolution against a block's `fileSpans`. */
+export function resolvePatchLineSpan(
+  file: PatchFile,
+  line: PatchLine,
+  fileSpans: readonly EncodedLine[] | null,
+): EncodedLine | null {
+  if (fileSpans === null) return null;
+  const index = lineIndexes.get(file.lines)?.get(line);
+  return index === undefined ? null : (fileSpans[index] ?? null);
 }
 
 /**
@@ -849,13 +896,12 @@ export function getSpansForReviewFile(
   file: ReviewFile,
   context?: PatchScopeContext | null,
 ): EncodedLine[] | null {
-  void resetGeneration;
   const body = file.body;
   if (body.textSize > HIGHLIGHT_MAX_PATCH_CHARS) return null;
   const key = body.contentKey();
   if (key !== null) {
     const base = `${file.path} ${key}`;
-    void baseGenerations.get(base);
+    trackBase(base);
     return entryForKey(base, context)?.spans ?? null;
   }
   // Evicted body text has no content key until re-read; subscribe to both

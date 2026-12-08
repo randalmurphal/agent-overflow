@@ -23,7 +23,10 @@ import { openReviewCompanion } from '../../stores/reviewPane.svelte';
 // the span request; line-tint rendering does not depend on it.
 vi.mock('../../utils/diffSpanCache.svelte', () => ({
   requestFileSpans: vi.fn(async () => {}),
-  getSpansForLine: vi.fn(() => null),
+  getSpansForFile: vi.fn(() => null),
+  needsFileSpanRetry: vi.fn(() => true),
+  resolvePatchLineSpan: vi.fn(() => null),
+  retainFileSpanPin: vi.fn(() => () => {}),
   diffSpanCacheGeneration: vi.fn(() => 0),
 }));
 
