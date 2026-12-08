@@ -82,8 +82,8 @@ func newReachPairServedBy(t *testing.T, serve func(*testing.T, *App) *pairedBack
 	t.Helper()
 	remotetest.Require(t)
 
-	destDBPath := storetest.ClonePath(t)
-	dest, destBus := setupE2EAppOn(t, destDBPath, t.TempDir())
+	destStore, destDBPath := storetest.CloneFile(t)
+	dest, destBus := setupE2EAppWithStore(t, destStore, t.TempDir())
 	dest.configDir = t.TempDir()
 	if err := dest.initIdentity("thread-tools-destination"); err != nil {
 		t.Fatal(err)
@@ -98,8 +98,9 @@ func newReachPairServedBy(t *testing.T, serve func(*testing.T, *App) *pairedBack
 		t.Fatalf("register a project on the destination: %v", err)
 	}
 
-	dbPath, settingsDir := storetest.ClonePath(t), t.TempDir()
-	source, _ := setupE2EAppOn(t, dbPath, settingsDir)
+	sourceStore, dbPath := storetest.CloneFile(t)
+	settingsDir := t.TempDir()
+	source, _ := setupE2EAppWithStore(t, sourceStore, settingsDir)
 	// A life a test can end, as shutdown does, set before anything reads it.
 	source.appCtx, source.appCancel = context.WithCancel(context.Background())
 	t.Cleanup(source.appCancel)

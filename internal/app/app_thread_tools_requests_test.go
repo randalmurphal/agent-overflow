@@ -65,8 +65,8 @@ func newRequestFixture(t *testing.T) *requestFixture {
 // what a test asserting project or worktree behavior needs.
 func newRequestFixtureIn(t *testing.T, workspace string) *requestFixture {
 	t.Helper()
-	dbPath := storetest.ClonePath(t)
-	app, bus := setupE2EAppOn(t, dbPath, t.TempDir())
+	st, dbPath := storetest.CloneFile(t)
+	app, bus := setupE2EAppWithStore(t, st, t.TempDir())
 	// Exports and answer files land under the data directory; a fixture
 	// without one would write into the repository working directory.
 	app.configDir = t.TempDir()

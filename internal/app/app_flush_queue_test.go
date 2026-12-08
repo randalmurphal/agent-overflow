@@ -3849,11 +3849,7 @@ func (a *App) restoreUnconfirmedQueueOnSessionDeath(threadID string) []triage.Un
 
 func TestEnsureTriageRouterConcurrentWithReadsHasNoRace(t *testing.T) {
 	t.Parallel()
-	st, err := store.New(storetest.ClonePath(t))
-	if err != nil {
-		t.Fatalf("store.New: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Clone(t)
 
 	app := &App{store: st}
 	start := make(chan struct{})
