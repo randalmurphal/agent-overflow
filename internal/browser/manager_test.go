@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,6 +250,89 @@ func TestAuthorizeFileRefusesOutsideBeforeLookingAtIt(t *testing.T) {
 	manager.config.AllowOutsideWorkspace = true
 	if _, err := manager.authorizeFile(caller, filepath.Join(outsideDir, "missing.txt")); err == nil || !strings.Contains(err.Error(), "open file") {
 		t.Errorf("a missing outside file with outside access = %v, want it reported missing", err)
+	}
+}
+
+// A link in the workspace is checked by where it leads, whether or not
+// its target exists: to anything outside it is refused alike, so the
+// refusal cannot tell an outside target that exists, is missing or cannot
+// be looked into apart, and to a missing file inside it the file is
+// reported missing.
+func TestAuthorizeFileFollowsLinksToMissingTargets(t *testing.T) {
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(outsideDir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	links := map[string]string{
+		"to-outside-file":     filepath.Join(outsideDir, "secret.txt"),
+		"to-outside-missing":  filepath.Join(outsideDir, "missing.txt"),
+		"to-outside-dir":      outsideDir,
+		"to-missing-parent":   filepath.Join(outsideDir, "missing", "file.txt"),
+		"to-link-to-outside":  filepath.Join(root, "to-outside-missing"),
+		"to-relative-outside": filepath.Join("..", filepath.Base(outsideDir), "missing.txt"),
+		"to-inside-missing":   "missing.txt",
+		"to-unreadable":       filepath.Join(locked, "file.txt"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	manager := &Manager{config: Config{}, scopes: make(map[jarKey]*jarScope), engine: newFakeEngine()}
+	caller := manager.Bind(Caller{ThreadID: "t", Workspace: root}).Caller()
+
+	for name := range links {
+		_, err := manager.authorizeFile(caller, filepath.Join(root, name))
+		switch {
+		case name == "to-inside-missing":
+			if err == nil || !strings.Contains(err.Error(), "open file") {
+				t.Errorf("%s = %v, want the missing file inside reported", name, err)
+			}
+		case name == "to-relative-outside" && filepath.Dir(root) != filepath.Dir(outsideDir):
+			// t.TempDir puts both in one parent; elsewhere the relative
+			// target names nothing in particular.
+		case !errors.Is(err, errFileOutsideWorkspace):
+			t.Errorf("%s = %v, want the outside refusal", name, err)
+		}
+	}
+}
+
+// A workspace reached through a linked ancestor directory, as macOS's
+// /var is a link to /private/var, holds its files under either spelling,
+// the missing ones included.
+func TestAuthorizeFileUnderALinkedAncestor(t *testing.T) {
+	real := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(real, "ws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "ws", "index.html"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "var")
+	if err := os.Symlink(real, linked); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	manager := &Manager{config: Config{}, scopes: make(map[jarKey]*jarScope), engine: newFakeEngine()}
+	for _, workspace := range []string{filepath.Join(linked, "ws"), filepath.Join(real, "ws")} {
+		caller := manager.Bind(Caller{ThreadID: "t", Workspace: workspace}).Caller()
+		for _, base := range []string{linked, real} {
+			if _, err := manager.authorizeFile(caller, filepath.Join(base, "ws", "index.html")); err != nil {
+				t.Errorf("workspace %s, file under %s: %v", workspace, base, err)
+			}
+			_, err := manager.authorizeFile(caller, filepath.Join(base, "ws", "missing.txt"))
+			if err == nil || !strings.Contains(err.Error(), "open file") {
+				t.Errorf("workspace %s, missing file under %s = %v, want it reported missing", workspace, base, err)
+			}
+		}
 	}
 }
 

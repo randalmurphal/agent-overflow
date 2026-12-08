@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"math"
 	"net/url"
@@ -233,16 +234,72 @@ func validatePoint(point Point) error {
 	return nil
 }
 
+// canonicalRoot is path made absolute, with its symbolic links resolved
+// where canonicalPath can resolve them and as spelled where it cannot.
 func canonicalRoot(path string) (string, error) {
 	abs, err := filepath.Abs(strings.TrimSpace(path))
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+	if resolved, err := canonicalPath(abs); err == nil {
+		return resolved, nil
 	}
-	return filepath.Clean(abs), nil
+	return abs, nil
 }
+
+// maxLinkHops bounds the symbolic links canonicalPath follows beyond what
+// exists, as the kernel bounds one lookup's.
+const maxLinkHops = 40
+
+// canonicalPath is the absolute path abs with every symbolic link
+// resolved, those on the way to something that does not exist included:
+// the deepest existing ancestor is resolved and the rest joined to it, and
+// a link whose target is missing is followed to where its target would
+// be. So a missing path is placed where creating it would put it.
+func canonicalPath(abs string) (string, error) {
+	return resolveLinks(abs, maxLinkHops)
+}
+
+func resolveLinks(path string, hops int) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return resolved, err
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return "", err
+	}
+	dir, err := resolveLinks(parent, hops)
+	if err != nil {
+		return "", err
+	}
+	joined := filepath.Join(dir, filepath.Base(path))
+	info, err := os.Lstat(joined)
+	if errors.Is(err, fs.ErrNotExist) {
+		return joined, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return joined, nil
+	}
+	if hops == 0 {
+		return "", fmt.Errorf("resolve %s: too many symbolic links", path)
+	}
+	target, err := os.Readlink(joined)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	return resolveLinks(target, hops-1)
+}
+
+// errFileOutsideWorkspace refuses a file outside every root a caller may
+// open files in.
+var errFileOutsideWorkspace = errors.New("browser: file is outside the workspace; enable outside-workspace file access to open it")
 
 func (m *Manager) authorizeFile(access Caller, path string) (string, error) {
 	resolved, _, err := m.authorizeFileGrant(access, path)
@@ -255,13 +312,25 @@ func (m *Manager) authorizeFile(access Caller, path string) (string, error) {
 // file granted by its directory. The file is looked at only once it is
 // granted, so a refusal says nothing about what exists outside the roots.
 func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.FileInfo, error) {
-	resolved, err := canonicalRoot(path)
+	abs, err := filepath.Abs(strings.TrimSpace(path))
 	if err != nil {
 		return "", nil, fmt.Errorf("browser: resolve file: %w", err)
 	}
-	download, err := m.fileGrant(access, resolved)
-	if err != nil {
-		return "", nil, err
+	resolved, resolveErr := canonicalPath(abs)
+	var download os.FileInfo
+	if m.allowOutsideWorkspace() {
+		if resolveErr != nil {
+			resolved = abs
+		}
+	} else {
+		// A path whose links cannot be followed has no place to check
+		// against the roots, and is refused as one outside them.
+		if resolveErr != nil {
+			return "", nil, errFileOutsideWorkspace
+		}
+		if download, err = m.fileGrant(access, resolved); err != nil {
+			return "", nil, err
+		}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
@@ -273,12 +342,10 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 	return resolved, download, nil
 }
 
-// fileGrant answers whether access may open the canonical path resolved,
-// and the listed download that grants it, if that is what does.
+// fileGrant answers whether access may open the canonical path resolved
+// without outside-workspace access, and the listed download that grants
+// it, if that is what does.
 func (m *Manager) fileGrant(access Caller, resolved string) (os.FileInfo, error) {
-	if m.allowOutsideWorkspace() {
-		return nil, nil
-	}
 	roots := []string{access.Workspace, access.ProjectRoot}
 	// The workspace's own downloads, which the pane opens in a tab
 	// (OpenThreadDownload): its artifact directory on an engine whose
@@ -305,7 +372,7 @@ func (m *Manager) fileGrant(access Caller, resolved string) (os.FileInfo, error)
 			return nil, nil
 		}
 	}
-	return nil, fmt.Errorf("browser: file is outside the workspace; enable outside-workspace file access to open it")
+	return nil, errFileOutsideWorkspace
 }
 
 // allowOutsideWorkspace reports whether the setting that opens files
