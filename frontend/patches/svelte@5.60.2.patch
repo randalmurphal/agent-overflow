@@ -859,7 +859,7 @@ index 0000000000000000000000000000000000000000..46fab7f35e021f325e8dea46bc3a1803
 +	throw error;
 +}
 diff --git a/src/internal/client/reactivity/batch.js b/src/internal/client/reactivity/batch.js
-index 311a8e790fa318f0188d8f18c66ae5bdadaca854..ab257dd05b7580e34da432d79a3fb3fede9ed03b 100644
+index 311a8e790fa318f0188d8f18c66ae5bdadaca854..d2954ba4bb788cd983bf4136f8bced15bb9f3417 100644
 --- a/src/internal/client/reactivity/batch.js
 +++ b/src/internal/client/reactivity/batch.js
 @@ -43,7 +43,8 @@ import {
@@ -872,7 +872,79 @@ index 311a8e790fa318f0188d8f18c66ae5bdadaca854..ab257dd05b7580e34da432d79a3fb3fe
  import { DEV } from 'esm-env';
  import { invoke_error_boundary } from '../error-handling.js';
  import {
-@@ -1680,7 +1681,26 @@ export function flushSync(fn) {
+@@ -753,33 +754,54 @@ export class Batch {
+ 		// The results of this batch are about to become the real-world state
+ 		this.#release_records(true);
+ 
+-		// append/remove/resume branches
+-		this.#run_callbacks(this.#commit_callbacks);
+-
+ 		var was_flushing_effects = is_flushing_effects;
+ 		var previous_captured_writes = captured_writes;
+-
++		/** @type {Batch | null} */
++		var next_batch = null;
++		var threw = true;
++
++		// PATCH(agent-overflow batch-throw-cleanup): unlink a committed batch
++		// even when a commit callback or queued effect throws, so it cannot stay
++		// pinned as first_batch (where keep_global_run retains every later
++		// derived and its detached DOM subtree), and schedule any follow-up
++		// batch created before the throw so its writes are not stranded.
+ 		try {
+-			is_flushing_effects = true;
+-			var earlier_writes = flush_queued_effects(render_effects);
++			// append/remove/resume branches
++			this.#run_callbacks(this.#commit_callbacks);
++
++			try {
++				is_flushing_effects = true;
++				var earlier_writes = flush_queued_effects(render_effects);
++
++				// the content has been updated, and user effects are about to see it
++				if (custom_renderers_flag && before_effects !== null) {
++					before_effects();
++				}
+ 
+-			// the content has been updated, and user effects are about to see it
+-			if (custom_renderers_flag && before_effects !== null) {
+-				before_effects();
++				flush_queued_effects(effects, earlier_writes);
++			} finally {
++				is_flushing_effects = was_flushing_effects;
++				captured_writes = previous_captured_writes;
+ 			}
+ 
+-			flush_queued_effects(effects, earlier_writes);
++			threw = false;
+ 		} finally {
+-			is_flushing_effects = was_flushing_effects;
+-			captured_writes = previous_captured_writes;
+-		}
++			this.#deferred?.resolve();
+ 
+-		this.#deferred?.resolve();
++			next_batch = /** @type {Batch | null} */ (/** @type {unknown} */ (current_batch));
+ 
+-		var next_batch = /** @type {Batch | null} */ (/** @type {unknown} */ (current_batch));
++			if (this.#pending.size === 0 && (threw || this.#scheduled.length === 0 || next_batch !== null)) {
++				this.#unlink();
++			}
+ 
+-		if (this.#pending.size === 0 && (this.#scheduled.length === 0 || next_batch !== null)) {
+-			this.#unlink();
++			if (threw && next_batch !== null && !next_batch.started) {
++				var orphan = next_batch;
++				queue_micro_task(() => {
++					if (!orphan.started && orphan.linked) {
++						orphan.flush();
++					}
++				});
++			}
+ 		}
+ 
+ 		// Order matters here - we need to commit and THEN continue flushing new batches, not the other way around,
+@@ -1680,7 +1702,26 @@ export function flushSync(fn) {
  			result = fn();
  		}
  
@@ -899,7 +971,7 @@ index 311a8e790fa318f0188d8f18c66ae5bdadaca854..ab257dd05b7580e34da432d79a3fb3fe
  			flush_tasks();
  
  			if (current_batch === null) {
-@@ -1730,7 +1750,16 @@ function infinite_loop_guard() {
+@@ -1730,7 +1771,16 @@ function infinite_loop_guard() {
  
  		// Best effort: invoke the boundary nearest the most recent
  		// effect and hope that it's relevant to the infinite loop
@@ -915,6 +987,190 @@ index 311a8e790fa318f0188d8f18c66ae5bdadaca854..ab257dd05b7580e34da432d79a3fb3fe
 +			throw error;
 +		}
  	}
+ }
+ 
+@@ -1791,101 +1841,107 @@ function flush_queued_effects(effects, earlier_writes = null) {
+ 
+ 	var i = 0;
+ 
+-	while (i < length) {
+-		var effect = effects[i++];
+-
+-		if (
+-			(effect.f & (DESTROYED | INERT)) === 0 &&
+-			// don't run if already marked for destruction in the next batch
+-			// (this can happen if an effect writes a value which e.g. makes an if block falsy)
+-			!current_batch?.is_skipped(effect) &&
+-			!defer_if_pending(effect) &&
+-			is_dirty(effect)
+-		) {
+-			eager_block_effects = new Set();
+-
+-			var version = write_version;
+-			update_effect(effect);
++	// PATCH(agent-overflow batch-throw-cleanup): clear eager_block_effects
++	// on throw so Batch.mark cannot accumulate dirtied block effects after
++	// a throwing effect unwinds flush_queued_effects.
++	try {
++		while (i < length) {
++			var effect = effects[i++];
+ 
+-			// Effects with no dependencies or teardown do not get added to the effect tree.
+-			// Deferred effects (e.g. `$effect(...)`) _are_ added to the tree because we
+-			// don't know if we need to keep them until they are executed. Doing the check
+-			// here (rather than in `update_effect`) allows us to skip the work for
+-			// immediate effects.
+ 			if (
+-				effect.edges === null &&
+-				effect.first === null &&
+-				effect.nodes === null &&
+-				effect.teardown === null &&
+-				effect.ac === null
++				(effect.f & (DESTROYED | INERT)) === 0 &&
++				// don't run if already marked for destruction in the next batch
++				// (this can happen if an effect writes a value which e.g. makes an if block falsy)
++				!current_batch?.is_skipped(effect) &&
++				!defer_if_pending(effect) &&
++				is_dirty(effect)
+ 			) {
+-				// remove this effect from the graph
+-				unlink_effect(effect);
+-			}
++				eager_block_effects = new Set();
+ 
+-			// If update_effect() has a flushSync() in it, we may have flushed another flush_queued_effects(),
+-			// which already handled this logic and did set eager_block_effects to null.
+-			if (eager_block_effects?.size > 0) {
+-				// these run because of the writes of the effect, so their teardowns revert those
+-				var previous_teardown_context = teardown_context;
++				var version = write_version;
++				update_effect(effect);
+ 
+-				// if state was written by an effect before the one that caused the eager
+-				// block rerun, its writes apply in this view. Deriveds must be evaluated
+-				// afresh rather than reusing results cached before those writes.
+-				if (earlier_writes !== null) push_teardown_context(earlier_writes);
++				// Effects with no dependencies or teardown do not get added to the effect tree.
++				// Deferred effects (e.g. `$effect(...)`) _are_ added to the tree because we
++				// don't know if we need to keep them until they are executed. Doing the check
++				// here (rather than in `update_effect`) allows us to skip the work for
++				// immediate effects.
++				if (
++					effect.edges === null &&
++					effect.first === null &&
++					effect.nodes === null &&
++					effect.teardown === null &&
++					effect.ac === null
++				) {
++					// remove this effect from the graph
++					unlink_effect(effect);
++				}
+ 
+-				// (a copy, as `earlier_writes` grows while the flush continues)
+-				var previous_eager_block_writes = eager_block_writes;
+-				eager_block_writes = new Map(earlier_writes);
++				// If update_effect() has a flushSync() in it, we may have flushed another flush_queued_effects(),
++				// which already handled this logic and did set eager_block_effects to null.
++				if (eager_block_effects?.size > 0) {
++					// these run because of the writes of the effect, so their teardowns revert those
++					var previous_teardown_context = teardown_context;
++
++					// if state was written by an effect before the one that caused the eager
++					// block rerun, its writes apply in this view. Deriveds must be evaluated
++					// afresh rather than reusing results cached before those writes.
++					if (earlier_writes !== null) push_teardown_context(earlier_writes);
++
++					// (a copy, as `earlier_writes` grows while the flush continues)
++					var previous_eager_block_writes = eager_block_writes;
++					eager_block_writes = new Map(earlier_writes);
++
++					try {
++						for (const e of eager_block_effects) {
++							// Skip eager effects that have already been unmounted, or that are inside a
++							// branch that an earlier eager run (e.g. of an ancestor block) skips
++							if ((e.f & (DESTROYED | INERT)) !== 0 || current_batch?.is_skipped(e)) continue;
+ 
+-				try {
+-					for (const e of eager_block_effects) {
+-						// Skip eager effects that have already been unmounted, or that are inside a
+-						// branch that an earlier eager run (e.g. of an ancestor block) skips
+-						if ((e.f & (DESTROYED | INERT)) !== 0 || current_batch?.is_skipped(e)) continue;
+-
+-						// Run effects in order from ancestor to descendant, else we could run into nullpointers
+-						/** @type {Effect[]} */
+-						const ordered_effects = [e];
+-						let ancestor = e.parent;
+-						while (ancestor !== null) {
+-							if (eager_block_effects.has(ancestor)) {
+-								eager_block_effects.delete(ancestor);
+-								ordered_effects.push(ancestor);
++							// Run effects in order from ancestor to descendant, else we could run into nullpointers
++							/** @type {Effect[]} */
++							const ordered_effects = [e];
++							let ancestor = e.parent;
++							while (ancestor !== null) {
++								if (eager_block_effects.has(ancestor)) {
++									eager_block_effects.delete(ancestor);
++									ordered_effects.push(ancestor);
++								}
++								ancestor = ancestor.parent;
+ 							}
+-							ancestor = ancestor.parent;
+-						}
+ 
+-						for (let j = ordered_effects.length - 1; j >= 0; j--) {
+-							const e = ordered_effects[j];
+-							// a block run may have skipped/destroyed the branch that a later one is in
+-							if ((e.f & (DESTROYED | INERT)) !== 0 || current_batch?.is_skipped(e)) continue;
+-							update_effect(e);
++							for (let j = ordered_effects.length - 1; j >= 0; j--) {
++								const e = ordered_effects[j];
++								// a block run may have skipped/destroyed the branch that a later one is in
++								if ((e.f & (DESTROYED | INERT)) !== 0 || current_batch?.is_skipped(e)) continue;
++								update_effect(e);
++							}
+ 						}
++					} finally {
++						eager_block_writes = previous_eager_block_writes;
++						eager_block_effects?.clear();
++						teardown_context = previous_teardown_context;
+ 					}
+-				} finally {
+-					eager_block_writes = previous_eager_block_writes;
+-					eager_block_effects?.clear();
+-					teardown_context = previous_teardown_context;
+ 				}
+-			}
+ 
+-			// Only visit sources captured by this effect or its eager block reruns.
+-			// A nested flush may have drained their batch, so use the current entry.
+-			if (write_version !== version && current_batch !== null && captured_writes !== null) {
+-				for (const value of captured_writes) {
+-					var write = current_batch.current.get(value);
+-					if (write !== undefined && write.wv > version) {
+-						(earlier_writes ??= new Map()).set(value, write);
++				// Only visit sources captured by this effect or its eager block reruns.
++				// A nested flush may have drained their batch, so use the current entry.
++				if (write_version !== version && current_batch !== null && captured_writes !== null) {
++					for (const value of captured_writes) {
++						var write = current_batch.current.get(value);
++						if (write !== undefined && write.wv > version) {
++							(earlier_writes ??= new Map()).set(value, write);
++						}
+ 					}
+ 				}
+ 			}
+-		}
+ 
+-		captured_writes?.clear();
++			captured_writes?.clear();
++		}
++	} finally {
++		eager_block_effects = null;
+ 	}
+ 
+-	eager_block_effects = null;
+ 	return earlier_writes;
  }
  
 diff --git a/src/internal/client/reactivity/deriveds.js b/src/internal/client/reactivity/deriveds.js
