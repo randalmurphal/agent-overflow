@@ -117,6 +117,42 @@ func TestInitGitRepoWithOriginTracksItsOwnOrigin(t *testing.T) {
 	}
 }
 
+// The origin path reads back whole when it holds characters git config
+// treats specially: '#' and ';' start a comment, '\' and '"' escape. A
+// subtest's name, '#' included, is part of its t.TempDir path.
+func TestInitGitRepoWithOriginNamesAnyOriginPath(t *testing.T) {
+	t.Parallel()
+	t.Run("pr#7", func(t *testing.T) {
+		t.Parallel()
+		repo, bare := InitGitRepoWithOrigin(t)
+		if !strings.Contains(bare, "#") {
+			t.Fatalf("the origin path %q holds no '#'", bare)
+		}
+		if got := gitOutput(t, repo, "remote", "get-url", "origin"); got != bare {
+			t.Errorf("origin = %q, want %q", got, bare)
+		}
+		RunGit(t, repo, "fetch", "origin")
+	})
+	t.Run("quoted", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("'\\' and '\"' are not file name characters")
+		}
+		files, err := originRepoSnapshot.load(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := t.TempDir()
+		bare := filepath.Join(t.TempDir(), `a\b"c#d;e`)
+		if err := materializeRepo(files, repo, bare); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitOutput(t, repo, "remote", "get-url", "origin"); got != bare {
+			t.Errorf("origin = %q, want %q", got, bare)
+		}
+	})
+}
+
 // A failed build is returned to its caller and the next load builds again.
 func TestGitRepoSnapshotRetriesAFailedBuild(t *testing.T) {
 	t.Parallel()

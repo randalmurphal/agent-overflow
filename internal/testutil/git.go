@@ -77,9 +77,8 @@ type gitRepoSnapshot struct {
 const (
 	snapshotRepo = "repo"
 	snapshotBare = "bare"
-	// originToken stands for the bare repository's path in the files that
-	// name it (the clone's .git/config); materializeRepo writes each
-	// copy's own path in its place.
+	// originToken is the clone's remote.origin.url in the snapshot;
+	// materializeRepo writes each copy's own bare path in its place.
 	originToken = "@@testutil-origin-path@@"
 )
 
@@ -150,22 +149,27 @@ func buildOriginRepo(dir string) error {
 		return err
 	}
 	repo := filepath.Join(dir, snapshotRepo)
-	if err := RunGitAllowError(repo, "remote", "add", "origin", bare); err != nil {
-		return err
+	for _, args := range [][]string{
+		{"remote", "add", "origin", bare},
+		{"push", "-u", "origin", "main"},
+		// Each copy names its own origin here (materializeRepo).
+		{"config", "remote.origin.url", originToken},
+	} {
+		if err := RunGitAllowError(repo, args...); err != nil {
+			return err
+		}
 	}
-	return RunGitAllowError(repo, "push", "-u", "origin", "main")
+	return nil
 }
 
 // readRepoSnapshot reads the tree under dir, leaving out the sample hooks
-// git init writes, and puts originToken where a file names the bare
-// repository. It fails when a file names the build directory any other
-// way, which would leave every copy pointing at a removed directory.
+// git init writes. It fails when a file names the build directory, which
+// would leave every copy pointing at a removed directory.
 func readRepoSnapshot(dir string) (fstest.MapFS, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, err
 	}
-	bares := []string{filepath.Join(dir, snapshotBare), filepath.Join(resolved, snapshotBare)}
 	files := fstest.MapFS{}
 	err = filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || file == dir {
@@ -190,9 +194,6 @@ func readRepoSnapshot(dir string) (fstest.MapFS, error) {
 		if err != nil {
 			return err
 		}
-		for _, bare := range bares {
-			data = bytes.ReplaceAll(data, []byte(bare), []byte(originToken))
-		}
 		if bytes.Contains(data, []byte(dir)) || bytes.Contains(data, []byte(resolved)) {
 			return fmt.Errorf("%s names the build directory %s", name, dir)
 		}
@@ -211,21 +212,21 @@ func readRepoSnapshot(dir string) (fstest.MapFS, error) {
 func materializeRepo(files fstest.MapFS, dir, bare string) error {
 	repo := subFS(files, snapshotRepo)
 	if bare != "" {
-		named := make(fstest.MapFS, len(repo))
-		for name, file := range repo {
-			if bytes.Contains(file.Data, []byte(originToken)) {
-				copied := *file
-				copied.Data = bytes.ReplaceAll(file.Data, []byte(originToken), []byte(bare))
-				file = &copied
-			}
-			named[name] = file
-		}
-		repo = named
+		// subFS's map is this call's own; the files are shared.
+		config := *repo[".git/config"]
+		config.Data = bytes.ReplaceAll(config.Data, []byte(originToken), []byte(gitConfigString(bare)))
+		repo[".git/config"] = &config
 	}
 	if err := os.CopyFS(dir, repo); err != nil {
 		return err
 	}
 	return RunGitAllowError(dir, "update-index", "-q", "--refresh")
+}
+
+// gitConfigString is value as a quoted git config value, so a path holding
+// '#' or ';' (which start a comment), '\' or '"' reads back whole.
+func gitConfigString(value string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
 // subFS is the part of files under prefix, as its own MapFS.
