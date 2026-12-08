@@ -892,7 +892,7 @@ describe('DictationSession, live', () => {
 describe('cancel error reporting', () => {
   const diagnostics = installDiagnosticsCapture();
 
-  it('records a diagnostic when the cancel RPC fails during abandon', async () => {
+  it('records a diagnostic and console.warn when the cancel RPC fails during abandon', async () => {
     const f = fixture();
     await f.session.start();
     f.recorder().emit('a');
@@ -901,9 +901,10 @@ describe('cancel error reporting', () => {
     expect(f.session.phase).toBe('idle');
     await settle();
     expect(await diagnostics.messages()).toContain('dictation: cancel failed after abandon');
+    expect(diagnostics.warnings().join('\n')).toContain('server refused cancel');
   });
 
-  it('records a diagnostic when a live cancel RPC fails during abandon', async () => {
+  it('records a diagnostic and console.warn when a live cancel RPC fails during abandon', async () => {
     const f = live();
     await f.session.start();
     f.pcm().emit(1);
@@ -912,5 +913,6 @@ describe('cancel error reporting', () => {
     expect(f.session.phase).toBe('idle');
     await settle();
     expect(await diagnostics.messages()).toContain('dictation: cancel failed after abandon');
+    expect(diagnostics.warnings().join('\n')).toContain('live cancel refused');
   });
 });

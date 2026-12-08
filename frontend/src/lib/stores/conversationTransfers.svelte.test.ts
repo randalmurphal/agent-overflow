@@ -8,7 +8,7 @@ import { noteProject, noteThread } from '../transport/entityIndex';
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { takePinnedBackend } from '../transport/backends';
 import type { TransportHello } from '../transport/wsClient';
-import { TransportError } from '../transport/wsClient';
+import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { stageNoRemoteBuild } from '../../test/helpers/buildVariant';
 import { refreshSidebarProjections } from './eventsThreadRows';
 import {
@@ -197,43 +197,39 @@ it('finishes a recovered draft reservation without starting an ordinary conversa
   expect(pendingConversationTransfer()?.error).toBe('');
 });
 
-it('logs unexpected destination discard failures but still cancels the source', async () => {
+it('surfaces server-refused destination discard to the caller while source cancel completes', async () => {
   stop = initConversationTransfers(); await tick();
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  try {
-    const discardError = new Error('unexpected storage failure');
-    const discard = setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
-      takePinnedBackend();
-      throw discardError;
-    });
-    const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
-    await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
-    expect(discard).toHaveBeenCalledTimes(1);
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(
-      'conversationTransfers: destination offer discard failed',
-      discardError,
-    );
-  } finally {
-    warn.mockRestore();
-  }
+  const discardError = new TransportError('method_error', 'offer not found');
+  setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+    takePinnedBackend();
+    throw discardError;
+  });
+  const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+  await expect(cancelConversationTransfer('tower', row({ direction: 'outgoing' }))).rejects.toBe(discardError);
+  expect(cancel).toHaveBeenCalledTimes(1);
 });
 
-it('does not log transport errors from destination discard', async () => {
+it('surfaces scope-refused destination discard to the caller while source cancel completes', async () => {
   stop = initConversationTransfers(); await tick();
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  try {
-    setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
-      takePinnedBackend();
-      throw new TransportError('disconnected', 'gone');
-    });
-    const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
-    await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(warn).not.toHaveBeenCalled();
-  } finally {
-    warn.mockRestore();
-  }
+  const discardError = new TransportError('scope_required', 'threads:operate required');
+  setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+    takePinnedBackend();
+    throw discardError;
+  });
+  const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+  await expect(cancelConversationTransfer('tower', row({ direction: 'outgoing' }))).rejects.toBe(discardError);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it('silences disconnected destination discard and still cancels the source', async () => {
+  stop = initConversationTransfers(); await tick();
+  setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+    takePinnedBackend();
+    throw new DisconnectedError('gone');
+  });
+  const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+  await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
 });
 
 it('offers and opens no transfer in a build without remote access', () => {

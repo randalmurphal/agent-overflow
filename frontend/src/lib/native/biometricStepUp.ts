@@ -360,8 +360,8 @@ export async function syncBiometricStepUpStatus(
       synced: true,
     });
   } catch {
-    clearPendingRecheck(backend);
     if (isStale()) return biometricStepUpSnapshot(backend);
+    clearPendingRecheck(backend);
     // Never advertise a stale enrollment permit or unverified alias existence
     // across a failed status read. Setting synced: false disables automatic
     // step-up prompting until a fresh verified sync succeeds.
@@ -514,7 +514,7 @@ export async function enrollBiometricStepUp(
             await plugin.discardEnrollment({ alias: backend, candidateId: signed.candidateId });
           } catch (discardErr) {
             console.warn('biometricStepUp: could not discard staged key after failed enrollment', discardErr);
-            deferredReconciliations.add(backend);
+            if (isSameLifecycle()) deferredReconciliations.add(backend);
           }
         } else if (ceremonyStillOpen) {
           schedulePendingRecheck(backend);

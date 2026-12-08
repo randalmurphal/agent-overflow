@@ -577,7 +577,9 @@ class Attempt implements Recording {
     if (recordingId !== null && !this.released) {
       this.released = true;
       void this.remote.cancel(recordingId).catch((err: unknown) => {
-        reportFrontendDiagnostic('dictation: cancel failed after abandon', errString(err));
+        const detail = errString(err);
+        console.warn('dictation: cancel failed after abandon', detail);
+        reportFrontendDiagnostic('dictation: cancel failed after abandon', detail);
       });
     }
   }
@@ -795,7 +797,9 @@ class LiveAttempt implements Recording {
     if (recordingId !== null && !this.released) {
       this.released = true;
       void this.remote.cancel(recordingId).catch((err: unknown) => {
-        reportFrontendDiagnostic('dictation: cancel failed after abandon', errString(err));
+        const detail = errString(err);
+        console.warn('dictation: cancel failed after abandon', detail);
+        reportFrontendDiagnostic('dictation: cancel failed after abandon', detail);
       });
     }
   }
