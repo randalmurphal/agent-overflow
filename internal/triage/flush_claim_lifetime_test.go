@@ -1,9 +1,11 @@
 package triage
 
 import (
+	"fmt"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestFlushClaimSurvivesCleanupMidHandoff pins the claimedFlushItems
@@ -46,15 +48,9 @@ func TestFlushClaimSurvivesCleanupMidHandoff(t *testing.T) {
 
 	waitForCount := func(want int) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			if got := router.QueuedFlushItemCount("t1"); got == want {
-				return
-			} else if time.Now().After(deadline) {
-				t.Fatalf("QueuedFlushItemCount: got %d, want %d", got, want)
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
+		waitfor.Until(t, fmt.Sprintf("QueuedFlushItemCount %d", want), func() bool {
+			return router.QueuedFlushItemCount("t1") == want
+		})
 	}
 
 	// Generation 1: one item, dispatcher blocks holding the claim.
@@ -161,15 +157,8 @@ func TestQueuedFlushItemsCoverClaimedBatch(t *testing.T) {
 	// still-queued item remains. queue:1's own dispatch returns
 	// immediately, so poll until both settle.
 	release()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "queued ids [queue:1] or [] after release", func() bool {
 		got := ids()
-		if sameIDs(got, []string{"queue:1"}) || sameIDs(got, []string{}) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after release: got %v, want [queue:1] or []", got)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+		return sameIDs(got, []string{"queue:1"}) || sameIDs(got, []string{})
+	})
 }

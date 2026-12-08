@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // These tests pin the command-output persistence buffer: streaming Codex
@@ -292,23 +294,17 @@ func TestCommandOutputTimerFlushDelivers(t *testing.T) {
 		t.Fatalf("handle: %v", err)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		item, _, _ := st.GetThreadItem("t1", "cmd-1")
-		if item.PayloadID != "" {
-			data, err := st.GetPayloadData(item.ThreadID, item.PayloadID)
-			if err != nil {
-				t.Fatalf("payload data: %v", err)
-			}
-			if string(data) != "trickle\n" {
-				t.Fatalf("payload data = %q, want timer-flushed chunk", string(data))
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timer flush never delivered the buffered chunk")
-		}
-		time.Sleep(10 * time.Millisecond)
+	var item store.Item
+	waitfor.Until(t, "the timer flush to deliver the buffered chunk", func() bool {
+		item, _, _ = st.GetThreadItem("t1", "cmd-1")
+		return item.PayloadID != ""
+	})
+	data, err := st.GetPayloadData(item.ThreadID, item.PayloadID)
+	if err != nil {
+		t.Fatalf("payload data: %v", err)
+	}
+	if string(data) != "trickle\n" {
+		t.Fatalf("payload data = %q, want timer-flushed chunk", string(data))
 	}
 }
 

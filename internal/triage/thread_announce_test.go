@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A bounded announcement gives up when its ctx ends while another holds the
@@ -45,9 +46,9 @@ func TestAnnounceHandOffReadsTheRowUnderTheLock(t *testing.T) {
 	release := announcer.Hold("old")
 	frames := make(chan ThreadUpdateEvent, 1)
 	go announcer.AnnounceHandOff(func(evt eventchan.Event) { frames <- evt.Data().(ThreadUpdateEvent) }, "old", "next")
-	for announcer.Refs("old") < 2 {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the handoff to wait on the held lock", func() bool {
+		return announcer.Refs("old") >= 2
+	})
 	stored.Title = "renamed meanwhile"
 	stored.Archived = true
 	release()

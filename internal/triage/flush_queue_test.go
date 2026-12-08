@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordingDispatcher captures every dispatch call so tests can assert
@@ -40,17 +42,10 @@ func (rd *recordingDispatcher) snapshot() []dispatchCall {
 
 func (rd *recordingDispatcher) waitForAtLeastCalls(t *testing.T, want int) []dispatchCall {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		calls := rd.snapshot()
-		if len(calls) >= want {
-			return calls
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("dispatcher calls: got %d, want at least %d", len(calls), want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("at least %d dispatcher calls", want), func() bool {
+		return len(rd.snapshot()) >= want
+	})
+	return rd.snapshot()
 }
 
 func makeQueueItem(id, message string) QueuedFlushItem {

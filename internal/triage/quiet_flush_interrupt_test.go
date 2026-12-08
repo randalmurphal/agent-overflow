@@ -2128,9 +2128,14 @@ func TestPromotedEchoBoundary_WaitsForInFlightDrain(t *testing.T) {
 			Timestamp: time.Now(),
 		})
 	}()
-	// Give the echo a chance to reach the boundary section; with the
-	// drain lock held it must block there rather than sample MAX.
-	time.Sleep(50 * time.Millisecond)
+	// With the drain lock held the echo must block at the boundary section
+	// rather than sample MAX.
+	select {
+	case err := <-echoDone:
+		drainLock.Unlock()
+		t.Fatalf("echo finished while the drain lock was held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 
 	// The in-flight drain commits its row, then releases the lock.
 	for _, queued := range handedOff {
