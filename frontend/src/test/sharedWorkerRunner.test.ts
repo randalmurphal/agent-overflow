@@ -7,6 +7,7 @@
 //   - two files that fail only at their retirement, one that ran and one
 //     whose tests are all skipped, with the default reporter;
 //   - two files collected without a run, in one worker;
+//   - two files selected by `related`, in one worker;
 //   - a file whose setup files never call installFileHooks().
 //
 // This pins the Vitest behavior sharedWorkerRunner.ts relies on: that
@@ -18,7 +19,7 @@
 // reflects; and that Vitest keeps every module but the test file
 // evaluated across a worker's files, under a module graph the runner can
 // drop a retired test file from. A Vitest upgrade that changes any of
-// them fails here. About 8 s, most of it the four Vitest starts.
+// them fails here. About 9 s, most of it the five Vitest starts.
 import { beforeAll, expect, it } from 'vitest';
 import { runNodeWorkload } from './helpers/nodeWorkload';
 import { workerOrder } from './sharedWorkerRunner';
@@ -162,4 +163,11 @@ it('retires a file collected without a run before the next file is collected', (
     { name: 'afterCollectsListener.fixture.ts', errors: [] },
   ]));
   expect(runs.collected).toHaveLength(2);
+});
+
+it('runs the setup files for every file of a worker when the files were selected by `related`', () => {
+  expect(runs.related.map(({ name, state, errors }) => ({ name, state, errors }))).toEqual([
+    { name: 'relatedFirst.fixture.ts', state: 'pass', errors: [] },
+    { name: 'relatedSecond.fixture.ts', state: 'pass', errors: [] },
+  ]);
 });

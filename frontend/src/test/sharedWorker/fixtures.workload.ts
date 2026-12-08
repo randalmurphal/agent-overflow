@@ -1,8 +1,9 @@
 // Runs the fixture files of sharedWorkerRunner.test.ts (vitest.config.ts
-// here) in a child process, through runNodeWorkload, four ways in turn:
+// here) in a child process, through runNodeWorkload, five ways in turn:
 // the run fixtures, the retirement failures with the default reporter, the
-// collect fixtures collected without a run, and a file whose setup files
-// never call installFileHooks(). Returns what each file and test ended as.
+// collect fixtures collected without a run, the related fixtures, and a
+// file whose setup files never call installFileHooks(). Returns what each
+// file and test ended as.
 // oxlint-disable-next-line no-restricted-imports -- the run's own temporary marker file, not a repository file
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,7 @@ import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { nodeWorkload } from '../helpers/nodeWorkload';
-import { COLLECT_FIXTURES, NO_FILE_HOOKS_FIXTURES, RETIREMENT_FAILURES, RUN_FIXTURES } from './fixtureOrder';
+import { COLLECT_FIXTURES, NO_FILE_HOOKS_FIXTURES, RELATED_FIXTURES, RETIREMENT_FAILURES, RUN_FIXTURES } from './fixtureOrder';
 import { FIXTURES_DONE_ENV } from './fixtureState';
 
 export type FixtureFile = {
@@ -30,6 +31,7 @@ export type FixtureRuns = {
     readonly moduleEnds: ReadonlyArray<{ readonly name: string; readonly state: string }>;
   };
   readonly collected: FixtureFile[];
+  readonly related: FixtureFile[];
   readonly noFileHooks: FixtureFile[];
 };
 
@@ -96,6 +98,11 @@ export async function runSharedWorkerFixtures(): Promise<string> {
   const collected = summarize(collecting.state.getFiles() as unknown as Task[]);
   await collecting.close();
 
+  const selected = RELATED_FIXTURES.map((name) => `src/test/sharedWorker/${name}`);
+  const relating = await startVitest('test', [], { config: CONFIG, watch: false, reporters: [], related: selected, maxWorkers: 1 });
+  const related = summarize(relating.state.getFiles() as unknown as Task[]);
+  await relating.close();
+
   // The unit project's setup files, with setup.ts replaced by one that
   // loads the reset registry and never calls installFileHooks().
   const setupFiles = ['./src/test/scrollGridMock.ts', './src/test/sharedWorker/noFileHooks.setup.ts', './src/test/sharedWorkerStart.ts'];
@@ -103,7 +110,7 @@ export async function runSharedWorkerFixtures(): Promise<string> {
   const noFileHooks = summarize(unhooked.state.getFiles() as unknown as Task[]);
   await unhooked.close();
 
-  const runs: FixtureRuns = { run: runFiles, failures: { exitCode, output, moduleEnds }, collected, noFileHooks };
+  const runs: FixtureRuns = { run: runFiles, failures: { exitCode, output, moduleEnds }, collected, related, noFileHooks };
   // The fixtures fail on purpose; the parent reads the result, not the code.
   process.exitCode = 0;
   return JSON.stringify(runs);

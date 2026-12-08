@@ -31,7 +31,10 @@ export const RETIREMENT_FAILURES = ['leavesGlobal.fixture.ts', 'skippedLeavesGlo
 /** Collected without a run, in one worker. */
 export const COLLECT_FIXTURES = ['collectsListener.fixture.ts', 'afterCollectsListener.fixture.ts'] as const;
 
+/** Selected by `related`, as `--changed` selects, in one worker. */
+export const RELATED_FIXTURES = ['relatedFirst.fixture.ts', 'relatedSecond.fixture.ts'] as const;
+
 /** Run with setup files that never call installFileHooks(). */
 export const NO_FILE_HOOKS_FIXTURES = ['noFileHooks.fixture.ts'] as const;
 
-export const FIXTURE_ORDER: readonly string[] = [...new Set([...RUN_FIXTURES, ...RETIREMENT_FAILURES, ...COLLECT_FIXTURES, ...NO_FILE_HOOKS_FIXTURES])];
+export const FIXTURE_ORDER: readonly string[] = [...new Set([...RUN_FIXTURES, ...RETIREMENT_FAILURES, ...COLLECT_FIXTURES, ...RELATED_FIXTURES, ...NO_FILE_HOOKS_FIXTURES])];
