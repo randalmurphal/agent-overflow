@@ -1950,7 +1950,9 @@ workflow, browser and remote tools). Both providers stamp `meta.mcp` and
   text folded behind "show more". Each tool's reply has its own decoder;
   a reply shape none knows reads as facts and lines (an object nested in a
   fact as its field count), and text that is not JSON reads "Reply not
-  decoded" with its size and a "Show raw" control. The authoring schema
+  decoded" with its size and a "Show raw" control, except the plain-text
+  replies of `ao-readonly-tools`, which read as their summary line and
+  the output folded. The authoring schema
   reads as its fields and one line per definition; an evaluation's object
   or list value reads as facts or lines; `remote_computers` lists each
   computer as offline with its error, or as its system, projects and
