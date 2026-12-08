@@ -3,6 +3,7 @@
 // nothing on a computer reads them.
 
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
 
 export interface ReadAloudPreferences {
   enabled: boolean;
@@ -35,25 +36,26 @@ function stored(): ReadAloudPreferences {
   };
 }
 
-const preferences = $state<ReadAloudPreferences>(stored());
+const store = createStore();
+const preferences = store.state<ReadAloudPreferences>(stored);
 
 if (typeof window !== 'undefined') {
-  onFrontendValueChanged(STORAGE_KEY, () => Object.assign(preferences, stored()));
+  onFrontendValueChanged(STORAGE_KEY, () => Object.assign(preferences.current, stored()));
 }
 
 export function readAloudPreferences(): Readonly<ReadAloudPreferences> {
-  return preferences;
+  return preferences.current;
 }
 
 /** Change one preference; a value out of range is refused. */
 export function setReadAloudPreference<K extends keyof ReadAloudPreferences>(key: K, value: ReadAloudPreferences[K]): void {
-  const next = { ...preferences, [key]: value };
+  const next = { ...preferences.current, [key]: value };
   if (next.rate !== inRange(next.rate, READ_ALOUD_RATE, NaN) || next.volume !== inRange(next.volume, READ_ALOUD_VOLUME, NaN)) return;
-  Object.assign(preferences, next);
-  writeFrontendValue(STORAGE_KEY, { ...preferences });
+  Object.assign(preferences.current, next);
+  writeFrontendValue(STORAGE_KEY, { ...preferences.current });
 }
 
 /** Reload from storage. Tests only. */
 export function reloadReadAloudPreferencesForTest(): void {
-  Object.assign(preferences, stored());
+  Object.assign(preferences.current, stored());
 }

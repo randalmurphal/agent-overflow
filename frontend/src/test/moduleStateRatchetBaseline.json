@@ -374,7 +374,6 @@
   "lib/stores/rateLimitsInfo.svelte.ts|reset|resetForTest",
   "lib/stores/rateLimitsInfo.svelte.ts|state|expiryGeneration",
   "lib/stores/rateLimitsInfo.svelte.ts|state|limitsByProvider",
-  "lib/stores/readAloudPreferences.svelte.ts|state|preferences",
   "lib/stores/readAloudSource.svelte.ts|collection|generations",
   "lib/stores/readAloudSource.svelte.ts|collection|releasing",
   "lib/stores/readAloudSource.svelte.ts|collection|sources",
