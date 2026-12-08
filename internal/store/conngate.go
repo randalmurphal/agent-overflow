@@ -20,8 +20,9 @@ const readPoolConns = 5
 // Each new connection parses the whole schema, which costs a throwaway
 // test store more than its reads do. One query_only connection still
 // separates reads from the writer under WAL and refuses a write sent to
-// it. A test of read-pool concurrency opens a store with New, or
-// newTestStore in this package.
+// it. A history read slot then leaves no connection free for other reads,
+// which wait their turn. A test of read-pool concurrency opens a store
+// with New, or newTestStore in this package.
 const scratchReadConns = 1
 
 // historyReadSlots bounds the read-pool connections held by reads whose
@@ -31,6 +32,8 @@ const scratchReadConns = 1
 // milliseconds; without the bound a few panes opening at once hold the
 // whole pool, and provider event handling, whose per-event reads are
 // single index lookups, queues behind them while the live stream stalls.
+// The free connection is readPoolConns' spare; a scratch store
+// (scratchReadConns) has none.
 const historyReadSlots = readPoolConns - 1
 
 // connGate holds new physical connections off the database file.

@@ -39,9 +39,6 @@ import (
 type Store struct {
 	db   *sql.DB
 	read *sql.DB
-	// readConns is the read pool's width, what ConvertToIncrementalVacuum
-	// restores after it drains the pool.
-	readConns int
 	// path is the database file both pools are opened against, or
 	// ":memory:". ConvertToIncrementalVacuum needs it to place its
 	// snapshot beside the live file and to swap the two.
@@ -222,7 +219,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if readConns <= 0 {
 		readConns = readPoolConns
 	}
-	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run, readConns: readConns}
+	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run}
 
 	// Reclaim the WAL file before anything can read from it. Every other
 	// checkpoint the app runs is PASSIVE, which recycles WAL pages for

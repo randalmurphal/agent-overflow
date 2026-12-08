@@ -62,8 +62,9 @@ func TestTheDefaultParallelIsCapped(t *testing.T) {
 }
 
 // newTestStore opens a scratch clone of the template (Options.scratch:
-// nothing synced) and closes it when the test ends. A test of durability, pragmas or checkpoints opens a durable store
-// with openTestStore(t, newTestStorePath(t)).
+// nothing synced) and closes it when the test ends. A test of durability,
+// pragmas or checkpoints opens a durable store with
+// openTestStore(t, newTestStorePath(t)).
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := seededTestTemplate.open(t.Context(), filepath.Join(t.TempDir(), "store.sqlite"))
