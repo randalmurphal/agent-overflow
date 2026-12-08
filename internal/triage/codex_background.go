@@ -8,7 +8,7 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// codex_background.go — Codex-specific background-terminal projection.
+// codex_background.go: Codex-specific background-terminal projection.
 //
 // Invariant 25: is_background=true on a Codex item is set ONLY from a
 // wire-typed signal, never from event-ordering heuristics. The sanctioned
@@ -54,9 +54,9 @@ import (
 // tool-lifecycle entry points (observeCodexToolStart / observeCodexToolComplete)
 // that dispatch into either half. The halves themselves are:
 //
-//   - codex_background_exec.go — unifiedExec trackers, the backgrounding
+//   - codex_background_exec.go: unifiedExec trackers, the backgrounding
 //     stamp, command output and command history.
-//   - codex_background_subagents.go — spawn_agent launches, wait_agent
+//   - codex_background_subagents.go: spawn_agent launches, wait_agent
 //     resolution, the child terminal-status ledger and the synthesized
 //     completion row. Two narrower concerns sit beside it:
 //     codex_background_mailbox.go (Codex's injected <subagent_notification>
@@ -76,7 +76,7 @@ type BackgroundTasksChangedEvent struct {
 
 // codexBackgroundState holds the per-thread correlation state for
 // Codex's background projection. All access is synchronized via
-// Router.mu — the per-observer functions each take the lock around
+// Router.mu: the per-observer functions each take the lock around
 // their map reads/writes. Handle itself does not hold r.mu, so the
 // projector is responsible for its own synchronization.
 type codexBackgroundState struct {
@@ -139,7 +139,7 @@ func (r *Router) codexBackgroundIfPresent(threadID string) *codexBackgroundState
 // the Codex projector: Claude's launch and terminal transitions fire it
 // too, because its readers (the workspace-change lock, the environment
 // picker, the remote-jobs listing) must hear about threads no pane shows,
-// and the item upsert the lock used to watch is narrowed by watch. The
+// and an item upsert reaches only the connections watching its thread. The
 // background tray reads provider:background_tray (background_tray.go).
 func (r *Router) emitBackgroundTasksChangedNudge(threadID string) {
 	if strings.TrimSpace(threadID) == "" {
@@ -177,7 +177,7 @@ func mergeRawJSONObject(left, right json.RawMessage) json.RawMessage {
 //     Codex TUI. Track it so item/completed can create the visible row
 //     and stamp it backgrounded if agentsStates reports a running child.
 //
-// No-op for any other item type / provider — Claude runs a different
+// No-op for any other item type / provider: Claude runs a different
 // background projection entirely (EventBackgroundTaskTerminal).
 func (r *Router) observeCodexToolStart(evt provider.ProviderEvent) bool {
 	itemID := strings.TrimSpace(evt.ItemID)
@@ -289,13 +289,13 @@ func (r *Router) ClearLiveCodexBackgroundTasks(threadID string) {
 
 // observeCodexToolComplete handles spawn_agent and wait_agent completion:
 //
-//  1. A spawn_agent item closed — the spawn row itself is `completed`
+//  1. A spawn_agent item closed: the spawn row itself is `completed`
 //     on the wire immediately, but the child thread may still be
 //     running. Refresh hasRunningChildren from the end envelope's
 //     agentsStates and stamp the persisted spawn row as backgrounded
 //     immediately when any child is still live.
 //
-//  2. A wait_agent item closed — the agent used `wait` to block on
+//  2. A wait_agent item closed: the agent used `wait` to block on
 //     children; the wait's agentsStates reports each awaited child's
 //     terminal status. Any incomplete spawn_agent launch whose children
 //     are now terminal gets a sibling completion row, and is cleared from

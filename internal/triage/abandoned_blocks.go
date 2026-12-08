@@ -1,4 +1,4 @@
-// Package triage — handler for EventBlocksAbandoned, Claude's statement
+// Package triage: handler for EventBlocksAbandoned, Claude's statement
 // that the streamed content blocks of one API response from an index on
 // were discarded after the CLI stopped reading a stalled or failed stream.
 //

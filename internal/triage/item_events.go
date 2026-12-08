@@ -24,7 +24,7 @@ const (
 	// rebuilds the surviving row as their join and removes the others.
 	//
 	// It rides the same ordered channel as the survivor's upsert, which is
-	// what keeps a client from rendering the fold half-applied — the join
+	// what keeps a client from rendering the fold half-applied: the join
 	// and the removals apply in one flush.
 	itemStreamActionRemove = "remove"
 )
@@ -104,7 +104,7 @@ func (e ItemStreamEvent) EventScopeRootID() string {
 // The bus encodes one payload and broadcasts the bytes to every
 // subscriber (transport.EventBus.Emit), so a push frame cannot carry a
 // per-client preference the way an RPC result can. It therefore takes
-// the preference-independent half of the projection — the byte budgets —
+// the preference-independent half of the projection (the byte budgets)
 // with inline previews left ON: a row that arrives with its preview
 // intact renders, where a row that arrived without one a client wanted
 // would have to fetch. The other direction is where correctness lives,
@@ -162,7 +162,7 @@ func newItemStreamMeta(threadID, itemID, parentID, kind, meta string, updatedAt 
 // newItemStreamPatch carries the settle-time field update for a row the
 // client already holds, at the revision that update produced. Its `meta`
 // is the same value an upsert would have carried, so it takes the same
-// projection — a row must not be able to arrive projected and then be
+// projection: a row must not be able to arrive projected and then be
 // patched back to its unprojected shape.
 // The `payloadMeta` context the command-retention rule wants is not on a
 // patch, so the rule reads as "no second copy", which is the safe

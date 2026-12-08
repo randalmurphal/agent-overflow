@@ -64,7 +64,7 @@ func (r *Router) startTurn(evt provider.ProviderEvent, resolve func() (int, erro
 	// the index. upsertTurnRow can move the turn to a free index when a
 	// DIFFERENT logical turn already occupies this one, and open-turn
 	// bookkeeping seeded on the pre-reconcile index would then name a
-	// row this turn does not own — id-allocating counters, the span, and
+	// row this turn does not own: id-allocating counters, the span, and
 	// the round snapshot all key off it.
 	turnIndex = r.upsertTurnRow(store.Turn{
 		TurnID:    resolveTurnID(evt, turnIndex),
@@ -150,10 +150,10 @@ func (r *Router) resolveTurnIndexOnStart(evt provider.ProviderEvent) int {
 	// a turn this app provoked. A turn start the provider stamped
 	// `origin: external-queue` was dispatched by another producer off the
 	// provider's own queue (`codex queue --thread`), so the pending head
-	// names a message that is still waiting — reading its index makes the
+	// names a message that is still waiting; reading its index makes the
 	// foreign turn SQUAT on the AO send's turn, and the send's own echo
 	// then hits UNIQUE(thread_id, turn_index) when it opens the turn it
-	// was promised (2026-08-24). A foreign dispatch gets a turn of its
+	// was promised. A foreign dispatch gets a turn of its
 	// own, after everything known.
 	if r.turnStartIsForeign(evt) {
 		return r.nextTurnIndexAfterKnown(evt.ThreadID)
@@ -171,7 +171,7 @@ func (r *Router) resolveTurnIndexOnStart(evt provider.ProviderEvent) int {
 
 // turnStartIsForeign reports whether the provider attributed this turn
 // start to a producer other than this app. Reuses the user-echo meta
-// decoder — the `origin` key is the same top-level string on both
+// decoder: the `origin` key is the same top-level string on both
 // envelopes, stamped by the same `stampExternalOrigin` pass.
 func (r *Router) turnStartIsForeign(evt provider.ProviderEvent) bool {
 	return decodeUserTextMeta(evt.Meta).text("origin") == externalQueueOrigin
@@ -229,7 +229,7 @@ func resolveTurnID(evt provider.ProviderEvent, turnIndex int) string {
 // preserves the existing row if the provider re-sends EventTurnStart.
 // An existing row means we've seen this turn before (re-init after
 // interrupt, recovery replay) and the original started_at is the
-// authoritative wall time — don't overwrite it.
+// authoritative wall time: don't overwrite it.
 // Errors are logged but not propagated: turn-start emission must fire
 // even if persistence hiccups, so the frontend's working indicator
 // still tracks the wire signal.
@@ -243,10 +243,10 @@ func resolveTurnID(evt provider.ProviderEvent, turnIndex int) string {
 // identity probe is not `GetTurn` alone: openQueuedEchoTurn mints the
 // synthesized `<thread>:<index>` shape while a Codex turn start mints
 // `<thread>:<providerTurnID>` (store.ScopedTurnID). Either order is
-// reachable — the echo can open the turn before the wire start arrives —
+// reachable (the echo can open the turn before the wire start arrives)
 // and re-inserting the second shape hits UNIQUE(thread_id, turn_index),
-// which this used to log and swallow, leaving a turn with no row of its
-// own (2026-08-24). So the probe also asks by INDEX, and two ids at one
+// which would leave a turn with no row of its own. So the probe also
+// asks by INDEX, and two ids at one
 // index are reconciled rather than raced.
 func (r *Router) upsertTurnRow(turn store.Turn) int {
 	_, found, err := r.store.GetTurn(turn.TurnID)
@@ -255,7 +255,7 @@ func (r *Router) upsertTurnRow(turn store.Turn) int {
 	}
 	if found {
 		// A re-sent EventTurnStart for the same (thread, turn). The
-		// existing row is the authoritative one — preserve started_at
+		// existing row is the authoritative one: preserve started_at
 		// and completed_at. Refreshing started_at would show a
 		// later clock on the working indicator each time the
 		// provider re-initialises.
@@ -283,7 +283,7 @@ func (r *Router) upsertTurnRow(turn store.Turn) int {
 
 // reconcileTurnIndexCollision decides what to do about a row already
 // standing at (turn.ThreadID, turn.TurnIndex) under a different turn id.
-// Reports (index, true) when the caller must stop — either the standing
+// Reports (index, true) when the caller must stop: either the standing
 // row IS this turn, or this turn was relocated and inserted elsewhere.
 //
 // The discriminator is the PROVIDER turn id, the only thing on either
@@ -298,7 +298,7 @@ func (r *Router) upsertTurnRow(turn store.Turn) int {
 //     echo-opened `<thread>:<index>` row later hit by the wire start
 //     that carries the provider's id, or the reverse). Adopt the
 //     standing row: turn ids are resolved by index at settle time
-//     (persistedTurnID), so nothing downstream needs the second id —
+//     (persistedTurnID), so nothing downstream needs the second id,
 //     but the wire's provider turn id is BACKFILLED onto the adopted
 //     row when it has none, because that id is the discriminator this
 //     very function relies on (a blank always reads as "adopt") and
@@ -397,7 +397,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 
 	// A turn boundary always closes the live compacting window: a failed
 	// Codex compaction abandons its contextCompaction item without
-	// completing it, so no boundary or explicit close frame ever arrives —
+	// completing it, so no boundary or explicit close frame ever arrives;
 	// the turn's own completion is the only reliable close. No-op when no
 	// window is open (compaction_status.go).
 	r.clearCompacting(evt.ThreadID)
@@ -421,7 +421,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	// Live fast-mode state rides the wire result envelope. Emitted before
 	// every settlement branch below (including the orphan-error and
 	// not-activity early returns) because it is a report about the
-	// SESSION, not about this turn's outcome — a turn that errored still
+	// SESSION, not about this turn's outcome: a turn that errored still
 	// tells the truth about whether fast mode was serving it.
 	r.emitFastModeState(evt.ThreadID, fastModeStatusFromTurnComplete(evt))
 
@@ -475,7 +475,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 
 	// Orphan error result: an error turn-complete with no open round, no
 	// open turn, and no prior settlement means the provider failed before
-	// the turn machinery ever engaged — e.g. Claude dying pre-init when
+	// the turn machinery ever engaged, e.g. Claude dying pre-init when
 	// a fork start's --resume-session-at cursor is unusable (the resulting
 	// result{error_during_execution} is the only wire output such a
 	// session ever produces). There is no round to emit and no turns row
@@ -484,15 +484,15 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	// provider:item_event upsert it emits is the surface the frontend
 	// already clears its optimistic pending-send "Working" state on.
 	//
-	// The settled-turn guard — checked against the event's NATURAL turn
-	// (currentTurnIndex fallback) — keeps the legitimate late-fold case
+	// The settled-turn guard: checked against the event's NATURAL turn
+	// (currentTurnIndex fallback): keeps the legitimate late-fold case
 	// flowing past this branch: a trailing result{is_error} after a soft
 	// close settled the turn must reach persistLateTurnPayload below, not
 	// mint an error item. The attributed turn prefers the pending send
 	// that has not opened a turn yet when one exists (the
 	// dispatcher-stamped index for the send that provoked the failing
 	// start; deferred flush items are not in SQLite yet, so LastTurnIndex
-	// would point one turn early). The entry is NOT consumed —
+	// would point one turn early). The entry is NOT consumed:
 	// CleanupThread or its confirmation owns the pop.
 	//
 	// A retired session's result is no orphan of the replacement's, whose
@@ -505,7 +505,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 			return nil
 		case orphanErrorClaimed:
 			// A session that just reported a hard failure cannot serve
-			// queued sends — leave the flush queue for the next session.
+			// queued sends: leave the flush queue for the next session.
 			flushQueueAtBoundary = false
 			return r.persistProviderErrorItem(evt.ThreadID, attributedTurn, meta.Error, nil, "", "", now)
 		case orphanErrorNone:
@@ -557,7 +557,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 			// once-per-logical-turn steps (turns-row settle,
 			// markTurnItemsErrored, forced interrupt-drain) already ran at the
 			// first settlement, so only the orphan settle + force-close repeat
-			// here — both idempotent on the common cascade (drained active
+			// here; both idempotent on the common cascade (drained active
 			// maps / no running foreground tool_calls → no-ops). It must NOT
 			// touch the id-allocating counters, which keep later row ids
 			// from colliding with the turn's earlier rows. Settle failures are returned (the wire
@@ -619,7 +619,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 		// completed, no " — interrupted" suffix). Draining first means
 		// the subsequent idle-drain finds an empty queue and the
 		// queued rows correctly reflect the interrupted turn. For
-		// non-truncated completions we keep the original order —
+		// non-truncated completions we keep the original order:
 		// settle → (idle-drain persists normally) → forced drain no-op.
 		if truncated {
 			if err := r.drainTurnQueue(evt.ThreadID, agentScopes, true); err != nil {
@@ -669,7 +669,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	// Invariant 23: force-close orphan running non-background tool_calls.
 	// Backgrounded launches are exempt (invariant 24). Runs after the
 	// truncation flip so we don't double-flip items that
-	// markTurnItemsErrored already settled — the check targets status=
+	// markTurnItemsErrored already settled: the check targets status=
 	// running tool_calls only, which persistItem-via-markTurnItemsErrored
 	// has already moved to status=errored in the truncated path.
 	if persistErr == nil && err == nil {
@@ -799,8 +799,8 @@ func settledTurnStatus(meta turnCompleteMeta) string {
 // with a synthesized completion summary. This is the safety net for
 // invariant 23: the provider/parser can drop a tool_result and leave a
 // row stuck at running; a clean turn-complete should settle the
-// timeline regardless. Backgrounded launches are exempt (invariant 24
-// — they legitimately outlive their turn); the exemption is pushed
+// timeline regardless. Backgrounded launches are exempt (invariant 24:
+// they legitimately outlive their turn); the exemption is pushed
 // into the SQL accessor so we don't deserialize settled or
 // already-exempt rows at all.
 //
@@ -828,7 +828,7 @@ func (r *Router) forceCloseOrphanToolCalls(threadID string, turnIndex int, now i
 const forceCloseSuffix = " — turn ended with tool unresolved"
 
 // ForceCloseSummary adds the force-close marker to the tool_call's
-// summary. Idempotent — a second call leaves the string unchanged, so
+// summary. Idempotent: a second call leaves the string unchanged, so
 // a repeated turn-complete (Claude re-init → re-complete) doesn't
 // accumulate suffixes.
 func ForceCloseSummary(summary string) string {
@@ -846,10 +846,10 @@ func ForceCloseSummary(summary string) string {
 // settleTurnRow (persistence) and buildRoundCompletedEvent (wire
 // payload) compute from the same EventTurnComplete inputs. Extracted
 // because the two consumers run in different cadences (logical turn
-// vs round) but the projection rules — stop_reason fallback to
+// vs round) but the projection rules (stop_reason fallback to
 // "error" on persistErr, assistant_message_id resolution across
-// provider shapes, and error_message derived from meta or persistErr
-// — are exactly the same. logicalTurnID is caller-supplied because
+// provider shapes, and error_message derived from meta or persistErr)
+// are exactly the same. logicalTurnID is caller-supplied because
 // completion paths may need to reconcile an event without TurnID back
 // to the already-persisted (thread_id, turn_index) row.
 type turnCompleteFields struct {
@@ -888,7 +888,7 @@ func (r *Router) persistedTurnID(evt provider.ProviderEvent, turnIndex int) stri
 // settleTurnRow updates the persisted `turns` row at logical-turn
 // granularity. Persists on best-effort: missing turn rows (e.g. a
 // turn_complete with no matching turn_start because the first event
-// arrived mid-crash-recovery) are tolerated — the UPDATE's
+// arrived mid-crash-recovery) are tolerated: the UPDATE's
 // sql.ErrNoRows is logged and the function returns. The frontend-
 // facing `provider:turn_completed` emission follows this write (see
 // handleTurnComplete: takeOpenRound at the top, claimTurnSettlement
@@ -1015,13 +1015,13 @@ func (r *Router) keepThreadReadPast(threadID, turnID string, at int64) {
 // buildRoundCompletedEvent builds the frontend-facing
 // TurnCompletedEvent payload for a single round. The TurnID is
 // the per-round uuid (allocated where the round opened: startTurn,
-// openQueuedEchoTurn, reopenSoftClosedTurn) — the frontend treats each round as a distinct active
+// openQueuedEchoTurn, reopenSoftClosedTurn); the frontend treats each round as a distinct active
 // turn, replacing its activeTurn entry on each round-start and
 // clearing on the matching complete. StartedAt prefers the persisted
 // `turns` row's started_at (logical-turn clock) and falls back to
 // `now` when no row exists yet (mid-crash-recovery edge case).
 //
-// Pure projection — does not write the `turns` row. settleTurnRow
+// Pure projection: does not write the `turns` row. settleTurnRow
 // owns the UPDATE and runs once per logical turn under the
 // claimTurnSettlement gate.
 //
@@ -1041,8 +1041,8 @@ func (r *Router) buildRoundCompletedEvent(
 	if existing, found, err := r.store.GetTurn(fields.logicalTurnID); err == nil && found {
 		startedAt = existing.StartedAt
 	}
-	// ThreadHistoryStamp returns the zero stamp for both failure shapes —
-	// a read error and a thread row that is gone — so there is nothing to
+	// ThreadHistoryStamp returns the zero stamp for both failure shapes
+	// (a read error and a thread row that is gone) so there is nothing to
 	// normalise here. The stamp is an optimization: without it the client
 	// re-fetches its window once, which is why a read error is logged
 	// rather than allowed to fail a turn boundary.
@@ -1081,7 +1081,7 @@ func (r *Router) buildRoundCompletedEvent(
 //     usage stays on the row; later folds skip if already populated.
 //   - assistant_message_id: last non-empty wins. Each subsequent
 //     round overwrites so the persisted column is the FINAL
-//     assistant message of the turn — what
+//     assistant message of the turn: what
 //     `SettledTurn.assistantMessageId` is documented to be.
 //   - stop_reason / error_message: late error wins, so an error the
 //     trailing `result{is_error:true}` reports stays visible in
@@ -1243,9 +1243,8 @@ func (s InterruptSample) CutTurn() int {
 // ack and pass Turn to MarkFlushSendsInterrupted and
 // EagerPersistDeferredFlushSends and the sample to MarkInterrupt: the ack
 // wait processes wire events, so the turn the user cut can settle during
-// it, and a post-ack sample would report -1 for exactly that turn — its
-// echo would then settle it "end_turn" instead of "interrupted"
-// (round-5, R5-4).
+// it, and a post-ack sample would report -1 for exactly that turn; its
+// echo would then settle it "end_turn" instead of "interrupted".
 //
 // The wait is bounded by the start's own store writes, and nothing it
 // runs takes the app's thread action lock the interrupt paths hold.
@@ -1365,7 +1364,7 @@ func (r *Router) HasInFlightTurnOrRound(threadID string) bool {
 // open logical turn or wire round. This is the renderer-is-painting
 // signal the webview trim gate consults (app_webview_trim.go): Claude
 // sessions never emit EventTurnStart, so the App-side activeTurns
-// counter stays at zero for them and cannot answer "is a turn open" —
+// counter stays at zero for them and cannot answer "is a turn open";
 // the router's wire-driven round state is the provider-agnostic truth.
 // Same predicate as HasInFlightTurnOrRound, across all threads; the
 // walk is bounded by the number of threads with live correlation state.
@@ -1414,19 +1413,19 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 // user message's wire echo lands without any init having opened it.
 // Claude's CLI can consume a queued stdin envelope mid-loop (persisted
 // in its transcript as a `queued_command` attachment) instead of at
-// turn pickup — no system.init, no EventTurnStart — so the deferred
+// turn pickup (no system.init, no EventTurnStart) so the deferred
 // user_text persists at the dispatcher-stamped index while the router
 // still carries the previous turn (or no turn at all, in the
 // task-notification cascade case). Everything keyed on the turn
 // boundary then drifts: no turns row (0s settled duration, missing
 // durable history), the frontend active-turn registry keeps the old
 // index (its response-pill active-turn exclusion misses every new
-// assistant text — the 2026-07-12 moving-RESPONSE-pill bug), and the
+// assistant text, so the pill moves), and the
 // revert flow's active-turn guard reads idle mid-stream.
 //
 // This is the wire-echo twin of handleTurnStart: turns row, open-turn
 // bookkeeping, turn span, fresh round snapshot, and the
-// `provider:turn_started` emission — WITHOUT setOpenTurn's thread-wide
+// `provider:turn_started` emission; WITHOUT setOpenTurn's thread-wide
 // streaming sweeps. Those sweeps are keyed to "a brand-new wire
 // conversation is starting"; here the previous turn's tail can still
 // be settling on the same live round, and `turnIndex` is a fresh index
@@ -1437,25 +1436,25 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 //
 // No-op when `turnIndex` is already the open logical turn: the queue
 // consumed at turn pickup with a real system.init (handleTurnStart
-// already ran, in either order relative to the echo — upsertTurnRow
+// already ran, in either order relative to the echo; upsertTurnRow
 // and the counter seeds are idempotent), and every Codex steer (the
 // deferred row persists at the active turn's own index). Also refuses
-// to roll the open turn BACKWARD or reopen a settled turn — rows are
+// to roll the open turn BACKWARD or reopen a settled turn: rows are
 // already persisted under those indexes and a reopen would reset their
 // id-allocating context, so new rows would collide with them. Both guards protect the attachProviderItemIDToUserRow
 // caller, which fires on every WasDeferred echo including replays.
 //
-// When an UNSETTLED earlier turn is open — a second queued message
+// When an UNSETTLED earlier turn is open (a second queued message
 // consumed in the same wire round, or an interrupt that raced the CLI's
-// queue drain — that predecessor will never receive a wire completion
+// queue drain) that predecessor will never receive a wire completion
 // of its own (the round's single `result` settles only the last open
 // turn), so it is settled here before the new turn replaces it.
 // interruptedTurnIndex names the ONE turn a user interrupt provably cut
-// short (the turn open when the interrupt was issued — stamped onto
+// short (the turn open when the interrupt was issued: stamped onto
 // the pending entry pre-ack by MarkFlushSendsInterrupted and
 // again by the eager persist; -1 when none): the settle records
 // "interrupted" only when the predecessor IS that turn, "end_turn"
-// otherwise — including the sibling case where one interrupt
+// otherwise, including the sibling case where one interrupt
 // eager-persisted several deferred rows and a later echo settles an
 // earlier queued message's turn, which ended naturally as the CLI
 // drained the next message. The settlement claim blocks the eventual
@@ -1495,12 +1494,12 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 	// The thread-level mark list covers the entry the per-entry stamp
 	// structurally cannot: one POPPED from the FIFO just before
 	// MarkFlushSendsInterrupted ran, whose echo is settling here with
-	// its retained -1 stamp (round-10, R10-6). Within a session a mark
+	// its retained -1 stamp. Within a session a mark
 	// lingering after a SUCCESSFUL interrupt matches only the turn that
-	// really was cut — and once that turn settles, the claim below
+	// really was cut, and once that turn settles, the claim below
 	// makes any re-match a no-op. MarkThreadActive clears the list, so
 	// a replacement session's reused turn indexes (revert paths) never
-	// meet a dead session's marks (round-11, CT11-2).
+	// meet a dead session's marks.
 	r.mu.Unlock()
 
 	if hasOpen {
@@ -1510,7 +1509,7 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 	// Same deterministic id shape resolveTurnID synthesizes for Claude
 	// turns (this path never has a wire-supplied turn id). Idempotent:
 	// if a racing system.init inserted the row first, the existing
-	// started_at is preserved — and a racing CODEX init inserted it
+	// started_at is preserved, and a racing CODEX init inserted it
 	// under `<thread>:<providerTurnID>`, which upsertTurnRow adopts
 	// rather than re-inserting.
 	//
@@ -1573,7 +1572,7 @@ func (r *Router) predecessorStopReason(threadID string, open, interruptedTurnInd
 // replacing. A deliberate SUBSET of handleTurnComplete's settle path:
 // streaming rows settle as completed (or flip errored+stopped when the
 // turn was cut) and the turns row closes at the successor's start time
-// with the caller-supplied stop reason — "end_turn" when the model's
+// with the caller-supplied stop reason: "end_turn" when the model's
 // response to that message ended naturally as the CLI drained the next
 // queued message, "interrupted" when a user interrupt provably cut the
 // predecessor short (the caller decides; see openQueuedEchoTurn). No frontend emission (the successor's
@@ -1581,7 +1580,7 @@ func (r *Router) predecessorStopReason(threadID string, open, interruptedTurnInd
 // fold (the CLI turn's single `result` carries cumulative usage that
 // lands on the final turn), and no orphan
 // tool-call force-close (the CLI drains its queue between API
-// iterations, after the prior iteration's tool results — a tool
+// iterations, after the prior iteration's tool results: a tool
 // completion that hasn't arrived yet still will, and belongs to the row
 // it opened). claimTurnSettlement both gates a duplicate settle (a soft
 // round close may have beaten us) and routes any later wire result for
@@ -1597,10 +1596,10 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 		// A user interrupt provably cut this turn: its in-flight rows are
 		// partial output and must carry the errored + " — stopped" state
 		// the interrupt spec promises. The flip must run BEFORE the
-		// streaming settle — the settlement claim above routes the later
+		// streaming settle: the settlement claim above routes the later
 		// truncated wire result away from the normal interrupt cleanup,
 		// so completing these rows here would permanently display partial
-		// text as a finished answer (round-10, R10-4). The settle below
+		// text as a finished answer. The settle below
 		// still runs to drain the in-memory streaming slots; it skips
 		// rows the flip already moved out of streaming status.
 		if err := r.flipTurnItemsErrored(threadID, turnIndex, completedAt, stoppedSummary); err != nil {
@@ -1731,7 +1730,7 @@ func (r *Router) isTurnSettled(threadID string, turnIndex int) bool {
 // granularity); only the wire payload's TurnID field carries the round
 // id. See docs/architecture/turn-lifecycle.md §Rounds and turns.
 //
-// Overwrites any prior round snapshot for the thread — a leaked round (e.g.
+// Overwrites any prior round snapshot for the thread: a leaked round (e.g.
 // if currentTurnIndex failed in the prior handleTurnComplete and the
 // round-end emit was skipped) cannot survive into the next round.
 // CleanupThread also sweeps this map.
@@ -1752,7 +1751,7 @@ func (r *Router) setOpenRoundSnapshot(snapshot ActiveTurnSnapshot, sessionToken 
 
 // takeOpenRound returns the active round snapshot for threadID and
 // clears the slot in the same critical section. Empty string when no
-// round is open — the caller (handleTurnComplete) skips the per-round
+// round is open: the caller (handleTurnComplete) skips the per-round
 // `provider:turn_completed` emission in that case. The
 // "read-and-clear" semantics handle the synthetic-truncate-then-real
 // race naturally: the synthetic complete takes the slot and emits;
@@ -1799,7 +1798,7 @@ func (st *threadState) liveRoundLocked() (ActiveTurnSnapshot, bool) {
 // openRoundID returns the active round id for threadID without
 // clearing the slot. Read-only counterpart to takeOpenRound for
 // callers that observe the round id mid-round (handleToolStart's
-// flush trigger). Returns "" when no round is open — the caller
+// flush trigger). Returns "" when no round is open: the caller
 // short-circuits in that case (a tool_start with no open round means
 // the wire is mid-init and the trigger would have nowhere to anchor
 // its "fired this round" marker).
@@ -1869,7 +1868,7 @@ func (r *Router) activeRoundTurnIndex(threadID string) (int, bool) {
 //     cause id collisions when the wire emits two `result` envelopes
 //     for one logical turn (Claude task_notification → CLI-synthesized
 //     `user` envelope → second result, fatal-error synthetic-truncate
-//     then real wire complete) — see the regression coverage in
+//     then real wire complete): see the regression coverage in
 //     multi_result_test.go.
 //   - **Logical-turn settlement state** (`settledTurns`) survives
 //     turn-end by design. It clears in setOpenTurn (so a re-init can
@@ -2032,16 +2031,16 @@ func stoppedSummary(summary string) string {
 // suffix a live truncated turn-complete applies. It is the turn-level
 // sibling of RecoverOrphanedBackgroundTasks: an in-app session death
 // settles its turn through the synthesized truncated turn-complete,
-// but nothing runs when the whole app dies — leaving a NULL row that
+// but nothing runs when the whole app dies; leaving a NULL row that
 // GetActiveTurn reads as "turn still active", which wedged the revert
 // flow behind an interrupt that had nothing to interrupt.
 //
 // Called once during App.ServiceStartup, after the store is open and
-// before any provider session can spawn — at that point every NULL row
+// before any provider session can spawn: at that point every NULL row
 // is provably a crash leftover. Idempotent: the swept rows are settled,
 // so a second run finds nothing. Crash-safe: the store runs the sweep
 // in one transaction, so dying mid-sweep leaves every row NULL for the
-// next boot. No frontend emission is needed — recovery runs before any
+// next boot. No frontend emission is needed: recovery runs before any
 // client connects, and the repaired rows are what the initial loads
 // read.
 //
@@ -2064,24 +2063,22 @@ const StoppedByUser = "Stopped by user"
 // (StoppedByUser for the user's own Stop), so the timeline carries the
 // explicit user-facing signal.
 //
-// sample is the caller's PRE-ACK SampleInterrupt — the turn the user
+// sample is the caller's PRE-ACK SampleInterrupt: the turn the user
 // actually cut. It must not be re-resolved here: a queued echo consumed
 // during the ack wait opens the queued message's turn, and a post-ack
 // "current turn" read would land the stopped flips and the error row on
-// that new turn, which drains naturally (round-11, C11-1). A sample with
-// no open turn and no waiting send is a no-op — nothing was cut
-// (round-12, CT12-1). A sample whose cut turn is a waiting send's holds
-// the stop until that turn settles (stop_waiting_send.go): the provider
-// may abort the turn, run it to a normal end, or retire the send unrun,
-// and only the first is a stopped turn. A Stop of the open turn writes at
-// once and withdraws a stop held for it. A turn carries one stop row: a
-// later Stop of a turn whose row is written flips its rows and writes no
-// second one (writeStopRow). The flip is idempotent against
-// the echo path's own
-// interrupted-predecessor flip (R10-4): rows it already moved out of
+// that new turn, which drains naturally. A sample with
+// no open turn and no waiting send is a no-op: nothing was cut. A sample
+// whose cut turn is a waiting send's holds the stop until that turn settles
+// (stop_waiting_send.go): the provider may abort the turn, run it to a normal
+// end, or retire the send unrun, and only the first is a stopped turn. A Stop
+// of the open turn writes at once and withdraws a stop held for it. A turn
+// carries one stop row: a later Stop of a turn whose row is written flips its
+// rows and writes no second one (writeStopRow). The flip is idempotent
+// against the echo path's own
+// interrupted-predecessor flip: rows it already moved out of
 // streaming/running are skipped. tok fences the whole call against
-// session replacement, like the rest of the post-ack block (round-11,
-// CT11-1).
+// session replacement, like the rest of the post-ack block.
 //
 // Returns the error id that was persisted so the caller can surface
 // diagnostics or correlate with downstream emissions; empty string
@@ -2102,7 +2099,7 @@ func (r *Router) MarkInterrupt(threadID string, sample InterruptSample, tok Flus
 		// in the click-to-sample race and the interrupt ack'd an idle
 		// CLI. Resolving a fallback here would relabel completed history
 		// (LastTurnIndex) or a queued echo's freshly opened turn as
-		// "Stopped by user" (round-12, CT12-1).
+		// "Stopped by user".
 		return "", nil
 	}
 	if sample.Turn < 0 {
@@ -2216,9 +2213,9 @@ func mustEnter(g *workgroup.Group) func() {
 
 // CleanupThread removes all accumulator state for a thread. Call this when a
 // session ends or disconnects to prevent memory leaks. Also flags the
-// thread as "stopped" so any event that arrives afterward — typically a
-// readLoop line that was already in-flight when StopSession returned — is
-// dropped instead of persisting under the torn-down session (Bug B5).
+// thread as "stopped" so any event that arrives afterward (typically a
+// readLoop line that was already in-flight when StopSession returned) is
+// dropped instead of persisting under the torn-down session.
 // The flag stays set until the host commits to a replacement session
 // and calls MarkThreadActive; wire events never clear it.
 //
@@ -2226,9 +2223,9 @@ func mustEnter(g *workgroup.Group) func() {
 // truncated EventTurnComplete so the frontend working indicator clears
 // even when the session ends without a wire turn-complete (clean stdout
 // EOF, host-side StopSession during a turn, etc). This pairs with
-// session_status.go's handleSessionDied — which path runs first
+// session_status.go's handleSessionDied (which path runs first
 // depends on whether `EventSessionStatus{"error"}` arrives before
-// or after StopSession unwinds — and is idempotent in either order
+// or after StopSession unwinds) and is idempotent in either order
 // thanks to claimTurnSettlement.
 func (r *Router) CleanupThread(threadID string) {
 	r.cleanupThread(threadID, nil)
@@ -2253,15 +2250,15 @@ func (r *Router) EndReplacedSessionTurn(threadID string) {
 // CleanupThreadIfEpoch is CleanupThread for asynchronous teardowns that
 // can lose a race against a replacement session start. The caller
 // captures ThreadEpoch BEFORE unregistering the dead session; if
-// MarkThreadActive has bumped the epoch since — the host committed to a
+// MarkThreadActive has bumped the epoch since (the host committed to a
 // replacement, whose spawn can take seconds while this teardown runs on
-// its own goroutine — the cleanup aborts and returns false instead of
+// its own goroutine) the cleanup aborts and returns false instead of
 // stopping the live thread and sweeping its state.
 //
 // The epoch is checked twice: once on entry (before the flush/synthesize
 // preamble) and again inside the locked sweep, atomically with setting
 // the stopped marker. A reactivation landing between the two checks is
-// therefore still caught before anything destructive happens — in that
+// therefore still caught before anything destructive happens: in that
 // window the preamble can only have touched residual state of the dead
 // session, because the replacement subprocess (spawned only after
 // MarkThreadActive) cannot have produced turns or streams within the
@@ -2323,9 +2320,9 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 
 	// The pending-send sweep below must be total: an echo whose store
 	// write is in flight holds the anchor lock and, on failure, reinserts
-	// its popped entry — a sweep that ran between the pop and the
+	// its popped entry; a sweep that ran between the pop and the
 	// reinsert would lose to it, resurrecting a stale entry into the
-	// replacement session (round-5, R5-2). Anchor before r.mu, per the
+	// replacement session. Anchor before r.mu, per the
 	// lock order.
 	anchor := r.flushAnchor(threadID)
 	anchor.Lock()
@@ -2350,11 +2347,10 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 	// session reuse so that stale start can never match a later session.
 	identity.turnSpanGeneration++
 
-	// The per-thread sweep is COMPLETE BY CONSTRUCTION: every map this
-	// routine used to delete from one key at a time now lives on the
-	// thread's *threadState (thread_state.go), so dropping that one
+	// The per-thread sweep is COMPLETE BY CONSTRUCTION: every per-thread
+	// map lives on the thread's *threadState (thread_state.go), so dropping that one
 	// entry drops all of it. A new field added there is swept the day
-	// it is added — which is the whole point of the struct, and why
+	// it is added, which is the whole point of the struct, and why
 	// nothing may be added back to the Router as a thread-keyed map.
 	//
 	// What survives, deliberately:
@@ -2398,7 +2394,7 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 		}
 		orphanSpan, st.turnSpan = st.turnSpan, nil
 		// Stop the in-flight flush timers before the buffers become
-		// unreachable — a live timer would otherwise fire against a
+		// unreachable: a live timer would otherwise fire against a
 		// buffer nothing can ever flush again.
 		for _, buffer := range st.streamPersistBuffers {
 			if buffer != nil && buffer.timer != nil {
@@ -2596,7 +2592,7 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 // unregistering a dead session and pass it to CleanupThreadIfEpoch so a
 // cleanup that lost the race against a replacement session start
 // no-ops instead of stopping the live thread. Epoch entries are never
-// deleted — a removed entry would read as 0 again and let a stale
+// deleted: a removed entry would read as 0 again and let a stale
 // teardown's captured 0 match.
 func (r *Router) ThreadEpoch(threadID string) uint64 {
 	r.mu.Lock()

@@ -6,7 +6,7 @@ package triage
 // output and belongs beside assistant prose, so it gets a row of its own at
 // the top level, written immediately after the tool row settles.
 //
-// The row is an `assistant_text` carrying `meta.attachments` — the exact
+// The row is an `assistant_text` carrying `meta.attachments`: the exact
 // shape a user message carries for the images it was sent with. That is not
 // an economy: the attachment lives in AO's own store from this point on, so
 // serving (thumbnail, lightbox, phone), transfer rewriting
@@ -14,8 +14,8 @@ package triage
 // renderer reuses the tiles and the lightbox the composer path already has.
 //
 // The base64 `result` field on the wire item is never read here. It never
-// reaches triage at all — internal/provider/codex/protocol_meta.go keeps it
-// out of Meta on purpose — and nothing in this file asks for it.
+// reaches triage at all (internal/provider/codex/protocol_meta.go keeps it
+// out of Meta on purpose) and nothing in this file asks for it.
 
 import (
 	"encoding/json"
@@ -121,7 +121,7 @@ func decodeGeneratedImageWireFields(raw json.RawMessage) generatedImageWireField
 // tool row already holds its terminal status and this row lands behind it in
 // provider order.
 //
-// Every refusal below is silent on purpose — there is no picture and no
+// Every refusal below is silent on purpose: there is no picture and no
 // failure to report: the tool is not image generation, it did not complete,
 // it named no file, or the row already exists. An import that FAILS is the
 // one case that writes a row, because a user who asked for an image and got

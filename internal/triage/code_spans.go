@@ -1,4 +1,4 @@
-// Package triage — persisted code-span enrichment for assistant text.
+// Package triage: persisted code-span enrichment for assistant text.
 // History items are immutable, so highlight spans are a pure function
 // of the stored text; persisting them with the item removes highlight
 // compute from the frontend's cold-load path entirely (the same
@@ -23,8 +23,8 @@ const codeSpansMetaKey = "codeSpans"
 // SetCodeSpanEnricher wires the app-layer builder that turns a settled
 // assistant text into the `codeSpans` meta value; nil (the default)
 // disables enrichment, and a nil/empty return stores nothing. Unlike
-// the stream observers this is a deliberate enrichment contract — its
-// output IS persisted with the item — but it must remain a pure
+// the stream observers this is a deliberate enrichment contract (its
+// output IS persisted with the item) but it must remain a pure
 // function of the text: no router state, no influence on any other
 // routing decision.
 func (r *Router) SetCodeSpanEnricher(fn func(text string) json.RawMessage) {
@@ -35,7 +35,7 @@ func (r *Router) SetCodeSpanEnricher(fn func(text string) json.RawMessage) {
 // codeSpansMetaKey. Every Markdown prose persist site calls it with
 // the FINAL summary already on the item (post interrupted-decoration):
 // spans must key to exactly the text the frontend renders. Failures
-// skip enrichment — the RPC path covers those fences and the persist
+// skip enrichment: the RPC path covers those fences and the persist
 // itself stays robust.
 func (r *Router) enrichCodeSpans(item *store.Item) {
 	if r.codeSpanEnricher == nil || !itemRendersMarkdown(item) {
@@ -69,7 +69,7 @@ func itemRendersMarkdown(item *store.Item) bool {
 
 // mergeMetaKey sets one key in a meta JSON object, preserving raw
 // sibling bytes (same round-trip contract as mergePathRefsIntoMeta).
-// Unlike the pathRefs merge it never overwrites corrupt meta — an
+// Unlike the pathRefs merge it never overwrites corrupt meta: an
 // unparseable object keeps its bytes and the key is skipped.
 func mergeMetaKey(meta, key string, value json.RawMessage) (string, error) {
 	obj := map[string]json.RawMessage{}

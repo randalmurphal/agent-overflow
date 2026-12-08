@@ -96,7 +96,7 @@ type toolResultCandidate struct {
 
 func (r *Router) loadSummaryOnlyToolResultCandidate(item store.Item) (toolResultCandidate, bool) {
 	// Accept both legacy "tool_result" rows and the new lifecycle
-	// "tool_call" rows that carry a tool_result payload — after the
+	// "tool_call" rows that carry a tool_result payload, after the
 	// v14 reshape the tool_call lifecycle item owns the rich payload
 	// for file-change tools, but the upgrade target is the same.
 	if item.Kind != toolResultItemKind && item.Kind != itemKindToolCall {

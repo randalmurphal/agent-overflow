@@ -59,13 +59,13 @@ func (r *Router) handleTaskUpdate(evt provider.ProviderEvent) error {
 // the persisted list (threads.live_todo) before an event is applied.
 //
 // The map dies with the session (cleanupThread) and the process; the column
-// survives both — and so does the PROVIDER's own task list, because every
+// survives both, and so does the PROVIDER's own task list, because every
 // Claude spawn keys it by the AO thread id (CLAUDE_CODE_TASK_LIST_ID, see
 // claude.Config.TaskListID), not by the session id a restart, rollback slice
 // or provider round-trip may replace. A resumed session therefore updates
 // and deletes ids minted before the restart, and without this seed those
 // events would find a nil map, apply to nothing, and never reach
-// projectTodoSnapshot — freezing the durable list in a state the provider has
+// projectTodoSnapshot: freezing the durable list in a state the provider has
 // moved past, with no event that could ever clear it (deletes included).
 //
 // Only steps with ids seed: a TodoWrite/update_plan list carries none, and
@@ -75,27 +75,27 @@ func (r *Router) handleTaskUpdate(evt provider.ProviderEvent) error {
 //
 // An ALL-completed stored list also seeds the empty map. The CLI
 // (≥2.1.233) deletes a fully-completed list's task files 5s after the
-// last completion — the same 5s our reader ages such a list out of view
-// with — while its high-water mark keeps later ids monotonic, so those
+// last completion (the same 5s our reader ages such a list out of view
+// with) while its high-water mark keeps later ids monotonic, so those
 // ids name tasks the provider no longer has. Seeding them would let the
 // next TaskCreate append onto steps the provider already discarded,
 // resurrecting a finished list into the fresh one. The narrow cost is a
 // session killed inside the CLI's 5s window whose resume then updates a
 // completed task: that update applies to nothing and the (hidden,
-// finished) projection misses it — until the list's next create
+// finished) projection misses it, until the list's next create
 // replaces it wholesale.
 //
 // The seed is only sound because the stored ids and the provider's are minted
 // against the same task directory. That is what the thread-keyed list buys:
 // a rollback keeps the provider's list (tail tasks included), so the column
 // is never cleared by an app
-// path — only by the provider's own deletes, which arrive as events.
+// path, only by the provider's own deletes, which arrive as events.
 //
 // A seed read error is returned but does not block the event: an update
-// over the uninstalled map applies to nothing (safe — the provider's state
+// over the uninstalled map applies to nothing (safe; the provider's state
 // is untouched and a later event retries the seed), while a create builds a
 // fresh list and OVERWRITES the unreadable blob. That overwrite is the heal,
-// not the hazard — the realistic read error is a strict-decode refusal of a
+// not the hazard: the realistic read error is a strict-decode refusal of a
 // blob some other build wrote, and blocking creates on it would leave the
 // blob in place forever, wedging the rail for the thread's lifetime.
 //
@@ -146,7 +146,7 @@ func (r *Router) seedTasksFromStoredTodo(threadID string) error {
 }
 
 // allStepsCompleted reports whether every step of a stored list is
-// completed — the state the CLI deletes a task list in, and therefore
+// completed: the state the CLI deletes a task list in, and therefore
 // the state the seed must not resurrect (see seedTasksFromStoredTodo).
 func allStepsCompleted(steps []store.ThreadLiveTodoStep) bool {
 	for _, step := range steps {
@@ -240,7 +240,7 @@ func (r *Router) taskStepsLocked(threadID string) []TodoStep {
 		if len(steps) >= maxTodoSteps {
 			// The correlation map tracks up to maxTasksPerThread so late
 			// updates to any real task still apply, but the PROJECTION is
-			// bounded by the same cap as the TodoWrite path — the WS payload,
+			// bounded by the same cap as the TodoWrite path: the WS payload,
 			// the pane snapshot, and the persisted blob are all sized for
 			// maxTodoSteps, and one producer must not ship 4x what the
 			// safety net was built for.
@@ -251,7 +251,7 @@ func (r *Router) taskStepsLocked(threadID string) []TodoStep {
 			continue
 		}
 		// Bound the model-controlled text the same way the legacy TodoWrite
-		// path does in decodeTodoSteps — every field comes straight from the
+		// path does in decodeTodoSteps: every field comes straight from the
 		// TaskCreate/TaskUpdate tool input (only TrimSpace'd upstream), so
 		// without this an oversized field would blow past the WS-payload /
 		// pane-snapshot safety net the maxTodo*Runes caps exist to enforce.

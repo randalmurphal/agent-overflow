@@ -44,7 +44,7 @@ func isPermissionNoticeKind(kind string) bool {
 
 // addPermissionNoticeMeta forwards the notice's own fields onto the
 // persisted notification meta. Without this the sanitizer would keep
-// only `kind` + `title`, and the reason — the entire point of the row —
+// only `kind` + `title`, and the reason (the entire point of the row)
 // would be dropped on the floor.
 //
 // It is a WHITELIST, not a bound: every field here is already truncated by
@@ -76,7 +76,7 @@ func addPermissionNoticeMeta(meta map[string]any, raw json.RawMessage) {
 		meta["decisionReason"] = value
 	}
 	if notice.WorkspaceBoundary {
-		// Only ever recorded true — see parse_system.go. The renderer
+		// Only ever recorded true: see parse_system.go. The renderer
 		// reads it as "swap the remedy copy", so a false would be a claim
 		// the wire never made.
 		meta["workspaceBoundary"] = true
@@ -125,12 +125,11 @@ func (r *Router) lookupDeniedToolCall(threadID string, notice permissionNoticeMe
 }
 
 // deniedToolCallScope is the scope a permission_denied notice persists
-// under. `system/permission_denied` is a top-level envelope — it never
-// carries `parent_tool_use_id`, only the denied `tool_use_id` — so a
+// under. `system/permission_denied` is a top-level envelope (it never
+// carries `parent_tool_use_id`, only the denied `tool_use_id`) so a
 // subagent's denial would otherwise land as a main-timeline row between
-// agent cards while the tool it explains sits inside one (incident
-// 2026-08-22: a read-only thread's review agents' Bash denials rendered
-// as the main agent's). The denied tool row's own parent_id IS that
+// agent cards, attributed to the main agent, while the tool it explains
+// sits inside one. The denied tool row's own parent_id IS that
 // attribution, for Agent launches and forked skills alike, so the notice
 // inherits it. A scope the event already carries wins; a missing row
 // leaves the notice top-level, which is the honest record.
@@ -153,7 +152,7 @@ func deniedToolCallScope(evt provider.ProviderEvent, tool store.Item, found bool
 // Three deliberate narrowings:
 //
 //   - Only `permission_denied` (permission_retry carries no tool_use_id
-//     at all — it is per command NAME, not per tool call).
+//     at all: it is per command NAME, not per tool call).
 //   - Status is NEVER touched. The denied tool still gets a real
 //     tool_result (the CLI hands the rejection message to the model as
 //     one), and persistToolCallCompletion DROPS a completion whose row
@@ -219,8 +218,8 @@ func permissionDeniedToolMeta(notice permissionNoticeMeta) map[string]any {
 }
 
 // permissionNoticeSummaryFallback composes a sentence for a notice whose
-// producer sent no content. Only reachable from a malformed envelope —
-// the parser always composes one — but a notice with no sentence is
+// producer sent no content. Only reachable from a malformed envelope
+// (the parser always composes one) but a notice with no sentence is
 // worse than a generic one.
 func permissionNoticeSummaryFallback(notice permissionNoticeMeta) string {
 	if notice.Kind == permissionRetryNotificationKind {
@@ -234,6 +233,6 @@ func permissionNoticeSummaryFallback(notice permissionNoticeMeta) string {
 }
 
 // decisionDeclined is the `items.decision` value ToolDecisionChip renders as
-// "Declined". It is the same word as statusDeclined and deliberately so —
+// "Declined". It is the same word as statusDeclined and deliberately so:
 // decision and status are different columns describing the same refusal.
 const decisionDeclined = statusDeclined

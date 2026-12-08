@@ -95,7 +95,7 @@ func (r *Router) newCommandOutputToolCall(
 // bufferCommandOutputDelta routes a streaming Codex output chunk through
 // the stream-persist buffer instead of writing it straight through. The
 // old per-chunk path cost one item read, a payload append, a full item
-// upsert, and a wire upsert PER CHUNK — a chatty command (build logs,
+// upsert, and a wire upsert PER CHUNK: a chatty command (build logs,
 // file dumps) turned into hundreds of SQLite transactions and frontend
 // upserts per second. Buffered, each flush window (100ms / 64KB) pays
 // that cost once.
@@ -254,8 +254,8 @@ func (r *Router) handleProposedPlan(evt provider.ProviderEvent) error {
 	}
 	// AFTER the item upsert, preserving the order a pane already sees. The
 	// plan row is what makes hasActionableProposedPlan true, and that
-	// derived column is how every OTHER surface — the sidebar pill on a
-	// thread with no pane — learns a plan is awaiting a decision.
+	// derived column is how every OTHER surface (the sidebar pill on a
+	// thread with no pane) learns a plan is awaiting a decision.
 	r.emitThreadRow(evt.ThreadID)
 	return nil
 }
@@ -375,8 +375,8 @@ func (r *Router) attachPayloadToItemWithEmit(
 	// Append-only hot path: when the item already owns a payload of the
 	// same kind and the caller isn't replacing the blob wholesale, we
 	// append the delta inside SQLite and update meta + summary without
-	// ever reading the prior data into Go memory. The former path —
-	// GetPayloadData → append(existing, data...) → write full blob —
+	// ever reading the prior data into Go memory. The former path:
+	// GetPayloadData → append(existing, data...) → write full blob:
 	// was O(N^2) in cumulative payload size. Meta is derived from the
 	// DELTA alone while streaming. command_output meta gets rebuilt
 	// from the cumulative payload at completion; for diff the caller
@@ -394,7 +394,7 @@ func (r *Router) attachPayloadToItemWithEmit(
 		if item.CreatedAt == 0 {
 			item.CreatedAt = now
 		}
-		// Chunk append + item upsert run as ONE store transaction — this
+		// Chunk append + item upsert run as ONE store transaction: this
 		// fires per 100ms command-output flush window (and per diff
 		// append), where the former AppendPayloadData → persistItem pair
 		// cost two writer-lock acquisitions for one logical operation.

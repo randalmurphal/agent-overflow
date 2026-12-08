@@ -12,7 +12,7 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// codex_background_subagents.go — the spawn/subagent launch state machine of
+// codex_background_subagents.go: the spawn/subagent launch state machine of
 // the Codex background projection: `spawn_agent` launch trackers, `wait_agent`
 // resolution, the live child terminal-status ledger, the
 // persisted-launch lookups every other spawn path resolves through, and the
@@ -20,7 +20,7 @@ import (
 //
 // The authorization rule it implements is invariant 25's second signal: a
 // spawn is BACKGROUND only while its own `agentsStates` still reports a
-// non-terminal child. Transcript presentation is a separate boundary again —
+// non-terminal child. Transcript presentation is a separate boundary again:
 // a child going terminal and Codex draining its answer into parent model
 // context remain operational lifecycle facts, never presentation appended to
 // the historical spawn event.
@@ -259,7 +259,7 @@ func (r *Router) persistedSubagentWaitEmits(
 }
 
 // subagentStatusToItemStatusMeta translates a CollabAgentStatus value
-// into a minimal Meta blob carrying `item_status` — the key the
+// into a minimal Meta blob carrying `item_status`: the key the
 // sibling synthesis reads for status / outcome derivation. Unknown
 // statuses fall through to "completed" so a newly-introduced Codex
 // enum value still produces a terminal sibling row rather than no row
@@ -624,7 +624,7 @@ func (r *Router) stampCodexItemBackgrounded(threadID, itemID, sessionToken strin
 // completion queues behind the active text/reasoning block. Explicit wait
 // completions persist immediately because the wait carrier is the
 // timeline boundary that should own the indented completion row. The
-// sibling lands at the LATEST turn's tail (not the launching turn) —
+// sibling lands at the LATEST turn's tail (not the launching turn):
 // Codex subagents can complete long after their spawn row, across many turns,
 // and the row must appear where the timeline's write-head is at completion
 // time.

@@ -13,8 +13,8 @@ import (
 
 // handleUserText routes the wire-confirmation envelope for a user message.
 // Four branches (pending-send matching is by IDENTITY when the entry was
-// registered with an expected wire id — Claude-family sends mint the uuid
-// the CLI echoes back — and FIFO otherwise; see consumeMatchingPendingSend):
+// registered with an expected wire id, Claude-family sends mint the uuid
+// the CLI echoes back, and FIFO otherwise; see consumeMatchingPendingSend):
 //
 //  1. AO-initiated direct send: a matching pending-send entry exists
 //     for an already-persisted user row with stable send identity. Stamp
@@ -29,7 +29,7 @@ import (
 //  3. Wire-only, PARENTED: a subagent's task prompt echoed as user-role
 //     content. No pending-send match (it isn't an AO send). Persist a
 //     nested `user:wire:<provider_item_id>` user_text row under its
-//     launching tool_call — genuine conversation content.
+//     launching tool_call: genuine conversation content.
 //
 //  4. Wire-only, TOP-LEVEL: no pending-send match and no parent tool.
 //     The pending-send registry is the ground truth for "did WE send
@@ -37,9 +37,9 @@ import (
 //     (an unrecognized CLI wrapper, a cascade injection), NOT
 //     user-authored. Persist it as a non-user `notification` row
 //     (`injected:wire:<provider_item_id>`), never a user bubble. This
-//     closes the class where an unrecognized wrapper (the 2.1.x
-//     `<agent-message>` subagent report) surfaced as a top-level user
-//     message — incident 2026-07.
+//     keeps an unrecognized wrapper (such as the 2.1.x
+//     `<agent-message>` subagent report) from surfacing as a top-level
+//     user message.
 //
 // A provider transcript record of an AO send
 // (MetaUserTextTranscriptRecordedKey) takes branch 1 or 2 by identity and
@@ -47,7 +47,7 @@ import (
 //
 // Both wire-only branches dedup via wireOnlyUserTextSeen so a
 // session-resume replay doesn't double-write. An empty
-// `provider_item_id` is a non-stable envelope — skip rather than mint a
+// `provider_item_id` is a non-stable envelope: skip rather than mint a
 // non-stable id we can't dedup on.
 func (r *Router) handleUserText(evt provider.ProviderEvent) error {
 	if evt.ThreadID == "" {
@@ -63,7 +63,7 @@ func (r *Router) handleUserText(evt provider.ProviderEvent) error {
 	// The §E6 resume prompt: the parser's own row for the message that
 	// opened a resumed agent round. It carries no provider uuid (the
 	// rebind `system/task_started` has none to give) and is not an AO
-	// send, so every branch below would refuse it — the pending-send FIFO
+	// send, so every branch below would refuse it: the pending-send FIFO
 	// on provenance, and the wire-only branches on the missing id. Its
 	// identity is the carrier scope and its placement is the transcript
 	// root; see persistResumePromptRow.
@@ -85,10 +85,10 @@ func (r *Router) handleUserText(evt provider.ProviderEvent) error {
 	}
 
 	// The FIFO is only consulted for an echo that could BE one of this app's
-	// sends. Two provenance flags say positively that it is not — the Codex
+	// sends. Two provenance flags say positively that it is not: the Codex
 	// session's `external-queue` origin stamp (another producer's row
 	// dispatched off the provider's own queue) and Claude's cross-session
-	// peer envelope — and both would otherwise pop a real pending entry
+	// peer envelope, and both would otherwise pop a real pending entry
 	// whenever that entry has no expected wire id to defend itself with.
 	// The cost of the mispop is two wrong rows, not one: the foreign message
 	// takes the user's optimistic row, and the user's own echo then arrives
@@ -117,7 +117,7 @@ func (r *Router) handleUserText(evt provider.ProviderEvent) error {
 		}
 		if r.HasPendingSendForThread(evt.ThreadID) && !r.isWireOnlyUserTextSeen(evt.ThreadID, providerItemID) {
 			// Sends are outstanding but this echo matched none of their
-			// expected ids — either an injected envelope arriving during
+			// expected ids: either an injected envelope arriving during
 			// the queue-wait window (routed to the injected-context row
 			// below, working as intended) or, if it recurs for every
 			// send, Claude no longer honoring the supplied uuid
@@ -129,25 +129,25 @@ func (r *Router) handleUserText(evt provider.ProviderEvent) error {
 	}
 
 	if providerItemID == "" {
-		// No id to dedup on — skip rather than mint a non-stable id.
+		// No id to dedup on: skip rather than mint a non-stable id.
 		// A wire-only envelope without a provider_item_id is a
 		// non-cascading replay we can't correlate.
 		return nil
 	}
 	if !r.markWireOnlyUserTextSeen(evt.ThreadID, providerItemID) {
-		return nil // duplicate — already persisted on prior arrival
+		return nil // duplicate: already persisted on prior arrival
 	}
 	if eventParentID(evt) != "" {
 		// Parented: a subagent's task prompt echoed as user-role content,
 		// nested under its launching tool_call. Genuine conversation
-		// content — persist as the nested user_text row.
+		// content: persist as the nested user_text row.
 		return r.persistWireOnlySubagentPrompt(evt, providerItemID)
 	}
 	if peer, isPeer := meta.crossSessionPeer(); isPeer {
 		// A message another Claude session on this machine sent to this
 		// one. It reaches the top-level wire-only branch for a structural
-		// reason — the CLI minted the uuid, so no pending-send entry can
-		// ever match it — but unlike the rest of this branch its
+		// reason (the CLI minted the uuid, so no pending-send entry can
+		// ever match it) but unlike the rest of this branch its
 		// provenance is POSITIVELY known: the parser only sets these flags
 		// on a structured `origin.kind == "peer"` envelope or a balanced
 		// `<cross-session-message>` wrapper. Real conversation content with
@@ -168,13 +168,13 @@ func (r *Router) handleUserText(evt provider.ProviderEvent) error {
 		// The user echo of a turn another Codex process queued onto this
 		// thread (`codex queue --thread`). AO never sent it, so no
 		// pending-send entry matches, but the session stamped its origin
-		// from the turn/started attribution — a named author, so it is a
+		// from the turn/started attribution: a named author, so it is a
 		// user row, not injected context.
 		return r.persistExternalOriginMessage(evt, providerItemID, "queue", externalQueueOrigin, nil)
 	}
 	if meta.flag("command_echo") {
 		// A command-INPUT metadata echo (`<command-name>` triple) whose send
-		// this process didn't register — a session-resume replay, or a
+		// this process didn't register: a session-resume replay, or a
 		// command issued by another client on the same session. The XML is
 		// CLI bookkeeping, not conversation content; matched echoes stamp
 		// the optimistic user row above, and an unmatched one has no row to
@@ -223,8 +223,8 @@ func (r *Router) confirmConsumedSend(evt provider.ProviderEvent, pending pending
 	// Stash the wire identity on the popped entry BEFORE the fallible
 	// handlers: if a write fails, the reinserted EchoConsumed entry must
 	// still carry the transcript uuid and parent so the session-death
-	// self-heal can stamp them — the confirmation won't necessarily be
-	// re-delivered (round-6, R6-1).
+	// self-heal can stamp them; the confirmation won't necessarily be
+	// re-delivered.
 	pending.stashEchoIdentity(providerItemID, parentUUID)
 	// The provider has the message whatever the row writes below do.
 	r.reportSendsConsumed(evt.ThreadID, []pendingSend{pending})
@@ -258,20 +258,20 @@ func (r *Router) confirmConsumedSend(evt provider.ProviderEvent, pending pending
 		// edit-and-resend can slice at this message without
 		// waiting for a retry or session-death self-heal. The
 		// anchor row doesn't depend on the failed stamp, only on
-		// the item row existing (FK) — so record for found rows
+		// the item row existing (FK), so record for found rows
 		// (quiet persists committed at dispatch); deferred rows
 		// that never persisted stay honestly anchor-less until
-		// their write lands (round-10, R10-2).
+		// their write lands.
 		r.recordEchoBoundaryAnchor(evt.ThreadID, &pending)
 		// Both paths mark the dedup set exactly at their durable
 		// point, so unseen means nothing committed for this
 		// envelope: reinsert the popped entry so a re-delivered
 		// confirmation retries instead of persisting an injected-context
-		// duplicate. The reinsert marks the entry EchoConsumed —
+		// duplicate. The reinsert marks the entry EchoConsumed:
 		// a session-death drain self-heals the timeline row from
 		// DeferredItem / QuietItem rather than restoring the
 		// message to the draft, because the provider context
-		// provably contains it (round-5, R5-3).
+		// provably contains it.
 		r.reinsertPendingSendHead(evt.ThreadID, pending)
 	}
 	r.mu.Lock()
@@ -347,17 +347,17 @@ func (r *Router) persistDeferredUserText(pending *pendingSend, evt provider.Prov
 // classifier the handler runs. The keys it answers are all top-level scalars
 // the two parsers stamp:
 //
-//   - `provider_item_id` — Claude's replay envelope uuid / Codex's userMessage
+//   - `provider_item_id`: Claude's replay envelope uuid / Codex's userMessage
 //     item id. Both Phase B and Phase C set it as a top-level string.
-//   - `parent_uuid` — the echo's transcript parent, the slice-through point a
+//   - `parent_uuid`: the echo's transcript parent, the slice-through point a
 //     revert retry needs.
-//   - `command_echo` — the Claude parser's flag for the CLI's command-INPUT
+//   - `command_echo`: the Claude parser's flag for the CLI's command-INPUT
 //     metadata echo (`<command-name>` triple; parse_user_replay.go). A matched
 //     echo stamps the optimistic user row like any direct send; the flag exists
 //     so the UNMATCHED top-level branch drops the raw XML instead of persisting
 //     it as an injected-context row.
-//   - `origin` — the provider's attribution for an echo AO did not send.
-//   - `cross_session_*` — peer-delivery provenance.
+//   - `origin`: the provider's attribution for an echo AO did not send.
+//   - `cross_session_*`: peer-delivery provenance.
 //
 // Every accessor is a defensive parse: absent, malformed, or wrong-typed reads
 // as the zero value, so no caller repeats the same shape.
@@ -386,7 +386,7 @@ func (m userTextMeta) text(key string) string {
 	return value
 }
 
-// strings reads a JSON string array — the shape the content-block digest
+// strings reads a JSON string array: the shape the content-block digest
 // rides as. Same defensive contract as text/flag: absent or wrong-typed reads
 // as nil, so the merge comparison simply does not run.
 func (m userTextMeta) strings(key string) []string {
@@ -447,7 +447,7 @@ func (m userTextMeta) crossSessionPeer() (crossSessionPeer, bool) {
 // Role is `user` because that is what the model saw: the CLI injects the
 // delivery as a user-role turn, and a transcript that showed it as a
 // system notice would not explain why the assistant answered. The meta is
-// what keeps that from being a lie about WHO — `origin` names the peer
+// what keeps that from being a lie about WHO: `origin` names the peer
 // session in the same field and vocabulary Codex's external-queue rows
 // use, so the frontend's one attribution branch labels both.
 //
@@ -472,7 +472,7 @@ func (r *Router) persistPeerSessionMessage(evt provider.ProviderEvent, providerI
 
 // persistExternalOriginMessage creates the `user_text` row for a top-level
 // wire-only user echo whose provenance the provider POSITIVELY named via
-// `Meta.origin` — a Claude peer-session delivery or a Codex turn queued
+// `Meta.origin`: a Claude peer-session delivery or a Codex turn queued
 // from outside this app (`codex queue`). Both are real conversation
 // content with a known non-AO author, so they persist as user rows the
 // frontend's one attribution branch labels by `origin`, rather than as
@@ -520,7 +520,7 @@ func (r *Router) persistExternalOriginMessage(evt provider.ProviderEvent, provid
 	return r.persistItem(item, nil)
 }
 
-// externalQueueOrigin mirrors `codex.ExternalTurnOriginQueue` — the origin
+// externalQueueOrigin mirrors `codex.ExternalTurnOriginQueue`: the origin
 // the Codex session stamps on the user echo of a turn it did not start
 // (`codex queue --thread`). Duplicated for the same provider-agnostic
 // reason as crossSessionMessageOrigin and pinned by
@@ -528,7 +528,7 @@ func (r *Router) persistExternalOriginMessage(evt provider.ProviderEvent, provid
 const externalQueueOrigin = "external-queue"
 
 // userEchoClientIDMetaKey is where the Codex adapter puts a `userMessage`
-// echo's own `clientId` (protocol_item.go's userMessageClientIDMetaKey — same
+// echo's own `clientId` (protocol_item.go's userMessageClientIDMetaKey: same
 // key, and TestUserEchoClientIDKeyMatchesTheProviderConstant is what keeps the
 // two spellings from drifting). For a turn AO queued it is the optimistic row
 // id AO passed to `thread/queue/add`, which is what makes it a pending-send
@@ -537,8 +537,8 @@ const externalQueueOrigin = "external-queue"
 const userEchoClientIDMetaKey = "client_id"
 
 // crossSessionMessageOrigin mirrors `claude.PeerTurnOrigin`. Duplicated
-// rather than imported because triage is provider-agnostic by contract —
-// it may not reach into a provider package for a vocabulary term — and
+// rather than imported because triage is provider-agnostic by contract
+// (it may not reach into a provider package for a vocabulary term) and
 // pinned against the original by
 // `TestTurnOriginsMatchTheProviderConstants`.
 const crossSessionMessageOrigin = "peer-session"
@@ -578,21 +578,20 @@ const scheduledTurnOrigin = "scheduled"
 // the stamp: they were persisted quietly at dispatch time, before the
 // rows the model emitted between dispatch and this echo, so they are
 // repositioned to the turn tail here (BumpItemToTurnEnd) so the queued
-// message lands AFTER that content — where Claude actually consumed it.
+// message lands AFTER that content, where Claude actually consumed it.
 // This mirrors the interrupt-promote path (PromoteQuietFlushSends).
 // Direct sends (`user:<turn>`) and steers (`user:<turn>:steer:<n>`) are
 // already at their intended position and must not move, so the
 // reposition is scoped to `:flush:` exactly as the interrupt path is.
 //
 // EXCEPT when the interrupt handler already placed the row
-// (AnchoredAtInterrupt — set by the quiet promote, the deferred eager
+// (AnchoredAtInterrupt: set by the quiet promote, the deferred eager
 // persist, and the Codex re-send registration): the row is then already
-// at its user-visible position — the interrupt cut point — and rows
+// at its user-visible position (the interrupt cut point) and rows
 // landing between the interrupt and this echo are the interrupted
 // turn's post-interrupt tail, which the user watched stream BELOW the
 // message. Re-bumping here would leapfrog the message over that tail
-// and persist an order the live view never showed (queued message
-// reordering bug, 2026-07-03/07-05). Anchored rows stamp only.
+// and persist an order the live view never showed. Anchored rows stamp only.
 //
 // Runs under the thread's flush anchor lock (the handleUserText pop holds it): the
 // interrupt paths' claim + store write completed or unclaimed before
@@ -603,11 +602,11 @@ const scheduledTurnOrigin = "scheduled"
 // path's eager persist FAILED after the message was consumed from the
 // queue (the entry was unclaimed, so we land in the un-anchored path):
 // the echo proves the provider has the message, so self-heal by
-// persisting the retained copy — the timeline must not lose a message
+// persisting the retained copy: the timeline must not lose a message
 // the provider context contains. Missing-row WITHOUT a retained copy is
 // the bounded send-error edge case (the AO send errored after
 // RegisterPendingSend but before the optimistic persist): log and
-// return nil rather than panic — the send-failure path has already
+// return nil rather than panic; the send-failure path has already
 // surfaced an error row to the user, and a stranded pending entry would
 // only mis-route the next wire user_text.
 func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pendingSend, evt provider.ProviderEvent) error {
@@ -678,12 +677,12 @@ func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pending
 
 // recordEchoBoundaryAnchor runs the confirmed hook for a queued flush
 // entry whose echo handling failed pre-durability, so the message
-// anchor exists from the true consumption boundary — the echo —
+// anchor exists from the true consumption boundary (the echo)
 // instead of whenever a retry or session-death self-heal later gets
-// the row durable (round-10, R10-2). Only an EXISTING row can carry an
+// the row durable. Only an EXISTING row can carry an
 // anchor (the anchor row's item FK): quiet shapes persisted at
 // dispatch record here; a deferred shape whose persist failed stays
-// anchor-less until its write lands — its record then runs at that
+// anchor-less until its write lands; its record then runs at that
 // (late, but earliest possible) moment. Caller holds the thread's
 // flush anchor lock, same as the success-path hook sites.
 func (r *Router) recordEchoBoundaryAnchor(threadID string, pending *pendingSend) {
@@ -724,7 +723,7 @@ func (r *Router) recordEchoBoundaryAnchor(threadID string, pending *pendingSend)
 // to the current turn when there is no launch to read.
 //
 // This is the PARENTED wire-only branch only. A top-level wire-only echo
-// (no parent) is not a subagent prompt and not an AO send — it is
+// (no parent) is not a subagent prompt and not an AO send: it is
 // provider-injected context, routed to persistInjectedContextNotification.
 func (r *Router) persistWireOnlySubagentPrompt(evt provider.ProviderEvent, providerItemID string) error {
 	turnIndex, err := r.turnIndexForEvent(evt)
@@ -797,8 +796,8 @@ func (r *Router) persistWireOnlySubagentPrompt(evt provider.ProviderEvent, provi
 		metaFields[provider.MetaSubagentOpeningPromptKey] = true
 	}
 	if resumeCarrierID != "" {
-		// The row stays a resume prompt after binding — the round it
-		// opened is what the carrier id names — but it is no longer
+		// The row stays a resume prompt after binding (the round it
+		// opened is what the carrier id names) but it is no longer
 		// provisional: the uuid is now the provider's own.
 		metaFields[provider.MetaSubagentResumePromptKey] = true
 		metaFields[provider.MetaResumeCarrierIDKey] = resumeCarrierID
@@ -828,8 +827,8 @@ func (r *Router) persistWireOnlySubagentPrompt(evt provider.ProviderEvent, provi
 // persistInjectedContextNotification creates a non-user `notification`
 // row for provider-injected context that reached the wire-only branch at
 // TOP LEVEL (no parent tool, no pending-send match). Such content was NOT
-// authored by the user — the pending-send registry is authoritative for
-// AO-initiated sends — so it must never persist as a `user_text` bubble.
+// authored by the user (the pending-send registry is authoritative for
+// AO-initiated sends) so it must never persist as a `user_text` bubble.
 // This is the safety net that keeps any unrecognized CLI wrapper (a new
 // upstream `<...>` shape we don't yet catalogue) from masquerading as the
 // user: recognized noise is suppressed upstream in the provider parser;

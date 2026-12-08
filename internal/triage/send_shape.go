@@ -11,8 +11,8 @@ import (
 // there is no derivation from the id and no default reachable by
 // omission, because `registerPendingSend` takes it as a parameter and
 // every public registrar passes exactly one value. The stamp is the
-// AUTHORITATIVE flush classifier — the readers that used to sniff the
-// id for ":flush:" now branch on `Shape == sendShapeFlush`.
+// AUTHORITATIVE flush classifier: readers branch on
+// `Shape == sendShapeFlush`, never on a ":flush:" id substring.
 //
 // Modern App IDs are user:<identity>, user:flush:<identity>, and
 // user:steer:<identity>, independent of placement. Older clients retain
@@ -27,7 +27,7 @@ const (
 	sendShapeDirect sendShape = iota
 
 	// sendShapeFlush is a queued send dispatched off AO's own flush
-	// queue — the only shape whose row may still need repositioning at
+	// queue: the only shape whose row may still need repositioning at
 	// echo time, which is what the classification exists to answer.
 	sendShapeFlush
 
@@ -53,7 +53,7 @@ func (s sendShape) String() string {
 // registered send's stamped shape contradicts its id grammar. Both
 // values are AO-authored in the same registerPendingSend call and
 // immutable afterwards, so registration is the ONLY moment a
-// disagreement can be born — a wire echo can never create one. One
+// disagreement can be born: a wire echo can never create one. One
 // exception is deliberate and encoded here: a flush row registered
 // through the direct surface (the Codex post-interrupt re-send) is
 // flush-shaped despite carrying no queue item id, which is why

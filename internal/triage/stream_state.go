@@ -203,8 +203,8 @@ func (r *Router) hasActiveStreamingItem(threadID string) bool {
 
 // incStreamingCounts bumps the thread-wide and per-scope streaming
 // counters together; decStreamingCounts is the inverse. They MUST move in
-// lockstep — the thread-wide counter gates the interrupt-queue DRAIN, the
-// scoped counter gates the QUEUE decision (invariant 11) — so the two
+// lockstep: the thread-wide counter gates the interrupt-queue DRAIN, the
+// scoped counter gates the QUEUE decision (invariant 11), so the two
 // can't desync if a new streaming-block kind is added later. Both callers
 // already hold r.mu.
 func (r *Router) incStreamingCounts(threadID, scope string) {
@@ -245,14 +245,14 @@ func (r *Router) decStreamingCounts(threadID, scope string) {
 //
 // The scan runs against activeTextBlockRefs / activeThinkingBlockRefs so
 // provider-keyed streams and legacy scope-keyed streams share the same
-// settle path. Those maps are pruned aggressively — entries clear on
+// settle path. Those maps are pruned aggressively: entries clear on
 // content_block_stop (typical provider path), clearOpenTurn (turn
 // completion), and CleanupThread (session teardown). In steady state they
 // hold ~1-5 entries for the current in-flight turn on active threads, so a
 // flat scan beats the bookkeeping overhead of a nested
 // map[threadIDTurn]map[scope] structure.
 //
-// Per-scope goroutines parallelize the SQLite write work — on
+// Per-scope goroutines parallelize the SQLite write work: on
 // multi-scope turns (e.g. an interrupted turn with two text blocks
 // and a thinking block all in flight) the total settle latency drops
 // from O(N × per-block SQLite time) to ~O(per-block SQLite time).
@@ -348,7 +348,7 @@ func interruptedSummary(summary string) string {
 // no-ops correctly. The streamingItemCounts AND streamingScopeCounts
 // decrements are DEFERRED to finishSettle (which runs after persistItem
 // completes in the heavy body) so both counters stay non-zero across
-// the settle — maybeDeferOrPersist therefore continues to queue an
+// the settle: maybeDeferOrPersist therefore continues to queue an
 // incoming same-scope row while the settle is mid-flight (preserving
 // FIFO), and drainInterruptQueueIfIdle holds off until the thread is
 // fully idle.
@@ -692,7 +692,7 @@ func (r *Router) nextTextItemID(threadID string, turnIndex int, scope string) st
 // Failures are non-fatal: a missing thread record or a malformed
 // existing meta JSON falls back to skipping enrichment so the
 // persist path stays robust under partial state. The cost (Go regex
-// + os.Stat × unique paths) is sub-frame for realistic messages —
+// + os.Stat × unique paths) is sub-frame for realistic messages:
 // see internal/pathlinks/AGENTS.md for measured ranges.
 func (r *Router) enrichPathRefsFromTexts(threadID string, item *store.Item, sources ...string) {
 	workspacePath := r.workspacePathFor(threadID)
@@ -718,7 +718,7 @@ func (r *Router) enrichPathRefsFromTexts(threadID string, item *store.Item, sour
 
 // extractPathRefsFromTexts runs the per-source pathlinks validator
 // and concatenates the results. Duplicates across sources are kept
-// because PathRefs carry occurrence-level info — the frontend wraps
+// because PathRefs carry occurrence-level info: the frontend wraps
 // per-occurrence, and the per-source ExtractAndValidate already dedupes
 // its own stat calls so cost stays bounded.
 func extractPathRefsFromTexts(workspacePath string, sources []string) []pathlinks.PathRef {
@@ -755,7 +755,7 @@ func (r *Router) clearStreamingPathRefs(threadID, itemID string) {
 
 // streamingPathRefsState is the per-streaming-row live pathRefs state.
 // scanner does the incremental regex extraction (stat re-validation
-// still runs over the full candidate set every tick — that is what
+// still runs over the full candidate set every tick: that is what
 // keeps mid-stream link appearance/disappearance identical to a full
 // rescan). lastMerged / lastRefs / lastMetaBase snapshot the last
 // SUCCESSFULLY PERSISTED enrichment so an unchanged tick can skip the
@@ -786,14 +786,14 @@ type streamingPathRefsState struct {
 // short-circuits before the SQLite UPDATE and the event emit.
 //
 // `item` is the row the flush's summary append just returned to the
-// caller — caller-side invariants (only fires from
+// caller: caller-side invariants (only fires from
 // flushStreamPersistence's itemKindAssistantText case after a
 // successful summary append) make the kind/status fields trustworthy
 // without a re-fetch.
 //
 // An empty refs slice is a no-op: triage's settle path leaves meta
 // untouched when nothing validates, so the streaming path mirrors
-// that — no need to push `{"pathRefs":[]}` rows just to confirm
+// that; no need to push `{"pathRefs":[]}` rows just to confirm
 // "still no paths." Once a path appears the merged value differs
 // from the cached one, emission fires.
 //
@@ -831,7 +831,7 @@ func (r *Router) enrichStreamingPathRefsAndEmit(item store.Item, updatedAt int64
 		return
 	}
 	// Same validated set over the same meta base reproduces the merged
-	// JSON byte for byte — skip the marshal round-trip, the UPDATE, and
+	// JSON byte for byte: skip the marshal round-trip, the UPDATE, and
 	// the emit without computing any of them.
 	if state.lastMerged != "" && item.Meta == state.lastMetaBase && slices.Equal(refs, state.lastRefs) {
 		return
@@ -945,19 +945,19 @@ func (r *Router) followWorkspaceChange(evt provider.ProviderEvent) {
 
 // mergePathRefsIntoMeta returns the item.Meta JSON string with a
 // `pathRefs` key set to the supplied slice, preserving any other
-// existing top-level keys (e.g. `task_id` — its partial index
+// existing top-level keys (e.g. `task_id`: its partial index
 // idx_items_meta_task_id must keep working). An empty / whitespace-only input
 // is treated as `{}`. Existing values that aren't JSON objects are
-// replaced — that's a corruption state the store shouldn't produce,
+// replaced: that's a corruption state the store shouldn't produce,
 // but the helper degrades cleanly rather than refusing to persist.
 //
 // A separate helper exists (rather than reusing the deep-merge
 // `mergeItemMetaJSON` patterns in tool_lifecycle.go) because the
-// `pathRefs` key needs whole-value overwrite on every settle —
+// `pathRefs` key needs whole-value overwrite on every settle:
 // re-enriching must replace, not append. Deep merge would append.
 func mergePathRefsIntoMeta(meta string, refs []pathlinks.PathRef) (string, error) {
 	// Fast path: empty / whitespace / `{}` meta. The hot case at
-	// settle time — pre-pathlinks items rarely carry sibling meta —
+	// settle time (pre-pathlinks items rarely carry sibling meta)
 	// skips both the unmarshal and the map allocation.
 	trimmed := strings.TrimSpace(meta)
 	if trimmed == "" || trimmed == "{}" {
@@ -967,7 +967,7 @@ func mergePathRefsIntoMeta(meta string, refs []pathlinks.PathRef) (string, error
 	// json.Unmarshal into the map preserves the raw bytes of
 	// non-conflicting siblings so they round-trip untouched.
 	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
-		// Not a JSON object — overwrite. Log so corruption is visible.
+		// Not a JSON object: overwrite. Log so corruption is visible.
 		log.Printf("triage: pathlinks merge skipped corrupt meta: %v", err)
 		return pathlinks.MarshalRefsJSON(refs)
 	}
@@ -1042,7 +1042,7 @@ func (r *Router) takeFirstActiveThinkingBlock(threadID string, turnIndex int, sc
 // keeps the last `thinkingPreviewRunes` characters in place on every
 // streaming flush; the frontend mirrors that cap in
 // applyItemDelta so the settle is a visual no-op. No payload re-read
-// on the hot path — that would block the next provider event (a
+// on the hot path: that would block the next provider event (a
 // tool_use or text_delta following thinking) and produce the
 // perceived end-of-thinking freeze.
 func (r *Router) doSettleStreamingThinking(block activeStreamBlock, status, finalContent string, finalContentPresent, narration bool) error {
@@ -1206,7 +1206,7 @@ func (r *Router) persistCompletedThinkingItem(threadID string, turnIndex int, sc
 		CreatedAt: now,
 	}
 	if scope == "" {
-		// Same top-level-only streaming projection as the text branch —
+		// Same top-level-only streaming projection as the text branch:
 		// see persistCompletedTextItem for the rationale and the
 		// subagent carve-out.
 		log.Printf("triage: recovered never-streamed thinking block %s on thread %s (%d bytes)", itemID, threadID, len(content))

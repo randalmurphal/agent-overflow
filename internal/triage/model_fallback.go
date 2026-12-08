@@ -13,7 +13,7 @@ import (
 // than the user asked for". They share one event and one row shape because the
 // user-visible consequence is identical; only the CAUSE differs, and the cause
 // is what the persisted `kind` reports. Flattening all three onto the refusal
-// kind told the timeline every fallback was a safety refusal — which for a
+// kind told the timeline every fallback was a safety refusal, which for a
 // credits-consent switch or an unavailable model is simply false.
 //
 // Produced by claude/parse_system.go#parseModelFallbackEvent as meta.kind.
@@ -30,8 +30,8 @@ const (
 const modelFallbackNotificationKind = modelRefusalFallbackNotificationKind
 
 // isModelFallbackNotificationKind gates what a wire value may become. An
-// unknown subtype from a newer CLI is not forwarded as a row kind — the
-// frontend has no branch for it — but the event still persists under the
+// unknown subtype from a newer CLI is not forwarded as a row kind (the
+// frontend has no branch for it) but the event still persists under the
 // default.
 func isModelFallbackNotificationKind(kind string) bool {
 	switch kind {
@@ -68,7 +68,7 @@ type modelFallbackMeta struct {
 	// Choice and PersistedAsDefault are model_consent_fallback's own two
 	// fields: WHICH consent choice was taken, and whether it was written back
 	// as the account default rather than applying for this session only.
-	// Omitted rather than zeroed — `false` means "this session only", which
+	// Omitted rather than zeroed: `false` means "this session only", which
 	// the composed sentence already says.
 	Choice             string `json:"choice,omitempty"`
 	PersistedAsDefault bool   `json:"persistedAsDefault,omitempty"`

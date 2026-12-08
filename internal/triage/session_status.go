@@ -16,7 +16,7 @@ import (
 // lifecycle signals ("disconnected", "session_state_changed"), terminal
 // process-death ("error"), and anything else falls through to the
 // unknown-content log throttle. Retries (Claude `system.api_retry`,
-// Codex `error+willRetry`) no longer arrive through this channel —
+// Codex `error+willRetry`) no longer arrive through this channel:
 // they emit EventAPIRetry directly.
 //
 // "error" is the persistent case: it carries ProcessExitInfo on Meta,
@@ -24,7 +24,7 @@ import (
 // frontend event, and synthesizes a truncated EventTurnComplete when a
 // turn is open so the working indicator clears even without a wire
 // turn-complete. The "disconnected" follow-on the read loop emits
-// after "error" is intentionally a no-op — the error handler already
+// after "error" is intentionally a no-op: the error handler already
 // drained the open turn.
 func (r *Router) handleSessionStatus(evt provider.ProviderEvent) error {
 	content := strings.TrimSpace(evt.Content)
@@ -82,7 +82,7 @@ func (r *Router) handleSessionDied(evt provider.ProviderEvent) error {
 
 	// The process is gone and its backgrounded shells with it. Settle
 	// their launch rows now (session_died siblings, tool_lifecycle.go)
-	// rather than leaving tray zombies until the next app boot — the
+	// rather than leaving tray zombies until the next app boot: the
 	// wire terminals that would have settled them died with the
 	// process. Runs on every replay of the same death; the sibling
 	// writes are idempotent. An auto-reconnect starts only after the
@@ -174,8 +174,8 @@ func decodeProcessExitInfo(raw json.RawMessage) provider.ProcessExitInfo {
 }
 
 // unknownSessionStatusCap bounds the throttle set so a long-running
-// process that sees a stream of novel session-status strings — a
-// provider regression, a wire-format drift, or a fuzzed input — cannot
+// process that sees a stream of novel session-status strings (a
+// provider regression, a wire-format drift, or a fuzzed input) cannot
 // grow the map without bound. When the cap is hit the oldest entries
 // are dropped wholesale (map reset) which re-admits one extra log line
 // per distinct value after a cap rollover. That is acceptable because

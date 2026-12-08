@@ -17,7 +17,7 @@ const (
 
 	// Command output buffers both the SQLite append AND the wire-visible
 	// item upsert (text/thinking emit live deltas per chunk; command rows
-	// have no delta channel — the row upsert is what bumps updatedAt and
+	// have no delta channel: the row upsert is what bumps updatedAt and
 	// refreshes an expanded output view). A shorter interval keeps the
 	// expanded live tail at ~10Hz. The byte threshold is larger than the
 	// text one because a fast producer (build logs, file dumps) ships
@@ -47,9 +47,9 @@ type streamPersistBuffer struct {
 	payloadID string
 	// content accumulates the window's delta text once. For text and
 	// thinking the staged summaryDelta and payloadDelta are always the
-	// same string, so a single builder replaces what used to be two
-	// `string +=` copies of identical content per chunk (each of which
-	// reallocated the whole accumulated window); command_output stages
+	// same string, so one builder holds it instead of two `string +=`
+	// copies per chunk (each of which would reallocate the whole
+	// accumulated window); command_output stages
 	// payloadDelta only. take-time materializes the pendingStreamFlush
 	// fields from this one buffer.
 	content strings.Builder
@@ -65,7 +65,7 @@ type streamPersistBuffer struct {
 // contentWeight is the value compared against persistByteThresholdForKind.
 // The historical threshold check was len(summaryDelta)+len(payloadDelta),
 // which double-counts text/thinking content (both fields carried the same
-// string) — preserved exactly so flush timing does not change.
+// string): preserved exactly so flush timing does not change.
 func (b *streamPersistBuffer) contentWeight() int {
 	if b.kind == payloadKindCommandOutput {
 		return b.content.Len()
@@ -124,7 +124,7 @@ func (r *Router) bufferStreamPersistence(delta pendingStreamFlush) error {
 }
 
 // bufferCommandOutputPersistence stages a Codex command-output delta.
-// Unlike text/thinking, command output has no live wire-delta channel —
+// Unlike text/thinking, command output has no live wire-delta channel:
 // the flush is what writes SQLite AND emits the row upsert, so until a
 // flush fires the chunk is invisible to both. handleCommandOutput
 // guarantees the item row exists before the first stage for an item.
@@ -158,7 +158,7 @@ func (r *Router) hasCommandOutputBuffer(threadID, itemID string) bool {
 // without flushing. Used by the Replace path: the authoritative
 // aggregated-output snapshot subsumes every buffered delta, so flushing
 // first would only burn a write that the rewrite immediately overwrites.
-// Caller must hold r.mu (and streamFlushMu — see handleCommandOutput).
+// Caller must hold r.mu (and streamFlushMu: see handleCommandOutput).
 func (r *Router) discardCommandOutputBufferLocked(threadID, itemID string) {
 	st := r.threadStateIfPresent(threadID)
 	if st == nil {
@@ -324,7 +324,7 @@ func (r *Router) takeStreamPersistenceLocked(st *threadState, itemID string, del
 
 // flushStreamPersistenceKey is the timer callback. It holds the thread's
 // streamFlushMu across extract+write so a concurrent replace/settle on the
-// read loop cannot interleave with the SQLite write — without it a timer flush
+// read loop cannot interleave with the SQLite write: without it a timer flush
 // extracted-but-not-committed when a command's authoritative Replace
 // snapshot lands would append a duplicate output tail after the rewrite.
 func (r *Router) flushStreamPersistenceKey(threadID, itemID string) {
@@ -430,7 +430,7 @@ func (r *Router) flushAllStreamPersistence() error {
 func (r *Router) flushStreamPersistence(flush pendingStreamFlush) error {
 	// The summary append and the payload chunk append for one window run
 	// as ONE store transaction (the payload half is skipped when the item
-	// has no linked payload yet or the window carried no payload bytes) —
+	// has no linked payload yet or the window carried no payload bytes):
 	// this is the hottest recurring write path, and the former separate
 	// AppendPayloadData call doubled writer-lock acquisitions per window.
 	payloadID := flush.payloadID
@@ -458,7 +458,7 @@ func (r *Router) flushStreamPersistence(flush pendingStreamFlush) error {
 		// against the row's running summary so path tokens in this
 		// flush become clickable mid-stream. Best-effort, dedupes
 		// against the previous merged meta. The fresh Item returned by
-		// the append is the same row enrich needs — pass it through to
+		// the append is the same row enrich needs: pass it through to
 		// skip a redundant SQLite read on the hot path. See
 		// enrichStreamingPathRefsAndEmit.
 		r.enrichStreamingPathRefsAndEmit(updated, flush.updatedAt)

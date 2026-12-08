@@ -27,12 +27,12 @@ type backgroundTaskNotificationMeta struct {
 	OutputFile      string `json:"output_file,omitempty"`
 	// UUID is the notification ENVELOPE's own id (Claude's top-level
 	// `uuid`; for the synthetic-XML channel, the wrapping user
-	// envelope's). It is the per-EVENT half of the row id — see
+	// envelope's). It is the per-EVENT half of the row id: see
 	// nextTaskNotificationID.
 	UUID string `json:"uuid,omitempty"`
 	// Usage is the agent's AUTHORITATIVE final counters. Claude reports
 	// `usage{total_tokens, tool_uses, duration_ms}` for the whole run on
-	// exactly one envelope — this one — and the parser forwards it under
+	// exactly one envelope (this one) and the parser forwards it under
 	// `usage` as a provider.SubagentProgressMeta (parse_system.go
 	// §buildBackgroundTaskNotificationEvent; the key and type are
 	// contract). Zero value when the envelope reported none, as a
@@ -118,11 +118,9 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 		// stash is what lets settleStashedTerminalForLateLaunch or the
 		// session-end settle write a truthful completion sibling then.
 		// Draining it here destroyed that evidence and left the
-		// late-arriving row a permanent running zombie. Logged because
-		// the drop was previously silent — a task_notification
-		// vanishing here is indistinguishable from one that never
-		// arrived, and that is exactly the evidence the next
-		// investigation needs.
+		// late-arriving row a permanent running zombie. Logged because a
+		// task_notification dropped here is otherwise indistinguishable
+		// from one that never arrived.
 		log.Printf(
 			"triage: drop task_notification with no resolvable launch thread=%s task_id=%s summary=%q",
 			evt.ThreadID, meta.TaskID, ClampErrorSummary(evt.Content),
@@ -145,7 +143,7 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	// The agent's final numbers, before any of the row work below and on
 	// every path out of this handler. `task_notification` is the one
 	// envelope that reports the whole run's `usage`, so it is the
-	// authoritative half of the persisted progress — available even when
+	// authoritative half of the persisted progress: available even when
 	// no live tick survived (a backgrounded agent emits task_progress,
 	// but a session restart or a reconnect drops the in-memory ticks
 	// outright). For a detached launch the numbers land on the completion
@@ -163,13 +161,13 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	}
 
 	// Foreground tools (Bash without run_in_background:true) also receive
-	// task_notification envelopes from Claude on completion — the CLI emits
+	// task_notification envelopes from Claude on completion: the CLI emits
 	// them for every Bash/Task lifecycle, not just backgrounded ones (see
 	// provider/claude/CLAUDE.md §task_started). The launch's own status
 	// flip is the user-visible completion signal; an additional notification
 	// row would be redundant (and the frontend filter at
 	// notificationFilter.ts already drops it). Skip the row write but still
-	// drain the stash defensively — foreground tools shouldn't populate it
+	// drain the stash defensively: foreground tools shouldn't populate it
 	// today, but the drain is the one load-bearing side effect we must not
 	// regress if a future wire change reroutes a backgrounded terminal.
 	if !launch.IsBackground {
@@ -198,7 +196,7 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	}
 
 	// Watch-ness is a property of the LAUNCH (the keep-running flip
-	// copies `watch_task` onto its meta from the Monitor launch ack —
+	// copies `watch_task` onto its meta from the Monitor launch ack:
 	// claude-wire.md §E7). It is stamped onto every notification row
 	// here because the frontend's redundant-notification filter has to
 	// tell the two shapes apart at RENDER time, long after the launch
@@ -210,8 +208,8 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 
 	// Q11 (docs/specs/agent-visibility.md): notifications fire for
 	// TOP-LEVEL nodes only; a nested completion updates its card
-	// silently. This row IS the thread's bell — the one timeline row the
-	// frontend's notification surface hangs off — so a nested launch
+	// silently. This row IS the thread's bell (the one timeline row the
+	// frontend's notification surface hangs off) so a nested launch
 	// simply does not get one. Everything else on this path still runs
 	// for a nested launch: the stash drains, the output file is read,
 	// and the completion sibling is enriched with the payload and output
@@ -219,7 +217,7 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	//
 	// A watch task is exempt regardless of depth. Its notification rows
 	// are not a bell at all: they ARE its event history (claude-wire.md
-	// §E7 — one row per observed output event, exempt from the frontend's
+	// §E7; one row per observed output event, exempt from the frontend's
 	// redundant-notification hide), and suppressing them would delete
 	// content no other row carries.
 	writeBell := strings.TrimSpace(launch.ParentID) == "" || watchTask
@@ -313,8 +311,8 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 //
 // Children are read at the transcript ROOT, because that is where every
 // round's rows are parented (a carrier has no subtree). A shell or a
-// watch task counts; a nested async AGENT does not — it is a top-level
-// task of its own and never wakes its parent (spike D, 2026-09-08). A
+// watch task counts; a nested async AGENT does not: it is a top-level
+// task of its own and never wakes its parent. A
 // foreground agent never parks (its exit kills its shells), which the
 // caller's `IsBackground` gate already excludes; a background shell has
 // no children and is excluded before the store is asked.
@@ -367,12 +365,12 @@ func AgentLaunchDescription(launch store.Item) string {
 // drainTaskNotificationStash drains the pending-background-terminal
 // stash for the notification's task_id and, if one was waiting, writes
 // the `tool_completion` sibling at the current write head. Extracted
-// so both the backgrounded-tool path (pre notification-row write — the
+// so both the backgrounded-tool path (pre notification-row write: the
 // sibling must reach the frontend first, see
 // handleBackgroundTaskNotification's ordering note) and the
 // foreground-tool skip path (no row write) share the load-bearing
 // drain logic. A foreground stash is pathological today but the drain
-// is idempotent on absence — safe to invoke either way.
+// is idempotent on absence: safe to invoke either way.
 func (r *Router) drainTaskNotificationStash(evt provider.ProviderEvent, meta backgroundTaskNotificationMeta, launch store.Item) error {
 	stash, stashFound, err := r.store.TakePendingBackgroundTerminal(evt.ThreadID, meta.TaskID)
 	if err != nil {
@@ -403,7 +401,7 @@ func (r *Router) writeNotificationTerminal(evt provider.ProviderEvent, meta back
 	//
 	// Not when the notification carries an output_file: that content
 	// becomes the sibling's payload, and the "summary" for those tasks
-	// is the agent's entire report — see captionForSiblingWrite.
+	// is the agent's entire report; see captionForSiblingWrite.
 	if !launchIsWatchTask(launch) && meta.OutputFile == "" {
 		terminalMeta.NotificationSummary = notificationCaptionSummary(evt.Content)
 	}
@@ -466,7 +464,7 @@ func (r *Router) enrichExistingBackgroundCompletionFromNotification(
 				// card after first render, which the row contract forbids
 				// (frontend chat AGENTS.md §row shell stability). A caption
 				// that misses its one chance (the sibling's first write) is
-				// simply absent — the hide is existence-based either way,
+				// simply absent: the hide is existence-based either way,
 				// and for output_file tasks a caption is vetoed everywhere
 				// (see captionForSiblingWrite).
 				"",
@@ -585,9 +583,8 @@ func outputFileMetaPatch(path string) json.RawMessage {
 //   - an output_file on the notification: the file's content becomes
 //     the sibling's own payload, and for those tasks (async agents,
 //     Task subagents) the notification "summary" is the agent's ENTIRE
-//     final report — captioning it dumps the full report inline as a
-//     muted paragraph, duplicating the expandable payload
-//     (2026-08-22, "Test nested agent spawning"). The caption exists to
+//     final report; captioning it dumps the full report inline as a
+//     muted paragraph, duplicating the expandable payload. The caption exists to
 //     preserve text that would otherwise render nowhere; a payload-
 //     backed notification has a better home for it.
 func captionForSiblingWrite(existing *store.Item, launch store.Item, outputFile, summary string) string {
@@ -623,7 +620,7 @@ func notificationOutputState(raw string) (string, string) {
 // backgroundOutputPayload builds the payload for a task's `output_file`.
 //
 // An agent's file is its sidechain transcript, which completion never
-// reads or replays (docs/decisions.md, ruling 2026-09-23): the agent's
+// reads or replays (docs/decisions.md): the agent's
 // rows are the ones the live stream and the session mirror delivered, and
 // transcript_mirror_degraded is the only degraded outcome. The agent's
 // payload carries only the answer preview. Any other task's file (a
@@ -807,7 +804,7 @@ func isAllowedClaudeOutputPath(path string) bool {
 
 // allowedClaudeOutputRootsOnce memoises the resolved-roots list so we
 // don't re-stat the candidate paths on every notification. The roots
-// are stable for the process lifetime — `os.TempDir()` reads from the
+// are stable for the process lifetime: `os.TempDir()` reads from the
 // initial environment, `/tmp` doesn't move, and `~/.claude/projects/`
 // is resolved against `os.UserHomeDir()` once at first use. Tests that
 // need to bypass the memoised list can call
@@ -841,7 +838,7 @@ func allowedClaudeOutputRoots() []string {
 // both sides. A candidate that doesn't exist or isn't absolute after
 // resolution falls back to `filepath.Clean(candidate)` so the root
 // list stays stable even on machines where the directory hasn't been
-// created yet (a fresh user with no Claude subagents — the path will
+// created yet (a fresh user with no Claude subagents: the path will
 // exist by the time the first notification arrives).
 func computeAllowedClaudeOutputRoots() []string {
 	candidates := []string{
@@ -896,7 +893,7 @@ const backgroundTaskNotificationPlaceholderSummary = "Background task notificati
 // A persistent Monitor (claude-wire.md §E7) fires one
 // `system/task_notification` for every output event of the stream it
 // watches. All of them share one `task_id`, and Claude sees each as its
-// own message — so a task-only row id made every event overwrite the
+// own message, so a task-only row id made every event overwrite the
 // last and left exactly one row: the newest. Mixing the envelope's own
 // `uuid` in gives one row per event while keeping the id DETERMINISTIC,
 // which is the exactly-once mechanism: a reconnect replaying the same
@@ -906,7 +903,7 @@ const backgroundTaskNotificationPlaceholderSummary = "Background task notificati
 // these envelopes and has no per-notification id to offer) carries no
 // uuid; that falls back to the legacy task-only id, which is the
 // pre-existing upsert-in-place behavior. For an ordinary background
-// task — one notification, one task — both forms produce exactly one
+// task (one notification, one task) both forms produce exactly one
 // row, so nothing about that case changes.
 func nextTaskNotificationID(taskID, uuid string) string {
 	if uuid = strings.TrimSpace(uuid); uuid != "" {

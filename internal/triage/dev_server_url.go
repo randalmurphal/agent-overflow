@@ -17,7 +17,7 @@ import (
 //
 // This runs inside ExtractCommandOutputMeta, which already makes one full
 // pass over the same bytes (strings.Count for lineCount). The scan below
-// is a second single pass anchored on strings.Index(…, "://") — no regex,
+// is a second single pass anchored on strings.Index(…, "://"): no regex,
 // no allocation until a match is found, and it stops at the FIRST
 // qualifying URL, so the common case (a banner in the first few hundred
 // bytes) exits almost immediately. Non-matching output costs one

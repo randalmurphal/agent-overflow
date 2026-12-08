@@ -32,8 +32,8 @@ import (
 //      behaviour because the queue lives in the backend, not the
 //      attached UI.
 //
-// All state lives on Router (router.go). The methods here use r.mu —
-// the existing Router mutex — and never introduce a separate lock; the
+// All state lives on Router (router.go). The methods here use r.mu
+// (the existing Router mutex) and never introduce a separate lock; the
 // flush-queue maps share the same critical section as every other
 // per-thread correlation map so a CleanupThread sweep is consistent
 // across all of them.
@@ -46,15 +46,15 @@ import (
 // cleared. Triage neither writes nor reads that row.
 //
 // The FlushSettlement is the seam between the two. "Queued" is not
-// "durable", so an app-layer record that outlives the process — the durable
-// row itself, and any injector's bookkeeping — waits here for either a
+// "durable", so an app-layer record that outlives the process (the durable
+// row itself, and any injector's bookkeeping) waits here for either a
 // provider write or a successful recovery into the durable composer draft,
 // which are the only two moments a queued message is safely somewhere else.
 //
 // The Payload is opaque to triage: the app layer (app_flush_queue.go)
 // owns the wire shape (attachments, source-plan refs, revision
 // metadata) and decodes it when the dispatcher fires. Keeping the
-// payload opaque preserves the responsibility boundary — triage
+// payload opaque preserves the responsibility boundary: triage
 // classifies events and dispatches a batch; everything else stays in
 // the app layer where attachment / plan types already live.
 type QueuedFlushItem struct {
@@ -67,7 +67,7 @@ type QueuedFlushItem struct {
 	// having to deserialise Payload first.
 	Message string
 	// Payload is the app-layer opaque payload that the dispatcher
-	// decodes when firing — typically a JSON encoding of attachments,
+	// decodes when firing: typically a JSON encoding of attachments,
 	// source-plan refs, and revision metadata.
 	Payload json.RawMessage
 	// EnqueuedAt is the wall clock at register time. Diagnostic only:
@@ -75,8 +75,8 @@ type QueuedFlushItem struct {
 	EnqueuedAt int64
 	// StaleUserItemID names a quiet user_text row from a PREVIOUS
 	// dispatch of this message whose session-death cleanup failed
-	// (app-layer requeue, round-11 R11-1). The dispatcher must retry
-	// that cleanup before persisting a fresh row — dispatching over
+	// (app-layer requeue). The dispatcher must retry
+	// that cleanup before persisting a fresh row: dispatching over
 	// the stale row would show the message twice in the timeline. A
 	// joined row's cleanup is one item's, and a copy dropped as withdrawn
 	// retires the row it names. Empty for normal queue items.
@@ -217,7 +217,7 @@ func CombineFlushSettlements(left, right *FlushSettlement) *FlushSettlement {
 type FlushDispatcher func(threadID string, items []QueuedFlushItem)
 
 // SetFlushDispatcher wires the app-layer callback. Nil disables
-// dispatch — useful for tests that exercise registration-only paths
+// dispatch: useful for tests that exercise registration-only paths
 // or for the brief window between Router construction and app-layer
 // wiring at startup.
 func (r *Router) SetFlushDispatcher(fn FlushDispatcher) {
@@ -227,17 +227,17 @@ func (r *Router) SetFlushDispatcher(fn FlushDispatcher) {
 }
 
 // SetFlushUserTextConfirmedHook wires the app-layer callback that runs
-// after a flush-queued user_text row is confirmed — by its provider
+// after a flush-queued user_text row is confirmed: by its provider
 // echo (persisted deferred rows / stamped eager quiet rows) or by the
 // interrupt paths that anchor a row at its final position
 // (PromoteQuietFlushSends, EagerPersistDeferredFlushSends). Nil
 // disables the callback.
 //
 // CONTRACT: the hook runs outside r.mu but UNDER the thread's flush
-// anchor lock — the
+// anchor lock; the
 // in-lock invocation is load-bearing (the message anchor it records
 // must exist before the mutex releases, or an echo in the gap stamps
-// ids onto an anchor that isn't there yet; round-4 CT4-1) — and
+// ids onto an anchor that isn't there yet), and
 // often on the provider read loop. It must not call back into any
 // Router method (the anchor lock is not reentrant; DrainUnconfirmedFlushItems,
 // PromoteQuietFlushSends etc. would deadlock) and must not block
@@ -289,7 +289,7 @@ func (r *Router) FlushQueuedItems(threadID string) bool {
 // RegisterQueueItem appends a queued user message to the per-thread
 // flush queue. Returns the resolved EnqueuedAt timestamp so callers
 // can surface it on the wire (provider:queue_added). No-op when
-// threadID or item.ID is empty — both are required for provider echo
+// threadID or item.ID is empty: both are required for provider echo
 // correlation.
 //
 // EnqueuedAt is stamped from time.Now here when zero so callers don't
@@ -357,7 +357,7 @@ func (r *Router) FlushGenerationDropped(threadID string, generation uint64) bool
 // so a caller that owns the message (a cancelled agent request) can take it
 // back before the provider ever sees it.
 //
-// It refuses — false, nothing removed — once the message has left the queue,
+// It refuses (false, nothing removed) once the message has left the queue,
 // a batch claimed for dispatch included: the dispatcher holds that copy, and
 // drops it at its commit point once the message's durable row is gone. The
 // claim is checked on the never-deleted identity, the same place
@@ -394,7 +394,7 @@ func (r *Router) RemoveQueuedFlushItem(threadID, id string) (QueuedFlushItem, bo
 }
 
 // HasQueuedFlushItems reports whether the per-thread flush queue
-// contains at least one entry. Read-only — callers may use it as a
+// contains at least one entry. Read-only: callers may use it as a
 // short-circuit before the more expensive snapshot path.
 func (r *Router) HasQueuedFlushItems(threadID string) bool {
 	if threadID == "" {
@@ -408,7 +408,7 @@ func (r *Router) HasQueuedFlushItems(threadID string) bool {
 
 // QueuedFlushItemCount returns the number of pending queue entries
 // for threadID. Used by the App-level RegisterQueueItem RPC to
-// enforce a per-thread length cap before appending — bounded
+// enforce a per-thread length cap before appending: bounded
 // router-memory consumption is a security concern (DoS resistance)
 // and the cap lives at the App boundary, not in triage.
 func (r *Router) QueuedFlushItemCount(threadID string) int {
@@ -419,7 +419,7 @@ func (r *Router) QueuedFlushItemCount(threadID string) int {
 	defer r.mu.Unlock()
 	// claimedFlushItems keeps a batch mid-handoff (deleted from the
 	// queue, not yet recorded in-flight by the App dispatcher) visible
-	// to the revert predicate — see tryFlushQueue. It lives on the
+	// to the revert predicate: see tryFlushQueue. It lives on the
 	// never-deleted identity, so it stays visible even when the thread
 	// state was swept mid-handoff.
 	queued := 0
@@ -453,13 +453,11 @@ func (r *Router) DeferredPendingFlushItemCount(threadID string) int {
 // visible in EITHER the persisted rows or the deferred pending-send
 // registry. Both reads run under the thread's flush anchor lock, and
 // that is the whole point: a deferred flush row is in NEITHER source
-// while its echo is being consumed — handleUserText pops the registry
+// while its echo is being consumed; handleUserText pops the registry
 // entry and commits the row inside one anchored section
 // (handle_user_text.go), so an unanchored reader landing between the
 // pop and the commit re-issues that message's sequence, and the next
-// echo upserts its own text over the consumed message's row. Observed
-// live as the codex-steer e2e flake (second of three queued steers
-// vanishing, 2026-08-25). The App's dispatch path
+// echo upserts its own text over the consumed message's row. The App's dispatch path
 // (nextFlushUserItemID) is the one caller and the one allocator of
 // flush ids; it must not hold the anchor already.
 func (r *Router) NextFlushSequence(threadID string, turnIndex int) (int, error) {
@@ -553,14 +551,14 @@ func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
 }
 
 // tryFlushQueue drains the per-thread flush queue when it has items
-// and a dispatcher is wired. Idempotent across repeated calls — once
+// and a dispatcher is wired. Idempotent across repeated calls: once
 // the batch is consumed the queue is empty and subsequent calls
 // no-op until new items are registered.
 //
 // Returns true when the dispatcher was invoked; false otherwise (no
 // items, no dispatcher, empty threadID, a boundary of a retired session's
 // frame). The boolean is
-// informational — lifecycle handlers don't branch on it.
+// informational: lifecycle handlers don't branch on it.
 //
 // Dispatcher invocation happens AFTER r.mu is released so callbacks can call
 // back into the router without re-entrancy. The callback must return quickly;
@@ -570,7 +568,7 @@ func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
 //
 // Handoff visibility: the boundary-drain triggers (turn / tool /
 // background-task completion) run lock-free on this goroutine, without
-// App's flush handoff mutex — only the RegisterQueueItem trigger holds
+// App's flush handoff mutex, only the RegisterQueueItem trigger holds
 // that mutex against the App's pending-work count (pendingFlushWorkCount,
 // read by idle eviction and transfer reservation). A batch mid-handoff
 // must therefore stay visible to that count on its own: the
@@ -579,10 +577,9 @@ func (r *Router) QueuedFlushItems(threadID string) []QueuedFlushItem {
 // recorded the batch in-flight (enqueueFlushDispatch bumps its
 // inflight counter before returning). Folded into QueuedFlushItemCount
 // and QueuedFlushItems,
-// the batch reads as queued → claimed → in-flight, never invisible
-// (round-14 close-out, C14-1). The overlap is airtight only if the count
-// reads the triage counts BEFORE the App inflight count —
-// pendingFlushWorkCount does.
+// the batch reads as queued → claimed → in-flight, never invisible. The
+// overlap is airtight only if the count reads the triage counts BEFORE the
+// App inflight count: pendingFlushWorkCount does.
 func (r *Router) tryFlushQueue(threadID, sessionToken string) bool {
 	if threadID == "" {
 		return false
@@ -616,7 +613,7 @@ func (r *Router) tryFlushQueue(threadID, sessionToken string) bool {
 	st.queuedFlushItems = nil
 	// The claim lives on the never-deleted identity (see threadIdentity):
 	// the dispatcher below runs outside r.mu, so a session teardown can
-	// sweep threadState mid-handoff — the claim must survive that sweep or
+	// sweep threadState mid-handoff: the claim must survive that sweep or
 	// QueuedFlushItemCount lies to the revert predicate. identitiesMu is a
 	// leaf lock, so minting/reading the identity under r.mu is safe.
 	r.identity(threadID).claimedFlushItems = append(r.identity(threadID).claimedFlushItems, batch...)
@@ -643,7 +640,7 @@ func (r *Router) ReleaseFlushClaim(threadID string, items []QueuedFlushItem) {
 // releaseClaimedFlushItems drops this handoff's own entries and nothing
 // else. Two dispatches for one thread can overlap (a boundary drain and a
 // RegisterQueueItem trigger), and an earlier one that is still blocked
-// inside its dispatcher must keep its claim when a later one settles —
+// inside its dispatcher must keep its claim when a later one settles:
 // release by ID, never by count.
 func releaseClaimedFlushItems(claimed, released []QueuedFlushItem) []QueuedFlushItem {
 	if len(claimed) == 0 || len(released) == 0 {
@@ -699,7 +696,7 @@ func (r *Router) hasQueueBlockingWork(threadID string) (bool, error) {
 		return true, nil
 	}
 	// The watch-task-excluding variant: a running Monitor observes
-	// rather than works, and a persistent one runs until session end —
+	// rather than works, and a persistent one runs until session end;
 	// it must not starve a queued user send (claude-wire.md §E7).
 	active, err = r.store.HasQueueBlockingBackgroundToolCall(threadID)
 	if err != nil {
@@ -738,8 +735,8 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 	// claim (DeferredItem moved to QuietItem under r.mu) and its store
 	// write: the drain would restore the message to the draft and try to
 	// delete a row that doesn't exist yet, then the persist would commit
-	// AFTER teardown — the next session shows the message in both the
-	// draft and the timeline (round-4 review, CT4-2). Under the mutex an
+	// AFTER teardown; the next session shows the message in both the
+	// draft and the timeline. Under the mutex an
 	// in-flight transition fully commits (or unclaims) before the drain
 	// snapshots, so a returned QuietItem always reflects the store.
 	anchor := r.flushAnchor(threadID)
@@ -749,7 +746,7 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 	r.mu.Lock()
 	var drained []UnconfirmedFlushItem
 	// Read path: a session-death drain for a thread with no state must not
-	// mint one (thread_state.go — a read path that mints leaks an entry per
+	// mint one (thread_state.go; a read path that mints leaks an entry per
 	// idle thread queried).
 	drainState := r.threadStateIfPresent(threadID)
 	if drainState == nil {
@@ -774,9 +771,9 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 
 	// The registry owns which entries a death drain takes, and which of
 	// those the provider provably consumed: an echoConsumed entry is NOT
-	// restorable — a draft restore would re-send content the provider
-	// context already has, duplicating it on the next session (round-5,
-	// R5-3) — and is self-healed below instead.
+	// restorable; a draft restore would re-send content the provider
+	// context already has, duplicating it on the next session, and is
+	// self-healed below instead.
 	restorable, echoConsumed := r.takeUnconfirmedFlushSendsLocked(threadID)
 	for _, entry := range restorable {
 		drained = append(drained, unconfirmedFlushItemFromPending(entry))

@@ -35,7 +35,7 @@ const payloadKindToolCallInput = "tool_call_input"
 // A rule with empty KeepInput AND empty PromoteToPayload is a no-op and
 // behaves identically to "no rule". Top-level meta keys (`toolName`,
 // `task_id`, `is_background`, `assistant_message_id`,
-// ...) are never touched — only meta.input.
+// ...) are never touched, only meta.input.
 type ToolMetaRule struct {
 	KeepInput        []string
 	PromoteToPayload []string
@@ -48,7 +48,7 @@ type ToolMetaRule struct {
 //     (file_change, Bash, WebSearch, ...).
 //
 // Heavy-input tools (Edit/Write/MultiEdit/NotebookEdit) are the
-// primary target — their `old_string` / `new_string` / `content` /
+// primary target: their `old_string` / `new_string` / `content` /
 // `edits` / `new_source` fields can be megabytes individually and the
 // frontend never reads them off items.meta directly. Promotion keeps
 // items.meta a few KB while still preserving the original bytes for
@@ -300,14 +300,14 @@ func (r *Router) shapeToolItemMeta(item *store.Item, now int64) *store.Payload {
 //   - Re-discovered launch / completion merge / metaUpdateOnly path
 //     (item.InputPayloadID != ""): item.Meta is rewritten to the
 //     trimmed form so a re-merge of full input bytes can't re-bloat
-//     the row, but any freshly-extracted payload is dropped — the
+//     the row, but any freshly-extracted payload is dropped; the
 //     existing payload is canonical.
 //
 // Tool calls without a registry entry, with non-decodable meta, or
 // without a meta.input field are returned unchanged. A shaping error
 // leaves item.Meta at the last successfully trimmed form and returns no
 // payload; callers decide whether that is fatal (triage logs and keeps
-// going — see the shapeToolItemMeta wrapper).
+// going: see the shapeToolItemMeta wrapper).
 func ShapeToolItemMeta(item *store.Item, now int64) (*store.Payload, error) {
 	if item == nil {
 		return nil, nil
@@ -323,7 +323,7 @@ func ShapeToolItemMeta(item *store.Item, now int64) (*store.Payload, error) {
 	// Bound the completion-echo fields (tool_result / tool_use_result)
 	// and the Codex collab agentsStates messages before the per-tool
 	// input shaping: all apply to every tool, registry entry or not.
-	// The agentsStates trim mutates only this item's Meta copy —
+	// The agentsStates trim mutates only this item's Meta copy:
 	// triage's terminal-evidence readers (resolveSubagentsForWait,
 	// hasRunningChild) decode evt.Meta, which persist shaping never
 	// touches. See internal/itemmeta.

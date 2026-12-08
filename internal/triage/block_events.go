@@ -67,7 +67,7 @@ func (r *Router) handleContentBlockStop(evt provider.ProviderEvent) error {
 // blockStopMeta is the content_block_stop envelope's routing fields.
 type blockStopMeta struct {
 	// BlockType is the wire's own `blockType`, empty on Claude (which omits
-	// it) — blockTypeForStop then falls back to the active-block maps.
+	// it): blockTypeForStop then falls back to the active-block maps.
 	BlockType string `json:"blockType"`
 	// Delivery is Codex's `delivery` marker; see blockDeliveryMeta.
 	Delivery string `json:"delivery"`

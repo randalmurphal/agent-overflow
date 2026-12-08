@@ -9,8 +9,8 @@ import (
 // Arbitration for an open question two screens can both answer.
 //
 // One backend now serves several clients, and each of them renders the same
-// approval prompt and the same structured-input form. Two people — or one
-// person on a laptop and a phone — can answer within the same second. Only one
+// approval prompt and the same structured-input form. Two people (or one
+// person on a laptop and a phone) can answer within the same second. Only one
 // answer may reach the provider; the other must be told it arrived second, not
 // handed a failure for a question that is no longer open.
 //
@@ -24,7 +24,7 @@ import (
 // answered or ended is refused even after the provider asked again under the
 // same request id.
 //
-// It refuses only on POSITIVE evidence — an answer this router forwarded. A
+// It refuses only on POSITIVE evidence: an answer this router forwarded. A
 // request it has no record of is passed through rather than refused: the
 // router's pending map is not the only authority on what is answerable (the
 // Codex session keeps its own request table and answers an untracked id with

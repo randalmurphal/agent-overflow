@@ -1,4 +1,4 @@
-// Package triage — handler for transient-retry envelopes from both
+// Package triage: handler for transient-retry envelopes from both
 // providers. Renders as an inline timeline row (kind `api_retry`) that
 // updates in place across re-attempts and flips to completed on the
 // next forward-progress event for the thread. Hides the first three
@@ -6,7 +6,7 @@
 // most retries succeed silently, so the noise is wasted on the user.
 //
 // There is no resolution-counterpart wire event from either Claude or
-// Codex — we don't wait for one. The row is a historical record of
+// Codex: we don't wait for one. The row is a historical record of
 // the retry attempt itself, not a banner needing later clearing.
 
 package triage
@@ -24,7 +24,7 @@ import (
 
 // apiRetryHideAttemptsBelow is the visibility threshold. Mirrors
 // Claude Code's `SystemAPIErrorMessage.tsx:27,38-40` `hidden =
-// retryAttempt < 4` — most retries succeed within three attempts and
+// retryAttempt < 4`: most retries succeed within three attempts and
 // surfacing them as a sticky row pollutes the chat with noise the
 // user can't act on. When unknown (Codex doesn't always emit a
 // structured count), we treat the retry as visible: a one-off
@@ -33,7 +33,7 @@ import (
 const apiRetryHideAttemptsBelow = 4
 
 // retryEventMeta is the typed view of an EventAPIRetry's Meta. Both
-// providers normalize their wire shapes to this form upstream — see
+// providers normalize their wire shapes to this form upstream: see
 // claude/parse_system.go:buildClaudeAPIRetryMeta and codex/protocol.go
 // for the producers. Missing fields stay zero so the handler can fall
 // back to a generic "Retrying..." label without inventing detail.
@@ -51,7 +51,7 @@ type retryEventMeta struct {
 func (r *Router) handleAPIRetry(evt provider.ProviderEvent) error {
 	meta := decodeRetryEventMeta(evt.Meta)
 
-	// Visibility gate — drop attempts below the threshold.
+	// Visibility gate: drop attempts below the threshold.
 	if meta.Attempt > 0 && meta.Attempt < apiRetryHideAttemptsBelow {
 		return nil
 	}
@@ -60,7 +60,7 @@ func (r *Router) handleAPIRetry(evt provider.ProviderEvent) error {
 	if err != nil {
 		// Without a turn index we can't allocate a deterministic id;
 		// drop rather than fabricate. Retries before the first turn
-		// is open are an unsupported wire ordering — log via the
+		// is open are an unsupported wire ordering: log via the
 		// existing turn-index error path elsewhere.
 		return nil
 	}
@@ -89,7 +89,7 @@ func (r *Router) handleAPIRetry(evt provider.ProviderEvent) error {
 	}
 
 	if existing, found, err := r.store.GetThreadItem(evt.ThreadID, item.ID); err == nil && found {
-		// Re-attempt — preserve item_index/payload but refresh the
+		// Re-attempt: preserve item_index/payload but refresh the
 		// summary, meta and updatedAt. Once the row has flipped to
 		// completed (via maybeMarkAPIRetryCompleted), keep it
 		// completed; an out-of-order retry observation late in the
@@ -149,7 +149,7 @@ func (r *Router) hasOpenAPIRetryRow(threadID string) bool {
 }
 
 // isAPIRetryForwardProgress reports whether an event kind counts as
-// forward-progress for an open api_retry row — i.e. the wire proved
+// forward-progress for an open api_retry row, i.e. the wire proved
 // the provider's next API call succeeded enough to keep going. Most
 // content-bearing events qualify; EventAPIRetry itself, EventError,
 // and pure status/lifecycle signals do not (a retry that opens then
@@ -175,7 +175,7 @@ func isAPIRetryForwardProgress(kind provider.EventKind) bool {
 // maybeMarkAPIRetryCompleted flips an open `api_retry` row to
 // completed when a forward-progress event arrives for the thread. The
 // row stays in the timeline as a historical "we paused, then kept
-// going" marker — the row's status discriminator is what the frontend
+// going" marker; the row's status discriminator is what the frontend
 // uses to switch from a pulsing indicator to a static row. Idempotent:
 // no row, already-completed row, or no open turn all return cleanly.
 //
@@ -190,7 +190,7 @@ func isAPIRetryForwardProgress(kind provider.EventKind) bool {
 // Forward-progress callers: stream text/thinking, tool start/complete,
 // turn complete. EventAPIRetry itself is NOT a forward-progress event
 // (it would close the row it just opened); EventError is also not
-// forward progress (the error closes the turn — the api_retry row
+// forward progress (the error closes the turn: the api_retry row
 // stays as-is, the turn's overall outcome is captured separately).
 func (r *Router) maybeMarkAPIRetryCompleted(threadID string) {
 	if !r.hasOpenAPIRetryRow(threadID) {
@@ -203,7 +203,7 @@ func (r *Router) maybeMarkAPIRetryCompleted(threadID string) {
 	itemID := apiRetryItemID(turnIndex)
 	existing, found, err := r.store.GetThreadItem(threadID, itemID)
 	if err != nil || !found {
-		// Stale flag — clear so the next streaming event short-circuits.
+		// Stale flag: clear so the next streaming event short-circuits.
 		r.clearOpenAPIRetryRow(threadID)
 		return
 	}

@@ -22,7 +22,7 @@ import (
 // writeClaudeSessionSlice).
 //
 // The evidence is in claude_merge_digest.go: the survivor's echo carries the
-// concatenated blocks of every member. On that evidence — and only on it —
+// concatenated blocks of every member. On that evidence (and only on it)
 // this file rebuilds the survivor as the join and deletes the merged-away
 // rows, so one AO message is one transcript entry again.
 //
@@ -56,7 +56,7 @@ type mergedFlushRow struct {
 // Runs under the thread's flush anchor lock (handleUserText's echo pop holds
 // it) and AFTER the survivor's own confirmation committed, so the row this
 // rewrites is the one the echo already stamped with the transcript uuid and
-// parent — the correlation keys the rewrite preserves
+// parent: the correlation keys the rewrite preserves
 // (usermessage.MergeJoinedMeta) and the anchor a later revert slices at.
 //
 // Nothing is consumed or mutated until the single store write succeeds, so any
@@ -160,7 +160,7 @@ func (r *Router) foldMergedFlushRows(threadID, sessionToken string, survivor *pe
 // entry whose own echo had not arrived yet.
 //
 // Consuming a still-pending entry is not optional. The message is provably in
-// provider context — the survivor's echo carried its blocks — so leaving the
+// provider context (the survivor's echo carried its blocks) so leaving the
 // entry would let the late echo pop it and stamp a row this fold absorbed; and
 // dropping the entry without marking its uuid seen would route that echo to
 // the injected-context branch. Both are done together here. The consumption is
@@ -272,7 +272,7 @@ func (r *Router) endFoldEmptiedTurn(threadID string, turnIndex int, now int64) {
 // is the normal answer: its own merged-away echo arrives before the survivor's
 // (the CLI emits them at drain time, ahead of the batch's lifecycle frames), so
 // by now it is persisted and stamped. A member whose row was still deferred
-// falls back to the copy its pending entry retains — read here, consumed only
+// falls back to the copy its pending entry retains: read here, consumed only
 // once the fold has committed.
 func (r *Router) resolveMergedFlushRow(threadID, aoItemID string) (mergedFlushRow, bool, error) {
 	row, found, err := r.store.GetThreadItem(threadID, aoItemID)

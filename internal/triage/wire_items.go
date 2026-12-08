@@ -245,14 +245,12 @@ func patchFromPartial(u store.ItemPartialUpdate) ItemPatchFields {
 //
 // Every thread takes the debounced refresh, including one with no live
 // state (a write from an app method, or a host-synthesized settle after
-// teardown). Such a thread used to run its refresh here, synchronously,
-// so that no deferred refresh could race its next write. That refresh is
-// the decorated page read of every anchor the write stamped, and on the
-// provider event path it cost a descendant walk per write (about 180 ms
-// on a thread with a large agent). A deferred refresh reads after the
-// writes that armed it, and a write that lands while one is running
-// arms the next, so the thread converges on its stored rows the same way
-// a live thread does.
+// teardown). The refresh is the decorated page read of every anchor the
+// write stamped, a descendant walk too costly to run per write on the
+// provider event path. A deferred refresh reads after the writes that
+// armed it, and a write that lands while one is running arms the next,
+// so the thread converges on its stored rows the same way a live thread
+// does.
 func (r *Router) noteWireItemEmitted(threadID, itemID string, rev int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

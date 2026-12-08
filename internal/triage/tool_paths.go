@@ -6,7 +6,7 @@
 // internal/provider/{claude,codex}/CLAUDE.md.
 //
 // On the "Do NOT reach back into provider-specific types" rule in
-// internal/triage/CLAUDE.md: the rule is upheld here in spirit — no
+// internal/triage/CLAUDE.md: the rule is upheld here in spirit; no
 // provider-specific Go types are imported; these helpers inspect item
 // types and paths only.
 
@@ -19,7 +19,7 @@ import (
 
 // claudeFilePathTools is the subset of Claude SDK tools whose `input.file_path`
 // is the workspace path written by the tool. ExitPlanMode and Bash are
-// intentionally absent — the former never writes a file, the latter
+// intentionally absent: the former never writes a file, the latter
 // doesn't carry a structured path.
 var claudeFilePathTools = map[string]struct{}{
 	"Edit":         {},
@@ -29,15 +29,15 @@ var claudeFilePathTools = map[string]struct{}{
 }
 
 // IsClaudeFilePathTool reports whether the given item type is one of
-// Claude's file-edit tools (Edit / Write / MultiEdit / NotebookEdit)
-// — the set that drives file_change tool_result dispatch.
+// Claude's file-edit tools (Edit / Write / MultiEdit / NotebookEdit):
+// the set that drives file_change tool_result dispatch.
 func IsClaudeFilePathTool(itemType string) bool {
 	_, ok := claudeFilePathTools[itemType]
 	return ok
 }
 
 func isCodexFileChangeItem(itemType string) bool {
-	// Codex emits both `fileChange` (v2) and `file_change` (legacy) — handle
+	// Codex emits both `fileChange` (v2) and `file_change` (legacy): handle
 	// both so a wire-format change in upstream doesn't silently drop dispatch.
 	return itemType == "fileChange" || itemType == "file_change"
 }
@@ -58,7 +58,7 @@ func IsFileChangeItemType(itemType string) bool {
 // by the file_change tool_result extractors. Returns:
 //   - the workspace-relative form when the path is inside the
 //     workspace (e.g. `src/app.ts` rather than the full absolute)
-//   - the cleaned absolute path when it's outside the workspace —
+//   - the cleaned absolute path when it's outside the workspace:
 //     this lets diffs against test files (e.g. `/tmp/scratch.txt`)
 //     still render with their actual location instead of being
 //     silently dropped
@@ -75,7 +75,7 @@ func normalizeDisplayPath(path, workspace string) string {
 	if path == "" {
 		return ""
 	}
-	// Same control-byte rejection as the strict variant — NUL would
+	// Same control-byte rejection as the strict variant: NUL would
 	// fragment paths in shell-adjacent tooling, other low control
 	// bytes are functionally never legitimate filenames.
 	for i := 0; i < len(path); i++ {
@@ -111,7 +111,7 @@ func normalizeWorkspaceRelativePath(path, workspace string) string {
 	}
 	// Reject control bytes (NUL through 0x1F). os/exec rejects argv with
 	// embedded NULs, JSON round-trips them as NUL, and ls-tree's -z
-	// output is NUL-delimited — a smuggled NUL would silently fragment a
+	// output is NUL-delimited: a smuggled NUL would silently fragment a
 	// path. Other control bytes are functionally never legitimate
 	// filenames and would bork shell-adjacent tooling that touches the
 	// path later (status displays, log lines).

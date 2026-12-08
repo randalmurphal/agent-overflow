@@ -11,8 +11,8 @@ import (
 
 // handleSessionWakeup records (or clears) the thread's pending harness
 // wakeup. The Claude harness holds a ScheduleWakeup timer purely
-// in-process — no task lifecycle, no wire traffic until it fires and the
-// stored prompt arrives as a fresh user turn — so this per-thread fire
+// in-process (no task lifecycle, no wire traffic until it fires and the
+// stored prompt arrives as a fresh user turn) so this per-thread fire
 // time and the armed-job list (handleScheduledJobs) are the only state
 // anywhere that says "this idle-looking session is scheduled to resume
 // itself." The idle-session reaper consults
@@ -20,7 +20,7 @@ import (
 // silently kill the timer.
 //
 // Call-sequence coverage (not just value coverage): a schedule replaces
-// any prior pending fire time (the harness keeps one wakeup per loop —
+// any prior pending fire time (the harness keeps one wakeup per loop;
 // re-scheduling supersedes), a `{stop:true}` ack arrives as
 // ScheduledForUnixMs <= 0 and deletes the entry, and the entry ends with
 // its CLI process on every path (ClearProcessSchedule). Entries for

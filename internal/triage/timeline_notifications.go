@@ -18,7 +18,7 @@ type timelineNotificationMeta struct {
 
 // handleTodoUpdate routes EventTodoUpdate (Claude TodoWrite reroute,
 // Codex turn/plan/updated) to the frontend and to the thread's own
-// `live_todo` column, without persisting a timeline notification row —
+// `live_todo` column, without persisting a timeline notification row:
 // a todo list is state about the conversation, not an entry in it. SQLite
 // IS its source of truth (migration v65): the list outlives the provider
 // session that reported it and the app process that received it, which is
@@ -39,32 +39,32 @@ func (r *Router) handleTodoUpdate(evt provider.ProviderEvent) error {
 // projectTodoSnapshot is the shared write-path for all producers of the
 // activity-rail todo list (Codex update_plan, legacy Claude TodoWrite,
 // new Claude Task* family). Empty steps clears the stored list AND emits an
-// empty provider:todo_update so a live pane drops it — but only when
+// empty provider:todo_update so a live pane drops it, but only when
 // something was actually stored. A pane holds the last non-empty list in
 // process memory and only re-reads the backend copy on refresh, so
 // "absence" alone leaves a cleared list frozen on screen until reload
-// (the 2026-06-14 Task* delete-to-empty incident: deletes arrive one at a
-// time and the final one empties the map). Gating the emit on a stored list
+// (Task* deletes arrive one at a time and the final one empties the
+// map). Gating the emit on a stored list
 // keeps a malformed/empty wire payload from spawning a no-op clear when
 // nothing was showing. Callers do NOT re-dispatch a synthetic
 // EventTodoUpdate through Handle; that would re-fire the stopped-thread
 // check, api-retry forward-progress check, and the test-only eventHook.
 //
 // The store write happens BEFORE the emit so a refresh racing the push can
-// never read a list older than the frame it just saw — except when the write
+// never read a list older than the frame it just saw, except when the write
 // itself failed, in which case the pane briefly shows a list a refresh would
 // roll back; the error is returned so the caller reports it. A failed SET
 // still emits because the live pane is the thing the user is looking at, and
 // stalling it on a persistence failure trades a visible feature for an
 // invisible one. A failed CLEAR emits too: the gate's question is really "is
 // a pane showing something", the store's "was anything stored" is only a
-// proxy for it, and a call that failed answered nothing — dropping the
+// proxy for it, and a call that failed answered nothing; dropping the
 // pane's list is the recoverable guess (a refresh restores whatever the
 // column really holds), while staying silent over a stored list would leave
 // the pane showing it until a refresh. Store failures leave exactly one
 // residue each way, both bounded by the next refresh or report: a failed SET
 // can leave a pane showing a list over an empty column (and a later
-// trivially-successful clear of that empty column stays silent — the
+// trivially-successful clear of that empty column stays silent; the
 // refresh, not the gate, is what heals that pane), and a failed CLEAR
 // leaves the column holding a list the provider deleted, which refreshes
 // re-serve until the next report overwrites it. Neither residue is silent:
@@ -101,7 +101,7 @@ func (r *Router) projectTodoSnapshot(threadID string, steps []TodoStep, updatedA
 }
 
 // storeLiveTodo converts the wire step shape into the persisted one. The
-// fields map 1:1 — the two types exist separately only because the wire shape
+// fields map 1:1: the two types exist separately only because the wire shape
 // is triage's and the column shape is the store's.
 func storeLiveTodo(steps []TodoStep, updatedAt int64) store.ThreadLiveTodo {
 	stored := store.ThreadLiveTodo{
@@ -258,7 +258,7 @@ func (r *Router) persistTimelineNotificationWithID(evt provider.ProviderEvent, i
 
 // timelineNotificationTurnIndex is the turn a system-row (notification,
 // command result, session death) belongs to: the thread's current turn,
-// or the LAUNCH's turn for a row scoped to a subagent (invariant 10 —
+// or the LAUNCH's turn for a row scoped to a subagent (invariant 10;
 // the two differ once a detached agent's transcript is replayed after
 // the main turn moved on). 0 when no turn can be resolved, matching every
 // other timeline-notification writer.
@@ -560,7 +560,7 @@ func addModelFallbackNotificationMeta(meta map[string]any, raw json.RawMessage) 
 // (reason / exitCode / signal) onto the notification's meta so the
 // frontend's SessionDiedNotification component can render the exit
 // detail without a second decode hop. The wire shape comes from
-// provider.MarshalProcessExitMeta — keep the JSON tags aligned.
+// provider.MarshalProcessExitMeta: keep the JSON tags aligned.
 func addSessionDiedNotificationMeta(meta map[string]any, raw json.RawMessage) {
 	if len(raw) == 0 {
 		return

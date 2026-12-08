@@ -74,7 +74,7 @@ type codexItemMeta struct {
 
 // decodeCodexItemMeta pulls the projector-relevant fields out of a
 // wire-enriched Meta blob. Malformed JSON returns the zero value rather
-// than bubbling the error — the projector's behaviour on an empty meta
+// than bubbling the error: the projector's behaviour on an empty meta
 // is "no wire-typed signal, skip", which is the correct fallback for a
 // garbled envelope. Upstream validation (`enrichItemMeta` in the Codex
 // parser) already produces well-formed JSON; a decode failure here
@@ -123,7 +123,7 @@ func decodeCodexItemMeta(raw json.RawMessage) codexItemMeta {
 // "running" | "interrupted" | "completed" | "errored" | "shutdown" |
 // "notFound"). Running or pendingInit count as non-terminal; anything
 // else is terminal. The value may be either a bare string ("running") or
-// an object ({status: "running"}) — Codex ships both shapes depending on
+// an object ({status: "running"}); Codex ships both shapes depending on
 // wire version.
 func hasRunningChild(states map[string]json.RawMessage) bool {
 	for _, raw := range states {
@@ -138,7 +138,7 @@ func hasRunningChild(states map[string]json.RawMessage) bool {
 
 // extractAgentStatus pulls the status string from an agentsStates entry.
 // Accepts both bare-string ("running") and object ({status: "running"})
-// shapes — older wire sends strings, v2 sends nested objects.
+// shapes; older wire sends strings, v2 sends nested objects.
 func extractAgentStatus(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -220,7 +220,7 @@ type codexSubagentSignalMeta struct {
 
 // isCodexMailboxProgressDelivery reports whether this delivery is a `MESSAGE`
 // progress note rather than the child's `FINAL_ANSWER`. Wire-typed on the
-// envelope header only (invariant 25) — never inferred from what followed.
+// envelope header only (invariant 25), never inferred from what followed.
 func (m codexSubagentSignalMeta) isCodexMailboxProgressDelivery() bool {
 	return m.MailboxDelivery && strings.TrimSpace(m.MessageType) == "MESSAGE"
 }
