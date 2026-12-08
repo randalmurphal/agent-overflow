@@ -91,7 +91,13 @@ func TestRelPathspecAllowsDeletedFilesInsideOnly(t *testing.T) {
 	outside := t.TempDir()
 	dir := t.TempDir()
 	writeFile(t, dir, "src/a.go", "package a")
+	if err := os.Symlink("a.go", filepath.Join(dir, "src", "link.go")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, filepath.Join(dir, "leakdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt")); err != nil {
 		t.Fatal(err)
 	}
 	root := openRoot(t, dir)
@@ -99,6 +105,7 @@ func TestRelPathspecAllowsDeletedFilesInsideOnly(t *testing.T) {
 		"src/deleted.go":          "src/deleted.go",
 		"gone/dir/file.go":        "gone/dir/file.go",
 		"src":                     "src",
+		"src/link.go":             "src/link.go",
 		".":                       ".",
 		filepath.Join(dir, "src"): "src",
 	} {
@@ -107,7 +114,7 @@ func TestRelPathspecAllowsDeletedFilesInsideOnly(t *testing.T) {
 			t.Errorf("RelPathspec(%q) = %q, %v; want %q", arg, rel, err, want)
 		}
 	}
-	for _, arg := range []string{"", "..", "../x", "gone/../../x", "leakdir/new.go", "leakdir", filepath.Join(outside, "x"), "/"} {
+	for _, arg := range []string{"", "..", "../x", "gone/../../x", "leak.txt", "leakdir/new.go", "leakdir", filepath.Join(outside, "x"), "/"} {
 		if _, err := root.RelPathspec(arg); err == nil {
 			t.Errorf("RelPathspec(%q) succeeded", arg)
 		}

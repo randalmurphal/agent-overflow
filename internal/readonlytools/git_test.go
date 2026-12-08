@@ -344,6 +344,19 @@ func TestGitReadStaysInsideTheWorkspace(t *testing.T) {
 			t.Errorf("show %q: %v", args, err)
 		}
 	}
+	// An in-workspace tracked symlink after -- keeps its own pathspec rather
+	// than being rewritten to its target, while escaping symlinks stay refused.
+	if err := os.Symlink("main.go", filepath.Join(dir, "alias.go")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "alias.go")
+	git(t, dir, "commit", "-q", "-m", "add symlink")
+	if out := mustCall(t, toolEnv{}, root, "git_read", map[string]any{"command": "ls-files", "args": []string{"--", "alias.go"}}); out != "git ls-files: 1 line\nalias.go" {
+		t.Errorf("ls-files -- alias.go = %q, want alias.go", out)
+	}
+	if _, err := callTool(t, toolEnv{}, root, "git_read", map[string]any{"command": "ls-files", "args": []string{"--", "leak.txt"}}); err == nil {
+		t.Error("ls-files -- leak.txt allowed an escaping symlink")
+	}
 }
 
 // A repository configured to show signatures (log.showSignature) still

@@ -83,9 +83,11 @@ func (r Root) Rel(arg string) (RelPath, error) {
 }
 
 // RelPathspec checks a git pathspec, which may name a file that no longer
-// exists (a deleted file's history). The deepest existing ancestor is
-// resolved through its symlinks and must stay inside the root, as must the
-// lexical remainder.
+// exists (a deleted file's history) or an in-workspace symlink tracked by git.
+// The deepest existing ancestor is resolved through its symlinks and must stay
+// inside the root, as must the lexical remainder. When arg itself names an
+// existing in-workspace symlink, its own workspace-relative path is returned so
+// git inspects the symlink entry rather than its target.
 func (r Root) RelPathspec(arg string) (RelPath, error) {
 	if strings.TrimSpace(arg) == "" {
 		return RelPath{}, errorsx.Public(codeInvalid, "A path after -- must not be empty.", nil)
@@ -96,8 +98,11 @@ func (r Root) RelPathspec(arg string) (RelPath, error) {
 	}
 	target = filepath.Clean(target)
 	existing, rest := target, ""
+	var existingInfo os.FileInfo
 	for {
-		if _, err := os.Lstat(existing); err == nil {
+		info, err := os.Lstat(existing)
+		if err == nil {
+			existingInfo = info
 			break
 		}
 		parent := filepath.Dir(existing)
@@ -114,6 +119,17 @@ func (r Root) RelPathspec(arg string) (RelPath, error) {
 	rel, ok := r.contains(filepath.Join(resolved, rest))
 	if !ok {
 		return RelPath{}, errOutside
+	}
+	if rest == "" && existingInfo.Mode()&os.ModeSymlink != 0 {
+		parentResolved, err := filepath.EvalSymlinks(filepath.Dir(existing))
+		if err != nil {
+			return RelPath{}, errorsx.Public(codeInvalid, "That path cannot be read.", err)
+		}
+		linkRel, ok := r.contains(filepath.Join(parentResolved, filepath.Base(existing)))
+		if !ok {
+			return RelPath{}, errOutside
+		}
+		return RelPath{slash: linkRel}, nil
 	}
 	return RelPath{slash: rel}, nil
 }
