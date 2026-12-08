@@ -857,10 +857,10 @@ func TestSubagentProviderItemCompletionUsesSpawnTurnIndex(t *testing.T) {
 }
 
 // TestTextBlockStartStreamsFirstChunkAsDelta pins the streaming-animation
-// contract for the first chunk of an assistant_text block. The first chunk
-// used to be baked into the creation upsert's Summary, so the frontend
-// per-item smoother seeded it as already-revealed and it snapped in as one
-// block with no animation: most visible when the first chunk is large (a
+// contract for the first chunk of an assistant_text block. A first chunk
+// baked into the creation upsert's Summary would be seeded by the frontend
+// per-item smoother as already-revealed and snap in as one block with no
+// animation: most visible when the first chunk is large (a
 // whole assistant-message text block emitted by parse_assistant, or the
 // opening burst after a thinking block). Row creation must carry an EMPTY
 // summary and ALL content must arrive as deltas so every chunk animates;

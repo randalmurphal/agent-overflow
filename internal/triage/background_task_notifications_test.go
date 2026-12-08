@@ -191,25 +191,12 @@ func TestBackgroundTaskNotification_WithoutLaunchOrStashDoesNotCreateRow(t *test
 	}
 }
 
-// TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling
-// pins the case-1 regression from the screenshot scenario: a
-// background subagent (local_agent) completes WHILE a concurrent
-// foreground tool_result is in flight. Claude's CLI delivers the
-// completion through `system/task_updated{completed}` (which the
-// router stashes) and then the synthetic `<task-notification>` XML
-// echo on a `user{isReplay:true}` envelope (parser-side fix at
-// parse_user_replay.go promotes this to EventBackgroundTaskNotification).
-// The structured `system/task_notification` envelope is NEVER emitted
-// for this scenario. The handler MUST drain the stash and write the
-// `tool_completion` sibling so the launch row gets its "-> done"
-// companion in the UI. Without this drain the launch stays running
-// forever (the original bug).
 // The workspace-change lock gates irreversible actions (remove worktree,
 // re-point a thread's checkout) on "is anything running in this
 // directory". It reads WILDCARD channels only, because the sibling
 // thread whose task it is blocking on is one this client may never have
-// mounted, and provider:item_event, which the lock used to poll on, is
-// now narrowed to the threads a client watches. So every Claude
+// mounted, and provider:item_event reaches only the threads a client
+// watches. So every Claude
 // transition that changes CountLiveRunningBackgroundToolCalls has to
 // nudge on provider:background_tasks_changed. This walks the two live
 // ones in order; the boot-time third is
@@ -278,6 +265,17 @@ func TestBackgroundTaskTransitionsNudgeBackgroundTasksChanged(t *testing.T) {
 	}
 }
 
+// TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling:
+// a background subagent (local_agent) completes WHILE a concurrent
+// foreground tool_result is in flight. Claude's CLI delivers the
+// completion through `system/task_updated{completed}` (which the router
+// stashes) and then the synthetic `<task-notification>` XML echo on a
+// `user{isReplay:true}` envelope, which parse_user_replay.go promotes to
+// EventBackgroundTaskNotification. The structured
+// `system/task_notification` envelope is NEVER emitted for this
+// scenario. The handler MUST drain the stash and write the
+// `tool_completion` sibling so the launch row gets its "-> done"
+// companion; without the drain the launch stays running forever.
 func TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -375,7 +373,7 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling
 
 	dones := findItemsByKind(t, st, "t1", itemKindBackgroundDone)
 	if len(dones) != 1 {
-		t.Fatalf("expected 1 tool_completion sibling, got %d (the case-1 bug)", len(dones))
+		t.Fatalf("expected 1 tool_completion sibling, got %d", len(dones))
 	}
 	done := dones[0]
 	if done.ID != ToolCompletionID("bg-subagent") {
@@ -605,8 +603,8 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationIsIdempotent(
 	}
 }
 
-// TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow
-// pins Fix B: Claude's CLI emits `system/task_notification` for EVERY
+// TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow:
+// Claude's CLI emits `system/task_notification` for EVERY
 // Bash/Task lifecycle, including foreground inline calls (not just
 // run_in_background:true). The launch's own status flip is the
 // user-visible completion signal; an additional notification row
@@ -677,7 +675,7 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 		}
 	})
 
-	// The Fix B early-return preserves the defensive stash drain for the
+	// The foreground early-return preserves the defensive stash drain for the
 	// foreground path. Foreground tools don't stash today (only
 	// task_updated{completed,failed} for backgrounded launches stages a
 	// row), but if a future change ever stages one for a foreground
@@ -747,8 +745,8 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 		if len(notifications) != 0 {
 			t.Fatalf("foreground notification must NOT write a notification row even with stash drain, got %d", len(notifications))
 		}
-		// Fix C: this exact drain path (foreground launch + a drained
-		// task_updated stash) is bug 2's reproduction; see
+		// This drain path (foreground launch + a drained task_updated
+		// stash) is the inline-launch sibling case; see
 		// TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow for
 		// the full production-shaped scenario. Assert it here too since
 		// this subtest already exercises the same drain call.
@@ -758,7 +756,7 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 	})
 }
 
-// TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow pins Fix C:
+// TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow:
 // Claude emits the FULL task lifecycle (task_started/task_updated/
 // task_notification) for `local_agent` (Task/Agent) launches regardless
 // of whether they ran inline (awaited) or backgrounded: task_started
@@ -770,9 +768,8 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 // produce a redundant "-> done" tool_completion sibling row. Without
 // the `!launch.IsBackground` gate in writeBackgroundCompletionSibling,
 // drainTaskNotificationStash still finds the task_updated stash and
-// writes the sibling anyway (the case-2 bug: six inline launches in
-// production each grew a spurious `status_source:"task_notification"`
-// sibling). FAILS pre-Fix-C.
+// writes the sibling anyway, a spurious
+// `status_source:"task_notification"` row on every inline launch.
 func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -883,7 +880,7 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 	if _, found, err := st.GetThreadItem("t1", siblingID); err != nil {
 		t.Fatalf("sibling lookup %s: %v", siblingID, err)
 	} else if found {
-		t.Fatalf("Fix C regression: inline launch %q got a redundant tool_completion sibling row %q", launch.ID, siblingID)
+		t.Fatalf("inline launch %q got a redundant tool_completion sibling row %q", launch.ID, siblingID)
 	}
 	if dones := findItemsByKind(t, st, "t1", itemKindBackgroundDone); len(dones) != 0 {
 		t.Fatalf("expected 0 tool_completion sibling rows for an inline launch, got %d: %+v", len(dones), dones)
@@ -905,14 +902,14 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 }
 
 // TestBackgroundTaskNotification_InlineAgentKilledTerminalSkipsSibling
-// pins Fix C on the OTHER route into writeBackgroundCompletionSibling:
+// pins the inline-launch gate on the OTHER route into
+// writeBackgroundCompletionSibling:
 // `task_updated{status:"killed"}` bypasses the stash entirely and goes
 // through observeBackgroundTaskTerminal directly (the user-stop
 // carve-out in handleBackgroundTaskTerminal), so the sibling write is
 // attempted immediately: no notification drain involved. An INLINE
 // launch that already completed via its own tool_result must not grow
-// a sibling from that direct path either. FAILS pre-Fix-C (the direct
-// observe path wrote a killed sibling for the completed inline launch).
+// a killed sibling from that direct path either.
 func TestBackgroundTaskNotification_InlineAgentKilledTerminalSkipsSibling(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -991,14 +988,13 @@ func TestBackgroundTaskNotification_InlineAgentKilledTerminalSkipsSibling(t *tes
 }
 
 // TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling is
-// the regression pin for the backgrounded flow alongside Fix C's new
-// gate: an async `local_agent` launch (Shape 2 in claude-wire.md;
+// pins the backgrounded flow alongside the inline-launch gate: an async
+// `local_agent` launch (Shape 2 in claude-wire.md;
 // the tool_use input carries NO run_in_background, so is_background is
 // only known once the "Async agent launched successfully." ack's
-// EventToolComplete arrives, per Fix B's toolResultAsyncLaunch) must
-// still get its tool_completion sibling once the task lifecycle
-// drains. Passes both before and after Fix C: pins that the new
-// `!launch.IsBackground` gate does not regress the real backgrounded
+// EventToolComplete arrives, per toolResultAsyncLaunch) must still get
+// its tool_completion sibling once the task lifecycle drains: the
+// `!launch.IsBackground` gate must not suppress the real backgrounded
 // path.
 func TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -1291,14 +1287,14 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 		t.Fatalf("lookup carrier: ok=%v err=%v", ok, err)
 	}
 	if !carrier.IsBackground {
-		t.Fatal("carrier must carry is_background=true (FAILS pre-fix: SendMessage's own ack carries no async marker)")
+		t.Fatal("carrier must carry is_background=true (SendMessage's own ack carries no async marker)")
 	}
 	if carrier.Status != statusRunning {
 		t.Fatalf("carrier status = %q, want running", carrier.Status)
 	}
 	// Must be the ORIGINAL launch row's own Summary (prefer-original
 	// branch), not "Agent: "+description (the fallback) and not
-	// "SendMessage: ..." (pre-fix, no rewrite at all).
+	// "SendMessage: ..." (no rewrite at all).
 	if carrier.Summary != "Agent: "+launchInputDescription {
 		t.Fatalf("carrier summary = %q, want %q (prefer-original rewrite)", carrier.Summary, "Agent: "+launchInputDescription)
 	}

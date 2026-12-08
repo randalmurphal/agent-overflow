@@ -583,9 +583,9 @@ func TestEchoFailurePreDurability_ReinsertsPendingEntry(t *testing.T) {
 // Drain semantics for both retained-copy shapes. EchoConsumed
 // entries (reinserted after a pre-durability echo failure: the
 // provider transcript provably contains the message) must not be
-// returned as restorable: the old behavior deleted the persisted quiet
-// row and pushed the message back into the draft, re-sending content
-// the provider context already has. Instead the drain leaves an
+// returned as restorable: deleting the persisted quiet row and pushing
+// the message back into the draft would re-send content the provider
+// context already has. Instead the drain leaves an
 // existing row in place and persists a missing one from the retained
 // copy.
 func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {

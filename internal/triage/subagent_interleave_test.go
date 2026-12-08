@@ -233,9 +233,8 @@ func TestMainTextSurvivesConsecutiveSubagentModelStamps(t *testing.T) {
 // a backgrounded subagent streams text (scope = its Agent tool_use_id) while
 // the MAIN loop starts a real tool (scope ""). A main-loop tool start runs in
 // PARALLEL with the subagent: it must settle only its own (main) scope, never
-// the subagent's live text. Before the fix, an unscoped tool start settled
-// EVERY scope at the turn and split the subagent's message mid-stream into two
-// items. (Contrast an unscoped error, which uses settleAllScopesIfUnscoped and
+// the subagent's live text. Settling EVERY scope at the turn would split the
+// subagent's message mid-stream into two items. (Contrast an unscoped error, which uses settleAllScopesIfUnscoped and
 // deliberately splits scoped text.)
 func TestSubagentTextSurvivesMainLoopToolStart(t *testing.T) {
 	router, st, _ := newTestRouter(t)

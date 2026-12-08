@@ -1073,7 +1073,7 @@ func TestReadProviderItemIDFromMeta(t *testing.T) {
 // arrived first. persistDeferredUserText now recomputes MAX+1 at echo
 // time, so the queued message lands at the actual tail.
 //
-// This test reproduces the screenshot scenario: a tool completes, the
+// A tool completes, the
 // model streams assistant content while the queued send is in flight,
 // and the wire echo arrives last. The queued row must be the LAST item
 // in the turn.
@@ -1083,7 +1083,7 @@ func TestHandleUserText_DeferredFlush_LandsAfterContentThatArrivedFirst(t *testi
 	seedOpenTurn(t, router, st, "t1", 0)
 
 	// Pre-existing row at item_index=0: the "pnpm test" bash row that
-	// just completed in the screenshot scenario. AppendItem mirrors the
+	// just completed. AppendItem mirrors the
 	// MAX+1 path triage takes for ordinary completion writes.
 	if _, err := st.AppendItem(store.Item{
 		ID:        "tool:pnpm-test",
@@ -1609,7 +1609,7 @@ func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
 		t.Fatalf("anchored echo: %v", err)
 	}
 	if len(hookCalls) != 3 {
-		t.Fatalf("hook calls after anchored echo = %d, want 3 (echo refreshes the anchored row's checkpoint at the consumption boundary — round-7, R7-1)", len(hookCalls))
+		t.Fatalf("hook calls after anchored echo = %d, want 3 (echo refreshes the anchored row's checkpoint at the consumption boundary)", len(hookCalls))
 	}
 	if hookCalls[2].ID != "user:3:flush:1" {
 		t.Fatalf("echo refresh hook item = %s, want user:3:flush:1", hookCalls[2].ID)
@@ -1618,7 +1618,7 @@ func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
 		t.Fatalf("decode echo refresh item meta: %v", err)
 	}
 	if id, _ := meta["provider_item_id"].(string); id != "uuid-anchored" {
-		t.Fatalf("echo refresh must receive the STAMPED row (provider_item_id %v, want uuid-anchored) — the replacement checkpoint mirrors this id at capture", meta["provider_item_id"])
+		t.Fatalf("echo refresh must receive the STAMPED row (provider_item_id %v, want uuid-anchored): the replacement checkpoint mirrors this id at capture", meta["provider_item_id"])
 	}
 }
 

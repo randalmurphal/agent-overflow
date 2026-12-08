@@ -117,9 +117,9 @@ func TestMultipleResultsPerTurn_TextSegmentsDoNotCollide(t *testing.T) {
 			t.Errorf("missing row %q in %+v", want, textItems)
 		}
 	}
-	// Block-2 content (which the original bug overwrote) must survive.
+	// Block-2 content must survive block 4.
 	if !strings.Contains(textItems["text:0:1"], "Both background tasks are running") {
-		t.Errorf("text:0:1 = %q, want to contain block-2 content (original bug overwrote with block-4)", textItems["text:0:1"])
+		t.Errorf("text:0:1 = %q, want to contain block-2 content, not block-4's", textItems["text:0:1"])
 	}
 	if !strings.Contains(textItems["text:0:3"], "Both background tasks finished") {
 		t.Errorf("text:0:3 = %q, want to contain block-4 content", textItems["text:0:3"])
@@ -1448,8 +1448,7 @@ func parentContentBlockStart(threadID, blockType string) provider.ProviderEvent 
 // resumed segment reopens the same turn (reopenSoftClosedTurn) and
 // re-emits provider:turn_started so the indicator lights back up.
 //
-// Models a captured sequence (provider-events-2026-05-28.ndjson.2): two
-// soft-close→resume cycles in one
+// Models a captured sequence: two soft-close→resume cycles in one
 // logical turn (e.g. ToolSearch end_turn, then ExitPlanMode end_turn),
 // each followed by a thinking/text resume. Asserts the indicator
 // re-arms on EACH cycle: a single-cycle test under-covers it.

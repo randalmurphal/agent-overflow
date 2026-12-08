@@ -107,9 +107,8 @@ func TestPersistAndEmitContextWindow_ExceededPlumbsThrough(t *testing.T) {
 	}
 }
 
-// TestHandleTokenUsage_DropsSubagentEvents is the triage-side
-// defense-in-depth for Bug C1: even if a future classifier regression
-// lets a subagent token-usage event through with ParentToolUseID set,
+// TestHandleTokenUsage_DropsSubagentEvents: even if the parser lets a
+// subagent token-usage event through with ParentToolUseID set,
 // the handler must drop it instead of overwriting the parent meter.
 // Mirrors internal/provider/claude/parse_assistant.go:appendContextUsageEvent.
 func TestHandleTokenUsage_DropsSubagentEvents(t *testing.T) {

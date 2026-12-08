@@ -466,8 +466,8 @@ func TestCleanupThread_IsolatedPerThread(t *testing.T) {
 	}
 }
 
-// TestTryFlushQueue_BatchStaysCountedAcrossHandoff pins the round-14
-// close-out fix for the boundary-drain handoff window: between
+// TestTryFlushQueue_BatchStaysCountedAcrossHandoff pins the
+// boundary-drain handoff window: between
 // deleting a batch from queuedFlushItems and the App dispatcher
 // recording it in-flight, the batch must still be visible through
 // QueuedFlushItemCount (the claim count). Without it, the App's

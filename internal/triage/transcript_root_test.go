@@ -246,7 +246,7 @@ func TestHandleRewritesACarrierParentOntoTheTranscriptRoot(t *testing.T) {
 
 	tool := mustGetItem(t, st, "t1", "toolu_round2")
 	if tool.ParentID != "agent-1" {
-		t.Fatalf("round-2 tool parent = %q, want agent-1 (FAILS pre-fix: the carrier)", tool.ParentID)
+		t.Fatalf("round-2 tool parent = %q, want agent-1, not the carrier", tool.ParentID)
 	}
 	assertNothingIsParentedToACarrier(t, st, "t1", 0)
 }
@@ -349,7 +349,7 @@ func TestResumePromptRowLandsUnderTheTranscriptRoot(t *testing.T) {
 
 	prompt := mustGetItem(t, st, "t1", provider.SubagentOpeningPromptItemID("carrier-1"))
 	if prompt.ParentID != "agent-1" {
-		t.Fatalf("resume prompt parent = %q, want agent-1 (FAILS pre-fix: the carrier)", prompt.ParentID)
+		t.Fatalf("resume prompt parent = %q, want agent-1, not the carrier", prompt.ParentID)
 	}
 	if prompt.TurnIndex != root.TurnIndex {
 		t.Fatalf("resume prompt turn = %d, want %d (the root's turn, invariant 10)", prompt.TurnIndex, root.TurnIndex)

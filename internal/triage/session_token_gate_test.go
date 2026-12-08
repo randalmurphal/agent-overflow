@@ -479,8 +479,6 @@ func TestGateKeepsARetiredSessionsRowsOutOfTheThread(t *testing.T) {
 	}
 }
 
-// The round-2 verifier probes, kept as they found the gaps.
-
 // A child row an in-flight retired frame persists stays in history but is
 // not counted; the replacement's own execution of the same launch counts
 // from its start.

@@ -15,10 +15,8 @@ import (
 // MUST rebuild meta once against the cumulative payload data so the
 // final card shows the total lineCount.
 //
-// Before the fix, lineCount ended up reflecting the line count of the
-// last chunk only (e.g. 2 for three chunks of 2 lines each); the test
-// would fail because meta would show lineCount=2 instead of the
-// cumulative 6.
+// A per-chunk lineCount would show the last chunk only (2 for three
+// chunks of 2 lines each) instead of the cumulative 6.
 func TestCommandOutputMetaStabilisesOnComplete(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
