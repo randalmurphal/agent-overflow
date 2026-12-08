@@ -6,7 +6,7 @@
 // where there is text. Nothing is kept for a later pane.
 
 import { addErrorToast, showToastText } from './toast.svelte';
-import { isTransportClassError } from './transportStatus.svelte';
+import { isTransportClassError, isUnsentConnectionFailure } from './transportStatus.svelte';
 import { TransportError } from '../transport/wsClient';
 import { copyToClipboard } from '../utils/clipboard';
 
@@ -34,6 +34,9 @@ const ANSWER_LOST = 'The connection dropped before the answer arrived, so this m
 
 /** What a failed write reads as, and whether it may have landed anyway. */
 export function writeFailure(err: unknown): { unconfirmed: boolean; sentence: string } {
+  // Refused before it left this page: it did not happen, and the sentence
+  // names the computer that is offline.
+  if (isUnsentConnectionFailure(err)) return { unconfirmed: false, sentence: sentence(err) };
   if (isTransportClassError(err)) return { unconfirmed: true, sentence: ANSWER_LOST };
   return { unconfirmed: err instanceof TransportError && err.code === 'forge_unconfirmed', sentence: sentence(err) };
 }

@@ -34,6 +34,7 @@ import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import {
   DisconnectedError,
   TransportError,
+  UNREACHABLE_SETTLE_MS,
   isTransportOutage,
   wsClient,
   type TransportHello,
@@ -94,12 +95,9 @@ const backendStatusListeners = new Set<BackendStatusListener>();
 // that computer's lists before it says it is empty. So a connection that
 // drops for a moment, or keeps dropping and coming back, changes nothing on
 // screen. The composer does not wait: a message cannot be sent the moment
-// the computer is unreachable.
-//
-// Thirty seconds is the reconnect ladder's own measure of a connection
-// that held (BACKOFF_RESET_AFTER_MS) and its longest wait between attempts
-// to a remote computer (RECONNECT_MAX_REMOTE_MS).
-export const UNREACHABLE_SETTLE_MS = 30_000;
+// the computer is unreachable. The transport refuses calls on the same
+// measure (transport/wsClient.ts UNREACHABLE_SETTLE_MS).
+export { UNREACHABLE_SETTLE_MS };
 const unreachableSettled = createKeyedSignalRegistry<boolean>(false);
 const settleTimers = new Map<BackendKey, ReturnType<typeof setTimeout>>();
 
@@ -323,6 +321,16 @@ export function __setTransportStatusForTest(next: TransportStatusSnapshot): void
 
 export function __setBackendStatusForTest(id: BackendKey, next: TransportStatusSnapshot): void {
   publishBackendStatus(id, next);
+}
+
+/**
+ * Whether a call failed before anything left this page: its computer's
+ * outage was settled, so the transport refused it at once (reason
+ * `offline`, transport/wsClient.ts). A write refused so did not happen, and
+ * there is no outcome to ask the computer for.
+ */
+export function isUnsentConnectionFailure(err: unknown): boolean {
+  return err instanceof DisconnectedError && err.reason === 'offline';
 }
 
 /**

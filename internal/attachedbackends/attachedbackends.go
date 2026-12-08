@@ -166,7 +166,7 @@ func (m *Manager) Attached() []transport.AttachedProfile {
 		profiles = append(profiles, transport.AttachedProfile{
 			ID:        session.BackendID,
 			BackendID: session.BackendID,
-			Name:      displayName(session),
+			Name:      session.DisplayName(),
 			Nickname:  session.Nickname,
 		})
 	}
@@ -393,7 +393,7 @@ func (m *Manager) attached(session deviceclient.Session) Attached {
 	row := Attached{
 		ID:        session.BackendID,
 		BackendID: session.BackendID,
-		Name:      displayName(session),
+		Name:      session.DisplayName(),
 		Nickname:  session.Nickname,
 		Endpoint:  session.Endpoint,
 	}
@@ -822,7 +822,7 @@ func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, err
 	if !transport.ForceProbe(ctx) {
 		if cause, down := c.unreachableError(); down {
 			c.nudgeProbeFromPassiveDemand()
-			return transport.AttachedManifest{}, errCachedUnreachable(c.id, cause)
+			return transport.AttachedManifest{}, errCachedUnreachable(c.client.Session(), cause)
 		}
 	}
 	status, body, err := c.proxy.FetchBootstrap(ctx)
@@ -885,19 +885,6 @@ func (c *carrier) CarryUpgrade(w http.ResponseWriter, r *http.Request) {
 
 func (c *carrier) CarryTransfer(w http.ResponseWriter, r *http.Request) {
 	c.proxy.CarryTransfer(w, r)
-}
-
-// displayName is what to call a machine: what its owner typed, else what
-// it called itself when this device paired, else where it is. Never
-// empty, because a row with no label is a row nobody can act on.
-func displayName(session deviceclient.Session) string {
-	if session.Nickname != "" {
-		return session.Nickname
-	}
-	if session.BackendName != "" {
-		return session.BackendName
-	}
-	return session.Endpoint
 }
 
 // SetLabelGetter wires the installation identity before serving requests.

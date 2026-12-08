@@ -36,7 +36,7 @@ func (c *Client) RepairAddress(ctx context.Context, endpoint string) (computerro
 		}
 	}
 	if verified.Endpoint == "" {
-		return computerroute.Route{}, fmt.Errorf("could not verify this computer at that address: %w", err)
+		return computerroute.Route{}, fmt.Errorf("could not verify %s at that address: %w", held.DisplayName(), err)
 	}
 	var routes []computerroute.Route
 	if err := c.sessionTransaction(ctx, func(path string, latest *Session) error {

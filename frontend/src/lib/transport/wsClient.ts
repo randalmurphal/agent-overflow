@@ -87,6 +87,8 @@ import {
 import { getConnectionId, getDeviceId } from './clientIdentity';
 import { hasPairedSession, mintDialTicketResult, renewPairedSessionIfDue, type DialTicketResult } from './deviceSession';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
+import { harnessInterval } from './harnessMode';
+import { disconnectSentence, type DisconnectReason } from './disconnectWording';
 import { homeWsUrl } from './homeEndpoint';
 import { refreshGrantedScopes } from './scopes';
 import { randomId } from '../utils/randomId';
@@ -167,6 +169,17 @@ export const SLEEP_GAP_THRESHOLD_MS = 90_000;
 // connection that lasted this long proves the far side was actually
 // serving, which is what the ladder is supposed to measure.
 export const BACKOFF_RESET_AFTER_MS = 30_000;
+// How long an outage lasts before it counts as settled: the computer is
+// shown as unreachable (stores/transportStatus.svelte.ts) and a call to it
+// is refused at once instead of waiting on another attempt (sendRPC). A
+// connection that drops for a moment, or a backend restarting, stays
+// under it, so calls made meanwhile wait and then go through.
+//
+// Thirty seconds is the reconnect ladder's own measure of a connection
+// that held (BACKOFF_RESET_AFTER_MS) and its longest wait between attempts
+// to a remote computer (RECONNECT_MAX_REMOTE_MS). A harness boot may
+// shorten it ('unreachable-settle').
+export const UNREACHABLE_SETTLE_MS = 30_000;
 // How many floor-delay retries an outage gets for sockets that OPENED and
 // then died inside the stability window. A completed upgrade proves route,
 // credential and ticket all work, so the likely cause is a transient reset
@@ -361,6 +374,12 @@ export interface DisconnectedErrorInit {
    *  during an ordinary reconnect, where the entity stores' suspension
    *  re-sources every key on the next connect. */
   terminal?: boolean;
+  /** The computer whose connection failed. With it, `message` is the
+   *  sentence ./disconnectWording.ts words for `reason`, naming that
+   *  computer. */
+  backend?: BackendKey;
+  /** Why, for the sentence. Defaults to `lost`. */
+  reason?: DisconnectReason;
 }
 
 // Close reasons are peer-supplied text that lands in logs, toasts, and
@@ -382,13 +401,16 @@ const UNKNOWN_KIND_LABEL_MAX = 64;
 // working at call sites; the `name` field is what most frontend code
 // branches on.
 //
-// The failure's CAUSE travels on the instance and, deliberately, inside
-// `message` too. Around 150 call sites render a failure as `err.message`,
-// so putting the close code and reason there is what makes the cause
-// legible everywhere at once; the alternative — each site reaching for a
-// new field — is a sweep that decays the moment someone adds site 151.
-// `cause` and the discrete fields remain for callers that branch rather
-// than render.
+// Around 150 call sites render a failure as `err.message`, so the message
+// is what a person reads: for an error the transport raised about one
+// computer (`backend`), the sentence that names it (./disconnectWording.ts),
+// so no surface shows a connection failure without saying which computer.
+// The CAUSE (the transport's own account, close code, peer reason, the
+// underlying error's prose) is `diagnostic`, which error reports list
+// under Details (utils/errorReport.ts) and logs print. An error built
+// without a backend (a store's own check) keeps the caller's message as
+// both. `cause` and the discrete fields remain for callers that branch
+// rather than render.
 export class DisconnectedError extends Error {
   /** WS close code when a close event produced this, else undefined. */
   readonly closeCode: number | undefined;
@@ -396,15 +418,27 @@ export class DisconnectedError extends Error {
   readonly closeReason: string | undefined;
   /** See DisconnectedErrorInit.terminal. */
   readonly terminal: boolean;
+  /** The computer whose connection failed, when the transport knows it. */
+  readonly backend: BackendKey | undefined;
+  /** Why the sentence says what it does; set with `backend`. */
+  readonly reason: DisconnectReason | undefined;
+  /** The transport's technical account of the failure, for Details and logs. */
+  readonly diagnostic: string;
 
   constructor(message = 'transport disconnected', init: DisconnectedErrorInit = {}) {
-    super(describeDisconnect(message, init), { cause: init.cause });
+    const diagnostic = describeDisconnect(message, init);
+    const { backend } = init;
+    const reason = backend === undefined ? undefined : init.reason ?? 'lost';
+    super(backend === undefined ? diagnostic : disconnectSentence(reason ?? 'lost', backend), { cause: init.cause });
     this.name = 'DisconnectedError';
     this.closeCode = init.closeCode;
     this.closeReason = init.closeReason === undefined
       ? undefined
       : clampString(init.closeReason, CLOSE_REASON_MAX);
     this.terminal = init.terminal === true;
+    this.backend = backend;
+    this.reason = reason;
+    this.diagnostic = diagnostic;
   }
 }
 
@@ -930,13 +964,12 @@ export function isTransportOutage(status: TransportStatus): boolean {
 }
 
 // TerminalLatch is what the client holds while the ladder is stopped:
-// which terminal state, and the sentence every rejection issued from
-// under it carries. The message is stored rather than rebuilt per
-// rejection because ~150 call sites report a failure as `err.message`
-// and they must all say the same thing about the same latch.
+// which terminal state, and the account every rejection issued from
+// under it carries as its `diagnostic`; its `message` is the terminal
+// state's sentence naming the computer (./disconnectWording.ts).
 interface TerminalLatch {
   status: TerminalTransportStatus;
-  /** What a caller awaiting the transport is told. */
+  /** The diagnostic a caller awaiting the transport is rejected with. */
   message: string;
   /** The refusal that produced the latch, when there was one. */
   cause?: unknown;
@@ -1305,6 +1338,23 @@ export class WSClient {
   // other side); the varying numbers travel in `detail`.
   private diagnosticsSink: ((message: string, detail?: string) => void) | null = null;
   private outage: OutageRecord | null = null;
+  // attemptFailed: a connection attempt in this outage has failed and
+  // nothing since says the computer may be back. Once the computer has also
+  // been unreachable UNREACHABLE_SETTLE_MS (unreachableSince), a call is
+  // refused at once (sendRPC) instead of waiting on an attempt that will
+  // most likely fail the same way, which against a computer that is asleep
+  // is a route probe's whole deadline. Set by a failed attempt; cleared by
+  // an open socket, a starting backend, and every wake (Retry, resume,
+  // online, sleep gap, the host's reachable event, a new pairing). So the
+  // only attempts a call waits on during a settled outage are ones a wake
+  // started: they have a reason to succeed that a ladder rung does not.
+  private attemptFailed = false;
+  // unreachableSince: when this computer last became unreachable, by the
+  // same measure the page shows it with (stores/transportStatus.svelte.ts):
+  // the first close or failed attempt of an outage, restarted when the
+  // backend answers that it is starting, 0 while connected or starting.
+  // Separate from `outage`, whose start the reconnect summary reports.
+  private unreachableSince = 0;
 
   // RPC state.
   private readonly pending = new PendingRPCs(() => this.flushRPCs());
@@ -1839,6 +1889,7 @@ export class WSClient {
       this.wakeReconnectLadder();
       return;
     }
+    this.attemptFailed = false;
     this.reconnectAttempt = 0;
     this.ladderStartedAt = 0;
     this.lastDemandCollapseAt = 0;
@@ -1868,6 +1919,7 @@ export class WSClient {
     if (this.life.disposed || this.terminal !== null || this.lease === 'background') return;
     if (this.openSocket() !== null) return;
     if (this.queuedAttempt === null) return;
+    this.attemptFailed = false;
     this.queuedAttempt.fire();
   }
 
@@ -1897,6 +1949,7 @@ export class WSClient {
     refreshGrantedScopes(this.backend);
     if (this.life.disposed) return;
     this.clearTerminal();
+    this.attemptFailed = false;
     this.reconnectAttempt = 0;
 
     // Settle whatever the pre-pairing page left running first, so the
@@ -2110,7 +2163,7 @@ export class WSClient {
     this.pendingSleepWake = false;
     // Terminal by construction: a closed client runs no ladder, so a
     // call queued for a transient re-send is settled here with the rest.
-    const closed = new DisconnectedError('client closed', { terminal: true });
+    const closed = this.disconnected('closed', 'client closed', { terminal: true });
     // A queued attempt fired on a closed client rejects its promise, so
     // whoever awaits the backoff hears the close.
     this.queuedAttempt?.fire();
@@ -2220,13 +2273,40 @@ export class WSClient {
     }
   }
 
+  // offlineSettled: the outage has lasted UNREACHABLE_SETTLE_MS and its
+  // last attempt failed with no wake since (see attemptFailed).
+  private offlineSettled(): boolean {
+    return this.attemptFailed && this.terminal === null && this.unreachableSince !== 0
+      && this.openSocket() === null
+      && Date.now() - this.unreachableSince >= harnessInterval('unreachable-settle', UNREACHABLE_SETTLE_MS);
+  }
+
+  // disconnected builds the error a failure of this computer's connection
+  // rejects with: its message names this computer (./disconnectWording.ts)
+  // and `diagnostic` keeps the transport's account of why.
+  private disconnected(reason: DisconnectReason, diagnostic: string, init: DisconnectedErrorInit = {}): DisconnectedError {
+    return new DisconnectedError(diagnostic, { ...init, backend: this.backend, reason });
+  }
+
   // sendRPC generates an id, registers the pending entry, and either
   // sends immediately (socket open) or after the in-flight connect
   // resolves (socket connecting). One send, one settlement: the step-up
   // retry above is the only caller that ever issues a second one.
   private sendRPC(spec: DispatchSpec, stepUpToken?: string): Promise<unknown> {
     if (this.life.disposed) {
-      return Promise.reject(new DisconnectedError('client closed'));
+      return Promise.reject(this.disconnected('closed', 'client closed'));
+    }
+    // A call can be the first thing to run after the machine slept, ahead of
+    // the sleep watch's tick and the overdue attempt: a gap it finds wakes
+    // the ladder now, so the call waits on that attempt.
+    if (this.sleepWatchLastTickAt !== 0) this.sampleSleepGap();
+    if (this.offlineSettled()) {
+      // Refuse now, naming the computer, rather than hold the caller
+      // through another attempt. The call is still demand, so a queued
+      // backoff collapses under the same pacing as any call's, and a
+      // computer that came back connects on it.
+      this.collapseBackoffForDemand();
+      return Promise.reject(this.disconnected('offline', 'computer offline: its last connection attempt failed'));
     }
     if (this.pending.size >= MAX_PENDING_RPCS) {
       return Promise.reject(
@@ -2292,7 +2372,7 @@ export class WSClient {
 
   private ensureConnected(): Promise<void> {
     if (this.life.disposed) {
-      return Promise.reject(new DisconnectedError('client closed'));
+      return Promise.reject(this.disconnected('closed', 'client closed'));
     }
     if (this.openSocket() !== null) {
       return Promise.resolve();
@@ -2302,7 +2382,7 @@ export class WSClient {
       // (a background poll, a subscribe from a remounting pane) must not
       // turn the stopped ladder back into one fetch per caller.
       return Promise.reject(
-        new DisconnectedError(this.terminal.message, {
+        this.disconnected(this.terminal.status, this.terminal.message, {
           cause: this.terminal.cause,
           terminal: true,
         }),
@@ -2347,7 +2427,7 @@ export class WSClient {
         ticketOutcome = await mintDialTicketResult(networkFetch, this.backend);
       }
       if (this.life.disposed) {
-        throw new DisconnectedError('client closed', { terminal: true });
+        throw this.disconnected('closed', 'client closed', { terminal: true });
       }
       if (ticketOutcome.kind === 'minted') {
         dialTicket = ticketOutcome.ticket;
@@ -2360,7 +2440,7 @@ export class WSClient {
       // networked page it has not.
       if (ticketOutcome.kind === 'ended' || this.pairingRequired(bootstrap.remote === true)) {
         this.enterPairingRequired();
-        throw new DisconnectedError('this backend admits paired devices only', {
+        throw this.disconnected('pairing-required', 'this backend admits paired devices only', {
           terminal: true,
         });
       }
@@ -2378,7 +2458,7 @@ export class WSClient {
         // browser may also hold ride the upgrade and admit this screen as the
         // LOCAL channel — a socket that revoking this device never reaches.
         // Fail the attempt instead; the ladder retries.
-        throw new DisconnectedError('paired session has no dial ticket');
+        throw this.disconnected('unreachable', 'paired session has no dial ticket');
       }
       // No credential is appended: the upgrade is same-origin, so the
       // browser attaches the session cookie itself. Non-browser clients
@@ -2410,7 +2490,7 @@ export class WSClient {
       // close the client.
       this.retireSocket();
       if (this.life.disposed) {
-        throw new DisconnectedError('client closed', { terminal: true });
+        throw this.disconnected('closed', 'client closed', { terminal: true });
       }
       ws = this.createSocket(url);
     } catch (err) {
@@ -2419,7 +2499,7 @@ export class WSClient {
         // The backend answered and is booting. Not a preparation failure
         // and not an outage rung: publish its progress and ask again.
         this.enterStarting(err.progress);
-        throw new DisconnectedError('backend is starting', { cause: err });
+        throw this.disconnected('starting', 'backend is starting', { cause: err });
       }
       // A refused credential is not a transient failure. For a session
       // that can't mint a new token it is terminal — latch it BEFORE
@@ -2448,7 +2528,7 @@ export class WSClient {
       // sent. Wrapping puts every connect-stage failure in the one class
       // callers classify on, with the original preserved as `cause`.
       if (err instanceof DisconnectedError) throw err;
-      throw new DisconnectedError('transport unreachable', {
+      throw this.disconnected(this.terminal?.status ?? 'unreachable', 'transport unreachable', {
         cause: err,
         terminal: this.terminal !== null,
       });
@@ -2596,6 +2676,8 @@ export class WSClient {
       socket.renewsSession = true;
       socket.life.interval(() => void this.renewSessionIfDue(), SESSION_RENEWAL_CHECK_INTERVAL_MS);
     }
+    this.attemptFailed = false;
+    this.unreachableSince = 0;
     this.setStatus({ status: 'connected', nextAttemptAt: null });
     if (this.outage !== null) {
       const downSeconds = ((Date.now() - this.outage.startedAt) / 1000).toFixed(1);
@@ -2676,6 +2758,8 @@ export class WSClient {
     }
     this.outage.attempts += 1;
     this.outage.preSocketAttempts += 1;
+    this.attemptFailed = true;
+    if (this.unreachableSince === 0) this.unreachableSince = Date.now();
     if (this.outage.preSocketAttempts !== 1) return;
     console.warn('wsClient: connection preparation failed', err);
     this.diagnosticsSink?.(
@@ -2729,6 +2813,7 @@ export class WSClient {
     // (its code names the original cause — 1006 network death vs
     // 1000/1001 graceful); later closes during the same outage are
     // failed reconnect attempts.
+    if (this.unreachableSince === 0) this.unreachableSince = Date.now();
     if (this.outage === null) {
       this.outage = { startedAt: Date.now(), closeCode: ev.code, attempts: 0, preSocketAttempts: 0 };
     } else if (this.outage.closeCode === null) {
@@ -2747,7 +2832,7 @@ export class WSClient {
     // the same "socket closed" for a relay teardown, a backend restart,
     // and a policy close, and the first question of any triage — WHY did
     // the wire go — has no answer left in the UI or the error log.
-    this.failPending(new DisconnectedError('socket closed', {
+    this.failPending(this.disconnected(this.terminal?.status ?? 'lost', 'socket closed', {
       closeCode: ev.code,
       closeReason: ev.reason,
       cause: socket.lastError ?? undefined,
@@ -2755,6 +2840,7 @@ export class WSClient {
     }));
     if (!socket.settled) {
       this.outage.attempts += 1;
+      this.attemptFailed = true;
       this.preOpenFailures += 1;
       if (this.preOpenFailures >= BOOTSTRAP_INVALIDATE_AFTER_FAILURES && this.bootstrap !== null) {
         // Consecutive attempts died before OPEN: the cached bootstrap
@@ -2774,7 +2860,7 @@ export class WSClient {
       // hanging on a Promise that never resolves.
       socket.settled = true;
       this.connectPromise = null;
-      socket.reject(new DisconnectedError('socket closed before open', {
+      socket.reject(this.disconnected(this.terminal?.status ?? 'unreachable', 'socket closed before open', {
         closeCode: ev.code,
         closeReason: ev.reason,
         cause: socket.lastError ?? undefined,
@@ -2903,7 +2989,7 @@ export class WSClient {
     // one queued for its transient re-send) has nothing left to wait for.
     // Release it with the refusal as its cause instead of letting it sit
     // out the RPC timeout against a ladder that will never run again.
-    this.rejectUnsent(new DisconnectedError(latch.message, {
+    this.rejectUnsent(this.disconnected(latch.status, latch.message, {
       cause: latch.cause,
       terminal: true,
     }));
@@ -2996,6 +3082,7 @@ export class WSClient {
   // resetting anything, so a background poll cannot talk a genuinely
   // unreachable backend out of its dormancy.
   private wakeReconnectLadder(opts: { forceProbe?: boolean } = {}): void {
+    this.attemptFailed = false;
     this.reconnectAttempt = 0;
     this.ladderStartedAt = 0;
     this.lastDemandCollapseAt = 0;
@@ -3041,6 +3128,7 @@ export class WSClient {
       if (documentHidden() || this.lease === 'background') {
         this.pendingSleepWake = true;
       } else {
+        this.attemptFailed = false;
         this.reconnectAttempt = 0;
         this.ladderStartedAt = 0;
         this.lastDemandCollapseAt = 0;
@@ -3099,13 +3187,14 @@ export class WSClient {
         this.queuedAttempt = null;
         life.dispose();
         if (this.life.disposed) {
-          reject(new DisconnectedError('client closed', { terminal: true }));
+          reject(this.disconnected('closed', 'client closed', { terminal: true }));
           return;
         }
         if (this.consumeSleepGap() || Date.now() - scheduledFor >= SLEEP_GAP_THRESHOLD_MS) {
           if (documentHidden() || this.lease === 'background') {
             this.pendingSleepWake = true;
           } else {
+            this.attemptFailed = false;
             this.reconnectAttempt = 0;
             this.ladderStartedAt = 0;
             this.lastDemandCollapseAt = 0;
@@ -3136,6 +3225,8 @@ export class WSClient {
   // one, so demand fires it early exactly as it would a backoff rung.
   private enterStarting(progress: StartupProgress): void {
     if (this.life.disposed) return;
+    this.attemptFailed = false;
+    this.unreachableSince = 0;
     this.reconnectAttempt = 0;
     this.ladderStartedAt = 0;
     this.setStatus({
@@ -3249,7 +3340,7 @@ export class WSClient {
       // but failing this RPC now lets the caller see the error before
       // the timeout expires.
       if (frame.type === 'rpc') {
-        this.pending.claim(frame.id)?.reject(new DisconnectedError('send failed', { cause: err }));
+        this.pending.claim(frame.id)?.reject(this.disconnected('lost', 'send failed', { cause: err }));
       }
     }
   }

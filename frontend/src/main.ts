@@ -12,6 +12,7 @@ import { installFrontendErrorCapture } from './lib/utils/frontendErrorCapture';
 import { installStaleBundleReload } from './lib/utils/staleBundleReload';
 import { installStepUpProof } from './lib/transport/stepUp';
 import { installVersionMismatchWording } from './lib/stores/versionMismatch';
+import { installConnectionErrorNaming } from './lib/stores/attachedBackends.svelte';
 import { isFrontendOnly } from './lib/transport/runMode';
 import { admitPairingLink } from './lib/transport/buildVariant';
 import { HOME_BACKEND, attachedBackends, backendById, syncAttachedBackends } from './lib/transport/backends';
@@ -52,6 +53,10 @@ installStepUpProof();
 // remedy in the message of every call a computer's dispatcher refused. The
 // transport's own sentence stands without it (transport/dispatchRefusal.ts).
 installVersionMismatchWording();
+// Names the computer in every connection failure the transport raises, so
+// "Nexus is offline." rather than an anonymous transport sentence
+// (transport/disconnectWording.ts).
+installConnectionErrorNaming();
 // On-demand memory accounting for console / CDP probes. The stub keeps
 // the collector chunk out of the startup graph entirely; the dynamic
 // import resolves from the module cache on every call after the first.

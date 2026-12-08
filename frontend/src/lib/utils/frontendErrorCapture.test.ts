@@ -10,7 +10,8 @@ import {
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { copyToClipboard, reportCopyFailure } from './clipboard';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
-import { TransportError } from '../transport/wsClient';
+import { DisconnectedError, TransportError } from '../transport/wsClient';
+import { installComputerNamer } from '../transport/disconnectWording';
 
 function dispatchError(message: string, options: { error?: unknown; filename?: string } = {}): void {
   window.dispatchEvent(
@@ -183,6 +184,20 @@ describe('frontendErrorCapture', () => {
     expect(JSON.parse(lines[1])).toMatchObject({
       kind: 'unhandledrejection',
       message: '{"code":"ECONN"}',
+    });
+  });
+
+  it('keeps a connection failure\'s close code and cause beside the sentence naming its computer', async () => {
+    setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
+    installFrontendErrorCapture();
+    installComputerNamer((key) => (key === 'nexus' ? { name: 'Nexus', local: false } : null));
+
+    dispatchRejection(new DisconnectedError('socket closed', { backend: 'nexus', closeCode: 1012, closeReason: 'restarting' }));
+    await flushFrontendErrors();
+
+    expect(JSON.parse(reportedLines()[0])).toMatchObject({
+      kind: 'unhandledrejection',
+      message: 'Nexus disconnected before answering. Cause: socket closed (code 1012, restarting)',
     });
   });
 

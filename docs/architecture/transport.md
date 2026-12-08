@@ -291,6 +291,40 @@ answered the failed call when it captures the error, so an error toast or pane
 banner can show the chain and copy a report with the log
 (`frontend/src/lib/stores/errorReports.svelte.ts`).
 
+### Connection failures
+
+A call whose computer cannot be reached rejects with `DisconnectedError`
+(`frontend/src/lib/transport/wsClient.ts`). Every one `WSClient` raises
+carries the computer's registry key (`backend`) and a `reason`, and its
+`message` is one sentence that names the computer, such as "Nexus is
+offline." (`transport/disconnectWording.ts`). The name is the one the
+computer's row shows (`backendDisplayName`, from the namer `src/main.ts`
+installs). The computer the host's own window runs on is "This computer",
+which is "not responding" rather than offline. The transport's own account
+(close code, peer reason, the underlying error) is `diagnostic`, which
+error reports list under Details and the frontend error log keeps. A route
+check that reaches no verified address names the computer the same way on
+both clients (`noVerifiedRouteSentence`; `deviceclient` in Go).
+
+Once a computer has been unreachable for `UNREACHABLE_SETTLE_MS` (the
+same measure, restarted by a backend answering that it is starting, after
+which the page shows it as unreachable) and its last connection attempt
+failed, a call is refused at once with reason `offline` instead of waiting
+on another attempt; it still counts as demand on the ladder. Every wake
+(Retry, resume, `online`, a sleep gap, including one the call itself is
+first to find, the host's `reachable` event, a new pairing) ends that until
+an attempt fails again, so the only attempts a call waits on during a
+settled outage are ones a wake started. An outage shorter than the settle
+time, such as a backend restart, holds calls until the next attempt as
+before. A call refused this way never left the page, so a write treats it
+as not done rather than unconfirmed (`isUnsentConnectionFailure`).
+
+An error toast already on screen with the same message and reason and no
+action is not shown twice (`addErrorToast`), so calls that fail together on
+one computer read as one toast while another computer's failure stays
+apart. A toast with an action (a copy of typed text, a retry) is always its
+own.
+
 ## HTTP RPC and additional receivers
 
 `POST /rpc` is the bounded one-shot RPC surface for the `ao` CLI. It accepts a

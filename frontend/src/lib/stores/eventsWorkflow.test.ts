@@ -10,8 +10,14 @@ describe('workflow event fan-out', () => {
   it('deduplicates user-facing errors by item and message', () => {
     applyWorkflowErrorEvent({ itemId: 'a', error: 'Provider stopped' });
     applyWorkflowErrorEvent({ itemId: 'a', error: 'Provider stopped' });
+    expect(getToasts().map((toast) => toast.message)).toEqual(['Provider stopped']);
+    // Item a's error stays reported once even after its toast is gone;
+    // item b's is its own report.
+    for (const toast of getToasts()) removeToast(toast.id);
+    applyWorkflowErrorEvent({ itemId: 'a', error: 'Provider stopped' });
+    expect(getToasts()).toEqual([]);
     applyWorkflowErrorEvent({ itemId: 'b', error: 'Provider stopped' });
-    expect(getToasts().map((toast) => toast.message)).toEqual(['Provider stopped', 'Provider stopped']);
+    expect(getToasts().map((toast) => toast.message)).toEqual(['Provider stopped']);
   });
 
   it('ignores events without a usable error message', () => {

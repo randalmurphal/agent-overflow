@@ -8,10 +8,13 @@ import {
   createWSClient,
   DisconnectedError,
   DORMANT_AFTER_MS,
+  RECONNECT_MAX_LOCAL_MS,
   STARTING_POLL_MS,
+  UNREACHABLE_SETTLE_MS,
   type TransportStatusSnapshot,
 } from './wsClient';
 import { BackendStartingError, type StartupProgress } from './startupProgress';
+import { disconnectSentence } from './disconnectWording';
 import { FakeCtor, MockWebSocket } from '../../test/helpers/mockWebSocket';
 
 const manifest = { wsUrl: 'ws://example/ws', token: 'test-token' };
@@ -58,7 +61,8 @@ describe('WSClient against a starting backend', () => {
     const first = client.ready();
     const rejected = expect(first).rejects.toMatchObject({
       name: 'DisconnectedError',
-      message: 'backend is starting: the computer is still starting',
+      message: disconnectSentence('starting', ''),
+      diagnostic: 'backend is starting: the computer is still starting',
       terminal: false,
     });
     await vi.advanceTimersByTimeAsync(0);
@@ -96,6 +100,49 @@ describe('WSClient against a starting backend', () => {
     expect(statuses.map((snapshot) => snapshot.status)).toEqual(['disconnected', 'starting', 'starting', 'connected']);
     expect(warn.mock.calls.filter((call) => call[0] === 'wsClient: connection preparation failed')).toEqual([]);
     expect(diagnostics).toEqual([]);
+    client.close();
+  });
+
+  it('stops refusing calls as offline once a computer that was down answers that it is starting', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let mode: 'down' | 'starting' | 'up' = 'down';
+    const fetchSpy = vi.fn(async () => {
+      if (mode === 'down') throw new Error('fetch failed');
+      if (mode === 'starting') throw new BackendStartingError(report(1, Date.now()));
+      return manifest;
+    });
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap: fetchSpy });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(UNREACHABLE_SETTLE_MS + RECONNECT_MAX_LOCAL_MS);
+    await expect(client.callByID(9, [])).rejects.toMatchObject({ reason: 'offline' });
+
+    mode = 'starting';
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+    expect(client.getStatus().status).toBe('starting');
+    // While it starts, a call waits on its next ask.
+    const during = client.callByID(9, ['booting']).catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(STARTING_POLL_MS - 1);
+
+    // It stops answering again before it serves: a new outage, so for the
+    // settle time a call waits on the next attempt and fails with it rather
+    // than being refused as offline, as the page shows it.
+    mode = 'down';
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await during).toMatchObject({ reason: 'unreachable' });
+    expect(client.getStatus().status).toBe('reconnecting');
+    const young = client.callByID(9, ['young']).catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+    expect(await young).toMatchObject({ reason: 'unreachable' });
+
+    mode = 'up';
+    const call = client.callByID(9, ['served']);
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+    const socket = MockWebSocket.instances.at(-1)!;
+    socket.acceptOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    const frame = socket.sent.find((f) => f.type === 'rpc')!;
+    socket.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+    await expect(call).resolves.toBe('ok');
     client.close();
   });
 

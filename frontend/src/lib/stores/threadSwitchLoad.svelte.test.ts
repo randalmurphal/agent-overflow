@@ -13,6 +13,7 @@ import { FakeSmoothingClock, flushMicrotasks, installThreadPaneTestEnv } from '.
 import { utf8Length } from '../utils/utf8Offsets';
 import type { ScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { prependThread, removeThread } from './threads.svelte';
+import { getToasts } from './toast.svelte';
 import { getBindingMock } from '../../test/mocks/bindings-app';
 import { __attachBackendForTest } from '../transport/backends';
 import { noteThread } from '../transport/entityIndex';
@@ -572,6 +573,31 @@ describe('threadSwitchLoad', () => {
       expect(pane.loading).toBe(false);
       // Items still surface from the cache.
       expect(pane.items.map((it) => it.id)).toEqual(['cached']);
+    });
+
+    it('a SwitchThread failure toasts only while the pane still holds that switch', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      setBindingMock('ListThreadSliceAround', async () => ({ items: [], oldestTurnIndex: 0, hasMore: false }));
+      const pane = createThreadPane();
+      let failFirst!: (err: Error) => void;
+      setBindingMock('SwitchThread', (id: string) => (id === 'first'
+        ? new Promise((_resolve, reject) => { failFirst = reject; })
+        : Promise.resolve(makeThread({ id }))));
+      const leaving = pane.switchThread(makeThread({ id: 'first' }));
+      await flushMicrotasks();
+      await pane.switchThread(makeThread({ id: 'second' }));
+
+      // The first thread's notify fails after the person moved on: nothing
+      // reports it over the thread now open.
+      failFirst(new Error('thread is locked'));
+      await leaving;
+      expect(getToasts()).toEqual([]);
+
+      // The same failure for the thread still open is reported.
+      setBindingMock('SwitchThread', async () => { throw new Error('thread is locked'); });
+      await pane.switchThread(makeThread({ id: 'third' }));
+      expect(getToasts().map((t) => t.message)).toEqual(['Backend was not notified of thread switch']);
+      expect(logged).toHaveBeenCalledOnce();
     });
 
     it('a stale-gen rejection of the initial load does not blank items or stamp generalError', async () => {

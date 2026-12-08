@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import {
+  __resetBackendNicknamesForTest, backendDisplayName, getAttachedBackends, setBackendNickname,
   threadMachine, threadMachineUnreachable, threadMachineUnreachableSettled, verifiedThreadMachine,
 } from './attachedBackends.svelte';
 import {
@@ -9,6 +10,11 @@ import {
 import { draftPlaceholderId } from './draftPlaceholderId';
 import { __resetEntityIndexForTest, noteProject, noteThread } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
+import { DisconnectedError } from '../transport/wsClient';
+import { __resetBackendIdentityForTest, setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
+import { forgetRememberedIdentity, rememberIdentity } from '../transport/rememberedIdentity';
+import { setHostWindowFromBootstrap } from '../transport/pageHost';
+import { userFacingError } from '../utils/userFacingError';
 import { REMOTE_BACKEND_UUID, resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 
@@ -238,5 +244,71 @@ describe('threadMachineUnreachableSettled', () => {
     expect(threadMachineUnreachableSettled('home-thread', null)).toBe(false);
     __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     expect(backendUnreachableSettled(HOME_BACKEND)).toBe(false);
+  });
+});
+
+describe('connection errors name their computer', () => {
+  afterEach(resetStagedBackends);
+
+  // installConnectionErrorNaming runs before each test that loads this
+  // store (testResets.ts), as src/main.ts runs it at boot.
+  it('reads the attached computer’s name, and says “The computer” once it has detached', () => {
+    resetStagedBackends();
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID, name: 'Nexus' });
+    const err = new DisconnectedError('computer offline', { backend: 'laptop', reason: 'offline' });
+    expect(userFacingError(err)).toBe('Nexus is offline.');
+    expect(new DisconnectedError('gone', { backend: 'detached', reason: 'closed' }).message)
+      .toBe('The computer is no longer connected.');
+  });
+
+  it('names a computer offline since the page opened as its row does', () => {
+    resetStagedBackends();
+    __resetBackendIdentityForTest();
+    // No live identity: the computer has not answered since this page
+    // opened. It was last seen as Nexus; its pairing called it Laptop.
+    rememberIdentity('laptop', { backendId: REMOTE_BACKEND_UUID, generation: 'generation-1', name: 'Nexus' });
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID, name: 'Laptop' });
+    const entry = getAttachedBackends().find((candidate) => candidate.id === 'laptop')!;
+    const offline = () => new DisconnectedError('computer offline', { backend: 'laptop', reason: 'offline' }).message;
+    expect(backendDisplayName(entry)).toBe('Nexus');
+    expect(offline()).toBe('Nexus is offline.');
+    // This page's nickname for it wins, as on its row.
+    expect(setBackendNickname('laptop', 'Lab box')).toBe(true);
+    expect(backendDisplayName(entry)).toBe('Lab box');
+    expect(offline()).toBe('Lab box is offline.');
+    __resetBackendNicknamesForTest();
+    forgetRememberedIdentity('laptop');
+  });
+
+  it('calls the computer the host window runs on “This computer”, and names it on any other page', () => {
+    resetStagedBackends();
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID, name: 'Nexus' });
+    const homeOffline = () => new DisconnectedError('computer offline', { backend: HOME_BACKEND, reason: 'offline' }).message;
+    // The test setup pins the page as the host's own window.
+    expect(homeOffline()).toBe('This computer is not responding.');
+    expect(new DisconnectedError('computer offline', { backend: 'laptop', reason: 'offline' }).message).toBe('Nexus is offline.');
+    // A browser tab or phone on another computer: its home is a computer
+    // like any other.
+    setHostWindowFromBootstrap(false);
+    const home = getAttachedBackends().find((entry) => entry.id === HOME_BACKEND)!;
+    expect(homeOffline()).toBe(`${backendDisplayName(home)} is offline.`);
+    setHostWindowFromBootstrap(true);
+  });
+
+  it('does not subscribe an effect that builds the error', () => {
+    resetStagedBackends();
+    stageBackend({ id: 'laptop', backendId: REMOTE_BACKEND_UUID, name: 'Nexus' });
+    // Connected, so its name is read through this page's nicknames.
+    setBackendIdentityFromBootstrap(REMOTE_BACKEND_UUID, 'generation-1', 'Nexus', 'laptop');
+    const probe = probeReactivity(() => new DisconnectedError('computer offline', { backend: 'laptop', reason: 'offline' }).message);
+    expect(probe.latest).toBe('Nexus is offline.');
+    expect(setBackendNickname('laptop', 'Lab box')).toBe(true);
+    flushSync();
+    expect(probe.evaluations).toBe(1);
+    // The next failure reads the new name.
+    expect(new DisconnectedError('computer offline', { backend: 'laptop', reason: 'offline' }).message).toBe('Lab box is offline.');
+    probe.dispose();
+    __resetBackendNicknamesForTest();
+    __resetBackendIdentityForTest();
   });
 });

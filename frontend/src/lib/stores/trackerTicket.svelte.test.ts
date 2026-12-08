@@ -73,7 +73,7 @@ import {
   type TicketWriteContext,
 } from './trackerTicketWrites.svelte';
 import { trackerTicketKey } from './trackerTicket.svelte';
-import { getToasts } from './toast.svelte';
+import { getToasts, removeToast } from './toast.svelte';
 import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { takePinnedBackend } from '../transport/backends';
@@ -806,6 +806,8 @@ describe('a write from a Board card', () => {
       { name: 'a control under a covered or hidden surface draws it', drawers: [() => false] },
     ];
     for (const c of cases) {
+      // Each case's toast is its own: one still up would take the repeat.
+      for (const toast of getToasts()) removeToast(toast.id);
       const releases = c.drawers.map((shown) => drawTicketWrite(CARD_CTX.key, target, shown));
       const before = getToasts().length;
       expect((await editTicketFields(CARD_CTX, target, priority))?.kind, c.name).toBe('refused');

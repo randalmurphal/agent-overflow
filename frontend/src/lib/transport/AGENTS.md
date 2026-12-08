@@ -40,9 +40,11 @@ do not authorize attaching a computer or replaying the operation elsewhere.
 ## WebSocket lifecycle and replay
 
 `wsClient.ts` owns connection attempts, RPC correlation, channel cursors, replay,
-and reconnect state. Every transport failure rejects as `DisconnectedError` and
-keeps useful close and cause detail in `message`, because most callers surface
-that field. Wrap connect-stage errors into the same class. Unknown additive wire
+and reconnect state. Every transport failure rejects as `DisconnectedError`,
+built through `WSClient.disconnected` so it carries the computer: most callers
+surface `message`, which names that computer (`disconnectWording.ts`), and the
+close and cause detail is `diagnostic`. Wrap connect-stage errors into the same
+class. Unknown additive wire
 input is expected across rolling upgrades: count and debug-log it, but do not
 throw, warn, advance a cursor from malformed input, or partially apply a malformed
 batch.
@@ -100,6 +102,10 @@ Passive RPC demand must not restart a terminal ladder. Prolonged failure may
 enter dormant cadence, but explicit demand and platform resume probe immediately.
 Repeated passive demand may not outpace the ladder: collapsing a queued backoff
 is rate-limited by the pending rung, so a polling caller cannot set the cadence.
+A call during a settled outage (`UNREACHABLE_SETTLE_MS` old, last attempt
+failed, no wake since) is refused at once as `offline` and still counts as
+demand; every wake path clears that until an attempt fails again. Do not keep
+a second reachability cache beside the ladder.
 A background native lease schedules no probes and active resume reuses the
 existing queued attempt. Through a desktop proxy, passive manifest polls for an
 offline paired computer may be answered from Go's cached unreachable state,

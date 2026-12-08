@@ -98,10 +98,12 @@ describe('<Toast> error reports', () => {
     expect(getToasts()).toHaveLength(3);
   });
 
-  it('shows every other failure each time it is reported', () => {
-    const failure = () => new TransportError('bad_params', 'Choose at least one project for the assistant, or all projects.');
-    addErrorToast('Could not save', failure());
-    addErrorToast('Could not save', failure());
+  it('shows any other failure once while it is up, and a different one beside it', () => {
+    const failure = (text: string) => new TransportError('bad_params', text);
+    addErrorToast('Could not save', failure('Choose at least one project for the assistant, or all projects.'));
+    addErrorToast('Could not save', failure('Choose at least one project for the assistant, or all projects.'));
+    expect(getToasts()).toHaveLength(1);
+    addErrorToast('Could not save', failure('Name the assistant.'));
     expect(getToasts()).toHaveLength(2);
   });
 

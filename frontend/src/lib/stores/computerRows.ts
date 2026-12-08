@@ -191,7 +191,7 @@ export async function readShare<T>(
     // the same deadline, and a phone need not have a legacy HOME slot at
     // all. Issuing the read to a computer that is otherwise not servable
     // would fire one dial per list per refresh at a computer that is off.
-    if (!catalogReadServable(target.status.status)) throw new DisconnectedError('Computer is offline.');
+    if (!catalogReadServable(target.status.status)) throw new DisconnectedError('Computer is offline.', { backend: target.id, reason: 'offline' });
     const request = withBackendTarget(target.id, part.read);
     const rows = (deadlineMs === null ? await request : await readBeforeDeadline(
       request, deadlineMs,

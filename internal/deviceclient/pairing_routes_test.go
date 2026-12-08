@@ -20,10 +20,16 @@ func TestPairingRoutesRejectWrongIdentityAndPinBeforeRedemption(t *testing.T) {
 	badPin.CertFingerprint = "sha256:" + strings.Repeat("0", 64)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := SelectPairingRoute(ctx, "target", []computerroute.Route{wrong, badPin}); err == nil {
+	if _, err := SelectPairingRoute(ctx, "target", "Target", []computerroute.Route{wrong, badPin}); err == nil {
 		t.Fatal("wrong identity or pin accepted")
+	} else if want := "Target did not answer at any verified address"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("no verified route = %q, want it to name the computer: %q", err, want)
 	}
-	chosen, err := SelectPairingRoute(ctx, "target", []computerroute.Route{wrong, badPin, good})
+	// An invitation without a name still reads as a sentence.
+	if _, err := SelectPairingRoute(ctx, "target", "  ", []computerroute.Route{wrong}); err == nil || !strings.Contains(err.Error(), "The computer did not answer") {
+		t.Fatalf("nameless no verified route = %v", err)
+	}
+	chosen, err := SelectPairingRoute(ctx, "target", "Target", []computerroute.Route{wrong, badPin, good})
 	if err != nil || chosen != good {
 		t.Fatalf("verified alternate not selected: %+v %v", chosen, err)
 	}

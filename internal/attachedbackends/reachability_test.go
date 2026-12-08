@@ -809,7 +809,7 @@ func TestReconcileOwnDevicesSkipsUnreachableCarrier(t *testing.T) {
 
 	legacy := false
 	seed(t, dir, deviceclient.Session{
-		OwnDevice: true, RefreshRecovery: &legacy,
+		OwnDevice: true, RefreshRecovery: &legacy, Nickname: " Nexus\n",
 		BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
@@ -831,6 +831,13 @@ func TestReconcileOwnDevicesSkipsUnreachableCarrier(t *testing.T) {
 	}
 	if dials.Load() != dialsBefore {
 		t.Fatalf("ReconcileOwnDevices dialed %d times for already-unreachable peer, want 0", dials.Load()-dialsBefore)
+	}
+	// The cached answer names the computer as this installation calls it.
+	if got := held.ownError(); !strings.HasPrefix(got, "attachedbackends: Nexus (peer) is unreachable: ") {
+		t.Fatalf("own-device sync error = %q, want it to name Nexus", got)
+	}
+	if _, err := held.Manifest(context.Background()); err == nil || !strings.HasPrefix(err.Error(), "attachedbackends: Nexus (peer) is unreachable: ") {
+		t.Fatalf("cached unreachable manifest = %v, want it to name Nexus", err)
 	}
 }
 

@@ -101,6 +101,7 @@ import {
   transportGapChannel,
   rpcWaitMs,
   type TransportStatusSnapshot,
+  UNREACHABLE_SETTLE_MS,
 } from './wsClient';
 import { DEFAULT_METHOD_BUDGET_MS, METHOD_ANSWER_MARGIN_MS, METHOD_BUDGETS_MS } from './methodRoutes';
 import { grantedScopes, hasScope } from './scopes';
@@ -118,6 +119,9 @@ import { MAX_REPLAY_BUFFER_CHARS, ReplayBuffer } from './replayBuffer';
 import { collectGarbage } from '../../test/helpers/gc';
 import { installDispatchRefusalWording, setDispatchRefusalDiagnosticsSink, UNREADABLE_SENTENCE } from './dispatchRefusal';
 import wsClientSource from './wsClient.ts?raw';
+import { disconnectSentence, installComputerNamer } from './disconnectWording';
+import { errString } from '../utils/errors';
+import { userFacingError } from '../utils/userFacingError';
 import connSource from '../../../../internal/transport/conn.go?raw';
 
 const bootstrap = async () => ({ wsUrl: 'ws://example/ws', token: 'test-token' });
@@ -758,11 +762,12 @@ describe('WSClient', () => {
     expect(err).toBeInstanceOf(DisconnectedError);
     expect(err.closeCode).toBe(1012);
     expect(err.closeReason).toBe('backend restarting');
-    // In the MESSAGE too: the ~150 sites that render a failure read
-    // `err.message`, and the cause has to survive that rendering or it
-    // never reaches a human.
-    expect(err.message).toContain('1012');
-    expect(err.message).toContain('backend restarting');
+    // The message is what the ~150 sites that render a failure show: the
+    // sentence naming the computer. The cause is the diagnostic, which
+    // Details and logs carry.
+    expect(err.message).toBe(disconnectSentence('lost', ''));
+    expect(err.diagnostic).toContain('1012');
+    expect(err.diagnostic).toContain('backend restarting');
     // Not terminal: the ladder is still running, so a store that
     // suspends on this edge will re-source on the next connect.
     expect(err.terminal).toBe(false);
@@ -2352,7 +2357,7 @@ describe('WSClient', () => {
     // assume. The original error survives as `cause` so triage keeps it.
     expect(caught).toBeInstanceOf(DisconnectedError);
     expect((caught as DisconnectedError).cause).toBeInstanceOf(SyntaxError);
-    expect((caught as DisconnectedError).message).toContain('Unexpected token');
+    expect((caught as DisconnectedError).diagnostic).toContain('Unexpected token');
     client.close();
     vi.unstubAllGlobals();
   });
@@ -2378,7 +2383,7 @@ describe('WSClient', () => {
     } catch (err) {
       caught = err;
     }
-    expect((caught as Error).message).toMatch(message);
+    expect((caught as DisconnectedError).diagnostic).toMatch(message);
     client.close();
     vi.unstubAllGlobals();
   });
@@ -2481,7 +2486,7 @@ describe('WSClient', () => {
       } catch (err) {
         caught = err;
       }
-      expect((caught as Error).message).toMatch(/HTTP 404/);
+      expect((caught as DisconnectedError).diagnostic).toMatch(/HTTP 404/);
       expect(fetchMock).toHaveBeenCalledWith('/bootstrap.json', expect.anything());
       client.close();
     } finally {
@@ -2688,7 +2693,7 @@ describe('WSClient', () => {
       caught = err;
     }
     expect(caught).toBeInstanceOf(DisconnectedError);
-    expect((caught as Error).message).toMatch(/send failed/);
+    expect((caught as DisconnectedError).diagnostic).toMatch(/send failed/);
 
     // Sanity: the original RPC is still pending until the socket actually
     // closes — failing one frame's send doesn't drain the whole map.
@@ -2861,6 +2866,188 @@ describe('WSClient', () => {
     expect(MockWebSocket.instances).toHaveLength(4);
 
     client.close();
+  });
+
+  describe('a settled outage', () => {
+    // Fails every attempt the ladder makes until the outage is `ms` old:
+    // each socket closes before it opens, the way a computer that is asleep
+    // answers.
+    async function failEveryAttemptFor(ms: number): Promise<void> {
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        const last = MockWebSocket.instances.at(-1)!;
+        if (last.readyState === 0) last.triggerClose();
+        await vi.advanceTimersByTimeAsync(250);
+      }
+    }
+
+    async function settledOutage(): Promise<ReturnType<typeof createWSClient>> {
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      installComputerNamer((key) => (key === 'nexus' ? { name: 'Nexus', local: false } : null));
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'nexus' });
+      client.subscribe('x', () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      MockWebSocket.instances[0]!.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      MockWebSocket.instances[0]!.triggerClose();
+      await failEveryAttemptFor(UNREACHABLE_SETTLE_MS + 1_000);
+      return client;
+    }
+
+    it('refuses a call at once, naming the computer, and still fires the queued attempt', async () => {
+      const client = await settledOutage();
+      // Out of the demand floor, so this call may collapse the backoff.
+      await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+      const last = MockWebSocket.instances.at(-1)!;
+      if (last.readyState === 0) last.triggerClose();
+      await vi.advanceTimersByTimeAsync(RECONNECT_INITIAL_MS + 10);
+      const dialed = MockWebSocket.instances.length;
+
+      const refused = client.callByID(9, ['now']);
+      const outcome = await Promise.race([
+        refused.then(() => 'resolved', (err: unknown) => err),
+        flushMicrotasks().then(() => 'pending'),
+      ]);
+      expect(outcome).toBeInstanceOf(DisconnectedError);
+      expect(outcome).toMatchObject({ reason: 'offline', backend: 'nexus', terminal: false, message: 'Nexus is offline.' });
+      expect(errString(outcome)).toBe('Nexus is offline.');
+      expect(userFacingError(outcome)).toBe('Nexus is offline.');
+
+      // The call was still demand: the queued attempt runs now, and a
+      // computer that answers it is used by the next call.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(MockWebSocket.instances).toHaveLength(dialed + 1);
+      const back = MockWebSocket.instances.at(-1)!;
+      back.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const next = client.callByID(9, ['again']);
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = back.sent.find((f) => f.type === 'rpc' && (f.params as unknown[] | undefined)?.[0] === 'again')!;
+      back.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(next).resolves.toBe('ok');
+      client.close();
+    });
+
+    it('waits on the attempt a wake starts instead of refusing beside it', async () => {
+      const client = await settledOutage();
+      client.triggerReconnect();
+      const call = client.callByID(9, ['after-retry']);
+      await vi.advanceTimersByTimeAsync(0);
+      const retried = MockWebSocket.instances.at(-1)!;
+      expect(retried.readyState).toBe(0);
+      retried.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = retried.sent.find((f) => f.type === 'rpc')!;
+      retried.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(call).resolves.toBe('ok');
+      client.close();
+    });
+
+    it('waits on an attempt already in flight once a person asks for one', async () => {
+      const client = await settledOutage();
+      // Let the queued attempt start, so Retry finds it in flight.
+      await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+      const inFlight = MockWebSocket.instances.at(-1)!;
+      expect(inFlight.readyState).toBe(0);
+      await expect(client.callByID(9, [])).rejects.toMatchObject({ reason: 'offline' });
+      client.triggerReconnect();
+      const call = client.callByID(9, ['after-retry']);
+      await vi.advanceTimersByTimeAsync(0);
+      inFlight.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = inFlight.sent.find((f) => f.type === 'rpc')!;
+      inFlight.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(call).resolves.toBe('ok');
+      client.close();
+    });
+
+    it('waits on the attempt the host starts when it reports the computer reachable', async () => {
+      const client = await settledOutage();
+      client.notifyBackendReachable();
+      const call = client.callByID(9, ['reachable']);
+      await vi.advanceTimersByTimeAsync(0);
+      const probe = MockWebSocket.instances.at(-1)!;
+      expect(probe.readyState).toBe(0);
+      probe.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = probe.sent.find((f) => f.type === 'rpc')!;
+      probe.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(call).resolves.toBe('ok');
+      client.close();
+    });
+
+    it('waits on the overdue attempt that wakes the ladder after the machine slept', async () => {
+      const client = await settledOutage();
+      const delay = client.getStatus().nextAttemptAt! - Date.now();
+      expect(delay).toBeLessThan(SLEEP_WATCH_INTERVAL_MS);
+      // The machine slept past the threshold; the queued attempt is the first
+      // timer to run on wake, before the sleep watch or a visibility event.
+      vi.setSystemTime(Date.now() + SLEEP_GAP_THRESHOLD_MS + 10_000);
+      await vi.advanceTimersByTimeAsync(delay);
+      const woke = MockWebSocket.instances.at(-1)!;
+      expect(woke.readyState).toBe(0);
+      const call = client.callByID(9, ['after-sleep']);
+      await vi.advanceTimersByTimeAsync(0);
+      woke.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = woke.sent.find((f) => f.type === 'rpc')!;
+      woke.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(call).resolves.toBe('ok');
+      client.close();
+    });
+
+    it('waits on the wake its own call finds when it is the first thing to run after the machine slept', async () => {
+      const client = await settledOutage();
+      vi.setSystemTime(Date.now() + SLEEP_GAP_THRESHOLD_MS + 10_000);
+      // No timer has run since the machine woke: the call is first.
+      const call = client.callByID(9, ['first-after-sleep']);
+      await vi.advanceTimersByTimeAsync(0);
+      const woke = MockWebSocket.instances.at(-1)!;
+      expect(woke.readyState).toBe(0);
+      woke.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = woke.sent.find((f) => f.type === 'rpc')!;
+      woke.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(call).resolves.toBe('ok');
+      client.close();
+    });
+
+    it('refuses again once the wake attempt fails too', async () => {
+      const client = await settledOutage();
+      client.triggerReconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      MockWebSocket.instances.at(-1)!.triggerClose();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(client.callByID(9, [])).rejects.toMatchObject({ reason: 'offline', message: 'Nexus is offline.' });
+      client.close();
+    });
+
+    it('lets a younger outage wait for its next attempt', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap, backend: 'nexus' });
+      client.subscribe('x', () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      MockWebSocket.instances[0]!.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      MockWebSocket.instances[0]!.triggerClose();
+      await failEveryAttemptFor(UNREACHABLE_SETTLE_MS - 5_000);
+      const call = client.callByID(9, ['restart']);
+      let settled = false;
+      void call.then(() => { settled = true; }, () => { settled = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      // The backend came back: the call goes through on the next attempt.
+      await vi.advanceTimersByTimeAsync(RECONNECT_MAX_LOCAL_MS);
+      const back = MockWebSocket.instances.at(-1)!;
+      back.acceptOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      const frame = back.sent.find((f) => f.type === 'rpc')!;
+      back.pushFrame({ type: 'rpc', id: frame.id, result: 'ok' });
+      await expect(call).resolves.toBe('ok');
+      client.close();
+    });
   });
 
   it('rate-floors the RPC demand collapse so background RPCs cannot defeat backoff', async () => {
@@ -4425,7 +4612,11 @@ describe('WSClient', () => {
 
     // A caller is told which condition it is, and does not restart the
     // ladder by asking.
-    await expect(client.callByName('App.Anything', [])).rejects.toThrow(/Pair the computer again/);
+    await expect(client.callByName('App.Anything', [])).rejects.toMatchObject({
+      reason: 'pairing-required',
+      message: disconnectSentence('pairing-required', ''),
+      diagnostic: expect.stringMatching(/Pair the computer again/),
+    });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // The banner's Retry is a person acting: one attempt, and the same
@@ -5350,7 +5541,7 @@ describe('WSClient', () => {
         WebSocketCtor: FakeCtor,
         bootstrap: async () => ({ wsUrl: 'ws://127.0.0.1:8080/ws', remote: false }),
       });
-      await expect(client.callByName('Ping', [])).rejects.toThrow(/paired devices only/);
+      await expect(client.callByName('Ping', [])).rejects.toMatchObject({ reason: 'pairing-required', diagnostic: expect.stringMatching(/paired devices only/) });
       expect(client.getStatus().status).toBe('pairing-required');
       expect(MockWebSocket.instances).toHaveLength(0);
       expect(hasPairedSession()).toBe(false);
@@ -6498,7 +6689,7 @@ describe('pending RPC settlement', () => {
     expect(parked.settled).toBe(true);
     expect(parked.error).toBeInstanceOf(DisconnectedError);
     expect((parked.error as DisconnectedError).terminal).toBe(true);
-    expect((parked.error as Error).message).toMatch(/refused this session credential/);
+    expect((parked.error as DisconnectedError).diagnostic).toMatch(/refused this session credential/);
     // The sibling was awaiting the connect, not parked: the failed attempt
     // settles it, not the release.
     expect(sibling.settled).toBe(true);
@@ -6523,7 +6714,7 @@ describe('pending RPC settlement', () => {
     for (const call of [parked, unsent]) {
       expect(call.settled).toBe(true);
       expect(call.error).toBeInstanceOf(DisconnectedError);
-      expect((call.error as Error).message).toBe('client closed');
+      expect((call.error as DisconnectedError).diagnostic).toBe('client closed');
       expect((call.error as DisconnectedError).terminal).toBe(true);
     }
   });
@@ -6719,7 +6910,7 @@ describe('pending RPC settlement', () => {
       ws.sendError = new Error('send broken');
       const call = track(client.callByID(TIMED_METHOD, []));
       await vi.advanceTimersByTimeAsync(0);
-      expect((call.error as Error).message).toMatch(/send failed/);
+      expect((call.error as DisconnectedError).diagnostic).toMatch(/send failed/);
       expect(timer.cleared()).toBe(true);
       client.close();
     });
@@ -6774,7 +6965,7 @@ describe('pending RPC settlement', () => {
       ws.deferClose = true;
       client.close();
       await vi.advanceTimersByTimeAsync(0);
-      expect((call.error as Error).message).toBe('client closed');
+      expect((call.error as DisconnectedError).diagnostic).toBe('client closed');
       expect(timer.cleared()).toBe(true);
     });
   });
@@ -6941,7 +7132,7 @@ describe('pending RPC settlement', () => {
       expect(client.getStatus().status).toBe('unauthorized');
       expect(queued.error).toBeInstanceOf(DisconnectedError);
       expect((queued.error as DisconnectedError).terminal).toBe(true);
-      expect((queued.error as Error).message).toMatch(/refused this session credential/);
+      expect((queued.error as DisconnectedError).diagnostic).toMatch(/refused this session credential/);
       client.close();
     });
 
@@ -6955,7 +7146,7 @@ describe('pending RPC settlement', () => {
       client.close();
       await vi.advanceTimersByTimeAsync(0);
       for (const call of [...fillers, queued]) {
-        expect((call.error as Error).message).toBe('client closed');
+        expect((call.error as DisconnectedError).diagnostic).toBe('client closed');
       }
       expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
     });
@@ -7128,7 +7319,7 @@ describe('client and socket lifetimes', () => {
   function expectClientClosed(state: { settled: boolean; error?: unknown }): void {
     expect(state.settled).toBe(true);
     expect(state.error).toBeInstanceOf(DisconnectedError);
-    expect((state.error as DisconnectedError).message).toBe('client closed');
+    expect((state.error as DisconnectedError).diagnostic).toBe('client closed');
     expect((state.error as DisconnectedError).terminal).toBe(true);
   }
 

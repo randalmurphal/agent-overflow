@@ -367,9 +367,12 @@ func runClockJumpWatch(ctx context.Context, wg *sync.WaitGroup, onJump func()) {
 	}()
 }
 
-func errCachedUnreachable(id string, cause error) error {
+// errCachedUnreachable is the answer for a computer still marked
+// unreachable: named as this installation calls it, with its stable ID for
+// the log.
+func errCachedUnreachable(session deviceclient.Session, cause error) error {
 	if cause == nil {
-		return fmt.Errorf("attachedbackends: computer %s is unreachable", id)
+		return fmt.Errorf("attachedbackends: %s (%s) is unreachable", session.DisplayName(), session.BackendID)
 	}
-	return fmt.Errorf("attachedbackends: computer %s is unreachable: %w", id, cause)
+	return fmt.Errorf("attachedbackends: %s (%s) is unreachable: %w", session.DisplayName(), session.BackendID, cause)
 }

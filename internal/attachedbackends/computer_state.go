@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"agent-overflow/internal/atomicfile"
@@ -379,7 +378,7 @@ func (m *Manager) commitEnrollment(e *enrollment, link deviceclient.Link, redeem
 		tx.install(built)
 		attachment = Attachment{
 			ID:                 link.BackendID,
-			Name:               displayName(saved),
+			Name:               saved.DisplayName(),
 			Endpoint:           link.Endpoint,
 			VerificationNumber: pairing.VerificationNumber,
 			SessionID:          saved.SessionID,
@@ -609,7 +608,7 @@ func (m *Manager) SetAgentAccess(id string, enabled bool) error {
 // computer (TakeVerdict), and the observer retires the row. A pairing
 // another manager stored since keeps its grant and its row.
 func (m *Manager) endSession(id string, held *carrier) {
-	name := strings.Join(strings.Fields(displayName(held.client.Session())), " ")
+	name := held.client.Session().DisplayName()
 	removed := false
 	outcome, err := m.transact(id, func(tx *computerTx) error {
 		if tx.cached() != held {

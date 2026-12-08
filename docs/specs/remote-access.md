@@ -2153,9 +2153,9 @@ Prerequisite sweep, valuable standalone:
   `threadSwitchLoad`'s `retryHistoryLoad`). **Do not build a second
   suspension mechanism.** The narrower remainder LANDED
   2026-08-31 (wave 4a): `DisconnectedError` carries `closeCode`,
-  clamped `closeReason`, `cause`, and `terminal`, and renders the cause
-  into `message` — ~150 call sites and the error log read only
-  `message`, so a cause on a field alone reaches nobody. Connect-stage
+  clamped `closeReason`, `cause`, and `terminal`. Its `message` names
+  the computer and its `diagnostic` keeps the cause for Details and
+  logs ([connection failures](../architecture/transport.md#connection-failures)). Connect-stage
   failures (manifest fetch, thrown constructor) wrap instead of
   re-throwing raw, so `isTransportClassError` classifies them.
   Retry-on-transient-close is `RETRY_ON_TRANSIENT_CLOSE`, an explicit
