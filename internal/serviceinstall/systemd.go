@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"agent-overflow/internal/atomicfile"
 )
 
 type systemdManager struct {
@@ -66,7 +68,7 @@ func (m *systemdManager) Install(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("serviceinstall: create %s: %w", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+	if err := atomicfile.Write(path, []byte(contents)); err != nil {
 		return fmt.Errorf("serviceinstall: write %s: %w", path, err)
 	}
 	if err := m.mustRun(ctx, "systemctl", "--user", "daemon-reload"); err != nil {

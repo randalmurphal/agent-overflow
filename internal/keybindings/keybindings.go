@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"agent-overflow/internal/atomicfile"
 )
 
 // Keybinding is the on-disk / over-the-wire shape of a single
@@ -458,12 +460,10 @@ func readFile(path string) ([]Keybinding, error) {
 	return parsed, nil
 }
 
-// writeFile writes a pretty-printed JSON array atomically (temp file
-// + sync + rename) so a crash mid-write can't corrupt the user's
-// config.
+// writeFile writes a pretty-printed JSON array atomically, so a crash
+// mid-write cannot corrupt the user's config.
 func writeFile(path string, bindings []Keybinding) error {
-	dir := filepath.Dir(path)
-	if err := ensurePrivateDir(dir); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("create keybindings dir: %w", err)
 	}
 	data, err := json.MarshalIndent(bindings, "", "  ")
@@ -471,37 +471,8 @@ func writeFile(path string, bindings []Keybinding) error {
 		return fmt.Errorf("marshal keybindings: %w", err)
 	}
 	data = append(data, '\n')
-
-	tmp, err := os.CreateTemp(dir, "keybindings-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	if err := os.Chmod(tmpPath, sensitiveFilePerm); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("repair temp file permissions: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	if err := chmodSensitiveFile(path); err != nil {
-		return fmt.Errorf("repair keybindings permissions: %w", err)
+	if err := atomicfile.Write(path, data); err != nil {
+		return fmt.Errorf("write keybindings: %w", err)
 	}
 	return nil
 }

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"agent-overflow/internal/atomicfile"
 )
 
 // The temp directories an EPHEMERAL browser profile lives in, and the one
@@ -47,7 +49,7 @@ const (
 // working feature for a tidier temp directory. The unmarked root is then
 // simply one the sweep leaves behind.
 func writeEphemeralOwner(root string) error {
-	return os.WriteFile(filepath.Join(root, ephemeralOwnerFile), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	return atomicfile.Write(filepath.Join(root, ephemeralOwnerFile), []byte(strconv.Itoa(os.Getpid())))
 }
 
 // readEphemeralOwner reads a root's owner pid back. Anything unreadable,

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/atomicfile"
 )
 
 type launchdManager struct {
@@ -96,7 +98,7 @@ func (m *launchdManager) Install(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(m.logPath()), 0o755); err != nil {
 		return fmt.Errorf("serviceinstall: create %s: %w", filepath.Dir(m.logPath()), err)
 	}
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+	if err := atomicfile.Write(path, []byte(contents)); err != nil {
 		return fmt.Errorf("serviceinstall: write %s: %w", path, err)
 	}
 	// Not mustRun: on a first install there is nothing loaded to boot out,

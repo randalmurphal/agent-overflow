@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/appdirs"
+	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -392,7 +393,7 @@ func (r *Runner) writeToolNarrative(attempt *workflowToolAttempt, report workflo
 	}
 	report.Output = attempt.secrets.Mask(attempt.output.String())
 	report.Truncated = attempt.output.Truncated()
-	if err := os.WriteFile(attempt.narrativePath, []byte(workflowrunner.ToolNarrative(report)), appdirs.SensitiveFilePerm); err != nil {
+	if err := atomicfile.Write(attempt.narrativePath, []byte(workflowrunner.ToolNarrative(report))); err != nil {
 		log.Printf("workflow runner: write tool narrative %s: %v", attempt.narrativePath, err)
 		r.host.Emit(engine.ErrorChannel.With(engine.ErrorEvent{
 			ItemID: attempt.key.ItemID,

@@ -70,7 +70,7 @@ func writeDetachedWatchdogState(dataRoot string, bs harnessclient.Bootstrap, lim
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+	if err := atomicfile.Write(path, append(data, '\n')); err != nil {
 		return fmt.Errorf("write watchdog state: %w", err)
 	}
 	return nil
@@ -421,7 +421,7 @@ func handleDetachedWatchdogEvent(bootstrap harnessclient.Bootstrap, identity ins
 	var evidenceErr error
 	if err != nil {
 		evidenceErr = fmt.Errorf("encode watchdog evidence: %w", err)
-	} else if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+	} else if err := atomicfile.Write(path, append(data, '\n')); err != nil {
 		evidenceErr = fmt.Errorf("write watchdog evidence: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
