@@ -149,7 +149,7 @@ func TestStopCutsProviderStartedTurn(t *testing.T) {
 
 // TestSoftCloseContinuationStaysInItsTurn: a ToolSearch or ExitPlanMode
 // continuation ends the model's message with end_turn and resumes the same
-// CLI turn with no init (thread a20f339e). The soft close settles the turn,
+// CLI turn with no init. The soft close settles the turn,
 // so the thread reads idle; the continuation reopens the same turn, so it
 // reads active again, a send's row persisted in between does not move it,
 // and the result settles the turn again.

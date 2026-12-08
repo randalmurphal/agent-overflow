@@ -58,14 +58,14 @@ func TestTranscriptSnapshotThinkingPersistsCompletedWithoutOpeningSmoother(t *te
 // tool completions (A then B) arrive. The queue holds both, and on
 // settle the persistence order MUST be A → B. If the drain switched to
 // LIFO (or a map iteration, etc.), tool completions would land in the
-// timeline out of order relative to when the provider emitted them —
+// timeline out of order relative to when the provider emitted them:
 // users would see the second-finished background task appear before the
 // first-finished.
 func TestInterruptQueueDrainsInArrivalOrder(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// Seed two background tool_call launches BEFORE streaming text opens —
+	// Seed two background tool_call launches BEFORE streaming text opens:
 	// handleToolStart calls settleStreamingScope, which would close a
 	// streaming block if one is already open.
 	startMeta, _ := json.Marshal(map[string]any{
@@ -158,7 +158,7 @@ func TestInterruptQueueDrainsInArrivalOrder(t *testing.T) {
 
 	// Persistence order is the observable fact we care about. ListItems
 	// orders by (turn_index, item_index), and item_index is monotonically
-	// assigned at persist time — so an item_index < tells us A landed before B.
+	// assigned at persist time, so an item_index < tells us A landed before B.
 	var aIdx, bIdx = -1, -1
 	for _, it := range drained {
 		switch it.CompletionOf {
@@ -209,7 +209,7 @@ func TestInterruptQueueDrainsInArrivalOrder(t *testing.T) {
 //     (simulating a crash-flip handler that got in first, or any path that
 //     mutated the row's status while the block was still tracked active).
 //  4. Content block stop fires: settle decrements the counter to 0 but the
-//     row is now non-streaming. The drain still has to run — otherwise the
+//     row is now non-streaming. The drain still has to run, otherwise the
 //     queued completion sits in `interruptQueue[threadID]` forever.
 func TestSettleNonStreamingRowStillDrainsQueue(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -217,7 +217,7 @@ func TestSettleNonStreamingRowStillDrainsQueue(t *testing.T) {
 
 	// 1. Launch a background tool BEFORE streaming text opens. handleToolStart
 	//    calls settleStreamingScope, which would close the streaming block if
-	//    one were already open — so order matters.
+	//    one were already open, so order matters.
 	startMeta, _ := json.Marshal(map[string]any{
 		"toolName":      "Bash",
 		"is_background": true,
@@ -241,7 +241,7 @@ func TestSettleNonStreamingRowStillDrainsQueue(t *testing.T) {
 		t.Fatalf("text delta: %v", err)
 	}
 
-	// 3. Fire the background task terminal while text is streaming —
+	// 3. Fire the background task terminal while text is streaming:
 	//    sibling-row upsert queues behind the active block instead of
 	//    persisting inline. (Post-refactor: sibling creation moved from
 	//    EventToolComplete to EventBackgroundTaskTerminal.)
@@ -269,7 +269,7 @@ func TestSettleNonStreamingRowStillDrainsQueue(t *testing.T) {
 	//    every streaming/running row to errored before the content block
 	//    stop arrives. We reach in with UpsertItem to mimic the end state
 	//    regardless of which path produced it. Look up the actual item
-	//    id (text:<turn>:<segmentIndex>) rather than hard-coding it —
+	//    id (text:<turn>:<segmentIndex>) rather than hard-coding it:
 	//    the segment counter's value is internal to the router and the
 	//    test shouldn't be coupled to it.
 	textRow := firstItemByKind(t, st, "t1", "assistant_text")
@@ -306,13 +306,13 @@ func TestSettleNonStreamingRowStillDrainsQueue(t *testing.T) {
 // TestSettleStreamingThinkingNonStreamingRowStillDrainsQueue mirrors the
 // text-block invariant on the thinking path. Same failure mode (drain
 // skipped when the store lookup returns a non-streaming row) would
-// starve the queue identically — the thinking handler owns its own
+// starve the queue identically: the thinking handler owns its own
 // defer now, and this test guards the wiring.
 func TestSettleStreamingThinkingNonStreamingRowStillDrainsQueue(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// 1. Launch a background tool BEFORE streaming thinking opens — order
+	// 1. Launch a background tool BEFORE streaming thinking opens: order
 	//    matters for the same reason as the text variant: handleToolStart
 	//    would otherwise settle an already-open thinking block.
 	startMeta, _ := json.Marshal(map[string]any{
@@ -338,7 +338,7 @@ func TestSettleStreamingThinkingNonStreamingRowStillDrainsQueue(t *testing.T) {
 		t.Fatalf("thinking delta: %v", err)
 	}
 
-	// 3. Fire the task terminal — queues behind the thinking block.
+	// 3. Fire the task terminal: queues behind the thinking block.
 	//    (Post-refactor: sibling-row upsert moved from EventToolComplete
 	//    to EventBackgroundTaskTerminal.)
 	terminalMeta, _ := json.Marshal(map[string]any{
@@ -359,7 +359,7 @@ func TestSettleStreamingThinkingNonStreamingRowStillDrainsQueue(t *testing.T) {
 		t.Fatalf("precondition: background_done should be queued, got %d", len(doneQueued))
 	}
 
-	// 3. Flip the thinking row out of streaming externally — same
+	// 3. Flip the thinking row out of streaming externally: same
 	//    crash-flip mimic as the text variant above, via UpsertItem.
 	thinkRow := firstItemByKind(t, st, "t1", "thinking")
 	thinkRow.Status = "errored"
@@ -392,7 +392,7 @@ func TestSettleStreamingThinkingNonStreamingRowStillDrainsQueue(t *testing.T) {
 //  1. The persisted `items.summary` for a thinking row is bounded to
 //     `thinkingPreviewRunes` characters of the END of the content,
 //     not the head. The frontend's 3-line tail viewport relies on
-//     this — a head-capped summary would show the BEGINNING of
+//     this: a head-capped summary would show the BEGINNING of
 //     reasoning instead of the conclusion on cold reload.
 //  2. The tail is produced by the streaming-flush path
 //     (`AppendItemSummaryTail`), so thinking settlement does
@@ -403,7 +403,7 @@ func TestSettleStreamingThinkingNonStreamingRowStillDrainsQueue(t *testing.T) {
 //
 // The thinking row is driven through TWO deltas to exercise the
 // streaming-flush append (not just the first-delta seed). The
-// pre-settle assertion makes invariant 2 explicit — the persisted
+// pre-settle assertion makes invariant 2 explicit: the persisted
 // summary must already be the tail before the content_block_stop
 // fires.
 func TestThinkingPersistedSummaryReflectsTailAcrossStreamingAndSettle(t *testing.T) {
@@ -413,7 +413,7 @@ func TestThinkingPersistedSummaryReflectsTailAcrossStreamingAndSettle(t *testing
 	leadingMarker := "BEGIN-marker"
 	trailingMarker := "END-marker"
 	// Two deltas crossing the cap. Each is >= the cap on its own so
-	// the post-cap tail is sourced entirely from the LAST delta —
+	// the post-cap tail is sourced entirely from the LAST delta:
 	// guarantees we exercise tail truncation, not pre-cap concat.
 	firstDelta := leadingMarker + strings.Repeat("x", thinkingPreviewRunes*2)
 	secondDelta := strings.Repeat("y", thinkingPreviewRunes) + trailingMarker
@@ -486,7 +486,7 @@ func TestThinkingPersistedSummaryReflectsTailAcrossStreamingAndSettle(t *testing
 // propagates.
 //
 // Case 2 (two items, first fails, forceErrored=true): the mutated
-// status/summary on the second (forced-error) path still applies —
+// status/summary on the second (forced-error) path still applies;
 // a regression would reorder the branch so a failing first item
 // bypasses the mutation for the second.
 func TestDrainInterruptQueueContinuesAfterPersistError(t *testing.T) {
@@ -651,7 +651,7 @@ func TestSettleTurnStreamingAwaitsAllScopes(t *testing.T) {
 
 	// Fire turn complete: settleTurnStreaming MUST wait for both
 	// scopes' settle goroutines before returning. After the Handle call,
-	// both rows must be completed — no WaitForPendingSettles required.
+	// both rows must be completed: no WaitForPendingSettles required.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:         provider.EventTurnComplete,
 		ThreadID:     "t1",
@@ -860,7 +860,7 @@ func TestSubagentProviderItemCompletionUsesSpawnTurnIndex(t *testing.T) {
 // contract for the first chunk of an assistant_text block. The first chunk
 // used to be baked into the creation upsert's Summary, so the frontend
 // per-item smoother seeded it as already-revealed and it snapped in as one
-// block with no animation — most visible when the first chunk is large (a
+// block with no animation: most visible when the first chunk is large (a
 // whole assistant-message text block emitted by parse_assistant, or the
 // opening burst after a thinking block). Row creation must carry an EMPTY
 // summary and ALL content must arrive as deltas so every chunk animates;
@@ -887,7 +887,7 @@ func TestTextBlockStartStreamsFirstChunkAsDelta(t *testing.T) {
 		t.Fatalf("first text delta: %v", err)
 	}
 
-	// The row must already be persisted with the first chunk — emitting an
+	// The row must already be persisted with the first chunk: emitting an
 	// empty creation upsert must NOT drop content from SQLite history.
 	items, err := st.ListItems("t1")
 	if err != nil {
@@ -1117,7 +1117,7 @@ func TestThinkingPayloadsWithSameTurnCoordinatesAreThreadIsolated(t *testing.T) 
 //
 // Both halves of that text have to agree BYTE FOR BYTE. The stored row
 // and its payload are what a reload renders, and the emitted settle
-// patch is what the LIVE row is reconciled against — the frontend keeps
+// patch is what the LIVE row is reconciled against: the frontend keeps
 // its rendered tail only while the settle summary equals the received
 // text (frontend/src/lib/stores/threadRevealRouting.ts
 // #summaryRepresentsReceived), so a settle that disagrees snaps the row

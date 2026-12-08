@@ -197,7 +197,7 @@ func TestHandleTaskUpdateDeletedRemovesMiddleEntry(t *testing.T) {
 	}
 }
 
-// TestHandleTaskDeleteAllEmitsFinalClear reproduces the 2026-06-14 screenshot:
+// TestHandleTaskDeleteAllEmitsFinalClear:
 // three tasks created then deleted one at a time. Each intermediate delete
 // emits the shrinking list; the final delete (list → empty) must emit exactly
 // one empty-steps clear so the activity-rail Todos widget empties instead of
@@ -244,8 +244,8 @@ func TestHandleTaskDeleteAllEmitsFinalClear(t *testing.T) {
 }
 
 // TestHandleTaskDeleteClearIsThreadScoped pins that draining one thread's list
-// to empty clears only that thread — the incident was a per-pane targeting
-// failure, so the clear must carry the right ThreadID and must not disturb a
+// to empty clears only that thread: the clear targets one pane,
+// so it must carry the right ThreadID and must not disturb a
 // concurrent thread's live snapshot.
 func TestHandleTaskDeleteClearIsThreadScoped(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -275,7 +275,7 @@ func TestHandleTaskDeleteClearIsThreadScoped(t *testing.T) {
 // TestTaskStepsTruncatesOversizedFields pins the defense-in-depth cap on the
 // Task* projection: Subject/Owner are model-controlled and only TrimSpace'd
 // upstream, so taskStepsLocked must truncate them to the same maxTodo*Runes
-// bounds the legacy TodoWrite path enforces — otherwise an oversized field
+// bounds the legacy TodoWrite path enforces, otherwise an oversized field
 // reaches the WS payload and the in-memory pane snapshot unbounded.
 func TestTaskStepsTruncatesOversizedFields(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -367,8 +367,8 @@ func TestTasksByThreadIsolatedPerThread(t *testing.T) {
 }
 
 // The P1 the durable column introduced: the Task* correlation map dies with
-// the session while the column — and the PROVIDER's own task list, which a
-// plain resume keeps — survive it. A resumed session updates ids minted
+// the session while the column (and the PROVIDER's own task list, which a
+// plain resume keeps) survive it. A resumed session updates ids minted
 // before the restart; a cold map must seed from the column or those events
 // apply to nothing and the durable list freezes wrong forever.
 func TestTaskUpdateOnColdRouterSeedsFromPersistedTodo(t *testing.T) {
@@ -439,11 +439,11 @@ func TestTaskDeleteOnColdRouterClearsPersistedTodo(t *testing.T) {
 
 // A TodoWrite/update_plan list carries no ids, so there is nothing for a
 // Task* event to correlate against: the seed installs an empty map, an update
-// finds nothing, and a create starts a fresh list — wholesale replacement,
+// finds nothing, and a create starts a fresh list; wholesale replacement,
 // exactly as over a never-seeded thread. Note the "exactly as": this test's
 // observable outcome is identical with the seed deleted, so it pins the
 // id-less CONTRACT (a wrong seed that admitted id-less steps would fail the
-// final assertion) rather than the seed's existence — the cold-router tests
+// final assertion) rather than the seed's existence; the cold-router tests
 // above are the ones that fail without it.
 func TestColdSeedIgnoresStepsWithoutIDs(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -479,7 +479,7 @@ func TestColdSeedIgnoresStepsWithoutIDs(t *testing.T) {
 }
 
 // A resumed session appending a NEW task onto its carried-forward list: the
-// create must land after the seeded prefix, not replace it — this is the
+// create must land after the seeded prefix, not replace it; this is the
 // transition where a wrong seed (or none) silently halves the list.
 func TestTaskCreateOnColdRouterAppendsToSeededList(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -506,7 +506,7 @@ func TestTaskCreateOnColdRouterAppendsToSeededList(t *testing.T) {
 
 // An all-completed stored list must NOT seed: the CLI (≥2.1.233) deletes a
 // fully-completed list's task files 5s after the last completion while its
-// high-water mark keeps later ids monotonic — but a FRESH list after a
+// high-water mark keeps later ids monotonic, but a FRESH list after a
 // rollback-free restart still starts at "1" only when the old list is gone,
 // and either way the old steps name tasks the provider discarded. Without the
 // skip, the cold create below would find the old id in the seeded map and
@@ -571,7 +571,7 @@ func TestWarmTaskMapIsTruthOverLaterColumnWrites(t *testing.T) {
 // A stored blob this build cannot read must not wedge the rail: an update
 // over the failed seed applies to nothing (the provider's state is untouched,
 // a later event retries), while a create starts a fresh list and OVERWRITES
-// the unreadable blob — the overwrite is the heal, and the error is still
+// the unreadable blob; the overwrite is the heal, and the error is still
 // reported. Blocking creates on a seed error would leave the blob in place
 // for the thread's lifetime.
 func TestTaskCreateHealsAnUnreadableStoredList(t *testing.T) {
@@ -588,7 +588,7 @@ func TestTaskCreateHealsAnUnreadableStoredList(t *testing.T) {
 
 	// json_valid passes the CHECK; the strict decoder refuses the unknown
 	// field. Written through a second handle because no accessor can produce
-	// this — which is the point.
+	// this, which is the point.
 	rawDB, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)

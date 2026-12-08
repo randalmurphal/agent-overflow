@@ -27,7 +27,7 @@ func TestSendShapeStampedAtEveryRegistrar(t *testing.T) {
 	// One send per registrar, each carrying the id grammar its App-layer
 	// allocator mints: `user:<turn>` (app_send.go), `user:<turn>:steer:<n>`
 	// (app_steer.go), `user:<turn>:flush:<n>` (app_flush_queue.go's
-	// nextFlushUserItemID — the one flush-id mint site).
+	// nextFlushUserItemID; the one flush-id mint site).
 	router.RegisterPendingSendWithExpectation("t1", "user:0", 0, PendingSendExpectation{})
 	router.RegisterPendingSteerSendWithExpectation("t1", "user:0:steer:1", 0, PendingSendExpectation{ByClientID: true})
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:deferred", flushItem("user:1:flush:1", 1), 10, PendingSendExpectation{})
@@ -69,8 +69,8 @@ func TestSendShapeStampedAtEveryRegistrar(t *testing.T) {
 // TestSendShapeMismatchPanicsAtRegistration pins the tripwire: a send
 // registered through a registrar whose shape contradicts its id grammar
 // must panic in a test binary. Registration is the only moment the two
-// can disagree — both are AO-authored in the same call and immutable
-// afterwards — so this is the whole enforcement surface.
+// can disagree (both are AO-authored in the same call and immutable
+// afterwards) so this is the whole enforcement surface.
 func TestSendShapeMismatchPanicsAtRegistration(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 
@@ -97,7 +97,7 @@ func TestSendShapeMismatchPanicsAtRegistration(t *testing.T) {
 // not the id text: an entry stamped direct is excluded from the
 // deferred-flush count even when its id happens to contain ":flush:".
 // The entry is built directly (no registrar) because the registration
-// assertion makes that state unreachable through the public surface —
+// assertion makes that state unreachable through the public surface,
 // which is exactly why the readers may trust the stamp.
 func TestSendShapeStampDecides(t *testing.T) {
 	router, _, _ := newTestRouter(t)

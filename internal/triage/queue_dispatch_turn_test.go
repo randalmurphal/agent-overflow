@@ -19,7 +19,7 @@ import (
 // provider write (resolveFlushTurnPlacement) and stamps it into the
 // pendingSend entry via RegisterPendingFlushSend. The wire echo then
 // fires system.init for the new turn. Without consulting the pending-
-// send entry, handleTurnStart falls back to LastTurnIndex — which
+// send entry, handleTurnStart falls back to LastTurnIndex, which
 // returns the PREVIOUS turn's index because the deferred user_text for
 // the new turn has not been persisted yet (handleUserText persists it
 // only when the matching wire user_text echo arrives, which lands AFTER
@@ -87,7 +87,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_PreservesQueueDispatchedTurn(t *te
 	if _, found, err := st.GetTurn("t1:1"); err != nil || !found {
 		t.Fatalf("expected turns row at t1:1 (queue-dispatched turn): found=%v err=%v", found, err)
 	}
-	// And the previous turn's row must remain settled at index 0 —
+	// And the previous turn's row must remain settled at index 0:
 	// the counter wipe in setOpenTurn must not unsettle the prior turn.
 	prev, found, err := st.GetTurn("t1:0")
 	if err != nil || !found {
@@ -97,7 +97,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_PreservesQueueDispatchedTurn(t *te
 		t.Errorf("previous turn t1:0 completed_at unset after queue dispatch — counter wipe must not reset prior turn")
 	}
 
-	// And the pending-send entry must still be poppable — handleTurnStart
+	// And the pending-send entry must still be poppable: handleTurnStart
 	// only READS the TurnIndex; the FIFO pop is owned by handleUserText
 	// when the matching wire user_text echo arrives.
 	if !router.HasPendingSendForThread("t1") {
@@ -108,7 +108,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_PreservesQueueDispatchedTurn(t *te
 // TestHandleTurnStart_PendingSendTurnIndex_NewTurnSegmentsDoNotCollideWithPrevious
 // is the end-to-end regression: after a queue dispatch opens the new
 // turn under the right index, the new turn's first text segment must
-// allocate at text:1:0 (fresh counter under turn 1) — not text:0:1 (a
+// allocate at text:1:0 (fresh counter under turn 1), not text:0:1 (a
 // collision under the previous turn's counter that would silently
 // overwrite turn 0's content via UpsertItem).
 //
@@ -272,7 +272,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_CodexWireShape_PrefersPendingOverL
 // pins that when multiple pending-flush sends pile up (the user typed
 // two messages while the previous turn was streaming and both queued
 // before any echo arrived), resolveTurnIndexOnStart reads the FIFO head
-// — the oldest unmatched send — not the tail. The dispatcher writes
+// (the oldest unmatched send) not the tail. The dispatcher writes
 // queued sends in user-typed order, so the next wire echo always
 // corresponds to the oldest unmatched entry.
 func TestHandleTurnStart_PendingSendTurnIndex_MultiEntryFIFO_HeadWins(t *testing.T) {
@@ -295,7 +295,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_MultiEntryFIFO_HeadWins(t *testing
 	}
 
 	// Two queued sends piled up (turn 1 first, then turn 2). FIFO head
-	// is turn 1 — the wire echo for the next system.init corresponds to
+	// is turn 1: the wire echo for the next system.init corresponds to
 	// that older send.
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:1", store.Item{
 		ID: "user:1:flush:0", ThreadID: "t1", TurnIndex: 1,
@@ -327,7 +327,7 @@ func TestHandleTurnStart_PendingSendTurnIndex_MultiEntryFIFO_HeadWins(t *testing
 // TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn pins the
 // multi-echo settle (R2): when Claude drains TWO queued messages in the
 // same wire round, the round's single `result` will settle only the last
-// open turn — the first queued turn would stay open forever. The second
+// open turn; the first queued turn would stay open forever. The second
 // echo must settle its predecessor: streaming rows complete, turns row
 // closed at the successor's start with stop_reason end_turn, and no
 // provider:turn_completed emission (the successor's turn_started replaces
@@ -358,7 +358,7 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 		t.Fatalf("first echo: %v", err)
 	}
 	// Its response starts streaming and is still mid-flight when the CLI
-	// drains the next queued message — no settle, no wire result.
+	// drains the next queued message: no settle, no wire result.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventTextDelta, ThreadID: "t1",
 		Content: "response to first", Timestamp: time.Now(),
@@ -413,7 +413,7 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 		t.Errorf("turn 2 completed_at set at open")
 	}
 
-	// Emissions: turn_started for 1 and 2, and NO turn_completed — the
+	// Emissions: turn_started for 1 and 2, and NO turn_completed; the
 	// successor's turn_started replaces the round snapshot.
 	var startedIdx []int
 	completedCount := 0
@@ -449,7 +449,7 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 // guards that make openQueuedEchoTurn safe from the attach-path caller,
 // which fires on every WasDeferred echo including session-resume
 // replays: an index behind the open turn and an already-settled index
-// are both refused — reopening either would reset id-allocating
+// are both refused; reopening either would reset id-allocating
 // counters under rows already persisted there (the invariant-27 hazard).
 func TestOpenQueuedEchoTurn_RefusesBackwardAndSettledIndexes(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -514,8 +514,8 @@ func TestOpenQueuedEchoTurn_RefusesBackwardAndSettledIndexes(t *testing.T) {
 // TestEagerPersistedDeferredFlushEcho_OpensLogicalTurn pins the C2 fix:
 // a deferred flush row that the INTERRUPT eagerly persisted (WasDeferred)
 // still owns a fresh turn index, and when its echo arrives on the
-// still-live old round — the interrupt raced the CLI's mid-loop queue
-// drain, so no system.init opened the new turn — the attach path must
+// still-live old round (the interrupt raced the CLI's mid-loop queue
+// drain, so no system.init opened the new turn) the attach path must
 // open the logical turn exactly like the still-deferred persist path
 // does, settling the interrupted predecessor.
 func TestEagerPersistedDeferredFlushEcho_OpensLogicalTurn(t *testing.T) {
@@ -540,7 +540,7 @@ func TestEagerPersistedDeferredFlushEcho_OpensLogicalTurn(t *testing.T) {
 		t.Fatalf("eager persist = %+v, want the queued row", persisted)
 	}
 
-	// The echo lands while turn 0's round is still live — no init between.
+	// The echo lands while turn 0's round is still live: no init between.
 	emissions.reset()
 	echoAt := time.Now().Add(2 * time.Second)
 	if err := router.Handle(provider.ProviderEvent{
@@ -558,7 +558,7 @@ func TestEagerPersistedDeferredFlushEcho_OpensLogicalTurn(t *testing.T) {
 	if _, found, err := st.GetTurn("t1:1"); err != nil || !found {
 		t.Fatalf("turns row t1:1 missing: found=%v err=%v", found, err)
 	}
-	// The interrupted predecessor settled at the echo — and records the
+	// The interrupted predecessor settled at the echo, and records the
 	// interrupt, not a natural completion: this settle claims the turn,
 	// so the wire's truncated result can never correct the reason later.
 	turn0, found, err := st.GetTurn("t1:0")
@@ -580,7 +580,7 @@ func TestEagerPersistedDeferredFlushEcho_OpensLogicalTurn(t *testing.T) {
 	if len(started) != 1 || started[0].TurnIndex != 1 {
 		t.Fatalf("turn_started emissions = %+v, want exactly one at index 1", started)
 	}
-	// The row is stamped (attach path ran), and was NOT re-bumped — it
+	// The row is stamped (attach path ran), and was NOT re-bumped: it
 	// keeps the index the interrupt persist gave it.
 	row, found, err := st.GetThreadItem("t1", "user:1:flush:1")
 	if err != nil || !found {
@@ -592,12 +592,12 @@ func TestEagerPersistedDeferredFlushEcho_OpensLogicalTurn(t *testing.T) {
 }
 
 // A turn start the provider attributed to another producer
-// (`origin: external-queue` — `codex queue --thread` wrote into the same FIFO
+// (`origin: external-queue`; `codex queue --thread` wrote into the same FIFO
 // the app-server drains) must not read its index off the pending-send head.
 // The head names a message this app dispatched and is still waiting on; the
 // foreign turn taking its index is a SQUAT, and the pending send's own echo
 // then collides with it on UNIQUE(thread_id, turn_index) when it opens the
-// turn it was promised (2026-08-24). The foreign turn gets a turn of its own,
+// turn it was promised. The foreign turn gets a turn of its own,
 // after everything known.
 func TestHandleTurnStart_ExternalOrigin_DoesNotStealThePendingSendTurnIndex(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -763,7 +763,7 @@ func TestUpsertTurnRow_DistinctProviderTurnsCollide_RelocatesTheIncomingTurn(t *
 
 // The reverse-order guard. openQueuedEchoTurn mints `<thread>:<index>`; a
 // Codex wire start for the SAME logical turn mints
-// `<thread>:<providerTurnID>`. One index, two id shapes, one turn — adopt the
+// `<thread>:<providerTurnID>`. One index, two id shapes, one turn: adopt the
 // standing row rather than inserting a second one (which is what raised the
 // UNIQUE violation) and rather than relocating (which would split one turn's
 // rows across two indexes).
@@ -837,7 +837,7 @@ func TestUpsertTurnRow_ProviderTurnStartThenEcho_KeepsOneRow(t *testing.T) {
 }
 
 // isTurnIndexCollisionError matches modernc.org/sqlite's message by
-// substring — the driver exposes no typed error — so the spelling is pinned
+// substring (the driver exposes no typed error) so the spelling is pinned
 // against the real refusal rather than a remembered one. A driver that
 // reworded it would otherwise turn the re-resolution path back into the
 // log-and-swallow it replaced, silently.

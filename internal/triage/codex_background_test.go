@@ -144,7 +144,7 @@ func TestCodexUnifiedExecStartWaitsForTypedTerminalInteraction(t *testing.T) {
 	// process_id is allowlisted onto the tray row on purpose: it is the
 	// handle `thread/backgroundTerminals/terminate` joins on, so the
 	// per-row Stop button has nothing to target without it. Everything
-	// else in the provider blob still stays off the wire — assert that
+	// else in the provider blob still stays off the wire: assert that
 	// the allowlist is exactly these three keys.
 	if meta["process_id"] != "pid-live" {
 		t.Fatalf("live command meta process_id = %v, want pid-live", meta["process_id"])
@@ -1945,10 +1945,10 @@ func TestCodexSubagentWaitCompletionCarriesFinalOutputPayload(t *testing.T) {
 	}
 
 	// The persisted wait rows must NOT keep the agent's final message in
-	// meta.input.agentsStates — the shared payload asserted above owns
+	// meta.input.agentsStates: the shared payload asserted above owns
 	// it. Status survives; the heavy message is removed by persist
 	// shaping (itemmeta.TrimCollabAgentStateMessages), which rewrites
-	// only the store rows — the sibling synthesis reads evt.Meta and
+	// only the store rows: the sibling synthesis reads evt.Meta and
 	// still sees the full message.
 	carrierRow, found, err := st.GetThreadItem("t1", "wait-child")
 	if err != nil || !found {
@@ -2001,7 +2001,7 @@ func TestCodexSubagentWaitCompletionCarriesFinalOutputPayload(t *testing.T) {
 
 // persistedAgentState decodes a persisted item meta and returns the
 // agentsStates entry for childID: its status plus whether a message
-// key survived. Key presence is the assertion target — the trim must
+// key survived. Key presence is the assertion target: the trim must
 // DELETE the key, not null it.
 func persistedAgentState(t *testing.T, metaJSON, childID string) (status string, hasMessage bool) {
 	t.Helper()
@@ -2290,7 +2290,7 @@ func TestCodexUnifiedExecTurnCompleteDoesNotBackgroundWithoutRawResult(t *testin
 	createCodexBackgroundTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 0)
 
-	// Start a unifiedExec command — pre-yield (no text/reasoning delta
+	// Start a unifiedExec command: pre-yield (no text/reasoning delta
 	// followed it). The tracker is registered with backgrounded=false.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "cmd-preyield",

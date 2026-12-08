@@ -208,7 +208,7 @@ func TestBackgroundTaskNotification_WithoutLaunchOrStashDoesNotCreateRow(t *test
 // re-point a thread's checkout) on "is anything running in this
 // directory". It reads WILDCARD channels only, because the sibling
 // thread whose task it is blocking on is one this client may never have
-// mounted — and provider:item_event, which the lock used to poll on, is
+// mounted, and provider:item_event, which the lock used to poll on, is
 // now narrowed to the threads a client watches. So every Claude
 // transition that changes CountLiveRunningBackgroundToolCalls has to
 // nudge on provider:background_tasks_changed. This walks the two live
@@ -239,8 +239,8 @@ func TestBackgroundTaskTransitionsNudgeBackgroundTasksChanged(t *testing.T) {
 	}
 
 	// EXIT. The host saw the process end; the agent has not observed it,
-	// so no chat row is written and the only other signal —
-	// provider:background_task_state{exited} — is loopback-only.
+	// so no chat row is written and the only other signal:
+	// provider:background_task_state{exited}: is loopback-only.
 	emissions.reset()
 	stashMeta, _ := json.Marshal(map[string]any{
 		"task_id": "task-1", "tool_use_id": "bg-1",
@@ -320,7 +320,7 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling
 		t.Fatalf("task_started meta-update: %v", err)
 	}
 
-	// 1. task_updated{completed} arrives — host signalled exit. Triage
+	// 1. task_updated{completed} arrives: host signalled exit. Triage
 	// stashes; no sibling yet, launch stays running.
 	stashMeta, _ := json.Marshal(map[string]any{
 		"task_id":     "task-bg-subagent-1",
@@ -348,7 +348,7 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling
 	// 2. Synthetic XML echo arrives (the parser fix promotes the
 	// isReplay envelope to this EventBackgroundTaskNotification).
 	// The handler must: drain stash, write tool_completion sibling,
-	// then write the notification row (sibling-first — see
+	// then write the notification row (sibling-first; see
 	// TestBackgroundTaskNotification_SiblingEmitsBeforeNotificationRow).
 	notificationMeta, _ := json.Marshal(map[string]any{
 		"task_id":     "task-bg-subagent-1",
@@ -391,7 +391,7 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling
 		t.Fatal("sibling.isBackground = false, want true (inherited from launch)")
 	}
 	// `buildBackgroundTerminalSummary` joins the launch summary with the
-	// outcome marker as "launch -> done" — pin both halves so a refactor
+	// outcome marker as "launch -> done": pin both halves so a refactor
 	// of either piece fails loudly. The launch summary for the Agent
 	// tool with `description: "Background python sleep test"` derives
 	// from the description.
@@ -408,8 +408,8 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationWritesSibling
 	// `drainTaskNotificationStash` stamps Source="task_notification"
 	// on the synthetic terminal it builds from the merged stash+notif
 	// fields (background_task_notifications.go), so the persisted
-	// status_source reflects the wire envelope that drove the write
-	// — the notification, not the stash entry that supplied the rest.
+	// status_source reflects the wire envelope that drove the write:
+	// the notification, not the stash entry that supplied the rest.
 	if doneMeta["status_source"] != "task_notification" {
 		t.Fatalf("sibling.meta.status_source = %v, want task_notification (drain stamps the source)", doneMeta["status_source"])
 	}
@@ -581,14 +581,14 @@ func TestBackgroundTaskNotification_StashedTerminalThenNotificationIsIdempotent(
 		"status":      "completed",
 		"source":      "task_notification",
 	})
-	// First notification — drains stash, writes sibling.
+	// First notification: drains stash, writes sibling.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventBackgroundTaskNotification, ThreadID: "t1", ItemID: "bg-idemp",
 		Meta: notifMeta, Content: "first observation", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("first notification: %v", err)
 	}
-	// Second notification — stash is gone, must not double-write.
+	// Second notification: stash is gone, must not double-write.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventBackgroundTaskNotification, ThreadID: "t1", ItemID: "bg-idemp",
 		Meta: notifMeta, Content: "duplicate observation", Timestamp: time.Now(),
@@ -657,7 +657,7 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 			t.Fatalf("foreground task_notification must NOT write a notification row, got %d: %+v", len(notifications), notifications)
 		}
 
-		// Launch row unchanged — task_notification carries no
+		// Launch row unchanged: task_notification carries no
 		// EventToolComplete semantics, so the bash's `running` status stays
 		// running until the tool_result envelope flips it.
 		launch, ok, err := st.GetThreadItem("t1", "fg-bash")
@@ -748,7 +748,7 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 			t.Fatalf("foreground notification must NOT write a notification row even with stash drain, got %d", len(notifications))
 		}
 		// Fix C: this exact drain path (foreground launch + a drained
-		// task_updated stash) is bug 2's reproduction — see
+		// task_updated stash) is bug 2's reproduction; see
 		// TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow for
 		// the full production-shaped scenario. Assert it here too since
 		// this subtest already exercises the same drain call.
@@ -761,7 +761,7 @@ func TestBackgroundTaskNotification_ForegroundToolSkipsNotificationRow(t *testin
 // TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow pins Fix C:
 // Claude emits the FULL task lifecycle (task_started/task_updated/
 // task_notification) for `local_agent` (Task/Agent) launches regardless
-// of whether they ran inline (awaited) or backgrounded — task_started
+// of whether they ran inline (awaited) or backgrounded: task_started
 // fires for every Bash/Task (see provider/claude/CLAUDE.md
 // §task_started). An inline launch already completes in place via its
 // own real `tool_result` (EventToolComplete with no is_background); the
@@ -778,7 +778,7 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 0)
 
-	// Foreground/inline Agent launch — no run_in_background anywhere in
+	// Foreground/inline Agent launch: no run_in_background anywhere in
 	// the input, so the launch never carries is_background.
 	startMeta, _ := json.Marshal(map[string]any{
 		"toolName": "Agent",
@@ -795,7 +795,7 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 
-	// system/task_started meta-update — fires for EVERY Task launch,
+	// system/task_started meta-update: fires for EVERY Task launch,
 	// inline or backgrounded.
 	taskStartedMeta, _ := json.Marshal(map[string]any{
 		"task_id": "task-inline-1",
@@ -810,7 +810,7 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 		t.Fatalf("task_started meta-update: %v", err)
 	}
 
-	// The real, awaited tool_result completes the launch in place —
+	// The real, awaited tool_result completes the launch in place:
 	// no is_background anywhere on this event.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventToolComplete,
@@ -834,7 +834,7 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 	}
 
 	// Claude still emits the task lifecycle terminal for this inline
-	// launch — task_updated stashes it (Tray-A contract, unconditional).
+	// launch: task_updated stashes it (Tray-A contract, unconditional).
 	stashMeta, _ := json.Marshal(map[string]any{
 		"task_id":     "task-inline-1",
 		"tool_use_id": "inline-agent",
@@ -909,7 +909,7 @@ func TestBackgroundTaskNotification_InlineAgentSkipsSiblingRow(t *testing.T) {
 // `task_updated{status:"killed"}` bypasses the stash entirely and goes
 // through observeBackgroundTaskTerminal directly (the user-stop
 // carve-out in handleBackgroundTaskTerminal), so the sibling write is
-// attempted immediately — no notification drain involved. An INLINE
+// attempted immediately: no notification drain involved. An INLINE
 // launch that already completed via its own tool_result must not grow
 // a sibling from that direct path either. FAILS pre-Fix-C (the direct
 // observe path wrote a killed sibling for the completed inline launch).
@@ -955,7 +955,7 @@ func TestBackgroundTaskNotification_InlineAgentKilledTerminalSkipsSibling(t *tes
 	}
 
 	// task_updated{killed} routes through observeBackgroundTaskTerminal
-	// directly — no stash step, so the gate inside
+	// directly: no stash step, so the gate inside
 	// writeBackgroundCompletionSibling is the ONLY thing between this
 	// event and a spurious killed sibling on the completed inline row.
 	killMeta, _ := json.Marshal(map[string]any{
@@ -992,12 +992,12 @@ func TestBackgroundTaskNotification_InlineAgentKilledTerminalSkipsSibling(t *tes
 
 // TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling is
 // the regression pin for the backgrounded flow alongside Fix C's new
-// gate: an async `local_agent` launch (Shape 2 in claude-wire.md —
+// gate: an async `local_agent` launch (Shape 2 in claude-wire.md;
 // the tool_use input carries NO run_in_background, so is_background is
 // only known once the "Async agent launched successfully." ack's
 // EventToolComplete arrives, per Fix B's toolResultAsyncLaunch) must
 // still get its tool_completion sibling once the task lifecycle
-// drains. Passes both before and after Fix C — pins that the new
+// drains. Passes both before and after Fix C: pins that the new
 // `!launch.IsBackground` gate does not regress the real backgrounded
 // path.
 func TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling(t *testing.T) {
@@ -1005,7 +1005,7 @@ func TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling(t *testing.
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 0)
 
-	// The launch's own tool_use carries no run_in_background — unlike
+	// The launch's own tool_use carries no run_in_background: unlike
 	// classic backgrounding, is_background is unknown at EventToolStart
 	// time for an async local_agent launch.
 	startMeta, _ := json.Marshal(map[string]any{
@@ -1036,7 +1036,7 @@ func TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling(t *testing.
 		t.Fatalf("task_started meta-update: %v", err)
 	}
 
-	// The bare async ack — is_background arrives on the COMPLETE event,
+	// The bare async ack: is_background arrives on the COMPLETE event,
 	// not the start event, matching what the fixed parser
 	// (toolResultAsyncLaunch) emits for Shape 2.
 	completeMeta, _ := json.Marshal(map[string]any{
@@ -1120,10 +1120,10 @@ func TestBackgroundTaskNotification_AsyncAgentLaunchStillGetsSibling(t *testing.
 // resumes an idle async agent via the harness's SendMessage tool, the
 // parser rebinds `system/task_started` onto SendMessage's own
 // tool_use_id (parse_system.go) and marks it backgrounded. This test
-// drives the exact router.Handle sequence that rebind produces —
+// drives the exact router.Handle sequence that rebind produces:
 // EventToolStart (normal launch) -> EventToolStart (meta-only rebind
 // carrying task_id/resumes_tool_use_id/description) -> EventToolComplete
-// (ack, is_background:true) — and asserts the SendMessage row becomes
+// (ack, is_background:true), and asserts the SendMessage row becomes
 // the resumed round's background carrier: bg=1, running, Summary
 // rewritten to the agent-centric form, and counted by the reaper's
 // CountLiveRunningBackgroundToolCalls gate. Round 2's terminal +
@@ -1145,7 +1145,7 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 		// yields "Agent: "+launchInputDescription (the original row's
 		// own Summary), the fallback would yield "Agent: "+description.
 		// With identical strings the prefer-original behavior would be
-		// unpinned — the test would pass with that branch deleted.
+		// unpinned: the test would pass with that branch deleted.
 		launchInputDescription = "Frontend transitive suppression fix (round-1 input)"
 	)
 
@@ -1181,7 +1181,7 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 		t.Fatalf("original launch task_started: %v", err)
 	}
 	// The child's first assistant envelope stamps the resolved model onto
-	// the launch (the Subn meta-update) — the authoritative source the
+	// the launch (the Subn meta-update): the authoritative source the
 	// identity copy must prefer over the input's "opus" alias.
 	subnMeta, _ := json.Marshal(map[string]any{"subagent_model": "claude-opus-4-7"})
 	if err := router.Handle(provider.ProviderEvent{
@@ -1242,7 +1242,7 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 	// an enriched meta-only EventToolStart from the rebind
 	// task_started, then the ack's EventToolComplete with
 	// is_background:true (SendMessage's own ack carries no async
-	// marker — is_background can only come from the rebind).
+	// marker: is_background can only come from the rebind).
 	carrierStartMeta, _ := json.Marshal(map[string]any{
 		"toolName": "SendMessage",
 		"input":    map[string]any{"to": "a464e54e96a45cd0c", "summary": "resume"},
@@ -1382,8 +1382,8 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 		t.Fatalf("round-2 sibling.completionOf = %q, want %s", round2Item.CompletionOf, carrierID)
 	}
 
-	// Original launch must still have exactly its ONE round-1 sibling
-	// — round 2 must not touch it.
+	// Original launch must still have exactly its ONE round-1 sibling:
+	// round 2 must not touch it.
 	dones := findItemsByKind(t, st, "t1", itemKindBackgroundDone)
 	originalSiblingCount := 0
 	for _, item := range dones {
@@ -1403,7 +1403,7 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 		t.Fatalf("the agent's stops wrote %d notification rows, want none", len(notifications))
 	}
 
-	// The original launch ROW itself is untouched by round 2 — same
+	// The original launch ROW itself is untouched by round 2: same
 	// Status and Summary it settled into after round 1.
 	launchAfterRound2, ok, err := st.GetThreadItem("t1", originalLaunchID)
 	if err != nil || !ok {
@@ -1419,7 +1419,7 @@ func TestBackgroundTaskNotification_ResumeCarrierBecomesBackgroundCarrier(t *tes
 // resumeCarrierIdentity's description fallback: when the original launch
 // row referenced by resumes_tool_use_id no longer exists (retention
 // pruned it), the carrier Summary derives from the rebind envelope's
-// description — bounded exactly like every other tool summary
+// description; bounded exactly like every other tool summary
 // (truncatePreview: newlines stripped, 80-rune cap). FAILS without the
 // truncatePreview bound: the raw multi-line description would land
 // verbatim in items.summary.
@@ -1492,7 +1492,7 @@ func TestBackgroundTaskNotification_ResumeCarrierFallbackDescription(t *testing.
 // pins the reconnect edge: a parser restarted between the original
 // launch and the resume stamps NO resumes_tool_use_id (the in-memory
 // binding is gone), but the original launch's persisted meta.task_id is
-// still on file — so the identity copy resolves it through
+// still on file, so the identity copy resolves it through
 // FindOriginalAgentLaunchByTaskID and the carrier still gets the
 // original's Summary, subagent_type and subagent_model. The lookup must
 // skip the carrier's OWN row, which carries the same task_id by the
@@ -1509,7 +1509,7 @@ func TestBackgroundTaskNotification_ResumeCarrierReconnectResolvesByTaskID(t *te
 	)
 
 	// Round 1: original launch with full identity, persisted BEFORE the
-	// "restart" — its rows are all the new parser instance has.
+	// "restart"; its rows are all the new parser instance has.
 	startMeta, _ := json.Marshal(map[string]any{
 		"toolName": "Agent",
 		"input": map[string]any{
@@ -1584,7 +1584,7 @@ func TestBackgroundTaskNotification_ResumeCarrierReconnectResolvesByTaskID(t *te
 	if !carrier.IsBackground || carrier.Status != statusRunning {
 		t.Fatalf("carrier bg=%v status=%q, want background running", carrier.IsBackground, carrier.Status)
 	}
-	// Summary resolved through the task_id lookup — the original row's
+	// Summary resolved through the task_id lookup: the original row's
 	// own Summary, not the description fallback (identical text here
 	// would unpin the branch, so the launch input description above is
 	// what the original's Summary derives from and the assertion goes
@@ -1842,7 +1842,7 @@ func TestBackgroundTaskNotification_EnrichesExistingCompletionWithLoadingAndLoad
 // transition. Both events arrive; order on the wire is not pinned.
 //
 // Either order must produce a `tool_completion` sibling whose
-// `Status` renders as "killed" (Stopped badge) — never "errored"
+// `Status` renders as "killed" (Stopped badge), never "errored"
 // (Failed badge). This is the regression guard for the
 // killed-→-Failed mis-render the architectural review flagged.
 func TestBackgroundTaskNotification_KilledThenNotificationPreservesStopped(t *testing.T) {
@@ -1862,7 +1862,7 @@ func TestBackgroundTaskNotification_KilledThenNotificationPreservesStopped(t *te
 			t.Fatalf("seed launch: %v", err)
 		}
 
-		// task_updated{killed} — the carve-out at tool_lifecycle.go:421
+		// task_updated{killed}: the carve-out at tool_lifecycle.go:421
 		// routes this through observeBackgroundTaskTerminal directly
 		// (no stash) so chat shows the Stopped badge without waiting
 		// for the next turn's task_notification.
@@ -1880,7 +1880,7 @@ func TestBackgroundTaskNotification_KilledThenNotificationPreservesStopped(t *te
 			t.Fatalf("task_updated{killed}: %v", err)
 		}
 
-		// task_notification{stopped} — emitTaskTerminatedSdk emits the
+		// task_notification{stopped}: emitTaskTerminatedSdk emits the
 		// SDK-normalized form. Must not downgrade the existing row's
 		// Status from "killed" to "errored".
 		notifMeta, _ := json.Marshal(map[string]any{
@@ -1921,7 +1921,7 @@ func TestBackgroundTaskNotification_KilledThenNotificationPreservesStopped(t *te
 		}
 
 		// task_notification{stopped} arrives BEFORE task_updated.
-		// No stash, no existing sibling — notification persists as a
+		// No stash, no existing sibling: notification persists as a
 		// notification row only, no sibling write yet.
 		notifMeta, _ := json.Marshal(map[string]any{
 			"task_id":     "tsk-stop2",
@@ -1935,7 +1935,7 @@ func TestBackgroundTaskNotification_KilledThenNotificationPreservesStopped(t *te
 			t.Fatalf("task_notification{stopped}: %v", err)
 		}
 
-		// task_updated{killed} arrives second — observe path writes
+		// task_updated{killed} arrives second: observe path writes
 		// the sibling now. Status must render as killed.
 		killMeta, _ := json.Marshal(map[string]any{
 			"task_id":     "tsk-stop2",
@@ -2072,11 +2072,11 @@ func TestReadClaudeTaskOutputFileRejectsPathsOutsideAllowedTempRoots(t *testing.
 // each task output as a symlink (`<task_id>.output → <subagent>.jsonl`)
 // inside the allowed roots; an unconditional symlink rejection
 // (the previous behaviour) lost every Task subagent's structured
-// output — confirmed in production via launcher.log spam of
+// output: confirmed in production via launcher.log spam of
 // "output_file path is a symlink".
 //
 // This test creates a regular file inside a temp dir, points a symlink
-// at it from the same temp dir, and asserts the read succeeds — the
+// at it from the same temp dir, and asserts the read succeeds: the
 // resolved target lives in an allowed root, so the containment guard
 // is satisfied even when the path entered through a symlink.
 func TestReadClaudeTaskOutputFile_AcceptsSymlinkInsideAllowedRoot(t *testing.T) {
@@ -2139,7 +2139,7 @@ func TestAllowedClaudeOutputRoots_IncludesClaudeProjectsDir(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks(want)
 	if err != nil {
 		// Directory may not exist on a clean machine. Cleaned candidate
-		// is still added to the list for stability — verify against
+		// is still added to the list for stability: verify against
 		// that form instead.
 		resolved = filepath.Clean(want)
 	}
@@ -2159,7 +2159,7 @@ func TestAllowedClaudeOutputRoots_IncludesClaudeProjectsDir(t *testing.T) {
 // copies onto the launch row's meta.
 func startMonitorLaunch(t *testing.T, router *Router, threadID, itemID, taskID string) {
 	t.Helper()
-	// The Monitor launch itself carries no run_in_background — §E7's
+	// The Monitor launch itself carries no run_in_background: §E7's
 	// launch ack is what marks it backgrounded, which is also what
 	// carries watch_task through the keep-running flip.
 	startMeta, _ := json.Marshal(map[string]any{
@@ -2230,7 +2230,7 @@ func sendTaskNotification(t *testing.T, router *Router, threadID, itemID, taskID
 
 // A persistent Monitor fires one system/task_notification per output
 // event of the stream it watches. All of them share one task_id, and
-// Claude sees each as its own message — so the row id has to be
+// Claude sees each as its own message, so the row id has to be
 // per-EVENT or every event silently overwrites the last (W1). The
 // envelope's own uuid supplies that identity while keeping the id
 // deterministic, which is what makes a replay an upsert rather than a
@@ -2484,9 +2484,9 @@ func TestBackgroundTaskNotification_CompletionSiblingCarriesNotificationSummary(
 // A notification carrying an output_file never captions the sibling:
 // the file's content becomes the sibling's own payload, and for those
 // tasks (async agents, Task subagents) the notification "summary" is
-// the agent's ENTIRE final report — a caption would dump the full
+// the agent's ENTIRE final report: a caption would dump the full
 // report inline as a muted paragraph duplicating the expandable
-// payload (2026-08-22, "Test nested agent spawning"). Both stamp
+// payload. Both stamp
 // orders carry the veto.
 func TestOutputFileNotificationNeverCaptionsSibling(t *testing.T) {
 	writeOutputFile := func(t *testing.T) string {
@@ -2808,7 +2808,7 @@ func TestBackgroundTaskNotification_EnrichesACompletionQueuedBehindAStream(t *te
 }
 
 // resetAllowedClaudeOutputRootsForTest clears the memoised roots so
-// subsequent calls recompute them. Test-only — production code never
+// subsequent calls recompute them. Test-only: production code never
 // calls this.
 func resetAllowedClaudeOutputRootsForTest() {
 	allowedClaudeOutputRootsOnce = sync.Once{}

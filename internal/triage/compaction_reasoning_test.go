@@ -8,8 +8,8 @@ import (
 	"agent-overflow/internal/provider"
 )
 
-// scopedThinking builds an EventThinking carrying the reserved compaction scope
-// — the shape the claudetui provider streams for the summarizer's reasoning.
+// scopedThinking builds an EventThinking carrying the reserved compaction scope:
+// the shape the claudetui provider streams for the summarizer's reasoning.
 func scopedThinking(threadID, content string) provider.ProviderEvent {
 	return provider.ProviderEvent{
 		Kind:            provider.EventThinking,
@@ -38,14 +38,14 @@ func scopedThinkingStop(threadID string) provider.ProviderEvent {
 // not a main-loop thinking row), streams deltas under that kind, and settles to
 // completed on the scoped content-block-stop with the full reasoning in its
 // on-demand payload. The dispatch must route the sentinel away from
-// handleThinking — proven by the absence of any plain `thinking` row.
+// handleThinking: proven by the absence of any plain `thinking` row.
 //
 // The same sequence pins the row-reuse contract that keeps an
 // aborted-then-retried compaction from leaving a dangling streaming row. A user
 // who submits mid-compaction aborts summarizer #1 (its reasoning already
 // streamed, but its thinking block never stops) and triggers a fresh PreCompact
 // + summarizer #2. The reserved-scope thinking deltas carry NO provider item
-// id, so activeStreamKey collapses to the scope counter — #2's deltas append to
+// id, so activeStreamKey collapses to the scope counter: #2's deltas append to
 // #1's still-open row, and #2's content-block-stop settles that single row,
 // with both attempts' reasoning concatenated in arrival order. If a future
 // change ever stamped a per-attempt item id, #1's row would dangle in
@@ -140,7 +140,7 @@ func TestCompactionReasoningStreamsAsTopLevelRow(t *testing.T) {
 	}
 
 	// Counters balance: the settle decremented the streaming counts, so the
-	// thread is idle (invariant 11 — a later mid-stream row would not defer).
+	// thread is idle (invariant 11; a later mid-stream row would not defer).
 	if router.hasActiveStreamingItem("t1") {
 		t.Error("thread still marked streaming after reasoning settled; counts did not balance")
 	}
@@ -148,7 +148,7 @@ func TestCompactionReasoningStreamsAsTopLevelRow(t *testing.T) {
 
 // TestCompactionReasoningSortsBeforeDivider proves the placement contract: the
 // live reasoning row, created while the summarizer streams, sorts ABOVE the
-// `compaction` divider that the PostCompact boundary persists afterward — both
+// `compaction` divider that the PostCompact boundary persists afterward; both
 // share the compaction-window turn, and the reasoning's earlier creation gives
 // it the lower item_index.
 func TestCompactionReasoningSortsBeforeDivider(t *testing.T) {
@@ -190,7 +190,7 @@ func TestCompactionReasoningSortsBeforeDivider(t *testing.T) {
 }
 
 // TestCompactionReasoningEmptyContentNoOps proves an empty reasoning delta
-// creates nothing — the summarizer occasionally opens a thinking block with no
+// creates nothing: the summarizer occasionally opens a thinking block with no
 // content, and an empty row would render a phantom compact tail.
 func TestCompactionReasoningEmptyContentNoOps(t *testing.T) {
 	router, st, _ := newTestRouter(t)

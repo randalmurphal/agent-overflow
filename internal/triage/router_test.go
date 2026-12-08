@@ -27,7 +27,7 @@ import (
 // EventKinds: it loops every kind listed in provider.AllEventKinds and asserts
 // the triage switch does not fall through to its default branch.
 //
-// Other errors (e.g. handler-specific payload validation) are ignored here —
+// Other errors (e.g. handler-specific payload validation) are ignored here:
 // this test is a pure coverage check. If it fires with ErrUnhandledEventKind,
 // the fix is to add a case in Router.Handle for the named kind.
 func TestHandleEveryEventKindCovered(t *testing.T) {
@@ -55,14 +55,14 @@ func TestHandleEveryEventKindCovered(t *testing.T) {
 // TestAllEventKindsListIsComplete fails when a new EventKind constant is
 // introduced in types.go without a matching entry in AllEventKinds. The check
 // is by name, computed by looking at every exported EventKind value we can
-// enumerate — since Go lacks runtime reflection over package-level constants,
+// enumerate, since Go lacks runtime reflection over package-level constants,
 // the list is maintained manually in types.go; this test only verifies the
 // invariant stated in that file's AllEventKinds comment: the slice contains
 // every known kind.
 //
 // Concretely, we keep a reference list here and assert set equality. Any
 // future kind therefore requires touching three places (const block, the
-// exported slice, and this reference) — which is the friction we want so the
+// exported slice, and this reference), which is the friction we want so the
 // drift surfaces at CI time.
 func TestAllEventKindsListIsComplete(t *testing.T) {
 	expected := map[provider.EventKind]bool{
@@ -94,7 +94,7 @@ func TestAllEventKindsListIsComplete(t *testing.T) {
 		provider.EventContentBlockStart:          true,
 		provider.EventContentBlockStop:           true,
 		provider.EventBlocksAbandoned:            true,
-		provider.EventBackgroundTaskTerminal:     true, // Wave 1 — new, Wave 2 wires triage
+		provider.EventBackgroundTaskTerminal:     true, // Wave 1: new, Wave 2 wires triage
 		provider.EventBackgroundTaskNotification: true, // Claude task_notification is a notification, not a terminal lifecycle signal
 		provider.EventSessionWakeup:              true, // Claude ScheduleWakeup ack; records pending in-process wakeup for reaper protection
 		provider.EventScheduledJobs:              true, // Claude CronCreate job list; records armed in-process jobs for reaper protection
@@ -141,7 +141,7 @@ func TestAllEventKindsListIsComplete(t *testing.T) {
 // branch: a synthetic kind not in AllEventKinds must return
 // ErrUnhandledEventKind. This guards the sentinel contract the coverage test
 // above relies on. The router no longer fans the unknown kind out on a
-// wire channel — emission is zero so a fresh EventKind surfaces as a
+// wire channel: emission is zero so a fresh EventKind surfaces as a
 // sentinel error instead of a silent passthrough.
 func TestHandleReturnsSentinelForUnknownKind(t *testing.T) {
 	router, _, emissions := newTestRouter(t)
@@ -627,8 +627,8 @@ type emitted struct {
 }
 
 // emissionLog is the test-side emit recorder. Production emits from
-// more than one goroutine — async stream settlement and the
-// stream-persist flush timers both run off the provider read loop — so
+// more than one goroutine (async stream settlement and the
+// stream-persist flush timers both run off the provider read loop) so
 // the recorder must be mutex-guarded; a bare slice closure races under
 // `make test-race`. Tests read via snapshot(), which returns a copy:
 // the log is append-only, so indexes into one snapshot stay valid in
@@ -797,10 +797,10 @@ func TestCompactBoundaryAndRateLimitsEmit(t *testing.T) {
 		}
 	}
 
-	// Neither event should land on the legacy passthrough channel —
+	// Neither event should land on the legacy passthrough channel:
 	// compact-boundary produces an item_event upsert (and rate-limits now
 	// folds onto provider:usage per the chat-rewrite spec). Compaction
-	// without a window in meta does NOT emit a reset — that flash of 0%
+	// without a window in meta does NOT emit a reset: that flash of 0%
 	// was the bug; the next thread/tokenUsage/updated overwrites the
 	// meter naturally.
 	if got := len(filterEmissions(emissions.snapshot(), "provider:event")); got != 0 {
@@ -873,7 +873,7 @@ func TestCompactBoundariesInSameTurnPersistDistinctRows(t *testing.T) {
 		t.Fatalf("compaction meta not persisted: %q", compactions[0].Meta)
 	}
 	// A boundary with no captured thinking/summary (headless claude, Codex)
-	// links no payload — the heavy-payload path is claudetui-only.
+	// links no payload: the heavy-payload path is claudetui-only.
 	if compactions[0].PayloadID != "" {
 		t.Fatalf("headless compaction must carry no payload, got payload_id %q", compactions[0].PayloadID)
 	}
@@ -952,7 +952,7 @@ func TestCompactBoundaryRoutesSummaryToPayload(t *testing.T) {
 		t.Errorf("payload meta preview %q is not a prefix of the summary", pm.SummaryPreview)
 	}
 
-	// Payload data (heavy, on-demand) is the raw summary text — same shape as a
+	// Payload data (heavy, on-demand) is the raw summary text: same shape as a
 	// thinking payload, not a JSON wrapper.
 	data, err := st.GetPayloadData(item.ThreadID, item.PayloadID)
 	if err != nil {
@@ -996,7 +996,7 @@ func TestExtractCompactionSummary(t *testing.T) {
 			wantSummary: "committed",
 		},
 		{
-			// An empty-string summary is equivalent to absent — no payload, meta
+			// An empty-string summary is equivalent to absent: no payload, meta
 			// returned byte-for-byte.
 			name:         "empty summary string treated as absent",
 			meta:         `{"trigger":"auto","summary":""}`,
@@ -1078,7 +1078,7 @@ func TestBuildCompactionPayload(t *testing.T) {
 		t.Errorf("payload createdAt = %d, want 100", p.CreatedAt)
 	}
 
-	// Data is the raw summary text — same shape as a thinking payload.
+	// Data is the raw summary text: same shape as a thinking payload.
 	if string(p.Data) != summary {
 		t.Errorf("payload data = %q, want the raw summary text", p.Data)
 	}
@@ -1291,7 +1291,7 @@ func TestCompactBoundaryWithContextWindowEmitsUsageSnapshot(t *testing.T) {
 // behavior that compact events whose meta does NOT decode as a
 // ContextWindow do NOT clear `last_token_usage` or emit a reset. The
 // previous "reset" branch caused a brief 0%-meter flash between the
-// compact event and the post-compact `thread/tokenUsage/updated` —
+// compact event and the post-compact `thread/tokenUsage/updated`:
 // Codex's `recompute_token_usage` always emits a fresh reading, so
 // trusting that next signal keeps the meter consistent without the flash.
 func TestCompactBoundaryWithAggregateOnlyUsageMetaDoesNotReset(t *testing.T) {
@@ -1456,7 +1456,7 @@ func TestRateLimitsRoutedToUsageChannel(t *testing.T) {
 }
 
 // TestRateLimitsTolereatesMissingMeta covers the degenerate case where the
-// rate-limits snapshot is missing or malformed — the router still emits the
+// rate-limits snapshot is missing or malformed: the router still emits the
 // discriminator so the frontend listener fires, just without the payload
 // body. This mirrors the "drop meta, keep the signal" pattern used for
 // token usage.
@@ -1488,7 +1488,7 @@ func TestRateLimitsTolereatesMissingMeta(t *testing.T) {
 
 // TestSessionStatusDropsTransientKinds verifies that transient lifecycle
 // signals ("disconnected", "session_state_changed") don't reach any
-// frontend channel. The "error" content is no longer transient — it
+// frontend channel. The "error" content is no longer transient: it
 // promotes to a session_died notification + provider:session_died
 // emission and a synthesized truncated turn-complete; that path is
 // covered separately by the session_died tests.
@@ -1522,7 +1522,7 @@ func TestSessionStatusDropsTransientKinds(t *testing.T) {
 
 // TestSessionStatusUnknownContentIsSilentDrop guards the "log once, drop
 // silently" contract for unrecognized Content strings. The event shouldn't
-// surface on any channel — the log is an observability breadcrumb, not a
+// surface on any channel: the log is an observability breadcrumb, not a
 // routing decision.
 func TestSessionStatusUnknownContentIsSilentDrop(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -1543,7 +1543,7 @@ func TestSessionStatusUnknownContentIsSilentDrop(t *testing.T) {
 	}
 
 	// Second emission of the same unknown content should also not emit
-	// (the "log once" part is implicit — we just assert that no channel
+	// (the "log once" part is implicit: we just assert that no channel
 	// fires so the silent-drop contract holds regardless of dedup state).
 	if err := router.Handle(evt); err != nil {
 		t.Fatalf("handle repeat unknown session-status: %v", err)
@@ -2048,7 +2048,7 @@ func TestEventInitUpdatesSessionRef(t *testing.T) {
 
 	// EventInit persists the session ref and announces the assignment as
 	// a thread:updated patch (the sidebar's fork gate reads the cached
-	// row's sessionRef) — and nothing else: no turn lifecycle, no items.
+	// row's sessionRef), and nothing else: no turn lifecycle, no items.
 	// The change-only cadence of that patch is pinned by
 	// TestHandleInit_SessionRefAssignment_EmitsThreadPatch.
 	snapshot := emissions.snapshot()
@@ -2154,7 +2154,7 @@ func TestTextDeltaEmitsSemanticDeltasWithoutSnapshotSpam(t *testing.T) {
 	}
 
 	events := filterItemStreamEvents(emissions.snapshot())
-	// One creation upsert + one delta per chunk — no full-snapshot re-upserts
+	// One creation upsert + one delta per chunk: no full-snapshot re-upserts
 	// per chunk (the "without snapshot spam" guarantee). The creation upsert
 	// carries NO content; the first chunk streams as a delta so the frontend
 	// smoother animates it instead of seeding it as already-revealed.
@@ -2656,7 +2656,7 @@ func TestProposedPlanPersistsHeavy(t *testing.T) {
 	}
 }
 
-// threadRowEmissions returns the thread:updated `full` rows — the
+// threadRowEmissions returns the thread:updated `full` rows: the
 // wildcard carrier the sidebar's Plan ready pill reads since
 // provider:item_event was narrowed. The pill is a DERIVED COLUMN of the
 // row (threads.hasActionableProposedPlan), so the row is the whole fact
@@ -2844,7 +2844,7 @@ func TestNonPlanPersistBroadcastsNoThreadRow(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
-// thread:error_notice — the Failed pill's wildcard carrier.
+// thread:error_notice: the Failed pill's wildcard carrier.
 
 func errorNotices(t *testing.T, emissions []emitted) []ThreadErrorNoticeEvent {
 	t.Helper()
@@ -2881,7 +2881,7 @@ func TestErrorItemPersistEmitsErrorNotice(t *testing.T) {
 	}
 }
 
-// The provider's own error frame — the route every non-turn_completed
+// The provider's own error frame: the route every non-turn_completed
 // failure takes (reconnect refusal, steer failure, flush-dispatch
 // failure, the orphan error result). All of them land on the one
 // persistItemWithEmit chokepoint, so covering the funnel covers them.
@@ -3427,7 +3427,7 @@ func TestTurnCompleteWithoutAccumulatedText(t *testing.T) {
 	// because no round was ever opened for this thread). Under the
 	// per-round emission cadence (see docs/architecture/turn-lifecycle.md
 	// §Rounds and turns) the frontend therefore sees
-	// nothing — there was no turn_started to pair with, so there's
+	// nothing: there was no turn_started to pair with, so there's
 	// nothing to clear. Persistence still ran (no items to settle, no
 	// turns row to update because turn_start never fired). The
 	// frontend's indicator stays in whatever state it was in,
@@ -3504,7 +3504,7 @@ func TestTurnCompleteDoesNotAutoRenameClaudeThread(t *testing.T) {
 //   - An existing non-tool_call parent drops the link.
 //   - Cycles along the parent chain drop the link.
 //
-// A parent that doesn't exist yet is intentionally NOT dropped —
+// A parent that doesn't exist yet is intentionally NOT dropped:
 // subagent streaming text/thinking can reference a Task tool_call that
 // materializes later in the same turn.
 func TestPersistDropsInvalidParentID(t *testing.T) {
@@ -3570,7 +3570,7 @@ func TestPersistDropsInvalidParentID(t *testing.T) {
 		t.Errorf("self-parent kept ParentID %q, want dropped", got.ParentID)
 	}
 
-	// 2. Parent exists but is NOT a tool_call — drop the link.
+	// 2. Parent exists but is NOT a tool_call: drop the link.
 	wrongKindItem := store.Item{
 		ID:        "wrong-kind-child",
 		ThreadID:  "t1",
@@ -3614,7 +3614,7 @@ func TestPersistDropsInvalidParentID(t *testing.T) {
 		t.Errorf("cycle child kept ParentID %q, want dropped", got.ParentID)
 	}
 
-	// 4. Unknown parent_id — PRESERVED so a late-arriving parent row
+	// 4. Unknown parent_id: PRESERVED so a late-arriving parent row
 	//    still links up correctly (subagent streaming text ordering).
 	yetToArriveItem := store.Item{
 		ID:        "early-child",
@@ -3843,7 +3843,7 @@ func TestFatalErrorOrderingMatchesSpec(t *testing.T) {
 		t.Fatalf("background_done should still be queued, got %d", len(done))
 	}
 
-	// Clear emissions up to this point — we only want the fatal-error
+	// Clear emissions up to this point: we only want the fatal-error
 	// fan-out in the sequence check.
 	emissions.reset()
 
@@ -3900,7 +3900,7 @@ func TestFatalErrorOrderingMatchesSpec(t *testing.T) {
 // EventTurnComplete with TruncatedTurnCompleteMeta so the frontend working
 // indicator flips off without needing the wire event. The synthesis
 // is observable via the test-only event hook, which fires for
-// EVERY Handle invocation — including the recursive one.
+// EVERY Handle invocation, including the recursive one.
 func TestFatalErrorSynthesizesTurnCompleteWhenNoWireExpected(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -4270,11 +4270,11 @@ func TestDuplicateTurnStartDoesNotReacceptRevisionComments(t *testing.T) {
 	}
 }
 
-// TestCleanupThreadDropsRapidInFlight exercises Bug B5: events that
-// arrive AFTER CleanupThread has been called must not be persisted under
-// the stopped thread, while those before it persist normally. The pre-fix
-// router wrote rows into a thread whose session had been stopped because
-// CleanupThread only cleared accumulator state. Many events interleave
+// TestCleanupThreadDropsRapidInFlight: events that arrive AFTER
+// CleanupThread has been called must not be persisted under the stopped
+// thread, while those before it persist normally. Clearing accumulator
+// state alone would let rows land in a thread whose session had been
+// stopped. Many events interleave
 // with CleanupThread; no partial state remains.
 func TestCleanupThreadDropsRapidInFlight(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -4322,7 +4322,7 @@ func TestCleanupThreadDoesNotPoisonFutureSessions(t *testing.T) {
 	// before spawning the replacement subprocess.
 	router.MarkThreadActive("restart", "")
 
-	// A subsequent event must persist — the stopped marker from the
+	// A subsequent event must persist: the stopped marker from the
 	// earlier CleanupThread cannot continue to suppress the restart.
 	after := provider.ProviderEvent{
 		Kind:      provider.EventProposedPlan,
@@ -4346,10 +4346,10 @@ func TestCleanupThreadDoesNotPoisonFutureSessions(t *testing.T) {
 // TestEventInitDoesNotClearStoppedThread pins the stale-init hole
 // closed: a late wire EventInit from a torn-down subprocess must NOT
 // re-admit events for a stopped thread. Only the host's session-start
-// path (MarkThreadActive) may clear the marker — a session that died
+// path (MarkThreadActive) may clear the marker: a session that died
 // during a prior teardown can still have an init line draining through
-// its read loop, and letting it clear the flag would re-open Bug B5
-// for every frame behind it.
+// its read loop, and letting it clear the flag would persist every frame
+// behind it under the stopped thread.
 func TestEventInitDoesNotClearStoppedThread(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "stale")
@@ -4386,8 +4386,8 @@ func TestEventInitDoesNotClearStoppedThread(t *testing.T) {
 	}
 }
 
-// TestMarkThreadActiveReadmitsPreInitEvents covers the incident shape
-// at the routing layer: a thread stopped via CleanupThread, then
+// TestMarkThreadActiveReadmitsPreInitEvents covers, at the routing
+// layer, a thread stopped via CleanupThread, then
 // restarted by the host, whose replacement session dies BEFORE
 // emitting init. Its pre-init error result must route (and, via the
 // orphan branch in handleTurnComplete, persist an error item) instead
@@ -4469,7 +4469,7 @@ func TestHandleSyntheticBypassesStoppedGate(t *testing.T) {
 
 // TestCleanupThreadIfEpochSkipsAfterReactivation pins the teardown-vs-
 // retry race guard: an asynchronous teardown that captured its epoch
-// before a replacement session's MarkThreadActive must become a no-op —
+// before a replacement session's MarkThreadActive must become a no-op;
 // it must neither stop the live thread nor sweep its state. The
 // registry token guard can't cover this window because the retry's
 // spawn runs for seconds between MarkThreadActive and re-registration.
@@ -4558,8 +4558,8 @@ func TestPersistedErrorSummaryIsClamped(t *testing.T) {
 
 // TestHandleEventSubagentNotification_NoEmitNoPersist confirms the
 // routing contract for the Codex `<subagent_notification>` tag: the
-// handler feeds the background projector only — it
-// does NOT persist an item and does NOT emit a frontend event — the
+// handler feeds the background projector only (it
+// does NOT persist an item and does NOT emit a frontend event) the
 // Codex background projector's sibling-row synthesis is the only
 // UI-visible consequence. The handler must also not error.
 func TestHandleEventSubagentNotification_NoEmitNoPersist(t *testing.T) {
@@ -4576,7 +4576,7 @@ func TestHandleEventSubagentNotification_NoEmitNoPersist(t *testing.T) {
 		t.Fatalf("subagent notification: %v", err)
 	}
 
-	// No persistence — subagent notifications are not timeline rows.
+	// No persistence: subagent notifications are not timeline rows.
 	items, err := st.ListItems("t1")
 	if err != nil {
 		t.Fatalf("list items: %v", err)

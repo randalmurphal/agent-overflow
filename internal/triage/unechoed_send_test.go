@@ -121,7 +121,7 @@ func (h *unechoedSendHarness) wantIdle() {
 	}
 }
 
-// The incident: a wake reaches an idle thread, opens its own turn, and the
+// A wake reaches an idle thread, opens its own turn, and the
 // CLI withholds the echo because the text names a filtered tag. The
 // transcript record confirms it, the row lands at the head of its turn, and
 // the session is idle afterwards.
@@ -171,7 +171,7 @@ func TestUnmatchedTranscriptRecordWritesNothing(t *testing.T) {
 
 // A send nothing ever confirms opens one turn and no more. Later sends get
 // turns of their own instead of reopening its index, which reset that turn's
-// counters and overwrote its rows in the incident.
+// counters and overwrote its rows.
 func TestUnconfirmedSendOpensOnlyItsOwnTurn(t *testing.T) {
 	h := newUnechoedSendHarness(t)
 	h.queueWake(0, "user:flush:wake", "u-wake", "lost")

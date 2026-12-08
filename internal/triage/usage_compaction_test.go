@@ -47,7 +47,7 @@ func TestPersistAndEmitContextWindow_CodexBaselineFormula(t *testing.T) {
 }
 
 // TestPersistAndEmitContextWindow_ClaudePlainRatio pins that Claude
-// threads keep using the plain `used / max * 100` formula — the Codex
+// threads keep using the plain `used / max * 100` formula: the Codex
 // 12000 baseline is provider-specific and must not leak.
 func TestPersistAndEmitContextWindow_ClaudePlainRatio(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -140,7 +140,7 @@ func TestHandleTokenUsage_DropsSubagentEvents(t *testing.T) {
 
 // A compact boundary scoped to a subagent persists under that launch, on
 // the launch's turn, and leaves the thread alone: no context-window
-// write, no usage frame — even when the meta carries a window. The meter
+// write, no usage frame, even when the meta carries a window. The meter
 // is the main agent's; a subagent's compaction is private to it.
 func TestHandleCompaction_ScopedBoundaryStaysUnderItsLaunchAndOffTheMeter(t *testing.T) {
 	router, st, emissions := newTestRouter(t)

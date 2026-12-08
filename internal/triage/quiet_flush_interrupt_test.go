@@ -17,7 +17,7 @@ import (
 // mid-loop consumption of an interrupt-promoted quiet flush row: the
 // echo arrives with the round still open, the row must NOT be re-bumped
 // (the interrupt already placed it), and the echo must stamp the
-// provider-order boundary — the turn's max item_index at echo time — so
+// provider-order boundary (the turn's max item_index at echo time) so
 // revert can tell the interrupted tail (provider-order BEFORE the
 // queued_command attachment) from the response that streams below the
 // row afterwards (provider-order AFTER).
@@ -80,7 +80,7 @@ func TestPromotedQuietFlushEcho_StampsProviderOrderBoundary(t *testing.T) {
 	}
 
 	// Mid-loop echo: the CLI consumed the promoted message with the round
-	// still open — no system.init, no EventTurnStart.
+	// still open; no system.init, no EventTurnStart.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: "t1",
 		Content:   "queued while streaming",
@@ -141,7 +141,7 @@ func TestPromotedQuietFlushEcho_StampsProviderOrderBoundary(t *testing.T) {
 	for _, it := range items {
 		got = append(got, it.ID)
 	}
-	want := []string{"user:0", "text:0:0", "text:0:1"} // prompt, partial reply, interrupted tail — response text:0:2 cut
+	want := []string{"user:0", "text:0:0", "text:0:1"} // prompt, partial reply, interrupted tail: response text:0:2 cut
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("survivors after revert = %v, want %v", got, want)
 	}
@@ -149,7 +149,7 @@ func TestPromotedQuietFlushEcho_StampsProviderOrderBoundary(t *testing.T) {
 
 // TestPromoteQuietFlushSends_FailedBumpUnclaimsAnchor pins the
 // promote-failure fallback: when the bump-and-mark store write fails
-// (row missing — the dispatch errored after registration), the
+// (row missing; the dispatch errored after registration), the
 // AnchoredAtInterrupt claim must be reverted so the echo-time bump
 // remains that row's positioning; entries whose write succeeded keep
 // the claim so their echo stays stamp-only.
@@ -209,7 +209,7 @@ func TestPromoteQuietFlushSends_FailedBumpUnclaimsAnchor(t *testing.T) {
 	// The unclaimed entry's echo self-heals: the row was consumed by the
 	// provider (the echo proves it) but never made it to the store, so
 	// the attach path re-persists the retained QuietItem copy and stamps
-	// it — the timeline must not lose a message the provider context
+	// it; the timeline must not lose a message the provider context
 	// contains.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventUserText, ThreadID: "t1", Content: "never persisted",
@@ -298,14 +298,14 @@ func decodeTriageMetaMap(t *testing.T, meta string) map[string]any {
 
 // TestEagerPersistDeferredFlushSends_DeathRecoveryKeepsQuietItem pins
 // CT3: a deferred flush row the interrupt eagerly persisted must stay
-// recoverable when the session dies before the echo —
+// recoverable when the session dies before the echo;
 // DrainUnconfirmedFlushItems has to hand the app layer a QuietItem
 // (message text for the draft restore, row id for the timeline delete),
 // not an empty husk.
 //
-// It also pins CT4-1 (round 4) for the deferred path: the confirmed hook
-// (checkpoint capture) fires INSIDE EagerPersistDeferredFlushSends —
-// before the flush anchor lock releases — with the persisted row at its
+// It also covers the deferred path: the confirmed hook
+// (checkpoint capture) fires INSIDE EagerPersistDeferredFlushSends
+// (before the flush anchor lock releases) with the persisted row at its
 // store-assigned position. Captured any later, an echo in the gap
 // would stamp the row while UpdateCheckpointProviderIDs no-ops against
 // a checkpoint that doesn't exist yet. (The promote path's twin is
@@ -342,8 +342,8 @@ func TestEagerPersistDeferredFlushSends_DeathRecoveryKeepsQuietItem(t *testing.T
 	if err != nil || !found {
 		t.Fatalf("persisted row: found=%v err=%v", found, err)
 	}
-	// The snapshot and the hook must carry the STORE-assigned position —
-	// checkpoint capture orders same-turn checkpoints by it (cold-2).
+	// The snapshot and the hook must carry the STORE-assigned position:
+	// checkpoint capture orders same-turn checkpoints by it.
 	if persisted[0].ItemIndex != row.ItemIndex {
 		t.Errorf("snapshot item_index = %d, want store-assigned %d", persisted[0].ItemIndex, row.ItemIndex)
 	}
@@ -373,7 +373,7 @@ func TestEagerPersistDeferredFlushSends_DeathRecoveryKeepsQuietItem(t *testing.T
 // TestConsumedEchoReplay_DoesNotPersistInjectedRow pins CT5: once an
 // AO-sent user message's echo is consumed (pending entry popped), a
 // session-resume REPLAY of the same envelope finds no pending match and
-// falls to the wire-only branch — which must dedup on the consumed id
+// falls to the wire-only branch, which must dedup on the consumed id
 // instead of persisting an injected:wire:* duplicate of the user's own
 // message. Covered per consumption shape: the eager quiet flush stamp,
 // the pre-stamped direct send (unchanged-meta early return), and the
@@ -465,14 +465,14 @@ func TestConsumedEchoReplay_DoesNotPersistInjectedRow(t *testing.T) {
 	})
 }
 
-// TestDrainRacesEagerPersist_ConvergesToALegalState pins CT4-2
-// (round 4): DrainUnconfirmedFlushItems holds the flush anchor lock, so a
+// TestDrainRacesEagerPersist_ConvergesToALegalState:
+// DrainUnconfirmedFlushItems holds the flush anchor lock, so a
 // session-death drain either runs strictly before the interrupt's
 // eager persist claimed the entry (DeferredItem returned, no store
 // row) or strictly after the persist committed (QuietItem returned,
 // store row present for the death path to delete). The mid-write
-// interleaving — drain restores the draft, then the persist commits
-// after teardown, duplicating the message — must be unobservable.
+// interleaving (drain restores the draft, then the persist commits
+// after teardown, duplicating the message) must be unobservable.
 // Run with -race.
 func TestDrainRacesEagerPersist_ConvergesToALegalState(t *testing.T) {
 	for i := 0; i < 12; i++ {
@@ -518,11 +518,11 @@ func TestDrainRacesEagerPersist_ConvergesToALegalState(t *testing.T) {
 	}
 }
 
-// TestEchoFailurePreDurability_ReinsertsPendingEntry pins CT4-3
-// (round 4) and R5-3 (round 5): when echo handling fails before any
+// TestEchoFailurePreDurability_ReinsertsPendingEntry:
+// when echo handling fails before any
 // durable write (here: the deferred item's meta is malformed, so the
 // provider-id merge errors before persistItem), the popped pending
-// entry is reinserted — a re-delivered echo re-matches it instead of
+// entry is reinserted; a re-delivered echo re-matches it instead of
 // persisting an injected-context duplicate. The echo's arrival proved
 // the provider consumed the message, so a session-death drain must NOT
 // hand it back as restorable (a draft restore would re-send content
@@ -563,16 +563,16 @@ func TestEchoFailurePreDurability_ReinsertsPendingEntry(t *testing.T) {
 		t.Fatal("replayed echo persisted an injected-context duplicate")
 	}
 
-	// R5-3: the echo proved the provider consumed the message, so the
-	// session-death drain returns nothing restorable — a draft restore
+	// the echo proved the provider consumed the message, so the
+	// session-death drain returns nothing restorable; a draft restore
 	// would re-send content the provider transcript already has. (This
 	// fixture's malformed meta also defeats the drain's self-heal
-	// persist — loudly logged; production deferred rows carry
+	// persist: loudly logged; production deferred rows carry
 	// Marshal-built meta, so the heal itself is pinned in
 	// TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring.)
 	drained := router.DrainUnconfirmedFlushItems("t1")
 	if len(drained) != 0 {
-		t.Fatalf("drain after consumed echo = %+v, want nothing restorable (R5-3)", drained)
+		t.Fatalf("drain after consumed echo = %+v, want nothing restorable", drained)
 	}
 	if router.HasPendingSendForThread("t1") {
 		t.Fatal("drain left the echo-consumed entry registered")
@@ -580,8 +580,8 @@ func TestEchoFailurePreDurability_ReinsertsPendingEntry(t *testing.T) {
 }
 
 // TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring pins the
-// R5-3 drain semantics for both retained-copy shapes. EchoConsumed
-// entries (reinserted after a pre-durability echo failure — the
+// Drain semantics for both retained-copy shapes. EchoConsumed
+// entries (reinserted after a pre-durability echo failure: the
 // provider transcript provably contains the message) must not be
 // returned as restorable: the old behavior deleted the persisted quiet
 // row and pushed the message back into the draft, re-sending content
@@ -593,7 +593,7 @@ func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {
 	createTestThread(t, st, "t1")
 
 	// Quiet-row shape: the row is already in the store; only the echo's
-	// stamp write was lost. Heal is a no-op — the row must survive.
+	// stamp write was lost. Heal is a no-op: the row must survive.
 	quietRow := store.Item{
 		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
 		Kind: "user_text", Role: "user", Status: "completed",
@@ -626,7 +626,7 @@ func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {
 
 	drained := router.DrainUnconfirmedFlushItems("t1")
 	if len(drained) != 0 {
-		t.Fatalf("drain of echo-consumed entries = %+v, want nothing restorable (R5-3)", drained)
+		t.Fatalf("drain of echo-consumed entries = %+v, want nothing restorable", drained)
 	}
 	kept, found, err := st.GetThreadItem("t1", "user:1:flush:1")
 	if err != nil || !found {
@@ -647,12 +647,12 @@ func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {
 	}
 }
 
-// TestSecondEagerDeferredEcho_SettlesSiblingAsEndTurn pins CT4-7
-// (round 4): one interrupt eager-persists TWO deferred queued rows;
+// TestSecondEagerDeferredEcho_SettlesSiblingAsEndTurn:
+// one interrupt eager-persists TWO deferred queued rows;
 // the CLI consumes both mid-loop, echoing them back to back with no
 // init between. The first echo settles the genuinely interrupted turn
-// as "interrupted"; the second echo settles its SIBLING's turn — which
-// ended naturally when the CLI drained the next queued message — as
+// as "interrupted"; the second echo settles its SIBLING's turn (which
+// ended naturally when the CLI drained the next queued message) as
 // "end_turn", not "interrupted".
 func TestSecondEagerDeferredEcho_SettlesSiblingAsEndTurn(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -705,7 +705,7 @@ func TestSecondEagerDeferredEcho_SettlesSiblingAsEndTurn(t *testing.T) {
 	}
 }
 
-// TestOpenTurnIndex_SamplesLiveTurn pins the R5-4 sampler: -1 with no
+// TestOpenTurnIndex_SamplesLiveTurn pins the sampler: -1 with no
 // turn in flight, the open index otherwise.
 func TestOpenTurnIndex_SamplesLiveTurn(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -719,9 +719,9 @@ func TestOpenTurnIndex_SamplesLiveTurn(t *testing.T) {
 	}
 }
 
-// TestEagerPersistDeferredFlushSends_UsesCallerSampledInterruptedTurn
-// pins R5-4 (round 5): the interrupted-turn index is the caller's
-// PRE-ACK OpenTurnIndex sample, used verbatim — never re-sampled from
+// TestEagerPersistDeferredFlushSends_UsesCallerSampledInterruptedTurn:
+// the interrupted-turn index is the caller's
+// PRE-ACK OpenTurnIndex sample, used verbatim, never re-sampled from
 // openTurns at persist time. InterruptTurn awaits the provider's
 // interrupt ack between its sample and this call, and the read loop
 // keeps processing wire events during that wait: a re-sample here can
@@ -731,7 +731,7 @@ func TestEagerPersistDeferredFlushSends_UsesCallerSampledInterruptedTurn(t *test
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// No turn is open at persist time — the cut turn settled during the
+	// No turn is open at persist time: the cut turn settled during the
 	// ack wait. The caller's earlier sample must still be stamped.
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
 		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
@@ -755,9 +755,9 @@ func TestEagerPersistDeferredFlushSends_UsesCallerSampledInterruptedTurn(t *test
 	}
 }
 
-// TestEchoConsumedDrain_StampsStashedEchoIdentity pins R6-1 (round 6):
+// TestEchoConsumedDrain_StampsStashedEchoIdentity:
 // a reinserted EchoConsumed entry carries the failed echo's wire
-// identity, and the session-death self-heal stamps it — onto an
+// identity, and the session-death self-heal stamps it: onto an
 // existing row (only the echo's write was lost) and into a re-persisted
 // retained copy alike. Without the stamp the entry is dropped with the
 // row permanently anchor-less: a later revert would ordinal-walk or
@@ -840,9 +840,9 @@ func TestEchoConsumedDrain_StampsStashedEchoIdentity(t *testing.T) {
 	}
 }
 
-// TestEagerPersistFailure_RestoresDeferredState pins R6-6 (round 6):
+// TestEagerPersistFailure_RestoresDeferredState:
 // when the interrupt's eager persist fails, the deferred→quiet
-// transition is undone in full — not just the anchor claim. An entry
+// transition is undone in full, not just the anchor claim. An entry
 // left with QuietItem set but no store row made a second interrupt
 // quiet-promote a nonexistent row (failing forever), and made a
 // session-death drain treat an unconsumed message as unrestorable.
@@ -851,7 +851,7 @@ func TestEagerPersistFailure_RestoresDeferredState(t *testing.T) {
 	createTestThread(t, st, "t1")
 
 	// Malformed meta defeats the persist (json_valid CHECK on
-	// items.meta) — the transition must roll back.
+	// items.meta): the transition must roll back.
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
 		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
 		Kind: "user_text", Role: "user", Status: "completed",
@@ -896,7 +896,7 @@ func TestEagerPersistFailure_RestoresDeferredState(t *testing.T) {
 	}
 
 	// No echo ever consumed the message, so the session-death drain must
-	// return it as RESTORABLE — the transition rollback is what keeps
+	// return it as RESTORABLE: the transition rollback is what keeps
 	// the draft-restore path reachable.
 	drained := router.DrainUnconfirmedFlushItems("t1")
 	if len(drained) != 1 || drained[0].DeferredItem == nil {
@@ -906,7 +906,7 @@ func TestEagerPersistFailure_RestoresDeferredState(t *testing.T) {
 
 // eagerPersistForTest mirrors the production interrupt sequence: the
 // pre-ack Mark publishes the stamp and returns the token that fences
-// the eager pass (round-9, R9-5).
+// the eager pass.
 func eagerPersistForTest(router *Router, threadID string, interruptedTurn int) []EagerPersistedFlush {
 	tok := router.MarkFlushSendsInterrupted(threadID, interruptedTurn)
 	return router.EagerPersistDeferredFlushSends(threadID, interruptedTurn, tok)
@@ -915,7 +915,7 @@ func eagerPersistForTest(router *Router, threadID string, interruptedTurn int) [
 // promoteQuietForTest exercises PromoteQuietFlushSends' promote
 // mechanics in isolation: a bare current-epoch token passes the
 // session-replacement fence without the Mark side effects (FIFO stamps,
-// interrupt-mark entry) the production interrupt path adds around it —
+// interrupt-mark entry) the production interrupt path adds around it;
 // those are covered by the interrupt-sequence tests.
 func promoteQuietForTest(router *Router, threadID string) []store.Item {
 	router.mu.Lock()
@@ -933,11 +933,11 @@ func markUserInterruptForTest(router *Router, threadID string) (string, error) {
 	return router.MarkInterrupt(threadID, sample, tok, StoppedByUser)
 }
 
-// TestMarkFlushSendsInterrupted_PreAckStampSettlesInterrupted
-// pins R6-4 (round 6): the interrupt paths publish the pre-ack
+// TestMarkFlushSendsInterrupted_PreAckStampSettlesInterrupted:
+// the interrupt paths publish the pre-ack
 // interrupted-turn sample onto unconsumed pending flush entries BEFORE
 // awaiting the provider ack. An echo the CLI's queue drain delivers
-// during that wait — before EagerPersistDeferredFlushSends ever runs —
+// during that wait (before EagerPersistDeferredFlushSends ever runs)
 // must still settle the cut turn "interrupted"; the settlement claim
 // blocks any later correction, so a post-ack stamp is too late.
 func TestMarkFlushSendsInterrupted_PreAckStampSettlesInterrupted(t *testing.T) {
@@ -950,7 +950,7 @@ func TestMarkFlushSendsInterrupted_PreAckStampSettlesInterrupted(t *testing.T) {
 		Kind: "user_text", Role: "user", Status: "completed", Summary: "queued",
 	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
 
-	// Pre-ack publish, then the echo lands during the ack wait — no
+	// Pre-ack publish, then the echo lands during the ack wait: no
 	// eager persist has run.
 	router.MarkFlushSendsInterrupted("t1", 0)
 	if err := router.Handle(provider.ProviderEvent{
@@ -972,7 +972,7 @@ func TestMarkFlushSendsInterrupted_PreAckStampSettlesInterrupted(t *testing.T) {
 
 	// A failed interrupt request restores the previous stamp (-1 for a
 	// never-claimed entry): the turn was not provably cut, so a later
-	// natural drain settles end_turn (round-7 R7-5: restore, not wipe).
+	// natural drain settles end_turn (restore, not wipe).
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q2", store.Item{
 		ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
 		Kind: "user_text", Role: "user", Status: "completed", Summary: "second",
@@ -998,10 +998,10 @@ func TestMarkFlushSendsInterrupted_PreAckStampSettlesInterrupted(t *testing.T) {
 }
 
 // TestInterruptedQueuedEchoPredecessor_FlipsStreamsToStopped pins
-// R10-4 (round 10): when a queued echo settles its predecessor
+// When a queued echo settles its predecessor
 // "interrupted", the predecessor's in-flight streaming rows are partial
 // output cut by a user interrupt and must flip to errored + " — stopped"
-// BEFORE the streaming settle — the settlement claim routes the later
+// BEFORE the streaming settle; the settlement claim routes the later
 // truncated wire result away from the normal interrupt cleanup, so a
 // completed-status settle here would permanently display partial text
 // as a finished answer.
@@ -1070,10 +1070,10 @@ func TestInterruptedQueuedEchoPredecessor_FlipsStreamsToStopped(t *testing.T) {
 	}
 }
 
-// TestInFlightEchoPoppedBeforeMark_SettlesInterrupted pins R10-6
-// (round 10): the pre-ack stamp (R6-4) covers entries resident in the
+// TestInFlightEchoPoppedBeforeMark_SettlesInterrupted:
+// the pre-ack stamp covers entries resident in the
 // FIFO, but the CLI's queue drain can pop an entry a moment BEFORE
-// MarkFlushSendsInterrupted runs — the mark then stamps nothing while
+// MarkFlushSendsInterrupted runs; the mark then stamps nothing while
 // the in-flight echo carries its retained -1 and would settle the cut
 // turn "end_turn", with the settlement claim blocking the interrupt
 // bookkeeping from ever correcting it. The thread-level marked-turn
@@ -1113,10 +1113,10 @@ func TestInFlightEchoPoppedBeforeMark_SettlesInterrupted(t *testing.T) {
 	}
 }
 
-// TestInterruptMarkedTurnRecord_RestoreAndLinger pins the R10-6 record
+// TestInterruptMarkedTurnRecord_RestoreAndLinger pins the record
 // transitions: a failed interrupt's restore steps the record back (a
 // no-stamp mark has no stamp-epoch to fence with, so the seq fence
-// carries it — including a duplicate restore), and a record lingering
+// carries it, including a duplicate restore), and a record lingering
 // after a SUCCESSFUL interrupt matches only the turn that really was
 // cut, never a later sibling's.
 func TestInterruptMarkedTurnRecord_RestoreAndLinger(t *testing.T) {
@@ -1167,8 +1167,7 @@ func TestInterruptMarkedTurnRecord_RestoreAndLinger(t *testing.T) {
 	// Two overlapping FAILED no-stamp interrupts restored out of order:
 	// the earlier restore removes only its own seq-keyed entry, and the
 	// later restore must not resurrect the earlier (already-withdrawn)
-	// mark (round-11, R11-3 — the R10-6 prev-pair unwind did exactly
-	// that).
+	// mark.
 	createTestThread(t, st, "t3")
 	seedOpenTurn(t, router, st, "t3", 0)
 	tokA := router.MarkFlushSendsInterrupted("t3", 0)
@@ -1186,10 +1185,9 @@ func TestInterruptMarkedTurnRecord_RestoreAndLinger(t *testing.T) {
 	}
 
 	// Session replacement: revert paths REUSE turn indexes, so marks
-	// must not survive MarkThreadActive — a dead session's successful
+	// must not survive MarkThreadActive; a dead session's successful
 	// interrupt would otherwise settle the replacement's reused-index
-	// predecessor "interrupted" with no new interrupt (round-11,
-	// CT11-2).
+	// predecessor "interrupted" with no new interrupt.
 	createTestThread(t, st, "t4")
 	seedOpenTurn(t, router, st, "t4", 0)
 	router.MarkFlushSendsInterrupted("t4", 0)
@@ -1206,10 +1204,10 @@ func TestInterruptMarkedTurnRecord_RestoreAndLinger(t *testing.T) {
 }
 
 // TestMarkInterrupt_TargetsSampledTurnNotEchoOpenedTurn pins
-// R11-4 (round 11): a queued echo consumed during the interrupt-ack
+// A queued echo consumed during the interrupt-ack
 // wait opens the queued message's own turn, so a post-ack "current
 // turn" read would land the "Stopped by user" record on the NEW turn
-// — which drains naturally — instead of the turn the user provably
+// (which drains naturally) instead of the turn the user provably
 // cut. The post-ack bookkeeping must target the pre-ack sampled turn.
 func TestMarkInterrupt_TargetsSampledTurnNotEchoOpenedTurn(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -1239,8 +1237,8 @@ func TestMarkInterrupt_TargetsSampledTurnNotEchoOpenedTurn(t *testing.T) {
 			stopped.TurnIndex, interruptedTurn)
 	}
 
-	// Session replacement between ack and bookkeeping (round-11,
-	// CT11-1): the stale token must make the whole call a no-op.
+	// Session replacement between ack and bookkeeping: the stale token must
+	// make the whole call a no-op.
 	tok = router.MarkFlushSendsInterrupted("t1", 1)
 	router.MarkThreadActive("t1", "")
 	if errID, err := router.MarkInterrupt("t1", InterruptSample{Turn: 1}, tok, StoppedByUser); err != nil || errID != "" {
@@ -1248,8 +1246,8 @@ func TestMarkInterrupt_TargetsSampledTurnNotEchoOpenedTurn(t *testing.T) {
 	}
 }
 
-// TestMarkInterrupt_NegativeSampleIsNoOp pins R12-4 (round 12):
-// a -1 pre-ack OpenTurnIndex sample means no turn was open — the turn
+// TestMarkInterrupt_NegativeSampleIsNoOp:
+// a -1 pre-ack OpenTurnIndex sample means no turn was open: the turn
 // completed in the click-to-sample race and the interrupt ack'd an
 // idle CLI. The post-ack bookkeeping must be a no-op: any fallback
 // resolution would relabel completed history (LastTurnIndex) or a
@@ -1257,8 +1255,8 @@ func TestMarkInterrupt_TargetsSampledTurnNotEchoOpenedTurn(t *testing.T) {
 func TestMarkInterrupt_NegativeSampleIsNoOp(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
-	// A completed prior turn exists — exactly what a fallback would
-	// wrongly target — but nothing is open.
+	// A completed prior turn exists (exactly what a fallback would
+	// wrongly target) but nothing is open.
 	if err := st.InsertTurn(store.Turn{
 		TurnID: "t1:0", ThreadID: "t1", TurnIndex: 0,
 		StartedAt: time.Now().UnixMilli(),
@@ -1289,11 +1287,11 @@ func TestMarkInterrupt_NegativeSampleIsNoOp(t *testing.T) {
 }
 
 // TestPostAckFlushTransition_FencedAgainstSessionReplacement pins
-// R11-6 (round 11): session replacement recycles deterministic flush
-// IDs — death recovery re-registers same-ID entries. A direct
+// Session replacement recycles deterministic flush
+// IDs; death recovery re-registers same-ID entries. A direct
 // interrupt returning post-ack AFTER MarkThreadActive must not claim,
 // bump, checkpoint, or persist the replacement's entries; before this
-// round only the stamp write was fenced (R9-5), not the promote /
+// round only the stamp write was fenced, not the promote /
 // eager-persist transitions themselves.
 func TestPostAckFlushTransition_FencedAgainstSessionReplacement(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -1369,7 +1367,7 @@ func TestPostAckFlushTransition_FencedAgainstSessionReplacement(t *testing.T) {
 	}
 }
 
-// TestRestoreFlushSendsInterrupted_EpochGuard pins R8-2 + R9-2:
+// TestRestoreFlushSendsInterrupted_EpochGuard:
 // interrupt paths are not serialized against each other (a stop press
 // can race the revert path's interrupt), so a failed interrupt's
 // restore must not clobber a newer interrupt's live stamp, while
@@ -1421,7 +1419,7 @@ func TestRestoreFlushSendsInterrupted_EpochGuard(t *testing.T) {
 	}
 
 	// Both fail, out of order: A's restore parks under B's live epoch;
-	// B's restore then chains the parked unwind down to -1 (R9-2).
+	// B's restore then chains the parked unwind down to -1.
 	seed("t3")
 	tokA = router.MarkFlushSendsInterrupted("t3", 0)
 	tokB = router.MarkFlushSendsInterrupted("t3", 1)
@@ -1436,7 +1434,7 @@ func TestRestoreFlushSendsInterrupted_EpochGuard(t *testing.T) {
 
 	// Session replacement (MarkThreadActive bumps the reactivation
 	// epoch): a stale failed interrupt's restore must not touch the
-	// replacement's same-ID entries (R9-6).
+	// replacement's same-ID entries.
 	seed("t4")
 	tokA = router.MarkFlushSendsInterrupted("t4", 2)
 	router.MarkThreadActive("t4", "")
@@ -1447,9 +1445,9 @@ func TestRestoreFlushSendsInterrupted_EpochGuard(t *testing.T) {
 
 	// Duplicate restore of an already-applied token: applied restores
 	// step the epoch back down, so a later Mark REUSES the epoch number.
-	// The duplicate must be rejected, not parked — a parked duplicate
+	// The duplicate must be rejected, not parked: a parked duplicate
 	// would chain-apply over the epoch-sharing fresh mark's live stamp
-	// when a still-newer interrupt fails (R10-3).
+	// when a still-newer interrupt fails.
 	seed("t5")
 	tokA = router.MarkFlushSendsInterrupted("t5", 0)
 	router.RestoreFlushSendsInterrupted("t5", tokA)
@@ -1462,9 +1460,9 @@ func TestRestoreFlushSendsInterrupted_EpochGuard(t *testing.T) {
 	}
 }
 
-// TestEagerPersistStamp_PreservesNewerInterruptStamp pins R9-5
-// (round 9): interrupt A's post-ack eager pass must not overwrite the
-// stamp a concurrent interrupt B published during A's ack wait — B cut
+// TestEagerPersistStamp_PreservesNewerInterruptStamp:
+// interrupt A's post-ack eager pass must not overwrite the
+// stamp a concurrent interrupt B published during A's ack wait; B cut
 // a LATER turn, and its echo must settle that turn "interrupted".
 func TestEagerPersistStamp_PreservesNewerInterruptStamp(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -1492,10 +1490,10 @@ func TestEagerPersistStamp_PreservesNewerInterruptStamp(t *testing.T) {
 	}
 }
 
-// TestDeferredEchoPersistFailure_StillOpensQueuedTurn pins R6-3
-// (round 6): the echo proves the provider advanced to the queued
+// TestDeferredEchoPersistFailure_StillOpensQueuedTurn:
+// the echo proves the provider advanced to the queued
 // message's turn regardless of AO's write, so a failed deferred persist
-// must still open that logical turn — otherwise the response streaming
+// must still open that logical turn, otherwise the response streaming
 // in right behind the echo attributes to the predecessor while the
 // replay retry / death self-heal later put the user row in its own
 // turn, permanently separating prompt from response.
@@ -1528,8 +1526,8 @@ func TestDeferredEchoPersistFailure_StillOpensQueuedTurn(t *testing.T) {
 }
 
 // TestPromotedEchoBoundary_CoversRowsDeferredBehindMidSettleStream pins
-// R6-2 (round 6): a row deferred behind a mid-settle stream
-// (invariant 11) has no item_index when the promoted echo arrives — it
+// A row deferred behind a mid-settle stream
+// (invariant 11) has no item_index when the promoted echo arrives; it
 // arrived on the serial read loop BEFORE the echo, so it precedes the
 // queued_command attachment in provider order, but a naive MAX sample
 // would place it above the boundary and revert would cut it while the
@@ -1563,7 +1561,7 @@ func TestPromotedEchoBoundary_CoversRowsDeferredBehindMidSettleStream(t *testing
 	}
 
 	// A tool completion dispatched before the echo sits in the interrupt
-	// queue (its same-scope stream is still mid-settle) — no item_index
+	// queue (its same-scope stream is still mid-settle): no item_index
 	// yet.
 	deferredCompletion := store.Item{
 		ID: "tool:0:1", ThreadID: "t1", TurnIndex: 0,
@@ -1625,9 +1623,9 @@ func TestPromotedEchoBoundary_CoversRowsDeferredBehindMidSettleStream(t *testing
 }
 
 // TestEchoBoundaryAnchor_RecordedOnFailureNotReplacedOnRetry pins
-// R10-2 (round 10): when a flush echo's write fails pre-durability, the
+// When a flush echo's write fails pre-durability, the
 // confirmed-hook anchor is recorded RIGHT THEN against the existing
-// row — the echo is the consumption boundary. The retry's success-path
+// row; the echo is the consumption boundary. The retry's success-path
 // hook must then be skipped so the boundary-time record stands.
 // Deferred shapes whose row never persisted stay honestly anchor-less
 // (the anchor row needs the item FK).
@@ -1670,7 +1668,7 @@ func TestEchoBoundaryAnchor_RecordedOnFailureNotReplacedOnRetry(t *testing.T) {
 		t.Fatalf("hook rows after repeated record = %d, want still 1", len(hookRows))
 	}
 
-	// Deferred shape: row not in the store — no capture, no flag.
+	// Deferred shape: row not in the store; no capture, no flag.
 	deferredRow := store.Item{
 		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
 		Kind: "user_text", Role: "user", Status: "completed",
@@ -1726,10 +1724,10 @@ func TestEchoBoundaryAnchor_RecordedOnFailureNotReplacedOnRetry(t *testing.T) {
 }
 
 // TestUnanchoredEagerFlushEcho_DrainsDeferredRowsBelowBump pins the
-// success half of R10-1 (round 10): the unanchored eager echo drains
+// success half: the unanchored eager echo drains
 // rows deferred behind a mid-settle stream BEFORE bumping its own row
 // to the turn tail. A post-bump drain would sort content the model
-// emitted before consuming the queued message ABOVE its attachment —
+// emitted before consuming the queued message ABOVE its attachment:
 // display order inverting provider order.
 func TestUnanchoredEagerFlushEcho_DrainsDeferredRowsBelowBump(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -1743,7 +1741,7 @@ func TestUnanchoredEagerFlushEcho_DrainsDeferredRowsBelowBump(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 
-	// Eager quiet flush dispatch into the active turn — no interrupt,
+	// Eager quiet flush dispatch into the active turn: no interrupt,
 	// so the entry stays unanchored.
 	flushRow := store.Item{
 		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
@@ -1756,7 +1754,7 @@ func TestUnanchoredEagerFlushEcho_DrainsDeferredRowsBelowBump(t *testing.T) {
 	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", flushRow, 0, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
 
 	// A tool completion dispatched before the echo sits in the interrupt
-	// queue (its same-scope stream is still mid-settle) — no item_index
+	// queue (its same-scope stream is still mid-settle): no item_index
 	// yet.
 	deferredCompletion := store.Item{
 		ID: "tool:0:1", ThreadID: "t1", TurnIndex: 0,
@@ -1883,10 +1881,10 @@ func TestSelfHealUnanchoredFailureRestoresFrozenPlacement(t *testing.T) {
 	}
 }
 
-// TestRebumpOverDrained_PreservesAnchoredSiblingFIFO pins R7-2
-// (round 7): when a promoted echo drains deferred rows and re-bumps its
+// TestRebumpOverDrained_PreservesAnchoredSiblingFIFO:
+// when a promoted echo drains deferred rows and re-bumps its
 // own row past them, later-FIFO anchored quiet siblings in the same
-// turn must re-bump too — in FIFO order. Left in place, a sibling sits
+// turn must re-bump too; in FIFO order. Left in place, a sibling sits
 // below both the drained content and the echoed row: display order
 // inverts provider order, and the user-row cut predicate (item_index >=
 // anchor) KEEPS the sibling on a revert at the echoed message while the
@@ -1962,7 +1960,7 @@ func TestRebumpOverDrained_PreservesAnchoredSiblingFIFO(t *testing.T) {
 	}
 
 	// Revert at q1: the drained completion (interrupted tail) survives,
-	// the sibling q2 — consumed after q1 in the provider transcript — is
+	// the sibling q2 (consumed after q1 in the provider transcript) is
 	// cut, matching the session slice.
 	if _, _, err := st.DeleteConversationFromItem("t1", "user:0:flush:1"); err != nil {
 		t.Fatalf("delete: %v", err)
@@ -2011,8 +2009,8 @@ func TestFailedSiblingPlacement_RetriesAtomicGroup(t *testing.T) {
 	}
 
 	// Make q2's re-bump fail through the production path: the row is
-	// unreachable while q1's echo runs (deleted here, re-inserted below
-	// — the in-store stand-in for a transient store error).
+	// unreachable while q1's echo runs (deleted here, re-inserted below;
+	// the in-store stand-in for a transient store error).
 	q2Promoted := mustGetItem(t, st, "t1", "user:0:flush:2")
 	if err := st.DeleteThreadItem("t1", "user:0:flush:2"); err != nil {
 		t.Fatalf("delete q2 row: %v", err)
@@ -2035,7 +2033,7 @@ func TestFailedSiblingPlacement_RetriesAtomicGroup(t *testing.T) {
 	}
 
 	// The transient failure clears: the row is back below both the
-	// drained completion and q1's re-bumped row — the inversion the
+	// drained completion and q1's re-bumped row; the inversion the
 	// failed re-bump left behind. (The delete/re-insert stand-in freed
 	// q2's promote-time index to the drained completion, so the
 	// re-insert uses q2's pre-promote slot; only the relative order
@@ -2070,9 +2068,9 @@ func TestFailedSiblingPlacement_RetriesAtomicGroup(t *testing.T) {
 	}
 }
 
-// TestPromotedEchoBoundary_WaitsForInFlightDrain pins R7-3 (round 7):
+// TestPromotedEchoBoundary_WaitsForInFlightDrain:
 // an async settle's drain hands the queue off (map cleared) before its
-// rows commit. The promoted echo must wait for that in-flight drain —
+// rows commit. The promoted echo must wait for that in-flight drain:
 // sampling MAX in the gap would put the handed-off row above the
 // boundary, where a revert cuts it as "response" although it precedes
 // the queued message in the provider transcript.
@@ -2161,12 +2159,12 @@ func TestPromotedEchoBoundary_WaitsForInFlightDrain(t *testing.T) {
 	}
 }
 
-// TestSelfHealDeferredEcho_PersistsPromptAboveItsResponse pins R7-4
-// (round 7): a deferred prompt whose turn was EMPTY at its first echo
-// (the empty predecessor was captured) owns that turn — when the first persist
-// failed, the turn opened anyway (R6-3) and response rows took 0..n by
+// TestSelfHealDeferredEcho_PersistsPromptAboveItsResponse:
+// a deferred prompt whose turn was EMPTY at its first echo
+// (the empty predecessor was captured) owns that turn, when the first persist
+// failed, the turn opened anyway and response rows took 0..n by
 // the time the session-death self-heal re-persists the retained copy.
-// A MAX+1 append would sort the prompt AFTER its own response —
+// A MAX+1 append would sort the prompt AFTER its own response:
 // turn-head placement keeps it first, matching the provider transcript.
 func TestSelfHealDeferredEcho_PersistsPromptAboveItsResponse(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -2212,7 +2210,7 @@ func TestSelfHealDeferredEcho_PersistsPromptAboveItsResponse(t *testing.T) {
 }
 
 // TestDeferredEchoRetry_PersistsPromptAboveItsResponse is the replay
-// twin of the self-heal test above (round-7, R7-4): a re-delivered
+// twin of the self-heal test above: a re-delivered
 // echo retrying a reinserted EchoConsumed entry must honor the stashed
 // the captured empty predecessor and persist the prompt at the turn head, above the
 // response rows that filled the turn after the failed first attempt.
@@ -2264,7 +2262,7 @@ func TestDeferredEchoRetry_PersistsPromptAboveItsResponse(t *testing.T) {
 	}
 }
 
-// TestSecondInterrupt_RefreshesDeferredOriginStamp pins R7-5 (round 7):
+// TestSecondInterrupt_RefreshesDeferredOriginStamp:
 // a deferred-origin entry awaiting its echo (WasDeferred, eager-
 // persisted by an EARLIER interrupt) must have its InterruptedTurnIndex
 // refreshed by a SECOND interrupt. With the stale first-interrupt stamp
@@ -2326,9 +2324,9 @@ func TestSecondInterrupt_RefreshesDeferredOriginStamp(t *testing.T) {
 	}
 }
 
-// TestSelfHealFoundRow_EmitsUpsert pins R7-7 (round 7): a non-interrupt
+// TestSelfHealFoundRow_EmitsUpsert: a non-interrupt
 // quiet flush row is persisted quietly (never emitted) and only becomes
-// visible through its echo's bump — when that write fails and the
+// visible through its echo's bump, when that write fails and the
 // session dies, the self-heal's stamp must emit the upsert, or the
 // user's message stays invisible until a thread reload.
 func TestSelfHealFoundRow_EmitsUpsert(t *testing.T) {
@@ -2398,7 +2396,7 @@ func TestDeferredEchoCaptureFailureRemainsExplicitForUnopenedTurn(t *testing.T) 
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", deferredRow, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
 
 	// Closing the store fails BOTH the occupancy sample and the
-	// subsequent persist — the entry reinserts EchoConsumed, and the
+	// subsequent persist: the entry reinserts EchoConsumed, and the
 	// recorded occupancy is all a retry will ever have.
 	if err := st.Close(); err != nil {
 		t.Fatalf("close store: %v", err)

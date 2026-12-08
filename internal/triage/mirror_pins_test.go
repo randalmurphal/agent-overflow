@@ -18,7 +18,7 @@ import (
 
 // goStringConstants parses one Go source file and returns the untyped string
 // constants it declares, by name. It exists so triage can pin a vocabulary it
-// shares with a provider package WITHOUT importing that package — triage is
+// shares with a provider package WITHOUT importing that package: triage is
 // provider-agnostic by contract (see the area guide's responsibility
 // boundary), and the constants on the other side are unexported.
 func goStringConstants(t *testing.T, rel string) map[string]string {
@@ -62,7 +62,7 @@ func goStringConstants(t *testing.T, rel string) map[string]string {
 // The permission-notice kind vocabulary is duplicated across the provider
 // boundary on purpose, exactly like the turn origins: triage may
 // not reach into a provider package for a term. What it may not do either is
-// let the two drift — the discriminator is what routes the sanitizer and what
+// let the two drift: the discriminator is what routes the sanitizer and what
 // the frontend branches on, so a rename on one side silently produces rows
 // nothing renders.
 func TestPermissionNoticeKindsMatchTheProviderConstants(t *testing.T) {
@@ -112,7 +112,7 @@ func TestModelFallbackKindsMatchTheParserSubtypes(t *testing.T) {
 // decide which pending send an echo belongs to. Two spellings of one key with
 // no compiler relationship between them: a rename on the provider side would
 // silently return triage to FIFO matching, which is the exact mispop the
-// client-id path exists to prevent — and nothing would fail except a user's
+// client-id path exists to prevent, and nothing would fail except a user's
 // transcript, in production, on a thread with a foreign queue row in it.
 func TestUserEchoClientIDKeyMatchesTheProviderConstant(t *testing.T) {
 	const rel = "internal/provider/codex/protocol_item.go"

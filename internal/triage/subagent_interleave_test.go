@@ -15,10 +15,10 @@ import (
 // concurrently with the main loop, the subagent's inner-tool start/complete
 // events interleave between the main message's text deltas on the shared
 // feed. The main text block (scope "") is ONE content block and must
-// settle into ONE assistant_text item — the interleaved subagent-scoped
+// settle into ONE assistant_text item: the interleaved subagent-scoped
 // events must not fragment it.
 //
-// Mirrors turn 17 of the captured repro (thread 4d82b192): main R4 text
+// Mirrors a turn of a captured repro: main R4 text
 // "Both backgrounded again …" streamed as three deltas, with each
 // subagent's Bash start (parent=Agent-launch) + hook completion
 // (parent="") landing between them.
@@ -42,7 +42,7 @@ func TestMainTextSurvivesInterleavedSubagentToolEvents(t *testing.T) {
 	bashStartMeta, _ := json.Marshal(map[string]any{"toolName": "Bash"})
 
 	// Two Agent launches in the MAIN message (scope ""). These legitimately
-	// settle the preceding main text — that's the normal text→tool boundary.
+	// settle the preceding main text: that's the normal text→tool boundary.
 	step("launch A", provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "agentA",
 		ItemType: "Agent", Meta: agentStartMeta, Timestamp: time.Now(),
@@ -65,7 +65,7 @@ func TestMainTextSurvivesInterleavedSubagentToolEvents(t *testing.T) {
 
 	// Subagent A's assistant envelope stamps its model onto the parent Agent
 	// card: a meta-only EventToolStart targeting agentA, with NO ParentToolUseID
-	// (scope ""). This is the fragmenting event — parse_assistant.go emits it,
+	// (scope ""). This is the fragmenting event: parse_assistant.go emits it,
 	// and if the handleToolStart gate doesn't recognize it as a meta-update it
 	// runs settleStreamingBeforeTimelineBoundary and settles the live main-scope
 	// (scope "") text mid-stream.
@@ -77,7 +77,7 @@ func TestMainTextSurvivesInterleavedSubagentToolEvents(t *testing.T) {
 
 	// Subagent A's inner Bash: start carries parent=agentA (from the subagent
 	// assistant envelope); the hook completion carries NO parent (inline
-	// tool_result path sets none) — scope "".
+	// tool_result path sets none); scope "".
 	step("subA bash start", provider.ProviderEvent{
 		Kind: provider.EventToolStart, ThreadID: "t1", ItemID: "bashA",
 		ItemType: "Bash", ParentToolUseID: "agentA", Meta: bashStartMeta, Timestamp: time.Now(),
@@ -149,7 +149,7 @@ func TestMainTextSurvivesInterleavedSubagentToolEvents(t *testing.T) {
 // TestMainTextSurvivesConsecutiveSubagentModelStamps isolates the back-to-back
 // case: two subagent model-stamps land between the same pair of main deltas,
 // with no other event between them. Both are scope-"" meta-only EventToolStarts.
-// Neither may settle the live main block, and neither may mint a new segment —
+// Neither may settle the live main block, and neither may mint a new segment:
 // the main text must still reassemble into ONE item. Guards against a
 // regression where consecutive meta-updates each advance the per-scope segment
 // counter (the dual of the settle bug: fragmenting via the open path, not the
@@ -232,7 +232,7 @@ func TestMainTextSurvivesConsecutiveSubagentModelStamps(t *testing.T) {
 // TestSubagentTextSurvivesMainLoopToolStart is the dual of the main-text guard:
 // a backgrounded subagent streams text (scope = its Agent tool_use_id) while
 // the MAIN loop starts a real tool (scope ""). A main-loop tool start runs in
-// PARALLEL with the subagent — it must settle only its own (main) scope, never
+// PARALLEL with the subagent: it must settle only its own (main) scope, never
 // the subagent's live text. Before the fix, an unscoped tool start settled
 // EVERY scope at the turn and split the subagent's message mid-stream into two
 // items. (Contrast an unscoped error, which uses settleAllScopesIfUnscoped and

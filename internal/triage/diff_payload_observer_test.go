@@ -34,8 +34,8 @@ func collectDiffPayloadObservations(t *testing.T, router *Router, wantThread str
 
 // TestDiffPayloadObserverToolResults pins the observer contract the
 // span persistence + diff seed push build on: whenever a tool result
-// with per-file preview patches is persisted — the direct exact-patch
-// path AND the later summary_only→exact upgrade — the observer receives
+// with per-file preview patches is persisted (the direct exact-patch
+// path AND the later summary_only→exact upgrade) the observer receives
 // the payload row id, exactly the PreviewPatch strings the frontend's
 // diff cards will parse, and the full unified patch that landed in the
 // payload's data blob.
@@ -180,7 +180,7 @@ func TestDiffPayloadObserverToolResults(t *testing.T) {
 
 // TestDiffPayloadObserverDiffKind pins the diff-kind half of the
 // contract: a full write of a "diff" payload observes the payload id
-// and the complete patch (no previews — diff payloads carry none),
+// and the complete patch (no previews; diff payloads carry none),
 // while a follow-up APPEND to the same payload must not observe, since
 // its content is a delta whose spans would key to text no reader holds.
 func TestDiffPayloadObserverDiffKind(t *testing.T) {
@@ -224,7 +224,7 @@ func TestDiffPayloadObserverDiffKind(t *testing.T) {
 		t.Fatalf("observer payload id = %q, want the persisted row's %q", got.payloadID, item.PayloadID)
 	}
 
-	// Append path (linked payload, Replace=false): content is a delta —
+	// Append path (linked payload, Replace=false): content is a delta;
 	// no observation.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventDiff,

@@ -68,7 +68,7 @@ func TestProviderCommands_EmittedFromSystemInit(t *testing.T) {
 	if len(got[0].Commands) != 2 || got[0].Commands[0].Name != "usage" {
 		t.Fatalf("commands = %+v", got[0].Commands)
 	}
-	// init reports names only — triage must not invent descriptions.
+	// init reports names only: triage must not invent descriptions.
 	if got[0].Commands[0].Description != "" || got[0].Commands[0].ArgumentHint != "" {
 		t.Fatalf("init-sourced command carried enrichment triage never saw: %+v", got[0].Commands[0])
 	}
@@ -111,8 +111,8 @@ func TestProviderCommands_CommandsChangedIsAReplacement(t *testing.T) {
 	}
 }
 
-// An empty commands_changed IS a replacement — the parser only produces the
-// event when the envelope carried a `commands` key — so it must reach the
+// An empty commands_changed IS a replacement (the parser only produces the
+// event when the envelope carried a `commands` key) so it must reach the
 // frontend and clear a live menu.
 func TestProviderCommands_EmptyCommandsChangedStillEmits(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -136,7 +136,7 @@ func TestProviderCommands_EmptyCommandsChangedStillEmits(t *testing.T) {
 // Ordering coverage, not just state coverage: a replacement followed by a
 // session restart's init must leave the newest frame in charge either way
 // round. Triage keeps no list of its own, so each frame is emitted verbatim
-// and the LAST one wins — the property a menu depends on.
+// and the LAST one wins: the property a menu depends on.
 func TestProviderCommands_ReplaceThenInitOrdering(t *testing.T) {
 	rich := []provider.SlashCommand{{Name: "ship-it", Description: "Release checklist (user)"}}
 

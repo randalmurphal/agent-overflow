@@ -130,7 +130,7 @@ func TestHandleUserText_PendingSendMatch_StampsProviderItemID(t *testing.T) {
 		t.Fatalf("meta.provider_item_id = %v, want msg_xyz (full meta: %s)", meta["provider_item_id"], persisted.Meta)
 	}
 	// The parent uuid stamps into item meta in the SAME write as the
-	// item id (round-5, R5-8): the anchor's copy below is a separate
+	// item id: the anchor's copy below is a separate
 	// follow-up that can fail, and the already-cut rollback retry needs
 	// a durable parent it can slice through.
 	if p, _ := meta["provider_parent_uuid"].(string); p != "parent-abc" {
@@ -169,7 +169,7 @@ func TestHandleUserText_PendingSendMatch_StampsProviderItemID(t *testing.T) {
 // to the turn tail. The guard is strings.Contains(aoItemID, ":flush:"); if it
 // were dropped, a direct-send echo would reposition the prompt BELOW any
 // assistant rows that landed after it. A sibling row at the same turn is
-// seeded so a wrongful bump is observable — a sole row at its turn bumps to a
+// seeded so a wrongful bump is observable: a sole row at its turn bumps to a
 // near-identical slot and would hide the regression. (Steers, `:steer:`, take
 // the same non-`:flush:` branch and are covered by the same scoping rule.)
 func TestHandleUserText_DirectSendMatch_DoesNotReposition(t *testing.T) {
@@ -212,7 +212,7 @@ func TestHandleUserText_DirectSendMatch_DoesNotReposition(t *testing.T) {
 	if after.ItemIndex != before.ItemIndex {
 		t.Fatalf("direct-send row repositioned on echo: item_index %d -> %d (the :flush: scoping guard must keep direct sends in place)", before.ItemIndex, after.ItemIndex)
 	}
-	// The stamp must still happen — scoping the bump must not skip the merge.
+	// The stamp must still happen: scoping the bump must not skip the merge.
 	var meta map[string]any
 	if err := json.Unmarshal([]byte(after.Meta), &meta); err != nil {
 		t.Fatalf("decode meta %q: %v", after.Meta, err)
@@ -223,14 +223,14 @@ func TestHandleUserText_DirectSendMatch_DoesNotReposition(t *testing.T) {
 }
 
 // TestHandleUserText_InterruptPromotedFlush_EchoDoesNotRebump reproduces
-// the interrupt-time queued-message reordering bug (2026-07-03). A message
+// the interrupt-time queued-message reordering. A message
 // queued mid-turn is quietly persisted at the active turn; the user
 // interrupts, which promotes the row to the turn tail
-// (PromoteQuietFlushSends — the visible cut point); then the interrupted
+// (PromoteQuietFlushSends: the visible cut point); then the interrupted
 // turn's post-interrupt tail (a thinking block Claude flushes while
 // stopping) lands BELOW the promoted message. The wire echo arriving with
 // the response turn must stamp provider_item_id WITHOUT re-bumping the
-// row — a second BumpItemToTurnEnd would leapfrog the message over the
+// row: a second BumpItemToTurnEnd would leapfrog the message over the
 // tail row, persisting an order the live view never showed (thinking
 // above the message after a reload).
 func TestHandleUserText_InterruptPromotedFlush_EchoDoesNotRebump(t *testing.T) {
@@ -303,7 +303,7 @@ func TestHandleUserText_InterruptPromotedFlush_EchoDoesNotRebump(t *testing.T) {
 			queued.ItemIndex, tail.ItemIndex,
 		)
 	}
-	// The stamp must still happen — skipping the bump must not skip the merge.
+	// The stamp must still happen: skipping the bump must not skip the merge.
 	var meta map[string]any
 	if err := json.Unmarshal([]byte(queued.Meta), &meta); err != nil {
 		t.Fatalf("decode meta %q: %v", queued.Meta, err)
@@ -314,14 +314,14 @@ func TestHandleUserText_InterruptPromotedFlush_EchoDoesNotRebump(t *testing.T) {
 }
 
 // TestHandleUserText_EagerPersistedDeferredFlush_EchoDoesNotRebump covers
-// the second interrupt eager-persist path (2026-07-05 recurrence of the
-// 2026-07-03 bug). A message queued while the thread's `turns` row is
-// already settled — e.g. between wire rounds of a multi-round logical
-// turn — dispatches on the DEFERRED path, not the quiet path. On
+// the second interrupt eager-persist path. A message queued while the
+// thread's `turns` row is
+// already settled, e.g. between wire rounds of a multi-round logical
+// turn: dispatches on the DEFERRED path, not the quiet path. On
 // interrupt, EagerPersistDeferredFlushSends persists the row at the turn
 // tail; the interrupted turn's post-interrupt thinking tail then lands
 // below it. The echo must stamp without re-bumping, exactly like the
-// quiet-promote path — this path was missed by the first fix.
+// quiet-promote path: this path was missed by the first fix.
 func TestHandleUserText_EagerPersistedDeferredFlush_EchoDoesNotRebump(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -446,9 +446,9 @@ func TestHandleUserText_PendingSendMatch_PreservesExistingMeta(t *testing.T) {
 
 // A top-level EventUserText (no parent tool) that matches no pending send
 // is provider-injected context, NOT user-authored. It must persist as a
-// non-user `notification` row under an `injected:wire:` id — never a
-// `user_text` bubble. This is the fix for the incident where a 2.1.x
-// `<agent-message>` subagent report surfaced as a top-level user message.
+// non-user `notification` row under an `injected:wire:` id, never a
+// `user_text` bubble, so a 2.1.x `<agent-message>` subagent report never
+// surfaces as a top-level user message.
 func TestHandleUserText_NoPending_TopLevel_PersistsInjectedNotification(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -465,7 +465,7 @@ func TestHandleUserText_NoPending_TopLevel_PersistsInjectedNotification(t *testi
 		t.Fatalf("Handle EventUserText: %v", err)
 	}
 
-	// The old buggy id must NOT exist — no user bubble.
+	// The old buggy id must NOT exist: no user bubble.
 	if _, found, _ := st.GetThreadItem("t1", "user:wire:codex_item_42"); found {
 		t.Fatalf("top-level injected content must not persist as a user:wire user_text row")
 	}
@@ -746,7 +746,7 @@ func TestHandleUserText_NoPending_NoProviderItemID_NoOp(t *testing.T) {
 // TestHandleUserText_PendingSendMatch_EmptyProviderItemID_LogsAndNoOp
 // pins the defensive log branch in attachProviderItemIDToUserRow:
 // when the wire echo arrives with no provider_item_id (parser gap for
-// a new wire shape — historically the queued_command replay shape),
+// a new wire shape: historically the queued_command replay shape),
 // the FIFO entry is consumed but meta-merge no-ops on empty id. The
 // row stays unchanged, no upsert emits, and the frontend's
 // queue-confirm overlay would stay stuck. The branch logs loud so the
@@ -808,9 +808,9 @@ func TestHandleUserText_PendingSendMatch_EmptyProviderItemID_LogsAndNoOp(t *test
 // the common direct-send success path: app_send.go pre-stamps the
 // minted uuid on the row + anchor, Claude honours it and echoes
 // that exact id back plus the parentUuid it assigned. The echo must
-// fold the echo-only parent_uuid into BOTH the item meta — the same
+// fold the echo-only parent_uuid into BOTH the item meta: the same
 // write as the id key, so the already-cut retry has a durable parent
-// the anchor follow-up can't lose (round-5, R5-8) — and the
+// the anchor follow-up can't lose, and the
 // anchor. Since the parent is new, the meta write is not a no-op:
 // exactly one upsert re-emits with the enriched meta.
 func TestHandleUserText_PendingSendMatch_HonoredID_FoldsParentUUID(t *testing.T) {
@@ -855,7 +855,7 @@ func TestHandleUserText_PendingSendMatch_HonoredID_FoldsParentUUID(t *testing.T)
 		t.Fatalf("honoured-id path must log nothing, got: %q", got)
 	}
 
-	// parent_uuid — known only from the echo — must be folded into the
+	// parent_uuid (known only from the echo) must be folded into the
 	// anchor even though the message id is unchanged.
 	anchor, ok, err := st.GetMessageAnchor("t1", "user:0")
 	if err != nil || !ok {
@@ -867,7 +867,7 @@ func TestHandleUserText_PendingSendMatch_HonoredID_FoldsParentUUID(t *testing.T)
 	}
 
 	// The parent is new to the row meta, so exactly one upsert re-emits
-	// with the enriched meta (R5-8).
+	// with the enriched meta.
 	upserts := itemUpsertEmissionsForID(emissions.snapshot(), "t1", "user:0")
 	if len(upserts) != 1 {
 		t.Fatalf("honoured-id path emitted %d upserts for user:0, want 1 (the parent-enriched meta)", len(upserts))
@@ -880,7 +880,7 @@ func TestHandleUserText_PendingSendMatch_HonoredID_FoldsParentUUID(t *testing.T)
 		t.Fatalf("row provider_item_id mutated: %q", persisted.Meta)
 	}
 	if usermessage.ReadProviderParentUUID(persisted.Meta) != "parent-honored" {
-		t.Fatalf("row meta missing the echoed parent (R5-8): %q", persisted.Meta)
+		t.Fatalf("row meta missing the echoed parent: %q", persisted.Meta)
 	}
 	if upserts[0].Meta != persisted.Meta {
 		t.Fatalf("emitted upsert meta %q != persisted meta %q", upserts[0].Meta, persisted.Meta)
@@ -907,8 +907,8 @@ func TestHandleUserText_PendingSendMatch_HonoredID_FoldsParentUUID(t *testing.T)
 // send-time-uuid contract's failure mode. app_send.go stamps a minted
 // uuid onto the row meta and sends it to Claude as the envelope's
 // top-level uuid; Claude is expected to echo that exact id back. If the
-// echo carries a DIFFERENT id (Claude did not honour the supplied uuid
-// — a binary-contract drift), attachProviderItemIDToUserRow must
+// echo carries a DIFFERENT id (Claude did not honour the supplied uuid:
+// a binary-contract drift), attachProviderItemIDToUserRow must
 // overwrite the row + anchor to the echoed id (the real transcript
 // uuid, the correct slice anchor) and log loudly so the regression is
 // observable instead of silently falling back to the ordinal walk.
@@ -977,7 +977,7 @@ func TestHandleUserText_PendingMatchWithMissingTargetRow_LogsAndReturns(t *testi
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// Register pending but DO NOT persist the matching row — simulates
+	// Register pending but DO NOT persist the matching row: simulates
 	// a send that errored after RegisterPendingSend but before the
 	// optimistic store write.
 	router.RegisterPendingSendWithExpectation("t1", "user:5", 5, PendingSendExpectation{})
@@ -1011,7 +1011,7 @@ func TestHandleUserText_PendingMatchWithMissingTargetRow_LogsAndReturns(t *testi
 		t.Fatalf("wire-only row must not be minted when the pending branch already claimed the wire envelope")
 	}
 
-	// Pending FIFO should be drained — consuming the head should fail.
+	// Pending FIFO should be drained: consuming the head should fail.
 	if _, ok := router.consumeMatchingPendingSend("t1", "", ""); ok {
 		t.Fatalf("pending FIFO should be drained even when the row was missing")
 	}
@@ -1069,7 +1069,7 @@ func TestReadProviderItemIDFromMeta(t *testing.T) {
 // echo the model can stream rows (handleTextDelta and friends persist
 // via UpsertItem -> nextItemIndexTx, MAX+1), so those rows took the
 // captured slot. Insert-at-index then shifted them down to make room
-// for the queued message — placing the queued message ABOVE rows that
+// for the queued message: placing the queued message ABOVE rows that
 // arrived first. persistDeferredUserText now recomputes MAX+1 at echo
 // time, so the queued message lands at the actual tail.
 //
@@ -1082,7 +1082,7 @@ func TestHandleUserText_DeferredFlush_LandsAfterContentThatArrivedFirst(t *testi
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 0)
 
-	// Pre-existing row at item_index=0 — the "pnpm test" bash row that
+	// Pre-existing row at item_index=0: the "pnpm test" bash row that
 	// just completed in the screenshot scenario. AppendItem mirrors the
 	// MAX+1 path triage takes for ordinary completion writes.
 	if _, err := st.AppendItem(store.Item{
@@ -1154,7 +1154,7 @@ func TestHandleUserText_DeferredFlush_LandsAfterContentThatArrivedFirst(t *testi
 		t.Fatalf("queued row missing after wire echo: found=%v err=%v", found, err)
 	}
 
-	// The queued message must be the LAST row in the turn — its
+	// The queued message must be the LAST row in the turn: its
 	// item_index must be greater than every row persisted before the
 	// echo arrived. Anything else means we placed the queued message
 	// above content that the agent had already produced.
@@ -1186,7 +1186,7 @@ func TestHandleUserText_DeferredFlush_TurnBoundaryHonorsDispatchTurn(t *testing.
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 0)
 
-	// Pre-existing row at turn 0, item_index 0 — establishes the
+	// Pre-existing row at turn 0, item_index 0: establishes the
 	// dispatch-time turn.
 	if _, err := st.AppendItem(store.Item{
 		ID:        "tool:before-flush",
@@ -1216,7 +1216,7 @@ func TestHandleUserText_DeferredFlush_TurnBoundaryHonorsDispatchTurn(t *testing.
 	}
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:abc", queuedItem, 0, PendingSendExpectation{})
 
-	// Turn 1 opens before the wire echo arrives — simulates the rare
+	// Turn 1 opens before the wire echo arrives: simulates the rare
 	// case where the current turn completed and a new one started in
 	// the gap between dispatch and echo.
 	seedOpenTurn(t, router, st, "t1", 1)
@@ -1307,7 +1307,7 @@ func TestHandleUserText_DeferredFlush_BatchOrderingFIFO(t *testing.T) {
 	}
 
 	// Wire echoes arrive in registration order; with no expected ids
-	// registered, consumeMatchingPendingSend pops FIFO — head, then tail.
+	// registered, consumeMatchingPendingSend pops FIFO: head, then tail.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventUserText,
 		ThreadID:  "t1",
@@ -1388,7 +1388,7 @@ func TestHandleUserText_MismatchedEchoDoesNotConsumeIdentityPending(t *testing.T
 		t.Fatalf("Handle injected EventUserText: %v", err)
 	}
 
-	// The user's row must be untouched — no provider_item_id stamp.
+	// The user's row must be untouched: no provider_item_id stamp.
 	persisted, found, err := st.GetThreadItem("t1", "user:0")
 	if err != nil || !found {
 		t.Fatalf("user:0 row: found=%v err=%v", found, err)
@@ -1504,13 +1504,13 @@ func TestHandleUserText_MismatchedEchoDoesNotPersistDeferredFlush(t *testing.T) 
 }
 
 // TestHandleUserText_FlushConfirmedHook_EagerQuietRows pins the
-// checkpoint-capture moments for flush rows (2026-07-16, revised for
-// round-7 R7-1): the confirmed hook fires once per quiet flush echo —
-// after the turn-tail bump and provider-id stamp — and never for
+// checkpoint-capture moments for flush rows: the confirmed hook fires once
+// per quiet flush echo
+// (after the turn-tail bump and provider-id stamp) and never for
 // direct sends (captured at send time in app_send.go).
 // Interrupt-anchored rows capture TWICE: once at promote time (the
 // baseline, in case the session dies before the echo) and again at the
-// echo (the consumption-boundary refresh — the interrupt-time snapshot
+// echo (the consumption-boundary refresh; the interrupt-time snapshot
 // predates the interrupted tail's and sibling queued messages'
 // responses, which the conversation cut keeps). Before the echo hook
 // existed at all, quiet flush rows never got a checkpoint, so a
@@ -1579,7 +1579,7 @@ func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
 
 	// Interrupt-anchored quiet row: the promote captures the baseline;
 	// the echo must re-fire the hook so the checkpoint refreshes at the
-	// consumption boundary (round-7, R7-1).
+	// consumption boundary.
 	anchoredRow := store.Item{
 		ID: "user:3:flush:1", ThreadID: "t1", TurnIndex: 3,
 		Kind: "user_text", Role: "user", Status: "completed",
@@ -1593,8 +1593,8 @@ func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
 		t.Fatalf("promote: got %d, want 1", len(promoted))
 	}
 	// The promote is the anchored row's baseline capture, INSIDE the
-	// anchor-lock-held call — before the mutex releases, so an echo in
-	// the gap can never find the checkpoint missing (round-4, CT4-1).
+	// anchor-lock-held call, before the mutex releases, so an echo in
+	// the gap can never find the checkpoint missing.
 	if len(hookCalls) != 2 {
 		t.Fatalf("hook calls after promote = %d, want 2 (promote captures the anchored row)", len(hookCalls))
 	}

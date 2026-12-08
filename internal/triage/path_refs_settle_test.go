@@ -17,7 +17,7 @@ import (
 // text settlement and writes a validated allowlist onto the
 // persisted item's meta. The text contains both a real file path
 // (relative to the seeded workspace) and a bogus token (`bogus.nope`)
-// that would have passed the legacy client-side regex — only the real
+// that would have passed the legacy client-side regex, only the real
 // path should survive the validation pass.
 func TestSettleStreamingTextEnrichesPathRefs(t *testing.T) {
 	// Seed a temp workspace with one real file.

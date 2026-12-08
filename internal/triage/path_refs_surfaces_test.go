@@ -19,7 +19,7 @@ import (
 // Each path body must contain at least one '/' to satisfy
 // `pathlinks.pathPattern`, which requires `[\w.\-~]+(?:/[\w.\-~]+)+`.
 // A single-segment name like `README.md` looks valid on disk but the
-// regex silently rejects it — use `docs/README.md` instead.
+// regex silently rejects it: use `docs/README.md` instead.
 func seedPathlinksWorkspace(t *testing.T, relPaths ...string) string {
 	t.Helper()
 	root := t.TempDir()
@@ -53,8 +53,8 @@ func pathRefsFromMeta(t *testing.T, meta string) []pathlinks.PathRef {
 
 // TestProposedPlanEnrichesPathRefs covers the write-time path-link
 // validation for proposed_plan rows. The plan body lives in
-// evt.Content (the payload data) — distinct from the assistant_text
-// case where it lives in item.Summary — so this guards the
+// evt.Content (the payload data) (distinct from the assistant_text
+// case where it lives in item.Summary) so this guards the
 // enrichPathRefsFromTexts wiring in handleProposedPlan.
 func TestProposedPlanEnrichesPathRefs(t *testing.T) {
 	wsRoot := seedPathlinksWorkspace(t, "src/foo.ts", "docs/plan.md")
@@ -155,7 +155,7 @@ func TestAskUserQuestionEnrichesPathRefs(t *testing.T) {
 	// the renderer scope (AskUserQuestionCard.svelte): question text
 	// and option.preview flow through ChatMarkdown so they MUST be
 	// validated; option.label and option.description render as plain
-	// `<p>` text so they MUST NOT be validated — otherwise the
+	// `<p>` text so they MUST NOT be validated, otherwise the
 	// allowlist would contain paths the user can never click.
 	meta, err := json.Marshal(map[string]any{
 		"toolName": "AskUserQuestion",
@@ -229,7 +229,7 @@ func TestAskUserQuestionEnrichesPathRefs(t *testing.T) {
 // userInputValidationTexts' Codex branch via the full router path. A
 // bug in the router wiring for `request_user_input` (e.g. the tool
 // name slipping out of the switch in persistToolCallLaunch) would
-// not be caught by the helper-only assertion below — the second case
+// not be caught by the helper-only assertion below: the second case
 // here drives the same item through Router.Handle and reads the
 // persisted meta back out.
 func TestAskUserQuestionRequestUserInputAlsoValidates(t *testing.T) {
@@ -304,7 +304,7 @@ func TestAskUserQuestionRequestUserInputAlsoValidates(t *testing.T) {
 }
 
 // TestUserInputValidationTextsIgnoresUnrelatedTools is a quick negative
-// test — only AskUserQuestion / request_user_input should produce text
+// test, only AskUserQuestion / request_user_input should produce text
 // sources. Any other tool (Bash, Edit, …) returns no texts so the
 // validator doesn't run on unrelated meta.
 func TestUserInputValidationTextsIgnoresUnrelatedTools(t *testing.T) {

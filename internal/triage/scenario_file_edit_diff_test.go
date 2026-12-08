@@ -42,7 +42,7 @@ func testScenarioInlineDiff(t *testing.T, name string) {
 	parser := claude.NewParser()
 	// The mock's claude adapter owns the per-turn system/init frame (a
 	// scenario may not emit one), and triage opens the logical turn on
-	// it — so the test supplies the adapter's frame, not the scenario's.
+	// it, so the test supplies the adapter's frame, not the scenario's.
 	lines := []string{`{"type":"system","subtype":"init","session_id":"sess-test","model":"claude-opus-4-7","cwd":"/tmp","tools":["Edit"],"claude_code_version":"2.99.0"}`}
 	for _, turn := range s.Turns {
 		for _, step := range turn.Steps {

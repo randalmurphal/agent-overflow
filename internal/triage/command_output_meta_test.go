@@ -24,7 +24,7 @@ func TestCommandOutputMetaStabilisesOnComplete(t *testing.T) {
 	createTestThread(t, st, "t1")
 
 	// Start the tool call so the lifecycle row exists before any command
-	// output arrives — matches the production ordering where
+	// output arrives: matches the production ordering where
 	// handleToolStart lands first.
 	startMeta, _ := json.Marshal(map[string]any{"toolName": "Bash"})
 	if err := router.Handle(provider.ProviderEvent{
@@ -62,7 +62,7 @@ func TestCommandOutputMetaStabilisesOnComplete(t *testing.T) {
 	}
 
 	// Mid-stream meta reflects the last flushed window only (per-window
-	// jitter). That's intentional — the streaming hot path doesn't
+	// jitter). That's intentional: the streaming hot path doesn't
 	// rebuild over the full blob per flush. Confirm the scaffolding is
 	// what we think before asserting the fix.
 	item, _, _ := st.GetThreadItem("t1", "cmd-xx")
@@ -96,7 +96,7 @@ func TestCommandOutputMetaStabilisesOnComplete(t *testing.T) {
 	// The cumulative blob is "line1\nline2\nline3\nline4\nline5\nline6\n"
 	// which splits into 7 tokens (six lines + trailing empty from the
 	// final newline). The point of the test is that the count is
-	// cumulative, not that it matches a particular off-by-one — the
+	// cumulative, not that it matches a particular off-by-one: the
 	// important contract is count > last-delta count.
 	if finalMeta.LineCount <= midMeta.LineCount {
 		t.Errorf("final lineCount = %d, want > mid count %d (cumulative)", finalMeta.LineCount, midMeta.LineCount)

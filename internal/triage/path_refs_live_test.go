@@ -71,7 +71,7 @@ func TestStreamingTextEmitsPathRefsMidStream(t *testing.T) {
 		t.Fatalf("create thread: %v", err)
 	}
 
-	// Delta 1 — small, includes the path token. Creates the row
+	// Delta 1: small, includes the path token. Creates the row
 	// (firstBlock=true) and emits the upsert. The buffer is NOT
 	// touched on the firstBlock branch, so no meta event yet.
 	if err := router.Handle(provider.ProviderEvent{
@@ -86,7 +86,7 @@ func TestStreamingTextEmitsPathRefsMidStream(t *testing.T) {
 		t.Fatalf("expected 0 meta events after delta 1 (firstBlock bypasses buffer), got %d: %+v", len(got), got)
 	}
 
-	// Delta 2 — large enough to trip streamPersistByteThreshold.
+	// Delta 2: large enough to trip streamPersistByteThreshold.
 	// stageTextPersistenceForEmit returns flushNow=true and flushes
 	// after the wire delta; flushStreamPersistence calls
 	// enrichStreamingPathRefsAndEmit which sees src/foo.ts in the
@@ -129,7 +129,7 @@ func TestStreamingTextEmitsPathRefsMidStream(t *testing.T) {
 	// a frontend that joins via the WebSocket gap (refreshFromBackend)
 	// sees the same pathRefs the live emit pushed. Bonus: confirms the
 	// flush ran synchronously inline (bufferStreamPersistence's
-	// flushNow=true path) — if the flush had been deferred to the
+	// flushNow=true path), if the flush had been deferred to the
 	// 250ms timer, the persisted summary would still be the first
 	// delta's content and this assertion would fail loudly rather
 	// than racing.
@@ -147,7 +147,7 @@ func TestStreamingTextEmitsPathRefsMidStream(t *testing.T) {
 		t.Fatalf("mid-stream row status: got %q, want %q (settle did not run)", row.Status, statusStreaming)
 	}
 
-	// Delta 3 — same shape as delta 2; no new paths in the summary.
+	// Delta 3: same shape as delta 2; no new paths in the summary.
 	// Flushes synchronously again, but enrichStreamingPathRefsAndEmit's
 	// per-row dedupe cache (streamingPathRefsLast) makes
 	// `previous == merged` and short-circuits before UpdateItemMeta
@@ -221,7 +221,7 @@ func TestStreamingTextEmitsPathRefsMidStream(t *testing.T) {
 // drains the buffer, enrichStreamingPathRefsAndEmit runs, merged
 // pathRefs JSON differs from the cache, so the dedupe legitimately
 // emits a second meta event. This proves the cache state (not just the
-// defer order) is what gates dedupe — a regression that always-emitted
+// defer order) is what gates dedupe: a regression that always-emitted
 // or always-suppressed would fail this assertion.
 func TestStreamingTextSettleFlushEmitsForNewPath(t *testing.T) {
 	wsRoot := t.TempDir()
@@ -272,7 +272,7 @@ func TestStreamingTextSettleFlushEmitsForNewPath(t *testing.T) {
 		t.Fatalf("expected 1 mid-stream meta after delta 2, got %d", len(got))
 	}
 
-	// Delta 3 — small, BELOW threshold, introduces src/bar.ts. The
+	// Delta 3: small, BELOW threshold, introduces src/bar.ts. The
 	// buffer holds it until settle's flushStreamingItem drains it.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTextDelta,
@@ -286,7 +286,7 @@ func TestStreamingTextSettleFlushEmitsForNewPath(t *testing.T) {
 	// Settle. enrichStreamingPathRefsAndEmit fires against the row
 	// whose summary now includes the new bar.ts ref. Merged pathRefs
 	// JSON differs from the cache (now contains both refs), so the
-	// dedupe legitimately emits — count becomes 2.
+	// dedupe legitimately emits: count becomes 2.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventContentBlockStop,
 		ThreadID:  "t1",

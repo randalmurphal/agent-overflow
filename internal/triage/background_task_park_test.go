@@ -9,8 +9,8 @@ package triage
 // sibling.
 //
 // Every sequence here is the router.Handle shape the parser produces for
-// the 2026-09-08 captures (local_agent_owned_shell_wake_20260908.ndjson and
-// siblings).
+// the owned-shell wake captures (local_agent_owned_shell_wake_20260908.ndjson
+// and siblings).
 
 import (
 	"encoding/json"
@@ -293,7 +293,7 @@ func TestParkedAgent_WakeOpensRunAndFinalStopSettles(t *testing.T) {
 }
 
 // A nested async AGENT is a top-level task of its own and never wakes its
-// parent (spike D, 2026-09-08): it must not park the parent.
+// parent: it must not park the parent.
 func TestParkedAgent_NestedAsyncAgentChildDoesNotPark(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")

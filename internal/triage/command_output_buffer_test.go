@@ -119,7 +119,7 @@ func TestCommandOutputReplaceDiscardsPendingBuffer(t *testing.T) {
 }
 
 // Tool completion must flush the buffered tail before rebuilding the
-// cumulative meta — covers Codex completions whose aggregatedOutput is
+// cumulative meta: covers Codex completions whose aggregatedOutput is
 // absent, where buffered deltas are the only output bytes.
 func TestCommandOutputCompletionFlushesBufferedTail(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -162,7 +162,7 @@ func TestCommandOutputCompletionFlushesBufferedTail(t *testing.T) {
 		t.Fatalf("unmarshal meta: %v", err)
 	}
 	// Cumulative rebuild over all four lines (+ trailing empty token),
-	// not the last window's count — proves the flush ran BEFORE the
+	// not the last window's count: proves the flush ran BEFORE the
 	// completion meta rebuild.
 	if meta.LineCount != 5 {
 		t.Fatalf("lineCount = %d, want cumulative 5", meta.LineCount)
@@ -171,7 +171,7 @@ func TestCommandOutputCompletionFlushesBufferedTail(t *testing.T) {
 
 // A streaming delta whose row does NOT yet exist (outputDelta raced ahead
 // of item/started, or no start was emitted) must create the row AND make
-// the chunk visible immediately — no flush boundary required — so the user
+// the chunk visible immediately (no flush boundary required) so the user
 // sees output rather than an empty pending row.
 func TestCommandOutputFirstDeltaCreatesRowAndEmits(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -258,7 +258,7 @@ func TestCommandOutputFlushDropsWhenItemGone(t *testing.T) {
 }
 
 // A window crossing the byte threshold flushes synchronously on the
-// read loop — no explicit lifecycle flush required.
+// read loop: no explicit lifecycle flush required.
 func TestCommandOutputThresholdFlushIsImmediate(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")

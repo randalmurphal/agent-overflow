@@ -113,7 +113,7 @@ func TestCompacting_RepeatedOpenIsIdempotent(t *testing.T) {
 	}
 }
 
-// A close with no open window emits nothing — the frontend never saw an
+// A close with no open window emits nothing: the frontend never saw an
 // open frame, so an inactive frame would be noise (and on a fresh
 // session, a stale-looking signal).
 func TestCompacting_CloseWithoutOpenEmitsNothing(t *testing.T) {

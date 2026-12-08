@@ -20,7 +20,7 @@ func TestParentToolUseIDFlowsThroughInlineEmit(t *testing.T) {
 	createTestThread(t, st, "t1")
 
 	// Install the router's test-only eventHook so this test can observe
-	// that ParentToolUseID survives the routing pipeline — previously
+	// that ParentToolUseID survives the routing pipeline: previously
 	// the assertion rode on the retired provider:event fanout.
 	var observed provider.ProviderEvent
 	router.SetEventHook(func(evt provider.ProviderEvent) {
@@ -46,7 +46,7 @@ func TestParentToolUseIDFlowsThroughInlineEmit(t *testing.T) {
 	}
 
 	// The persisted tool_call row carries the parent_tool_use_id as
-	// parent_id, and that lands on the upsert channel — use the
+	// parent_id, and that lands on the upsert channel: use the
 	// emissions sink to assert the outbound contract without depending
 	// on a retired passthrough channel.
 	upserts := filterItemEventUpserts(emissions.snapshot())
@@ -171,7 +171,7 @@ func TestTextItemIDDisambiguatesSubagentScopes(t *testing.T) {
 
 	// The persisted item id must encode the scope literally so downstream
 	// card-id resolution (SubagentGroup bucketing) is deterministic across
-	// reloads — "text:0:<scope>:<segment>" is the canonical shape.
+	// reloads: "text:0:<scope>:<segment>" is the canonical shape.
 	var alphaRowID, betaRowID string
 	for _, it := range items {
 		if it.Kind != "assistant_text" {

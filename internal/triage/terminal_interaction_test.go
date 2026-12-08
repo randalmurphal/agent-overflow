@@ -167,7 +167,7 @@ func TestTerminalInteraction_DoubledResultPreservesInteractedSeq(t *testing.T) {
 	// Re-open the turn so handleTerminalInteraction's openTurnIndex
 	// guard (which drops events when no turn is open) doesn't reject
 	// the post-close interaction. In the real wire pattern Codex would emit a
-	// second `turn/started` for the same turnId — we just call
+	// second `turn/started` for the same turnId: we just call
 	// setOpenTurn directly here since the turns row already exists from
 	// the first seedOpenTurn (the production handleTurnStart is
 	// idempotent against an existing row but the seedOpenTurn helper

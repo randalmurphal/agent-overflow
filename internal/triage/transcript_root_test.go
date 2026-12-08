@@ -16,7 +16,7 @@ import (
 // The §E6 transcript root (transcript_root.go).
 //
 // A resume rebinds the CLI's task lifecycle onto the resuming tool's own
-// call — the CARRIER — while every sidechain row the agent produces, in
+// call (the CARRIER) while every sidechain row the agent produces, in
 // round one and in every resumed round, keeps naming the ORIGINAL launch
 // as its `parent_tool_use_id`. These tests pin the three mechanisms that
 // keep a carrier from being read as a transcript scope: the durable
@@ -196,8 +196,8 @@ func TestResumeCarrierWalksTheResumesChainToTheOriginalLaunch(t *testing.T) {
 	}
 }
 
-// With neither stamp nor chain — the reconnect edge, where the parser
-// never saw the original binding — the persisted task_id is exact.
+// With neither stamp nor chain (the reconnect edge, where the parser
+// never saw the original binding) the persisted task_id is exact.
 func TestResumeCarrierResolvesTheRootByTaskIDWhenNothingNamesIt(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -281,8 +281,8 @@ func TestCarrierRootRewriteIsPerThread(t *testing.T) {
 }
 
 // A persisted tool_call's parent NEVER moves. A late meta-only
-// EventToolStart naming a different scope must not reparent the row —
-// the reparenting half of the 2026-09-03 incident.
+// EventToolStart naming a different scope must not reparent the row:
+// a carrier is not a transcript root.
 func TestToolStartDoesNotReparentAPersistedRow(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -314,7 +314,7 @@ func TestToolStartDoesNotReparentAPersistedRow(t *testing.T) {
 // The rebind `task_started` is the only envelope carrying the resume
 // message. Its row's IDENTITY is the carrier's scope (so it cannot
 // collide with round one's opening prompt) while its PLACEMENT is the
-// root's — and it is resolved in the live order, where the carrier→root
+// root's, and it is resolved in the live order, where the carrier→root
 // map is still empty because the flip has not happened yet.
 func TestResumePromptRowLandsUnderTheTranscriptRoot(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -546,8 +546,7 @@ func TestResumeTerminalOnTheCarrierLeavesTheRootsRowsAlone(t *testing.T) {
 
 // A parser stamp can name a CARRIER: a parser that read a same-binding
 // re-announce as a first binding recorded the round-2 carrier as the
-// task's root, and stamped it on every later round (thread fc78be87,
-// 2026-09-24). The keep-running flip corrects the carrier's stamp to the
+// task's root, and stamped it on every later round. The keep-running flip corrects the carrier's stamp to the
 // root the stamp resolves to, and the resume and wake prompts resolve the
 // stamped row the same way instead of parenting to it.
 func TestAStampThatNamesACarrierResolvesToTheRoot(t *testing.T) {
@@ -580,7 +579,7 @@ func TestAStampThatNamesACarrierResolvesToTheRoot(t *testing.T) {
 	assertNothingIsParentedToACarrier(t, st, "t1", 0)
 }
 
-// The real sequence of thread fc78be87 (task aeb391c5ca059d78f), replayed
+// A captured sequence (task aeb391c5ca059d78f), replayed
 // through the parser into the router. The original launch was settled by
 // a session death; a fresh process resumed it through a carrier the
 // parser could not tie to a launch (HSTnk), resumed it again (011HU),

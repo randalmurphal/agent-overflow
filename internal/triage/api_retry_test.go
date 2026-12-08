@@ -68,7 +68,7 @@ func TestAPIRetryHidesAttemptsBelowFour(t *testing.T) {
 	}
 }
 
-// TestAPIRetryUpsertsRowFromFourthAttempt — the row appears at attempt
+// TestAPIRetryUpsertsRowFromFourthAttempt: the row appears at attempt
 // 4 and updates in place on subsequent attempts (deterministic id
 // `retry:<turnIndex>`). Each new attempt refreshes summary +
 // updatedAt without orphaning a prior row.
@@ -109,14 +109,14 @@ func TestAPIRetryUpsertsRowFromFourthAttempt(t *testing.T) {
 	}
 }
 
-// TestAPIRetryStaysCompletedOnLateAttempt — once a forward-progress
+// TestAPIRetryStaysCompletedOnLateAttempt: once a forward-progress
 // event arrives for the thread (text delta, tool start, tool complete,
 // turn complete, etc) the api_retry row flips from running to completed
 // so the renderer reads it as historical context rather than a live
 // indicator. An out-of-order retry observation arriving late in the
 // turn must NOT reopen the row, so it doesn't read as "still retrying"
 // after work continued. The upsert still runs (refreshing the summary
-// in place) — only the status preservation kicks in.
+// in place), only the status preservation kicks in.
 func TestAPIRetryStaysCompletedOnLateAttempt(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")

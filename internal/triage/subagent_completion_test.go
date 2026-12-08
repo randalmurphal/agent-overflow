@@ -97,7 +97,7 @@ func notifyAgentWithSummary(t *testing.T, router *Router, threadID, itemID, task
 
 // deliverSubagentBlock replays what the live wire delivers for one whole
 // subagent assistant block (the CLI emits no partial stream events for a
-// sidechain message — parse_assistant.go's appendRecoveredBlockEvent).
+// sidechain message: parse_assistant.go's appendRecoveredBlockEvent).
 func deliverSubagentBlock(t *testing.T, router *Router, threadID, scope, providerItemID, blockType, content string) {
 	t.Helper()
 	meta, _ := json.Marshal(map[string]any{"blockType": blockType, "index": 0})
@@ -217,7 +217,7 @@ func TestTaskNotificationWritesNoBellForANestedLaunchButStillEnrichesTheSibling(
 }
 
 // A watch task is exempt at any depth. Its notification rows are not a
-// bell — they ARE its event history (claude-wire.md §E7), so suppressing
+// bell: they ARE its event history (claude-wire.md §E7), so suppressing
 // a nested one would delete content no other row carries.
 func TestTaskNotificationKeepsEveryWatchTaskRowEvenWhenNested(t *testing.T) {
 	router, st, _ := newTestRouter(t)

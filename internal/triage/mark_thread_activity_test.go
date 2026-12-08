@@ -13,14 +13,14 @@ import (
 // the bug this fix addresses: streaming text/thinking events used to
 // reshuffle the sidebar on every chunk because the per-row writes
 // implicitly touched threads.updated_at. The new contract is that
-// item-row mutations leave the activity timestamp alone — only
+// item-row mutations leave the activity timestamp alone, only
 // MarkThreadActivity moves it.
 func TestStreamingDeltaDoesNotBumpThreadActivity(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	before := readThreadUpdatedAt(t, st, "t1")
 
-	// Multiple streaming text deltas — the path that used to fire
+	// Multiple streaming text deltas: the path that used to fire
 	// `UPDATE threads SET updated_at = ?` on every flush.
 	for i := 0; i < 5; i++ {
 		evt := provider.ProviderEvent{
@@ -214,8 +214,8 @@ func TestApprovalResolveDoesNotBumpThreadActivity(t *testing.T) {
 // where one fixture serves both.
 
 // threadActivityPatches returns the thread:updated PATCH emissions that
-// carry an activity bump. The patch is deliberately field-free otherwise
-// — it is applied without a cached row, so a receiver that has never
+// carry an activity bump. The patch is deliberately field-free otherwise:
+// it is applied without a cached row, so a receiver that has never
 // listed the thread can still reorder its sidebar and clear its badge.
 func threadActivityPatches(t *testing.T, emissions []emitted) []ThreadUpdateEvent {
 	t.Helper()
@@ -270,7 +270,7 @@ func TestUserTextPersistEmitsActivityPatch(t *testing.T) {
 }
 
 // The eager persist on interrupt (app_flush_queue) writes the reader's
-// message QUIETLY — the deferred echo owns the timeline row — but it
+// message QUIETLY (the deferred echo owns the timeline row) but it
 // still bumps activity, so the sidebar fact still has to reach the wire.
 // Tying the patch to the bump rather than to the item emission is what
 // makes that automatic.

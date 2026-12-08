@@ -391,7 +391,7 @@ func TestSampleInterrupt_AbortedStartReleasesWaiter(t *testing.T) {
 
 // A turn that completed leaves its router state with no open turn and
 // no start in progress: the interrupt cuts nothing and completed
-// history is not relabelled "Stopped by user" (CT12-1).
+// history is not relabelled "Stopped by user".
 func TestSampleInterrupt_CompletedTurnIsNotCut(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")

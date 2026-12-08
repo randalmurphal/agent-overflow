@@ -33,7 +33,7 @@ func TestLiveStateSnapshot_FlushedItemsAreComposerMarkersOnly(t *testing.T) {
 	// also claims the interrupt anchor. Neither interrupt path produces it
 	// (the eager persist drops DeferredItem in the same locked step that
 	// sets the claim), but the app marks by AOItemID, and flush ids are
-	// deterministic per sendId — a re-registration under the same id can be
+	// deterministic per sendId: a re-registration under the same id can be
 	// marked alongside the original. The anchor claim only ever follows a
 	// successful persist+emit, so the row is on screen and the entry is a
 	// marker for nothing.
