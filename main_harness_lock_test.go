@@ -157,6 +157,8 @@ func TestPrepareHarnessTakesTheInstanceLock(t *testing.T) {
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "USERPROFILE"} {
 		t.Setenv(key, os.Getenv(key))
 	}
+	// An inherited AO_HARNESS_KEEP_HOME would skip the redirect.
+	t.Setenv(harnessKeepHomeEnv, "")
 	root := t.TempDir()
 	// t.TempDir follows the umask, and prepareHarness refuses a group- or
 	// world-writable data root before it takes the lock.
