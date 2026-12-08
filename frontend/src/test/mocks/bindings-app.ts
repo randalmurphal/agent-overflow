@@ -940,6 +940,12 @@ export const CreateProject = dispatch('CreateProject');
 export const InspectProjectFolder = dispatch('InspectProjectFolder');
 export const CreateProjectCheckout = dispatch('CreateProjectCheckout');
 export const RefreshProjectIdentity = dispatch('RefreshProjectIdentity');
+export const CloneProjects = dispatch('CloneProjects');
+
+// Computer setup (stores/computerSetup.svelte.ts)
+export const ExportPortableSettings = dispatch('ExportPortableSettings');
+export const ApplyPortableSettings = dispatch('ApplyPortableSettings');
+export const RefreshInstalledTools = dispatch('RefreshInstalledTools');
 export const RenameProject = dispatch('RenameProject');
 export const DeleteProject = dispatch('DeleteProject');
 export const ProjectDeletionPreview = dispatch('ProjectDeletionPreview');

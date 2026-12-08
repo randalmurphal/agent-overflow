@@ -19,10 +19,11 @@ import "log"
 //  4. NativeWindow answering a real window, on a build whose platform half can
 //     host one (§6: WebKitGTK on Linux, WKWebView on macOS).
 //
-// Nothing else has an engine. A remote `--connect` backend, a serve host with
-// no Chromium on it, and `go test` get `unavailableEngine`, whose refusal is
-// the whole windowless story: no pane, no browser tools, and one sentence
-// saying so.
+// Nothing else has an engine. A remote `--connect` backend and `go test` get
+// `unavailableEngine`, whose refusal is the whole windowless story: no pane,
+// no browser tools, and one sentence saying so. A serve host with no Chromium
+// on it refuses the same way through `headlessRetryEngine`, which a later
+// refresh of installed tools can still give a browser.
 func selectEngine(configDir string, opts ManagerOptions, events engineEvents) browserEngine {
 	switch {
 	case opts.FakeEngine:
@@ -38,8 +39,10 @@ func selectEngine(configDir string, opts ManagerOptions, events engineEvents) br
 			// is logged here because this is where the outcome is known,
 			// and it names the fix because a backend with no window has no
 			// Settings screen in front of the person reading its journal.
+			// The engine refuses until a refresh of installed tools finds a
+			// browser (Manager.RetryUnavailableEngine).
 			log.Printf("browser tools off: %v", err)
-			return unavailableEngine{}
+			return &headlessRetryEngine{configDir: configDir, events: events}
 		}
 		return engine
 	}

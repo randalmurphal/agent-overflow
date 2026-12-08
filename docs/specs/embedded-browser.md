@@ -377,7 +377,8 @@ it asks for headless Chromium:
   ([serve mode](../architecture/serve-mode.md#browser-tools)). That
   Chromium is a system install the operator provided; no engine is ever
   downloaded. A serve host without one has no engine and no tools, and the
-  boot log says which setting names one.
+  boot log says which setting names one. Refresh installed tools looks
+  again, so a browser installed later serves new threads without a restart.
 - Every other windowless boot, `go test` included, selects
   `unavailableEngine`, and the App offers its threads no browser tools.
 

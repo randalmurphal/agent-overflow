@@ -62,6 +62,15 @@ func TestControlRequestWireKeys(t *testing.T) {
 			},
 		},
 		{
+			// 2.1.339: the pushed set rides `servers`, keyed by name.
+			name:     "mcp_set_servers",
+			subtype:  "mcp_set_servers",
+			wantKeys: []string{"servers", "subtype"},
+			invoke: func(ctx context.Context, s *Session) error {
+				return s.SetMCPServers(ctx, map[string]any{"ao-remote-tools": map[string]any{"type": "http", "url": "http://127.0.0.1:1/mcp/x"}})
+			},
+		},
+		{
 			name:     "mcp_authenticate",
 			subtype:  "mcp_authenticate",
 			wantKeys: []string{"serverName", "subtype"},

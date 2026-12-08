@@ -4,7 +4,7 @@ import {
   stageBackend,
 } from '../../test/helpers/backends';
 import { HOME_BACKEND } from '../transport/backendKey';
-import { BROWSER_TOOLS_SERVER, backendHasBrowser } from './browserTools';
+import { BROWSER_TOOLS_SERVER, backendHasBrowser, noteBrowserFound } from './browserTools';
 
 // The name is stated in `internal/browser/types.go` and repeated in this
 // module, so it gets its own case: a rename there that is not made here
@@ -39,5 +39,16 @@ describe('browser tools', () => {
       expect(backendHasBrowser('never-seen')).toBe(false);
       expect(backendHasBrowser(HOME_BACKEND)).toBe(false);
     });
+  });
+});
+
+describe('a browser found after the hello', () => {
+  it('counts for the launch that found it, and not after a restart', () => {
+    const staged = stageBackend({ hello: { capabilities: [], backendId: REMOTE_BACKEND_UUID, launchId: 'one' } as never });
+    expect(backendHasBrowser('laptop')).toBe(false);
+    noteBrowserFound('laptop');
+    expect(backendHasBrowser('laptop')).toBe(true);
+    staged.setHello({ capabilities: [], backendId: REMOTE_BACKEND_UUID, launchId: 'two' } as never);
+    expect(backendHasBrowser('laptop')).toBe(false);
   });
 });

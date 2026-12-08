@@ -53,5 +53,6 @@ Remove a retired setting from validation, residency, generated defaults, binding
 - `notifycue.go`: the notification-cue value rule, the one authority for the built-in names plus the `custom:<id>` form the frontend mirrors.
 - `classdefaults.go`, `residency.go`, `tier.go`: storage routing and per-screen resolution.
 - `gendefaults.go`: Go-to-frontend default generation.
+- `portable.go`: the reviewed allowlist of user-tier keys one computer may copy to another. Export and import both read it; every other user-tier key is listed in `notPortable` with its reason, and a new user-tier key fails `TestEveryUserKeyIsReviewedForPortability` until it is classified.
 
 Frontend-only preferences stay in frontend storage unless the backend must enforce or consume them. App code owns transport authorization, live-session reconciliation, and user-facing events.

@@ -268,8 +268,9 @@ func TestEveryAdmissionRefusesWorkOfAnEndedSession(t *testing.T) {
 		remotetest.Require(t)
 		source, _, ctx, input := remoteAdmissionFixture(t)
 		scope, _ := transport.CallerScopeFrom(ctx)
-		source.sessionManager().put(scope.ThreadID, session{Token: "current", Provider: string(provider.Codex)})
-		if authenticated, err := source.remoteMCPContext(ctx, remoteMCPAccess{ThreadID: scope.ThreadID, SessionToken: "current"}); err != nil {
+		live := session{Token: "current", Provider: string(provider.Codex)}
+		source.sessionManager().put(scope.ThreadID, live)
+		if authenticated, err := source.remoteMCPContext(ctx, remoteMCPAccess{ThreadID: scope.ThreadID, SessionToken: "current"}, live); err != nil {
 			t.Fatalf("remoteMCPContext: %v", err)
 		} else if got, _ := transport.CallerScopeFrom(authenticated); got.Session != "current" {
 			t.Fatalf("a remote tool call's scope names session %q, want the one it authenticated as", got.Session)

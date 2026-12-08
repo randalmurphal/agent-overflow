@@ -9,6 +9,7 @@ export {
     ClaudeThinking,
     EditorSettings,
     NetworkSettings,
+    PortableSettings,
     PromptOverride,
     ProviderEnvVar,
     RetentionSettings,

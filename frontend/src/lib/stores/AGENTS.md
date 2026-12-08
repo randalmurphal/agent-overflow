@@ -72,7 +72,9 @@ run before the manifest from the replica catalog and must not wait for it: its
 gated legs check `pageGrantsKnown()` and run from `pageGrantsResolved()`.
 Suppress only typed passive connection failures with
 `isPassiveConnectionFailure`; writes, explicit actions, scope errors, and file
-errors remain visible.
+errors remain visible. The one write exception is one no person asked for that
+the reconnect makes again: the observed branch (`gitStatusStore.svelte.ts`)
+also drops an RPC timeout, since an RPC in flight across a sleep times out.
 
 One thread may be mounted in only one pane. Enter through `mountThreadInPane`;
 `replaceThreadInPane` stays private. All writes to a pane's thread identity go

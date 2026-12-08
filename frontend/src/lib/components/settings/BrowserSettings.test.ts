@@ -91,3 +91,21 @@ describe("<BrowserSettings> — off the host without a passkey", () => {
     }
   });
 });
+
+// A computer whose boot found no browser offers the refresh; once a refresh
+// finds one, only the outcome stays, without the "no browser" warning.
+describe("<BrowserSettings> — refreshing installed tools", () => {
+  it("drops the no-browser warning once a refresh finds the browser", async () => {
+    await seed();
+    setBindingMock("RefreshInstalledTools", async () => ({
+      pathRefreshed: true, pathChanged: false, addedPathEntries: 0, providers: [], browserAvailable: true, browserRetried: true,
+    }));
+    const view = render(BrowserSettings);
+    const row = view.getByTestId("settings-browser-refresh-tools");
+    expect(row.textContent).toContain("has no browser for agents yet");
+    await fireEvent.click(view.getByRole("button", { name: "Refresh installed tools" }));
+    await view.findByText(/Browser tools are now available\./);
+    expect(view.getByTestId("settings-browser-refresh-tools").textContent).not.toContain("has no browser for agents yet");
+    expect(view.queryByRole("button", { name: "Refresh installed tools" })).toBeNull();
+  });
+});

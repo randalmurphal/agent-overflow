@@ -172,7 +172,7 @@ func fakeShell(t *testing.T, payload string) string {
 
 func TestProbe_ReturnsSentinelPATH(t *testing.T) {
 	shell := fakeShell(t, "/fake/login/bin:/usr/bin")
-	got, err := probe(context.Background(), shell)
+	got, err := probe(context.Background(), shell, nil)
 	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestProbe_ReturnsSentinelPATH(t *testing.T) {
 }
 
 func TestProbe_NonExistentShell(t *testing.T) {
-	if _, err := probe(context.Background(), "/no/such/shell-aocadft"); err == nil {
+	if _, err := probe(context.Background(), "/no/such/shell-aocadft", nil); err == nil {
 		t.Fatal("probe should error when shell is missing")
 	}
 }
@@ -318,7 +318,7 @@ func TestProbeHelper(t *testing.T) {
 		}
 		os.Exit(0)
 	case "background":
-		got, err := probe(context.Background(), os.Getenv(probeHelperShell))
+		got, err := probe(context.Background(), os.Getenv(probeHelperShell), nil)
 		fmt.Printf("probe returned %s err=%v\n", got.path, err)
 		os.Exit(0)
 	default:
@@ -331,7 +331,7 @@ func TestProbeHelper(t *testing.T) {
 func TestProbe_DescendantHoldingStdoutDoesNotBlock(t *testing.T) {
 	shell := shellScript(t, "sleep 30 &", "/fake/login/bin")
 	started := time.Now()
-	got, err := probe(context.Background(), shell)
+	got, err := probe(context.Background(), shell, nil)
 	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}

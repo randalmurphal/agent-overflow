@@ -48,7 +48,7 @@ import { account, deferred } from '../../test/helpers/providerAccounts';
 import type { ManagedProviderAccount } from './bindings';
 import { ProviderLoginMethod, ProviderLoginPhase, ProviderLoginState } from './bindings';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
-import type { TransportHello } from '../transport/wsClient';
+import { DisconnectedError, TransportError, type TransportHello } from '../transport/wsClient';
 
 function hello(launchId: string): TransportHello {
   return {
@@ -167,6 +167,40 @@ describe('loadProviderAccounts', () => {
     });
     await loadProviderAccounts();
 
+    expect(getProviderAccountsFor('claude')).toHaveLength(1);
+    expect(toastMessages()).toContain('Failed to load provider accounts.');
+  });
+
+  // What a restart, a route change and a stalled socket hand this load on a
+  // real desktop and its carried computers
+  // (e2e/tests/provider-accounts-restart.spec.ts): the connection's own
+  // failure, which the transport banner reports. The listing stays, and the
+  // reconnect's load replaces it.
+  it.each([
+    ['a dropped socket', () => new DisconnectedError('socket closed (code 1006)', { closeCode: 1006 })],
+    ['a computer still starting', () => new DisconnectedError('backend is starting: the computer is still starting')],
+    ['a stalled socket closed for no traffic', () => new DisconnectedError('socket closed (code 1006, no traffic on an open socket)', { closeCode: 1006 })],
+  ])('keeps the listing without a toast for %s, and the next load replaces it', async (_name, failure) => {
+    setBindingMock('ListProviderAccounts', async () => [account({ id: 'claude-a' })]);
+    await loadProviderAccounts();
+
+    setBindingMock('ListProviderAccounts', async () => { throw failure(); });
+    await loadProviderAccounts();
+    expect(getProviderAccountsFor('claude').map((a) => a.id)).toEqual(['claude-a']);
+    expect(toastMessages()).not.toContain('Failed to load provider accounts.');
+
+    setBindingMock('ListProviderAccounts', async () => [account({ id: 'claude-a' }), account({ id: 'claude-b' })]);
+    await loadProviderAccounts();
+    expect(getProviderAccountsFor('claude').map((a) => a.id)).toEqual(['claude-a', 'claude-b']);
+  });
+
+  // A refusal the computer answered is not the connection's: it stays
+  // visible even on a load nobody asked for.
+  it.each(['method_error', 'temporarily_unavailable', 'timeout'])('still toasts a %s answer', async (code) => {
+    setBindingMock('ListProviderAccounts', async () => [account({ id: 'claude-a' })]);
+    await loadProviderAccounts();
+    setBindingMock('ListProviderAccounts', async () => { throw new TransportError(code, 'refused'); });
+    await loadProviderAccounts();
     expect(getProviderAccountsFor('claude')).toHaveLength(1);
     expect(toastMessages()).toContain('Failed to load provider accounts.');
   });

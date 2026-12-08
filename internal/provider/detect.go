@@ -10,7 +10,9 @@ import (
 	"agent-overflow/internal/appimage"
 )
 
-const versionTimeout = 5 * time.Second
+// VersionTimeout bounds the `--version` run that detection makes for one
+// provider binary.
+const VersionTimeout = 5 * time.Second
 
 // ProviderStatus describes whether a provider binary is available and its version.
 //
@@ -86,7 +88,7 @@ func DetectProvider(name, binaryPath string) ProviderStatus {
 // runVersionCommand executes a binary with the given args under a 5-second timeout
 // and returns the trimmed stdout.
 func runVersionCommand(binary string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), versionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), VersionTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binary, args...)

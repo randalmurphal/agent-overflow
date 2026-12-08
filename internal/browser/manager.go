@@ -410,8 +410,13 @@ func pruneEncryptedCheckpoints(configDir string) {
 // server: a windowless deployment gets no browser tools rather than tools
 // that all refuse (spec §9).
 func (m *Manager) Available() bool {
-	_, none := m.engine.(unavailableEngine)
-	return !none
+	switch engine := m.engine.(type) {
+	case unavailableEngine:
+		return false
+	case *headlessRetryEngine:
+		return engine.available()
+	}
+	return true
 }
 
 // ReportPaneHost routes one launcher report (created / create-failed /

@@ -6,6 +6,7 @@ import { createStore } from '../utils/store.svelte';
 import { GetSSHConnection } from './bindings';
 import { addErrorToast, addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
+import { offerComputerSetup } from './computerSetup.svelte';
 
 const KEY = 'computer-ssh';
 const LIMIT = 64;
@@ -138,6 +139,9 @@ async function readSetup(id: string): Promise<void> {
     store.lifetime.timeout(() => void readSetup(id), SSH_SETUP_POLL_MS);
     return;
   }
+  // An SSH setup is a pairing this window started, so it offers computer
+  // setup once, when it settles connected.
+  if (status.state === 'connected' && status.computerId) offerComputerSetup(status.computerId);
   if (setup.shown) {
     put(id, { ...setup, status });
     return;

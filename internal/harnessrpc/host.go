@@ -97,6 +97,9 @@ type Host interface {
 	// SetForgeHosts replaces or clears on reset).
 	AddForgeHosts(hosts map[string]string)
 	SetForgeHosts(hosts map[string]string)
+	// AddForgeCloneOrigin serves the isolated Core's clones of the forge
+	// project from the origin repository dir (HarnessForgeOrigin).
+	AddForgeCloneOrigin(project, dir string)
 	// ResetProviderUsage forgets the cached usage readings, the turn
 	// activity that paces their polling and the server holds.
 	ResetProviderUsage()

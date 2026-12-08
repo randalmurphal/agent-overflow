@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -57,6 +58,61 @@ func (s *Session) ReconnectMCPServer(ctx context.Context, serverName string) err
 		return err
 	}
 	return interpretControlResponse(res, "mcp_reconnect "+serverName)
+}
+
+// SetMCPServers sends `control_request{subtype:"mcp_set_servers"}`,
+// which reconciles the session's pushed server set against servers: a
+// name pushed by an earlier call and absent here is disconnected and
+// removed, a new or changed one is connected. Servers from --mcp-config
+// or the user's own configuration stay as they are unless servers names
+// them, in which case the pushed entry replaces the configured one and a
+// later call without it removes it. A caller therefore names only the
+// servers it pushes, every time, never one it passed at spawn. Verified
+// live on 2.1.339 (2026-12-08 spike, offline with an empty config root):
+// pushing {dyn} kept a --mcp-config server and a user-scope server;
+// pushing {} then removed only the pushed one.
+//
+// Each spec takes the transport type --mcp-config would give it
+// (withClaudeTransportType). A server the CLI refused or could not
+// connect is named in the response's errors map; that is returned as an
+// error naming it.
+func (s *Session) SetMCPServers(ctx context.Context, servers map[string]any) error {
+	typed := make(map[string]any, len(servers))
+	for name, spec := range servers {
+		typed[name] = withClaudeTransportType(spec)
+	}
+	res, err := s.sendControlRequest(ctx, "mcp_set_servers", map[string]any{
+		"subtype": "mcp_set_servers",
+		"servers": typed,
+	})
+	if err != nil {
+		return err
+	}
+	if err := interpretControlResponse(res, "mcp_set_servers"); err != nil {
+		return err
+	}
+	if len(res.payload) == 0 {
+		return nil
+	}
+	var decoded struct {
+		Errors map[string]string `json:"errors"`
+	}
+	if err := json.Unmarshal(res.payload, &decoded); err != nil {
+		return fmt.Errorf("claude: mcp_set_servers: decode response: %w", err)
+	}
+	if len(decoded.Errors) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(decoded.Errors))
+	for name := range decoded.Errors {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	problems := make([]string, 0, len(names))
+	for _, name := range names {
+		problems = append(problems, name+": "+decoded.Errors[name])
+	}
+	return fmt.Errorf("claude: mcp_set_servers: %s", strings.Join(problems, "; "))
 }
 
 // MCPAuthResult mirrors the response shape of mcp_authenticate.

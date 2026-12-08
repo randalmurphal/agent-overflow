@@ -23,6 +23,18 @@ filesystem cleanup, and thread teardown.
   validates the expected repository inside registration. Only equal verified forge IDs match. Failed lookups preserve a known
   ID only when the private origin-change stamp is unchanged. URLs and
   commit ancestry never match projects. See [repository identity](../../docs/specs/remote-access.md#7d-project-identity).
+- `Clone` clones repositories another computer names only by verified
+  repository ID (no URL crosses computers) into a parent folder on this
+  computer, through the `Cloner` port. Each repository is independent and
+  reported by status and a stable reason (`CloneResult.Reason` lists them).
+  A destination that exists is adopted through `CreateCheckout` only when it
+  is a checkout's top level and its verified, non-empty ID equals the
+  requested one; otherwise it is reported and left untouched. A clone is
+  staged beside its destination, its identity verified in the staging
+  folder, and published with `atomicfile.RenameNoReplace`; the staging
+  folder is always removed. A
+  registration that fails keeps the checkout, and the same request
+  registers it.
 - A non-root workspace must resolve through `WorkspaceResolver` to a
   registered worktree. A caller-supplied spelling alone never authorizes a
   project-scoped git operation.

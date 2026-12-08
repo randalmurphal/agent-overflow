@@ -1484,8 +1484,11 @@ engine** as an explicit positive option set by `runServe` before
 system Chromium (`chromium`, `chromium-browser`, `google-chrome`,
 `google-chrome-stable`, `chrome`, the macOS app bundle paths, or the host-tier
 setting `browserChromiumPath`) and **never downloads one**; not found
-means `unavailableEngine`, no `browser` capability, one boot log line
-naming the setting. Lifecycle mirrors the hosted engine's policy: one
+means no engine, no `browser` capability, one boot log line naming the
+setting. Settings' **Refresh installed tools** (`RefreshInstalledTools`)
+looks again with the current setting and PATH; a browser found then serves
+threads started afterwards, and connections opened afterwards advertise
+`browser`. Lifecycle mirrors the hosted engine's policy: one
 Chromium process per profile started on first page, `--headless=new`,
 `--user-data-dir` under `browser-profiles/<hash>/chromium` (temp dir
 removed on Dispose when site data does not persist), Chromium in a
@@ -3127,7 +3130,9 @@ proved by component suites over a staged second backend
 **Repository identity.** Identity is derived on the checkout's computer.
 `repositoryID` is `forge:host:id`, resolved through that computer's `gh`
 or `glab` login. SSH aliases are resolved locally with `ssh -G`. The origin
-is read transiently from Git configuration to locate the forge repository.
+is read transiently from Git configuration to locate the forge repository:
+as written when it names a configured forge host, so a `url.*.insteadOf`
+mirror rule does not change identity, otherwise as Git rewrites it.
 No repository URL or root commit is stored in project or thread metadata,
 sent to paired clients, or used for grouping. Only equal verified forge IDs
 match across computers, including across repository renames. Forks have
@@ -3161,6 +3166,22 @@ picker also refreshes the source before validating a chosen destination.
 verification cannot be bypassed with a matching URL or commit. Plain
 folders, including Git checkouts with no GitHub or GitLab origin, remain
 supported as independent projects.
+
+`CloneProjects` sets up repositories on another computer by identity
+alone: the source sends verified `repositoryID` values and display names,
+never a URL, alias or credential. The destination reads each repository by
+its numeric ID through its own admitted gh or glab login, builds the HTTPS
+clone URL from the verified host and the forge's validated path, and clones
+it under the repository's own name in a parent folder it chose (made on
+request when only its last folder is missing). Git keeps the clone on that
+address whatever `url.insteadOf` rules the user has, and refuses when one
+it cannot outrank would move it. The clone is staged beside its
+destination, its identity is verified there, and only then is it published
+without replacing anything. A project already registered with that ID, an
+archived one, an existing folder that is or is not a checkout's top level,
+and a repository its login cannot see are each reported per repository
+with a stable reason code. An existing checkout is registered only through
+`CreateProjectCheckout`'s equal-ID check.
 
 The client groups entries in `utils/repoKey.ts` only when multiple backends
 are attached. Each computer contributes at most one member, its oldest live

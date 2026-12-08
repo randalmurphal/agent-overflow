@@ -30,8 +30,10 @@ settings. Existing computers appear once; the add selector lists new peers.
 
 ## Agent use
 
-Claude and Codex receive the built-in **ao-remote-tools** MCP server at session
-startup only when at least one paired computer is explicitly enabled. Pairing
+Claude, Codex and Antigravity sessions receive the built-in **ao-remote-tools**
+MCP server only while at least one paired computer is explicitly enabled and
+the conversation may use it (`remoteToolsEligibility`: build, provider,
+workflow grant, destination opt-in and the conversation's own toggle). Pairing
 alone leaves tools off. Settings keeps the unavailable control visible and
 disabled when there are no computers to enable. The composer's MCP menu can
 also disable tools for an individual conversation. It uses the same provider
@@ -202,11 +204,25 @@ archived conversations do not block it: the confirmation states how many
 results it discards, and confirming dismisses them. Pairing credentials must
 remain available while AO still needs to confirm or cancel its work.
 
-Configuration changes refresh discovery for sessions that already registered
-the server, without restarting provider turns or polling peers. Enabling tools
-for a session started without the server takes effect at its next start. Thread
-toggles survive provider-session restarts within the app process; machine
-opt-ins persist across app restarts.
+Configuration changes reach live sessions without polling peers or
+interrupting a turn (`reconcileRemoteToolsOnWake`). A session that holds the
+server refreshes its tool list in place. A Claude session started without it
+gains it through `mcp_set_servers`, which names only the servers AO pushed, so
+spawn and user servers stay. Turning the conversation's toggle off or losing
+its permission removes the pushed server and revokes its URL; losing only the
+destination opt-in keeps it, as a spawned server is kept, so running jobs stay
+inspectable. A push is made only for the thread's current session, under the
+same lock as a session start's registration, so a replaced session never
+takes its successor's grant. Codex and Antigravity fix a thread's servers when it starts (a
+Codex `config/mcpServer/reload` re-reads the account's `config.toml` and keeps
+an unchanged inline server, and ACP has no add), so such a session is
+restarted once it is quiet, as a runtime mode change does for
+`ao-readonly-tools`. Losing eligibility empties the tool list at once and
+cancels the conversation's parked remote waits; a read-only session's calls
+are refused. Claude's background-task threshold variable and the agent guide's
+line are spawn-only and follow at the next start. Thread toggles survive
+provider-session restarts within the app process; machine opt-ins persist
+across app restarts.
 Disabling destination agent access blocks new work while preserving owned job
 status, cancellation, log reads and artifact retrieval. Revoking the pairing
 ends all peer access, and unless a new pairing replaces it the source ends

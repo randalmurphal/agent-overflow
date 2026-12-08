@@ -18,6 +18,7 @@ import {
   systemStatus,
 } from './systems.svelte';
 import { getToasts, removeToast } from './toast.svelte';
+import { computerSetupOffer } from './computerSetup.svelte';
 import { stageNoRemoteBuild } from '../../test/helpers/buildVariant';
 
 const LAPTOP = {
@@ -119,9 +120,12 @@ describe('systems store', () => {
     expect(row.verificationNumber).toBe('42');
     expect(getPendingAttachments()).toEqual([row]);
 
+    expect(computerSetupOffer(), 'offered before the pairing was confirmed').toBeNull();
     applyBackendAttach({ id: 'laptop', attached: true });
     expect(getToasts().map((toast) => toast.message)).toEqual(['Attached Laptop']);
     expect(getPendingAttachments()).toEqual([]);
+    // A pairing this page started offers to set the computer up.
+    expect(computerSetupOffer()).toBe('laptop');
     // The transport registry learned the door from the event, not from a
     // manifest re-fetch.
     expect(backendById('laptop')?.name).toBe('Laptop');
@@ -181,6 +185,21 @@ describe('systems store', () => {
     await vi.waitFor(() => expect(backendById('laptop')).toBeDefined());
     expect(list).toHaveBeenCalled();
     expect(getToasts()).toEqual([]);
+    // Another window's pairing, an SSH setup (which offers from its own
+    // tracker) or a reconnect is no offer here.
+    expect(computerSetupOffer()).toBeNull();
+  });
+
+  it('offers no setup for a refused pairing or a membership change', async () => {
+    setBindingMock('AddBackend', async () => ({
+      id: 'laptop', name: 'Laptop', endpoint: LAPTOP.endpoint, verificationNumber: '42',
+    }));
+    setBindingMock('ListBackends', async () => [LAPTOP]);
+    await addSystem('link');
+    applyBackendAttach({ id: 'laptop', attached: false, error: 'declined' });
+    applyBackendSetChange({ action: 'membership', id: '' });
+    await vi.waitFor(() => expect(backendById('laptop')).toBeDefined());
+    expect(computerSetupOffer()).toBeNull();
   });
 
   it('reports a refused pairing by name and attaches nothing', async () => {

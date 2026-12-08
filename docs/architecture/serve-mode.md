@@ -267,6 +267,10 @@ not offered to any thread, and the log says so once, at boot:
 browser tools off: no Chromium found on this machine (set browserChromiumPath or install chromium)
 ```
 
+After installing one, use **Refresh installed tools** for that computer in
+Settings. It reads the login shell's PATH again and looks for the browser;
+threads started afterwards get the browser tools, with no restart.
+
 **Run the backend as an ordinary user, not as root.** The browser is
 launched with its sandbox on, and Chromium's sandbox refuses to start
 under uid 0. The units `service install` writes are user units, so this

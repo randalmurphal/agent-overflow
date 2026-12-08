@@ -51,13 +51,21 @@ func (h *Harness) HarnessForgeSeed(raw json.RawMessage) (forgefake.Fixture, erro
 // origin root, a directory this harness process created under the data
 // root (forge-origin-*), and the repository's path under it, the one a
 // spec pushes a pull's head to. A commit the fake forge makes on a pull
-// is written only to an origin created here (forge_origin.go). Creating
-// one again answers the same origin.
+// is written only to an origin created here (forge_origin.go). The app's
+// clones of the project by verified identity (CloneProjects) are served
+// from it. Creating one again answers the same origin.
 func (h *Harness) HarnessForgeOrigin(project string) (ForgeOrigin, error) {
 	if h.origins == nil {
 		return ForgeOrigin{}, errors.New("this harness has no data root for forge origins")
 	}
-	return h.origins.create(project)
+	origin, err := h.origins.create(project)
+	if err != nil {
+		return ForgeOrigin{}, err
+	}
+	if h.config.Host != nil {
+		h.config.Host.AddForgeCloneOrigin(project, origin.Path)
+	}
+	return origin, nil
 }
 
 // HarnessForgeInvocations returns every recorded gh or glab invocation

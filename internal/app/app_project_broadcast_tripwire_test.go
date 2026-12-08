@@ -30,6 +30,7 @@ var (
 	}
 	projectAppWrites = []string{
 		"RefreshProject", "CreateCheckout",
+		"Clone",
 		"Archive",
 		"Create",
 		"EnsureForWorkspace",

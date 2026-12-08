@@ -129,6 +129,12 @@ func TestControlAckIsSubtypeAwareAndStrict(t *testing.T) {
 			wantKey: "serverName",
 		},
 		{
+			name:    "mcp_set_servers",
+			valid:   `{"subtype":"mcp_set_servers","servers":{}}`,
+			wrong:   `{"subtype":"mcp_set_servers","mcpServers":{}}`,
+			wantKey: "servers",
+		},
+		{
 			name:    "mcp_oauth_callback_url",
 			valid:   `{"subtype":"mcp_oauth_callback_url","serverName":"mock-fs","callbackUrl":"http://x/?code=c&state=s"}`,
 			wrong:   `{"subtype":"mcp_oauth_callback_url","serverName":"mock-fs","callback_url":"http://x/?code=c&state=s"}`,
@@ -241,5 +247,42 @@ func TestControlAckRefusesAnUnreadableRequest(t *testing.T) {
 	ack := ackFor(t, "set_model", `"set_model"`)
 	if ack.Response.Subtype != "error" {
 		t.Fatalf("an unreadable request was acked: %s", ack.Response.Response)
+	}
+}
+
+// TestSetMCPServersReconcilesOnlyThePushedSet: the mock applies
+// mcp_set_servers as the CLI does, so an app test that pushes a server can
+// call it, and a later push without it removes it while a spawn server of
+// another name stays callable.
+func TestSetMCPServersReconcilesOnlyThePushedSet(t *testing.T) {
+	a := &claudeAdapter{mcpServers: map[string]json.RawMessage{"spawned": json.RawMessage(`{"type":"http","url":"http://127.0.0.1:1/mcp/spawned"}`)}}
+	payload, err := a.setMCPServers(json.RawMessage(`{"subtype":"mcp_set_servers","servers":{"pushed":{"type":"http","url":"http://127.0.0.1:1/mcp/pushed"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload != `{"added":["pushed"],"errors":{},"removed":[]}` {
+		t.Fatalf("first push answered %s", payload)
+	}
+	if _, ok := a.mcpTarget("pushed"); !ok {
+		t.Fatal("pushed server is not callable")
+	}
+	if _, ok := a.mcpTarget("spawned"); !ok {
+		t.Fatal("spawn server was lost")
+	}
+	payload, err = a.setMCPServers(json.RawMessage(`{"subtype":"mcp_set_servers","servers":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload != `{"added":[],"errors":{},"removed":["pushed"]}` {
+		t.Fatalf("empty push answered %s", payload)
+	}
+	if _, ok := a.mcpTarget("pushed"); ok {
+		t.Fatal("removed server is still callable")
+	}
+	if _, ok := a.mcpTarget("spawned"); !ok {
+		t.Fatal("an empty push removed a spawn server")
+	}
+	if _, err := a.setMCPServers(json.RawMessage(`{"subtype":"mcp_set_servers"}`)); err == nil {
+		t.Fatal("a push without servers was accepted")
 	}
 }

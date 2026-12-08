@@ -23,6 +23,7 @@ func (a *App) projectApplication() *projectapp.Service {
 			Store:     a.store,
 			Workspace: appProjectWorkspace{app: a},
 			Identity:  a.repoIdentity,
+			Cloner:    appProjectCloner{app: a},
 		})
 	})
 	return a.projectApp

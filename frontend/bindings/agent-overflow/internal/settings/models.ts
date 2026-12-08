@@ -423,6 +423,44 @@ export class NetworkSettings {
 }
 
 /**
+ * PortableSettings is one computer's copyable preferences. Values holds only
+ * allowlisted keys; Withheld names allowlisted keys whose current value
+ * depends on something that is not copied.
+ */
+export class PortableSettings {
+    "values": { [_ in string]?: any };
+    "withheld": string[];
+
+    /** Creates a new PortableSettings instance. */
+    constructor($$source: Partial<PortableSettings> = {}) {
+        if (!("values" in $$source)) {
+            this["values"] = {};
+        }
+        if (!("withheld" in $$source)) {
+            this["withheld"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PortableSettings instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PortableSettings {
+        const $$createField0_0 = $$createType2;
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("values" in $$parsedSource) {
+            $$parsedSource["values"] = $$createField0_0($$parsedSource["values"]);
+        }
+        if ("withheld" in $$parsedSource) {
+            $$parsedSource["withheld"] = $$createField1_0($$parsedSource["withheld"]);
+        }
+        return new PortableSettings($$parsedSource as Partial<PortableSettings>);
+    }
+}
+
+/**
  * PromptOverride replaces a provider's built-in system prompt for the
  * models it names. Zero value is inert: a disabled entry, or one with no
  * models, never matches.
@@ -1681,28 +1719,28 @@ export class Settings {
         const $$createField5_0 = $$createType0;
         const $$createField18_0 = $$createType0;
         const $$createField19_0 = $$createType0;
-        const $$createField26_0 = $$createType3;
-        const $$createField27_0 = $$createType5;
+        const $$createField26_0 = $$createType4;
+        const $$createField27_0 = $$createType6;
         const $$createField41_0 = $$createType0;
         const $$createField42_0 = $$createType0;
         const $$createField43_0 = $$createType0;
-        const $$createField44_0 = $$createType7;
-        const $$createField45_0 = $$createType7;
-        const $$createField46_0 = $$createType7;
-        const $$createField47_0 = $$createType9;
-        const $$createField48_0 = $$createType9;
-        const $$createField49_0 = $$createType9;
+        const $$createField44_0 = $$createType8;
+        const $$createField45_0 = $$createType8;
+        const $$createField46_0 = $$createType8;
+        const $$createField47_0 = $$createType10;
+        const $$createField48_0 = $$createType10;
+        const $$createField49_0 = $$createType10;
         const $$createField50_0 = $$createType0;
         const $$createField51_0 = $$createType0;
-        const $$createField55_0 = $$createType10;
-        const $$createField56_0 = $$createType11;
-        const $$createField58_0 = $$createType12;
-        const $$createField79_0 = $$createType13;
-        const $$createField80_0 = $$createType14;
-        const $$createField81_0 = $$createType15;
+        const $$createField55_0 = $$createType11;
+        const $$createField56_0 = $$createType12;
+        const $$createField58_0 = $$createType13;
+        const $$createField79_0 = $$createType14;
+        const $$createField80_0 = $$createType15;
+        const $$createField81_0 = $$createType16;
         const $$createField87_0 = $$createType0;
         const $$createField89_0 = $$createType0;
-        const $$createField111_0 = $$createType16;
+        const $$createField111_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("recentWorkspaces" in $$parsedSource) {
             $$parsedSource["recentWorkspaces"] = $$createField5_0($$parsedSource["recentWorkspaces"]);
@@ -1786,18 +1824,19 @@ export class Settings {
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = $Create.Array($Create.Any);
-const $$createType2 = AgentProfile.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = AgentNote.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = ProviderEnvVar.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = PromptOverride.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = ClaudeCrossSession.createFrom;
-const $$createType11 = ClaudeSubagentLimits.createFrom;
-const $$createType12 = ClaudeThinking.createFrom;
-const $$createType13 = NetworkSettings.createFrom;
-const $$createType14 = EditorSettings.createFrom;
-const $$createType15 = RetentionSettings.createFrom;
-const $$createType16 = windowgeom$0.Geometry.createFrom;
+const $$createType2 = $Create.Map($Create.Any, $Create.Any);
+const $$createType3 = AgentProfile.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = AgentNote.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = ProviderEnvVar.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = PromptOverride.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = ClaudeCrossSession.createFrom;
+const $$createType12 = ClaudeSubagentLimits.createFrom;
+const $$createType13 = ClaudeThinking.createFrom;
+const $$createType14 = NetworkSettings.createFrom;
+const $$createType15 = EditorSettings.createFrom;
+const $$createType16 = RetentionSettings.createFrom;
+const $$createType17 = windowgeom$0.Geometry.createFrom;

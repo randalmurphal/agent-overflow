@@ -4293,10 +4293,20 @@ CLI binary; the subtypes we use or plan to use:
   `localSettings` source carrying a `model` or `effortLevel` that differs
   from what AO asked for is recorded as a
   `claude.SettingsOverrideNotice`.
-- `subtype: "mcp_set_servers"`: in-process diff-reconcile of the
-  live MCP server set against `servers`. Returns
-  `{added, removed, errors}`. Used by AO to sync per-thread MCP
-  toggles without respawning the session.
+- `subtype: "mcp_set_servers"`: takes `servers`, a name-keyed map of
+  server configs, and reconciles the session's PUSHED set against it.
+  Returns `{added, removed, errors}`. A name pushed earlier and absent
+  now is disconnected and removed; a new or changed one is connected.
+  Servers from `--mcp-config` and the user's own configuration are not
+  in that set and stay unless `servers` names one, in which case the
+  pushed entry replaces it and a later push without it removes it.
+  Verified on 2.1.339 (2026-12-08 spike, offline, empty config root):
+  pushing `{dyn}` kept a `--mcp-config` server and a user-scope server;
+  pushing `{}` removed only `dyn`. A pushed server answers
+  `mcp_reconnect` and reports scope `dynamic` in `mcp_status`, as
+  `--mcp-config` servers do. AO pushes only `ao-remote-tools`, to a
+  session started without it (`claude.Session.SetMCPServers`,
+  `reconcileClaudeRemoteTools`), and never names a spawn server.
 - `subtype: "mcp_authenticate"`: start the OAuth handshake for an
   http/sse MCP server. Takes `serverName` (plus an optional
   `redirectUri`; a custom one the authorization server rejects falls

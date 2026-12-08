@@ -10,6 +10,7 @@ import {
   peekGitStatus,
   peekGitStatusError,
   refreshGitStatus,
+  BRANCH_PERSIST_RETRY_MS,
 } from './gitStatusStore.svelte';
 import { __setTransportStatusForTest } from './transportStatus.svelte';
 import type { GitStatus, WorkspaceRef } from '../types/git';
@@ -23,6 +24,8 @@ import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { applyTransportGap } from './eventsTransportGap';
+import { DisconnectedError, TransportError } from '../transport/wsClient';
+import { pairWithScopes, resetToLocalPage } from '../../test/helpers/scopes';
 
 // The store is keyed by `${backendId} ${path}` (utils/workspaceKey.ts), so
 // the PATH an RPC is called with and the KEY an entry is held under are two
@@ -723,6 +726,149 @@ describe('gitStatusStore — observed branch reconciliation', () => {
     expect(elsewhereError).not.toHaveBeenCalled();
     a.release();
     vi.restoreAllMocks();
+  });
+});
+
+describe('gitStatusStore — passive branch persistence', () => {
+  // Nobody asked for this write: a dead or stalled wire is the transport
+  // banner's to show, and the reconnect writes the branch again.
+  it.each([
+    ['a dropped socket', () => new DisconnectedError('socket closed (code 1006)')],
+    ['an RPC that timed out across a sleep', () => new TransportError('timeout', 'RPC 1 timed out after 60000ms')],
+  ])('reports no pane error for %s and persists again after the reconnect', async (_name, failure) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const pane = buildPane(makeFixtureThread({ branch: 'main' }));
+    const paneError = vi.spyOn(pane, 'setGeneralError');
+    let fail = true;
+    const updateBranch = setBindingMock('UpdateThreadBranch', async (_workspace, branch) => {
+      if (fail) throw failure();
+      return [makeFixtureThread({ branch: branch as string })];
+    });
+    installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+
+    const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+    await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(paneError).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+
+    fail = false;
+    __setTransportStatusForTest({ status: 'reconnecting', nextAttemptAt: null });
+    __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
+    await vi.waitFor(() => expect(pane.thread?.branch).toBe('feature/x'));
+    expect(updateBranch).toHaveBeenCalledTimes(2);
+    a.release();
+    vi.restoreAllMocks();
+  });
+
+  // A timeout while the socket stays up drops no status, so the branch
+  // would never be written again without help: the next status writes it,
+  // and with no status, one retry does.
+  it('writes a timed-out branch again on the next status of the same branch', async () => {
+    buildPane(makeFixtureThread({ branch: 'main' }));
+    let fail = true;
+    const updateBranch = setBindingMock('UpdateThreadBranch', async (_workspace, branch) => {
+      if (fail) throw new TransportError('timeout', 'RPC 1 timed out after 60000ms');
+      return [makeFixtureThread({ branch: branch as string })];
+    });
+    installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+    const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+    await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
+    await flush();
+
+    fail = false;
+    emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'feature/x', isDefaultBranch: false, insertions: 3 }) });
+    await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(2));
+    // Saved now: the next status of the same branch writes nothing.
+    emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'feature/x', isDefaultBranch: false, insertions: 4 }) });
+    await flush();
+    expect(updateBranch).toHaveBeenCalledTimes(2);
+    a.release();
+  });
+
+  it('retries a timed-out branch once when no status follows', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      buildPane(makeFixtureThread({ branch: 'main' }));
+      let fail = true;
+      const updateBranch = setBindingMock('UpdateThreadBranch', async (_workspace, branch) => {
+        if (fail) throw new TransportError('timeout', 'RPC 1 timed out after 60000ms');
+        return [makeFixtureThread({ branch: branch as string })];
+      });
+      installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+      const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+      await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
+      await flush();
+      fail = false;
+      await vi.advanceTimersByTimeAsync(BRANCH_PERSIST_RETRY_MS);
+      await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(BRANCH_PERSIST_RETRY_MS);
+      expect(updateBranch).toHaveBeenCalledTimes(2);
+      a.release();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A branch saved after an older one timed out wins: the older one's
+  // retry is dropped and never writes it back over the newer.
+  it('drops a timed-out branch once a newer branch is saved', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      buildPane(makeFixtureThread({ branch: 'main' }));
+      const written: string[] = [];
+      const updateBranch = setBindingMock('UpdateThreadBranch', async (_workspace, branch) => {
+        written.push(branch as string);
+        if (branch === 'a') throw new TransportError('timeout', 'RPC 1 timed out after 60000ms');
+        return [makeFixtureThread({ branch: branch as string })];
+      });
+      installSubscribeMock(status({ branch: 'a', isDefaultBranch: false }));
+      const attached = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+      await vi.waitFor(() => expect(updateBranch).toHaveBeenCalledTimes(1));
+      await flush();
+      emitWailsEvent('git:status', { cwd: CWD, status: status({ branch: 'b', isDefaultBranch: false, insertions: 1 }) });
+      await vi.waitFor(() => expect(written).toEqual(['a', 'b']));
+      await vi.advanceTimersByTimeAsync(BRANCH_PERSIST_RETRY_MS * 2);
+      await flush();
+      expect(written).toEqual(['a', 'b']);
+      attached.release();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still reports a refusal the backend made', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const pane = buildPane(makeFixtureThread({ branch: 'main' }));
+    const paneError = vi.spyOn(pane, 'setGeneralError');
+    const failure = new TransportError('method_error', 'database is locked');
+    setBindingMock('UpdateThreadBranch', async () => {
+      throw failure;
+    });
+    installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+
+    const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+    await vi.waitFor(() => expect(paneError).toHaveBeenCalled());
+    expect(paneError.mock.calls[0][1]).toBe(failure);
+    a.release();
+    vi.restoreAllMocks();
+  });
+
+  it('writes nothing for a session that may read git but not change threads', async () => {
+    await pairWithScopes(['threads:read', 'git:operate']);
+    try {
+      buildPane(makeFixtureThread({ branch: 'main' }));
+      const updateBranch = setBindingMock('UpdateThreadBranch', async () => []);
+      installSubscribeMock(status({ branch: 'feature/x', isDefaultBranch: false }));
+
+      const a = attachGitStatus(WORKSPACE, { workspace: ref(WORKSPACE_PATH) });
+      await vi.waitFor(() => expect(a.current?.branch).toBe('feature/x'));
+      await flush();
+      expect(updateBranch).not.toHaveBeenCalled();
+      a.release();
+    } finally {
+      resetToLocalPage();
+    }
   });
 });
 

@@ -83,6 +83,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "AppendLiveDictation", ID: 2562809680, Scope: "threads:operate", Route: "selected"},                                               // main.App.AppendLiveDictation
 	{Name: "AppendUIRenderTraceBatch", ID: 2157691816, Scope: "host", Route: "home"},                                                         // main.App.AppendUIRenderTraceBatch
 	{Name: "ApplyPRSuggestion", ID: 4291100369, Scope: "git:operate", Route: "selected"},                                                     // main.App.ApplyPRSuggestion
+	{Name: "ApplyPortableSettings", ID: 1239990873, Scope: "settings:write", Route: "selected"},                                              // main.App.ApplyPortableSettings
 	{Name: "ApprovePR", ID: 580543372, Scope: "git:operate", Route: "selected"},                                                              // main.App.ApprovePR
 	{Name: "ArchiveProject", ID: 1352159878, Scope: "threads:operate", Route: "project"},                                                     // main.App.ArchiveProject
 	{Name: "ArchiveThread", ID: 3655608409, Scope: "threads:operate", Route: "thread"},                                                       // main.App.ArchiveThread
@@ -131,6 +132,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ClearPushSenderCredential", ID: 1055713894, Scope: "access:admin", Route: "home", StepUp: true},                                  // main.App.ClearPushSenderCredential
 	{Name: "ClearThreadTicket", ID: 347935562, Scope: "threads:operate", Route: "thread"},                                                    // main.App.ClearThreadTicket
 	{Name: "ClearTrackerPokerVotes", ID: 3142429700, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                       // main.App.ClearTrackerPokerVotes
+	{Name: "CloneProjects", ID: 3698926104, Scope: "git:operate", Route: "selected", Budget: 30 * time.Minute},                               // main.App.CloneProjects
 	{Name: "CloseComputerPairing", ID: 2321581502, Scope: "access:admin", Route: "home"},                                                     // main.App.CloseComputerPairing
 	{Name: "CloseTerminal", ID: 2702963191, Scope: "terminal:operate", Route: "home"},                                                        // main.App.CloseTerminal
 	{Name: "CloseThreadTerminals", ID: 1705768020, Scope: "terminal:operate", Route: "thread"},                                               // main.App.CloseThreadTerminals
@@ -188,6 +190,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "EditTrackerTimeEntry", ID: 3741061790, Scope: "tracker:operate", Route: "home"},                                                  // main.App.EditTrackerTimeEntry
 	{Name: "EditTrackerWorklog", ID: 670991272, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                            // main.App.EditTrackerWorklog
 	{Name: "EvaluateTrackerDashboard", ID: 2206254666, Scope: "tracker:read", Route: "home", CallerBound: true},                              // main.App.EvaluateTrackerDashboard
+	{Name: "ExportPortableSettings", ID: 3035213857, Scope: "settings:read", Route: "selected"},                                              // main.App.ExportPortableSettings
 	{Name: "FetchForgeAttachment", ID: 1594348919, Scope: "git:operate", Route: "selected", Budget: 11 * time.Minute},                        // main.App.FetchForgeAttachment
 	{Name: "FinishDeviceStepUp", ID: 1264610035, Scope: "session", Route: "home", Remote: true},                                              // main.App.FinishDeviceStepUp
 	{Name: "FinishDeviceStepUpEnrollment", ID: 310415259, Scope: "access:admin", Route: "home", Remote: true},                                // main.App.FinishDeviceStepUpEnrollment
@@ -456,6 +459,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ReconnectMcpServer", ID: 878560845, Scope: "settings:write", Route: "thread"},                                                    // main.App.ReconnectMcpServer
 	{Name: "ReconnectSession", ID: 1420075138, Scope: "threads:operate", Route: "thread"},                                                    // main.App.ReconnectSession
 	{Name: "RecordActivity", ID: 259818617, Scope: "threads:read", Route: "all"},                                                             // main.App.RecordActivity
+	{Name: "RefreshInstalledTools", ID: 144480025, Scope: "access:admin", Route: "selected", Budget: 1 * time.Minute},                        // main.App.RefreshInstalledTools
 	{Name: "RefreshMcpServerStatus", ID: 2215279661, Scope: "settings:write", Route: "selected"},                                             // main.App.RefreshMcpServerStatus
 	{Name: "RefreshPRCI", ID: 3232577070, Scope: "git:operate", Route: "home"},                                                               // main.App.RefreshPRCI
 	{Name: "RefreshPRList", ID: 2738680414, Scope: "git:operate", Route: "home"},                                                             // main.App.RefreshPRList

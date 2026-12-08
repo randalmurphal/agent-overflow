@@ -27,6 +27,7 @@ import {
 import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
 import { isTransportClassError } from './transportStatus.svelte';
 import { hasScope } from '../transport/scopes';
+import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { wailsEventOn } from './wailsEvents';
 import { errString } from '../utils/errors';
 import {
@@ -224,11 +225,17 @@ const entities = createEntityStore<GitStatus, GitStatusCtx>({
     // per attach and nothing else — the backend matches only rows whose
     // branch actually differs, so the usual "already correct" case reads
     // nothing back and returns no rows for this side to sync.
-    if (prev !== null && (prev.branch ?? '') === branch) return;
+    // A branch whose last write was lost to a timeout is written again on
+    // the next status, though the branch did not move.
+    if (prev !== null && (prev.branch ?? '') === branch && unsavedBranch.get(key) !== branch) return;
+    // The write needs threads:operate, which a git:operate session may lack;
+    // without it the write could only be refused, once per branch change.
+    if (!hasScope('threads:operate', workspaceKeyBackend(key))) return;
     queueBranchPersist(key, branch);
   },
   onDrop: (key) => {
     lastApplyByKey.delete(key);
+    forgetUnsavedBranch(key);
   },
 });
 store.onReset(() => entities.resetForTest());
@@ -315,6 +322,32 @@ const queuedBranchByWorkspace = store.collection(new Map<string, string>());
 // resets this store in the app), which stops that drain at its next step, so
 // it neither writes nor reports into the next test.
 const branchPersistToken = store.value<object | null>(() => null);
+// Branches whose write a timeout lost while the connection stayed up, by
+// workspace. The connection's status does not drop for a timeout, so
+// nothing else would write them again: the next status for the workspace
+// does, and so does one retry after BRANCH_PERSIST_RETRY_MS.
+const unsavedBranch = store.collection(new Map<string, string>());
+// The pending retry of each workspace's unsaved branch.
+const unsavedRetry = store.collection(new Map<string, () => void>());
+
+/** How long after a timed-out branch write its one retry runs. */
+export const BRANCH_PERSIST_RETRY_MS = 30_000;
+
+function retryUnsavedBranch(workspaceKey: string, branch: string): void {
+  unsavedRetry.get(workspaceKey)?.();
+  unsavedRetry.set(workspaceKey, store.lifetime.timeout(() => {
+    unsavedRetry.delete(workspaceKey);
+    if (unsavedBranch.get(workspaceKey) === branch) queueBranchPersist(workspaceKey, branch);
+  }, BRANCH_PERSIST_RETRY_MS));
+}
+
+// A saved branch for the workspace, whichever one, ends what is owed for an
+// older one: its retry must not write the older branch over the newer.
+function forgetUnsavedBranch(workspaceKey: string): void {
+  unsavedBranch.delete(workspaceKey);
+  unsavedRetry.get(workspaceKey)?.();
+  unsavedRetry.delete(workspaceKey);
+}
 
 function queueBranchPersist(workspaceKey: string, branch: string): void {
   queuedBranchByWorkspace.set(workspaceKey, branch);
@@ -346,12 +379,25 @@ async function drainBranchPersistQueue(token: object): Promise<void> {
           UpdateThreadBranch(workspaceKeyPath(workspaceKey), branch),
         )) as Thread[] | null;
         if (!current()) return;
+        forgetUnsavedBranch(workspaceKey);
         if (rows && rows.length > 0) {
           const paneBridge = bridge();
           for (const row of rows) paneBridge?.syncThreadReply(row, mark);
         }
       } catch (err) {
         if (!current()) return;
+        // A dead or stalled connection is the transport banner's to show.
+        // Nobody asked for this write, and it is made again: a transport
+        // edge drops the key's status, so the first status after the
+        // reconnect is a first observation and queues the branch anew.
+        if (isTransportClassError(err) || isPassiveConnectionFailure(err)) {
+          // A timeout on a connection that stays up drops nothing, so the
+          // write is kept to be made again, with one retry of its own.
+          const firstLoss = unsavedBranch.get(workspaceKey) !== branch;
+          unsavedBranch.set(workspaceKey, branch);
+          if (firstLoss) retryUnsavedBranch(workspaceKey, branch);
+          continue;
+        }
         console.error('Failed to persist observed git branch:', err);
         reportBranchPersistFailure(workspaceKey, err);
       }

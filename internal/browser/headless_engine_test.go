@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -380,17 +381,147 @@ func TestSelectEngineTakesTheHeadlessEngineOnlyWhenAsked(t *testing.T) {
 	unreaped := selectEngine(t.TempDir(), ManagerOptions{
 		HeadlessChromium: &HeadlessChromiumOptions{Binary: browser.path},
 	}, engineEvents{})
-	if _, ok := unreaped.(unavailableEngine); !ok {
-		t.Fatalf("a headless engine with no reaper selected %T, want no engine", unreaped)
+	if waiting, ok := unreaped.(*headlessRetryEngine); !ok || waiting.available() {
+		t.Fatalf("a headless engine with no reaper selected %T, want no engine yet", unreaped)
 	}
 
 	missing := filepath.Join(t.TempDir(), "chromium")
 	none := selectEngine(t.TempDir(), ManagerOptions{
 		HeadlessChromium: &HeadlessChromiumOptions{Binary: missing, Reaper: procutiltest.Reaper()},
 	}, engineEvents{})
-	if _, ok := none.(unavailableEngine); !ok {
-		t.Fatalf("a serve host with no browser selected %T, want no engine", none)
+	if waiting, ok := none.(*headlessRetryEngine); !ok || waiting.available() {
+		t.Fatalf("a serve host with no browser selected %T, want no engine yet", none)
 	}
+	if err := none.Start(context.Background()); err == nil {
+		t.Fatal("a serve host with no browser started an engine")
+	}
+}
+
+// A serve host that found no Chromium at boot gains one when a refresh of
+// installed tools finds it, without a restart. Until then it refuses as no
+// engine does, and once found a further refresh changes nothing.
+func TestRetryUnavailableEngineFindsABrowserInstalledAfterBoot(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	manager := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{
+		HeadlessChromium: &HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
+	})
+	t.Cleanup(func() { _ = manager.Close() })
+	if manager.Available() {
+		t.Fatal("a serve host with no browser reports one")
+	}
+
+	retried, err := manager.RetryUnavailableEngine(HeadlessChromiumOptions{Reaper: procutiltest.Reaper()})
+	if !retried || err == nil || manager.Available() {
+		t.Fatalf("retry with no browser = %v, %v, available %v", retried, err, manager.Available())
+	}
+
+	browser := writeFakeChromium(t, "chromium")
+	t.Setenv("PATH", filepath.Dir(browser.path))
+	retried, err = manager.RetryUnavailableEngine(HeadlessChromiumOptions{Reaper: procutiltest.Reaper()})
+	if !retried || err != nil {
+		t.Fatalf("retry with a browser on PATH = %v, %v", retried, err)
+	}
+	if !manager.Available() {
+		t.Fatal("the browser found by the retry is not available")
+	}
+	if live, ok := manager.engine.(*headlessRetryEngine); !ok || live.current().(*headlessEngine).binary != browser.path {
+		t.Fatalf("the retry's engine runs %T, want the browser it found", manager.engine)
+	}
+
+	retried, err = manager.RetryUnavailableEngine(HeadlessChromiumOptions{Reaper: procutiltest.Reaper()})
+	if retried || err != nil {
+		t.Fatalf("retry once found = %v, %v, want no lookup", retried, err)
+	}
+}
+
+// Only a serve host waiting for a browser looks again: an engine that exists
+// (here the test fake, standing in for a desktop window) and a deployment
+// with no engine at all never change.
+func TestRetryUnavailableEngineLeavesOtherEnginesAlone(t *testing.T) {
+	browser := writeFakeChromium(t, "chromium")
+	options := HeadlessChromiumOptions{Binary: browser.path, Reaper: procutiltest.Reaper()}
+	for name, opts := range map[string]ManagerOptions{
+		"engine":    {FakeEngine: true},
+		"no engine": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager := NewManager(t.TempDir(), Config{Enabled: true}, opts)
+			t.Cleanup(func() { _ = manager.Close() })
+			before, available := manager.engine, manager.Available()
+			retried, err := manager.RetryUnavailableEngine(options)
+			if retried || err != nil {
+				t.Fatalf("retry = %v, %v, want no lookup", retried, err)
+			}
+			if manager.engine != before || manager.Available() != available {
+				t.Fatal("the retry changed an engine it does not own")
+			}
+		})
+	}
+}
+
+// Readers of the engine run concurrently with a retry. Run under -race.
+func TestRetryUnavailableEngineRacesItsReaders(t *testing.T) {
+	browser := writeFakeChromium(t, "chromium")
+	manager := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{
+		HeadlessChromium: &HeadlessChromiumOptions{Binary: filepath.Join(t.TempDir(), "missing"), Reaper: procutiltest.Reaper()},
+	})
+	t.Cleanup(func() { _ = manager.Close() })
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = manager.Available()
+					_ = manager.engine.Running()
+					_ = manager.engine.DownloadSaving()
+				}
+			}
+		})
+	}
+	for range 4 {
+		wg.Go(func() {
+			if _, err := manager.RetryUnavailableEngine(HeadlessChromiumOptions{Binary: browser.path, Reaper: procutiltest.Reaper()}); err != nil {
+				t.Errorf("retry: %v", err)
+			}
+		})
+	}
+	for !manager.Available() {
+		runtime.Gosched()
+	}
+	close(stop)
+	wg.Wait()
+}
+
+// headlessRetryEngine forwards only the base engine interface, which is all
+// the headless engine has. An optional capability added to the headless
+// engine would be hidden behind it after a retry.
+func TestHeadlessEngineHasNoOptionalCapabilities(t *testing.T) {
+	var engine any = &headlessEngine{}
+	for name, has := range map[string]bool{
+		"engineSiteData":       implements[engineSiteData](engine),
+		"engineFileURL":        implements[engineFileURL](engine),
+		"engineKeyPress":       implements[engineKeyPress](engine),
+		"engineAppFocus":       implements[engineAppFocus](engine),
+		"engineAccelerators":   implements[engineAccelerators](engine),
+		"engineUIThread":       implements[engineUIThread](engine),
+		"engineDownloadEvents": implements[engineDownloadEvents](engine),
+		"paneHost":             implements[paneHost](engine),
+		"paneDevTools":         implements[paneDevTools](engine),
+	} {
+		if has {
+			t.Errorf("the headless engine implements %s, which headlessRetryEngine does not forward", name)
+		}
+	}
+}
+
+func implements[T any](value any) bool {
+	_, ok := value.(T)
+	return ok
 }
 
 // ---------------------------------------------------------------------

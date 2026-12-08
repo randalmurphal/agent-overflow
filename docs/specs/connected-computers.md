@@ -49,6 +49,15 @@ require explicit personal pairing to join and are never silently promoted.
 - Add project selects a computer and browses that computer's existing folders;
   registering an already-cloned repository never requires local filesystem
   access or a shell command. Capture the host across browse and registration.
+- A pairing this window started (link, address or SSH) offers **Set up this
+  computer**, which each computer's row also offers later. Its steps are
+  optional and repeatable: copy reviewed preferences
+  (`settings.PortableKeys`; an older destination's missing keys are named
+  skips), clone the source's projects by verified repository identity, which
+  the destination resolves through its own forge sign-in, and sign in or
+  refresh installed tools on the destination. Each step captures its source
+  and destination when it starts. A reconnect, another window's pairing or an
+  own-device introduction offers nothing.
 - Sidebar machine names share the existing worktree metadata line. Remote
   desktop threads identify their host even if the repository exists only there.
   A phone with several hosts identifies all of them. No new attention feed.

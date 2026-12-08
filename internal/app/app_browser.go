@@ -72,13 +72,14 @@ func (a *App) browserMCPConfigForThread(thread store.Thread, sessionToken string
 	if !provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP {
 		return nil, nil
 	}
-	if a.browser.mcp == nil {
+	server := a.browserMCPServer()
+	if server == nil {
 		// Either this deployment has no browser engine (spec §9), or a
 		// focused fixture constructed a bare App without optional
 		// subsystems. Both mean the thread is offered no browser server.
 		return nil, nil
 	}
-	return a.browser.mcp.RegisterThread(appbrowser.Caller{
+	return server.RegisterThread(appbrowser.Caller{
 		ThreadID:    appbrowser.ThreadID(thread.ID),
 		Workspace:   thread.WorkspacePath,
 		ProjectRoot: thread.ProjectPath,
@@ -96,11 +97,12 @@ func isAppManagedMCPServer(name string) bool {
 }
 
 func (a *App) withBrowserMCPRow(thread store.Thread, rows []ThreadMCPServer, live bool) []ThreadMCPServer {
-	if a.browser.mcp == nil {
+	server := a.browserMCPServer()
+	if server == nil {
 		return rows
 	}
 	globalEnabled := a.currentSettings().BrowserEnabled
-	threadEnabled := a.browser.mcp.ThreadEnabled(thread.ID)
+	threadEnabled := server.ThreadEnabled(thread.ID)
 	available := globalEnabled && threadEnabled
 	toggleDisabledReason := ""
 	if !globalEnabled {
@@ -141,7 +143,7 @@ func (a *App) setBrowserThreadMCPEnabled(thread store.Thread, enabled bool) erro
 	if !a.currentSettings().BrowserEnabled {
 		return fmt.Errorf("browser tools are disabled in Settings")
 	}
-	if a.browser.mcp == nil {
+	if a.browserMCPServer() == nil {
 		return fmt.Errorf("browser tools are not available in this deployment")
 	}
 	a.browser.mcp.SetThreadEnabled(thread.ID, enabled)

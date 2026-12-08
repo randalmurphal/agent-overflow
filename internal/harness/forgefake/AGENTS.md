@@ -160,7 +160,8 @@ project's path, escaped as one segment (`grp%2Fsub%2Ftool`).
 | Forge | Invocation (route) | App caller |
 |---|---|---|
 | GitHub | `GET repos/O/R` (`gh repository identity`) | repository identity; ReadPipeline's CI permission (`permissions` from the repository's `merge.permission`) |
-| GitLab | `GET projects/P` (`glab repository identity`, conditional) | repository identity; the merge settings the Merge section reads, and `permissions.project_access` from `merge.permission` (null with `merge.sharedAccess`, a role through a group share); `forked_from_project` (id, path) for a repository whose `parent` is seeded |
+| GitHub | `GET repositories/ID` (`gh repository by id`) | a clone by verified identity: `id`, `full_name` and `name` of the repository seeded on the asked host with that id |
+| GitLab | `GET projects/P` (`glab repository identity`, conditional) | repository identity, and by numeric id the read a clone by verified identity makes; the merge settings the Merge section reads, and `permissions.project_access` from `merge.permission` (null with `merge.sharedAccess`, a role through a group share); `forked_from_project` (id, path) for a repository whose `parent` is seeded |
 | GitLab | GraphQL `ProjectAccess(fullPath)` | `project.maxAccessLevel.integerValue` from `merge.permission`, however granted; a project not on the host is a null `project` |
 | ssh | `-G -o CanonicalizeHostname=no -o PermitLocalCommand=no [-l U] H` | local SSH host resolution, from fixture `sshHosts` |
 | GitHub | `gh pr create --title T --body B [--base B] [--draft]` | GitCreatePR |

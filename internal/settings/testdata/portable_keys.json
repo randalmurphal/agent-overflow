@@ -1,0 +1,19 @@
+[
+  "commitMessageStyle",
+  "textGenerationProvider",
+  "textGenerationModel",
+  "textGenerationReasoningEffort",
+  "worktreeBranchPrefix",
+  "claudeAutoCompactStandardPercent",
+  "claudeAutoCompactExtendedPercent",
+  "codexAutoCompactStandardPercent",
+  "codexAutoCompactExtendedPercent",
+  "claudeThinking",
+  "claudeOutputStyle",
+  "claudeTodoRemindersDisabled",
+  "agentGuideEnabled",
+  "claudeOwnMemoryOff",
+  "codexOwnMemoryOff",
+  "accountAutoSwitchStrategy",
+  "accountAutoSwitchThreshold"
+]

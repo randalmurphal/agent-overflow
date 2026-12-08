@@ -9,8 +9,16 @@
 // its hello, and every surface that offers to send work there says so first,
 // rather than letting a turn discover it by failing.
 
+import { SvelteMap } from 'svelte/reactivity';
 import { getTransportHelloFor } from '../stores/transportStatus.svelte';
 import type { BackendKey } from '../transport/backendKey';
+import { createStore } from './store.svelte';
+
+const store = createStore();
+// A headless computer that found its browser on Refresh installed tools,
+// after this connection's hello said it had none, by the server launch the
+// refresh answered for. A restart sends a new hello and clears the claim.
+const foundAfterHello = store.collection(new SvelteMap<BackendKey, string>());
 
 /** Mirrors `internal/browser/types.go#ServerName`. */
 export const BROWSER_TOOLS_SERVER = 'ao-browser-tools';
@@ -26,5 +34,14 @@ export const BROWSER_CAPABILITY = 'browser';
  * attempted against a backend that may not serve it.
  */
 export function backendHasBrowser(key: BackendKey): boolean {
-  return getTransportHelloFor(key)?.capabilities.includes(BROWSER_CAPABILITY) ?? false;
+  const hello = getTransportHelloFor(key);
+  if (!hello) return false;
+  return hello.capabilities.includes(BROWSER_CAPABILITY)
+    || (!!hello.launchId && foundAfterHello.get(key) === hello.launchId);
+}
+
+/** Records that `key`'s current launch found its browser after its hello. */
+export function noteBrowserFound(key: BackendKey): void {
+  const launchId = getTransportHelloFor(key)?.launchId;
+  if (launchId) foundAfterHello.set(key, launchId);
 }

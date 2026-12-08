@@ -41,6 +41,7 @@ type longStep struct {
 var longSteps = []longStep{
 	{"internal/git", "runsHooks:", hooked},
 	{"internal/git", "ForgeAttachmentTimeout", gitops.ForgeAttachmentTimeout},
+	{"internal/git", "CloneTimeout", gitops.CloneTimeout},
 	{"internal/dictation", "ErrTranscribeBudget", dictation.TranscribeBudget},
 	{"internal/providerupdate", "CheckTimeout", providerupdate.CheckTimeout},
 	{"internal/providerupdate", "NotesTimeout", providerupdate.NotesTimeout},

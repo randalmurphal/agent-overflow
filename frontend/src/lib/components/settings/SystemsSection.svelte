@@ -28,6 +28,16 @@
   import DeviceNameField from './DeviceNameField.svelte';
   import { ownDeviceConnectionsWaiting } from '../../stores/ownDevices.svelte';
   import SSHConnectModal from './SSHConnectModal.svelte';
+  import ComputerSetupModal from './ComputerSetupModal.svelte';
+  import {
+    canSetUpComputer,
+    computerSetupOffer,
+    computerSetupTarget,
+    dismissComputerSetupOffer,
+    offerComputerSetup,
+    openComputerSetup,
+    setupComputerName,
+  } from '../../stores/computerSetup.svelte';
   import { HOME_BACKEND } from '../../transport/backendKey';
   import { backendDisplayName } from '../../stores/attachedBackends.svelte';
   import { onMount } from 'svelte';
@@ -113,6 +123,8 @@
   let armedAbandon: string | null = $state(null);
   let biometricOffer: { backendId: string; name: string } | null = $state(null);
   let biometricEnrolling = $state(false);
+  let setupOffer = $derived(computerSetupOffer());
+  let setupTarget = $derived(computerSetupTarget());
 
   onMount(() => {
     if (hostList) void loadSystems().catch((err) => addErrorToast(errString(err), err));
@@ -151,6 +163,7 @@
                 : `${attached.name} was not confirmed in time. Ask for a new pairing link.`,
             );
             if (outcome === 'attached') {
+              offerComputerSetup(attached.id);
               try {
                 const snap = await syncBiometricStepUpStatus(attached.id);
                 if (
@@ -323,6 +336,23 @@
       </div>
     </div>
   {/if}
+  {#if setupOffer !== null && canSetUpComputer(setupOffer)}
+    <div
+      data-testid="computer-setup-offer"
+      class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-field)] border border-accent/30 bg-accent/5 px-3 py-2.5"
+    >
+      <div class="min-w-0 flex-1">
+        <p class="text-xs font-medium text-fg">Set up {setupComputerName(setupOffer)}?</p>
+        <p class="mt-0.5 text-[0.6875rem] text-fg-muted">
+          Copy preferences, clone projects and sign in to providers there. Each step is optional.
+        </p>
+      </div>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <Button variant="primary" size="xs" onclick={() => { if (setupOffer !== null) openComputerSetup(setupOffer); }}>Set up</Button>
+        <Button variant="ghost" size="xs" onclick={dismissComputerSetupOffer}>Not now</Button>
+      </div>
+    </div>
+  {/if}
   {#if nativeShell && ownDeviceConnectionsWaiting().length}
     <p class="mb-4 text-xs text-fg-muted" role="status">Waiting to connect your devices: {ownDeviceConnectionsWaiting().join(', ')}. Retrying automatically.</p>
   {/if}
@@ -481,3 +511,4 @@ agent-overflow pair --lan</code></pre>
 </section>
 
 {#if sshOpen}<SSHConnectModal onClose={() => { sshOpen = false; }} />{/if}
+{#if setupTarget !== null}{#key setupTarget}<ComputerSetupModal destination={setupTarget} />{/key}{/if}

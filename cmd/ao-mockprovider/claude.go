@@ -174,6 +174,10 @@ type claudeAdapter struct {
 	// mcpServers is the `--mcp-config` payload, kept for mcpCall steps.
 	// Read-only after construction.
 	mcpServers map[string]json.RawMessage
+	// pushedMu guards pushed: the servers mcp_set_servers pushed, which
+	// win over a spawn entry of the same name, as the CLI's do.
+	pushedMu sync.Mutex
+	pushed   map[string]json.RawMessage
 	// sessionMirror is `--session-mirror`: each turn-opening prompt's
 	// transcript entry is mirrored on stdout. Read-only after construction.
 	sessionMirror bool
@@ -301,11 +305,46 @@ func claudeMCPServerSpecs(raw string) map[string]json.RawMessage {
 // mcpTarget resolves a configured server. Claude's configuration is
 // entirely argv, so it is known from process start.
 func (a *claudeAdapter) mcpTarget(name string) (mcpTarget, bool) {
-	spec, ok := a.mcpServers[name]
+	a.pushedMu.Lock()
+	spec, ok := a.pushed[name]
+	a.pushedMu.Unlock()
+	if !ok {
+		spec, ok = a.mcpServers[name]
+	}
 	if !ok {
 		return mcpTarget{}, false
 	}
 	return mcpTargetFromSpec(spec)
+}
+
+// setMCPServers applies an mcp_set_servers request the way the CLI does
+// (claude-wire.md, mcp_set_servers): the pushed set is reconciled against
+// the previous push, and spawn servers not named stay. It answers the
+// CLI's {added, removed, errors} body.
+func (a *claudeAdapter) setMCPServers(request json.RawMessage) (string, error) {
+	var body struct {
+		Servers map[string]json.RawMessage `json:"servers"`
+	}
+	if err := json.Unmarshal(request, &body); err != nil || body.Servers == nil {
+		return "", fmt.Errorf("mcp_set_servers: servers must be an object of config objects")
+	}
+	a.pushedMu.Lock()
+	defer a.pushedMu.Unlock()
+	added, removed := []string{}, []string{}
+	for name, spec := range body.Servers {
+		if previous, ok := a.pushed[name]; !ok || !bytes.Equal(previous, spec) {
+			added = append(added, name)
+		}
+	}
+	for name := range a.pushed {
+		if _, ok := body.Servers[name]; !ok {
+			removed = append(removed, name)
+		}
+	}
+	slices.Sort(added)
+	slices.Sort(removed)
+	a.pushed = body.Servers
+	return mustJSON(map[string]any{"added": added, "removed": removed, "errors": map[string]string{}}), nil
 }
 
 // writeMcpToolUse emits the assistant envelope carrying the MCP tool_use
@@ -406,6 +445,18 @@ func (a *claudeAdapter) handleLine(line []byte) {
 			for _, frame := range a.tasks.killForInterrupt(time.Now()) {
 				a.w.writeLine(frame, 0, 0)
 			}
+		case "mcp_set_servers":
+			if missing := missingControlRequestKeys(env.Request, claudeControlRequestKeys[subtype]); missing != "" {
+				writeClaudeControlAck(a.w, env.RequestID, subtype, env.Request)
+				return
+			}
+			payload, err := a.setMCPServers(env.Request)
+			if err != nil {
+				writeClaudeControlError(a.w, env.RequestID, err.Error())
+				return
+			}
+			writeClaudeControlSuccess(a.w, env.RequestID, payload)
+			return
 		case "get_context_usage":
 			// The breakdown counts the conversation's user messages, which a
 			// workflow resume reads to tell a loaded conversation from an
@@ -983,6 +1034,7 @@ var claudeControlRequestKeys = map[string][]string{
 	"mcp_authenticate":        {"serverName"},
 	"mcp_toggle":              {"serverName", "enabled"},
 	"mcp_reconnect":           {"serverName"},
+	"mcp_set_servers":         {"servers"},
 	"mcp_oauth_callback_url":  {"serverName", "callbackUrl"},
 	"set_model":               {"model"},
 	"set_permission_mode":     {"mode"},

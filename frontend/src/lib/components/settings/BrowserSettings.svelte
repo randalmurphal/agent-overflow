@@ -1,18 +1,45 @@
 <script lang="ts">
   import { ClearBrowserSiteData } from '../../stores/bindings';
   import { HOST_TIER_REASON, settingsComputer } from './settingsComputer';
-  const { getSettings, updateSetting, call, hostTierWritable } = settingsComputer();
+  const { backend, getSettings, updateSetting, call, hostTierWritable, scopeGrant } = settingsComputer();
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import { DANGER_BUTTON_CLASS, INPUT_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
+  import Button from '../primitives/Button.svelte';
+  import { backendHasBrowser } from '../../utils/browserTools';
+  import { refreshSetupTools } from '../../stores/computerSetup.svelte';
+  import { settingsComputerName } from '../../stores/settings.svelte';
+  import { errString } from '../../utils/errors';
+  import { refreshedToolsText } from './setupText';
 
   let settings = $derived(getSettings());
   // Every browser key is host tier: each grants a provider session an
   // authority over THIS machine (internal/settings/tier.go).
   let hostWritable = $derived(hostTierWritable());
   let hostReason = $derived(hostWritable ? undefined : HOST_TIER_REASON);
+  // A headless computer whose boot found no Chromium looks again on a
+  // refresh, after Chromium is installed there.
+  let noBrowser = $derived(!backendHasBrowser(backend) && scopeGrant('access:admin') === 'granted');
+  let refreshing = $state(false);
+  let refreshOutcome = $state('');
+  let refreshError = $state('');
+  let browserFound = $state(false);
+  async function refreshTools(): Promise<void> {
+    refreshing = true;
+    refreshOutcome = '';
+    refreshError = '';
+    try {
+      const result = await refreshSetupTools(backend);
+      browserFound = result.browserAvailable;
+      refreshOutcome = refreshedToolsText(result, settingsComputerName(backend) || 'This computer');
+    } catch (err) {
+      refreshError = errString(err);
+    } finally {
+      refreshing = false;
+    }
+  }
   let clearArmed = $state(false);
   let clearing = $state(false);
 
@@ -37,6 +64,18 @@
 
 <div class="settings-sections" data-testid="settings-browser">
   <section>
+    {#if noBrowser || refreshOutcome || refreshError}
+      <div class="mb-3 flex flex-wrap items-center gap-2 text-xs text-fg-muted" data-testid="settings-browser-refresh-tools">
+        {#if !browserFound}
+          <span>{settingsComputerName(backend) || 'This computer'} has no browser for agents yet. Installed Chromium there?</span>
+          <Button variant="secondary" size="xs" disabled={refreshing} onclick={() => void refreshTools()}>
+            {refreshing ? 'Refreshing…' : 'Refresh installed tools'}
+          </Button>
+        {/if}
+        {#if refreshOutcome}<span class="text-fg" role="status">{refreshOutcome}</span>{/if}
+        {#if refreshError}<span class="text-error" role="alert">{refreshError}</span>{/if}
+      </div>
+    {/if}
     <div class="flex flex-col gap-1">
       <SettingsField id="browser.enabled" label="Built-in browser tools" hint="Give agents a browser in a companion pane.">
         <ToggleSwitch checked={settings.browserEnabled} disabled={!hostWritable} title={hostReason} ariaLabel="Toggle Built-in Browser Tools" onToggle={(value) => updateSetting('browserEnabled', value)} />
