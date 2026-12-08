@@ -1356,9 +1356,10 @@ export class Settings {
     "notifyWorkflowAttention": boolean;
 
     /**
-     * NotifyAppUpdate covers notify.KindAppUpdate: the WSL launcher's
-     * "update didn't apply" notice and an unfinished deferred store
-     * migration. Same reasoning as NotifyWorkflowAttention.
+     * NotifyAppUpdate covers notify.KindAppUpdate: a desktop or WSL update
+     * that didn't apply, a supervised computer's update outcome, and an
+     * unfinished deferred store migration. Same reasoning as
+     * NotifyWorkflowAttention.
      */
     "notifyAppUpdate": boolean;
 

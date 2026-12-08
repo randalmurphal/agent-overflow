@@ -85,6 +85,7 @@ var remoteOwnerLocalMethods = map[string]string{
 	"CancelThreadRemoteCommand":       "settles work already started",
 	"GetServiceUpdateStatus":          "reads status",
 	"ListServiceReleases":             "reads releases",
+	"CheckServiceUpdate":              "reads releases",
 	"CancelServiceUpdate":             "settles work already started",
 	"GetSSHConnection":                "reads a setup that can no longer start",
 	"CancelSSHConnection":             "withdraws access",

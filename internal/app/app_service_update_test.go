@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -379,7 +380,9 @@ func newServiceUpdateFeed(t *testing.T, opts serviceUpdateOptions) *httptest.Ser
 				"browser_download_url": srv.URL + "/dl/sums/" + tag,
 			})
 		}
-		return map[string]any{"tag_name": tag, "name": "Release " + tag, "assets": assets}
+		return map[string]any{
+			"tag_name": tag, "name": "Release " + tag, "body": "What changed in " + tag, "assets": assets,
+		}
 	}
 
 	publishedTags := func() ([]string, bool) {
@@ -855,6 +858,13 @@ func TestTheReleaseListAndThePassiveCheckReportWhatIsPublished(t *testing.T) {
 	if !releases[2].IsCurrent {
 		t.Errorf("v1.4.0 is the running version and is not marked current: %+v", releases[2])
 	}
+	// The picker's listing carries each release's notes, read when a person
+	// opens it.
+	for _, release := range releases {
+		if release.Notes != "What changed in "+release.Tag {
+			t.Errorf("%s carries notes %q, want the feed's description", release.Tag, release.Notes)
+		}
+	}
 
 	// ConfigureServiceUpdates started the passive check on its own goroutine,
 	// so wait for the boot check's answer rather than assuming it landed.
@@ -1261,6 +1271,112 @@ func TestServiceUpdateStatusWireNames(t *testing.T) {
 	if _, ok := decoded["error"]; ok {
 		t.Errorf("an empty Error rode the wire: %s", encoded)
 	}
+	// Release notes are read on demand through ListServiceReleases. The
+	// status is retained per machine and pushed on every phase change, so
+	// it names the offered release by tag and version alone.
+	for field := range reflect.TypeFor[ServiceUpdateStatus]().Fields() {
+		if strings.Contains(strings.ToLower(field.Name), "notes") {
+			t.Errorf("ServiceUpdateStatus carries %s; notes belong to the release listing", field.Name)
+		}
+	}
+}
+
+// A person's Check for updates runs the release check now: the answer is
+// returned and published at once, a repeat that finds nothing new publishes
+// nothing, and the passive loop is not needed for any of it.
+func TestCheckServiceUpdateRefreshesTheOfferNow(t *testing.T) {
+	t.Parallel()
+	rig, feed := newServiceUpdateCheckRig(t, "v1.5.0")
+	rig.check()
+	rig.requireLatest("1.5.0", "v1.5.0")
+	rig.requireFrames(1)
+
+	feed.set(false, "v1.6.0", "v1.5.0")
+	status, err := rig.app.CheckServiceUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("CheckServiceUpdate: %v", err)
+	}
+	if status.LatestVersion != "1.6.0" || status.LatestTag != "v1.6.0" || !status.Available {
+		t.Fatalf("CheckServiceUpdate answered %+v, want the new release offered", status)
+	}
+	rig.requireLatest("1.6.0", "v1.6.0")
+	rig.requireFrames(2)
+
+	if _, err := rig.app.CheckServiceUpdate(context.Background()); err != nil {
+		t.Fatalf("second CheckServiceUpdate: %v", err)
+	}
+	rig.requireFrames(2)
+}
+
+// A check during an update flow updates the offer and leaves the flow alone:
+// its phase, target, progress and fence are the flow's.
+func TestCheckServiceUpdateLeavesAnUpdateInFlightAlone(t *testing.T) {
+	t.Parallel()
+	rig, feed := newServiceUpdateCheckRig(t, "v1.5.0")
+	rig.check()
+
+	rig.app.serviceUpdate.mu.Lock()
+	rig.app.serviceUpdate.busy = true
+	rig.app.serviceUpdate.status.Phase = serviceUpdatePhaseDownloading
+	rig.app.serviceUpdate.status.TargetTag = "v1.5.0"
+	rig.app.serviceUpdate.status.Written, rig.app.serviceUpdate.status.Total = 10, 20
+	rig.app.serviceUpdate.mu.Unlock()
+
+	feed.set(false, "v1.6.0", "v1.5.0")
+	status, err := rig.app.CheckServiceUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("CheckServiceUpdate: %v", err)
+	}
+	if status.Phase != serviceUpdatePhaseDownloading || status.TargetTag != "v1.5.0" ||
+		status.Written != 10 || status.Total != 20 || status.LatestVersion != "1.6.0" {
+		t.Fatalf("the check disturbed the flow: %+v", status)
+	}
+	rig.app.serviceUpdate.mu.Lock()
+	busy := rig.app.serviceUpdate.busy
+	rig.app.serviceUpdate.mu.Unlock()
+	if !busy {
+		t.Fatal("the check released the flow's fence")
+	}
+	if err := rig.app.RequestServiceUpdate(context.Background(), "v1.6.0"); !errors.Is(err, ErrServiceUpdateBusy) {
+		t.Fatalf("RequestServiceUpdate during the flow = %v, want ErrServiceUpdateBusy", err)
+	}
+}
+
+// A check that cannot reach the feed fails the call, so the person who asked
+// reads why, and keeps the offer it had.
+func TestAFailedManualCheckAnswersWhyAndKeepsTheOffer(t *testing.T) {
+	t.Parallel()
+	rig, feed := newServiceUpdateCheckRig(t, "v1.5.0")
+	rig.check()
+
+	feed.set(true)
+	_, err := rig.app.CheckServiceUpdate(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "checking for a newer release") {
+		t.Fatalf("CheckServiceUpdate = %v, want the failed check named", err)
+	}
+	rig.requireLatest("1.5.0", "v1.5.0")
+	rig.requireFrames(1)
+}
+
+// A host that cannot fetch releases, or is shutting down, refuses the check.
+func TestCheckServiceUpdateRefusesWhereNoCheckCanRun(t *testing.T) {
+	t.Parallel()
+	unconfigured := &App{version: serviceUpdateRunningVer}
+	if _, err := unconfigured.CheckServiceUpdate(context.Background()); !errors.Is(err, ErrServiceUpdateUnavailable) {
+		t.Errorf("an unconfigured host = %v, want ErrServiceUpdateUnavailable", err)
+	}
+
+	rig := newServiceUpdateRig(t, serviceUpdateOptions{supervised: true})
+	rig.configureWithoutSource()
+	if _, err := rig.app.CheckServiceUpdate(context.Background()); !errors.Is(err, ErrServiceUpdateUnavailable) {
+		t.Errorf("a host with no release source = %v, want ErrServiceUpdateUnavailable", err)
+	}
+
+	shutting, _ := newServiceUpdateCheckRig(t, "v1.5.0")
+	shutting.app.shuttingDown.Store(true)
+	if _, err := shutting.app.CheckServiceUpdate(context.Background()); !errors.Is(err, ErrShuttingDown) {
+		t.Errorf("a host shutting down = %v, want ErrShuttingDown", err)
+	}
 }
 
 // The gate's answer for this surface, stated where the surface is. It is the
@@ -1270,7 +1386,7 @@ func TestServiceUpdateStatusWireNames(t *testing.T) {
 func TestTheUpdateSurfaceIsReachableByAPairedAdmin(t *testing.T) {
 	t.Parallel()
 	admin := []string{string(transport.ScopeAccessAdmin)}
-	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases"} {
+	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases", "CheckServiceUpdate"} {
 		if refusal := transport.AuthorizeSessionMethod(admin, method, transport.CallerProof{}); refusal != nil {
 			t.Errorf("an access:admin session is refused %s: %+v", method, refusal)
 		}
@@ -1292,7 +1408,7 @@ func TestTheUpdateSurfaceIsReachableByAPairedAdmin(t *testing.T) {
 		t.Errorf("a proved step-up is still refused: %+v", refusal)
 	}
 	// A session with no grants gets neither.
-	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases", "RequestServiceUpdate"} {
+	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases", "CheckServiceUpdate", "RequestServiceUpdate"} {
 		if transport.AuthorizeSessionMethod(nil, method, transport.CallerProof{StepUp: true}) == nil {
 			t.Errorf("%s answered a session granted nothing", method)
 		}

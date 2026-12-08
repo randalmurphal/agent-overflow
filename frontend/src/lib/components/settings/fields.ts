@@ -1067,7 +1067,7 @@ const STATIC_FIELDS = [
     section: 'notifications',
     heading: 'Notifications',
     label: 'App update notices',
-    hint: 'When an update did not apply, or database maintenance could not finish and will retry.',
+    hint: 'When a computer’s update finished or did not apply, or database maintenance could not finish and will retry.',
     keywords: ['update', 'upgrade', 'restart', 'version', 'database', 'maintenance', 'repair'],
     conditional: true,
   },

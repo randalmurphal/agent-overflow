@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"agent-overflow/internal/notify"
 )
 
 // errNoSupervisor is the answer for an install whose backend nobody
@@ -305,6 +307,12 @@ func WaitForActivation(a *App, ctx context.Context) error {
 // finished and how. It is published here rather than at the transport because
 // the gate and the announcement are one moment: a backend that said "committed"
 // and had not yet resumed acting would be lying about what it is.
+//
+// The same moment raises the outcome's notification, on this computer's
+// notifying screens and its paired phones, because the person who asked is
+// rarely watching a restart that can take minutes. The supervisor hands a
+// settled outcome to one boot only (supervise.State.Select, MarkReported),
+// so this announces each update once, and a later restart announces nothing.
 func ActivateUnattendedWork(a *App, outcome ServiceUpdateOutcome) {
 	a.activation.Open()
 	if outcome.UpdateID == "" && outcome.Outcome == "" {
@@ -312,6 +320,9 @@ func ActivateUnattendedWork(a *App, outcome ServiceUpdateOutcome) {
 	}
 	a.recordServiceUpdateOutcome(outcome)
 	a.emit(serviceUpdateOutcomeChannel.With(outcome))
+	a.queueNotification(func() (notify.Notification, bool) {
+		return serviceUpdateOutcomeNotification(outcome, a.backendDisplayName())
+	})
 }
 
 // ServiceUpdateOutcome is what a boot says about the update that produced it.

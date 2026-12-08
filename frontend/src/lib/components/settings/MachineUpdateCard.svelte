@@ -3,14 +3,19 @@
   // waiting, the flow while it runs, and how the last one ended. Every
   // state-changing action is a button press; the backend owns the flow and
   // this card mirrors its status frames (`stores/serviceUpdate.svelte.ts`).
+  // The header holds one action at a time: Update when a newer release is
+  // offered, Check for updates otherwise. Release notes load when opened.
   import SettingsCallout from './SettingsCallout.svelte';
   import VersionPicker from './VersionPicker.svelte';
+  import ReleaseNotes from './ReleaseNotes.svelte';
   import Button from '../primitives/Button.svelte';
-  import { PRIMARY_BUTTON_CLASS } from './styles';
+  import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
   import {
     canInstallSelectedRelease,
+    checkServiceUpdate,
     isServiceUpdateInFlight,
+    loadServiceReleaseNotes,
     loadServiceReleases,
     machineUpdate,
     requestServiceUpdate,
@@ -78,7 +83,8 @@
   // is what the update was aiming at and `version` is what came back, and
   // naming only the second told the person their old version was the one
   // that failed. `target` is absent on a backend older than this bundle, and
-  // there the running version is the closest true answer.
+  // there the running version is the closest true answer. `failed` is an
+  // update that never reached a trial, so nothing was rolled back.
   const outcomeCopy = $derived.by(() => {
     const o = m.outcome;
     if (o === null) return null;
@@ -87,13 +93,19 @@
     }
     const reason = o.reason ? ` ${o.reason}` : '';
     const target = o.target || o.version;
+    const verdict = o.outcome === 'failed' ? 'didn’t apply' : 'was rolled back';
     return {
       tone: 'warn' as const,
-      text: `The update to version ${target} was rolled back. Running ${o.version}.${reason}`,
+      text: `The update to version ${target} ${verdict}. Running ${o.version}.${reason}`,
     };
   });
 
   const canInstall = $derived(canInstallSelectedRelease(key));
+
+  const offerShown = $derived(latestVersion !== '' && !inFlight && !unavailable);
+  const offeredNotes = $derived(
+    m.releases.find((release) => release.tag === latestTag)?.notes?.trim() ?? '',
+  );
 
   function formatMB(bytes: number): string {
     return (bytes / (1024 * 1024)).toFixed(1);
@@ -112,15 +124,40 @@
         {currentVersion ? `Running ${currentVersion}` : 'Version unknown'}
       </span>
     </div>
-    {#if latestVersion && !inFlight && !unavailable}
+    {#if offerShown}
       <button
         class={PRIMARY_BUTTON_CLASS}
         onclick={() => void requestServiceUpdate(key, latestTag)}
       >
         Update to {latestVersion}
       </button>
+    {:else if !unavailable && !m.checkUnavailable}
+      <button
+        class={SECONDARY_BUTTON_CLASS}
+        disabled={m.checking || inFlight}
+        onclick={() => void checkServiceUpdate(key)}
+      >
+        {m.checking ? 'Checking…' : 'Check for updates'}
+      </button>
     {/if}
   </div>
+
+  {#if offerShown}
+    <ReleaseNotes
+      label={`Release notes for ${latestVersion}`}
+      notes={offeredNotes}
+      onOpen={() => loadServiceReleaseNotes(key, latestTag)}
+      testId="machine-update-notes"
+    >
+      {#if m.releasesLoading}
+        <p>Loading release notes…</p>
+      {:else if m.releasesError}
+        <SettingsCallout tone="error">{m.releasesError}</SettingsCallout>
+      {:else if m.releasesLoaded}
+        <p>No release notes were published for this version.</p>
+      {/if}
+    </ReleaseNotes>
+  {/if}
 
   {#if m.loadError}
     <SettingsCallout tone="error">{m.loadError}</SettingsCallout>
@@ -129,6 +166,16 @@
   {#if unavailable}
     <p class="text-[0.75rem] text-fg-muted">{unavailable}</p>
   {:else}
+    {#if m.checkError}
+      <SettingsCallout tone="error">Couldn’t check for updates. {m.checkError}</SettingsCallout>
+    {/if}
+
+    {#if m.checkUnavailable}
+      <p class="text-[0.75rem] text-fg-muted">
+        This computer’s version checks for updates on its own, at startup and every hour.
+      </p>
+    {/if}
+
     {#if m.requestError}
       <SettingsCallout tone="error">{m.requestError}</SettingsCallout>
     {/if}
@@ -165,7 +212,9 @@
       {/if}
     {:else}
       {#if !latestVersion && phase !== 'error' && phase !== 'canceled'}
-        <p class="text-[0.75rem] text-fg-muted">Up to date.</p>
+        <p class="text-[0.75rem] text-fg-muted">
+          {m.checkedUpToDate ? 'Up to date. Checked just now.' : 'Up to date.'}
+        </p>
       {/if}
 
       <!-- Hidden during a flow so a second, conflicting install can't be

@@ -9,6 +9,7 @@
   // one per attached machine. The list, the pick and the install go to
   // whichever store the host wired; the disclosure and the copy are shared.
   import SettingsCallout from './SettingsCallout.svelte';
+  import ReleaseNotes from './ReleaseNotes.svelte';
   import { PRIMARY_BUTTON_CLASS, SELECT_CLASS } from './styles';
   import type { ReleaseSummary } from '../../stores/bindings';
 
@@ -38,6 +39,7 @@
   }: Props = $props();
 
   const selected = $derived(versions.find((v) => v.tag === selectedTag));
+  const selectedNotes = $derived(selected?.notes?.trim() ?? '');
 
   function onToggle(e: Event & { currentTarget: EventTarget & HTMLDetailsElement }): void {
     // Lazy-load the first time the disclosure opens; cached for later opens.
@@ -102,6 +104,14 @@
         </SettingsCallout>
       {:else if selected?.isCurrent}
         <p class="text-[0.71875rem] text-fg-muted">This is the version currently installed.</p>
+      {/if}
+
+      {#if selected && selectedNotes}
+        <ReleaseNotes
+          label={`Release notes for ${selected.tag}`}
+          notes={selectedNotes}
+          testId="version-picker-notes"
+        />
       {/if}
     {/if}
   </div>

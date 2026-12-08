@@ -610,9 +610,10 @@ type Settings struct {
 	// "predates the mapping" carve-out any more, because a kind nobody can
 	// silence individually is one the master switch is the only answer to.
 	NotifyWorkflowAttention bool `json:"notifyWorkflowAttention"`
-	// NotifyAppUpdate covers notify.KindAppUpdate: the WSL launcher's
-	// "update didn't apply" notice and an unfinished deferred store
-	// migration. Same reasoning as NotifyWorkflowAttention.
+	// NotifyAppUpdate covers notify.KindAppUpdate: a desktop or WSL update
+	// that didn't apply, a supervised computer's update outcome, and an
+	// unfinished deferred store migration. Same reasoning as
+	// NotifyWorkflowAttention.
 	NotifyAppUpdate bool `json:"notifyAppUpdate"`
 	// NotifyThreadAttention covers notify.KindThreadAttention: a turn that
 	// ended with its agent's attention flag up, a decision, a review or a

@@ -1437,6 +1437,7 @@ import {
   type AgentProfileCheck,
   type AgentRosterSeeds as AgentRosterSeedsAnswer,
   type NativeMemoryStatus,
+  type ServiceUpdateStatus as ServiceUpdateStatusRow,
   type StandingAgentWakes as StandingAgentWakesRow,
   type ThreadAgentRowRead as ThreadAgentRowReadRow,
   type ThreadRecurringJob as ThreadRecurringJobRow,
@@ -1452,6 +1453,7 @@ import {
   TrackerDashboards as TrackerDashboardsRaw,
   SearchTicketWork as SearchTicketWorkRaw,
   RecordActivity as RecordActivityRaw,
+  CheckServiceUpdate as CheckServiceUpdateRaw,
 } from '../../../bindings/agent-overflow/app.js';
 import type { TrackerConnection as TrackerConnectionRow, TicketWork as TicketWorkAnswer, TrackerDashboardsView } from '../../../bindings/agent-overflow/internal/app/models.js';
 import type { BoardChoice as TrackerBoardChoiceRow } from '../../../bindings/agent-overflow/internal/trackerapp/models.js';
@@ -1588,6 +1590,14 @@ export function CheckAgentProfiles(profiles: AgentProfile[]): Promise<AgentProfi
 /** Null when the computer cannot say whether the providers' own memory is on. */
 export function GetNativeMemoryStatus(): Promise<NativeMemoryStatus | null> {
   return orOlder(() => GetNativeMemoryStatusRaw(), () => null);
+}
+
+/**
+ * Null on a computer that predates the manual check. It still checks on
+ * its own, at boot and hourly, and its status carries that answer.
+ */
+export function CheckServiceUpdate(): Promise<ServiceUpdateStatusRow | null> {
+  return orOlder(() => CheckServiceUpdateRaw(), () => null);
 }
 
 export function ListThreadWakes(threadId: string): Promise<ThreadWakesClass> {

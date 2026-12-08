@@ -75,6 +75,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3008083046: 'home', // CheckAgentProfiles
 	2347956003: 'home', // CheckForUpdate
 	987486764: 'selected', // CheckProviderUpdates
+	639991547: 'selected', // CheckServiceUpdate
 	2932719708: 'thread', // CheckThreadImportUpdates
 	544013229: 'home', // ClearBrowserSiteData
 	1055713894: 'home', // ClearPushSenderCredential

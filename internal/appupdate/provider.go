@@ -130,6 +130,11 @@ type ReleaseSummary struct {
 	IsLatest    bool   `json:"isLatest"`  // newest stable (matches /releases/latest)
 	IsCurrent   bool   `json:"isCurrent"` // same version as the running build
 	IsOlder     bool   `json:"isOlder"`   // older than the running build (a downgrade)
+	// Notes is the release's own description, as the feed publishes it.
+	// Only the picker's listing carries it, which a person opens on demand;
+	// a status that is retained and pushed names a release by tag and
+	// version alone. Bounded by the listing's read cap (maxReleaseListBytes).
+	Notes string `json:"notes,omitempty"`
 }
 
 // targetableProvider is an updater.Provider that resolves either the latest
@@ -312,6 +317,7 @@ func (p *targetableProvider) listReleases(ctx context.Context) ([]ReleaseSummary
 			Version:    trimVPrefix(r.TagName),
 			Name:       r.Name,
 			Prerelease: r.Prerelease,
+			Notes:      r.Body,
 		}
 		if !r.PublishedAt.IsZero() {
 			s.PublishedAt = r.PublishedAt.Format(time.RFC3339)

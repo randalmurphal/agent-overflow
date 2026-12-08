@@ -92,3 +92,8 @@ export const GHOST_BUTTON_CLASS = `whitespace-nowrap text-fg-muted hover:text-fg
  * however long it is.
  */
 export const GHOST_OPTION_CLASS = `${GHOST_BUTTON_BASE} w-full text-left text-fg wrap-anywhere`;
+
+/** The clickable line of a disclosure inside a card (release notes): body
+ * hint color, with the compact tap height a finger needs. */
+export const DISCLOSURE_SUMMARY_CLASS =
+  'cursor-pointer py-0.5 compact:py-2 compact:select-none text-fg-subtle hover:text-fg';
