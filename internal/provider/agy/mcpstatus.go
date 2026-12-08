@@ -2,10 +2,7 @@ package agy
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -79,12 +76,7 @@ func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]m
 	stderr := procutil.NewTailBuffer(mcpStatusOutputLimit)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	runErr := cmd.Run()
-	// A process the CLI left running when it exited is stopped the same way.
-	if err := procutil.StopConfiguredGroup(cmd, mcpStatusStopGrace); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		log.Printf("agy mcp list: stop leftover processes: %v", err)
-	}
-	if err := runErr; err != nil {
+	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = strings.TrimSpace(stdout.String())
@@ -93,6 +85,11 @@ func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]m
 			return nil, fmt.Errorf("agy mcp list: %s", msg)
 		}
 		return nil, fmt.Errorf("agy mcp list: %w", err)
+	}
+	// A listing cut to its tail has lost the servers at its start; it is an
+	// error, never a shorter list.
+	if stdout.Truncated() {
+		return nil, fmt.Errorf("agy mcp list: output exceeds %d bytes", mcpStatusOutputLimit)
 	}
 	return ParseMCPListOutput(stdout.String(), time.Now()), nil
 }

@@ -43,22 +43,20 @@ sleep 30
 	})
 }
 
-// A probe whose output exceeds the limit keeps a bounded tail.
-func TestMCPStatusFetcher_Fetch_BoundsOutput(t *testing.T) {
+// A listing past the output limit is an error: the kept tail has lost the
+// servers listed before it.
+func TestMCPStatusFetcher_Fetch_OutputPastTheLimitIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	binPath := filepath.Join(dir, "claude")
 	mockexec.Write(t, binPath, `#!/usr/bin/env bash
+echo "github: ./gh - ✓ Connected"
 head -c 1048576 /dev/zero | tr '\0' 'x'
 echo
-echo "github: ./gh - ✓ Connected"
 `)
 	f := &MCPStatusFetcher{Binary: binPath, Timeout: 5 * time.Second}
 	results, err := f.Fetch(context.Background(), mcpstatus.ProviderClaude)
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	if len(results) != 1 || results[0].Name != "github" {
-		t.Fatalf("results = %+v, want the server in the kept tail", results)
+	if err == nil || !strings.Contains(err.Error(), "output exceeds") {
+		t.Fatalf("Fetch = %+v, %v, want an error for output past the limit", results, err)
 	}
 }
 

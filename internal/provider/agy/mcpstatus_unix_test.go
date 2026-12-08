@@ -47,22 +47,19 @@ sleep 30
 	})
 }
 
-// Output past the limit keeps its tail, so a long listing still yields the
-// rows at its end without unbounded memory.
-func TestMCPStatusFetcherBoundsOutput(t *testing.T) {
+// A listing past the output limit is an error: the kept tail has lost the
+// servers listed before it.
+func TestMCPStatusFetcherOutputPastTheLimitIsAnError(t *testing.T) {
 	inheritOtherAgyStore(t)
 	dir := t.TempDir()
 	binary := mockexec.Write(t, filepath.Join(dir, "mock-agy"), `#!/bin/bash
+echo 'demo  http  enabled  https://example.com/mcp'
 head -c 1048576 /dev/zero | tr '\0' 'x'
 echo
-echo 'demo  http  enabled  https://example.com/mcp'
 `)
 	fetcher := &MCPStatusFetcher{Binary: binary, Home: canonicalHomeSource, Timeout: 5 * time.Second}
 	got, err := fetcher.Fetch(context.Background(), "")
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	if len(got) != 1 || got[0].Name != "demo" {
-		t.Fatalf("Fetch = %+v, want the demo row from the kept tail", got)
+	if err == nil || !strings.Contains(err.Error(), "output exceeds") {
+		t.Fatalf("Fetch = %+v, %v, want an error for output past the limit", got, err)
 	}
 }

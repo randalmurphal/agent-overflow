@@ -2,10 +2,7 @@ package claude
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -89,18 +86,18 @@ func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]m
 	stderr := procutil.NewTailBuffer(mcpStatusOutputLimit)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	runErr := cmd.Run()
-	// A server the CLI left running when it exited is stopped the same way.
-	if err := procutil.StopConfiguredGroup(cmd, grace); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		log.Printf("claude mcp list: stop leftover servers: %v", err)
-	}
-	if runErr != nil {
+	if err := cmd.Run(); err != nil {
 		// Even on non-zero exit, stdout might still carry parseable
 		// lines — `mcp list` returns 0 in practice, but treat any
 		// captured output as authoritative if present.
 		if stdout.String() == "" {
-			return nil, fmt.Errorf("claude mcp list: %w (stderr: %s)", runErr, provider.SanitizeChildStderr(stderr.String()))
+			return nil, fmt.Errorf("claude mcp list: %w (stderr: %s)", err, provider.SanitizeChildStderr(stderr.String()))
 		}
+	}
+	// A listing cut to its tail has lost the servers at its start; it is an
+	// error, never a shorter list.
+	if stdout.Truncated() {
+		return nil, fmt.Errorf("claude mcp list: output exceeds %d bytes", mcpStatusOutputLimit)
 	}
 	return parseMCPList(stdout.String(), time.Now()), nil
 }
