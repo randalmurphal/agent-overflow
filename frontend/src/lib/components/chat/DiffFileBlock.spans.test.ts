@@ -36,18 +36,21 @@ function result(file: PatchFile, runPairs = 1) {
   };
 }
 
-/** Renders `file` expanded and counts reads of its `file` prop. */
+/**
+ * Renders `file` expanded and counts reads of its `lines`. Only span work
+ * reads them after mount (the span lookup, the request effect, a row's span),
+ * so a header re-render that reads the path does not count.
+ */
 function mountBlock(file: PatchFile) {
   const counter = { reads: 0 };
-  const view = render(DiffFileBlock, {
-    props: {
-      get file() {
-        counter.reads += 1;
-        return file;
-      },
-      threadId: 'thread-1',
+  const counted: PatchFile = {
+    ...file,
+    get lines() {
+      counter.reads += 1;
+      return file.lines;
     },
-  });
+  };
+  const view = render(DiffFileBlock, { props: { file: counted, threadId: 'thread-1' } });
   return { view, counter };
 }
 
