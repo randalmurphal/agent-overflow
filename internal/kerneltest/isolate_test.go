@@ -166,6 +166,27 @@ func TestDetachHomeKeepsAnExplicitGoCache(t *testing.T) {
 	}
 }
 
+// TestDetachHomeLeavesTheModuleCacheToAnExplicitGOPATH: with GOPATH set
+// and GOMODCACHE not, DetachHome pins no module cache, so the go command
+// puts it under that GOPATH.
+func TestDetachHomeLeavesTheModuleCacheToAnExplicitGOPATH(t *testing.T) {
+	caches, err := goCaches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caches["GOMODCACHE"] == "" {
+		t.Skip("no go command resolved a module cache")
+	}
+	t.Setenv("GOPATH", filepath.Join(t.TempDir(), "gopath"))
+	t.Setenv("GOMODCACHE", "")
+
+	DetachHome(t)
+
+	if got := os.Getenv("GOMODCACHE"); got != "" {
+		t.Errorf("GOMODCACHE = %q after DetachHome, want it left to the explicit GOPATH", got)
+	}
+}
+
 func TestPoisonProviderBinaryRecordsSpawnAndFailsTheTest(t *testing.T) {
 	rec := &recordingTB{TB: t}
 	poison, sentinel := PoisonProviderBinary(rec)

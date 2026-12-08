@@ -173,8 +173,13 @@ func detachEnv(home string, setenv func(key, value string) error) error {
 	if err != nil {
 		return err
 	}
+	// The module cache of a GOPATH the environment sets is under it.
+	explicitGOPATH := os.Getenv("GOPATH") != ""
 	for _, key := range goCacheVars {
-		if value := caches[key]; value != "" && os.Getenv(key) == "" {
+		if os.Getenv(key) != "" || key == "GOMODCACHE" && explicitGOPATH {
+			continue
+		}
+		if value := caches[key]; value != "" {
 			if err := setenv(key, value); err != nil {
 				return err
 			}
