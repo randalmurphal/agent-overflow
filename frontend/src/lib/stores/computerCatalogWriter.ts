@@ -209,6 +209,7 @@ export function computerCatalogWriter<K extends CatalogKind>(
   owner: (row: CatalogRows[K]) => BackendKey | undefined,
   options: CatalogWriterOptions = {},
 ) {
+  const replaced = sources[kind];
   (sources as Record<K, CatalogSource<K>>)[kind] = { rows, owner, cache: options.rowsAreValues ? new WeakMap() : undefined };
 
   function changed(backend: BackendKey): void {
@@ -239,6 +240,14 @@ export function computerCatalogWriter<K extends CatalogKind>(
      * row whose owner moved away, and ask the computer's queue to write it.
      */
     changed,
+    /**
+     * Put back the source this writer replaced. A test that stands its own
+     * writer in for a store's load-time one calls it, since the store's
+     * module is not evaluated again.
+     */
+    restoreSource(): void {
+      (sources as Record<K, CatalogSource<K> | undefined>)[kind] = replaced;
+    },
   };
 }
 

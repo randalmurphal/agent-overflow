@@ -25,7 +25,12 @@ beforeEach(() => {
   vi.spyOn(replicaSession, 'putReplicaTree').mockImplementation(replica.tree);
   vi.spyOn(replicaSession, 'replicaToken').mockImplementation(() => replica.token);
 });
+// The stores' writers register where the queue reads each catalog when
+// their modules load, once per worker: the writers a test makes stand in for
+// them, and each test puts theirs back.
+const restoreSources: Array<() => void> = [];
 afterEach(() => {
+  for (const restore of restoreSources.splice(0).reverse()) restore();
   vi.useRealTimers();
   vi.restoreAllMocks();
   replica.tree.mockReset();
@@ -53,12 +58,13 @@ const thread = (id: string): Thread => ({
 function stores(options: { valueThreads?: boolean } = {}) {
   const ownerOf = (id: string) => id.split(':')[0];
   const rows = { projects: [] as ProjectWithCounts[], threads: [] as Thread[], groups: [] as ThreadGroup[] };
-  return {
-    rows,
+  const writers = {
     projects: computerCatalogWriter('projects', () => rows.projects, (next) => { rows.projects = next; }, (row) => ownerOf(row.project.id)),
     threads: computerCatalogWriter('threads', () => rows.threads, (next) => { rows.threads = next; }, (row) => ownerOf(row.id), { rowsAreValues: options.valueThreads }),
     groups: computerCatalogWriter('groups', () => rows.groups, (next) => { rows.groups = next; }, (row) => ownerOf(row.id)),
   };
+  for (const writer of Object.values(writers)) restoreSources.push(writer.restoreSource);
+  return { rows, ...writers };
 }
 
 function attach(backend: BackendKey): void {
@@ -90,6 +96,19 @@ it('writes a change as the whole tree of its computer, with only that computer\'
   expect(writes()).toEqual([{ backend: 'gpu', projects: [project('gpu:p')], threads: [], groups: [group('gpu:a')] }]);
   const [, catalogs, token] = replica.tree.mock.calls[0]!;
   expect([catalogs.projects.stamp, catalogs.threads.stamp, catalogs.groups.stamp, token]).toEqual(['projects-stamp', 'threads-stamp', 'groups-stamp', 1]);
+});
+
+it('reads a catalog from the writer a later one replaced once that one puts it back', async () => {
+  vi.useFakeTimers();
+  attach('gpu');
+  const { rows, groups } = stores();
+  rows.groups = [group('gpu:a')];
+  const standIn = computerCatalogWriter('groups', () => [group('gpu:stand-in')], () => {}, (row) => row.id.split(':')[0]);
+  standIn.restoreSource();
+  answerTree('gpu');
+  groups.changed('gpu');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(writes()).toEqual([{ backend: 'gpu', projects: [], threads: [], groups: [group('gpu:a')] }]);
 });
 
 it('keeps a request made while the catalogs are not one tree, and writes it when they become one', async () => {
