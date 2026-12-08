@@ -132,7 +132,8 @@ func (r *Runner) planUnit(ctx context.Context, request engine.RunRequest, unit d
 	// siblings run at the same time and would otherwise fight over one checkout.
 	// The join never gets one — it consolidates the units' branches, and the
 	// result it produces is the phase's, which belongs on the item's branch.
-	if plan.kind != engine.UnitJoin && unit.EffectiveAccess() == def.AccessWrite {
+	hosted := r.hostedFor(request.Key) != nil
+	if plan.kind != engine.UnitJoin && unit.EffectiveAccess() == def.AccessWrite && !hosted {
 		sub, err := r.provisionUnitWorktree(ctx, UnitWorkspaceRef{
 			ProjectID: request.Item.ProjectID, ItemID: request.Key.ItemID, PhaseID: request.Key.PhaseID,
 			Attempt: request.Key.Attempt, UnitID: request.Key.UnitID, UnitAttempt: plan.unitAttempt,
@@ -142,7 +143,8 @@ func (r *Runner) planUnit(ctx context.Context, request engine.RunRequest, unit d
 		}
 		plan.workspace = sub
 	}
-	if plan.kind == engine.UnitJoin {
+	if plan.kind == engine.UnitJoin && !hosted {
+		// A hosted join's `units` arrive enriched by the sending computer.
 		// Before anything interpolates `units` into the join's prompt or argv:
 		// both shapes read the same map, so enriching it once here is what makes
 		// the agent join and the tool join see the same facts.
@@ -274,7 +276,7 @@ func (r *Runner) startAgentUnit(
 		Effort: unit.Effort,
 		Access: unit.EffectiveAccess(), Workspace: plan.workspace,
 	}
-	promptContext := r.host.WorkflowPromptAncestry(request.Key.ItemID, request.Workflow)
+	promptContext := r.promptAncestry(request)
 	promptContext.NarrativePath = plan.narrativePath
 	promptContext.Access = unit.EffectiveAccess()
 	// A join that opted into the merge contract is told the exact set it will be
@@ -305,6 +307,7 @@ func (r *Runner) startAgentUnit(
 			key: request.Key, unitKind: plan.kind, workflow: request.Workflow,
 			narrativePath: plan.narrativePath,
 			workspace:     plan.workspace.Path, projectPath: plan.workspace.Project.Path,
+			hosted: r.hostedFor(request.Key),
 		},
 		threadID: prepared.threadID,
 		schema:   append(json.RawMessage(nil), schema...), contract: plan.contract,
@@ -355,6 +358,7 @@ func (r *Runner) startToolUnit(
 			key: request.Key, unitKind: plan.kind, workflow: request.Workflow,
 			narrativePath: plan.narrativePath,
 			workspace:     plan.workspace.Path, projectPath: plan.workspace.Project.Path,
+			hosted: r.hostedFor(request.Key),
 		},
 		label: plan.label, contract: plan.contract, unitAttempt: plan.unitAttempt,
 		binding: binding, argv: argv, envelopePath: plan.envelopePath,
@@ -368,6 +372,9 @@ func (r *Runner) startToolUnit(
 // continuation (Answer, CompleteTakeover) looks for a thread there. Without it a
 // fan-out attempt could park on a question with nothing to answer it on.
 func (r *Runner) attachUnitRun(key engine.RunKey, plan workflowUnitPlan, threadID string) error {
+	if r.hostedFor(key) != nil {
+		return r.attachRun(key, threadID, nil)
+	}
 	var err error
 	if plan.kind == engine.UnitJoin {
 		err = r.store.AttachWorkItemJoinRun(

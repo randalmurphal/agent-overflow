@@ -518,10 +518,25 @@ func (e *errWorktreeRemovedFollowUp) Unwrap() error { return e.err }
 // without a notice too. The returned error is git's; a failed reaction is
 // reported on the threads it concerns.
 func (a *App) removeWorkflowWorktree(projectPath, worktreePath string, force bool) error {
+	return a.removeAppWorktree(projectPath, worktreePath, func() error {
+		return a.gitCore().RemoveWorktreeForce(projectPath, worktreePath, force)
+	})
+}
+
+// removeHostedWorkflowWorktree is removeWorkflowWorktree for a worktree a
+// paired computer's work ran in: git runs inert, and the removal is never
+// forced.
+func (a *App) removeHostedWorkflowWorktree(ctx context.Context, projectPath, worktreePath string) error {
+	return a.removeAppWorktree(projectPath, worktreePath, func() error {
+		return a.gitCore().RemoveWorktreeInert(ctx, projectPath, worktreePath)
+	})
+}
+
+func (a *App) removeAppWorktree(projectPath, worktreePath string, remove func() error) error {
 	done := a.appWorktreeRemovals.begin(worktreePath)
 	defer done()
 	resumeStatus := a.gitApplication().SuppressStatus(worktreePath)
-	if err := a.gitCore().RemoveWorktreeForce(projectPath, worktreePath, force); err != nil {
+	if err := remove(); err != nil {
 		resumeStatus()
 		return err
 	}

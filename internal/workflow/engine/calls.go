@@ -62,6 +62,7 @@ func (e *Engine) startCall(item *runtimeItem, phase def.Phase, vars map[string]a
 	invocation := callInvocation{
 		edge:   callEdge{phaseID: phase.ID, maxDepth: phase.MaxDepth},
 		target: phase.CallTarget(), declared: phase.Args, vars: vars,
+		computer: def.EffectiveComputer(phase, nil, item.item.Computer),
 		// Workspace flows down the call stack (§9): a serial call's child executes
 		// in the caller's own workspace and provisions nothing of its own.
 		inheritWorkspace: true,
@@ -87,12 +88,16 @@ func (e *Engine) startCall(item *runtimeItem, phase def.Phase, vars map[string]a
 // through the child's parent linkage when the child's first phase starts.
 // Stamping the caller's worktree here would put every unit's child back in the
 // one checkout the fan-out exists to keep them out of.
+//
+// computer is the placement default the edge passes on: every executable
+// element of the child that declares none runs there (def.EffectiveComputer).
 type callInvocation struct {
 	edge             callEdge
 	target           string
 	declared         map[string]string
 	vars             map[string]any
 	inheritWorkspace bool
+	computer         string
 }
 
 // callPlan is one call edge decided but not yet made: the child definition this
@@ -159,6 +164,7 @@ func (e *Engine) invokeCall(item *runtimeItem, invocation callInvocation, plan c
 		ParentItemID: item.item.ID, ParentPhaseID: invocation.edge.phaseID,
 		ParentUnitID: invocation.edge.unitID, ParentAttempt: item.attempt,
 		CallDepth: item.item.CallDepth + 1,
+		Computer:  invocation.computer,
 		CreatedAt: e.timestamp(),
 	}
 	if invocation.inheritWorkspace {

@@ -10,6 +10,7 @@
 
 import type { WorkflowRunMapRefusalCode } from '../types/workflow';
 import type { WorkflowNodeSignal } from './workflowRunSignal';
+import type { RunMapPlacement } from './workflowPlacement';
 
 // ---------------------------------------------------------------- statuses
 
@@ -307,6 +308,8 @@ export interface RunMapUnitChip {
   struck: boolean;
   unitAttempt: number;
   threadId: string;
+  /** The paired computer this unit runs on, null for the run's own. */
+  placement: RunMapPlacement | null;
   childRunCount: number;
   startedAt: number;
   endedAt: number;
@@ -410,6 +413,11 @@ export interface RunMapAttempt {
   touched: boolean;
   interventionKind: string;
   threadId: string;
+  /**
+   * The paired computer this attempt runs or ran on, null for the run's own.
+   * Its thread is on that computer, so `threadId` is empty for it.
+   */
+  placement: RunMapPlacement | null;
   startedAt: number;
   endedAt: number;
   fan: RunMapFan | null;
@@ -433,6 +441,8 @@ export interface RunMapNodeBase {
   skipped: boolean;
   /** A record whose phase left the definition on a rerun — appended, never dropped. */
   notInDefinition: boolean;
+  /** Where the definition places the phase's work, null for the run's own computer. */
+  placement: RunMapPlacement | null;
   status: RunMapPhaseStatus;
   signal: RunMapSignal;
   attempts: RunMapAttempt[];

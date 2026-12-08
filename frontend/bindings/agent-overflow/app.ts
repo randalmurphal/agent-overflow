@@ -137,6 +137,9 @@ import * as engine$0 from "./internal/workflow/engine/models.js";
 import * as profile$0 from "./internal/workflow/profile/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as workflowhost$0 from "./internal/workflowhost/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as workingsprite$0 from "./internal/workingsprite/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -8377,6 +8380,68 @@ export function WorkflowPauseItemAndEndSessions(itemID: string): $CancellablePro
 }
 
 /**
+ * WorkflowRemoteCollect retires a final receipt's worktree and branches once
+ * its caller holds the answer. It is marked collected only after the cleanup,
+ * so a cleanup a crash interrupted runs again on the caller's next collect.
+ */
+export function WorkflowRemoteCollect(dispatchID: string): $CancellablePromise<void> {
+    return $Call.ByID(611089272, dispatchID);
+}
+
+/**
+ * WorkflowRemoteDispatch accepts one workflow element a paired computer
+ * placed here, or names the committed input this computer lacks. A repeat
+ * of an accepted dispatch answers with its receipt; nothing runs twice.
+ */
+export function WorkflowRemoteDispatch(request: workflowhost$0.RemoteDispatchRequest): $CancellablePromise<workflowhost$0.RemoteDispatchReply> {
+    return $Call.ByID(3430394608, request).then(($result: any) => {
+        return $$createType337($result);
+    });
+}
+
+/**
+ * WorkflowRemoteDownload serves a finished receipt's output to the caller
+ * that dispatched it.
+ */
+export function WorkflowRemoteDownload(request: app$0.WorkflowRemoteDownloadRequest): $CancellablePromise<app$0.WorkflowRemoteChunk> {
+    return $Call.ByID(652915726, request).then(($result: any) => {
+        return $$createType338($result);
+    });
+}
+
+/**
+ * WorkflowRemoteObjects receives a pack of committed objects chunk by chunk
+ * and, on the final chunk, verifies and imports it. Objects only: no ref,
+ * branch or checkout changes. A chunk sent again after a lost reply is
+ * acknowledged without being written twice.
+ */
+export function WorkflowRemoteObjects(chunk: app$0.WorkflowRemoteObjectChunk): $CancellablePromise<app$0.WorkflowRemoteObjectAck> {
+    return $Call.ByID(561303554, chunk).then(($result: any) => {
+        return $$createType339($result);
+    });
+}
+
+/**
+ * WorkflowRemoteStatus reports one dispatch this caller sent here.
+ */
+export function WorkflowRemoteStatus(dispatchID: string): $CancellablePromise<workflowhost$0.RemoteReceipt> {
+    return $Call.ByID(1478449704, dispatchID).then(($result: any) => {
+        return $$createType340($result);
+    });
+}
+
+/**
+ * WorkflowRemoteStop stops one dispatch this caller sent here. A receipt
+ * that already holds its answer keeps it. A commit the stopped work made is
+ * reported with the answer, so the caller keeps it before collecting.
+ */
+export function WorkflowRemoteStop(dispatchID: string): $CancellablePromise<workflowhost$0.RemoteReceipt> {
+    return $Call.ByID(2141025934, dispatchID).then(($result: any) => {
+        return $$createType340($result);
+    });
+}
+
+/**
  * WorkflowRequestSoftStop arms or clears a run tree's request to stop at its
  * next call boundary (D36). Nothing is interrupted and nothing starts: the run
  * keeps going and, the next time it would invoke a call, parks
@@ -8887,3 +8952,7 @@ const $$createType333 = app$0.WorkflowRunMapView.createFrom;
 const $$createType334 = app$0.WorkflowDefinitionCatalog.createFrom;
 const $$createType335 = $Create.Map($Create.Any, $Create.Any);
 const $$createType336 = $Create.Array($$createType327);
+const $$createType337 = workflowhost$0.RemoteDispatchReply.createFrom;
+const $$createType338 = app$0.WorkflowRemoteChunk.createFrom;
+const $$createType339 = app$0.WorkflowRemoteObjectAck.createFrom;
+const $$createType340 = workflowhost$0.RemoteReceipt.createFrom;

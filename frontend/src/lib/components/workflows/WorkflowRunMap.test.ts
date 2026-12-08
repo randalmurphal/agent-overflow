@@ -5,7 +5,7 @@
 // proves the rendered thing is what the projection actually says — the two
 // cannot drift into agreeing with each other about a shape neither produces.
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WorkflowRunMapView } from '../../../../bindings/agent-overflow/internal/app/models';
 import {
@@ -1024,5 +1024,86 @@ describe('composition — a called run inside its caller', () => {
     expect(rendered.getByTestId('workflow-map-composition-blocker').textContent).toContain('Review gate');
     // Nothing to fold on the path the reader is watching.
     expect(rendered.getByTestId('workflow-map-composition-row')).toBeDisabled();
+  });
+});
+
+describe('WorkflowRunMap — placement on another computer', () => {
+  const GPU = '6f1c2a1e-8d4b-4c7a-9e2f-1a2b3c4d5e6f';
+  const GONE = '0b8e7d6c-5a4b-4f3e-8d2c-1b0a9f8e7d6c';
+  const OPEN_THERE = 'Runs on GPU box; open it from that computer';
+
+  function placedView(): WorkflowRunMapView {
+    return makeView([makeRun('root', {
+      state: 'needs-human', reason: 'computer-unavailable',
+      skeleton: [
+        skeletonPhase('build', { computer: GPU, computerName: 'GPU box' }),
+        skeletonPhase('port', { shape: 'fan-out', computer: GPU, computerName: 'GPU box' }),
+        skeletonPhase('ship', { computer: GONE }),
+      ],
+      phases: [
+        // A thread id on a placed record still opens nothing here.
+        makePhase('build', { computer: GPU, computerName: 'GPU box', threadId: 'thread-build' }),
+        makePhase('port', { status: 'parked', endedAt: 0, startedAt: 9_880_000,
+          cause: 'GPU box is not reachable, so unit "port-a" was not sent' }),
+      ],
+      units: [
+        makeUnit('port-a', { unitIndex: 0, status: 'failed', computer: GPU, computerName: 'GPU box', threadId: 'thread-a' }),
+        makeUnit('port-b', { unitIndex: 1, status: 'done', computer: GPU, computerName: 'GPU box', threadId: 'thread-b' }),
+        makeUnit('port-join', { unitIndex: 99, kind: 'join', status: 'pending', startedAt: 0, endedAt: 0 }),
+      ],
+    })]);
+  }
+
+  it('names the computer each placed node and unit runs on, and marks one nobody can name', () => {
+    const view = mountWave(placedView());
+    const computers = view.getAllByTestId('workflow-map-node-computer').map((el) => el.textContent);
+    // build (recorded), port (recorded, its fan default), ship (ghost, not paired)
+    expect(computers).toEqual(['on GPU box', 'on GPU box', 'on computer 0b8e7d6c (not paired)']);
+    // port-a is a lane (failed), port-b a chip in the done group.
+    expect(view.getByTestId('workflow-map-lane-computer')).toHaveTextContent('on GPU box');
+    expect(view.getByTestId('workflow-map-unit-computer')).toHaveTextContent('on GPU box');
+  });
+
+  it('opens no thread of a placed phase, lane or unit here, and says where to open it', () => {
+    const view = mountWave(placedView());
+    const build = view.getAllByTestId('workflow-map-node-label')[0];
+    expect(build).toBeDisabled();
+    expect(build.title).toBe(`build · ${OPEN_THERE}`);
+    const lane = view.getByTestId('workflow-map-lane-name');
+    expect(lane).toBeDisabled();
+    expect(lane.title).toBe(`port-a · ${OPEN_THERE}`);
+    const chip = view.container.querySelector<HTMLButtonElement>('[data-unit-id="port-b"] button')!;
+    expect(chip).toBeDisabled();
+    expect(chip.title).toBe(`port-b · ${OPEN_THERE}`);
+  });
+
+  // A folded lane is one rigid line; where it runs is a visible line under
+  // it, not only a tooltip, so a touch screen sees it.
+  it('shows a folded lane’s computer under its header', () => {
+    const view = mountWave(makeView([
+      makeRun('root', {
+        state: 'running',
+        skeleton: [skeletonPhase('port', { shape: 'fan-out' })],
+        phases: [makePhase('port', { status: 'running', endedAt: 0, startedAt: 9_880_000 })],
+        units: [
+          makeUnit('port-a', { unitIndex: 0, status: 'done', computer: GPU, computerName: 'GPU box' }),
+          makeUnit('port-b', { unitIndex: 1, status: 'running', endedAt: 0, startedAt: 9_970_000 }),
+        ],
+      }),
+      makeRun('port-a-child', {
+        workflowId: 'porter', state: 'done',
+        parentItemId: 'root', parentPhaseId: 'port', parentAttempt: 1, parentUnitId: 'port-a',
+        skeleton: [skeletonPhase('land')],
+        phases: [makePhase('land')],
+      }),
+    ], 'root'));
+    const folded = view.getAllByTestId('workflow-map-branch').find((lane) => lane.dataset.collapsed === 'true')!;
+    expect(folded.dataset.unitId).toBe('port-a');
+    expect(within(folded).getByTestId('workflow-map-lane-computer')).toHaveTextContent('on GPU box');
+  });
+
+  it('keeps a phase on the run’s own computer unannotated', () => {
+    const view = mountWave(campaignView(), 'wave-3');
+    expect(view.queryByTestId('workflow-map-node-computer')).toBeNull();
   });
 });

@@ -12,6 +12,9 @@ import {
 import { cancelWorkflowAutoAdvance } from '../../stores/workflowResolve';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
+import { attachWorkflowRunMap, peekWorkflowRunMap } from '../../stores/workflowRunMap.svelte';
+import { getToasts } from '../../stores/toast.svelte';
+import { mapRun, mapUnit, mapView, phaseAttempt, skeletonPhase } from '../../../test/fixtures/runMap';
 
 function item(over: Partial<WorkItem> = {}): WorkItem {
   return {
@@ -243,6 +246,72 @@ describe('WorkflowActionRow', () => {
       await fireEvent.click(actionButton(view, 'retry-failed-units'));
       getWorkflowsActionTargetForTest()?.action('u');
       expect(getBindingMock('WorkflowRetryFailedUnits')).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('work placed on another computer', () => {
+    const GPU = '6f1c2a1e-8d4b-4c7a-9e2f-1a2b3c4d5e6f';
+    const releases: Array<() => void> = [];
+
+    afterEach(() => {
+      for (const release of releases.splice(0)) release();
+    });
+
+    // The detail's map attaches the run map; the row reads placement from it.
+    async function placeRun(placed: boolean): Promise<void> {
+      const at = placed ? { computer: GPU, computerName: 'GPU box' } : {};
+      setBindingMock('WorkflowGetRunMap', async () => mapView([mapRun('run-1', {
+        skeleton: [skeletonPhase('port', { shape: 'fan-out', ...at })],
+        phases: [phaseAttempt('port', { status: 'running', endedAt: 0, ...at })],
+        units: [mapUnit('port-3', { status: 'failed', ...at })],
+      })]));
+      const attachment = attachWorkflowRunMap('run-1');
+      releases.push(() => attachment.release());
+      await waitFor(() => expect(peekWorkflowRunMap('run-1')).not.toBeNull());
+    }
+
+    it('disables Open phase thread on a placed attempt and says where to open it', async () => {
+      setBindingMock('GetThread', async () => ({ id: 'thread-port', title: 'port' }));
+      await placeRun(true);
+      const view = mount({ state: 'running', reason: '' });
+      const reason = 'Runs on GPU box; open it from that computer';
+      await waitFor(() => expect(actionButton(view, 'open-phase-thread')).toBeDisabled());
+      expect(actionButton(view, 'open-phase-thread').title).toBe(reason);
+      expect(view.getByTestId('workflow-action-unavailable')).toHaveTextContent(`${reason}.`);
+      await fireEvent.click(actionButton(view, 'open-phase-thread'));
+      expect(getBindingMock('GetThread')).not.toHaveBeenCalled();
+    });
+
+    it('keeps Open phase thread for an attempt on the run’s own computer', async () => {
+      setBindingMock('GetThread', async () => ({ id: 'thread-port', title: 'port' }));
+      setBindingMock('SwitchThread', async () => ({ id: 'thread-port', title: 'port' }));
+      await placeRun(false);
+      const view = mount({ state: 'running', reason: '' });
+      expect(actionButton(view, 'open-phase-thread')).toBeEnabled();
+      expect(view.queryByTestId('workflow-action-unavailable')).toBeNull();
+      await fireEvent.click(actionButton(view, 'open-phase-thread'));
+      await waitFor(() => expect(getBindingMock('GetThread')).toHaveBeenCalledWith('thread-port'));
+    });
+
+    it('disables Take over unit on a placed unit, by click and by key, and says why', async () => {
+      setBindingMock('WorkflowTakeOverUnit', async () => undefined);
+      await placeRun(true);
+      const view = mount({ reason: 'unit-failed' }, { failedUnitId: 'port-3', failedUnitThreadId: '' });
+      const reason = 'Runs on GPU box; take over is not available for work on another computer';
+      await waitFor(() => expect(actionButton(view, 'take-over-unit')).toBeDisabled());
+      expect(actionButton(view, 'take-over-unit').title).toBe(reason);
+      expect(view.getByTestId('workflow-action-unavailable')).toHaveTextContent(`${reason}.`);
+      // The unit's other repairs still run from here.
+      expect(actionButton(view, 'retry-unit')).toBeEnabled();
+      getWorkflowsActionTargetForTest()?.action('t');
+      expect(getBindingMock('WorkflowTakeOverUnit')).not.toHaveBeenCalled();
+      expect(getToasts().map((toast) => toast.message)).toContain(`${reason}.`);
+    });
+
+    it('keeps Take over unit for a unit on the run’s own computer', async () => {
+      await placeRun(false);
+      const view = mount({ reason: 'unit-failed' }, { failedUnitId: 'port-3' });
+      expect(actionButton(view, 'take-over-unit')).toBeEnabled();
     });
   });
 });

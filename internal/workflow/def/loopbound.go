@@ -17,7 +17,6 @@ import (
 // instead of editing the YAML for every run. Exactly one form is set; the zero
 // value is undeclared, which is what "max and feedback are valid only on loop
 // routes" tests and what a loop route without a bound is refused for.
-//
 // The two forms are distinguished by YAML/JSON node type alone — an integer is
 // a literal, a string is a reference — because a bound has no other spelling a
 // scalar could mean. Frozen run snapshots persisted before the reference form

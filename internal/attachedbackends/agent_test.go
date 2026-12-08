@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/transport"
@@ -107,6 +108,25 @@ func TestUnsupportedPeerErrorNamesTheSurfaceItAskedFor(t *testing.T) {
 	}
 	if code, _, public := errorsx.PublicDetails(unsupportedPeerError(transport.CapabilityRemoteCommands, errUnsupportedPeerOperation)); !public || code != "remote_unsupported" {
 		t.Fatalf("an older destination refused a command as %q", code)
+	}
+	code, message, public = errorsx.PublicDetails(unsupportedPeerError(transport.CapabilityWorkflowRemote, errUnsupportedPeerOperation))
+	if !public || code != "workflow_remote_unsupported" || !strings.Contains(message, "Update Agent Overflow on that computer") {
+		t.Fatalf("an older destination refused a workflow element as %q %q", code, message)
+	}
+}
+
+// The workflow surface carries no method of another surface: a call outside
+// it is refused before it is sent.
+func TestWorkflowPeerRefusesMethodsOutsideItsSurface(t *testing.T) {
+	m, _ := newThreadPeerManager(t)
+	err := m.HoldWorkflowPeer(context.Background(), entityid.New(), func(call PeerCall) error {
+		return call(context.Background(), "RemoteCommandStart", nil)
+	})
+	if err == nil || !rpcclient.NotSent(err) {
+		t.Fatalf("a remote command went out on the workflow surface: %v", err)
+	}
+	if err := m.CallWorkflowPeer(context.Background(), "not-an-id", "WorkflowRemoteStatus", nil); !rpcclient.NotSent(err) {
+		t.Fatalf("an invalid computer id was not refused unsent: %v", err)
 	}
 }
 

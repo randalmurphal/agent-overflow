@@ -81,6 +81,15 @@ export function attachedBackendEntry(key: BackendKey): BackendEntry | undefined 
 }
 
 /**
+ * A computer's stable identity (its backend UUID): the ID a workflow's
+ * `computer:` names it by. Reactive; empty until the computer has said it.
+ */
+export function backendComputerId(key: BackendKey): string {
+  void identityRevision;
+  return attachedBackendEntry(key)?.backendId ?? '';
+}
+
+/**
  * This frontend's nickname for a stable computer identity, if one is saved.
  */
 export function backendNickname(key: BackendKey): string {

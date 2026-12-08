@@ -39,6 +39,9 @@ type PreparedWorkspace struct {
 // it. Serializing here rather than at the call sites means a future caller
 // cannot forget.
 func (r *Runner) prepareWorkspace(ctx context.Context, request engine.RunRequest) (PreparedWorkspace, error) {
+	if hosted := r.hostedFor(request.Key); hosted != nil {
+		return hosted.workspace, nil
+	}
 	// The wait is cancellable because a sibling unit parked here has done no
 	// work yet: if the holder wedges mid-provision (a stuck git subprocess),
 	// cancelling the run releases every queued sibling instead of leaving them

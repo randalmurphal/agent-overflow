@@ -53,6 +53,32 @@ the engine. The engine decides what runs next.
 - Capture artifacts beneath the run-owned artifact root. Listing and opening
   must reject traversal and paths outside that root.
 
+## Remote placement
+
+- An element whose `RunRequest.Computer` is a paired computer runs there
+  (`remote.go`); the wire contract is `remote_wire.go` and carries no run
+  request, store row, path or secret. Persist the dispatch before sending it,
+  settle a dispatch only through its compare-and-set transitions, and let a
+  late or stale reply change nothing. A dispatch that may have reached the
+  computer is never abandoned until it answers about it.
+- An attempt is bound before its dispatch is sent and stays bound while a
+  settlement downloads, so a stop cancels either. Settlement claims it
+  (`detachRemote`) only for the local effects and reports the outcome only
+  when its compare-and-set, fenced to its attempt and unit try, settles the
+  dispatch. A stop owed for a dispatch
+  whose call is in flight (`sending`) is sent after the call ends.
+- A resume adopts a live dispatch only as a `Recovery` of the same work at
+  the same input commit; anything else stops it. Every output commit is
+  pinned before the destination retires its checkout; it is adopted only for
+  a `done` writing element, by `FastForwardHandoff` on the run branch.
+- Stops and collects the computer has not answered stay owed for the
+  reconciler; spend is counted once (`usage_recorded`).
+- The destination runs an element through `StartHosted` (`hosted.go`): the
+  ordinary start path with a pre-cut workspace and the sender's prompt
+  context, keyed by `HostedItemID` (calling device and dispatch). Run-side
+  effects (feedback acks, campaign memory, artifact capture into a run) stay
+  on the sending computer.
+
 ## Tests
 
 - Use `fakeHost` capabilities to state only the dependencies a test exercises.

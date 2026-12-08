@@ -96,6 +96,7 @@ func validateWorkflow(resolved ResolvedWorkflow, bindings Bindings, calls CallRe
 			add(finding("phase.shape", phaseElement, "shape must be single, fan-out, or call"))
 		}
 		add(validateCall(phase, phaseElement)...)
+		add(phasePlacementFindings(phase, phaseElement)...)
 		if shape == ShapeCall {
 			// Everything below configures work of the phase's own, which a call
 			// phase never does; validateCall refused each field it declared, and

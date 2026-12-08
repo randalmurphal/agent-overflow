@@ -36,6 +36,14 @@ var ErrWiringFailed = errors.New("workflow wiring failed")
 // the cause.
 var ErrProviderContextUnavailable = errors.New("workflow provider context unavailable")
 
+// ErrComputerUnavailable marks a runner start that could not reach, or was
+// refused by, the paired computer an element is placed on before that
+// computer accepted the work: offline, unpaired, too old, or refusing by its
+// own policy. Nothing ran. The engine parks it `computer-unavailable`, and a
+// bare resume tries the computer again; it never falls back to another one.
+// The wrapped error names the computer and the remedy.
+var ErrComputerUnavailable = errors.New("workflow computer unavailable")
+
 type State string
 
 // A run has no queued state: admitting an item starts it. Contention is a
@@ -64,16 +72,22 @@ const (
 	ReasonRetriesExhausted         Reason = "retries-exhausted"
 	ReasonProviderRetriesExhausted Reason = "provider-retries-exhausted"
 	ReasonProviderUsageLimited     Reason = "provider-usage-limited"
-	ReasonLoopLimitExhausted       Reason = "loop-limit-exhausted"
-	ReasonCheckFailedGenuine       Reason = "check-failed-genuine"
-	ReasonAgentError               Reason = "agent-error"
-	ReasonWiringError              Reason = "wiring-error"
-	ReasonDisposition              Reason = "disposition"
-	ReasonSetupFailed              Reason = "setup-failed"
-	ReasonInterrupted              Reason = "interrupted"
-	ReasonTakenOver                Reason = "taken-over"
-	ReasonUnitFailed               Reason = "unit-failed"
-	ReasonChildFailed              Reason = "child-failed"
+	// ReasonComputerUnavailable parks an element placed on a paired computer
+	// that could not take or finish it: offline before acceptance, refused by
+	// the computer's own policy, or silent after accepting it. The cause names
+	// the computer. A bare resume reconciles with that computer before it
+	// sends anything again.
+	ReasonComputerUnavailable Reason = "computer-unavailable"
+	ReasonLoopLimitExhausted  Reason = "loop-limit-exhausted"
+	ReasonCheckFailedGenuine  Reason = "check-failed-genuine"
+	ReasonAgentError          Reason = "agent-error"
+	ReasonWiringError         Reason = "wiring-error"
+	ReasonDisposition         Reason = "disposition"
+	ReasonSetupFailed         Reason = "setup-failed"
+	ReasonInterrupted         Reason = "interrupted"
+	ReasonTakenOver           Reason = "taken-over"
+	ReasonUnitFailed          Reason = "unit-failed"
+	ReasonChildFailed         Reason = "child-failed"
 	// ReasonPaused is a deliberate stop — the human pause action or the
 	// graceful-quit path. It resumes exactly like ReasonInterrupted; the
 	// distinct reason is what tells a human whether the run stopped on purpose
@@ -94,7 +108,8 @@ const (
 var (
 	resumableReasons   = []Reason{ReasonPaused, ReasonInterrupted, ReasonCheckpoint}
 	continuableReasons = append(append([]Reason(nil), resumableReasons...),
-		ReasonUnitFailed, ReasonProviderRetriesExhausted, ReasonProviderUsageLimited, ReasonRetriesExhausted)
+		ReasonUnitFailed, ReasonProviderRetriesExhausted, ReasonProviderUsageLimited, ReasonComputerUnavailable,
+		ReasonRetriesExhausted)
 )
 
 // ResumableReason reports whether a park continues where it stopped rather than
@@ -177,6 +192,11 @@ const (
 	// grace fallback must park a run the SAME way rather than leaving the reason
 	// to depend on which of the two noticed.
 	OutcomeSetupFailure OutcomeKind = "setup-failure"
+	// OutcomeComputerUnavailable is the completion twin of
+	// `ErrComputerUnavailable` for work a paired computer accepted: it went
+	// silent past the runner's bound, so its outcome is unknown, or it lost
+	// the execution (it restarted). Detail names the computer and says which.
+	OutcomeComputerUnavailable OutcomeKind = "computer-unavailable"
 )
 
 // Outcome is a runner completion. Envelope has already passed provider-facing
@@ -335,6 +355,16 @@ type RunRequest struct {
 	// whose opening send is dropped leaves it to be redelivered, never lost.
 	Feedback *Feedback `json:"feedback,omitempty"`
 	Launch   TurnLaunch
+	// Computer is the paired computer the element runs on
+	// (`def.EffectiveComputer` over the unit, its phase and the default the
+	// run inherited from its call edge). Empty runs it here.
+	Computer string `json:"computer,omitempty"`
+	// Recovery is set when the request repairs an attempt that already ran
+	// rather than entering the element fresh: a resume that continues or
+	// reconstructs a parked attempt, or a unit's later try. Work a paired
+	// computer may still hold for the element is reconciled, not discarded,
+	// only on a recovery.
+	Recovery bool `json:"recovery,omitempty"`
 }
 
 type Feedback struct {
@@ -375,7 +405,6 @@ type PromptRoute struct {
 
 // GuidanceEntry is one piece of operator guidance waiting for a run's next fresh
 // phase entry — the thread→run direction, mirroring `notify:`'s run→thread one.
-//
 // At and By are stamped by the engine from the authenticated caller, never by
 // the author: guidance is quoted into a prompt as data, and an entry that could
 // claim to come from a human when a phase wrote it would be exactly the claim

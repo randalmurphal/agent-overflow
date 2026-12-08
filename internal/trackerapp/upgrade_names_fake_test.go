@@ -80,6 +80,12 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v183 rebuilds work_items from the columns before it, so the
+		// reopen's rebuild replaces the reason CHECK this leaves.
+		s.sqlOnStore(t, `DROP TABLE workflow_remote_receipts`)
+		s.sqlOnStore(t, `DROP TABLE workflow_remote_dispatches`)
+		s.sqlOnStore(t, `ALTER TABLE work_items DROP COLUMN computer`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 183`)
 		s.sqlOnStore(t, `DROP INDEX idx_devices_step_up_key_thumbprint`)
 		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_enrolled_at`)
 		s.sqlOnStore(t, `ALTER TABLE devices DROP COLUMN step_up_key_level`)

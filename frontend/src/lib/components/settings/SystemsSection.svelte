@@ -24,6 +24,7 @@
 
   import ComputerActions from './ComputerActions.svelte';
   import ComputerNickname from './ComputerNickname.svelte';
+  import ComputerId from './ComputerId.svelte';
   import NearbyComputers from './NearbyComputers.svelte';
   import DeviceNameField from './DeviceNameField.svelte';
   import { ownDeviceConnectionsWaiting } from '../../stores/ownDevices.svelte';
@@ -367,6 +368,7 @@
         {/if}
       </div>
       <p class="text-xs text-fg-muted">{statusText(HOME_BACKEND)}{hostList ? ' · This computer' : ''}</p>
+      <ComputerId backend={HOME_BACKEND} />
       <ComputerNickname backend={HOME_BACKEND} />
       <ComputerActions backend={HOME_BACKEND} />
     </div>
@@ -429,6 +431,7 @@
                   : 'Remove'}
             </Button>
           </div>
+          <ComputerId backend={computer.id} />
           <ComputerNickname backend={computer.id} />
           {#if status?.deviceNameSyncError}
             <p class="mt-2 text-xs text-fg-muted">Device name update pending: {status?.deviceNameSyncError ?? ''}</p>

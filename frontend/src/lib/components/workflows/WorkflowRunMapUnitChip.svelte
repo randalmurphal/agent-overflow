@@ -11,6 +11,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { truncateMiddle } from '../../utils/format';
+  import { placedThreadReason, placementLabel } from '../../utils/workflowPlacement';
   import type { RunMapUnitChip } from '../../utils/workflowRunMap';
   import {
     runMapNodeStyle,
@@ -48,8 +49,8 @@
   <button
     type="button"
     class="max-w-full break-words text-left hover:underline disabled:cursor-default disabled:no-underline"
-    disabled={!chip.threadId}
-    title={chip.label}
+    disabled={!chip.threadId || chip.placement !== null}
+    title={chip.placement ? `${chip.label} · ${placedThreadReason(chip.placement)}` : chip.label}
     onclick={() => onOpenThread(chip.threadId)}
   >
     {#if isNow}
@@ -65,5 +66,10 @@
       class={['text-[0.6875rem]', style.label, chip.struck ? 'line-through' : ''].filter(Boolean).join(' ')}
     >{truncateMiddle(chip.label, RUN_MAP_LABEL_MAX)}</span>
     <span class="ml-1 inline-block text-[0.625rem] tabular-nums text-fg-hint">{chip.meta}</span>
+    {#if chip.placement}
+      <!-- The unit runs on another computer: its thread is there, not here.
+           A computer name can be one long token, so it breaks anywhere. -->
+      <span class="ml-1 inline-block max-w-full text-[0.625rem] text-fg-hint wrap-anywhere" data-testid="workflow-map-unit-computer">on {placementLabel(chip.placement)}</span>
+    {/if}
   </button>
 </div>

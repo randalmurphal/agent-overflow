@@ -879,6 +879,21 @@ type WorkflowRunMapSkeletonPhase struct {
 	// none — which is a real state, not a missing one: the run's budget is then
 	// the only thing bounding the chain.
 	MaxDepth int `json:"maxDepth,omitempty"`
+	// Computer is the paired computer the phase's work is placed on: its own
+	// turn or command, the default for a fan-out's units and join, or the
+	// default a call passes to the run it calls. Empty runs on the run's own
+	// computer. ComputerName is that computer's name as the run's computer
+	// knows it, empty when it is no longer paired there.
+	Computer     string `json:"computer,omitempty"`
+	ComputerName string `json:"computerName,omitempty"`
+}
+
+// workflowFanPlacement is where a fan-out's units and join are placed,
+// resolved from the frozen definition for the unit rows.
+type workflowFanPlacement struct {
+	units    map[string]string
+	template string
+	join     string
 }
 
 // WorkflowRunMapPhaseAttempt is one recorded phase attempt. Cause is the
@@ -896,6 +911,15 @@ type WorkflowRunMapPhaseAttempt struct {
 	ThreadID         string `json:"threadId,omitempty"`
 	StartedAt        int64  `json:"startedAt"`
 	EndedAt          int64  `json:"endedAt,omitempty"`
+	WorkflowRunMapRemote
+}
+
+// WorkflowRunMapRemote is the paired computer a phase attempt or unit try
+// runs or ran on, and its name as this computer knows it. Its thread is on
+// that computer.
+type WorkflowRunMapRemote struct {
+	Computer     string `json:"computer,omitempty"`
+	ComputerName string `json:"computerName,omitempty"`
 }
 
 // WorkflowRunMapUnit is one fan-out unit (or join) of one phase attempt. A unit
@@ -914,6 +938,7 @@ type WorkflowRunMapUnit struct {
 	ThreadID    string `json:"threadId,omitempty"`
 	StartedAt   int64  `json:"startedAt,omitempty"`
 	EndedAt     int64  `json:"endedAt,omitempty"`
+	WorkflowRunMapRemote
 }
 
 // maxWorkflowRunMapMembers is the most runs one map will answer for. Depth is
@@ -1018,8 +1043,10 @@ type workflowRunTree struct {
 	resumeAt     map[string]int64
 	phasesByItem map[string][]WorkflowRunMapPhaseAttempt
 	unitsByItem  map[string][]WorkflowRunMapUnit
-	usage        store.WorkItemUsage
-	usageDetail  []store.UsageDetailRow
+	// fans is each run's fan-out placements, by phase.
+	fans        map[string]map[string]workflowFanPlacement
+	usage       store.WorkItemUsage
+	usageDetail []store.UsageDetailRow
 }
 
 // gatherWorkflowRunTree reads the tree and buckets what it returns by the run
@@ -1037,6 +1064,7 @@ func (a *App) gatherWorkflowRunTree(ctx context.Context, rootID string) (workflo
 		resumeAt:     make(map[string]int64),
 		phasesByItem: make(map[string][]WorkflowRunMapPhaseAttempt),
 		unitsByItem:  make(map[string][]WorkflowRunMapUnit),
+		fans:         make(map[string]map[string]workflowFanPlacement),
 	}
 	read, err := a.store.ReadWorkItemTree(
 		ctx, rootID, engine.MaxCallDepth, maxWorkflowRunMapMembers,
@@ -1049,7 +1077,11 @@ func (a *App) gatherWorkflowRunTree(ctx context.Context, rootID string) (workflo
 				State:     item.State, Reason: item.Reason, SoftStop: item.SoftStop,
 				StartedAt: item.StartedAt, EndedAt: item.EndedAt,
 			}
-			run.Skeleton, run.TailSelfCall, run.SkeletonError = workflowRunMapSkeleton(item)
+			var fans map[string]workflowFanPlacement
+			run.Skeleton, fans, run.TailSelfCall, run.SkeletonError = workflowRunMapSkeleton(item)
+			if len(fans) > 0 {
+				tree.fans[item.ID] = fans
+			}
 			run.SkeletonMissing = len(run.Skeleton) == 0
 			if item.ID == rootID {
 				tree.root = engine.BudgetSubject{
@@ -1083,7 +1115,96 @@ func (a *App) gatherWorkflowRunTree(ctx context.Context, rootID string) (workflo
 		})
 	}
 	tree.usage, tree.usageDetail = read.Usage, read.UsageDetail
+	if err := a.placeWorkflowRunMap(&tree); err != nil {
+		return workflowRunTree{}, err
+	}
 	return tree, nil
+}
+
+// placeWorkflowRunMap names where each element is placed and, for an element
+// that ran on a paired computer, where it ran. A recorded phase attempt or
+// unit try is placed by its own dispatch, and one that ended without a
+// dispatch ran here: the current definition only says where work that has not
+// ended will run. Dispatches are read in one query for the whole tree.
+func (a *App) placeWorkflowRunMap(tree *workflowRunTree) error {
+	var names map[string]string
+	name := func(computer string) string {
+		if names == nil {
+			names = a.remoteComputerNames()
+		}
+		return names[computer]
+	}
+	// An element placed on this computer runs here, like an unplaced one.
+	local, _ := a.backendIdentity()
+	here := func(computer string) string {
+		if computer == local {
+			return ""
+		}
+		return computer
+	}
+	itemIDs := make([]string, 0, len(tree.runs))
+	for _, run := range tree.runs {
+		itemIDs = append(itemIDs, run.ItemID)
+	}
+	dispatches, err := a.store.ListWorkflowRemoteDispatchesForItems(itemIDs)
+	if err != nil {
+		return fmt.Errorf("workflow run map: placement: %w", err)
+	}
+	type element struct {
+		item, phase, unit string
+		attempt, try      int
+	}
+	dispatched := make(map[element]string, len(dispatches))
+	for _, dispatch := range dispatches {
+		dispatched[element{dispatch.ItemID, dispatch.PhaseID, dispatch.UnitID, dispatch.Attempt, dispatch.UnitTry}] = dispatch.ComputerID
+	}
+	place := func(remote *WorkflowRunMapRemote, key element, ended bool, declared string) {
+		computer, ok := dispatched[key]
+		if !ok && !ended {
+			computer = declared
+		}
+		if computer = here(computer); computer != "" {
+			remote.Computer, remote.ComputerName = computer, name(computer)
+		}
+	}
+	for runIndex := range tree.runs {
+		run := &tree.runs[runIndex]
+		phases := make(map[string]*WorkflowRunMapSkeletonPhase, len(run.Skeleton))
+		for index := range run.Skeleton {
+			phase := &run.Skeleton[index]
+			phases[phase.ID] = phase
+			if phase.Computer = here(phase.Computer); phase.Computer != "" {
+				phase.ComputerName = name(phase.Computer)
+			}
+		}
+		fans := tree.fans[run.ItemID]
+		attempts := tree.phasesByItem[run.ItemID]
+		for index := range attempts {
+			attempt := &attempts[index]
+			declared := ""
+			if phase := phases[attempt.PhaseID]; phase != nil && phase.Shape == string(def.ShapeSingle) {
+				declared = phase.Computer
+			}
+			place(&attempt.WorkflowRunMapRemote, element{run.ItemID, attempt.PhaseID, "", attempt.Attempt, 0}, attempt.EndedAt != 0, declared)
+		}
+		units := tree.unitsByItem[run.ItemID]
+		for index := range units {
+			unit := &units[index]
+			declared := ""
+			if fan, ok := fans[unit.PhaseID]; ok {
+				computer, named := fan.units[unit.UnitID]
+				switch {
+				case unit.Kind == store.WorkItemUnitKindJoin:
+					computer = fan.join
+				case !named:
+					computer = fan.template
+				}
+				declared = computer
+			}
+			place(&unit.WorkflowRunMapRemote, element{run.ItemID, unit.PhaseID, unit.UnitID, unit.Attempt, unit.UnitAttempt}, unit.EndedAt != 0, declared)
+		}
+	}
+	return nil
 }
 
 // workflowRunTreeRoot resolves the run every tree-wide fact belongs to. The
@@ -1127,16 +1248,31 @@ func (a *App) workflowRunTreeRoot(itemID string) (string, error) {
 // Tailness is judged against the RUN ROW's workflow id rather than the frozen
 // definition's own, because that is the id a child run carries — which is what
 // makes the chain edge the consumer follows and this flag the same statement.
-func workflowRunMapSkeleton(item store.WorkItemTreeRun) (phases []WorkflowRunMapSkeletonPhase, tailSelfCall bool, decodeErr string) {
+func workflowRunMapSkeleton(item store.WorkItemTreeRun) (phases []WorkflowRunMapSkeletonPhase, fans map[string]workflowFanPlacement, tailSelfCall bool, decodeErr string) {
 	snapshotPhases, err := workflowSnapshotPhases(item.Snapshot)
 	if err != nil {
-		return []WorkflowRunMapSkeletonPhase{}, false, err.Error()
+		return []WorkflowRunMapSkeletonPhase{}, nil, false, err.Error()
 	}
 	skeleton := make([]WorkflowRunMapSkeletonPhase, 0, len(snapshotPhases))
 	for _, phase := range snapshotPhases {
 		node := WorkflowRunMapSkeletonPhase{
 			ID: phase.ID, Name: phase.Name, Shape: string(phase.EffectiveShape()),
 			IsCheck: workflowPhaseIsCheck(phase), MaxDepth: phase.MaxDepth,
+			Computer: def.EffectiveComputer(phase, nil, item.Computer),
+		}
+		if phase.EffectiveShape() == def.ShapeFanOut {
+			placement := workflowFanPlacement{
+				units:    make(map[string]string, len(phase.FanOut)),
+				template: def.EffectiveComputer(phase, phase.Unit, item.Computer),
+				join:     def.EffectiveComputer(phase, phase.Join, item.Computer),
+			}
+			for _, unit := range phase.FanOut {
+				placement.units[unit.ID] = def.EffectiveComputer(phase, &unit, item.Computer)
+			}
+			if fans == nil {
+				fans = map[string]workflowFanPlacement{}
+			}
+			fans[phase.ID] = placement
 		}
 		if phase.IsCall() {
 			node.CallTarget = phase.CallTarget()
@@ -1144,10 +1280,10 @@ func workflowRunMapSkeleton(item store.WorkItemTreeRun) (phases []WorkflowRunMap
 		skeleton = append(skeleton, node)
 	}
 	if len(skeleton) == 0 {
-		return skeleton, false, ""
+		return skeleton, fans, false, ""
 	}
 	tail := skeleton[len(skeleton)-1]
-	return skeleton, tail.CallTarget != "" && tail.CallTarget == item.WorkflowID, ""
+	return skeleton, fans, tail.CallTarget != "" && tail.CallTarget == item.WorkflowID, ""
 }
 
 // workflowRunMapMoney prices the root's whole tree and resolves the ceiling in

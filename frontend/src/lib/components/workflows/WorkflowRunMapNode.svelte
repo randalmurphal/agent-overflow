@@ -27,6 +27,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { truncateMiddle } from '../../utils/format';
+  import { placedThreadReason, placementLabel } from '../../utils/workflowPlacement';
   import { ghostAttempt } from '../../utils/workflowRunMap';
   import type {
     RunMapAttempt,
@@ -149,8 +150,8 @@
       <button
         type="button"
         class="max-w-full break-words text-left hover:underline disabled:cursor-default disabled:no-underline"
-        disabled={!row.threadId}
-        title={row.label}
+        disabled={!row.threadId || row.placement !== null}
+        title={row.placement ? `${row.label} · ${placedThreadReason(row.placement)}` : row.label}
         onclick={() => onOpenThread(row.threadId)}
         data-testid="workflow-map-node-label"
       >
@@ -168,6 +169,11 @@
         <span class={style.label}>{truncateMiddle(row.label, RUN_MAP_LABEL_MAX)}</span>
         {#if metaOf(row)}
           <span class="ml-1 inline-block text-[0.6875rem] tabular-nums text-fg-hint">{metaOf(row)}</span>
+        {/if}
+        {#if row.placement}
+          <!-- Placed on another computer: the work and its thread are there.
+               A computer name can be one long token, so it breaks anywhere. -->
+          <span class="ml-1 inline-block max-w-full text-[0.6875rem] text-fg-hint wrap-anywhere" data-testid="workflow-map-node-computer">on {placementLabel(row.placement)}</span>
         {/if}
       </button>
 

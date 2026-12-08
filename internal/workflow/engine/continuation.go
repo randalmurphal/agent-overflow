@@ -84,6 +84,29 @@ const continuationAvailableNote = "continue from where the previous turn stopped
 
 const continuationUnavailableNote = "the previous attempt's provider session is unavailable, so reconstruct the same round from its full prompt and inputs"
 
+// placedContinuationNote is what a phase placed on another computer carries
+// instead: that computer starts the round fresh, so the turn reads the answer
+// or note as feedback on its full prompt.
+const placedContinuationNote = "this phase runs on another computer, which starts it fresh, so reconstruct the same round from its full prompt and inputs with this as feedback"
+
+// placedPhase reports whether the turn that parked the item's current phase
+// runs on a paired computer: a single-shape phase, or a fan-out's join.
+func placedPhase(item *runtimeItem) bool {
+	phase, ok := findPhase(item.workflow, item.phaseID)
+	if !ok {
+		return false
+	}
+	switch phase.EffectiveShape() {
+	case def.ShapeSingle:
+		return def.EffectiveComputer(phase, nil, item.item.Computer) != ""
+	case def.ShapeFanOut:
+		return phase.Join != nil && def.EffectiveComputer(phase, phase.Join, item.item.Computer) != ""
+	case def.ShapeCall:
+		// A call's turns are its child run's, placed and answered there.
+	}
+	return false
+}
+
 func continuationUnavailableFeedback(feedback *Feedback) *Feedback {
 	result := cloneFeedback(feedback)
 	if result != nil && strings.Contains(result.Note, continuationAvailableNote) {
@@ -113,6 +136,8 @@ func (e *Engine) parkStartFailure(item *runtimeItem, cause error) error {
 		reason = ReasonSetupFailed
 	case errors.Is(cause, ErrWiringFailed):
 		reason = ReasonWiringError
+	case errors.Is(cause, ErrComputerUnavailable):
+		reason = ReasonComputerUnavailable
 	}
 	return errors.Join(
 		e.teardown(item, teardownRequest{

@@ -115,7 +115,12 @@ type Phase struct {
 	Call     string            `yaml:"call,omitempty" json:"call,omitempty"`
 	Args     map[string]string `yaml:"args,omitempty" json:"args,omitempty"`
 	MaxDepth int               `yaml:"max_depth,omitempty" json:"maxDepth,omitempty"`
-	Gate     Gate              `yaml:"gate" json:"gate"`
+	// Computer places this phase's work on a paired computer by its backend
+	// ID: a single-shape phase's own turn or command, the default for a
+	// fan-out's units and join, or the default a call passes to the run it
+	// calls. Empty runs on the run's own computer. See placement.go.
+	Computer string `yaml:"computer,omitempty" json:"computer,omitempty"`
+	Gate     Gate   `yaml:"gate" json:"gate"`
 }
 
 // EffectiveShape resolves the phase's declared shape, defaulting to single.
@@ -173,14 +178,12 @@ const (
 )
 
 // Unit configures one fan-out worker or its required join.
-//
 // A unit carries exactly one of three bindings, and the one it carries is the
 // discriminator for how it runs: `prompt` (with provider/model) runs an agent
 // turn, `command` runs deterministically like a tool phase, and `call` invokes
 // another workflow as a child run instead of running work of its own. The three
 // are mutually exclusive and one is required; validation refuses every other
 // combination, so nothing downstream has to guess.
-//
 // Outputs is the unit's own envelope contract, declared exactly like a phase's
 // and never merged with one: a unit reports to its join, not to the gate. A
 // unit that declares none returns the control-only envelope (status, question,
@@ -217,6 +220,9 @@ type Unit struct {
 	// both lists. It is legal on a join alone — a work unit consolidates
 	// nothing. See `join_accounting.go`.
 	AccountsForUnits bool `yaml:"accounts_for_units,omitempty" json:"accountsForUnits,omitempty"`
+	// Computer places this unit's work, or the run a call unit invokes, on a
+	// paired computer, overriding its fan-out phase's default. See placement.go.
+	Computer string `yaml:"computer,omitempty" json:"computer,omitempty"`
 }
 
 // CallTarget is the workflow id a call unit invokes. Like a call phase's it is
@@ -276,7 +282,6 @@ type Route struct {
 	// hears that it passed here. It is a DECORATION rather than a route kind —
 	// a route still declares exactly one of to/loop/park/human — because
 	// "tell someone" is orthogonal to where the run goes.
-	//
 	// It is refused on a `human:` or `park:` route, which already wake the
 	// bound thread by parking, and it does nothing on a route to `done` or
 	// `failed`, where the run rests and its resting wake is the fuller message
@@ -286,7 +291,6 @@ type Route struct {
 	// phase's OWN previous session or on a new one. It is legal on a `loop:`
 	// route alone; a `human:` route declares it on its reject (LoopTarget), the
 	// one edge of that route that re-enters a phase it has already run.
-	//
 	// `fresh` is the default and the behaviour every loop had before this field:
 	// cold re-entry, which is what a review phase wants — an adjudicator that
 	// remembers arguing for its last verdict is the anchoring the loop exists to
@@ -299,7 +303,6 @@ type Route struct {
 	// sibling-relative file path authored exactly like a phase's `prompt:`, is
 	// inlined and frozen with the definition the same way, and is legal on a
 	// `loop:` route alone.
-	//
 	// It exists so "later rounds ask a narrower question" is authorable: a
 	// review loop's fix edge can carry a fix-focused prompt, and a convergence
 	// loop can carry "only blocking findings extend this loop" without the phase

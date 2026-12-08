@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,7 +61,7 @@ func (c *Core) AttachWorktreeAt(cwd, path string, ref Ref) (madeTip string, err 
 			}
 		}
 	}
-	if err := c.checkoutWorktree(cwd, path, ref, ownedBranch); err != nil {
+	if err := c.checkoutWorktree(cwd, path, ref, ownedBranch, nil); err != nil {
 		return "", err
 	}
 	return madeTip, nil
@@ -86,7 +87,22 @@ func (c *Core) CreateWorktreeFromRef(cwd, path string, base Ref, newBranch strin
 	if err := base.validate(); err != nil {
 		return "", err
 	}
-	return c.createWorktreeAt(cwd, path, base.revision(), newBranch, !base.IsZero() && !base.IsBranch())
+	return c.createWorktreeAt(cwd, path, base.revision(), newBranch, !base.IsZero() && !base.IsBranch(), nil)
+}
+
+// CreateInertWorktreeAtCommit makes newBranch at commit and checks it out in
+// a new worktree at path without running any hook: not the repository's, not
+// a global one, and not one a hooksPath setting would find inside the commit
+// being checked out. It is for content another computer chose, which must not
+// run code here merely by being checked out.
+func (c *Core) CreateInertWorktreeAtCommit(ctx context.Context, cwd, path, commit, newBranch string) (tip string, err error) {
+	// Every git command of the cut, the branch creation and its undo
+	// included, runs inert (inert.go).
+	ref := CommitRef(commit)
+	if err := ref.validate(); err != nil {
+		return "", err
+	}
+	return c.createWorktreeAt(cwd, path, ref.revision(), newBranch, true, ctx)
 }
 
 // branchArg is the Ref of a branch argument where empty means HEAD.
@@ -112,7 +128,9 @@ func branchArg(branch string) Ref {
 // point the caller resolved: a base the user named keeps git's default
 // behaviour. tip is the commit newBranch was made at, read before the
 // checkout's hook can run.
-func (c *Core) createWorktreeAt(cwd, path, startPoint, newBranch string, noTrack bool) (tip string, err error) {
+//
+// inert, when set, runs every command of the cut inert under it (inert.go).
+func (c *Core) createWorktreeAt(cwd, path, startPoint, newBranch string, noTrack bool, inert context.Context) (tip string, err error) {
 	if strings.TrimSpace(path) == "" {
 		return "", errors.New("git worktree path is required")
 	}
@@ -146,7 +164,11 @@ func (c *Core) createWorktreeAt(cwd, path, startPoint, newBranch string, noTrack
 	if startPoint != "" {
 		args = append(args, startPoint)
 	}
-	if _, stderr, err := c.Execute(cwd, args...); err != nil {
+	run := c.Execute
+	if inert != nil {
+		run = func(cwd string, args ...string) (string, string, error) { return c.executeInert(inert, cwd, args...) }
+	}
+	if _, stderr, err := run(cwd, args...); err != nil {
 		if c.branchAlreadyExistsAfterCreationError(cwd, stderr, newBranch) {
 			return "", branchAlreadyExistsError(newBranch)
 		}
@@ -155,7 +177,7 @@ func (c *Core) createWorktreeAt(cwd, path, startPoint, newBranch string, noTrack
 	if tip, err = c.madeBranchTip(cwd, newBranch); err != nil {
 		return "", err
 	}
-	if err := c.checkoutWorktree(cwd, path, BranchRef(newBranch), newBranch); err != nil {
+	if err := c.checkoutWorktree(cwd, path, BranchRef(newBranch), newBranch, inert); err != nil {
 		return "", err
 	}
 	return tip, nil
@@ -175,7 +197,9 @@ func (c *Core) createWorktreeAt(cwd, path, startPoint, newBranch string, noTrack
 // the undo could not take back is joined to git's diagnosis. A checkout that
 // succeeded and could not be unlocked is a failure too, undone the same
 // way, so an error means the call left nothing behind.
-func (c *Core) checkoutWorktree(cwd, path string, ref Ref, ownedBranch string) error {
+//
+// inert runs the add with no hook at all (CreateInertWorktreeAtCommit).
+func (c *Core) checkoutWorktree(cwd, path string, ref Ref, ownedBranch string, inert context.Context) error {
 	reason := checkoutLockReason + uuid.NewString()
 	if c.beforeWorktreeAdd != nil {
 		c.beforeWorktreeAdd(path)
@@ -187,15 +211,21 @@ func (c *Core) checkoutWorktree(cwd, path string, ref Ref, ownedBranch string) e
 		target = ref.revision()
 	}
 	args = append(args, "--", path, target)
-	// The checkout's post-checkout hook runs inside the add.
-	_, stderr, err := c.executeWithHooks(cwd, args...)
+	var stderr string
+	var err error
+	if inert != nil {
+		_, stderr, err = c.executeInert(inert, cwd, args...)
+	} else {
+		// The checkout's post-checkout hook runs inside the add.
+		_, stderr, err = c.executeWithHooks(cwd, args...)
+	}
 	if err != nil {
 		failure := fmt.Errorf("git worktree add failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
-		return c.undoCheckout(cwd, ownedBranch, reason, failure)
+		return c.undoCheckout(cwd, ownedBranch, reason, inert, failure)
 	}
 	if _, stderr, err := c.Execute(cwd, "worktree", "unlock", "--", path); err != nil {
 		failure := fmt.Errorf("git worktree add: git worktree unlock failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
-		return c.undoCheckout(cwd, ownedBranch, reason, failure)
+		return c.undoCheckout(cwd, ownedBranch, reason, inert, failure)
 	}
 	return nil
 }
@@ -203,7 +233,7 @@ func (c *Core) checkoutWorktree(cwd, path string, ref Ref, ownedBranch string) e
 // undoCheckout takes back what a failed checkoutWorktree made: the
 // registration locked with reason and, when ownedBranch is set, that
 // branch. It returns failure joined with what it could not take back.
-func (c *Core) undoCheckout(cwd, ownedBranch, reason string, failure error) error {
+func (c *Core) undoCheckout(cwd, ownedBranch, reason string, inert context.Context, failure error) error {
 	var undo []error
 	entries, listErr := c.listWorktreeEntries(cwd)
 	if listErr != nil {
@@ -215,7 +245,11 @@ func (c *Core) undoCheckout(cwd, ownedBranch, reason string, failure error) erro
 			break
 		}
 	}
-	if ownedBranch != "" {
+	switch {
+	case ownedBranch != "" && inert != nil:
+		_, _, err := c.executeInert(context.WithoutCancel(inert), cwd, "branch", "-D", "--", ownedBranch)
+		undo = append(undo, err)
+	case ownedBranch != "":
 		undo = append(undo, c.DeleteBranch(cwd, ownedBranch, true))
 	}
 	if undoErr := errors.Join(undo...); undoErr != nil {

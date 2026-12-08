@@ -219,6 +219,9 @@ func (a *App) initWorkflowEngine(dataRoot string) error {
 	// delivery queue. The rows they describe are surfaced only after Start has
 	// rebuilt workflow state below.
 	usageAttentionRecoveries := a.workflowApplication().ReclaimUsageAttention()
+	// Elements paired computers were running here died with the last
+	// process; their receipts answer that before any caller asks.
+	a.recoverWorkflowRemoteReceipts()
 	// The rebuild finishes runs and replays gate decisions, and the phases
 	// those start are provider turns, so a boot runs it with every start held
 	// until startBeforeClients: on a trial that is after the commit, and on

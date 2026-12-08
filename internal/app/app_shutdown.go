@@ -231,9 +231,15 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// A tool command is stopped with SIGTERM first, so its reaper is joined
 	// here: before the engine it reports to closes, and so the process does
 	// not outlive the app inside the grace.
+	// Starts of elements paired computers sent here are joined before the
+	// runner that runs them stops.
+	a.stopWorkflowRemoteHosting()
+	record("join hosted workflow element starts", nil)
 	if runner := a.workflowApplication().Runner(); runner != nil {
 		runner.StopTools()
 		record("stop workflow tool commands", nil)
+		runner.StopRemotes()
+		record("join workflow remote dispatch work", nil)
 	}
 	if a.workflowApplication().Engine() != nil {
 		engineErr := a.workflowApplication().CloseEngine()

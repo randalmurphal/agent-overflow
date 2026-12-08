@@ -68,6 +68,10 @@ scheduling, transport, and profile loading outside it.
   from the called workflow. A join envelope is the phase envelope.
 - `accounts_for_units` is an envelope completeness assertion for a join, not a
   merge implementation.
+- `computer:` accepts a computer ID only and resolves through
+  `EffectiveComputer` (unit, then fan-out, then the call edge's default).
+  Validation refuses grants on a placed element; availability is a run-time
+  question (`placement.go`).
 
 See `docs/specs/workflows-system.md` for the authoring model and
 `docs/specs/workflows-system-decisions.md` for settled behavior.

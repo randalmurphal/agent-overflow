@@ -60,14 +60,17 @@ export interface WorkflowActionButton {
 // Provider retry exhaustion continues the parked session, exactly as for
 // `paused`/`interrupted`, so it takes the same resolution kind. A typed provider
 // usage refusal does too, but no availability record gates the resume: the
-// action always makes a real attempt. The legacy `retries-exhausted` spelling
-// retains its shipped behavior. A spent workflow loop has no dead provider
+// action always makes a real attempt. A computer a phase or unit is placed on
+// that could not take or finish it resumes the same way: the resume tries that
+// computer again. The legacy `retries-exhausted` spelling retains its shipped
+// behavior. A spent workflow loop has no dead provider
 // turn to continue and remains blocked.
 const RESUMABLE_REASONS = new Set([
   'paused',
   'interrupted',
   'provider-retries-exhausted',
   'provider-usage-limited',
+  'computer-unavailable',
   'retries-exhausted',
 ]);
 const DONE_REASONS = new Set(['disposition']);

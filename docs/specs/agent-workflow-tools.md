@@ -87,6 +87,13 @@ false`). A result is the app's own document, camelCase, unchanged.
 - `workflow_new(starter, id, scope)`: `scope` is `project` or `shared`.
   Returns `{created, validation, note?}`. Never overwrites a file.
 
+A phase or unit runs on a paired computer when it names one with
+`computer:`, which takes the computer's ID as `thread_options` lists it, never
+its name (`placement.computer` refuses anything else). A run that cannot use
+that computer parks `computer-unavailable` with a cause naming it and what to
+fix there; `run_control` `resume` then asks that computer about the parked
+work before sending it again.
+
 ### Runs
 
 - `run_start(workflow_id, scope?, goal?, seeds?, base_branch?, step_mode?,

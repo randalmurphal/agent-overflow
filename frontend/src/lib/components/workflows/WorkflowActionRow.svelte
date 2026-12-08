@@ -21,8 +21,16 @@
     workflowActionRow,
     workflowResolutionKind,
     type WorkflowActionButton,
+    type WorkflowActionId,
     type WorkflowActionKey,
   } from '../../utils/workflowActionRows';
+  import {
+    phasePlacementInMap,
+    placedTakeOverReason,
+    placedThreadReason,
+    unitPlacementInMap,
+  } from '../../utils/workflowPlacement';
+  import { peekWorkflowRunMap } from '../../stores/workflowRunMap.svelte';
   import { workflowActionConfirmationKey, type WorkflowActionRequest } from '../../stores/workflowActions';
   import { resolveWorkflowRun } from '../../stores/workflowResolve';
   import { registerWorkflowsActionTarget } from '../../stores/workflowCommands.svelte';
@@ -70,6 +78,20 @@
   let receipt = $derived(getWorkflowReceipt(item.id));
   let armed = $derived(getWorkflowArmedAction());
   let latestThreadId = $derived([...(detail.phases ?? [])].reverse().find((phase) => phase.threadId)?.threadId ?? '');
+  // Work placed on another computer has its thread there, so its phase thread
+  // does not open here and its unit is not taken over from here. The run map
+  // (attached by the detail's map) is what records placement.
+  let runMap = $derived(peekWorkflowRunMap(item.id));
+  let unavailable = $derived.by((): Partial<Record<WorkflowActionId, string>> => {
+    const latest = (detail.phases ?? []).at(-1);
+    const phase = latest ? phasePlacementInMap(runMap, item.id, latest.phaseId, latest.attempt) : null;
+    const unit = failedUnitId ? unitPlacementInMap(runMap, item.id, failedUnitId) : null;
+    return {
+      ...(phase ? { 'open-phase-thread': placedThreadReason(phase) } : {}),
+      ...(unit ? { 'take-over-unit': placedTakeOverReason(unit) } : {}),
+    };
+  });
+  let unavailableNotes = $derived(row.flatMap((action) => unavailable[action.id] ?? []));
 
   let busy = $state(false);
   let noteFor = $state<'request-changes' | 'rerun' | null>(null);
@@ -118,6 +140,12 @@
 
   function run(action: WorkflowActionButton): void {
     if (ungranted || busy) return;
+    const reason = unavailable[action.id];
+    if (reason) {
+      // Reached by the action's key; the button itself is disabled.
+      addToast('warning', `${reason}.`);
+      return;
+    }
     if (action.arms) {
       const key = workflowActionConfirmationKey(action.id, item);
       if (armed !== key) {
@@ -266,12 +294,16 @@
         <button
           class={['rounded-md px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50', variantClass[action.variant]].join(' ')}
           onclick={() => run(action)}
-          disabled={ungranted || busy}
-          title={ungrantedTitle}
+          disabled={ungranted || busy || !!unavailable[action.id]}
+          title={unavailable[action.id] || ungrantedTitle}
           data-testid="workflow-action"
           data-action-id={action.id}
         >{label(action)}{#if action.key}<kbd class="ml-1.5 opacity-60">{action.key}</kbd>{/if}</button>
       {/each}
     </div>
+    {#each unavailableNotes as note (note)}
+      <!-- Visible as well as in the title: a touch screen shows no tooltip. -->
+      <p class="-mt-1 px-4 pb-3 text-[0.6875rem] text-fg-muted wrap-anywhere" data-testid="workflow-action-unavailable">{note}.</p>
+    {/each}
   {/if}
 </footer>

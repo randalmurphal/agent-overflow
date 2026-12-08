@@ -132,6 +132,7 @@ func validateCallGraph(
 				continue
 			}
 			findings = append(findings, validateCallArgs(workflow, phaseIndex, graph, index, phase, child, element)...)
+			findings = append(findings, inheritedPlacementFindings(child, EffectiveComputer(phase, nil, ""), element)...)
 			if outputs := CallPhaseOutputs(child); len(outputs) > 0 {
 				if !copiedPhases {
 					effective.Phases = append([]Phase(nil), workflow.Phases...)
@@ -163,6 +164,7 @@ func validateCallGraph(
 				continue
 			}
 			findings = append(findings, validateUnitCallArgs(unit, child, declarations, element)...)
+			findings = append(findings, inheritedPlacementFindings(child, EffectiveComputer(phase, &unit, ""), element)...)
 		}
 	}
 	return findings, effective

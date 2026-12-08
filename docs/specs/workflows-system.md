@@ -71,8 +71,8 @@ waiting in a line.
 
 **Every `failed` / `needs-human` / `cancelled` transition carries a typed
 reason** (gate, question, stuck, stalled, paused, interrupted, checkpoint,
-budget-exhausted, provider-retries-exhausted, provider-usage-limited, loop-limit-exhausted,
-check-failed-genuine, agent-error,
+budget-exhausted, provider-retries-exhausted, provider-usage-limited, computer-unavailable,
+loop-limit-exhausted, check-failed-genuine, agent-error,
 wiring-error, disposition, setup-failed, unit-failed), recorded in the run
 record (§10) and shown on the run's row, so a stopped item is never a silent
 dead end. `paused` (a human or graceful shutdown chose to stop it, §12),
@@ -1007,8 +1007,9 @@ Resolve by:
 | Phase turn state | Sending a message → |
 |---|---|
 | In-flight (running) | interrupt → yields → steer free-form → **Complete** (finalize turn re-adds schema) or discard + re-run |
-| Parked on a `question` envelope | answer runs the next turn, same session, same schema → envelope |
+| Parked on a `question` envelope | answer runs the next turn, same session, same schema → envelope; a phase placed on another computer starts fresh there with the answer as feedback |
 | Parked `paused` / `interrupted` / `provider-retries-exhausted` / `provider-usage-limited` | resume continues the parked round: short message on the same provider context; full reconstructed prompt on a new thread when that context is unavailable (D70/D75) |
+| Parked `computer-unavailable` | resume asks the named computer about its dispatch before sending anything, and a placed phase starts fresh there with the note as feedback; the work never moves to another computer |
 
 **One contract, one schema.** Whether a phase finishes on its own, is
 completed via a finalize turn, or has its fields filled by hand, the result is
@@ -1269,6 +1270,83 @@ auto-merges by default**. A project profile may opt into
 proceeds only on a clean merge from a green terminal state. **Any conflict or
 dirty base refuses and parks `needs-human(disposition)`**, never forced,
 never silent.
+
+### Placement on another computer
+
+`computer:` names a paired computer by its ID (Settings, Remote access shows
+it; `thread_options` lists it) on a single-shape phase, a fan-out phase (the
+default for its units and join), a unit, a join, a call phase or a call unit
+(the default for every phase and unit of the run it calls, frozen on that run
+as `work_items.computer`). The most specific declaration wins; omitting it
+runs the work on the run's own computer. Names and operating systems are
+refused at load, and so are `grants:` on placed work, since a grant is scoped
+to the run here. Whether the computer is paired, reachable and willing is
+decided when the run reaches the phase or unit, never earlier, and the run
+never falls back to another computer.
+
+The run, its budget, gates, fan-out and teardown stay on the run's computer.
+`workflowhost.Runner` sends one phase or unit: its frozen definition
+fragment, resolved values (a join's units without their local paths),
+feedback, guidance, goal chain and memory digest, never the run request, a
+store row, a local path or a secret. The destination
+(`WorkflowRemoteDispatch`) authorizes the calling device per element:
+`git:operate` always, `terminal:operate` for a command or for a project whose
+worktree setup runs commands, and `threads:autonomy` for a writing agent, so
+a read-only pairing runs nothing. It finds its own checkout by verified
+repository ID, checks out a worktree it owns at exactly the input commit
+with git made inert (no hook, checkout filter or fsmonitor, and no global or
+system configuration), runs the project's worktree setup there, and runs the work
+through its own runner: its accounts, provider settings, project profile,
+commands and secrets. Everything it keeps for the work (attempt files,
+narrative, artifacts, usage, branches) is keyed by the calling device and the
+dispatch ID, so two computers that pick the same ID never meet.
+
+Input crosses as a git pack of committed objects the destination lacks, in
+chunks bounded per calling computer; a dirty workspace, or a dirty unit
+worktree under a join, is refused. Every commit the work makes, a stopped or
+restarted work's included, comes back the same way and is pinned under
+`refs/ao/workflow-remote/<dispatch>` before the destination retires its
+checkout, unless it was adopted. The destination deletes the branches it made
+only while they are where it left them. Only a writing phase
+or unit that finished `done` in a run-owned worktree adopts it: the run branch
+moves by compare-and-set from the input commit while git still lists that
+worktree with the run branch checked out. A result that no longer fits stays
+pinned and the attempt fails. Nothing is pushed to a forge and no person's
+branch moves.
+
+Every dispatch is persisted before it is sent and keyed on the destination by
+calling device and dispatch ID. A repeat returns the existing receipt; a lost
+reply is reconciled by a status read, each bounded so a connection that never
+answers counts as silence. An unreachable, unpaired, refusing or older
+computer parks the run `computer-unavailable` naming it and saying what to
+fix; a computer silent after accepting parks the same way and says whether
+the work finished is unknown. A dispatch whose reply was lost stays under its
+ID until the computer answers about it, however often a resume fails to reach
+it. A resume adopts the dispatch that is still running or finished when the
+same work at the same input is asked for again, including one whose commit a
+restart left already adopted, and otherwise stops it and sends anew. A stop
+or a collect the computer did not answer is owed and delivered by the
+reconciler, and dropped once the computer is no longer paired. A stop made
+while the dispatch call is in flight is sent after the call ends, so it
+cannot overtake the work, and a stop that reaches the computer before its
+dispatch leaves a stopped receipt there, so the dispatch runs nothing.
+Overlapping stops wait for one stop of the work. A stop that arrives while the destination is still
+preparing the worktree cancels the preparation, and a stopped command's
+answer is read only after its process exits. A settlement stays cancellable
+by a stop until its downloads end, and reports the outcome only when it is the
+one that settles the dispatch for its own attempt and unit try. Feedback and guidance are acknowledged only
+for what the dispatch's prompt carried. A placed phase's or join's question
+is answered by starting it fresh there with the answer as feedback. A destination that restarts answers its
+running receipts as lost. A unit lost this way fails with a note naming the
+computer, so its fan-out parks `unit-failed`.
+
+The destination's spend is counted against the run once: with the outcome,
+in the same transaction as the settlement, or with a stop's answer. Spend
+the destination had not recorded when it answered a stop, and spend of work
+whose receipt was lost with the destination's data, is not counted. A
+restart in the moment between the settlement and the engine recording the
+outcome runs the work again on resume, since the runner cannot tell that
+resume from an answered question or a bare resume of the same attempt.
 
 ## 10. The surface: the workflows pane and per-phase threads
 

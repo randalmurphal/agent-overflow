@@ -298,6 +298,9 @@ func (a *App) startUnattendedWork() []bootStep {
 		infallibleBootStep(a.finishThreadRequestSweepAtBoot),
 		infallibleBootStep(a.startThreadRequestSweeps),
 		a.startThreadTransfers,
+		// Deliver the stops owed to paired computers and stop the remote
+		// workflow elements of runs that ended (workflowhost remote.go).
+		infallibleBootStep(a.startWorkflowRemoteReconciler),
 		// Arm the worktree registry watcher: its sweeps move thread rows and
 		// restart sessions when a checkout was removed outside the app. See
 		// app_worktree_watch.go.

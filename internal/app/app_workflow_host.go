@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/procutil"
@@ -131,9 +132,15 @@ func (h workflowHostAdapter) ProcessReaper() procutil.Reaper {
 // one place the adapter is constructed, so nothing else in `main` has to know
 // the seam exists.
 func newWorkflowAppRunner(app *App, dataRoot string, profiles engine.ProfileSource) *workflowhost.Runner {
-	return workflowhost.New(
+	runner := workflowhost.New(
 		workflowHostAdapter{app: app}, app.store, dataRoot, profiles, app.interruptTurnForWorkflow,
 	)
+	// A build without remote access reaches no other computer, so an element
+	// placed on one parks naming it instead of being sent.
+	if buildvariant.RemoteAccess {
+		runner.SetRemotePeer(workflowRemotePeer{app: app}, workflowhost.DefaultRemoteTiming)
+	}
+	return runner
 }
 
 // interruptTurnForWorkflow is the workflow runner's stop: the user taking a
@@ -317,7 +324,7 @@ func workflowTemplateDigest(
 		case engine.ReasonStalled, engine.ReasonBudgetExhausted, engine.ReasonRetriesExhausted, engine.ReasonProviderRetriesExhausted,
 			engine.ReasonProviderUsageLimited, engine.ReasonLoopLimitExhausted, engine.ReasonCheckFailedGenuine, engine.ReasonAgentError,
 			engine.ReasonWiringError, engine.ReasonSetupFailed, engine.ReasonInterrupted, engine.ReasonTakenOver, engine.ReasonUnitFailed,
-			engine.ReasonChildFailed, engine.ReasonPaused:
+			engine.ReasonChildFailed, engine.ReasonPaused, engine.ReasonComputerUnavailable:
 			fallthrough
 		default:
 			digest.WhatHappened = fmt.Sprintf("The run paused in %s because %s.", phase, workflowReasonText(reason))
@@ -359,6 +366,8 @@ func workflowTemplateDigest(
 		digest.WhatItNeeds = "Wait for the provider usage limit to reset or switch provider accounts, then resume the run."
 	case engine.ReasonCheckpoint:
 		digest.WhatItNeeds = "Resume the run to continue, or leave it stopped."
+	case engine.ReasonComputerUnavailable:
+		digest.WhatItNeeds = "Fix what the cause names on that computer (bring it online, pair it, update Agent Overflow there, or grant what it refused), then resume the run."
 	case engine.ReasonStalled, engine.ReasonRetriesExhausted, engine.ReasonProviderRetriesExhausted, engine.ReasonLoopLimitExhausted,
 		engine.ReasonWiringError, engine.ReasonInterrupted, engine.ReasonUnitFailed, engine.ReasonChildFailed, engine.ReasonPaused:
 		fallthrough
@@ -423,6 +432,8 @@ func workflowReasonText(reason engine.Reason) string {
 		return "execution was interrupted"
 	case engine.ReasonTakenOver:
 		return "a human took control of the phase"
+	case engine.ReasonComputerUnavailable:
+		return "the computer it runs on could not run it"
 	case engine.ReasonGate, engine.ReasonQuestion, engine.ReasonStuck, engine.ReasonCheckFailedGenuine, engine.ReasonDisposition,
 		engine.ReasonUnitFailed, engine.ReasonChildFailed, engine.ReasonPaused, engine.ReasonCheckpoint:
 		fallthrough

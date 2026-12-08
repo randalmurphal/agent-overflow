@@ -139,8 +139,12 @@ type takeoverUnitCommand struct {
 	unitID string
 	reply  chan response
 }
+
+// completionCommand is a runner's outcome. unitTry names the unit try the
+// start served, so a stale try never settles a retry of the same unit.
 type completionCommand struct {
 	key     RunKey
+	unitTry int
 	outcome Outcome
 }
 
@@ -458,7 +462,7 @@ func (e *Engine) loop() {
 			e.commandStarts = nil
 			settleRunnerStart(command.future, response{err: err})
 		case completionCommand:
-			if err = e.complete(command.key, command.outcome); err != nil {
+			if err = e.complete(command.key, command.unitTry, command.outcome); err != nil {
 				e.emitError(command.key.ItemID, err)
 			}
 			_ = e.startWaiting() // startWaiting emits item-scoped asynchronous errors itself.

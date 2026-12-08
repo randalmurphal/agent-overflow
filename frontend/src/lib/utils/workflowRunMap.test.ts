@@ -1914,6 +1914,7 @@ describe('ghostAttempt — the row a node with no records renders as', () => {
       touched: false,
       interventionKind: '',
       threadId: '',
+      placement: null,
       startedAt: 0,
       endedAt: 0,
       fan: null,

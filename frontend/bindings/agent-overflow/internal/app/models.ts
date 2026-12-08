@@ -12650,6 +12650,146 @@ export class WorkflowPRReviewComments {
 }
 
 /**
+ * WorkflowRemoteChunk is one chunk of a download, with the whole file's size
+ * and digest.
+ */
+export class WorkflowRemoteChunk {
+    "data"?: string;
+    "size": number;
+    "sha256": string;
+
+    /** Creates a new WorkflowRemoteChunk instance. */
+    constructor($$source: Partial<WorkflowRemoteChunk> = {}) {
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkflowRemoteChunk instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkflowRemoteChunk {
+        const $$createField0_0 = $Create.ByteSlice;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("data" in $$parsedSource) {
+            $$parsedSource["data"] = $$createField0_0($$parsedSource["data"]);
+        }
+        return new WorkflowRemoteChunk($$parsedSource as Partial<WorkflowRemoteChunk>);
+    }
+}
+
+/**
+ * WorkflowRemoteDownloadRequest asks for a chunk of a finished receipt's
+ * output: its commit history as a pack built against Haves, or one artifact.
+ */
+export class WorkflowRemoteDownloadRequest {
+    "dispatchId": string;
+    "kind": string;
+    "name"?: string;
+    "haves"?: string[];
+    "offset": number;
+
+    /** Creates a new WorkflowRemoteDownloadRequest instance. */
+    constructor($$source: Partial<WorkflowRemoteDownloadRequest> = {}) {
+        if (!("dispatchId" in $$source)) {
+            this["dispatchId"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("offset" in $$source)) {
+            this["offset"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkflowRemoteDownloadRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkflowRemoteDownloadRequest {
+        const $$createField3_0 = $$createType8;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("haves" in $$parsedSource) {
+            $$parsedSource["haves"] = $$createField3_0($$parsedSource["haves"]);
+        }
+        return new WorkflowRemoteDownloadRequest($$parsedSource as Partial<WorkflowRemoteDownloadRequest>);
+    }
+}
+
+/**
+ * WorkflowRemoteObjectAck is how much of an upload this computer holds.
+ */
+export class WorkflowRemoteObjectAck {
+    "received": number;
+    "imported"?: boolean;
+
+    /** Creates a new WorkflowRemoteObjectAck instance. */
+    constructor($$source: Partial<WorkflowRemoteObjectAck> = {}) {
+        if (!("received" in $$source)) {
+            this["received"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkflowRemoteObjectAck instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkflowRemoteObjectAck {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkflowRemoteObjectAck($$parsedSource as Partial<WorkflowRemoteObjectAck>);
+    }
+}
+
+/**
+ * WorkflowRemoteObjectChunk is one chunk of a committed-object pack a caller
+ * sends for the repository with that verified ID. Offset is where Data
+ * belongs; the final chunk carries the whole pack's size and digest.
+ */
+export class WorkflowRemoteObjectChunk {
+    "repositoryId": string;
+    "upload": string;
+    "offset": number;
+    "data"?: string;
+    "final"?: boolean;
+    "size"?: number;
+    "sha256"?: string;
+
+    /** Creates a new WorkflowRemoteObjectChunk instance. */
+    constructor($$source: Partial<WorkflowRemoteObjectChunk> = {}) {
+        if (!("repositoryId" in $$source)) {
+            this["repositoryId"] = "";
+        }
+        if (!("upload" in $$source)) {
+            this["upload"] = "";
+        }
+        if (!("offset" in $$source)) {
+            this["offset"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkflowRemoteObjectChunk instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkflowRemoteObjectChunk {
+        const $$createField3_0 = $Create.ByteSlice;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("data" in $$parsedSource) {
+            $$parsedSource["data"] = $$createField3_0($$parsedSource["data"]);
+        }
+        return new WorkflowRemoteObjectChunk($$parsedSource as Partial<WorkflowRemoteObjectChunk>);
+    }
+}
+
+/**
  * WorkflowRunMapPhaseAttempt is one recorded phase attempt. Cause is the
  * ENGINE's diagnosis of a park (the workspace that would not cut, the budget
  * that ran out); InterventionKind is the `kind` of the intervention persisted on
@@ -12666,6 +12806,8 @@ export class WorkflowRunMapPhaseAttempt {
     "threadId"?: string;
     "startedAt": number;
     "endedAt"?: number;
+    "computer"?: string;
+    "computerName"?: string;
 
     /** Creates a new WorkflowRunMapPhaseAttempt instance. */
     constructor($$source: Partial<WorkflowRunMapPhaseAttempt> = {}) {
@@ -12920,6 +13062,16 @@ export class WorkflowRunMapSkeletonPhase {
      */
     "maxDepth"?: number;
 
+    /**
+     * Computer is the paired computer the phase's work is placed on: its own
+     * turn or command, the default for a fan-out's units and join, or the
+     * default a call passes to the run it calls. Empty runs on the run's own
+     * computer. ComputerName is that computer's name as the run's computer
+     * knows it, empty when it is no longer paired there.
+     */
+    "computer"?: string;
+    "computerName"?: string;
+
     /** Creates a new WorkflowRunMapSkeletonPhase instance. */
     constructor($$source: Partial<WorkflowRunMapSkeletonPhase> = {}) {
         if (!("id" in $$source)) {
@@ -12965,6 +13117,8 @@ export class WorkflowRunMapUnit {
     "threadId"?: string;
     "startedAt"?: number;
     "endedAt"?: number;
+    "computer"?: string;
+    "computerName"?: string;
 
     /** Creates a new WorkflowRunMapUnit instance. */
     constructor($$source: Partial<WorkflowRunMapUnit> = {}) {

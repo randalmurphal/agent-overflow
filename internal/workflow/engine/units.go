@@ -484,6 +484,10 @@ func (e *Engine) startUnitRunner(item *runtimeItem, unit *unitRun) error {
 		// reject looping into a fan-out phase recorded the operator's reasoning on
 		// the attempt row and rendered it to nobody.
 		Vars: vars, Feedback: unitRequestFeedback(item, unit), Launch: FreshTurn(),
+		Computer: def.EffectiveComputer(phase, &definition, item.item.Computer),
+		// A later try repairs this attempt's unit; the join continues the
+		// attempt whenever the phase entry does.
+		Recovery: unit.attempt > 1 || (unit.kind == UnitJoin && item.entry != entryFresh),
 		// Every element of the attempt renders the guidance its phase entry
 		// delivered, work units and join alike: the block is part of prompt
 		// assembly, and an instruction meant for the wave that reached only the
@@ -514,7 +518,7 @@ func (e *Engine) startUnitRunner(item *runtimeItem, unit *unitRun) error {
 	go func() {
 		err := e.runner.Start(startCtx, request, func() { close(entered) }, func(outcome Outcome) {
 			select {
-			case e.commands <- completionCommand{key: request.Key, outcome: outcome}:
+			case e.commands <- completionCommand{key: request.Key, unitTry: request.UnitAttempt, outcome: outcome}:
 			case <-e.done:
 			}
 		})

@@ -517,6 +517,7 @@ func bootTransport(appService *App, listenAddr string, opts bootTransportOptions
 		// The same boot's App groups by the absorbed rule
 		// (app.IsolationConfig.OmitRunMembersOnSight).
 		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
+		OmitWorkflowRemote:    opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
 		WatermarkInterval:     opts.HarnessTiming.Watermark,
 		FrontendTiming:        opts.HarnessTiming.Frontend,
 		// Late-bound for the same reason: the store opens during

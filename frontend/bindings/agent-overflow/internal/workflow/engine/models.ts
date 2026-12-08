@@ -29,3 +29,124 @@ export class EngineState {
         return new EngineState($$parsedSource as Partial<EngineState>);
     }
 }
+
+export class Feedback {
+    "values"?: { [_ in string]?: any };
+    "note"?: string;
+
+    /** Creates a new Feedback instance. */
+    constructor($$source: Partial<Feedback> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Feedback instance from a string or object.
+     */
+    static createFrom($$source: any = {}): Feedback {
+        const $$createField0_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("values" in $$parsedSource) {
+            $$parsedSource["values"] = $$createField0_0($$parsedSource["values"]);
+        }
+        return new Feedback($$parsedSource as Partial<Feedback>);
+    }
+}
+
+/**
+ * GuidanceAuthor is the closed vocabulary of who left a guidance entry.
+ */
+export enum GuidanceAuthor {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    GuidanceByHuman = "human",
+    GuidanceByPhase = "phase",
+};
+
+/**
+ * GuidanceEntry is one piece of operator guidance waiting for a run's next fresh
+ * phase entry — the thread→run direction, mirroring `notify:`'s run→thread one.
+ * At and By are stamped by the engine from the authenticated caller, never by
+ * the author: guidance is quoted into a prompt as data, and an entry that could
+ * claim to come from a human when a phase wrote it would be exactly the claim
+ * worth forging.
+ */
+export class GuidanceEntry {
+    "text": string;
+    "at": number;
+
+    /**
+     * By is `human` for an interactive session and `phase` for a scoped workflow
+     * phase session.
+     */
+    "by": GuidanceAuthor;
+
+    /**
+     * ByRun is the run the authoring phase belongs to, empty for a human.
+     */
+    "byRun"?: string;
+
+    /** Creates a new GuidanceEntry instance. */
+    constructor($$source: Partial<GuidanceEntry> = {}) {
+        if (!("text" in $$source)) {
+            this["text"] = "";
+        }
+        if (!("at" in $$source)) {
+            this["at"] = 0;
+        }
+        if (!("by" in $$source)) {
+            this["by"] = GuidanceAuthor.$zero;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GuidanceEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GuidanceEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new GuidanceEntry($$parsedSource as Partial<GuidanceEntry>);
+    }
+}
+
+export enum OutcomeKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    OutcomeDone = "done",
+    OutcomeQuestion = "question",
+    OutcomeStuck = "stuck",
+    OutcomeStalled = "stalled",
+    OutcomeTransientExhausted = "transient-exhausted",
+    OutcomeProviderUsageLimited = "provider-usage-limited",
+    OutcomeExecutionFailure = "execution-failure",
+    OutcomeStopped = "stopped",
+
+    /**
+     * OutcomeSetupFailure is the completion twin of the `ErrSetupFailed` start
+     * sentinel: work that never became runnable, reported after the start's own
+     * reply is already gone. The runner's start watchdog is what needs it — when
+     * a wedged start will not return even after its context is cancelled, the
+     * attempt is reported dead through this path instead, and a deadline and its
+     * grace fallback must park a run the SAME way rather than leaving the reason
+     * to depend on which of the two noticed.
+     */
+    OutcomeSetupFailure = "setup-failure",
+
+    /**
+     * OutcomeComputerUnavailable is the completion twin of
+     * `ErrComputerUnavailable` for work a paired computer accepted: it went
+     * silent past the runner's bound, so its outcome is unknown, or it lost
+     * the execution (it restarted). Detail names the computer and says which.
+     */
+    OutcomeComputerUnavailable = "computer-unavailable",
+};
+
+// Private type creation functions
+const $$createType0 = $Create.Map($Create.Any, $Create.Any);

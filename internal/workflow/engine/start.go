@@ -353,6 +353,8 @@ func (e *Engine) startRunner(item *runtimeItem, phase def.Phase, vars map[string
 		Phase: phase, Vars: vars, Guidance: promptGuidanceForEntry(item),
 		Feedback: cloneFeedback(item.feedback),
 		Launch:   launch,
+		Computer: def.EffectiveComputer(phase, nil, item.item.Computer),
+		Recovery: item.entry != entryFresh,
 	}
 	startCtx, cancel := context.WithCancel(e.ctx)
 	future := &runnerStartFuture{key: request.Key, done: make(chan response, 1)}

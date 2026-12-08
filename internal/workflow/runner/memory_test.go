@@ -107,3 +107,24 @@ func TestEveryPromptBuilderCarriesTheDigest(t *testing.T) {
 		}
 	}
 }
+
+// An element placed on another computer has no run there for memory_add to
+// write into, so even a writing one is given the envelope channel.
+func TestPromptSuffixGivesARemoteWritingElementTheEnvelopeChannel(t *testing.T) {
+	suffix, err := PromptSuffix(PromptContext{
+		NarrativePath: "/data/workflow-runs/item/implement.1/narrative.md", Access: def.AccessWrite,
+		Memory: testDigest, EnvelopeMemory: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(suffix, "memory_add(") {
+		t.Fatalf("a remote element was told to call memory_add:\n%s", suffix)
+	}
+	if !strings.Contains(suffix, "`memory` field of your final envelope") || !strings.Contains(suffix, "different computer") {
+		t.Fatalf("a remote element was not given the envelope channel and why:\n%s", suffix)
+	}
+	if !strings.Contains(suffix, "Leave your work committed") || !strings.Contains(suffix, testDigest) {
+		t.Fatalf("a remote writing element lost its commit rule or digest:\n%s", suffix)
+	}
+}

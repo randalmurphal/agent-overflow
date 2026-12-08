@@ -42,6 +42,7 @@
       kind === 'blocked' ||
       item.reason === 'provider-retries-exhausted' ||
       item.reason === 'provider-usage-limited' ||
+      item.reason === 'computer-unavailable' ||
       item.reason === 'loop-limit-exhausted' ||
       item.reason === 'retries-exhausted',
   );
@@ -82,6 +83,9 @@
     }
     if (item.reason === 'provider-usage-limited') {
       return `provider usage limit reached — resume attempts again immediately, after the limit resets or after switching accounts · ${ago}`;
+    }
+    if (item.reason === 'computer-unavailable') {
+      return `computer unavailable — see the cause above; resume tries that computer again · ${ago}`;
     }
     if (item.reason === 'loop-limit-exhausted') {
       return `workflow loop limit exhausted — restart from an earlier phase · ${ago}`;

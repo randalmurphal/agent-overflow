@@ -183,6 +183,10 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// snapshot of every diff still open, and joins the closes that
 		// connections started.
 		"close review diffs",
+		// "join hosted workflow element starts" precedes the workflow
+		// runner's stop: a start a paired computer sent here must not
+		// reach a runner that has stopped.
+		"join hosted workflow element starts",
 		"drain triage",
 		// "drain notifications" MUST appear before "close store" — a queued
 		// notification reads the thread's title out of SQLite to name it,

@@ -161,6 +161,19 @@ func TestWorkflowTemplateDigestExplainsProviderUsageRecovery(t *testing.T) {
 	}
 }
 
+func TestWorkflowTemplateDigestExplainsComputerUnavailableRecovery(t *testing.T) {
+	t.Parallel()
+	digest := workflowTemplateDigest(store.WorkItem{
+		State: string(engine.StateNeedsHuman), Reason: string(engine.ReasonComputerUnavailable),
+	}, "build", nil, "")
+	if digest.WhatHappened != "The run paused in build because the computer it runs on could not run it." {
+		t.Fatalf("computer-unavailable digest happened = %q", digest.WhatHappened)
+	}
+	if digest.WhatItNeeds != "Fix what the cause names on that computer (bring it online, pair it, update Agent Overflow there, or grant what it refused), then resume the run." {
+		t.Fatalf("computer-unavailable digest need = %q", digest.WhatItNeeds)
+	}
+}
+
 func TestWorkflowDigestAsyncUpgradePersistsAndReemits(t *testing.T) {
 	t.Parallel()
 	app, events := setupE2EApp(t)
