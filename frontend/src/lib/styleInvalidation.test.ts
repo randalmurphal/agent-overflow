@@ -92,12 +92,39 @@ function hasFeature(compound: string): boolean {
   // Class, id, or attribute selector anywhere in the compound.
   if (/[.#[]/.test(compound)) return true;
   // Features inside :is()/:where()/:not()/:has() arguments already
-  // matched above via class/attr; a tag inside them matches here too.
-  const inner = compound.match(/:(?:is|where|not|has)\(([^)]*)\)/);
-  if (inner && /[a-zA-Z]/.test(inner[1])) return true;
+  // matched above via class/attr. A tag counts when it starts an argument;
+  // a pseudo-class argument (`:not(:last-child)`) carries none.
+  for (const inner of compound.matchAll(/:(?:is|where|not|has)\(([^)]*)\)/g)) {
+    if (inner[1].split(',').some((arg) => /^[\s>+~]*[a-zA-Z]/.test(arg))) return true;
+  }
   // Leading type selector (a tag name), e.g. `li:first-child`, `tr:nth-child(even)`.
   return /^[a-zA-Z][a-zA-Z0-9-]*/.test(compound);
 }
+
+// Featureless structural compounds kept on purpose. Each is the direct child
+// of a class-keyed parent, so a sibling change is checked through that
+// parent's child-affected flags rather than document-wide. A new entry needs
+// the same shape and a reason a class key cannot replace it.
+const PARENT_LOCAL_STRUCTURAL = new Map([
+  // The settings pages' section rule: its children are sections, paragraphs,
+  // lists and components across every page, with no shared class.
+  ['.settings-sections > :not(:first-child)', ':not(:first-child)'],
+]);
+
+describe('compound features', () => {
+  it.each([
+    ['li:first-child', true],
+    ['.row:last-child', true],
+    [':is(li, .row):first-child', true],
+    [':where(p):last-child', true],
+    [':last-child', false],
+    [':not(:last-child)', false],
+    [':is(:first-child, :last-child)', false],
+    [':not(:first-child):is(:last-child)', false],
+  ])('%s has a feature: %s', (compound, featured) => {
+    expect(hasFeature(compound)).toBe(featured);
+  });
+});
 
 describe('global stylesheets avoid universal invalidation sets', () => {
   for (const sheet of SHEETS) {
@@ -117,6 +144,7 @@ describe('global stylesheets avoid universal invalidation sets', () => {
           }
           // (a) structural pseudo in a featureless compound
           for (const compound of compoundsOf(trimmed)) {
+            if (PARENT_LOCAL_STRUCTURAL.get(trimmed) === compound) continue;
             if (STRUCTURAL_PSEUDO.test(compound) && !hasFeature(compound)) {
               offenders.push(`${sheet}: "${trimmed}" — featureless compound "${compound}"`);
             }

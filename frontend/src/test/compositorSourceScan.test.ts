@@ -10,6 +10,7 @@ describe('compositor source scan', () => {
     ['Tailwind will-change', '<div class="will-change-transform">', 'will-change utility'],
     ['CSS will-change', '.row { will-change: transform; }', 'will-change declaration'],
     ['DOM willChange', "row.style.willChange = 'transform';", 'willChange property assignment'],
+    ['style object willChange', "Object.assign(row.style, { position: 'fixed', willChange: 'transform' });", 'willChange object property'],
     ['DOM transform', "row.style.transform = 'translateY(1px)';", 'DOM transform property assignment'],
     ['transform setProperty', "row.style.setProperty('transform', value);", 'transform setProperty'],
     ['will-change setProperty', "row.style.setProperty('will-change', value);", 'will-change setProperty'],
@@ -28,6 +29,7 @@ describe('compositor source scan', () => {
       <!-- <div class="will-change-transform translate-y-px"> -->
       row.style.transform = 'none';
       row.style.willChange = '';
+      Object.assign(row.style, { willChange: '' });
       row.style.setProperty('translate', '');
     `;
     expect(findCompositorSourceFindings(source)).toEqual([]);
