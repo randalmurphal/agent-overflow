@@ -241,8 +241,9 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 		s.read = read
 	}
 	if s.read != nil {
-		// The boot checkpoint copied every commit the migrations made; a
-		// scratch store's checkpointer copies them on its first tick.
+		// The boot checkpoint copied every commit the migrations made. A
+		// scratch store runs none, so its open-time frames wait in the WAL
+		// for the checkpoint after its next commit.
 		select {
 		case <-commits:
 		default:

@@ -40,7 +40,9 @@ settings, dials and listeners refused, they have nothing to act on.
 Run Go tests for both variants: `make go-test` and `make go-test-noremote`,
 which runs every package whose test binary the tag changes: a package with
 a file the tag adds or drops, and every package whose test binary links one
-(the recipe holds the rule and names the count, 79 of 263 packages today).
+(the recipe holds the rule and prints the count). `GO_NOREMOTE_SAME` names
+packages whose test binaries must not change under the tag, the store and
+the triage router; the run fails naming the dependency that pulled one in.
 `go-test-noremote` sets the tags itself, for the package list, the
 prefetch and the tests alike (`GO_TEST_TAGS`), and refuses tags in
 `GO_TEST_FLAGS` or `GO_TEST_TAGS`; `make go-test GO_TEST_TAGS=noremote`
