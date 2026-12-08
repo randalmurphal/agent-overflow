@@ -21,6 +21,7 @@
 // them fails here. About 8 s, most of it the four Vitest starts.
 import { beforeAll, expect, it } from 'vitest';
 import { runNodeWorkload } from './helpers/nodeWorkload';
+import { workerOrder } from './sharedWorkerRunner';
 import { FIXTURE_ORDER, RUN_FIXTURES } from './sharedWorker/fixtureOrder';
 import { sharedWorkerFixturesWorkload, type FixtureFile, type FixtureRuns } from './sharedWorker/fixtures.workload';
 
@@ -60,6 +61,13 @@ function ranBefore(name: (typeof RUN_FIXTURES)[number]): string {
   const before = RUN_FIXTURES.slice(1, RUN_FIXTURES.indexOf(name)).map((other) => `  src/test/sharedWorker/${other}`);
   return [`src/test/sharedWorker/${name} ran after these files in its worker, in order:`, ...before].join('\n');
 }
+
+it('notes the files that ran before a failing one in its worker, as a note with no stack, and nothing for the first', () => {
+  expect(workerOrder('src/a.test.ts', [])).toBeNull();
+  const note = workerOrder('src/c.test.ts', ['src/a.test.ts', 'src/b.test.ts'])!;
+  expect(note.message).toBe('src/c.test.ts ran after these files in its worker, in order:\n  src/a.test.ts\n  src/b.test.ts');
+  expect(note.stack).toBe(note.message);
+});
 
 it('runs every fixture file in the directory', () => {
   const fixtures = Object.keys(FIXTURE_SOURCES).filter((path) => path.endsWith('.fixture.ts')).map((path) => path.split('/').at(-1));

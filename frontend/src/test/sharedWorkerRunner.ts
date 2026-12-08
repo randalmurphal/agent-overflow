@@ -145,18 +145,22 @@ class WorkerLifecycle {
     for (const node of this.modules.getModulesByFile(open.path) ?? []) this.modules.invalidateModule(node);
     const before = this.ran.slice();
     this.ran.push(open.file.name);
-    if (errors.length > 0 || open.task?.result?.state === 'fail') errors.push(workerOrder(open.file.name, before));
+    const order = workerOrder(open.file.name, before);
+    if (order !== null && (errors.length > 0 || open.task?.result?.state === 'fail')) errors.push(order);
     return { task: open.task, name: open.file.name, errors };
   }
 }
 
 const registry = () => (globalThis as { [key: symbol]: ResetRegistry | undefined })[Symbol.for(RESET_REGISTRY_KEY)];
 
-/** Which files ran before `name` in its worker, in order: a failure that
- * depends on one of them reproduces with them run first in one worker. */
-function workerOrder(name: string, before: readonly string[]): Error {
-  if (before.length === 0) return new Error(`${name} was the first file its worker ran`);
-  return new Error(`${name} ran after these files in its worker, in order:\n  ${before.join('\n  ')}`);
+/** Which files ran before `name` in its worker, in order, or null when it
+ * ran first: a failure that depends on one of them reproduces with them run
+ * first in one worker, so the list is whole. A note, with no stack. */
+export function workerOrder(name: string, before: readonly string[]): Error | null {
+  if (before.length === 0) return null;
+  const note = new Error(`${name} ran after these files in its worker, in order:\n  ${before.join('\n  ')}`);
+  note.stack = note.message;
+  return note;
 }
 
 /** The worker's lifecycle, built by the first runner that asks. */

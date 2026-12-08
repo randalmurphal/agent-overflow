@@ -48,7 +48,7 @@ function retirement(steps: string[], options: { sleep?: Retirement['sleep']; tea
       steps.push('reset document');
       if (passes++ === 0) options.teardown?.();
     },
-    globalChanges: () => [],
+    globalChanges: async () => [],
     importBoundMs: 10_000,
     sleep: options.sleep ?? bound().sleep,
   };

@@ -1,38 +1,42 @@
 import { vi } from 'vitest';
 import { errString } from '../lib/utils/errors';
 import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './config/sharedWorkerKeys';
-// The file lifecycle of the `unit` project, whose workers run many files in
-// one process against one happy-dom window (vitest.config.ts). The
-// worker's one lifecycle (sharedWorkerRunner.ts) opens a file as the
-// file's collection starts and retires it, with `retireFile`, once the
-// file's last hook has run, whatever the file's mode.
+// The file lifecycle shared by the projects whose files share a context,
+// where each app module is evaluated once (vitest.config.ts): the `unit`
+// project's worker, one process and happy-dom window for many files
+// (sharedWorkerRunner.ts), and the `browser` project's page
+// (browserFiles.ts). Each opens a file before the file's module loads and
+// retires it with `retireFile` once the file's last hook has run.
 //
 // Each open file owns one `OpenFile`: the dynamic imports, listeners and
 // timers its code started. A file stays open until its retirement has run
 // every step that can run its code, so all of that is its own. Retiring a
-// file leaves the worker as a fresh one would find it:
-//   - the dynamic imports the file started have settled, so none of its
-//     code evaluates later (the bound below fails the file otherwise), and
-//     one that rejects while the file retires fails the file;
-//   - Vitest's stubs, mocks and fake timers are restored, and the document
-//     body (but its mask sprites), focus, selection, URL, cookies and storage are reset; the imports that
-//     teardown starts settle too, until a pass starts none;
-//   - the listeners its code added to `window`, `document` or a media
-//     query list, and the timers it left pending, are released;
-//   - the test file's own module is dropped from the worker's module
-//     graph. Every other module stays evaluated for the worker's later
-//     files: the between-test steps (resetRegistry.ts) return its state to
-//     what it held after loading, and what a module installs while it
-//     loads belongs to the worker, not to the file that first imported it;
-//   - a file that replaces a global, a DOM prototype member or a host
-//     object property must put it back itself; sharedGlobals.ts fails the
-//     file that leaves one changed.
+// file:
+//   - waits, in `unit`, for the dynamic imports the file started to
+//     settle, so none of its code evaluates later (the bound fails the file
+//     otherwise), and fails the file for one that rejects; the browser page
+//     tracks no imports;
+//   - restores Vitest's stubs, mocks and fake timers, and resets the
+//     document (each lifecycle's own reset: the body but its mask sprites
+//     (WorkerBody), focus, selection, attributes, cookies and storage, and
+//     the URL in `unit`), until a pass starts no import;
+//   - releases the listeners its code added to `window`, `document` or a
+//     media query list, and the timers and frames it left pending;
+//   - fails the file for a global, a DOM prototype member or a host object
+//     property it left replaced (sharedGlobals.ts), compared once nothing
+//     of the file can run.
+// Every other module stays evaluated for later files: the between-test
+// steps (resetRegistry.ts) return its state to what it held after loading,
+// and what a module installs while it loads belongs to the worker or page,
+// not to the file that first imported it. `unit` also drops the test
+// file's own module from the worker's module graph.
 //
 // Work that outlives a retired file, which none of the above tracks (a
-// Node API's callback, a library's own timer), can still run later. A
-// listener, timer or import it installs while no file is open is released
-// at once and fails the next file. After the worker's last file there is
-// no next file, and no test left for it to reach.
+// Node API's callback, a library's own timer, a promise), can still run
+// later. A listener, timer or import it installs while no file is open is
+// released at once: in `unit` it fails the next file; the browser page
+// reports it and fails no file, as it cannot wait for such work. After the
+// last file there is no next file, and no test left for it to reach.
 
 const isMaskSprite = (node: Node): node is Element => node instanceof Element && node.hasAttribute('data-mask-sprite');
 

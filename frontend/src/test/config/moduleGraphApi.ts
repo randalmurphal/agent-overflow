@@ -1,5 +1,6 @@
 // Which test files use Vitest's module-graph API (vi.mock, vi.doMock,
-// vi.unmock, vi.doUnmock, vi.resetModules). Vitest keeps a mocked module's
+// vi.unmock, vi.doUnmock, vi.resetModules, also through Vitest's `vitest`
+// export). Vitest keeps a mocked module's
 // exports by module id for the life of a worker or page, so a file that
 // uses it runs in a project that gives each file a fresh context
 // (`unit-isolated`, `browser-isolated`; vitest.config.ts). Those files pay
@@ -7,7 +8,7 @@
 // replaces a module through a seam it owns (a binding mock, a store's
 // factory) instead.
 
-export const MODULE_GRAPH_API = /\bvi\.(?:mock|doMock|unmock|doUnmock|resetModules)\(/;
+export const MODULE_GRAPH_API = /\b(?:vi|vitest)\.(?:mock|doMock|unmock|doUnmock|resetModules)\s*\(/;
 
 // Comments, so a file that only mentions the API stays in its shared
 // project. A `//` inside a string (a URL) starts no comment here.
