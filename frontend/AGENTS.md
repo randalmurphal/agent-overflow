@@ -138,6 +138,11 @@ per-token root style writes. Theme architecture is documented in
   (as in `utils/idleMemoryTrim.ts#startIdleMemoryTrim`), never at module
   load. Elapsed time reads `utils/clock.ts#nowMs`.
   `src/lib/lifetimeRatchet.test.ts` freezes the remaining unowned sites.
+- Reactivity tracks what changed: no version counters or bare reads, no local
+  state copied in from an effect, no `bind:this` element read in an effect,
+  no allocation in markup, and arrays in `$state.raw`.
+  `src/lib/svelte5Fundamentals.static.test.ts` freezes the remaining sites and
+  prints the fix for a new one; oxlint bans the Svelte 4 APIs.
 - Lazy feature surfaces must keep a stable dynamic-import promise. Verify eager
   entry chunks when changing a lazy boundary.
 - Key global CSS selectors on a class, id, element, or attribute. Avoid
