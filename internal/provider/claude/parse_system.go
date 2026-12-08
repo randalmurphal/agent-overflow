@@ -1724,21 +1724,18 @@ func readNestedErrorMessage(data map[string]json.RawMessage) string {
 func extractSessionInfo(raw map[string]json.RawMessage) provider.SessionInfo {
 	var info provider.SessionInfo
 
-	if v, ok := raw["session_id"]; ok {
-		json.Unmarshal(v, &info.SessionID)
-	}
-	if v, ok := raw["model"]; ok {
-		json.Unmarshal(v, &info.Model)
-	}
-	if v, ok := raw["cwd"]; ok {
-		json.Unmarshal(v, &info.CWD)
-	}
+	// A field of the wrong type reads as absent; it never leaves a partial
+	// value behind.
+	info.SessionID = readRawString(raw["session_id"])
+	info.Model = readRawString(raw["model"])
+	info.CWD = readRawString(raw["cwd"])
 	if v, ok := raw["tools"]; ok {
-		json.Unmarshal(v, &info.Tools)
+		var tools []string
+		if json.Unmarshal(v, &tools) == nil {
+			info.Tools = tools
+		}
 	}
-	if v, ok := raw["claude_code_version"]; ok {
-		json.Unmarshal(v, &info.Version)
-	}
+	info.Version = readRawString(raw["claude_code_version"])
 	if v, ok := raw["mcp_servers"]; ok {
 		var list []provider.MCPServer
 		if json.Unmarshal(v, &list) == nil {
@@ -1779,9 +1776,7 @@ func extractSessionInfo(raw map[string]json.RawMessage) provider.SessionInfo {
 	// with (`"default"` when none is selected). AO sends the style through
 	// the `--settings` block, but a project or user settings file can carry
 	// one too, so the echo is the only statement of what actually applied.
-	if v, ok := raw["output_style"]; ok {
-		json.Unmarshal(v, &info.OutputStyle)
-	}
+	info.OutputStyle = readRawString(raw["output_style"])
 	// `mcp_server_errors` (2.1.237): servers whose `--mcp-config` entry
 	// failed validation and were SKIPPED. They are absent from
 	// `mcp_servers[]`, so without this the app can only infer "never

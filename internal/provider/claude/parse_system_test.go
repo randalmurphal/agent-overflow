@@ -1411,3 +1411,33 @@ func TestParseUnknownSystemSubtype(t *testing.T) {
 		t.Errorf("expected 0 events, got %d", len(events))
 	}
 }
+
+// An init field of the wrong type reads as absent and leaves no partial
+// value: a tools array with a non-string member is no tool list at all.
+func TestExtractSessionInfo_MalformedFieldsReadAsAbsent(t *testing.T) {
+	info := extractSessionInfo(map[string]json.RawMessage{
+		"session_id":          json.RawMessage(`"sess-1"`),
+		"model":               json.RawMessage(`7`),
+		"cwd":                 json.RawMessage(`{"path":"/x"}`),
+		"tools":               json.RawMessage(`["Read", 3, "Write"]`),
+		"claude_code_version": json.RawMessage(`["2.1"]`),
+		"output_style":        json.RawMessage(`null`),
+	})
+	if info.SessionID != "sess-1" {
+		t.Fatalf("SessionID = %q", info.SessionID)
+	}
+	if info.Model != "" || info.CWD != "" || info.Version != "" || info.OutputStyle != "" {
+		t.Fatalf("malformed strings read as %+v", info)
+	}
+	if info.Tools != nil {
+		t.Fatalf("Tools = %#v, want nil for a malformed list", info.Tools)
+	}
+	good := extractSessionInfo(map[string]json.RawMessage{
+		"tools":        json.RawMessage(`["Read","Write"]`),
+		"model":        json.RawMessage(`"claude-x"`),
+		"output_style": json.RawMessage(`"default"`),
+	})
+	if len(good.Tools) != 2 || good.Model != "claude-x" || good.OutputStyle != "default" {
+		t.Fatalf("well-formed init = %+v", good)
+	}
+}

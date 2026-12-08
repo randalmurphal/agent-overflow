@@ -186,22 +186,12 @@ func inspectTurnErrorStep(ctx context.Context, appDataDir, sessionID string, sin
 	}
 	defer func() { _ = db.Close() }()
 
-	rows, err := db.QueryContext(ctx,
-		`SELECT idx, step_type, COALESCE(error_details, X''), COALESCE(step_payload, X'') FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx DESC LIMIT 1`,
-		sinceIdx, cortexStepTypeErrorMessage,
-	)
-	if err != nil {
-		return nil
-	}
-	if !rows.Next() {
-		_ = rows.Close()
-		return nil
-	}
 	var idx, stepType int
 	var errDetails, stepPayload []byte
-	scanErr := rows.Scan(&idx, &stepType, &errDetails, &stepPayload)
-	_ = rows.Close()
-	if scanErr != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT idx, step_type, COALESCE(error_details, X''), COALESCE(step_payload, X'') FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx DESC LIMIT 1`,
+		sinceIdx, cortexStepTypeErrorMessage,
+	).Scan(&idx, &stepType, &errDetails, &stepPayload); err != nil {
 		return nil
 	}
 	// If agy retried and succeeded with a subsequent planner response after
@@ -456,12 +446,16 @@ func (f *Flavor) LookupBackgroundCommands(ctx context.Context, sessionID string,
 		return nil
 	}
 
+	// A read that failed part way proves nothing about the rows it did not
+	// reach, so it never records a miss for the unchanged DB+WAL.
+	var readErr error
 	found := make(map[string]acp.BackgroundCommandInfo)
 	for rows.Next() && len(remaining) > 0 {
 		var idx int
 		var metaBlob, taskBlob []byte
 		if err := rows.Scan(&idx, &metaBlob, &taskBlob); err != nil {
-			continue
+			readErr = err
+			break
 		}
 		matchedID := matchToolCallIDInBlob(metaBlob, remaining)
 		if matchedID == "" {
@@ -471,8 +465,9 @@ func (f *Flavor) LookupBackgroundCommands(ctx context.Context, sessionID string,
 		found[matchedID] = info
 		delete(remaining, matchedID)
 	}
+	readErr = errors.Join(readErr, rows.Err(), rows.Close())
 	if len(found) == 0 {
-		if !includeCompleted {
+		if !includeCompleted && readErr == nil {
 			f.recordBgLookupMiss(sessionID, sig, toolCallIDs)
 		}
 		return nil

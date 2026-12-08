@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/browser/uicall"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -127,8 +129,8 @@ func runInNativeWindow(m *testing.M) int {
 // creates after NewWithOptions returns.
 func awaitNativeHandle(window *application.WebviewWindow) bool {
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		//nolint:forbidigo // The smoke's own window, read before any engine exists; no engine call.
-		if application.InvokeSyncWithResult(window.NativeWindow) != nil {
+		var ready bool
+		if uiThread.Run(func() { ready = window.NativeWindow() != nil }) == uicall.Ran && ready {
 			return true
 		}
 	}
