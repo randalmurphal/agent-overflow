@@ -21,9 +21,9 @@ func Run(m *testing.M) int { return fixturedir.Guard(m.Run) }
 // Clone creates a migrated database in tb.TempDir, opens it, and closes it
 // on cleanup. The clone is bare-migrated: no project, no thread, no items,
 // and an identity of its own. It is a scratch store
-// (store.NewScratchFromTemplate): nothing is synced to disk, and neither
-// the open nor Close runs a TRUNCATE checkpoint. A test of durability opens
-// ClonePath with store.New.
+// (store.NewScratchFromTemplate): nothing is synced to disk, and its read
+// pool holds one connection. A test of durability or of concurrent reads
+// opens ClonePath with store.New.
 func Clone(tb testing.TB) *store.Store {
 	tb.Helper()
 	s, _ := CloneFile(tb)

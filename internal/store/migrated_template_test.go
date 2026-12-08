@@ -110,6 +110,33 @@ func TestNewScratchFromTemplateSyncsNothing(t *testing.T) {
 	}
 }
 
+// A scratch clone opens one read connection, which still refuses writes; a
+// durable store and this package's newTestStore keep the full pool their
+// tests of concurrent reads hold.
+func TestOnlyAScratchCloneNarrowsTheReadPool(t *testing.T) {
+	scratch, err := NewScratchFromTemplate(t.Context(), filepath.Join(t.TempDir(), "scratch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeTemplateStore(t, scratch)
+	for _, c := range []struct {
+		name  string
+		store *Store
+		want  int
+	}{
+		{"scratch", scratch, 1},
+		{"durable", openTestStore(t, newTestStorePath(t)), readPoolConns},
+		{"newTestStore", newTestStore(t), readPoolConns},
+	} {
+		if got := c.store.read.Stats().MaxOpenConnections; got != c.want {
+			t.Errorf("%s read pool: max open connections = %d, want %d", c.name, got, c.want)
+		}
+		if got := pragmaInt(t, c.store.read, "query_only"); got != 1 {
+			t.Errorf("%s read pool: query_only = %d, want 1", c.name, got)
+		}
+	}
+}
+
 // WriteMigratedTemplate leaves a closed file, with no WAL, that New opens
 // durably as the same database a scratch copy is, and refuses a path that
 // exists.
@@ -258,7 +285,7 @@ func TestNewScratchFromTemplateBuildsOnceUnderConcurrentFirstUse(t *testing.T) {
 		builds.Add(1)
 		<-release
 		return sharedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	dir := t.TempDir()
 	const callers = 8
 	var entered, done sync.WaitGroup
@@ -301,7 +328,7 @@ func TestNewScratchFromTemplateRetriesAFailedBuild(t *testing.T) {
 			return nil, buildErr
 		}
 		return sharedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "history.db")
 	if _, err := tmpl.open(context.Background(), path); !errors.Is(err, buildErr) {
@@ -331,7 +358,7 @@ func TestNewScratchFromTemplateCancelledBuildIsNotKept(t *testing.T) {
 	dir := t.TempDir()
 	tmpl := newMigratedTemplate(func(_ context.Context, dir string) ([]byte, error) {
 		return buildMigratedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	if _, err := tmpl.open(context.Background(), filepath.Join(dir, "history.db")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("open with a cancelled build: %v", err)
 	}
@@ -349,7 +376,7 @@ func TestNewScratchFromTemplateWaiterHonorsItsContext(t *testing.T) {
 		close(started)
 		<-release
 		return sharedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	dir := t.TempDir()
 	built := make(chan error, 1)
 	go func() {
@@ -414,7 +441,7 @@ func TestNewScratchFromTemplateRefusesExistingFiles(t *testing.T) {
 func TestNewScratchFromTemplateRemovesADatabaseThatFailsToOpen(t *testing.T) {
 	tmpl := newMigratedTemplate(func(context.Context, string) ([]byte, error) {
 		return []byte("not a database, but long enough to be read as a header......................................................................"), nil
-	})
+	}, scratchReadConns)
 	dir := t.TempDir()
 	if s, err := tmpl.open(context.Background(), filepath.Join(dir, "history.db")); err == nil {
 		s.Close()
@@ -432,7 +459,7 @@ func TestPrimeBuildsTheImageOnceAndLeavesNothing(t *testing.T) {
 	tmpl := newMigratedTemplate(func(ctx context.Context, dir string) ([]byte, error) {
 		builds.Add(1)
 		return sharedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	dir := t.TempDir()
 	if err := tmpl.prime(context.Background(), dir); err != nil {
 		t.Fatal(err)
@@ -466,7 +493,7 @@ func TestPrimeReturnsAFailedBuildAndRetries(t *testing.T) {
 			return nil, buildErr
 		}
 		return sharedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	if err := tmpl.prime(context.Background(), t.TempDir()); !errors.Is(err, buildErr) {
 		t.Fatalf("first prime = %v, want the build error", err)
 	}
@@ -498,7 +525,7 @@ func TestPrimeCancelledBuildIsReleasedAndRetried(t *testing.T) {
 			}
 		}
 		return sharedImage(ctx, dir)
-	})
+	}, scratchReadConns)
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() { result <- tmpl.prime(ctx, t.TempDir()) }()
@@ -537,7 +564,7 @@ func TestPrimeMigratedTemplateBuildsTheProcessImage(t *testing.T) {
 	processTemplate = newMigratedTemplate(func(ctx context.Context, dir string) ([]byte, error) {
 		builds.Add(1)
 		return original.load(ctx, dir)
-	})
+	}, scratchReadConns)
 	t.Cleanup(func() { processTemplate = original })
 	dir := t.TempDir()
 	if err := PrimeMigratedTemplate(context.Background(), dir); err != nil {
