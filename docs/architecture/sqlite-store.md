@@ -125,8 +125,9 @@ snapshots it first
 A scratch database, such as the one that validates an incoming conversation
 transfer, comes from `NewScratchFromTemplate`: a copy of an empty database the
 chain migrated once per process, equal to a new database except for its own
-identity. Neither the build nor the copy syncs to disk. Its comment states the
-build, retry and file contract.
+identity. Neither the build, the copy nor the open store syncs to disk, and the
+store runs no `TruncateCheckpoint` at open or `Close` (`Options.scratch`). Its
+comment states the build, retry and file contract.
 
 A rebuild must carry forward every column, index, trigger, and relationship
 added since the source definition. Rebuild migrations temporarily disable
@@ -731,7 +732,8 @@ While the store is open, the checkpointer (`checkpointer.go`) copies commits
 into the database file off the writer; its comments state when it runs and on
 which connection. The only other checkpoints are:
 
-- `TruncateCheckpoint` at boot and `Close`;
+- `TruncateCheckpoint` at boot and `Close` of a store that is not scratch,
+  and before the close of the migrated image's build (`closeTemplateImage`);
 - the conversion swap's truncate;
 - `checkpointWAL` between the transactions of a bulk writer whose next
   transaction should restart the WAL, as the history repair does;

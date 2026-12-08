@@ -46,6 +46,8 @@ type Store struct {
 	// gate holds new physical connections off while the database file
 	// is being replaced. Both pools open through it; see connGate.
 	gate *connGate
+	// scratch is Options.scratch: Close runs no TRUNCATE checkpoint.
+	scratch bool
 	// fileMu serializes the operations that own the whole database file
 	// or the writer connection's local state across several statements:
 	// RestoreFrom and ConvertToIncrementalVacuum. Ordinary accessors do
@@ -147,8 +149,11 @@ type Options struct {
 	// checkpointInterval overrides the checkpointer's interval in tests.
 	// Zero means the checkpointInterval constant.
 	checkpointInterval time.Duration
-	// scratch opens the writer with scratchWriterConnPragmas, for a
-	// database the caller deletes after use (NewScratchFromTemplate).
+	// scratch is for a database the caller deletes after use
+	// (NewScratchFromTemplate): both pools open with synchronous=OFF
+	// (scratchWriterConnPragmas, scratchReaderConnPragmas), and neither the
+	// open nor Close runs a TRUNCATE checkpoint, which only reclaims disk
+	// for a file that outlives the process.
 	scratch bool
 }
 
@@ -174,9 +179,9 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	commits := newCommitSignal()
 	writes := new(atomic.Uint64)
 	committed := new(atomic.Uint64)
-	pragmas := writerConnPragmas
+	pragmas, readerPragmas := writerConnPragmas, readerConnPragmas
 	if opts.scratch {
-		pragmas = scratchWriterConnPragmas
+		pragmas, readerPragmas = scratchWriterConnPragmas, scratchReaderConnPragmas
 	}
 	db, err := openPool(writerDSN(dbPath, pragmas), gate, commits, writes, committed)
 	if err != nil {
@@ -212,7 +217,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if err != nil {
 		return failed(err)
 	}
-	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run}
+	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run, scratch: opts.scratch}
 
 	// Reclaim the WAL file before anything can read from it. Every other
 	// checkpoint the app runs is PASSIVE, which recycles WAL pages for
@@ -224,17 +229,20 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	// structurally free, since the read pool is not open yet and no RPC has
 	// been served. Failure is logged, never fatal: an oversized WAL is a
 	// disk-space problem, not a reason to refuse to start.
-	checkpointed := time.Now()
-	bootCheckpoint, bootErr := s.TruncateCheckpoint()
-	s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
+	if !s.scratch {
+		checkpointed := time.Now()
+		bootCheckpoint, bootErr := s.TruncateCheckpoint()
+		s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
+	}
 
-	if read, err := openReadPool(db, dbPath, gate); err != nil {
+	if read, err := openReadPool(db, dbPath, gate, readerPragmas); err != nil {
 		return failed(err)
 	} else {
 		s.read = read
 	}
 	if s.read != nil {
-		// The boot checkpoint copied every commit the migrations made.
+		// The boot checkpoint copied every commit the migrations made; a
+		// scratch store's checkpointer copies them on its first tick.
 		select {
 		case <-commits:
 		default:
@@ -253,7 +261,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 // database is in-memory or WAL didn't take. Never returns a non-nil
 // pool that hasn't served a probe query: a read pool that cannot read
 // is a config error worth failing startup over.
-func openReadPool(db *sql.DB, dbPath string, gate *connGate) (*sql.DB, error) {
+func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragma) (*sql.DB, error) {
 	if dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
 		return nil, nil
 	}
@@ -270,7 +278,7 @@ func openReadPool(db *sql.DB, dbPath string, gate *connGate) (*sql.DB, error) {
 	// _pragma values apply per connection (verified against
 	// modernc.org/sqlite v1.56.0). journal_mode is a property of the
 	// database file, so read connections inherit WAL.
-	read, err := openPool(poolDSN(dbPath, readerConnPragmas), gate, nil, nil, nil)
+	read, err := openPool(poolDSN(dbPath, pragmas), gate, nil, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: open read pool: %w", err)
 	}
@@ -280,7 +288,7 @@ func openReadPool(db *sql.DB, dbPath string, gate *connGate) (*sql.DB, error) {
 	if err := read.QueryRow("SELECT 1").Scan(&probe); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: read pool probe: %w", err), closeFailedReadPool(read))
 	}
-	if err := verifyConnPragmas(read, readerConnPragmas); err != nil {
+	if err := verifyConnPragmas(read, pragmas); err != nil {
 		return nil, errors.Join(err, closeFailedReadPool(read))
 	}
 	return read, nil
@@ -460,9 +468,11 @@ func (s *Store) Close() error {
 			errs = append(errs, fmt.Errorf("store: close read pool: %w", err))
 		}
 	}
-	checkpointed := time.Now()
-	closeCheckpoint, checkpointErr := s.truncateCheckpoint(0)
-	s.logCheckpoint("close", checkpointed, closeCheckpoint, checkpointErr)
+	if !s.scratch {
+		checkpointed := time.Now()
+		closeCheckpoint, checkpointErr := s.truncateCheckpoint(0)
+		s.logCheckpoint("close", checkpointed, closeCheckpoint, checkpointErr)
+	}
 	if err := s.db.Close(); err != nil {
 		errs = append(errs, fmt.Errorf("store: close writer: %w", err))
 	}

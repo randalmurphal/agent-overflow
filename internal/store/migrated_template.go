@@ -21,9 +21,9 @@ var processTemplate = newMigratedTemplate(buildMigratedImage)
 // process, so the chain is not replayed per database.
 //
 // It is for a database the caller deletes after use. Neither the image
-// build nor the copy syncs anything to disk (scratchWriterConnPragmas), so
-// neither waits behind other writers' flushes, and a crash can leave the
-// file corrupt.
+// build, the copy nor the open store syncs anything to disk
+// (Options.scratch), so none waits behind other writers' flushes, and a
+// crash can leave the file corrupt.
 //
 // The first call builds that image in a temporary directory beside path,
 // keeps it in memory for the life of the process and removes the
@@ -33,6 +33,15 @@ var processTemplate = newMigratedTemplate(buildMigratedImage)
 // 0600 and is removed again if the open fails.
 func NewScratchFromTemplate(ctx context.Context, path string) (*Store, error) {
 	return processTemplate.open(ctx, path)
+}
+
+// WriteMigratedTemplate creates a database file at path holding what
+// NewScratchFromTemplate's would, and leaves it closed. Opening it with New
+// gives it its identity. It is for a fixture that opens or reopens the
+// file itself; the write syncs nothing to disk. path must not exist, nor
+// may a WAL or rollback journal beside it.
+func WriteMigratedTemplate(ctx context.Context, path string) error {
+	return processTemplate.write(ctx, path)
 }
 
 // PrimeMigratedTemplate builds the process's migrated image, in a temporary
@@ -69,17 +78,7 @@ func (t *migratedTemplate) prime(ctx context.Context, parent string) error {
 }
 
 func (t *migratedTemplate) open(ctx context.Context, path string) (*Store, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := refuseSidecars(path); err != nil {
-		return nil, err
-	}
-	image, err := t.load(ctx, filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	if err := writeImage(path, image); err != nil {
+	if err := t.write(ctx, path); err != nil {
 		return nil, err
 	}
 	s, err := NewWithOptions(path, Options{Context: ctx, scratch: true})
@@ -87,6 +86,22 @@ func (t *migratedTemplate) open(ctx context.Context, path string) (*Store, error
 		return nil, errors.Join(err, removeDatabaseFiles(path))
 	}
 	return s, nil
+}
+
+// write creates path with the image's bytes, building the image first
+// when no earlier call has.
+func (t *migratedTemplate) write(ctx context.Context, path string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := refuseSidecars(path); err != nil {
+		return err
+	}
+	image, err := t.load(ctx, filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return writeImage(path, image)
 }
 
 // load returns the image, building it in a directory under parent when
@@ -126,9 +141,7 @@ var templateBuildOpened func(*Store)
 
 // buildMigratedImage migrates a new database in dir and returns its file.
 // The identity row is deleted first so each copy mints its own when it
-// opens (ensureStoreIdentity). Close's TRUNCATE checkpoint moves the WAL
-// into the main file; a WAL left with content would be lost by the copy,
-// so the build fails instead.
+// opens (ensureStoreIdentity).
 func buildMigratedImage(ctx context.Context, dir string) ([]byte, error) {
 	path := filepath.Join(dir, "template.db")
 	s, err := NewWithOptions(path, Options{Context: ctx, scratch: true})
@@ -141,6 +154,22 @@ func buildMigratedImage(ctx context.Context, dir string) ([]byte, error) {
 	_, err = s.db.Exec(`DELETE FROM store_meta`)
 	if err != nil {
 		err = fmt.Errorf("store: clear template identity: %w", err)
+	}
+	return closeTemplateImage(s, path, err)
+}
+
+// closeTemplateImage moves the WAL of s, a scratch store open at path,
+// into the main file, closes s and returns the file. A scratch Close runs
+// no TRUNCATE checkpoint, so this one is explicit; a WAL left with content
+// would be lost by the copy, so a blocked checkpoint fails the build. err
+// is an earlier failure of the build, joined with the close's.
+func closeTemplateImage(s *Store, path string, err error) ([]byte, error) {
+	if err == nil {
+		var cp CheckpointResult
+		cp, err = s.TruncateCheckpoint()
+		if err == nil && cp.Busy {
+			err = fmt.Errorf("store: template checkpoint blocked with %d frames left in the WAL", cp.WALFrames)
+		}
 	}
 	if err := errors.Join(err, s.Close()); err != nil {
 		return nil, err

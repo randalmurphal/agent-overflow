@@ -8,7 +8,8 @@ import (
 )
 
 func TestTransferTransactionDurabilityIsExclusiveAndRestoresStreamPolicy(t *testing.T) {
-	s := newTestStore(t)
+	// A durable store: these are the production pragmas.
+	s := openTestStore(t, newTestStorePath(t))
 	for _, commit := range []bool{false, true} {
 		tx, release, err := s.beginDurableTx(context.Background())
 		if err != nil {

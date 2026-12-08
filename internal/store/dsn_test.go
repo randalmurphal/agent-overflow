@@ -31,7 +31,8 @@ func pragmaInt(t *testing.T, db *sql.DB, name string) int64 {
 }
 
 func TestWriterPragmasSurviveConnectionRecycling(t *testing.T) {
-	s := newTestStore(t)
+	// A durable store: these are the production pragmas.
+	s := openTestStore(t, newTestStorePath(t))
 
 	assertWriterPragmas := func(when string) {
 		t.Helper()
@@ -67,7 +68,8 @@ func TestWriterPragmasSurviveConnectionRecycling(t *testing.T) {
 }
 
 func TestReaderPragmasSurviveConnectionRecycling(t *testing.T) {
-	s := newTestStore(t)
+	// A durable store: these are the production pragmas.
+	s := openTestStore(t, newTestStorePath(t))
 	if s.read == nil {
 		t.Fatal("file-backed WAL store must open a read pool")
 	}

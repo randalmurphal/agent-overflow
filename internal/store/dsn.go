@@ -79,18 +79,20 @@ var writerConnPragmas = []connPragma{
 }
 
 // scratchWriterConnPragmas are writerConnPragmas for a database its caller
-// deletes after use (NewScratchFromTemplate) with synchronous=OFF: no
-// commit, checkpoint or close waits for the disk. A crash can corrupt
-// such a file, and nothing reads it again.
-var scratchWriterConnPragmas = func() []connPragma {
-	pragmas := slices.Clone(writerConnPragmas)
-	for i := range pragmas {
-		if pragmas[i].name == "synchronous" {
-			pragmas[i] = connPragma{name: "synchronous", dsnValue: "OFF", want: 0}
-		}
-	}
-	return pragmas
-}()
+// deletes after use (Options.scratch) with synchronous=OFF: no commit or
+// writer checkpoint waits for the disk. A crash can corrupt such a file,
+// and nothing reads it again.
+var scratchWriterConnPragmas = withSynchronousOff(writerConnPragmas)
+
+// scratchReaderConnPragmas are readerConnPragmas for the same database
+// with synchronous=OFF, so the checkpointer's PASSIVE checkpoints, which
+// run on a read connection, do not wait for the disk either.
+var scratchReaderConnPragmas = withSynchronousOff(readerConnPragmas)
+
+func withSynchronousOff(pragmas []connPragma) []connPragma {
+	pragmas = slices.DeleteFunc(slices.Clone(pragmas), func(p connPragma) bool { return p.name == "synchronous" })
+	return append(pragmas, connPragma{name: "synchronous", dsnValue: "OFF", want: 0})
+}
 
 // readerConnPragmas are the settings every read-pool connection must
 // carry.

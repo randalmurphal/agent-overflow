@@ -22,27 +22,24 @@ import (
 // the threads.project_id FK.
 const defaultTestProjectID = "default-test-project"
 
-// testStoreTemplate is the migrated store the tests clone, built by the
-// first clone of a run in its fixture directory, with the default project
-// seeded.
-var testStoreTemplate = fixturedir.New("store-template.sqlite", func(tb testing.TB, path string) {
-	template, err := New(path)
-	if err == nil {
-		_, err = template.CreateProject(Project{
-			ID: defaultTestProjectID, Path: "/tmp/test", Name: "Default Test Project",
-			CreatedAt: 1, UpdatedAt: 1,
-		})
-	}
-	if err == nil {
-		_, err = template.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-	}
-	if template != nil {
-		err = errors.Join(err, template.Close())
-	}
+// seededTestTemplate is the migrated store the tests clone: the process's
+// migrated image (processTemplate) with an identity and the default project,
+// kept in memory, so the chain runs once per test binary. Every clone shares
+// the identity.
+var seededTestTemplate = newMigratedTemplate(buildSeededTestImage)
+
+func buildSeededTestImage(ctx context.Context, dir string) ([]byte, error) {
+	path := filepath.Join(dir, "seeded.db")
+	s, err := processTemplate.open(ctx, path)
 	if err != nil {
-		tb.Fatalf("build store test template: %v", err)
+		return nil, err
 	}
-})
+	_, err = s.CreateProject(Project{
+		ID: defaultTestProjectID, Path: "/tmp/test", Name: "Default Test Project",
+		CreatedAt: 1, UpdatedAt: 1,
+	})
+	return closeTemplateImage(s, path, err)
+}
 
 func TestMain(m *testing.M) {
 	if err := testparallel.CapDefault(); err != nil {
@@ -63,13 +60,26 @@ func TestTheDefaultParallelIsCapped(t *testing.T) {
 	testparallel.CheckApplied(t)
 }
 
+// newTestStore opens a scratch clone of the template (Options.scratch:
+// nothing synced, no TRUNCATE checkpoints) and closes it when the test
+// ends. A test of durability, pragmas or checkpoints opens a durable store
+// with openTestStore(t, newTestStorePath(t)).
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
-	return openTestStore(t, newTestStorePath(t))
+	s, err := seededTestTemplate.open(t.Context(), filepath.Join(t.TempDir(), "store.sqlite"))
+	if err != nil {
+		t.Fatalf("clone store template: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close test store: %v", err)
+		}
+	})
+	return s
 }
 
-// openTestStore opens the store at path, a clone or a fixture copy, and
-// closes it when the test ends.
+// openTestStore opens the store at path, a clone or a fixture copy, with
+// New and closes it when the test ends.
 func openTestStore(t testing.TB, path string) *Store {
 	t.Helper()
 	s, err := New(path)
@@ -96,8 +106,9 @@ func newTestStorePath(t *testing.T) string {
 	return path
 }
 
+// copyTestStoreTemplate writes the template to destination, closed.
 func copyTestStoreTemplate(tb testing.TB, destination string) error {
-	return copyStoreFile(testStoreTemplate.Path(tb), destination)
+	return seededTestTemplate.write(tb.Context(), destination)
 }
 
 // fixtures holds the database fixtures fixtureCopy declared, by name.

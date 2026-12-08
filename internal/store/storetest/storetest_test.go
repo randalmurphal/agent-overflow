@@ -87,3 +87,18 @@ func TestClonePathReopensTheSameFile(t *testing.T) {
 		t.Fatalf("reopening the path must see the first handle's write; got %+v", projects)
 	}
 }
+
+// Each clone mints its own identity, as a new database does.
+func TestClonesHaveTheirOwnIdentity(t *testing.T) {
+	first, err := storetest.Clone(t).Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := storetest.Clone(t).Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.BackendID == "" || first.BackendID == second.BackendID {
+		t.Fatalf("clone identities %q and %q", first.BackendID, second.BackendID)
+	}
+}
