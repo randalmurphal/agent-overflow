@@ -473,11 +473,12 @@ func TestRouterWaitHonoursContextDeadline(t *testing.T) {
 	}
 }
 
-// TestRouterWaitDoesNotTakeRouterLock: Wait's own goroutine takes no
-// router lock, so a held r.mu cannot keep it past its deadline. The
-// refresh flush that waits on r.mu is a refreshGroup member that a later
-// DrainWireItemRefresh joins.
-func TestRouterWaitDoesNotTakeRouterLock(t *testing.T) {
+// TestRouterWaitRefreshJoinHonoursContext: Wait runs the wire refresh
+// flush on a refreshGroup worker, so a flush blocked on r.mu does not hold
+// Wait's refresh join past ctx. The worker stays a member that a later
+// DrainWireItemRefresh joins. (Wait's usage and stream flushes after the
+// join are not bounded by ctx.)
+func TestRouterWaitRefreshJoinHonoursContext(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 	router.mu.Lock()
 	locked := true

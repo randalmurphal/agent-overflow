@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestSubagentTurnLeavesEveryPushedRowProvable is the whole-turn form of
@@ -218,6 +219,55 @@ func TestWireItemRefreshDrainWaitsForSettles(t *testing.T) {
 	}
 	if ids := pushedIDs(itemUpserts(emissions.snapshot())); !containsString(ids, "agent-1") {
 		t.Fatalf("the drain pushed %v, want agent-1 from the settle", ids)
+	}
+}
+
+// TestWireItemRefreshDrainJoinsFiredTimer: a refresh timer that already
+// fired keeps its refreshGroup membership until its flush returns, so
+// DrainWireItemRefresh, the last join before the store closes, waits for
+// it.
+func TestWireItemRefreshDrainJoinsFiredTimer(t *testing.T) {
+	st := storetest.Clone(t)
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	var once sync.Once
+	router := NewRouter(st, func(evt eventchan.Event) {
+		if evt.Name() == ItemStreamChannel.Channel() {
+			once.Do(func() { close(entered) })
+			<-gate
+		}
+	})
+	router.delays.wireRefreshQuiet = time.Millisecond
+	t.Cleanup(router.flushAllUsage)
+	var released sync.Once
+	release := func() { released.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	createTestThread(t, st, "t1")
+	if _, err := st.AppendItem(store.Item{
+		ID: "row-1", ThreadID: "t1", Kind: itemKindAssistantText, Role: "assistant",
+		Status: statusCompleted, Summary: "done", CreatedAt: 1, UpdatedAt: 1,
+	}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	router.noteWireItemEmitted("t1", "row-1", store.UnstampedItemRev)
+	<-entered
+
+	drained := make(chan struct{})
+	go func() {
+		router.DrainWireItemRefresh()
+		close(drained)
+	}()
+	waitfor.Until(t, "the drain to wait on the fired timer's flush", router.refreshGroup.Waiting)
+	select {
+	case <-drained:
+		t.Fatal("DrainWireItemRefresh returned while the fired timer's flush was running")
+	default:
+	}
+	release()
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		t.Fatal("DrainWireItemRefresh did not return after the flush finished")
 	}
 }
 
