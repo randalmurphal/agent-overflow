@@ -194,8 +194,8 @@ func decodeApprovalResolvedMeta(raw json.RawMessage) (requestID, decision string
 		readJSONID(payload["requestId"]),
 	)
 	decision = stringsx.FirstNonEmptyTrimmed(
-		readJSONString(payload["decision"]),
-		readJSONNestedString(payload["resolution"], "decision"),
+		jsonStringAt(payload["decision"]),
+		jsonStringAt(payload["resolution"], "decision"),
 	)
 	if raw, ok := payload["updatedInput"]; ok && len(raw) > 0 {
 		updatedInput = raw
@@ -216,40 +216,6 @@ func readJSONID(raw json.RawMessage) string {
 		return fmt.Sprintf("%d", asInt)
 	}
 	return ""
-}
-
-func readJSONString(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var value string
-	if json.Unmarshal(raw, &value) == nil {
-		return value
-	}
-	return ""
-}
-
-func readJSONNestedString(raw json.RawMessage, path ...string) string {
-	if len(raw) == 0 || len(path) == 0 {
-		return ""
-	}
-	var current any
-	if json.Unmarshal(raw, &current) != nil {
-		return ""
-	}
-	for _, segment := range path {
-		obj, ok := current.(map[string]any)
-		if !ok {
-			return ""
-		}
-		next, ok := obj[segment]
-		if !ok {
-			return ""
-		}
-		current = next
-	}
-	value, _ := current.(string)
-	return value
 }
 
 func approvalItemID(evt provider.ProviderEvent, request provider.ApprovalRequest) string {

@@ -304,34 +304,10 @@ func eventItemID(evt provider.ProviderEvent) string {
 	if evt.ItemID != "" {
 		return strings.TrimSpace(evt.ItemID)
 	}
-	if id := strings.TrimSpace(metaNestedString(evt.Meta, "item", "id")); id != "" {
+	if id := strings.TrimSpace(jsonStringAt(evt.Meta, "item", "id")); id != "" {
 		return id
 	}
-	return strings.TrimSpace(metaNestedString(evt.Meta, "itemId"))
-}
-
-func metaNestedString(raw json.RawMessage, path ...string) string {
-	if len(raw) == 0 || len(path) == 0 {
-		return ""
-	}
-
-	var current any
-	if err := json.Unmarshal(raw, &current); err != nil {
-		return ""
-	}
-	for _, segment := range path {
-		obj, ok := current.(map[string]any)
-		if !ok {
-			return ""
-		}
-		next, ok := obj[segment]
-		if !ok {
-			return ""
-		}
-		current = next
-	}
-	value, _ := current.(string)
-	return value
+	return strings.TrimSpace(jsonStringAt(evt.Meta, "itemId"))
 }
 
 func (r *Router) newToolCallItem(
@@ -496,7 +472,7 @@ func BuildPayloadMeta(payloadKind string, evt provider.ProviderEvent) string {
 		// Compaction reasoning shares the thinking payload shape (preview +
 		// optional signature); both render as a tail-clipped reasoning body.
 		tm := ExtractThinkingMeta(evt.Content)
-		tm.Signature = metaNestedString(evt.Meta, "signature")
+		tm.Signature = jsonStringAt(evt.Meta, "signature")
 		data, err := json.Marshal(tm)
 		if err != nil {
 			log.Printf("triage: marshal thinking meta: %v", err)

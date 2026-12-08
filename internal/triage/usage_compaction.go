@@ -179,7 +179,7 @@ func ExtractCompactionSummary(meta json.RawMessage) (summary string, rest json.R
 	if json.Unmarshal(meta, &obj) != nil || obj == nil {
 		return "", meta
 	}
-	summary = jsonRawString(obj["summary"])
+	summary = jsonStringAt(obj["summary"])
 	if summary == "" {
 		return "", meta
 	}
@@ -215,19 +215,6 @@ func BuildCompactionPayload(itemID, summary string, now int64) *store.Payload {
 		Data:      []byte(summary),
 		CreatedAt: now,
 	}
-}
-
-// jsonRawString decodes a JSON string value, returning "" when the raw is
-// empty or not a string.
-func jsonRawString(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var s string
-	if json.Unmarshal(raw, &s) != nil {
-		return ""
-	}
-	return s
 }
 
 func (r *Router) persistAndEmitContextWindow(threadID string, window provider.ContextWindow) error {
