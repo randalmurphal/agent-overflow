@@ -12,6 +12,7 @@ import { PatchParser, parseReviewFiles, type ReviewFile } from './patchParser';
 import { PatchTextLost, PatchTextNotResident } from './patchChunks';
 import { LINE_ADD, PatchStore } from './patchStore';
 import { streamPatch, type StreamedPatch } from '../../test/helpers/streamedPatch';
+import { resetRegistry } from '../../test/resetRegistry';
 
 // Patch text past the memory budget: what is evicted first, how it is read
 // again, and what a reader can rely on while it is not resident.
@@ -55,6 +56,15 @@ function load(file: ReviewFile, lines = file.body.lineCount): Promise<void> {
 }
 
 describe('patch text past the memory budget', () => {
+  it('takes nothing off new counts for text counted before a reset', async () => {
+    const earlier = stream(patchOf(2, 6), 160);
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    const base = patchTextHeldBytes();
+    earlier.parser.store.dispose();
+
+    expect(patchTextHeldBytes()).toBe(base);
+  });
+
   it('keeps the beginning of a diff and gives up the text that arrived last', () => {
     const base = patchTextHeldBytes();
     setPatchTextBudgetForTest(1600);

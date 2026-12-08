@@ -37,6 +37,8 @@ interface Entry {
 const store = createStore();
 const held = store.value(() => 0);
 const pinnedHeld = store.value(() => 0);
+// Identifies the two counts above: a reset between tests starts new ones.
+const counts = store.value(() => ({}));
 const budgetForTest = store.value<number | null>(() => null);
 // Every evictable resident chunk is in exactly one of these two lists and
 // leaves it the moment it stops being evictable: an entry keeps its store,
@@ -73,6 +75,12 @@ function drop(id: string): Entry | undefined {
 }
 
 export const patchMemory = {
+  /** The counts text is added to now. Only text added to them may be taken
+   * off them again. */
+  counts(): object {
+    return counts.current;
+  },
+
   /** Counts text a store now holds. */
   add(bytes: number): void {
     held.current += bytes;
