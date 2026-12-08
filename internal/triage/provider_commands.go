@@ -12,7 +12,7 @@ import (
 // commands the provider CLI will execute itself.
 //
 // Same posture as fast_mode.go, and for the same reasons: this is session
-// state, never history (root CLAUDE.md principle 2). The CLI restates the whole
+// state, never history. The CLI restates the whole
 // set on every `system/init` and re-pushes it wholesale on
 // `system/commands_changed`, so the newest frame is the whole answer, nothing
 // is persisted, and a frontend that missed frames re-learns at the next session

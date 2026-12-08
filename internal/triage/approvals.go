@@ -45,7 +45,7 @@ func eventParentID(evt provider.ProviderEvent) string {
 //  3. the requested tool's OWN persisted row scope. `can_use_tool`
 //     arrives before the tool runs but AFTER the assistant tool_use that
 //     announced it, so the row normally exists and its parent_id already
-//     is the attribution: for Agent launches and forked skills alike.
+//     is the attribution, for Agent launches and forked skills alike.
 //
 // A missing row leaves the request top-level, which is the honest
 // record: better a main-timeline approval than one nested under a guess.

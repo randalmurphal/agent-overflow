@@ -8,7 +8,7 @@ import (
 // per-thread projection of what the provider says fast mode is actually
 // doing right now.
 //
-// This is session state, never history (root CLAUDE.md principle 2): the
+// This is session state, never history: the
 // CLI restates it on every `system/init` and every `result`, so the
 // newest frame is the whole answer and nothing is persisted. A frontend
 // that missed frames re-learns the state at the next turn boundary.

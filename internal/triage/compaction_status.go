@@ -13,7 +13,7 @@ import (
 // right now: a window that can run for minutes with no other wire
 // traffic (2-3 minutes is typical for a full-window compaction).
 //
-// Live session state, never history (root CLAUDE.md principle 2): the
+// Live session state, never history: the
 // timeline's durable record of a compaction is the `compaction` divider
 // row the boundary event persists; this flag only drives the activity
 // label while the work is in flight. Unlike `provider:fast_mode`,

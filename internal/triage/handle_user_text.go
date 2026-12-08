@@ -12,9 +12,9 @@ import (
 )
 
 // handleUserText routes the wire-confirmation envelope for a user message.
-// Four branches (pending-send matching is by IDENTITY when the entry was
-// registered with an expected wire id, Claude-family sends mint the uuid
-// the CLI echoes back, and FIFO otherwise; see consumeMatchingPendingSend):
+// Four branches. Pending-send matching is by IDENTITY when the entry was
+// registered with an expected wire id (Claude-family sends mint the uuid
+// the CLI echoes back) and FIFO otherwise; see consumeMatchingPendingSend.
 //
 //  1. AO-initiated direct send: a matching pending-send entry exists
 //     for an already-persisted user row with stable send identity. Stamp

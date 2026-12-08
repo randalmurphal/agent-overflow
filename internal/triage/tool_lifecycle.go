@@ -1273,10 +1273,10 @@ func (r *Router) RecoverOrphanedBackgroundTasks() (int, error) {
 // ownership), so every still-running backgrounded launch on the thread
 // is settled the same way boot recovery would have: stash drained into
 // the completion sibling when the host reported an exit, status
-// "killed" otherwise, source "session_died" either way. Before this,
-// rows the wire could no longer settle (above all NESTED launches,
-// which invariant 24 exempts from every top-level lifecycle gate)
-// ticked in the tray until the next app restart.
+// "killed" otherwise, source "session_died" either way, so rows the
+// wire can no longer settle (above all NESTED launches, which invariant
+// 24 exempts from every top-level lifecycle gate) do not tick in the tray
+// until the next app restart.
 //
 // The store query self-filters to Claude providers (threads join), so
 // calling it for a Codex thread is a cheap no-op: Codex background

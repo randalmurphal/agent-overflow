@@ -431,8 +431,8 @@ func (r *Router) flushStreamPersistence(flush pendingStreamFlush) error {
 	// The summary append and the payload chunk append for one window run
 	// as ONE store transaction (the payload half is skipped when the item
 	// has no linked payload yet or the window carried no payload bytes):
-	// this is the hottest recurring write path, and the former separate
-	// AppendPayloadData call doubled writer-lock acquisitions per window.
+	// this is the hottest recurring write path, and a separate payload
+	// append would double the writer-lock acquisitions per window.
 	payloadID := flush.payloadID
 	if flush.payloadDelta == "" {
 		payloadID = ""
