@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -478,4 +480,112 @@ func TestARowCountsTheWidgetsItNames(t *testing.T) {
 			t.Fatalf("%s's IDs = %v with %d rows; want %v, no rows", c.widget, d.IDs, len(d.Rows), want)
 		}
 	}
+}
+
+// A count past maxEvaluations waits busyWait for a turn and is refused as
+// busy, its board never copied; one whose caller leaves while it waits
+// ends with its context's error at once; and a turn given back is taken.
+// On the bubble's clock, busyWait passes only while the count waits.
+func TestACountPastTheLimitWaitsThenIsRefusedAsBusy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := evaluator()
+		for range maxEvaluations {
+			e.slots <- struct{}{}
+		}
+		b := teamBoard().board()
+		fill, copies := b.Fill, 0
+		b.Fill = func(ctx context.Context, conn *sql.Conn, relations []string, through string) (store.MirrorExport, bool, error) {
+			copies++
+			return fill(ctx, conn, relations, through)
+		}
+		start := time.Now()
+		_, err := e.Evaluate(context.Background(), b, utcSprints3)
+		if r, ok := errors.AsType[*Refusal](err); !ok || r.Code != "dashboard_busy" || time.Since(start) != busyWait || copies != 0 {
+			t.Fatalf("a count with every turn out = %v after %v, %d copies; want the busy refusal after %v and none", err, time.Since(start), copies, busyWait)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		left := make(chan error)
+		go func() {
+			_, err := e.Evaluate(ctx, b, utcSprints3)
+			left <- err
+		}()
+		synctest.Wait()
+		start = time.Now()
+		cancel()
+		if err := <-left; !errors.Is(err, context.Canceled) || time.Since(start) != 0 {
+			t.Fatalf("a waiting count whose caller left = %v after %v; want context.Canceled at once", err, time.Since(start))
+		}
+		<-e.slots
+		mustEvaluate(t, e, b, utcSprints3)
+		if copies != 1 || len(e.slots) != maxEvaluations-1 {
+			t.Fatalf("a count after a turn was given back: %d copies, %d turns held; want 1 and %d", copies, len(e.slots), maxEvaluations-1)
+		}
+	})
+}
+
+// One evaluator answers many callers at once from its first call:
+// counts of two kinds of board in two zones, drills, tries and lists,
+// each as another evaluator answers it alone, and callers that left with
+// their context's error; every turn and session is given back and each
+// kind's reads are kept. In a bubble,
+// so a call waiting for a turn waits on the bubble's clock, which moves
+// only once every call waits. Not parallel: it reads the sink registry,
+// which parallel tests' sessions fill.
+func TestOneEvaluatorCountsConcurrently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		epics := keeping(teamBoard().board())
+		plain := epics
+		plain.Epics = false
+		york := utcSprints3
+		york.TimeZone = "America/New_York"
+		calls := []func(context.Context, *Evaluator) (any, error){
+			func(ctx context.Context, e *Evaluator) (any, error) { return e.Evaluate(ctx, epics, utcSprints3) },
+			func(ctx context.Context, e *Evaluator) (any, error) { return e.Evaluate(ctx, plain, york) },
+			func(ctx context.Context, e *Evaluator) (any, error) {
+				return e.Drill(ctx, epics, DrillRequest{Request: york, Widget: "stuck_list"})
+			},
+			func(ctx context.Context, e *Evaluator) (any, error) {
+				return e.Try(ctx, plain, Widget{Form: FormTable, Width: 6}, inProgress, "UTC")
+			},
+			func(ctx context.Context, e *Evaluator) (any, error) {
+				return e.Dashboards(ctx, Kind{PlansSprints: true, Epics: true}, store.MirrorEstimatePoints, epics.Own)
+			},
+		}
+		alone, e := make([]any, len(calls)), evaluator()
+		for i, call := range calls {
+			var err error
+			if alone[i], err = call(context.Background(), evaluator()); err != nil {
+				t.Fatalf("call %d alone: %v", i, err)
+			}
+		}
+		left, leave := context.WithCancel(context.Background())
+		leave()
+		var wg sync.WaitGroup
+		for i := range 4 * len(calls) {
+			wg.Go(func() {
+				call := i % len(calls)
+				if i%4 == 3 {
+					if _, err := calls[call](left, e); !errors.Is(err, context.Canceled) {
+						t.Errorf("call %d (%d) whose caller left = %v; want context.Canceled", i, call, err)
+					}
+					return
+				}
+				got, err := calls[call](context.Background(), e)
+				if err != nil || !reflect.DeepEqual(got, alone[call]) {
+					t.Errorf("call %d (%d) at once = %v; want its answer alone", i, call, err)
+				}
+			})
+		}
+		wg.Wait()
+		sessionSinks.mu.Lock()
+		sinks := len(sessionSinks.m)
+		sessionSinks.mu.Unlock()
+		e.readsMu.Lock()
+		kinds := len(e.reads)
+		e.readsMu.Unlock()
+		if len(e.slots) != 0 || sinks != 0 || kinds != 2 {
+			t.Fatalf("%d turns and %d sinks held, reads kept for %d kinds; want none, none and 2", len(e.slots), sinks, kinds)
+		}
+	})
 }
