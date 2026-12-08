@@ -102,7 +102,7 @@ describe('selectWorkingSprite', () => {
 
 describe('showableSprites', () => {
   it('is the pool plus a compaction override unchecked from it', () => {
-    const ids = showableSprites([], ['robo-papers', 'nyan-cat'], '').map((sprite) => sprite.id);
+    const ids = showableSprites([], [DEFAULT_COMPACTION_SPRITE_ID, 'nyan-cat'], '').map((sprite) => sprite.id);
     expect(ids).toContain(DEFAULT_COMPACTION_SPRITE_ID);
     expect(ids).not.toContain('nyan-cat');
     expect(ids.length).toBe(BUILTIN_SPRITES.length - 1);

@@ -1143,9 +1143,9 @@ describe('<ActivityRail>', () => {
       settings.spinnerDisabledAnimations = [
         'nyan-cat',
         'party-parrot-classic',
-        'robo-jam',
-        'robo-marathon',
-        'robo-papers',
+        'crt-bot-typing',
+        'crt-bot-coffee',
+        'crt-bot-compact',
       ];
       const pane = await buildPane();
       pane.setActiveTurn({ turnId: 't1', turnIndex: 0, startedAt: Date.now() - 3_000 });
@@ -1153,7 +1153,7 @@ describe('<ActivityRail>', () => {
       const { findByTestId } = render(ActivityRailHost, { props: { pane } });
       await tick();
       const slot = await findByTestId('activity-rail-sprite');
-      expect(slot.querySelector('.working-sprite')?.getAttribute('data-sprite-id')).toBe('robo-papers');
+      expect(slot.querySelector('.working-sprite')?.getAttribute('data-sprite-id')).toBe('crt-bot-compact');
       resetCompactingState();
       __resetCustomWorkingSpritesForTest();
     });

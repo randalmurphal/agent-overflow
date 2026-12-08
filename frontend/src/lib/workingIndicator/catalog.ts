@@ -14,15 +14,18 @@
 // their JSON sidecar (see SPINNERS.md seeded there) and merge with
 // these in stores/workingSprites.svelte.ts.
 
-import roboJam from '../../assets/working-sprites/robo-jam.png';
-import roboDance from '../../assets/working-sprites/robo-dance.png';
+import crtBotTyping from '../../assets/working-sprites/crt-bot-typing.png';
+import crtBotCompact from '../../assets/working-sprites/crt-bot-compact.png';
+import crtBotCoffee from '../../assets/working-sprites/crt-bot-coffee.png';
+import sleekTesseract from '../../assets/working-sprites/sleek-tesseract.png';
+import sleekHelix from '../../assets/working-sprites/sleek-helix.png';
+import sleekCradle from '../../assets/working-sprites/sleek-cradle.png';
+import chefFrog from '../../assets/working-sprites/chef-frog.png';
+import serverHamster from '../../assets/working-sprites/server-hamster.png';
+import dumpsterRaccoon from '../../assets/working-sprites/dumpster-raccoon.png';
+import bongoDevCat from '../../assets/working-sprites/bongo-dev-cat.png';
+import rubberDuck from '../../assets/working-sprites/rubber-duck.png';
 import roboTwerk from '../../assets/working-sprites/robo-twerk.png';
-import roboTyping from '../../assets/working-sprites/robo-typing.png';
-import roboPapers from '../../assets/working-sprites/robo-papers.png';
-import roboRepair from '../../assets/working-sprites/robo-repair.png';
-import roboDash from '../../assets/working-sprites/robo-dash.png';
-import roboCollapse from '../../assets/working-sprites/robo-collapse.png';
-import roboMarathon from '../../assets/working-sprites/robo-marathon.png';
 import happyCat from '../../assets/working-sprites/happy-cat.png';
 import nyanCat from '../../assets/working-sprites/nyan-cat.png';
 import partyParrot from '../../assets/working-sprites/party-parrot.png';
@@ -56,14 +59,17 @@ function sprite(
 }
 
 export const BUILTIN_SPRITES: readonly WorkingSpriteSpec[] = [
-  sprite('robo-typing', 'Robot · typing', roboTyping, 6, 200, 75),
-  sprite('robo-papers', 'Robot · hauling paperwork', roboPapers, 6, 200, 84),
-  sprite('robo-repair', 'Robot · wrench and gears', roboRepair, 6, 200, 72),
-  sprite('robo-dash', 'Robot · jet dash', roboDash, 6, 160, 100),
-  sprite('robo-collapse', 'Robot · collapse and recover', roboCollapse, 7, 260, 95),
-  sprite('robo-marathon', 'Robot · all thirty-one poses', roboMarathon, 31, 150, 84),
-  sprite('robo-jam', 'Robot · full dance set', roboJam, 9, 105, 72),
-  sprite('robo-dance', 'Robot · dancing', roboDance, 4, 140, 72),
+  sprite('crt-bot-typing', 'CRT Bot · typing', crtBotTyping, 6, 170, 66),
+  sprite('crt-bot-compact', 'CRT Bot · compacting', crtBotCompact, 6, 220, 92),
+  sprite('crt-bot-coffee', 'CRT Bot · espresso overclock', crtBotCoffee, 6, 190, 82),
+  sprite('sleek-tesseract', '4D tesseract', sleekTesseract, 24, 45, 72),
+  sprite('sleek-helix', 'Data double-helix', sleekHelix, 20, 50, 116),
+  sprite('sleek-cradle', 'Newton’s cradle', sleekCradle, 20, 45, 124),
+  sprite('chef-frog', 'Let him cook · chef frog', chefFrog, 6, 150, 82),
+  sprite('server-hamster', 'Server-wheel hamster', serverHamster, 6, 115, 88),
+  sprite('dumpster-raccoon', 'Dumpster-fire raccoon', dumpsterRaccoon, 6, 140, 84),
+  sprite('bongo-dev-cat', 'Bongo dev cat', bongoDevCat, 6, 125, 98),
+  sprite('rubber-duck', 'Rubber duck debugger', rubberDuck, 6, 220, 62),
   sprite('robo-twerk', 'Robot · butt wiggle', roboTwerk, 4, 140, 72),
   sprite('happy-cat', 'Happi the dancing cat', happyCat, 72, 30, 60),
   sprite('nyan-cat', 'Nyan cat', nyanCat, 8, 100, 179),
@@ -73,4 +79,4 @@ export const BUILTIN_SPRITES: readonly WorkingSpriteSpec[] = [
 ];
 
 /** The compaction slot's built-in default (settings value ""). */
-export const DEFAULT_COMPACTION_SPRITE_ID = 'robo-papers';
+export const DEFAULT_COMPACTION_SPRITE_ID = 'crt-bot-compact';
