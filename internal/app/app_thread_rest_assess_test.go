@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // passesUntil runs pass, one retention pass, until cleared returns nil, and
@@ -349,13 +350,7 @@ func TestLockForgottenFencesLocksInOrderAndHoldsUntilRelease(t *testing.T) {
 		done <- result{forgotten, release, err}
 	}()
 	// Parked on b: the sweep's waiter is b's second reference.
-	deadline := time.Now().Add(10 * time.Second)
-	for locks.Refs("computer:b") < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("the sweep never waited on computer b")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the sweep to wait on computer b", func() bool { return locks.Refs("computer:b") >= 2 })
 	if free("a") {
 		t.Fatal("the sweep waits on b without holding a: fences are not taken in ascending order")
 	}
