@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -201,4 +202,18 @@ func TestWriteRegularInRootFailedWriteKeepsOriginal(t *testing.T) {
 		t.Fatalf("original changed to %q", got)
 	}
 	assertOnlyEntries(t, dir, "note.md")
+}
+
+// A name at the filesystem's 255-byte limit is written: the temporary
+// name beside it does not grow with it.
+func TestWriteRegularInRootWritesANameAtTheLengthLimit(t *testing.T) {
+	root := t.TempDir()
+	name := strings.Repeat("n", 240) + ".md"
+	if err := WriteRegularInRoot(root, name, []byte("long"), 0o600); err != nil {
+		t.Fatalf("WriteRegularInRoot(%d-byte name): %v", len(name), err)
+	}
+	if got := readString(t, filepath.Join(root, name)); got != "long" {
+		t.Fatalf("content = %q", got)
+	}
+	assertOnlyEntries(t, root, name)
 }

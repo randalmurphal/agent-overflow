@@ -82,7 +82,9 @@ func stageInRoot(root *os.Root, rel string, data []byte, mode fs.FileMode) (stri
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", fmt.Errorf("temporary name: %w", err)
 	}
-	tmpRel := filepath.Join(filepath.Dir(rel), "."+filepath.Base(rel)+".ao-tmp-"+hex.EncodeToString(suffix[:]))
+	// A fixed-length name, so a target name near the filesystem's limit
+	// still has a temporary name that fits.
+	tmpRel := filepath.Join(filepath.Dir(rel), ".ao-tmp-"+hex.EncodeToString(suffix[:]))
 	file, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return "", fmt.Errorf("create temporary file: %w", err)
