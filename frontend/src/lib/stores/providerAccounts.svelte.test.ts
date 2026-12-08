@@ -1127,15 +1127,13 @@ describe('applyProviderAccountAutoSwitch', () => {
     applyProviderAccountAutoSwitch(event({ reason: 'threshold', limitName: 'Current session', usedPercent: 95.6 }));
     applyProviderAccountAutoSwitch(event({ reason: 'exhausted', limitName: 'Current session', usedPercent: 100 }));
     applyProviderAccountAutoSwitch(event({ reason: 'refused' }));
-    applyProviderAccountAutoSwitch(event({ reason: 'order' }));
 
     expect(toastMessages()).toEqual([
       'Switched Claude account to b@y.com. a@x.com is at 96% of its Current session limit.',
       'Switched Claude account to b@y.com. a@x.com has used all of its Current session limit.',
       'Switched Claude account to b@y.com. a@x.com was refused for a usage limit.',
-      'Switched Claude account to b@y.com, the first available in the auto-switch order.',
     ]);
-    expect(getToasts().map((toast) => toast.type)).toEqual(['info', 'info', 'info', 'info']);
+    expect(getToasts().map((toast) => toast.type)).toEqual(['info', 'info', 'info']);
   });
 
   it('leaves out the reason when the event lacks what it needs', () => {

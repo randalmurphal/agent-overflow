@@ -83,7 +83,8 @@ export const PORTABLE_SETTINGS: Readonly<Record<string, PortableSetting>> = {
   claudeOwnMemoryOff: { label: 'Turn off Claude’s own memory', text: named(OWN_MEMORY) },
   codexOwnMemoryOff: { label: 'Turn off Codex’s own memory', text: named(OWN_MEMORY) },
   accountAutoSwitchStrategy: { label: 'Account auto-switch order', text: named(SWITCH_ORDER) },
-  accountAutoSwitchThreshold: { label: 'Account auto-switch threshold', text: percent },
+  accountAutoSwitchThreshold: { label: 'Account auto-switch 5-hour threshold', text: percent },
+  accountAutoSwitchWeeklyThreshold: { label: 'Account auto-switch weekly threshold', text: percent },
 };
 
 /** Whether this window copies `key` between computers. */

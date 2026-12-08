@@ -49,9 +49,6 @@ func providerTitle(prov string) string {
 }
 
 func switchNotice(prov string, d decision) string {
-	if d.reason == ReasonOrder {
-		return fmt.Sprintf("Switched %s account to %s, the first available in the auto-switch order.", providerTitle(prov), label(d.to))
-	}
 	var cause string
 	switch {
 	case d.reason == ReasonRefused && d.model != "":
@@ -64,7 +61,7 @@ func switchNotice(prov string, d decision) string {
 	return fmt.Sprintf("Switched %s account from %s to %s: %s.", providerTitle(prov), label(d.from), label(d.to), cause)
 }
 
-func unservableNotice(hasPool bool, at time.Time, who Account, known, waiting bool, now time.Time) string {
+func unservableNotice(hasPool bool, at time.Time, who Account, known, waiting, continueAtReset bool, now time.Time) string {
 	when := at.In(now.Location()).Format("Mon 3:04 PM")
 	var text string
 	switch {
@@ -78,7 +75,7 @@ func unservableNotice(hasPool bool, at time.Time, who Account, known, waiting bo
 		text = "This account is out of usage for this model."
 	}
 	switch {
-	case waiting && known:
+	case waiting && known && continueAtReset:
 		text += " This thread continues then."
 	case waiting:
 		text += " This thread continues when the limit resets."
@@ -94,13 +91,14 @@ func continueFailedNotice(err error) string {
 // model, with the earliest time one can. Without a pool it speaks only to a
 // waiting thread, so a single account with auto-continue off sees nothing new.
 func (c *Coordinator) noticeIfUnservable(r refusal) {
-	cfg := c.deps.Settings()
 	now := c.deps.Now()
 	pool := c.deps.Pool(r.provider)
 	family := modelFamily(r.provider, modelKey(r.provider, r.model))
 	cands := c.candidates(r.provider, pool)
 	c.mu.Lock()
-	_, waiting := c.waiting[r.threadID]
+	w := c.waiting[r.threadID]
+	waiting := w != nil
+	multiModelWait := w != nil && len(w.agentModels) > 0
 	c.mu.Unlock()
 
 	var selected *candidate
@@ -129,12 +127,12 @@ func (c *Coordinator) noticeIfUnservable(r refusal) {
 		accounts = poolCands
 	}
 	for _, a := range accounts {
-		if assess(r.provider, family, a.limits, a.marks, cfg.ThresholdPercent, now, nil).state != stateExhausted {
+		if assessExhaustion(r.provider, family, a.limits, a.marks, now, nil).state != stateExhausted {
 			return
 		}
 	}
-	at, who, known := earliestServe(r.provider, family, accounts, cfg.ThresholdPercent, now)
-	text := unservableNotice(hasPool, at, who, known, waiting, now)
+	at, who, known := earliestServe(r.provider, family, accounts, now)
+	text := unservableNotice(hasPool, at, who, known, waiting, !multiModelWait, now)
 	// One turn can be refused more than once (a subagent, then its parent).
 	c.mu.Lock()
 	repeated := c.unservableNoticed[r.threadID].text == text

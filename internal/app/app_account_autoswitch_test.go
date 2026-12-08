@@ -367,11 +367,10 @@ func TestAutoSwitchCodexWaitsForTheNextSend(t *testing.T) {
 	}
 }
 
-// A selection the person made holds while it serves; after a forced switch
-// the selection is the app's, and an idle send returns to the first account
-// in the pool order once it is clear. Both kinds of switch run the
-// post-switch probe.
-func TestAutoSwitchPinnedSelectionAndOrderReturn(t *testing.T) {
+// A clear selected account stays selected even when another pool account ranks
+// earlier in the pool order or recovers from a limit. A forced switch still
+// runs the post-switch probe.
+func TestAutoSwitchStaysOnClearAccountWithoutOrderReturn(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	app.ensureTriageRouter()
@@ -395,7 +394,7 @@ func TestAutoSwitchPinnedSelectionAndOrderReturn(t *testing.T) {
 	}
 	send()
 	if got := rig.selected(); got != "b" || len(rig.reported()) != 0 {
-		t.Fatalf("selected = %q reports = %+v, want the manual selection kept", got, rig.reported())
+		t.Fatalf("selected = %q reports = %+v, want b kept while clear", got, rig.reported())
 	}
 
 	rig.reading("a", usageLimit("session", 100, time.Hour))
@@ -405,16 +404,17 @@ func TestAutoSwitchPinnedSelectionAndOrderReturn(t *testing.T) {
 		t.Fatalf("selected after forced switch = %q, want c", got)
 	}
 
+	// Even after a recovers, c is clear so auto-switch stays on c.
 	rig.reading("a", usageLimit("session", 5, 5*time.Hour))
 	send()
-	if got := rig.selected(); got != "a" {
-		t.Fatalf("selected after idle send = %q, want a, first in the pool order", got)
+	if got := rig.selected(); got != "c" {
+		t.Fatalf("selected after a recovered = %q, want c kept while clear", got)
 	}
 	reports := rig.reported()
-	if len(reports) != 2 || reports[0].Reason != accountswitch.ReasonExhausted || reports[1].Reason != accountswitch.ReasonOrder {
-		t.Fatalf("reports = %+v, want exhausted then order", reports)
+	if len(reports) != 1 || reports[0].Reason != accountswitch.ReasonExhausted {
+		t.Fatalf("reports = %+v, want only the forced switch", reports)
 	}
-	waitForCondition(t, "the automatic switch probes", func() bool { return rig.probes.Load() == 3 })
+	waitForCondition(t, "the automatic switch probe", func() bool { return rig.probes.Load() == 2 })
 }
 
 // A target that needs a sign-in is skipped for the next one; a switch that
@@ -746,4 +746,92 @@ func TestAutoSwitchCodexListingChangeKeepsClaudeNeedsLogin(t *testing.T) {
 	if attempts["a"] != 1 {
 		t.Fatalf("switch attempts on a = %d, want 1: its sign-in result outlives a Codex change", attempts["a"])
 	}
+}
+
+// A running background Fable subagent on a closed-turn Opus thread drives
+// reading-triggered auto-switch on Fable's weekly threshold; once parked, it
+// does not.
+func TestAutoSwitchReadingTriggersForBackgroundSubagentNotParked(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	app.ensureTriageRouter()
+	rig := newAutoSwitchRig(t, app, string(provider.Claude), "a", "b")
+	rig.settings(t, map[string]any{
+		"accountAutoSwitchStrategy":        "account-order",
+		"accountAutoSwitchThreshold":       95,
+		"accountAutoSwitchWeeklyThreshold": 99,
+	})
+	rig.start(t)
+	thread := autoSwitchThread("opus-parent", string(provider.Claude), "claude-opus-5-5")
+	putAccountSession(t, app, thread, "b")
+
+	// Seed a parked background Fable subagent: must NOT switch on reading.
+	if _, err := app.store.UpsertItem(store.Item{
+		ID: "sub-parked", ThreadID: thread.ID, TurnIndex: 0, ItemIndex: 1,
+		Kind: "tool_call", Role: "assistant", Status: "running", IsBackground: true, ToolName: "Agent",
+		Meta: `{"subagent_launch":true,"subagent_model":"claude-fable-5-2"}`, CreatedAt: 1000, UpdatedAt: 1000,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.UpsertItem(store.Item{
+		ID: "sub-parked-stop", ThreadID: thread.ID, TurnIndex: 0, ItemIndex: 2,
+		Kind: "tool_call", Role: "assistant", Status: store.ItemStatusParked, CompletionOf: "sub-parked", ToolName: "Agent",
+		Meta: `{}`, CreatedAt: 2000, UpdatedAt: 2000,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	weeklyLimit := func(id string, pct float64) provider.RateLimitEntry {
+		return provider.RateLimitEntry{LimitID: id, UsedPercent: pct, WindowMins: 10080, ResetsAt: time.Now().Add(48 * time.Hour).Unix()}
+	}
+	rig.reading("a", weeklyLimit("weekly_all", 10), weeklyLimit("weekly_scoped:fable", 10))
+	rig.reading("b", weeklyLimit("weekly_all", 40), weeklyLimit("weekly_scoped:fable", 99))
+	rig.holdsOnceSettled(t, "parked background Fable subagent must not switch", func() bool {
+		return rig.selected() == "b" && len(rig.reported()) == 0
+	})
+
+	// Seed a live (unparked) background Fable subagent: crosses weekly threshold -> switches to a.
+	if _, err := app.store.UpsertItem(store.Item{
+		ID: "sub-live", ThreadID: thread.ID, TurnIndex: 0, ItemIndex: 3,
+		Kind: "tool_call", Role: "assistant", Status: "running", IsBackground: true, ToolName: "Agent",
+		Meta: `{"subagent_launch":true,"subagent_model":"claude-fable-5-2"}`, CreatedAt: 3000, UpdatedAt: 3000,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rig.reading("b", weeklyLimit("weekly_all", 40), weeklyLimit("weekly_scoped:fable", 99))
+	rig.holdsOnceSettled(t, "live background Fable subagent should switch on weekly threshold", func() bool {
+		reports := rig.reported()
+		return rig.selected() == "a" && len(reports) == 1 && reports[0].Reason == accountswitch.ReasonThreshold && reports[0].Model == "claude-fable-5-2"
+	})
+}
+
+// A subagent usage-limit refusal carrying Failure.Model charges that model
+// rather than the parent thread's model, so fallback picks an account that can
+// serve the subagent's model instead of one that is also exhausted for it.
+func TestAutoSwitchSubagentRefusalUsesFailureModel(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	app.ensureTriageRouter()
+	rig := newAutoSwitchRig(t, app, string(provider.Claude), "c", "b", "a")
+	rig.settings(t, map[string]any{"accountAutoSwitchStrategy": "account-order"})
+	rig.start(t)
+	thread := autoSwitchThread("opus-parent", string(provider.Claude), "claude-opus-5-5")
+	putAccountSession(t, app, thread, "a")
+
+	weeklyLimit := func(id string, pct float64) provider.RateLimitEntry {
+		return provider.RateLimitEntry{LimitID: id, UsedPercent: pct, WindowMins: 10080, ResetsAt: time.Now().Add(48 * time.Hour).Unix()}
+	}
+	// Card order: c (100% Fable, 20% All models), b (10% Fable, 20% All models), a (active).
+	rig.reading("c", weeklyLimit("weekly_all", 20), weeklyLimit("weekly_scoped:fable", 100))
+	rig.reading("b", weeklyLimit("weekly_all", 20), weeklyLimit("weekly_scoped:fable", 10))
+	rig.reading("a", weeklyLimit("weekly_all", 20), weeklyLimit("weekly_scoped:fable", 40))
+
+	evt := usageLimitRefusal(thread.ID)
+	evt.ParentToolUseID = "toolu_sub_fable"
+	evt.Failure.Model = "claude-fable-5-2"
+	app.dispatchTurnObservers(thread.ID, evt)
+
+	rig.holdsOnceSettled(t, "subagent refusal should skip Fable-exhausted c and switch to b", func() bool {
+		reports := rig.reported()
+		return rig.selected() == "b" && len(reports) == 1 && reports[0].Model == "claude-fable-5-2"
+	})
 }

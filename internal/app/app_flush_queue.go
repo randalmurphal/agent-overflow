@@ -1615,7 +1615,11 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if err != nil {
 		return nil, false, requeue, "", fmt.Errorf("load thread: %w", err)
 	}
-	sess, unlockAccount, err := a.lockProviderAccountForSendLocked(thread)
+	var demandModels []string
+	for _, member := range members {
+		demandModels = append(demandModels, member.payload.DemandModels...)
+	}
+	sess, unlockAccount, err := a.lockProviderAccountForSendLocked(thread, demandModels...)
 	if err != nil {
 		return nil, false, requeue, "", err
 	}
@@ -2199,6 +2203,7 @@ type injectedQueueOptions struct {
 	origin       string
 	originThread *agentmeta.OriginThread
 	originWake   *agentmeta.OriginWake
+	demandModels []string
 }
 
 // dropDurableFlushQueue deletes every durable queue row of a thread. Its
@@ -2398,6 +2403,7 @@ func (a *App) registerQueueItem(
 		Origin:                       injected.origin,
 		OriginThread:                 injected.originThread,
 		OriginWake:                   injected.originWake,
+		DemandModels:                 injected.demandModels,
 	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {

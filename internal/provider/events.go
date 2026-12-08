@@ -533,6 +533,9 @@ type FailureMeta struct {
 	// Code is the provider's stable typed error name, normalized by the adapter
 	// for diagnostics. Control flow must use Class, Boundary, Reason, and Scope.
 	Code string
+	// Model is the model the refused request ran on when the provider knows it
+	// (such as a subagent whose model differs from the parent thread's).
+	Model string
 }
 
 func (f FailureMeta) WaitsForTurnComplete() bool { return f.Boundary == FailureBoundaryTurn }

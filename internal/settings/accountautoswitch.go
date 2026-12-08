@@ -21,9 +21,10 @@ const (
 
 // AccountAutoSwitchThreshold bounds, in percent of a usage limit.
 const (
-	MinAccountAutoSwitchThreshold     = 50
-	MaxAccountAutoSwitchThreshold     = 100
-	DefaultAccountAutoSwitchThreshold = 95
+	MinAccountAutoSwitchThreshold           = 50
+	MaxAccountAutoSwitchThreshold           = 100
+	DefaultAccountAutoSwitchThreshold       = 95
+	DefaultAccountAutoSwitchWeeklyThreshold = 99
 )
 
 var allowedAccountAutoSwitchStrategies = map[string]struct{}{

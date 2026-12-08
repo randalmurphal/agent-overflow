@@ -32,56 +32,58 @@ work have finished.
 - **State of an account for a model**, from the limits that apply:
   - *exhausted*: a limit is at 100% or more, or the account holds a refusal
     mark for the model;
-  - *past threshold*: a limit is at or above the threshold setting;
+  - *past threshold*: a limit is at or above its window's threshold setting
+    (5-hour/session threshold for windows under a day or unknown, weekly
+    threshold for daily or longer windows);
   - *clear*: otherwise.
   A limit whose reset time has passed counts as 0%.
-- **Demand**: the models of the provider's threads with a turn in flight,
-  plus the model of a thread that is about to send.
+- **Demand**: the models of the provider's live sessions with active work
+  (each thread's own model while its turn is open, plus the stamped models of
+  any running non-parked subagents), plus the model of a thread that is about
+  to send.
 - **Score** of an account for a demand: the number of demanded models it is
   exhausted for, then the number it is past threshold for. Lower is better.
 
 ## Choosing an account
 
-The **pool order** comes from the "Use accounts in order of" setting:
+The **pool order** comes from the "When switching, prefer" setting and breaks
+ties among equally scored targets when a switch triggers:
 
 - **Soonest weekly reset** (default): accounts ordered by the reset time of
   their longest provider-wide window, soonest first. Quota that resets unused
-  is lost, so this order drains it first. An account whose window has not
-  started, or has already reset, has nothing to lose and sorts last. Ties
-  keep the order of the cards.
+  is lost, so when a switch is needed this order prefers draining it first.
+  An account whose window has not started, or has already reset, has nothing
+  to lose and sorts last. Ties keep the order of the cards.
 - **Card order**: the order of the cards in Settings.
 
-A switch is **forced** when another usable pool account has a strictly better
+A switch happens only when another usable pool account has a strictly better
 score than the selected one. The target is the best-scoring account, the
 earliest in the pool order among equals. It follows that:
 
-- an account past the threshold is left only for an account that is clear;
-  when every account is past the threshold, the selected one is used until
-  the provider refuses it;
-- a scoped limit matters only while a thread of that model is running or
-  sending. An account with no Fable usage left still serves Opus threads;
+- a clear selected account is never left simply because another account ranks
+  earlier in the pool order or has reset;
+- an account past a threshold is left only for an account with a strictly
+  better score; when every account is past threshold, the selected one is used
+  until the provider refuses it;
+- a scoped limit matters only while a thread or running subagent of that
+  model is active or sending. An account with no Fable usage left still serves
+  Opus threads;
 - when no account can serve every demanded model, the account that serves
   the most of them is selected, and no switch happens between accounts that
   serve equally many.
 
-An **order switch** moves to a pool account earlier in the pool order when it
-and the selected account are both clear for the demand. It happens only
-before a send, only when no other turn of the provider is in flight, and only
-when the selection is not pinned. A selection is pinned when a person or an
-outside login made it; a forced switch unpins it. This is what returns work
-to an account after its window resets without moving running turns for it.
-
 ## When it decides
 
-1. **Before a send** from a thread with no turn of its own in flight: a
-   forced or an order switch, with that thread's model in the demand. This
-   runs on the send path from cached readings and makes no network request.
+1. **Before a send** from a thread with no turn of its own in flight: decides
+   from cached readings (and active work in SQLite/memory) with that thread's
+   model in the demand, making no network request.
 2. **When a reading for the selected account arrives**, for a provider whose
-   running sessions follow a switch (Claude): forced only. Codex is left out
-   because a switch cannot reach a running Codex turn; its next send decides.
+   running sessions follow a switch (Claude): decides for active demand. Codex
+   is left out because a switch cannot reach a running Codex turn; its next
+   send decides.
 3. **When a turn is refused for a usage limit**: the account the session was
    using gets a [refusal mark](#refusal-marks), a fresh reading is requested,
-   and a forced decision runs with the refused thread's model in the demand.
+   and a decision runs with the refused model in the demand.
 
 Off the send path, a target whose reading is older than five minutes is read
 again before the switch; a failed read does not block it. After every switch
@@ -116,7 +118,11 @@ refusal marks no account: the accounts are read again and the decision uses
 those readings. A send to the thread starts a turn on the selected account,
 and that turn's refusals mark it.
 
-A subagent's refusal is attributed to its thread's model.
+A subagent's refusal is attributed to the subagent's model when the provider
+reports it (Claude resolves it from the launch record), falling back to the
+parent thread's model. When that model's family differs from the thread's own,
+auto-continue waits until both the thread's model and the refused subagent's
+model are servable.
 
 ## Continue after a limit
 
@@ -160,7 +166,8 @@ demand like any other thread.
 - A toast on every switch the app makes, naming both accounts and the limit
   that caused it, and a warning toast when a switch fails.
 - A timeline notice in the thread whose send or refusal caused the switch,
-  and in every thread with a turn in flight when a reading caused it.
+  and in every thread with active work (open turn or running background agent)
+  when a reading caused it.
 - In a refused thread that no account can serve: a notice with the earliest
   reset among the accounts that could serve it, and whether the thread will
   continue then.
@@ -171,12 +178,14 @@ demand like any other thread.
 | Setting | Values | Default |
 |---|---|---|
 | `accountAutoSwitchStrategy` | `soonest-reset`, `account-order` | `soonest-reset` |
-| `accountAutoSwitchThreshold` | 50 to 100 percent | 95 |
+| `accountAutoSwitchThreshold` | 50 to 100 percent (5-hour/session) | 95 |
+| `accountAutoSwitchWeeklyThreshold` | 50 to 100 percent (weekly) | 99 |
 | `accountAutoContinue` | boolean | off |
 
-They apply to every provider and are user tier. The setting labels are "Use
-accounts in order of" (`account-order` is "Card order"), "Switch at" and
-"Continue threads after a usage limit". The per-account **Auto-switch**
+They apply to every provider and are user tier. The setting labels are "When
+switching, prefer" (`account-order` is "Card order"), "Switch at (5-hour
+limit)", "Switch at (weekly limit)" and "Continue threads after a usage
+limit". The per-account **Auto-switch**
 checkbox is on by default, so a saved or newly added account is in the pool
 until it is cleared. It is stored in `provider-accounts.json`
 beside the cards and is forgotten with the account: an account added again
@@ -185,8 +194,9 @@ starts in the pool.
 ## Usage readings
 
 Auto-switch reads the same account-scoped cache the meters read. The poll
-runs every minute while a provider has a turn in flight or has completed one
-since the last poll, and after every switch, manual or automatic. A reading
+runs every minute while a provider has an open turn or running non-parked
+background agent work, or has completed a turn since the last poll, and after
+every switch, manual or automatic. A reading
 that the endpoint throttles stops readings for that account until the backoff
 ends; refusal marks cover that gap.
 

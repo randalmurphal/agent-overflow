@@ -354,7 +354,7 @@ func TestAPastThreadIsNotContinuedAfterAUsageLimit(t *testing.T) {
 		_, ok := f.app.threadContinueModel(target.ID)
 		return ok
 	}
-	if err := f.app.continueAfterUsageLimit(t.Context(), target.ID, admit); err != nil {
+	if err := f.app.continueAfterUsageLimit(t.Context(), target.ID, nil, admit); err != nil {
 		t.Fatalf("continueAfterUsageLimit: %v", err)
 	}
 	for _, id := range []string{target.ID, successor.ID} {

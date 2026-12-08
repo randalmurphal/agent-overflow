@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,17 +54,23 @@ func (a *App) observeUsageLimitRefusal(threadID string, evt provider.ProviderEve
 	if !ok {
 		return
 	}
-	a.accountSwitch().TurnRefused(
-		provider.UsageProviderFamily(sess.Provider), threadID,
-		a.sessionRunningModel(threadID, sess), sess.CredentialAccountID,
-	)
+	model := strings.TrimSpace(evt.Failure.Model)
+	if model == "" {
+		model = a.sessionRunningModel(threadID, sess)
+	}
+	family := provider.UsageProviderFamily(sess.Provider)
+	if strings.TrimSpace(evt.ParentToolUseID) != "" {
+		a.accountSwitch().SubagentRefused(family, threadID, model, sess.CredentialAccountID)
+	} else {
+		a.accountSwitch().TurnRefused(family, threadID, model, sess.CredentialAccountID)
+	}
 }
 
 // accountSwitchBeforeSend gives the coordinator its send-path decision. The
 // caller holds the thread's action lock and no selection lease.
-func (a *App) accountSwitchBeforeSend(threadID, providerName, model string) {
+func (a *App) accountSwitchBeforeSend(threadID, providerName, model string, extraModels ...string) {
 	ownTurnInFlight := a.triageRouter() != nil && a.triageRouter().HasInFlightTurnOrRound(threadID)
-	a.accountSwitch().BeforeSend(provider.UsageProviderFamily(providerName), threadID, model, ownTurnInFlight)
+	a.accountSwitch().BeforeSend(provider.UsageProviderFamily(providerName), threadID, model, ownTurnInFlight, extraModels...)
 }
 
 func (a *App) accountSwitchDeps() accountswitch.Deps {
@@ -76,14 +83,7 @@ func (a *App) accountSwitchDeps() accountswitch.Deps {
 			return a.ensureProviderAccountManager().RefreshProviderAccountUsageContext(ctx, providerName, accountID)
 		},
 		RequestReading: a.providerLifecycleService().RequestReading,
-		InFlight: func(providerName string) []accountswitch.ThreadModel {
-			turns := a.providerTurnsInFlight(providerName)
-			out := make([]accountswitch.ThreadModel, len(turns))
-			for i, turn := range turns {
-				out[i] = accountswitch.ThreadModel{ThreadID: turn.ThreadID, Model: turn.Model}
-			}
-			return out
-		},
+		InFlight:       a.providerActiveWork,
 		Switch: func(providerName, accountID string) (bool, error) {
 			account, err := a.switchProviderAccount(providerName, accountID, true)
 			if provideraccountapp.IsNeedsLogin(err) {
@@ -121,10 +121,13 @@ func (a *App) accountSwitchConfig() accountswitch.Config {
 	}
 	current := a.currentSettings()
 	return accountswitch.Config{
-		Revision:         revision,
-		Strategy:         current.AccountAutoSwitchStrategy,
-		ThresholdPercent: current.AccountAutoSwitchThreshold,
-		AutoContinue:     current.AccountAutoContinue,
+		Revision: revision,
+		Strategy: current.AccountAutoSwitchStrategy,
+		Thresholds: accountswitch.Thresholds{
+			Session: current.AccountAutoSwitchThreshold,
+			Weekly:  current.AccountAutoSwitchWeeklyThreshold,
+		},
+		AutoContinue: current.AccountAutoContinue,
 	}
 }
 
@@ -135,7 +138,6 @@ func (a *App) accountSwitchPool(providerName string) accountswitch.Pool {
 	listing := a.providerAccounts.AutoSwitchPool(providerName)
 	pool := accountswitch.Pool{
 		SelectedID: listing.SelectedID,
-		Pinned:     !listing.AutoSelected,
 		Accounts:   make([]accountswitch.Account, len(listing.Accounts)),
 	}
 	for i, account := range listing.Accounts {
@@ -174,7 +176,7 @@ func (a *App) threadContinueModel(threadID string) (model string, ok bool) {
 
 // continueAfterUsageLimit queues accountswitch.ContinueMessage to a thread a
 // usage limit stopped when admit accepts it under the thread's action lock.
-func (a *App) continueAfterUsageLimit(ctx context.Context, threadID string, admit func() bool) error {
+func (a *App) continueAfterUsageLimit(ctx context.Context, threadID string, extraModels []string, admit func() bool) error {
 	ctx, cancel := context.WithTimeout(ctx, continueLockTimeout)
 	defer cancel()
 	// A notice is queued without the thread's action lock; this one takes it
@@ -185,8 +187,9 @@ func (a *App) continueAfterUsageLimit(ctx context.Context, threadID string, admi
 	}
 	defer unlock()
 	return a.queueAgentNotice(agentNotice{
-		threadID: threadID,
-		sendID:   "usage-continue:" + threadID + ":" + uuid.NewString(),
+		threadID:     threadID,
+		sendID:       "usage-continue:" + threadID + ":" + uuid.NewString(),
+		demandModels: extraModels,
 		prepare: func() (usermessage.AgentMessage, bool, error) {
 			return usermessage.AppMessage(accountswitch.ContinueMessage), admit(), nil
 		},

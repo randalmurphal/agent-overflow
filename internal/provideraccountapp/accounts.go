@@ -284,9 +284,7 @@ type AutoSwitchAccount struct {
 // order.
 type AutoSwitchPool struct {
 	SelectedID string
-	// AutoSelected is true while auto-switch made the current selection.
-	AutoSelected bool
-	Accounts     []AutoSwitchAccount
+	Accounts   []AutoSwitchAccount
 }
 
 // AutoSwitchPool reads the provider's selection and pool from saved
@@ -301,9 +299,8 @@ func (m *Manager) AutoSwitchPool(providerName string) AutoSwitchPool {
 	m.mu.RUnlock()
 	now := time.Now().UnixMilli()
 	pool := AutoSwitchPool{
-		SelectedID:   view.ActiveAccountID,
-		AutoSelected: view.AutoSelected,
-		Accounts:     make([]AutoSwitchAccount, len(view.Accounts)),
+		SelectedID: view.ActiveAccountID,
+		Accounts:   make([]AutoSwitchAccount, len(view.Accounts)),
 	}
 	for i, account := range view.Accounts {
 		pool.Accounts[i] = AutoSwitchAccount{
@@ -340,8 +337,8 @@ func (m *Manager) SwitchProviderAccount(providerName, accountID string) (Managed
 	return m.switchProviderAccount(providerName, accountID, manualSwitch)
 }
 
-// AutoSwitchProviderAccount is SwitchProviderAccount for auto-switch: the
-// selection is recorded as automatic until another selection replaces it.
+// AutoSwitchProviderAccount is SwitchProviderAccount for auto-switch: it
+// records the switch as automatic in the account audit log.
 func (m *Manager) AutoSwitchProviderAccount(providerName, accountID string) (ManagedAccount, error) {
 	return m.switchProviderAccount(providerName, accountID, automaticSwitch)
 }
@@ -442,11 +439,7 @@ func (m *Manager) switchProviderAccount(
 	); err != nil {
 		return ManagedAccount{}, err
 	}
-	activate := m.store.Activate
-	if kind == automaticSwitch {
-		activate = m.store.ActivateAuto
-	}
-	account, err := activate(providerName, accountID)
+	account, err := m.store.Activate(providerName, accountID)
 	if err != nil {
 		if rollbackErr := m.rollbackProviderAccountActivation(providerName, accountID, currentID); rollbackErr != nil {
 			return ManagedAccount{}, fmt.Errorf("%w (credential rollback also failed: %v)", err, rollbackErr)

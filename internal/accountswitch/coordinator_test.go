@@ -43,44 +43,46 @@ func TestBeforeSendOwnTurnInFlightDoesNotDecide(t *testing.T) {
 	}
 }
 
-func TestBeforeSendOrderSwitch(t *testing.T) {
-	cases := []struct {
-		name     string
-		pinned   bool
-		inflight []ThreadModel
-		want     []string
-	}{
-		{name: "switches to the earlier account", want: []string{"a"}},
-		{name: "pinned selection stays", pinned: true},
-		{name: "another turn in flight stays", inflight: []ThreadModel{{"t2", opusModel}}},
-		{name: "own thread listed in flight does not block", inflight: []ThreadModel{{"t1", opusModel}}, want: []string{"a"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFakeApp("claude", "b", "a", "b")
-			f.pools["claude"].Pinned = tc.pinned
-			f.inflight["claude"] = tc.inflight
-			c := New(f.deps())
-			c.BeforeSend("claude", "t1", opusModel, false)
-			switches, _, notices, _ := f.snapshot()
-			if !equal(switches, tc.want) {
-				t.Fatalf("switches = %v, want %v", switches, tc.want)
-			}
-			if len(tc.want) > 0 && notices[0].text != "Switched Claude account to a@x.com, the first available in the auto-switch order." {
-				t.Fatalf("notice = %q", notices[0].text)
-			}
-		})
+// Regression: alternating idle Fable and Opus sends must not ping-pong back to
+// an account whose weekly window resets sooner once a Fable limit moved off it.
+func TestBeforeSendDoesNotPingPongAcrossScopedModels(t *testing.T) {
+	f := newFakeApp("claude", "sooner", "later", "sooner")
+	f.cfg.Strategy = StrategySoonestReset
+	f.setReading("claude", "sooner", testNow, weekly(78, at(44*time.Hour)), fable(100, at(44*time.Hour)))
+	f.setReading("claude", "later", testNow, weekly(15, at(79*time.Hour)), fable(27, at(79*time.Hour)))
+	c := New(f.deps())
+
+	c.BeforeSend("claude", "t-fable", fableModel, false)
+	c.BeforeSend("claude", "t-opus", opusModel, false)
+	c.BeforeSend("claude", "t-fable", fableModel, false)
+	c.BeforeSend("claude", "t-opus", opusModel, false)
+
+	switches, reports, _, _ := f.snapshot()
+	if !equal(switches, []string{"later"}) || len(reports) != 1 || reports[0].Reason != ReasonExhausted {
+		t.Fatalf("switches = %v reports = %+v, want one forced switch to later", switches, reports)
 	}
 }
 
-func TestPinnedBlocksOrderSwitchNotForced(t *testing.T) {
-	f := newFakeApp("claude", "b", "a", "b")
-	f.pools["claude"].Pinned = true
-	f.setReading("claude", "b", testNow, session(100, at(time.Hour)))
+// A thread with multiple active models (e.g. an Opus turn running a Fable
+// subagent) switches when the subagent's scoped limit crosses threshold and
+// writes only one notice to the thread.
+func TestReadingSwitchesForSubagentModelWithoutDuplicateNotices(t *testing.T) {
+	f := newFakeApp("claude", "a", "a", "b")
+	f.cfg.Thresholds = Thresholds{Session: 95, Weekly: 99}
+	f.inflight["claude"] = []ThreadModel{{ThreadID: "t1", Models: []string{opusModel, fableModel}}}
+	f.setReading("claude", "a", testNow, weekly(40, at(48*time.Hour)), fable(99, at(48*time.Hour)))
+	f.setReading("claude", "b", testNow, weekly(10, at(72*time.Hour)), fable(10, at(72*time.Hour)))
 	c := New(f.deps())
-	c.BeforeSend("claude", "t1", opusModel, false)
-	if s, _, _, _ := f.snapshot(); !equal(s, []string{"a"}) {
-		t.Fatalf("switches = %v", s)
+
+	c.ReadingUpdated("claude", "a")
+	settle(c)
+
+	switches, reports, notices, _ := f.snapshot()
+	if !equal(switches, []string{"b"}) || len(reports) != 1 || reports[0].Model != fableModel {
+		t.Fatalf("switches = %v reports = %+v", switches, reports)
+	}
+	if len(notices) != 1 || notices[0].threadID != "t1" {
+		t.Fatalf("notices = %+v, want one notice on t1", notices)
 	}
 }
 
@@ -207,7 +209,10 @@ func TestStaleTargetRefreshedOffPath(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeApp("claude", "a", "a", "b")
-			f.inflight["claude"] = []ThreadModel{{"t1", opusModel}, {"t2", fableModel}}
+			f.inflight["claude"] = []ThreadModel{
+				{ThreadID: "t1", Models: []string{opusModel}},
+				{ThreadID: "t2", Models: []string{fableModel}},
+			}
 			f.setReading("claude", "a", testNow, session(100, at(time.Hour)))
 			f.setReading("claude", "b", testNow.Add(-10*time.Minute), session(10, at(time.Hour)))
 			if tc.fresh {
@@ -230,7 +235,7 @@ func TestStaleTargetRefreshedOffPath(t *testing.T) {
 
 func TestCodexReadingDoesNotSwitch(t *testing.T) {
 	f := newFakeApp("codex", "a", "a", "b")
-	f.inflight["codex"] = []ThreadModel{{"t1", "gpt-5.5"}}
+	f.inflight["codex"] = []ThreadModel{{ThreadID: "t1", Models: []string{"gpt-5.5"}}}
 	f.setReading("codex", "a", testNow, provider.RateLimitEntry{LimitID: "codex", UsedPercent: 100, ResetsAt: at(time.Hour)})
 	c := New(f.deps())
 	c.ReadingUpdated("codex", "a")
@@ -247,7 +252,7 @@ func TestCodexReadingDoesNotSwitch(t *testing.T) {
 
 func TestReadingOfUnselectedAccountDoesNotDecide(t *testing.T) {
 	f := newFakeApp("claude", "a", "a", "b")
-	f.inflight["claude"] = []ThreadModel{{"t1", opusModel}}
+	f.inflight["claude"] = []ThreadModel{{ThreadID: "t1", Models: []string{opusModel}}}
 	f.setReading("claude", "a", testNow, session(100, at(time.Hour)))
 	c := New(f.deps())
 	c.ReadingUpdated("claude", "b")
@@ -269,7 +274,7 @@ func TestTriggerDuringSwitchSeesNewSelection(t *testing.T) {
 		for secondName, second := range triggers {
 			t.Run(firstName+" then "+secondName, func(t *testing.T) {
 				f := newFakeApp("claude", "a", "a", "b", "c")
-				f.inflight["claude"] = []ThreadModel{{"t0", opusModel}}
+				f.inflight["claude"] = []ThreadModel{{ThreadID: "t0", Models: []string{opusModel}}}
 				f.setReading("claude", "a", testNow, session(100, at(time.Hour)))
 				f.setReading("claude", "b", testNow, session(10, at(time.Hour)))
 				f.setReading("claude", "c", testNow, session(10, at(time.Hour)))
@@ -403,7 +408,10 @@ func movedUnderTurn(t *testing.T, prov string) (*fakeApp, *Coordinator) {
 	f := newFakeApp(prov, "a", "a", "b", "c")
 	f.reaches[prov] = prov == "claude"
 	// The app may list the sending thread while its send starts.
-	f.inflight[prov] = []ThreadModel{{"t1", opusModel}, {"t2", opusModel}}
+	f.inflight[prov] = []ThreadModel{
+		{ThreadID: "t1", Models: []string{opusModel}},
+		{ThreadID: "t2", Models: []string{opusModel}},
+	}
 	wide := func(pct float64) provider.RateLimitEntry {
 		e := session(pct, at(time.Hour))
 		if prov == "codex" {
@@ -437,10 +445,10 @@ func (c *Coordinator) marked(prov, accountID string) bool {
 func TestRefusalsOfMovedTurnMarkNoAccount(t *testing.T) {
 	f, c := movedUnderTurn(t, "claude")
 	c.mu.Lock()
-	_, sendingRecorded := c.movedTurns["t2"]
+	sendingTurn, sendingRecorded := c.movedTurns["t2"]
 	c.mu.Unlock()
-	if sendingRecorded {
-		t.Fatal("the sending thread was recorded as a moved turn")
+	if sendingRecorded && !sendingTurn.parentSent {
+		t.Fatal("the sending thread's new turn was recorded as a moved turn")
 	}
 	later := testNow.Add(time.Second).UnixMilli()
 	f.fresh[accountKey{"claude", "a"}] = provider.RateLimitsSnapshot{Limits: []provider.RateLimitEntry{session(100, at(time.Hour))}, UpdatedAt: later}

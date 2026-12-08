@@ -494,7 +494,7 @@ export interface ProviderAccountAutoSwitchEvent {
   toAccountId?: string;
   fromLabel?: string;
   toLabel?: string;
-  reason?: 'exhausted' | 'threshold' | 'refused' | 'order';
+  reason?: 'exhausted' | 'threshold' | 'refused';
   limitName?: string;
   usedPercent?: number;
   resetsAt?: number;

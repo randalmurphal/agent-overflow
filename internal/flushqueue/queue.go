@@ -72,6 +72,10 @@ type Payload struct {
 	// re-sent frame to fall into. See `usermessage.Meta.SendID` for why the
 	// message itself is the record.
 	SendID string `json:"sendId,omitempty"`
+	// DemandModels carries extra model families (such as a refused subagent's
+	// model on an automatic continue after a usage limit) that account
+	// auto-switch must include in BeforeSend when this queued item dispatches.
+	DemandModels []string `json:"demandModels,omitempty"`
 	// JoinedSendIDs carries EVERY send id a message answers for when the row
 	// it was rebuilt from had joined several queued messages into one
 	// outbound provider message (`usermessage.Meta.JoinedSendIDs`). It is

@@ -494,6 +494,18 @@ func (p *Parser) launcherOf(parentToolUseID string) agentLauncher {
 	}
 }
 
+// subagentModel returns the resolved model of the agent launched at
+// parentToolUseID when the parser recorded it.
+func (p *Parser) subagentModel(parentToolUseID string) string {
+	if p == nil || parentToolUseID == "" {
+		return ""
+	}
+	if launch, ok := p.agentLaunchEfforts.get(parentToolUseID); ok {
+		return launch.model
+	}
+	return ""
+}
+
 // resolveAgentModel resolves an Agent launch's `model` alias the way the
 // CLI does (2.1.300): an alias naming the launcher's own model family keeps
 // the launcher's model, and any other alias takes the CLI's alias target.

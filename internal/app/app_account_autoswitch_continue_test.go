@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 
 	"github.com/google/uuid"
@@ -279,9 +280,9 @@ func TestAutoSwitchContinueRecheckedUnderThreadLock(t *testing.T) {
 	app.accountSwitcherOnce.Do(func() {
 		deps := app.accountSwitchDeps()
 		continueFn := deps.Continue
-		deps.Continue = func(ctx context.Context, threadID string, admit func() bool) error {
+		deps.Continue = func(ctx context.Context, threadID string, extraModels []string, admit func() bool) error {
 			reached <- struct{}{}
-			err := continueFn(ctx, threadID, admit)
+			err := continueFn(ctx, threadID, extraModels, admit)
 			returned <- err
 			return err
 		}
@@ -339,9 +340,9 @@ func TestAutoSwitchShutdownJoinsWithAWaitingThread(t *testing.T) {
 	app.accountSwitcherOnce.Do(func() {
 		deps := app.accountSwitchDeps()
 		continueFn, notice := deps.Continue, deps.ThreadNotice
-		deps.Continue = func(ctx context.Context, threadID string, admit func() bool) error {
+		deps.Continue = func(ctx context.Context, threadID string, extraModels []string, admit func() bool) error {
 			close(reachedContinue)
-			return continueFn(ctx, threadID, admit)
+			return continueFn(ctx, threadID, extraModels, admit)
 		}
 		deps.ThreadNotice = func(threadID, text string) {
 			if shuttingDown.Load() {
@@ -383,5 +384,149 @@ func TestAutoSwitchShutdownJoinsWithAWaitingThread(t *testing.T) {
 	}
 	if n := lateNotices.Load(); n != 0 {
 		t.Fatalf("%d notices written during shutdown", n)
+	}
+}
+
+// A queued auto-continue after a subagent refusal persists its refused subagent
+// model on the durable flush item and passes it through flush readiness into
+// BeforeSend, surviving both intervening readiness checks and disabling
+// accountAutoContinue while the notice is waiting in the queue.
+func TestAutoSwitchQueuedContinueCarriesRefusedSubagentDemandThroughFlush(t *testing.T) {
+	t.Parallel()
+	app, bus := setupE2EApp(t)
+	app.configureTriageQueueCallbacks()
+	app.accountSwitchCheckInterval = 10 * time.Millisecond
+	t.Cleanup(func() { app.flushDispatch.wg.Wait() })
+
+	// Intercept flush dispatch so we can pause between continue enqueue and
+	// flush readiness without touching production code.
+	type flushCall struct {
+		threadID string
+		items    []triage.QueuedFlushItem
+	}
+	heldFlush := make(chan flushCall, 1)
+	releaseFlush := make(chan struct{})
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) {
+		heldFlush <- flushCall{threadID: threadID, items: items}
+		go func() {
+			<-releaseFlush
+			app.enqueueFlushDispatch(threadID, items)
+		}()
+	})
+
+	dir := t.TempDir()
+	stdinLog := filepath.Join(dir, "stdin.log")
+	script := `#!/bin/bash
+replay() { printf '{"isReplay":true,%s\n' "${1#\{}"; }
+n=0
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"control_request"'*)
+      reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$reqid"
+      ;;
+    *'"type":"user"'*)
+      printf '%s\n' "$line" >> ` + stringsx.ShellQuote(stdinLog) + `
+      n=$((n + 1))
+      if [ "$n" -eq 1 ]; then
+        printf '%s\n' '` + mockClaudeInitLine + `'
+        replay "$line"
+        printf '%s\n' '{"type":"assistant","message":{"id":"msg-turn-1","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"initial"}]}}'
+        printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+      else
+        replay "$line"
+        printf '{"type":"assistant","message":{"id":"msg-resumed-%s","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"resumed-on-b"}]}}\n' "$n"
+        printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+      fi
+      ;;
+  esac
+done
+`
+	binary := filepath.Join(dir, "mock-claude-continue.sh")
+	mockexec.Write(t, binary, script)
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pool order: b, c, a (selected: a).
+	// a: Fable 100% (resets in 10h), session 10%.
+	// b: session 97% (past 95% threshold), Fable 100% initially (later resets to 0%).
+	// c: session 10% (clear for Opus), Fable 100% (cannot serve Fable).
+	rig := newAutoSwitchRig(t, app, string(provider.Claude), "b", "c", "a")
+	rig.settings(t, map[string]any{"accountAutoContinue": true})
+	rig.reading("a", usageLimit("session", 10, 2*time.Hour), usageLimit("weekly_scoped:fable", 100, 10*time.Hour))
+	rig.reading("b", usageLimit("session", 97, 2*time.Hour), usageLimit("weekly_scoped:fable", 100, time.Hour))
+	rig.reading("c", usageLimit("session", 10, 2*time.Hour), usageLimit("weekly_scoped:fable", 100, 10*time.Hour))
+	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.start(t)
+	var closedRelease atomic.Bool
+	t.Cleanup(func() {
+		if closedRelease.CompareAndSwap(false, true) {
+			close(releaseFlush)
+		}
+		stopSessionChecked(t, app, thread.ID)
+	})
+
+	// Run turn 1 to completion so the thread has a live idle session on a.
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "start", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	bus.nextProviderEventOfKind(t, provider.EventTurnComplete, 10*time.Second)
+
+	// Refuse a Fable subagent on account a while all accounts are Fable-exhausted.
+	app.dispatchTurnObservers(thread.ID, provider.ProviderEvent{
+		Kind:            provider.EventError,
+		ThreadID:        thread.ID,
+		ParentToolUseID: "toolu-sub-fable",
+		Content:         "You've hit your Fable limit",
+		Failure: &provider.FailureMeta{
+			Class:    provider.FailureTransient,
+			Boundary: provider.FailureBoundaryTurn,
+			Reason:   provider.FailureReasonUsageLimit,
+			Code:     "rate_limit",
+			Model:    "claude-fable-5-2",
+		},
+	})
+	rig.settle(t)
+
+	// b's Fable resets to 0% (while b's session is 97% and c's Fable is 100%).
+	// checkWaiting switches a -> b and queues ContinueMessage with DemandModels.
+	rig.reading("b", usageLimit("session", 97, 2*time.Hour), usageLimit("weekly_scoped:fable", 0, 7*24*time.Hour))
+	select {
+	case call := <-heldFlush:
+		if call.threadID != thread.ID || len(call.items) != 1 {
+			t.Fatalf("held flush = %+v, want 1 continue item for %s", call, thread.ID)
+		}
+	case <-time.After(autoSwitchWait):
+		t.Fatal("timed out waiting for queued continue flush")
+	}
+	if got := rig.selected(); got != "b" {
+		t.Fatalf("selected after Fable reset = %q, want b", got)
+	}
+
+	// While the durable continue waits to flush:
+	// 1) Turn off Auto-continue (calls RevokeWaitsBefore).
+	// 2) Run an ordinary Opus BeforeSend on the thread, which moves selection
+	//    b -> c because b's session (97%) is past threshold for Opus alone.
+	rig.settings(t, map[string]any{"accountAutoContinue": false})
+	app.accountSwitchBeforeSend(thread.ID, thread.Provider, "claude-opus-4-7")
+	if got := rig.selected(); got != "c" {
+		t.Fatalf("ordinary Opus BeforeSend selected = %q, want c", got)
+	}
+
+	// Release flush dispatch: lockProviderAccountForSendLocked must pass the
+	// queued continue's DemandModels (claude-fable-5-2) into BeforeSend, which
+	// switches BACK from Fable-exhausted c to b before dispatching to Claude.
+	if closedRelease.CompareAndSwap(false, true) {
+		close(releaseFlush)
+	}
+	waitForCondition(t, "queued continue dispatched and answered", func() bool {
+		return hasAssistantText(t, app, thread.ID, "resumed-on-b")
+	})
+	if got := rig.selected(); got != "b" {
+		t.Fatalf("selected account after queued continue flush = %q, want b (must recover from Fable-exhausted c)", got)
 	}
 }

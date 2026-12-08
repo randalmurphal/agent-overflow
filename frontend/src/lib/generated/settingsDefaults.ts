@@ -72,6 +72,7 @@ export const SETTINGS_DEFAULTS = {
   codexAutoCompactExtendedPercent: 90,
   accountAutoSwitchStrategy: "soonest-reset",
   accountAutoSwitchThreshold: 95,
+  accountAutoSwitchWeeklyThreshold: 99,
   accountAutoContinue: false,
   observabilityTracingEnabled: false,
   observabilityOtlpEndpoint: "",
@@ -274,5 +275,6 @@ export const FRONTEND_SETTING_RANGES: Partial<Record<keyof Settings, readonly [n
   activityRunWindowRows: [10, 200],
   claudeMaxCommandTimeoutHours: [2, 168],
   accountAutoSwitchThreshold: [50, 100],
+  accountAutoSwitchWeeklyThreshold: [50, 100],
   subThreadLevels: [1, 4],
 };

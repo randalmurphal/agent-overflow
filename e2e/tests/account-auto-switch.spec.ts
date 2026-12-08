@@ -7,17 +7,16 @@
 //
 // Covered: the pool default, its toggle and hint; a threshold switch before
 // a send; a reading-driven switch while a turn is in flight; a model-scoped
-// limit that moves only a thread of that model; the card-order return to the
-// first card and the manual pick that stops it; an account out of the pool
-// left alone; the "Switch at" control and its range; a usage-limit refusal
-// with "Continue threads after a usage limit" on and off. Each asserts the
-// toast, the Active card, the thread notice and the backend listing.
+// limit that moves only a thread of that model; card-order fallback without
+// leaving a clear account when an earlier one recovers; an account out of the
+// pool left alone; the 5-hour and weekly "Switch at" controls and their range;
+// a usage-limit refusal with "Continue threads after a usage limit" on and off.
+// Each asserts the toast, the Active card, the thread notice and the backend
+// listing.
 //
 // Owns its backend: it adopts provider accounts and keeps refusal marks in
 // memory, process-wide state no other spec should inherit. The cases are one
-// sequence on one machine; each pins the selection it starts from by
-// switching on the card, which also rules out an order switch outside the
-// case that tests one.
+// sequence on one machine; each selects the account it starts from on the card.
 //
 // With AO_E2E_SCREENSHOTS=1 the test output holds the Accounts section with
 // one card unticked and the refused thread after its continue, for review.
@@ -412,8 +411,8 @@ test.describe.serial('Claude account auto-switch', () => {
     await expect(timeline().getByText('Fable runs on A')).toBeVisible();
   });
 
-  test('card order returns an idle send to the first card, unless a person picked another', async () => {
-    const strategy = settingsPage.getByLabel('Use accounts in order of');
+  test('card order picks targets on triggers and never leaves a clear account when an earlier one recovers', async () => {
+    const strategy = settingsPage.getByLabel('When switching, prefer');
     const strategySetting = async () =>
       (await harness.rpc<{ accountAutoSwitchStrategy: string }>('GetSettings')).accountAutoSwitchStrategy;
     await strategy.selectOption({ label: 'Card order' });
@@ -421,17 +420,16 @@ test.describe.serial('Claude account auto-switch', () => {
     // A is the first card.
     expect((await claudeAccounts(harness)).map((account) => account.email)).toEqual([A, B]);
 
-    // A forced switch away from the first card unpins the selection.
+    // A hits threshold and switches to B.
     await selectOnCard(A);
     await setReading(B, [session(10), weeklyAll(10)], { limitId: 'session', percent: 10 });
     await setReading(A, [session(97), weeklyAll(10)], { limitId: 'session', percent: 97 });
     await setScenario('order', [
       reply('order', 1, 'First pass on B'),
-      reply('order', 2, 'Second pass back on A'),
-      reply('order', 3, 'Third pass stays on B'),
+      reply('order', 2, 'Second pass stays on B'),
     ]);
     await openThread('order');
-    let switched = harness.waitForEvent<SwitchEvent>('provider:account_auto_switch', undefined, 30_000);
+    const switched = harness.waitForEvent<SwitchEvent>('provider:account_auto_switch', undefined, 30_000);
     let done = turnCompleted('order');
     await sendFromComposer('first pass');
     expect(await switched).toMatchObject({ fromLabel: A, toLabel: B, reason: 'threshold' });
@@ -439,35 +437,20 @@ test.describe.serial('Claude account auto-switch', () => {
     await done;
     expect(await selectedEmail()).toBe(B);
 
-    // The first card is clear again: the next idle send returns to it.
+    // Even when the first card is clear again, B is clear so the next idle
+    // send stays on B (no proactive order switch).
     await setReading(A, [session(5), weeklyAll(10)], { limitId: 'session', percent: 5 });
-    expect(await selectedEmail()).toBe(B);
-    switched = harness.waitForEvent<SwitchEvent>('provider:account_auto_switch', undefined, 30_000);
-    done = turnCompleted('order');
-    await sendFromComposer('second pass');
-    expect(await switched).toMatchObject({ fromLabel: B, toLabel: A, reason: 'order' });
-    await expectSwitchToast(`Switched Claude account to ${A}, the first available in the auto-switch order.`);
-    await done;
-    expect(await selectedEmail()).toBe(A);
-    await expect(section().getByTestId(`provider-account-${await idOf(A)}`)).toContainText('Active');
-    const notice = `Switched Claude account to ${A}, the first available in the auto-switch order.`;
-    await expect(timeline().getByTestId('notification-row').filter({ hasText: notice })).toBeVisible();
-    expect(await noticeItems('order')).toEqual([
-      `Switched Claude account from ${A} to ${B}: ${A} is at 97% of its Current session limit.`,
-      notice,
-    ]);
-    await expect(timeline().getByText('Second pass back on A')).toBeVisible();
-
-    // A person picks the second card: an idle send leaves it there.
-    await selectOnCard(B);
     const before = switchEvents();
     done = turnCompleted('order');
-    await sendFromComposer('third pass');
+    await sendFromComposer('second pass');
     await done;
-    await expect(timeline().getByText('Third pass stays on B')).toBeVisible();
+    await expect(timeline().getByText('Second pass stays on B')).toBeVisible();
     expect(switchEvents()).toBe(before);
     expect(await selectedEmail()).toBe(B);
     await expect(switchToasts()).toHaveCount(0);
+    expect(await noticeItems('order')).toEqual([
+      `Switched Claude account from ${A} to ${B}: ${A} is at 97% of its Current session limit.`,
+    ]);
 
     await strategy.selectOption({ label: 'Soonest weekly reset' });
     await expect.poll(strategySetting).toBe('soonest-reset');
@@ -541,6 +524,8 @@ test.describe.serial('Claude account auto-switch', () => {
     await setScenario('setting', [
       reply('setting', 1, 'Stayed on B at 85%'),
       reply('setting', 2, 'Moved to A at 85%'),
+      reply('setting', 3, 'Stayed on A at weekly 98%'),
+      reply('setting', 4, 'Switched to B at weekly 99%'),
     ]);
     await openThread('setting');
     const before = switchEvents();
@@ -579,14 +564,47 @@ test.describe.serial('Claude account auto-switch', () => {
     await field.blur();
     await expect(field).toHaveValue('50');
     await expect.poll(threshold).toBe(50);
-    // A reload shows what was stored.
+    // Reload shows what was stored, and weekly threshold defaults to 99%.
     await settingsPage.reload();
     await openClaudeAccounts(settingsPage);
     await expect(settingsPage.getByTestId('settings-auto-switch-threshold')).toHaveValue('50');
+    const weeklyField = settingsPage.getByTestId('settings-auto-switch-weekly-threshold');
+    const weeklyThreshold = async () =>
+      (await harness.rpc<{ accountAutoSwitchWeeklyThreshold: number }>('GetSettings')).accountAutoSwitchWeeklyThreshold;
+    await expect(weeklyField).toHaveValue('99');
+    expect(await weeklyThreshold()).toBe(99);
+    await weeklyField.fill('98');
+    await weeklyField.blur();
+    await expect.poll(weeklyThreshold).toBe(98);
+    await weeklyField.fill('99');
+    await weeklyField.blur();
+    await expect.poll(weeklyThreshold).toBe(99);
 
     await settingsPage.getByTestId('settings-auto-switch-threshold').fill('95');
     await settingsPage.getByTestId('settings-auto-switch-threshold').blur();
     await expect.poll(threshold).toBe(95);
+
+    // Weekly threshold is independent of the 5-hour threshold (95%): at weekly
+    // 98% (below weekly 99%) it stays on A; at weekly 99% it switches to B.
+    await selectOnCard(A);
+    await setReading(B, [session(10), weeklyAll(10)], { limitId: 'weekly_all', percent: 10 });
+    await setReading(A, [session(10), weeklyAll(98)], { limitId: 'weekly_all', percent: 98 });
+    const beforeWeekly = switchEvents();
+    const stayDone = turnCompleted('setting');
+    await sendFromComposer('weekly 98');
+    await stayDone;
+    await expect(timeline().getByText('Stayed on A at weekly 98%')).toBeVisible();
+    expect(switchEvents()).toBe(beforeWeekly);
+    expect(await selectedEmail()).toBe(A);
+
+    await setReading(A, [session(10), weeklyAll(99)], { limitId: 'weekly_all', percent: 99 });
+    const weeklySwitched = harness.waitForEvent<SwitchEvent>('provider:account_auto_switch', undefined, 30_000);
+    const moveDone = turnCompleted('setting');
+    await sendFromComposer('weekly 99');
+    expect(await weeklySwitched).toMatchObject({ fromLabel: A, toLabel: B, reason: 'threshold', usedPercent: 99 });
+    await expectSwitchToast(`Switched Claude account to ${B}. ${A} is at 99% of its All models limit.`);
+    await moveDone;
+    expect(await selectedEmail()).toBe(B);
   });
 
   test('a refused thread continues on the new account when the setting is on', async () => {

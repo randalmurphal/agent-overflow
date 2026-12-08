@@ -21,7 +21,6 @@ const (
 	ReasonExhausted Reason = "exhausted"
 	ReasonThreshold Reason = "threshold"
 	ReasonRefused   Reason = "refused"
-	ReasonOrder     Reason = "order"
 )
 
 const (
@@ -29,9 +28,31 @@ const (
 	providerCodex  = "codex"
 	providerAgy    = "agy"
 
+	// weeklyWindowMinMins is the shortest window duration classified as
+	// weekly (1 day); shorter or unknown windows use the session threshold.
+	weeklyWindowMinMins = 24 * 60
+
 	// noReadingMarkDuration bounds a refusal mark when no limit names a reset.
 	noReadingMarkDuration = time.Hour
 )
+
+func (t Thresholds) forLimit(e provider.RateLimitEntry) int {
+	if e.WindowMins >= weeklyWindowMinMins {
+		return t.Weekly
+	}
+	return t.Session
+}
+
+func entryState(percent float64, threshold int) state {
+	switch {
+	case percent >= 100:
+		return stateExhausted
+	case percent >= float64(threshold):
+		return statePastThreshold
+	default:
+		return stateClear
+	}
+}
 
 type state int
 
@@ -225,7 +246,7 @@ func (m mark) names(family string) bool {
 // most used limit of any kind, else one hour; a limit without a future reset
 // time also gives one hour. A provider-wide limit past the threshold widens
 // the mark to every model. Among equally used limits the later reset wins.
-func newMark(prov, family string, limits []provider.RateLimitEntry, threshold int, now time.Time) mark {
+func newMark(prov, family string, limits []provider.RateLimitEntry, thresholds Thresholds, now time.Time) mark {
 	m := mark{family: family, until: now.Add(noReadingMarkDuration), guessed: true}
 	best, ok := mostUsed(limits, now, func(e provider.RateLimitEntry) bool { return applies(prov, e, family) })
 	if !ok {
@@ -238,7 +259,7 @@ func newMark(prov, family string, limits []provider.RateLimitEntry, threshold in
 	if best.ResetsAt > now.Unix() {
 		m.until, m.guessed = time.Unix(best.ResetsAt, 0), false
 	}
-	if providerWide(prov, best) && effectivePercent(best, now) >= float64(threshold) {
+	if providerWide(prov, best) && effectivePercent(best, now) >= float64(thresholds.forLimit(best)) {
 		m.allModels = true
 	}
 	return m
@@ -275,8 +296,9 @@ type assessment struct {
 // assess classifies an account for family. With confirm nil, a passed reset
 // or mark expiry counts at once. Otherwise it counts only when confirm
 // accepts that time; the continue check uses this to wait for a reading.
-func assess(prov, family string, limits []provider.RateLimitEntry, marks []mark, threshold int, now time.Time, confirm func(time.Time) bool) assessment {
+func assess(prov, family string, limits []provider.RateLimitEntry, marks []mark, thresholds Thresholds, now time.Time, confirm func(time.Time) bool) assessment {
 	var a assessment
+	var limitState state
 	var latestReset time.Time
 	resetUnknown := false
 	for _, e := range limits {
@@ -287,8 +309,10 @@ func assess(prov, family string, limits []provider.RateLimitEntry, marks []mark,
 		if expired(e, now) && (confirm == nil || confirm(time.Unix(e.ResetsAt, 0))) {
 			p = 0
 		}
-		if !a.hasLimit || p > a.percent || p == a.percent && e.ResetsAt > a.limit.ResetsAt {
-			a.limit, a.hasLimit, a.percent = e, true, p
+		es := entryState(p, thresholds.forLimit(e))
+		if !a.hasLimit || es > limitState ||
+			(es == limitState && (p > a.percent || p == a.percent && e.ResetsAt > a.limit.ResetsAt)) {
+			a.limit, a.hasLimit, a.percent, limitState = e, true, p, es
 		}
 		if p >= 100 {
 			if e.ResetsAt <= 0 {
@@ -311,17 +335,23 @@ func assess(prov, family string, limits []provider.RateLimitEntry, marks []mark,
 		}
 	}
 	switch {
-	case a.hasLimit && a.percent >= 100:
+	case a.hasLimit && limitState == stateExhausted:
 		a.state = stateExhausted
 	case marked:
 		a.state, a.refused = stateExhausted, true
-	case a.hasLimit && a.percent >= float64(threshold):
+	case a.hasLimit && limitState == statePastThreshold:
 		a.state = statePastThreshold
 	}
 	if a.state == stateExhausted && !resetUnknown {
 		a.serveAt = latestReset
 	}
 	return a
+}
+
+// assessExhaustion is assess for callers that test only stateExhausted,
+// which does not depend on threshold settings.
+func assessExhaustion(prov, family string, limits []provider.RateLimitEntry, marks []mark, now time.Time, confirm func(time.Time) bool) assessment {
+	return assess(prov, family, limits, marks, Thresholds{Session: 100, Weekly: 100}, now, confirm)
 }
 
 // demandModel is one distinct model in the demand.
@@ -370,12 +400,10 @@ type candidate struct {
 type decideInput struct {
 	provider   string
 	selectedID string
-	pinned     bool
 	accounts   []candidate // card order
 	demand     []demandModel
 	strategy   string
-	threshold  int
-	allowOrder bool
+	thresholds Thresholds
 	now        time.Time
 }
 
@@ -394,7 +422,7 @@ func (d decision) switching() bool { return d.to.ID != "" }
 func scoreFor(in decideInput, c candidate) score {
 	var s score
 	for _, d := range in.demand {
-		switch assess(in.provider, d.family, c.limits, c.marks, in.threshold, in.now, nil).state {
+		switch assess(in.provider, d.family, c.limits, c.marks, in.thresholds, in.now, nil).state {
 		case stateExhausted:
 			s.exhausted++
 		case statePastThreshold:
@@ -406,7 +434,8 @@ func scoreFor(in decideInput, c candidate) score {
 }
 
 // decide applies "Choosing an account". It switches only when the selected
-// account is in the pool and another usable pool account exists.
+// account is in the pool and another usable pool account has a strictly
+// better score for the demand.
 func decide(in decideInput) decision {
 	sel := -1
 	others := 0
@@ -420,9 +449,12 @@ func decide(in decideInput) decision {
 	if sel < 0 || !in.accounts[sel].InPool || others == 0 {
 		return decision{}
 	}
-	order := poolOrder(in.provider, in.strategy, in.accounts, in.now)
 	selected := in.accounts[sel]
 	selScore := scoreFor(in, selected)
+	if selScore.clear() {
+		return decision{}
+	}
+	order := poolOrder(in.provider, in.strategy, in.accounts, in.now)
 
 	bestIdx := -1
 	var bestScore score
@@ -441,18 +473,6 @@ func decide(in decideInput) decision {
 		blockedBy(in, selected, &d)
 		return d
 	}
-	if !in.allowOrder || in.pinned || !selScore.clear() {
-		return decision{}
-	}
-	for _, i := range order {
-		if i == sel {
-			return decision{}
-		}
-		c := in.accounts[i]
-		if c.usable && scoreFor(in, c).clear() {
-			return decision{from: selected.Account, to: c.Account, reason: ReasonOrder}
-		}
-	}
 	return decision{}
 }
 
@@ -462,7 +482,7 @@ func blockedBy(in decideInput, selected candidate, d *decision) {
 	var worst assessment
 	found := false
 	for _, dm := range in.demand {
-		a := assess(in.provider, dm.family, selected.limits, selected.marks, in.threshold, in.now, nil)
+		a := assess(in.provider, dm.family, selected.limits, selected.marks, in.thresholds, in.now, nil)
 		if !found || a.state > worst.state {
 			worst, found, d.model = a, true, dm.key
 		}
@@ -498,9 +518,10 @@ func (in decideInput) demandFamily(key string) string {
 }
 
 // poolOrder returns the indexes of the pool accounts in the order the
-// strategy setting gives them, the one an order switch follows. soonest-reset sorts by the reset of each account's longest provider-wide
-// window; a window that has not started or has already reset sorts last.
-// Ties and account-order keep card order.
+// strategy setting gives them, used to break ties among equally scored
+// targets. soonest-reset sorts by the reset of each account's longest
+// provider-wide window; a window that has not started or has already reset
+// sorts last. Ties and account-order keep card order.
 func poolOrder(prov, strategy string, accounts []candidate, now time.Time) []int {
 	order := make([]int, 0, len(accounts))
 	for i, c := range accounts {
@@ -557,12 +578,12 @@ func longestWindowReset(prov string, limits []provider.RateLimitEntry, now time.
 
 // earliestServe returns the earliest time one of accounts can serve family
 // again and that account. ok is false when none of them reports a time.
-func earliestServe(prov, family string, accounts []candidate, threshold int, now time.Time) (time.Time, Account, bool) {
+func earliestServe(prov, family string, accounts []candidate, now time.Time) (time.Time, Account, bool) {
 	var at time.Time
 	var who Account
 	ok := false
 	for _, c := range accounts {
-		a := assess(prov, family, c.limits, c.marks, threshold, now, nil)
+		a := assessExhaustion(prov, family, c.limits, c.marks, now, nil)
 		if a.state != stateExhausted || a.serveAt.IsZero() {
 			continue
 		}

@@ -2700,3 +2700,163 @@ func TestUpsertUnsettledItemPreservesTerminalRowAndPayloadUnderConcurrentReplay(
 		t.Fatalf("terminal payload changed: %s %v", data, err)
 	}
 }
+
+func TestRunningAgentModelsAndPlan(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.CreateThread(makeThread("t-agents", "claude")); err != nil {
+		t.Fatal(err)
+	}
+	seq := 0
+	seed := func(it Item) {
+		t.Helper()
+		seq++
+		it.ThreadID = "t-agents"
+		it.TurnIndex = 0
+		it.ItemIndex = seq
+		if it.Kind == "" {
+			it.Kind = "tool_call"
+		}
+		if it.Role == "" {
+			it.Role = "assistant"
+		}
+		if it.CreatedAt == 0 {
+			it.CreatedAt = int64(seq * 1000)
+		}
+		if it.UpdatedAt == 0 {
+			it.UpdatedAt = it.CreatedAt
+		}
+		if _, err := appendCarded(s, it); err != nil {
+			t.Fatalf("seed %s: %v", it.ID, err)
+		}
+	}
+
+	// Top-level foreground running agent with subagent_model.
+	seed(Item{ID: "fg-root", Status: "running", ToolName: "Agent", Meta: `{"subagent_launch":true,"subagent_model":"claude-fable-5-2"}`})
+	// Nested foreground running agent with requested_model only (before first envelope).
+	seed(Item{ID: "fg-nested", ParentID: "fg-root", Status: "running", ToolName: "Agent", Meta: `{"subagent_launch":true,"requested_model":"claude-haiku-5-5"}`})
+	// Completed foreground agent: excluded.
+	seed(Item{ID: "fg-done", Status: "completed", ToolName: "Agent", Meta: `{"subagent_launch":true,"subagent_model":"claude-sonnet-5-5"}`})
+	// Live running background agent: included by both queries.
+	seed(Item{ID: "bg-live", Status: "running", IsBackground: true, ToolName: "Agent", Meta: `{"subagent_launch":true,"subagent_model":"claude-fable-5-1"}`})
+	// Resume carrier for another root (no subagent_launch flag, carries subagent_model): included.
+	seed(Item{ID: "bg-carrier", Status: "running", IsBackground: true, ToolName: "SendMessage", Meta: `{"transcript_root_id":"root-prev","subagent_model":"claude-opus-5-5"}`})
+	// Settled background agent (has non-parked completion sibling): excluded.
+	seed(Item{ID: "bg-settled", Status: "running", IsBackground: true, ToolName: "Agent", Meta: `{"subagent_launch":true,"subagent_model":"claude-sonnet-4-6"}`})
+	seed(Item{ID: "bg-settled-done", Status: "completed", CompletionOf: "bg-settled", ToolName: "Agent", Meta: `{}`})
+	// Inactive background agent (teardown cleared live_background_active): excluded.
+	seed(Item{ID: "bg-inactive", Status: "running", IsBackground: true, ToolName: "Agent", Meta: `{"live_background_active":false,"subagent_model":"claude-opus-4-6"}`})
+	// Parked background agent (newest stop is parked, no wake after): excluded.
+	seed(Item{ID: "bg-parked", Status: "running", IsBackground: true, ToolName: "Agent", Meta: `{"subagent_launch":true,"subagent_model":"claude-opus-4-7"}`, CreatedAt: 10000})
+	seed(Item{ID: "bg-parked-stop", Status: ItemStatusParked, CompletionOf: "bg-parked", ToolName: "Agent", Meta: `{}`, CreatedAt: 11000})
+	// Parked background agent that later received a wake under its root: included again.
+	seed(Item{ID: "bg-woke", Status: "running", IsBackground: true, ToolName: "Agent", Meta: `{"subagent_launch":true,"subagent_model":"claude-opus-4-8"}`, CreatedAt: 20000})
+	seed(Item{ID: "bg-woke-stop", Status: ItemStatusParked, CompletionOf: "bg-woke", ToolName: "Agent", Meta: `{}`, CreatedAt: 21000})
+	seed(Item{ID: "bg-woke-msg", ParentID: "bg-woke", Kind: "user_text", Role: "user", Status: "completed", Meta: `{"subagent_wake_prompt":true}`, CreatedAt: 22000})
+	// Live running background agent with no model stamp yet: still counts as active!
+	seed(Item{ID: "bg-unstamped", Status: "running", IsBackground: true, ToolName: "Agent", Meta: `{"subagent_launch":true}`})
+	// Background Bash and Monitor watch task (no model stamps, not subagent_launch): excluded.
+	seed(Item{ID: "bg-bash", Status: "running", IsBackground: true, ToolName: "Bash", Meta: `{"task_id":"bash-1"}`})
+	seed(Item{ID: "bg-monitor", Status: "running", IsBackground: true, ToolName: "Monitor", Meta: `{"watch_task":true}`})
+
+	hasBg, bgOnly, err := s.RunningBackgroundAgentStatus("t-agents")
+	if err != nil {
+		t.Fatalf("RunningBackgroundAgentStatus: %v", err)
+	}
+	if !hasBg {
+		t.Fatal("RunningBackgroundAgentStatus hasActive = false, want true")
+	}
+	slices.Sort(bgOnly)
+	wantBg := []string{"claude-fable-5-1", "claude-opus-4-8", "claude-opus-5-5"}
+	if !slices.Equal(bgOnly, wantBg) {
+		t.Fatalf("RunningBackgroundAgentStatus models = %v, want %v", bgOnly, wantBg)
+	}
+
+	nestedFg, err := s.RunningNestedForegroundAgentModels("t-agents")
+	if err != nil {
+		t.Fatalf("RunningNestedForegroundAgentModels: %v", err)
+	}
+	if !slices.Equal(nestedFg, []string{"claude-haiku-5-5"}) {
+		t.Fatalf("RunningNestedForegroundAgentModels = %v, want [claude-haiku-5-5]", nestedFg)
+	}
+
+	all, err := s.RunningAgentModels("t-agents")
+	if err != nil {
+		t.Fatalf("RunningAgentModels: %v", err)
+	}
+	slices.Sort(all)
+	wantAll := []string{"claude-fable-5-1", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5-5"}
+	if !slices.Equal(all, wantAll) {
+		t.Fatalf("RunningAgentModels = %v, want %v", all, wantAll)
+	}
+
+	// Verify unstamped agent launch shapes (Agent, forked Skill, SendMessage
+	// resume carrier) report hasActive=true while Bash, Monitor, and inline
+	// Skill alone report hasActive=false.
+	checkUnstamped := func(name string, wantActive bool, items ...Item) {
+		t.Helper()
+		tid := "t-unstamped-" + name
+		if err := s.CreateThread(makeThread(tid, "claude")); err != nil {
+			t.Fatal(err)
+		}
+		for i, it := range items {
+			it.ThreadID = tid
+			it.TurnIndex = 0
+			it.ItemIndex = i + 1
+			it.Kind = "tool_call"
+			it.Role = "assistant"
+			it.Status = "running"
+			it.IsBackground = true
+			it.CreatedAt = int64(i + 1)
+			it.UpdatedAt = int64(i + 1)
+			if _, err := appendCarded(s, it); err != nil {
+				t.Fatalf("%s: seed %s: %v", name, it.ID, err)
+			}
+		}
+		active, models, err := s.RunningBackgroundAgentStatus(tid)
+		if err != nil || active != wantActive || len(models) != 0 {
+			t.Fatalf("%s: RunningBackgroundAgentStatus = (%v, %v, %v), want (%v, nil, nil)", name, active, models, err, wantActive)
+		}
+	}
+	checkUnstamped("bash-monitor-inline-skill", false,
+		Item{ID: "u-bash", ToolName: "Bash", Meta: `{"task_id":"b1","task_type":"local_bash"}`},
+		Item{ID: "u-mon", ToolName: "Monitor", Meta: `{"watch_task":true}`},
+		Item{ID: "u-inline-skill", ToolName: "Skill", Meta: `{"input":{"skill":"commit"}}`},
+	)
+	checkUnstamped("agent-no-flag", true,
+		Item{ID: "u-agent", ToolName: "Agent", Meta: `{}`},
+	)
+	checkUnstamped("forked-skill-task-type", true,
+		Item{ID: "u-skill-local", ToolName: "Skill", Meta: `{"task_type":"local_agent"}`},
+	)
+	checkUnstamped("forked-skill-meta", true,
+		Item{ID: "u-skill-fork", ToolName: "Skill", Meta: `{"skillFork":{"agentId":"a1"}}`},
+	)
+	checkUnstamped("sendmessage-resume-carrier", true,
+		Item{ID: "u-carrier", ToolName: "SendMessage", Meta: `{"resumes_tool_use_id":"root-1"}`},
+	)
+
+	assertKeyedSearch := func(sql string, indexes ...string) {
+		t.Helper()
+		for _, idx := range indexes {
+			assertPlanUses(t, s.db, idx, `EXPLAIN QUERY PLAN `+sql, "t-agents")
+		}
+		rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+sql, "t-agents")
+		if err != nil {
+			t.Fatalf("explain: %v", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan plan: %v", err)
+			}
+			if strings.Contains(detail, "SCAN items") {
+				t.Fatalf("plan fell back to table scan: %s", detail)
+			}
+		}
+	}
+	assertKeyedSearch(runningBackgroundAgentStatusSQL, "idx_items_running_bg_tool_calls", "idx_items_completion_of", "idx_items_subagent_wake")
+	assertKeyedSearch(runningNestedForegroundAgentModelsSQL, "idx_items_running_nested_fg_tool_calls")
+	assertKeyedSearch(runningAgentModelsSQL, "idx_items_running_fg_tool_calls", "idx_items_running_nested_fg_tool_calls", "idx_items_running_bg_tool_calls")
+}

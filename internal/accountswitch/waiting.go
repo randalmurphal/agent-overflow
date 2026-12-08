@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"agent-overflow/internal/provider"
@@ -31,6 +32,9 @@ type waiter struct {
 	admitted uint64
 	// guessed is set when the refusal's mark had no known reset time.
 	guessed bool
+	// agentModels holds refused subagent models whose families differ from
+	// the thread's own, so continue waits until every one is servable.
+	agentModels []string
 	// delivering is set while Continue runs so the next check skips it.
 	delivering bool
 }
@@ -53,19 +57,24 @@ func (c *Coordinator) hasWaiting() bool {
 // checkWaiting is the periodic check: a forced decision with the waiting
 // threads' models in the demand, then continue delivery.
 func (c *Coordinator) checkWaiting(ctx context.Context) {
+	type waitingEntry struct {
+		provider    string
+		agentModels []string
+	}
 	c.mu.Lock()
-	providers := make(map[string]string, len(c.waiting))
+	entries := make(map[string]waitingEntry, len(c.waiting))
 	for id, w := range c.waiting {
-		providers[id] = w.provider
+		entries[id] = waitingEntry{provider: w.provider, agentModels: slices.Clone(w.agentModels)}
 	}
 	c.mu.Unlock()
 	byProvider := map[string][]string{}
-	for id, prov := range providers {
-		models := byProvider[prov]
+	for id, entry := range entries {
+		models := byProvider[entry.provider]
 		if model, ok := c.deps.ContinueModel(id); ok {
 			models = append(models, model)
+			models = append(models, entry.agentModels...)
 		}
-		byProvider[prov] = models
+		byProvider[entry.provider] = models
 	}
 	for prov, models := range byProvider {
 		c.decideOffPath(ctx, prov, models, nil)
@@ -95,7 +104,6 @@ type continueCheck struct {
 	limits    []provider.RateLimitEntry
 	readAt    int64 // Unix milliseconds; 0 without a reading
 	marks     []mark
-	threshold int
 	// autoContinue is the setting.
 	autoContinue bool
 	now          time.Time
@@ -108,7 +116,6 @@ func (c *Coordinator) newContinueCheck(prov string) *continueCheck {
 	k := &continueCheck{
 		provider:     prov,
 		accountID:    c.deps.Pool(prov).SelectedID,
-		threshold:    cfg.ThresholdPercent,
 		autoContinue: cfg.AutoContinue,
 		now:          c.deps.Now(),
 	}
@@ -124,9 +131,10 @@ func (c *Coordinator) newContinueCheck(prov string) *continueCheck {
 	return k
 }
 
-// verdict takes Deps.ContinueModel's result for a waiting thread. A passed
-// reset counts once a reading taken after it exists or resetGrace has passed.
-func (k *continueCheck) verdict(model string, continuable bool) continueVerdict {
+// verdict takes Deps.ContinueModel's result (plus any refused subagent models)
+// for a waiting thread. A passed reset counts once a reading taken after it
+// exists or resetGrace has passed.
+func (k *continueCheck) verdict(model string, agentModels []string, continuable bool) continueVerdict {
 	if k.accountID == "" || !continuable {
 		return continueNever
 	}
@@ -140,9 +148,17 @@ func (k *continueCheck) verdict(model string, continuable bool) continueVerdict 
 		k.needReading = true
 		return false
 	}
-	family := modelFamily(k.provider, modelKey(k.provider, model))
-	if assess(k.provider, family, k.limits, k.marks, k.threshold, k.now, confirm).state == stateExhausted {
+	exhausted := func(m string) bool {
+		family := modelFamily(k.provider, modelKey(k.provider, m))
+		return assessExhaustion(k.provider, family, k.limits, k.marks, k.now, confirm).state == stateExhausted
+	}
+	if exhausted(model) {
 		return continueLater
+	}
+	for _, am := range agentModels {
+		if exhausted(am) {
+			return continueLater
+		}
 	}
 	return continueNow
 }
@@ -154,15 +170,16 @@ func (c *Coordinator) deliver(ctx context.Context, prov string) {
 		return
 	}
 	type pendingWaiter struct {
-		threadID string
-		gen      uint64
-		guessed  bool
+		threadID    string
+		gen         uint64
+		guessed     bool
+		agentModels []string
 	}
 	var ws []pendingWaiter
 	c.mu.Lock()
 	for id, w := range c.waiting {
 		if w.provider == prov && !w.delivering {
-			ws = append(ws, pendingWaiter{id, w.gen, w.guessed})
+			ws = append(ws, pendingWaiter{id, w.gen, w.guessed, slices.Clone(w.agentModels)})
 		}
 	}
 	c.mu.Unlock()
@@ -171,7 +188,8 @@ func (c *Coordinator) deliver(ctx context.Context, prov string) {
 	}
 	k := c.newContinueCheck(prov)
 	for _, w := range ws {
-		switch k.verdict(c.deps.ContinueModel(w.threadID)) {
+		model, continuable := c.deps.ContinueModel(w.threadID)
+		switch k.verdict(model, w.agentModels, continuable) {
 		case continueNever:
 			c.dropWaiter(w.threadID, w.gen)
 		case continueNow:
@@ -181,7 +199,7 @@ func (c *Coordinator) deliver(ctx context.Context, prov string) {
 			run := c.beginDeliveryRun(w.threadID)
 			go func() {
 				defer c.endDeliveryRun(run)
-				c.continueThread(ctx, prov, w.threadID, w.gen, w.guessed)
+				c.continueThread(ctx, prov, w.threadID, w.gen, w.guessed, w.agentModels)
 			}()
 		case continueLater:
 		}
@@ -194,10 +212,10 @@ func (c *Coordinator) deliver(ctx context.Context, prov string) {
 // continueThread runs one Continue. A continue that was not admitted, or
 // that timed out, keeps the wait for the next check; cancellation ends
 // quietly; any other failure drops the wait and tells the thread.
-func (c *Coordinator) continueThread(ctx context.Context, prov, threadID string, gen uint64, guessed bool) {
+func (c *Coordinator) continueThread(ctx context.Context, prov, threadID string, gen uint64, guessed bool, agentModels []string) {
 	queued := false
-	err := c.deps.Continue(ctx, threadID, func() bool {
-		queued = c.admit(prov, threadID, gen, guessed)
+	err := c.deps.Continue(ctx, threadID, slices.Clone(agentModels), func() bool {
+		queued = c.admit(prov, threadID, gen, guessed, agentModels)
 		return queued
 	})
 	if err == nil {
@@ -274,8 +292,9 @@ func (c *Coordinator) endDelivery(threadID string, gen uint64) {
 // was taken, so the continue check runs again here, and the wait must still
 // be the one the delivery started for. For a guessed wait it records when
 // the continue was queued.
-func (c *Coordinator) admit(prov, threadID string, gen uint64, guessed bool) bool {
-	if c.newContinueCheck(prov).verdict(c.deps.ContinueModel(threadID)) != continueNow {
+func (c *Coordinator) admit(prov, threadID string, gen uint64, guessed bool, agentModels []string) bool {
+	model, continuable := c.deps.ContinueModel(threadID)
+	if c.newContinueCheck(prov).verdict(model, agentModels, continuable) != continueNow {
 		return false
 	}
 	now := c.deps.Now()

@@ -1137,13 +1137,15 @@ export class Settings {
 
     /**
      * Account auto-switch, for every provider (accountautoswitch.go).
-     * AccountAutoSwitchStrategy is the order the pool is used in,
-     * AccountAutoSwitchThreshold the usage percent at which an account is
-     * past threshold, and AccountAutoContinue continues a thread refused
-     * for a usage limit once an account can serve it.
+     * AccountAutoSwitchStrategy is the order the pool prefers when switching,
+     * AccountAutoSwitchThreshold the 5-hour/session usage percent threshold,
+     * AccountAutoSwitchWeeklyThreshold the weekly usage percent threshold,
+     * and AccountAutoContinue continues a thread refused for a usage limit
+     * once an account can serve it.
      */
     "accountAutoSwitchStrategy": string;
     "accountAutoSwitchThreshold": number;
+    "accountAutoSwitchWeeklyThreshold": number;
     "accountAutoContinue"?: boolean;
 
     /**
@@ -1615,6 +1617,9 @@ export class Settings {
         if (!("accountAutoSwitchThreshold" in $$source)) {
             this["accountAutoSwitchThreshold"] = 0;
         }
+        if (!("accountAutoSwitchWeeklyThreshold" in $$source)) {
+            this["accountAutoSwitchWeeklyThreshold"] = 0;
+        }
         if (!("observabilityTracingEnabled" in $$source)) {
             this["observabilityTracingEnabled"] = false;
         }
@@ -1735,12 +1740,12 @@ export class Settings {
         const $$createField55_0 = $$createType11;
         const $$createField56_0 = $$createType12;
         const $$createField58_0 = $$createType13;
-        const $$createField79_0 = $$createType14;
-        const $$createField80_0 = $$createType15;
-        const $$createField81_0 = $$createType16;
-        const $$createField87_0 = $$createType0;
-        const $$createField89_0 = $$createType0;
-        const $$createField111_0 = $$createType17;
+        const $$createField80_0 = $$createType14;
+        const $$createField81_0 = $$createType15;
+        const $$createField82_0 = $$createType16;
+        const $$createField88_0 = $$createType0;
+        const $$createField90_0 = $$createType0;
+        const $$createField112_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("recentWorkspaces" in $$parsedSource) {
             $$parsedSource["recentWorkspaces"] = $$createField5_0($$parsedSource["recentWorkspaces"]);
@@ -1800,22 +1805,22 @@ export class Settings {
             $$parsedSource["claudeThinking"] = $$createField58_0($$parsedSource["claudeThinking"]);
         }
         if ("network" in $$parsedSource) {
-            $$parsedSource["network"] = $$createField79_0($$parsedSource["network"]);
+            $$parsedSource["network"] = $$createField80_0($$parsedSource["network"]);
         }
         if ("editor" in $$parsedSource) {
-            $$parsedSource["editor"] = $$createField80_0($$parsedSource["editor"]);
+            $$parsedSource["editor"] = $$createField81_0($$parsedSource["editor"]);
         }
         if ("retention" in $$parsedSource) {
-            $$parsedSource["retention"] = $$createField81_0($$parsedSource["retention"]);
+            $$parsedSource["retention"] = $$createField82_0($$parsedSource["retention"]);
         }
         if ("spinnerCustomVerbs" in $$parsedSource) {
-            $$parsedSource["spinnerCustomVerbs"] = $$createField87_0($$parsedSource["spinnerCustomVerbs"]);
+            $$parsedSource["spinnerCustomVerbs"] = $$createField88_0($$parsedSource["spinnerCustomVerbs"]);
         }
         if ("spinnerDisabledAnimations" in $$parsedSource) {
-            $$parsedSource["spinnerDisabledAnimations"] = $$createField89_0($$parsedSource["spinnerDisabledAnimations"]);
+            $$parsedSource["spinnerDisabledAnimations"] = $$createField90_0($$parsedSource["spinnerDisabledAnimations"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField111_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField112_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

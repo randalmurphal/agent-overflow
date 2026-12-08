@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"encoding/json"
 	"slices"
 	"sort"
 	"strings"
@@ -184,6 +185,56 @@ func (r *Router) CountLiveCodexBackgroundTasks(threadID string) int {
 		}
 	}
 	return count
+}
+
+// HasLiveCodexRunningAgent reports whether threadID currently owns at least
+// one active Codex subagent, regardless of whether its model has been reported.
+func (r *Router) HasLiveCodexRunningAgent(threadID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.codexBackgroundIfPresent(threadID)
+	if state == nil {
+		return false
+	}
+	for _, item := range state.agents {
+		if codexRuntimeActive(item) {
+			return true
+		}
+	}
+	return false
+}
+
+// LiveCodexRunningAgents reports whether threadID has any active Codex
+// subagents and returns the effective models of those whose model is known.
+func (r *Router) LiveCodexRunningAgents(threadID string) (bool, []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.codexBackgroundIfPresent(threadID)
+	if state == nil {
+		return false, nil
+	}
+	hasActive := false
+	var models []string
+	for _, item := range state.agents {
+		if strings.TrimSpace(item.Meta) == "" {
+			continue
+		}
+		var meta struct {
+			LiveBackgroundActive *bool `json:"live_background_active"`
+			Input                struct {
+				Model string `json:"model"`
+			} `json:"input"`
+		}
+		if json.Unmarshal([]byte(item.Meta), &meta) != nil ||
+			meta.LiveBackgroundActive == nil || !*meta.LiveBackgroundActive {
+			continue
+		}
+		hasActive = true
+		if model := strings.TrimSpace(meta.Input.Model); model != "" {
+			models = append(models, model)
+		}
+	}
+	return hasActive, models
 }
 
 // ThreadIDsWithLiveCodexBackgroundTasks snapshots the threads that currently

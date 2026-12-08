@@ -572,15 +572,16 @@ describe("provider page: auto-switch settings", () => {
     (getBindingMock("UpdateSettings")?.mock.calls ?? []).map((call) => call[0] as Record<string, unknown>);
 
   it("renders the current values on every provider page and says they apply to every provider", async () => {
-    await seed({ accountAutoSwitchStrategy: "account-order", accountAutoSwitchThreshold: 80, accountAutoContinue: true });
+    await seed({ accountAutoSwitchStrategy: "account-order", accountAutoSwitchThreshold: 80, accountAutoSwitchWeeklyThreshold: 98, accountAutoContinue: true });
     for (const Page of [ClaudeSettings, CodexSettings]) {
       const view = render(Page);
       const strategy = view.getByTestId("settings-auto-switch-strategy") as HTMLSelectElement;
       expect(strategy.value).toBe("account-order");
-      expect(view.getByText("The order of the cards above.")).toBeTruthy();
-      expect(view.getByLabelText("Use accounts in order of")).toBe(strategy);
+      expect(view.getByText("When a limit triggers a switch, prefers available accounts in the order of the cards above.")).toBeTruthy();
+      expect(view.getByLabelText("When switching, prefer")).toBe(strategy);
       expect([...strategy.options].map((option) => option.text)).toEqual(["Soonest weekly reset", "Card order"]);
       expect((view.getByTestId("settings-auto-switch-threshold") as HTMLInputElement).value).toBe("80");
+      expect((view.getByTestId("settings-auto-switch-weekly-threshold") as HTMLInputElement).value).toBe("98");
       expect(view.getByRole("switch", { name: "Continue threads after a usage limit" }).getAttribute("aria-checked")).toBe("true");
       expect(view.getByText(/apply to the accounts of every provider/)).toBeTruthy();
       expect(view.getByTestId("settings-auto-continue-warning").className).toContain("text-warning");
@@ -591,18 +592,20 @@ describe("provider page: auto-switch settings", () => {
   it("writes each setting under its own key", async () => {
     await seed();
     const view = render(ClaudeSettings);
-    expect(view.getByText("Uses up the account whose weekly limit resets soonest, so less quota expires unused.")).toBeTruthy();
+    expect(view.getByText("When a limit triggers a switch, prefers the available account whose weekly limit resets soonest so less quota expires unused.")).toBeTruthy();
     await fireEvent.change(view.getByTestId("settings-auto-switch-strategy"), { target: { value: "account-order" } });
     await waitFor(() => expect(patches().at(-1)).toEqual({ accountAutoSwitchStrategy: "account-order" }));
-    expect(view.getByText("The order of the cards above.")).toBeTruthy();
+    expect(view.getByText("When a limit triggers a switch, prefers available accounts in the order of the cards above.")).toBeTruthy();
     await fireEvent.change(view.getByTestId("settings-auto-switch-threshold"), { target: { value: "90" } });
     await waitFor(() => expect(patches().at(-1)).toEqual({ accountAutoSwitchThreshold: 90 }));
+    await fireEvent.change(view.getByTestId("settings-auto-switch-weekly-threshold"), { target: { value: "98" } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ accountAutoSwitchWeeklyThreshold: 98 }));
     await fireEvent.click(view.getByRole("switch", { name: "Continue threads after a usage limit" }));
     await waitFor(() => expect(patches().at(-1)).toEqual({ accountAutoContinue: true }));
   });
 
   it("clamps the threshold into its range and keeps the stored value for an empty entry", async () => {
-    await seed({ accountAutoSwitchThreshold: 95 });
+    await seed({ accountAutoSwitchThreshold: 95, accountAutoSwitchWeeklyThreshold: 99 });
     const view = render(ClaudeSettings);
     const input = view.getByTestId("settings-auto-switch-threshold") as HTMLInputElement;
     expect(input.min).toBe("50");
@@ -620,6 +623,11 @@ describe("provider page: auto-switch settings", () => {
     await fireEvent.change(input, { target: { value: "" } });
     expect(input.value).toBe("100");
     expect(patches()).toHaveLength(before);
+
+    const weekly = view.getByTestId("settings-auto-switch-weekly-threshold") as HTMLInputElement;
+    await fireEvent.change(weekly, { target: { value: "120" } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ accountAutoSwitchWeeklyThreshold: 100 }));
+    expect(weekly.value).toBe("100");
   });
 });
 

@@ -131,10 +131,6 @@ type ProviderState struct {
 	// is in the pool. Beside the rows so a rebuilt row keeps it; Remove
 	// forgets it.
 	AutoSwitchOff map[string]bool `json:"autoSwitchOff,omitempty"`
-	// AutoSelected is true only while auto-switch made the current selection.
-	// selectAccount is the one writer of the selection and keeps it true to
-	// that.
-	AutoSelected bool `json:"autoSelected,omitempty"`
 	// PendingResets holds each account's unsettled usage-reset spend
 	// (PendingReset says what ends one). Backend state: a key is no business
 	// of a client's. Remove forgets it.
@@ -145,15 +141,13 @@ type ProviderState struct {
 	ReservedSlots map[string]ReservedSlot `json:"reservedSlots,omitempty"`
 }
 
-// selectAccount makes accountID the selection and records whether
-// auto-switch made it. Re-selecting the selected account changes nothing.
-// It reports whether the selection changed.
-func (state *ProviderState) selectAccount(accountID string, auto bool) bool {
+// selectAccount makes accountID the selection. Re-selecting the selected
+// account changes nothing. It reports whether the selection changed.
+func (state *ProviderState) selectAccount(accountID string) bool {
 	if state.ActiveAccountID == accountID {
 		return false
 	}
 	state.ActiveAccountID = accountID
-	state.AutoSelected = auto
 	return true
 }
 
@@ -192,13 +186,13 @@ func (s *Store) GuardSelection(guard func(providerName, from, to string) error) 
 
 // selectLocked is selectAccount behind the guard: it reports whether the
 // selection changed, or the guard's refusal. The caller holds mu.
-func (s *Store) selectLocked(providerName string, state *ProviderState, accountID string, auto bool) (bool, error) {
+func (s *Store) selectLocked(providerName string, state *ProviderState, accountID string) (bool, error) {
 	if state.ActiveAccountID != accountID && s.guard != nil {
 		if err := s.guard(providerName, state.ActiveAccountID, accountID); err != nil {
 			return false, err
 		}
 	}
-	return state.selectAccount(accountID, auto), nil
+	return state.selectAccount(accountID), nil
 }
 
 func NewStore(configDir string) (*Store, error) {
@@ -368,7 +362,7 @@ func (s *Store) upsertAndActivate(
 		state.Accounts = append(state.Accounts, cloneAccount(account))
 		state.clearReservation(account.ID)
 	}
-	selected, err := s.selectLocked(account.Provider, &state, account.ID, false)
+	selected, err := s.selectLocked(account.Provider, &state, account.ID)
 	if err != nil {
 		return Account{}, err
 	}
@@ -396,7 +390,6 @@ func (s *Store) CollapseToSingleAccount(providerName string) (bool, error) {
 		return false, nil
 	}
 	if len(previous.Accounts) <= 1 &&
-		!previous.AutoSelected &&
 		len(previous.AutoSwitchOff) == 0 &&
 		len(previous.ReservedSlots) == 0 &&
 		(len(previous.Accounts) == 0 || previous.ActiveAccountID == previous.Accounts[0].ID) {
@@ -414,7 +407,6 @@ func (s *Store) CollapseToSingleAccount(providerName string) (bool, error) {
 	} else {
 		state.ActiveAccountID = ""
 	}
-	state.AutoSelected = false
 	state.AutoSwitchOff = nil
 	state.ReservedSlots = nil
 	s.state.Providers[providerName] = state
@@ -500,7 +492,6 @@ func (s *Store) UpsertSingleAccount(account Account, credentialChanged bool) (Ac
 		credentialChanged ||
 		len(state.Accounts) != 1 ||
 		state.ActiveAccountID != account.ID ||
-		state.AutoSelected ||
 		len(state.AutoSwitchOff) > 0 ||
 		len(state.ReservedSlots) > 0 ||
 		existing.Email != account.Email ||
@@ -515,7 +506,6 @@ func (s *Store) UpsertSingleAccount(account Account, credentialChanged bool) (Ac
 
 	state.Accounts = []Account{cloneAccount(account)}
 	state.ActiveAccountID = account.ID
-	state.AutoSelected = false
 	state.AutoSwitchOff = nil
 	state.ReservedSlots = nil
 	if !hasExisting || replacedIdentity || credentialChanged {
@@ -611,19 +601,9 @@ func (s *Store) Reorder(providerName string, accountIDs []string) error {
 	return nil
 }
 
-// Activate selects a saved account for a person or an outside login. The
-// caller owns credential activation and calls this only after it succeeds.
+// Activate selects a saved account. The caller owns credential activation
+// and calls this only after it succeeds.
 func (s *Store) Activate(providerName, accountID string) (Account, error) {
-	return s.activate(providerName, accountID, false)
-}
-
-// ActivateAuto is Activate for a selection auto-switch made. It records the
-// selection as automatic until another selection replaces it.
-func (s *Store) ActivateAuto(providerName, accountID string) (Account, error) {
-	return s.activate(providerName, accountID, true)
-}
-
-func (s *Store) activate(providerName, accountID string, auto bool) (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous, existed := s.state.Providers[providerName]
@@ -632,7 +612,7 @@ func (s *Store) activate(providerName, accountID string, auto bool) (Account, er
 		if state.Accounts[i].ID != accountID {
 			continue
 		}
-		selected, err := s.selectLocked(providerName, &state, accountID, auto)
+		selected, err := s.selectLocked(providerName, &state, accountID)
 		if err != nil {
 			return Account{}, err
 		}
@@ -727,7 +707,7 @@ func (s *Store) Remove(providerName, accountID, replacementAccountID string) err
 				providerName,
 			)
 		}
-		if _, err := s.selectLocked(providerName, &state, replacementAccountID, false); err != nil {
+		if _, err := s.selectLocked(providerName, &state, replacementAccountID); err != nil {
 			return err
 		}
 		state.Generation++
@@ -945,7 +925,6 @@ type PoolAccount struct {
 // section. Accounts are in card order.
 type PoolView struct {
 	ActiveAccountID string
-	AutoSelected    bool
 	Accounts        []PoolAccount
 }
 
@@ -956,7 +935,6 @@ func (s *Store) Pool(providerName string) PoolView {
 	state := s.state.Providers[providerName]
 	view := PoolView{
 		ActiveAccountID: state.ActiveAccountID,
-		AutoSelected:    state.AutoSelected,
 		Accounts:        make([]PoolAccount, len(state.Accounts)),
 	}
 	for i, account := range state.Accounts {

@@ -117,7 +117,7 @@ func TestAssessExpiry(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := assess("claude", "opus", []provider.RateLimitEntry{tc.entry}, nil, 95, testNow, nil).state
+			got := assess("claude", "opus", []provider.RateLimitEntry{tc.entry}, nil, Thresholds{Session: 95, Weekly: 95}, testNow, nil).state
 			if got != tc.want {
 				t.Fatalf("state = %v, want %v", got, tc.want)
 			}
@@ -136,8 +136,7 @@ func TestDecide(t *testing.T) {
 		accounts   []candidate
 		models     []string
 		strategy   string
-		allowOrder bool
-		pinned     bool
+		thresholds Thresholds
 		wantTo     string
 		wantReason Reason
 		wantModel  string
@@ -176,22 +175,28 @@ func TestDecide(t *testing.T) {
 			accounts: []candidate{outside, cand("b")}, models: []string{opusModel}},
 		{name: "no other usable account does nothing",
 			accounts: []candidate{cand("a", session(100, week)), unusable}, models: []string{opusModel}},
-		{name: "order switch to an earlier clear account",
-			accounts: []candidate{cand("b"), cand("a")}, models: []string{opusModel}, strategy: StrategyAccountOrder, allowOrder: true,
-			wantTo: "b", wantReason: ReasonOrder},
-		{name: "order switch not allowed",
+		{name: "clear selected stays even when earlier account is clear",
 			accounts: []candidate{cand("b"), cand("a")}, models: []string{opusModel}, strategy: StrategyAccountOrder},
-		{name: "order switch blocked by pin",
-			accounts: []candidate{cand("b"), cand("a")}, models: []string{opusModel}, strategy: StrategyAccountOrder, allowOrder: true, pinned: true},
-		{name: "forced ignores pin",
-			accounts: []candidate{cand("a", session(100, week)), cand("b")}, models: []string{opusModel}, allowOrder: true, pinned: true,
-			wantTo: "b", wantReason: ReasonExhausted},
-		{name: "order switch needs a clear target",
-			accounts: []candidate{cand("b", session(96, week)), cand("a")}, models: []string{opusModel}, strategy: StrategyAccountOrder, allowOrder: true},
-		{name: "order switch needs a clear selection",
-			accounts: []candidate{cand("b", session(96, week)), cand("a", fable(96, week))}, models: []string{fableModel}, strategy: StrategyAccountOrder, allowOrder: true},
-		{name: "order switch never moves to a later account",
-			accounts: []candidate{cand("a"), cand("b")}, models: []string{opusModel}, strategy: StrategyAccountOrder, allowOrder: true},
+		{name: "clear selected stays under soonest-reset even when other resets sooner",
+			accounts: []candidate{
+				cand("a", weekly(15, at(80*time.Hour)), fable(27, at(80*time.Hour))),
+				cand("b", weekly(78, at(40*time.Hour)), fable(100, at(40*time.Hour))),
+			}, models: []string{opusModel}, strategy: StrategySoonestReset},
+		{name: "weekly threshold independent of session threshold: below weekly stays",
+			accounts: []candidate{cand("a", weekly(98, week)), cand("b")}, models: []string{opusModel},
+			thresholds: Thresholds{Session: 90, Weekly: 99}},
+		{name: "weekly threshold triggers when reached",
+			accounts: []candidate{cand("a", weekly(99, week)), cand("b")}, models: []string{opusModel},
+			thresholds: Thresholds{Session: 90, Weekly: 99},
+			wantTo:     "b", wantReason: ReasonThreshold, wantModel: "claude-opus-4-8"},
+		{name: "session threshold triggers below weekly threshold",
+			accounts: []candidate{cand("a", session(91, at(time.Hour)), weekly(95, week)), cand("b")}, models: []string{opusModel},
+			thresholds: Thresholds{Session: 90, Weekly: 99},
+			wantTo:     "b", wantReason: ReasonThreshold, wantModel: "claude-opus-4-8"},
+		{name: "unknown window uses session threshold",
+			accounts: []candidate{cand("a", provider.RateLimitEntry{LimitID: "session", UsedPercent: 91, WindowMins: 0, ResetsAt: at(time.Hour)}), cand("b")}, models: []string{opusModel},
+			thresholds: Thresholds{Session: 90, Weekly: 99},
+			wantTo:     "b", wantReason: ReasonThreshold, wantModel: "claude-opus-4-8"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -199,10 +204,14 @@ func TestDecide(t *testing.T) {
 			if strategy == "" {
 				strategy = StrategyAccountOrder
 			}
+			thresholds := c.thresholds
+			if thresholds == (Thresholds{}) {
+				thresholds = Thresholds{Session: 95, Weekly: 95}
+			}
 			d := decide(decideInput{
-				provider: "claude", selectedID: "a", pinned: c.pinned, accounts: c.accounts,
-				demand: buildDemand("claude", c.models), strategy: strategy, threshold: 95,
-				allowOrder: c.allowOrder, now: testNow,
+				provider: "claude", selectedID: "a", accounts: c.accounts,
+				demand: buildDemand("claude", c.models), strategy: strategy, thresholds: thresholds,
+				now: testNow,
 			})
 			if d.to.ID != c.wantTo {
 				t.Fatalf("target = %q, want %q", d.to.ID, c.wantTo)
@@ -221,7 +230,7 @@ func TestDecideCause(t *testing.T) {
 	d := decide(decideInput{
 		provider: "claude", selectedID: "a",
 		accounts: []candidate{cand("a", session(96.4, at(time.Hour)), weekly(40, at(48*time.Hour))), cand("b")},
-		demand:   buildDemand("claude", []string{opusModel}), strategy: StrategyAccountOrder, threshold: 95, now: testNow,
+		demand:   buildDemand("claude", []string{opusModel}), strategy: StrategyAccountOrder, thresholds: Thresholds{Session: 95, Weekly: 99}, now: testNow,
 	})
 	if !d.hasLimit || d.limit.LimitID != "session" || d.percent != 96.4 {
 		t.Fatalf("cause = %+v %v", d.limit, d.percent)
@@ -229,6 +238,20 @@ func TestDecideCause(t *testing.T) {
 	want := "Switched Claude account from a to b: a is at 96% of its Current session limit."
 	if got := switchNotice("claude", d); got != want {
 		t.Fatalf("notice = %q, want %q", got, want)
+	}
+
+	// A breaching 5-hour limit outranks a higher-percent non-breaching weekly limit.
+	dSplit := decide(decideInput{
+		provider: "claude", selectedID: "a",
+		accounts: []candidate{cand("a", session(91, at(time.Hour)), weekly(96, at(48*time.Hour))), cand("b")},
+		demand:   buildDemand("claude", []string{opusModel}), strategy: StrategyAccountOrder, thresholds: Thresholds{Session: 90, Weekly: 99}, now: testNow,
+	})
+	if !dSplit.hasLimit || dSplit.limit.LimitID != "session" || dSplit.percent != 91 {
+		t.Fatalf("split threshold cause = %+v %v, want session 91%%", dSplit.limit, dSplit.percent)
+	}
+	wantSplit := "Switched Claude account from a to b: a is at 91% of its Current session limit."
+	if got := switchNotice("claude", dSplit); got != wantSplit {
+		t.Fatalf("split notice = %q, want %q", got, wantSplit)
 	}
 }
 
@@ -274,7 +297,7 @@ func TestSoonestResetDrivesTarget(t *testing.T) {
 			cand("b", weekly(10, at(120*time.Hour))),
 			cand("c", weekly(10, at(24*time.Hour))),
 		},
-		demand: buildDemand("claude", []string{opusModel}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+		demand: buildDemand("claude", []string{opusModel}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 	})
 	if d.to.ID != "c" {
 		t.Fatalf("target = %q, want c", d.to.ID)
@@ -320,13 +343,16 @@ func TestNewMark(t *testing.T) {
 		{"limit without a reset time lasts an hour", "opus",
 			[]provider.RateLimitEntry{session(100, 0)},
 			testNow.Add(time.Hour), true},
+		{"provider-wide weekly below weekly threshold keeps the family", "opus",
+			[]provider.RateLimitEntry{weekly(97, at(70*time.Hour))},
+			testNow.Add(70 * time.Hour), false},
 		{"expired limit counts as zero", "opus",
 			[]provider.RateLimitEntry{session(100, at(-time.Minute)), weekly(20, at(70*time.Hour))},
 			testNow.Add(70 * time.Hour), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := newMark("claude", tc.family, tc.limits, 95, testNow)
+			m := newMark("claude", tc.family, tc.limits, Thresholds{Session: 95, Weekly: 99}, testNow)
 			if !m.until.Equal(tc.wantUntil) || m.allModels != tc.wantAll || m.family != tc.family {
 				t.Fatalf("mark = until %v all %v family %q, want until %v all %v", m.until, m.allModels, m.family, tc.wantUntil, tc.wantAll)
 			}
@@ -336,17 +362,18 @@ func TestNewMark(t *testing.T) {
 
 func TestMarkCoversFamily(t *testing.T) {
 	m := mark{family: "fable", until: testNow.Add(time.Hour)}
-	if assess("claude", "fable", nil, []mark{m}, 95, testNow, nil).state != stateExhausted {
+	th := Thresholds{Session: 95, Weekly: 95}
+	if assess("claude", "fable", nil, []mark{m}, th, testNow, nil).state != stateExhausted {
 		t.Fatal("mark does not exhaust its family")
 	}
-	if assess("claude", "opus", nil, []mark{m}, 95, testNow, nil).state != stateClear {
+	if assess("claude", "opus", nil, []mark{m}, th, testNow, nil).state != stateClear {
 		t.Fatal("family mark exhausts another family")
 	}
 	m.allModels = true
-	if assess("claude", "opus", nil, []mark{m}, 95, testNow, nil).state != stateExhausted {
+	if assess("claude", "opus", nil, []mark{m}, th, testNow, nil).state != stateExhausted {
 		t.Fatal("widened mark does not cover every model")
 	}
-	if assess("claude", "opus", nil, []mark{m}, 95, testNow.Add(time.Hour), nil).state != stateClear {
+	if assess("claude", "opus", nil, []mark{m}, th, testNow.Add(time.Hour), nil).state != stateClear {
 		t.Fatal("expired mark still counts")
 	}
 }
@@ -357,7 +384,7 @@ func TestEarliestServe(t *testing.T) {
 		cand("b", fable(100, at(30*time.Hour)), session(100, at(2*time.Hour))),
 		cand("c", session(100, 0)),
 	}
-	when, who, ok := earliestServe("claude", "fable", accounts, 95, testNow)
+	when, who, ok := earliestServe("claude", "fable", accounts, testNow)
 	if !ok || who.ID != "a" || !when.Equal(testNow.Add(3*time.Hour)) {
 		t.Fatalf("earliest = %v %q %v", when, who.ID, ok)
 	}
@@ -379,7 +406,7 @@ func TestAgyQuotaBucketPolicyAndAutoSwitch(t *testing.T) {
 			cand("a", gemini5h(15, at(2*time.Hour)), thirdParty5h(100, at(3*time.Hour))),
 			cand("b", gemini5h(10, at(2*time.Hour)), thirdParty5h(20, at(3*time.Hour))),
 		},
-		demand: buildDemand("agy", []string{"claude-opus-5-5"}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+		demand: buildDemand("agy", []string{"claude-opus-5-5"}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 	})
 	if dClaude.to.ID != "b" {
 		t.Fatalf("agy claude-opus-5-5 target = %q, want b", dClaude.to.ID)
@@ -391,7 +418,7 @@ func TestAgyQuotaBucketPolicyAndAutoSwitch(t *testing.T) {
 			cand("a", gemini5h(15, at(2*time.Hour)), thirdParty5h(100, at(3*time.Hour))),
 			cand("b", gemini5h(10, at(2*time.Hour)), thirdParty5h(20, at(3*time.Hour))),
 		},
-		demand: buildDemand("agy", []string{"gemini-4-neon"}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+		demand: buildDemand("agy", []string{"gemini-4-neon"}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 	})
 	if dGemini.to.ID != "" {
 		t.Fatalf("agy gemini-4-neon unexpectedly switched to %q when only 3p-5h was exhausted", dGemini.to.ID)
@@ -404,7 +431,7 @@ func TestAgyQuotaBucketPolicyAndAutoSwitch(t *testing.T) {
 			cand("a", gemini5h(100, at(2*time.Hour)), thirdParty5h(10, at(3*time.Hour))),
 			cand("b", gemini5h(10, at(2*time.Hour)), thirdParty5h(10, at(3*time.Hour))),
 		},
-		demand: buildDemand("agy", []string{"gemini-4-neon"}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+		demand: buildDemand("agy", []string{"gemini-4-neon"}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 	})
 	if dGeminiExhausted.to.ID != "b" {
 		t.Fatalf("agy gemini-4-neon target = %q, want b when gemini-5h exhausted", dGeminiExhausted.to.ID)
@@ -415,7 +442,7 @@ func TestAgyQuotaBucketPolicyAndAutoSwitch(t *testing.T) {
 			cand("a", gemini5h(100, at(2*time.Hour)), thirdParty5h(10, at(3*time.Hour))),
 			cand("b", gemini5h(10, at(2*time.Hour)), thirdParty5h(10, at(3*time.Hour))),
 		},
-		demand: buildDemand("agy", []string{"claude-sonnet-4-6"}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+		demand: buildDemand("agy", []string{"claude-sonnet-4-6"}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 	})
 	if dClaudeUnaffected.to.ID != "" {
 		t.Fatalf("agy claude-sonnet-4-6 unexpectedly switched to %q when only gemini-5h was exhausted", dClaudeUnaffected.to.ID)
@@ -434,7 +461,7 @@ func TestAgyQuotaBucketPolicyAndAutoSwitch(t *testing.T) {
 				cand("a", geminiFallback(100, at(2*time.Hour))),
 				cand("b", geminiFallback(10, at(2*time.Hour))),
 			},
-			demand: buildDemand("agy", []string{model}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+			demand: buildDemand("agy", []string{model}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 		})
 		if dSub.to.ID != "b" {
 			t.Fatalf("agy %s did not match fallback gemini-quota bucket: got %q, want b", model, dSub.to.ID)
@@ -454,7 +481,7 @@ func TestAgyQuotaBucketPolicyAndAutoSwitch(t *testing.T) {
 			cand("b", gemini5h(10, at(5*time.Hour))),
 			cand("c", gemini5h(10, at(1*time.Hour))),
 		},
-		demand: buildDemand("agy", []string{"gemini-4-neon"}), strategy: StrategySoonestReset, threshold: 95, now: testNow,
+		demand: buildDemand("agy", []string{"gemini-4-neon"}), strategy: StrategySoonestReset, thresholds: Thresholds{Session: 95, Weekly: 95}, now: testNow,
 	})
 	if dSoonest.to.ID != "c" {
 		t.Fatalf("agy StrategySoonestReset target = %q, want c (sooner reset)", dSoonest.to.ID)
