@@ -1687,12 +1687,12 @@ func (r *Router) afterItemPersisted(persisted store.Item, payload, inputPayload 
 		r.emitItemUpsert(persisted)
 		r.emitErrorNotice(persisted)
 	}
-	r.countItemPersisted(persisted.Kind)
+	r.telemetry.Load().itemPersisted(persisted.Kind)
 	if payload != nil {
-		r.countPayloadPersisted(payload.Kind)
+		r.telemetry.Load().payloadPersisted(payload.Kind)
 	}
 	if inputPayload != nil {
-		r.countPayloadPersisted(inputPayload.Kind)
+		r.telemetry.Load().payloadPersisted(inputPayload.Kind)
 	}
 }
 
@@ -1732,7 +1732,7 @@ func (r *Router) persistItemWithPayloadAppend(item store.Item, payloadID string,
 	if emit {
 		r.emitItemUpsert(persisted)
 	}
-	r.countItemPersisted(persisted.Kind)
+	r.telemetry.Load().itemPersisted(persisted.Kind)
 	return nil
 }
 

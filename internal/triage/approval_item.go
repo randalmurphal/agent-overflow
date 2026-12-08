@@ -43,7 +43,7 @@ func (r *Router) updateApprovalItem(item store.Item, request provider.ApprovalRe
 		}
 		if changed {
 			r.emitItemUpsert(persisted)
-			r.countItemPersisted(persisted.Kind)
+			r.telemetry.Load().itemPersisted(persisted.Kind)
 			r.takeApprovalDecision(item.ThreadID, item.ID)
 			return nil
 		}

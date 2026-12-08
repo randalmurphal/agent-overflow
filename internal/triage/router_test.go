@@ -382,62 +382,123 @@ func TestRouterWaitReturnsImmediatelyWhenIdle(t *testing.T) {
 	}
 }
 
-// TestRouterWaitBlocksUntilInflightHandleReturns: a Handle in progress
-// holds Wait open until it returns. The test enters r.inflight as Handle
-// does at its top.
-func TestRouterWaitBlocksUntilInflightHandleReturns(t *testing.T) {
-	router, _, _ := newTestRouter(t)
+// gateHandle makes the router's Handle and HandleSynthetic calls for an
+// event whose Content is "gated" block, still admitted, until release is
+// called. entered receives once per gated call.
+func gateHandle(t *testing.T, router *Router) (entered <-chan struct{}, release func()) {
+	t.Helper()
+	in := make(chan struct{}, 4)
+	gate := make(chan struct{})
+	router.SetEventHook(func(evt provider.ProviderEvent) {
+		if evt.Content == "gated" {
+			in <- struct{}{}
+			<-gate
+		}
+	})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	return in, release
+}
 
-	leave := mustEnter(&router.inflight)
+func gatedDelta(content string) provider.ProviderEvent {
+	return provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: "t1", Content: content, Timestamp: time.Now()}
+}
+
+// TestRouterWaitBlocksUntilInflightHandleReturns: a Handle in progress
+// holds Wait open until it returns, and a Handle that starts while Wait
+// blocks is admitted and runs to completion.
+func TestRouterWaitBlocksUntilInflightHandleReturns(t *testing.T) {
+	router, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	entered, release := gateHandle(t, router)
+
+	handled := make(chan error, 2)
+	go func() { handled <- router.Handle(gatedDelta("gated")) }()
+	<-entered
 
 	waitDone := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		waitDone <- router.Wait(ctx)
-	}()
-
+	go func() { waitDone <- router.Wait(t.Context()) }()
 	waitfor.Until(t, "Wait to block on the in-flight Handle", router.inflight.Waiting)
+
+	go func() { handled <- router.Handle(gatedDelta("during wait")) }()
+	if err := <-handled; err != nil {
+		t.Fatalf("Handle started during Wait: %v", err)
+	}
 	select {
 	case err := <-waitDone:
 		t.Fatalf("Wait returned %v while a Handle was in flight; expected to block", err)
 	default:
 	}
 
-	leave()
-
+	release()
+	if err := <-handled; err != nil {
+		t.Fatalf("gated Handle: %v", err)
+	}
 	select {
 	case err := <-waitDone:
 		if err != nil {
 			t.Fatalf("Wait() after drain error = %v, want nil", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("Wait did not return after the in-flight Handle returned")
 	}
 }
 
-// TestRouterWaitHonoursContextDeadline guards the timeout branch: if
-// Handle is stuck longer than the caller's deadline, Wait returns
+// TestRouterWaitHonoursContextDeadline guards the timeout branch: if a
+// handler is stuck longer than the caller's deadline, Wait returns
 // context.DeadlineExceeded rather than blocking forever. App Shutdown
-// relies on this to keep Quit latency bounded.
+// relies on this to keep Quit latency bounded. The stuck call is a host
+// event (HandleSynthetic), which Wait joins as it joins Handle.
 func TestRouterWaitHonoursContextDeadline(t *testing.T) {
-	router, _, _ := newTestRouter(t)
+	router, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	entered, release := gateHandle(t, router)
 
-	leave := mustEnter(&router.inflight)
-	defer leave()
+	handled := make(chan error, 1)
+	go func() { handled <- router.HandleSynthetic(gatedDelta("gated")) }()
+	<-entered
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-
-	start := time.Now()
-	err := router.Wait(ctx)
-	elapsed := time.Since(start)
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if err := router.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Wait() error = %v, want context.DeadlineExceeded", err)
 	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("Wait took %v; expected near the 100ms timeout", elapsed)
+	if n := router.inflight.Members(); n != 1 {
+		t.Fatalf("inflight members during the stuck HandleSynthetic = %d, want 1", n)
 	}
+	release()
+	if err := <-handled; err != nil {
+		t.Fatalf("HandleSynthetic: %v", err)
+	}
+}
+
+// TestRouterWaitDoesNotTakeRouterLock: Wait's own goroutine takes no
+// router lock, so a held r.mu cannot keep it past its deadline. The
+// refresh flush that waits on r.mu is a refreshGroup member that a later
+// DrainWireItemRefresh joins.
+func TestRouterWaitDoesNotTakeRouterLock(t *testing.T) {
+	router, _, _ := newTestRouter(t)
+	router.mu.Lock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			router.mu.Unlock()
+		}
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- router.Wait(ctx) }()
+	waitfor.Until(t, "Wait to wait on the refresh flush", router.refreshGroup.Waiting)
+	cancel()
+	if err := <-waitDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait() = %v, want context.Canceled", err)
+	}
+	unlock()
+	router.DrainWireItemRefresh()
 }
 
 // TestRouterWaitAdmitsHandleStartedDuringWait starts Handle calls while

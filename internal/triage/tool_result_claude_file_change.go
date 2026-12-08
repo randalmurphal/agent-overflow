@@ -232,8 +232,8 @@ func claudeWriteToFileChange(payload map[string]json.RawMessage, fallbackFilePat
 		return ToolResultMeta{}, nil, false
 	}
 
-	content := rawString(payload, "content")
-	typ := rawString(payload, "type")
+	content := jsonStringAt(payload["content"])
+	typ := jsonStringAt(payload["type"])
 	if typ == "create" || (typ == "" && content != "") {
 		changes := []fileChange{{Path: normalizedPath, Kind: "added", Diff: content}}
 		return finaliseClaudeFileChange(changes)
@@ -330,20 +330,20 @@ func finaliseClaudeFileChange(changes []fileChange) (ToolResultMeta, []byte, boo
 }
 
 func claudeFilePathFromPayload(payload map[string]json.RawMessage, fallback string) string {
-	if path := rawString(payload, "filePath"); path != "" {
+	if path := jsonStringAt(payload["filePath"]); path != "" {
 		return path
 	}
-	if path := rawString(payload, "file_path"); path != "" {
+	if path := jsonStringAt(payload["file_path"]); path != "" {
 		return path
 	}
 	return fallback
 }
 
 func claudeNotebookPathFromPayload(payload map[string]json.RawMessage, fallback string) string {
-	if path := rawString(payload, "notebookPath"); path != "" {
+	if path := jsonStringAt(payload["notebookPath"]); path != "" {
 		return path
 	}
-	if path := rawString(payload, "notebook_path"); path != "" {
+	if path := jsonStringAt(payload["notebook_path"]); path != "" {
 		return path
 	}
 	return claudeFilePathFromPayload(payload, fallback)
@@ -353,10 +353,10 @@ func claudeNotebookPathFromPayload(payload map[string]json.RawMessage, fallback 
 // snake_case / camelCase variants. Returns "" if neither key is set or
 // the value isn't a string.
 func claudeNotebookContentField(payload map[string]json.RawMessage, primary, secondary string) string {
-	if v := rawString(payload, primary); v != "" {
+	if v := jsonStringAt(payload[primary]); v != "" {
 		return v
 	}
-	return rawString(payload, secondary)
+	return jsonStringAt(payload[secondary])
 }
 
 // ExtractClaudeLaunchFilePath reads the file path the Claude tool

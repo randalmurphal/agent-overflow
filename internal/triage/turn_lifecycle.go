@@ -820,7 +820,7 @@ func (r *Router) forceCloseOrphanToolCalls(threadID string, turnIndex int, now i
 		if err := r.flushAndDropStreamingItem(threadID, item.ID); err != nil {
 			flushErrs = append(flushErrs, fmt.Errorf("flush orphan tool stream %s/%s: %w", threadID, item.ID, err))
 		}
-		r.countItemPersisted(item.Kind)
+		r.telemetry.Load().itemPersisted(item.Kind)
 	}
 	return errors.Join(flushErrs...)
 }
@@ -1993,7 +1993,7 @@ func (r *Router) flipTurnItemsErrored(
 				}
 				r.emitItemUpsert(persisted)
 				r.emitErrorNotice(persisted)
-				r.countItemPersisted(persisted.Kind)
+				r.telemetry.Load().itemPersisted(persisted.Kind)
 				break
 			}
 			var found bool

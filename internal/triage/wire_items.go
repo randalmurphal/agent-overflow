@@ -334,10 +334,7 @@ func (r *Router) drainWireItemRefreshContext(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
-	r.mu.Lock()
-	pending := len(r.wireRefresh) > 0
-	r.mu.Unlock()
-	if pending && !r.refreshGroup.Go(r.flushAllWireItemRefresh) {
+	if !r.refreshGroup.Go(r.flushAllWireItemRefresh) {
 		panic(errGroupStopped)
 	}
 	return r.refreshGroup.WaitContext(ctx)

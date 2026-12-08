@@ -165,7 +165,7 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 		r.emitItemUpsert(row)
 	}
 	if pending.DeferredItem != nil {
-		r.countItemPersisted(rows[0].Kind)
+		r.telemetry.Load().itemPersisted(rows[0].Kind)
 	}
 	if plan.Placement && userTextCountsAsThreadActivity(rows[0]) {
 		r.bumpThreadActivityForUserText(threadID, now)
