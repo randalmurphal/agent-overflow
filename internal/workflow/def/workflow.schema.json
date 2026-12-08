@@ -75,11 +75,6 @@
         "artifact": {"type": "boolean"}
       }
     },
-    "computer": {
-      "description": "A paired computer's ID (Settings, Remote access shows it; the thread_options tool lists paired computers with their IDs): the phase or unit runs there instead of on the computer that owns the run. On a fan-out phase it is the default for its units and join; on a call phase or call unit it is the default for every phase and unit of the called run. The most specific declaration wins. Names and operating systems are not accepted. Availability and permission are checked when the run reaches the phase or unit.",
-      "type": "string",
-      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-    },
     "effort": {
       "description": "Reasoning tier for an agent turn. Which tiers a given model actually advertises is provider-owned and partly live, so a tier the model does not support is coerced to its default at run time rather than rejected here.",
       "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
@@ -273,6 +268,11 @@
         "any": {"type": "array", "items": {"$ref": "#/$defs/predicate"}},
         "not": {"$ref": "#/$defs/predicate"}
       }
+    },
+    "computer": {
+      "description": "A paired computer's ID (Settings, Remote access shows it; the thread_options tool lists paired computers with their IDs): the phase or unit runs there instead of on the computer that owns the run. On a fan-out phase it is the default for its units and join; on a call phase or call unit it is the default for every phase and unit of the called run. The most specific declaration wins. Names and operating systems are not accepted. Availability and permission are checked when the run reaches the phase or unit.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     }
   }
 }
