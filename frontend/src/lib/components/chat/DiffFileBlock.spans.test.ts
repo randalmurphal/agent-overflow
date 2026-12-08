@@ -37,20 +37,22 @@ function result(file: PatchFile, runPairs = 1) {
 }
 
 /**
- * Renders `file` expanded and counts reads of its `lines`. Only span work
- * reads them after mount (the span lookup, the request effect, a row's span),
- * so a header re-render that reads the path does not count.
+ * Renders `file` expanded and counts runs of its span request effect, the
+ * one reader of `threadId` (EditorLink's `backend` prop memoizes its own).
+ * A span lookup Svelte re-validates without a change wakes nothing, so it
+ * does not count.
  */
 function mountBlock(file: PatchFile) {
-  const counter = { reads: 0 };
-  const counted: PatchFile = {
-    ...file,
-    get lines() {
-      counter.reads += 1;
-      return file.lines;
+  const counter = { runs: 0 };
+  const view = render(DiffFileBlock, {
+    props: {
+      file,
+      get threadId() {
+        counter.runs += 1;
+        return 'thread-1';
+      },
     },
-  };
-  const view = render(DiffFileBlock, { props: { file: counted, threadId: 'thread-1' } });
+  });
   return { view, counter };
 }
 
@@ -76,11 +78,11 @@ describe('DiffFileBlock span subscription', () => {
     await waitFor(() => expect(getSpansForFile(mine)).not.toBeNull());
     await settle();
 
-    const reads = counter.reads;
+    const runs = counter.runs;
     await requestFileSpans(sibling, 'thread-1');
     await settle();
     expect(getSpansForFile(sibling)).not.toBeNull();
-    expect(counter.reads).toBe(reads);
+    expect(counter.runs).toBe(runs);
     expect(rpc.mock.calls.filter(([req]) => (req as { path: string }).path === mine.path)).toHaveLength(1);
   });
 
