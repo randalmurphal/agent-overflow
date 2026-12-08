@@ -169,7 +169,7 @@ type BackgroundTaskStateEvent struct {
 }
 
 // turnCompleteMeta is the internal projection of provider.TurnCompleteMeta.
-// EventTurnComplete no longer decodes semantic state from ProviderEvent.Meta;
+// EventTurnComplete does not decode semantic state from ProviderEvent.Meta;
 // producers must populate ProviderEvent.TurnComplete with one of the typed
 // provider-neutral payloads.
 type turnCompleteMeta struct {

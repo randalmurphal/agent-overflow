@@ -9,20 +9,18 @@ import (
 )
 
 // threadState is the Router's per-thread correlation state: everything
-// cleanupThread sweeps. The whole struct is
-// dropped in a single `delete(r.threads, threadID)`, which is what makes
-// the sweep complete BY CONSTRUCTION: a new field added here cannot be
-// forgotten by a cleanup path, because there is no per-field cleanup path
-// left to forget it in.
+// cleanupThread sweeps. The whole struct is dropped in a single
+// `delete(r.threads, threadID)`, which is what makes the sweep complete BY
+// CONSTRUCTION: a new field added here cannot be forgotten by a cleanup
+// path, because there is no per-field cleanup path left to forget it in.
 //
-// Every field keeps the ownership comment it carried as a Router map;
-// those comments are the review record for why the state exists and when
-// it may be dropped, and they move with the field, not with the file.
+// Every field's comment says why the state exists and when it may be
+// dropped; the comment moves with the field.
 //
-// Lock: r.mu guards every field. There is deliberately no per-thread mutex here: the two
-// per-thread LOCKS the router does own (flush anchor, drain) live on
-// threadIdentity, because losing them at cleanup would split their
-// serialization domain.
+// Lock: r.mu guards every field. There is deliberately no per-thread
+// mutex here: the two per-thread LOCKS the router does own (flush
+// anchor, drain) live on threadIdentity, because losing them at cleanup
+// would split their serialization domain.
 //
 // Keys: maps are keyed on the per-thread key only (scope, itemID, ...),
 // never on a composite with the thread id. The thread
@@ -571,8 +569,7 @@ func (r *Router) state(threadID string) *threadState {
 // threadStateIfPresent returns the thread's correlation state, or nil
 // when the thread has none. Callers must hold r.mu. Read paths use this
 // so that querying an unknown thread stays allocation-free and cannot
-// grow the map: the nil result reads exactly like the zero values the
-// old per-field maps returned for a missing key.
+// grow the map: a nil result reads as the zero value of every field.
 func (r *Router) threadStateIfPresent(threadID string) *threadState {
 	return r.threads[threadID]
 }

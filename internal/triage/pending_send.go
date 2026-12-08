@@ -612,7 +612,7 @@ func (r *Router) consumePendingSendByProviderID(threadID, providerItemID string)
 //     can never equal an AO-minted one, so an injection arriving while a
 //     queued send waits out a running turn (the collision window is the
 //     whole remaining turn: the CLI echoes queued sends at turn pickup,
-//     not enqueue) can no longer pop the real send's entry.
+//     not enqueue) cannot pop the real send's entry.
 //   - FIFO: an entry with no expected id (legacy Codex; item ids are
 //     provider-assigned, unknowable at dispatch) pops at the head,
 //     preserving the original ordering semantics.
@@ -1185,8 +1185,7 @@ func (r *Router) EagerPersistDeferredFlushSends(threadID string, interruptedTurn
 // failed-and-unclaimed entry (claim reverted; the echo's own bump is
 // the fallback positioning). The mid-flight windows where a popped
 // claim had no durable marker, or a failed bump could not be unclaimed
-// because the entry was already consumed, cannot be observed (round-3
-// review, cold-2/cold-3/CT-1/CT-4).
+// because the entry was already consumed, cannot be observed.
 //
 // The confirmed hook (message anchor record) runs here for each
 // promoted row, still under the thread's flush anchor lock: this is

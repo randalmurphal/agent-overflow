@@ -16,8 +16,8 @@ import (
 // lifecycle signals ("disconnected", "session_state_changed"), terminal
 // process-death ("error"), and anything else falls through to the
 // unknown-content log throttle. Retries (Claude `system.api_retry`,
-// Codex `error+willRetry`) no longer arrive through this channel:
-// they emit EventAPIRetry directly.
+// Codex `error+willRetry`) do not arrive through this channel: they
+// emit EventAPIRetry directly.
 //
 // "error" is the persistent case: it carries ProcessExitInfo on Meta,
 // promotes to a session_died notification + provider:session_died

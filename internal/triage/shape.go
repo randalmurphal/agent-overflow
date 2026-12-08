@@ -4,8 +4,8 @@
 // an already-persisted row) in, `store.Item` / `store.Payload` field
 // values out. No Router, no store access, no clock, no side effects.
 //
-// It exists as its own file because triage is no longer the only writer
-// of AO's timeline rows. `internal/sessionimport` replays historical
+// It exists as its own file because triage is not the only writer of
+// AO's timeline rows. `internal/sessionimport` replays historical
 // provider sessions straight into SQLite: deliberately NOT through
 // `Router` (see docs/specs and the import plan: the Router has live-only
 // side effects and would persist imported prompts as notifications), so
