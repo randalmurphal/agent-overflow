@@ -131,13 +131,19 @@ export type Retirement = {
   /** Vitest's own per-file state: stubs, mocks, fake timers. */
   restoreVitest(): void;
   resetDocument(): Promise<void>;
+  /** Resets registered stores and binding mocks so files with skipped tests,
+   * failed loads, or throwing afterEach hooks do not leak into the next file. */
+  resetModules?: () => Promise<Error[]>;
+  /** Optional post-close cleanup run after timers and listeners are released
+   * and before shared globals are compared (for example, viewport restore). */
+  afterClose?: () => Promise<void>;
   /** The globals the file left changed, once its listeners and timers are
    * released, so nothing of the file runs while they are compared. */
-  globalChanges(): Promise<string[]>;
+  globalChanges(): string[];
   /** How long the file's imports may take to settle, in all. */
-  readonly importBoundMs: number;
+  readonly importBoundMs?: number;
   /** Resolves after `ms` on a timer no file owns; `signal` cancels it. */
-  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
 const BOUND = Symbol('bound');
@@ -151,14 +157,16 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
   let bound: Promise<typeof BOUND | null> | null = null;
   // Created when the file first has an import in flight, so a file with
   // none starts no timer, and cancelled once the file is retired.
-  const startBound = () =>
-    (bound ??= retirement.sleep(retirement.importBoundMs, cancel.signal).then(
+  const startBound = () => {
+    if (retirement.sleep === undefined) return new Promise<null>(() => {});
+    return (bound ??= retirement.sleep(retirement.importBoundMs ?? 0, cancel.signal).then(
       () => BOUND,
       (error: unknown) => {
         if (cancel.signal.aborted) return null;
         throw error;
       },
     ));
+  };
   let gaveUp = false;
   try {
     do {
@@ -166,13 +174,17 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
       // Stubs and spies taken over fake timers come off before the timers do.
       retirement.restoreVitest();
       await retirement.resetDocument();
+      if (retirement.resetModules !== undefined) {
+        errors.push(...(await retirement.resetModules()));
+      }
     } while (!gaveUp && file.hasUndrained());
   } finally {
     cancel.abort();
+    files.close(file);
   }
   if (gaveUp) {
     errors.push(new Error(
-      `${file.name} left dynamic imports in flight ${retirement.importBoundMs}ms after its last test: ${file.inFlight().join('; ')}. ` +
+      `${file.name} left dynamic imports in flight ${retirement.importBoundMs ?? 0}ms after its last test: ${file.inFlight().join('; ')}. ` +
       'Await the import, or the condition that waits for it, in the test that starts it.',
     ));
   }
@@ -188,8 +200,8 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
       'Install an answer with setBindingMock in the test.',
     ));
   }
-  files.close(file);
-  const changes = await retirement.globalChanges();
+  await retirement.afterClose?.();
+  const changes = retirement.globalChanges();
   if (changes.length > 0) {
     errors.push(new Error(
       `${file.name} left shared globals changed for the next file in its worker; restore them in afterEach or afterAll, or use vi.stubGlobal: ${changes.join('; ')}`,

@@ -292,12 +292,11 @@ export function refuseTopLevelHooks(key: string, code: string): void {
       if (HOOKS.has(imported)) hooks.set(local, imported);
     }
   }
-  for (const statement of program.body) {
-    const call = statement.type === 'ExpressionStatement' ? statement.expression as Node : null;
-    if (call?.type !== 'CallExpression') continue;
+  for (const call of atModuleLoad(program.body, (node) => node.type === 'CallExpression')) {
     const callee = call.callee as Node;
     const hook = callee.type === 'Identifier' ? hooks.get(callee.name as string)
-      : callee.type === 'MemberExpression' && namespaces.has((callee.object as Node).name as string) && HOOKS.has((callee.property as Node).name as string) ? (callee.property as Node).name as string
+      : callee.type === 'MemberExpression' && !callee.computed && (callee.object as Node).type === 'Identifier' && namespaces.has((callee.object as Node).name as string) && HOOKS.has((callee.property as Node).name as string)
+        ? (callee.property as Node).name as string
         : undefined;
     if (hook !== undefined) {
       throw new Error(`${key} calls ${hook}() at its top level, which registers it only for the first test file to import the module in a worker or page: export a function that registers it, and call that from each test file`);

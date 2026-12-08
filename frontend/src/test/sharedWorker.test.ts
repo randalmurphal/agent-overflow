@@ -39,16 +39,29 @@ function bound(): Bound & { sleep: Retirement['sleep'] } {
 
 /** A retirement that records its steps; `resetDocument` runs `teardown`
  * on its first pass, as a document reset runs a file's disconnect code. */
-function retirement(steps: string[], options: { sleep?: Retirement['sleep']; teardown?: () => void; calls?: string[] } = {}): Retirement {
+function retirement(
+  steps: string[],
+  options: {
+    sleep?: Retirement['sleep'];
+    teardown?: () => void;
+    calls?: string[];
+    resetModules?: Retirement['resetModules'];
+    afterClose?: Retirement['afterClose'];
+    resetDocumentError?: Error;
+  } = {},
+): Retirement {
   let passes = 0;
   return {
     takeUnansweredBindings: () => options.calls ?? [],
     restoreVitest: () => steps.push('restore vitest'),
     resetDocument: async () => {
       steps.push('reset document');
+      if (options.resetDocumentError) throw options.resetDocumentError;
       if (passes++ === 0) options.teardown?.();
     },
-    globalChanges: async () => [],
+    resetModules: options.resetModules,
+    afterClose: options.afterClose,
+    globalChanges: () => [],
     importBoundMs: 10_000,
     sleep: options.sleep ?? bound().sleep,
   };
@@ -303,4 +316,47 @@ it("tracks this file's own dynamic imports and hands back the same promise", asy
   } finally {
     worker[key] = runnerTrack;
   }
+});
+
+it('runs resetModules before closing and afterClose after closing before globalChanges', async () => {
+  const { files, target } = worker();
+  const { file } = files.open('a.test.ts');
+  let listenerCalls = 0;
+  target.addEventListener('ping', () => (listenerCalls += 1));
+  const steps: string[] = [];
+  const errors = await retireFile(file, files, {
+    takeUnansweredBindings: () => [],
+    restoreVitest: () => steps.push('restore vitest'),
+    resetDocument: async () => {
+      steps.push('reset document');
+    },
+    resetModules: async () => {
+      steps.push('reset modules');
+      target.dispatchEvent(new Event('ping'));
+      return [new Error('store reset boom')];
+    },
+    afterClose: async () => {
+      steps.push('after close');
+      target.dispatchEvent(new Event('ping'));
+    },
+    globalChanges: () => {
+      steps.push('global changes');
+      return [];
+    },
+  });
+  expect(steps).toEqual(['restore vitest', 'reset document', 'reset modules', 'after close', 'global changes']);
+  expect(listenerCalls, 'listener still attached during resetModules, released before afterClose').toBe(1);
+  expect(errors.map((error) => error.message)).toEqual(['store reset boom']);
+});
+
+it('releases tracked listeners even when resetDocument throws', async () => {
+  const { files, target } = worker();
+  const { file } = files.open('a.test.ts');
+  let calls = 0;
+  target.addEventListener('ping', () => (calls += 1));
+  await expect(
+    retireFile(file, files, retirement([], { resetDocumentError: new Error('dom reset failed') })),
+  ).rejects.toThrow('dom reset failed');
+  target.dispatchEvent(new Event('ping'));
+  expect(calls, 'listener released by finally on partial retirement failure').toBe(0);
 });

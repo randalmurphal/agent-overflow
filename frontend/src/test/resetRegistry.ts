@@ -68,6 +68,8 @@ export type ResetRegistry = {
   /** The unanswered calls recorded since the last check, each with the
    * test it is charged to, and clears them. */
   takeUnansweredBindings(): string[];
+  /** Runs the registered FIRST and auto module resets and returns any errors. */
+  reset(): Promise<Error[]>;
   /** Registers the between-test hooks of the test file being collected. */
   installFileHooks(): void;
   /** Whether `installFileHooks` ran since the last call, which clears it. */
@@ -153,6 +155,32 @@ function createRegistry(): ResetRegistry {
     }
   }
 
+  async function runResets(): Promise<Error[]> {
+    const errors: unknown[] = pending.map(({ loaded, step }) => new Error(
+      `${loaded.key} loaded during the test, and its posture step ${step.name} could not run before the test ended: it read a module that was still loading`,
+    ));
+    pending = [];
+    await runSteps(FIRST, errors);
+    const ran = new Set<unknown>();
+    // A copy: a reset may load a module.
+    for (const loaded of modules.slice()) {
+      const exports = exportsOf(loaded);
+      if (exports === null) continue;
+      for (const name of loaded.auto) {
+        const fn = exports[name] as () => unknown;
+        if (ran.has(fn)) continue;
+        ran.add(fn);
+        try {
+          await fn();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    }
+    modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+    return errors.map((error) => (error instanceof Error ? error : new Error(String(error))));
+  }
+
   function installFileHooks(): void {
     hooked = true;
     beforeEach(async ({ task }) => {
@@ -165,28 +193,7 @@ function createRegistry(): ResetRegistry {
     });
 
     afterEach(async ({ task }) => {
-      const errors: unknown[] = pending.map(({ loaded, step }) => new Error(
-        `${loaded.key} loaded during the test, and its posture step ${step.name} could not run before the test ended: it read a module that was still loading`,
-      ));
-      pending = [];
-      await runSteps(FIRST, errors);
-      const ran = new Set<unknown>();
-      // A copy: a reset may load a module.
-      for (const loaded of modules.slice()) {
-        const exports = exportsOf(loaded);
-        if (exports === null) continue;
-        for (const name of loaded.auto) {
-          const fn = exports[name] as () => unknown;
-          if (ran.has(fn)) continue;
-          ran.add(fn);
-          try {
-            await fn();
-          } catch (error) {
-            errors.push(error);
-          }
-        }
-      }
-      modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+      const errors: unknown[] = await runResets();
       const calls = unansweredError(takeUnanswered());
       if (calls) errors.push(calls);
       during = `after "${task.fullTestName}" (${task.file.name}) ended`;
@@ -218,6 +225,7 @@ function createRegistry(): ResetRegistry {
       unanswered.push({ binding: name, during });
     },
     takeUnansweredBindings: takeUnanswered,
+    reset: runResets,
     installFileHooks,
     takeFileHooksInstalled() {
       const installed = hooked;

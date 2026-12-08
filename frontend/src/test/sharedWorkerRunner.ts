@@ -131,7 +131,8 @@ class WorkerLifecycle {
       takeUnansweredBindings: () => registry()?.takeUnansweredBindings() ?? [],
       restoreVitest,
       resetDocument: () => resetDocument(this.body, start?.href ?? null),
-      globalChanges: async () => (start === null ? [] : sharedGlobalChanges(start.globals)),
+      resetModules: () => registry()?.reset() ?? Promise.resolve([]),
+      globalChanges: () => (start === null ? [] : sharedGlobalChanges(start.globals)),
       importBoundMs: IMPORT_BOUND_MS,
       sleep: (ms, signal) => sleep(ms, undefined, { signal }),
     });
@@ -143,10 +144,11 @@ class WorkerLifecycle {
     // Vitest evaluates each test file afresh and never imports a retired
     // one again: drop its exports, code and source map from the graph.
     for (const node of this.modules.getModulesByFile(open.path) ?? []) this.modules.invalidateModule(node);
-    const before = this.ran.slice();
+    if (errors.length > 0 || open.task?.result?.state === 'fail') {
+      const order = workerOrder(open.file.name, this.ran);
+      if (order !== null) errors.push(order);
+    }
     this.ran.push(open.file.name);
-    const order = workerOrder(open.file.name, before);
-    if (order !== null && (errors.length > 0 || open.task?.result?.state === 'fail')) errors.push(order);
     return { task: open.task, name: open.file.name, errors };
   }
 }

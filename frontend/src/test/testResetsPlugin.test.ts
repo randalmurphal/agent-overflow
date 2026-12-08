@@ -272,6 +272,8 @@ describe('refuseTopLevelHooks', () => {
       "import { beforeEach } from 'vitest';\nbeforeEach(() => {});",
       "import { afterAll as done } from 'vitest';\ndone(() => {});",
       "import * as v from 'vitest';\nv.afterEach(() => {});",
+      "import { beforeEach } from 'vitest';\nif (typeof window !== 'undefined') beforeEach(() => {});",
+      "import { afterEach } from 'vitest';\n{ afterEach(() => {}); }",
     ]) {
       expect(() => refuseTopLevelHooks(HELPER, code), code).toThrow(`${HELPER} calls`);
     }

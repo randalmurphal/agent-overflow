@@ -45,8 +45,6 @@ const injectedStylesheet = (node: Node): boolean => node instanceof HTMLStyleEle
 
 class BrowserFiles {
   private readonly files: WorkerFiles;
-  // Bound: Chromium's timer functions refuse any receiver but the window.
-  private readonly realSetTimeout = globalThis.setTimeout.bind(globalThis);
   private current: Open | null = null;
   private opened = false;
   // What the page started with, before its first file ran.
@@ -56,8 +54,9 @@ class BrowserFiles {
   private readonly viewport = { width: window.innerWidth, height: window.innerHeight };
 
   constructor() {
+    // Bound: Chromium's timer functions refuse any receiver but the window.
     this.files = trackedWorkerFiles({
-      setTimeout: this.realSetTimeout,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
       clearTimeout: globalThis.clearTimeout.bind(globalThis),
       setInterval: globalThis.setInterval.bind(globalThis),
       clearInterval: globalThis.clearInterval.bind(globalThis),
@@ -95,15 +94,9 @@ class BrowserFiles {
       takeUnansweredBindings: () => resetRegistry.takeUnansweredBindings(),
       restoreVitest,
       resetDocument: async () => this.resetDocument(open.head),
-      globalChanges: async () => {
-        await this.restoreViewport();
-        return sharedGlobalChanges(open.globals);
-      },
-      importBoundMs: 0,
-      sleep: (ms, signal) => new Promise((resolve) => {
-        const handle = this.realSetTimeout(resolve, ms);
-        signal.addEventListener('abort', () => clearTimeout(handle));
-      }),
+      resetModules: () => resetRegistry.reset(),
+      afterClose: () => this.restoreViewport(),
+      globalChanges: () => sharedGlobalChanges(open.globals),
     });
     return [...open.inherited, ...errors];
   }

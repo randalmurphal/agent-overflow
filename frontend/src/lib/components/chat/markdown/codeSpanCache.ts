@@ -65,6 +65,9 @@ const ownedKeys = new WeakMap<object, string>();
 
 // Once-per-language guard for the degraded-highlight toast.
 const warnedLanguages = new Set<string>();
+// Bumped on test reset so in-flight highlights started before reset do not
+// repopulate caches, fire toasts, or remove a newer request's inFlight entry.
+let resetGeneration = 0;
 
 /**
  * Immutable source plus its already-computed content key. Streaming code hosts
@@ -232,12 +235,14 @@ function requestBlockSpansByKey(
   }
 
   let resultOwner = owner;
+  const gen = resetGeneration;
   const request = (async (): Promise<EncodedLine[] | null> => {
     try {
       const result = await withHighlightService(() => HighlightCode({ lang, source }));
       // Never resolve spans against an empty class-name table; the
       // id → class map loads once per page load.
       await ensureSyntaxClassNames();
+      if (gen !== resetGeneration) return null;
       const spans = result.lines ?? [];
       // Incomplete results (parse timeout under load) are transient:
       // the backend declines to memoize them so a retry can succeed,
@@ -250,7 +255,7 @@ function requestBlockSpansByKey(
       }
       return spans;
     } catch (err) {
-      if (isPassiveConnectionFailure(err)) return null;
+      if (gen !== resetGeneration || isPassiveConnectionFailure(err)) return null;
       console.warn(`Code-block highlight failed for lang=${lang}:`, err);
       if (!warnedLanguages.has(lang)) {
         warnedLanguages.add(lang);
@@ -258,7 +263,7 @@ function requestBlockSpansByKey(
       }
       return null;
     } finally {
-      inFlight.delete(key);
+      if (gen === resetGeneration) inFlight.delete(key);
     }
   })();
   inFlight.set(key, {
@@ -302,6 +307,7 @@ export function trimCodeSpanCache(maxEntries = 64, maxBytes = 2 * 1024 * 1024): 
 }
 
 export function resetCodeSpanCacheForTest(): void {
+  resetGeneration += 1;
   cache.clear();
   inFlight.clear();
   warnedLanguages.clear();

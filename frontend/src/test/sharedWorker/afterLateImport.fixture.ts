@@ -14,8 +14,9 @@ it('shares the instance of the module the previous file loaded', async () => {
   expect(state.lateEvaluations).toBe(1);
 });
 
-it("runs the module's reset between this file's tests", () => {
-  expect(state.lateResets).toBe(2);
+it("runs the module's reset on retirement and between this file's tests", () => {
+  // 1 when retiring lateImport.fixture.ts after lateModule loaded, plus 2 after tests 1 and 2 here.
+  expect(state.lateResets).toBe(3);
 });
 
 it("finds the previous file's test module dropped from the worker's module graph", () => {
