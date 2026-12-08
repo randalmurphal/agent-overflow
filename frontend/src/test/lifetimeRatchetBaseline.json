@@ -353,7 +353,7 @@
   "lib/stores/worktreeSetup.svelte.ts|scheduleSuccessExpiry|timer|setTimeout(…, SUCCESS_LINGER_MS)",
   "lib/transport/backendAttach.ts|attachIntroducedBackend.timer|timer|setTimeout(…, 20_000)",
   "lib/transport/backendAttach.ts|awaitAttachedActivation|timer|setTimeout(…, intervalMs)",
-  "lib/transport/computerRoutes.ts|choose.selected|timer|setTimeout(…, ROUTE_FALLBACK_GRACE_MS)",
+  "lib/transport/computerRoutes.ts|choose.selected.probed|timer|setTimeout(…, ROUTE_FALLBACK_GRACE_MS)",
   "lib/transport/computerRoutes.ts|choose.timer|timer|setTimeout(…, ROUTE_PROBE_TIMEOUT_MS)",
   "lib/transport/computerRoutes.ts|repairComputerAddress.timer|timer|setTimeout(…, ROUTE_PROBE_TIMEOUT_MS)",
   "lib/transport/deviceSession.ts|<top>|listener|window.addEventListener('storage')",

@@ -520,7 +520,7 @@ export async function enrollBiometricStepUp(
           schedulePendingRecheck(backend);
         }
       } catch {
-        deferredReconciliations.add(backend);
+        if (isSameLifecycle()) deferredReconciliations.add(backend);
       }
       throw err;
     }

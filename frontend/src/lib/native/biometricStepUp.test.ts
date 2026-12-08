@@ -675,6 +675,27 @@ describe('biometricStepUp native lifecycle', () => {
     expect(biometricStepUpUsable('mac-retry')).toBe(true);
   });
 
+  it('does not fire deferred reconciliation when a session change races the enrollment error catch', async () => {
+    seam.pairedSessions.set('mac-detach', 'sess-orig');
+    seam.finishEnrollError = new TransportError('method_error', 'enrollment lost');
+
+    let statusCalls = 0;
+    seam.statusHook = async (backend) => {
+      statusCalls++;
+      // The reconciliation DeviceStepUpStatus call: change the session
+      // before throwing so isSameLifecycle() returns false in the catch.
+      seam.pairedSessions.set(backend, 'sess-replaced');
+      throw new Error('connection lost during reconciliation');
+    };
+
+    await expect(enrollBiometricStepUp('mac-detach')).rejects.toThrow('enrollment lost');
+    // Wait for any fire-and-forget sync that leaveInFlightEnrollment
+    // would have started. Without the isSameLifecycle guard,
+    // syncBiometricStepUpStatus fires and calls DeviceStepUpStatus again.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(statusCalls).toBe(1);
+  });
+
   it('logs and retries transient discardEnrollment failures with a bounded limit', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

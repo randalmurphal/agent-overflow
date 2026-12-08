@@ -189,7 +189,7 @@ function nativeEngine(plugin: () => Promise<SpeechPlugin | null>): SpeechEngine 
       });
       const listeners: Array<{ remove: () => Promise<void> }> = [];
       const release = (): void => {
-        for (const listener of listeners.splice(0)) void listener.remove();
+        for (const listener of listeners.splice(0)) void ignoreRejection(listener.remove(), 'best-effort');
       };
       void ignoreRejection(done.finally(release), 'best-effort');
       const playback = {
@@ -198,7 +198,7 @@ function nativeEngine(plugin: () => Promise<SpeechPlugin | null>): SpeechEngine 
         stop: () => {
           if (settled) return;
           settle('stopped');
-          void plugin().then((speech) => speech?.stop({ session }));
+          void ignoreRejection(plugin().then((speech) => speech?.stop({ session })), 'best-effort');
         },
       };
       active = playback;

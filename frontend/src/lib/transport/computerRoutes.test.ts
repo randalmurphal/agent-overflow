@@ -333,3 +333,22 @@ it('enforces origin binding and current pairing on the unverified fallback route
   ).rejects.toThrow(/Computer pairing changed/);
   expect(send).not.toHaveBeenCalled();
 });
+
+it('resolves to the fallback when every probe rejects without leaking unhandled rejections', async () => {
+  const unhandled: unknown[] = [];
+  const handler = (err: unknown) => unhandled.push(err);
+  process.on('unhandledRejection', handler);
+  try {
+    const routes = await import('./computerRoutes');
+    const ctx = context();
+    await routes.learnComputerRoutes(ctx, [alternate, publicRoute]);
+    routes.failComputerRoute(ctx, primary.endpoint);
+    mocks.probe.mockRejectedValue(new Error('unreachable'));
+    await expect(routes.fetchComputerRoute(ctx, vi.fn(), request)).rejects.toThrow('No verified address');
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', handler);
+  }
+});

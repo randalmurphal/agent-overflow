@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_LIVE_APPEND_BYTES, MAX_MEASURED_MS, MAX_RECORDING_MS, MIC_ENDED } from './dictationSession.svelte';
 import { FakePcm, FakeTrack, METER_STRETCH_SECONDS, SWITCHED_OFF, dictationFixture as fixture } from '../../test/helpers/dictation';
+import { installDiagnosticsCapture } from '../../test/helpers/diagnostics';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -885,5 +886,31 @@ describe('DictationSession, live', () => {
     await settle();
     expect(f.session.heard).toBe('');
     expect(f.session.phase).toBe('recording');
+  });
+});
+
+describe('cancel error reporting', () => {
+  const diagnostics = installDiagnosticsCapture();
+
+  it('records a diagnostic when the cancel RPC fails during abandon', async () => {
+    const f = fixture();
+    await f.session.start();
+    f.recorder().emit('a');
+    f.remote.cancel.mockRejectedValueOnce(new Error('server refused cancel'));
+    f.session.cancel();
+    expect(f.session.phase).toBe('idle');
+    await settle();
+    expect(await diagnostics.messages()).toContain('dictation: cancel failed after abandon');
+  });
+
+  it('records a diagnostic when a live cancel RPC fails during abandon', async () => {
+    const f = live();
+    await f.session.start();
+    f.pcm().emit(1);
+    f.remote.live.cancel.mockRejectedValueOnce(new Error('live cancel refused'));
+    f.session.cancel();
+    expect(f.session.phase).toBe('idle');
+    await settle();
+    expect(await diagnostics.messages()).toContain('dictation: cancel failed after abandon');
   });
 });

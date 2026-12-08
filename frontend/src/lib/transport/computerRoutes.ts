@@ -1,5 +1,5 @@
 import { errString } from '../utils/errors';
-import { ignoreThrow } from '../utils/ignoreFailure';
+import { ignoreRejection, ignoreThrow } from '../utils/ignoreFailure';
 // Native connection routes are frontend metadata, bound to one pairing. They
 // never share a storage write or lock with credential renewal. Every delayed
 // result rechecks that pairing before publishing or saving an address.
@@ -122,14 +122,15 @@ async function choose(state: State): Promise<ComputerRoute> {
       let fallback: ComputerRoute | undefined;
       let pending = routes.length;
       for (const route of routes) {
-        check(route).then((verified) => {
+        const probed = check(route).then((verified) => {
           if (sameRoute(verified, previous) && routes.length > 1) {
             fallback = verified;
             grace ??= setTimeout(() => resolve(fallback), ROUTE_FALLBACK_GRACE_MS);
           } else {
             resolve(verified);
           }
-        }, () => null).finally(() => { if (--pending === 0) resolve(fallback); });
+        });
+        void ignoreRejection(probed, 'best-effort').then(() => { if (--pending === 0) resolve(fallback); });
       }
     }).finally(() => clearTimeout(grace));
     assertCurrent(state);

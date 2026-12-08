@@ -12,6 +12,7 @@ import { TransportError } from '../transport/wsClient';
 import { stageNoRemoteBuild } from '../../test/helpers/buildVariant';
 import { refreshSidebarProjections } from './eventsThreadRows';
 import {
+  cancelConversationTransfer,
   canOfferConversationTransfer, computerTransfers, initConversationTransfers, openConversationTransfer, pendingConversationTransfer,
   recoverConversationTransfer, refreshComputerTransfers, resetConversationTransfersForTest,
   submitConversationTransfer, type ConversationTransfer,
@@ -194,6 +195,45 @@ it('finishes a recovered draft reservation without starting an ordinary conversa
   expect(begin).not.toHaveBeenCalled();
   expect(offer).toHaveBeenCalledWith(intent, 'project-target', '', '');
   expect(pendingConversationTransfer()?.error).toBe('');
+});
+
+it('logs unexpected destination discard failures but still cancels the source', async () => {
+  stop = initConversationTransfers(); await tick();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const discardError = new Error('unexpected storage failure');
+    const discard = setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+      takePinnedBackend();
+      throw discardError;
+    });
+    const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+    await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      'conversationTransfers: destination offer discard failed',
+      discardError,
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('does not log transport errors from destination discard', async () => {
+  stop = initConversationTransfers(); await tick();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+      takePinnedBackend();
+      throw new TransportError('disconnected', 'gone');
+    });
+    const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+    await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('offers and opens no transfer in a build without remote access', () => {

@@ -9,7 +9,8 @@
 // microphone. The session never sends anything: the transcript goes to
 // onTranscript, which inserts it at the caret.
 
-import { ignoreRejection } from '../utils/ignoreFailure';
+import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { errString } from '../utils/errors';
 
 export type DictationPhase = 'idle' | 'starting' | 'recording' | 'transcribing';
 
@@ -575,7 +576,9 @@ class Attempt implements Recording {
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
       this.released = true;
-      void ignoreRejection(this.remote.cancel(recordingId), 'best-effort');
+      void this.remote.cancel(recordingId).catch((err: unknown) => {
+        reportFrontendDiagnostic('dictation: cancel failed after abandon', errString(err));
+      });
     }
   }
 
@@ -673,7 +676,9 @@ class LiveAttempt implements Recording {
         this.recordingId = recordingId;
         if (this.abandoned) {
           this.released = true;
-          void ignoreRejection(this.remote.cancel(recordingId), 'best-effort');
+          void this.remote.cancel(recordingId).catch((err: unknown) => {
+            reportFrontendDiagnostic('dictation: cancel failed after abandon', errString(err));
+          });
           return;
         }
         this.pump();
@@ -789,7 +794,9 @@ class LiveAttempt implements Recording {
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
       this.released = true;
-      void ignoreRejection(this.remote.cancel(recordingId), 'best-effort');
+      void this.remote.cancel(recordingId).catch((err: unknown) => {
+        reportFrontendDiagnostic('dictation: cancel failed after abandon', errString(err));
+      });
     }
   }
 

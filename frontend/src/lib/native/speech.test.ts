@@ -180,4 +180,29 @@ describe('the Android engine', () => {
     fake.emit('done', { session, outcome: 'error', message: 'engine unavailable' });
     await expect(playback.done).rejects.toThrow('engine unavailable');
   });
+
+  it('does not leak unhandled rejections when listener removal and stop reject', async () => {
+    const unhandled: unknown[] = [];
+    const handler = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', handler);
+    try {
+      const bridgeError = new Error('bridge gone');
+      const fake = fakePlugin();
+      fake.plugin.addListener = async (_event: string, _handler: (event: never) => void) => ({
+        remove: async () => { throw bridgeError; },
+      });
+      (fake.plugin as { stop: (opts: unknown) => Promise<void> }).stop = async () => { throw bridgeError; };
+      const engine = nativeSpeechEngineForTest(fake.plugin);
+      const playback = engine.speak(['a', 'b'], 0, OPTIONS, () => undefined);
+      await settle();
+      playback.stop();
+      expect(await playback.done).toBe('stopped');
+      // Let any straggling microtasks settle.
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', handler);
+    }
+  });
 });
