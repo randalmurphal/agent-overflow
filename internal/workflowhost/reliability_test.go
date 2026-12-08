@@ -43,6 +43,43 @@ func TestWorkflowReliabilityResolutionPrecedenceAndDefaults(t *testing.T) {
 	}
 }
 
+// An agent turn and a tool command read the same knobs, phase over profile,
+// but default apart: a tool may be quiet far longer than a streaming turn.
+func TestToolSilenceWindowPrecedenceAndDefault(t *testing.T) {
+	cases := []struct {
+		name            string
+		profileWatchdog profile.Duration
+		phaseWatchdog   string
+		agent, tool     time.Duration
+	}{
+		{name: "defaults", agent: defaultWorkflowWatchdog, tool: defaultWorkflowToolWatchdog},
+		{name: "profile", profileWatchdog: "90m", agent: 90 * time.Minute, tool: 90 * time.Minute},
+		{name: "phase", profileWatchdog: "90m", phaseWatchdog: "3m", agent: 3 * time.Minute, tool: 3 * time.Minute},
+	}
+	for _, test := range cases {
+		projectProfile := &profile.Profile{Reliability: profile.ReliabilityDefaults{Watchdog: test.profileWatchdog}}
+		phase := def.Phase{ID: "phase", Watchdog: test.phaseWatchdog}
+		agent, _, err := workflowReliability(projectProfile, phase)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tool, err := toolSilenceFor(projectProfile, phase)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agent != test.agent || time.Duration(tool) != test.tool {
+			t.Errorf("%s: agent %v tool %v, want %v and %v", test.name, agent, time.Duration(tool), test.agent, test.tool)
+		}
+	}
+	if defaultWorkflowToolWatchdog <= defaultWorkflowWatchdog {
+		t.Fatalf("tool default %v is not longer than the agent default %v", defaultWorkflowToolWatchdog, defaultWorkflowWatchdog)
+	}
+	broken := &profile.Profile{Reliability: profile.ReliabilityDefaults{Watchdog: "soon"}}
+	if _, err := toolSilenceFor(broken, def.Phase{ID: "phase"}); err == nil {
+		t.Fatal("an unparsable profile watchdog was accepted")
+	}
+}
+
 func TestFailedTakeoverStopRestoresBackoffTimer(t *testing.T) {
 	runner := newTestRunner(t, nil, nil, staticWorkflowProfileSource{value: &profile.Profile{}})
 	// The interrupt is what fails here: production reaches a session whose

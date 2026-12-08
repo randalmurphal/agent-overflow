@@ -496,7 +496,7 @@ func TestWorkflowStartGraceFallbackClaimsASpawnedToolProcess(t *testing.T) {
 		label: `phase "work"`, contract: def.PhaseEnvelope(fixture.phase()),
 		binding: `command "hang"`, argv: []string{"sleep", "120"},
 		envelopePath: filepath.Join(t.TempDir(), "envelope.json"),
-		watchdog:     time.Hour,
+		watchdog:     toolSilenceWindow(time.Hour),
 	}, func(outcome engine.Outcome) { fixture.outcomes <- outcome }); err != nil {
 		t.Fatalf("startToolRun = %v", err)
 	}
@@ -535,7 +535,7 @@ func TestWorkflowStartGraceFallbackClaimsASpawnedToolProcess(t *testing.T) {
 		label: `phase "work"`, contract: def.PhaseEnvelope(fixture.phase()),
 		binding: `command "hang"`, argv: []string{"sleep", "120"},
 		envelopePath: filepath.Join(t.TempDir(), "late-envelope.json"),
-		watchdog:     time.Hour,
+		watchdog:     toolSilenceWindow(time.Hour),
 	}, func(outcome engine.Outcome) { fixture.outcomes <- outcome })
 	if err == nil || !strings.Contains(err.Error(), "reported dead") {
 		t.Fatalf("tool start after a reported death = %v, want a refusal naming it", err)

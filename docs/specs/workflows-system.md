@@ -1561,7 +1561,12 @@ never leave a grandchild running or a sub-worktree stranded.
   legitimately run minutes to hours; a duration cap is either uselessly loose
   or kills good work. It watches the stream the phase already emits; no
   heartbeat protocol. (A phase *waiting on a resource* is not "stalled": that
-  wait is bounded by the holder's guaranteed teardown release, §6.)
+  wait is bounded by the holder's guaranteed teardown release, §6.) A
+  `driver: tool` command (a tool phase, a `command:` fan-out unit or a tool
+  join) is watched on its stdout and stderr. T is the phase's `watchdog`, else
+  the profile's `reliability.watchdog`, else a default by driver: 15m for an
+  agent turn, which streams throughout, and 60m for a tool command, since a
+  build or test run can print nothing until a package finishes.
 
 - **Cancel (the kill button).** A human stops a running item: kill the
   subprocess(es) → teardown → terminal **`cancelled`** (distinct from

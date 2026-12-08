@@ -264,7 +264,7 @@ checkout, not forty.
 | `max_fan_out_width` | project profile | **32.** Absolute ceiling on units per fan-out attempt. Refuses, never truncates (D29). Per project, never per workflow. |
 | `reliability.per_item_budget` | project profile | **None.** Exactly one of `tokens`, `usd`, `wall_clock`. Budgets are enforced against the **root** across the whole tree (§12), so one ceiling bounds the entire campaign. An unattended campaign is exactly the case that wants one. |
 | `capacities.provider:codex` / `provider:claude` | project profile | 2. How many agent turns run at once, across every wave and lane. Throttles; does not refuse. |
-| `reliability.watchdog` | project profile | Inactivity kill for a silent phase; parks `stalled`. |
+| `reliability.watchdog` | project profile | Inactivity kill for a silent phase; parks `stalled`. Unset, 15m for an agent turn and 60m for a tool command. A phase's own `watchdog` overrides it, which is the knob for a verification command quieter than that. Setting it here applies to both drivers. |
 
 `max_fan_out_width` and the capacity bound are different statements and
 both stand: inside the ceiling but over capacity is pacing, over the

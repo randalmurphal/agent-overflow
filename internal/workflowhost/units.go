@@ -330,7 +330,7 @@ func (r *Runner) startToolUnit(
 	}
 	// A unit has no watchdog field of its own: the phase's inactivity window
 	// bounds every piece of work the attempt runs.
-	watchdog, _, err := workflowReliability(projectProfile, request.Phase)
+	watchdog, err := toolSilenceFor(projectProfile, request.Phase)
 	if err != nil {
 		return err
 	}
