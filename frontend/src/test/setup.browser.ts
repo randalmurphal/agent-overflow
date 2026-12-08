@@ -30,7 +30,7 @@ import { installWaitForBackoff } from './waitForBackoff';
 const file = (globalThis as { __vitest_worker__?: { filepath?: string } }).__vitest_worker__?.filepath;
 if (file === undefined) throw new Error('setup.browser.ts: Vitest named no test file for this setup');
 // Named from src/, as the unit runner names a file.
-browserFiles.open(file.slice(file.lastIndexOf('/src/') + 1));
+await browserFiles.open(file.slice(file.lastIndexOf('/src/') + 1));
 // Registered first, so it runs after every other afterAll of the file.
 afterAll(async () => {
   const errors = await browserFiles.retire();

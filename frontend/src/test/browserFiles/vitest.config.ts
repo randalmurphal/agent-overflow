@@ -6,7 +6,11 @@ import { defineConfig } from 'vitest/config';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { browserProject } from '../../../vitest.config.ts';
 
-const ORDER = ['leavesPage.fixture.ts', 'afterLeavesPage.fixture.ts'];
+const ORDER = [
+  'leavesPage.fixture.ts', 'afterLeavesPage.fixture.ts',
+  'skipsAll.fixture.ts', 'afterSkipsAll.fixture.ts',
+  'failsLoading.fixture.ts', 'afterFailsLoading.fixture.ts',
+];
 
 const position = (spec: TestSpecification): number => {
   const index = ORDER.findIndex((name) => spec.moduleId.endsWith(`/${name}`));

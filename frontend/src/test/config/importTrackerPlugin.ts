@@ -3,9 +3,11 @@
 // file started (src/test/sharedWorker.ts). The call returns the import's
 // own promise, so a caller sees the same promise, value and rejection.
 //
-// `unit` only: `unit-isolated` gives each file a fresh VM context and the
-// browser project a fresh page, so an import a file leaves in flight lands
-// in that file's own module graph and window.
+// `unit` only. `unit-isolated` and `browser-isolated` give each file a
+// fresh context, so an import a file leaves in flight lands in that file's
+// own module graph and window. The `browser` page runs many files and its
+// retirement does not wait for their imports (src/test/browserFiles.ts):
+// a browser test awaits what it starts.
 import { relative, sep } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
 import { TRACK_IMPORT_KEY } from './sharedWorkerKeys.ts';

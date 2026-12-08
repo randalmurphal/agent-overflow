@@ -1,7 +1,8 @@
 // Leaves an element in the body whose removal adds a window listener and
 // starts an import. The document reset removes it while the file retires,
-// so both are this file's.
-import { it } from 'vitest';
+// so both are this file's. It also leaves a cookie and storage after its
+// tests' resets ran.
+import { afterAll, it } from 'vitest';
 import { maskSpriteRef } from '../../lib/utils/maskSprite';
 import { fixtureState, listen } from './fixtureState';
 
@@ -20,4 +21,10 @@ it('leaves an element that adds a listener and starts an import when it is remov
   document.body.replaceChildren();
   maskSpriteRef('shared-worker-fixture-2', 24, 24, 'fill="black"', '<rect width="12" height="12"/>');
   document.body.append(document.createElement('ao-fixture-leaver'));
+});
+
+afterAll(() => {
+  document.cookie = 'aoLeft=1; path=/';
+  localStorage.setItem('ao-left', '1');
+  sessionStorage.setItem('ao-left', '1');
 });

@@ -12,22 +12,25 @@
 //     returns the focus to it; <html> and <body> get back the attributes
 //     they had when the page started; <head> drops the nodes the file added
 //     other than the stylesheets Vite injects for the modules it loaded;
-//     selection, scroll and cookies are cleared; and the viewport returns
-//     to the page's starting size before the globals are compared;
+//     selection, scroll, cookies and storage are cleared; and the viewport
+//     returns to the page's starting size before the globals are compared;
 //   - a file that leaves a global or a DOM prototype member replaced fails.
-// A file that failed while loading never reaches its afterAll; the next
-// file's open releases what it left.
+// A file that failed while loading, or none of whose tests ran, never
+// reaches its afterAll: the next file's open retires it, and the next file
+// fails with what it did wrong. The page's last such file is never
+// retired; no test is left for what it leaves to reach.
 import { cleanup } from '@testing-library/svelte';
-import { vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './config/sharedWorkerKeys';
 import { resetRegistry } from './resetRegistry';
 import { sharedGlobalChanges, snapshotSharedGlobals, type SharedGlobalsSnapshot } from './sharedGlobals';
-import { WorkerBody, WorkerFiles, retireFile, type OpenFile } from './sharedWorker';
+import { WorkerBody, clearSiteData, restoreVitest, retireFile, trackedWorkerFiles, type OpenFile, type WorkerFiles } from './sharedWorker';
 
 type Attributes = ReadonlyArray<readonly [string, string]>;
 
-type Open = { readonly file: OpenFile; readonly globals: SharedGlobalsSnapshot; readonly head: ReadonlySet<Node> };
+// The open file, with what to fail it with before its own errors: what was
+// installed while no file was open, and what the file before it, which
+// never reached its afterAll, did wrong.
+type Open = { readonly file: OpenFile; readonly inherited: Error[]; readonly globals: SharedGlobalsSnapshot; readonly head: ReadonlySet<Node> };
 
 const attributesOf = (element: Element): Attributes => element.getAttributeNames().map((name) => [name, element.getAttribute(name) ?? '']);
 
@@ -45,6 +48,7 @@ class BrowserFiles {
   // Bound: Chromium's timer functions refuse any receiver but the window.
   private readonly realSetTimeout = globalThis.setTimeout.bind(globalThis);
   private current: Open | null = null;
+  private opened = false;
   // What the page started with, before its first file ran.
   private readonly html = attributesOf(document.documentElement);
   private readonly bodyAttributes = attributesOf(document.body);
@@ -52,7 +56,7 @@ class BrowserFiles {
   private readonly viewport = { width: window.innerWidth, height: window.innerHeight };
 
   constructor() {
-    const files = new WorkerFiles({
+    this.files = trackedWorkerFiles({
       setTimeout: this.realSetTimeout,
       clearTimeout: globalThis.clearTimeout.bind(globalThis),
       setInterval: globalThis.setInterval.bind(globalThis),
@@ -60,26 +64,24 @@ class BrowserFiles {
       requestAnimationFrame: globalThis.requestAnimationFrame.bind(globalThis),
       cancelAnimationFrame: globalThis.cancelAnimationFrame.bind(globalThis),
     });
-    files.trackListeners(window);
-    files.trackListeners(document);
-    const matchMedia = window.matchMedia;
-    window.matchMedia = function (this: Window, query: string): MediaQueryList {
-      const list = matchMedia.call(this, query);
-      files.trackListeners(list);
-      return list;
-    };
-    files.trackTimers(globalThis);
-    const worker = globalThis as { [key: symbol]: unknown };
-    worker[Symbol.for(MODULE_LOAD_KEY)] = (loading: boolean) => files.moduleLoading(loading);
-    worker[Symbol.for(WORKER_TIMEOUT_KEY)] = this.realSetTimeout;
-    this.files = files;
   }
 
-  /** Opens `name`; a file still open failed while loading and is released. */
-  open(name: string): void {
-    if (this.current !== null) this.files.close(this.current.file);
-    const { file } = this.files.open(name);
-    this.current = { file, globals: snapshotSharedGlobals(), head: new Set(document.head.childNodes) };
+  /** Opens `name`. A file still open never reached its afterAll: it retires
+   * first, and what it did wrong fails `name`. */
+  async open(name: string): Promise<void> {
+    const before = this.current?.file.name;
+    const unretired = before === undefined ? [] : await this.retire();
+    const { file, leftovers } = this.files.open(name);
+    // Before the page's first file opens, the setup file's imports load the
+    // app's stylesheet and fonts: what that installs is the page's.
+    const inherited = leftovers === null || !this.opened ? [] : [leftovers];
+    this.opened = true;
+    if (unretired.length > 0) {
+      inherited.push(new Error(
+        `${before}, which ran before ${name} in its page, never reached its afterAll (it failed while loading, or none of its tests ran), and retiring it found:\n${unretired.map((error) => error.message).join('\n')}`,
+      ));
+    }
+    this.current = { file, inherited, globals: snapshotSharedGlobals(), head: new Set(document.head.childNodes) };
   }
 
   /** Retires the open file and returns what it did wrong. */
@@ -87,15 +89,9 @@ class BrowserFiles {
     const open = this.current;
     if (open === null) return [new Error('browserFiles.ts: no file is open to retire')];
     this.current = null;
-    return retireFile(open.file, this.files, {
+    const errors = await retireFile(open.file, this.files, {
       takeUnansweredBindings: () => resetRegistry.takeUnansweredBindings(),
-      restoreVitest: () => {
-        vi.unstubAllGlobals();
-        vi.unstubAllEnvs();
-        vi.restoreAllMocks();
-        vi.clearAllMocks();
-        vi.useRealTimers();
-      },
+      restoreVitest,
       resetDocument: () => this.resetDocument(open.head),
       globalChanges: () => sharedGlobalChanges(open.globals),
       importBoundMs: 0,
@@ -104,6 +100,7 @@ class BrowserFiles {
         signal.addEventListener('abort', () => clearTimeout(handle));
       }),
     });
+    return [...open.inherited, ...errors];
   }
 
   private async resetDocument(head: ReadonlySet<Node>): Promise<void> {
@@ -115,10 +112,7 @@ class BrowserFiles {
     }
     restoreAttributes(document.documentElement, this.html);
     restoreAttributes(document.body, this.bodyAttributes);
-    for (const cookie of document.cookie.split(';')) {
-      const name = cookie.split('=')[0]?.trim();
-      if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-    }
+    clearSiteData();
     window.scrollTo(0, 0);
     const { width, height } = this.viewport;
     if (window.innerWidth !== width || window.innerHeight !== height) await page.viewport(width, height);

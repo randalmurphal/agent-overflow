@@ -7,9 +7,12 @@
 // in order: a file that leaves the document, the viewport, a listener, a
 // timer, a frame loop and a DOM prototype member changed, then a file that
 // checks the page is clean and kept its modules, fonts and stylesheet. The
-// first must fail for the member alone and the second must pass. It cannot
-// live in the suite: the first file fails on purpose, and the order of the
-// suite's files is not fixed.
+// first must fail for the member alone and the second must pass. Then a
+// file none of whose tests run and a file that fails while loading, each
+// leaving the page changed as it loads, never reach their afterAll: the
+// file after each must find the page clean and fail for the member the one
+// before it left. It cannot live in the suite: files fail on purpose, and
+// the order of the suite's files is not fixed.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,6 +56,24 @@ function problems(result, files) {
     failures.push(`leavesPage.fixture.ts did not fail for the member it left alone: ${leaves?.message ?? 'no message'}`);
   }
   if (after?.status !== 'passed' || !passed(after)) failures.push(`afterLeavesPage.fixture.ts ended ${after?.status ?? 'unreported'}, not passed`);
+  // A file that never reaches its afterAll is retired by the next file's
+  // open, which cleans the page and fails for what it left.
+  const skipped = file('skipsAll.fixture.ts');
+  if (!(skipped?.assertionResults.length > 0 && skipped.assertionResults.every((test) => test.status === 'skipped'))) {
+    failures.push(`skipsAll.fixture.ts ran a test or went unreported: ${skipped?.status ?? 'unreported'}`);
+  }
+  if (file('failsLoading.fixture.ts')?.status !== 'failed') failures.push('failsLoading.fixture.ts did not fail while loading');
+  for (const [before, name, member] of [
+    ['skipsAll.fixture.ts', 'afterSkipsAll.fixture.ts', 'aoSkippedLeftover'],
+    ['failsLoading.fixture.ts', 'afterFailsLoading.fixture.ts', 'aoFailedLeftover'],
+  ]) {
+    const successor = file(name);
+    if (!passed(successor)) failures.push(`${name} did not find the page clean after ${before}`);
+    const message = successor?.message ?? '';
+    if (successor?.status !== 'failed' || !message.includes(`${before}, which ran before`) || !message.endsWith(`HTMLElement.prototype.${member} was added`)) {
+      failures.push(`${name} did not fail for what ${before} left: ${message || 'no message'}`);
+    }
+  }
   return failures;
 }
 

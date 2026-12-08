@@ -1,4 +1,6 @@
+import { vi } from 'vitest';
 import { errString } from '../lib/utils/errors';
+import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './config/sharedWorkerKeys';
 // The file lifecycle of the `unit` project, whose workers run many files in
 // one process against one happy-dom window (vitest.config.ts). The
 // worker's one lifecycle (sharedWorkerRunner.ts) opens a file as the
@@ -13,7 +15,7 @@ import { errString } from '../lib/utils/errors';
 //     code evaluates later (the bound below fails the file otherwise), and
 //     one that rejects while the file retires fails the file;
 //   - Vitest's stubs, mocks and fake timers are restored, and the document
-//     body (but its mask sprites), focus, selection, URL and cookies are reset; the imports that
+//     body (but its mask sprites), focus, selection, URL, cookies and storage are reset; the imports that
 //     teardown starts settle too, until a pass starts none;
 //   - the listeners its code added to `window`, `document` or a media
 //     query list, and the timers it left pending, are released;
@@ -64,6 +66,52 @@ export class WorkerBody {
   private noteRemoved(records: MutationRecord[]): void {
     for (const record of records) for (const node of record.removedNodes) if (isMaskSprite(node)) this.removedSprites.add(node);
   }
+}
+
+/**
+ * The worker's or page's files over the `real` timers, built before any app
+ * module loads: they track what code adds to `window`, `document` and a
+ * media query list (happy-dom keeps a window resize listener for each
+ * MediaQueryList change listener, out of reach of the window's), and the
+ * timers it sets. A module's top level says when it loads, and Svelte's
+ * event-slot timer takes the real setTimeout (config/testResetsPlugin.ts).
+ */
+export function trackedWorkerFiles(real: RealTimers): WorkerFiles {
+  const files = new WorkerFiles(real);
+  files.trackListeners(window);
+  files.trackListeners(document);
+  const matchMedia = window.matchMedia;
+  window.matchMedia = function (this: Window, query: string): MediaQueryList {
+    const list = matchMedia.call(this, query);
+    files.trackListeners(list);
+    return list;
+  };
+  files.trackTimers(globalThis);
+  const worker = globalThis as { [key: symbol]: unknown };
+  worker[Symbol.for(MODULE_LOAD_KEY)] = (loading: boolean) => files.moduleLoading(loading);
+  worker[Symbol.for(WORKER_TIMEOUT_KEY)] = real.setTimeout;
+  return files;
+}
+
+/** Restores Vitest's own per-file state: stubs, mocks and fake timers.
+ * Vitest holds every mock that recorded a call, with its arguments, until
+ * it is cleared. */
+export function restoreVitest(): void {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+}
+
+/** Clears the cookies and storage a file left. */
+export function clearSiteData(): void {
+  for (const cookie of document.cookie.split(';')) {
+    const name = cookie.split('=')[0]?.trim();
+    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  }
+  localStorage.clear();
+  sessionStorage.clear();
 }
 
 /** What retiring a file needs besides the file; the runner passes the

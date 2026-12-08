@@ -28,12 +28,12 @@
 // file; one it installs later is the next file's.
 import { posix } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { TestRunner, vi, type RunnerTestFile, type RunnerTestSuite, type VitestTestRunner } from 'vitest';
-import { MODULE_LOAD_KEY, SHARED_WORKER_KEY, TRACK_IMPORT_KEY, WORKER_TIMEOUT_KEY } from './config/sharedWorkerKeys';
+import { TestRunner, type RunnerTestFile, type RunnerTestSuite, type VitestTestRunner } from 'vitest';
+import { SHARED_WORKER_KEY, TRACK_IMPORT_KEY } from './config/sharedWorkerKeys';
 import { RESET_REGISTRY_KEY } from './config/testResets';
 import type { ResetRegistry } from './resetRegistry';
 import { sharedGlobalChanges, snapshotSharedGlobals, type SharedGlobalsSnapshot } from './sharedGlobals';
-import { WorkerBody, WorkerFiles, retireFile, type OpenFile } from './sharedWorker';
+import { WorkerBody, clearSiteData, restoreVitest, retireFile, trackedWorkerFiles, type OpenFile, type WorkerFiles } from './sharedWorker';
 
 // How long a file's dynamic imports may take to settle after its last
 // hook. A test that awaits what it starts never waits here.
@@ -51,8 +51,8 @@ type ModuleGraph = {
 type HappyDOM = { abort(): Promise<void>; setURL(url: string): void };
 
 // A fresh window has an unfocused body, empty but for the mask sprites,
-// with no selection, no attributes on <html> or <body>, no cookies and the
-// configured URL.
+// with no selection, no attributes on <html> or <body>, no cookies or
+// storage, and the configured URL.
 // <head> keeps the styles Svelte injects once per component module.
 async function resetDocument(body: WorkerBody, href: string | null): Promise<void> {
   await (window as unknown as { happyDOM: HappyDOM }).happyDOM.abort();
@@ -62,10 +62,7 @@ async function resetDocument(body: WorkerBody, href: string | null): Promise<voi
   for (const element of [document.documentElement, document.body]) {
     for (const name of element.getAttributeNames()) element.removeAttribute(name);
   }
-  for (const cookie of document.cookie.split(';')) {
-    const name = cookie.split('=')[0]?.trim();
-    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-  }
+  clearSiteData();
   if (href !== null && location.href !== href) (window as unknown as { happyDOM: HappyDOM }).happyDOM.setURL(href);
 }
 
@@ -95,21 +92,8 @@ class WorkerLifecycle {
       setImmediate: globalThis.setImmediate,
       clearImmediate: globalThis.clearImmediate,
     };
-    const files = new WorkerFiles(real);
-    files.trackListeners(window);
-    files.trackListeners(document);
-    // happy-dom keeps a window resize listener for each MediaQueryList
-    // change listener, out of reach of the window wrapper above.
-    const matchMedia = window.matchMedia;
-    window.matchMedia = function (this: Window, query: string): MediaQueryList {
-      const list = matchMedia.call(this, query);
-      files.trackListeners(list);
-      return list;
-    };
-    files.trackTimers(globalThis);
+    const files = trackedWorkerFiles(real);
     (globalThis as { [key: symbol]: unknown })[Symbol.for(TRACK_IMPORT_KEY)] = <T>(promise: Promise<T>, label: string) => files.track(promise, label);
-    (globalThis as { [key: symbol]: unknown })[Symbol.for(MODULE_LOAD_KEY)] = (loading: boolean) => files.moduleLoading(loading);
-    (globalThis as { [key: symbol]: unknown })[Symbol.for(WORKER_TIMEOUT_KEY)] = real.setTimeout;
     this.files = files;
   }
 
@@ -145,15 +129,7 @@ class WorkerLifecycle {
     const { start } = open;
     const errors = await retireFile(open.file, this.files, {
       takeUnansweredBindings: () => registry()?.takeUnansweredBindings() ?? [],
-      restoreVitest: () => {
-        vi.unstubAllGlobals();
-        vi.unstubAllEnvs();
-        vi.restoreAllMocks();
-        // Vitest holds every mock that recorded a call, with its
-        // arguments, until it is cleared.
-        vi.clearAllMocks();
-        vi.useRealTimers();
-      },
+      restoreVitest,
       resetDocument: () => resetDocument(this.body, start?.href ?? null),
       globalChanges: () => (start === null ? [] : sharedGlobalChanges(start.globals)),
       importBoundMs: IMPORT_BOUND_MS,
