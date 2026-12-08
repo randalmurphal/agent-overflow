@@ -37,14 +37,14 @@ func providerSessionMatchesAccount(sess session, selection providerAccountSelect
 // ensureProviderAccountReadyForSendLocked applies a provider account switch
 // at the last safe moment before a new user turn. The caller holds the
 // thread-action lock. Auto-switch decides after an outside login is
-// reconciled, so a selection made outside the app counts as pinned. A
-// canonical login reconciliation could not attribute refuses the send
-// before anything is dispatched.
-func (a *App) ensureProviderAccountReadyForSendLocked(thread store.Thread) error {
+// reconciled, so it evaluates the reconciled selection. A canonical login
+// reconciliation could not attribute refuses the send before anything is
+// dispatched.
+func (a *App) ensureProviderAccountReadyForSendLocked(thread store.Thread, extraModels ...string) error {
 	if err := a.reconcileProviderAccountBeforeSend(thread.Provider); err != nil {
 		return fmt.Errorf("check %s account before send: %w", thread.Provider, err)
 	}
-	a.accountSwitchBeforeSend(thread.ID, thread.Provider, a.threadRunningModel(thread))
+	a.accountSwitchBeforeSend(thread.ID, thread.Provider, a.threadRunningModel(thread), extraModels...)
 	selection := a.captureProviderAccountSelection(thread.Provider)
 	return a.ensureProviderAccountSelectionReadyForSendLocked(thread, selection)
 }
@@ -156,9 +156,9 @@ func (a *App) applyProviderAccountSelectionToSessions(
 // caller must invoke the returned unlock immediately after the provider write.
 // Account switches take the write side of the same mutex, so a turn can be
 // unambiguously ordered before or after a settings-side switch.
-func (a *App) lockProviderAccountForSendLocked(thread store.Thread) (session, func(), error) {
+func (a *App) lockProviderAccountForSendLocked(thread store.Thread, extraModels ...string) (session, func(), error) {
 	for {
-		if err := a.ensureProviderAccountReadyForSendLocked(thread); err != nil {
+		if err := a.ensureProviderAccountReadyForSendLocked(thread, extraModels...); err != nil {
 			return session{}, nil, err
 		}
 

@@ -179,3 +179,36 @@ func containsJSONField(raw, key, want string) bool {
 	got, _ := input[key].(string)
 	return got == want
 }
+
+func TestLiveCodexRunningAgentModels(t *testing.T) {
+	router, st, _ := newTestRouter(t)
+	createCodexBackgroundTestThread(t, st, "t1")
+	seedOpenTurn(t, router, st, "t1", 0)
+	if _, err := st.UpsertItem(store.Item{
+		ID: "spawn-1", ThreadID: "t1", TurnIndex: 0, ItemIndex: 1,
+		Kind: "tool_call", Role: "assistant", Status: "completed",
+		IsBackground: true, ToolName: "collab_agent", Summary: "Spawned",
+		Meta: `{"live_background_active":true,"input":{"tool":"spawn_agent","receiverThreadIds":["child-1"],"model":"gpt-5.3-codex-spark"}}`,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	resumeChild(t, router, "t1", "spawn-1", "child-1")
+	if !router.HasLiveCodexRunningAgent("t1") {
+		t.Fatal("HasLiveCodexRunningAgent = false while running")
+	}
+	if active, got := router.LiveCodexRunningAgents("t1"); !active || len(got) != 1 || got[0] != "gpt-5.3-codex-spark" {
+		t.Fatalf("LiveCodexRunningAgents while running = (%v, %v), want (true, [gpt-5.3-codex-spark])", active, got)
+	}
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventSubagentStatus, ThreadID: "t1", ItemID: "spawn-1",
+		Meta: json.RawMessage(`{"status":"completed","agent_path":"child-1"}`), Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if router.HasLiveCodexRunningAgent("t1") {
+		t.Fatal("HasLiveCodexRunningAgent = true after completion")
+	}
+	if active, got := router.LiveCodexRunningAgents("t1"); active || len(got) != 0 {
+		t.Fatalf("LiveCodexRunningAgents after completion = (%v, %v), want (false, empty)", active, got)
+	}
+}

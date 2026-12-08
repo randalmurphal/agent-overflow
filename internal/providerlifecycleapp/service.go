@@ -61,9 +61,9 @@ type AccountDeps struct {
 type SessionDeps struct {
 	Account        func(threadID string) (RuntimeAccount, bool)
 	RecordActivity func(threadID, sessionToken string, kind provider.EventKind, content string, now time.Time)
-	// TurnInFlight reports whether a thread of the usage family providerName
-	// has a turn in flight now.
-	TurnInFlight func(providerName string) bool
+	// ActiveWork reports whether a live session of the usage family
+	// providerName has an open turn or running background agent work now.
+	ActiveWork func(providerName string) bool
 }
 
 // ClaudeDeps preserves Claude's HTTP usage path as a provider-specific port.

@@ -7,11 +7,19 @@ import (
 	"agent-overflow/internal/provider"
 )
 
+// Thresholds are the usage percents at which an account is past threshold:
+// Session for short windows (such as 5-hour limits) and Weekly for daily or
+// longer windows.
+type Thresholds struct {
+	Session int
+	Weekly  int
+}
+
 // Config is the user-tier auto-switch settings.
 type Config struct {
-	Strategy         string // StrategySoonestReset or StrategyAccountOrder
-	ThresholdPercent int
-	AutoContinue     bool
+	Strategy     string // StrategySoonestReset or StrategyAccountOrder
+	Thresholds   Thresholds
+	AutoContinue bool
 	// Revision is the settings revision taken before the values were read,
 	// so every later write carries a higher one (RevokeWaitsBefore).
 	Revision uint64
@@ -28,15 +36,15 @@ type Account struct {
 // Pool is a provider's account listing.
 type Pool struct {
 	SelectedID string
-	// Pinned is true when a person or an outside login made the selection.
-	Pinned   bool
-	Accounts []Account // card order
+	Accounts   []Account // card order
 }
 
-// ThreadModel is a thread with a turn in flight and its model.
+// ThreadModel is a live thread with active work and the models currently
+// running in it (the thread's own model while its turn is open, plus any
+// active subagent models).
 type ThreadModel struct {
 	ThreadID string
-	Model    string
+	Models   []string
 }
 
 // Report is the payload of event provider:account_auto_switch: one per
@@ -56,7 +64,7 @@ type Report struct {
 }
 
 // Deps are the capabilities the coordinator acts through. Provider names are
-// the usage family, `claude` or `codex`. Every field is required.
+// the usage family: `claude`, `codex` or `agy`. Every field is required.
 type Deps struct {
 	Now func() time.Time
 	// Settings returns the current settings. Cheap, no I/O.
@@ -73,7 +81,8 @@ type Deps struct {
 	// RequestReading asks for a reading of the selected account soon and
 	// returns at once.
 	RequestReading func(provider string)
-	// InFlight lists the provider's threads with a turn in flight.
+	// InFlight lists the provider's live threads with active work and the
+	// models currently running in them. May read SQLite; makes no network call.
 	InFlight func(provider string) []ThreadModel
 	// Switch selects the account as an automatic selection and requests a
 	// reading of it. needsLogin is true when the account needs a sign-in; it
@@ -85,10 +94,12 @@ type Deps struct {
 	// ok is false for a thread that cannot receive one: workflow-owned,
 	// hidden, archived or deleted. Cheap, and callable under the thread lock.
 	ContinueModel func(threadID string) (model string, ok bool)
-	// Continue queues ContinueMessage to the thread. It calls admit under the
-	// thread lock and returns nil without queuing when admit returns false.
-	// It may dispatch the message, and so call BeforeSend, before returning.
-	Continue func(ctx context.Context, threadID string, admit func() bool) error
+	// Continue queues ContinueMessage to the thread, carrying extraModels
+	// (refused subagent models) on the queued message so BeforeSend includes
+	// them when the message is dispatched. It calls admit under the thread
+	// lock and returns nil without queuing when admit returns false. It may
+	// dispatch the message, and so call BeforeSend, before returning.
+	Continue func(ctx context.Context, threadID string, extraModels []string, admit func() bool) error
 	// Report publishes a switch or failed switch. It may run on the send
 	// path under a thread's action lock, so it must not take one.
 	Report func(Report)

@@ -712,6 +712,63 @@ func TestTranscriptMirrorAgentErrorIsNeverFatal(t *testing.T) {
 	}
 }
 
+func TestTranscriptMirrorRateLimitCarriesSubagentFailureMeta(t *testing.T) {
+	parser := NewParser()
+	parse := func(line string) []provider.ProviderEvent {
+		t.Helper()
+		events, err := parser.ParseLine(testThread, []byte(line))
+		if err != nil {
+			t.Fatalf("ParseLine: %v\n%s", err, line)
+		}
+		return events
+	}
+
+	parse(`{"type":"assistant","message":{"id":"m-parent","role":"assistant","model":"claude-opus-4-1","content":[{"type":"tool_use","id":"toolu-agent","name":"Agent","input":{"description":"review","subagent_type":"Explore","model":"claude-fable-5-2","prompt":"inspect"}}]}}`)
+	parse(`{"type":"system","subtype":"task_started","task_id":"agent-bg","task_type":"local_agent","tool_use_id":"toolu-agent"}`)
+	parse(`{"type":"system","subtype":"task_updated","task_id":"agent-bg","patch":{"is_backgrounded":true}}`)
+
+	events := parse(`{"type":"transcript_mirror","filePath":"/tmp/agent-agent-bg.jsonl","entries":[{"type":"assistant","uuid":"a-err","agentId":"agent-bg","isSidechain":true,"isApiErrorMessage":true,"timestamp":"2026-08-24T12:00:01Z","message":{"id":"msg-err","role":"assistant","model":"<synthetic>","error":"rate_limit","content":[{"type":"text","text":"You've hit your limit"}]}}]}`)
+	var errEvt *provider.ProviderEvent
+	for i := range events {
+		if events[i].Kind == provider.EventError {
+			errEvt = &events[i]
+			break
+		}
+	}
+	if errEvt == nil {
+		t.Fatalf("mirrored rate_limit emitted no EventError: %+v", events)
+	}
+	if errEvt.ParentToolUseID != "toolu-agent" {
+		t.Fatalf("ParentToolUseID = %q, want toolu-agent", errEvt.ParentToolUseID)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(errEvt.Meta, &meta); err != nil {
+		t.Fatalf("decode meta %s: %v", errEvt.Meta, err)
+	}
+	if meta["fatal"] != false {
+		t.Fatalf("meta.fatal = %v, want false", meta["fatal"])
+	}
+	if errEvt.Failure == nil {
+		t.Fatalf("expected FailureMeta on mirrored rate_limit EventError")
+	}
+	if errEvt.Failure.Reason != provider.FailureReasonUsageLimit ||
+		errEvt.Failure.Class != provider.FailureTransient ||
+		errEvt.Failure.Boundary != provider.FailureBoundaryTurn ||
+		errEvt.Failure.Scope != provider.FailureScopeEventTurn ||
+		errEvt.Failure.Code != "rate_limit" ||
+		errEvt.Failure.Model != "claude-fable-5-2" {
+		t.Fatalf("Failure = %+v, want usage_limit transient turn event-scope model=claude-fable-5-2", errEvt.Failure)
+	}
+
+	// Non-rate-limit mirrored errors do not synthesize usage-limit FailureMeta.
+	other := parse(`{"type":"transcript_mirror","filePath":"/tmp/agent-agent-bg.jsonl","entries":[{"type":"assistant","uuid":"a-err-2","agentId":"agent-bg","isSidechain":true,"isApiErrorMessage":true,"timestamp":"2026-08-24T12:00:02Z","message":{"id":"msg-err-2","role":"assistant","model":"<synthetic>","error":"server_error","content":[{"type":"text","text":"API Error: 500"}]}}]}`)
+	for _, ev := range other {
+		if ev.Kind == provider.EventError && ev.Failure != nil {
+			t.Fatalf("non-rate_limit mirrored error unexpectedly set Failure = %+v", ev.Failure)
+		}
+	}
+}
+
 // An ordinary async agent streams on stdout, so its mirror batches are
 // dropped — except compaction rows, which stdout never carries. The tap
 // forwards exactly those, scoped to the launch, paired with their summary,

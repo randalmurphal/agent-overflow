@@ -152,7 +152,7 @@ func (p *Parser) parseAssistant(threadID string, raw map[string]json.RawMessage,
 	// without clobbering its summary or tool_name. Dedupe per parent;
 	// the model never changes mid-subagent.
 	model := strings.TrimSpace(msg.Model)
-	if parentToolUseID != "" && model != "" && !p.hasStampedSubagentModel(parentToolUseID) {
+	if parentToolUseID != "" && model != "" && !isSyntheticCLIModel(model) && !p.hasStampedSubagentModel(parentToolUseID) {
 		modelMeta, _ := json.Marshal(p.subagentModelReport(raw, parentToolUseID, model))
 		events = append(events, provider.ProviderEvent{
 			Kind:      provider.EventToolStart,
@@ -243,12 +243,19 @@ func (p *Parser) parseAssistant(threadID string, raw map[string]json.RawMessage,
 			"fatal":                true,
 			"expect_turn_complete": true,
 		})
+		failure := claudeAssistantFailure(errorEnum, parentToolUseID != "")
+		if parentToolUseID != "" {
+			failure.Model = p.subagentModel(parentToolUseID)
+			if failure.Model == "" && model != "" && !isSyntheticCLIModel(model) {
+				failure.Model = model
+			}
+		}
 		events = append(events, provider.ProviderEvent{
 			Kind:            provider.EventError,
 			ThreadID:        threadID,
 			Content:         assistantErrorSummary(msg, errorEnum),
 			Meta:            errMeta,
-			Failure:         claudeAssistantFailure(errorEnum, parentToolUseID != ""),
+			Failure:         failure,
 			ParentToolUseID: parentToolUseID,
 			Timestamp:       now,
 		})

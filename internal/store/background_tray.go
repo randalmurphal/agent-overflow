@@ -377,7 +377,7 @@ var backgroundTrayRowsSQL = `WITH RECURSIVE asked(id) AS (
 // a row of the tray.
 var trayProjectionSQL = `tray(id, thread_id, root, stop) AS MATERIALIZED (
 		    SELECT items.id, items.thread_id,
-		           COALESCE(NULLIF(trim(json_extract(items.meta, '$.transcript_root_id')), ''), items.id),
+		           ` + agentTranscriptRootSQL("items.") + `,
 		           CASE WHEN items.kind = 'tool_call' AND items.is_background = 1 AND items.completion_of = ''
 		                THEN (` + newestStopIDSQL("items.thread_id", "items.id") + `)
 		                END

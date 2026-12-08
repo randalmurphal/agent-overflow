@@ -14,6 +14,9 @@ func TestAccountAutoSwitchDefaults(t *testing.T) {
 	if got.AccountAutoSwitchThreshold != DefaultAccountAutoSwitchThreshold {
 		t.Fatalf("AccountAutoSwitchThreshold = %d, want %d", got.AccountAutoSwitchThreshold, DefaultAccountAutoSwitchThreshold)
 	}
+	if got.AccountAutoSwitchWeeklyThreshold != DefaultAccountAutoSwitchWeeklyThreshold {
+		t.Fatalf("AccountAutoSwitchWeeklyThreshold = %d, want %d", got.AccountAutoSwitchWeeklyThreshold, DefaultAccountAutoSwitchWeeklyThreshold)
+	}
 	if got.AccountAutoContinue {
 		t.Fatal("AccountAutoContinue default = true, want false")
 	}
@@ -40,6 +43,13 @@ func TestAccountAutoSwitchSettingsRoundTrip(t *testing.T) {
 		if got.AccountAutoSwitchThreshold != threshold {
 			t.Fatalf("AccountAutoSwitchThreshold = %d, want %d", got.AccountAutoSwitchThreshold, threshold)
 		}
+		got, err = svc.Update(map[string]any{"accountAutoSwitchWeeklyThreshold": threshold})
+		if err != nil {
+			t.Fatalf("accountAutoSwitchWeeklyThreshold=%d: %v", threshold, err)
+		}
+		if got.AccountAutoSwitchWeeklyThreshold != threshold {
+			t.Fatalf("AccountAutoSwitchWeeklyThreshold = %d, want %d", got.AccountAutoSwitchWeeklyThreshold, threshold)
+		}
 	}
 }
 
@@ -50,6 +60,9 @@ func TestAccountAutoSwitchSettingsRejectInvalidWrites(t *testing.T) {
 		if _, err := svc.Update(map[string]any{"accountAutoSwitchThreshold": threshold}); err == nil {
 			t.Fatalf("accountAutoSwitchThreshold=%d: expected error, got nil", threshold)
 		}
+		if _, err := svc.Update(map[string]any{"accountAutoSwitchWeeklyThreshold": threshold}); err == nil {
+			t.Fatalf("accountAutoSwitchWeeklyThreshold=%d: expected error, got nil", threshold)
+		}
 	}
 	for _, strategy := range []string{"", "round-robin"} {
 		if _, err := svc.Update(map[string]any{"accountAutoSwitchStrategy": strategy}); err == nil {
@@ -57,8 +70,10 @@ func TestAccountAutoSwitchSettingsRejectInvalidWrites(t *testing.T) {
 		}
 	}
 	if got := svc.Get(); got.AccountAutoSwitchStrategy != AccountAutoSwitchSoonestReset ||
-		got.AccountAutoSwitchThreshold != DefaultAccountAutoSwitchThreshold {
-		t.Fatalf("rejected writes changed settings: %q %d", got.AccountAutoSwitchStrategy, got.AccountAutoSwitchThreshold)
+		got.AccountAutoSwitchThreshold != DefaultAccountAutoSwitchThreshold ||
+		got.AccountAutoSwitchWeeklyThreshold != DefaultAccountAutoSwitchWeeklyThreshold {
+		t.Fatalf("rejected writes changed settings: %q %d %d",
+			got.AccountAutoSwitchStrategy, got.AccountAutoSwitchThreshold, got.AccountAutoSwitchWeeklyThreshold)
 	}
 }
 
@@ -69,22 +84,29 @@ func TestAccountAutoSwitchSettingsSanitizeOnLoad(t *testing.T) {
 		raw           string
 		wantStrategy  string
 		wantThreshold int
+		wantWeekly    int
 	}{
-		{raw: `{"accountAutoSwitchThreshold": 0}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: MinAccountAutoSwitchThreshold},
-		{raw: `{"accountAutoSwitchThreshold": 49}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: MinAccountAutoSwitchThreshold},
-		{raw: `{"accountAutoSwitchThreshold": 101}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: MaxAccountAutoSwitchThreshold},
-		{raw: `{"accountAutoSwitchThreshold": 70}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: 70},
-		{raw: `{"accountAutoSwitchStrategy": "round-robin"}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: DefaultAccountAutoSwitchThreshold},
-		{raw: `{"accountAutoSwitchStrategy": "account-order"}`, wantStrategy: AccountAutoSwitchAccountOrder, wantThreshold: DefaultAccountAutoSwitchThreshold},
+		{raw: `{"accountAutoSwitchThreshold": 0}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: MinAccountAutoSwitchThreshold, wantWeekly: DefaultAccountAutoSwitchWeeklyThreshold},
+		{raw: `{"accountAutoSwitchThreshold": 49}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: MinAccountAutoSwitchThreshold, wantWeekly: DefaultAccountAutoSwitchWeeklyThreshold},
+		{raw: `{"accountAutoSwitchThreshold": 101}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: MaxAccountAutoSwitchThreshold, wantWeekly: DefaultAccountAutoSwitchWeeklyThreshold},
+		{raw: `{"accountAutoSwitchThreshold": 70}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: 70, wantWeekly: DefaultAccountAutoSwitchWeeklyThreshold},
+		{raw: `{"accountAutoSwitchWeeklyThreshold": 0}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: DefaultAccountAutoSwitchThreshold, wantWeekly: MinAccountAutoSwitchThreshold},
+		{raw: `{"accountAutoSwitchWeeklyThreshold": 101}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: DefaultAccountAutoSwitchThreshold, wantWeekly: MaxAccountAutoSwitchThreshold},
+		{raw: `{"accountAutoSwitchWeeklyThreshold": 98}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: DefaultAccountAutoSwitchThreshold, wantWeekly: 98},
+		{raw: `{"accountAutoSwitchStrategy": "round-robin"}`, wantStrategy: AccountAutoSwitchSoonestReset, wantThreshold: DefaultAccountAutoSwitchThreshold, wantWeekly: DefaultAccountAutoSwitchWeeklyThreshold},
+		{raw: `{"accountAutoSwitchStrategy": "account-order"}`, wantStrategy: AccountAutoSwitchAccountOrder, wantThreshold: DefaultAccountAutoSwitchThreshold, wantWeekly: DefaultAccountAutoSwitchWeeklyThreshold},
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.raw), 0o644); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 		got := NewService(dir).Get()
-		if got.AccountAutoSwitchStrategy != tc.wantStrategy || got.AccountAutoSwitchThreshold != tc.wantThreshold {
-			t.Fatalf("%s: got %q %d, want %q %d", tc.raw,
-				got.AccountAutoSwitchStrategy, got.AccountAutoSwitchThreshold, tc.wantStrategy, tc.wantThreshold)
+		if got.AccountAutoSwitchStrategy != tc.wantStrategy ||
+			got.AccountAutoSwitchThreshold != tc.wantThreshold ||
+			got.AccountAutoSwitchWeeklyThreshold != tc.wantWeekly {
+			t.Fatalf("%s: got %q %d %d, want %q %d %d", tc.raw,
+				got.AccountAutoSwitchStrategy, got.AccountAutoSwitchThreshold, got.AccountAutoSwitchWeeklyThreshold,
+				tc.wantStrategy, tc.wantThreshold, tc.wantWeekly)
 		}
 	}
 }

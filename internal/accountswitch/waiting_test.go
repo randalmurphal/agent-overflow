@@ -468,3 +468,132 @@ func TestWaiterWithoutSelectionDropped(t *testing.T) {
 		t.Fatal("waiter kept without a selected account")
 	}
 }
+
+// When an Opus thread's Fable subagent is refused and no account can serve
+// Fable, auto-continue waits until Fable is servable again (not immediately
+// because Opus is clear) and switches when another account's Fable resets.
+func TestWaitingAfterSubagentRefusalWaitsForRefusedModel(t *testing.T) {
+	f := newFakeApp("claude", "a", "a", "b")
+	f.models["t1"] = opusModel
+	f.setReading("claude", "a", testNow, weekly(40, at(48*time.Hour)), fable(100, at(10*time.Hour)))
+	f.setReading("claude", "b", testNow, weekly(10, at(48*time.Hour)), fable(100, at(time.Hour)))
+	c := New(f.deps())
+
+	c.SubagentRefused("claude", "t1", fableModel, "a")
+	settle(c)
+	if switches, _, _, cont := f.snapshot(); len(switches) != 0 || len(cont) != 0 || !c.isWaiting("t1") {
+		t.Fatalf("before reset: switches=%v cont=%v waiting=%v", switches, cont, c.isWaiting("t1"))
+	}
+
+	// Periodic check before b's Fable resets must stay waiting.
+	f.advance(30 * time.Minute)
+	check(c)
+	if _, _, _, cont := f.snapshot(); len(cont) != 0 || !c.isWaiting("t1") {
+		t.Fatalf("mid-wait: cont=%v waiting=%v", cont, c.isWaiting("t1"))
+	}
+
+	// Once b's Fable resets, checkWaiting includes Fable in demand, switches
+	// to b, and continues t1.
+	f.advance(30*time.Minute + resetGrace)
+	f.setReading("claude", "b", f.now, weekly(10, at(48*time.Hour)), fable(0, f.now.Add(7*24*time.Hour).Unix()))
+	check(c)
+	switches, _, _, cont := f.snapshot()
+	if !equal(switches, []string{"b"}) || !equal(cont, []string{"t1"}) || c.isWaiting("t1") {
+		t.Fatalf("after b reset: switches=%v cont=%v waiting=%v", switches, cont, c.isWaiting("t1"))
+	}
+}
+
+// A Fable subagent refusal followed by its Opus parent's refusal on the same
+// turn must keep Fable as a blocker: Opus recovering first does not continue
+// until Fable is servable too.
+func TestSubsequentParentRefusalPreservesChildBlocker(t *testing.T) {
+	f := newFakeApp("claude", "a", "a")
+	f.models["t1"] = opusModel
+	f.setReading("claude", "a", testNow, session(100, at(time.Hour)), fable(100, at(5*time.Hour)))
+	c := New(f.deps())
+
+	c.SubagentRefused("claude", "t1", fableModel, "a")
+	c.TurnRefused("claude", "t1", opusModel, "a")
+	settle(c)
+
+	// Session (Opus) resets after 1h, but Fable is still at 100% until 5h.
+	f.advance(time.Hour + resetGrace)
+	f.setReading("claude", "a", f.now, session(0, f.now.Add(5*time.Hour).Unix()), fable(100, at(5*time.Hour)))
+	check(c)
+	if _, _, _, cont := f.snapshot(); len(cont) != 0 || !c.isWaiting("t1") {
+		t.Fatalf("continued while Fable still exhausted: cont=%v waiting=%v", cont, c.isWaiting("t1"))
+	}
+
+	// Once Fable also resets, the thread continues.
+	f.advance(4*time.Hour + resetGrace)
+	f.setReading("claude", "a", f.now, session(0, f.now.Add(5*time.Hour).Unix()), fable(0, f.now.Add(7*24*time.Hour).Unix()))
+	check(c)
+	if _, _, _, cont := f.snapshot(); !equal(cont, []string{"t1"}) || c.isWaiting("t1") {
+		t.Fatalf("did not continue once both reset: cont=%v waiting=%v", cont, c.isWaiting("t1"))
+	}
+}
+
+// Auto-continue passes refused subagent models to Continue so dispatch can
+// carry them into BeforeSend and avoid switching onto an account exhausted
+// for the subagent (including across retries or intervening sends).
+func TestContinueBeforeSendKeepsRefusedSubagentDemand(t *testing.T) {
+	f := newFakeApp("claude", "b", "b", "c")
+	f.models["t1"] = opusModel
+	// b: Opus past threshold (97%) but Fable clear (0%) -> can serve both.
+	// c: Opus clear (10%) but Fable exhausted (100%) -> cannot serve Fable.
+	f.setReading("claude", "b", testNow, session(97, at(2*time.Hour)), fable(100, at(time.Hour)))
+	f.setReading("claude", "c", testNow, session(10, at(2*time.Hour)), fable(100, at(10*time.Hour)))
+	c := New(f.deps())
+
+	c.SubagentRefused("claude", "t1", fableModel, "b")
+	settle(c)
+	if !c.isWaiting("t1") {
+		t.Fatal("t1 should be waiting while both accounts are Fable-exhausted")
+	}
+
+	// Simulate an intervening BeforeSend + readiness retry before dispatch.
+	f.continueHook = func(_ context.Context, threadID string) error {
+		f.mu.Lock()
+		extra := append([]string(nil), f.continueModels[threadID]...)
+		f.mu.Unlock()
+		if !equal(extra, []string{fableModel}) {
+			t.Errorf("Continue extraModels = %v, want [%s]", extra, fableModel)
+		}
+		c.BeforeSend("claude", threadID, opusModel, false, extra...)
+		c.BeforeSend("claude", threadID, opusModel, false, extra...)
+		return nil
+	}
+	f.advance(time.Hour + resetGrace)
+	f.setReading("claude", "b", f.now, session(97, at(2*time.Hour)), fable(0, f.now.Add(7*24*time.Hour).Unix()))
+	check(c)
+	switches, _, _, cont := f.snapshot()
+	if len(switches) != 0 || !equal(cont, []string{"t1"}) {
+		t.Fatalf("continue dispatch switched onto Fable-exhausted c: switches=%v cont=%v", switches, cont)
+	}
+}
+
+// A new parent send after SelectionMoved ends ambiguity for top-level refusals
+// but keeps the 2-minute ambiguity window for still-running child subagents.
+func TestParentSendKeepsChildRefusalAmbiguityWithinOriginWindow(t *testing.T) {
+	f := newFakeApp("claude", "a", "a", "b", "c")
+	f.inflight["claude"] = []ThreadModel{{ThreadID: "t1", Models: []string{fableModel}}}
+	f.setReading("claude", "a", testNow, weekly(100, at(10*time.Hour)))
+	f.setReading("claude", "b", testNow, weekly(10, at(10*time.Hour)))
+	f.setReading("claude", "c", testNow, weekly(10, at(10*time.Hour)))
+	c := New(f.deps())
+	f.switched = func(p, from, to string) { c.SelectionMoved(p, from, to) }
+
+	// Switch a -> b while t1 has a running child.
+	c.ReadingUpdated("claude", "a")
+	settle(c)
+	// Parent sends a fresh message on b within originWindow.
+	c.BeforeSend("claude", "t1", opusModel, false)
+	// A late child refusal from the in-flight request on a arrives: must reread, not mark b.
+	f.fresh[accountKey{"claude", "a"}] = provider.RateLimitsSnapshot{Limits: []provider.RateLimitEntry{weekly(100, at(10*time.Hour))}, UpdatedAt: f.now.Add(time.Second).UnixMilli()}
+	f.fresh[accountKey{"claude", "b"}] = provider.RateLimitsSnapshot{Limits: []provider.RateLimitEntry{weekly(10, at(10*time.Hour))}, UpdatedAt: f.now.Add(time.Second).UnixMilli()}
+	c.SubagentRefused("claude", "t1", fableModel, "b")
+	settle(c)
+	if switches, _, _, _ := f.snapshot(); !equal(switches, []string{"b"}) {
+		t.Fatalf("late child refusal falsely marked b and switched: %v", switches)
+	}
+}

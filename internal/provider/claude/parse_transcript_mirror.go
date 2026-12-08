@@ -660,9 +660,33 @@ func (p *Parser) observeProjectedToolCalls(threadID string, events []provider.Pr
 			event.Meta = mergeJSONMetaFlag(event.Meta, "is_background", true)
 			p.clearBackground(event.ItemID)
 		}
+		if event.Kind == provider.EventError && event.Failure == nil {
+			if code := apiErrorEnumFromMeta(event.Meta); code == "rate_limit" {
+				event.Failure = &provider.FailureMeta{
+					Class:    provider.FailureTransient,
+					Boundary: provider.FailureBoundaryTurn,
+					Reason:   provider.FailureReasonUsageLimit,
+					Code:     code,
+					Model:    p.subagentModel(event.ParentToolUseID),
+				}
+			}
+		}
 		out = append(out, event)
 	}
 	return out
+}
+
+func apiErrorEnumFromMeta(meta json.RawMessage) string {
+	if len(meta) == 0 {
+		return ""
+	}
+	var fields struct {
+		APIErrorEnum string `json:"api_error_enum"`
+	}
+	if json.Unmarshal(meta, &fields) != nil {
+		return ""
+	}
+	return strings.TrimSpace(fields.APIErrorEnum)
 }
 
 // appendProjectedToolStart records one projected call and appends the

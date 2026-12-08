@@ -82,7 +82,7 @@ func pastThresholdWhileRunning() *fakeApp {
 	f := newFakeApp("claude", "b", "a", "b")
 	f.setReading("claude", "a", testNow, session(10, at(time.Hour)))
 	f.setReading("claude", "b", testNow, session(99, at(time.Hour)))
-	f.inflight["claude"] = []ThreadModel{{"t1", opusModel}}
+	f.inflight["claude"] = []ThreadModel{{ThreadID: "t1", Models: []string{opusModel}}}
 	return f
 }
 

@@ -32,6 +32,7 @@ var portableKeys = []string{
 	"codexOwnMemoryOff",
 	"accountAutoSwitchStrategy",
 	"accountAutoSwitchThreshold",
+	"accountAutoSwitchWeeklyThreshold",
 }
 
 // notPortable names every other user-tier key and why it stays on its

@@ -693,10 +693,11 @@ Mechanism in
   account is in the pool until its Auto-switch checkbox is cleared, with no
   master switch.
   It changes the one provider-wide selection, never per thread and never
-  through a proxy. A selection a person or an outside login made holds until
-  that account can no longer serve the running models. Continue after a
-  usage limit is off by default, kept in memory only, and never sent to a
-  workflow-owned or hidden thread; a workflow run parked on a usage limit
+  through a proxy. The selected account holds until a limit trigger (5-hour or
+  weekly threshold, exhaustion, or refusal) says it can no longer serve the
+  active models; pool order only picks the target when switching. Continue
+  after a usage limit is off by default, kept in memory only, and never sent
+  to a workflow-owned or hidden thread; a workflow run parked on a usage limit
   stays parked until resumed.
 - Claude usage meters read only `/api/oauth/usage`. The stdio
   `rate_limit_event` (including 2.1.257 `unifiedWindows`) is not a quota

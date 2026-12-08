@@ -173,6 +173,137 @@ func (s *Store) CountLiveRunningBackgroundToolCalls(threadID string) (int, error
 	return count, nil
 }
 
+// runningAgentModelSQL extracts the model stamped on a running agent launch
+// or resume carrier: the child's own reported subagent_model, else the
+// resolved requested_model stamped at launch. Ordinary tool calls (Bash,
+// Monitor, etc.) carry neither stamp and drop out without a tool-name list.
+const runningAgentModelSQL = `COALESCE(
+	NULLIF(trim(json_extract(items.meta, '$.subagent_model')), ''),
+	NULLIF(trim(json_extract(items.meta, '$.requested_model')), '')
+)`
+
+// isRunningAgentLaunchSQL identifies an agent launch row (Agent/Task, forked
+// Skill, or SendMessage resume carrier) structurally by tool name, local_agent
+// or resume identity, subagent_launch flag, or model stamps, so background Bash,
+// Monitor, and inline Skill rows never match even before a model stamp lands.
+const isRunningAgentLaunchSQL = `(
+	trim(items.tool_name) IN ('Agent', 'Task')
+	OR COALESCE(json_extract(items.meta, '$.subagent_launch'), 0) = 1
+	OR json_extract(items.meta, '$.task_type') = 'local_agent'
+	OR NULLIF(trim(json_extract(items.meta, '$.transcript_root_id')), '') IS NOT NULL
+	OR NULLIF(trim(json_extract(items.meta, '$.resumes_tool_use_id')), '') IS NOT NULL
+	OR json_type(items.meta, '$.skillFork') = 'object'
+	OR ` + runningAgentModelSQL + ` IS NOT NULL
+)`
+
+// runningBackgroundAgentStatusSQL selects one row per live, non-parked
+// background agent launch for ?1 through idx_items_running_bg_tool_calls,
+// projecting its stamped model (or empty string when not yet stamped).
+var runningBackgroundAgentStatusSQL = `SELECT COALESCE(` + runningAgentModelSQL + `, '')
+   FROM items INDEXED BY idx_items_running_bg_tool_calls
+  WHERE items.thread_id = ?1
+    AND items.kind = 'tool_call'
+    AND items.status = 'running'
+    AND items.is_background = 1
+    AND COALESCE(json_extract(items.meta, '$.live_background_active'), 1) != 0
+    AND ` + isRunningAgentLaunchSQL + `
+    AND ` + noCompletionSiblingIndexedSQL + `
+    AND NOT ` + launchCurrentlyParkedSQL
+
+// runningNestedForegroundAgentModelsSQL selects stamped models of running
+// nested foreground agent launches for ?1 (for example, a synchronous child
+// spawned by a live background agent after the parent turn closed).
+const runningNestedForegroundAgentModelsSQL = `SELECT ` + runningAgentModelSQL + `
+   FROM items INDEXED BY idx_items_running_nested_fg_tool_calls
+  WHERE items.thread_id = ?1
+    AND items.kind = 'tool_call'
+    AND items.status = 'running'
+    AND items.is_background = 0
+    AND items.parent_id <> ''
+    AND ` + runningAgentModelSQL + ` IS NOT NULL`
+
+// runningAgentModelsSQL selects models of currently running foreground (top-
+// level and nested) and non-parked background agent launches for ?1 through
+// their three partial indexes.
+var runningAgentModelsSQL = `SELECT ` + runningAgentModelSQL + `
+   FROM items INDEXED BY idx_items_running_fg_tool_calls
+  WHERE items.thread_id = ?1
+    AND items.kind = 'tool_call'
+    AND items.status = 'running'
+    AND items.is_background = 0
+    AND items.parent_id = ''
+    AND ` + runningAgentModelSQL + ` IS NOT NULL
+ UNION ALL
+ ` + runningNestedForegroundAgentModelsSQL + `
+ UNION ALL
+ SELECT ` + runningAgentModelSQL + `
+   FROM items INDEXED BY idx_items_running_bg_tool_calls
+  WHERE items.thread_id = ?1
+    AND items.kind = 'tool_call'
+    AND items.status = 'running'
+    AND items.is_background = 1
+    AND COALESCE(json_extract(items.meta, '$.live_background_active'), 1) != 0
+    AND ` + runningAgentModelSQL + ` IS NOT NULL
+    AND ` + noCompletionSiblingIndexedSQL + `
+    AND NOT ` + launchCurrentlyParkedSQL
+
+// RunningBackgroundAgentStatus reports whether threadID has at least one live,
+// non-parked background agent launch (even before a model stamp arrives) and
+// returns every non-empty stamped model among them.
+func (s *Store) RunningBackgroundAgentStatus(threadID string) (bool, []string, error) {
+	rows, err := s.reader().Query(runningBackgroundAgentStatusSQL, threadID)
+	if err != nil {
+		return false, nil, fmt.Errorf("store: running background agent status for thread %s: %w", threadID, err)
+	}
+	hasActive := false
+	var models []string
+	for rows.Next() {
+		var model string
+		if err := rows.Scan(&model); err != nil {
+			return false, nil, errors.Join(fmt.Errorf("store: scan running background agent status for thread %s: %w", threadID, err), rows.Close())
+		}
+		hasActive = true
+		if model != "" {
+			models = append(models, model)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, nil, fmt.Errorf("store: iterate running background agent status for thread %s: %w", threadID, err)
+	}
+	return hasActive, models, nil
+}
+
+// RunningNestedForegroundAgentModels returns the stamped models of running
+// nested foreground agent launches on threadID.
+func (s *Store) RunningNestedForegroundAgentModels(threadID string) ([]string, error) {
+	return s.scanRunningAgentModels(runningNestedForegroundAgentModelsSQL, threadID)
+}
+
+// RunningAgentModels returns the stamped models of every currently running
+// foreground and non-parked background agent launch on threadID.
+func (s *Store) RunningAgentModels(threadID string) ([]string, error) {
+	return s.scanRunningAgentModels(runningAgentModelsSQL, threadID)
+}
+
+func (s *Store) scanRunningAgentModels(query, threadID string) ([]string, error) {
+	rows, err := s.reader().Query(query, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("store: running agent models for thread %s: %w", threadID, err)
+	}
+	var models []string
+	for rows.Next() {
+		var model string
+		if err := rows.Scan(&model); err != nil {
+			return nil, errors.Join(fmt.Errorf("store: scan running agent model for thread %s: %w", threadID, err), rows.Close())
+		}
+		models = append(models, model)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, fmt.Errorf("store: iterate running agent models for thread %s: %w", threadID, err)
+	}
+	return models, nil
+}
+
 // MarkLiveBackgroundToolCallsInactive hides top-level running background
 // tool_call rows whose owning provider session was intentionally closed.
 // The rows are no longer live once the provider process group is gone, and

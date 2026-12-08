@@ -99,16 +99,24 @@ const PROVIDER_FIELDS = [
   {
     slug: 'auto-switch-strategy',
     heading: 'Accounts',
-    label: 'Use accounts in order of',
+    label: 'When switching, prefer',
     keywords: ['auto-switch', 'auto switch', 'soonest weekly reset', 'card order', 'account order', 'strategy', 'usage limit', 'rate limit', 'quota'],
     feature: 'multiAccount',
   },
   {
     slug: 'auto-switch-threshold',
     heading: 'Accounts',
-    label: 'Switch at',
-    hint: 'Leave an account once any limit that applies to a running model reaches this. When every account is past it, the current one is used until the provider refuses it.',
-    keywords: ['auto-switch', 'auto switch', 'threshold', 'percent', 'usage limit', 'rate limit', 'quota'],
+    label: 'Switch at (5-hour limit)',
+    hint: 'Leave an account once a 5-hour or session limit that applies to a running model reaches this. When every account is past it, the current one is used until the provider refuses it.',
+    keywords: ['auto-switch', 'auto switch', 'threshold', '5-hour', '5h', 'session', 'percent', 'usage limit', 'rate limit', 'quota'],
+    feature: 'multiAccount',
+  },
+  {
+    slug: 'auto-switch-weekly-threshold',
+    heading: 'Accounts',
+    label: 'Switch at (weekly limit)',
+    hint: 'Leave an account once a weekly limit that applies to a running model reaches this. Set to 100% to wait until it is exhausted.',
+    keywords: ['auto-switch', 'auto switch', 'threshold', 'weekly', '7-day', '7d', 'percent', 'usage limit', 'rate limit', 'quota'],
     feature: 'multiAccount',
   },
   {

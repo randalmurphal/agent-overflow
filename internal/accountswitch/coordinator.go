@@ -43,7 +43,8 @@ type Coordinator struct {
 	// by thread.
 	guessedContinues map[string]time.Time
 	// movedTurns is, by thread, the turns that were running when the
-	// selection moved, until the thread's next send.
+	// selection moved, until the thread's next send (or originWindow for
+	// still-running background children).
 	movedTurns map[string]movedTurn
 	// revokedBefore is the highest revision RevokeWaitsBefore was given.
 	revokedBefore uint64
@@ -379,9 +380,10 @@ func (c *Coordinator) providerLock(prov string) *sync.Mutex {
 
 // BeforeSend runs on the send path under the thread's action lock. It ends
 // the thread's wait and, when the thread has no turn of its own in flight,
-// makes a forced or order switch from cached readings. It makes no
-// network call.
-func (c *Coordinator) BeforeSend(prov, threadID, model string, ownTurnInFlight bool) {
+// switches from cached readings if the selected account cannot cleanly serve
+// the demand (model, any extraModels carried by the queued send, and active
+// work). It makes no network call.
+func (c *Coordinator) BeforeSend(prov, threadID, model string, ownTurnInFlight bool, extraModels ...string) {
 	c.mu.Lock()
 	delete(c.waiting, threadID)
 	delete(c.unservableNoticed, threadID)
@@ -390,10 +392,15 @@ func (c *Coordinator) BeforeSend(prov, threadID, model string, ownTurnInFlight b
 		return
 	}
 	// The turn this send starts runs on the account selected when BeforeSend
-	// returns, including one a switch below selects.
+	// returns, including one a switch below selects. Keep movedTurns marked
+	// parentSent for originWindow so a still-running background child's late
+	// refusal from the previous account does not falsely mark the new one.
 	defer func() {
 		c.mu.Lock()
-		delete(c.movedTurns, threadID)
+		if turn, ok := c.movedTurns[threadID]; ok {
+			turn.parentSent = true
+			c.movedTurns[threadID] = turn
+		}
 		c.mu.Unlock()
 	}()
 	if !c.poolActive(prov, c.deps.Pool(prov)) {
@@ -404,14 +411,11 @@ func (c *Coordinator) BeforeSend(prov, threadID, model string, ownTurnInFlight b
 	defer lock.Unlock()
 	for range c.attemptLimit(prov) {
 		inflight := c.deps.InFlight(prov)
-		othersRunning := false
-		for _, t := range inflight {
-			if t.ThreadID != threadID {
-				othersRunning = true
-			}
-		}
-		models := append([]string{model}, threadModels(inflight)...)
-		d := c.computeLocked(prov, models, !othersRunning)
+		models := make([]string, 0, 1+len(extraModels)+len(inflight))
+		models = append(models, model)
+		models = append(models, extraModels...)
+		models = append(models, threadModels(inflight)...)
+		d := c.computeLocked(prov, models)
 		if !d.switching() {
 			return
 		}
@@ -511,9 +515,9 @@ func (c *Coordinator) AccountsChanged(prov string) {
 }
 
 func threadModels(ts []ThreadModel) []string {
-	out := make([]string, 0, len(ts))
+	var out []string
 	for _, t := range ts {
-		out = append(out, t.Model)
+		out = append(out, t.Models...)
 	}
 	return out
 }
@@ -523,19 +527,17 @@ func (c *Coordinator) attemptLimit(prov string) int {
 }
 
 // computeLocked decides from the current listing, readings and marks.
-func (c *Coordinator) computeLocked(prov string, models []string, allowOrder bool) decision {
+func (c *Coordinator) computeLocked(prov string, models []string) decision {
 	cfg := c.deps.Settings()
 	now := c.deps.Now()
 	pool := c.deps.Pool(prov)
 	return decide(decideInput{
 		provider:   prov,
 		selectedID: pool.SelectedID,
-		pinned:     pool.Pinned,
 		accounts:   c.candidates(prov, pool),
 		demand:     buildDemand(prov, models),
 		strategy:   cfg.Strategy,
-		threshold:  cfg.ThresholdPercent,
-		allowOrder: allowOrder,
+		thresholds: cfg.Thresholds,
 		now:        now,
 	})
 }
@@ -613,7 +615,7 @@ func (c *Coordinator) decideOffPath(ctx context.Context, prov string, models []s
 		}
 		lock.Lock()
 		inflight := c.deps.InFlight(prov)
-		d := c.computeLocked(prov, append(append([]string(nil), models...), threadModels(inflight)...), false)
+		d := c.computeLocked(prov, append(append([]string(nil), models...), threadModels(inflight)...))
 		if !d.switching() {
 			lock.Unlock()
 			return

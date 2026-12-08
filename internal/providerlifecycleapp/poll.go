@@ -9,11 +9,11 @@ import (
 type ProbeLoop struct {
 	ProbeImmediately   bool
 	TurnCompletedSince func(time.Time) bool
-	// TurnInFlight, when set, makes a tick probe while a turn is running even
-	// though none has completed since the last poll.
-	TurnInFlight func() bool
-	Probe        func()
-	Interval     time.Duration
+	// ActiveWork, when set, makes a tick probe while a turn or background
+	// agent is running even though no turn completed since the last poll.
+	ActiveWork func() bool
+	Probe      func()
+	Interval   time.Duration
 }
 
 // StartProbeLoop runs loop until the service context ends. Close joins it.
@@ -35,7 +35,7 @@ func (s *Service) StartProbeLoop(loop ProbeLoop) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if !loop.TurnCompletedSince(lastPoll) && (loop.TurnInFlight == nil || !loop.TurnInFlight()) {
+				if !loop.TurnCompletedSince(lastPoll) && (loop.ActiveWork == nil || !loop.ActiveWork()) {
 					continue
 				}
 				lastPoll = time.Now()
@@ -85,7 +85,7 @@ func (s *Service) startPoll(providerName string, probe func()) {
 }
 
 // pollLoop probes on a tick when the provider completed a turn since the last
-// poll or has one in flight now.
+// poll or has active work (an open turn or running background agent) now.
 func (s *Service) pollLoop(providerName string, probe func()) ProbeLoop {
 	var interval time.Duration
 	if s.deps.PollInterval != nil {
@@ -96,8 +96,8 @@ func (s *Service) pollLoop(providerName string, probe func()) ProbeLoop {
 		TurnCompletedSince: func(mark time.Time) bool {
 			return s.TurnCompletedSince(providerName, mark)
 		},
-		TurnInFlight: func() bool {
-			return s.deps.Sessions.TurnInFlight != nil && s.deps.Sessions.TurnInFlight(providerName)
+		ActiveWork: func() bool {
+			return s.deps.Sessions.ActiveWork != nil && s.deps.Sessions.ActiveWork(providerName)
 		},
 		Probe: probe,
 	}

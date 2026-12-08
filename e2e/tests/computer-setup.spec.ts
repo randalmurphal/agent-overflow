@@ -87,7 +87,7 @@ test('sets up a paired computer from this one, on the computer it chose', async 
     // computer selected.
     await selectThread(page, 'GPU conversation');
     await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
-    const change = dialog.getByTestId('setup-preference-change').filter({ hasText: 'Account auto-switch threshold' });
+    const change = dialog.getByTestId('setup-preference-change').filter({ hasText: 'Account auto-switch 5-hour threshold' });
     await expect(change).toContainText('95');
     await expect(change).toContainText('70');
     await selectThread(page, 'Mac conversation');

@@ -32,7 +32,7 @@ func newPollService(inFlight *atomic.Bool) (*Service, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return New(Deps{
 		Context: func() context.Context { return ctx },
-		Sessions: SessionDeps{TurnInFlight: func(providerName string) bool {
+		Sessions: SessionDeps{ActiveWork: func(providerName string) bool {
 			return providerName == stringProviderClaude && inFlight.Load()
 		}},
 	}), cancel

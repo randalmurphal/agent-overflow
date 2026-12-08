@@ -358,6 +358,9 @@ func validateSettings(current Settings) (Settings, error) {
 	if err := validateAccountAutoSwitchThreshold("accountAutoSwitchThreshold", current.AccountAutoSwitchThreshold); err != nil {
 		return Settings{}, err
 	}
+	if err := validateAccountAutoSwitchThreshold("accountAutoSwitchWeeklyThreshold", current.AccountAutoSwitchWeeklyThreshold); err != nil {
+		return Settings{}, err
+	}
 	current.ClaudeThinking, err = validateClaudeThinking("claudeThinking", current.ClaudeThinking)
 	if err != nil {
 		return Settings{}, err
@@ -559,6 +562,10 @@ func sanitizeLoadedSettings(current Settings) Settings {
 	current.AccountAutoSwitchThreshold = sanitizeAccountAutoSwitchThreshold(
 		"accountAutoSwitchThreshold",
 		current.AccountAutoSwitchThreshold,
+	)
+	current.AccountAutoSwitchWeeklyThreshold = sanitizeAccountAutoSwitchThreshold(
+		"accountAutoSwitchWeeklyThreshold",
+		current.AccountAutoSwitchWeeklyThreshold,
 	)
 	current.ClaudeThinking = sanitizeClaudeThinking("claudeThinking", current.ClaudeThinking)
 	current.WorkingCustomLabels = sanitizeWorkingCustomLabels("spinnerCustomVerbs", current.WorkingCustomLabels)

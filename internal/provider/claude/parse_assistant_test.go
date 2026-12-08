@@ -285,6 +285,53 @@ func TestParseAssistant_SubagentErrorCarriesParentToolUseID(t *testing.T) {
 	}
 }
 
+func TestParseAssistant_SubagentRefusalCarriesLaunchModelNotSynthetic(t *testing.T) {
+	p := NewParser()
+	p.SetModelAliases(map[string]string{"fable": "claude-fable-5-2"})
+	// Parent launches an Agent requesting fable.
+	if _, err := p.ParseLine(testThreadProto, []byte(`{"type":"assistant","message":{"id":"msg-1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_sub1","name":"Agent","input":{"prompt":"work","model":"fable"}}]}}`)); err != nil {
+		t.Fatalf("parse launch: %v", err)
+	}
+	// Subagent hits rate_limit; CLI synthesizes a <synthetic> model on the error envelope.
+	events, err := p.ParseLine(testThreadProto, []byte(`{"type":"assistant","parent_tool_use_id":"toolu_sub1","message":{"id":"msg-err","role":"assistant","model":"<synthetic>","content":[],"error":"rate_limit"}}`))
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	var errEvent provider.ProviderEvent
+	for _, e := range events {
+		if e.Kind == provider.EventError {
+			errEvent = e
+			break
+		}
+	}
+	if errEvent.Failure == nil || errEvent.Failure.Model != "claude-fable-5-2" {
+		t.Fatalf("failure = %+v, want Model=claude-fable-5-2", errEvent.Failure)
+	}
+
+	// If a subagent reports its actual model on an earlier envelope, a later
+	// refusal uses that reported model.
+	if _, err := p.ParseLine(testThreadProto, []byte(`{"type":"assistant","message":{"id":"msg-2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_sub2","name":"Agent","input":{"prompt":"work"}}]}}`)); err != nil {
+		t.Fatalf("parse launch 2: %v", err)
+	}
+	if _, err := p.ParseLine(testThreadProto, []byte(`{"type":"assistant","parent_tool_use_id":"toolu_sub2","message":{"id":"msg-sub2","role":"assistant","model":"claude-fable-5-2","content":[{"type":"text","text":"starting"}]}}`)); err != nil {
+		t.Fatalf("parse child: %v", err)
+	}
+	events, err = p.ParseLine(testThreadProto, []byte(`{"type":"assistant","parent_tool_use_id":"toolu_sub2","message":{"id":"msg-err2","role":"assistant","model":"<synthetic>","content":[],"error":"rate_limit"}}`))
+	if err != nil {
+		t.Fatalf("parse error 2: %v", err)
+	}
+	errEvent = provider.ProviderEvent{}
+	for _, e := range events {
+		if e.Kind == provider.EventError {
+			errEvent = e
+			break
+		}
+	}
+	if errEvent.Failure == nil || errEvent.Failure.Model != "claude-fable-5-2" {
+		t.Fatalf("failure 2 = %+v, want Model=claude-fable-5-2", errEvent.Failure)
+	}
+}
+
 // TestParseAssistant_MCPToolUseNormalizesName covers Claude's
 // `mcp__<server>__<tool>` wire format. The redesigned tool-call UI
 // composes the body as `server.tool(args)` from a single source on

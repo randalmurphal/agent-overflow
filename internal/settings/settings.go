@@ -443,13 +443,15 @@ type Settings struct {
 	CodexAutoCompactExtendedPercent  int `json:"codexAutoCompactExtendedPercent"`
 
 	// Account auto-switch, for every provider (accountautoswitch.go).
-	// AccountAutoSwitchStrategy is the order the pool is used in,
-	// AccountAutoSwitchThreshold the usage percent at which an account is
-	// past threshold, and AccountAutoContinue continues a thread refused
-	// for a usage limit once an account can serve it.
-	AccountAutoSwitchStrategy  string `json:"accountAutoSwitchStrategy"`
-	AccountAutoSwitchThreshold int    `json:"accountAutoSwitchThreshold"`
-	AccountAutoContinue        bool   `json:"accountAutoContinue,omitempty"`
+	// AccountAutoSwitchStrategy is the order the pool prefers when switching,
+	// AccountAutoSwitchThreshold the 5-hour/session usage percent threshold,
+	// AccountAutoSwitchWeeklyThreshold the weekly usage percent threshold,
+	// and AccountAutoContinue continues a thread refused for a usage limit
+	// once an account can serve it.
+	AccountAutoSwitchStrategy        string `json:"accountAutoSwitchStrategy"`
+	AccountAutoSwitchThreshold       int    `json:"accountAutoSwitchThreshold"`
+	AccountAutoSwitchWeeklyThreshold int    `json:"accountAutoSwitchWeeklyThreshold"`
+	AccountAutoContinue              bool   `json:"accountAutoContinue,omitempty"`
 
 	// Observability — all opt-in. Empty/false defaults leave the app quiet.
 	//
@@ -753,6 +755,7 @@ var DefaultSettings = Settings{
 	CodexAutoCompactExtendedPercent:  90,
 	AccountAutoSwitchStrategy:        AccountAutoSwitchSoonestReset,
 	AccountAutoSwitchThreshold:       DefaultAccountAutoSwitchThreshold,
+	AccountAutoSwitchWeeklyThreshold: DefaultAccountAutoSwitchWeeklyThreshold,
 	// Observability defaults to off so there is zero runtime cost for users
 	// who don't opt in. The OTLP endpoint is only meaningful when tracing
 	// is enabled; we leave it blank so a misconfigured endpoint can't cause

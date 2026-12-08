@@ -57,7 +57,7 @@ func TestSetProviderAccountAutoSwitchPersistsAndNudgesTheListing(t *testing.T) {
 	}
 }
 
-func TestAutoSwitchIsRecordedUntilAManualSwitch(t *testing.T) {
+func TestAutoSwitchProviderAccountSelectsTarget(t *testing.T) {
 	manager, store, credentials, _ := signInManager(t)
 	claudeName := string(provider.Claude)
 	seedClaudeAccounts(t, manager, store, credentials,
@@ -71,40 +71,8 @@ func TestAutoSwitchIsRecordedUntilAManualSwitch(t *testing.T) {
 	if !result.Active || result.ID != "other" || !result.AutoSwitch {
 		t.Fatalf("AutoSwitchProviderAccount = %+v", result)
 	}
-	if pool := manager.AutoSwitchPool(claudeName); pool.SelectedID != "other" || !pool.AutoSelected {
-		t.Fatalf("after auto switch pool = %+v, want other auto-selected", pool)
-	}
-
-	if _, err := manager.SwitchProviderAccount(claudeName, "current"); err != nil {
-		t.Fatal(err)
-	}
-	if pool := manager.AutoSwitchPool(claudeName); pool.SelectedID != "current" || pool.AutoSelected {
-		t.Fatalf("after manual switch pool = %+v, want current chosen by a person", pool)
-	}
-}
-
-// Reconciling an outside login switches, and a person made that choice.
-func TestAnOutsideLoginClearsAnAutomaticSelection(t *testing.T) {
-	manager, store, credentials, _ := reconcileSeed(t, time.Now().Add(20*24*time.Hour))
-	claudeName := string(provider.Claude)
-	if _, err := manager.AutoSwitchProviderAccount(claudeName, "other"); err != nil {
-		t.Fatal(err)
-	}
-	if !manager.AutoSwitchPool(claudeName).AutoSelected {
-		t.Fatal("auto switch was not recorded")
-	}
-	if err := credentials.WriteNativeCredentialForTest(
-		claudeName,
-		claudeLoginAs("new@example.com", "external", time.Now().Add(30*24*time.Hour)),
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.ReconcileExternalProviderAccount(claudeName); err != nil {
-		t.Fatal(err)
-	}
-	pool := manager.AutoSwitchPool(claudeName)
-	if pool.SelectedID == "other" || pool.SelectedID != activeID(t, store) || pool.AutoSelected {
-		t.Fatalf("after outside login pool = %+v, want the new login chosen by a person", pool)
+	if pool := manager.AutoSwitchPool(claudeName); pool.SelectedID != "other" {
+		t.Fatalf("after auto switch pool = %+v, want other selected", pool)
 	}
 }
 
@@ -142,7 +110,7 @@ func TestAutoSwitchPoolFollowsCardOrderFromMetadata(t *testing.T) {
 		{ID: "a", Label: "a@example.com", InPool: true},
 		{ID: "b", Label: "Bee", LoginExpired: true},
 	}
-	if pool.SelectedID != "a" || pool.AutoSelected || !slices.Equal(pool.Accounts, want) {
+	if pool.SelectedID != "a" || !slices.Equal(pool.Accounts, want) {
 		t.Fatalf("pool = %+v, want selected a with %+v", pool, want)
 	}
 	if got := manager.AutoSwitchPool(string(provider.Codex)); got.SelectedID != "" || len(got.Accounts) != 0 {

@@ -446,7 +446,7 @@ func olderComputerSurface() (absent map[string]bool, reshape map[string]func(jso
 
 // settingsAfterV0019 are the non-omitempty Settings keys v0.0.19's Settings does not have.
 var settingsAfterV0019 = []string{
-	"agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
+	"accountAutoSwitchWeeklyThreshold", "agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
 	"assistantsEnabled", "claudeOwnMemoryOff",
 	"codexOwnMemoryOff", "issueTrackersEnabled", "notifyThreadAttention", "sharedMemoryEnabled", "subThreadLevels",
 }

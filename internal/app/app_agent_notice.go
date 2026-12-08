@@ -52,6 +52,10 @@ type agentNotice struct {
 	// sendID is the notice's identity for send admission, so a repeated
 	// observation of the same event cannot queue it twice.
 	sendID string
+	// demandModels carries extra model families required when this notice is
+	// dispatched (for example, refused subagent models on a usage-limit
+	// auto-continue).
+	demandModels []string
 	// prepare returns the message: its text, and the attribution and facts
 	// the timeline reads it by, built together (usermessage.AgentMessage).
 	// Every notice that is not the person's own words (fromPerson) is
@@ -119,6 +123,7 @@ func (a *App) queueAgentNotice(notice agentNotice) error {
 			origin:        attribution.Origin,
 			originThread:  attribution.Thread,
 			originWake:    attribution.Wake,
+			demandModels:  notice.demandModels,
 			persist:       notice.persist,
 			// The flag, not the check, is the notice's: the queue write
 			// decides it under the lock both archive doors take.

@@ -42,12 +42,13 @@ type fakeApp struct {
 	// beforeSwitch runs at the start of Switch without the fake's lock.
 	beforeSwitch func(id string)
 
-	switches  []string
-	reports   []Report
-	notices   []notice
-	requests  int
-	refreshes []string
-	continued []string
+	switches       []string
+	reports        []Report
+	notices        []notice
+	requests       int
+	refreshes      []string
+	continued      []string
+	continueModels map[string][]string
 
 	needsLoginAttempts map[string]int
 }
@@ -55,7 +56,7 @@ type fakeApp struct {
 func newFakeApp(prov, selected string, ids ...string) *fakeApp {
 	f := &fakeApp{
 		now:        testNow,
-		cfg:        Config{Strategy: StrategyAccountOrder, ThresholdPercent: 95, AutoContinue: true, Revision: 1},
+		cfg:        Config{Strategy: StrategyAccountOrder, Thresholds: Thresholds{Session: 95, Weekly: 95}, AutoContinue: true, Revision: 1},
 		pools:      map[string]*Pool{},
 		readings:   map[accountKey]provider.RateLimitsSnapshot{},
 		fresh:      map[accountKey]provider.RateLimitsSnapshot{},
@@ -67,6 +68,7 @@ func newFakeApp(prov, selected string, ids ...string) *fakeApp {
 		switchErr:  map[string]error{},
 
 		needsLoginAttempts: map[string]int{},
+		continueModels:     map[string][]string{},
 	}
 	p := &Pool{SelectedID: selected}
 	for _, id := range ids {
@@ -160,7 +162,6 @@ func (f *fakeApp) deps() Deps {
 			from := f.pools[prov].SelectedID
 			f.switches = append(f.switches, id)
 			f.pools[prov].SelectedID = id
-			f.pools[prov].Pinned = false
 			switched := f.switched
 			f.mu.Unlock()
 			if switched != nil {
@@ -182,7 +183,7 @@ func (f *fakeApp) deps() Deps {
 			}
 			return model, !f.rejects[threadID]
 		},
-		Continue: func(ctx context.Context, threadID string, admit func() bool) error {
+		Continue: func(ctx context.Context, threadID string, extraModels []string, admit func() bool) error {
 			f.mu.Lock()
 			locked := f.lockHook
 			f.mu.Unlock()
@@ -193,6 +194,7 @@ func (f *fakeApp) deps() Deps {
 				return nil
 			}
 			f.mu.Lock()
+			f.continueModels[threadID] = append([]string(nil), extraModels...)
 			hook := f.continueHook
 			f.mu.Unlock()
 			if hook != nil {

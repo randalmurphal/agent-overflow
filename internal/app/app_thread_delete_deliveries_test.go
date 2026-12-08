@@ -1081,7 +1081,7 @@ func TestAStoppedWorkerNoticeAndAContinueToAClaimedThreadAreQueued(t *testing.T)
 		}
 		awaitQueuedWake(t, f.app, f.caller.ID, stopped)
 		waitAtGates(t, f.app, 1)
-		if err := f.app.continueAfterUsageLimit(t.Context(), f.caller.ID, func() bool { return true }); err != nil {
+		if err := f.app.continueAfterUsageLimit(t.Context(), f.caller.ID, nil, func() bool { return true }); err != nil {
 			t.Errorf("the continue = %v, want it queued", err)
 		}
 		if ids := queuedSendIDsOf(t, f.app, f.caller.ID, "usage-continue:"); len(ids) != 1 {

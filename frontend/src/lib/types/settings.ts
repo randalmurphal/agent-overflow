@@ -614,11 +614,13 @@ export interface Settings {
   /**
    * Account auto-switch, for every provider
    * (docs/specs/account-auto-switch.md). The strategy is the preferred
-   * order of the pool; the threshold is the usage percent at which an
-   * account is past threshold (range in FRONTEND_SETTING_RANGES).
+   * order when switching; the thresholds are the usage percents at which an
+   * account is past threshold for 5-hour/session and weekly windows (ranges in
+   * FRONTEND_SETTING_RANGES).
    */
   accountAutoSwitchStrategy: AccountAutoSwitchStrategy;
   accountAutoSwitchThreshold: number;
+  accountAutoSwitchWeeklyThreshold: number;
   /**
    * Continue a thread refused for a usage limit once an account can serve
    * it. Off by default.

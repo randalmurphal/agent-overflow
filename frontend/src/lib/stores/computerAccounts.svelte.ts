@@ -812,9 +812,6 @@ function withPendingAutoSwitch(
 function autoSwitchToastText(label: string, event: ProviderAccountAutoSwitchEvent): string {
   const to = event.toLabel ? ` to ${event.toLabel}` : '';
   if (event.error) return `Could not auto-switch the ${label} account${to}: ${event.error}`;
-  if (event.reason === 'order' && event.toLabel) {
-    return `Switched ${label} account${to}, the first available in the auto-switch order.`;
-  }
   const head = `Switched ${label} account${to}.`;
   const from = event.fromLabel;
   const limit = event.limitName;

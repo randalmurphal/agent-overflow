@@ -15,5 +15,6 @@
   "claudeOwnMemoryOff",
   "codexOwnMemoryOff",
   "accountAutoSwitchStrategy",
-  "accountAutoSwitchThreshold"
+  "accountAutoSwitchThreshold",
+  "accountAutoSwitchWeeklyThreshold"
 ]

@@ -155,88 +155,9 @@ func TestStoreRemoveForgetsAutoSwitchOff(t *testing.T) {
 	}
 }
 
-func TestStoreAutoSelectedTracksTheKindOfSelection(t *testing.T) {
-	autoSelected := func(store *Store) bool { return store.Pool("claude").AutoSelected }
-
-	store, dir := newAutoSwitchTestStore(t)
-	generation := store.Generation("claude")
-	if _, err := store.ActivateAuto("claude", "two"); err != nil {
-		t.Fatal(err)
-	}
-	if !autoSelected(store) || store.Generation("claude") != generation+1 {
-		t.Fatalf("ActivateAuto: autoSelected=%v generation=%d", autoSelected(store), store.Generation("claude"))
-	}
-	reloaded, err := NewStore(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !autoSelected(reloaded) {
-		t.Fatal("AutoSelected did not survive a reload")
-	}
-
-	// Re-selecting the selected account changes neither the kind nor the generation.
-	if _, err := store.Activate("claude", "two"); err != nil {
-		t.Fatal(err)
-	}
-	if !autoSelected(store) || store.Generation("claude") != generation+1 {
-		t.Fatal("re-activating the selected account changed the selection record")
-	}
-	if _, err := store.UpsertAndActivate(Account{ID: "two", Provider: "claude", Email: "two@example.com"}); err != nil {
-		t.Fatal(err)
-	}
-	if !autoSelected(store) {
-		t.Fatal("re-adopting the selected account cleared AutoSelected")
-	}
-
-	// Every other selection change clears it.
-	if _, err := store.Activate("claude", "one"); err != nil {
-		t.Fatal(err)
-	}
-	if autoSelected(store) {
-		t.Fatal("Activate kept AutoSelected")
-	}
-	if _, err := store.ActivateAuto("claude", "one"); err != nil {
-		t.Fatal(err)
-	}
-	if autoSelected(store) {
-		t.Fatal("ActivateAuto of the manually selected account marked it automatic")
-	}
-
-	if _, err := store.ActivateAuto("claude", "two"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.UpsertAndActivate(Account{ID: "three", Provider: "claude", Email: "three@example.com"}); err != nil {
-		t.Fatal(err)
-	}
-	if autoSelected(store) {
-		t.Fatal("UpsertAndActivate of another account kept AutoSelected")
-	}
-
-	if _, err := store.ActivateAuto("claude", "two"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Remove("claude", "two", "one"); err != nil {
-		t.Fatal(err)
-	}
-	if autoSelected(store) || store.Pool("claude").ActiveAccountID != "one" {
-		t.Fatalf("Remove of the auto-selected account: %+v", store.Pool("claude"))
-	}
-
-	// Removing an account that is not selected leaves the record alone.
-	if _, err := store.ActivateAuto("claude", "three"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Remove("claude", "one", ""); err != nil {
-		t.Fatal(err)
-	}
-	if !autoSelected(store) {
-		t.Fatal("removing an unselected account cleared AutoSelected")
-	}
-}
-
 func TestStoreLoadsAndSavesFilesWithoutAutoSwitchFields(t *testing.T) {
 	dir := t.TempDir()
-	legacy := `{"version":1,"providers":{"claude":{"activeAccountId":"one","generation":3,"accounts":[` +
+	legacy := `{"version":1,"providers":{"claude":{"activeAccountId":"one","autoSelected":true,"generation":3,"accounts":[` +
 		`{"id":"one","provider":"claude","addedAt":1},{"id":"two","provider":"claude","addedAt":2}]}}}`
 	if err := os.WriteFile(filepath.Join(dir, stateFilename), []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
@@ -246,7 +167,7 @@ func TestStoreLoadsAndSavesFilesWithoutAutoSwitchFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := store.Pool("claude")
-	if view.AutoSelected || view.ActiveAccountID != "one" || len(view.Accounts) != 2 ||
+	if view.ActiveAccountID != "one" || len(view.Accounts) != 2 ||
 		!view.Accounts[0].AutoSwitch || !view.Accounts[1].AutoSwitch {
 		t.Fatalf("Pool of a file without the keys = %+v, want every account in the pool", view)
 	}
@@ -259,7 +180,7 @@ func TestStoreLoadsAndSavesFilesWithoutAutoSwitchFields(t *testing.T) {
 	}
 	for _, key := range []string{"autoSwitch", "autoSelected"} {
 		if strings.Contains(string(raw), key) {
-			t.Errorf("saved file gained empty %q: %s", key, raw)
+			t.Errorf("saved file kept %q: %s", key, raw)
 		}
 	}
 }

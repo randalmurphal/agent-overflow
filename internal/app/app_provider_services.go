@@ -161,7 +161,7 @@ func (a *App) providerLifecycleService() *providerlifecycleapp.Service {
 						CredentialAccount:    snapshot.CredentialAccount,
 					}, ok
 				},
-				TurnInFlight: a.providerHasTurnInFlight,
+				ActiveWork: a.providerHasActiveWork,
 				RecordActivity: func(threadID, token string, kind provider.EventKind, content string, now time.Time) {
 					a.sessionManager().runtime.RecordActivity(threadID, token, kind, content, now)
 					if kind == provider.EventTurnStart || kind == provider.EventTurnComplete || (kind == provider.EventSessionStatus && content == "disconnected") {

@@ -69,6 +69,23 @@ func agentWakesSinceSQL(threadExpr, rootExpr, sinceExpr string) string {
 	    AND w.created_at >= ` + sinceExpr
 }
 
+// agentTranscriptRootSQL resolves a launch or resume carrier's transcript root
+// id: its stamped transcript_root_id when present, else its own id.
+func agentTranscriptRootSQL(alias string) string {
+	return `COALESCE(NULLIF(trim(json_extract(` + alias + `meta, '$.transcript_root_id')), ''), ` + alias + `id)`
+}
+
+// launchCurrentlyParkedSQL reports whether a background launch aliased as
+// `items` is currently paused at a parked stop: its newest stop is parked and
+// no wake under its transcript root has followed it. Mirrors trayProjectionSQL.
+var launchCurrentlyParkedSQL = `EXISTS (
+	      SELECT 1 FROM items parked
+	       WHERE parked.thread_id = items.thread_id
+	         AND parked.id = (` + newestStopIDSQL("items.thread_id", "items.id") + `)
+	         AND parked.status = 'parked'
+	         AND NOT EXISTS (` + agentWakesSinceSQL("items.thread_id", agentTranscriptRootSQL("items."), "parked.created_at") + `)
+	    )`
+
 // newestStopSQL is a launch's newest stop, served as a page reads it.
 var newestStopSQL = `SELECT ` + itemColumns + `
 	   FROM items

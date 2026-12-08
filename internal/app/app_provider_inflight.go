@@ -3,56 +3,108 @@ package app
 import (
 	"log"
 
+	"agent-overflow/internal/accountswitch"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 )
 
-// providerInFlightTurn is one live thread with a turn in flight and the model
-// that turn runs on.
-type providerInFlightTurn struct {
-	ThreadID string
-	Model    string
-}
-
-// providerTurnsInFlight lists the live threads of a usage family
-// (provider.UsageProviderFamily) that have a turn in flight. A Claude
-// session's runtime turn counter never moves, so in flight is triage's open
-// turn or round for every provider.
-func (a *App) providerTurnsInFlight(family string) []providerInFlightTurn {
-	var turns []providerInFlightTurn
-	a.eachProviderTurnInFlight(family, func(threadID string, entry session) bool {
-		turns = append(turns, providerInFlightTurn{ThreadID: threadID, Model: a.sessionRunningModel(threadID, entry)})
-		return true
-	})
-	return turns
-}
-
-// providerHasTurnInFlight reports whether any live thread of a usage family
-// has a turn in flight.
-func (a *App) providerHasTurnInFlight(family string) bool {
-	found := false
-	a.eachProviderTurnInFlight(family, func(string, session) bool {
-		found = true
-		return false
-	})
-	return found
-}
-
-// eachProviderTurnInFlight calls visit for each live session of family with
-// a turn in flight until visit returns false.
-func (a *App) eachProviderTurnInFlight(family string, visit func(threadID string, entry session) bool) {
+// providerActiveWork lists the live threads of a usage family
+// (provider.UsageProviderFamily) that currently have an open turn or running
+// non-parked background subagents, along with the models running in each.
+// A Claude session's runtime turn counter never moves, so open turn is
+// triage's open turn or round for every provider.
+func (a *App) providerActiveWork(family string) []accountswitch.ThreadModel {
 	if a.triageRouter() == nil {
-		return
+		return nil
 	}
 	family = provider.UsageProviderFamily(family)
+	var active []accountswitch.ThreadModel
 	for threadID, entry := range a.sessionManager().snapshot() {
-		if provider.UsageProviderFamily(entry.Provider) != family || !a.triageRouter().HasInFlightTurnOrRound(threadID) {
+		if provider.UsageProviderFamily(entry.Provider) != family {
 			continue
 		}
-		if !visit(threadID, entry) {
-			return
+		openTurn := a.triageRouter().HasInFlightTurnOrRound(threadID)
+		hasCodex, codexModels := a.triageRouter().LiveCodexRunningAgents(threadID)
+		var models []string
+		if openTurn {
+			models = append(models, a.sessionRunningModel(threadID, entry))
+			if a.store != nil {
+				if agentModels, err := a.store.RunningAgentModels(threadID); err != nil {
+					log.Printf("running agent models of thread %s: %v", threadID, err)
+				} else {
+					models = append(models, agentModels...)
+				}
+			}
+		} else {
+			hasBg := false
+			if a.store != nil {
+				var (
+					bgModels []string
+					err      error
+				)
+				hasBg, bgModels, err = a.store.RunningBackgroundAgentStatus(threadID)
+				if err != nil {
+					log.Printf("running background agent status of thread %s: %v", threadID, err)
+				} else {
+					models = append(models, bgModels...)
+					if hasBg {
+						if nestedModels, nestedErr := a.store.RunningNestedForegroundAgentModels(threadID); nestedErr != nil {
+							log.Printf("running nested foreground agent models of thread %s: %v", threadID, nestedErr)
+						} else {
+							models = append(models, nestedModels...)
+						}
+					}
+				}
+			}
+			if !hasBg && !hasCodex {
+				continue
+			}
+		}
+		models = append(models, codexModels...)
+		if len(models) == 0 {
+			// An active subagent whose model has not been stamped yet demands
+			// provider-wide limits only, without attributing the idle parent's
+			// scoped model bucket.
+			models = []string{""}
+		}
+		active = append(active, accountswitch.ThreadModel{ThreadID: threadID, Models: models})
+	}
+	return active
+}
+
+// providerHasActiveWork reports whether any live session of a usage family
+// has an open turn or running non-parked background agent work. Checks
+// in-memory open turns and live Codex agents across all sessions first to
+// avoid store reads while any turn is open.
+func (a *App) providerHasActiveWork(family string) bool {
+	if a.triageRouter() == nil {
+		return false
+	}
+	family = provider.UsageProviderFamily(family)
+	var idle []string
+	for threadID, entry := range a.sessionManager().snapshot() {
+		if provider.UsageProviderFamily(entry.Provider) != family {
+			continue
+		}
+		if a.triageRouter().HasInFlightTurnOrRound(threadID) || a.triageRouter().HasLiveCodexRunningAgent(threadID) {
+			return true
+		}
+		idle = append(idle, threadID)
+	}
+	if a.store == nil {
+		return false
+	}
+	for _, threadID := range idle {
+		hasActive, _, err := a.store.RunningBackgroundAgentStatus(threadID)
+		if err != nil {
+			log.Printf("running background agent status of thread %s: %v", threadID, err)
+			continue
+		}
+		if hasActive {
+			return true
 		}
 	}
+	return false
 }
 
 // threadRunningModel is the model thread runs on now, or would run on at its
