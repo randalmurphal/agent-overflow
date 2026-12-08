@@ -226,7 +226,7 @@ echo "==> Linux headless install auto-detects Linux"
 auto_prefix=$TMP_DIR/headless-auto-prefix
 AO_TEST_UNAME_S=Linux "$ROOT_DIR/scripts/install.sh" --headless --source "$release_dir" --prefix "$auto_prefix" >/dev/null
 assert_same "$auto_prefix/bin/agent-overflow" "$release_dir/agent-overflow-headless-linux-amd64"
-AO_TEST_UNAME_S=Darwin assert_usage_error '--headless applies only to Linux' --headless --source "$release_dir" --prefix "$auto_prefix" --dry-run
+( AO_TEST_UNAME_S=Darwin assert_usage_error '--headless applies only to Linux' --headless --source "$release_dir" --prefix "$auto_prefix" --dry-run )
 
 echo "==> Linux headless over a desktop install removes its desktop entry"
 replaced_out=`"$ROOT_DIR/scripts/install.sh" --linux --headless --download --source "$release_dir" --prefix "$desktop_prefix"`
@@ -331,7 +331,7 @@ chmod +x "$mv_fail_bin/mv"
 mv_prefix=$TMP_DIR/headless-mv-prefix
 mkdir -p "$mv_prefix/bin"
 printf 'old binary\n' > "$mv_prefix/bin/agent-overflow"
-PATH="$mv_fail_bin:$PATH" assert_install_fails "could not install $mv_prefix/bin/agent-overflow" --linux --headless --source "$release_dir" --prefix "$mv_prefix"
+( PATH="$mv_fail_bin:$PATH" assert_install_fails "could not install $mv_prefix/bin/agent-overflow" --linux --headless --source "$release_dir" --prefix "$mv_prefix" )
 [ "`cat "$mv_prefix/bin/agent-overflow"`" = "old binary" ] || { echo "ERROR: a failed install changed the old binary" >&2; exit 1; }
 no_staged_files "$mv_prefix/bin"
 
@@ -368,12 +368,13 @@ fi
 chmod 0755 "$ro_prefix/bin"
 
 echo "==> Linux headless uninstall"
-uninstall_out=`"$ROOT_DIR/scripts/install.sh" --uninstall --headless --prefix "$headless_prefix" --dry-run`
+uninstall_out=`AO_TEST_UNAME_S=Linux "$ROOT_DIR/scripts/install.sh" --uninstall --headless --prefix "$headless_prefix" --dry-run`
 [ -f "$headless_prefix/bin/agent-overflow" ] || { echo "ERROR: the uninstall dry-run removed the binary" >&2; exit 1; }
 printf '%s\n' "$uninstall_out" | grep -q "rm -f $headless_prefix/bin/agent-overflow" || { echo "ERROR: the uninstall dry-run named no binary" >&2; exit 1; }
-"$ROOT_DIR/scripts/install.sh" --uninstall --headless --prefix "$headless_prefix" >/dev/null
+AO_TEST_UNAME_S=Linux "$ROOT_DIR/scripts/install.sh" --uninstall --headless --prefix "$headless_prefix" >/dev/null
 [ ! -e "$headless_prefix/bin/agent-overflow" ] || { echo "ERROR: the headless uninstall left the binary" >&2; exit 1; }
-"$ROOT_DIR/scripts/install.sh" --uninstall --headless --prefix "$headless_prefix" >/dev/null
+AO_TEST_UNAME_S=Linux "$ROOT_DIR/scripts/install.sh" --uninstall --headless --prefix "$headless_prefix" >/dev/null
+( AO_TEST_UNAME_S=Darwin assert_usage_error '--headless applies only to Linux' --uninstall --headless --prefix "$headless_prefix" --dry-run )
 
 [ ! -e "$cache_log" ] || { echo "ERROR: a headless install refreshed desktop caches:" >&2; cat "$cache_log" >&2; exit 1; }
 
@@ -447,9 +448,11 @@ run_gitlab_install() {
 	rm -rf "$gitlab_tmp" "$glab_log"
 	mkdir -p "$gitlab_tmp"
 	status=0
-	PATH="$glab_bin:$PATH" TMPDIR="$gitlab_tmp" \
-		AO_TEST_GLAB_LOG="$glab_log" AO_TEST_GLAB_RELEASES="$glab_releases" AO_TEST_GLAB_LATEST=v0.0.2 \
-		run_wsl_install "$@" || status=$?
+	(
+		PATH="$glab_bin:$PATH" TMPDIR="$gitlab_tmp" \
+			AO_TEST_GLAB_LOG="$glab_log" AO_TEST_GLAB_RELEASES="$glab_releases" AO_TEST_GLAB_LATEST=v0.0.2 \
+			run_wsl_install "$@"
+	) || status=$?
 	left=`ls -A "$gitlab_tmp"`
 	if [ -n "$left" ]; then
 		echo "ERROR: the installer left files behind:" >&2
