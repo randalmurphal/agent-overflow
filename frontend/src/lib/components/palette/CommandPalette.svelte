@@ -88,6 +88,14 @@
   // The highlighted row, kept on the last row while the results are shorter.
   const activeIndex = $derived(Math.min(rawActiveIndex, Math.max(0, results.length - 1)));
 
+  // Typing keeps the highlight where the filtered results moved it, so a
+  // query that shrinks the results and then widens them again leaves it on
+  // the row it was clamped to.
+  function setQuery(next: string): void {
+    query = next;
+    rawActiveIndex = activeIndex;
+  }
+
   // Shared input + list keydown handler. j/k aliases (no modifier) are
   // wired in handleListKeydown only — they'd otherwise type into the
   // input. mod+/ is owned by the global keybindings (picker.toggleInput).
@@ -198,7 +206,7 @@
     <div class="px-4 pt-3.5 pb-2 border-b border-border-subtle">
       <input
         bind:this={inputEl}
-        bind:value={query}
+        bind:value={() => query, setQuery}
         onkeydown={handleInputKeydown}
         type="text"
         role="combobox"

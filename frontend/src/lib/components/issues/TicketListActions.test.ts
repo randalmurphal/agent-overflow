@@ -409,6 +409,24 @@ describe('Start a thread', () => {
     expect((page().getByTestId('ticket-list-thread-text') as HTMLInputElement).value).toBe('compare these two');
   });
 
+  it('gives a refused start back only the tickets still listed, and a ticket counted out stays unselected', async () => {
+    let refuse: () => void = () => {};
+    setBindingMock('StartTicketsThread', () => new Promise((_resolve, reject) => { refuse = () => reject(new Error('the tracker did not answer')); }));
+    const view = draw([rowOf(1), rowOf(2)]);
+    await select('WEB-1', 'WEB-2');
+    await fireEvent.click(view.getByTestId('ticket-list-thread'));
+    await fireEvent.click(page().getByTestId('ticket-list-thread-start'));
+    await flush();
+    await view.rerender({ rows: [rowOf(1)] });
+    refuse();
+    await flush();
+    expect(view.getByTestId('ticket-list-count').textContent).toBe('1 selected');
+    await view.rerender({ rows: [rowOf(1), rowOf(2)] });
+    await flush();
+    expect(view.getByTestId('ticket-list-count').textContent).toBe('1 selected');
+    expect(page().getByRole('checkbox', { name: 'Select WEB-2' }).getAttribute('aria-checked')).toBe('false');
+  });
+
   it('keeps typed text with the tickets it was typed for', async () => {
     const view = draw([rowOf(1), rowOf(2)]);
     await select('WEB-1', 'WEB-2');

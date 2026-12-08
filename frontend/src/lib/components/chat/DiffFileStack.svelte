@@ -70,7 +70,7 @@
   // spans (payloads.preview_spans, joined onto the item row). The init
   // call is the cold-mount path: it seeds synchronously (tables
   // memoized) BEFORE the DiffFileBlock children mount, so their first
-  // getSpansForLine reads hit and no highlight RPC fires. The
+  // getSpansForFile reads hit and no highlight RPC fires. The
   // initial-value capture is the point — the $effect below covers the
   // blob arriving later (persist-tap write racing the row's first
   // emission, item upserts).

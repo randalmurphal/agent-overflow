@@ -62,6 +62,8 @@ describe('svelte 5 fundamentals scan', () => {
       let plain = '';
       $effect(() => { draft = source; });
       $effect.pre(() => { untrack(() => { open = false; }); });
+      $effect(() => { const n = rows.map(f).length; if (n) draft = String(n); });
+      $effect(() => { draft = row.draft; });
       $effect(() => {
         plain = source;
         el.addEventListener('x', () => { open = true; });
@@ -71,7 +73,24 @@ describe('svelte 5 fundamentals scan', () => {
       });
       function onclick() { draft = ''; }
     `));
-    expect(signatures(sites, 'noEffectStateSync')).toEqual(['draft =', 'open =']);
+    expect(signatures(sites, 'noEffectStateSync')).toEqual(['draft =', 'open =', 'draft =', 'draft =']);
+  });
+
+  it('noEffectStateSync: permits writes that record work a derived cannot do, and self-normalizing writes', () => {
+    const sites = scanSource('lib/Sample.svelte', component(`
+      let view = $state.raw(null);
+      let loading = $state(false);
+      let height = $state(0);
+      let picked = $state.raw(new Set());
+      $effect(() => { const v = open(id); view = v; return () => v.dispose(); });
+      $effect(() => { loading = true; scheduler.request(); });
+      $effect(() => { loading = true; void load(id).then(done); });
+      $effect(() => { untrack(() => { loading = false; refresh(); }); });
+      $effect(() => { const r = el.getBoundingClientRect(); height = r.height; });
+      $effect(() => { height = window.innerHeight - top; });
+      $effect.pre(() => { if (picked.size) picked = new Set([...picked].filter((id) => listed.has(id))); });
+    `));
+    expect(signatures(sites, 'noEffectStateSync')).toEqual([]);
   });
 
   it('noBindThisEffect: flags a bound element read synchronously in an effect, once per effect', () => {
@@ -106,7 +125,8 @@ describe('svelte 5 fundamentals scan', () => {
       [
         '<Child checked={new Set()} items={[a, b]} opts={{ id }} fixed={{ size: 2 }} onpick={() => rows.map(f)} />',
         '<Child onpick={enabled ? () => rows.map(f) : undefined} />',
-        '{#each rows.filter(keep) as row (row.id)}<i>{row.name.slice(0, 2)}</i>{/each}',
+        '{#each rows.filter(keep) as row (row.id)}<i>{row.name.slice(0, 2) + row.tags.map(f).join()}</i>{/each}',
+        '<Host props={{ open, onClose }} />',
         '<p title={[...tags].join()}>rows.map(f)</p>',
         '<!-- {new Map()} -->',
       ].join('\n'),
@@ -116,9 +136,14 @@ describe('svelte 5 fundamentals scan', () => {
       'prop items=[a, b]',
       'prop opts={ id }',
       'rows.filter()',
-      'row.name.slice()',
+      'row.tags.map()',
       '[...tags]',
     ]);
+  });
+
+  it('templateAlloc: finds markup allocations spelled across whitespace', () => {
+    const sites = scanSource('lib/Sample.svelte', '<Child checked={new\n  Set()} />\n{#each rows.filter (keep) as row}{/each}');
+    expect(signatures(sites, 'templateAlloc')).toEqual(['new Set(…)', 'rows.filter()']);
   });
 
   it('keys sites by path, symbol, rule and signature, numbering repeats', () => {

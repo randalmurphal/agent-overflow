@@ -15,12 +15,16 @@
 // theme-independent class ids, so a theme toggle costs zero
 // re-requests.
 //
-// Reactivity: a module-level `$state` generation counter bumps when
-// spans land AND when entries are evicted; `getSpansForLine` reads it
-// so rows re-evaluate, and the request effects read
-// `diffSpanCacheGeneration()` so a mounted consumer whose entry was
-// evicted (LRU pressure, same-thread reload) re-requests instead of
-// staying plain.
+// Reactivity: a mounted block reads its file once, subscribed to that
+// file's own key (`getSpansForFile` for a chat diff block,
+// `getSpansForReviewFile` for a review block), and resolves each row
+// against the array it got (`resolvePatchLineSpan`,
+// `resolveReviewLineSpan`), so a sibling file landing wakes no block.
+// An eviction or reset moves that key too, so a mounted consumer whose
+// entry was evicted (LRU pressure, same-thread reload) re-requests
+// instead of staying plain; a consumer still missing its entry also
+// follows every landing (`diffSpanCacheGeneration()`), so a failure
+// retries.
 
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -395,7 +399,7 @@ function extensionLabel(path: string): string {
 function reportSpanFailure(path: string, err: unknown): void {
   if (isPassiveConnectionFailure(err)) return;
   // Failures degrade to plain text — already what the renderer does
-  // when getSpansForLine returns null. Logged for diagnostics, plus a
+  // when a file's spans are null. Logged for diagnostics, plus a
   // one-shot toast per extension so the user sees a signal rather
   // than silently-uncolored diff lines.
   console.warn(`Diff highlight failed for ${path}:`, err);
@@ -408,7 +412,8 @@ function reportSpanFailure(path: string, err: unknown): void {
 /**
  * Request spans for one file's diff. Fire-and-forget from render
  * effects (`void requestFileSpans(...)`); when the result lands, the
- * generation bump re-evaluates every row's `getSpansForLine` lookup.
+ * file's key bump wakes the blocks that read it (`getSpansForFile`,
+ * `getSpansForReviewFile`).
  *
  * Review-pane callers pass `context` to get parse-priming file content
  * above each hunk, routed by scope: the checkout scopes prime out of
@@ -742,7 +747,7 @@ function carriesSpans(line: PatchLine): boolean {
  * keeps its colors while its file's exact result is in flight: after a
  * rebuild (context or fold expansion), a reload after a push (primed
  * keys carry the head), or a refresh that changed the file's diff,
- * getSpansForLine serves each line the spans its same text was last
+ * resolveReviewLineSpan serves each line the spans its same text was last
  * painted with in that file, and the exact result replaces them when it
  * lands. The path fixes the language (backend LangFromPath).
  *
@@ -811,7 +816,9 @@ function entryForKey(base: string, context?: PatchScopeContext | null): SpanEntr
 }
 
 /**
- * Reactive read-side lookup shared by the diff row renderers. Returns
+ * Reactive per-line lookup. The diff renderers read a whole file instead
+ * (`getSpansForFile` + `resolvePatchLineSpan`, `getSpansForReviewFile` +
+ * `resolveReviewLineSpan`); this is the same answer for one line. Returns
  * the line's encoded spans, or null when the file's result hasn't
  * landed — the renderer falls back to plain tinted text. Scoped
  * callers (review pane) resolve their own primed entry first and fall
@@ -957,7 +964,9 @@ export function resolveReviewLineSpan(
 
 /**
  * getSpansForLine for a review file's row: `lineIndex` is the row's
- * index in the file's lines (PatchDisplayRow.lineIndex).
+ * index in the file's lines (PatchDisplayRow.lineIndex). Review blocks
+ * read `getSpansForReviewFile` once and resolve rows with
+ * `resolveReviewLineSpan`.
  */
 export function getSpansForReviewLine(
   file: ReviewFile,

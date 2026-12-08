@@ -44,15 +44,20 @@ export const RULE_POINTERS: Record<Rule, string> = {
 // The one primitive that owns a version counter on purpose.
 const COUNTER_OWNERS = new Set(['lib/stores/keyedSignalRegistry.svelte.ts']);
 
-const MENTIONS = /\$effect|\$state|store\.(?:state|raw)|\bvoid\b|new (?:Set|Map)\b|\.\.\.|\.(?:filter|map|sort|slice)\(|=\{\s*[[{]/;
-const MARKUP_MENTIONS = /new (?:Set|Map)\b|\.\.\.|\.(?:filter|map|sort|slice)\(/;
+const MENTIONS = /\$effect|\$state|store\.(?:state|raw)|\bvoid\b|new\s+(?:Set|Map)\b|\.\.\.|\.(?:filter|map|sort)\s*\(|=\{\s*[[{]/;
+const MARKUP_MENTIONS = /new\s+(?:Set|Map)\b|\.\.\.|\.(?:filter|map|sort)\s*\(/;
 const TYPED_ARRAYS = new Set([
   'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
   'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array',
 ]);
 const DEEP_TYPE_NAMES = new Set(['Array', 'ReadonlyArray', 'Record', ...TYPED_ARRAYS]);
-const ALLOCATING_METHODS = new Set(['filter', 'map', 'sort', 'slice']);
+// `slice` is left out: on a string it is how markup shortens text.
+const ALLOCATING_METHODS = new Set(['filter', 'map', 'sort']);
+// A `props` bag is handed whole to a component a host loads or picks.
+const PASS_THROUGH_PROP = 'props';
 const LAYOUT_READ = /^(?:offset|client|scroll)/;
+const MEASURE_READ = /^(?:offset|client|scroll|inner|outer)[A-Z]/;
+const MEASURE_CALLS = new Set(['getBoundingClientRect', 'getClientRects', 'getComputedStyle', 'matchMedia']);
 const COMPONENT_NODES = new Set(['Component', 'SvelteComponent', 'SvelteSelf']);
 
 const text = (node: ts.Node): string => node.getText().replace(/\s+/g, ' ');
@@ -91,6 +96,62 @@ function syncEffect(node: ts.Node): ts.Node | null {
     if (!isUntrackCallback(current)) return null;
   }
   return null;
+}
+
+/** Calls `visit` on each node `effect` runs synchronously: its body and its `untrack` callbacks. */
+function walkSync(effect: ts.Node, visit: (node: ts.Node) => void): void {
+  const step = (node: ts.Node): void => {
+    if (node !== effect && isFunction(node) && !isUntrackCallback(node)) return;
+    visit(node);
+    ts.forEachChild(node, step);
+  };
+  step(effect);
+}
+
+/**
+ * Whether an effect owns work a derived cannot: it returns a cleanup, calls
+ * something for its effect (a load, a listener, focus, a scheduler), or
+ * measures the DOM. Its local writes record that work.
+ */
+const owningWork = new WeakMap<ts.Node, boolean>();
+function ownsWork(effect: ts.ArrowFunction | ts.FunctionExpression): boolean {
+  let work = owningWork.get(effect);
+  if (work === undefined) {
+    work = findsWork(effect);
+    owningWork.set(effect, work);
+  }
+  return work;
+}
+
+function findsWork(effect: ts.ArrowFunction | ts.FunctionExpression): boolean {
+  if (!ts.isBlock(effect.body)) return !(ts.isBinaryExpression(effect.body) && isAssignmentOperator(effect.body.operatorToken.kind));
+  let work = false;
+  walkSync(effect, (node) => {
+    if (work) return;
+    if (ts.isReturnStatement(node) && node.expression) work = true;
+    else if (ts.isExpressionStatement(node)) {
+      let expr = unwrap(node.expression);
+      if (ts.isVoidExpression(expr) || ts.isAwaitExpression(expr)) expr = unwrap(expr.expression);
+      work = ts.isCallExpression(expr) && !(ts.isIdentifier(expr.expression) && expr.expression.text === 'untrack');
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : '';
+      work = MEASURE_CALLS.has(name);
+    } else if (ts.isPropertyAccessExpression(node)) {
+      work = MEASURE_READ.test(node.name.text);
+    }
+  });
+  return work;
+}
+
+/** Whether `write` sets a variable from its own value, a clamp or prune a derived would undo. */
+function normalizes(write: ts.Node, name: string): boolean {
+  if (!ts.isBinaryExpression(write)) return false;
+  let found = false;
+  walk(write.right, (node) => {
+    if (ts.isIdentifier(node) && node.text === name && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) found = true;
+  });
+  return found;
 }
 
 /** Whether any enclosing function is an effect callback. */
@@ -223,7 +284,7 @@ function scanMarkup(source: string): { bound: Set<string>; literalProps: MarkupF
     if (COMPONENT_NODES.has(record.type as string)) {
       for (const attribute of record.attributes as Array<Record<string, unknown>>) {
         const value = attribute.value as Record<string, unknown> | undefined;
-        if (attribute.type !== 'Attribute' || !value || Array.isArray(value) || value.type !== 'ExpressionTag') continue;
+        if (attribute.type !== 'Attribute' || attribute.name === PASS_THROUGH_PROP || !value || Array.isArray(value) || value.type !== 'ExpressionTag') continue;
         const expression = value.expression as Record<string, unknown>;
         if ((expression.type === 'ObjectExpression' || expression.type === 'ArrayExpression') && !isConstant(expression)) {
           const literal = source.slice(expression.start as number, expression.end as number).replace(/\s+/g, ' ');
@@ -283,7 +344,8 @@ function scanScripts(path: string, parsed: Parsed[], bound: Set<string>): Found[
             ? `${target.expression.text}.current`
             : null;
         if (name) writes.set(name, [...(writes.get(name) ?? []), node]);
-        if (!markup && ts.isIdentifier(target) && stateVars.has(target.text) && syncEffect(node)) {
+        const effect = !markup && ts.isIdentifier(target) && stateVars.has(target.text) ? syncEffect(node) : null;
+        if (effect && isFunction(effect) && ts.isIdentifier(target) && !ownsWork(effect) && !normalizes(node, target.text)) {
           const operator = ts.isBinaryExpression(node) ? node.operatorToken.getText() : '++/--';
           found.push({ rule: 'noEffectStateSync', node, signature: `${target.text} ${operator}`, parsed: entry });
         }

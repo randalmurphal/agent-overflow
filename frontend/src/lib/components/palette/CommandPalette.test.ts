@@ -253,6 +253,28 @@ describe('<CommandPalette>', () => {
     expect(runs).toEqual(['a']);
   });
 
+  it('keeps the highlight on the row the shrunk results moved it to when the query widens again', async () => {
+    const runs: string[] = [];
+    registerCommand({ id: 'a', label: 'Alpha', run: () => { runs.push('a'); } });
+    registerCommand({ id: 'b', label: 'Beta', run: () => { runs.push('b'); } });
+    registerCommand({ id: 'c', label: 'Gamma', run: () => { runs.push('c'); } });
+    openPalette();
+    const view = render(CommandPalette, { props: { context: baseCtx() } });
+    const input = view.getByTestId('command-palette-input') as HTMLInputElement;
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-c');
+    await fireEvent.input(input, { target: { value: 'alp' } });
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-a');
+    await fireEvent.input(input, { target: { value: '' } });
+    expect(view.getAllByRole('option')).toHaveLength(3);
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-a');
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(runs).toEqual(['a']);
+  });
+
   it('shows an empty-state when nothing matches the query', async () => {
     registerCommand({ id: 'a', label: 'Alpha', run: () => {} });
     openPalette();

@@ -32,9 +32,9 @@ export interface UsageStats {
 }
 
 export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats {
-  let buckets = $state<UsageBucket[] | null>(null);
-  let unavailable = $state<string[]>([]);
-  let pending = $state<string[]>([]);
+  let buckets = $state.raw<UsageBucket[] | null>(null);
+  let unavailable = $state.raw<string[]>([]);
+  let pending = $state.raw<string[]>([]);
   let loading = $state(false);
   let error = $state<string | null>(null);
   let reportedError = $state<string | null>(null);

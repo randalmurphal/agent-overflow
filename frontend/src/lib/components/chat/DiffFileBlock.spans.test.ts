@@ -1,6 +1,7 @@
-// An expanded DiffFileBlock against the real span cache: it reads its own
-// file's entry once per block, wakes on eviction and on its own entry, and
-// follows sibling landings only while its own entry is missing.
+// An expanded DiffFileBlock against the real span cache: it paints its rows
+// with its own file's spans, reads its own file's entry once per block,
+// wakes on eviction and on its own entry, and follows sibling landings only
+// while its own entry is missing.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import { render, waitFor } from '@testing-library/svelte';
@@ -67,6 +68,14 @@ describe('DiffFileBlock span subscription', () => {
     await loadSettings();
     setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
     setBindingMock('HighlightClassNames', async () => ['none', 'keyword']);
+  });
+
+  it('paints its rows with its own file\'s spans once they land', async () => {
+    const mine = makeFile('src/painted.ts', 'const a = 1;');
+    setBindingMock('HighlightPatch', async () => result(mine));
+    const { view } = mountBlock(mine);
+    await waitFor(() => expect(getSpansForFile(mine)).not.toBeNull());
+    await waitFor(() => expect([...view.container.querySelectorAll('span.syntax-keyword')].map((span) => span.textContent)).toEqual(['const a = 1;']));
   });
 
   it('stays asleep while sibling files land once its own spans are in', async () => {

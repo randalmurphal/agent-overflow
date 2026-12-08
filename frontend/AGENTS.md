@@ -138,9 +138,15 @@ per-token root style writes. Theme architecture is documented in
   (as in `utils/idleMemoryTrim.ts#startIdleMemoryTrim`), never at module
   load. Elapsed time reads `utils/clock.ts#nowMs`.
   `src/lib/lifetimeRatchet.test.ts` freezes the remaining unowned sites.
-- Reactivity tracks what changed: no version counters or bare reads, no local
-  state copied in from an effect, no `bind:this` element read in an effect,
-  no allocation in markup, and arrays in `$state.raw`.
+- Reactivity tracks what changed: no version counters or bare reads (a
+  `void x;` or `x;` statement kept only to subscribe), no local state copied
+  in from an effect, no `bind:this` element read in an effect, no allocation
+  in markup, and arrays in `$state.raw`. Local state that resets when a key
+  changes and takes local edits is a writable derived that names its key:
+  `let draft = $derived.by(() => (void key, ''))`. An effect that returns a
+  cleanup, starts work or measures the DOM may record that work in local
+  state, and an effect may clamp or prune a value from its own value, which a
+  derived would restore once its inputs grow back.
   `src/lib/svelte5Fundamentals.static.test.ts` freezes the remaining sites and
   prints the fix for a new one; oxlint bans the Svelte 4 APIs.
 - Lazy feature surfaces must keep a stable dynamic-import promise. Verify eager
