@@ -248,6 +248,26 @@ func TestGitReadTruncatesLargeOutput(t *testing.T) {
 	}
 }
 
+// A sink that has what it needs ends the child at once, even one that
+// writes nothing more and so would never meet the closed pipe.
+func TestRunChildEndsTheChildWhenTheSinkIsFull(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	root := openRoot(t, t.TempDir())
+	begin := time.Now()
+	res := runChild(context.Background(), root, &lineSink{maxLines: 1, maxBytes: 1 << 10}, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", "echo one; echo two; exec sleep 60")
+	})
+	if !res.stopped || res.timedOut {
+		t.Fatalf("result %+v", res)
+	}
+	if took := time.Since(begin); took > 10*time.Second {
+		t.Fatalf("the child ran %v after its output was complete", took)
+	}
+}
+
 // Cancelling the call while the child runs ends it at once.
 func TestRunChildEndsTheChildWhenTheCallIsCancelled(t *testing.T) {
 	t.Parallel()
