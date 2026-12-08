@@ -67,13 +67,14 @@ func pairOwnConnection(t *testing.T, target ownConnectionHost, source *attachedb
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), testutil.WaitBudget(t))
 	defer cancel()
-	if _, err = source.Add(ctx, invite.URL); err != nil {
+	attached, err := source.Add(ctx, invite.URL)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err = target.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err = source.Await(ctx, target.id); err != nil {
+	if err = source.Await(ctx, target.id, attached.SessionID); err != nil {
 		t.Fatal(err)
 	}
 }

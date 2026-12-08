@@ -18,6 +18,8 @@ func TestNoremoteRefusesRemoteCommands(t *testing.T) {
 	for _, args := range [][]string{
 		{"pair", "--lan"},
 		{"service", "install"},
+		{"network", "status"},
+		{"network", "tailnet", "enable"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := RunWithEnv(args, noEnv, &stdout, &stderr)
@@ -31,7 +33,7 @@ func TestNoremoteRefusesRemoteCommands(t *testing.T) {
 			t.Errorf("%v wrote to stdout: %q", args, stdout.String())
 		}
 	}
-	for _, offered := range []string{"  serve ", "service install", "pair --lan"} {
+	for _, offered := range []string{"  serve ", "service install", "pair --lan", "network tailnet"} {
 		if strings.Contains(rootUsage, offered) {
 			t.Errorf("help offers %q in a build without remote access:\n%s", offered, rootUsage)
 		}

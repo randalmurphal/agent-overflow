@@ -174,7 +174,6 @@
   "lib/components/settings/PasskeysBlock.svelte|<top>|listener|window.addEventListener('focus')",
   "lib/components/settings/PasskeysBlock.svelte|removeBiometric|timer|setTimeout(…, 4_000)",
   "lib/components/settings/PasskeysBlock.svelte|removePasskey|timer|setTimeout(…, 4_000)",
-  "lib/components/settings/SSHConnectModal.svelte|poll|timer|setTimeout(…, 500)",
   "lib/components/settings/VoiceSettings.svelte|<top>|listener|document.addEventListener('visibilitychange')",
   "lib/components/settings/VoiceSettings.svelte|<top>|listener|window.addEventListener('focus')",
   "lib/components/settings/settingsSearch.ts|revealSettingsField|listener|el.addEventListener('animationend')",

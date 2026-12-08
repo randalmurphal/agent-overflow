@@ -127,7 +127,6 @@
   "lib/stores/computerCatalogWriter.ts|collection|sources",
   "lib/stores/computerCatalogWriter.ts|collection|stampsObserved",
   "lib/stores/computerCatalogWriter.ts|reset|resetCatalogWritesForTest",
-  "lib/stores/computerSSH.svelte.ts|state|profiles",
   "lib/stores/conversationTransfers.svelte.ts|collection|revisions",
   "lib/stores/conversationTransfers.svelte.ts|reset|resetConversationTransfersForTest",
   "lib/stores/conversationTransfers.svelte.ts|state|pending",

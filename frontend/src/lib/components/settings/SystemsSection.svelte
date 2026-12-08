@@ -471,10 +471,11 @@
     {/if}
     <details class="mt-3 text-xs text-fg-muted">
       <summary class="cursor-pointer py-2 font-medium text-fg">Set up a headless computer</summary>
-      <p class="mt-2">Install Agent Overflow on that computer, then run:</p>
+      <p class="mt-2">Install Agent Overflow on that computer (on Linux, <code>install.sh --headless</code>), then run:</p>
       <pre class="mt-2 overflow-x-auto rounded-lg bg-surface-1 p-3 text-xs"><code>agent-overflow service install
 agent-overflow pair --lan</code></pre>
-      <p class="mt-2">Open the printed link on your phone or paste it here. Confirm the matching number in the terminal. The service stays running after you disconnect SSH.</p>
+      <p class="mt-2">Open the printed link on your phone or paste it here. Confirm the matching number in the terminal.</p>
+      <p class="mt-2" data-testid="headless-lifetime">On Linux the service stops when you log out unless lingering is on: run <code>loginctl enable-linger $USER</code> there once (it may need an administrator). On macOS it runs while you are logged in.</p>
     </details>
   </div>
 </section>

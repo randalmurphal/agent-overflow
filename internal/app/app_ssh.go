@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 
+	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/sshsetup"
 )
 
@@ -11,19 +13,27 @@ type appSSHSetup struct {
 	mu      sync.Mutex
 	manager *sshsetup.Manager
 	closed  bool
+	// deps replaces the system ssh client and the release feed in tests.
+	deps *sshsetup.Deps
 }
 
-func (s *appSSHSetup) get() (*sshsetup.Manager, error) {
+func (a *App) sshSetupManager() (*sshsetup.Manager, error) {
+	s := &a.sshSetup
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil, ErrShuttingDown
 	}
 	if s.manager == nil {
-		s.manager = sshsetup.New(sshsetup.OSRunner{})
+		deps := sshsetup.Deps{Runner: sshsetup.OSRunner{}, Attacher: sshAttacher{app: a}, Release: sshsetup.NewRelease(a.version, a.gitlabReleaseClient)}
+		if s.deps != nil {
+			deps = *s.deps
+		}
+		s.manager = sshsetup.New(a.lifeCtx(), deps)
 	}
 	return s.manager, nil
 }
+
 func (s *appSSHSetup) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -33,51 +43,123 @@ func (s *appSSHSetup) close() {
 	}
 }
 
-// StartSSHConnection starts a bounded owner console on a configured SSH host.
-// Closing the frontend does not stop the independently installed remote service.
+// sshAttacher is the SSH setup's pairing owner: the same attached-computer
+// profiles, confirmation wait and events AddBackend uses.
+type sshAttacher struct{ app *App }
+
+func (s sshAttacher) Attach(ctx context.Context, invitation string) (sshsetup.Attachment, error) {
+	if s.app.backends == nil {
+		return sshsetup.Attachment{}, errNoBackendProfiles
+	}
+	attachment, err := s.app.backends.AddUnpaired(ctx, invitation)
+	if errors.Is(err, attachedbackends.ErrAlreadyConnected) {
+		return sshsetup.Attachment{}, sshsetup.ErrAlreadyConnected
+	}
+	if err != nil {
+		return sshsetup.Attachment{}, err
+	}
+	return sshsetup.Attachment{ID: attachment.ID, Name: attachment.Name, VerificationNumber: attachment.VerificationNumber, SessionID: attachment.SessionID}, nil
+}
+
+func (s sshAttacher) Await(ctx context.Context, attachment sshsetup.Attachment) error {
+	return s.app.settleAttachment(ctx, BackendAttachment{ID: attachment.ID, Name: attachment.Name, SessionID: attachment.SessionID})
+}
+
+func (s sshAttacher) Abandon(ctx context.Context, attachment sshsetup.Attachment) (sshsetup.Abandoned, error) {
+	outcome, err := s.app.backends.Abandon(ctx, attachment.ID, attachment.SessionID)
+	return abandoned(outcome), err
+}
+
+// abandoned names an attached-computer abandon outcome in setup's terms.
+func abandoned(outcome attachedbackends.AbandonOutcome) sshsetup.Abandoned {
+	switch outcome {
+	case attachedbackends.AbandonRemoved:
+		return sshsetup.AbandonRemoved
+	case attachedbackends.AbandonReplaced:
+		return sshsetup.AbandonReplaced
+	case attachedbackends.AbandonKept:
+	}
+	return sshsetup.AbandonKept
+}
+
+// ProbeSSHHost checks a host through this computer's SSH configuration
+// without changing it: its platform, its Agent Overflow executable and
+// service, how it can be reached, and whether setup can install it.
 //
 //ao:scope host
 //ao:route home
 //ao:remote
-func (a *App) StartSSHConnection(request sshsetup.Request) (sshsetup.Status, error) {
-	m, err := a.sshSetup.get()
+//ao:budget 80s
+func (a *App) ProbeSSHHost(ctx context.Context, request sshsetup.Request) (sshsetup.Probe, error) {
+	m, err := a.sshSetupManager()
+	if err != nil {
+		return sshsetup.Probe{}, err
+	}
+	return m.Probe(ctx, request)
+}
+
+// StartSSHConnection sets up and connects a host over SSH with full
+// own-device access, which calling it is the person's consent to. It
+// returns at once; GetSSHConnection reports the setup. Closing the frontend
+// does not stop the independently installed remote service.
+//
+//ao:scope host
+//ao:route home
+//ao:remote
+func (a *App) StartSSHConnection(ctx context.Context, request sshsetup.Request) (sshsetup.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return sshsetup.Status{}, err
+	}
+	m, err := a.sshSetupManager()
 	if err != nil {
 		return sshsetup.Status{}, err
 	}
-	return m.Begin(a.lifeCtx(), request)
+	return m.Begin(request)
 }
 
 // GetSSHConnection reads only the selected setup's bounded status.
 //
 //ao:scope host
 //ao:route home
-func (a *App) GetSSHConnection(id string) (sshsetup.Status, error) {
-	m, err := a.sshSetup.get()
+func (a *App) GetSSHConnection(ctx context.Context, id string) (sshsetup.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return sshsetup.Status{}, err
+	}
+	m, err := a.sshSetupManager()
 	if err != nil {
 		return sshsetup.Status{}, err
 	}
 	return m.Get(id)
 }
 
-// ConfirmSSHConnection forwards only the matching pairing number.
+// ConfirmSSHConnection sends the number this computer already compared to
+// the remote console, after the person compared it on both screens. Only a
+// setup whose redemption endpoint was not authenticated waits for it.
 //
 //ao:scope host
 //ao:route home
 //ao:remote
-func (a *App) ConfirmSSHConnection(ctx context.Context, id, number string) error {
-	m, err := a.sshSetup.get()
+func (a *App) ConfirmSSHConnection(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m, err := a.sshSetupManager()
 	if err != nil {
 		return err
 	}
-	return m.Confirm(ctx, id, number)
+	return m.Confirm(id)
 }
 
-// CancelSSHConnection releases the SSH console, not the remote backend.
+// CancelSSHConnection ends a setup that has not sent its confirmation and
+// retires the pairing it redeemed. It never stops the remote backend.
 //
 //ao:scope host
 //ao:route home
-func (a *App) CancelSSHConnection(id string) error {
-	m, err := a.sshSetup.get()
+func (a *App) CancelSSHConnection(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m, err := a.sshSetupManager()
 	if err != nil {
 		return err
 	}
@@ -92,13 +174,9 @@ func (a *App) CancelSSHConnection(id string) error {
 //ao:route home
 //ao:remote
 func (a *App) StartSSHComputer(ctx context.Context, request sshsetup.Request) error {
-	m, err := a.sshSetup.get()
+	m, err := a.sshSetupManager()
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(a.lifeCtx(), cancel)
-	defer stop()
 	return m.Start(ctx, request)
 }

@@ -2,6 +2,7 @@ package aocli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -297,6 +298,7 @@ func serviceUninstall(args []string, env serviceEnv, stdout, stderr io.Writer) i
 func serviceStatus(args []string, env serviceEnv, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("agent-overflow service status", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	machine := flags.Bool("json", false, "emit one JSON status record")
 	if code, done := parseServiceFlags(flags, args, serviceStatusUsage, stdout, stderr); done {
 		return code
 	}
@@ -310,13 +312,27 @@ func serviceStatus(args []string, env serviceEnv, stdout, stderr io.Writer) int 
 		return operationalError(stderr, err)
 	}
 
-	fmt.Fprintf(stdout, "Manager:   %s\n", status.Manager)
-	fmt.Fprintf(stdout, "Unit:      %s (%s)\n", status.UnitPath, presentAbsent(status.Installed))
-	fmt.Fprintf(stdout, "Starts up: %s\n", yesNo(status.Enabled))
-	if status.Detail != "" {
-		fmt.Fprintf(stdout, "Running:   %s (%s)\n", yesNo(status.Running), status.Detail)
+	if *machine {
+		// The SSH setup's probe reads this record; the manager's own words
+		// (Detail) stay out of it.
+		if err := json.NewEncoder(stdout).Encode(struct {
+			Manager   string `json:"manager"`
+			Installed bool   `json:"installed"`
+			Enabled   bool   `json:"enabled"`
+			Running   bool   `json:"running"`
+		}{status.Manager, status.Installed, status.Enabled, status.Running}); err != nil {
+			return operationalError(stderr, err)
+		}
 	} else {
-		fmt.Fprintf(stdout, "Running:   %s\n", yesNo(status.Running))
+		running := yesNo(status.Running)
+		if status.Detail != "" {
+			running += " (" + status.Detail + ")"
+		}
+		text := fmt.Sprintf("Manager:   %s\nUnit:      %s (%s)\nStarts up: %s\nRunning:   %s\n",
+			status.Manager, status.UnitPath, presentAbsent(status.Installed), yesNo(status.Enabled), running)
+		if err := writeOutput(stdout, text); err != nil {
+			return operationalError(stderr, err)
+		}
 	}
 	if !status.Running {
 		return exitFindings

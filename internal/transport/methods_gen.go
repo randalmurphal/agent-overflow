@@ -226,6 +226,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetGitActionOutcome", ID: 2541596437, Scope: "git:operate", Route: "workspace", CallerBound: true, Budget: 12 * time.Minute},     // main.App.GetGitActionOutcome
 	{Name: "GetGitBlobImage", ID: 3812666095, Scope: "files:read", Route: "workspace"},                                                       // main.App.GetGitBlobImage
 	{Name: "GetGitStatus", ID: 4123560639, Scope: "git:operate", Route: "workspace"},                                                         // main.App.GetGitStatus
+	{Name: "GetHostNetworkStatus", ID: 2516711419, Scope: "host", Route: "home", Remote: true},                                               // main.App.GetHostNetworkStatus
 	{Name: "GetKeybindings", ID: 3015840904, Scope: "settings:read", Route: "home"},                                                          // main.App.GetKeybindings
 	{Name: "GetLocalImage", ID: 1709188995, Scope: "files:read", Route: "selected"},                                                          // main.App.GetLocalImage
 	{Name: "GetMcpServerStatus", ID: 4139359668, Scope: "settings:write", Route: "home"},                                                     // main.App.GetMcpServerStatus
@@ -426,6 +427,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "PostTrackerTimeEntries", ID: 4218259664, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                       // main.App.PostTrackerTimeEntries
 	{Name: "PrepareThreadWorktree", ID: 2870364785, Scope: "git:operate", Route: "thread", Budget: 12 * time.Minute},                         // main.App.PrepareThreadWorktree
 	{Name: "PreviewNotificationSound", ID: 2105157519, Scope: "host", Route: "home"},                                                         // main.App.PreviewNotificationSound
+	{Name: "ProbeSSHHost", ID: 4045239479, Scope: "host", Route: "home", Remote: true, Budget: 80 * time.Second},                             // main.App.ProbeSSHHost
 	{Name: "ProjectDeletionPreview", ID: 2575010484, Scope: "git:operate", Route: "project"},                                                 // main.App.ProjectDeletionPreview
 	{Name: "ProjectTrackerBoards", ID: 1066511111, Scope: "tracker:read", Route: "project"},                                                  // main.App.ProjectTrackerBoards
 	{Name: "ProjectTrackerPace", ID: 342403521, Scope: "tracker:read", Route: "project"},                                                     // main.App.ProjectTrackerPace
@@ -548,6 +550,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetChatBarFavorite", ID: 2813580982, Scope: "settings:write", Route: "home"},                                                     // main.App.SetChatBarFavorite
 	{Name: "SetDeviceName", ID: 2755315818, Scope: "access:admin", Route: "home"},                                                            // main.App.SetDeviceName
 	{Name: "SetEditorSettings", ID: 3655340267, Scope: "settings:write", Route: "selected"},                                                  // main.App.SetEditorSettings
+	{Name: "SetHostNetworkAccess", ID: 56544811, Scope: "host", Route: "home", Remote: true},                                                 // main.App.SetHostNetworkAccess
 	{Name: "SetNetworkSettings", ID: 3915514446, Scope: "settings:write", Route: "home", StepUp: true},                                       // main.App.SetNetworkSettings
 	{Name: "SetPRAssignees", ID: 1016620183, Scope: "git:operate", Route: "selected"},                                                        // main.App.SetPRAssignees
 	{Name: "SetPRCILogFollows", ID: 1675722685, Scope: "git:operate", Route: "home"},                                                         // main.App.SetPRCILogFollows

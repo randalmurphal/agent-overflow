@@ -18,7 +18,7 @@ it('starts a remembered offline computer without spending another pairing', asyn
   const start = setBindingMock('StartSSHComputer', async () => {});
   const button = await view.findByText('Start over SSH');
   await fireEvent.click(button);
-  await waitFor(() => expect(start).toHaveBeenCalledWith({ target: 'gpu', binary: '/opt/ao', startService: true, lan: false }));
+  await waitFor(() => expect(start).toHaveBeenCalledWith({ target: 'gpu', binary: '/opt/ao' }));
   remote.setStatus('connected');
   await waitFor(() => expect(view.queryByText('Start over SSH')).toBeNull());
 });

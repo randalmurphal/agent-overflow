@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/harness/containment"
 )
 
 // fakeRunner records every command and answers from a scripted table. No test
@@ -87,6 +89,8 @@ Type=simple
 ExecStart=/home/ada/.local/bin/agent-overflow supervise
 Restart=on-failure
 RestartSec=5
+Delegate=yes
+DelegateSubgroup=ao-backend
 
 [Install]
 WantedBy=default.target
@@ -127,6 +131,14 @@ func TestSystemdUnitIsGolden(t *testing.T) {
 	}
 	if want := "/home/ada/.config/systemd/user/agent-overflow.service"; manager.UnitPath() != want {
 		t.Errorf("UnitPath = %q, want %q", manager.UnitPath(), want)
+	}
+}
+
+// The unit's leaf is the one harness containment climbs out of; a rename on
+// one side alone would quietly put every launch back on the RLIMIT fallback.
+func TestSystemdDelegateSubgroupIsTheContainmentLeaf(t *testing.T) {
+	if delegateSubgroup != containment.ServiceSubgroup {
+		t.Fatalf("DelegateSubgroup=%s, containment climbs out of %s", delegateSubgroup, containment.ServiceSubgroup)
 	}
 }
 

@@ -71,6 +71,7 @@ export {
     HighlightPatchContextRequest,
     HighlightPatchRequest,
     HighlightResult,
+    HostNetworkStatus,
     ImportOrigin,
     ImportProviderStatus,
     ImportRunHandle,

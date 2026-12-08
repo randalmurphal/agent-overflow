@@ -32,7 +32,7 @@ func TestReplacingPairingAllowsManagerReadsDuringCarrierRetirement(t *testing.T)
 				} else {
 					// What a re-pairing's save does to the carrier it replaces.
 					_, err := m.transact(id, func(tx *computerTx) error {
-						tx.drop(errPairingReplaced)
+						tx.drop(ErrPairingReplaced)
 						return nil
 					})
 					finished <- err

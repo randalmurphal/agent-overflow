@@ -3,6 +3,7 @@ package aocli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -474,5 +475,26 @@ func TestServiceStartExplainsMissingInstallation(t *testing.T) {
 	code, _, stderr := runService(t, env, "start")
 	if code == exitOK || !strings.Contains(stderr, "service install") {
 		t.Fatalf("start = %d, %s", code, stderr)
+	}
+}
+
+// --json is the SSH probe's record: the same exit codes, no manager prose.
+func TestServiceStatusJSONRecord(t *testing.T) {
+	runner := &recordingRunner{}
+	runner.answer("systemctl --user is-enabled agent-overflow.service", "enabled", 0)
+	runner.answer("systemctl --user is-active agent-overflow.service", "inactive", 3)
+	code, stdout, stderr := runService(t, testServiceEnv(t, runner), "status", "--json")
+	if code != exitFindings {
+		t.Fatalf("exit = %d (stderr: %s)", code, stderr)
+	}
+	var record struct {
+		Manager                     string
+		Installed, Enabled, Running bool
+	}
+	if err := json.Unmarshal([]byte(stdout), &record); err != nil {
+		t.Fatalf("record %q: %v", stdout, err)
+	}
+	if !record.Enabled || record.Running || record.Manager == "" || strings.Contains(stdout, "inactive") {
+		t.Fatalf("record = %q", stdout)
 	}
 }

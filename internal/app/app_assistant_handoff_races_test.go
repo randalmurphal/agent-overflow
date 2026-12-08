@@ -47,7 +47,7 @@ func TestAJobOverAPairedDestinationFollowsTwoHandOffs(t *testing.T) {
 	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Await(ctx, attached.ID); err != nil {
+	if err := manager.Await(ctx, attached.ID, attached.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	project, err := backend.app.store.CreateProject(store.Project{ID: uuid.NewString(), Name: "GPU repo", Path: t.TempDir()})

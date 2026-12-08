@@ -218,7 +218,12 @@ parallel harnesses cannot overcommit the host's available-memory floor.
   `SysProcAttr.UseCgroupFD` before exec. If the host exposes a read-only or
   non-delegated hierarchy, the launcher falls back to inherited
   `RLIMIT_DATA`, writes `harness-containment.json`, and keeps the watchdog
-  active. It never silently runs without a limit.
+  active. It never silently runs without a limit. The installed Linux
+  service unit sets `Delegate=yes` and starts the backend in the
+  `DelegateSubgroup=ao-backend` leaf, so a launch from inside it (an agent's
+  harness run) creates its group in the delegated unit root and gets the
+  cgroup limit; systemd older than 254 ignores `DelegateSubgroup` and such
+  launches use the fallback.
 - Windows uses a Job Object with `JOB_OBJECT_LIMIT_JOB_MEMORY` for each
   supervised native launcher tree. The launcher itself is assigned before
   WebView2 is created, so the browser, GPU, and Windows-side bridge share the

@@ -29,13 +29,14 @@ func TestGoCarrierPublishesDeviceNameThroughAuthenticatedAppRPC(t *testing.T) {
 	manager.SetLabelGetter(name.Get)
 	ctx, cancel := context.WithTimeout(context.Background(), testutil.WaitBudget(t))
 	defer cancel()
-	if _, err := manager.Add(ctx, invite.URL); err != nil {
+	attached, err := manager.Add(ctx, invite.URL)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Await(ctx, link.BackendID); err != nil {
+	if err := manager.Await(ctx, link.BackendID, attached.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	original, err := deviceclient.LoadSession(profile, link.BackendID)

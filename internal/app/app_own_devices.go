@@ -9,6 +9,7 @@ import (
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/identity"
+	"agent-overflow/internal/network"
 	"agent-overflow/internal/owndevices"
 	"agent-overflow/internal/transport"
 )
@@ -496,14 +497,7 @@ func (a *App) ownPairingAdmin(ctx context.Context) error {
 // The read and the apply sit under one hold of networkApply, so a save from
 // the settings screen cannot land between them and be overwritten.
 func (a *App) ensureOwnDeviceHosting() error {
-	a.networkApply.Lock()
-	defer a.networkApply.Unlock()
-	settings := a.persistedNetworkSettings()
-	if settings.BindAll {
-		return nil
-	}
-	settings.BindAll = true
-	_, err := a.applyNetworkSettings(context.Background(), settings)
+	_, err := a.patchNetworkSettings(context.Background(), func(s *network.Settings) { s.BindAll = true })
 	return err
 }
 

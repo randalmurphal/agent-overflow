@@ -100,7 +100,7 @@ func remoteAdmissionFixture(t *testing.T) (*App, *remoteAdmissionReceiver, conte
 	if err = backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	if err = manager.Await(ctx, peer.ID); err != nil {
+	if err = manager.Await(ctx, peer.ID, peer.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if err = source.SetAgentComputerEnabled(ctx, peer.ID, true); err != nil {

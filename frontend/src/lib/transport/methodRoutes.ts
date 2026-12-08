@@ -174,6 +174,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2541596437: 'workspace', // GetGitActionOutcome
 	3812666095: 'workspace', // GetGitBlobImage
 	4123560639: 'workspace', // GetGitStatus
+	2516711419: 'home', // GetHostNetworkStatus
 	3015840904: 'home', // GetKeybindings
 	1709188995: 'selected', // GetLocalImage
 	4139359668: 'home', // GetMcpServerStatus
@@ -374,6 +375,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	4218259664: 'home', // PostTrackerTimeEntries
 	2870364785: 'thread', // PrepareThreadWorktree
 	2105157519: 'home', // PreviewNotificationSound
+	4045239479: 'home', // ProbeSSHHost
 	2575010484: 'project', // ProjectDeletionPreview
 	1066511111: 'project', // ProjectTrackerBoards
 	342403521: 'project', // ProjectTrackerPace
@@ -496,6 +498,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2813580982: 'home', // SetChatBarFavorite
 	2755315818: 'home', // SetDeviceName
 	3655340267: 'selected', // SetEditorSettings
+	56544811: 'home', // SetHostNetworkAccess
 	3915514446: 'home', // SetNetworkSettings
 	1016620183: 'selected', // SetPRAssignees
 	1675722685: 'home', // SetPRCILogFollows
@@ -719,6 +722,7 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	2660387675: 720000, // OpenPRThread
 	4218259664: 180000, // PostTrackerTimeEntries
 	2870364785: 720000, // PrepareThreadWorktree
+	4045239479: 80000, // ProbeSSHHost
 	4067581165: 180000, // RankTrackerIssues
 	3151648721: 180000, // RevealTrackerPoker
 	1986917811: 1800000, // SaveCIArtifacts

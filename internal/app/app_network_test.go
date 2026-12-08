@@ -607,60 +607,73 @@ func TestEveryNetworkSettingsAnswerGoesThroughThePick(t *testing.T) {
 }
 
 // TestNetworkSettingsApplyIsSerializedWithOwnDeviceHosting: the own-devices
-// worker turns LAN sharing on behind the screen (ensureOwnDeviceHosting)
-// while the screen saves the whole record. One apply parked mid-rebind must
-// hold the other back, or the worker's read-modify-write lands on top of
-// the save and the port the operator chose is gone.
+// worker turns LAN sharing on behind the screen (ensureOwnDeviceHosting), and
+// `agent-overflow network lan enable` does the same through
+// SetHostNetworkAccess, while the screen saves the whole record. One apply
+// parked mid-rebind must hold the other back, or the patch's
+// read-modify-write lands on top of the save and the port the operator chose
+// is gone.
 func TestNetworkSettingsApplyIsSerializedWithOwnDeviceHosting(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
-	app, srv := newNetworkTestApp(t)
-	entered, release := make(chan struct{}, 1), make(chan struct{})
-	app.boundPortRecorder = func(int) {
-		select {
-		case entered <- struct{}{}:
-		default:
-		}
-		<-release
-	}
-	type save struct {
-		port int
-		err  error
-	}
-	saved := make(chan save, 1)
-	go func() {
-		_, port, err := saveOnFreeLoopbackPort(app, network.Settings{})
-		saved <- save{port, err}
-	}()
-	select {
-	case <-entered:
-	case result := <-saved:
-		t.Fatalf("SetNetworkSettings returned before recording its port: %+v", result)
-	}
-	hosted := make(chan error, 1)
-	go func() { hosted <- app.ensureOwnDeviceHosting() }()
-	select {
-	case err := <-hosted:
-		t.Fatalf("ensureOwnDeviceHosting ran inside the screen's apply: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if app.settings.Get().Network.BindAll {
-		t.Fatal("the worker wrote BindAll while the screen's apply was still in flight")
-	}
-	close(release)
-	result := <-saved
-	if result.err != nil {
-		t.Fatalf("SetNetworkSettings: %v", result.err)
-	}
-	chosen := result.port
-	if err := <-hosted; err != nil {
-		t.Fatalf("ensureOwnDeviceHosting: %v", err)
-	}
-	got := app.settings.Get().Network
-	if !got.BindAll || got.ListenPort != chosen {
-		t.Fatalf("settings after both applies = %+v, want BindAll on the port the screen chose (%d)", got, chosen)
-	}
-	if addr := srv.Addr(); addr != net.JoinHostPort(network.Reach{}.BindHost(true), strconv.Itoa(chosen)) {
-		t.Fatalf("listener at %q, want every interface on port %d", addr, chosen)
+	for name, enableLAN := range map[string]func(*App) error{
+		"own devices": func(app *App) error { return app.ensureOwnDeviceHosting() },
+		"host console": func(app *App) error {
+			_, err := app.SetHostNetworkAccess(atTheMachine(), hostNetworkLAN, true)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app, srv := newNetworkTestApp(t)
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			app.boundPortRecorder = func(int) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			type save struct {
+				port int
+				err  error
+			}
+			saved := make(chan save, 1)
+			go func() {
+				_, port, err := saveOnFreeLoopbackPort(app, network.Settings{})
+				saved <- save{port, err}
+			}()
+			select {
+			case <-entered:
+			case result := <-saved:
+				t.Fatalf("SetNetworkSettings returned before recording its port: %+v", result)
+			}
+			hosted := make(chan error, 1)
+			go func() { hosted <- enableLAN(app) }()
+			select {
+			case err := <-hosted:
+				t.Fatalf("the LAN patch ran inside the screen's apply: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if app.settings.Get().Network.BindAll {
+				t.Fatal("the patch wrote BindAll while the screen's apply was still in flight")
+			}
+			close(release)
+			result := <-saved
+			if result.err != nil {
+				t.Fatalf("SetNetworkSettings: %v", result.err)
+			}
+			chosen := result.port
+			if err := <-hosted; err != nil {
+				t.Fatalf("LAN patch: %v", err)
+			}
+			got := app.settings.Get().Network
+			if !got.BindAll || got.ListenPort != chosen {
+				t.Fatalf("settings after both applies = %+v, want BindAll on the port the screen chose (%d)", got, chosen)
+			}
+			if addr := srv.Addr(); addr != net.JoinHostPort(network.Reach{}.BindHost(true), strconv.Itoa(chosen)) {
+				t.Fatalf("listener at %q, want every interface on port %d", addr, chosen)
+			}
+		})
 	}
 }

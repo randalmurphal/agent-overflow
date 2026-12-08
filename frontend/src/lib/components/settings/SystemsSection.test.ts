@@ -55,6 +55,16 @@ describe('<SystemsSection>', () => {
     expect(queryByRole('button', { name: 'Allow a device to connect' })).toBeNull();
   });
 
+  // The service lifetime is stated per platform rather than promised.
+  it('says when a headless service keeps running after logout', async () => {
+    setBindingMock('ListBackends', async () => []);
+    const { findByTestId } = render(SystemsSection);
+    const lifetime = (await findByTestId('headless-lifetime')).textContent ?? '';
+    expect(lifetime).toContain('loginctl enable-linger $USER');
+    expect(lifetime).toContain('macOS');
+    expect(lifetime).not.toContain('stays running after you disconnect');
+  });
+
   it('starts a pairing from a link and shows the verification number until confirmed', async () => {
     setBindingMock('ListBackends', async () => []);
     const add = setBindingMock('AddBackend', async () => ({

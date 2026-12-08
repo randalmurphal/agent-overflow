@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { settingsComputer } from './settingsComputer';
-  const { call, scopeGrant } = settingsComputer();
+  const { call, scopeGrant, hostTierWritable } = settingsComputer();
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
 
   import {
@@ -49,6 +49,10 @@
   // URLs carry no page tickets and are readable by any access:admin caller.
   let adminGrant = $derived(scopeGrant('access:admin'));
   let noAdmin = $derived(adminGrant !== 'granted');
+  // Network writes need host presence or a step-up proof. A plain HTTP page
+  // on a computer with no browser has neither, so the page names the local
+  // command that changes the same toggle from a terminal on that computer.
+  let consoleOnly = $derived(!hostTierWritable());
 
   let settings = $state<NetworkSettings | null>(null);
   let loadError = $state('');
@@ -269,6 +273,18 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span>{loadError}</span>
         <Button size="xs" loading={loading} disabled={loading} onclick={() => void load()}>Retry</Button>
+      </div>
+    </SettingsCallout>
+  {/if}
+  {#if consoleOnly}
+    <SettingsCallout tone="info">
+      <div data-testid="network-console-command">
+        This connection cannot confirm network changes. In a terminal on that
+        computer, including over SSH, run
+        <code class="font-mono">agent-overflow network tailnet enable</code>
+        to join your tailnet, or
+        <code class="font-mono">agent-overflow network status</code>
+        to see how it can be reached.
       </div>
     </SettingsCallout>
   {/if}

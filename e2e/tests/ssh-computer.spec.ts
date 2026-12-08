@@ -3,7 +3,7 @@
 // defining gpu-test, its identity file and pinned known_hosts. Never use a real
 // user's config; the default gate needs no daemon or SSH credentials.
 import { test, expect } from './base-test.js';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, delimiter, isAbsolute } from 'node:path';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
@@ -23,18 +23,28 @@ test('connects a headless computer through the desktop SSH setup dialog', async 
     // The remote command in both modes. Real SSH also exercises the closed
     // command set and shell quoting: the path has spaces and still pins the
     // CLI to the owned host.
-    const remoteExecutable = join(fixture, 'remote agent overflow');
+    // The stand-in ssh hands the remote command to a shell the way sshd
+    // does, so the real probe, pairing and quoting run. Its remote HOME is
+    // the fixture's, and its PATH names the remote executable as
+    // `agent-overflow`, the default setup looks for.
+    const remoteBin = join(fixture, 'remote bin');
+    const remoteHome = join(fixture, 'remote home');
+    await mkdir(remoteBin);
+    await mkdir(remoteHome);
+    const remoteExecutable = join(sshConfig ? fixture : remoteBin, sshConfig ? 'remote agent overflow' : 'agent-overflow');
     await writeProductScript(remoteExecutable, productBinary('agent-overflow'), ['--config-root', remote.bootstrap.dataDir], {
       memoryLimitBytes: 512 * 1024 * 1024,
     });
     const script = `#!${process.execPath}
 const { spawn } = require('node:child_process');
 const args = process.argv.slice(2);
-if (!args.includes('StrictHostKeyChecking=yes') || !args.includes('BatchMode=yes') || args.at(-2) !== 'gpu-test') process.exit(9);
-if (!args.at(-1).includes(' pair --json --class desktop --wait 30s')) process.exit(10);
+for (const option of ['StrictHostKeyChecking=yes', 'BatchMode=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes', 'ControlMaster=no', 'ControlPath=none']) {
+  if (!args.includes(option)) process.exit(9);
+}
+if (args.at(-3) !== '--' || args.at(-2) !== 'gpu-test' || !args.at(-1).startsWith('sh -c ')) process.exit(10);
 const child = ${sshConfig
   ? `spawn('/usr/bin/ssh', ['-F', ${JSON.stringify(sshConfig)}, ...args], { stdio: 'inherit' })`
-  : `spawn(${JSON.stringify(remoteExecutable)}, ['pair', '--json', '--class', 'desktop'], { stdio: 'inherit' })`};
+  : `spawn('/bin/sh', ['-c', args.at(-1)], { stdio: 'inherit', env: { PATH: ${JSON.stringify(remoteBin)} + ':/usr/bin:/bin', HOME: ${JSON.stringify(remoteHome)}, USER: 'ao-e2e' } })`};
 child.on('error', () => process.exit(11));
 child.on('exit', (code) => process.exit(code ?? 1));
 `;
@@ -47,13 +57,23 @@ child.on('exit', (code) => process.exit(code ?? 1));
     const dialog = page.getByRole('dialog', { name: 'Connect over SSH', exact: true });
     await dialog.getByLabel('SSH host', { exact: true }).fill('gpu-test');
     if (sshConfig) {
-      await dialog.getByText('Startup & network', { exact: true }).click();
+      await dialog.locator('summary', { hasText: 'Advanced' }).click();
       await dialog.getByLabel('Remote executable', { exact: true }).fill(remoteExecutable);
     }
     await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(dialog.getByLabel('SSH verification number')).toHaveText(/\d{6}/);
-    await dialog.getByRole('button', { name: 'Connect this computer', exact: true }).click();
+    // The probe ran the real CLI there: it is installed and its backend
+    // answers, on loopback only, so setup asks how this computer reaches it.
+    const review = dialog.getByTestId('ssh-review');
+    await expect(review).toContainText('Installed at');
+    await expect(review).toContainText('Only from itself');
+    const connect = dialog.getByRole('button', { name: 'Set up and connect', exact: true });
+    await expect(connect).toBeDisabled();
+    await dialog.getByLabel(/Pair over its local network/).check();
+    await connect.click();
+    // The invitation names the computer's pinned certificate, so setup
+    // compares the numbers itself and finishes without asking.
     await expect(dialog).toContainText('Connected to gpu-test');
+    await expect(dialog.getByTestId('ssh-unverified')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.getByTestId('attached-system')).toContainText('Connected');
     await page.getByRole('button', { name: 'Close Settings', exact: true }).click();

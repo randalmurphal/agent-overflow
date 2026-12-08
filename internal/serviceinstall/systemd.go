@@ -10,6 +10,11 @@ import (
 	"agent-overflow/internal/atomicfile"
 )
 
+// delegateSubgroup is the leaf the backend starts in; harness containment
+// (internal/harness/containment.ServiceSubgroup) climbs out of a leaf of
+// this name to create launch groups in the delegated unit root.
+const delegateSubgroup = "ao-backend"
+
 type systemdManager struct {
 	config Config
 	runner Runner
@@ -32,6 +37,14 @@ func (m *systemdManager) UnitPath() string {
 //
 // RestartSec keeps a genuinely unbindable port from becoming a busy loop, and
 // StartLimit* let systemd give up and say so rather than retry forever.
+//
+// Delegate=yes hands the unit's cgroup subtree to the backend, so a memory
+// boundary it creates for a launch (internal/harness/containment) is a real
+// cgroup v2 limit rather than the RLIMIT_DATA fallback. DelegateSubgroup
+// starts the backend in a leaf below the unit root: cgroup v2 refuses to
+// enable a controller for children of a cgroup that holds processes.
+// systemd older than 254 ignores DelegateSubgroup with a warning and those
+// launches keep the fallback.
 func (m *systemdManager) UnitContents() (string, error) {
 	args := make([]string, 0, len(m.config.serveArgs()))
 	for _, arg := range m.config.serveArgs() {
@@ -53,6 +66,8 @@ Type=simple
 ExecStart=` + strings.Join(args, " ") + `
 Restart=on-failure
 RestartSec=5
+Delegate=yes
+DelegateSubgroup=` + delegateSubgroup + `
 
 [Install]
 WantedBy=default.target

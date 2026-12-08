@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +32,11 @@ func Prepare(limit uint64) (Group, error) {
 	if limit == 0 {
 		return nil, errors.New("harness containment: memory limit must be positive")
 	}
-	parent, err := currentCgroupPath()
+	current, err := currentCgroupPath()
+	if err != nil {
+		return nil, err
+	}
+	parent, err := launchParent(current)
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +69,33 @@ func Prepare(limit uint64) (Group, error) {
 		return nil, fmt.Errorf("open cgroup %s: %w", path, err)
 	}
 	return &linuxGroup{file: file, path: path}, nil
+}
+
+// launchParent returns the cgroup a launch group is created in. Inside the
+// service's delegated leaf that is the unit root, whose memory controller the
+// service owns and enables for its children; the root holds no processes, so
+// the kernel accepts it. Anywhere else it is the caller's own cgroup, and a
+// host that has not delegated memory there fails at memory.max.
+func launchParent(current string) (string, error) {
+	if filepath.Base(current) != ServiceSubgroup {
+		return current, nil
+	}
+	root := filepath.Dir(current)
+	if err := enableMemoryController(root); err != nil {
+		return "", fmt.Errorf("delegate memory below %s: %w", root, err)
+	}
+	return root, nil
+}
+
+func enableMemoryController(cgroup string) error {
+	enabled, err := os.ReadFile(filepath.Join(cgroup, "cgroup.subtree_control"))
+	if err != nil {
+		return err
+	}
+	if slices.Contains(strings.Fields(string(enabled)), "memory") {
+		return nil
+	}
+	return writeCgroupValue(filepath.Join(cgroup, "cgroup.subtree_control"), "+memory")
 }
 
 // PrepareWithFallback retains a hard per-process data-segment limit when a
@@ -179,8 +211,15 @@ func pruneOrphanGroups(parent string) error {
 		if !strings.HasPrefix(entry.Name(), "agent-overflow-") || !entry.IsDir() {
 			continue
 		}
+		if creatorAlive(entry.Name()) {
+			continue
+		}
 		path := filepath.Join(parent, entry.Name())
 		procs, err := os.ReadFile(filepath.Join(path, "cgroup.procs"))
+		if errors.Is(err, os.ErrNotExist) {
+			// Another launch's sweep removed it first.
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("inspect orphan cgroup %s: %w", path, err)
 		}
@@ -192,6 +231,19 @@ func pruneOrphanGroups(parent string) error {
 		}
 	}
 	return nil
+}
+
+// creatorAlive reports whether the process that prepared a group still runs.
+// Its group is empty from Prepare until its command starts, and launches in
+// the same parent (every harness launch under the delegated service) must
+// not sweep it in that window. A reused PID only delays a sweep.
+func creatorAlive(name string) bool {
+	fields := strings.Split(strings.TrimPrefix(name, "agent-overflow-"), "-")
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil || pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) != syscall.ESRCH
 }
 
 func (g *linuxGroup) Configure(cmd *exec.Cmd) error {

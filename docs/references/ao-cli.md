@@ -23,7 +23,7 @@ agent-overflow <command>
   service install [--listen <host:port>] [--binary <path>]
   service update [--binary <path>]
   service uninstall
-  service status                               host commands: manage the machine's service
+  service status [--json]                      host commands: manage the machine's service
                                                manager, talk to no app, hold no credential.
                                                status exits 1 when it is not running. Refused on
                                                Windows, where the launcher already supervises its
@@ -31,12 +31,23 @@ agent-overflow <command>
                                                install writes ExecStart=<binary> supervise, not
                                                serve; update stages a binary as a new version and
                                                restarts the unit, and is the only way to replace
-                                               the supervisor itself
-  pair [--lan|--class browser|android|desktop|--json|--wait <dur>]
+                                               the supervisor itself. status --json prints one
+                                               {manager, installed, enabled, running} record
+  pair [--lan|--network lan|tailnet|--class browser|android|desktop|--json|--wait <dur>]
                                                host command: pairs a device with this computer's
                                                running app or service; the six-digit code is
                                                confirmed on stdin. --json emits the invitation,
-                                               verification and paired records for SSH setup
+                                               verification and paired records for SSH setup.
+                                               --lan changes only the LAN toggle; --network names
+                                               the network the invitation's address is on
+  network status [--json|--wait <dur>]
+  network tailnet enable|disable [--json|--wait <dur>]
+  network lan enable|disable [--json|--wait <dur>]
+                                               host command: reads or changes how other devices
+                                               reach the running app, through the local control
+                                               file. Changes only the named toggle; tailnet
+                                               enable waits up to 20s and prints the sign-in
+                                               link. The record carries no launch credential
   thread send <thread-id> <text> [--config-root|--wait <dur>]
                                                messages a thread on this computer from a script
                                                outside the app, through the owner's local control

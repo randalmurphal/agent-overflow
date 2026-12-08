@@ -368,7 +368,6 @@ func testSleepBudgetCheck() goFileCheck {
 		"internal/shellrun/capture_test.go":                            1,
 		"internal/shellrun/service_test.go":                            5,
 		"internal/shellrun/terminal_test.go":                           5,
-		"internal/sshsetup/manager_test.go":                            1,
 		"internal/store/checkpointer_test.go":                          6,
 		"internal/store/convert_test.go":                               1,
 		"internal/store/dsn_test.go":                                   2,

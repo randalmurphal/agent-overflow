@@ -134,7 +134,9 @@ var ErrClosed = errors.New("attachedbackends: manager is closed")
 var (
 	errPairingForgotten = fmt.Errorf("attachedbackends: the pairing was forgotten: %w", deviceclient.ErrNoSession)
 	errPairingEnded     = fmt.Errorf("attachedbackends: the paired computer ended the pairing: %w", deviceclient.ErrSessionEnded)
-	errPairingReplaced  = errors.New("attachedbackends: the pairing was replaced")
+	// ErrPairingReplaced answers a wait or call on a pairing that a later
+	// pairing with the same computer replaced.
+	ErrPairingReplaced = errors.New("attachedbackends: the pairing was replaced")
 )
 
 // New builds a manager over one device profile directory. The directory
@@ -210,7 +212,7 @@ func (m *Manager) carrier(ctx context.Context, id string) (*carrier, error) {
 		m.mu.Lock()
 		delete(m.carriers, id)
 		m.mu.Unlock()
-		held.leave(errPairingReplaced)
+		held.leave(ErrPairingReplaced)
 	}
 	session, err := deviceclient.LoadSession(m.dir, id)
 	if err != nil {
@@ -413,6 +415,10 @@ type Attachment struct {
 	Name               string `json:"name"`
 	Endpoint           string `json:"endpoint"`
 	VerificationNumber string `json:"verificationNumber"`
+	// SessionID names the session this attempt stored. Await and Abandon
+	// act on it alone, never on a later pairing with the same computer.
+	// It stays in the process.
+	SessionID string `json:"-"`
 }
 
 // Add spends a pairing link and returns as soon as the far side has
@@ -430,6 +436,19 @@ type Attachment struct {
 // while it is in flight. The steps before it spend nothing and also end
 // when shutdown begins.
 func (m *Manager) Add(ctx context.Context, pairingLink string) (Attachment, error) {
+	return m.add(ctx, pairingLink, false)
+}
+
+// AddUnpaired is Add for a computer this one holds no pairing with yet. A
+// stored pairing, working or pending, is never replaced: the call answers
+// ErrAlreadyConnected before the link is spent. A setup that pairs whatever
+// computer an invitation names (SSH setup) uses it, so a redundant setup
+// cannot put a pending pairing in place of a working one.
+func (m *Manager) AddUnpaired(ctx context.Context, pairingLink string) (Attachment, error) {
+	return m.add(ctx, pairingLink, true)
+}
+
+func (m *Manager) add(ctx context.Context, pairingLink string, unpairedOnly bool) (Attachment, error) {
 	ctx, stop := m.untilShutdown(ctx)
 	defer stop()
 	link, err := deviceclient.DecodeLink(pairingLink)
@@ -453,7 +472,7 @@ func (m *Manager) Add(ctx context.Context, pairingLink string) (Attachment, erro
 				return Attachment{}, errors.New("this is the computer you are already using")
 			}
 			if _, savedErr := deviceclient.LoadSession(m.dir, info.BackendID); savedErr == nil {
-				return Attachment{}, errAlreadyConnected
+				return Attachment{}, ErrAlreadyConnected
 			}
 		}
 		invite, number, exchangeErr := pairbootstrap.Exchange(ctx, hc, pairingLink, label, m.platform)
@@ -476,7 +495,7 @@ func (m *Manager) Add(ctx context.Context, pairingLink string) (Attachment, erro
 	if addressPairing {
 		retry = pairbootstrap.RestartHint
 	}
-	attachment, _, err := m.enroll(ctx, link, pairingByPerson, addressPairing, retry)
+	attachment, _, err := m.enroll(ctx, link, pairingByPerson, addressPairing || unpairedOnly, retry)
 	if err != nil && attachment.ID == "" {
 		if addressPairing {
 			err = waitForAddressConnect(err)
@@ -531,11 +550,15 @@ func (m *Manager) untilShutdown(ctx context.Context) (context.Context, context.C
 
 // Await blocks until the owner of the far machine confirms the number,
 // refuses it, or lets the window close. Its caller is a goroutine, not an
-// RPC.
-func (m *Manager) Await(ctx context.Context, id string) error {
+// RPC. It waits for the pairing that stored sessionID: one another pairing
+// with the same computer replaced answers ErrPairingReplaced.
+func (m *Manager) Await(ctx context.Context, id, sessionID string) error {
 	held, err := m.carrier(ctx, id)
 	if err != nil {
 		return err
+	}
+	if held.client.Session().SessionID != sessionID {
+		return ErrPairingReplaced
 	}
 	if err := held.client.AwaitActivation(ctx); err != nil {
 		return err

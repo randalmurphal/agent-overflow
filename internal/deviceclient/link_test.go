@@ -5,6 +5,7 @@ package deviceclient
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -150,5 +151,25 @@ func TestWebSocketURL_RidesTheSameHalfOfTheListener(t *testing.T) {
 	}
 	if _, err := webSocketURL("ftp://host", ""); err == nil {
 		t.Fatal("webSocketURL accepted a scheme it cannot upgrade over")
+	}
+}
+
+// Only a pinned certificate or an https endpoint lets a caller trust the
+// verification number a redemption answers without a person comparing it.
+func TestLinkAuthenticatedRequiresAVerifiedEndpoint(t *testing.T) {
+	pin := "sha256:" + strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		endpoint, pin string
+		want          bool
+	}{
+		{"http://192.0.2.4:8123", pin, true},
+		{"https://backend.example", "", true},
+		{"https://backend.example", pin, true},
+		{"http://192.0.2.4:8123", "", false},
+		{"ftp://192.0.2.4", pin, false},
+	} {
+		if got := (Link{Endpoint: tc.endpoint, CertFingerprint: tc.pin}).Authenticated(); got != tc.want {
+			t.Errorf("%s pin=%v: %v, want %v", tc.endpoint, tc.pin != "", got, tc.want)
+		}
 	}
 }

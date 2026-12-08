@@ -152,7 +152,6 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/sessionruntime/manager.go":                   2,
 	"internal/shellrun/service.go":                         2,
 	"internal/shellrun/terminal.go":                        1,
-	"internal/sshsetup/manager.go":                         3,
 	"internal/store/checkpointer.go":                       1,
 	"internal/supervise/child.go":                          2,
 	"internal/supervise/command.go":                        1,

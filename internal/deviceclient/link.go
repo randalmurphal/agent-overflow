@@ -108,6 +108,17 @@ func DecodeLink(raw string) (Link, error) {
 	return link, nil
 }
 
+// Authenticated reports whether redeeming this link reaches an endpoint
+// whose identity this client verifies: the pinned certificate the link
+// carries, or WebPKI for an https endpoint. A cleartext endpoint is not,
+// so a verification number its redemption answers could come from whoever
+// sits on the path; a caller that confirms without a person comparing
+// numbers on both screens requires this first.
+func (l Link) Authenticated() bool {
+	base, err := dialBase(l.Endpoint, l.CertFingerprint)
+	return err == nil && strings.HasPrefix(base, "https://")
+}
+
 // dialBase resolves the base URL this client actually dials, which is not
 // always the one the payload printed.
 //

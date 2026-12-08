@@ -169,7 +169,7 @@ func newAgentChain(t *testing.T, n int) *agentChain {
 			cancel()
 			t.Fatalf("confirm the pairing of computer %d: %v", i, err)
 		}
-		err = manager.Await(ctx, peer.ID)
+		err = manager.Await(ctx, peer.ID, peer.SessionID)
 		cancel()
 		if err != nil {
 			t.Fatalf("await the pairing of computer %d: %v", i, err)
