@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -119,7 +118,7 @@ func matchSegments(pattern, segs []string) bool {
 // through an os.Root that never follows symlinks does. Both skip
 // workspacefiles.IgnoredDirs.
 func listFiles(ctx context.Context, root Root, rel RelPath, fn func(string) bool) error {
-	if _, err := os.Lstat(filepath.Join(root.path, ".git")); err == nil {
+	if root.isRepo() {
 		emitted := false
 		res := runChild(ctx, root, &nulSink{fn: func(name string) bool {
 			if ignoredPath(name) {

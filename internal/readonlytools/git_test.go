@@ -302,3 +302,45 @@ func (c *callbackWriter) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// Outside a repository git would diff two paths as plain files
+// (implicit --no-index) and follow a symlink out of the workspace; inside
+// one a positional argument that leads out through a symlink is refused.
+func TestGitReadStaysInsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.txt", "topsecret\n")
+	plain := t.TempDir()
+	writeFile(t, plain, "a.txt", "a\n")
+	writeFile(t, plain, "b.txt", "b\n")
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(plain, "leak.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"diff", "status", "log"} {
+		for _, args := range [][]string{{"a.txt", "b.txt"}, {"a.txt", "leak.txt"}} {
+			out, err := callTool(t, toolEnv{}, openRoot(t, plain), "git_read", map[string]any{"command": command, "args": args})
+			if err == nil || strings.Contains(out+err.Error(), "topsecret") || !strings.Contains(err.Error(), "not a git repository") {
+				t.Errorf("%s %q outside a repository: %q, %v", command, args, out, err)
+			}
+		}
+	}
+
+	dir, root := newRepo(t)
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "leakdir")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"main.go", "leak.txt"}, {"leakdir"}, {"leakdir/secret.txt"}, {"leakdir/missing.txt"}} {
+		if out, err := callTool(t, toolEnv{}, root, "git_read", map[string]any{"command": "diff", "args": args}); err == nil {
+			t.Errorf("diff %q allowed: %q", args, out)
+		}
+	}
+	// Revisions are not paths and still pass.
+	for _, args := range [][]string{{"HEAD"}, {"HEAD~0..HEAD", "--stat"}, {"HEAD:main.go"}, {"main"}} {
+		if _, err := callTool(t, toolEnv{}, root, "git_read", map[string]any{"command": "show", "args": args}); err != nil {
+			t.Errorf("show %q: %v", args, err)
+		}
+	}
+}

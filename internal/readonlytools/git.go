@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -132,6 +131,11 @@ func runGitRead(ctx context.Context, _ toolEnv, root Root, raw json.RawMessage) 
 	if err := decodeArgs(raw, &in); err != nil {
 		return "", err
 	}
+	// Outside a repository git diff compares two paths as plain files
+	// (an implicit --no-index), which no argument check here governs.
+	if !root.isRepo() {
+		return "", errorsx.Public(codeInvalid, "The workspace is not a git repository.", nil)
+	}
 	argv, err := gitReadArgv(root, in.Command, in.Args)
 	if err != nil {
 		return "", err
@@ -160,9 +164,10 @@ func runGitRead(ctx context.Context, _ toolEnv, root Root, raw json.RawMessage) 
 
 // gitReadArgv validates one git_read call and returns git's argv. Flags must
 // be on the command's list; a value is attached to its flag so git never
-// reads it as another option. A positional before `--` is a revision or a
-// branch pattern: it may not start with `-` or leave the workspace as a
-// path would. Every argument after `--` is a path inside the workspace.
+// reads it as another option. A positional before `--` is a revision, a
+// branch pattern or a path: it may not start with `-`, and read as a path
+// it must stay inside the workspace through any symlink, as every
+// argument after `--` must.
 func gitReadArgv(root Root, command string, args []string) ([]string, error) {
 	spec, ok := gitCommands[command]
 	if !ok {
@@ -185,8 +190,8 @@ func gitReadArgv(root Root, command string, args []string) ([]string, error) {
 			break
 		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			if arg == "-" || filepath.IsAbs(arg) || !filepath.IsLocal(filepath.FromSlash(arg)) {
-				return nil, errorsx.Public(codeInvalid, fmt.Sprintf("%q is not a revision inside this repository. Put paths after \"--\".", arg), nil)
+			if _, err := root.RelPathspec(arg); arg == "-" || err != nil {
+				return nil, errorsx.Public(codeInvalid, fmt.Sprintf("%q is not a revision or a path inside this workspace.", arg), err)
 			}
 			out = append(out, arg)
 			continue

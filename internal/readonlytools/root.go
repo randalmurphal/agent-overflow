@@ -118,6 +118,13 @@ func (r Root) RelPathspec(arg string) (RelPath, error) {
 	return RelPath{slash: rel}, nil
 }
 
+// isRepo reports whether the root is a repository's top level: a .git
+// directory, or a linked worktree's .git file.
+func (r Root) isRepo() bool {
+	_, err := os.Lstat(filepath.Join(r.path, ".git"))
+	return err == nil
+}
+
 // contains reports abs as a slash path relative to the root when it is the
 // root or lies beneath it.
 func (r Root) contains(abs string) (string, bool) {
