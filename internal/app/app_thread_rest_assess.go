@@ -3,6 +3,7 @@ package app
 import (
 	"log"
 	"maps"
+	"slices"
 	"sync"
 
 	"agent-overflow/internal/buildvariant"
@@ -267,20 +268,12 @@ func (a *App) sweepThreadRequestsBefore(floor int64) (swept int64, released []st
 	if err != nil {
 		return 0, nil, err
 	}
-	for _, id := range computers {
-		unlock := a.lockComputerPairing(id)
-		paired, err := a.pairingSaved(id)
-		if err != nil {
-			unlock()
-			return 0, nil, err
-		}
-		if paired {
-			unlock()
-		} else {
-			defer unlock()
-			rest.ForgottenComputers = append(rest.ForgottenComputers, id)
-		}
+	forgotten, releaseFences, err := a.lockForgottenFences(computers)
+	if err != nil {
+		return 0, nil, err
 	}
+	defer releaseFences()
+	rest.ForgottenComputers = forgotten
 	o := &a.ownerUpdates
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -300,6 +293,38 @@ func (a *App) sweepThreadRequestsBefore(floor int64) (swept int64, released []st
 		}
 	}
 	return a.store.DeleteThreadRequestsBefore(floor, rest)
+}
+
+// lockForgottenFences takes the pairing fence of each computer in ids, in
+// ascending order with duplicates dropped so two holders of several fences
+// cannot wait on each other, and keeps the fences of the computers this
+// computer is no longer paired with: their pairing cannot be admitted again
+// until release runs. It returns those computers; release frees their
+// fences in reverse order. A paired computer's fence is freed at once.
+func (a *App) lockForgottenFences(ids []string) (forgotten []string, release func(), err error) {
+	ordered := slices.Compact(slices.Sorted(slices.Values(ids)))
+	held := make([]func(), 0, len(ordered))
+	release = func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			held[i]()
+		}
+	}
+	for _, id := range ordered {
+		unlock := a.lockComputerPairing(id)
+		paired, err := a.pairingSaved(id)
+		if err != nil {
+			unlock()
+			release()
+			return nil, nil, err
+		}
+		if paired {
+			unlock()
+			continue
+		}
+		held = append(held, unlock)
+		forgotten = append(forgotten, id)
+	}
+	return forgotten, release, nil
 }
 
 // noteRestRead records how a held request's attempt to settle on

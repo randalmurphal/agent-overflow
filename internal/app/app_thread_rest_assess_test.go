@@ -9,6 +9,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -315,4 +316,63 @@ func (r *restRevisions) watchedThreads() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.watched)
+}
+
+// The retention sweep takes the pairing fences of the computers it reads in
+// ascending order whatever order the store lists them in, so it and any
+// other holder of several fences cannot each hold one the other waits on,
+// and it holds the fences of forgotten computers until it releases them.
+func TestLockForgottenFencesLocksInOrderAndHoldsUntilRelease(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	locks := app.remoteStartLocks()
+	free := func(id string) bool {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		unlock, err := locks.LockCtx(ctx, "computer:"+id)
+		if err != nil {
+			return false
+		}
+		unlock()
+		return true
+	}
+
+	holdB := app.lockComputerPairing("b")
+	type result struct {
+		forgotten []string
+		release   func()
+		err       error
+	}
+	done := make(chan result, 1)
+	go func() {
+		forgotten, release, err := app.lockForgottenFences([]string{"b", "a", "b"})
+		done <- result{forgotten, release, err}
+	}()
+	// Parked on b: the sweep's waiter is b's second reference.
+	deadline := time.Now().Add(10 * time.Second)
+	for locks.Refs("computer:b") < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep never waited on computer b")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if free("a") {
+		t.Fatal("the sweep waits on b without holding a: fences are not taken in ascending order")
+	}
+	holdB()
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("lockForgottenFences: %v", got.err)
+	}
+	if !slices.Equal(got.forgotten, []string{"a", "b"}) {
+		t.Fatalf("forgotten = %v, want [a b] once each", got.forgotten)
+	}
+	if free("a") || free("b") {
+		t.Fatal("a forgotten computer's fence was released before release ran")
+	}
+	got.release()
+	if !free("a") || !free("b") {
+		t.Fatal("release left a fence held")
+	}
 }

@@ -781,3 +781,49 @@ func TestMarkPostedDiffReviewDraftsSentMarksOnlyWhatWasPosted(t *testing.T) {
 		t.Fatalf("a sent draft read as %v, want ErrDiffReviewCommentsNotDrafts", err)
 	}
 }
+
+// A draft is deleted, a sent comment is resolved and kept, and a comment
+// that is not there is an error: the status the statements act on is the
+// one in the row when they run, so a draft sent meanwhile is never deleted.
+func TestDeleteOrResolveDiffReviewCommentActsOnTheCurrentStatus(t *testing.T) {
+	s := newTestStore(t)
+	thread := makeThread("diff-review-delete-thread", "claude")
+	if err := s.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	owner := ThreadReviewOwner(thread.ID)
+	for _, id := range []string{"draft", "sent"} {
+		if _, err := s.CreateDiffReviewComment(DiffReviewComment{
+			ID: id, ThreadID: thread.ID, Scope: string(DiffReviewScopeWorkspace), SourceKey: "diff-1",
+			FilePath: "app.ts", NewLine: 3, Side: "new", Body: "Body " + id, CreatedAt: 10, UpdatedAt: 10,
+		}); err != nil {
+			t.Fatalf("CreateDiffReviewComment %s: %v", id, err)
+		}
+	}
+	if err := s.MarkDiffReviewCommentsSent(owner, string(DiffReviewScopeWorkspace), "diff-1", []string{"sent"}, 20, "user:1"); err != nil {
+		t.Fatalf("MarkDiffReviewCommentsSent: %v", err)
+	}
+
+	if err := s.DeleteOrResolveDiffReviewComment(owner, "draft", 30); err != nil {
+		t.Fatalf("delete draft: %v", err)
+	}
+	if _, err := s.GetDiffReviewComment(owner, "draft"); err == nil {
+		t.Fatal("draft survived its delete")
+	}
+	if err := s.DeleteOrResolveDiffReviewComment(owner, "sent", 30); err != nil {
+		t.Fatalf("resolve sent: %v", err)
+	}
+	sent, err := s.GetDiffReviewComment(owner, "sent")
+	if err != nil {
+		t.Fatalf("sent comment deleted: %v", err)
+	}
+	if sent.Status != "resolved" || sent.UpdatedAt != 30 {
+		t.Fatalf("sent comment = %+v, want resolved at 30", sent)
+	}
+	if err := s.DeleteOrResolveDiffReviewComment(owner, "draft", 40); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("delete of a missing comment = %v, want not found", err)
+	}
+	if err := s.DeleteOrResolveDiffReviewComment(DiffReviewOwner{}, "sent", 40); err == nil {
+		t.Fatal("delete with an invalid owner succeeded")
+	}
+}
