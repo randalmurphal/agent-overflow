@@ -361,26 +361,36 @@ function endRunsAtClaims(root: Element): void {
 /** Holds `markdownFindText` per source while the sources, the options'
  * generation and the facts each read stay the same; a source with
  * <details> the reader toggled is read fresh. */
-export function createMarkdownFindTextCache(options: MarkdownFindTextOptions): (source: string, open?: readonly boolean[]) => MarkdownFindText {
+export type MarkdownFindTextCacheFn = ((source: string, open?: readonly boolean[]) => MarkdownFindText) & { clear(): void };
+
+export function createMarkdownFindTextCache(options: MarkdownFindTextOptions): MarkdownFindTextCacheFn {
   let held = new Map<string, MarkdownFindText>();
   let used = new Map<string, MarkdownFindText>();
   let generation = chatMarkdownOptionsGeneration();
-  return (source, open) => {
-    if (generation !== chatMarkdownOptionsGeneration()) {
-      generation = chatMarkdownOptionsGeneration();
-      held = new Map();
-      used = new Map();
-    }
-    if (open) return markdownFindText(source, options, open);
-    let text = used.get(source) ?? held.get(source);
-    // A text whose facts changed is read again; one that read none stands.
-    if (text && text.factReads.length > 0 && !factsHold(text, options.facts?.() ?? null)) text = undefined;
-    if (!text) text = markdownFindText(source, options);
-    used.set(source, text);
-    if (used.size >= 512) {
-      held = used;
-      used = new Map();
-    }
-    return text;
-  };
+  const fn: MarkdownFindTextCacheFn = Object.assign(
+    (source: string, open?: readonly boolean[]) => {
+      if (generation !== chatMarkdownOptionsGeneration()) {
+        generation = chatMarkdownOptionsGeneration();
+        held = new Map();
+        used = new Map();
+      }
+      if (open) return markdownFindText(source, options, open);
+      let text = used.get(source) ?? held.get(source);
+      if (text && text.factReads.length > 0 && !factsHold(text, options.facts?.() ?? null)) text = undefined;
+      if (!text) text = markdownFindText(source, options);
+      used.set(source, text);
+      if (used.size >= 512) {
+        held = used;
+        used = new Map();
+      }
+      return text;
+    },
+    {
+      clear() {
+        held = new Map();
+        used = new Map();
+      },
+    },
+  );
+  return fn;
 }

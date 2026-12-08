@@ -50,6 +50,32 @@ const pr = {
   hold: (sourceKey: string) => holdPRDiffReviewComments(prDraftsKey(target), 'workspace', sourceKey),
 };
 
+describe('a PR\'s drafts: failed read cleanup', () => {
+  it('does not leak fetchSeqBySource entries on rejected reads', async () => {
+    setBindingMock('ListPRDiffReviewComments', async () => { throw new Error('network'); });
+    for (let i = 0; i < 20; i++) {
+      await expect(refreshPRDiffReviewComments(target, 'workspace', `fail-${i}`)).rejects.toThrow('network');
+    }
+    setBindingMock('ListPRDiffReviewComments', async (_pr: unknown, _scope: string, sourceKey: string) => [row(sourceKey)]);
+    await pr.read('after-failures');
+    expect(pr.shown('after-failures').map((c) => c.body)).toEqual(['after-failures']);
+  });
+
+  it('preserves a newer concurrent read when an earlier one fails', async () => {
+    let callCount = 0;
+    setBindingMock('ListPRDiffReviewComments', async (_pr: unknown, _scope: string, sourceKey: string) => {
+      callCount++;
+      if (callCount === 1) throw new Error('first');
+      return [row(sourceKey)];
+    });
+    const first = refreshPRDiffReviewComments(target, 'workspace', 'race');
+    const second = refreshPRDiffReviewComments(target, 'workspace', 'race');
+    await expect(first).rejects.toThrow('first');
+    const result = await second;
+    expect(result.map((c) => c.body)).toEqual(['race']);
+  });
+});
+
 for (const cache of [thread, pr]) {
   describe(cache.name, () => {
     it('evicts the least recently read set, not the first one read', async () => {

@@ -698,7 +698,7 @@ function resolveLocalModule(fromFile: string, specifier: string): string | null 
   } else {
     return null;
   }
-  return path.replace(/\.(ts|js|svelte)$/, '');
+  return path.replace(/\.svelte\.(ts|js)$/, '').replace(/\.(ts|js|svelte)$/, '');
 }
 
 // Rule: under components/sidebar/, only the entry projection reads the
@@ -800,6 +800,7 @@ const REPLICA_CATALOG_WRITE_ALLOWLIST: Record<string, string> = {};
 const EVENTS_ON_CALL = /\bEvents\s*\.\s*On\s*\(/;
 const SET_INTERVAL_CALL = /\bsetInterval\s*\(/;
 const WEIGHTED_LRU_MODULE = join(SRC_ROOT, 'lib', 'utils', 'weightedLruCache');
+const DRAFT_SOURCE_CACHE_MODULE = join(SRC_ROOT, 'lib', 'stores', 'draftSourceCache');
 const IDLE_CACHE_TRIM_MODULE = join(SRC_ROOT, 'lib', 'utils', 'idleCacheTrim');
 
 // Shrink-only: components that intentionally run their own bounded interval
@@ -821,6 +822,9 @@ const WEIGHTED_LRU_IDLE_TRIM_ALLOWLIST: Record<string, string> = {
   'lib/components/chat/markdown/renderedHeightCache.ts':
     'retains rendered-height entries (keyed by math/mermaid source up to 512 KiB / 2 MiB) across idle trim so remounted blocks keep their measured height without layout jumps',
 };
+
+// Shrink-only, and empty: every createDraftSourceCache caller wires idle trim.
+const DRAFT_SOURCE_CACHE_IDLE_TRIM_ALLOWLIST: Record<string, string> = {};
 
 const REACTIVE_COLLECTION_CONSTRUCTORS = new Set(['Map', 'Set', 'SvelteMap', 'SvelteSet']);
 const NATIVE_COLLECTION_CONSTRUCTORS = new Set(['Map', 'Set']);
@@ -2016,17 +2020,18 @@ describe('architecture', () => {
       if (!usesWeightedLru) continue;
       cacheModules += 1;
 
-      const moduleKey = source.file.replace(/\.ts$/, '').replace(/\.svelte$/, '');
+      const moduleKey = source.file.replace(/\.svelte\.ts$/, '').replace(/\.ts$/, '').replace(/\.svelte$/, '');
       const trimmedDirectly = idleTrimmedModules.has(moduleKey);
-      const registersTrimmer = source.imports.some(
+      const text = SCANNED.text(source.file);
+      const callsTrimmer = source.imports.some(
         (parsed) =>
           !parsed.typeOnly
           && resolveLocalModule(source.file, parsed.specifier) === IDLE_CACHE_TRIM_MODULE
           && (parsed.wholeModule || parsed.names.includes('registerIdleCacheTrimmer')),
-      );
-      if (!trimmedDirectly && !registersTrimmer) {
+      ) && text.includes('registerIdleCacheTrimmer(');
+      if (!trimmedDirectly && !callsTrimmer) {
         offenders.set(source.path, [
-          'constructs a weighted LRU cache without wiring it into utils/idleCacheTrim.ts or registerIdleCacheTrimmer()',
+          'constructs a weighted LRU cache without wiring it into utils/idleCacheTrim.ts or calling registerIdleCacheTrimmer()',
         ]);
       }
     }
@@ -2037,6 +2042,53 @@ describe('architecture', () => {
       'New violations.',
       'Wire a trim/clear function into utils/idleCacheTrim.ts (eager modules) or call registerIdleCacheTrimmer()'
       + ' (lazy modules like Mermaid/Math).',
+    );
+  });
+
+  // Draft source caches release cold entries aggressively on idle trim.
+  it('wires every draft source cache into idle cache trimming', () => {
+    const idleTrimSource = sources.find((source) => source.path === 'lib/utils/idleCacheTrim.ts');
+    expect(idleTrimSource, 'lib/utils/idleCacheTrim.ts must exist').toBeDefined();
+    const idleTrimmedModules = new Set<string>();
+    for (const parsed of idleTrimSource!.imports) {
+      if (parsed.typeOnly) continue;
+      const local = resolveLocalModule(idleTrimSource!.file, parsed.specifier);
+      if (local !== null) idleTrimmedModules.add(local);
+    }
+
+    const offenders = new Map<string, string[]>();
+    let cacheModules = 0;
+    for (const source of sources) {
+      const usesDraftSourceCache = source.imports.some(
+        (parsed) =>
+          !parsed.typeOnly
+          && resolveLocalModule(source.file, parsed.specifier) === DRAFT_SOURCE_CACHE_MODULE
+          && (parsed.wholeModule || parsed.names.includes('createDraftSourceCache')),
+      );
+      if (!usesDraftSourceCache) continue;
+      cacheModules += 1;
+
+      const moduleKey = source.file.replace(/\.svelte\.ts$/, '').replace(/\.ts$/, '').replace(/\.svelte$/, '');
+      const trimmedDirectly = idleTrimmedModules.has(moduleKey);
+      const text = SCANNED.text(source.file);
+      const callsTrimmer = source.imports.some(
+        (parsed) =>
+          !parsed.typeOnly
+          && resolveLocalModule(source.file, parsed.specifier) === IDLE_CACHE_TRIM_MODULE
+          && (parsed.wholeModule || parsed.names.includes('registerIdleCacheTrimmer')),
+      ) && text.includes('registerIdleCacheTrimmer(');
+      if (!trimmedDirectly && !callsTrimmer) {
+        offenders.set(source.path, [
+          'constructs a draft source cache without idle-trim wiring',
+        ]);
+      }
+    }
+    expect(cacheModules, 'no createDraftSourceCache callers found; the scan would pass vacuously').toBeGreaterThan(0);
+    expectAllowlistExact(
+      offenders,
+      DRAFT_SOURCE_CACHE_IDLE_TRIM_ALLOWLIST,
+      'New violations.',
+      'Wire a trim function via registerIdleCacheTrimmer() or import directly in utils/idleCacheTrim.ts.',
     );
   });
 });

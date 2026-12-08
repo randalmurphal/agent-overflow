@@ -51,6 +51,7 @@ import {
 import { aoToolServer, NO_AO_NAMES } from './aoTools';
 import { commandHeaderText } from './commandDisplay';
 import { createMarkdownFindTextCache } from './markdown/markdownFindText';
+import { registerIdleCacheTrimmer } from '../../utils/idleCacheTrim';
 import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
 import { reasoningBodyText } from './reasoningTailSource';
 import { presentToolCardInputPreview } from './toolCardPreview';
@@ -79,6 +80,7 @@ const REASONING_STATE_KEYS: Record<string, string> = {
 };
 
 const assistantRuns = createMarkdownFindTextCache({ embeddedHtml: false });
+registerIdleCacheTrimmer(() => assistantRuns.clear());
 
 /** The text AssistantMessage gives ChatMarkdown for a settled row. */
 export function assistantMarkdownSource(summary: string): string {

@@ -17,6 +17,8 @@ export interface DraftSourceCache {
   put(key: string, comments: readonly DiffReviewComment[]): void;
   /** Keeps `key` while held; answers its release (idempotent). */
   hold(key: string): () => void;
+  /** Evicts every unheld entry so idle/hide trim can release cold memory. */
+  trim(): void;
   clear(): void;
 }
 
@@ -62,6 +64,15 @@ export function createDraftSourceCache(max: number, onEvict: (key: string) => vo
         if (sets.has(key)) touch(key);
         else if (left <= 0) used.delete(key);
       };
+    },
+    trim() {
+      const keys = Array.from(used.keys());
+      for (const key of keys) {
+        if (holders.has(key) || !sets.has(key)) continue;
+        sets.delete(key);
+        used.delete(key);
+        onEvict(key);
+      }
     },
     clear() {
       sets.clear();
