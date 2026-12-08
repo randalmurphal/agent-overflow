@@ -41,7 +41,6 @@ type Deps struct {
 	ParkDisposition     func(itemID string) error
 	ResolveDisposition  func(itemID string) error
 	CancelRun           func(itemID string) error
-	RemoveOtherWorktree func(projectID, path string) error
 	InvalidateWorkspace func(path string)
 	EmitState           func(engine.StateEvent)
 	EmitError           func(engine.ErrorEvent)
@@ -56,6 +55,11 @@ type Deps struct {
 	WakeDelivery        WakeDeliveryPorts
 	Attention           AttentionPorts
 	ResumeRun           func(context.Context, string) error
+	// RemoveWorktreeKeepingBranch removes one of the project's worktrees
+	// without force: a dirty checkout or one a working thread occupies is
+	// refused, and the branch is kept. It takes thread locks, so it is never
+	// called while one is held.
+	RemoveWorktreeKeepingBranch func(projectID, projectPath, path string) error
 	// OriginChanged hears a run's binding move, with the thread it
 	// reported to before and the one it reports to now.
 	OriginChanged func(store.WorkItemOriginChange)
@@ -69,7 +73,10 @@ type Deps struct {
 // Service owns the store-backed workflow agent read surface. It has no
 // process-global state and registers nothing on the wire.
 type Service struct {
-	deps               Deps
+	deps Deps
+	// dispositionMu serializes disposition and cleanup of runs. Cleanup takes
+	// workspace thread locks under it (RemoveWorktreeKeepingBranch), so it is
+	// never acquired while a thread lock is held.
 	dispositionMu      sync.Mutex
 	runtimeMu          sync.RWMutex
 	engine             *engine.Engine

@@ -122,6 +122,7 @@ func validateDispositionState(item store.WorkItem, action dispositionAction) err
 func (s *Service) applyDisposition(ctx context.Context, item store.WorkItem, action dispositionAction, policy string) (DispositionReceipt, error) {
 	receipt := DispositionReceipt{Action: string(action), Policy: policy, At: s.deps.Now().UnixMilli()}
 	cleanupAuto := false
+	var project store.Project
 	if action == dispositionDiscard {
 		discarded, err := s.discardTree(item)
 		if err != nil {
@@ -129,7 +130,8 @@ func (s *Service) applyDisposition(ctx context.Context, item store.WorkItem, act
 		}
 		receipt.Discarded = &discarded
 	} else {
-		project, err := s.validateDispositionWorktree(item)
+		var err error
+		project, err = s.validateDispositionWorktree(item)
 		if err != nil {
 			return DispositionReceipt{}, err
 		}
@@ -142,48 +144,41 @@ func (s *Service) applyDisposition(ctx context.Context, item store.WorkItem, act
 		}
 	}
 
-	database, err := s.store()
-	if err != nil {
+	if err := s.persistReceipt(item.ID, receipt); err != nil {
 		return receipt, err
 	}
-	encoded, err := json.Marshal(receipt)
-	if err != nil {
-		return receipt, fmt.Errorf("workflow disposition %s encode receipt: %w", item.ID, err)
-	}
-	if err := database.UpdateWorkItemDisposition(item.ID, encoded); err != nil {
-		return receipt, err
-	}
-	var cleanupErr error
 	if cleanupAuto {
-		if err := s.removeUnitWorktrees(item); err != nil {
-			cleanupErr = fmt.Errorf("workflow disposition %s landed but automatic cleanup failed: %w", item.ID, err)
-		} else if s.deps.RemoveOtherWorktree == nil {
-			cleanupErr = fmt.Errorf("workflow disposition %s landed but automatic cleanup failed: worktree remover unavailable", item.ID)
-		} else if err := s.deps.RemoveOtherWorktree(item.ProjectID, item.WorktreePath); err != nil {
-			cleanupErr = fmt.Errorf("workflow disposition %s landed but automatic cleanup failed: %w", item.ID, err)
-		} else if err := database.UpdateWorkItemWorkspace(item.ID, "", "", ""); err != nil {
-			cleanupErr = err
-		}
-	}
-	if cleanupErr != nil {
-		receipt.CleanupFailed = true
-		updated, encodeErr := json.Marshal(receipt)
-		persistErr := encodeErr
-		if encodeErr == nil {
-			persistErr = database.UpdateWorkItemDisposition(item.ID, updated)
-		}
-		if persistErr != nil {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("persist cleanup failure receipt: %w", persistErr))
-		}
-		s.deps.Logf("workflow disposition %s: %v", item.ID, cleanupErr)
-		if s.deps.EmitError != nil {
-			s.deps.EmitError(engine.ErrorEvent{
-				ItemID: item.ID, Error: "workflow disposition landed but automatic worktree cleanup failed",
-			})
-		}
+		s.cleanupAfterLanding(&receipt, item, project)
 	}
 	s.emitDispositionState(item.ID)
 	return receipt, nil
+}
+
+// cleanupAfterLanding is `cleanup: auto`: the landed run's tree gives up its
+// checkouts. The landing stands whatever happens here, so a checkout left on
+// disk marks the receipt and is reported instead of failing the disposition.
+func (s *Service) cleanupAfterLanding(receipt *DispositionReceipt, item store.WorkItem, project store.Project) {
+	members, err := s.RunTree(item.ID)
+	var result CleanupResult
+	if err == nil {
+		result, err = s.cleanupTreeLocked(project, members)
+	}
+	if err == nil && len(result.Retained) == 0 {
+		return
+	}
+	for _, kept := range result.Retained {
+		err = errors.Join(err, fmt.Errorf("kept %s: %s", kept.Path, kept.Reason))
+	}
+	receipt.CleanupFailed = true
+	if persistErr := s.persistReceipt(item.ID, *receipt); persistErr != nil {
+		err = errors.Join(err, fmt.Errorf("persist cleanup failure receipt: %w", persistErr))
+	}
+	s.deps.Logf("workflow disposition %s landed but automatic cleanup failed: %v", item.ID, err)
+	if s.deps.EmitError != nil {
+		s.deps.EmitError(engine.ErrorEvent{
+			ItemID: item.ID, Error: "workflow disposition landed but automatic worktree cleanup failed",
+		})
+	}
 }
 
 func (s *Service) emitDispositionState(itemID string) {

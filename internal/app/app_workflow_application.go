@@ -58,11 +58,8 @@ func (a *App) workflowApplication() *workflowapp.Service {
 				}
 				return workflowEngine.Cancel(itemID)
 			},
-			RemoveOtherWorktree: func(projectID, path string) error {
-				// An empty WorkspacePath resolves to the project root: the
-				// disposition cleanup has no caller checkout of its own, it
-				// is removing the item's worktree from outside.
-				_, err := a.RemoveOtherWorktree(WorkspaceRef{ProjectID: projectID}, path, false)
+			RemoveWorktreeKeepingBranch: func(projectID, projectPath, path string) error {
+				_, err := a.removeProjectWorktree(projectID, projectPath, path, worktreeRemovalPolicy{keepsBranch: true})
 				return err
 			},
 			InvalidateWorkspace: func(path string) {
