@@ -36,7 +36,6 @@ var contextBackgroundBudgets = map[string]int{
 	"internal/app/app_own_devices.go":                           2,
 	"internal/app/app_provider_account_sessions.go":             1,
 	"internal/app/app_push.go":                                  1,
-	"internal/app/app_remote_mcp.go":                            1,
 	"internal/app/app_service_update.go":                        1,
 	"internal/app/app_session.go":                               6,
 	"internal/app/app_session_bindings.go":                      4,

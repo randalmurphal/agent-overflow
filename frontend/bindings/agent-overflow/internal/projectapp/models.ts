@@ -5,6 +5,175 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as store$0 from "../store/models.js";
+
+/**
+ * CloneRepository is one repository of a CloneRequest.
+ */
+export class CloneRepository {
+    /**
+     * RepositoryID is the verified "forge:host:id" the source computer read.
+     */
+    "repositoryID": string;
+
+    /**
+     * Name is the source's display name, echoed in the result. The checkout
+     * is named after the repository as this computer's forge answers it.
+     */
+    "name": string;
+
+    /** Creates a new CloneRepository instance. */
+    constructor($$source: Partial<CloneRepository> = {}) {
+        if (!("repositoryID" in $$source)) {
+            this["repositoryID"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloneRepository instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloneRepository {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CloneRepository($$parsedSource as Partial<CloneRepository>);
+    }
+}
+
+/**
+ * CloneRequest asks this computer to clone repositories another computer
+ * knows by their verified forge identity. It carries no URL: each
+ * repository is resolved through this computer's own forge login.
+ */
+export class CloneRequest {
+    /**
+     * Parent is the directory on this computer the checkouts are made in.
+     */
+    "parent": string;
+
+    /**
+     * CreateParent makes Parent when it does not exist yet: its own folder
+     * only, inside a folder that exists.
+     */
+    "createParent"?: boolean;
+    "repositories": CloneRepository[];
+
+    /** Creates a new CloneRequest instance. */
+    constructor($$source: Partial<CloneRequest> = {}) {
+        if (!("parent" in $$source)) {
+            this["parent"] = "";
+        }
+        if (!("repositories" in $$source)) {
+            this["repositories"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloneRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloneRequest {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("repositories" in $$parsedSource) {
+            $$parsedSource["repositories"] = $$createField2_0($$parsedSource["repositories"]);
+        }
+        return new CloneRequest($$parsedSource as Partial<CloneRequest>);
+    }
+}
+
+/**
+ * CloneResult is what happened to one repository.
+ */
+export class CloneResult {
+    "repositoryID": string;
+    "name": string;
+
+    /**
+     * Status is one of the CloneStatus constants.
+     */
+    "status": string;
+
+    /**
+     * Reason is a stable code for a repository that was skipped or failed,
+     * for a client to word itself. The codes:
+     *   - no_identity: the ID is not a verified forge:host:id.
+     *   - unsupported_forge: not a GitHub or GitLab repository.
+     *   - forge_not_signed_in: this computer's gh/glab or git has no usable
+     *     sign-in for the host.
+     *   - not_found: the forge did not show the repository to the account
+     *     signed in here (private, deleted or no access).
+     *   - forge_unavailable: the forge could not be reached or answered
+     *     something unusable.
+     *   - address_rewritten: this computer's git configuration would fetch
+     *     from another address (a url.insteadOf rule).
+     *   - clone_failed: git could not clone or the clone could not be
+     *     published.
+     *   - identity_mismatch: the clone is not the requested repository; it
+     *     was removed, not published.
+     *   - identity_unverified: the clone's identity could not be checked; it
+     *     was removed, not published.
+     *   - exists_unrelated: the folder exists and is not this repository's
+     *     checkout (another repository, a plain folder, a file, or a folder
+     *     inside a checkout); it was left alone.
+     *   - exists_ambiguous: the folder exists and could not be checked.
+     *   - archived_project: the repository is an archived project here.
+     *   - invalid_directory: the name is no folder name here, or the folder
+     *     is a link outside the parent.
+     *   - register_failed: the checkout is in place but registering it
+     *     failed; the same request registers it.
+     *   - stopped: the request ended before this repository.
+     *   - parent_changed: the chosen folder was moved or replaced while the
+     *     repository was being resolved or cloned; nothing went into it.
+     */
+    "reason"?: string;
+
+    /**
+     * Message is a sentence for the person, with its remedy. It never names
+     * a URL.
+     */
+    "message"?: string;
+
+    /**
+     * Path is the checkout on this computer, when one is involved.
+     */
+    "path"?: string;
+    "project"?: store$0.Project | null;
+
+    /** Creates a new CloneResult instance. */
+    constructor($$source: Partial<CloneResult> = {}) {
+        if (!("repositoryID" in $$source)) {
+            this["repositoryID"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloneResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloneResult {
+        const $$createField6_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("project" in $$parsedSource) {
+            $$parsedSource["project"] = $$createField6_0($$parsedSource["project"]);
+        }
+        return new CloneResult($$parsedSource as Partial<CloneResult>);
+    }
+}
+
 /**
  * FolderIdentity is the repository identity of a directory that is not (yet)
  * a project, answered before one is created there so a client can check the
@@ -32,3 +201,9 @@ export class FolderIdentity {
         return new FolderIdentity($$parsedSource as Partial<FolderIdentity>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = CloneRepository.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = store$0.Project.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);

@@ -148,6 +148,10 @@ type Core struct {
 	// and gates authenticated forge client acquisition.
 	forgeHosts *forgeHostCatalog
 
+	// cloneOrigins serves an isolated Core's clones from the harness's
+	// local origin repositories (clone.go).
+	cloneOrigins isolatedCloneOrigins
+
 	// untrackedLines memoizes per-file added-line counts for the
 	// untracked-insertions badge: rel path → (stat, lines) per workspace,
 	// written by every untrackedStats scan.

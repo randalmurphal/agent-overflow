@@ -9,6 +9,7 @@
   import { reportedAction } from '../../utils/reportedAction';
   import { copyToClipboard } from '../../utils/clipboard';
   import { releaseSSHSetup, retrySSHSetup, sshSetup, trackSSHSetup } from '../../stores/computerSSH.svelte';
+  import { canSetUpComputer, openComputerSetup } from '../../stores/computerSetup.svelte';
 
   type Probe = Awaited<ReturnType<typeof ProbeSSHHost>>;
 
@@ -216,7 +217,12 @@
   {#if status?.state === 'connected'}
     <p class="text-sm text-fg">Connected to {host}. Its projects and conversations will appear in the sidebar.</p>
     {#each status.notices ?? [] as notice (notice)}<p class="mt-2 text-xs text-warning" role="note">{notice}</p>{/each}
-    <div class="mt-4 flex justify-end"><Button variant="primary" onclick={close}>Done</Button></div>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
+      {#if status.computerId && canSetUpComputer(status.computerId)}
+        <Button variant="secondary" onclick={() => { const id = status?.computerId ?? ''; close(); openComputerSetup(id); }}>Set up {host}…</Button>
+      {/if}
+      <Button variant="primary" onclick={close}>Done</Button>
+    </div>
   {:else}
     <div class="flex flex-col gap-4">
       {#if !probe && !status}

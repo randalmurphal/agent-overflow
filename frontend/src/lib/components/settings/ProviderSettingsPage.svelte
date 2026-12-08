@@ -27,6 +27,11 @@
   import ProviderUpdateButton from './ProviderUpdateButton.svelte';
   import ProviderUpdateFailure from './ProviderUpdateFailure.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
+  import { isPassiveConnectionFailure } from '../../transport/passiveReadFailure';
+  import { backendReachable } from '../../stores/attachedBackends.svelte';
+  import { refreshSetupTools } from '../../stores/computerSetup.svelte';
+  import { errString } from '../../utils/errors';
+  import { refreshedToolsText } from './setupText';
   import type { ProviderStatus } from '../../types/settings';
   import {
     dependentProviders,
@@ -54,7 +59,7 @@
   import SettingsHeader from './SettingsHeader.svelte';
   import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import { applyProviderStatusesSnapshot } from '../../stores/providerStatus.svelte';
-  import { computerHasSetting } from '../../stores/settings.svelte';
+  import { computerHasSetting, settingsComputerName } from '../../stores/settings.svelte';
   import {
     providerFieldId,
     type SettingsFieldId,
@@ -107,14 +112,37 @@
         status = all.find((s) => s.provider === provider);
       } catch (err) {
         if (generation !== statusGeneration) return;
+        // The connection's banner reports an outage; the pill keeps its last
+        // answer and is read again when the computer is reachable.
+        if (isPassiveConnectionFailure(err)) return;
         console.error('Failed to load provider statuses:', err);
         addErrorToast('Failed to load provider statuses.', err);
       }
     })();
   }
 
+  // Refresh installed tools: the computer re-reads its login shell's PATH
+  // and its tools (stores/computerSetup.svelte.ts), then the pill re-reads.
+  let refreshingTools = $state(false);
+  let toolsOutcome = $state('');
+  let toolsError = $state('');
+  async function refreshTools(): Promise<void> {
+    refreshingTools = true;
+    toolsOutcome = '';
+    toolsError = '';
+    try {
+      toolsOutcome = refreshedToolsText(await refreshSetupTools(backend), settingsComputerName(backend) || 'This computer');
+      readStatus();
+    } catch (err) {
+      toolsError = errString(err);
+    } finally {
+      refreshingTools = false;
+    }
+  }
+
+  let reachable = $derived(backendReachable(backend));
   $effect(() => {
-    if (!supported) return;
+    if (!supported || !reachable) return;
     void binaryPath;
     readStatus();
   });
@@ -261,6 +289,17 @@
         </span>
       {/snippet}
     </SettingsHeader>
+
+    {#if admin && (status?.status === 'not_found' || toolsOutcome || toolsError)}
+      <div class="mb-3 flex flex-wrap items-center gap-2 text-xs text-fg-muted" data-testid="settings-provider-refresh-tools">
+        <span>Installed or updated it since {settingsComputerName(backend) || 'this computer'} started?</span>
+        <Button variant="secondary" size="xs" disabled={refreshingTools} onclick={() => void refreshTools()}>
+          {refreshingTools ? 'Refreshing…' : 'Refresh installed tools'}
+        </Button>
+        {#if toolsOutcome}<span class="text-fg" role="status">{toolsOutcome}</span>{/if}
+        {#if toolsError}<span class="text-error" role="alert">{toolsError}</span>{/if}
+      </div>
+    {/if}
 
     <ProviderUpdateFailure {provider} {backend} class="mb-3" testId="settings-provider-update-error" />
 

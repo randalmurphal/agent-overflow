@@ -53,6 +53,7 @@ var commands = []command{
 // GraphQL operations are githubGraphQL.
 var githubAPI = []apiRoute{
 	{name: "gh repository identity", method: "GET", pattern: regexp.MustCompile(`^repos/([^/]+/[^/]+)$`), flags: []string{"hostname"}, run: forgeRepositoryIdentity},
+	{name: "gh repository by id", method: "GET", pattern: regexp.MustCompile(`^repositories/(\d+)$`), flags: []string{"hostname"}, run: ghRepositoryByID},
 	{name: "gh api runs", method: "GET", pattern: regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs(?:\?(.*))?$`), flags: []string{"hostname", "if-none-match"}, run: ghRuns},
 	{name: "gh api run", method: "GET", pattern: regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)$`), flags: []string{"hostname", "if-none-match"}, run: ghRun},
 	{name: "gh api run jobs", method: "GET", pattern: regexp.MustCompile(`^repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs(?:\?(.*))?$`), flags: []string{"hostname", "if-none-match"}, run: ghRunJobs},

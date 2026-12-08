@@ -23,7 +23,8 @@ import { HOST_TIER_REASON } from "./settingsComputer";
 import { providerUpdateNotes } from "../../stores/providerUpdates.svelte";
 import { listenProviderUpdates } from "../../../test/helpers/providerUpdates";
 import { emitWailsEvent } from "../../../test/mocks/wailsio-runtime";
-import { TransportError } from "../../transport/wsClient";
+import { DisconnectedError, TransportError } from "../../transport/wsClient";
+import { __setBackendStatusForTest } from "../../stores/transportStatus.svelte";
 import { STEP_UP_REFUSAL } from "../../transport/scopeRefusal";
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -874,5 +875,54 @@ describe("provider page: CLI updates", () => {
     expect(statuses).not.toHaveBeenCalled();
     expect(models).not.toHaveBeenCalled();
     expect(updates).not.toHaveBeenCalled();
+  });
+});
+
+describe("the provider status pill across an outage", () => {
+  it("keeps quiet on a dropped connection and reads again when the computer is back", async () => {
+    await seed();
+    let fail: Error | null = new DisconnectedError("socket closed (code 1006)");
+    const statuses = setBindingMock("GetProviderStatuses", async () => {
+      if (fail) throw fail;
+      return [{ provider: "claude", installed: true, version: "2.1.330 (Claude Code)", binaryPath: "/usr/bin/claude", status: "ready", message: "" }];
+    });
+    const { getByTestId } = render(ClaudeSettings);
+    await waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
+    await tick();
+    expect(getToasts().map((t) => t.message)).not.toContain("Failed to load provider statuses.");
+
+    fail = null;
+    __setBackendStatusForTest("", { status: "disconnected", nextAttemptAt: null });
+    await tick();
+    __setBackendStatusForTest("", { status: "connected", nextAttemptAt: null });
+    await waitFor(() => expect(getByTestId("settings-provider-status-pill").textContent).toContain("2.1.330 (Claude Code)"));
+  });
+
+  it("still reports a refusal that is not the connection", async () => {
+    await seed();
+    setBindingMock("GetProviderStatuses", async () => { throw new TransportError("method_error", "database is locked"); });
+    render(ClaudeSettings);
+    await waitFor(() => expect(getToasts().map((t) => t.message)).toContain("Failed to load provider statuses."));
+  });
+});
+
+describe("refreshing installed tools from the provider page", () => {
+  it("offers the refresh for a missing binary and reads the pill again after it", async () => {
+    await seed();
+    let installed = false;
+    setBindingMock("GetProviderStatuses", async () => [
+      installed
+        ? { provider: "claude", installed: true, version: "2.1.331 (Claude Code)", binaryPath: "/home/me/.local/bin/claude", status: "ready", message: "" }
+        : { provider: "claude", installed: false, version: "", binaryPath: "", status: "not_found", message: "claude was not found" },
+    ]);
+    const refresh = setBindingMock("RefreshInstalledTools", async () => {
+      installed = true;
+      return { pathRefreshed: true, addedPathEntries: 1, browserAvailable: false, browserRetried: false, providers: [{ provider: "claude", status: "ready" }] };
+    });
+    const { findByRole, getByTestId } = render(ClaudeSettings);
+    await fireEvent.click(await findByRole("button", { name: "Refresh installed tools" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(getByTestId("settings-provider-status-pill").textContent).toContain("2.1.331 (Claude Code)"));
+    expect(getByTestId("settings-provider-refresh-tools").textContent).toContain("Found 1 new folder on the shell PATH.");
   });
 });

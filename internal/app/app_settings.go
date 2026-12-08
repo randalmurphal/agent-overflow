@@ -25,6 +25,13 @@ import (
 //ao:scope access:admin
 //ao:route home
 func (a *App) GetProviderStatuses() ([]provider.ProviderStatus, error) {
+	return a.providerStatuses(), nil
+}
+
+// providerStatuses detects every standalone provider at the binary a
+// session would spawn now, records each binary's version for the upgrade
+// watch, and emits each non-ready status.
+func (a *App) providerStatuses() []provider.ProviderStatus {
 	// Identity before the probe, for the reason recordProbedProviderVersion
 	// states. A binary that does not resolve is reported by the statuses and
 	// recorded by nobody.
@@ -48,7 +55,7 @@ func (a *App) GetProviderStatuses() ([]provider.ProviderStatus, error) {
 			statuses[i].WrapperPath = a.codexWrapperFor(status.BinaryPath)
 		}
 	}
-	return statuses, nil
+	return statuses
 }
 
 func (a *App) currentSettings() settings.Settings {
@@ -156,6 +163,18 @@ func (a *App) settingsForCaller(ctx context.Context, current settings.Settings) 
 //ao:scope session
 //ao:route home
 func (a *App) UpdateSettings(ctx context.Context, patch map[string]any) (settings.Settings, error) {
+	next, err := a.writeSettingsPatch(ctx, patch)
+	if err != nil {
+		return settings.Settings{}, err
+	}
+	return a.settingsForCaller(ctx, next), nil
+}
+
+// writeSettingsPatch is the ordinary settings write every bound method that
+// takes a patch goes through: per-key tier authorization, one validated
+// mutation, then the live reconciliation each touched key needs. It returns
+// the caller's unprojected view.
+func (a *App) writeSettingsPatch(ctx context.Context, patch map[string]any) (settings.Settings, error) {
 	if a.settings == nil {
 		return settings.Settings{}, fmt.Errorf("settings service unavailable")
 	}
@@ -239,7 +258,7 @@ func (a *App) UpdateSettings(ctx context.Context, patch map[string]any) (setting
 		a.drainAgyConnections()
 		a.refreshAgyModelCatalog()
 	}
-	return a.settingsForCaller(ctx, next), nil
+	return next, nil
 }
 
 // liveClaudeSettingsAxes are the settings keys whose save must converge

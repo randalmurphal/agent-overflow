@@ -4,8 +4,25 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
+
+// ghRepositoryByID answers GitHub's repository read by numeric id
+// (GET repositories/{id}), which a clone by verified identity makes: the
+// repository seeded on the asked host with that id, else not found.
+func ghRepositoryByID(e *Engine, c *call, match []string) response {
+	id, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		return unhandled("invalid repository id")
+	}
+	for _, r := range e.repos {
+		if r.Forge == "github" && r.ID == id && strings.EqualFold(r.Host, c.flag("hostname")) {
+			return jsonResponse(map[string]any{"id": r.ID, "full_name": r.Project, "name": r.Project[strings.LastIndex(r.Project, "/")+1:]})
+		}
+	}
+	return ghHTTPNotFound()
+}
 
 func forgeRepositoryIdentity(e *Engine, c *call, match []string) response {
 	forge := "github"

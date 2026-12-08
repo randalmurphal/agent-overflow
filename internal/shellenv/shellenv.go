@@ -19,12 +19,33 @@
 // the inherited environment, and import those variables where the process
 // has none of its own.
 //
-// Public API is a single function: Sync. Errors are best-effort —
-// callers log them and proceed with the unmodified PATH. There is
-// nothing here that should ever block startup.
+// Sync runs once at startup. RefreshPath is the one later re-probe, run
+// when a person asks to refresh installed tools: it recomputes PATH alone
+// against the PATH the process was launched with. Errors are best-effort:
+// callers report them and proceed with the unmodified PATH. Nothing here
+// should ever block startup.
 package shellenv
 
-import "context"
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+// probeTimeout caps the shell probe. Bash startup with nvm / asdf
+// sourced is typically 100-300 ms; 5 s leaves room for slow disks and
+// pathological rc files without making startup feel hung when the
+// shell never returns.
+const probeTimeout = 5 * time.Second
+
+// probeDrainGrace is how long a probe waits, after its shell exits, for
+// whatever the rc files started to let go of its output.
+const probeDrainGrace = time.Second
+
+// RefreshTimeout bounds one RefreshPath: a probe of $SHELL and of each
+// fallback shell (at most two), each with its drain.
+const RefreshTimeout = 3 * (probeTimeout + probeDrainGrace)
 
 // Sync probes the user's login shell, merges its PATH into
 // os.Getenv("PATH"), imports the certificate and proxy variables the
@@ -39,4 +60,58 @@ import "context"
 // Callers should log and proceed.
 func Sync(ctx context.Context) error {
 	return doSync(ctx)
+}
+
+// ErrNotSynced is RefreshPath's refusal in a process whose boot did not read
+// the login shell (a harness, soak or frontend-only boot): such a process
+// promises to resolve no real tooling, and it has no launch PATH to merge
+// against.
+var ErrNotSynced = errors.New("this computer did not read its login shell at startup")
+
+// PathRefresh is what one RefreshPath changed: whether PATH changed at all,
+// reordering included, and how many entries it added and removed. The
+// entries themselves stay on this computer.
+type PathRefresh struct {
+	Changed bool
+	Added   int
+	Removed int
+}
+
+// launch is the PATH the process was started with, captured by the first
+// Sync before it merged anything in. RefreshPath merges against it, so an
+// entry a removed tool left behind leaves PATH again and a profile that
+// extends PATH (PATH=$PATH:...) never folds an earlier merge back in. mu
+// also serializes refreshes: one probe at a time, each from the same base.
+var launch struct {
+	mu       sync.Mutex
+	captured bool
+	path     string
+}
+
+// captureLaunchPath records the launch PATH once, before Sync changes it.
+func captureLaunchPath(path string) {
+	launch.mu.Lock()
+	defer launch.mu.Unlock()
+	if !launch.captured {
+		launch.captured, launch.path = true, path
+	}
+}
+
+// RefreshPath probes the login shell again and sets PATH to its entries
+// followed by the launch PATH's. It changes nothing else: the certificate
+// and proxy variables Sync imported, and processes already running, keep
+// what they have; every child started afterwards inherits the new PATH. On
+// any failure PATH is left as it was. Concurrent calls run one after
+// another. It refuses with ErrNotSynced when Sync never ran. On Windows it
+// changes nothing and reports no change, like Sync.
+func RefreshPath(ctx context.Context) (PathRefresh, error) {
+	if !refreshesPath {
+		return PathRefresh{}, nil
+	}
+	launch.mu.Lock()
+	defer launch.mu.Unlock()
+	if !launch.captured {
+		return PathRefresh{}, ErrNotSynced
+	}
+	return refreshPath(ctx, launch.path)
 }

@@ -31,6 +31,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2562809680: 'selected', // AppendLiveDictation
 	2157691816: 'home', // AppendUIRenderTraceBatch
 	4291100369: 'selected', // ApplyPRSuggestion
+	1239990873: 'selected', // ApplyPortableSettings
 	580543372: 'selected', // ApprovePR
 	1352159878: 'project', // ArchiveProject
 	3655608409: 'thread', // ArchiveThread
@@ -79,6 +80,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1055713894: 'home', // ClearPushSenderCredential
 	347935562: 'thread', // ClearThreadTicket
 	3142429700: 'home', // ClearTrackerPokerVotes
+	3698926104: 'selected', // CloneProjects
 	2321581502: 'home', // CloseComputerPairing
 	2702963191: 'home', // CloseTerminal
 	1705768020: 'thread', // CloseThreadTerminals
@@ -136,6 +138,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3741061790: 'home', // EditTrackerTimeEntry
 	670991272: 'home', // EditTrackerWorklog
 	2206254666: 'home', // EvaluateTrackerDashboard
+	3035213857: 'selected', // ExportPortableSettings
 	1594348919: 'selected', // FetchForgeAttachment
 	1264610035: 'home', // FinishDeviceStepUp
 	310415259: 'home', // FinishDeviceStepUpEnrollment
@@ -404,6 +407,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	878560845: 'thread', // ReconnectMcpServer
 	1420075138: 'thread', // ReconnectSession
 	259818617: 'all', // RecordActivity
+	144480025: 'selected', // RefreshInstalledTools
 	2215279661: 'selected', // RefreshMcpServerStatus
 	3232577070: 'home', // RefreshPRCI
 	2738680414: 'home', // RefreshPRList
@@ -688,6 +692,7 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	2347956003: 60000, // CheckForUpdate
 	987486764: 120000, // CheckProviderUpdates
 	3142429700: 180000, // ClearTrackerPokerVotes
+	3698926104: 1800000, // CloneProjects
 	3259977090: 180000, // CompleteTrackerSprint
 	2579322833: 720000, // CreateThread
 	3981856226: 180000, // CreateTrackerIssue
@@ -724,6 +729,7 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	2870364785: 720000, // PrepareThreadWorktree
 	4045239479: 80000, // ProbeSSHHost
 	4067581165: 180000, // RankTrackerIssues
+	144480025: 60000, // RefreshInstalledTools
 	3151648721: 180000, // RevealTrackerPoker
 	1986917811: 1800000, // SaveCIArtifacts
 	2960563266: 660000, // SaveForgeAttachment

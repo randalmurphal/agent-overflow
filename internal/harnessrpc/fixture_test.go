@@ -71,6 +71,7 @@ type testHost struct {
 	forgeHosts       map[string]string
 	onAddForgeHosts  func(map[string]string)
 	onSetForgeHosts  func(map[string]string)
+	cloneOrigins     map[string]string
 	startWorkflowRun func(projectID, workflow, goal string, seeds json.RawMessage, stepMode bool) (store.WorkItem, error)
 	onSubscribe      func(*transport.Subscriber)
 }
@@ -264,6 +265,12 @@ func (h *testHost) SetForgeHosts(hosts map[string]string) {
 	if h.onSetForgeHosts != nil {
 		h.onSetForgeHosts(hosts)
 	}
+}
+func (h *testHost) AddForgeCloneOrigin(project, dir string) {
+	if h.cloneOrigins == nil {
+		h.cloneOrigins = map[string]string{}
+	}
+	h.cloneOrigins[project] = dir
 }
 func (h *testHost) ResetProviderUsage()             { h.usageReset++ }
 func (h *testHost) ResetProviderConnections() error { return nil }

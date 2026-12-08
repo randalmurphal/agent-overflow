@@ -135,3 +135,33 @@ func TestRepoIdentityStopsWithItsContext(t *testing.T) {
 		t.Fatalf("ReadRepoIdentity with an ended ctx = %+v, want an error", identity)
 	}
 }
+
+// An origin on a forge host is read as written: a user's HTTPS mirror rule
+// moves where git fetches, not which repository the checkout is. A shorthand
+// origin is still the address git expands it to, and no origin is none.
+func TestRepoIdentityReadsAForgeOriginAsWritten(t *testing.T) {
+	repo := initGitRepo(t)
+	testutil.RunGit(t, repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+	globalGitConfig(t,
+		`[url "https://mirror.invalid/"]`, `	insteadOf = https://github.com/`,
+		`[url "https://github.com/"]`, `	insteadOf = gh:`)
+	core := NewCore()
+	if got := readIdentity(t, core, repo).RemoteURL; got != "https://github.com/acme/widgets.git" {
+		t.Fatalf("a forge origin under a mirror rule = %q, want it as written", got)
+	}
+	// The control: git itself fetches from the mirror.
+	if fetched := strings.TrimSpace(runGitStdout(t, repo, "remote", "get-url", "origin")); fetched != "https://mirror.invalid/acme/widgets.git" {
+		t.Fatalf("the control read %q, so this test proves nothing", fetched)
+	}
+
+	short := initGitRepo(t)
+	testutil.RunGit(t, short, "remote", "add", "origin", "gh:acme/widgets")
+	if got := readIdentity(t, core, short).RemoteURL; got != "https://github.com/acme/widgets" {
+		t.Fatalf("a shorthand origin = %q, want the address git expands it to", got)
+	}
+
+	plain := initGitRepo(t)
+	if got := readIdentity(t, core, plain); !got.Repository || got.RemoteURL != "" {
+		t.Fatalf("a repository with no origin = %+v", got)
+	}
+}

@@ -1631,6 +1631,16 @@ the reload is applied at the next turn boundary and emits a fresh
 one RPC on the connection already running. It re-reads the WHOLE config,
 so unrelated hand-edits to `config.toml` land with it.
 
+Observed on 0.174.0 (2026-12-08 spike, offline, isolated `CODEX_HOME`):
+a server written to `$CODEX_HOME/config.toml` after `thread/start` was
+started in the loaded thread by a reload, while the thread's inline
+`config.mcp_servers` entry from `thread/start` stayed connected with no
+new `initialize` or `tools/list`. The reload source is the account's
+config file plus the thread's frozen inline override, so a reload cannot
+add a server to one thread, and writing one into `config.toml` would give
+it to every thread of that account. AO adds `ao-remote-tools` to a Codex
+thread by restarting it once it is quiet (`remoteToolsMatchSession`).
+
 Without it, a thread that loaded with a failed MCP server (expired OAuth
 grant, say) keeps that failed manager for the rest of its life. A
 successful `mcpServer/oauth/login` round-trip alone changes nothing for

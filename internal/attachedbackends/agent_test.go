@@ -3,6 +3,7 @@ package attachedbackends
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -186,5 +187,47 @@ func TestTheCarrierSaysWhetherAFailedCallWasSent(t *testing.T) {
 	defer cancel()
 	if err := m.CallThreadPeer(ctx, p.id, "ThreadToolCall", nil); err == nil || !rpcclient.NotSent(err) {
 		t.Fatalf("a call to a computer that cannot be reached = %v, want it marked not sent", err)
+	}
+}
+
+// TestAgentStartRechecksTheOptInAfterTheDial: the owner turns the computer
+// off while the connection a start needs is still opening. The start is
+// refused unsent on the opened connection, and the destination reads none.
+func TestAgentStartRechecksTheOptInAfterTheDial(t *testing.T) {
+	m, p := newThreadPeerManager(t)
+	if err := m.SetAgentAccess(p.id, true); err != nil {
+		t.Fatal(err)
+	}
+	dialing, release := make(chan struct{}), make(chan struct{})
+	p.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/ticket" {
+			close(dialing)
+			<-release
+		}
+		p.route(w, r)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	started := make(chan error, 1)
+	go func() { started <- m.CallAgentPeer(ctx, p.id, "RemoteCommandStart", nil) }()
+	select {
+	case <-dialing:
+	case <-ctx.Done():
+		t.Fatal("the start never began its dial")
+	}
+	if err := m.SetAgentAccess(p.id, false); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	err := <-started
+	if code, _, ok := errorsx.PublicDetails(err); !ok || code != "remote_access_disabled" || !rpcclient.NotSent(err) {
+		t.Fatalf("start after the opt-out = %v, want an unsent remote_access_disabled refusal", err)
+	}
+	if got := p.starts.Load(); got != 0 {
+		t.Fatalf("the destination read %d starts after the owner turned it off", got)
+	}
+	// What reads a job already started still goes out on that connection.
+	if err := m.CallAgentPeer(ctx, p.id, "RemoteCommandStatus", nil); err != nil {
+		t.Fatalf("status after the opt-out: %v", err)
 	}
 }

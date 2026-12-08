@@ -813,8 +813,11 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	// No engine, no browser MCP server. A deployment with neither a window
 	// nor a headless engine hosts no pages (spec §9), so offering a thread 28
 	// tools that can only refuse would be worse than offering none: the
-	// absence is what the model and the UI can both read.
-	if a.browser.manager.Available() {
+	// absence is what the model and the UI can both read. A serve host that
+	// asked for headless Chromium holds the server even before it finds one,
+	// so a refresh of installed tools that finds it needs no new server;
+	// browserMCPServer offers it to no thread until then.
+	if a.browser.manager.Available() || a.browser.headlessChromium {
 		a.browser.mcp = appbrowser.NewMCPServer(a.browser.manager, browserSettings.BrowserEnabled)
 	}
 	a.browser.liveEnabled.Store(browserSettings.BrowserEnabled)

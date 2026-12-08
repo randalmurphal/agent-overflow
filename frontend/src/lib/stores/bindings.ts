@@ -1689,3 +1689,61 @@ export function RecordActivity(focused: string, phone: boolean, sinceInputMs: nu
 export function ProjectTrackerBoards(projectId: string): Promise<TrackerBoardChoiceRow[]> {
   return orOlder(() => ProjectTrackerBoardsRaw(projectId), () => []);
 }
+
+// Computer setup (stores/computerSetup.svelte.ts). A computer on a release
+// without the setup methods refuses each step with its own message; nothing
+// falls back to a broader read or an unchecked write.
+import {
+  ApplyPortableSettings as ApplyPortableSettingsRaw,
+  ExportPortableSettings as ExportPortableSettingsRaw,
+} from '../../../bindings/agent-overflow/app.js';
+import type { PortableSettings } from '../../../bindings/agent-overflow/internal/settings/models.js';
+import { isPortableSetting } from './portableSettings';
+import type { PortableSettingsApplied } from '../../../bindings/agent-overflow/internal/app/models.js';
+export type { PortableSettings, PortableSettingsApplied };
+
+/** The source's copyable preferences; an older source refuses, since only this method limits the copy to the reviewed list. */
+export function ExportPortableSettings(): Promise<PortableSettings> {
+  return orOlder(() => ExportPortableSettingsRaw(), (_same, refusal) => {
+    throw withNote(refusal, 'Update it to copy its preferences to another computer.');
+  });
+}
+
+/**
+ * Copied preferences. A destination without the method has no allowlist of
+ * its own, so this window enforces its own before anything is sent: a key
+ * outside it refuses the whole copy, and the rest go through that
+ * computer's ordinary settings write, which validates the patch. The caller
+ * has already left out every key that computer's settings do not name
+ * (computerHasSetting), so none is reset to a default.
+ */
+export function ApplyPortableSettings(values: Record<string, unknown>): Promise<PortableSettingsApplied> {
+  return orOlder(() => ApplyPortableSettingsRaw(values), async (same, refusal) => {
+    const refused = Object.keys(values).filter((key) => !isPortableSetting(key)).sort();
+    if (refused.length) throw withNote(refusal, `These preferences cannot be copied: ${refused.join(', ')}.`);
+    await same(() => UpdateSettings(values));
+    return { applied: Object.keys(values).sort(), skipped: [] };
+  });
+}
+
+import {
+  CloneProjects as CloneProjectsRaw,
+  RefreshInstalledTools as RefreshInstalledToolsRaw,
+} from '../../../bindings/agent-overflow/app.js';
+import type { CloneRequest, CloneResult } from '../../../bindings/agent-overflow/internal/projectapp/models.js';
+import type { InstalledToolsRefresh } from '../../../bindings/agent-overflow/internal/app/models.js';
+export type { CloneRequest, CloneResult, InstalledToolsRefresh };
+
+/** Clones verified repositories on the computer; an older one refuses rather than creating folders unchecked. */
+export function CloneProjects(request: CloneRequest): Promise<CloneResult[]> {
+  return orOlder(() => CloneProjectsRaw(request), (_same, refusal) => {
+    throw withNote(refusal, 'Update it to clone projects there from another computer.');
+  });
+}
+
+/** Re-reads the computer's installed tools; an older one refuses, and restarting it reads them again. */
+export function RefreshInstalledTools(): Promise<InstalledToolsRefresh> {
+  return orOlder(() => RefreshInstalledToolsRaw(), (_same, refusal) => {
+    throw withNote(refusal, 'Restart Agent Overflow there to pick up newly installed tools.');
+  });
+}

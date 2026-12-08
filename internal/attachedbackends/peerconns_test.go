@@ -43,6 +43,8 @@ type threadPeer struct {
 	// called receives once for each ThreadToolCall frame this computer has
 	// read off the wire.
 	called chan struct{}
+	// starts counts the RemoteCommandStart frames this computer has read.
+	starts atomic.Int32
 }
 
 func newThreadPeer(t *testing.T) *threadPeer {
@@ -82,6 +84,8 @@ func (p *threadPeer) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch frame.Method {
+		case "RemoteCommandStart":
+			p.starts.Add(1)
 		case "ThreadToolCall":
 			p.called <- struct{}{}
 			continue

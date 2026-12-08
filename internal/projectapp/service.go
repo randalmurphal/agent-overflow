@@ -26,6 +26,9 @@ type Deps struct {
 	// Identity resolves a forge ID using this checkout's transient origin.
 	// The origin itself never enters project persistence or client metadata.
 	Identity func(ctx context.Context, path string) (gitops.RepoIdentity, error)
+	// Cloner resolves a repository ID through this computer's forge login
+	// and clones it (Clone).
+	Cloner Cloner
 }
 
 // WorkspaceResolver returns git's canonical spelling for a registered

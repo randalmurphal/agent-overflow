@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"time"
 
 	"agent-overflow/internal/appimage"
 	"agent-overflow/internal/procutil"
@@ -50,16 +49,11 @@ type loginShell struct {
 	vars map[string]string
 }
 
-// probeTimeout caps the shell probe. Bash startup with nvm / asdf
-// sourced is typically 100-300 ms; 5 s leaves room for slow disks and
-// pathological rc files without making startup feel hung when the
-// shell never returns.
-const probeTimeout = 5 * time.Second
-
 // doSync is the platform implementation of Sync. Unix path: probe the
 // user's login shell, merge its PATH and importedVars into the process
 // env, then keep loopback off any proxy, whether or not the probe worked.
 func doSync(ctx context.Context) error {
+	captureLaunchPath(os.Getenv("PATH"))
 	err := syncFromLoginShell(ctx)
 	if bypassErr := ensureLoopbackBypassesProxy(); bypassErr != nil {
 		err = errors.Join(err, bypassErr)
@@ -71,7 +65,7 @@ func syncFromLoginShell(ctx context.Context) error {
 	candidates := candidateShells()
 	var lastErr error
 	for _, shell := range candidates {
-		login, err := probe(ctx, shell)
+		login, err := probe(ctx, shell, nil)
 		if err != nil {
 			lastErr = err
 			continue
@@ -92,6 +86,74 @@ func syncFromLoginShell(ctx context.Context) error {
 		return errors.New("shellenv: no shell candidates")
 	}
 	return lastErr
+}
+
+// refreshPath probes the login shell with PATH set to base, the launch PATH,
+// and sets PATH to the merge of the two. Only PATH changes, and only after a
+// probe succeeds.
+// refreshesPath says RefreshPath probes the login shell on this platform.
+const refreshesPath = true
+
+func refreshPath(ctx context.Context, base string) (PathRefresh, error) {
+	env := withPath(os.Environ(), base)
+	var lastErr error
+	for _, shell := range candidateShells() {
+		login, err := probe(ctx, shell, env)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		merged := mergePath(login.path, base)
+		if merged == "" {
+			lastErr = errors.New("shellenv: probe returned empty PATH")
+			continue
+		}
+		previous := os.Getenv("PATH")
+		if merged != previous {
+			if err := os.Setenv("PATH", merged); err != nil {
+				return PathRefresh{}, fmt.Errorf("shellenv: set PATH: %w", err)
+			}
+		}
+		return PathRefresh{
+			Changed: merged != previous,
+			Added:   countMissing(merged, previous),
+			Removed: countMissing(previous, merged),
+		}, nil
+	}
+	if lastErr == nil {
+		return PathRefresh{}, errors.New("shellenv: no shell candidates")
+	}
+	return PathRefresh{}, lastErr
+}
+
+// withPath returns env with PATH set to path.
+func withPath(env []string, path string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "PATH=") {
+			out = append(out, entry)
+		}
+	}
+	return append(out, "PATH="+path)
+}
+
+// countMissing counts the distinct non-empty entries of list that other
+// lacks.
+func countMissing(list, other string) int {
+	sep := string(os.PathListSeparator)
+	present := map[string]bool{}
+	for _, entry := range strings.Split(other, sep) {
+		present[entry] = true
+	}
+	missing := 0
+	for _, entry := range strings.Split(list, sep) {
+		if entry == "" || present[entry] {
+			continue
+		}
+		present[entry] = true
+		missing++
+	}
+	return missing
 }
 
 // importVars sets each probed variable the process does not already have.
@@ -233,7 +295,9 @@ func platformFallbackShells() []string {
 // particular installs into ~/.bashrc and only adds its bin dir to PATH
 // when nvm.sh is sourced — which only happens in the interactive
 // branch. Without -i, nvm-managed PATH would not be picked up.
-func probe(ctx context.Context, shell string) (loginShell, error) {
+//
+// env is the shell's environment; nil means the inherited one.
+func probe(ctx context.Context, shell string, env []string) (loginShell, error) {
 	if shell == "" {
 		return loginShell{}, errors.New("shellenv: empty shell")
 	}
@@ -262,7 +326,11 @@ func probe(ctx context.Context, shell string) (loginShell, error) {
 	// (`PATH=$PATH:…`) would fold those into the answer — which outlives
 	// the mount. Scrub the launch artifacts so the shell rebuilds from a
 	// clean base; nil on every other launch shape.
-	cmd.Env = appimage.ScrubInherited()
+	if env == nil {
+		cmd.Env = appimage.ScrubInherited()
+	} else {
+		cmd.Env = appimage.Scrub(env)
+	}
 
 	// Detach stdin so an `-i` shell that briefly probes for a TTY
 	// doesn't hang forever waiting for input. /dev/null is the
@@ -272,7 +340,7 @@ func probe(ctx context.Context, shell string) (loginShell, error) {
 	// Something the rc files started may still hold stdout after the shell
 	// exits; RunDrained stops waiting for it once the shell's output is in.
 	var stdout bytes.Buffer
-	if err := procutil.RunDrained(pctx, cmd, &stdout, nil, time.Second); err != nil {
+	if err := procutil.RunDrained(pctx, cmd, &stdout, nil, probeDrainGrace); err != nil {
 		return loginShell{}, fmt.Errorf("shellenv: %s -ilc: %w", shell, err)
 	}
 

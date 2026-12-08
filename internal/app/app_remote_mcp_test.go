@@ -367,10 +367,13 @@ func TestRemoteMCPResultBudgetIsExplicitAndUTF8Safe(t *testing.T) {
 
 func TestRemoteMCPRefreshesLiveProvidersAndKeepsThreadDisable(t *testing.T) {
 	t.Parallel()
+	remotetest.Require(t)
 	for _, name := range []string{string(provider.Claude), string(provider.Codex)} {
 		t.Run(name, func(t *testing.T) {
 			a, _, _ := newMCPTestApp(t)
-			a.backends, _ = newTestBackends(t, t.TempDir(), "source", "test")
+			// Only an eligible session is refreshed: a computer is enabled
+			// for agent tools.
+			setAgentAccess(t, a, remoteToolsPeer(t, a, t.TempDir()), true)
 			ctx, cancel := context.WithCancel(context.Background())
 			a.appCtx = ctx
 			t.Cleanup(func() { cancel(); a.remoteMCP.wg.Wait(); _ = a.remoteMCPServer().Close() })

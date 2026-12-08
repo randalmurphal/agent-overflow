@@ -416,6 +416,9 @@ func (h *harnessHost) AddForgeHosts(hosts map[string]string) {
 func (h *harnessHost) SetForgeHosts(hosts map[string]string) {
 	h.app.gitCore().SetIsolatedForgeHosts(hosts)
 }
+func (h *harnessHost) AddForgeCloneOrigin(project, dir string) {
+	h.app.gitCore().AddIsolatedCloneOrigin(project, dir)
+}
 
 func (h *harnessHost) ResetProviderUsage() { h.app.providerLifecycleService().Reset() }
 

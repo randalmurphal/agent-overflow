@@ -44,6 +44,7 @@ import { purgeClientState } from '../transport/clientPurge';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { addErrorToast, addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
+import { offerComputerSetup } from './computerSetup.svelte';
 import { createSnapshotStream } from './snapshotStream';
 import {
   descriptorForAttachedId,
@@ -335,7 +336,10 @@ function settleAttachment(evt: BackendAttachEvent): void {
     if (hasScope('host')) void loadSystems().catch((err) => addErrorToast(errString(err), err));
     // A pairing this page did not start (another window's, or an SSH
     // setup whose dialog says it connected) is only a refresh here.
-    if (row) addToast('success', `Attached ${name}`);
+    if (row) {
+      addToast('success', `Attached ${name}`);
+      offerComputerSetup(evt.id);
+    }
     return;
   }
   // A failure for a row this page no longer holds is not this page's to

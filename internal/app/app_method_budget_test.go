@@ -12,10 +12,12 @@ import (
 	"agent-overflow/internal/errorsx"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/mcpapp"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/providerupdate"
+	"agent-overflow/internal/shellenv"
 	"agent-overflow/internal/sshsetup"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
@@ -96,7 +98,10 @@ var methodServerBounds = map[string]time.Duration{
 	"TriggerWorkspaceMcpAuth": mcpapp.AuthRoundTripTimeout + transport.DefaultMethodBudget/2,
 	"FetchForgeAttachment":    gitops.ForgeAttachmentTimeout + transport.DefaultMethodBudget,
 	"SaveForgeAttachment":     gitops.ForgeAttachmentTimeout + transport.DefaultMethodBudget,
+	// The login shell probe, then each provider's `--version`.
+	"RefreshInstalledTools": shellenv.RefreshTimeout + time.Duration(len(provider.StandaloneProviders()))*provider.VersionTimeout,
 	// withinMethodBudget.
+	"CloneProjects":            transport.MethodBudget("CloneProjects"),
 	"SearchTicketWork":         transport.MethodBudget("SearchTicketWork"),
 	"SaveCIArtifacts":          transport.MethodBudget("SaveCIArtifacts"),
 	"SavePRCIJobLog":           transport.MethodBudget("SavePRCIJobLog"),

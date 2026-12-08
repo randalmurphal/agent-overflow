@@ -1,6 +1,6 @@
 # Login-shell environment
 
-This package performs the one startup probe that merges the user's login and
+This package performs the startup probe that merges the user's login and
 interactive shell PATH, plus the TLS certificate and proxy variables in
 `importedVars`, into the GUI application's environment. Provider settings
 remain the explicit override for unusual shell setups.
@@ -23,6 +23,15 @@ to `importedVars` only for a concrete child-process requirement; credentials
 and provider settings belong to provider accounts, never this probe.
 
 Do not repeat Sync or let callers independently merge inherited environment.
+The one later probe is `RefreshPath`, run when a person asks to refresh
+installed tools. It changes PATH alone: it probes with PATH set to the launch
+PATH that the first Sync captured, sets PATH to the login entries followed by
+that launch PATH, and never touches `importedVars` or the loopback bypass.
+Refreshes run one at a time; a failure leaves PATH as it was. Any change to
+the ordered PATH, a reorder included, is a change: it can resolve a name to
+another binary. A process whose boot skipped Sync (harness, soak,
+frontend-only) refuses with `ErrNotSynced`; on Windows it reports no change.
 Tests use fake shell executables and cover noisy startup, missing sentinels,
 timeout, failure, duplicate paths, inherited precedence, the loopback proxy
-bypass, and unchanged fallback behavior.
+bypass, unchanged fallback behavior, and the refresh's launch-PATH base,
+PATH-only scope and serialization.

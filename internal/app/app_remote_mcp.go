@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -45,6 +47,14 @@ type appRemoteMCP struct {
 	wg       sync.WaitGroup
 	once     sync.Once
 	server   *threadmcp.Server[remoteMCPAccess]
+	// pushed maps a thread to the Claude session token ao-remote-tools was
+	// added to live (mcp_set_servers), as opposed to at spawn.
+	pushedMu sync.Mutex
+	pushed   map[string]string
+	// registerMu orders a session start's registration with a live push's.
+	// RegisterThread replaces whichever session holds the grant, so a push
+	// for a session that was replaced must see the replacement first.
+	registerMu sync.Mutex
 }
 
 func (a *App) remoteMCPServer() *threadmcp.Server[remoteMCPAccess] {
@@ -54,24 +64,59 @@ func (a *App) remoteMCPServer() *threadmcp.Server[remoteMCPAccess] {
 	return a.remoteMCP.server
 }
 
+// remoteMCPConfigForThread registers a starting session for
+// ao-remote-tools when the thread may use them now (remoteToolsEligibility).
+// A session started without them gains them later through
+// reconcileRemoteToolsOnWake.
 func (a *App) remoteMCPConfigForThread(thread store.Thread, sessionToken string) (map[string]any, error) {
-	if a.backends == nil || !provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP {
-		return nil, nil
+	refusal, err := a.remoteToolsEligibility(thread)
+	if err != nil || refusal != nil {
+		return nil, err
 	}
-	scope, ok, err := a.deriveCallerScope(thread)
+	return a.registerRemoteMCP(thread, sessionToken)
+}
+
+func (a *App) registerRemoteMCP(thread store.Thread, sessionToken string) (map[string]any, error) {
+	a.remoteMCP.registerMu.Lock()
+	defer a.remoteMCP.registerMu.Unlock()
+	return a.registerRemoteMCPLocked(thread, sessionToken)
+}
+
+// errRemoteToolsStale refuses a live push for a session the thread no
+// longer runs, or whose thread's grant another session holds. It is not
+// reported: the current session's own reconcile acts for it.
+var errRemoteToolsStale = errors.New("remote tools: the session was replaced")
+
+// registerLiveRemoteMCP registers live, the thread's running session, for a
+// live push. Under the same lock as a session start's registration it
+// proves live is still the thread's session and that no other session
+// holds the grant, so a stale push never rotates a replacement's grant away.
+func (a *App) registerLiveRemoteMCP(thread store.Thread, live session) (map[string]any, error) {
+	a.remoteMCP.registerMu.Lock()
+	defer a.remoteMCP.registerMu.Unlock()
+	server := a.remoteMCPServer()
+	if !a.liveSessionIs(thread.ID, live.Token) || (server.HasThread(thread.ID) && !server.HoldsSession(thread.ID, live.Token)) {
+		return nil, errRemoteToolsStale
+	}
+	servers, err := a.registerRemoteMCPLocked(thread, live.Token)
 	if err != nil {
 		return nil, err
 	}
-	if !ok || (scope.IsPhase() && !scope.HasGrant("remote-commands")) {
-		return nil, nil
-	}
-	enabled, err := a.remoteMCPEnabled()
-	if err != nil {
-		return nil, err
-	}
-	if !enabled || !a.remoteMCPServer().ThreadEnabled(thread.ID) {
-		return nil, nil
-	}
+	// Recorded as pushed before the push is sent, under the lock: a thread
+	// toggle meanwhile must see a pushed server, never take it for one the
+	// session started with and write mcp_toggle into the checkout's
+	// settings. A push that fails clears it.
+	a.setRemoteToolsPushed(thread.ID, live.Token, true)
+	return servers, nil
+}
+
+// liveSessionIs reports whether token is the thread's running session.
+func (a *App) liveSessionIs(threadID, token string) bool {
+	current, ok := a.sessionManager().get(threadID)
+	return ok && token != "" && current.Token == token
+}
+
+func (a *App) registerRemoteMCPLocked(thread store.Thread, sessionToken string) (map[string]any, error) {
 	maxWait := provider.CapabilitiesForProvider(thread.Provider).EffectiveMaxMCPWaitSeconds(maxRemoteWaitSeconds)
 	return a.remoteMCPServer().RegisterThread(thread.ID, sessionToken, remoteMCPAccess{
 		ThreadID:       thread.ID,
@@ -81,14 +126,65 @@ func (a *App) remoteMCPConfigForThread(thread store.Thread, sessionToken string)
 }
 
 func (a *App) remoteMCPTools(access remoteMCPAccess) []map[string]any {
-	if _, err := a.remoteMCPContext(context.Background(), access); err != nil {
+	thread, err := a.store.GetThread(access.ThreadID)
+	if err != nil {
 		return nil
 	}
-	enabled, err := a.remoteMCPEnabled()
-	if err != nil || !enabled {
+	if refusal, err := a.remoteToolsAvailability(thread); err != nil || refusal != nil {
 		return nil
 	}
 	return remoteToolDefinitionsFor(access.maxWaitSeconds())
+}
+
+var (
+	errRemoteToolsUnsupported = errorsx.Public("remote_tools_unavailable", "This conversation's provider cannot use remote tools.", nil)
+	errRemoteToolsOff         = errorsx.Public("remote_tools_off", "Agent remote tools are off: no computer is enabled for them. The user can enable one in Settings → Remote access → Agent remote tools.", nil)
+	errRemotePermission       = errorsx.Public("remote_permission_required", "This conversation does not have permission to use remote commands. Check its workflow grants and enable ao-remote-tools in the MCP menu.", nil)
+	errRemoteToolsDisabled    = errorsx.Public("remote_tools_disabled", "Remote tools are disabled for this conversation. The user can enable ao-remote-tools in the composer’s MCP menu.", nil)
+	errRemoteToolsReadOnly    = errorsx.Public("remote_tools_read_only", "Remote tools are not available while this conversation runs read-only.", nil)
+)
+
+// remoteToolsEligibility is the one answer to whether thread's session may
+// use ao-remote-tools now: remoteToolsAvailability plus the thread's own
+// switch. refusal names the first condition that fails; err is a failure
+// to read one. Pairing alone never qualifies: a computer must be enabled
+// for agent tools. Whether a session already holds the server
+// (threadmcp.Server.HasThread) is a fact about an earlier registration,
+// never an admission.
+func (a *App) remoteToolsEligibility(thread store.Thread) (refusal, err error) {
+	if refusal, err = a.remoteToolsAvailability(thread); err != nil || refusal != nil {
+		return refusal, err
+	}
+	if !a.remoteMCPServer().ThreadEnabled(thread.ID) {
+		return errRemoteToolsDisabled, nil
+	}
+	return nil, nil
+}
+
+// remoteToolsAvailability is remoteToolsEligibility without the thread's
+// switch, which the MCP menu row toggles and so must outlive. It checks the
+// build, the provider, the session's scope and workflow grant, and the
+// destination opt-in. A read-only runtime is refused per call
+// (callRemoteMCP), since a mode change applies to a running session.
+func (a *App) remoteToolsAvailability(thread store.Thread) (refusal, err error) {
+	if a.backends == nil || !buildvariant.RemoteAccess || !provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP {
+		return errRemoteToolsUnsupported, nil
+	}
+	scope, ok, err := a.deriveCallerScope(thread)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || (scope.IsPhase() && !scope.HasGrant("remote-commands")) {
+		return errRemotePermission, nil
+	}
+	enabled, err := a.remoteMCPEnabled()
+	if err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return errRemoteToolsOff, nil
+	}
+	return nil, nil
 }
 
 // An explicit destination opt-in controls registration and discovery. A saved
@@ -110,10 +206,15 @@ func (a *App) remoteMCPEnabled() (bool, error) {
 	return false, nil
 }
 
-// remoteMCPContext carries the calling session's scope, naming the session
-// (CallerScope.Session), so the work the call starts is that session's
-// alone (admitWork).
-func (a *App) remoteMCPContext(ctx context.Context, access remoteMCPAccess) (context.Context, error) {
+// remoteMCPContext admits one tool call: the thread may still execute here,
+// its scope and workflow grant allow remote commands, and the session is
+// not running read-only. The thread's switch is the transport's check
+// (threadmcp), and a computer's opt-in is checked per computer when a run
+// starts, so a job already running stays inspectable and cancellable after
+// its computer is turned off. The context carries the calling session's
+// scope, naming the session (CallerScope.Session), so the work the call
+// starts is that session's alone (admitWork).
+func (a *App) remoteMCPContext(ctx context.Context, access remoteMCPAccess, live session) (context.Context, error) {
 	thread, err := a.store.GetThread(access.ThreadID)
 	if err != nil {
 		return nil, err
@@ -126,7 +227,10 @@ func (a *App) remoteMCPContext(ctx context.Context, access remoteMCPAccess) (con
 		return nil, err
 	}
 	if !ok || (scope.IsPhase() && !scope.HasGrant("remote-commands")) {
-		return nil, errorsx.Public("remote_permission_required", "This conversation does not have permission to use remote commands. Check its workflow grants and enable ao-remote-tools in the MCP menu.", nil)
+		return nil, errRemotePermission
+	}
+	if provider.CapabilitiesForProvider(live.Provider).EnforcesRuntimeMode && live.LaunchOptions.RuntimeMode == provider.RuntimeReadOnly {
+		return nil, errRemoteToolsReadOnly
 	}
 	scope.Session = access.SessionToken
 	return transport.WithCallerScope(ctx, scope), nil
@@ -182,7 +286,7 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 		threadmcp.WriteToolError(w, req.ID, a.remoteOperationError("authorize", "", "", errorsx.Public("remote_session_inactive", "The agent session is no longer active. Resume the conversation before using remote tools. Accepted remote jobs keep running.", nil)))
 		return
 	}
-	ctx, err := a.remoteMCPContext(ctx, access)
+	ctx, err := a.remoteMCPContext(ctx, access, live)
 	if err != nil {
 		threadmcp.WriteToolError(w, req.ID, a.remoteOperationError("authorize", "", "", err))
 		return
@@ -468,16 +572,20 @@ func (a *App) setRemoteThreadMCPEnabled(thread store.Thread, enabled bool) error
 	server := a.remoteMCPServer()
 	previous := server.ThreadEnabled(thread.ID)
 	server.SetThreadEnabled(thread.ID, enabled)
-	if server.HasThread(thread.ID) {
+	// A server the session was started with toggles in place. One pushed
+	// live, or none, is reconciled by the refresh worker below, which adds
+	// or removes it.
+	if live, ok := a.sessionManager().get(thread.ID); ok && server.HoldsSession(thread.ID, live.Token) && !a.remoteToolsPushed(thread.ID, live.Token) {
 		if err := a.mcpService().ApplyManagedServerEnabled(thread.ID, remoteMCPName, enabled); err != nil {
 			server.SetThreadEnabled(thread.ID, previous)
 			return err
 		}
 	}
-	a.mcpStatus().Invalidate(mcpstatus.Key{Provider: mcpstatus.Provider(thread.Provider), Name: remoteMCPName})
-	if enabled {
-		a.signalRemotePeers()
+	if !enabled {
+		a.cancelRemoteWaits(thread.ID)
 	}
+	a.mcpStatus().Invalidate(mcpstatus.Key{Provider: mcpstatus.Provider(thread.Provider), Name: remoteMCPName})
+	a.signalRemotePeers()
 	return nil
 }
 
@@ -490,9 +598,38 @@ func (a *App) signalRemotePeers() {
 	default:
 	}
 }
+
+// revokeRemoteMCP ends a session's grant when the session ends or fails to
+// start, and forgets a live push made to it.
 func (a *App) revokeRemoteMCP(threadID, token string) {
 	a.remoteMCPServer().RevokeThread(threadID, token)
 	a.cancelRemoteWaits(threadID)
+	a.remoteMCP.pushedMu.Lock()
+	if a.remoteMCP.pushed[threadID] == token {
+		delete(a.remoteMCP.pushed, threadID)
+	}
+	a.remoteMCP.pushedMu.Unlock()
+}
+
+// remoteToolsPushed reports whether ao-remote-tools reached the thread's
+// session token through mcp_set_servers rather than at spawn.
+func (a *App) remoteToolsPushed(threadID, token string) bool {
+	a.remoteMCP.pushedMu.Lock()
+	defer a.remoteMCP.pushedMu.Unlock()
+	return token != "" && a.remoteMCP.pushed[threadID] == token
+}
+
+func (a *App) setRemoteToolsPushed(threadID, token string, pushed bool) {
+	a.remoteMCP.pushedMu.Lock()
+	defer a.remoteMCP.pushedMu.Unlock()
+	if pushed {
+		if a.remoteMCP.pushed == nil {
+			a.remoteMCP.pushed = make(map[string]string)
+		}
+		a.remoteMCP.pushed[threadID] = token
+	} else if a.remoteMCP.pushed[threadID] == token {
+		delete(a.remoteMCP.pushed, threadID)
+	}
 }
 
 // Refreshes are event-driven and coalesced. They never probe peers or restart
@@ -517,23 +654,134 @@ func (a *App) startRemoteMCPRefresh() {
 					// same pairing change, and its registration is
 					// independent of the remote server's.
 					a.refreshThreadMCPOnWake(id, live)
-					if !a.remoteMCPServer().HasThread(id) || !a.remoteMCPServer().ThreadEnabled(id) {
-						continue
-					}
-					if live.Claude != nil {
-						if err := a.ReconnectMcpServer(id, remoteMCPName); err != nil && a.lifeCtx().Err() == nil {
-							a.emitWireErrorToThread(id, "Remote tools could not refresh: "+mcpapp.SanitizeError(err.Error()))
-						}
-					} else if live.Codex != nil {
-						if err := a.mcpService().ApplyManagedServerEnabled(id, remoteMCPName, true); err != nil && a.lifeCtx().Err() == nil {
-							a.emitWireErrorToThread(id, "Remote tools could not refresh: "+mcpapp.SanitizeError(err.Error()))
-						}
-					}
+					a.reconcileRemoteToolsOnWake(id, live)
 				}
 			}
 		}
 	}()
 }
+
+// reconcileRemoteToolsOnWake converges one live session on
+// remoteToolsEligibility.
+//
+//   - Losing eligibility refuses new calls at once (remoteMCPContext) and
+//     cancels the thread's parked remote waits, whatever the provider
+//     still lists. A server pushed live is removed and its grant revoked.
+//   - Gaining it reaches the session through the provider's own boundary:
+//     Claude takes the server live (mcp_set_servers). Codex and agy fix a
+//     thread's MCP servers when it starts (a Codex reload keeps a thread's
+//     unchanged inline servers, and ACP has no add), so their session is
+//     restarted once it is quiet (remoteToolsMatchSession), never during
+//     a turn.
+//   - A session that holds the server and stays eligible refreshes its tool
+//     list in place, as before.
+func (a *App) reconcileRemoteToolsOnWake(threadID string, live session) {
+	if !provider.CapabilitiesForProvider(live.Provider).SupportsAppManagedMCP {
+		return
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("remote tools: thread %s: read thread: %v", threadID, err)
+		}
+		return
+	}
+	refusal, err := a.remoteToolsEligibility(thread)
+	if err != nil {
+		log.Printf("remote tools: thread %s: eligibility: %v", threadID, err)
+		return
+	}
+	eligible := refusal == nil
+	server := a.remoteMCPServer()
+	held := server.HoldsSession(threadID, live.Token)
+	if !eligible {
+		a.cancelRemoteWaits(threadID)
+	}
+	var apply error
+	switch {
+	case live.Claude != nil:
+		// The destination opt-in alone keeps a pushed server, as it keeps
+		// one the session started with: a job already running stays
+		// inspectable and cancellable, and new runs are refused per
+		// computer (remoteMCPContext). The thread's switch or its
+		// permission removes it.
+		keep := errors.Is(refusal, errRemoteToolsOff) && server.ThreadEnabled(threadID)
+		apply = a.reconcileClaudeRemoteTools(thread, live, eligible, held, keep)
+	case !eligible:
+	case !held:
+		// The deferred restart re-checks remoteToolsMatchSession when the
+		// thread is quiet and starts a session that registers the server.
+		a.schedulePendingConfigReconnect(threadID)
+	case live.Codex != nil:
+		apply = a.mcpService().ApplyManagedServerEnabled(threadID, remoteMCPName, true)
+	}
+	if apply != nil && a.lifeCtx().Err() == nil {
+		a.emitWireErrorToThread(threadID, "Remote tools could not refresh: "+mcpapp.SanitizeError(apply.Error()))
+	}
+}
+
+// reconcileClaudeRemoteTools adds or removes ao-remote-tools on a live
+// Claude session. mcp_set_servers names only the servers AO pushed, so the
+// --mcp-config servers and the user's own stay as they are
+// (claude.Session.SetMCPServers); a server the session was started with is
+// refreshed in place and never pushed. keep holds a pushed server the
+// session is no longer eligible for. A session the thread no longer runs is
+// left to its replacement's reconcile.
+func (a *App) reconcileClaudeRemoteTools(thread store.Thread, live session, eligible, held, keep bool) error {
+	if !a.liveSessionIs(thread.ID, live.Token) {
+		return nil
+	}
+	pushed := a.remoteToolsPushed(thread.ID, live.Token)
+	switch {
+	case eligible && held:
+		return a.ReconnectMcpServer(thread.ID, remoteMCPName)
+	case eligible && !held:
+		servers, err := a.registerLiveRemoteMCP(thread, live)
+		if errors.Is(err, errRemoteToolsStale) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(a.lifeCtx(), remoteMCPPushTimeout)
+		defer cancel()
+		if err := live.Claude.SetMCPServers(ctx, map[string]any{remoteMCPName: remoteMCPServerConfig(thread.Provider, servers[remoteMCPName])}); err != nil {
+			a.remoteMCPServer().RevokeThread(thread.ID, live.Token)
+			a.setRemoteToolsPushed(thread.ID, live.Token, false)
+			return err
+		}
+	case !eligible && pushed && !keep:
+		// The grant goes first, so a provider that still lists the tools
+		// reaches a 404 even if the removal below fails.
+		a.remoteMCPServer().RevokeThread(thread.ID, live.Token)
+		a.setRemoteToolsPushed(thread.ID, live.Token, false)
+		ctx, cancel := context.WithTimeout(a.lifeCtx(), remoteMCPPushTimeout)
+		defer cancel()
+		return live.Claude.SetMCPServers(ctx, map[string]any{})
+	}
+	return nil
+}
+
+// remoteMCPPushTimeout bounds one mcp_set_servers round trip, which
+// includes the CLI's connection to the server it adds.
+const remoteMCPPushTimeout = 30 * time.Second
+
+// remoteToolsMatchSession reports whether a live Codex or agy session's
+// server set suits remoteToolsEligibility: a thread that may use the tools
+// holds them. Claude adds and removes them live, and a session holding
+// them after losing eligibility is refused per call, so both match.
+func (a *App) remoteToolsMatchSession(threadID string, sess session) bool {
+	if sess.Claude != nil || !provider.CapabilitiesForProvider(sess.Provider).SupportsAppManagedMCP || a.remoteMCPServer().HoldsSession(threadID, sess.Token) {
+		return true
+	}
+	thread, err := a.store.GetThread(threadID)
+	if err != nil {
+		return true
+	}
+	refusal, err := a.remoteToolsEligibility(thread)
+	return err != nil || refusal != nil
+}
+
 func (a *App) remoteMCPWake() chan struct{} {
 	a.remoteMCP.wakeOnce.Do(func() { a.remoteMCP.wake = make(chan struct{}, 1) })
 	return a.remoteMCP.wake

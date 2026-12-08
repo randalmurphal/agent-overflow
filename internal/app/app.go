@@ -50,6 +50,7 @@ import (
 	"agent-overflow/internal/serialqueue"
 	"agent-overflow/internal/sessionruntime"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/shellenv"
 	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/soundlib"
 	"agent-overflow/internal/store"
@@ -750,6 +751,10 @@ type App struct {
 	// defaultCodexBinaryCache is the default `codex` setting's resolution
 	// (app_codex_binary.go).
 	defaultCodexBinaryCache defaultCodexBinaryCache
+	// refreshShellPathFn replaces shellenv.RefreshPath in
+	// RefreshInstalledTools. Production leaves it nil; tests install one so
+	// no test reads a login shell.
+	refreshShellPathFn func(context.Context) (shellenv.PathRefresh, error)
 	// emitEventFn is a test-only override for a.emitEvent. It takes the
 	// channel in its WIRE spelling rather than as an eventchan.Channel —
 	// it is an observation seam, not an emit site, so it has nothing to

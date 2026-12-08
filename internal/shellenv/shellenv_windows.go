@@ -10,3 +10,9 @@ import "context"
 // runs through shellenv_unix.go. There's nothing to probe on the
 // Windows side.
 func doSync(_ context.Context) error { return nil }
+
+// refreshesPath is false on Windows for the same reason: RefreshPath
+// reports no change without probing anything.
+const refreshesPath = false
+
+func refreshPath(_ context.Context, _ string) (PathRefresh, error) { return PathRefresh{}, nil }

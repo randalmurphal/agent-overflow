@@ -22,6 +22,14 @@ filesystem invalidation in internal/gitwatch.
 - Preserve the distinction among no repository, an empty result, and a failed
   Git command. Callers use those states differently.
 - Redact credentials in remote URLs from logs and user-facing errors.
+- A clone by verified identity (`clone.go`) reads the repository by its
+  numeric ID through an admitted forge host, builds the HTTPS URL from that
+  host and the forge's validated path, and clones with
+  `GIT_ALLOW_PROTOCOL` limited to that transport, the address mapped to
+  itself so no shorter `insteadOf` rule moves it (a rule it cannot outrank
+  is refused after `ls-remote --get-url`), no hooks, no template, no
+  submodules and no credential prompt. The URL never leaves this computer. An isolated Core
+  serves the clone from the harness origin (`AddIsolatedCloneOrigin`).
 
 Every `git worktree` command runSpec runs holds a process-wide lock per
 repository common dir (`worktree_admin_lock.go`), because Git dies reading a

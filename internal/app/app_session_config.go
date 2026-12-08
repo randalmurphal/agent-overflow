@@ -84,7 +84,9 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 // A change can apply live and still return false: agy keeps the MCP
 // servers it started with, so a runtime mode the session's read-only tools
 // no longer suit (readonlyToolsMatchSession) is recorded as applied and
-// converged by a restart once the thread is quiet.
+// converged by a restart once the thread is quiet. A Codex or agy session
+// missing ao-remote-tools the thread may now use converges the same way
+// (remoteToolsMatchSession).
 //
 // One apply at a time per thread (configApplyLocks): the body is a
 // read-modify-write over session.LaunchOptions, and two concurrent reconciles
@@ -256,7 +258,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 	}
 
 	a.sessionManager().updateLaunchOpts(threadID, sess.Token, opts)
-	return a.readonlyToolsMatchSession(threadID, sess, opts.RuntimeMode)
+	return a.readonlyToolsMatchSession(threadID, sess, opts.RuntimeMode) && a.remoteToolsMatchSession(threadID, sess)
 }
 
 // liveClaudeReconcileConcurrency bounds one settings-driven sweep. Each

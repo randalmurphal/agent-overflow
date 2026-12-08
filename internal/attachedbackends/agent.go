@@ -50,7 +50,14 @@ func (m *Manager) CallAgentPeer(ctx context.Context, id, method string, result a
 	if err := m.admitAgentCall(id, method); err != nil {
 		return rpcclient.NotSentError{Err: err}
 	}
-	return m.callPeer(ctx, id, transport.CapabilityRemoteCommands, method, result, params...)
+	return m.callPeer(ctx, id, transport.CapabilityRemoteCommands, m.agentAdmission(id), method, result, params...)
+}
+
+// agentAdmission rechecks a call against the opt-in on the connection it
+// goes out on, after any dial: the owner may turn the computer off while
+// the connection opens, and a start must not follow that.
+func (m *Manager) agentAdmission(id string) func(method string) error {
+	return func(method string) error { return m.admitAgentCall(id, method) }
 }
 
 // HoldAgentPeer runs use with calls that share one connection to the
@@ -60,7 +67,7 @@ func (m *Manager) HoldAgentPeer(ctx context.Context, id string, use func(PeerCal
 	if !entityid.Valid(id) {
 		return rpcclient.NotSentError{Err: errorsx.Public("remote_invalid_computer", "computer_id must be a computer UUID from remote_computers.", nil)}
 	}
-	_, err := m.holdPeer(ctx, id, transport.CapabilityRemoteCommands, "", func(call PeerCall) error {
+	_, err := m.holdPeer(ctx, id, transport.CapabilityRemoteCommands, "", m.agentAdmission(id), func(call PeerCall) error {
 		return use(func(ctx context.Context, method string, result any, params ...any) error {
 			if err := m.admitAgentCall(id, method); err != nil {
 				return rpcclient.NotSentError{Err: err}
@@ -97,7 +104,7 @@ func (m *Manager) admitAgentCall(id, method string) error {
 // CheckAgentPeer proves the pairing, protocol, and command scope before an
 // owner opts in. It runs no command and does not enable access on its own.
 func (m *Manager) CheckAgentPeer(ctx context.Context, id string) error {
-	return m.callPeer(ctx, id, transport.CapabilityRemoteCommands, "RemoteCommandProjects", nil)
+	return m.callPeer(ctx, id, transport.CapabilityRemoteCommands, nil, "RemoteCommandProjects", nil)
 }
 
 // threadPeerMethods is the whole surface agent thread tools reach on a
@@ -158,7 +165,7 @@ func (m *Manager) holdThreadPeer(ctx context.Context, id, protocol, generation s
 	if protocol != transport.CapabilityThreadTools && protocol != transport.CapabilityThreadToolsV2 {
 		return PeerRead{}, rpcclient.NotSentError{Err: fmt.Errorf("%s is not a thread peer protocol", protocol)}
 	}
-	return m.holdPeer(ctx, id, protocol, generation, func(call PeerCall) error {
+	return m.holdPeer(ctx, id, protocol, generation, nil, func(call PeerCall) error {
 		return use(func(ctx context.Context, method string, result any, params ...any) error {
 			if _, ok := threadPeerMethods[method]; !ok {
 				return rpcclient.NotSentError{Err: errors.New("this method is not available to agent thread tools")}
@@ -190,8 +197,8 @@ func Unanswered(err error) bool {
 // destination does not advertise the capability it needed.
 func Unsupported(err error) bool { return errors.Is(err, errUnsupportedPeerOperation) }
 
-func (m *Manager) callPeer(ctx context.Context, id, capability, method string, result any, params ...any) error {
-	_, err := m.holdPeer(ctx, id, capability, "", func(call PeerCall) error { return call(ctx, method, result, params...) })
+func (m *Manager) callPeer(ctx context.Context, id, capability string, admit func(string) error, method string, result any, params ...any) error {
+	_, err := m.holdPeer(ctx, id, capability, "", admit, func(call PeerCall) error { return call(ctx, method, result, params...) })
 	return err
 }
 
@@ -208,8 +215,10 @@ func (m *Manager) callPeer(ctx context.Context, id, capability, method string, r
 // a method error. Every failure before a proven connection has the call is
 // a rpcclient.NotSentError; from then on the RPC client says whether its
 // frame was written. It reports whether the connection the last call went
-// out on advertised generation ("" asks nothing).
-func (m *Manager) holdPeer(ctx context.Context, id, capability, generation string, use func(PeerCall) error) (read PeerRead, err error) {
+// out on advertised generation ("" asks nothing). admit, when set, is asked
+// once more for each call on the connection it is about to be written to,
+// after any dial, and its refusal sends nothing.
+func (m *Manager) holdPeer(ctx context.Context, id, capability, generation string, admit func(method string) error, use func(PeerCall) error) (read PeerRead, err error) {
 	held, err := m.carrier(ctx, id)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -250,6 +259,11 @@ func (m *Manager) holdPeer(ctx context.Context, id, capability, generation strin
 		read = PeerRead{pool: &held.peers, disconnected: rpc.Done(), launch: rpc.LaunchID(), proved: generation != "" && rpc.Advertises(generation)}
 		if expected, ok := ctx.Value(peerReadContextKey{}).(PeerRead); ok && (read.pool != expected.pool || read.launch != expected.launch) {
 			return rpcclient.NotSentError{Err: errors.New("the peer connection changed before the call")}
+		}
+		if admit != nil {
+			if err := admit(method); err != nil {
+				return rpcclient.NotSentError{Err: err}
+			}
 		}
 		err := rpc.Call(ctx, method, result, params...)
 		var answered *rpcclient.Error
