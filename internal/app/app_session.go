@@ -362,6 +362,10 @@ func (a *App) startSessionNow(threadID string) error {
 	if err != nil {
 		return fmt.Errorf("start session: register tracker tools: %w", err)
 	}
+	readonlyServers, err := a.readonlyMCPConfigForThread(t, sessionToken, opts.RuntimeMode, opts.WorkDir)
+	if err != nil {
+		return fmt.Errorf("start session: register read-only tools: %w", err)
+	}
 	if browserServers == nil {
 		browserServers = map[string]any{}
 	}
@@ -375,6 +379,9 @@ func (a *App) startSessionNow(threadID string) error {
 		browserServers[name] = threadMCPServerConfig(t.Provider, config)
 	}
 	for name, config := range trackerServers {
+		browserServers[name] = threadMCPServerConfig(t.Provider, config)
+	}
+	for name, config := range readonlyServers {
 		browserServers[name] = threadMCPServerConfig(t.Provider, config)
 	}
 	if len(browserServers) == 0 {

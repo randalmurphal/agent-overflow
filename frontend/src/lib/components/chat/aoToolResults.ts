@@ -3,10 +3,12 @@
 // request or run, a link to what the call touched, and long text folded to
 // its first lines. One decoder per server, each reading that server's own
 // reply shapes (`internal/threadtools`, `internal/workflowtools`,
-// `internal/browser/mcp.go`, `internal/app/app_remote_mcp_result.go`),
-// routed by the tool that answered. A reply shape none of them recognises
-// still reads as facts and lines, never as the JSON the model read; text
-// that is not JSON decodes to null and the body reports it as undecoded.
+// `internal/browser/mcp.go`, `internal/app/app_remote_mcp_result.go`,
+// `internal/readonlytools`), routed by the tool that answered. A reply
+// shape none of them recognises still reads as facts and lines, never as
+// the JSON the model read; text that is not JSON decodes to null and the
+// body reports it as undecoded. The read-only tools answer in plain text,
+// which their decoder reads as such.
 //
 // Errors arrive as text, not JSON: the thread and workflow servers write
 // `[code] message` (`internal/threadmcp/server.go` WriteToolError) and the
@@ -23,6 +25,7 @@ import {
   THREAD_TOOLS_SERVER,
   WORKFLOW_TOOLS_SERVER,
   TRACKER_TOOLS_SERVER,
+  READONLY_TOOLS_SERVER,
   runName,
   shortId,
   threadName,
@@ -1281,9 +1284,29 @@ export function trackerWriteResultView(tool: string, data: string): AoResultView
   return view;
 }
 
+// ---- read-only tools ---------------------------------------------------
+
+/**
+ * Reads a read-only tools reply (`internal/readonlytools/tools.go` reply):
+ * a summary line ("3 matches", "git diff: 95 lines", either ending
+ * "(truncated)"), then the output, folded. A reply with no results is the
+ * summary alone.
+ */
+function readonlyResultView(data: string): AoResultView | null {
+  const text = data.trim();
+  if (!text) return null;
+  const view = emptyView();
+  const cut = text.indexOf('\n');
+  view.outcome = cut < 0 ? text : text.slice(0, cut).trim();
+  const output = cut < 0 ? '' : text.slice(cut + 1);
+  if (output) view.preview = { label: 'output', text: clipText(output, PREVIEW_MAX) };
+  return view;
+}
+
 /**
  * The reply of any AO tool as its row's body shows it. Null when the reply
- * is not JSON, which the body reports as undecoded rather than painting,
+ * is not what its server answers (JSON, or the read-only tools' plain
+ * text), which the body reports as undecoded rather than painting,
  * or is a remote run reply, which renders through `remoteResultView`.
  */
 export function aoResultView(
@@ -1305,6 +1328,8 @@ export function aoResultView(
     case TRACKER_TOOLS_SERVER:
       if (tool === 'dashboard_widget') return dashboardWidgetResultView(data);
       return tool === 'ticket_create' || tool === 'ticket_update' ? trackerWriteResultView(tool, data) : trackerResultView(data);
+    case READONLY_TOOLS_SERVER:
+      return readonlyResultView(data);
     default:
       return null;
   }

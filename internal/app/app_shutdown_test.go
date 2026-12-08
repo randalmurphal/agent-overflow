@@ -277,6 +277,9 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// read the connection and link rows, so it precedes "close store";
 		// the tracker service stopped earlier, so those calls end at once.
 		"close tracker MCP server",
+		// "close read-only tools MCP server" joins the search and git calls
+		// in flight; their children read only the workspace.
+		"close read-only tools MCP server",
 		// "drain workflow wakes" MUST follow "close workflow MCP server" and
 		// precede "close store": a tool call's wait releases its hold on the
 		// wake queue after its response, and that server's close joins the

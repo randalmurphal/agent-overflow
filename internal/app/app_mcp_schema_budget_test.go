@@ -6,11 +6,13 @@ import (
 	"testing"
 
 	"agent-overflow/internal/browser"
+	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/workflowtools"
 )
 
-// TestBuiltInMCPToolSchemaBudget keeps all four built-in AO MCP servers
+// TestBuiltInMCPToolSchemaBudget keeps the built-in AO MCP servers an agy
+// session can carry (the tracker tools are not offered to agy)
 // safely under agy's 20,000-token customization_token_budget (estimated at
 // ceil(bytes/3)) when agy loads every ACP MCP server eagerly.
 func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
@@ -55,11 +57,16 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 			tools:        browser.ToolDefinitions(),
 			instructions: browser.Instructions(),
 		},
+		{
+			name:         readonlyMCPName,
+			tools:        readonlytools.Tools(),
+			instructions: readonlytools.Instructions,
+		},
 	}
 
 	const (
 		// agy's customization_token_budget is 20,000 tokens (ceil(bytes/3)).
-		// Keep AO's 4 servers <= 14,000 tokens so >= 6,000 tokens remain for
+		// Keep AO's servers <= 14,000 tokens so >= 6,000 tokens remain for
 		// agy's built-in tools/skills and user customizations.
 		maxAgyEstimatedTokens = 14000
 		maxSingleToolBytes    = 3200

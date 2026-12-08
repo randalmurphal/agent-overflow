@@ -1,6 +1,6 @@
 // Presentation of the tools Agent Overflow itself serves to a provider
 // (`ao-remote-tools`, `ao-browser-tools`, `ao-thread-tools`,
-// `ao-workflow-tools`, `ao-tracker-tools`), so their rows read like native
+// `ao-workflow-tools`, `ao-tracker-tools`, `ao-readonly-tools`), so their rows read like native
 // tool calls: an icon for the family, a verb in the gutter, and the one
 // argument a reader wants (the command, the URL, the selector) instead of
 // `server.tool(key=value, …)`.
@@ -46,6 +46,9 @@ export const WORKFLOW_TOOLS_SERVER = 'ao-workflow-tools';
 
 /** Mirrors `internal/trackertools/server.go#MCPServerName`. */
 export const TRACKER_TOOLS_SERVER = 'ao-tracker-tools';
+
+/** Mirrors `internal/readonlytools/tools.go#MCPServerName`. */
+export const READONLY_TOOLS_SERVER = 'ao-readonly-tools';
 
 /** Names for the ids a tool input carries; '' when the name is unknown. */
 export interface AoToolNames {
@@ -737,6 +740,20 @@ const TRACKER_TOOLS: Record<string, AoToolSpec> = {
   },
 };
 
+/** A path inside the workspace, after what is looked for in it. */
+function inPath(what: string, input: Input): string {
+  const path = str(input, 'path');
+  return what && path ? `${what} in ${path}` : what || path;
+}
+
+// Search and git inspection of a read-only session's workspace; paths are
+// relative to its root.
+const READONLY_TOOLS: Record<string, AoToolSpec> = {
+  grep: { label: 'search', what: (input) => inPath(str(input, 'pattern') ? quoted(str(input, 'pattern')) : '', input) },
+  find_files: { label: 'find', what: (input) => inPath(str(input, 'pattern'), input) || 'every file' },
+  git_read: { label: 'git', what: (input) => [str(input, 'command'), ...strings(input, 'args')].filter(Boolean).join(' ') },
+};
+
 export const AO_TOOL_SERVERS: Record<string, AoToolServer> = {
   [REMOTE_TOOLS_SERVER]: {
     family: 'Remote',
@@ -769,6 +786,12 @@ export const AO_TOOL_SERVERS: Record<string, AoToolServer> = {
     icon: 'file',
     prefix: 'ticket_',
     tools: TRACKER_TOOLS,
+  },
+  [READONLY_TOOLS_SERVER]: {
+    family: 'Workspace',
+    icon: 'search',
+    prefix: '',
+    tools: READONLY_TOOLS,
   },
 };
 
@@ -950,6 +973,9 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   ticket_create: new Set(['project', 'title']),
   ticket_update: new Set(['keys']),
   dashboard_widget: new Set(['widget', 'show']),
+  grep: new Set(['pattern', 'path']),
+  find_files: new Set(['pattern', 'path']),
+  git_read: new Set(['args']),
 };
 
 const FACT_LABELS: Record<string, string> = {
