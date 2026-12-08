@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/workspacefiles"
 )
 
 const (
@@ -62,11 +63,15 @@ func runGrep(ctx context.Context, env toolEnv, root Root, raw json.RawMessage) (
 	if args.FilesOnly {
 		contextLines = 0
 	}
+	match, err := compileGlob(args.Glob)
+	if err != nil {
+		return "", err
+	}
 	out := &lineSink{maxLines: limit(args.MaxResults, grepDefault, grepMax), maxBytes: grepOutMax}
 	if env.rg != "" {
-		err = grepRG(ctx, env.rg, root, rel, args, contextLines, out)
+		err = grepRG(ctx, env.rg, root, rel, args, match, contextLines, out)
 	} else {
-		err = grepGo(ctx, root, rel, args, contextLines, out)
+		err = grepGo(ctx, root, rel, args, match, contextLines, out)
 	}
 	if err != nil {
 		return "", err
@@ -82,11 +87,13 @@ func runGrep(ctx context.Context, env toolEnv, root Root, raw json.RawMessage) (
 }
 
 // grepRG runs ripgrep with its config file ignored, symlinks not followed,
-// and the pattern, glob and path each passed as one attached or positional
-// value that rg cannot read as a flag.
-func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArgs, contextLines int, out *lineSink) error {
+// and the pattern and path each passed as one attached or positional value
+// that rg cannot read as a flag. The glob is not rg's: a --glob overrides
+// .gitignore and ignores a file named outright, so rg names each file with
+// a NUL after it and rgFilter applies the same glob the Go search does.
+func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArgs, match func(string) bool, contextLines int, out *lineSink) error {
 	argv := []string{
-		"--no-config", "--color=never", "--no-heading", "--line-number", "--hidden",
+		"--no-config", "--color=never", "--no-heading", "--with-filename", "--null", "--line-number", "--hidden",
 		"--glob=!.git", "--path-separator=/", "--sort=path", "--max-filesize=1M",
 		"--max-columns=" + strconv.Itoa(maxColumns), "--max-columns-preview",
 	}
@@ -102,14 +109,11 @@ func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArg
 	if contextLines > 0 {
 		argv = append(argv, "--context="+strconv.Itoa(contextLines))
 	}
-	if g := strings.TrimSpace(args.Glob); g != "" {
-		argv = append(argv, "--glob="+g)
-	}
 	argv = append(argv, "--regexp="+args.Pattern)
 	if !rel.isRoot() {
 		argv = append(argv, "--", rel.slash)
 	}
-	res := runChild(ctx, root, out, func(ctx context.Context) *exec.Cmd {
+	res := runChild(ctx, root, &rgFilter{out: out, match: match, filesOnly: args.FilesOnly}, func(ctx context.Context) *exec.Cmd {
 		return exec.CommandContext(ctx, rg, argv...)
 	})
 	switch {
@@ -138,7 +142,7 @@ func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArg
 // grepGo is the search when rg is not installed: the files listFiles
 // names, opened through an os.Root so no symlink leads outside, matched
 // with Go's regexp, printed as rg prints them.
-func grepGo(ctx context.Context, root Root, rel RelPath, args grepArgs, contextLines int, out *lineSink) error {
+func grepGo(ctx context.Context, root Root, rel RelPath, args grepArgs, match func(string) bool, contextLines int, out *lineSink) error {
 	pattern := args.Pattern
 	if args.FixedStrings {
 		pattern = regexp.QuoteMeta(pattern)
@@ -149,10 +153,6 @@ func grepGo(ctx context.Context, root Root, rel RelPath, args grepArgs, contextL
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return errorsx.Public(codeInvalid, "The pattern is not a valid regular expression: "+err.Error(), err)
-	}
-	match, err := compileGlob(args.Glob)
-	if err != nil {
-		return err
 	}
 	r, err := os.OpenRoot(root.path)
 	if err != nil {
@@ -207,14 +207,84 @@ func readSearchable(r *os.Root, name string) ([]byte, bool) {
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > grepFileMax {
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, false
 	}
-	data, err := io.ReadAll(io.LimitReader(f, grepFileMax+1))
-	if err != nil || len(data) > grepFileMax || bytes.IndexByte(data[:min(len(data), binarySniff)], 0) >= 0 {
+	data, err := workspacefiles.ReadOpened(f, info, grepFileMax)
+	if err != nil || bytes.IndexByte(data[:min(len(data), binarySniff)], 0) >= 0 {
 		return nil, false
 	}
 	return data, true
+}
+
+// rgFilter reads rg's --null output, keeps the records of files the glob
+// matches, and writes them as the Go search prints them: `path:n:text`,
+// `path-n-text`, `--` between groups that both have kept lines, and a bare
+// path per file with --files-with-matches.
+type rgFilter struct {
+	out       *lineSink
+	match     func(string) bool
+	filesOnly bool
+	partial   []byte
+	wrote     bool
+	separator bool
+}
+
+func (f *rgFilter) Write(p []byte) (int, error) {
+	end := byte('\n')
+	if f.filesOnly {
+		end = 0
+	}
+	for i, b := range p {
+		if b != end {
+			f.partial = append(f.partial, b)
+			if len(f.partial) > grepOutMax {
+				f.out.full = true
+				return i, errStop
+			}
+			continue
+		}
+		if err := f.record(f.partial); err != nil {
+			return i, err
+		}
+		f.partial = f.partial[:0]
+	}
+	return len(p), nil
+}
+
+func (f *rgFilter) record(rec []byte) error {
+	if f.filesOnly {
+		if !f.match(string(rec)) {
+			return nil
+		}
+		_, err := f.out.Write(append(rec, '\n'))
+		return err
+	}
+	if string(rec) == "--" {
+		f.separator = true
+		return nil
+	}
+	name, rest, ok := bytes.Cut(rec, []byte{0})
+	if !ok || !f.match(string(name)) {
+		return nil
+	}
+	// rest is `n:text` or `n-text`; the mark after the number repeats
+	// after the path.
+	digits := bytes.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' })
+	if digits <= 0 {
+		return nil
+	}
+	mark := rest[digits]
+	if f.separator && f.wrote {
+		if _, err := f.out.Write([]byte("--\n")); err != nil {
+			return err
+		}
+	}
+	f.separator, f.wrote = false, true
+	line := make([]byte, 0, len(name)+len(rest)+2)
+	line = append(append(append(append(line, name...), mark), rest...), '\n')
+	_, err := f.out.Write(line)
+	return err
 }
 
 // grepFile writes one file's matches: `path:n:text` for a match and

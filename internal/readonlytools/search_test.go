@@ -29,6 +29,16 @@ func TestGrepModesAgree(t *testing.T) {
 		{map[string]any{"pattern": "Hello", "path": "internal"}, "2 matches\ninternal/util/util.go:3:// Hello greets.\ninternal/util/util.go:4:func Hello() string { return \"hello\" }"},
 		{map[string]any{"pattern": "greets", "context": 1}, "3 lines\ninternal/util/util.go-2-\ninternal/util/util.go:3:// Hello greets.\ninternal/util/util.go-4-func Hello() string { return \"hello\" }"},
 		{map[string]any{"pattern": "nothing-matches-this"}, "0 matches"},
+		// A file named outright keeps its name on each line, and the glob
+		// still filters it.
+		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go"}, "2 matches\ninternal/util/util.go:3:// Hello greets.\ninternal/util/util.go:4:func Hello() string { return \"hello\" }"},
+		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go", "glob": "*.go", "files_only": true}, "1 file\ninternal/util/util.go"},
+		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go", "glob": "*.md"}, "0 matches"},
+		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go", "glob": "!*.go"}, "0 matches"},
+		// Brace alternatives mean the same in both modes.
+		{map[string]any{"pattern": "hello", "ignore_case": true, "glob": "*.{md,txt}"}, "2 matches\ndocs/guide.md:3:Say hello.\nnotes/untracked.txt:1:hello untracked"},
+		{map[string]any{"pattern": "hello", "ignore_case": true, "context": 1, "glob": "*.{md,txt}"}, "4 lines\ndocs/guide.md-2-\ndocs/guide.md:3:Say hello.\n--\nnotes/untracked.txt:1:hello untracked"},
+		{map[string]any{"pattern": "hello", "ignore_case": true, "glob": "{docs,notes}/**"}, "2 matches\ndocs/guide.md:3:Say hello.\nnotes/untracked.txt:1:hello untracked"},
 		{map[string]any{"pattern": "hello", "ignore_case": true, "max_results": 2}, "2 matches (truncated)\ndocs/guide.md:3:Say hello.\ninternal/util/util.go:3:// Hello greets."},
 	}
 	for mode, env := range envs(t) {
@@ -88,6 +98,9 @@ func TestGrepRefusesBadInput(t *testing.T) {
 			{"pattern": "("},
 			{"pattern": "x", "unknown": true},
 			{"pattern": "x", "path": "missing"},
+			{"pattern": "x", "glob": "*.{go"},
+			{"pattern": "x", "glob": "*}.go"},
+			{"pattern": "x", "glob": "{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"},
 		} {
 			if _, err := callTool(t, env, root, "grep", args); err == nil {
 				t.Errorf("%s grep %v succeeded", mode, args)
@@ -121,19 +134,23 @@ func TestFindFilesInARepository(t *testing.T) {
 	dir, root := newRepo(t)
 	writeFile(t, dir, "node_modules/pkg/index.go", "package pkg")
 	for args, want := range map[string]string{
-		`{}`:                                 "5 files\n.gitignore\ndocs/guide.md\ninternal/util/util.go\nmain.go\nnotes/untracked.txt",
-		`{"pattern":"*.go"}`:                 "2 files\ninternal/util/util.go\nmain.go",
-		`{"pattern":"internal/**/*.go"}`:     "1 file\ninternal/util/util.go",
-		`{"pattern":"**/*.md"}`:              "1 file\ndocs/guide.md",
-		`{"pattern":"!*.go","path":"docs"}`:  "1 file\ndocs/guide.md",
-		`{"path":"notes"}`:                   "1 file\nnotes/untracked.txt",
-		`{"pattern":"*.go","max_results":1}`: "1 file (truncated)\ninternal/util/util.go",
+		`{}`:                                       "5 files\n.gitignore\ndocs/guide.md\ninternal/util/util.go\nmain.go\nnotes/untracked.txt",
+		`{"pattern":"*.go"}`:                       "2 files\ninternal/util/util.go\nmain.go",
+		`{"pattern":"internal/**/*.go"}`:           "1 file\ninternal/util/util.go",
+		`{"pattern":"**/*.md"}`:                    "1 file\ndocs/guide.md",
+		`{"pattern":"!*.go","path":"docs"}`:        "1 file\ndocs/guide.md",
+		`{"path":"notes"}`:                         "1 file\nnotes/untracked.txt",
+		`{"pattern":"*.go","max_results":1}`:       "1 file (truncated)\ninternal/util/util.go",
+		`{"pattern":"*.{go,md}"}`:                  "3 files\ndocs/guide.md\ninternal/util/util.go\nmain.go",
+		`{"pattern":"{docs,notes}/**"}`:            "2 files\ndocs/guide.md\nnotes/untracked.txt",
+		`{"pattern":"!*.{go,md,txt}"}`:             "1 file\n.gitignore",
+		`{"pattern":"{a,{internal/util,x}}/*.go"}`: "1 file\ninternal/util/util.go",
 	} {
 		if got := mustCall(t, toolEnv{}, root, "find_files", rawJSON(args)); got != want {
 			t.Errorf("find_files %s:\n got %q\nwant %q", args, got, want)
 		}
 	}
-	for _, args := range []string{`{"path":".."}`, `{"pattern":"[x"}`, `{"path":"missing"}`} {
+	for _, args := range []string{`{"path":".."}`, `{"pattern":"[x"}`, `{"path":"missing"}`, `{"pattern":"*.{go"}`, `{"pattern":"*}.go"}`, `{"pattern":"{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"}`} {
 		if _, err := callTool(t, toolEnv{}, root, "find_files", rawJSON(args)); err == nil {
 			t.Errorf("find_files %s succeeded", args)
 		}

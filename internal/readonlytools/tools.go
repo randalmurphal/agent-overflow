@@ -62,7 +62,7 @@ var toolTable = []toolSpec{
 		schema: object(map[string]any{
 			"pattern":       str("Regular expression, or literal text with fixed_strings."),
 			"path":          str("File or directory to search. Default: workspace root."),
-			"glob":          str("Only files matching this glob, e.g. `*.go` or `src/**/*.ts`; prefix `!` to exclude."),
+			"glob":          str("Only files matching this glob, e.g. `*.go` or `*.{ts,svelte}`; prefix `!` to exclude."),
 			"ignore_case":   boolean(),
 			"fixed_strings": boolean(),
 			"context":       integer("Lines of context around each match, 0-5."),

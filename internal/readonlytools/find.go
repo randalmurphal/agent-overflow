@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -40,14 +41,14 @@ func runFind(ctx context.Context, _ toolEnv, root Root, raw json.RawMessage) (st
 	if err != nil {
 		return "", err
 	}
-	max := limit(args.MaxResults, findDefault, findMax)
+	maxResults := limit(args.MaxResults, findDefault, findMax)
 	var found []string
 	truncated := false
 	err = listFiles(ctx, root, rel, func(name string) bool {
 		if !match(name) {
 			return true
 		}
-		if len(found) == max {
+		if len(found) == maxResults {
 			truncated = true
 			return false
 		}
@@ -61,34 +62,89 @@ func runFind(ctx context.Context, _ toolEnv, root Root, raw json.RawMessage) (st
 	return reply(plural(len(found), "file", "files"), truncated, strings.Join(found, "\n")), nil
 }
 
-// compileGlob returns a matcher for a workspace-relative slash path. A
-// pattern without `/` matches the file name, one with `/` the whole path,
-// where `**` matches any number of directories. A leading `!` negates. The
-// empty pattern matches everything.
+// maxGlobAlternatives bounds the patterns one glob's {a,b} groups expand to.
+const maxGlobAlternatives = 64
+
+// compileGlob returns a matcher for a workspace-relative slash path, in the
+// dialect ripgrep's --glob speaks for the common cases. A pattern without
+// `/` matches the file name, one with `/` the whole path, where `**`
+// matches any number of directories and `{a,b}` either alternative. A
+// leading `!` negates. The empty pattern matches everything.
 func compileGlob(pattern string) (func(string) bool, error) {
 	pattern = strings.TrimSpace(pattern)
 	if pattern == "" {
 		return func(string) bool { return true }, nil
 	}
 	negate := strings.HasPrefix(pattern, "!")
-	pattern = strings.TrimPrefix(pattern, "!")
-	segments := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
-	for _, seg := range segments {
-		if _, err := path.Match(seg, ""); err != nil {
-			return nil, errorsx.Public(codeInvalid, "The glob pattern is malformed.", err)
+	alternatives, err := expandBraces(strings.TrimPrefix(pattern, "!"), nil)
+	if err != nil {
+		return nil, err
+	}
+	matchers := make([]func(string) bool, 0, len(alternatives))
+	for _, alt := range alternatives {
+		segments := strings.Split(strings.TrimPrefix(alt, "/"), "/")
+		for _, seg := range segments {
+			if _, err := path.Match(seg, ""); err != nil {
+				return nil, errorsx.Public(codeInvalid, "The glob pattern is malformed.", err)
+			}
+		}
+		segments = slices.CompactFunc(segments, func(a, b string) bool { return a == "**" && b == "**" })
+		if !strings.Contains(alt, "/") {
+			matchers = append(matchers, func(name string) bool {
+				ok, _ := path.Match(segments[0], path.Base(name))
+				return ok
+			})
+			continue
+		}
+		matchers = append(matchers, func(name string) bool { return matchSegments(segments, strings.Split(name, "/")) })
+	}
+	return func(name string) bool {
+		return slices.ContainsFunc(matchers, func(m func(string) bool) bool { return m(name) }) != negate
+	}, nil
+}
+
+// expandBraces appends to out every pattern the first {a,b} group of
+// pattern, and those after it, expand to. An unbalanced brace is refused,
+// as ripgrep refuses it.
+func expandBraces(pattern string, out []string) ([]string, error) {
+	open, depth := -1, 0
+	var commas []int
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '{':
+			if depth == 0 {
+				open, commas = i, nil
+			}
+			depth++
+		case ',':
+			if depth == 1 {
+				commas = append(commas, i)
+			}
+		case '}':
+			if depth == 0 {
+				return nil, errorsx.Public(codeInvalid, "The glob pattern has a `}` without its `{`.", nil)
+			}
+			if depth--; depth > 0 {
+				continue
+			}
+			start := open + 1
+			for _, end := range append(commas, i) {
+				var err error
+				if out, err = expandBraces(pattern[:open]+pattern[start:end]+pattern[i+1:], out); err != nil {
+					return nil, err
+				}
+				start = end + 1
+			}
+			return out, nil
 		}
 	}
-	segments = slices.CompactFunc(segments, func(a, b string) bool { return a == "**" && b == "**" })
-	byName := !strings.Contains(pattern, "/")
-	return func(name string) bool {
-		var ok bool
-		if byName {
-			ok, _ = path.Match(segments[0], path.Base(name))
-		} else {
-			ok = matchSegments(segments, strings.Split(name, "/"))
-		}
-		return ok != negate
-	}, nil
+	if depth > 0 {
+		return nil, errorsx.Public(codeInvalid, "The glob pattern has a `{` without its `}`.", nil)
+	}
+	if len(out) == maxGlobAlternatives {
+		return nil, errorsx.Public(codeInvalid, fmt.Sprintf("The glob pattern expands to more than %d alternatives.", maxGlobAlternatives), nil)
+	}
+	return append(out, pattern), nil
 }
 
 func matchSegments(pattern, segs []string) bool {
