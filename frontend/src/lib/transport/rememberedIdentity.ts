@@ -3,6 +3,7 @@
 import type { BackendIdentity } from './backendIdentity';
 import type { BackendKey } from './backendKey';
 import { backendUrl } from './homeEndpoint';
+import { ignoreThrow } from '../utils/ignoreFailure';
 
 const KEY = 'agent-overflow:computerIdentities';
 interface Remembered { origin: string; identity: BackendIdentity }
@@ -35,17 +36,17 @@ function valid(value: unknown): value is string {
 }
 export function rememberIdentity(backend: BackendKey, identity: BackendIdentity): void {
   if (!valid(identity.backendId) || !valid(identity.generation)) return;
-  try {
+  ignoreThrow(() => {
     const values = { ...read() };
     delete values[backend];
     values[backend] = { origin: origin(backend), identity: { ...identity, name: identity.name.slice(0, 256) } };
     localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(values).slice(-64))));
-  } catch { /* Optional offline cache; the live identity remains authoritative. */ }
+  }, 'best-effort');
 }
 export function forgetRememberedIdentity(backend: BackendKey): void {
-  try {
+  ignoreThrow(() => {
     const values = { ...read() };
     delete values[backend];
     localStorage.setItem(KEY, JSON.stringify(values));
-  } catch { /* A missing cache never prevents removing a connection. */ }
+  }, 'best-effort');
 }

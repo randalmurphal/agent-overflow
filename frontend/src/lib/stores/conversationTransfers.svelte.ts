@@ -11,6 +11,7 @@ import { providerHasFeature } from '../providers/catalog';
 import { type BackendKey } from '../transport/backendKey';
 import { getBackendIdentity } from '../transport/backendIdentity';
 import { backendById, withBackendTarget, attachedBackends } from '../transport/backends';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { TransportError } from '../transport/wsClient';
 import { backendReachable, threadMachine, getAttachedBackends } from './attachedBackends.svelte';
 import { getTransportHelloFor, onBackendHelloChange } from './transportStatus.svelte';
@@ -187,8 +188,7 @@ export async function cancelConversationTransfer(backend: BackendKey, row: Conve
     // a later move. A prepared recipient instead needs source cancellation.
     const peer = attachedBackends().find((entry) => entry.backendId === row.peerBackendId);
     if (peer && backendReachable(peer.id)) {
-      try { await withBackendTarget(peer.id, () => DiscardUnpreparedThreadTransfer(row.id)); }
-      catch { /* Source cancellation below carries the required proof. */ }
+      await ignoreRejection(() => withBackendTarget(peer.id, () => DiscardUnpreparedThreadTransfer(row.id)), 'best-effort');
     }
     await withBackendTarget(backend, () => CancelThreadTransfer(row.threadId, row.id));
   }

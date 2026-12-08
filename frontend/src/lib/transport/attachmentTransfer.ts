@@ -1,4 +1,5 @@
 import { errString } from '../utils/errors';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { networkFetch } from './networkFetch';
 import { fetchPairedComputer } from './deviceSession';
 import { RequestNotSentError } from './computerRoutes';
@@ -242,11 +243,7 @@ async function refusal(response: Response, prefix: string | null): Promise<Trans
  */
 async function transferFailure(response: Response, prefix: string | null): Promise<{ message: string; code: string | null }> {
   let detail = '';
-  try {
-    detail = (await response.text()).trim();
-  } catch {
-    // A body we could not read tells us nothing the status did not.
-  }
+  await ignoreRejection(async () => { detail = (await response.text()).trim(); }, 'best-effort');
   const say = (reason: string): string => (prefix ? `${prefix}: ${reason}` : reason);
   const answered = answeredRefusal(detail);
   if (answered) return { message: say(answered.message), code: answered.code };

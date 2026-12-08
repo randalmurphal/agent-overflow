@@ -33,6 +33,7 @@
   import { chordHintSuffix } from '../../../stores/keybindings.svelte';
   import { getFastModeReport } from '../../../stores/fastModeState.svelte';
   import { fastModeContradictionText, isFastModeContradicted } from '../../../utils/fastMode';
+  import { ignoreRejection } from '../../../utils/ignoreFailure';
 
   interface Props {
     pane: ThreadPane;
@@ -185,7 +186,7 @@
     // transient blip — and, because Composer mounts this menu, it fired a
     // console.error on every Composer render in tests that don't mock the
     // model-catalog binding.
-    ensureProviderModels(activeProvider, backend).catch(() => {});
+    void ignoreRejection(ensureProviderModels(activeProvider, backend), 'best-effort');
   });
 
   async function ensureModelMetadata(): Promise<void> {

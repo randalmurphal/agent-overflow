@@ -169,11 +169,13 @@ const SCALAR_PREFIX = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|fals
 export function readFirstJson(data: string): FirstJson | null {
   const text = data.trim();
   if (text === '') return null;
+  let whole: unknown;
   try {
-    return { value: JSON.parse(text), rest: '' };
+    whole = JSON.parse(text);
   } catch {
-    // fall through to the first value
+    whole = undefined;
   }
+  if (whole !== undefined) return { value: whole, rest: '' };
   const scalar = SCALAR_PREFIX.exec(text);
   if (scalar) return { value: JSON.parse(scalar[0]), rest: text.slice(scalar[0].length).trim() };
   const first = text[0];

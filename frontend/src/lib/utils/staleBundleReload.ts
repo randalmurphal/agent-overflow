@@ -25,6 +25,7 @@ import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { backendById } from '../transport/backends';
 import type { TransportHello } from '../transport/wsClient';
+import { ignoreRejection } from './ignoreFailure';
 import { readStorageValue, writeStorageValue } from './webStorage';
 
 const RELOAD_GUARD_KEY = 'agent-overflow:staleBundleReload';
@@ -135,7 +136,7 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
     if (probing) return;
     probing = true;
     void (async () => {
-      try {
+      await ignoreRejection(async () => {
         const res = await fetcher('/index.html', { cache: 'no-store' });
         if (!res.ok) {
           await res.body?.cancel();
@@ -152,11 +153,8 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
         if (servedEntry && currentEntry && servedEntry !== currentEntry) {
           triggerReload(`entry:${servedEntry}`);
         }
-      } catch {
-        // Offline or backend restarting; leave the loaded SPA intact.
-      } finally {
-        probing = false;
-      }
+      }, 'best-effort');
+      probing = false;
     })();
   };
 

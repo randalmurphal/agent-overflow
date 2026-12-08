@@ -41,6 +41,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
 import type { CIPipeline } from '../types/models';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import { repoKey, repoReferenceWire, type RepoRef } from '../utils/prReference';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
@@ -139,7 +140,7 @@ const store = createEntityStore<{ readonly seq: number }, PipelineCtx>({
   backendForKey: workspaceKeyBackend,
   source: (args) => {
     const run = subscribePipeline(args);
-    sourceRunByKey.set(args.key, run.then(() => undefined, () => undefined));
+    sourceRunByKey.set(args.key, ignoreRejection(run, 'observed-elsewhere'));
     return run;
   },
   onDrop: (key) => {

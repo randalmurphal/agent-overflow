@@ -520,7 +520,7 @@ export async function enrollBiometricStepUp(
           schedulePendingRecheck(backend);
         }
       } catch {
-        // Reconciliation failed; retain candidate for later syncBiometricStepUpStatus.
+        deferredReconciliations.add(backend);
       }
       throw err;
     }

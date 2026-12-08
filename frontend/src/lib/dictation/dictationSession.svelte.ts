@@ -9,6 +9,8 @@
 // microphone. The session never sends anything: the transcript goes to
 // onTranscript, which inserts it at the caret.
 
+import { ignoreRejection } from '../utils/ignoreFailure';
+
 export type DictationPhase = 'idle' | 'starting' | 'recording' | 'transcribing';
 
 /** How this engine's MediaRecorder records: the container the computer
@@ -573,7 +575,7 @@ class Attempt implements Recording {
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
       this.released = true;
-      void this.remote.cancel(recordingId).catch(() => {});
+      void ignoreRejection(this.remote.cancel(recordingId), 'best-effort');
     }
   }
 
@@ -671,7 +673,7 @@ class LiveAttempt implements Recording {
         this.recordingId = recordingId;
         if (this.abandoned) {
           this.released = true;
-          void this.remote.cancel(recordingId).catch(() => {});
+          void ignoreRejection(this.remote.cancel(recordingId), 'best-effort');
           return;
         }
         this.pump();
@@ -787,7 +789,7 @@ class LiveAttempt implements Recording {
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
       this.released = true;
-      void this.remote.cancel(recordingId).catch(() => {});
+      void ignoreRejection(this.remote.cancel(recordingId), 'best-effort');
     }
   }
 

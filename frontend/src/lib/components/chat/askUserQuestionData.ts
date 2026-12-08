@@ -80,14 +80,15 @@ export function classifyAnswers(q: AskQuestion, answers: string[]): { matched: S
 function parseAnswersString(text: string): AnswerMap {
   const trimmed = text.trim();
   if (!trimmed) return {};
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(trimmed) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const answers = normalizeAnswerObject((parsed as Record<string, unknown>).answers ?? parsed);
-      if (Object.keys(answers).length > 0) return answers;
-    }
+    parsed = JSON.parse(trimmed);
   } catch {
-    // Not JSON; Claude's canonical answer echo is parsed below.
+    parsed = undefined;
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const answers = normalizeAnswerObject((parsed as Record<string, unknown>).answers ?? parsed);
+    if (Object.keys(answers).length > 0) return answers;
   }
   return parseClaudeAnsweredSentence(trimmed);
 }

@@ -2,6 +2,7 @@
 // execution-computer cache. Forgetting a computer must never delete these.
 import type { File as ThemeFile } from '../../../bindings/agent-overflow/internal/theme/models';
 import type { Sprite } from '../../../bindings/agent-overflow/internal/workingsprite/models';
+import { ignoreThrow } from '../utils/ignoreFailure';
 import { randomId } from '../utils/randomId';
 
 export type AssetKind = 'themes' | 'spinners';
@@ -96,7 +97,7 @@ function access<K extends AssetKind>(kind: K, write?: AssetFiles[K], onlyIfMissi
       if (error) reject(error); else resolve(value);
     };
     const timer = setTimeout(() => {
-      try { tx?.abort(); } catch { /* already finished */ }
+      ignoreThrow(() => tx?.abort(), 'best-effort');
       finish(new Error('Device appearance storage did not respond. Try again.'));
     }, TIMEOUT_MS);
     try {
@@ -123,7 +124,7 @@ function access<K extends AssetKind>(kind: K, write?: AssetFiles[K], onlyIfMissi
                 answer = write;
               }
             } catch (error) {
-              try { tx?.abort(); } catch { /* already finished */ }
+              ignoreThrow(() => tx?.abort(), 'best-effort');
               finish(error);
             }
           };
@@ -145,6 +146,6 @@ export async function saveFrontendAssets<K extends AssetKind>(kind: K, files: un
   const checked = validateAssetFiles(kind, files);
   const saved = validateAssetFiles(kind, await access(kind, checked, onlyIfMissing));
   notify(kind);
-  try { localStorage.setItem(CHANGE_KEY, `${kind}:${randomId()}`); } catch { /* same-tab delivery already happened */ }
+  ignoreThrow(() => localStorage.setItem(CHANGE_KEY, `${kind}:${randomId()}`), 'best-effort');
   return saved;
 }

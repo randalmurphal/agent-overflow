@@ -1,4 +1,5 @@
 import { safeRepositoryMetadata } from '../utils/repositoryCoordinates';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { REPLICA_SCHEMA_VERSION } from './envelope';
 // Minimal promise-shaped IndexedDB adapter for the thread replica.
 // Deliberately not a general-purpose
@@ -286,7 +287,7 @@ export function writeRecords(db: IDBDatabase, store: string, entries: readonly (
       for (const [key, value] of entries) tx.objectStore(store).put(value, key);
     } catch (error) {
       tx.abort();
-      await done.catch(() => {});
+      await ignoreRejection(done, 'observed-elsewhere');
       throw error;
     }
     await done;

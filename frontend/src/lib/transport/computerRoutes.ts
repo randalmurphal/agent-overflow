@@ -1,4 +1,5 @@
 import { errString } from '../utils/errors';
+import { ignoreThrow } from '../utils/ignoreFailure';
 // Native connection routes are frontend metadata, bound to one pairing. They
 // never share a storage write or lock with credential renewal. Every delayed
 // result rechecks that pairing before publishing or saving an address.
@@ -50,14 +51,15 @@ const sameRoute = (a: ComputerRoute, b: ComputerRoute) => a.endpoint === b.endpo
 const bound = (profile: Profile, context: ComputerRouteContext) => profile.sessionId === context.sessionId && profile.backendId === context.backendId && sameRoute(profile.primary, context.primary);
 
 function readProfile(context: ComputerRouteContext): Profile {
+  const empty: Profile = { sessionId: context.sessionId, backendId: context.backendId, primary: context.primary, routes: [] };
   try {
     const raw = localStorage.getItem(KEY + encodeURIComponent(context.backend));
     if (raw && raw.length <= 64 * 1024) {
       const profile = JSON.parse(raw) as Profile;
       if (profile?.primary && bound(profile, context)) return { ...profile, routes: mergeComputerRoutes([], profile.routes) };
     }
-  } catch { /* Corrupt route metadata cannot invalidate the actual pairing. */ }
-  return { sessionId: context.sessionId, backendId: context.backendId, primary: context.primary, routes: [] };
+  } catch { return empty; }
+  return empty;
 }
 
 function stateFor(context: ComputerRouteContext): State {
@@ -127,7 +129,7 @@ async function choose(state: State): Promise<ComputerRoute> {
           } else {
             resolve(verified);
           }
-        }, () => undefined).finally(() => { if (--pending === 0) resolve(fallback); });
+        }, () => null).finally(() => { if (--pending === 0) resolve(fallback); });
       }
     }).finally(() => clearTimeout(grace));
     assertCurrent(state);
@@ -138,7 +140,7 @@ async function choose(state: State): Promise<ComputerRoute> {
     state.profile.lastEndpoint = selected.endpoint;
     // A full storage device does not invalidate a verified, already trusted
     // route. Its saved candidates survive; only the last-working hint is lost.
-    try { save(state); } catch { /* The next launch can select again. */ }
+    ignoreThrow(() => save(state), 'best-effort');
     return selected;
   })().catch((error) => { state.retryAt = Date.now() + 250; throw error; }).finally(() => {
     clearTimeout(timer);
@@ -256,7 +258,7 @@ export async function learnComputerRoutes(context: ComputerRouteContext, adverti
   state.profile = { ...state.profile, routes };
   // These addresses came from an authenticated manifest. A full storage
   // device may lose the hint on reopening, but cannot block this connection.
-  try { save(state); } catch { /* Keep trusted candidates for this page. */ }
+  ignoreThrow(() => save(state), 'best-effort');
   state.revision++;
   state.retryAt = 0;
   const updated = routes.find((route) => route.endpoint === state.active.endpoint);
@@ -289,7 +291,7 @@ export function failComputerRoute(context: ComputerRouteContext, input: string):
 export function forgetComputerRoutes(backend: BackendKey): void {
   states.get(backend)?.cancel?.abort();
   states.delete(backend);
-  try { localStorage.removeItem(KEY + encodeURIComponent(backend)); } catch { /* Pairing removal still proceeds. */ }
+  ignoreThrow(() => localStorage.removeItem(KEY + encodeURIComponent(backend)), 'best-effort');
 }
 
 /** Unlike passive advertisements, a user-requested address repair only

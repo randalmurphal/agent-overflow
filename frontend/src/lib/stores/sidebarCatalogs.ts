@@ -1,3 +1,4 @@
+import { ignoreRejection } from '../utils/ignoreFailure';
 // The sidebar's tree is three catalogs, the projects that head it, the
 // threads under them and the groups that gather those threads, and this
 // module is the only reader of any of them. Read apart, a computer's rows
@@ -634,12 +635,7 @@ export function loadSidebarCatalogs(only?: BackendKey): Promise<readonly Thread[
 }
 
 registerCatalogReader(['projects', 'threads', 'groups'], async (backend) => {
-  try {
-    await loadSidebarCatalogs(backend);
-  } catch {
-    // The round settled this computer's failure into the catalog state,
-    // which is where it is shown and retried.
-  }
+  await ignoreRejection(() => loadSidebarCatalogs(backend), 'observed-elsewhere');
 });
 
 onBackendDetached(({ backendId }) => {

@@ -68,6 +68,7 @@ import { UNKNOWN_STAMP_VALUE, type ThreadHistoryStamp } from './threadHistorySta
 import { heldWindowOf } from './threadWindowDigest';
 import { threadReplyRow, threadRowFrameMark } from './threadRowFrames';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import {
   getBackendIdentity,
   observeBackendGeneration,
@@ -1780,7 +1781,7 @@ export function createThreadSwitchLoad(
           currentThread.id,
           liveStateHydrationToken,
         );
-        void liveStatePromise?.then((res) => res.dispose(), () => {});
+        void ignoreRejection(liveStatePromise?.then((res) => res.dispose()), 'best-effort');
       }
     }
   }

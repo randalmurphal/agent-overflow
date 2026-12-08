@@ -10,6 +10,7 @@ import { hasScope as computerHasScope } from '../transport/scopes';
 import { ListAgentComputers, SetAgentComputerEnabled, PairAgentComputer, MintDevicePairing, DevicePairingStatus, ConfirmDevicePairing, CancelDevicePairing } from './bindings';
 import type { AgentComputer } from '../../../bindings/agent-overflow/internal/app/models';
 import { errString } from '../utils/errors';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { pairingAlreadyAllowed } from '../components/settings/pairingTurns';
 import { accessLostText } from '../components/settings/pairingProgress';
 
@@ -94,8 +95,7 @@ export function createAgentComputers(backend: BackendKey) {
     }
     finally {
       if (invitation && !confirmed) {
-        try { await withBackendTarget(destinationKey, () => CancelDevicePairing(invitation!)); }
-        catch { /* The destination keeps a visible, expiring pending pairing. */ }
+        await ignoreRejection(() => withBackendTarget(destinationKey, () => CancelDevicePairing(invitation!)), 'best-effort');
       }
       busy = false;
     }

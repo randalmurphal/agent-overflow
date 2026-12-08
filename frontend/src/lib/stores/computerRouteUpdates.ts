@@ -40,7 +40,7 @@ async function refreshRoutes(entry: BackendEntry, backendId: string, current: ()
         await RepairBackendAddress(entry.id, route.endpoint);
         if (current()) await bootstrap();
         return;
-      } catch { /* Another advertised route may still be reachable. */ }
+      } catch { continue; }
     }
     throw error;
   }

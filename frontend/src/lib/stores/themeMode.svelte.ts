@@ -28,6 +28,7 @@
 
 import { getAppearanceMode } from './appearance.svelte';
 import type { ResolvedTheme } from '../utils/theme';
+import { ignoreThrow } from '../utils/ignoreFailure';
 
 // Defined in `utils/theme.ts` (a pure util must not import from `stores/`)
 // and re-exported here, which is where consumers already reach for it.
@@ -55,17 +56,14 @@ function detectSystemModeOnce(): ResolvedTheme {
 function ensureSystemSubscription(): void {
   if (systemSubscription) return;
   if (typeof window === 'undefined') return;
-  try {
+  ignoreThrow(() => {
     const query = window.matchMedia('(prefers-color-scheme: dark)');
     const handler = (e: MediaQueryListEvent) => {
       systemMode = e.matches ? 'dark' : 'light';
     };
     query.addEventListener('change', handler);
     systemSubscription = { query, handler };
-  } catch {
-    // Some test environments don't implement matchMedia. Treat as
-    // dark fallback; the cached `systemMode` already holds that.
-  }
+  }, 'best-effort');
 }
 
 /**
@@ -91,11 +89,8 @@ export function getResolvedTheme(): ResolvedTheme {
 /** Used in tests to verify the listener is removed cleanly. */
 export function teardownThemeModeForTest(): void {
   if (systemSubscription) {
-    try {
-      systemSubscription.query.removeEventListener('change', systemSubscription.handler);
-    } catch {
-      // ignore
-    }
+    const sub = systemSubscription;
+    ignoreThrow(() => sub.query.removeEventListener('change', sub.handler), 'best-effort');
     systemSubscription = null;
   }
   systemMode = detectSystemModeOnce();

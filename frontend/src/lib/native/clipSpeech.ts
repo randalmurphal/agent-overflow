@@ -19,6 +19,7 @@
 // listener.
 
 import type { SpeechEngine, SpeechOutcome, SpeechPlayback, SpeechVoice } from './speech';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 /** Fetches one piece's audio in `voice`. */
 export type FetchClip = (text: string, voice: string, signal: AbortSignal) => Promise<Blob>;
@@ -163,8 +164,7 @@ export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
         if (clip) return clip;
         const controller = new AbortController();
         const blob = options.fetchClip(pieces[index], speech.voiceId, controller.signal);
-        // A clip dropped before it is awaited must not report a rejection.
-        blob.catch(() => undefined);
+        ignoreRejection(blob, 'observed-elsewhere');
         clip = { controller, blob, url: null };
         clips.set(index, clip);
         return clip;
@@ -322,7 +322,7 @@ export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
       // are allowed. A refusal here shows when the first clip plays.
       unlockUrl = urls.create(silentWav());
       audio.src = unlockUrl;
-      audio.play().catch(() => undefined);
+      ignoreRejection(audio.play(), 'best-effort');
 
       if (from < pieces.length) fetchFrom(from);
       void playPending();

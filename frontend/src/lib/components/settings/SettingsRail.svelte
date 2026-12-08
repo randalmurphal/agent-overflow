@@ -31,6 +31,7 @@
     searchSettings,
     type SettingsSearchHit,
   } from './settingsSearch';
+  import { ignoreRejection } from '../../utils/ignoreFailure';
 
   let {
     activeSection,
@@ -223,8 +224,8 @@
             <button
               id="settings-tab-{section.id}"
               onclick={() => onSelectSection(section.id)}
-              onpointerenter={() => void SETTINGS_PAGE_LOADERS[section.id].load().catch(() => {})}
-              onfocus={() => void SETTINGS_PAGE_LOADERS[section.id].load().catch(() => {})}
+              onpointerenter={() => void ignoreRejection(SETTINGS_PAGE_LOADERS[section.id].load(), 'best-effort')}
+              onfocus={() => void ignoreRejection(SETTINGS_PAGE_LOADERS[section.id].load(), 'best-effort')}
               onkeydown={handleTabKeydown}
               role="tab"
               aria-selected={activeSection === section.id}

@@ -168,70 +168,6 @@ describe('swallowed failure detection', () => {
   });
 });
 
-// Sites that predate the primitives. Shrink-only: migrate a site, then
-// lower or delete its count.
-const LEGACY = 'predates utils/reportedAction.ts';
-
-const SWALLOWED_REJECTION_SITES: Record<string, number> = {
-  'lib/audio/renderCue.ts': 1,
-  'lib/components/composer/toolbar/EffortMenu.svelte': 1,
-  'lib/components/issues/listPress.ts': 1,
-  'lib/components/settings/SettingsRail.svelte': 2,
-  'lib/components/settings/pairingTurns.ts': 1,
-  'lib/dictation/dictationSession.svelte.ts': 3,
-  'lib/native/clipSpeech.ts': 2,
-  'lib/native/computerRouteProbe.ts': 1,
-  'lib/native/networkHttp.ts': 1,
-  'lib/native/networkSocket.ts': 1,
-  'lib/native/speech.ts': 2,
-  'lib/replica/idb.ts': 1,
-  'lib/stores/editors.svelte.ts': 1,
-  'lib/stores/pipelineCI.svelte.ts': 1,
-  'lib/stores/prReviewStore.svelte.ts': 1,
-  'lib/stores/providerModels.svelte.ts': 2,
-  'lib/stores/pullsPage.svelte.ts': 1,
-  'lib/stores/reviewDiffStream.ts': 1,
-  'lib/stores/shellCommands.svelte.ts': 1,
-  'lib/stores/threadSwitchLoad.svelte.ts': 1,
-  'lib/stores/trackerBoardCarry.svelte.ts': 1,
-  'lib/stores/trackerSetup.svelte.ts': 1,
-  'lib/stores/trackerTicket.svelte.ts': 1,
-  'lib/stores/transportRecovery.ts': 1,
-  'lib/transport/computerRoutes.ts': 1,
-  'lib/utils/mediaBlobCache.ts': 3,
-  'lib/utils/patchChunks.ts': 1,
-};
-
-const SWALLOWED_CATCH_SITES: Record<string, number> = {
-  'lib/components/chat/aoToolResults.ts': 1,
-  'lib/components/chat/askUserQuestionData.ts': 1,
-  'lib/components/chat/markdown/fragmentLinks.ts': 1,
-  'lib/components/settings/SystemsSection.svelte': 1,
-  'lib/components/sidebar/ProjectsSection.svelte': 1,
-  'lib/components/terminal/terminalXterm.ts': 2,
-  'lib/harness/perf_observers.ts': 2,
-  'lib/native/biometricStepUp.ts': 1,
-  'lib/native/networkTrust.ts': 2,
-  'lib/stores/agentComputers.svelte.ts': 1,
-  'lib/stores/computerRouteUpdates.ts': 1,
-  'lib/stores/conversationTransfers.svelte.ts': 1,
-  'lib/stores/frontendAssets.ts': 3,
-  'lib/stores/sidebarCatalogs.ts': 1,
-  'lib/stores/themeMode.svelte.ts': 2,
-  'lib/transport/attachmentTransfer.ts': 1,
-  'lib/transport/bootstrap.ts': 2,
-  'lib/transport/computerRoutes.ts': 4,
-  'lib/transport/homeEndpoint.ts': 1,
-  'lib/transport/rememberedIdentity.ts': 2,
-  'lib/utils/cssColorProbe.ts': 1,
-  'lib/utils/diffSpanCache.svelte.ts': 1,
-  'lib/utils/staleBundleReload.ts': 1,
-};
-
-function legacyAllowlist(sites: Record<string, number>): Record<string, { count: number; reason: string }> {
-  return Object.fromEntries(Object.entries(sites).map(([file, count]) => [file, { count, reason: LEGACY }]));
-}
-
 describe('swallowed failures in the source tree', () => {
   const found = new Map<Rule, Map<string, string[]>>([['rejection', new Map()], ['catch', new Map()]]);
   for (const file of sources.files(/\.(?:ts|svelte)$/)) {
@@ -245,7 +181,7 @@ describe('swallowed failures in the source tree', () => {
   it('adds no rejection handler that does nothing', () => {
     expectSiteAllowlistExact(
       found.get('rejection')!,
-      legacyAllowlist(SWALLOWED_REJECTION_SITES),
+      {},
       'A rejection handler that does nothing drops the failure silently.',
       FIX_HINT,
     );
@@ -255,7 +191,6 @@ describe('swallowed failures in the source tree', () => {
     expectSiteAllowlistExact(
       found.get('catch')!,
       {
-        ...legacyAllowlist(SWALLOWED_CATCH_SITES),
         'lib/utils/ignoreFailure.ts': { count: 2, reason: 'the primitives: drop a failure for the reason their caller named' },
       },
       'A catch clause without statements drops the failure silently.',

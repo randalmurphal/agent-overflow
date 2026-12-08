@@ -47,6 +47,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
 import { hasScope, pageGrantsKnownTracked } from '../transport/scopes';
 import { findNeedle } from '../utils/findMatch';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import type { PRRef } from '../utils/prReference';
 
@@ -90,7 +91,7 @@ const listStore = createEntityStore<PRListSnapshot, BackendKey>({
   backendForKey: (backend) => backend,
   source: (args) => {
     const run = subscribeList(args.key, args.apply, args.signal);
-    sourceRunByBackend.set(args.key, run.then(() => undefined, () => undefined));
+    sourceRunByBackend.set(args.key, ignoreRejection(run, 'observed-elsewhere'));
     return run;
   },
 });

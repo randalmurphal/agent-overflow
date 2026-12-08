@@ -69,6 +69,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { projectBackend } from '../transport/entityIndex';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { onBackendStatusChange } from './transportStatus.svelte';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { onTrackerSetupUpdated } from './trackerBoardEvents';
 import { createTrackerHolds, type TrackerHold } from './trackerHolds.svelte';
 import type { Regroups } from './statusMarkGroup';
@@ -266,7 +267,7 @@ class HeldForgeAccounts extends HeldRead<ForgeAccountsView> {
     if (this.saving.has(key)) return Promise.reject(new Error('This account is still saving; try again once it has saved.'));
     this.saving.add(key);
     const sent = this.words.then(() => this.send(word));
-    this.words = sent.then(() => undefined, () => undefined).finally(() => {
+    this.words = ignoreRejection(sent, 'observed-elsewhere').finally(() => {
       this.saving.delete(key);
       if (this.saving.size === 0 && this.readOwed) {
         this.readOwed = false;

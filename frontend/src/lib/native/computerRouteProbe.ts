@@ -1,6 +1,7 @@
 import { isNativeShell } from './platform';
 import { networkPlugin } from './networkPlugin';
 import { pinnedFetch } from './networkHttp';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import type { ComputerRoute } from '../transport/computerRoute';
 
 let support: Promise<boolean> | undefined;
@@ -70,5 +71,5 @@ async function probe(route: ComputerRoute, backendId: string, signal: AbortSigna
     chunks.push(decoder.decode());
     const health = JSON.parse(chunks.join('')) as { backendId?: unknown };
     if (health?.backendId !== backendId) throw new Error('This address belongs to a different computer.');
-  } finally { await reader.cancel().catch(() => undefined); }
+  } finally { await ignoreRejection(reader.cancel(), 'best-effort'); }
 }

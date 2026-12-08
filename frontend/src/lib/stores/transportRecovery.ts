@@ -5,6 +5,7 @@ import { attachedBackends, onBackendsChanged } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { pendingItemEventsSettled } from './itemEventSettlement';
 import { DisconnectedError } from '../transport/wsClient';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 export type RecoveryPhase = 'start' | 'complete' | 'cancel';
 type Listener = (backend: BackendKey, phase: RecoveryPhase) => void;
@@ -60,7 +61,7 @@ function sync(): void {
         let rejectReplay!: (error: Error) => void;
         const replay = new Promise<void>((resolve, reject) => { resolveReplay = resolve; rejectReplay = reject; });
         // A connection can close before any snapshot has joined the fence.
-        void replay.catch(() => {});
+        void ignoreRejection(replay, 'observed-elsewhere');
         active.set(id, { pending: new Set(), replay, resolveReplay, rejectReplay, replayPending: true, resumed });
         publish(id, phase);
       } else if (phase === 'complete') {
