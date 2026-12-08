@@ -581,7 +581,7 @@
       <span class="truncate">Terminal output could not resync after a connection gap: {resyncError}</span>
       <button
         type="button"
-        class="shrink-0 rounded border border-error/50 px-2 py-0.5 text-[11px] font-medium hover:bg-error/20"
+        class="shrink-0 rounded border border-error/50 px-2 py-0.5 text-[0.6875rem] font-medium hover:bg-error/20"
         data-testid="terminal-resync-retry"
         onclick={() => void resyncOutputAfterGap()}
       >

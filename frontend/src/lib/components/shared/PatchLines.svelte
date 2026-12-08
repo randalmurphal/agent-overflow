@@ -89,7 +89,7 @@
 
 <div
   bind:this={scrollEl}
-  class="{boxClass} overflow-auto bg-surface-0 text-[11px] leading-5"
+  class="{boxClass} overflow-auto bg-surface-0 text-[0.6875rem] leading-5"
   style:overflow-anchor="none"
   data-testid="patch-lines"
 >

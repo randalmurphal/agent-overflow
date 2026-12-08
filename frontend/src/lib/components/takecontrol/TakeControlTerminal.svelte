@@ -617,7 +617,7 @@
       {/snippet}
       {#snippet children()}{controlHeld ? 'Control' : 'Read-only'}{/snippet}
     </Button>
-    <span class="text-[11px] text-fg-muted">
+    <span class="text-[0.6875rem] text-fg-muted">
       {#if attaching}Attaching…{:else if controlHeld}You are driving the terminal{:else}Live mirror{/if}
     </span>
     {#if termReady}
@@ -644,7 +644,7 @@
         <span class="truncate">Could not sync terminal output: {replayError}</span>
         <button
           type="button"
-          class="shrink-0 rounded border border-error/50 px-2 py-0.5 text-[11px] font-medium hover:bg-error/20"
+          class="shrink-0 rounded border border-error/50 px-2 py-0.5 text-[0.6875rem] font-medium hover:bg-error/20"
           data-testid="take-control-replay-retry"
           onclick={() => void resyncOutputAfterGap()}
         >

@@ -117,9 +117,11 @@ it.each([320, 360, 412])('keeps the facts line on its own row with the worktree 
 
 it('isolates inactive screen painting without zeroing its layout, through repeated screen changes', async () => {
   host.style.cssText = 'position:relative;width:360px;height:700px';
-  host.innerHTML = '<aside class="compact-screen compact-screen-list"><div style="visibility:visible;transform:translateZ(0)">Animated sidebar row</div></aside><main class="compact-screen compact-screen-thread">Thread content</main>';
+  host.innerHTML = '<aside class="compact-screen compact-screen-list"><div style="visibility:visible;transform:translateZ(0)">Animated sidebar row<span class="animate-pulse">•</span></div></aside><main class="compact-screen compact-screen-thread"><span class="animate-pulse">Thread content</span></main>';
   const sidebar = host.querySelector('aside')!;
   const thread = host.querySelector('main')!;
+  const sidebarPulse = sidebar.querySelector('span')!;
+  const threadPulse = thread.querySelector('span')!;
   const initialHeight = sidebar.getBoundingClientRect().height;
   for (let lap = 0; lap < 3; lap++) {
     showCompactThread();
@@ -127,10 +129,14 @@ it('isolates inactive screen painting without zeroing its layout, through repeat
     expect(getComputedStyle(sidebar).opacity).toBe('0');
     expect(getComputedStyle(thread).opacity).toBe('1');
     expect(sidebar.getBoundingClientRect().height).toBe(initialHeight);
+    expect(getComputedStyle(sidebarPulse).animationPlayState).toBe('paused');
+    expect(getComputedStyle(threadPulse).animationPlayState).toBe('running');
     showCompactList();
     await tick();
     expect(getComputedStyle(sidebar).opacity).toBe('1');
     expect(getComputedStyle(thread).opacity).toBe('0');
+    expect(getComputedStyle(sidebarPulse).animationPlayState).toBe('running');
+    expect(getComputedStyle(threadPulse).animationPlayState).toBe('paused');
   }
 });
 

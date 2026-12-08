@@ -258,7 +258,7 @@
         >
           {#snippet indicator()}
             <span
-              class="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-all duration-200
+              class="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-[background-color,border-color,opacity] duration-200
                 {inSet ? 'border-accent/40 bg-accent/85' : 'border-border bg-surface-2/80'}"
               aria-hidden="true"
               data-mcp-enabled={inSet}
