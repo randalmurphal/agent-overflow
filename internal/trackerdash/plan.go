@@ -88,12 +88,15 @@ func (s *session) readLayout(ctx context.Context) error {
 		// its own, which the count of b-trees refuses.
 		q := `SELECT x.name, x.key FROM pragma_index_list(?1) i JOIN pragma_index_xinfo(i.name) x
 		  WHERE i.origin = 'pk' ORDER BY x.seqno`
-		if wr, err := s.withoutRowid(ctx, table); err != nil {
+		var wr bool
+		err := s.query(ctx, `SELECT wr FROM pragma_table_list(?1) WHERE schema = 'main'`, func(scan func(...any) error) error { return scan(&wr) }, table)
+		if err != nil {
 			return fmt.Errorf("read the layout of %s: %w", table, err)
-		} else if !wr {
+		}
+		if !wr {
 			q = `SELECT name, 0 FROM pragma_table_info(?1) ORDER BY cid`
 		}
-		err := s.query(ctx, q, func(scan func(...any) error) error {
+		err = s.query(ctx, q, func(scan func(...any) error) error {
 			var name string
 			var key bool
 			if err := scan(&name, &key); err != nil {
@@ -113,27 +116,6 @@ func (s *session) readLayout(ctx context.Context) error {
 	return nil
 }
 
-// withoutRowid is whether relation table of main is WITHOUT ROWID.
-func (s *session) withoutRowid(ctx context.Context, table string) (bool, error) {
-	var wr bool
-	err := s.conn.QueryRowContext(ctx, `SELECT wr FROM pragma_table_list(?) WHERE schema = 'main'`, table).Scan(&wr)
-	return wr, err
-}
-
-// query runs q with args on s's connection and calls row for each row.
-func (s *session) query(ctx context.Context, q string, row func(scan func(...any) error) error, args ...any) error {
-	rows, err := s.conn.QueryContext(ctx, q, args...)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		if err := row(rows.Scan); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-	}
-	return errors.Join(rows.Err(), rows.Close())
-}
-
 // unattributable is a program the plan reader cannot say the reads of.
 func unattributable(why string) *MetricError {
 	return &MetricError{Sentence: "This widget's query could not be counted: the app could not tell what it reads of the board (" + why + "). Change its query."}
@@ -141,15 +123,17 @@ func unattributable(why string) *MetricError {
 
 // planAsks is what statement text, the wrapped statement a count runs,
 // reads of the copy, from its program on s, an empty session whose layout
-// readLayout read.
-func (s *session) planAsks(text string) (asks, error) {
+// readLayout read. A plan its context ends is that context's error, not
+// the widget's.
+func (s *session) planAsks(ctx context.Context, text string) (asks, error) {
 	s.take()
 	s.setWrapping(true)
+	defer s.setWrapping(false)
 	cursors := map[int64]string{}
 	used := map[string]map[string]bool{}
 	// The plan reads no parameter's value (the copy has no statistics),
 	// but the driver binds every one the statement names.
-	err := s.query(context.Background(), "EXPLAIN "+text, func(scan func(...any) error) error {
+	err := s.query(ctx, "EXPLAIN "+text, func(scan func(...any) error) error {
 		var addr, p1, p2, p3, p5 int64
 		var op string
 		var p4, comment any
@@ -193,8 +177,10 @@ func (s *session) planAsks(text string) (asks, error) {
 		}
 		return nil
 	}, hostParams(0, 0, "")...)
-	s.setWrapping(false)
 	if denied := s.take(); err != nil {
+		if ctx.Err() != nil {
+			return asks{}, ctx.Err()
+		}
 		if me, ok := errors.AsType[*MetricError](err); ok {
 			return asks{}, me
 		}

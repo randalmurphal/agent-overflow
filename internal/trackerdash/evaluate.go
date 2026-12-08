@@ -3,7 +3,6 @@ package trackerdash
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -312,20 +311,26 @@ func (e *Evaluator) Dashboards(ctx context.Context, k Kind, estimateUnit int, ow
 	estimates := estimatesOf(estimateUnit)
 	l := Listing{Proposals: []ProposalView{}}
 	err := onEmpty(ctx, func(s *session) error {
-		v, err := builtinView(s, k, estimates)
+		v, err := builtinView(ctx, s, k, estimates)
 		if err != nil {
 			return err
 		}
 		l.Dashboards = append(l.Dashboards, v)
 		for _, d := range own.Dashboards {
-			v, _ := s.view(d, own.Metrics, k.planning(), estimates)
+			v, _, err := s.view(ctx, d, own.Metrics, k.planning(), estimates)
+			if err != nil {
+				return err
+			}
 			l.Dashboards = append(l.Dashboards, v)
 		}
 		proposed := make([]Widget, 0, len(own.Proposals))
 		for _, p := range own.Proposals {
 			proposed = append(proposed, p.Widget)
 		}
-		pv, _ := s.view(Dashboard{Widgets: proposed}, own.Metrics, k.planning(), estimates)
+		pv, _, err := s.view(ctx, Dashboard{Widgets: proposed}, own.Metrics, k.planning(), estimates)
+		if err != nil {
+			return err
+		}
 		for i, v := range pv.Widgets {
 			l.Proposals = append(l.Proposals, ProposalView{View: v, Thread: own.Proposals[i].Thread})
 		}
@@ -350,22 +355,11 @@ func estimatesOf(unit int) string {
 // a count's is, whose prepares read what each statement reads (plan.go),
 // and closes it.
 func onEmpty(ctx context.Context, f func(*session) error) error {
-	s, err := openSession(ctx, time.UTC)
+	s, err := openEmpty(ctx, store.MirrorExportSchema)
 	if err != nil {
 		return err
 	}
-	err = func() error {
-		if _, err := s.conn.ExecContext(ctx, store.MirrorExportSchema); err != nil {
-			return fmt.Errorf("create the export's relations: %w", err)
-		}
-		if err := s.readLayout(ctx); err != nil {
-			return err
-		}
-		if err := s.gate(ctx); err != nil {
-			return refuse("dashboard_unsealed", "the dashboard was not counted, because its copy of the board could not be sealed", err)
-		}
-		return f(s)
-	}()
+	err = f(s)
 	if closeErr := s.close(); closeErr != nil {
 		return errors.Join(err, closeErr)
 	}
@@ -375,9 +369,12 @@ func onEmpty(ctx context.Context, f func(*session) error) error {
 // builtinView is the built-in dashboard of kind k with its metrics
 // prepared on the empty session s. A built-in metric that does not
 // prepare is this package's defect.
-func builtinView(s *session, k Kind, estimates string) (DashboardView, error) {
+func builtinView(ctx context.Context, s *session, k Kind, estimates string) (DashboardView, error) {
 	d, metrics := builtin(k)
-	v, preps := s.view(d, metrics, k.planning(), estimates)
+	v, preps, err := s.view(ctx, d, metrics, k.planning(), estimates)
+	if err != nil {
+		return DashboardView{}, err
+	}
 	for name, pr := range preps {
 		if pr.err != nil {
 			return DashboardView{}, fmt.Errorf("built-in metric %s: %w", name, pr.err)
@@ -400,7 +397,10 @@ func (e *Evaluator) metricReads(ctx context.Context, k Kind) (map[string]asks, e
 	r := map[string]asks{}
 	err := onEmpty(ctx, func(s *session) error {
 		d, metrics := builtin(k)
-		_, preps := s.view(d, metrics, k.planning(), "points")
+		_, preps, err := s.view(ctx, d, metrics, k.planning(), "points")
+		if err != nil {
+			return err
+		}
 		for name, pr := range preps {
 			if pr.err != nil {
 				return fmt.Errorf("built-in metric %s: %w", name, pr.err)
@@ -417,30 +417,27 @@ func (e *Evaluator) metricReads(ctx context.Context, k Kind) (map[string]asks, e
 }
 
 // ownReads is what each of metrics reads of the copy, by name, from their
-// plans on an empty session. A metric whose prepare fails reads none and
-// keeps the failure, which its widget shows once the count prepares it
-// again: the copy's schema is the empty session's, so a statement fails
-// there as it failed here, and one whose plan the reader could not read
-// fails with that.
-func ownReads(ctx context.Context, metrics []Metric) (map[string]asks, error) {
+// plans on the empty session s. A metric whose prepare fails reads none
+// and keeps the failure, which its widget shows once the count prepares
+// it again: the copy's schema is the empty session's, so a statement
+// fails there as it failed here, and one whose plan the reader could not
+// read fails with that. Reads whose ctx ends are that context's error.
+func (s *session) ownReads(ctx context.Context, metrics []Metric) (map[string]asks, error) {
 	r := map[string]asks{}
-	if len(metrics) == 0 {
-		return r, nil
-	}
-	err := onEmpty(ctx, func(s *session) error {
-		for _, m := range metrics {
-			if m.Validate() != nil {
-				continue
-			}
-			p, err := s.prepare(m)
-			if err != nil {
-				p.asks = asks{failed: err}
-			}
-			r[m.Name] = p.asks
+	for _, m := range metrics {
+		if m.Validate() != nil {
+			continue
 		}
-		return nil
-	})
-	return r, err
+		p, err := s.prepare(ctx, m)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			p.asks = asks{failed: err}
+		}
+		r[m.Name] = p.asks
+	}
+	return r, nil
 }
 
 // boardRelations are the relations every count fills beside its metrics':
@@ -456,8 +453,8 @@ type prepResult struct {
 // view is d's view, its metrics validated and prepared on s: each
 // widget's How and whether it counts now. A metric that fails either, or
 // a widget that cannot draw its metric, is that metric's widgets'
-// failure.
-func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, estimates string) (DashboardView, map[string]prepResult) {
+// failure. A view whose ctx ends is that context's error.
+func (s *session) view(ctx context.Context, d Dashboard, metrics map[string]Metric, pl planning, estimates string) (DashboardView, map[string]prepResult, error) {
 	ranges, def := rangesOf(pl)
 	v := DashboardView{ID: d.ID, Title: d.Title, Ranges: ranges, DefaultRange: def}
 	preps := map[string]prepResult{}
@@ -468,7 +465,10 @@ func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, esti
 			err := m.Validate()
 			var p prepared
 			if err == nil {
-				p, err = s.prepare(m)
+				p, err = s.prepare(ctx, m)
+			}
+			if err != nil && ctx.Err() != nil {
+				return DashboardView{}, nil, ctx.Err()
 			}
 			pr = prepResult{p: p}
 			if err != nil {
@@ -490,7 +490,7 @@ func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, esti
 			Now: pr.err == nil && !pr.p.cols.periodBound(m), State: pr.err == nil && pr.p.cols.state(), Series: m.Series, Pace: m.Pace, Overlap: m.Overlap,
 			How: how(m, pr.p, pl, estimates)})
 	}
-	return v, preps
+	return v, preps, nil
 }
 
 // valueUnit is the unit m's numbers are in as the copy holds them, for a
@@ -598,18 +598,18 @@ type ticketRow struct {
 	created, updated    int64
 }
 
-// open opens a session, fills it with b's export of relations, with the
-// viewer's logged time up to today in loc at now, and seals it, then
-// reads the rows every widget names. asked is what each metric
-// reads of the copy, from its plan on an empty session.
+// open opens a session filled with b's export of relations, with the
+// viewer's logged time up to today in loc at now, and sealed, then reads
+// the rows every widget names. asked is what each metric reads of the
+// copy, from its plan on an empty session.
 func (e *Evaluator) open(ctx context.Context, b Board, loc *time.Location, now time.Time, relations []string, asked map[string]asks) (*evaluation, error) {
-	s, err := openSession(ctx, loc)
+	s, export, err := openFilled(ctx, loc, b.Fill, relations, now.In(loc).Format(time.DateOnly))
 	if err != nil {
 		return nil, err
 	}
 	s.asked, s.deadline = asked, e.metric
-	ev := &evaluation{s: s, loc: loc, now: now.UnixMilli()}
-	if err := ev.fill(ctx, b, relations, now.In(loc).Format(time.DateOnly)); err != nil {
+	ev := &evaluation{s: s, loc: loc, now: now.UnixMilli(), export: export, estimates: estimatesOf(export.EstimateUnit)}
+	if err := ev.read(ctx, relations); err != nil {
 		if closeErr := s.close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
@@ -618,33 +618,25 @@ func (e *Evaluator) open(ctx context.Context, b Board, loc *time.Location, now t
 	return ev, nil
 }
 
-func (ev *evaluation) fill(ctx context.Context, b Board, relations []string, loggedThrough string) error {
-	export, ok, err := b.Fill(ctx, ev.s.conn, relations, loggedThrough)
-	switch {
-	case err != nil:
-		return fmt.Errorf("copy the board for its dashboard: %w", err)
-	case !ok:
-		return refuse("dashboard_board_gone", "this board is no longer on this computer's list of boards; pick another board", nil)
-	}
-	if err := ev.s.gate(ctx); err != nil {
-		return refuse("dashboard_unsealed", "the dashboard was not counted, because its copy of the board could not be sealed", err)
-	}
-	ev.export = export
-	ev.estimates = estimatesOf(export.EstimateUnit)
+// read reads the rows of the sealed copy every widget names, and the
+// days of logged time it holds as read when it holds worklogs.
+func (ev *evaluation) read(ctx context.Context, relations []string) error {
 	if err := ev.readBoard(ctx); err != nil || !slices.Contains(relations, "worklog_days") {
 		return err
 	}
-	first, err := time.Parse(time.DateOnly, export.LoggedFrom)
+	first, err := time.Parse(time.DateOnly, ev.export.LoggedFrom)
 	if err != nil {
-		return fmt.Errorf("the copy's first day of logged time %q is not a date: %w", export.LoggedFrom, err)
+		return fmt.Errorf("the copy's first day of logged time %q is not a date: %w", ev.export.LoggedFrom, err)
 	}
 	ev.keptFrom = placed(first, ev.loc) - 1
 	ev.readDays = map[string]bool{}
-	return ev.query(ctx, `SELECT day FROM worklog_days`, func(r *sql.Rows) error {
+	return ev.s.query(ctx, `SELECT day FROM worklog_days`, func(scan func(...any) error) error {
 		var day string
-		err := r.Scan(&day)
+		if err := scan(&day); err != nil {
+			return err
+		}
 		ev.readDays[day] = true
-		return err
+		return nil
 	})
 }
 
@@ -665,59 +657,53 @@ func tooSlow(ctx context.Context, err error) error {
 // which the ranges, the narrowing and the labels need.
 func (ev *evaluation) readBoard(ctx context.Context) error {
 	ev.tickets, ev.people, ev.epics = map[string]ticketRow{}, map[string]string{}, map[string]Name{}
-	err := ev.query(ctx, `SELECT id, name, state, coalesce(start_at, 0), coalesce(end_at, 0), coalesce(completed_at, 0), position FROM sprints`, func(r *sql.Rows) error {
+	err := ev.s.query(ctx, `SELECT id, name, state, coalesce(start_at, 0), coalesce(end_at, 0), coalesce(completed_at, 0), position FROM sprints`, func(scan func(...any) error) error {
 		var s sprintRow
-		err := r.Scan(&s.id, &s.name, &s.state, &s.startAt, &s.endAt, &s.completedAt, &s.position)
+		if err := scan(&s.id, &s.name, &s.state, &s.startAt, &s.endAt, &s.completedAt, &s.position); err != nil {
+			return err
+		}
 		ev.sprints = append(ev.sprints, s)
-		return err
+		return nil
 	})
 	if err == nil {
 		// The creation and last update are held for the evaluation's life
 		// alone, as the rest of the evaluation is: the span a row with no
 		// instant could have happened in (place). A creation not known is
 		// 0, any time before the update.
-		err = ev.query(ctx, `SELECT id, key, coalesce(assignee, ''), coalesce(epic, ''), coalesce(created_at, 0), coalesce(updated_at, 0) FROM tickets`, func(r *sql.Rows) error {
+		err = ev.s.query(ctx, `SELECT id, key, coalesce(assignee, ''), coalesce(epic, ''), coalesce(created_at, 0), coalesce(updated_at, 0) FROM tickets`, func(scan func(...any) error) error {
 			var id string
 			var t ticketRow
-			err := r.Scan(&id, &t.key, &t.assignee, &t.epic, &t.created, &t.updated)
+			if err := scan(&id, &t.key, &t.assignee, &t.epic, &t.created, &t.updated); err != nil {
+				return err
+			}
 			ev.tickets[id] = t
-			return err
+			return nil
 		})
 	}
 	if err == nil {
-		err = ev.query(ctx, `SELECT id, name FROM people`, func(r *sql.Rows) error {
+		err = ev.s.query(ctx, `SELECT id, name FROM people`, func(scan func(...any) error) error {
 			var id, name string
-			err := r.Scan(&id, &name)
+			if err := scan(&id, &name); err != nil {
+				return err
+			}
 			ev.people[id] = name
-			return err
+			return nil
 		})
 	}
 	if err == nil {
-		err = ev.query(ctx, `SELECT id, key, title FROM epics`, func(r *sql.Rows) error {
+		err = ev.s.query(ctx, `SELECT id, key, title FROM epics`, func(scan func(...any) error) error {
 			var id, key, title string
-			err := r.Scan(&id, &key, &title)
+			if err := scan(&id, &key, &title); err != nil {
+				return err
+			}
 			ev.epics[id] = Name{ID: id, Label: key + " " + title}
-			return err
+			return nil
 		})
 	}
 	if err != nil {
 		return fmt.Errorf("read the board's copy: %w", err)
 	}
 	return nil
-}
-
-func (ev *evaluation) query(ctx context.Context, q string, scan func(*sql.Rows) error, args ...any) (err error) {
-	rows, err := ev.s.conn.QueryContext(ctx, q, args...)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	for rows.Next() {
-		if err := scan(rows); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }
 
 func (ev *evaluation) close() error { return ev.s.close() }
@@ -737,10 +723,10 @@ func (ev *evaluation) titles(ctx context.Context, rows []*TicketRow) error {
 	for chunk := range slices.Chunk(ids, maxParams) {
 		q := `SELECT t.id, t.title, coalesce(s.name, ''), t.points FROM tickets t LEFT JOIN statuses s ON s.id = t.status
 			WHERE t.id IN (?` + strings.Repeat(", ?", len(chunk)-1) + `)`
-		err := ev.query(ctx, q, func(r *sql.Rows) error {
+		err := ev.s.query(ctx, q, func(scan func(...any) error) error {
 			var id, title, status string
 			var points *float64
-			if err := r.Scan(&id, &title, &status, &points); err != nil {
+			if err := scan(&id, &title, &status, &points); err != nil {
 				return err
 			}
 			for _, row := range byID[id] {
@@ -932,33 +918,37 @@ func (e *Evaluator) begin(ctx context.Context, b Board, r Request, counts func(w
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.deadline)
 	relations, asked, err := e.relationsOf(ctx, o.kind, o.metrics, builtins, own)
-	var ev *evaluation
 	if err == nil {
-		ev, err = e.open(ctx, b, loc, o.now, relations, asked)
+		o.ev, err = e.open(ctx, b, loc, o.now, relations, asked)
+	}
+	if err == nil {
+		o.ctx = ctx
+		if err = o.resolve(b, r, loc); err != nil {
+			if closeErr := o.ev.close(); closeErr != nil {
+				err = errors.Join(err, closeErr)
+			}
+		}
 	}
 	if err != nil {
 		// Whatever step the deadline ended, planning the read, opening
-		// the copy or filling it, says the evaluation was too slow.
+		// the copy, filling it or preparing its metrics, says the
+		// evaluation was too slow.
 		err = tooSlow(ctx, err)
 		cancel()
 		release()
 		return nil, err
 	}
-	o.ev, o.ctx, o.end = ev, ctx, func() error {
-		err := ev.close()
+	o.end = func() error {
+		err := o.ev.close()
 		cancel()
 		release()
 		return err
 	}
-	if err := o.resolve(b, r, loc); err != nil {
-		if closeErr := o.end(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
-		return nil, err
-	}
 	return o, nil
 }
 
+// resolve reads the copy's planning, range and narrowing, and prepares
+// the metrics of the widgets counted, under the evaluation's ctx.
 func (o *opened) resolve(b Board, r Request, loc *time.Location) error {
 	pl := planning{sprints: o.ev.export.PlansSprints, cycles: b.Cycles}
 	if o.kind != nil && o.kind.PlansSprints != pl.sprints {
@@ -979,8 +969,13 @@ func (o *opened) resolve(b Board, r Request, loc *time.Location) error {
 	if o.n, err = o.ev.narrowing(r); err != nil {
 		return err
 	}
-	o.view, o.preps = o.ev.s.view(o.d, o.metrics, pl, o.ev.estimates)
-	_, preps := o.ev.s.view(Dashboard{Widgets: o.proposals}, o.metrics, pl, o.ev.estimates)
+	if o.view, o.preps, err = o.ev.s.view(o.ctx, o.d, o.metrics, pl, o.ev.estimates); err != nil {
+		return err
+	}
+	_, preps, err := o.ev.s.view(o.ctx, Dashboard{Widgets: o.proposals}, o.metrics, pl, o.ev.estimates)
+	if err != nil {
+		return err
+	}
 	maps.Copy(o.preps, preps)
 	return nil
 }
@@ -1054,9 +1049,15 @@ func (e *Evaluator) relationsOf(ctx context.Context, k *Kind, metrics map[string
 			asked[name] = reads[name]
 		}
 	}
-	reads, err := ownReads(ctx, own)
-	if err != nil {
-		return nil, nil, err
+	var reads map[string]asks
+	if len(own) > 0 {
+		err := onEmpty(ctx, func(s *session) (err error) {
+			reads, err = s.ownReads(ctx, own)
+			return err
+		})
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, m := range own {
 		if a, ok := reads[m.Name]; ok {
@@ -1224,9 +1225,14 @@ func (e *Evaluator) proposals(ctx context.Context, b Board, r Request) (_ []Widg
 		}
 		out = append(out, o.widget(w, m, c))
 	}
-	if err := o.ev.titles(o.ctx, listed(out)); err != nil {
+	titlesErr := o.ev.titles(o.ctx, listed(out))
+	if ctx.Err() != nil {
+		// The caller left: o.ctx ended with it, not with the deadline.
+		return nil, nil, ctx.Err()
+	}
+	if titlesErr != nil {
 		if o.ctx.Err() == nil {
-			return failed(err)
+			return failed(titlesErr)
 		}
 		for i := range out {
 			if len(out[i].Tickets) > 0 {

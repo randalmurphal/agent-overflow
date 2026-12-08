@@ -4,6 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -32,18 +36,11 @@ func sealed(t *testing.T) *session {
 // sealedOpen is sealed's session, which the caller closes.
 func sealedOpen(t *testing.T) *session {
 	t.Helper()
-	ctx := context.Background()
-	s, err := openSession(ctx, time.UTC)
-	if err != nil {
-		t.Fatal(err)
-	}
 	f := teamBoard().exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
 		INSERT INTO changes SELECT 't1', 'status', i, i, NULL, '1', '3', NULL, NULL FROM n`)
-	if _, _, err := f.fill()(ctx, s.conn, nil, "2026-11-25"); err != nil {
-		t.Fatal(errors.Join(err, s.close()))
-	}
-	if err := s.gate(ctx); err != nil {
-		t.Fatal(errors.Join(err, s.close()))
+	s, _, err := openFilled(context.Background(), time.UTC, f.fill(), nil, "2026-11-25")
+	if err != nil {
+		t.Fatal(err)
 	}
 	// The copy holds every relation; what metricOf's metric reads of it is
 	// read from its plan on an empty session, which these tests do not do.
@@ -56,7 +53,7 @@ func metricOf(sql string) Metric {
 }
 
 func runSQL(s *session, m Metric) ([]contribution, error) {
-	p, err := s.prepare(m)
+	p, err := s.prepare(context.Background(), m)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +156,7 @@ func TestTheDeadlineCountsThePrepare(t *testing.T) {
 	t.Parallel()
 	s := sealed(t)
 	start := time.Now()
-	p, err := s.prepare(metricOf(`SELECT id AS ticket FROM tickets`))
+	p, err := s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets`))
 	call := time.Since(start)
 	if err != nil {
 		t.Fatal(err)
@@ -234,28 +231,39 @@ func TestGateRefusesAConnectionHoldingAnotherDatabase(t *testing.T) {
 	}
 }
 
-// The gate's seals hold beneath the authorizer: with it taken off a
-// sealed connection, an ATTACH passes the attached-database limit of 0,
-// a write meets query_only, and every lowered limit reads back as set.
+// The gate's seals hold beneath the authorizer on a filled session and
+// an empty one alike: with it taken off, an ATTACH passes the
+// attached-database limit of 0, a write meets query_only, and every
+// lowered limit reads back as set.
 func TestGateSealsHoldWithoutTheAuthorizer(t *testing.T) {
 	t.Parallel()
-	s := sealed(t)
 	ctx := context.Background()
-	err := s.conn.Raw(func(dc any) error {
-		return dc.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(nil)
-	})
+	empty, err := openEmpty(ctx, store.MirrorExportSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.ExecContext(ctx, `ATTACH 'file::memory:' AS x`); err == nil || !strings.Contains(err.Error(), "too many attached databases") {
-		t.Errorf("ATTACH without the authorizer = %v; want the attached-database limit's refusal", err)
-	}
-	if _, err := s.conn.ExecContext(ctx, `INSERT INTO people VALUES ('x', 'y')`); err == nil || !strings.Contains(err.Error(), "readonly") {
-		t.Errorf("INSERT without the authorizer = %v; want query_only's refusal", err)
-	}
-	for _, l := range limits {
-		if n, err := sqlite.Limit(s.conn, l.id, -1); err != nil || n != l.value {
-			t.Errorf("limit %s = %d, %v; want %d", l.name, n, err, l.value)
+	t.Cleanup(func() {
+		if err := empty.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for name, s := range map[string]*session{"filled": sealed(t), "empty": empty} {
+		err := s.conn.Raw(func(dc any) error {
+			return dc.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.conn.ExecContext(ctx, `ATTACH 'file::memory:' AS x`); err == nil || !strings.Contains(err.Error(), "too many attached databases") {
+			t.Errorf("%s: ATTACH without the authorizer = %v; want the attached-database limit's refusal", name, err)
+		}
+		if _, err := s.conn.ExecContext(ctx, `INSERT INTO people VALUES ('x', 'y')`); err == nil || !strings.Contains(err.Error(), "readonly") {
+			t.Errorf("%s: INSERT without the authorizer = %v; want query_only's refusal", name, err)
+		}
+		for _, l := range limits {
+			if n, err := sqlite.Limit(s.conn, l.id, -1); err != nil || n != l.value {
+				t.Errorf("%s: limit %s = %d, %v; want %d", name, l.name, n, err, l.value)
+			}
 		}
 	}
 }
@@ -322,7 +330,7 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := openSession(ctx, york)
+	s, err := open(ctx, york, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,14 +345,12 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 	if !hasUTC || !hasYork || registrations != 5*zones {
 		t.Errorf("%d registrations over %d zone drivers (UTC %v, New York %v); want 5 a zone", registrations, zones, hasUTC, hasYork)
 	}
-	sessionSinks.mu.Lock()
-	left := len(sessionSinks.m)
-	sessionSinks.mu.Unlock()
-	if left != 0 {
+	if left := sinksHeld(); left != 0 {
 		t.Errorf("%d session sinks left in the registry after every session closed", left)
 	}
-	// A statement naming a key no open session holds fails.
-	s, err = openSession(ctx, time.UTC)
+	// A statement naming a key no open session holds fails, even as the
+	// wrapper, the one statement the authorizer lets call bounded_rows.
+	s, err = open(ctx, time.UTC, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,8 +359,10 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	s.setWrapping(true)
 	var n int64
-	err = s.conn.QueryRowContext(ctx, `SELECT bounded_rows('0123456789abcdef0123456789abcdef', 't1')`).Scan(&n)
+	err = s.query(ctx, `SELECT bounded_rows('0123456789abcdef0123456789abcdef', 't1')`, func(scan func(...any) error) error { return scan(&n) })
+	s.setWrapping(false)
 	if err == nil || !strings.Contains(err.Error(), "names no open dashboard session") {
 		t.Errorf("bounded_rows under a key no session holds = %d, %v", n, err)
 	}
@@ -433,13 +441,10 @@ func TestASessionThatCannotConnectLeavesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := openSession(ctx, time.UTC); err == nil || !strings.Contains(err.Error(), "open the dashboard's database") {
+		if _, err := open(ctx, time.UTC, nil); err == nil || !strings.Contains(err.Error(), "open the dashboard's database") {
 			t.Fatalf("a session opened under a canceled context = %v; want its connection's failure", err)
 		}
-		sessionSinks.mu.Lock()
-		left := len(sessionSinks.m)
-		sessionSinks.mu.Unlock()
-		if left != 0 {
+		if left := sinksHeld(); left != 0 {
 			t.Errorf("%d session sinks left in the registry after the session failed to open", left)
 		}
 		synctest.Wait()
@@ -458,29 +463,50 @@ func TestASessionThatCannotConnectLeavesNothing(t *testing.T) {
 	})
 }
 
-// emptyFor runs f on an empty session whose layout readLayout read, its
-// relations made by schema.
+// A session whose context ends after its copy is filled, before the gate
+// seals it, fails with that context's error, not as unsealed: a caller
+// that left gets context.Canceled, and an evaluation whose deadline ended
+// there is refused as too slow. In a bubble, so the fill that waits out
+// the deadline waits on the bubble's clock.
+func TestAGateWhoseContextEndedIsNotUnsealed(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := open(ctx, time.UTC, func(*session) error {
+		cancel()
+		return nil
+	})
+	if _, refused := errors.AsType[*Refusal](err); refused || !errors.Is(err, context.Canceled) {
+		t.Errorf("a session whose caller left before its gate = %v; want context.Canceled", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := evaluator()
+		e.deadline = time.Minute
+		b := teamBoard().board()
+		fill := b.Fill
+		b.Fill = func(ctx context.Context, conn *sql.Conn, relations []string, through string) (store.MirrorExport, bool, error) {
+			export, ok, err := fill(ctx, conn, relations, through)
+			<-ctx.Done()
+			return export, ok, err
+		}
+		_, err := e.Evaluate(context.Background(), b, utcSprints3)
+		if r, ok := errors.AsType[*Refusal](err); !ok || r.Code != "dashboard_too_slow" {
+			t.Errorf("an evaluation whose deadline ended before its gate = %v; want the too-slow refusal", err)
+		}
+	})
+}
+
+// emptyFor runs f on an empty session of schema's relations (openEmpty).
 func emptyFor(t *testing.T, schema string, f func(*session) error) error {
 	t.Helper()
-	ctx := context.Background()
-	s, err := openSession(ctx, time.UTC)
+	s, err := openEmpty(context.Background(), schema)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer func() {
 		if err := s.close(); err != nil {
 			t.Error(err)
 		}
 	}()
-	if _, err := s.conn.ExecContext(ctx, schema); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.readLayout(ctx); err != nil {
-		return err
-	}
-	if err := s.gate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	return f(s)
 }
 
@@ -501,12 +527,12 @@ func TestThePlanReaderRefusesWhatItCannotAttribute(t *testing.T) {
 				delete(s.layout.roots, root)
 			}
 		}
-		_, err := s.prepare(metricOf(`SELECT ticket FROM labels`))
+		_, err := s.prepare(context.Background(), metricOf(`SELECT ticket FROM labels`))
 		if err == nil || !strings.Contains(err.Error(), "could not tell what it reads of the board (OpenRead opens b-tree") {
 			t.Errorf("a cursor on a b-tree the layout does not know: %v; want the refusal naming OpenRead", err)
 		}
 		s.layout.columns["tickets"] = s.layout.columns["tickets"][:1]
-		_, err = s.prepare(metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
+		_, err = s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
 		if err == nil || !strings.Contains(err.Error(), "could not tell what it reads of the board (Column 21 of tickets, which has 1)") {
 			t.Errorf("a column past the layout's: %v; want the refusal naming it", err)
 		}
@@ -528,7 +554,7 @@ func TestTheLayoutReadsAKeyNotDeclaredFirst(t *testing.T) {
 		return strings.Replace(schema, "type TEXT, priority TEXT) WITHOUT ROWID;", "type TEXT, priority TEXT, extra TEXT, PRIMARY KEY ("+key+")) WITHOUT ROWID;", 1)
 	}
 	err := emptyFor(t, tickets("id, extra"), func(s *session) error {
-		p, err := s.prepare(metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
+		p, err := s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
 		if err != nil {
 			return err
 		}
@@ -544,4 +570,118 @@ func TestTheLayoutReadsAKeyNotDeclaredFirst(t *testing.T) {
 		!strings.Contains(err.Error(), "column tickets.priority is part of its relation's key") {
 		t.Errorf("a layout whose key holds priority: %v; want its refusal", err)
 	}
+}
+
+// The connection is sandbox.go's: no other file of the package imports
+// database/sql or reaches a session's conn or db, so every statement
+// outside it goes through session.query on a session open sealed, and
+// the fill is the one holder of the connection before the gate.
+func TestMirrorConnBoundary(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if name == "sandbox.go" || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			if imp.Path.Value == `"database/sql"` {
+				t.Errorf("%s imports database/sql; only sandbox.go holds the connection", fset.Position(imp.Pos()))
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "conn" || sel.Sel.Name == "db") {
+				t.Errorf("%s reaches .%s; use session.query", fset.Position(sel.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+	}
+}
+
+// A caller that leaves ends planning and preparing with its context's
+// error, never a widget's: a plan of the wrapped statement, a prepare on
+// a filled session, whose driver prepare watches no context, a view of a
+// dashboard and an own metric's reads each answer context.Canceled once
+// ctx is canceled.
+func TestPlanningEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	notTheWidgets := func(what string, err error) {
+		t.Helper()
+		if _, isMetric := errors.AsType[*MetricError](err); isMetric || !errors.Is(err, context.Canceled) {
+			t.Errorf("%s under a canceled context = %v; want context.Canceled", what, err)
+		}
+	}
+	err := emptyFor(t, store.MirrorExportSchema, func(s *session) error {
+		p, err := s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets`))
+		if err != nil {
+			return err
+		}
+		_, err = s.planAsks(canceled, s.wrapped(p))
+		notTheWidgets("a plan", err)
+		d, metrics := builtin(Kind{PlansSprints: true})
+		_, _, err = s.view(canceled, d, metrics, planning{sprints: true}, "points")
+		notTheWidgets("a view", err)
+		_, err = s.ownReads(canceled, []Metric{metricOf(`SELECT id AS ticket FROM tickets`)})
+		notTheWidgets("an own metric's reads", err)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sealed(t).prepare(canceled, metricOf(`SELECT id AS ticket FROM tickets`))
+	notTheWidgets("a prepare on a filled session", err)
+}
+
+// A caller that leaves while its metric runs ends the run with its
+// context's error, not the widget's, and the session answers the next
+// run: keep cancels the caller's context inside SQLite's first step,
+// which the cancel interrupts.
+func TestARunEndsWithItsCaller(t *testing.T) {
+	t.Parallel()
+	s := sealed(t)
+	p, err := s.prepare(context.Background(), metricOf(`SELECT a.ticket AS ticket FROM changes a, changes b`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err = s.run(ctx, p, ms(testNow), 0, "points", kept{keep: func(contribution) bool {
+		cancel()
+		return false
+	}})
+	if _, isMetric := errors.AsType[*MetricError](err); isMetric || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose caller left = %v; want context.Canceled", err)
+	}
+	if rows, err := runSQL(s, metricOf(`SELECT id AS ticket FROM tickets`)); err != nil || len(rows) != 10 {
+		t.Fatalf("the run after: %d rows, %v", len(rows), err)
+	}
+}
+
+// A board with no fill is an error where its copy would be filled, and
+// the evaluation gives back its turn.
+func TestABoardWithNoFillIsAnError(t *testing.T) {
+	t.Parallel()
+	e := evaluator()
+	if _, err := e.Evaluate(context.Background(), Board{Epics: true}, utcSprints3); err == nil || !strings.Contains(err.Error(), "the board has no fill") {
+		t.Fatalf("a board with no fill = %v; want its error", err)
+	}
+	if len(e.slots) != 0 {
+		t.Fatalf("%d turns held after a board with no fill", len(e.slots))
+	}
+}
+
+// sinksHeld is how many sessions' sinks the registry holds.
+func sinksHeld() int {
+	sessionSinks.mu.Lock()
+	defer sessionSinks.mu.Unlock()
+	return len(sessionSinks.m)
 }

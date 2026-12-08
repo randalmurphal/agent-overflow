@@ -19,10 +19,12 @@
 //     private in-memory database on this package's own driver, filled by
 //     the store with the app file attached read-only, which the store
 //     detaches before it returns. Before any metric runs, the gate
-//     (gateConnection) proves the connection lists no database but main
-//     and temp, sets the attached-database limit to 0, turns query_only
-//     on, lowers the limits and installs the authorizer; any failure
-//     closes the connection and fails the evaluation.
+//     (session.gate, which open runs on every session it opens) proves
+//     the connection lists no database but main and temp, sets the
+//     attached-database limit to 0, turns query_only on, lowers the
+//     limits and installs the authorizer; any failure closes the
+//     connection and fails the evaluation. The connection does not leave
+//     sandbox.go but to the fill, before the gate.
 //   - The authorizer allows a SELECT, reads of the export's relations in
 //     main, and a list of deterministic functions (allowedFunctions); it
 //     denies everything else, recursion, pragmas, attach and the catalog

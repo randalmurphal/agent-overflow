@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // inProgress is a metric a project keeps: the tickets in progress now, by
@@ -326,23 +330,27 @@ func TestABoardGoneAtTheDeadlineIsToldAsGone(t *testing.T) {
 
 // The list of dashboards and proposals counts nothing, so it answers
 // while every count this computer allows is out; How this is counted
-// names the board's estimates as a count does.
+// names the board's estimates as a count does. On the bubble's clock the
+// context ends only once everything waits, which a wait for a slot
+// would.
 func TestTheListAnswersWhileEveryCountIsOut(t *testing.T) {
 	t.Parallel()
-	e := evaluator()
-	for range maxEvaluations {
-		e.slots <- struct{}{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), busyWait/4)
-	defer cancel()
-	b := keeping(teamBoard().board())
-	list, err := e.Dashboards(ctx, Kind{PlansSprints: true, Epics: true}, store.MirrorEstimateTime, b.Own)
-	if err != nil || len(list.Dashboards) != 2 || len(list.Proposals) != 1 {
-		t.Fatalf("the list with every count out: %+v, %v", list, err)
-	}
-	if !slices.ContainsFunc(list.Dashboards[0].Widgets, func(w WidgetView) bool { return strings.Contains(w.How.Counts, "estimated hours") }) {
-		t.Errorf("a time board's built-in does not count estimated hours: %+v", list.Dashboards[0].Widgets)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := evaluator()
+		for range maxEvaluations {
+			e.slots <- struct{}{}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), busyWait/4)
+		defer cancel()
+		b := keeping(teamBoard().board())
+		list, err := e.Dashboards(ctx, Kind{PlansSprints: true, Epics: true}, store.MirrorEstimateTime, b.Own)
+		if err != nil || len(list.Dashboards) != 2 || len(list.Proposals) != 1 {
+			t.Fatalf("the list with every count out: %+v, %v", list, err)
+		}
+		if !slices.ContainsFunc(list.Dashboards[0].Widgets, func(w WidgetView) bool { return strings.Contains(w.How.Counts, "estimated hours") }) {
+			t.Errorf("a time board's built-in does not count estimated hours: %+v", list.Dashboards[0].Widgets)
+		}
+	})
 }
 
 // A tried widget says the unit its numbers are in: a count's tickets, a
@@ -474,4 +482,174 @@ func TestARowCountsTheWidgetsItNames(t *testing.T) {
 			t.Fatalf("%s's IDs = %v with %d rows; want %v, no rows", c.widget, d.IDs, len(d.Rows), want)
 		}
 	}
+}
+
+// A count past maxEvaluations waits busyWait for a turn and is refused as
+// busy, its board never copied; one whose caller leaves while it waits
+// ends with its context's error at once; and a turn given back is taken.
+// On the bubble's clock, busyWait passes only while the count waits.
+func TestACountPastTheLimitWaitsThenIsRefusedAsBusy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := evaluator()
+		for range maxEvaluations {
+			e.slots <- struct{}{}
+		}
+		b := teamBoard().board()
+		fill, copies := b.Fill, 0
+		b.Fill = func(ctx context.Context, conn *sql.Conn, relations []string, through string) (store.MirrorExport, bool, error) {
+			copies++
+			return fill(ctx, conn, relations, through)
+		}
+		start := time.Now()
+		_, err := e.Evaluate(context.Background(), b, utcSprints3)
+		if r, ok := errors.AsType[*Refusal](err); !ok || r.Code != "dashboard_busy" || time.Since(start) != busyWait || copies != 0 {
+			t.Fatalf("a count with every turn out = %v after %v, %d copies; want the busy refusal after %v and none", err, time.Since(start), copies, busyWait)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		left := make(chan error)
+		go func() {
+			_, err := e.Evaluate(ctx, b, utcSprints3)
+			left <- err
+		}()
+		synctest.Wait()
+		start = time.Now()
+		cancel()
+		if err := <-left; !errors.Is(err, context.Canceled) || time.Since(start) != 0 {
+			t.Fatalf("a waiting count whose caller left = %v after %v; want context.Canceled at once", err, time.Since(start))
+		}
+		<-e.slots
+		mustEvaluate(t, e, b, utcSprints3)
+		if copies != 1 || len(e.slots) != maxEvaluations-1 {
+			t.Fatalf("a count after a turn was given back: %d copies, %d turns held; want 1 and %d", copies, len(e.slots), maxEvaluations-1)
+		}
+	})
+}
+
+// A caller that leaves while a metric counts, the dashboard's or a
+// proposal's, ends the call with its context's error, not an answer or a
+// widget's failure; the evaluator gives back its turn and the session's
+// sink, and answers the next call. The metric never ends by itself, so
+// the cancel lands in its run, which the test waits to see on the
+// goroutines' stacks. Not parallel: it reads the sink registry and the
+// stacks, which parallel tests' sessions fill.
+func TestACallerLeavingMidCountEndsTheCall(t *testing.T) {
+	// Twelve copies of the board's ten tickets joined: 10^12 rows to read.
+	endless, never := "SELECT t0.id AS ticket, t0.assignee AS bucket FROM tickets t0", "t0.id"
+	for i := 1; i < 12; i++ {
+		endless += fmt.Sprintf(", tickets t%d", i)
+		never += fmt.Sprintf(" || t%d.id", i)
+	}
+	endless += " WHERE " + never + " = ''"
+	for _, c := range []struct {
+		name, metric string
+		// fills is the copies filled before the endless count's.
+		fills int
+	}{{"the dashboard's", "w_1", 0}, {"a proposal's", "w_2", 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := evaluator()
+			b := keeping(teamBoard().board())
+			m := b.Own.Metrics[c.metric]
+			m.SQL = endless
+			b.Own.Metrics = maps.Clone(b.Own.Metrics)
+			b.Own.Metrics[c.metric] = m
+			fill := b.Fill
+			filled := make(chan struct{}, 2)
+			b.Fill = func(ctx context.Context, conn *sql.Conn, relations []string, through string) (store.MirrorExport, bool, error) {
+				filled <- struct{}{}
+				return fill(ctx, conn, relations, through)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.Evaluate(ctx, b, Request{Dashboard: "d_1", TimeZone: "UTC"})
+				done <- err
+			}()
+			for range c.fills + 1 {
+				<-filled
+			}
+			waitfor.Until(t, "the endless metric to run", func() bool {
+				buf := make([]byte, 1<<20)
+				return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "trackerdash.(*session).run(")
+			})
+			cancel()
+			err := <-done
+			_, isMetric := errors.AsType[*MetricError](err)
+			if _, refused := errors.AsType[*Refusal](err); refused || isMetric || !errors.Is(err, context.Canceled) {
+				t.Fatalf("a call whose caller left mid-count = %v; want context.Canceled", err)
+			}
+			if len(e.slots) != 0 || sinksHeld() != 0 {
+				t.Fatalf("%d turns and %d sinks held after the caller left", len(e.slots), sinksHeld())
+			}
+			a := mustEvaluate(t, e, keeping(teamBoard().board()), Request{Dashboard: "d_1", TimeZone: "UTC"})
+			if len(a.Widgets) != 2 || a.Widgets[0].Error != "" || a.Widgets[1].Error != "" {
+				t.Fatalf("the call after: %+v", a.Widgets)
+			}
+		})
+	}
+}
+
+// One evaluator answers many callers at once from its first call:
+// counts of two kinds of board in two zones, drills, tries and lists,
+// each as another evaluator answers it alone, and callers that left with
+// their context's error; every turn and session is given back and each
+// kind's reads are kept. In a bubble,
+// so a call waiting for a turn waits on the bubble's clock, which moves
+// only once every call waits. Not parallel: it reads the sink registry,
+// which parallel tests' sessions fill.
+func TestOneEvaluatorCountsConcurrently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		epics := keeping(teamBoard().board())
+		plain := epics
+		plain.Epics = false
+		york := utcSprints3
+		york.TimeZone = "America/New_York"
+		calls := []func(context.Context, *Evaluator) (any, error){
+			func(ctx context.Context, e *Evaluator) (any, error) { return e.Evaluate(ctx, epics, utcSprints3) },
+			func(ctx context.Context, e *Evaluator) (any, error) { return e.Evaluate(ctx, plain, york) },
+			func(ctx context.Context, e *Evaluator) (any, error) {
+				return e.Drill(ctx, epics, DrillRequest{Request: york, Widget: "stuck_list"})
+			},
+			func(ctx context.Context, e *Evaluator) (any, error) {
+				return e.Try(ctx, plain, Widget{Form: FormTable, Width: 6}, inProgress, "UTC")
+			},
+			func(ctx context.Context, e *Evaluator) (any, error) {
+				return e.Dashboards(ctx, Kind{PlansSprints: true, Epics: true}, store.MirrorEstimatePoints, epics.Own)
+			},
+		}
+		alone, e := make([]any, len(calls)), evaluator()
+		for i, call := range calls {
+			var err error
+			if alone[i], err = call(context.Background(), evaluator()); err != nil {
+				t.Fatalf("call %d alone: %v", i, err)
+			}
+		}
+		left, leave := context.WithCancel(context.Background())
+		leave()
+		var wg sync.WaitGroup
+		for i := range 4 * len(calls) {
+			wg.Go(func() {
+				call := i % len(calls)
+				if i%4 == 3 {
+					if _, err := calls[call](left, e); !errors.Is(err, context.Canceled) {
+						t.Errorf("call %d (%d) whose caller left = %v; want context.Canceled", i, call, err)
+					}
+					return
+				}
+				got, err := calls[call](context.Background(), e)
+				if err != nil || !reflect.DeepEqual(got, alone[call]) {
+					t.Errorf("call %d (%d) at once = %v; want its answer alone", i, call, err)
+				}
+			})
+		}
+		wg.Wait()
+		sinks := sinksHeld()
+		e.readsMu.Lock()
+		kinds := len(e.reads)
+		e.readsMu.Unlock()
+		if len(e.slots) != 0 || sinks != 0 || kinds != 2 {
+			t.Fatalf("%d turns and %d sinks held, reads kept for %d kinds; want none, none and 2", len(e.slots), sinks, kinds)
+		}
+	})
 }
