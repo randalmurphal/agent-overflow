@@ -209,6 +209,49 @@ func TestAuthorizeFileStaysWithinGrantedRoots(t *testing.T) {
 	}
 }
 
+// A path outside the granted roots is refused before it is looked at: a
+// file, a directory and a missing path there all get the same answer, so
+// the refusal cannot probe the host's files. Inside the roots, and with
+// outside access on, the file itself is checked.
+func TestAuthorizeFileRefusesOutsideBeforeLookingAtIt(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{config: Config{}, scopes: make(map[jarKey]*jarScope), engine: newFakeEngine()}
+	caller := manager.Bind(Caller{ThreadID: "t", Workspace: root}).Caller()
+
+	var refusals []string
+	for _, path := range []string{outsideFile, outsideDir, filepath.Join(outsideDir, "missing.txt")} {
+		_, err := manager.authorizeFile(caller, path)
+		if err == nil {
+			t.Fatalf("%s outside the workspace was allowed", path)
+		}
+		refusals = append(refusals, err.Error())
+	}
+	if refusals[1] != refusals[0] || refusals[2] != refusals[0] {
+		t.Fatalf("refusals differ by what exists outside the workspace: %q", refusals)
+	}
+
+	for path, want := range map[string]string{
+		filepath.Join(root, "missing.txt"): "open file",
+		filepath.Join(root, "dir"):         "not a regular file",
+	} {
+		if _, err := manager.authorizeFile(caller, path); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s inside the workspace = %v, want %q", path, err, want)
+		}
+	}
+	manager.config.AllowOutsideWorkspace = true
+	if _, err := manager.authorizeFile(caller, filepath.Join(outsideDir, "missing.txt")); err == nil || !strings.Contains(err.Error(), "open file") {
+		t.Errorf("a missing outside file with outside access = %v, want it reported missing", err)
+	}
+}
+
 // Clearing site data deletes the AO-owned profile tree (spec §4). There is no
 // checkpoint left to clear, so for an engine that keeps its data under that
 // tree the directory IS the site data; an engine whose store lives elsewhere

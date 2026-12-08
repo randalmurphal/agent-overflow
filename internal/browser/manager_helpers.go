@@ -252,11 +252,16 @@ func (m *Manager) authorizeFile(access Caller, path string) (string, error) {
 // authorizeFileGrant is authorizeFile answering, for a file granted only as
 // a listed finished download's (listedDownloadFile), that download's file
 // as it finished, which an open checks again where it opens it; nil for a
-// file granted by its directory.
+// file granted by its directory. The file is looked at only once it is
+// granted, so a refusal says nothing about what exists outside the roots.
 func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.FileInfo, error) {
 	resolved, err := canonicalRoot(path)
 	if err != nil {
 		return "", nil, fmt.Errorf("browser: resolve file: %w", err)
+	}
+	download, err := m.fileGrant(access, resolved)
+	if err != nil {
+		return "", nil, err
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
@@ -265,11 +270,14 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 	if !info.Mode().IsRegular() {
 		return "", nil, fmt.Errorf("browser: local path is not a regular file")
 	}
-	m.mu.Lock()
-	allowOutside := m.config.AllowOutsideWorkspace
-	m.mu.Unlock()
-	if allowOutside {
-		return resolved, nil, nil
+	return resolved, download, nil
+}
+
+// fileGrant answers whether access may open the canonical path resolved,
+// and the listed download that grants it, if that is what does.
+func (m *Manager) fileGrant(access Caller, resolved string) (os.FileInfo, error) {
+	if m.allowOutsideWorkspace() {
+		return nil, nil
 	}
 	roots := []string{access.Workspace, access.ProjectRoot}
 	// The workspace's own downloads, which the pane opens in a tab
@@ -281,7 +289,7 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 		if m.downloadsToArtifacts() {
 			roots = append(roots, m.workspaceDownloadDir(workspace))
 		} else if file := m.listedDownloadFile(workspace, resolved); file != nil {
-			return resolved, file, nil
+			return file, nil
 		}
 	}
 	for _, root := range roots {
@@ -294,10 +302,18 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 		}
 		rel, err := filepath.Rel(canonical, resolved)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return resolved, nil, nil
+			return nil, nil
 		}
 	}
-	return "", nil, fmt.Errorf("browser: file is outside the workspace; enable outside-workspace file access to open it")
+	return nil, fmt.Errorf("browser: file is outside the workspace; enable outside-workspace file access to open it")
+}
+
+// allowOutsideWorkspace reports whether the setting that opens files
+// outside a caller's roots is on.
+func (m *Manager) allowOutsideWorkspace() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.config.AllowOutsideWorkspace
 }
 
 func (m *Manager) navigationAllowed(access Caller, rawURL string) bool {
