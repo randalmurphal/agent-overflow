@@ -196,10 +196,15 @@ func TestInitGitRepoStartsOneGitProcessPerCall(t *testing.T) {
 	InitGitRepo(t)
 	InitGitRepoWithOrigin(t)
 
-	dir := t.TempDir()
+	// The quote checks that the script takes both paths as data.
+	dir := filepath.Join(t.TempDir(), "it's")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	log := filepath.Join(dir, "starts.log")
-	script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\nexec '" + gitPath + "' \"$@\"\n"
-	mockexec.WriteIn(t, dir, "git", script)
+	t.Setenv("AO_TEST_GIT_LOG", log)
+	t.Setenv("AO_TEST_REAL_GIT", gitPath)
+	mockexec.WriteIn(t, dir, "git", "#!/bin/sh\necho \"$*\" >> \"$AO_TEST_GIT_LOG\"\nexec \"$AO_TEST_REAL_GIT\" \"$@\"\n")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	starts := func() []string {
 		body, err := os.ReadFile(log)
