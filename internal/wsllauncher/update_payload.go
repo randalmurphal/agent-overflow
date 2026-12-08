@@ -78,3 +78,31 @@ func (p UpdatePayloads) output(ctx context.Context, distro string, argv ...strin
 	}
 	return string(out), nil
 }
+
+// installPayloadScript creates the parent directory $1, copies $2 to the
+// temporary $3, marks it executable and renames it over $4, removing the
+// temporary file if any step fails. The paths are positional arguments,
+// never spliced into the script.
+const installPayloadScript = `set -e; mkdir -p -- "$1"; rm -f -- "$3"; trap 'rm -f -- "$3"' EXIT; ` +
+	`cp -- "$2" "$3"; chmod -- +x "$3"; mv -f -- "$3" "$4"; trap - EXIT`
+
+// installPayloadArgv is the /bin/sh command line that installs the payload
+// at wslHostPath (the Windows file, seen from the distro) as wslPath,
+// staged through tmpPath beside it.
+func installPayloadArgv(wslHostPath, wslPath, tmpPath string) []string {
+	return []string{"/bin/sh", "-c", installPayloadScript, "agent-overflow-install", parentDir(wslPath), wslHostPath, tmpPath, wslPath}
+}
+
+// parentDir returns the parent of a Linux-style path. filepath.Dir uses
+// backslashes on Windows; the WSL-side path needs POSIX semantics.
+func parentDir(p string) string {
+	for i := len(p) - 1; i >= 0; i-- {
+		if p[i] == '/' {
+			if i == 0 {
+				return "/"
+			}
+			return p[:i]
+		}
+	}
+	return "."
+}
