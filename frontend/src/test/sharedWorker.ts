@@ -27,7 +27,6 @@ import { errString } from '../lib/utils/errors';
 // listener, timer or import it installs while no file is open is released
 // at once and fails the next file. After the worker's last file there is
 // no next file, and no test left for it to reach.
-import { fileURLToPath } from 'node:url';
 
 /** What retiring a file needs besides the file; the runner passes the
  * worker's own. */
@@ -105,7 +104,8 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
   return errors;
 }
 
-const THIS_FILE = fileURLToPath(import.meta.url);
+// This module's path as stack frames name it.
+const THIS_FILE = decodeURIComponent(new URL(import.meta.url).pathname);
 
 type Timer = ReturnType<typeof setTimeout> | ReturnType<typeof setImmediate>;
 type TimerKind = 'timeout' | 'interval' | 'immediate';
