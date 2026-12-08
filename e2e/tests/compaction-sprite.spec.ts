@@ -42,9 +42,9 @@ test('compaction shows the default compaction sprite with field settings', async
     spinnerDisabledAnimations: [
       'nyan-cat',
       'party-parrot-classic',
-      'robo-jam',
-      'robo-marathon',
-      'robo-papers',
+      'crt-bot-typing',
+      'crt-bot-coffee',
+      'crt-bot-compact',
     ],
   });
   await harness.rpc('HarnessSetScenario', { scenario });
@@ -65,5 +65,5 @@ test('compaction shows the default compaction sprite with field settings', async
   await expect(page.getByText('Compacting')).toBeVisible();
   const sprite = page.locator('[data-testid="activity-rail-sprite"] .working-sprite');
   await expect(sprite).toBeVisible();
-  await expect(sprite).toHaveAttribute('data-sprite-id', 'robo-papers');
+  await expect(sprite).toHaveAttribute('data-sprite-id', 'crt-bot-compact');
 });

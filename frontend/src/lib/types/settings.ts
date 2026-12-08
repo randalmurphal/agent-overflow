@@ -448,7 +448,7 @@ export interface Settings {
    */
   spinnerDisabledAnimations?: string[];
   /**
-   * Sprite shown while compacting: "" = the built-in default (robo-papers),
+   * Sprite shown while compacting: "" = the built-in default (crt-bot-compact),
    * "none" = no override, else a sprite id.
    */
   spinnerCompactionAnimation: string;
