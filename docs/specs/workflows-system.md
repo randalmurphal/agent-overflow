@@ -750,6 +750,13 @@ run records an optional **bound thread**:
 If a bound thread has been deleted, the run falls back to the unbound surface.
 A wake is never silently lost.
 
+While a bound root run is running or parked on a human, the bound thread's
+composer lists it as a row of the activity rail's Background tray, counted
+in the tray toggle; a parked run turns the toggle's count amber and names
+its reason. The row opens the run's detail in the Workflows pane beside the
+thread, outside the attention sweep. Child runs and runs at rest otherwise
+(done, failed, cancelled, resolved) are not listed.
+
 **A wake says something new or it does not go out (D55).** Wakes are
 deduplicated by **content signature** (run, resting state, typed reason,
 phase and attempt, question text, engine cause, and the same again for a

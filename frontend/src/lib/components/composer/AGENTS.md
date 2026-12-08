@@ -60,8 +60,11 @@ only the model label may ellipsize, and only at the tight rung below minimal.
 Remote jobs use the shared background tray and retain their owning computer.
 Closing or navigating the composer must not redirect a completion to the newly
 focused pane. The thread's loops, watches and reminders are tray rows too
-(`activityRailWakes.svelte.ts`, `WakeTrayRow.svelte`), counted in the toggle
-with the other background work.
+(`activityRailWakes.svelte.ts`, `WakeTrayRow.svelte`), as are the workflow
+runs it started bound to itself (`activityRailWorkflows.svelte.ts`,
+`WorkflowRunTrayRow.svelte`), all counted in the toggle with the other
+background work through the host's single `tray` summary. A run row opens
+the Workflows pane beside the thread, outside the sweep.
 
 The threads a thread is waiting on, and the agent messages queued for it,
 are the rail's Agents segment (`activityRailAgents.svelte.ts`,

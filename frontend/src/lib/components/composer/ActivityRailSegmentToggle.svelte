@@ -1,6 +1,8 @@
 <script lang="ts">
   // An activity rail segment's toggle: icon, name, count and a pulse while
-  // a row runs. A count of nothing open is left out: the Agents segment
+  // a row runs. While a row needs a human (`attention`) the count and the
+  // dot turn amber; the count stays on every density rung, so the tint
+  // shows where the pulse is hidden. A count of nothing open is left out: the Agents segment
   // shows with none open while it has Past rows or a failed read. The Background segment uses it in the composer's rail and
   // an agent pane's rail, the Agents segment in the composer's; each host
   // owns the open state and the body.
@@ -15,6 +17,7 @@
     segment,
     count,
     running,
+    attention = false,
     open,
     onToggle,
     controls,
@@ -27,6 +30,8 @@
     segment: string;
     count: number;
     running: boolean;
+    /** A row is parked on a human. */
+    attention?: boolean;
     open: boolean;
     onToggle: () => void;
     /** Id of the body the toggle opens. */
@@ -41,9 +46,10 @@
   onclick={onToggle}
   aria-controls={controls}
   aria-expanded={open}
-  aria-label={count > 0 ? `${name} ${count}` : name}
+  aria-label={`${count > 0 ? `${name} ${count}` : name}${attention ? ', needs attention' : ''}`}
   title={name}
   data-testid="{testIdPrefix}-{segment}-toggle"
+  data-attention={attention || undefined}
 >
   <Icon
     {icon}
@@ -54,13 +60,13 @@
   <span data-activity-rail-name>{name}</span>
   {#if count > 0}
     <span
-      class="rounded-[var(--radius-field)] bg-accent/15 px-1 text-[0.625rem] font-medium text-accent"
+      class="rounded-[var(--radius-field)] px-1 text-[0.625rem] font-medium {attention ? 'bg-warning/15 text-warning' : 'bg-accent/15 text-accent'}"
       data-testid="{testIdPrefix}-{segment}-count"
     >{count}</span>
   {/if}
-  {#if running}
+  {#if running || attention}
     <span
-      class="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+      class="h-1.5 w-1.5 rounded-full {attention ? 'bg-warning' : 'bg-accent'} animate-pulse"
       aria-hidden="true"
       data-activity-rail-pulse
       data-testid="{testIdPrefix}-{segment}-pulse"

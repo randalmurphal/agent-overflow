@@ -10,6 +10,7 @@ import {
   getWorkflowArmedAction,
   getWorkflowsOverlayRunId,
   getWorkflowsOverlayTop,
+  isWorkflowSweepActive,
   pushWorkflowRunDetail,
   setWorkflowArmedAction,
 } from './workflowsOverlay.svelte';
@@ -127,6 +128,17 @@ describe('resolveWorkflowRun', () => {
     await resolveWorkflowRun(parked[0], { kind: 'approve' }, 0, bindings());
     await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS * 4);
     expect(getWorkflowsOverlayRunId()).toBe('run-1');
+  });
+
+  // A run opened outside the sweep (the composer's tray) while an advance
+  // is pending stays on screen.
+  it('drops a pending advance once the person leaves the sweep', async () => {
+    pushWorkflowRunDetail('run-1', { sweep: true, sweepIndex: 0 });
+    await resolveWorkflowRun(parked[0], { kind: 'approve' }, 0, bindings());
+    pushWorkflowRunDetail('run-9', { sweep: false, sweepIndex: -1 });
+    await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS * 4);
+    expect(getWorkflowsOverlayRunId()).toBe('run-9');
+    expect(isWorkflowSweepActive()).toBe(false);
   });
 
   it('drops a pending advance when the pane session ends', async () => {

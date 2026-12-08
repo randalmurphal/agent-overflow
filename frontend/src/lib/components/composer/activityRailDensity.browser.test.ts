@@ -10,6 +10,8 @@ import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { updateFrontendPreferences } from '../../stores/frontendPreferences.svelte';
 import { BUILTIN_SPRITES } from '../../workingIndicator/catalog';
 import { raf } from '../../../test/helpers/browserFrames';
+import { hydrateWorkflowAttention } from '../../stores/workflowRuns.svelte';
+import type { WorkItem } from '../../types/workflow';
 
 afterEach(() => {
   setCompactLayoutForTest(false);
@@ -30,6 +32,13 @@ it('protects both controls and holds the row height across sprites, widths and l
   setBindingMock('GetUsageStats', async () => [new UsageBucket({
     bucket: '', outputTokens: 30800, costUsd: 5.49, turnCount: 1, unpricedRows: 0,
   })]);
+  // Bound workflow runs share the Background toggle, one parked on a gate
+  // so the count carries the attention tint.
+  setBindingMock('WorkflowListUnresolvedItems', async () => [
+    { id: 'wf-running', projectId: 'p', workflowId: 'migrate', state: 'running', createdAt: 1, originThreadId: pane.threadId! },
+    { id: 'wf-parked', projectId: 'p', workflowId: 'migrate', state: 'needs-human', reason: 'gate', createdAt: 1, originThreadId: pane.threadId! },
+  ] as WorkItem[]);
+  await hydrateWorkflowAttention();
   pane.setLiveTodo(Array.from({ length: 6 }, (_, i) => ({ step: `Research source ${i}`, status: i < 2 ? 'completed' : 'inProgress' })));
   pane.setActiveTurn({ turnId: 'rail-layout-turn', turnIndex: 0, startedAt: Date.now() - 453000 });
   const target = document.createElement('div');
@@ -47,6 +56,8 @@ it('protects both controls and holds the row height across sprites, widths and l
     expect(todos.querySelector('.lucide-list-todo')).not.toBeNull();
     expect(background.querySelector('.lucide-send-to-back')).not.toBeNull();
     expect(agents.querySelector('.lucide-users-round')).not.toBeNull();
+    expect(view.getByTestId('activity-rail-background-count').textContent?.trim()).toBe('6');
+    expect(background).toHaveAttribute('data-attention', 'true');
     for (const compact of [false, true, false]) {
       setCompactLayoutForTest(compact);
       updateFrontendPreferences({ spinnerAnimationsEnabled: false });
@@ -88,12 +99,22 @@ it('protects both controls and holds the row height across sprites, widths and l
     expect(todos).toHaveAttribute('aria-expanded', 'true');
     await fireEvent.click(background);
     expect(background).toHaveAttribute('aria-expanded', 'true');
+    expect(view.getAllByTestId('workflow-run-tray-row').map((row) => row.dataset.itemId)).toEqual(['wf-parked', 'wf-running']);
     await fireEvent.click(agents);
     expect(agents).toHaveAttribute('aria-expanded', 'true');
     setCompactLayoutForTest(true);
     usage = await view.findByTestId('usage-chip-trigger');
     await fireEvent.click(usage);
     expect(await screen.findByTestId('usage-chip-cost')).toMatchTextContent('$5.49');
+    // A tray row keeps its state word and truncates its title at the phone floor.
+    target.style.width = '272px';
+    await raf();
+    for (const trayRow of view.getAllByTestId('workflow-run-tray-row')) {
+      expect(trayRow.scrollWidth).toBeLessThanOrEqual(trayRow.clientWidth + 1);
+      const state = trayRow.querySelector<HTMLElement>('[data-testid="workflow-run-tray-row-state"]')!;
+      expect(state.scrollWidth).toBeLessThanOrEqual(state.clientWidth + 1);
+      expect(trayRow.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    }
   } finally {
     view.unmount();
     target.remove();

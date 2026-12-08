@@ -11,8 +11,9 @@
   // however many there are, and renders the result it returns for each:
   // a failed stop on its row, a task that had already ended in a notice.
   // Remote jobs are cancelled through their own computers, a few at a time.
-  // The composer's tray also lists the thread's loops, watches and
-  // reminders after the tasks (WakeTrayRow); Stop All leaves them alone.
+  // The composer's tray also lists the workflow runs the thread started
+  // bound to itself (WorkflowRunTrayRow) and the thread's loops, watches
+  // and reminders (WakeTrayRow) after the tasks; Stop All leaves them alone.
 
   import { untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -47,12 +48,16 @@
   import BackgroundTaskTrayRow from './BackgroundTaskTrayRow.svelte';
   import WakeTrayRow from './WakeTrayRow.svelte';
   import type { WakeController } from './activityRailWakes.svelte';
+  import WorkflowRunTrayRow from './WorkflowRunTrayRow.svelte';
+  import type { WorkflowController } from './activityRailWorkflows.svelte';
 
   interface Props {
     tasks: TrayTask[];
     provider: ProviderID | null;
     threadId: string | null;
     runningCount: number;
+    /** Rows parked on a human; named beside the running count. */
+    attentionCount?: number;
     /** Source pane: the agent rows' digests read from it and the open
      * button opens its agent companion. Absent on surfaces with no pane. */
     pane?: ThreadPane;
@@ -63,6 +68,8 @@
     idPrefix?: string;
     /** The thread's loops, watches and reminders; the composer's tray only. */
     wakes?: WakeController;
+    /** The thread's bound workflow runs; the composer's tray only. */
+    workflows?: WorkflowController;
     /** The rail's clock, for the schedule rows' next fire. */
     now?: number;
   }
@@ -72,10 +79,12 @@
     provider,
     threadId,
     runningCount,
+    attentionCount = 0,
     pane,
     onOpenAgent,
     idPrefix = 'activity-rail',
     wakes,
+    workflows,
     now = Date.now(),
   }: Props = $props();
 
@@ -113,6 +122,12 @@
     untrack(() => {
       for (const id of expandedWakes) if (!live.has(id)) expandedWakes.delete(id);
     });
+  });
+  let statusLabel = $derived.by(() => {
+    const parts: string[] = [];
+    if (runningCount > 0) parts.push(`${runningCount} running`);
+    if (attentionCount > 0) parts.push(`${attentionCount} needs attention`);
+    return parts.length > 0 ? parts.join(' · ') : 'idle';
   });
   let backgroundStop = $derived<ProviderBackgroundStop>(
     provider ? getProviderDefinition(provider).backgroundStop : 'none',
@@ -294,7 +309,7 @@
 >
   <div class="mb-1.5 flex items-center gap-2 font-mono text-[0.65625rem] text-fg-hint/70">
     <span data-testid="{idPrefix}-background-running-label">
-      {runningCount > 0 ? `${runningCount} running` : 'idle'}
+      {statusLabel}
     </span>
     {#if canStopAll}
       <button
@@ -339,6 +354,13 @@
         {/if}
       </li>
     {/each}
+    {#if workflows}
+      {#each workflows.rows as run (run.id)}
+        <li>
+          <WorkflowRunTrayRow {run} {now} />
+        </li>
+      {/each}
+    {/if}
     {#if wakes && threadId}
       {#each wakes.rows as wake (wake.kind + ':' + wake.id)}
         <li>

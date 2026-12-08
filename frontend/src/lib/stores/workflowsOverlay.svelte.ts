@@ -377,6 +377,17 @@ export function openWorkflowRunInPane(itemId: string, sweepIndex = -1): void {
 }
 
 /**
+ * Open the workflows pane at one run's detail beside the focused pane,
+ * outside the sweep: a surface inside a thread (the composer's tray) keeps
+ * its thread, and resolving the run stays on it.
+ */
+export function openWorkflowRunBeside(itemId: string): void {
+  if (!itemId) return;
+  openWorkflowsPane({ newPane: true });
+  pushWorkflowRunDetail(itemId, { sweep: false, sweepIndex: -1 });
+}
+
+/**
  * Drop restored entries whose target no longer exists (§2.1). Home is always
  * valid, so the stack can never empty. Called once the run cache has hydrated.
  */
