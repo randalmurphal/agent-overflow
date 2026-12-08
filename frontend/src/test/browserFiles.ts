@@ -27,9 +27,8 @@ import { WorkerBody, clearSiteData, restoreVitest, retireFile, trackedWorkerFile
 
 type Attributes = ReadonlyArray<readonly [string, string]>;
 
-// The open file, with what to fail it with before its own errors: what was
-// installed while no file was open, and what the file before it, which
-// never reached its afterAll, did wrong.
+// The open file, with what to fail it with before its own errors: what the
+// file before it, which never reached its afterAll, did wrong.
 type Open = { readonly file: OpenFile; readonly inherited: Error[]; readonly globals: SharedGlobalsSnapshot; readonly head: ReadonlySet<Node> };
 
 const attributesOf = (element: Element): Attributes => element.getAttributeNames().map((name) => [name, element.getAttribute(name) ?? '']);
@@ -48,7 +47,6 @@ class BrowserFiles {
   // Bound: Chromium's timer functions refuse any receiver but the window.
   private readonly realSetTimeout = globalThis.setTimeout.bind(globalThis);
   private current: Open | null = null;
-  private opened = false;
   // What the page started with, before its first file ran.
   private readonly html = attributesOf(document.documentElement);
   private readonly bodyAttributes = attributesOf(document.body);
@@ -71,16 +69,15 @@ class BrowserFiles {
   async open(name: string): Promise<void> {
     const before = this.current?.file.name;
     const unretired = before === undefined ? [] : await this.retire();
-    const { file, leftovers } = this.files.open(name);
-    // Before the page's first file opens, the setup file's imports load the
-    // app's stylesheet and fonts: what that installs is the page's.
-    const inherited = leftovers === null || !this.opened ? [] : [leftovers];
-    this.opened = true;
-    if (unretired.length > 0) {
-      inherited.push(new Error(
-        `${before}, which ran before ${name} in its page, never reached its afterAll (it failed while loading, or none of its tests ran), and retiring it found:\n${unretired.map((error) => error.message).join('\n')}`,
-      ));
-    }
+    // What code installed while no file was open is released at once, and
+    // fails no file: the page tracks no file's promises or imports, so a
+    // retirement cannot wait for work a file left in flight, as the unit
+    // runner waits for its imports, and that work lands at a time no test
+    // controls.
+    const { file } = this.files.open(name);
+    const inherited = unretired.length === 0 ? [] : [new Error(
+      `${before}, which ran before ${name} in its page, never reached its afterAll (it failed while loading, or none of its tests ran), and retiring it found:\n${unretired.map((error) => error.message).join('\n')}`,
+    )];
     this.current = { file, inherited, globals: snapshotSharedGlobals(), head: new Set(document.head.childNodes) };
   }
 
