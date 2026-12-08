@@ -44,7 +44,7 @@ func newNativeEngine(ctx context.Context, configDir string, opts ManagerOptions,
 		ctx: ctx, configDir: configDir, window: opts.NativeWindow, events: events,
 		work: new(workgroup.Group),
 	}
-	e.popups = newHeldPopups(e.work)
+	e.popups = newHeldPopups()
 	return e
 }
 

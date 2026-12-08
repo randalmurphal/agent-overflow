@@ -50,8 +50,8 @@ type popupRelease struct {
 // still runs it, and a later discard waits for the same close.
 var errNativeReleasePending = errors.New("the popup's close is still queued on the UI thread, which runs it")
 
-func newHeldPopups(work *workgroup.Group) *heldPopups {
-	return &heldPopups{work: work, held: make(map[ids.PageHandle]heldPopupView), releasing: make(map[ids.PageHandle]*popupRelease)}
+func newHeldPopups() *heldPopups {
+	return &heldPopups{work: new(workgroup.Group), held: make(map[ids.PageHandle]heldPopupView), releasing: make(map[ids.PageHandle]*popupRelease)}
 }
 
 // hold keeps view under handle.

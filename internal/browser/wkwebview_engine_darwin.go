@@ -52,7 +52,7 @@ func newNativeEngine(ctx context.Context, _ string, opts ManagerOptions, events 
 		slots: make(map[int]bool),
 		work:  new(workgroup.Group),
 	}
-	e.popups = newHeldPopups(e.work)
+	e.popups = newHeldPopups()
 	return e
 }
 

@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 )
 
 // holdDownloadEvents stops the engine's download reports from reaching the
@@ -139,4 +140,30 @@ func TestWebKitDownloadsNameTheirPopup(t *testing.T) {
 // (heldAdoption). Call it before the Manager opens a page.
 func holdPopupAdoption(manager *Manager, hold time.Duration) {
 	manager.engine.(*webkitEngine).events.PopupOpened = heldAdoption(manager, hold)
+}
+
+// After native engine Stop, the engine's CGO callback work group must still
+// accept work: an idle stop followed by a new tab dispatches navigation
+// policy and page-info callbacks through e.work. If stopWork aliased
+// e.work, Go returns false and callbacks are silently dropped.
+func TestNativeEngineWorkGroupSurvivesStop(t *testing.T) {
+	e := &webkitEngine{
+		ctx:  t.Context(),
+		work: new(workgroup.Group),
+	}
+	e.popups = newHeldPopups()
+
+	// Simulate an idle stop.
+	e.popups.stopWork(false, true)
+
+	// e.work must still admit and execute work.
+	done := make(chan struct{})
+	if !e.work.Go(func() { close(done) }) {
+		t.Fatal("e.work.Go returned false after Stop: CGO callbacks would be silently dropped")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the work never ran")
+	}
 }

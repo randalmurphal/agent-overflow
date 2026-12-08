@@ -11,8 +11,6 @@ import (
 	"time"
 	"unsafe"
 
-	"agent-overflow/internal/workgroup"
-
 	"agent-overflow/internal/browser/uicall"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -70,9 +68,7 @@ func TestANativeDiscardAnswersWithinItsDeadlineAndARetryJoinsIt(t *testing.T) {
 		}
 		return closed
 	}
-	work := new(workgroup.Group)
-	t.Cleanup(work.Close)
-	popups := newHeldPopups(work)
+	popups := newHeldPopups()
 	view := heldPopupView{view: unsafe.Pointer(new(byte)), opener: "opener", n: 1}
 	popups.hold("popup", view)
 
@@ -127,9 +123,7 @@ func TestAStopsPopupCloseIsTheOneADiscardJoins(t *testing.T) {
 		thread.Settle(func() { closes.Add(1) })
 		return closed
 	}
-	work := new(workgroup.Group)
-	t.Cleanup(work.Close)
-	popups := newHeldPopups(work)
+	popups := newHeldPopups()
 	popups.hold("discarded", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 	popups.hold("held", heldPopupView{view: unsafe.Pointer(new(byte)), n: 2})
 	early, cancel := context.WithTimeout(t.Context(), time.Millisecond)
@@ -179,9 +173,7 @@ func TestAStopOnTheUIThreadClosesItsPopupsInline(t *testing.T) {
 		closes++
 		return nil
 	}
-	work := new(workgroup.Group)
-	t.Cleanup(work.Close)
-	popups := newHeldPopups(work)
+	popups := newHeldPopups()
 	popups.hold("held", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 	if err := popups.closeAll(t.Context(), release, true); err != nil {
 		t.Fatalf("the stop answered %v", err)
@@ -209,7 +201,7 @@ func TestAStopOnTheUIThreadDoesNotDeadlockWithAQueuedDiscard(t *testing.T) {
 		}
 		return nil
 	}
-	popups := newHeldPopups(new(workgroup.Group))
+	popups := newHeldPopups()
 	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 
 	discardDone := make(chan error, 1)
@@ -260,7 +252,7 @@ func TestADiscardRetryAfterStopObservesPendingReceipt(t *testing.T) {
 		}
 		return nil
 	}
-	popups := newHeldPopups(new(workgroup.Group))
+	popups := newHeldPopups()
 	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 
 	discardDone := make(chan error, 1)
@@ -297,7 +289,7 @@ func TestADiscardRetryAfterStopObservesPendingReceipt(t *testing.T) {
 // An off-thread Stop where closeAll times out uses stopWork(false, false)
 // which Stops without waiting, so it never blocks past its bound.
 func TestAnOffThreadStopThatTimesOutDoesNotBlock(t *testing.T) {
-	popups := newHeldPopups(new(workgroup.Group))
+	popups := newHeldPopups()
 	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 
 	gate := make(chan struct{})
