@@ -33,3 +33,21 @@ describe('find text of a theme-specific image', () => {
     expect(cache(SOURCE).runs).toEqual(light);
   });
 });
+
+describe('createMarkdownFindTextCache.clear', () => {
+  it('evicts all cached entries so the next call re-parses', () => {
+    let calls = 0;
+    const cache = createMarkdownFindTextCache({ embeddedHtml: false });
+    const source = 'hello **world**';
+    const first = cache(source);
+    calls++;
+    expect(first.runs).toEqual(['hello world']);
+    expect(cache(source)).toBe(first);
+    cache.clear();
+    const after = cache(source);
+    calls++;
+    expect(after.runs).toEqual(first.runs);
+    expect(after).not.toBe(first);
+    expect(calls).toBe(2);
+  });
+});

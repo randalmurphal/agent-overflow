@@ -8,6 +8,7 @@
 // another client raise no event; this client sees them on its next read.
 
 import { createDraftSourceCache } from './draftSourceCache.svelte';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 import {
   CreatePRDiffReviewComment,
   DeletePRDiffReviewComment,
@@ -44,6 +45,8 @@ const EMPTY: readonly DiffReviewComment[] = Object.freeze([]);
 const fetchSeqBySource = new Map<string, number>();
 const commentsBySource = createDraftSourceCache(MAX_CACHED_PR_DRAFT_SOURCES, (key) => fetchSeqBySource.delete(key));
 
+registerIdleCacheTrimmer(() => commentsBySource.trim());
+
 /** The computer PR key a target's drafts are held under. */
 export function prDraftsKey(target: PRDraftsTarget): string {
   return composeWorkspaceKey(target.backend, prKey(target.pr));
@@ -75,7 +78,13 @@ export async function refreshPRDiffReviewComments(
   const seq = (fetchSeqBySource.get(key) ?? 0) + 1;
   fetchSeqBySource.set(key, seq);
   const wire = prReferenceWire(target.pr);
-  const comments = normalizeComments(await withBackendTarget(target.backend, () => ListPRDiffReviewComments(wire, scope, sourceKey)));
+  let comments: DiffReviewComment[];
+  try {
+    comments = normalizeComments(await withBackendTarget(target.backend, () => ListPRDiffReviewComments(wire, scope, sourceKey)));
+  } catch (err) {
+    if (fetchSeqBySource.get(key) === seq && !commentsBySource.has(key)) fetchSeqBySource.delete(key);
+    throw err;
+  }
   if (fetchSeqBySource.get(key) !== seq) return commentsBySource.get(key) ?? EMPTY;
   commentsBySource.put(key, comments);
   return comments;

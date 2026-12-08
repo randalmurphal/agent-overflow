@@ -6,6 +6,7 @@ import {
   UpdateDiffReviewComment,
 } from './bindings';
 import { createDraftSourceCache } from './draftSourceCache.svelte';
+import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
 import { threadMachine } from './attachedBackends.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import type {
@@ -34,6 +35,9 @@ const commentsBySource = createDraftSourceCache(MAX_CACHED_DIFF_REVIEW_SOURCES, 
   if (!holdCountByKey.has(key) && !inFlightByKey.has(key)) sourceMetaByKey.delete(key);
 });
 const activeSourceByThread = new SvelteMap<string, SourceDiffReview | null>();
+
+registerIdleCacheTrimmer(() => commentsBySource.trim());
+
 
 function cacheKey(threadId: string, scope: DiffReviewScope, sourceKey: string): string {
   return `${threadId}:${scope}:${sourceKey}`;
