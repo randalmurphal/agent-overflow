@@ -315,7 +315,7 @@ describe('closed pane after the rate-limit popover was re-hovered post session-c
     // sources, so the dep list past `sessionAccount` is new next run) →
     // hover is exactly "a disconnected derived reconnects while dirty with
     // a changed dep list" — the sequence pristine svelte double-registers
-    // (reconnect-dedupe hunk of patches/svelte@5.57.0.patch; focused
+    // (the former reconnect-dedupe Svelte patch hunk, upstream by 5.60.2; focused
     // regression in svelte-patch-reconnect-dedupe.test.ts). The leftover
     // registration pinned `selectedAccount` in the global accounts signal
     // and, through the derived's closure context, the closed pane's whole

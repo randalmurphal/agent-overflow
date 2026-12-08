@@ -1,7 +1,7 @@
 // Regression suite for the "root-detach-unlink" hunk of
-// frontend/patches/svelte@5.57.0.patch.
+// the Svelte pnpm patch (frontend/patches/README.md).
 //
-// Pristine svelte 5.57.0: `mount()` inside an effect parents the new root
+// Pristine svelte: `mount()` inside an effect parents the new root
 // to that effect. When the effect runs again, `destroy_effect_children`
 // detaches each root child (`parent = null`) but leaves its `prev`/`next`
 // links. A batch that schedules both detached roots traverses the first,

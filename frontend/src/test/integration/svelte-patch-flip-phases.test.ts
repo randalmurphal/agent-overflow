@@ -1,20 +1,23 @@
 // Regression test for the "flip-phases" hunk of
-// frontend/patches/svelte@5.57.0.patch.
+// the Svelte pnpm patch (frontend/patches/README.md).
 //
 // Pristine svelte applies FLIP animations after a keyed-each reorder by
 // calling `apply()` per animated item: abort the in-flight animation
-// (style write), getBoundingClientRect (forced read), create the new
-// animation (style write). Looping that over N items interleaves reads
-// with the previous items' writes, forcing up to N style/layout recalc
-// passes in one microtask — the dominant slice of sidebar-reorder burst
-// frames on a 6ms frame budget.
+// (style write), then getBoundingClientRect (forced read). Looping that
+// over N items interleaves reads with the previous items' aborts, forcing
+// up to N style recalc passes in one microtask. Exiting rows have the
+// same shape in `set_transform()`: read the post-absolute rect, write the
+// transform, per row. Upstream (5.60.2) defers animation creation to a
+// later microtask and phases the exit size capture and position writes,
+// but not these two loops.
 //
-// The patch splits the manager into abort() / measure_to() / apply() and
-// the each-block microtask into three phased loops (all aborts, then all
-// reads, then all creates). Per-item ordering (abort_i before read_i
-// before create_i) is preserved and sibling transforms never affect each
-// other's rects, so the animations are identical; the whole set now pays
-// one forced pass. Drop the hunk if upstream batches these phases.
+// The patch splits the manager's `apply()` into abort() / measure_to() /
+// apply() and runs them as phased loops across every animated block in
+// the flush, and splits the exit read into `measure_fixed()` ahead of all
+// `set_transform()` writes. Per-item ordering is preserved and sibling
+// transforms never affect each other's rects, so the animations are
+// identical; the whole set pays one forced pass. Drop the hunk if
+// upstream batches these phases.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { get, set, state } from 'svelte/internal/client';
@@ -127,6 +130,9 @@ describe('svelte patch: phased FLIP application on keyed-each reorder', () => {
     expect(cancels).toHaveLength(4);
     expect(reads).toHaveLength(8);
     expect(creates).toHaveLength(4);
+    // Every abort lands before the first destination read (the last four
+    // reads; the first four are the pre-reorder measures).
+    expect(Math.max(...cancels)).toBeLessThan(Math.min(...reads.slice(4)));
     expect(Math.min(...creates)).toBeGreaterThan(Math.max(...reads, ...cancels));
 
     await Promise.resolve(unmount(app)).catch(() => {});

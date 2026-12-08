@@ -1,5 +1,5 @@
 // Regression test for the "ownerless-roots" hunk of
-// frontend/patches/svelte@5.57.0.patch.
+// the Svelte pnpm patch (frontend/patches/README.md).
 //
 // Pristine svelte stamps every effect — including $effect.root — with the
 // component context and parent effect that happen to be live at creation

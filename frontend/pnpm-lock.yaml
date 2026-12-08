@@ -186,7 +186,7 @@ overrides:
 
 patchedDependencies:
   '@lucide/svelte@1.28.0': c8fd03d5c2f518e82a86b3f90d235bd49380138e87bc2e60b3a7fa2600cdbd61
-  svelte@5.57.0: 2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6
+  svelte@5.60.2: 3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a
   tailwindcss@4.3.3: 1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff
 
 importers:
@@ -213,10 +213,10 @@ importers:
         version: 5.3.0
       '@lucide/svelte':
         specifier: 1.28.0
-        version: 1.28.0(patch_hash=c8fd03d5c2f518e82a86b3f90d235bd49380138e87bc2e60b3a7fa2600cdbd61)(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))
+        version: 1.28.0(patch_hash=c8fd03d5c2f518e82a86b3f90d235bd49380138e87bc2e60b3a7fa2600cdbd61)(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.1
-        version: 7.3.1(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
+        version: 7.3.1(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
@@ -251,8 +251,8 @@ importers:
         specifier: 12.1.0
         version: 12.1.0
       svelte:
-        specifier: 5.57.0
-        version: 5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6)
+        specifier: 5.60.2
+        version: 5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a)
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3(patch_hash=1c7977efbc6e91a0bc29a8d1aa0e9cc23f085596f5533f3af1a2768f6d8ef1ff)
@@ -274,7 +274,7 @@ importers:
         version: 7.0.1(@testing-library/dom@10.4.2)(vitest@5.0.5)
       '@testing-library/svelte':
         specifier: 5.4.2
-        version: 5.4.2(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)
+        version: 5.4.2(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)
       '@types/node':
         specifier: 24.19.1
         version: 24.19.1
@@ -301,7 +301,7 @@ importers:
         version: 1.64.0
       svelte-check:
         specifier: 4.7.6
-        version: 4.7.6(picomatch@4.0.7)(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))(typescript@6.0.3)
+        version: 4.7.6(picomatch@4.0.7)(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))(typescript@6.0.3)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -903,8 +903,8 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@sveltejs/acorn-typescript@1.0.10':
-    resolution: {integrity: sha512-4WfKk68eTih+MiJD4fSbxN7E8kVBmTMPWHUPYjvl2N0rMs53YLTT8/YjKU5Dtnz5LqDjl7LEw4U7lXR2W3J5WA==}
+  '@sveltejs/acorn-typescript@1.0.13':
+    resolution: {integrity: sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ==}
     peerDependencies:
       acorn: ^8.9.0
 
@@ -1154,6 +1154,9 @@ packages:
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
+  '@types/estree@1.0.11':
+    resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
+
   '@types/estree@1.0.8':
     resolution: {integrity: sha512-dWHzHa2WqEXI/O1E9OjrocMTKJl2mSrEolh1Iomrv6U+JuNwaHXsXx9bLu5gG7BUWFIN0skIQJQ/L1rIex4X6w==}
 
@@ -1231,6 +1234,11 @@ packages:
 
   acorn@8.16.0:
     resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
+
+  acorn@8.19.0:
+    resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
 
@@ -1478,8 +1486,9 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  devalue@5.9.4:
-    resolution: {integrity: sha512-sPAT4pztbu6586/hrhOnMKS17IJrvg12mXiSPSS3W5qDeN2RGgvZ0diZCm31dBbnevfVmujNO3IM2wrS4Y2Rhg==}
+  devalue@6.0.4:
+    resolution: {integrity: sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==}
+    engines: {node: '>=18'}
 
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
@@ -1510,8 +1519,8 @@ packages:
   esm-env@1.2.2:
     resolution: {integrity: sha512-Epxrv+Nr/CaL4ZcFGPJIYLWFom+YeV1DqMLHJoEd9SYRxNbaFruBwfEX/kkHUJf55j2+TUbmDcmuilbP1TmXHA==}
 
-  esrap@2.3.1:
-    resolution: {integrity: sha512-MXjVkrBAjuwIZ8xq9+a1MOOnLIwANZOx/4gtdWHfSJtXOrUh2QQK2I5mMC3urLli559jTlq2j+kSqht80uRgog==}
+  esrap@2.4.2:
+    resolution: {integrity: sha512-WpVZsWnSheHBy+fGrO/0duwnbe6ODZH1QyBbjupreSCJGojaBWRncrq+HVeIJ8eHQjEwSJg9hC4yPJyNVOrpqg==}
     peerDependencies:
       '@typescript-eslint/types': ^8.2.0
     peerDependenciesMeta:
@@ -1966,8 +1975,8 @@ packages:
       svelte: ^4.0.0 || ^5.0.0-next.0
       typescript: ^5.0.0 || ^6.0.0
 
-  svelte@5.57.0:
-    resolution: {integrity: sha512-NdbDn7fl4be1ViUG0oq/lvG6OZy3oENolV2ONjiqqsfVoeAfzaQAKUcEX3MrQod/Bebv1PgwET9rfXhgn9s4Kg==}
+  svelte@5.60.2:
+    resolution: {integrity: sha512-AlsscDbX17QNh1MV4ZO/7a8XpjDrWTDX8Wv3QjHzFATvC7NL+z/PRvu0poBAkVZe8dvpvieGBqcJio7aopkh0A==}
     engines: {node: '>=18'}
 
   tailwindcss@4.3.3:
@@ -2280,9 +2289,9 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lucide/svelte@1.28.0(patch_hash=c8fd03d5c2f518e82a86b3f90d235bd49380138e87bc2e60b3a7fa2600cdbd61)(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))':
+  '@lucide/svelte@1.28.0(patch_hash=c8fd03d5c2f518e82a86b3f90d235bd49380138e87bc2e60b3a7fa2600cdbd61)(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))':
     dependencies:
-      svelte: 5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6)
+      svelte: 5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a)
 
   '@mermaid-js/parser@2.0.1':
     dependencies:
@@ -2535,18 +2544,18 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@sveltejs/acorn-typescript@1.0.10(acorn@8.16.0)':
+  '@sveltejs/acorn-typescript@1.0.13(acorn@8.19.0)':
     dependencies:
-      acorn: 8.16.0
+      acorn: 8.19.0
 
   '@sveltejs/load-config@0.2.3': {}
 
-  '@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))':
+  '@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       deepmerge: 4.3.1
       magic-string: 1.4.2
       obug: 2.2.1
-      svelte: 5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6)
+      svelte: 5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a)
       vite: 8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1)
       vitefu: 1.1.3(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
 
@@ -2641,15 +2650,15 @@ snapshots:
     optionalDependencies:
       vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4)(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
 
-  '@testing-library/svelte-core@1.1.3(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))':
+  '@testing-library/svelte-core@1.1.3(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))':
     dependencies:
-      svelte: 5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6)
+      svelte: 5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a)
 
-  '@testing-library/svelte@5.4.2(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)':
+  '@testing-library/svelte@5.4.2(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
       '@testing-library/dom': 10.4.2
-      '@testing-library/svelte-core': 1.1.3(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))
-      svelte: 5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6)
+      '@testing-library/svelte-core': 1.1.3(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))
+      svelte: 5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a)
     optionalDependencies:
       vite: 8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1)
       vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(happy-dom@21.0.4)(vite@8.3.7(@types/node@24.19.1)(jiti@2.7.0)(yaml@2.9.1))
@@ -2787,6 +2796,8 @@ snapshots:
 
   '@types/deep-eql@4.0.2': {}
 
+  '@types/estree@1.0.11': {}
+
   '@types/estree@1.0.8': {}
 
   '@types/geojson@7946.0.16': {}
@@ -2884,6 +2895,8 @@ snapshots:
   '@xterm/xterm@6.0.0': {}
 
   acorn@8.16.0: {}
+
+  acorn@8.19.0: {}
 
   ansi-regex@5.0.1: {}
 
@@ -3135,7 +3148,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  devalue@5.9.4: {}
+  devalue@6.0.4: {}
 
   dom-accessibility-api@0.5.16: {}
 
@@ -3160,7 +3173,7 @@ snapshots:
 
   esm-env@1.2.2: {}
 
-  esrap@2.3.1:
+  esrap@2.4.2:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
@@ -3229,7 +3242,7 @@ snapshots:
 
   is-reference@3.0.3:
     dependencies:
-      '@types/estree': 1.0.8
+      '@types/estree': 1.0.11
 
   jiti@2.7.0: {}
 
@@ -3607,7 +3620,7 @@ snapshots:
 
   stylis@4.4.0: {}
 
-  svelte-check@4.7.6(picomatch@4.0.7)(svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6))(typescript@6.0.3):
+  svelte-check@4.7.6(picomatch@4.0.7)(svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a))(typescript@6.0.3):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@sveltejs/load-config': 0.2.3
@@ -3615,24 +3628,24 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picocolors: 1.1.1
       sade: 1.8.1
-      svelte: 5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6)
+      svelte: 5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a)
       typescript: 6.0.3
     transitivePeerDependencies:
       - picomatch
 
-  svelte@5.57.0(patch_hash=2e0ad044fb583e1590a7d44bfc9f2ec4c395665b656645a78aa86f642f1a04e6):
+  svelte@5.60.2(patch_hash=3b96e6ef3230fa3ce56dd1e975e52ef9f351e0cffb17b31a0c3cc32771ab308a):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0
-      '@sveltejs/acorn-typescript': 1.0.10(acorn@8.16.0)
-      '@types/estree': 1.0.8
-      acorn: 8.16.0
+      '@sveltejs/acorn-typescript': 1.0.13(acorn@8.19.0)
+      '@types/estree': 1.0.11
+      acorn: 8.19.0
       aria-query: 5.3.1
       axobject-query: 4.1.0
       clsx: 2.1.1
-      devalue: 5.9.4
+      devalue: 6.0.4
       esm-env: 1.2.2
-      esrap: 2.3.1
+      esrap: 2.4.2
       is-reference: 3.0.3
       locate-character: 3.0.0
       magic-string: 0.30.21

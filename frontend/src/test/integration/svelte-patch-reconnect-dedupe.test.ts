@@ -1,7 +1,10 @@
-// Regression suite for the "reconnect-dedupe" hunk of
-// frontend/patches/svelte@5.57.0.patch.
+// Regression suite for the reconnect double-registration leak. This was the
+// "reconnect-dedupe" hunk of the Svelte pnpm patch; the hunk was DROPPED on
+// the 5.60.2 re-roll because upstream `reconnect()` now registers through
+// `add_reaction`, which skips a reaction the dep already holds. The suite
+// stays as a tripwire.
 //
-// Pristine svelte (5.56.8 and main as of 2026-08-23): `get()` on a derived
+// Pristine svelte (5.56.8 through 5.57.0): `get()` on a derived
 // that was DISCONNECTED (lost its last reaction earlier), has run before,
 // and is dirty does two registrations in one call. `update_derived` runs
 // with CONNECTED pre-set, so `update_reaction` pushes the derived into the
@@ -19,8 +22,6 @@
 // The leftover duplicate pinned `selectedAccount` in the global `accounts`
 // signal's reactions after the pane closed, retaining the pane's whole
 // detached DOM (3.4k nodes) through the derived's closure context.
-//
-// Drop the hunk when this suite passes on an unpatched release.
 import { describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import * as internal from 'svelte/internal/client';
