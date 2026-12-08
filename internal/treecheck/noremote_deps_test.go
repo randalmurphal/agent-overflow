@@ -87,3 +87,32 @@ func TestNoremoteBuildsLinkNoRemoteAccessDependencies(t *testing.T) {
 		})
 	}
 }
+
+// The store links neither settings nor buildvariant: buildvariant's files
+// differ under -tags noremote, so linking either would put the store and
+// every package that links it in `make go-test-noremote`. Settings never
+// links the store: pre-database boot readers and the Windows launcher read
+// settings without SQLite. Constants the two share live in leaf packages
+// such as internal/runwindow.
+func TestStoreAndSettingsDoNotLinkEachOther(t *testing.T) {
+	reporoot.ObserveGoSources(t)
+	checks := []struct {
+		pkg       string
+		forbidden []string
+	}{
+		{"./internal/store", []string{"agent-overflow/internal/settings", "agent-overflow/internal/buildvariant"}},
+		{"./internal/settings", []string{"agent-overflow/internal/store"}},
+	}
+	for _, check := range checks {
+		t.Run(check.pkg, func(t *testing.T) {
+			t.Parallel()
+			for _, dep := range goListDeps(t, "linux", "", check.pkg) {
+				for _, forbidden := range check.forbidden {
+					if dep == forbidden || strings.HasPrefix(dep, forbidden+"/") {
+						t.Errorf("%s links %s", check.pkg, dep)
+					}
+				}
+			}
+		})
+	}
+}

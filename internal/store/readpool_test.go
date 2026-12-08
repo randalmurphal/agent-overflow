@@ -15,7 +15,7 @@ import (
 // single-pool routing for its duration.
 
 func TestReadPoolEnabledForFileBackedStore(t *testing.T) {
-	s := newTestStore(t)
+	s := openTestStore(t, newTestStorePath(t))
 	if s.read == nil {
 		t.Fatal("file-backed WAL store must open a read pool")
 	}
@@ -55,7 +55,7 @@ func TestReadPoolDisabledForMemoryStore(t *testing.T) {
 }
 
 func TestReadPoolRefusesWrites(t *testing.T) {
-	s := newTestStore(t)
+	s := openTestStore(t, newTestStorePath(t))
 	if _, err := s.read.Exec(
 		"INSERT INTO ui_state (scope, key, value, updated_at) VALUES ('x', 'y', 'z', 0)",
 	); err == nil {
@@ -64,7 +64,7 @@ func TestReadPoolRefusesWrites(t *testing.T) {
 }
 
 func TestReadsDoNotBlockBehindOpenWriteTransaction(t *testing.T) {
-	s := newTestStore(t)
+	s := openTestStore(t, newTestStorePath(t))
 	if err := s.SetUIState("client:test", map[string]string{"k": "before"}); err != nil {
 		t.Fatalf("seed write: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestReadsDoNotBlockBehindOpenWriteTransaction(t *testing.T) {
 }
 
 func TestQuiesceReadsRestoresRouting(t *testing.T) {
-	s := newTestStore(t)
+	s := openTestStore(t, newTestStorePath(t))
 	ran := false
 	err := s.quiesceReads(func() error {
 		ran = true
@@ -133,7 +133,7 @@ func TestQuiesceReadsRestoresRouting(t *testing.T) {
 // NOT quiesce reads: it is a series of ordinary short write
 // transactions, so the read pool keeps serving throughout.
 func TestReclaimRunsWithReadPoolOpen(t *testing.T) {
-	s := newTestStore(t)
+	s := openTestStore(t, newTestStorePath(t))
 	done := make(chan error, 1)
 	stop := make(chan struct{})
 	go func() {

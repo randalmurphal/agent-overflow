@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/runwindow"
 )
 
 var (
@@ -635,15 +636,11 @@ const (
 	MaxFontSize = 20
 )
 
-// Bounds for ActivityRunWindowRows. The floor keeps the tail window large
-// enough to overfill a run's height cap -- below it the clip would show
-// blank space under the last mounted row. The ceiling is a DOM-cost guard:
-// the whole point of the window is that a run's mounted rows stay O(K)
-// regardless of how long the run is.
+// Bounds for ActivityRunWindowRows (internal/runwindow).
 const (
-	MinActivityRunWindowRows     = 10
-	MaxActivityRunWindowRows     = 200
-	DefaultActivityRunWindowRows = 30
+	MinActivityRunWindowRows     = runwindow.Min
+	MaxActivityRunWindowRows     = runwindow.Max
+	DefaultActivityRunWindowRows = runwindow.Default
 )
 
 func validateActivityRunWindowRows(value int) error {

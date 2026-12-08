@@ -147,8 +147,9 @@ type Options struct {
 	// checkpointInterval overrides the checkpointer's interval in tests.
 	// Zero means the checkpointInterval constant.
 	checkpointInterval time.Duration
-	// scratch opens the writer with scratchWriterConnPragmas, for a
-	// database the caller deletes after use (NewScratchFromTemplate).
+	// scratch is for a database the caller deletes after use
+	// (NewScratchFromTemplate): both pools open with synchronous=OFF
+	// (scratchWriterConnPragmas, scratchReaderConnPragmas).
 	scratch bool
 }
 
@@ -174,9 +175,9 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	commits := newCommitSignal()
 	writes := new(atomic.Uint64)
 	committed := new(atomic.Uint64)
-	pragmas := writerConnPragmas
+	pragmas, readerPragmas := writerConnPragmas, readerConnPragmas
 	if opts.scratch {
-		pragmas = scratchWriterConnPragmas
+		pragmas, readerPragmas = scratchWriterConnPragmas, scratchReaderConnPragmas
 	}
 	db, err := openPool(writerDSN(dbPath, pragmas), gate, commits, writes, committed)
 	if err != nil {
@@ -228,7 +229,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	bootCheckpoint, bootErr := s.TruncateCheckpoint()
 	s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
 
-	if read, err := openReadPool(db, dbPath, gate); err != nil {
+	if read, err := openReadPool(db, dbPath, gate, readerPragmas); err != nil {
 		return failed(err)
 	} else {
 		s.read = read
@@ -253,7 +254,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 // database is in-memory or WAL didn't take. Never returns a non-nil
 // pool that hasn't served a probe query: a read pool that cannot read
 // is a config error worth failing startup over.
-func openReadPool(db *sql.DB, dbPath string, gate *connGate) (*sql.DB, error) {
+func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragma) (*sql.DB, error) {
 	if dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
 		return nil, nil
 	}
@@ -270,7 +271,7 @@ func openReadPool(db *sql.DB, dbPath string, gate *connGate) (*sql.DB, error) {
 	// _pragma values apply per connection (verified against
 	// modernc.org/sqlite v1.56.0). journal_mode is a property of the
 	// database file, so read connections inherit WAL.
-	read, err := openPool(poolDSN(dbPath, readerConnPragmas), gate, nil, nil, nil)
+	read, err := openPool(poolDSN(dbPath, pragmas), gate, nil, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: open read pool: %w", err)
 	}
@@ -280,7 +281,7 @@ func openReadPool(db *sql.DB, dbPath string, gate *connGate) (*sql.DB, error) {
 	if err := read.QueryRow("SELECT 1").Scan(&probe); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: read pool probe: %w", err), closeFailedReadPool(read))
 	}
-	if err := verifyConnPragmas(read, readerConnPragmas); err != nil {
+	if err := verifyConnPragmas(read, pragmas); err != nil {
 		return nil, errors.Join(err, closeFailedReadPool(read))
 	}
 	return read, nil

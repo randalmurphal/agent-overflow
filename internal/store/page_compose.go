@@ -1,25 +1,25 @@
 package store
 
-import "agent-overflow/internal/settings"
+import "agent-overflow/internal/runwindow"
 
 // Page assembly (docs/architecture/timeline-window-pages.md §2.1 steps
 // 4-5): the units a pager walked become the rows it ships, the stubs that
 // account for everything it did not, and the range those units span.
 
 // clampActivityRunWindowRows bounds how many members of one run a page
-// ships. The bounds are the settings bounds because the number IS the
-// per-client `activityRunWindowRows` setting riding the request; clamping
-// again here means a caller that forgot cannot make the store read an
-// unbounded window per run.
+// ships. The bounds are the setting's bounds (internal/runwindow) because
+// the number IS the per-client `activityRunWindowRows` setting riding the
+// request; clamping again here means a caller that forgot cannot make the
+// store read an unbounded window per run.
 func clampActivityRunWindowRows(rows int) int {
 	if rows == 0 {
-		return settings.DefaultActivityRunWindowRows
+		return runwindow.Default
 	}
-	if rows < settings.MinActivityRunWindowRows {
-		return settings.MinActivityRunWindowRows
+	if rows < runwindow.Min {
+		return runwindow.Min
 	}
-	if rows > settings.MaxActivityRunWindowRows {
-		return settings.MaxActivityRunWindowRows
+	if rows > runwindow.Max {
+		return runwindow.Max
 	}
 	return rows
 }

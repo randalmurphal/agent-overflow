@@ -264,17 +264,15 @@ func summarizeEvents(events []capturedEvent) string {
 // everything into the returned *capturedEventBus.
 func setupE2EApp(t *testing.T) (*App, *capturedEventBus) {
 	t.Helper()
-	return setupE2EAppOn(t, storetest.ClonePath(t), t.TempDir())
+	return setupE2EAppWithStore(t, storetest.Clone(t), t.TempDir())
 }
 
-// setupE2EAppOn builds the same fixture on a named database file and
-// settings directory, so a test can boot a second App over the durable
-// state the first one left and prove what survives a restart.
+// setupE2EAppOn builds the same fixture on a named database file, opened
+// durably with store.New, and settings directory, so a test can boot a
+// second App over the durable state the first one left and prove what
+// survives a restart.
 func setupE2EAppOn(t *testing.T, dbPath, settingsDir string) (*App, *capturedEventBus) {
 	t.Helper()
-
-	bus := newCapturedEventBus()
-
 	st, err := store.New(dbPath)
 	if err != nil {
 		t.Fatalf("store.New(%s) error = %v", dbPath, err)
@@ -284,6 +282,15 @@ func setupE2EAppOn(t *testing.T, dbPath, settingsDir string) (*App, *capturedEve
 			t.Errorf("close store: %v", err)
 		}
 	})
+	return setupE2EAppWithStore(t, st, settingsDir)
+}
+
+// setupE2EAppWithStore builds setupE2EApp's fixture over st, whose close
+// the caller registered before this call, so the App's teardown runs
+// first.
+func setupE2EAppWithStore(t *testing.T, st *store.Store, settingsDir string) (*App, *capturedEventBus) {
+	t.Helper()
+	bus := newCapturedEventBus()
 
 	// The settings directory is the data directory, as in production, so
 	// session prompt files land in it rather than in the shared temp root.

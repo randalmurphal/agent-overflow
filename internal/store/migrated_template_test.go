@@ -101,6 +101,52 @@ func TestNewScratchFromTemplateSyncsNothing(t *testing.T) {
 			t.Fatalf("%s store: synchronous = %d, want %d", c.name, synchronous, c.want)
 		}
 	}
+	// The checkpointer's PASSIVE checkpoints run on the read pool.
+	if got := pragmaInt(t, scratch.read, "synchronous"); got != 0 {
+		t.Fatalf("scratch read pool: synchronous = %d, want 0", got)
+	}
+	if got := pragmaInt(t, durable.read, "synchronous"); got == 0 {
+		t.Fatal("durable read pool: synchronous = 0")
+	}
+}
+
+// WriteMigratedTemplate leaves a closed file, with no WAL, that New opens
+// durably as the same database a scratch copy is, and refuses a path that
+// exists.
+func TestWriteMigratedTemplateWritesAClosedDatabase(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "written.db")
+	if err := WriteMigratedTemplate(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	if names := dirNames(t, dir); !reflect.DeepEqual(names, []string{"written.db"}) {
+		t.Fatalf("directory holds %v", names)
+	}
+	if err := WriteMigratedTemplate(t.Context(), path); err == nil {
+		t.Fatal("wrote over an existing file")
+	}
+	written, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeTemplateStore(t, written)
+	// A scratch copy has a fresh migration's shape
+	// (TestNewScratchFromTemplateMatchesAFreshMigration).
+	scratch, err := NewScratchFromTemplate(t.Context(), filepath.Join(t.TempDir(), "scratch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeTemplateStore(t, scratch)
+	if got, want := readDatabaseShape(t, written), readDatabaseShape(t, scratch); !reflect.DeepEqual(got, want) {
+		t.Fatalf("written database differs from a scratch copy:\n got %+v\nwant %+v", got, want)
+	}
+	if got := pragmaInt(t, written.db, "synchronous"); got != 1 {
+		t.Fatalf("New on the written file: synchronous = %d, want 1", got)
+	}
+	if id, err := written.Identity(); err != nil || id.BackendID == "" {
+		t.Fatalf("written database identity: %+v %v", id, err)
+	}
 }
 
 // The build replays every migration, so it is the scratch work that waited

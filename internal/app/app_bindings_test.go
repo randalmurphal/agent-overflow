@@ -1111,27 +1111,29 @@ func TestUpdateThreadModelRejectsBlankModel(t *testing.T) {
 	}
 }
 
+// newTestAppWithStore builds an App over a scratch clone of the migrated
+// image (storetest.Clone) rather than a fresh store.New: this fixture runs
+// ~600 times per suite and each of those would otherwise replay the whole
+// migration chain. A test that reopens the database uses
+// newTestAppWithStorePath.
 func newTestAppWithStore(t *testing.T) *App {
 	t.Helper()
-	app, _ := newTestAppWithStorePath(t)
-	return app
+	return newTestAppWithOpenStore(t, storetest.Clone(t))
 }
 
 // newTestAppWithStorePath is newTestAppWithStore plus the database path,
-// for the handful of tests that need a second handle on the same file
-// (contending for SQLite's write lock from outside the App).
+// opened durably with store.New, for tests that need a second handle on
+// the same file (contending for SQLite's write lock from outside the App)
+// or that shut the App down and reopen the file as a restart does.
 func newTestAppWithStorePath(t *testing.T) (*App, string) {
 	t.Helper()
-
-	// A byte copy of the package's migrated template rather than a fresh
-	// store.New: this fixture runs ~600 times per suite and each of those
-	// would otherwise replay the whole migration chain.
 	dbPath := storetest.ClonePath(t)
 	return newTestAppAtStorePath(t, dbPath), dbPath
 }
 
 // newTestAppAtStorePath is newTestAppWithStore over the database at
-// dbPath, for a test that reopens a file the way a boot does.
+// dbPath, opened durably with store.New, for a test that reopens a file
+// the way a boot does.
 func newTestAppAtStorePath(t *testing.T, dbPath string) *App {
 	t.Helper()
 	st, err := store.New(dbPath)
@@ -1139,9 +1141,18 @@ func newTestAppAtStorePath(t *testing.T, dbPath string) *App {
 		t.Fatalf("store.New() error = %v", err)
 	}
 	t.Cleanup(func() {
-		_ = st.Close()
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
 	})
+	return newTestAppWithOpenStore(t, st)
+}
 
+// newTestAppWithOpenStore builds newTestAppWithStore's App over st, whose
+// close the caller registered before this call, so the App's teardown runs
+// first.
+func newTestAppWithOpenStore(t *testing.T, st *store.Store) *App {
+	t.Helper()
 	app := &App{store: st}
 	// Through the helper, exactly as newTestApp and app_startup.go do. A
 	// composite literal escapes both halves of
