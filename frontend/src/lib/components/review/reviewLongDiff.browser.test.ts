@@ -2,7 +2,7 @@
 // ReviewDiffBody holds a range of its rows (LongListVirtualizer), and
 // every navigation and restore must still reach the right line.
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import '../../../app.css';
@@ -48,6 +48,10 @@ beforeAll(() => {
     for (let line = 1; line <= LINES; line += 1) out.push(`+f${file}:${line}`);
   }
   patch = out.join('\n') + '\n';
+});
+// The page keeps this module evaluated for its later files.
+afterAll(() => {
+  patch = '';
 });
 
 beforeEach(() => {

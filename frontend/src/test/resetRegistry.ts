@@ -4,7 +4,7 @@
 // file imports no app module. Import this first in a setup file: a module
 // that loads before it fails its registration.
 //
-// The registry is one per realm (a worker of `unit`, `unit-node` and
+// The registry is one per realm (a worker of `unit`, the page of
 // `browser`, a file of the isolated projects), as the modules it resets
 // are: a worker that runs many files evaluates each module once, so a
 // module's resets run after every test of every later file too. Vitest

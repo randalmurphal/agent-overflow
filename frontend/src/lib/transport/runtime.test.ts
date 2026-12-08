@@ -59,8 +59,8 @@ import { draftPlaceholderId } from '../stores/draftPlaceholderId';
 
 // `src/test/setup.ts` loads the real `wsClient` before this file's
 // `vi.mock` registers, so the registry attached home over it. Re-point the
-// held entry at the fake instead — the seam exists for exactly this ordering
-// — before each test: the between-test reset points it back.
+// held entry at the fake before each test instead, the ordering the seam
+// exists for: the between-test reset points it back.
 beforeEach(() => {
   __attachBackendForTest(HOME_DESCRIPTOR, mockClient as unknown as Parameters<typeof __attachBackendForTest>[1]);
 });
