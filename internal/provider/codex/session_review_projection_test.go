@@ -43,10 +43,10 @@ func TestReviewProjectionCanCompleteBeforeStartResponseIsRead(t *testing.T) {
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"enteredReviewMode","id":"enter-1","review":"Review"}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("turn/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turn":{"id":"outer-turn","status":"completed","items":[]}
-	}`))
+	}`), nil)
 	s.mu.Lock()
 	if s.review == nil || !s.review.completed {
 		state := s.review
@@ -73,7 +73,7 @@ func TestReviewProjectionKeepsControlTurnPrivateAndScopesActivity(t *testing.T) 
 	if !s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"enteredReviewMode","id":"enter-1","review":"Review the working tree"}
-	}`)) {
+	}`), nil) {
 		t.Fatal("enteredReviewMode was not consumed")
 	}
 	if len(events) != 2 || events[0].Kind != provider.EventTurnStart || events[1].Kind != provider.EventToolStart {
@@ -86,7 +86,7 @@ func TestReviewProjectionKeepsControlTurnPrivateAndScopesActivity(t *testing.T) 
 
 	if !s.handleReviewSpecialNotification("turn/started", json.RawMessage(`{
 		"threadId":"codex-thread","turn":{"id":"private-turn","status":"inProgress","items":[]}
-	}`)) {
+	}`), nil) {
 		t.Fatal("private review turn was not consumed")
 	}
 	s.mu.Lock()
@@ -116,17 +116,17 @@ func TestReviewProjectionFlushesIntermediateProseAndPublishesOneSourcedResult(t 
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"enteredReviewMode","id":"enter-1","review":"Review the working tree"}
-	}`))
+	}`), nil)
 	launchID := events[1].ItemID
 
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"agentMessage","id":"prose-1","text":"I am checking the locking."}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"agentMessage","id":"raw-final","text":"{\"findings\":[]}"}
-	}`))
+	}`), nil)
 	if len(events) != 3 || events[2].Kind != provider.EventContentBlockStop || events[2].Content != "I am checking the locking." {
 		t.Fatalf("intermediate prose events = %#v", events)
 	}
@@ -137,18 +137,18 @@ func TestReviewProjectionFlushesIntermediateProseAndPublishesOneSourcedResult(t 
 	s.handleReviewSpecialNotification("item/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"exitedReviewMode","id":"exit-1","review":"No findings."}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"agentMessage","id":"answer-1","text":"No findings."}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("item/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"agentMessage","id":"answer-1","text":"No findings."}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("turn/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turn":{"id":"outer-turn","status":"completed","items":[]}
-	}`))
+	}`), nil)
 
 	var childResults, commandResults, completes, turnCompletes int
 	for _, event := range events {
@@ -194,10 +194,10 @@ func TestReviewProjectionMarksInterruptedLaunchStopped(t *testing.T) {
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"enteredReviewMode","id":"enter-1","review":"Review"}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("turn/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turn":{"id":"outer-turn","status":"interrupted","items":[]}
-	}`))
+	}`), nil)
 	for _, event := range events {
 		if event.Kind != provider.EventToolComplete {
 			continue
@@ -223,18 +223,18 @@ func TestReviewProjectionKeepsAReportedResultSuccessfulAfterProviderFailure(t *t
 	s.handleReviewSpecialNotification("item/started", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"enteredReviewMode","id":"enter-1","review":"Review"}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("item/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"exitedReviewMode","id":"exit-1","review":"One finding."}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("item/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turnId":"outer-turn",
 		"item":{"type":"agentMessage","id":"answer-1","text":"One finding."}
-	}`))
+	}`), nil)
 	s.handleReviewSpecialNotification("turn/completed", json.RawMessage(`{
 		"threadId":"codex-thread","turn":{"id":"outer-turn","status":"failed","error":{"message":"report delivery failed"},"items":[]}
-	}`))
+	}`), nil)
 
 	var results, launches, turns int
 	for _, event := range events {

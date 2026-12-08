@@ -78,7 +78,7 @@ func (s *Session) recoverChildOwnership(ctx context.Context, childID string, see
 			if err != nil {
 				return err
 			}
-			for _, event := range classifySubAgentActivityCompleted(s.threadID, params, time.Now()) {
+			for _, event := range classifySubAgentActivityCompleted(s.threadID, decodeItemFrame("item/completed", params), time.Now()) {
 				event.ParentToolUseID = s.parentToolUseForProviderThread(parentID)
 				s.emitEvent(event)
 			}

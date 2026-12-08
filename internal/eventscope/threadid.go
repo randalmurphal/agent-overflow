@@ -20,7 +20,9 @@ type ThreadIDProvider interface {
 // Lookup order:
 //  1. ThreadIDProvider interface (zero-reflection fast path).
 //  2. map[string]any / map[string]string with a "threadId" key (the
-//     most common shape for frontend-visible events).
+//     most common shape for frontend-visible events). A map is answered
+//     here, absent key included, so the rest of its content is never
+//     encoded.
 //  3. Struct (or pointer-to-struct) with an exported ThreadID field —
 //     the shape on provider.ProviderEvent.
 //  4. JSON round-trip fallback for anonymous struct literals that embed
@@ -39,9 +41,7 @@ func ThreadIDFromEvent(data any) string {
 	case ThreadIDProvider:
 		return strings.TrimSpace(payload.EventThreadID())
 	case map[string]any:
-		if id, ok := payload["threadId"].(string); ok {
-			return strings.TrimSpace(id)
-		}
+		return threadIDFromMapValue(payload["threadId"])
 	case map[string]string:
 		return strings.TrimSpace(payload["threadId"])
 	case string:
@@ -75,6 +75,27 @@ func ThreadIDFromEvent(data any) string {
 	}
 	var id string
 	if err := json.Unmarshal(raw, &id); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(id)
+}
+
+// threadIDFromMapValue reads a map payload's "threadId" value. A value of
+// another type is read as JSON encodes it, so a named string type or a
+// json.RawMessage string still answers; only that value is encoded.
+func threadIDFromMapValue(value any) string {
+	switch id := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(id)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	var id string
+	if err := json.Unmarshal(encoded, &id); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(id)

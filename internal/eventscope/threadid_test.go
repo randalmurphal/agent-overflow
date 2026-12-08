@@ -2,6 +2,7 @@ package eventscope
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -12,6 +13,8 @@ type providerLikeEvent struct {
 	Kind     string
 	ThreadID string
 }
+
+type namedThreadID string
 
 func TestThreadIDFromEvent(t *testing.T) {
 	for _, tc := range []struct {
@@ -34,6 +37,13 @@ func TestThreadIDFromEvent(t *testing.T) {
 		{"pointer", &providerLikeEvent{ThreadID: "ptr-thread"}, "ptr-thread"},
 		{"nil pointer", (*providerLikeEvent)(nil), ""},
 		{"absent key", map[string]any{"other": "value"}, ""},
+		{"map named string id", map[string]any{"threadId": namedThreadID(" named ")}, "named"},
+		{"map raw string id", map[string]any{"threadId": json.RawMessage(`" raw "`)}, "raw"},
+		{"map non-string id", map[string]any{"threadId": 42}, ""},
+		{"map nil id", map[string]any{"threadId": nil}, ""},
+		// The id is read from its own value: a sibling JSON cannot encode
+		// does not hide it.
+		{"map unencodable sibling", map[string]any{"threadId": namedThreadID("t-9"), "done": make(chan struct{})}, "t-9"},
 		{"nil", nil, ""},
 		{"bare string", "bare string", ""},
 	} {
@@ -42,5 +52,19 @@ func TestThreadIDFromEvent(t *testing.T) {
 				t.Errorf("ThreadIDFromEvent(%#v) = %q, want %q", tc.event, got, tc.want)
 			}
 		})
+	}
+}
+
+// A map payload is answered from its "threadId" value alone, so a frame
+// without one (a project or settings event) costs no encoding of the rest
+// of its content.
+func TestThreadIDFromEventMapDoesNotEncodePayload(t *testing.T) {
+	payload := map[string]any{"projectId": "p-1", "content": strings.Repeat("x", 4096)}
+	if allocs := testing.AllocsPerRun(100, func() { ThreadIDFromEvent(payload) }); allocs != 0 {
+		t.Fatalf("ThreadIDFromEvent(map without threadId) allocated %v times per call, want 0", allocs)
+	}
+	payload["threadId"] = " t-1 "
+	if allocs := testing.AllocsPerRun(100, func() { ThreadIDFromEvent(payload) }); allocs != 0 {
+		t.Fatalf("ThreadIDFromEvent(map with threadId) allocated %v times per call, want 0", allocs)
 	}
 }

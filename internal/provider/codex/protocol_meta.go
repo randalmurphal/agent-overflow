@@ -6,7 +6,7 @@ import (
 	"agent-overflow/internal/stringsx"
 )
 
-// enrichItemMeta augments item/started and item/completed params with the
+// enrichItemMetaFromItem augments item/started and item/completed params with the
 // normalized provider-event Meta contract. Triage consumes this event shape
 // directly; lifecycle persistence trims bulky transient fields before rows are
 // emitted to the renderer.
@@ -18,10 +18,6 @@ import (
 // Image generation results deliberately stay out of Meta because the result
 // field can contain base64 image bytes; revisedPrompt and savedPath stay
 // available through input/content.
-func enrichItemMeta(params json.RawMessage) json.RawMessage {
-	return enrichItemMetaFromItem(params, readNestedObject(params, "item"))
-}
-
 func enrichItemMetaFromItem(params json.RawMessage, item map[string]json.RawMessage) json.RawMessage {
 	source := ""
 	status := ""

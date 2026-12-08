@@ -227,6 +227,7 @@ func TestDispatchLineSuppressesChildThreadNotifications(t *testing.T) {
 	for _, tc := range []struct{ name, line string }{
 		{"thread/compacted", `{"jsonrpc":"2.0","method":"thread/compacted","params":{"threadId":"child-provider-1"}}`},
 		{"contextCompaction item", `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"child-provider-1","turnId":"child-turn-1","item":{"type":"contextCompaction","id":"compact-child-1"},"completedAtMs":1781709441420}}`},
+		{"contextCompaction started item", `{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"child-provider-1","turnId":"child-turn-1","item":{"type":"contextCompaction","id":"compact-child-1"}}}`},
 		{"thread/name/updated", `{"jsonrpc":"2.0","method":"thread/name/updated","params":{"threadId":"child-provider-1","threadName":"Subagent Title"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

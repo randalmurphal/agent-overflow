@@ -26,13 +26,13 @@ type planBuffer struct {
 // "did anyone claim this method?" answer, propagated so the caller can
 // surface protocol drift; it is unaffected by the plan buffering, which
 // only ever enriches an already-claimed item/completed.
-func (s *Session) classifyNotificationWithBufferedPlan(method string, params json.RawMessage) ([]provider.ProviderEvent, bool) {
-	events, handled := classifyNotification(s.threadID, method, params)
-	if method != "item/completed" || classifyCodexItemType(params) != "plan" {
+func (s *Session) classifyNotificationWithBufferedPlan(method string, params json.RawMessage, frame *itemFrame) ([]provider.ProviderEvent, bool) {
+	events, handled := classifyDecodedNotification(s.threadID, method, params, frame)
+	if frame == nil || frame.method != "item/completed" || frame.itemType != "plan" {
 		return events, handled
 	}
-	itemID := readNestedString(params, "item", "id")
-	turnID := readTopLevelString(params, "turnId")
+	itemID := frame.itemID()
+	turnID := frame.turnID()
 	buffered := s.takePlanBuffer(itemID, turnID)
 	if buffered == "" {
 		return events, handled

@@ -11,7 +11,7 @@ envelope.
 
 | Symbol | Purpose |
 |---|---|
-| `ThreadIDFromEvent(data any) string` | Best-effort lookup. Tries `map[string]any` / `map[string]string` first, then reflection on a struct (or pointer-to-struct) for an exported `ThreadID` string field, then a JSON round-trip as a final fallback. Trims whitespace before returning. Returns `""` when no id is present. |
+| `ThreadIDFromEvent(data any) string` | Best-effort lookup. Tries `map[string]any` / `map[string]string` first (a map is answered from its `threadId` value alone, absent key included), then reflection on a struct (or pointer-to-struct) for an exported `ThreadID` string field, then a JSON round-trip as a final fallback. Trims whitespace before returning. Returns `""` when no id is present. |
 | `ScopeRootIDFromEvent(data any) string` | The `parentId` of the timeline row a payload is about: top-level `parentId` first, then `item.parentId`. Same lookup order as above; a struct declaring either field is answered by reflection, so root-scope frames never pay the JSON fallback. Returns `""` for a root-scope row or an unattributable payload. |
 
 ## Boundary

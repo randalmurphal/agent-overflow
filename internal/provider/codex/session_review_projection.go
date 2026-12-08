@@ -11,41 +11,44 @@ import (
 
 // handleReviewSpecialNotification consumes review-only lifecycle shapes that
 // cannot pass through the ordinary classifier unchanged. It runs on the read
-// loop before general classification.
-func (s *Session) handleReviewSpecialNotification(method string, params json.RawMessage) bool {
+// loop before general classification. frame is the notification's item frame
+// (decodeItemFrame); a nil frame is decoded here.
+func (s *Session) handleReviewSpecialNotification(method string, params json.RawMessage, frame *itemFrame) bool {
 	if method == "turn/started" {
 		return s.handleReviewControlTurnStarted(params)
 	}
 	if method == "turn/completed" {
 		return s.handleReviewOuterTurnCompleted(params)
 	}
-	if method != "item/started" && method != "item/completed" {
+	if frame == nil {
+		frame = decodeItemFrame(method, params)
+	}
+	if frame == nil {
 		return false
 	}
 
-	itemType := classifyCodexItemType(params)
-	if method == "item/started" {
-		switch itemType {
+	if frame.method == "item/started" {
+		switch frame.itemType {
 		case "enteredReviewMode":
-			return s.handleReviewEntered(params)
+			return s.handleReviewEntered(frame)
 		case "agentMessage", "assistantMessage":
-			return s.handleReviewAgentMessageStarted(params)
+			return s.handleReviewAgentMessageStarted(frame)
 		}
 		return false
 	}
 
-	switch itemType {
+	switch frame.itemType {
 	case "exitedReviewMode":
-		return s.handleReviewExited(params)
+		return s.handleReviewExited(frame)
 	case "agentMessage", "assistantMessage":
-		return s.handleReviewAgentMessageCompleted(params)
+		return s.handleReviewAgentMessageCompleted(frame)
 	}
 	return false
 }
 
-func (s *Session) handleReviewEntered(params json.RawMessage) bool {
-	outerTurnID := strings.TrimSpace(readTopLevelString(params, "turnId"))
-	item := readNestedObject(params, "item")
+func (s *Session) handleReviewEntered(frame *itemFrame) bool {
+	outerTurnID := strings.TrimSpace(frame.turnID())
+	item := frame.item
 	itemID := strings.TrimSpace(readRawString(item, "id"))
 	reviewPrompt := strings.TrimSpace(readRawString(item, "review"))
 
@@ -137,9 +140,9 @@ func (s *Session) handleReviewControlTurnStarted(params json.RawMessage) bool {
 	return true
 }
 
-func (s *Session) handleReviewAgentMessageStarted(params json.RawMessage) bool {
-	turnID := strings.TrimSpace(readTopLevelString(params, "turnId"))
-	item := readNestedObject(params, "item")
+func (s *Session) handleReviewAgentMessageStarted(frame *itemFrame) bool {
+	turnID := strings.TrimSpace(frame.turnID())
+	item := frame.item
 	snapshot := &reviewAgentSnapshot{
 		itemID: strings.TrimSpace(readRawString(item, "id")),
 		text:   readRawString(item, "text"),
@@ -170,9 +173,9 @@ func (s *Session) handleReviewAgentMessageStarted(params json.RawMessage) bool {
 	return true
 }
 
-func (s *Session) handleReviewAgentMessageCompleted(params json.RawMessage) bool {
-	turnID := strings.TrimSpace(readTopLevelString(params, "turnId"))
-	item := readNestedObject(params, "item")
+func (s *Session) handleReviewAgentMessageCompleted(frame *itemFrame) bool {
+	turnID := strings.TrimSpace(frame.turnID())
+	item := frame.item
 	itemID := strings.TrimSpace(readRawString(item, "id"))
 	text := readRawString(item, "text")
 
@@ -196,9 +199,9 @@ func (s *Session) handleReviewAgentMessageCompleted(params json.RawMessage) bool
 	return true
 }
 
-func (s *Session) handleReviewExited(params json.RawMessage) bool {
-	turnID := strings.TrimSpace(readTopLevelString(params, "turnId"))
-	item := readNestedObject(params, "item")
+func (s *Session) handleReviewExited(frame *itemFrame) bool {
+	turnID := strings.TrimSpace(frame.turnID())
+	item := frame.item
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	run := s.review

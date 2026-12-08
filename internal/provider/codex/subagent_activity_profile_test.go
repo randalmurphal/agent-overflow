@@ -48,7 +48,7 @@ func TestStartedActivityProfileRidesOnTheSpawnRow(t *testing.T) {
 			"model": "gpt-5.6-sol", "reasoningEffort": "xhigh",
 		},
 	})
-	events := classifySubAgentActivityCompleted("ao-thread", params, time.Unix(0, 0).UTC())
+	events := classifySubAgentActivityCompleted("ao-thread", decodeItemFrame("item/completed", params), time.Unix(0, 0).UTC())
 	if len(events) != 2 {
 		t.Fatalf("events = %+v, want spawn start + completion", events)
 	}

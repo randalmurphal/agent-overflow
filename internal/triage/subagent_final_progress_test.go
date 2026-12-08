@@ -340,7 +340,8 @@ func TestCodexChildTerminalPersistsFinalProgress(t *testing.T) {
 	})
 	deliverMailbox(t, r, "t1", "spawn-1", mailboxDelivery(t, "/root/reviewer", "Done."))
 
-	progress, ok := persistedProgressFor(t, st, "t1", completionRowsFor(t, st, "t1", "spawn-1")[0].ID)
+	completion := completionRowsFor(t, st, "t1", "spawn-1")[0]
+	progress, ok := persistedProgressFor(t, st, "t1", completion.ID)
 	if !ok {
 		t.Fatal("codex child terminal did not persist final progress")
 	}
@@ -349,5 +350,16 @@ func TestCodexChildTerminalPersistsFinalProgress(t *testing.T) {
 	}
 	if _, ok := persistedProgressFor(t, st, "t1", "spawn-1"); ok {
 		t.Fatal("completion progress modified spawn")
+	}
+	// The snapshot starts from the live runtime record, which is marked as
+	// the live projection; the completion must not be read as live.
+	var marker struct {
+		LiveProjection *bool `json:"codex_live_projection"`
+	}
+	if err := json.Unmarshal([]byte(completion.Meta), &marker); err != nil {
+		t.Fatalf("decode completion meta %q: %v", completion.Meta, err)
+	}
+	if marker.LiveProjection == nil || *marker.LiveProjection {
+		t.Fatalf("completion meta %s, want codex_live_projection false", completion.Meta)
 	}
 }
