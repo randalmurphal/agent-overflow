@@ -1,6 +1,8 @@
 import { errString } from './errors';
 import { GetThreadItemProjectionSource } from '../stores/bindings';
+import { createKeyedSignalRegistry } from '../stores/keyedSignalRegistry.svelte';
 import { payloadVersionKey } from './payloadDataCache';
+import { createStore } from './store.svelte';
 
 /**
  * The client half of the wire projection's recovery route.
@@ -62,28 +64,51 @@ export interface ItemProjectionSource {
   payloadPreviewSpans: string;
 }
 
+export interface ItemProjectionSourceState {
+  readonly source: ItemProjectionSource | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+}
+
+const IDLE_STATE: ItemProjectionSourceState = Object.freeze({ source: null, loading: false, error: null });
+const LOADING_STATE: ItemProjectionSourceState = Object.freeze({ source: null, loading: true, error: null });
+
 interface SourceEntry {
-  source: ItemProjectionSource | null;
-  error: string | null;
+  /** What readers see for this entry; one frozen object per stored value. */
+  state: ItemProjectionSourceState;
   bytes: number;
 }
 
-const entries = new Map<string, SourceEntry>();
+const store = createStore();
+const entries = store.collection(new Map<string, SourceEntry>());
 // Active fetches track whether their thread was cleared while in flight so a
 // late response or rejection never repopulates an abandoned entry.
-const inFlight = new Map<string, { cleared: boolean }>();
-const retainedCounts = new Map<string, number>();
+const inFlight = store.collection(new Map<string, { cleared: boolean }>());
+const retainedCounts = store.collection(new Map<string, number>());
 // Keys whose owning thread was cleared (pane switch/close) while another pane
 // still retained them; dropped immediately once the last holder releases.
-const evictOnRelease = new Set<string>();
+const evictOnRelease = store.collection(new Set<string>());
 
 /**
- * Reactivity: `readItemProjectionSource` reads `generation` so a landed
- * fetch repaints exactly the cards that asked. Same shape as
- * the diff span cache — one module-level counter rather than a reactive
- * Map, so a hit costs a plain lookup.
+ * Reactivity: one signal per key holds what `readItemProjectionSource`
+ * returns, so a landed fetch, release, trim or clear wakes only the cards
+ * reading that key. A key with neither an entry nor a fetch has no box.
  */
-let generation = $state(0);
+const signals = createKeyedSignalRegistry<ItemProjectionSourceState>(IDLE_STATE);
+
+store.onReset(() => {
+  // A fetch still out at reset settles into a cleared, unretained key.
+  for (const pending of inFlight.values()) pending.cleared = true;
+  signals.reset();
+});
+
+/** Publish `key`'s state after its entry or fetch changed. */
+function publish(key: string): void {
+  const entry = entries.get(key);
+  if (entry) signals.set(key, entry.state);
+  else if (inFlight.has(key)) signals.set(key, LOADING_STATE);
+  else signals.drop(key);
+}
 
 function sourceKey(threadId: string, itemId: string, version: unknown): string {
   return JSON.stringify([threadId, itemId, payloadVersionKey(version)]);
@@ -98,7 +123,7 @@ function evictUnretained(
   maxEntries: number,
   maxBytes: number,
   preserveKey?: string,
-): boolean {
+): void {
   let unretainedCount = 0;
   let unretainedBytes = 0;
   for (const [k, e] of entries) {
@@ -107,39 +132,33 @@ function evictUnretained(
       unretainedBytes += e.bytes;
     }
   }
-  let dropped = false;
   for (const [candidate, entry] of entries) {
     if (unretainedCount <= maxEntries && unretainedBytes <= maxBytes) break;
     if (candidate === preserveKey) continue;
     if ((retainedCounts.get(candidate) ?? 0) > 0) continue;
     entries.delete(candidate);
     evictOnRelease.delete(candidate);
+    publish(candidate);
     unretainedCount -= 1;
     unretainedBytes -= entry.bytes;
-    dropped = true;
   }
-  return dropped;
 }
 
-function store(key: string, entry: Omit<SourceEntry, 'bytes'>): void {
-  const existing = entries.get(key);
-  if (existing) {
-    entries.delete(key);
-  }
-  const source = entry.source;
+function storeEntry(key: string, source: ItemProjectionSource | null, error: string | null): void {
+  entries.delete(key);
   const bytes = source
     ? source.meta.length + source.payloadMeta.length + source.payloadPreviewSpans.length
-    : Math.max(ITEM_PROJECTION_ERROR_FLOOR_BYTES, entry.error?.length ?? ITEM_PROJECTION_ERROR_FLOOR_BYTES);
+    : Math.max(ITEM_PROJECTION_ERROR_FLOOR_BYTES, error?.length ?? ITEM_PROJECTION_ERROR_FLOOR_BYTES);
   // Drop an unretained entry that exceeds the reusable byte budget so it does
   // not flush every warm entry; keep it while actively retained by an open
   // card and reclaim it once the last holder releases.
   if (bytes > ITEM_PROJECTION_SOURCE_MAX_BYTES && (retainedCounts.get(key) ?? 0) === 0) {
-    generation += 1;
+    publish(key);
     return;
   }
-  entries.set(key, { ...entry, bytes });
+  entries.set(key, { state: Object.freeze({ source, loading: false, error }), bytes });
+  publish(key);
   evictUnretained(ITEM_PROJECTION_SOURCE_MAX_ENTRIES, ITEM_PROJECTION_SOURCE_MAX_BYTES, key);
-  generation += 1;
 }
 
 /**
@@ -166,18 +185,14 @@ export function retainItemProjectionSource(
       return;
     }
     retainedCounts.delete(key);
-    let dropped = false;
     const current = entries.get(key);
     if (evictOnRelease.delete(key) || (current && current.bytes > ITEM_PROJECTION_SOURCE_MAX_BYTES)) {
       if (current) {
         entries.delete(key);
-        dropped = true;
+        publish(key);
       }
     }
-    if (evictUnretained(ITEM_PROJECTION_SOURCE_MAX_ENTRIES, ITEM_PROJECTION_SOURCE_MAX_BYTES)) {
-      dropped = true;
-    }
-    if (dropped) generation += 1;
+    evictUnretained(ITEM_PROJECTION_SOURCE_MAX_ENTRIES, ITEM_PROJECTION_SOURCE_MAX_BYTES);
   };
 }
 
@@ -186,37 +201,29 @@ export function trimItemProjectionSources(
   maxEntries = 64,
   maxBytes = 512 * 1024,
 ): void {
-  if (evictUnretained(Math.max(0, maxEntries), Math.max(0, maxBytes))) {
-    generation += 1;
-  }
-}
-
-export interface ItemProjectionSourceState {
-  source: ItemProjectionSource | null;
-  loading: boolean;
-  error: string | null;
+  evictUnretained(Math.max(0, maxEntries), Math.max(0, maxBytes));
 }
 
 /**
- * Read what is known about one item's stored fields. Reads the
- * generation so a caller inside a `$derived` re-evaluates when a fetch
- * lands; never starts one itself.
+ * Read what is known about one item's stored fields. Tracks this key only,
+ * so a caller inside a `$derived` re-evaluates when its own fetch lands or
+ * its entry goes; never starts one itself. The returned object is stable
+ * while the key's state is unchanged.
  */
 export function readItemProjectionSource(
   threadId: string,
   itemId: string,
   version: unknown,
 ): ItemProjectionSourceState {
-  void generation;
   const key = sourceKey(threadId, itemId, version);
+  const state = signals.get(key);
   const entry = entries.get(key);
   if (entry) {
     // LRU touch.
     entries.delete(key);
     entries.set(key, entry);
-    return { source: entry.source, loading: false, error: entry.error };
   }
-  return { source: null, loading: inFlight.has(key), error: null };
+  return state;
 }
 
 /**
@@ -246,6 +253,7 @@ function startItemProjectionSourceRequest(
   if (entries.has(key) || inFlight.has(key)) return;
   const pending = { cleared: initialCleared };
   inFlight.set(key, pending);
+  publish(key);
   void (async () => {
     try {
       const result = (await GetThreadItemProjectionSource(threadId, itemId)) as {
@@ -255,28 +263,25 @@ function startItemProjectionSourceRequest(
       } | null;
       inFlight.delete(key);
       if (pending.cleared && (retainedCounts.get(key) ?? 0) === 0) {
-        generation += 1;
+        publish(key);
         return;
       }
-      store(key, {
-        source: {
-          meta: result?.meta ?? '',
-          payloadMeta: result?.payloadMeta ?? '',
-          payloadPreviewSpans: result?.payloadPreviewSpans ?? '',
-        },
-        error: null,
-      });
+      storeEntry(key, {
+        meta: result?.meta ?? '',
+        payloadMeta: result?.payloadMeta ?? '',
+        payloadPreviewSpans: result?.payloadPreviewSpans ?? '',
+      }, null);
       if (pending.cleared) evictOnRelease.add(key);
     } catch (err) {
       inFlight.delete(key);
       if (pending.cleared && (retainedCounts.get(key) ?? 0) === 0) {
-        generation += 1;
+        publish(key);
         return;
       }
       // Cached as a failure rather than left absent, so an expanded card
       // shows the error and its retry instead of re-firing the same
       // failing call on every repaint.
-      store(key, { source: null, error: errString(err) });
+      storeEntry(key, null, errString(err));
       if (pending.cleared) evictOnRelease.add(key);
     }
   })();
@@ -290,10 +295,10 @@ export function retryItemProjectionSource(
 ): void {
   const key = sourceKey(threadId, itemId, version);
   const entry = entries.get(key);
-  if (!entry || entry.error === null) return;
+  if (!entry || entry.state.error === null) return;
   const wasCleared = evictOnRelease.delete(key);
   entries.delete(key);
-  generation += 1;
+  // The request below publishes LOADING_STATE for the key.
   startItemProjectionSourceRequest(threadId, itemId, version, wasCleared);
 }
 
@@ -307,7 +312,6 @@ export function clearItemProjectionSourcesForThread(threadId: string): void {
   for (const [key, pending] of inFlight) {
     if (key.startsWith(prefix)) pending.cleared = true;
   }
-  let removed = false;
   for (const key of entries.keys()) {
     if (!key.startsWith(prefix)) continue;
     if ((retainedCounts.get(key) ?? 0) > 0) {
@@ -316,16 +320,6 @@ export function clearItemProjectionSourcesForThread(threadId: string): void {
     }
     entries.delete(key);
     evictOnRelease.delete(key);
-    removed = true;
+    publish(key);
   }
-  if (removed) generation += 1;
-}
-
-/** Test-only reset. */
-export function __resetItemProjectionSourceCacheForTest(): void {
-  entries.clear();
-  inFlight.clear();
-  retainedCounts.clear();
-  evictOnRelease.clear();
-  generation += 1;
 }

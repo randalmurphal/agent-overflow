@@ -1,8 +1,8 @@
 diff --git a/src/internal/client/dom/blocks/boundary.js b/src/internal/client/dom/blocks/boundary.js
-index fd6bbdf5b40214d6499fea1a3791578d5aa412e8..20feb00fd39449fed33bfc49392193bbed112182 100644
+index cfc28d03583677ad71525f63bbf069501e5aa436..46f740f436a3a2acc697a672f889f2a24fe8b73b 100644
 --- a/src/internal/client/dom/blocks/boundary.js
 +++ b/src/internal/client/dom/blocks/boundary.js
-@@ -7,6 +7,7 @@ import {
+@@ -18,6 +18,7 @@ import {
  	block,
  	branch,
  	destroy_effect,
@@ -10,10 +10,10 @@ index fd6bbdf5b40214d6499fea1a3791578d5aa412e8..20feb00fd39449fed33bfc49392193bb
  	move_effect,
  	pause_effect
  } from '../../reactivity/effects.js';
-@@ -468,19 +469,32 @@ export class Boundary {
- 	 * @param {unknown} error
- 	 */
- 	#handle_error(error) {
+@@ -501,19 +502,32 @@ export class Boundary {
+ 			pending_boundaries.delete(this);
+ 		}
+ 
 -		if (this.#main_effect) {
 -			destroy_effect(this.#main_effect);
 -			this.#main_effect = null;
@@ -34,15 +34,15 @@ index fd6bbdf5b40214d6499fea1a3791578d5aa412e8..20feb00fd39449fed33bfc49392193bb
 +				destroy_effect(this.#main_effect, true, errors);
 +				this.#main_effect = null;
 +			}
-+
-+			if (this.#pending_effect) {
-+				destroy_effect(this.#pending_effect, true, errors);
-+				this.#pending_effect = null;
-+			}
  
 -		if (this.#failed_effect) {
 -			destroy_effect(this.#failed_effect);
 -			this.#failed_effect = null;
++			if (this.#pending_effect) {
++				destroy_effect(this.#pending_effect, true, errors);
++				this.#pending_effect = null;
++			}
++
 +			if (this.#failed_effect) {
 +				destroy_effect(this.#failed_effect, true, errors);
 +				this.#failed_effect = null;
@@ -55,10 +55,10 @@ index fd6bbdf5b40214d6499fea1a3791578d5aa412e8..20feb00fd39449fed33bfc49392193bb
  
  		if (hydrating) {
 diff --git a/src/internal/client/dom/blocks/branches.js b/src/internal/client/dom/blocks/branches.js
-index 141b914537e3e9a463061a34eab08cba85bff86e..dd3e4a22147ceacaa1b3708052c4f811b464fa84 100644
+index 14cc7d3101aab4d5ad60c6da5b926025db4d7040..52920a080be0899af1be429c17a9e09583aa7631 100644
 --- a/src/internal/client/dom/blocks/branches.js
 +++ b/src/internal/client/dom/blocks/branches.js
-@@ -3,6 +3,7 @@ import { Batch, current_batch } from '../../reactivity/batch.js';
+@@ -5,6 +5,7 @@ import { current_batch } from '../../reactivity/batch.js';
  import {
  	branch,
  	destroy_effect,
@@ -66,120 +66,89 @@ index 141b914537e3e9a463061a34eab08cba85bff86e..dd3e4a22147ceacaa1b3708052c4f811
  	move_effect,
  	pause_effect,
  	resume_effect
-@@ -110,55 +111,71 @@ export class BranchManager {
- 			}
- 		}
+@@ -139,37 +140,53 @@ export class BranchManager {
+ 			// other batches can still commit (in any order), so their selections remain
+ 			this.#discard(batch);
  
--		for (const [b, k] of this.#batches) {
--			this.#batches.delete(b);
-+		// PATCH(agent-overflow destroy-pass-errors): defer teardown errors so one
-+		// throwing teardown can't strand the branches still queued for destruction
-+		// below (#18415, PR #18566)
-+		/** @type {import('../../reactivity/effects.js').DestroyErrors} */
-+		var errors = [];
-+		var completed = false;
- 
--			if (b === batch) {
--				// keep values for newer batches
--				break;
--			}
+-			// outro/destroy all onscreen effects...
+-			for (const [k, effect] of this.#onscreen) {
+-				// ...except the one that was just committed
+-				//    or those that are already outroing (else the transition is aborted and the effect destroyed right away)
+-				if (k === key || this.#outroing.has(k)) continue;
 -
--			const offscreen = this.#offscreen.get(k);
+-				const on_destroy = () => {
+-					const keys = Array.from(this.#batches.values());
 -
--			if (offscreen) {
--				// for older batches, destroy offscreen effects
--				// as they will never be committed
--				destroy_effect(offscreen.effect);
--				this.#offscreen.delete(k);
--			}
--		}
+-					if (keys.includes(k)) {
+-						// keep the effect offscreen, as another batch will need it
+-						var fragment = create_fragment();
+-						move_effect(effect, fragment);
 -
--		// outro/destroy all onscreen effects...
--		for (const [k, effect] of this.#onscreen) {
--			// ...except the one that was just committed
--			//    or those that are already outroing (else the transition is aborted and the effect destroyed right away)
--			if (k === key || this.#outroing.has(k)) continue;
-+		try {
-+			for (const [b, k] of this.#batches) {
-+				this.#batches.delete(b);
- 
--			const on_destroy = () => {
--				const keys = Array.from(this.#batches.values());
-+				if (b === batch) {
-+					// keep values for newer batches
-+					break;
-+				}
- 
--				if (keys.includes(k)) {
--					// keep the effect offscreen, as another batch will need it
--					var fragment = document.createDocumentFragment();
--					move_effect(effect, fragment);
-+				const offscreen = this.#offscreen.get(k);
- 
--					fragment.append(create_text()); // TODO can we avoid this?
-+				if (offscreen) {
-+					// for older batches, destroy offscreen effects
-+					// as they will never be committed
-+					destroy_effect(offscreen.effect, true, errors);
-+					this.#offscreen.delete(k);
-+				}
-+			}
- 
--					this.#offscreen.set(k, { effect, fragment });
-+			// outro/destroy all onscreen effects...
-+			for (const [k, effect] of this.#onscreen) {
-+				// ...except the one that was just committed
-+				//    or those that are already outroing (else the transition is aborted and the effect destroyed right away)
-+				if (k === key || this.#outroing.has(k)) continue;
+-						append_child(fragment, create_anchor()); // TODO can we avoid this?
+-
+-						this.#offscreen.set(k, { effect, fragment });
++			// PATCH(agent-overflow destroy-pass-errors): defer teardown errors so one
++			// throwing teardown can't strand the branches still queued for destruction
++			// below (#18415, PR #18566)
++			/** @type {import('../../reactivity/effects.js').DestroyErrors} */
++			var errors = [];
++			var completed = false;
 +
-+				const on_destroy = () => {
-+					const keys = Array.from(this.#batches.values());
++			try {
++				// outro/destroy all onscreen effects...
++				for (const [k, effect] of this.#onscreen) {
++					// ...except the one that was just committed
++					//    or those that are already outroing (else the transition is aborted and the effect destroyed right away)
++					if (k === key || this.#outroing.has(k)) continue;
 +
-+					if (keys.includes(k)) {
-+						// keep the effect offscreen, as another batch will need it
-+						var fragment = document.createDocumentFragment();
-+						move_effect(effect, fragment);
++					const on_destroy = () => {
++						const keys = Array.from(this.#batches.values());
 +
-+						fragment.append(create_text()); // TODO can we avoid this?
++						if (keys.includes(k)) {
++							// keep the effect offscreen, as another batch will need it
++							var fragment = create_fragment();
++							move_effect(effect, fragment);
 +
-+						this.#offscreen.set(k, { effect, fragment });
-+					} else {
-+						// after an outro transition this callback runs once the pass has
-+						// flushed — the destroy then owns its own errors and throws
-+						// synchronously, same as any standalone destroy
-+						destroy_effect(effect, true, errors.closed ? null : errors);
-+					}
++							append_child(fragment, create_anchor()); // TODO can we avoid this?
 +
-+					this.#outroing.delete(k);
-+					this.#onscreen.delete(k);
-+				};
++							this.#offscreen.set(k, { effect, fragment });
++						} else {
++							// after an outro transition this callback runs once the pass has
++							// flushed — the destroy then owns its own errors and throws
++							// synchronously, same as any standalone destroy
++							destroy_effect(effect, true, errors.closed ? null : errors);
++						}
 +
-+				if (this.#transition || !onscreen) {
-+					this.#outroing.add(k);
-+					pause_effect(effect, on_destroy, false);
- 				} else {
--					destroy_effect(effect);
-+					on_destroy();
++						this.#outroing.delete(k);
++						this.#onscreen.delete(k);
++					};
++
++					if (this.#transition || !onscreen) {
++						this.#outroing.add(k);
++						pause_effect(effect, on_destroy, false);
+ 					} else {
+-						destroy_effect(effect);
++						on_destroy();
+ 					}
+-
+-					this.#outroing.delete(k);
+-					this.#onscreen.delete(k);
+-				};
+-
+-				if (this.#transition || !onscreen) {
+-					this.#outroing.add(k);
+-					pause_effect(effect, on_destroy, false);
+-				} else {
+-					on_destroy();
  				}
--
--				this.#outroing.delete(k);
--				this.#onscreen.delete(k);
--			};
--
--			if (this.#transition || !onscreen) {
--				this.#outroing.add(k);
--				pause_effect(effect, on_destroy, false);
--			} else {
--				on_destroy();
- 			}
 +
-+			completed = true;
-+		} finally {
-+			flush_destroy_errors(errors, completed);
- 		}
- 	};
- 
-@@ -170,11 +187,24 @@ export class BranchManager {
++				completed = true;
++			} finally {
++				flush_destroy_errors(errors, completed);
+ 			}
+ 		} finally {
+ 			if (custom_renderers_flag) pop_renderer(previous_renderer);
+@@ -187,11 +204,24 @@ export class BranchManager {
  
  		const keys = Array.from(this.#batches.values());
  
@@ -209,10 +178,10 @@ index 141b914537e3e9a463061a34eab08cba85bff86e..dd3e4a22147ceacaa1b3708052c4f811
  	};
  
 diff --git a/src/internal/client/dom/blocks/each.js b/src/internal/client/dom/blocks/each.js
-index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a236dc6cd73 100644
+index fd5c57df2bcbfed5c7b6fe6c060945d70e81d9e6..f227b8057fb72f97256243b0ceee835ddb379ccb 100644
 --- a/src/internal/client/dom/blocks/each.js
 +++ b/src/internal/client/dom/blocks/each.js
-@@ -29,6 +29,7 @@ import {
+@@ -35,6 +35,7 @@ import {
  	block,
  	branch,
  	destroy_effect,
@@ -220,7 +189,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  	move_effect,
  	pause_effect,
  	resume_effect
-@@ -36,7 +37,7 @@ import {
+@@ -42,7 +43,7 @@ import {
  import { source, mutable_source, internal_set } from '../../reactivity/sources.js';
  import { array_from, is_array } from '../../../shared/utils.js';
  import { BRANCH_EFFECT, COMMENT_NODE, DESTROYED, EFFECT_OFFSCREEN, INERT } from '#client/constants';
@@ -229,9 +198,9 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  import { get } from '../../runtime.js';
  import { DEV } from 'esm-env';
  import { derived_safe_equal } from '../../reactivity/deriveds.js';
-@@ -151,23 +152,71 @@ function destroy_effects(state, to_destroy, remove_dom = true) {
- 		}
- 	}
+@@ -166,24 +167,37 @@ function selected_effects(state) {
+ function destroy_effects(state, to_destroy, remove_dom = true) {
+ 	var preserved_effects = state.pending.size > 0 ? selected_effects(state) : undefined;
  
 -	for (var i = 0; i < to_destroy.length; i++) {
 -		var e = to_destroy[i];
@@ -248,18 +217,30 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
 +		for (var i = 0; i < to_destroy.length; i++) {
 +			var e = to_destroy[i];
  
--			const fragment = document.createDocumentFragment();
+-			const fragment = create_fragment();
 -			move_effect(e, fragment);
--		} else {
--			destroy_effect(to_destroy[i], remove_dom);
 +			if (preserved_effects?.has(e)) {
 +				e.f |= EFFECT_OFFSCREEN;
-+
-+				const fragment = document.createDocumentFragment();
+ 
+-			// `reconcile` expects offscreen items to come after all onscreen items
+-			if (e !== state.effect.last) {
+-				link(state, e.prev, e.next);
+-				link(state, state.effect.last, e);
+-				link(state, e, null);
++				const fragment = create_fragment();
 +				move_effect(e, fragment);
++
++				// `reconcile` expects offscreen items to come after all onscreen items
++				if (e !== state.effect.last) {
++					link(state, e.prev, e.next);
++					link(state, state.effect.last, e);
++					link(state, e, null);
++				}
 +			} else {
 +				destroy_effect(to_destroy[i], remove_dom, errors);
-+			}
+ 			}
+-		} else {
+-			destroy_effect(to_destroy[i], remove_dom);
  		}
 +
 +		completed = true;
@@ -268,15 +249,16 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  	}
  }
  
- /** @type {TemplateNode} */
- var offscreen_anchor;
+@@ -202,6 +216,41 @@ function is_outroing(state, effect) {
+ 	return false;
+ }
  
-+// ao patch (flip-phases): batch FLIP destination reads and animation creates
++// PATCH(agent-overflow flip-phases): batch FLIP aborts and destination reads
 +// across all animated {#each} blocks updated in the same reactive flush.
-+// Without this, each block runs abort -> measure_to -> apply per item or per
-+// block, interleaving style writes with getBoundingClientRect reads.
-+// Stored as a deduplicated Set so a cascading reorder of the same block inside
-+// one flush never calls apply() twice on the same effect.
++// Without this, each block runs abort -> measure_to per item, interleaving
++// style writes with getBoundingClientRect reads. Stored as a deduplicated Set
++// so a cascading reorder of the same block inside one flush never calls
++// apply() twice on the same effect.
 +/** @type {Set<Effect>} */
 +var pending_to_animate = new Set();
 +var pending_to_animate_epoch = 0;
@@ -306,12 +288,12 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
 +	}
 +}
 +
- /**
-  * @template V
-  * @param {Element | Comment} node The next sibling node, or the parent node if this is a 'controlled' block
-@@ -219,6 +268,29 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
- 	/** @type {V[]} */
- 	var array;
+ // we need to handle the case of multiple renderers so we need to use a WeakMap of offscreen anchors rather than a single variable.
+ // we also need the dom_weak_key since `null` is not a viable WeakKey
+ /** @type {WeakMap<WeakKey, TemplateNode>} */
+@@ -284,6 +333,29 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+ 		tag(each_array, '{#each ...}');
+ 	}
  
 +	// PATCH(agent-overflow each-key-repair): a duplicate key is repaired to a
 +	// unique one and reported, never thrown. Pristine svelte throws
@@ -339,16 +321,64 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  	/** @type {Map<Batch, Set<any>>} */
  	var pending = new Map();
  
-@@ -235,7 +307,7 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
- 		state.pending.delete(batch);
+@@ -308,7 +380,7 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+ 			var array = get(each_array);
  
- 		state.fallback = fallback;
--		reconcile(state, array, anchor, flags, get_key);
-+		reconcile(state, array, anchor, flags, resolved_key);
+ 			state.fallback = fallback;
+-			reconcile(state, array, anchor, flags, get_key);
++			reconcile(state, array, anchor, flags, resolved_key);
  
- 		if (fallback !== null) {
- 			if (array.length === 0) {
-@@ -284,6 +356,7 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+ 			if (fallback !== null) {
+ 				if (array.length === 0) {
+@@ -357,23 +429,36 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+ 		var selected;
+ 		var effect = state.effect.last;
+ 
+-		// offscreen items come after all onscreen items (see `destroy_effects`)
+-		while (effect !== null) {
+-			var prev = effect.prev;
++		// PATCH(agent-overflow destroy-pass-errors): this loop initiates a destroy
++		// pass; collect teardown errors so one throwing teardown can't strand the
++		// items still queued for destruction (#18415, PR #18566)
++		/** @type {import('../../reactivity/effects.js').DestroyErrors} */
++		var errors = [];
++		var completed = false;
++
++		try {
++			// offscreen items come after all onscreen items (see `destroy_effects`)
++			while (effect !== null) {
++				var prev = effect.prev;
+ 
+-			// (an offscreen fallback isn't paused, so the next commit shows it or destroys it, see above)
+-			if ((effect.f & BRANCH_EFFECT) !== 0 && effect !== fallback) {
+-				if ((effect.f & EFFECT_OFFSCREEN) === 0) break;
++				// (an offscreen fallback isn't paused, so the next commit shows it or destroys it, see above)
++				if ((effect.f & BRANCH_EFFECT) !== 0 && effect !== fallback) {
++					if ((effect.f & EFFECT_OFFSCREEN) === 0) break;
+ 
+-				// create lazily to save work in the common case
+-				selected ??= selected_effects(state);
++					// create lazily to save work in the common case
++					selected ??= selected_effects(state);
+ 
+-				if (!selected.has(effect) && !is_outroing(state, effect)) {
+-					destroy_effect(effect);
++					if (!selected.has(effect) && !is_outroing(state, effect)) {
++						destroy_effect(effect, true, errors);
++					}
+ 				}
++
++				effect = prev;
+ 			}
+ 
+-			effect = prev;
++			completed = true;
++		} finally {
++			flush_destroy_errors(errors, completed);
+ 		}
+ 	}
+ 
+@@ -398,6 +483,7 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
  		}
  
  		var keys = new Set();
@@ -356,7 +386,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  		var batch = /** @type {Batch} */ (current_batch);
  		var defer = should_defer_append();
  
-@@ -311,6 +384,17 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+@@ -425,6 +511,17 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
  				}
  			}
  
@@ -374,7 +404,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  			var item = first_run ? null : items.get(key);
  
  			if (item) {
-@@ -352,14 +436,8 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+@@ -478,14 +575,8 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
  			}
  		}
  
@@ -391,7 +421,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  
  		// remove excess nodes
  		if (hydrating && length > 0) {
-@@ -407,6 +485,45 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
+@@ -533,6 +624,45 @@ export function each(node, flags, get_collection, get_key, render_fn, fallback_f
  	}
  }
  
@@ -437,7 +467,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  /**
   * Skip past any non-branch effects (which could be created with `createSubscriber`, for example) to find the next branch effect
   * @param {Effect | null} effect
-@@ -444,10 +561,8 @@ function reconcile(state, array, anchor, flags, get_key) {
+@@ -570,10 +700,8 @@ function reconcile(state, array, anchor, flags, get_key) {
  
  	/** @type {undefined | Set<Effect>} */
  	var to_animate;
@@ -448,7 +478,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  	/** @type {Effect[]} */
  	var stashed = [];
  
-@@ -495,7 +610,7 @@ function reconcile(state, array, anchor, flags, get_key) {
+@@ -621,7 +749,7 @@ function reconcile(state, array, anchor, flags, get_key) {
  			resume_effect(effect);
  			if (is_animated) {
  				effect.nodes?.a?.unfix();
@@ -457,28 +487,16 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  			}
  		}
  
-@@ -639,7 +754,19 @@ function reconcile(state, array, anchor, flags, get_key) {
+@@ -768,6 +896,8 @@ function reconcile(state, array, anchor, flags, get_key) {
+ 					am?.capture_size();
  				}
- 
- 				for (i = 0; i < destroy_length; i += 1) {
--					to_destroy[i].nodes?.a?.fix();
-+					to_destroy[i].nodes?.a?.fix_read();
-+				}
-+
-+				for (i = 0; i < destroy_length; i += 1) {
-+					to_destroy[i].nodes?.a?.fix_position();
-+				}
-+
-+				for (i = 0; i < destroy_length; i += 1) {
-+					to_destroy[i].nodes?.a?.fix_measure();
-+				}
-+
-+				for (i = 0; i < destroy_length; i += 1) {
-+					to_destroy[i].nodes?.a?.fix_transform();
- 				}
+ 				for (i = 0; i < destroy_length; i += 1) to_destroy[i].nodes?.a?.set_position();
++				// PATCH(agent-overflow flip-phases): all post-absolute reads, then all transform writes
++				for (i = 0; i < destroy_length; i += 1) to_destroy[i].nodes?.a?.measure_fixed();
+ 				for (i = 0; i < destroy_length; i += 1) to_destroy[i].nodes?.a?.set_transform();
  			}
  
-@@ -647,13 +774,19 @@ function reconcile(state, array, anchor, flags, get_key) {
+@@ -775,13 +905,19 @@ function reconcile(state, array, anchor, flags, get_key) {
  		}
  	}
  
@@ -505,7 +523,7 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
  	}
  }
  
-@@ -747,30 +880,3 @@ function link(state, prev, next) {
+@@ -875,30 +1011,3 @@ function link(state, prev, next) {
  		next.prev = prev;
  	}
  }
@@ -537,10 +555,10 @@ index 9a2504f8875ab2101e5c1cbd28d6565dc8dc9833..bbee1ee69688b6310154d5bfcb6d1a23
 -	}
 -}
 diff --git a/src/internal/client/dom/elements/attributes.js b/src/internal/client/dom/elements/attributes.js
-index 0fe1b8b2d3f9d176a9ecd55ae761b62788c9fcf7..0f6fd49a583afe8589b6fea10dca71814b09fe37 100644
+index f55f6d212a0815a1bf7022f5ca97c440e7e45d1c..325e65eae0f02d4f71a5dcddfbc4eaa171f6262c 100644
 --- a/src/internal/client/dom/elements/attributes.js
 +++ b/src/internal/client/dom/elements/attributes.js
-@@ -25,7 +25,13 @@ import { clsx } from '../../../shared/attributes.js';
+@@ -21,7 +21,13 @@ import { clsx } from '../../../shared/attributes.js';
  import { set_class } from './class.js';
  import { set_style } from './style.js';
  import { ATTACHMENT_KEY, NAMESPACE_HTML, UNINITIALIZED } from '../../../../constants.js';
@@ -555,7 +573,7 @@ index 0fe1b8b2d3f9d176a9ecd55ae761b62788c9fcf7..0f6fd49a583afe8589b6fea10dca7181
  import {
  	init_select,
  	select_option,
-@@ -533,19 +539,32 @@ export function attribute_effect(
+@@ -595,19 +601,32 @@ export function attribute_effect(
  				}
  			}
  
@@ -598,34 +616,28 @@ index 0fe1b8b2d3f9d176a9ecd55ae761b62788c9fcf7..0f6fd49a583afe8589b6fea10dca7181
  
  			prev = current;
 diff --git a/src/internal/client/dom/elements/transitions.js b/src/internal/client/dom/elements/transitions.js
-index 67b177841ade6faf0675c855b1ce7c2ae599472f..3e60788574d8620b11ae9892fb9a821a691b5167 100644
+index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..bd1cb896a1dbc42bd0af2c64dc70f2290ab926ec 100644
 --- a/src/internal/client/dom/elements/transitions.js
 +++ b/src/internal/client/dom/elements/transitions.js
-@@ -97,16 +97,33 @@ export function animation(element, get_fn, get_params) {
- 	/** @type {null | { position: string, width: string, height: string, transform: string }} */
- 	var original_styles = null;
+@@ -100,17 +100,27 @@ export function animation(element, get_fn, get_params) {
+ 	var frozen_width = '';
+ 	/** Captured pre-absolute size, set by `capture_size`, consumed by `set_position`. */
+ 	var frozen_height = '';
++	/** PATCH(agent-overflow flip-phases): post-absolute rect, set by `measure_fixed`, consumed by `set_transform`. */
++	/** @type {DOMRect | null} */
++	var fixed_to = null;
  
-+	/** @type {null | { width: string, height: string }} */
-+	var pending_fix = null;
-+
-+	/** @type {DOMRect | undefined} */
-+	var fixed_to;
-+
  	nodes.a ??= {
  		element,
  		measure() {
  			from = this.element.getBoundingClientRect();
  		},
 -		apply() {
-+		// ao patch (flip-phases): `apply()` used to run abort (style write),
-+		// getBoundingClientRect (forced read) and animation creation (style
-+		// write) per element, so a loop over N animated items forced up to N
-+		// style/layout recalcs — each read saw the previous item's writes.
-+		// It is now split into three methods the each-block calls in phased
-+		// loops (all aborts, then all reads, then all creates); per-element
-+		// ordering (abort_i before read_i before create_i) is preserved, and
-+		// sibling transforms never affect each other's rects, so the observed
-+		// geometry is identical.
++		// PATCH(agent-overflow flip-phases): `apply()` used to abort the running
++		// animation (style write) and then read the destination rect per element,
++		// so a loop over N animated items forced up to N style recalcs. It is
++		// split into `abort()`, `measure_to()` and `apply()`, which the each-block
++		// calls in phased loops across every animated block in the flush.
 +		abort() {
  			animation?.abort();
 -
@@ -638,85 +650,28 @@ index 67b177841ade6faf0675c855b1ce7c2ae599472f..3e60788574d8620b11ae9892fb9a821a
  			if (
  				from.left !== to.left ||
  				from.right !== to.right ||
-@@ -128,7 +145,14 @@ export function animation(element, get_fn, get_params) {
- 				);
- 			}
+@@ -169,10 +179,19 @@ export function animation(element, get_fn, get_params) {
+ 			style.width = frozen_width;
+ 			style.height = frozen_height;
  		},
--		fix() {
-+		// ao patch (flip-phases): `fix()` used to run getComputedStyle (read),
-+		// style.position/width/height (write), getBoundingClientRect (forced
-+		// read), and style.transform (write) per exiting element, forcing up to
-+		// 2N style/layout passes when N items leave an animated each-block at
-+		// once. Split into four phased methods called across `to_destroy` so the
-+		// whole removal set pays one forced layout pass.
-+		fix_read() {
-+			pending_fix = null;
- 			// If an animation is already running, transforming the element is likely to fail,
- 			// because the styles applied by the animation take precedence. In the case of crossfade,
- 			// that means the `translate(...)` of the crossfade transition overrules the `translate(...)`
-@@ -140,26 +164,46 @@ export function animation(element, get_fn, get_params) {
- 			var { position, width, height } = getComputedStyle(element);
+-		set_transform() {
++		// PATCH(agent-overflow flip-phases): `set_transform()` used to read the
++		// post-absolute rect and write the transform per element, so N exiting
++		// rows forced N layouts. The read moved to `measure_fixed()`, which the
++		// each-block runs for every row before any `set_transform()`.
++		measure_fixed() {
+ 			if (original_styles === null) return;
++			fixed_to = this.element.getBoundingClientRect();
++		},
++		set_transform() {
++			if (original_styles === null || fixed_to === null) return;
  
- 			if (position !== 'absolute' && position !== 'fixed') {
--				var style = /** @type {HTMLElement | SVGElement} */ (element).style;
--
--				original_styles = {
--					position: style.position,
--					width: style.width,
--					height: style.height,
--					transform: style.transform
--				};
-+				pending_fix = { width, height };
-+			}
-+		},
-+		fix_position() {
-+			if (pending_fix === null) return;
-+			var style = /** @type {HTMLElement | SVGElement} */ (element).style;
-+
-+			original_styles = {
-+				position: style.position,
-+				width: style.width,
-+				height: style.height,
-+				transform: style.transform
-+			};
+-			var to = this.element.getBoundingClientRect();
++			var to = fixed_to;
++			fixed_to = null;
  
--				style.position = 'absolute';
--				style.width = width;
--				style.height = height;
--				var to = element.getBoundingClientRect();
-+			style.position = 'absolute';
-+			style.width = pending_fix.width;
-+			style.height = pending_fix.height;
-+		},
-+		fix_measure() {
-+			if (pending_fix === null) return;
-+			fixed_to = element.getBoundingClientRect();
-+		},
-+		fix_transform() {
-+			if (pending_fix === null) return;
-+			pending_fix = null;
-+			var to = /** @type {DOMRect} */ (fixed_to);
-+			fixed_to = undefined;
- 
--				if (from.left !== to.left || from.top !== to.top) {
--					var transform = `translate(${from.left - to.left}px, ${from.top - to.top}px)`;
--					style.transform = style.transform ? `${style.transform} ${transform}` : transform;
--				}
-+			if (from.left !== to.left || from.top !== to.top) {
-+				var style = /** @type {HTMLElement | SVGElement} */ (element).style;
-+				var transform = `translate(${from.left - to.left}px, ${from.top - to.top}px)`;
-+				style.transform = style.transform ? `${style.transform} ${transform}` : transform;
- 			}
- 		},
-+		fix() {
-+			this.fix_read();
-+			this.fix_position();
-+			this.fix_measure();
-+			this.fix_transform();
-+		},
- 		unfix() {
- 			if (original_styles) {
- 				var style = /** @type {HTMLElement | SVGElement} */ (element).style;
+ 			if (from.left !== to.left || from.top !== to.top) {
+ 				var style = /** @type {HTMLElement | SVGElement} */ (this.element).style;
 diff --git a/src/internal/client/dom/task.js b/src/internal/client/dom/task.js
 index 8c513614672b07a41e4626dc041f8d216345e014..ad67cdacb8c293d850486481936a84262ecadea5 100644
 --- a/src/internal/client/dom/task.js
@@ -800,10 +755,10 @@ index 8c513614672b07a41e4626dc041f8d216345e014..ad67cdacb8c293d850486481936a8426
  	}
  }
 diff --git a/src/internal/client/error-handling.js b/src/internal/client/error-handling.js
-index a46281d36c3d283e38e2ebfd37e5a1fe9b190b6a..ff4da7c3cef451db69db8cd0fc06c3d02c414bea 100644
+index 39b7d391503de044d8f491bf79334040a3051bbe..5d0412e54a1b998b399e7e39c71f9e000f01dce6 100644
 --- a/src/internal/client/error-handling.js
 +++ b/src/internal/client/error-handling.js
-@@ -50,10 +50,16 @@ export function handle_error(error) {
+@@ -42,6 +42,12 @@ export function handle_error(error) {
  /**
   * @param {unknown} error
   * @param {Effect | null} effect
@@ -815,13 +770,17 @@ index a46281d36c3d283e38e2ebfd37e5a1fe9b190b6a..ff4da7c3cef451db69db8cd0fc06c3d0
 + * value — which every pre-existing caller does — is unchanged behaviour.
   */
  export function invoke_error_boundary(error, effect) {
+ 	if (error === HYDRATION_ERROR) {
+@@ -49,7 +55,7 @@ export function invoke_error_boundary(error, effect) {
+ 	}
+ 
  	if (effect !== null && (effect.f & DESTROYED) !== 0) {
 -		return;
 +		return false;
  	}
  
  	while (effect !== null) {
-@@ -66,7 +72,7 @@ export function invoke_error_boundary(error, effect) {
+@@ -62,7 +68,7 @@ export function invoke_error_boundary(error, effect) {
  
  			try {
  				/** @type {Boundary} */ (effect.b).error(error);
@@ -832,7 +791,7 @@ index a46281d36c3d283e38e2ebfd37e5a1fe9b190b6a..ff4da7c3cef451db69db8cd0fc06c3d0
  			}
 diff --git a/src/internal/client/flush-caps.js b/src/internal/client/flush-caps.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..592603b2779681f27aef7003ce6600115fc02987
+index 0000000000000000000000000000000000000000..46fab7f35e021f325e8dea46bc3a1803769cd2e4
 --- /dev/null
 +++ b/src/internal/client/flush-caps.js
 @@ -0,0 +1,63 @@
@@ -892,7 +851,7 @@ index 0000000000000000000000000000000000000000..592603b2779681f27aef7003ce660011
 +	const error = new Error(
 +		`flush_loop_exceeded\nSvelte's \`${loop}\` loop did not settle after ${limit} ${
 +			loop === 'flushSync' ? 'laps' : 'tasks'
-+		}. A reactive cycle is producing new work on every iteration; the flush was aborted to release the main thread. (agent-overflow patch: patches/svelte@5.57.0.patch, hunk flush-loop-caps)`
++		}. A reactive cycle is producing new work on every iteration; the flush was aborted to release the main thread. (agent-overflow svelte patch, hunk flush-loop-caps)`
 +	);
 +
 +	error.name = 'Svelte error';
@@ -900,11 +859,11 @@ index 0000000000000000000000000000000000000000..592603b2779681f27aef7003ce660011
 +	throw error;
 +}
 diff --git a/src/internal/client/reactivity/batch.js b/src/internal/client/reactivity/batch.js
-index 8251f7929844cf66a09fae3db2140172274e2c31..794a0230ff874fc97c16db0da5abc142e54698f5 100644
+index 311a8e790fa318f0188d8f18c66ae5bdadaca854..ab257dd05b7580e34da432d79a3fb3fede9ed03b 100644
 --- a/src/internal/client/reactivity/batch.js
 +++ b/src/internal/client/reactivity/batch.js
-@@ -30,7 +30,8 @@ import {
- 	update_effect
+@@ -43,7 +43,8 @@ import {
+ 	abort_record
  } from '../runtime.js';
  import * as e from '../errors.js';
 -import { flush_tasks, queue_micro_task } from '../dom/task.js';
@@ -912,8 +871,8 @@ index 8251f7929844cf66a09fae3db2140172274e2c31..794a0230ff874fc97c16db0da5abc142
 +import { FLUSH_SYNC_MAX_LAPS, flush_loop_exceeded } from '../flush-caps.js';
  import { DEV } from 'esm-env';
  import { invoke_error_boundary } from '../error-handling.js';
- import { flush_eager_effects, old_values, set_eager_effects, source, update } from './sources.js';
-@@ -1025,7 +1026,26 @@ export function flushSync(fn) {
+ import {
+@@ -1680,7 +1681,26 @@ export function flushSync(fn) {
  			result = fn();
  		}
  
@@ -940,7 +899,7 @@ index 8251f7929844cf66a09fae3db2140172274e2c31..794a0230ff874fc97c16db0da5abc142
  			flush_tasks();
  
  			if (current_batch === null) {
-@@ -1074,7 +1094,16 @@ function infinite_loop_guard() {
+@@ -1730,7 +1750,16 @@ function infinite_loop_guard() {
  
  		// Best effort: invoke the boundary nearest the most recent
  		// effect and hope that it's relevant to the infinite loop
@@ -959,18 +918,25 @@ index 8251f7929844cf66a09fae3db2140172274e2c31..794a0230ff874fc97c16db0da5abc142
  }
  
 diff --git a/src/internal/client/reactivity/deriveds.js b/src/internal/client/reactivity/deriveds.js
-index 6b48bc8a2320b895773eb0d222eb7bed92a5e0e9..323a31ac973e85fc06db8c4208a32e90834433a1 100644
+index 2f6f3ae4a52c6f5c34df4e837467c48d31ec7ae1..492ba6b0ba0657479ac01dc5d3b01769160891fd 100644
 --- a/src/internal/client/reactivity/deriveds.js
 +++ b/src/internal/client/reactivity/deriveds.js
-@@ -37,6 +37,7 @@ import {
- 	destroy_effect,
- 	destroy_effect_children,
- 	effect_tracking,
+@@ -40,7 +40,13 @@ import {
+ import { equals, safe_equals } from './equality.js';
+ import * as e from '../errors.js';
+ import * as w from '../warnings.js';
+-import { async_effect, destroy_effect, destroy_effect_children, teardown } from './effects.js';
++import {
++	async_effect,
++	destroy_effect,
++	destroy_effect_children,
 +	flush_destroy_errors,
- 	teardown
- } from './effects.js';
- import { eager_effects, internal_set, set_eager_effects, source } from './sources.js';
-@@ -319,8 +320,21 @@ export function destroy_derived_effects(derived) {
++	teardown
++} from './effects.js';
+ import { eager_effects, set_eager_effects, source } from './sources.js';
+ import { get_error, invariant } from '../../shared/dev.js';
+ import { async_mode_flag, tracing_mode_flag } from '../../flags/index.js';
+@@ -421,8 +427,21 @@ export function destroy_derived_effects(derived) {
  	if (effects !== null) {
  		derived.effects = null;
  
@@ -995,13 +961,13 @@ index 6b48bc8a2320b895773eb0d222eb7bed92a5e0e9..323a31ac973e85fc06db8c4208a32e90
  	}
  }
 diff --git a/src/internal/client/reactivity/effects.js b/src/internal/client/reactivity/effects.js
-index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daaca8e8f47f 100644
+index 71902016ef034efa52a4266a47c1cedd337cb0ab..d61dace6194da48f62b8f4ba38fefd1c62c8eca8 100644
 --- a/src/internal/client/reactivity/effects.js
 +++ b/src/internal/client/reactivity/effects.js
-@@ -42,7 +42,12 @@ import * as e from '../errors.js';
+@@ -45,7 +45,12 @@ import * as e from '../errors.js';
  import { DEV } from 'esm-env';
  import { define_property } from '../../shared/utils.js';
- import { get_next_sibling } from '../dom/operations.js';
+ import { get_next_sibling, remove_node, append_child } from '../dom/operations.js';
 -import { component_context, dev_current_component_function, dev_stack } from '../context.js';
 +import {
 +	component_context,
@@ -1009,18 +975,14 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
 +	dev_current_component_function,
 +	dev_stack
 +} from '../context.js';
- import { Batch, collected_effects, current_batch } from './batch.js';
+ import { Batch, collected_effects, set_teardown_context, teardown_context } from './batch.js';
  import { flatten } from './async.js';
- import { without_reactive_context } from '../dom/elements/bindings/shared.js';
-@@ -264,11 +269,44 @@ export function eager_effect(fn) {
+ import { set_signal_status } from './status.js';
+@@ -279,11 +284,44 @@ export function eager_effect(fn) {
   */
  export function effect_root(fn) {
  	Batch.ensure();
 -	const effect = create_effect(ROOT_EFFECT | EFFECT_PRESERVED, fn);
--
--	return () => {
--		destroy_effect(effect);
--	};
 +	// PATCH(agent-overflow ownerless-roots): create_effect stamps every
 +	// effect with whatever is live at creation time (`ctx`, `parent`,
 +	// `b`). A long-lived store-level $effect.root created during
@@ -1051,7 +1013,10 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
 +	set_active_effect(null);
 +	try {
 +		const effect = create_effect(ROOT_EFFECT | EFFECT_PRESERVED, fn);
-+
+ 
+-	return () => {
+-		destroy_effect(effect);
+-	};
 +		return () => {
 +			destroy_effect(effect);
 +		};
@@ -1062,7 +1027,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
  }
  
  /**
-@@ -439,6 +477,52 @@ export function branch(fn) {
+@@ -454,6 +492,52 @@ export function branch(fn) {
  	return create_effect(BRANCH_EFFECT | EFFECT_PRESERVED, fn);
  }
  
@@ -1115,7 +1080,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
  /**
   * @param {Effect} effect
   */
-@@ -449,6 +533,10 @@ export function execute_effect_teardown(effect) {
+@@ -466,6 +550,10 @@ export function execute_effect_teardown(effect) {
  		const previous_reaction = active_reaction;
  		set_is_destroying_effect(true);
  		set_active_reaction(null);
@@ -1126,7 +1091,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
  		try {
  			teardown.call(null);
  		} catch (error) {
-@@ -466,9 +554,27 @@ export function execute_effect_teardown(effect) {
+@@ -484,9 +572,27 @@ export function execute_effect_teardown(effect) {
  /**
   * @param {Effect} signal
   * @param {boolean} remove_dom
@@ -1155,7 +1120,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
  	var effect = signal.first;
  	signal.first = signal.last = null;
  
-@@ -486,8 +592,16 @@ export function destroy_effect_children(signal, remove_dom = false) {
+@@ -498,8 +604,16 @@ export function destroy_effect_children(signal, remove_dom = false) {
  		if ((effect.f & ROOT_EFFECT) !== 0) {
  			// this is now an independent root
  			effect.parent = null;
@@ -1173,7 +1138,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
  		}
  
  		effect = next;
-@@ -496,15 +610,33 @@ export function destroy_effect_children(signal, remove_dom = false) {
+@@ -508,15 +622,33 @@ export function destroy_effect_children(signal, remove_dom = false) {
  
  /**
   * @param {Effect} signal
@@ -1209,7 +1174,7 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
  		}
  		effect = next;
  	}
-@@ -513,9 +645,38 @@ export function destroy_block_effect_children(signal) {
+@@ -525,9 +657,38 @@ export function destroy_block_effect_children(signal) {
  /**
   * @param {Effect} effect
   * @param {boolean} [remove_dom]
@@ -1248,65 +1213,41 @@ index e69a639a94b2378b849842ccc26f3cb91e58aae2..02e258fd16df05956d5f52ef4407daac
 +function destroy(effect, remove_dom, errors) {
  	var removed = false;
  
- 	if (
-@@ -528,7 +689,7 @@ export function destroy_effect(effect, remove_dom = true) {
- 	}
- 
- 	effect.f |= DESTROYING;
--	destroy_effect_children(effect, remove_dom && !removed);
-+	destroy_effect_children(effect, remove_dom && !removed, errors);
- 	remove_reactions(effect, 0);
- 
- 	var transitions = effect.nodes && effect.nodes.t;
-@@ -539,7 +700,26 @@ export function destroy_effect(effect, remove_dom = true) {
+ 	var previous_renderer = custom_renderers_flag ? push_renderer(effect.r) : null;
+@@ -543,7 +704,7 @@ export function destroy_effect(effect, remove_dom = true) {
  		}
- 	}
  
--	execute_effect_teardown(effect);
-+	try {
-+		execute_effect_teardown(effect);
-+	} catch (error) {
-+		if (DEV && errors.closed) {
-+			// PATCH(agent-overflow destroy-pass-errors): destroy passes are
-+			// synchronous; a teardown error arriving after its pass flushed means
-+			// that invariant was broken — surface the violation loudly and rethrow
-+			// the error immediately rather than losing it in a closed array
-+			// eslint-disable-next-line no-console
-+			console.error(
-+				'Svelte internal invariant violated: a teardown error was reported after its destroy pass finished'
-+			);
-+			throw error;
-+		}
+ 		effect.f |= DESTROYING;
+-		destroy_effect_children(effect, remove_dom && !removed);
++		destroy_effect_children(effect, remove_dom && !removed, errors);
+ 		remove_reactions(effect);
+ 
+ 		var transitions = effect.nodes && effect.nodes.t;
+@@ -554,7 +715,26 @@ export function destroy_effect(effect, remove_dom = true) {
+ 			}
+ 		}
+ 
+-		execute_effect_teardown(effect);
++		try {
++			execute_effect_teardown(effect);
++		} catch (error) {
++			if (DEV && errors.closed) {
++				// PATCH(agent-overflow destroy-pass-errors): destroy passes are
++				// synchronous; a teardown error arriving after its pass flushed means
++				// that invariant was broken — surface the violation loudly and rethrow
++				// the error immediately rather than losing it in a closed array
++				// eslint-disable-next-line no-console
++				console.error(
++					'Svelte internal invariant violated: a teardown error was reported after its destroy pass finished'
++				);
++				throw error;
++			}
 +
-+		// PATCH(agent-overflow destroy-pass-errors): defer the error so a throwing
-+		// teardown can't abort the destroy pass and strand the effects still
-+		// queued for destruction (#18415)
-+		errors.push(error);
-+	}
- 
- 	effect.f ^= DESTROYING;
- 	effect.f |= DESTROYED;
-diff --git a/src/internal/client/runtime.js b/src/internal/client/runtime.js
-index a881403f580929b64f6eb9cafdb324d5ae1d3d1e..1a841530980a0310c877f01ef24482e32336bc7f 100644
---- a/src/internal/client/runtime.js
-+++ b/src/internal/client/runtime.js
-@@ -732,7 +732,18 @@ function reconnect(derived) {
- 	if (derived.deps === null) return;
- 
- 	for (const dep of derived.deps) {
--		(dep.reactions ??= []).push(derived);
-+		// PATCH(agent-overflow reconnect-dedupe): when `get()` reconnects a
-+		// dirty derived it first runs `update_derived` with CONNECTED set, and
-+		// `update_reaction` has already pushed the derived into every dep
-+		// beyond `skipped_deps` (the deps that are new or re-ordered this
-+		// run). Pushing again leaves those deps holding the derived twice, so
-+		// the later `remove_reaction` pops one copy and the other keeps the
-+		// dep — and everything upstream of it — connected forever.
-+		var reactions = (dep.reactions ??= []);
-+
-+		if (!includes.call(reactions, derived)) {
-+			reactions.push(derived);
++			// PATCH(agent-overflow destroy-pass-errors): defer the error so a throwing
++			// teardown can't abort the destroy pass and strand the effects still
++			// queued for destruction (#18415)
++			errors.push(error);
 +		}
- 
- 		if ((dep.f & DERIVED) !== 0 && (dep.f & CONNECTED) === 0) {
- 			unfreeze_derived_effects(/** @type {Derived} */ (dep));
+ 	} finally {
+ 		// nothing below interacts with the renderer
+ 		if (custom_renderers_flag) pop_renderer(previous_renderer);

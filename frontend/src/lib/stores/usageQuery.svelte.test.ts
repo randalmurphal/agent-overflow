@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BackendKey } from '../transport/backendKey';
-import { bumpUsageRefresh } from './usageRefresh.svelte';
+import { bumpAllUsageRefresh, bumpUsageRefresh } from './usageRefresh.svelte';
 
 const recovery = vi.hoisted(() => ({ listeners: new Set<(backend: string, phase: 'start' | 'complete' | 'cancel') => void>() }));
 vi.mock('./transportRecovery', async (importOriginal) => ({
@@ -166,4 +166,39 @@ it('keeps a thread\'s usage on its first claimant once a second computer claims 
   expect(stats.error).toBeNull();
   expect(stats.buckets?.[0].outputTokens).toBe(5);
   expect(targets[0]).toBe('gpu');
+});
+
+it('refreshes an aggregate query on any usage change without re-running its query per event', async () => {
+  vi.useFakeTimers();
+  let fromMillis = 1000;
+  let queryReads = 0;
+  const asked: number[] = [];
+  const calls = setBindingMock('GetUsageStats', async (query: UsageQuery) => { asked.push(query.fromMillis); return []; });
+  let threadId = $state('');
+  release = $effect.root(() => {
+    createUsageStats(() => {
+      queryReads += 1;
+      return new UsageQuery({ groupBy: 'provider', fromMillis, threadId });
+    });
+  });
+  await flush();
+  expect(calls).toHaveBeenCalledTimes(1);
+  const readsAfterLoad = queryReads;
+  // A time-derived bound moves (midnight) between events: the coalesced
+  // refresh asks with the bound as it is when it runs.
+  fromMillis = 2000;
+  for (let i = 0; i < 10; i++) bumpUsageRefresh(`thread-${i}`);
+  bumpAllUsageRefresh();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(calls).toHaveBeenCalledTimes(2);
+  expect(asked.at(-1)).toBe(2000);
+  expect(queryReads - readsAfterLoad).toBe(1);
+  // A thread-scoped query leaves the aggregate subscription.
+  noteThread('scoped-thread', '' as BackendKey);
+  threadId = 'scoped-thread';
+  await flush();
+  const scopedCalls = calls.mock.calls.length;
+  bumpUsageRefresh('another-thread');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(calls).toHaveBeenCalledTimes(scopedCalls);
 });

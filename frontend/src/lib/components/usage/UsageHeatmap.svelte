@@ -7,7 +7,6 @@
   // provider/project filters and usageRefresh bumps trigger a refetch.
 
   import { UsageQuery } from '../../stores/bindings';
-  import { getUsageRefreshVersion } from '../../stores/usageRefresh.svelte';
   import { createUsageStats, localTzOffsetMinutes } from '../../stores/usageQuery.svelte';
   import { formatTokens } from '../../utils/format';
   import { formatUsageCostOrNull } from '../../utils/usageDisplay';
@@ -36,8 +35,6 @@
   const stats = createUsageStats(() => {
     const currentProvider = provider;
     const currentProjectId = projectId;
-    // Read the refresh version so this effect re-runs on turn completion.
-    getUsageRefreshVersion();
     // Compute from a LOCAL, then publish to the $state. Reading
     // queryNowMs back here would register it as a dependency of this
     // effect while the write above changes it every run — an infinite

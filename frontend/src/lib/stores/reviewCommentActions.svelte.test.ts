@@ -14,6 +14,9 @@ import { getToasts } from './toast.svelte';
 import Toast from '../components/shared/Toast.svelte';
 import { applyPRUpdatedEvent } from './prReviewStore.svelte';
 import { commentWriteKey } from './reviewCommentWrites.svelte';
+import { createReviewCommentActions, type ReviewCommentActions } from './reviewCommentActions.svelte';
+import { createReviewPRIdentity } from './reviewPRIdentity.svelte';
+import { indexReviewComments } from '../utils/reviewRows';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { prKey, type PRRef } from '../utils/prReference';
@@ -951,5 +954,81 @@ describe('held replies and find', () => {
     expect(row.container.querySelectorAll('[data-find-key]').length).toBe(1);
     const card = render(ReviewHeldReplies, { props: { review: state, replies } });
     expect(card.container.querySelectorAll('[data-find-key]').length).toBe(0);
+  });
+});
+
+describe('threads in use', () => {
+  // Counts recomputes of `threadsInUse`, the one reader of `repliedThreadIds` here.
+  let recomputes = 0;
+
+  function actionsFor(): { actions: ReviewCommentActions; stop: () => void } {
+    let actions!: ReviewCommentActions;
+    const built = indexReviewComments([THREAD], []);
+    const index = { ...built, repliedThreadIds: () => { recomputes += 1; return built.repliedThreadIds(); } };
+    const stop = $effect.root(() => {
+      actions = createReviewCommentActions({
+        backend: HOME_BACKEND,
+        prIdentity: createReviewPRIdentity(() => KEY),
+        scope: () => 'pr',
+        selectedCommitSHA: () => null,
+        ref: () => REF,
+        entityKey: () => KEY,
+        launch: () => 'l',
+        updateFailing: () => false,
+        forgeGrant: () => 'granted',
+        prWithheld: () => null,
+        canDraft: () => false,
+        comments: () => index,
+        threadsLoaded: () => true,
+        sourceKey: () => '',
+        loadedHeadSHA: () => 'sha-5',
+        saveDraft: async () => {},
+        editDraft: () => {},
+        refreshThreads: async () => {},
+        showPostedComment: () => {},
+      });
+    });
+    return { actions, stop };
+  }
+
+  it('wakes its readers when a reply gains or loses text, never per keystroke', () => {
+    const { actions, stop } = actionsFor();
+    let runs = 0;
+    const seen: ReadonlySet<string>[] = [];
+    const stopReader = $effect.root(() => {
+      $effect(() => {
+        seen.push(actions.threadsInUse);
+        runs += 1;
+      });
+    });
+    try {
+      flushSync();
+      expect(runs).toBe(1);
+      actions.state.setReplyBody(THREAD.id, 'A');
+      flushSync();
+      expect(runs).toBe(2);
+      expect(actions.threadsInUse.has(THREAD.id)).toBe(true);
+      const recomputesBeforeTyping = recomputes;
+      for (const body of ['Ag', 'Agr', 'Agre', 'Agree', 'Agreed.']) {
+        actions.state.setReplyBody(THREAD.id, body);
+        flushSync();
+      }
+      expect(runs).toBe(2);
+      expect(recomputes).toBe(recomputesBeforeTyping);
+      // Opening a composer on a thread already in use changes no member.
+      actions.state.openReply(THREAD.id, 'diff');
+      flushSync();
+      expect(runs).toBe(2);
+      expect(seen[1]).toBe(actions.threadsInUse);
+      actions.state.closeReply(THREAD.id, 'diff');
+      actions.state.setReplyBody(THREAD.id, '   ');
+      flushSync();
+      expect(runs).toBe(3);
+      expect(actions.threadsInUse.has(THREAD.id)).toBe(false);
+    } finally {
+      stopReader();
+      actions.dispose();
+      stop();
+    }
   });
 });

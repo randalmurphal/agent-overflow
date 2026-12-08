@@ -276,9 +276,10 @@
   }
 
   // The drops accepted on the board shown, which end when the screen goes
-  // or shows another board (`dropOwner`, whose rules they keep).
-  let drops: DropOwner;
-  $effect.pre(() => {
+  // or shows another board (`dropOwner`, whose rules they keep). Read only
+  // by a drop, never by the template.
+  let drops: DropOwner | null = null;
+  $effect(() => {
     const owner = dropOwner(boardKey);
     drops = owner;
     return () => {
@@ -288,7 +289,8 @@
   });
 
   let columnsEl: HTMLElement | undefined = $state();
-  const columnRefs: ({ carryColumn(): CarryColumn } | undefined)[] = $state([]);
+  // Read only when a card is picked up, never by the template.
+  const columnRefs: ({ carryColumn(): CarryColumn } | undefined)[] = [];
 
   // A press on a card (listPress.ts), until it picks the card up or ends
   // as the click that opens the ticket.
@@ -388,7 +390,7 @@
       void rankCard(boardKey, ctx, boardRef.board, columnList(from), rest[k]?.card.id ?? null);
       return shownAt(row.card.id);
     }
-    const hold = drops.start(ctx);
+    const hold = drops?.start(ctx);
     if (!hold) return shownAt(row.card.id);
     let handed = false;
     try {

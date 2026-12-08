@@ -65,7 +65,7 @@ function declaredName(node: ts.Node): string | null {
   return null;
 }
 
-function enclosingSymbol(node: ts.Node): string {
+export function enclosingSymbol(node: ts.Node): string {
   const names: string[] = [];
   for (let current = node.parent; current; current = current.parent) {
     const name = declaredName(current);
@@ -114,7 +114,7 @@ function classify(node: ts.Node): { kind: SiteKind; signature: string } | null {
   return null;
 }
 
-interface Script {
+export interface Script {
   code: string;
   /** Lines before the script in the file. */
   lineOffset: number;
@@ -145,7 +145,12 @@ function markupExpressions(node: unknown, found: Array<{ start: number; end: num
   }
 }
 
-function scriptsOf(path: string, source: string): Script[] {
+/**
+ * The TypeScript a scanner reads from one file: the whole file for `.ts`, and
+ * for `.svelte` both scripts plus each markup expression that `mentions`
+ * matches, wrapped as an expression statement.
+ */
+export function scriptsOf(path: string, source: string, mentions: RegExp = MENTIONS): Script[] {
   if (!path.endsWith('.svelte')) return [{ code: source, lineOffset: 0, prefix: '' }];
   const ast = parse(source, { modern: true });
   const scripts: Script[] = [];
@@ -158,7 +163,7 @@ function scriptsOf(path: string, source: string): Script[] {
   markupExpressions(ast.fragment, expressions);
   for (const { start, end } of expressions) {
     const code = source.slice(start, end);
-    if (MENTIONS.test(code)) scripts.push({ code: `(${code});`, lineOffset: linesBefore(source, start), prefix: 'markup:' });
+    if (mentions.test(code)) scripts.push({ code: `(${code});`, lineOffset: linesBefore(source, start), prefix: 'markup:' });
   }
   return scripts;
 }

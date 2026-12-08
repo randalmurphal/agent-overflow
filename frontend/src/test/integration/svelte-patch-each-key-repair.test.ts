@@ -1,5 +1,5 @@
 // Regression test for the "each-key-repair" hunk of
-// frontend/patches/svelte@5.57.0.patch.
+// the Svelte pnpm patch (frontend/patches/README.md).
 //
 // Pristine svelte throws `each_key_duplicate` the moment a keyed {#each}
 // sees a repeated key. The throw happens INSIDE the update flush, so it

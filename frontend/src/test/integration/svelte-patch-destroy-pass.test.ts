@@ -1,5 +1,5 @@
 // Regression test for the "destroy-pass-errors" hunk of
-// frontend/patches/svelte@5.57.0.patch.
+// the Svelte pnpm patch (frontend/patches/README.md).
 //
 // Pristine svelte destroys sibling effects in a loop (keyed {#each}
 // reconcile, branch teardown, component unmount). A throwing user

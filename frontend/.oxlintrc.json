@@ -15,7 +15,8 @@
       "paths": [
         { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." },
         { "name": "svelte/store", "message": "Declare state with runes or utils/store.svelte.ts#createStore, not Svelte stores." },
-        { "name": "svelte", "importNames": ["createEventDispatcher"], "message": "Pass callback props instead of dispatching component events." }
+        { "name": "svelte/legacy", "message": "Write runes-mode code; svelte/legacy exists only to migrate Svelte 4 components." },
+        { "name": "svelte", "importNames": ["createEventDispatcher", "beforeUpdate", "afterUpdate"], "message": "Svelte 4 component API: pass callback props instead of dispatching events, and use $effect.pre or $effect instead of beforeUpdate / afterUpdate." }
       ]
     }]
   },
@@ -31,7 +32,8 @@
         "no-restricted-imports": ["error", {
           "paths": [
             { "name": "svelte/store", "message": "Declare state with runes or utils/store.svelte.ts#createStore, not Svelte stores." },
-            { "name": "svelte", "importNames": ["createEventDispatcher"], "message": "Pass callback props instead of dispatching component events." }
+            { "name": "svelte/legacy", "message": "Write runes-mode code; svelte/legacy exists only to migrate Svelte 4 components." },
+            { "name": "svelte", "importNames": ["createEventDispatcher", "beforeUpdate", "afterUpdate"], "message": "Svelte 4 component API: pass callback props instead of dispatching events, and use $effect.pre or $effect instead of beforeUpdate / afterUpdate." }
           ]
         }]
       }
@@ -44,7 +46,8 @@
           "paths": [
             { "name": "@wailsio/runtime", "message": "Use lib/stores/wailsEvents.ts for events and lib/stores/bindings.ts for RPC calls instead of importing @wailsio/runtime directly." },
             { "name": "svelte/store", "message": "Declare state with runes or utils/store.svelte.ts#createStore, not Svelte stores." },
-            { "name": "svelte", "importNames": ["createEventDispatcher"], "message": "Pass callback props instead of dispatching component events." },
+            { "name": "svelte/legacy", "message": "Write runes-mode code; svelte/legacy exists only to migrate Svelte 4 components." },
+            { "name": "svelte", "importNames": ["createEventDispatcher", "beforeUpdate", "afterUpdate"], "message": "Svelte 4 component API: pass callback props instead of dispatching events, and use $effect.pre or $effect instead of beforeUpdate / afterUpdate." },
             { "name": "node:fs", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },
             { "name": "node:fs/promises", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },
             { "name": "fs", "message": "Read a repository file through an import (`?raw`, JSON, `import.meta.glob`) so `vitest --changed` selects this test when the file changes." },

@@ -21,9 +21,12 @@
 
   let { ctx, target, entries, pending, testId }: Props = $props();
 
+  // The board and scope the question is of. A string, so a new ctx object
+  // for the same board does not end a question.
+  const scope = $derived(`${ctx.backend}\n${ctx.connection}\n${'author' in ctx ? String(ctx.author) : ''}\n${target}`);
   // The entries the question names, from when it was asked; null while
-  // nothing is asked.
-  let asked = $state.raw<readonly TimeEntryView[] | null>(null);
+  // nothing is asked, and again when the board or scope switches.
+  let asked = $derived.by((): readonly TimeEntryView[] | null => (void scope, null));
 
   function discard(of: readonly TimeEntryView[]): void {
     asked = null;

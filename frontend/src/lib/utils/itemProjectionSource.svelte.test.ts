@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { flushSync } from 'svelte';
 import { waitFor } from '@testing-library/svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import {
@@ -7,6 +8,7 @@ import {
   requestItemProjectionSource,
   retainItemProjectionSource,
   retryItemProjectionSource,
+  trimItemProjectionSources,
 } from './itemProjectionSource.svelte';
 
 describe('itemProjectionSource', () => {
@@ -110,5 +112,64 @@ describe('itemProjectionSource', () => {
     });
     releaseRetryB();
     expect(readItemProjectionSource('t-retry', 'item-b', 1).source).toBeNull();
+  });
+
+  it('wakes only the readers of the key that changed', async () => {
+    const answers = new Map<string, (value: unknown) => void>();
+    setBindingMock('GetThreadItemProjectionSource', (_threadId: string, itemId: string) =>
+      new Promise((resolve) => { answers.set(itemId, resolve); }));
+    const land = async (itemId: string) => {
+      answers.get(itemId)!({ itemId, payloadMeta: `{"${itemId}":true}`, payloadPreviewSpans: '' });
+      await waitFor(() => expect(readItemProjectionSource('t-keys', itemId, 1).source).not.toBeNull());
+      flushSync();
+    };
+
+    const releaseB = retainItemProjectionSource('t-keys', 'item-b', 1);
+    requestItemProjectionSource('t-keys', 'item-b', 1);
+    await land('item-b');
+
+    let residentRuns = 0;
+    let idleRuns = 0;
+    const stop = $effect.root(() => {
+      $effect(() => {
+        readItemProjectionSource('t-keys', 'item-b', 1);
+        residentRuns += 1;
+      });
+      const idle = $derived(readItemProjectionSource('t-keys', 'item-c', 1));
+      $effect(() => {
+        void idle;
+        idleRuns += 1;
+      });
+    });
+    try {
+      flushSync();
+      expect([residentRuns, idleRuns]).toEqual([1, 1]);
+
+      // Another key starts loading, lands, is released and trimmed, and its
+      // thread is cleared: neither reader wakes.
+      const releaseA = retainItemProjectionSource('t-keys', 'item-a', 1);
+      requestItemProjectionSource('t-keys', 'item-a', 1);
+      flushSync();
+      expect(readItemProjectionSource('t-keys', 'item-a', 1).loading).toBe(true);
+      await land('item-a');
+      releaseA();
+      trimItemProjectionSources(1, 1);
+      flushSync();
+      expect(readItemProjectionSource('t-keys', 'item-a', 1).source).toBeNull();
+      clearItemProjectionSourcesForThread('t-other');
+      flushSync();
+      expect([residentRuns, idleRuns]).toEqual([1, 1]);
+
+      // Its own key still wakes the resident reader, and states are stable.
+      expect(readItemProjectionSource('t-keys', 'item-b', 1)).toBe(readItemProjectionSource('t-keys', 'item-b', 1));
+      expect(readItemProjectionSource('t-keys', 'item-c', 1)).toBe(readItemProjectionSource('t-keys', 'item-d', 1));
+      releaseB();
+      clearItemProjectionSourcesForThread('t-keys');
+      flushSync();
+      expect(residentRuns).toBe(2);
+      expect(readItemProjectionSource('t-keys', 'item-b', 1).source).toBeNull();
+    } finally {
+      stop();
+    }
   });
 });

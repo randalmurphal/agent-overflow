@@ -15,12 +15,16 @@
 // theme-independent class ids, so a theme toggle costs zero
 // re-requests.
 //
-// Reactivity: a module-level `$state` generation counter bumps when
-// spans land AND when entries are evicted; `getSpansForLine` reads it
-// so rows re-evaluate, and the request effects read
-// `diffSpanCacheGeneration()` so a mounted consumer whose entry was
-// evicted (LRU pressure, same-thread reload) re-requests instead of
-// staying plain.
+// Reactivity: a mounted block reads its file once, subscribed to that
+// file's own key (`getSpansForFile` for a chat diff block,
+// `getSpansForReviewFile` for a review block), and resolves each row
+// against the array it got (`resolvePatchLineSpan`,
+// `resolveReviewLineSpan`), so a sibling file landing wakes no block.
+// An eviction or reset moves that key too, so a mounted consumer whose
+// entry was evicted (LRU pressure, same-thread reload) re-requests
+// instead of staying plain; a consumer still missing its entry also
+// follows every landing (`diffSpanCacheGeneration()`), so a failure
+// retries.
 
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -175,19 +179,29 @@ let resetGeneration = $state(0);
 let nextBaseVersion = 0;
 const baseGenerations = new SvelteMap<string, number>();
 const baseEntryCounts = new Map<string, number>();
-// Refcounted base-key pins held by mounted ReviewLineBlockRow components.
-// Because highlighted review blocks subscribe only to `evictionGeneration`
-// rather than every sibling completion `generation`, `entry.gen >= generation`
-// alone cannot protect over-budget mounted files from evicting each other in
-// a refetch loop; mountedBaseCounts keeps every mounted review file pinned
-// against LRU eviction while it remains rendered.
+// Refcounted base-key pins held by mounted span consumers (review line
+// blocks, expanded chat diff blocks). Because they subscribe only to
+// `evictionGeneration` rather than every sibling completion `generation`,
+// `entry.gen >= generation` alone cannot protect over-budget mounted files
+// from evicting each other in a refetch loop; mountedBaseCounts keeps every
+// mounted file pinned against LRU eviction while it remains rendered.
 const mountedBaseCounts = new Map<string, number>();
 
 /** Pin a mounted ReviewFile's base key against LRU eviction until unmount. */
 export function retainReviewFileSpanPin(file: ReviewFile): () => void {
   const key = file.body.contentKey();
   if (key === null) return () => {};
-  const base = `${file.path} ${key}`;
+  return retainBasePin(`${file.path} ${key}`);
+}
+
+/** Pin an expanded chat diff block's base key against LRU eviction until it
+ * collapses or unmounts. */
+export function retainFileSpanPin(file: PatchFile): () => void {
+  if (file.lines.length === 0) return () => {};
+  return retainBasePin(ensureFileKey(file));
+}
+
+function retainBasePin(base: string): () => void {
   mountedBaseCounts.set(base, (mountedBaseCounts.get(base) ?? 0) + 1);
   let released = false;
   return () => {
@@ -385,7 +399,7 @@ function extensionLabel(path: string): string {
 function reportSpanFailure(path: string, err: unknown): void {
   if (isPassiveConnectionFailure(err)) return;
   // Failures degrade to plain text — already what the renderer does
-  // when getSpansForLine returns null. Logged for diagnostics, plus a
+  // when a file's spans are null. Logged for diagnostics, plus a
   // one-shot toast per extension so the user sees a signal rather
   // than silently-uncolored diff lines.
   console.warn(`Diff highlight failed for ${path}:`, err);
@@ -398,7 +412,8 @@ function reportSpanFailure(path: string, err: unknown): void {
 /**
  * Request spans for one file's diff. Fire-and-forget from render
  * effects (`void requestFileSpans(...)`); when the result lands, the
- * generation bump re-evaluates every row's `getSpansForLine` lookup.
+ * file's key bump wakes the blocks that read it (`getSpansForFile`,
+ * `getSpansForReviewFile`).
  *
  * Review-pane callers pass `context` to get parse-priming file content
  * above each hunk, routed by scope: the checkout scopes prime out of
@@ -732,7 +747,7 @@ function carriesSpans(line: PatchLine): boolean {
  * keeps its colors while its file's exact result is in flight: after a
  * rebuild (context or fold expansion), a reload after a push (primed
  * keys carry the head), or a refresh that changed the file's diff,
- * getSpansForLine serves each line the spans its same text was last
+ * resolveReviewLineSpan serves each line the spans its same text was last
  * painted with in that file, and the exact result replaces them when it
  * lands. The path fixes the language (backend LangFromPath).
  *
@@ -801,7 +816,9 @@ function entryForKey(base: string, context?: PatchScopeContext | null): SpanEntr
 }
 
 /**
- * Reactive read-side lookup shared by the diff row renderers. Returns
+ * Reactive per-line lookup. The diff renderers read a whole file instead
+ * (`getSpansForFile` + `resolvePatchLineSpan`, `getSpansForReviewFile` +
+ * `resolveReviewLineSpan`); this is the same answer for one line. Returns
  * the line's encoded spans, or null when the file's result hasn't
  * landed — the renderer falls back to plain tinted text. Scoped
  * callers (review pane) resolve their own primed entry first and fall
@@ -820,7 +837,6 @@ export function getSpansForLine(
   context?: PatchScopeContext | null,
   painted?: PaintedSpans | null,
 ): EncodedLine | null {
-  void resetGeneration;
   // Register the array's key and line index synchronously (memoized
   // per array identity): a rebuilt array whose content key already has
   // a landed entry — reload followed by the same expansion — must
@@ -828,7 +844,7 @@ export function getSpansForLine(
   // render and its cache hit does not bump the generation, so there is
   // no later repaint to fix a miss here.
   const base = ensureFileKey(file);
-  void baseGenerations.get(base);
+  trackBase(base);
   const direct = entryForKey(base, context);
   if (direct) {
     const index = lineIndexes.get(file.lines)?.get(line);
@@ -837,6 +853,44 @@ export function getSpansForLine(
     return span;
   }
   return painted?.lookup(file.path, line) ?? null;
+}
+
+/** Subscribe the running reaction to `base`'s entry, and to a test reset. */
+function trackBase(base: string): void {
+  void resetGeneration;
+  void baseGenerations.get(base);
+}
+
+/**
+ * Block-level reactive lookup for a chat diff file: the file's full
+ * `EncodedLine[]` once per block, subscribed to its own base key only, so
+ * sibling files landing never wake it. Null while pending.
+ */
+export function getSpansForFile(file: PatchFile): EncodedLine[] | null {
+  if (file.lines.length === 0) return null;
+  const base = ensureFileKey(file);
+  trackBase(base);
+  return entries.get(base)?.spans ?? null;
+}
+
+/** Whether `file` still needs its entry (missing, evicted or incomplete) and
+ * so its request effect should subscribe to `diffSpanCacheGeneration()`.
+ * Non-reactive. */
+export function needsFileSpanRetry(file: PatchFile): boolean {
+  if (file.lines.length === 0) return false;
+  const entry = entries.get(ensureFileKey(file));
+  return entry === undefined || entry.incompleteAt !== undefined;
+}
+
+/** Non-reactive per-line span resolution against a block's `fileSpans`. */
+export function resolvePatchLineSpan(
+  file: PatchFile,
+  line: PatchLine,
+  fileSpans: readonly EncodedLine[] | null,
+): EncodedLine | null {
+  if (fileSpans === null) return null;
+  const index = lineIndexes.get(file.lines)?.get(line);
+  return index === undefined ? null : (fileSpans[index] ?? null);
 }
 
 /**
@@ -849,13 +903,12 @@ export function getSpansForReviewFile(
   file: ReviewFile,
   context?: PatchScopeContext | null,
 ): EncodedLine[] | null {
-  void resetGeneration;
   const body = file.body;
   if (body.textSize > HIGHLIGHT_MAX_PATCH_CHARS) return null;
   const key = body.contentKey();
   if (key !== null) {
     const base = `${file.path} ${key}`;
-    void baseGenerations.get(base);
+    trackBase(base);
     return entryForKey(base, context)?.spans ?? null;
   }
   // Evicted body text has no content key until re-read; subscribe to both
@@ -911,7 +964,9 @@ export function resolveReviewLineSpan(
 
 /**
  * getSpansForLine for a review file's row: `lineIndex` is the row's
- * index in the file's lines (PatchDisplayRow.lineIndex).
+ * index in the file's lines (PatchDisplayRow.lineIndex). Review blocks
+ * read `getSpansForReviewFile` once and resolve rows with
+ * `resolveReviewLineSpan`.
  */
 export function getSpansForReviewLine(
   file: ReviewFile,

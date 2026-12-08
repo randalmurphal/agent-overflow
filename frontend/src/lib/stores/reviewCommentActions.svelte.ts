@@ -139,6 +139,10 @@ function userFacingError(err: unknown): string {
 
 export function createReviewCommentActions(host: ReviewCommentActionsHost): ReviewCommentActions {
   const replyBodies = new SvelteMap<string, string>();
+  // Threads whose reply text is not blank, kept beside `replyBodies` so a
+  // reader of `threadsInUse` wakes when a reply gains or loses its text,
+  // never per keystroke.
+  const nonEmptyReplies = new SvelteSet<string>();
   // `${surface}:${threadId}` of each open reply composer.
   const openReplies = new SvelteSet<string>();
   const replyErrors = new SvelteMap<string, string>();
@@ -171,11 +175,18 @@ export function createReviewCommentActions(host: ReviewCommentActionsHost): Revi
     showPostedComment: host.showPostedComment,
   });
 
+  // Keeps the previous set while its members are unchanged, so readers
+  // downstream of an unrelated recompute do not re-run.
+  let lastThreadsInUse: ReadonlySet<string> = new Set();
   const threadsInUse = $derived.by<ReadonlySet<string>>(() => {
     const out = new Set<string>(writes.activeThreads);
     for (const key of openReplies) out.add(key.slice(key.indexOf(':') + 1));
-    for (const [threadId, body] of replyBodies) if (body.trim() !== '') out.add(threadId);
+    for (const threadId of nonEmptyReplies) out.add(threadId);
     for (const threadId of host.comments().repliedThreadIds()) out.add(threadId);
+    if (out.size === lastThreadsInUse.size && [...out].every((threadId) => lastThreadsInUse.has(threadId))) {
+      return lastThreadsInUse;
+    }
+    lastThreadsInUse = out;
     return out;
   });
 
@@ -201,7 +212,10 @@ export function createReviewCommentActions(host: ReviewCommentActionsHost): Revi
   // The composer's text, once it is gone where it went: kept if the reader
   // changed it meanwhile. A failure of an earlier attempt goes with it.
   function sent(threadId: string, body: string): void {
-    if ((replyBodies.get(threadId) ?? '').trim() === body) replyBodies.delete(threadId);
+    if ((replyBodies.get(threadId) ?? '').trim() === body) {
+      replyBodies.delete(threadId);
+      nonEmptyReplies.delete(threadId);
+    }
     closeEverywhere(threadId);
     forgetReplyFailure(threadId);
   }
@@ -219,6 +233,8 @@ export function createReviewCommentActions(host: ReviewCommentActionsHost): Revi
     replyBodyFor: (threadId) => replyBodies.get(threadId) ?? '',
     setReplyBody(threadId, body) {
       replyBodies.set(threadId, body);
+      if (body.trim() === '') nonEmptyReplies.delete(threadId);
+      else nonEmptyReplies.add(threadId);
       dropUnshownReplyFailure(threadId);
     },
     replyOpen: (threadId, surface) => openReplies.has(`${surface}:${threadId}`),

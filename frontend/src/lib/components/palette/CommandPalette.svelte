@@ -19,7 +19,7 @@
   // custom header snippet renders the search input instead of the
   // default title chrome, and the body is the filtered results list.
 
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { closePalette, isPaletteOpen } from '../../stores/palette.svelte';
   import { offeredCommands, type CommandContext } from '../../stores/commandRegistry.svelte';
   import { fuzzyFilter } from '../../utils/fuzzy';
@@ -37,29 +37,17 @@
     contextForPane?: (paneId: string) => CommandContext | null;
   } = $props();
 
-  let query = $state('');
-  let activeIndex = $state(0);
   let inputEl: HTMLInputElement | undefined = $state(undefined);
   let listEl: HTMLDivElement | undefined = $state(undefined);
 
   let open = $derived(isPaletteOpen());
-  let targetPaneId: string | null = $state(null);
-  let wasOpen = false;
-
-  // Every time the palette opens, reset state and focus the list
-  // root so plain j/k navigates immediately. mod+/ toggles focus to
-  // the input for filtering.
-  $effect.pre(() => {
-    if (open && !wasOpen) {
-      targetPaneId = context?.paneId ?? null;
-      query = '';
-      activeIndex = 0;
-      tick().then(() => listEl?.focus());
-    } else if (!open && wasOpen) {
-      targetPaneId = null;
-    }
-    wasOpen = open;
-  });
+  // Every opening starts with an empty query on the first row, aimed at
+  // the pane focused when it opened. The list root carries
+  // `data-autofocus`, so Modal's focus trap focuses it and plain j/k
+  // navigates immediately; mod+/ toggles focus to the input for filtering.
+  let query = $derived.by(() => (void open, ''));
+  let rawActiveIndex = $derived.by(() => (void open, 0));
+  const targetPaneId = $derived(open ? untrack(() => context?.paneId ?? null) : null);
 
   $effect(() => {
     if (!open || typeof window === 'undefined') return;
@@ -97,10 +85,16 @@
     }));
   });
 
-  $effect(() => {
-    // Clamp active index when results shrink.
-    if (activeIndex >= results.length) activeIndex = Math.max(0, results.length - 1);
-  });
+  // The highlighted row, kept on the last row while the results are shorter.
+  const activeIndex = $derived(Math.min(rawActiveIndex, Math.max(0, results.length - 1)));
+
+  // Typing keeps the highlight where the filtered results moved it, so a
+  // query that shrinks the results and then widens them again leaves it on
+  // the row it was clamped to.
+  function setQuery(next: string): void {
+    query = next;
+    rawActiveIndex = activeIndex;
+  }
 
   // Shared input + list keydown handler. j/k aliases (no modifier) are
   // wired in handleListKeydown only — they'd otherwise type into the
@@ -109,26 +103,26 @@
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
       if (results.length === 0) return true;
-      activeIndex = (activeIndex + 1) % results.length;
+      rawActiveIndex = (activeIndex + 1) % results.length;
       scrollActiveIntoView();
       return true;
     }
     if (ev.key === 'ArrowUp') {
       ev.preventDefault();
       if (results.length === 0) return true;
-      activeIndex = (activeIndex - 1 + results.length) % results.length;
+      rawActiveIndex = (activeIndex - 1 + results.length) % results.length;
       scrollActiveIntoView();
       return true;
     }
     if (ev.key === 'Home') {
       ev.preventDefault();
-      activeIndex = 0;
+      rawActiveIndex = 0;
       scrollActiveIntoView();
       return true;
     }
     if (ev.key === 'End') {
       ev.preventDefault();
-      activeIndex = Math.max(0, results.length - 1);
+      rawActiveIndex = Math.max(0, results.length - 1);
       scrollActiveIntoView();
       return true;
     }
@@ -153,14 +147,14 @@
     if (ev.key === 'j') {
       ev.preventDefault();
       if (results.length === 0) return;
-      activeIndex = (activeIndex + 1) % results.length;
+      rawActiveIndex = (activeIndex + 1) % results.length;
       scrollActiveIntoView();
       return;
     }
     if (ev.key === 'k') {
       ev.preventDefault();
       if (results.length === 0) return;
-      activeIndex = (activeIndex - 1 + results.length) % results.length;
+      rawActiveIndex = (activeIndex - 1 + results.length) % results.length;
       scrollActiveIntoView();
     }
   }
@@ -212,7 +206,7 @@
     <div class="px-4 pt-3.5 pb-2 border-b border-border-subtle">
       <input
         bind:this={inputEl}
-        bind:value={query}
+        bind:value={() => query, setQuery}
         onkeydown={handleInputKeydown}
         type="text"
         role="combobox"
@@ -229,6 +223,7 @@
   {#snippet children()}
     <div
       bind:this={listEl}
+      data-autofocus
       role="listbox"
       id="palette-listbox"
       class="max-h-[360px] overflow-y-auto py-1 focus:outline-none"
@@ -242,9 +237,9 @@
           shortcut={row.shortcut}
           selected={idx === activeIndex}
           matchIndices={row.indices}
-          onMouseEnter={() => (activeIndex = idx)}
+          onMouseEnter={() => (rawActiveIndex = idx)}
           onClick={() => {
-            activeIndex = idx;
+            rawActiveIndex = idx;
             executeActive();
           }}
         />

@@ -15,7 +15,6 @@
   // not shift when usage arrives. An answer that differs resizes it once.
 
   import { UsageQuery } from '../../stores/bindings';
-  import { getUsageRefreshVersion } from '../../stores/usageRefresh.svelte';
   import { cycleUsagePeriod, getUsagePeriod, periodFromMillis } from '../../stores/usagePeriod.svelte';
   import { createUsageStats, localTzOffsetMinutes } from '../../stores/usageQuery.svelte';
   import { telemetrySelection, telemetrySelectionLabel } from '../../stores/telemetryComputers.svelte';
@@ -36,8 +35,6 @@
   const tzOffsetMinutes = localTzOffsetMinutes();
 
   const stats = createUsageStats(() => {
-    // Read the refresh version so this effect re-runs on turn completion.
-    getUsageRefreshVersion();
     return new UsageQuery({
       groupBy: 'provider',
       fromMillis: periodFromMillis(getUsagePeriod(), Date.now()),

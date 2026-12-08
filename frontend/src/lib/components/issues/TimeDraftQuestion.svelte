@@ -35,7 +35,10 @@
   $effect(() => holdTimeWriteTarget(ctx, target));
   const write = $derived(timeWrite(ctx, target));
   const pending = $derived(write?.pending ?? false);
-  let finding = $state(false);
+  // The finder is of one board's entry: it closes when either switches. A
+  // string, so a new ctx or entry object for the same one keeps it open.
+  const scope = $derived(`${ctx.backend}\n${ctx.connection}\n${'author' in ctx ? String(ctx.author) : ''}\n${entry.id}`);
+  let finding = $derived.by(() => (void scope, false));
   let findAnchor = $state<HTMLElement | undefined>();
 
   function answer(ticket: TimeOfferView): void {

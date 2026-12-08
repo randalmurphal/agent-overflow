@@ -189,6 +189,92 @@ describe('<CommandPalette>', () => {
     expect(option.querySelector('kbd')).not.toBeNull();
   });
 
+  it('focuses the list on open, so plain j/k navigates without the input', async () => {
+    registerCommand({ id: 'a', label: 'Alpha', run: () => {} });
+    openPalette();
+    const { getByRole } = render(CommandPalette, { props: { context: baseCtx() } });
+    // Modal's focus trap focuses `[data-autofocus]` one microtask after it attaches.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(getByRole('listbox', { name: /commands/i }));
+  });
+
+  it('starts every opening with an empty query on the first row', async () => {
+    registerCommand({ id: 'a', label: 'Alpha', run: () => {} });
+    registerCommand({ id: 'b', label: 'Beta', run: () => {} });
+    registerCommand({ id: 'c', label: 'Gamma', run: () => {} });
+    openPalette();
+    const view = render(CommandPalette, { props: { context: baseCtx() } });
+    const input = () => view.getByTestId('command-palette-input') as HTMLInputElement;
+    await fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    await fireEvent.input(input(), { target: { value: 'a' } });
+    expect(view.getAllByRole('option').some((o) => o.getAttribute('aria-selected') === 'true')).toBe(true);
+    closePalette();
+    await view.rerender({ context: baseCtx() });
+    openPalette();
+    await view.rerender({ context: baseCtx() });
+    expect(input().value).toBe('');
+    const options = view.getAllByRole('option');
+    expect(options).toHaveLength(3);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps the pane it opened on while the focused context changes', async () => {
+    const seenPaneIds: Array<string | null> = [];
+    registerCommand({ id: 'targeted', label: 'Targeted Command', run: (ctx) => { seenPaneIds.push(ctx.paneId); } });
+    const contextForPane = (paneId: string) => baseCtx({ paneId });
+    openPalette('left');
+    const view = render(CommandPalette, { props: { context: baseCtx({ paneId: 'left' }), contextForPane } });
+    await view.rerender({ context: baseCtx({ paneId: 'right' }), contextForPane });
+    await fireEvent.keyDown(view.getByTestId('command-palette-input'), { key: 'Enter' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(seenPaneIds).toEqual(['left']);
+  });
+
+  it('moves the highlight onto the last row as soon as the results shrink below it', async () => {
+    const runs: string[] = [];
+    registerCommand({ id: 'a', label: 'Alpha', run: () => { runs.push('a'); } });
+    registerCommand({ id: 'b', label: 'Beta', run: () => { runs.push('b'); } });
+    registerCommand({ id: 'c', label: 'Gamma', run: () => { runs.push('c'); } });
+    openPalette();
+    const view = render(CommandPalette, { props: { context: baseCtx() } });
+    const input = view.getByTestId('command-palette-input') as HTMLInputElement;
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    await fireEvent.input(input, { target: { value: 'alp' } });
+    const options = view.getAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-a');
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(runs).toEqual(['a']);
+  });
+
+  it('keeps the highlight on the row the shrunk results moved it to when the query widens again', async () => {
+    const runs: string[] = [];
+    registerCommand({ id: 'a', label: 'Alpha', run: () => { runs.push('a'); } });
+    registerCommand({ id: 'b', label: 'Beta', run: () => { runs.push('b'); } });
+    registerCommand({ id: 'c', label: 'Gamma', run: () => { runs.push('c'); } });
+    openPalette();
+    const view = render(CommandPalette, { props: { context: baseCtx() } });
+    const input = view.getByTestId('command-palette-input') as HTMLInputElement;
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-c');
+    await fireEvent.input(input, { target: { value: 'alp' } });
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-a');
+    await fireEvent.input(input, { target: { value: '' } });
+    expect(view.getAllByRole('option')).toHaveLength(3);
+    expect(input.getAttribute('aria-activedescendant')).toBe('palette-option-a');
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(runs).toEqual(['a']);
+  });
+
   it('shows an empty-state when nothing matches the query', async () => {
     registerCommand({ id: 'a', label: 'Alpha', run: () => {} });
     openPalette();

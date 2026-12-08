@@ -3,7 +3,7 @@
 Active dependency patches live in this directory. Never edit `node_modules`
 directly.
 
-## Svelte (`svelte@5.57.0.patch`)
+## Svelte (`svelte@5.60.2.patch`)
 
 Each hunk carries a `PATCH(agent-overflow <marker>)` comment and a regression
 suite in `frontend/src/test/integration/svelte-patch-*.test.ts`.
@@ -12,10 +12,9 @@ suite in `frontend/src/test/integration/svelte-patch-*.test.ts`.
 |---|---|---|---|---|
 | `destroy-pass-errors` | Collect teardown errors across sibling `destroy_effect` loops and rethrow after completing cleanup so one throwing cleanup cannot leak sibling subscriptions or detached DOM. | Open PR (`sveltejs/svelte#18566`, issue `#18415`) | [`svelte-patch-destroy-pass.test.ts`](../src/test/integration/svelte-patch-destroy-pass.test.ts) | Drop when the suite passes on an unpatched Svelte release. |
 | `each-key-repair` | Repair duplicate keys in keyed `{#each}` blocks to unique keys and report once via `reportError` instead of throwing mid-flush and wedging the batch. | Deliberate divergence (upstream throws by design) | [`svelte-patch-each-key-repair.test.ts`](../src/test/integration/svelte-patch-each-key-repair.test.ts) | Re-evaluate on each Svelte upgrade; keep while duplicate keys would otherwise abort flushes. |
-| `flip-phases` | Split FLIP animation updates into phased abort, measure, and apply loops so keyed list reorders pay one layout pass instead of N interleaved read/write passes. | Local optimization | [`svelte-patch-flip-phases.test.ts`](../src/test/integration/svelte-patch-flip-phases.test.ts) | Drop when upstream batches FLIP aborts, measurements, and animation starts. |
+| `flip-phases` | Split FLIP reorder updates into phased abort, measure, and apply loops across every animated block in a flush, and read every exiting row's post-absolute rect before any transform write, so keyed list changes pay one layout pass instead of N interleaved read/write passes. | Local optimization (upstream defers animation creation and phases exit size capture, not these two loops) | [`svelte-patch-flip-phases.test.ts`](../src/test/integration/svelte-patch-flip-phases.test.ts) | Drop when the suite passes on an unpatched Svelte release. |
 | `flush-loop-caps` | Cap `flushSync` and `flush_tasks` loops and rethrow unhandled `infinite_loop_guard` errors when `invoke_error_boundary` sees a destroyed anchor so a flush cycle fails fast instead of hanging the renderer. | Local safety bound | [`svelte-patch-flush-caps.test.ts`](../src/test/integration/svelte-patch-flush-caps.test.ts) | Drop when upstream bounds both synchronous loops and stops swallowing destroyed-anchor errors. |
 | `ownerless-roots` | Create `$effect.root` without capturing the ambient component `ctx` or parent effect so long-lived store roots created during render cannot retain dead component instances. | Deliberate divergence | [`svelte-patch-ownerless-roots.test.ts`](../src/test/integration/svelte-patch-ownerless-roots.test.ts) | Drop if upstream makes `$effect.root` ownerless. |
-| `reconnect-dedupe` | Prevent `get()` on a disconnected dirty `$derived` from registering the derived twice in newly added dependencies, which otherwise retains detached DOM after unmount. | Local leak fix | [`svelte-patch-reconnect-dedupe.test.ts`](../src/test/integration/svelte-patch-reconnect-dedupe.test.ts) | Drop when the suite passes on an unpatched Svelte release. |
 | `root-detach-unlink` | Clear a detached root's sibling links when its parent effect re-runs, so a root `mount()`ed inside an effect (CompactBlocks' component islands) keeps updating instead of being left permanently dirty by a traversal that walked into it through a stale `next`. | Local fix | [`svelte-patch-root-detach.test.ts`](../src/test/integration/svelte-patch-root-detach.test.ts) | Drop when the suite passes on an unpatched Svelte release. |
 
 ### Retained Svelte tripwires for upstreamed hunks
@@ -25,6 +24,7 @@ regression suites stay enabled to guard against regressions on future upgrades.
 
 | Former hunk | Upstream fix | Regression suite |
 |---|---|---|
+| `reconnect-dedupe` | Landed by Svelte 5.60.2: `reconnect()` registers through `add_reaction`, which skips a reaction the dep already holds | [`svelte-patch-reconnect-dedupe.test.ts`](../src/test/integration/svelte-patch-reconnect-dedupe.test.ts) |
 | `event-slot-release` | `sveltejs/svelte#18569` (landed in Svelte 5.57.0) | [`svelte-patch-event-slot.test.ts`](../src/test/integration/svelte-patch-event-slot.test.ts) |
 | `zombie-mint` | `sveltejs/svelte#18517` (landed in Svelte 5.56.5) | [`svelte-patch-zombie-leak.test.ts`](../src/test/integration/svelte-patch-zombie-leak.test.ts) |
 
@@ -33,12 +33,11 @@ regression suites stay enabled to guard against regressions on future upgrades.
 When bumping `svelte`:
 
 1. Test the new unpatched version against every
-   `src/test/integration/svelte-patch-*.test.ts` suite first. Note that
+   `src/test/integration/svelte-patch-*.test.ts` suite first.
    `svelte-patch-flush-caps.test.ts` imports the patch-added `flush-caps.js`
-   helper via `svelte-patch-fixtures/svelteInternalRuntime.js` and checks the
-   versioned patch filename in error messages, so check upstream loop bounds
-   separately before dropping that hunk and update those path checks when
-   re-rolling.
+   helper via `svelte-patch-fixtures/svelteInternalRuntime.js`, so it cannot
+   run unpatched; check upstream's `flushSync` and `flush_tasks` loop bounds
+   in the source before dropping that hunk.
 2. Drop any hunk whose suite passes unpatched, keeping its regression suite as
    a tripwire.
 3. Re-roll only the hunks that still fail, update the patch filename and this

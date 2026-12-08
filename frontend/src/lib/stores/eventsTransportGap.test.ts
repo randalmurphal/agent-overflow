@@ -100,7 +100,7 @@ import {
 } from './rateLimitsInfo.svelte';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import {
-  getUsageRefreshVersion,
+  onGlobalUsageRefresh,
   onThreadUsageRefresh,
 } from './usageRefresh.svelte';
 import {
@@ -947,16 +947,18 @@ describe('transport gap — targeted surface recovery', () => {
     }
   });
 
-  it('usage:thread_cost bumps usage version and notifies mounted listeners without a blanket refresh', async () => {
+  it('usage:thread_cost notifies mounted thread and aggregate listeners without a blanket refresh', async () => {
     threadItemCache.set('t-cost-stamp', snapshot('t-cost-stamp', { epoch: 1, rev: 12, attested: false }));
-    const before = getUsageRefreshVersion();
     const notified = vi.fn();
-    const stop = onThreadUsageRefresh('thread-cost', notified);
+    const aggregate = vi.fn();
+    const stopThread = onThreadUsageRefresh('thread-cost', notified);
+    const stopGlobal = onGlobalUsageRefresh(aggregate);
+    const stop = () => { stopThread(); stopGlobal(); };
     try {
       applyTransportGap({ channel: 'usage:thread_cost', seq: 5 });
       await flushMicrotasks();
-      expect(getUsageRefreshVersion()).toBe(before + 1);
       expect(notified).toHaveBeenCalledTimes(1);
+      expect(aggregate).toHaveBeenCalledTimes(1);
       expect(threadItemCache.get('t-cost-stamp')?.historyStamp).toEqual({ epoch: 1, rev: 12, attested: false });
       expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
     } finally {

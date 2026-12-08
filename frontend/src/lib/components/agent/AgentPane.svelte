@@ -55,7 +55,11 @@
     }));
     view = current;
     untrack(() => current.start());
-    return () => { current.dispose(); if (view === current) view = null; };
+    // The outgoing view's timeline unmounts after this teardown and saves its
+    // scroll position from the view's rows as it goes. A teardown sees what
+    // earlier teardowns wrote, so disposing here would clear those rows
+    // first; dispose once this flush's teardowns have run.
+    return () => { queueMicrotask(() => current.dispose()); if (view === current) view = null; };
   });
   // A jump into this pane runs on the view of the scope it was made for:
   // `takeItemRequest` refuses any other scope, so a view the scope change
