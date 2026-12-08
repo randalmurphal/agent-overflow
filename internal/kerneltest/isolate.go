@@ -2,10 +2,13 @@ package kerneltest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,6 +98,10 @@ func IsolateSpawns(t testing.TB) Isolation {
 // path would otherwise read and write the developer's live agent-overflow
 // settings and database.
 //
+// The go command's module and build caches stay where they were
+// (goCacheVars), so a test that runs go does not download modules into the
+// detached home.
+//
 // t.Setenv rules out t.Parallel. A package whose TestMain calls
 // DetachProcessHome needs this only in a test that must give its code its
 // own HOME.
@@ -128,9 +135,46 @@ var (
 	}
 )
 
+// goCacheVars are the go command's directories that default to places
+// under HOME or the user cache directory. detachEnv pins them to what they
+// resolve to before the home moves: in the detached home the go command
+// would download a fresh module cache, whose read-only directories outlive
+// a plain os.RemoveAll, and rebuild every package.
+var goCacheVars = []string{"GOPATH", "GOMODCACHE", "GOCACHE"}
+
+// goCaches resolves goCacheVars once per process, through the go command
+// so that the developer's Go environment file counts. Without a go command
+// on PATH nothing a test runs can use them, and there is nothing to pin.
+var goCaches = sync.OnceValues(func() (map[string]string, error) {
+	goCmd, err := exec.LookPath("go")
+	if err != nil {
+		return nil, nil
+	}
+	out, err := exec.Command(goCmd, append([]string{"env", "-json"}, goCacheVars...)...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("resolve the Go caches: %w", err)
+	}
+	var caches map[string]string
+	if err := json.Unmarshal(out, &caches); err != nil {
+		return nil, fmt.Errorf("resolve the Go caches: %w", err)
+	}
+	return caches, nil
+})
+
 // detachEnv applies the DetachHome environment through setenv. Each override
 // variable is set before it is unset so a t.Setenv registers its restore.
 func detachEnv(home string, setenv func(key, value string) error) error {
+	caches, err := goCaches()
+	if err != nil {
+		return err
+	}
+	for _, key := range goCacheVars {
+		if value := caches[key]; value != "" {
+			if err := setenv(key, value); err != nil {
+				return err
+			}
+		}
+	}
 	for _, key := range homeVars {
 		if err := setenv(key, home); err != nil {
 			return err
