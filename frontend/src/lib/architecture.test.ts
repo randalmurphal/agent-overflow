@@ -469,12 +469,10 @@ const INEFFECTIVE_DYNAMIC_IMPORT_ALLOWLIST: Record<string, { count: number; reas
     count: 3,
     reason: 'a static import would pull the pane and thread stores into every unit test that loads the bridge',
   },
-  'lib/stores/reviewDiffFiles.ts': { count: 1, reason: 'attachmentTransfer is already eager through dictation' },
   'lib/utils/revealDrainProbe.ts': {
     count: 1,
     reason: 'keeps the drain arithmetic unit-testable without instantiating the pane registry',
   },
-  'main.ts': { count: 5, reason: 'pairing boot imports modules main.ts already imports' },
 };
 
 // Rule 4e — packages that load with the feature that uses them: the

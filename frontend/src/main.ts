@@ -15,7 +15,10 @@ import { installVersionMismatchWording } from './lib/stores/versionMismatch';
 import { isFrontendOnly } from './lib/transport/runMode';
 import { admitPairingLink } from './lib/transport/buildVariant';
 import { HOME_BACKEND, attachedBackends, backendById, syncAttachedBackends } from './lib/transport/backends';
-import { initializeSelectedBackend } from './lib/stores/selectedBackend.svelte';
+import { pairingBackendKey } from './lib/transport/backendAttach';
+import { parsePairingFragment, type PairingPayload } from './lib/transport/deviceSession';
+import { wsClient } from './lib/transport/wsClient';
+import { initializeSelectedBackend, setSelectedBackend } from './lib/stores/selectedBackend.svelte';
 import { loadSystems } from './lib/stores/systems.svelte';
 import {
   adoptPairingEndpoint,
@@ -98,11 +101,10 @@ async function mountApp(): Promise<void> {
   // link would), and a shell that has never paired learns its endpoint
   // from the payload exactly as the first-run scanner's does.
   if (admitPairingLink()) {
-    const session = await import('./lib/transport/deviceSession');
-    let payload: import('./lib/transport/deviceSession').PairingPayload | null = null;
+    let payload: PairingPayload | null = null;
     let parseError = '';
     try {
-      payload = session.parsePairingFragment(location.hash);
+      payload = parsePairingFragment(location.hash);
     } catch (err) {
       parseError = errString(err);
     }
@@ -159,7 +161,7 @@ async function mountApp(): Promise<void> {
  */
 async function mountPairing(
   target: HTMLElement,
-  payload: import('./lib/transport/deviceSession').PairingPayload | null,
+  payload: PairingPayload | null,
   parseError: string,
   shell: boolean,
 ): Promise<void> {
@@ -169,7 +171,6 @@ async function mountPairing(
   let backend = '';
   if (shell && payload) {
     try {
-      const { pairingBackendKey } = await import('./lib/transport/backendAttach');
       backend = pairingBackendKey(payload);
     } catch (error) {
       payload = null;
@@ -180,18 +181,10 @@ async function mountPairing(
     './lib/components/pairing/pairingConnector'
   );
   const connector = createPairingConnector(
-    async () => {
-      if (shell) {
-        const { backendById } = await import('./lib/transport/backends');
-        return backendById(backend)?.client;
-      }
-      const { wsClient } = await import('./lib/transport/wsClient');
-      return wsClient;
-    },
+    async () => (shell ? backendById(backend)?.client : wsClient),
     shell
       ? async () => {
           prepareNativeShell();
-          const { setSelectedBackend } = await import('./lib/stores/selectedBackend.svelte');
           setSelectedBackend(backend);
         }
       : undefined,
@@ -234,7 +227,7 @@ async function mountFirstRun(target: HTMLElement): Promise<void> {
   screen = mount(FirstRunScreen, {
     target,
     props: {
-      onScanned: (payload: import('./lib/transport/deviceSession').PairingPayload) => {
+      onScanned: (payload: PairingPayload) => {
         void (async () => {
           if (screen) await unmount(screen);
           screen = null;
