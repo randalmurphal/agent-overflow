@@ -40,6 +40,7 @@ var agentGuideServers = []agentGuideServer{
 	{remoteMCPName, "`" + remoteMCPName + "` runs commands on the user's other computers."},
 	{workflowMCPName, "`" + workflowMCPName + "` starts, watches and steers this project's workflow runs and authors its workflows."},
 	{trackerMCPName, "`" + trackerMCPName + "` finds, reads, and changes tickets in the user's issue tracker."},
+	{readonlyMCPName, "`" + readonlyMCPName + "` searches this workspace's files and reads its git state while the session is read-only."},
 }
 
 const (
@@ -85,6 +86,9 @@ func (a *App) agentGuideServersOn(threadID string, registered map[string]any) ma
 	}
 	if registered[trackerMCPName] != nil {
 		on[trackerMCPName] = true
+	}
+	if registered[readonlyMCPName] != nil {
+		on[readonlyMCPName] = true
 	}
 	return on
 }

@@ -24,11 +24,16 @@ func sessionToolURLs(t *testing.T, a *App, thread store.Thread, token string) ma
 	if err != nil {
 		t.Fatal(err)
 	}
+	readonly, err := a.readonlyMCPServer().RegisterThread(thread.ID, token, readonlyMCPAccess{ThreadID: thread.ID, SessionToken: token})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return map[string]string{
 		appbrowser.ServerName: browser[appbrowser.ServerName].(map[string]any)["url"].(string),
 		remoteMCPName:         remote[remoteMCPName].(map[string]any)["url"].(string),
 		threadMCPName:         threadMCPEndpoint(t, a, thread, token),
 		workflowMCPName:       workflowMCPEndpoint(t, a, thread, token),
+		readonlyMCPName:       readonly[readonlyMCPName].(map[string]any)["url"].(string),
 	}
 }
 
@@ -64,6 +69,7 @@ func TestSessionEndRevokesEveryToolURL(t *testing.T) {
 				_ = a.threadMCPServer().Close()
 				_ = a.remoteMCPServer().Close()
 				_ = a.workflowMCPServer().Close()
+				_ = a.readonlyMCPServer().Close()
 			})
 			thread := makeWorkspaceThread(t, a, uuid.NewString())
 
@@ -87,6 +93,16 @@ func TestSessionEndRevokesEveryToolURL(t *testing.T) {
 			// A late teardown of the ended session leaves the next one alone.
 			a.revokeSessionMCP(thread.ID, token)
 			requireToolURLStatus(t, nextURLs, 200, "after a late teardown of the old session")
+
+			// A deleted thread is forgotten by every server: its URLs stop
+			// working and a later registration of the id gets new ones.
+			a.forgetThreadMCP(thread.ID)
+			requireToolURLStatus(t, nextURLs, 404, "forgotten thread")
+			for name, url := range sessionToolURLs(t, a, thread, uuid.NewString()) {
+				if url == nextURLs[name] {
+					t.Errorf("%s reused a forgotten thread URL", name)
+				}
+			}
 		})
 	}
 }

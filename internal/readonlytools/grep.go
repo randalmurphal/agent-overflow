@@ -123,8 +123,9 @@ func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArg
 	}
 	out.finish()
 	// rg exits 1 for no match and 2 for an error, which includes an
-	// unreadable file among matches; only an error with no output fails.
-	if res.err == nil || res.exitCode == 1 || res.exitCode == 2 && out.lines > 0 {
+	// unreadable file among matches and a search with no file to read; only
+	// another error with no output fails.
+	if res.err == nil || res.exitCode == 1 || res.exitCode == 2 && (out.lines > 0 || strings.Contains(res.stderr, "No files were searched")) {
 		return nil
 	}
 	msg := "The search failed"

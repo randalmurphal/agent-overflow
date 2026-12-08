@@ -219,6 +219,8 @@ type App struct {
 	workflowMCP appWorkflowMCP
 	// trackerMCP is ao-tracker-tools (app_tracker_tools_mcp.go).
 	trackerMCP appTrackerMCP
+	// readonlyMCP is ao-readonly-tools (app_readonly_tools_mcp.go).
+	readonlyMCP appReadonlyMCP
 	// threadRequests holds the agent thread-request ledger's in-process
 	// state: the parked waits, the per-token settle lock, and which
 	// threads own a receipt that a turn end could settle. Zero value

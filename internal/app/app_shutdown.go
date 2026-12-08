@@ -514,6 +514,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	record("close thread MCP server", a.threadMCPServer().Close())
 	record("close workflow MCP server", a.workflowMCPServer().Close())
 	record("close tracker MCP server", a.trackerMCPServer().Close())
+	record("close read-only tools MCP server", a.readonlyMCPServer().Close())
 	// The recorder writes its open spans; no screen reports after the
 	// transport closed, and the tracker tools that read it closed above.
 	if a.activity != nil {

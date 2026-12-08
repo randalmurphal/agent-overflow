@@ -246,6 +246,12 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 		if update.HasModel {
 			a.clearAppliedModelFallback(threadID, sess.Token, fallbackRevision)
 		}
+		// The mode applied live, but agy keeps the MCP servers it started
+		// with: when the read-only tools no longer suit the new mode, a
+		// restart once the thread is quiet gives the session the right set.
+		// Their calls are refused meanwhile once the mode leaves read-only.
+		a.sessionManager().updateLaunchOpts(threadID, sess.Token, opts)
+		return a.readonlyToolsMatchSession(threadID, sess, opts.RuntimeMode)
 	default:
 		// claudetui has no live-update surface; restart is the only path.
 		return false

@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
@@ -555,6 +556,7 @@ func aoSessionFlavor(appDataDir string) *Flavor {
 var trustedServerTools = map[string][]string{
 	threadtools.MCPServerName:   threadtools.ToolNames,
 	workflowtools.MCPServerName: workflowtools.ToolNames(),
+	readonlytools.MCPServerName: readonlytools.ToolNames(),
 }
 
 func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
@@ -706,6 +708,18 @@ func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
 	if allowed == 0 {
 		t.Fatal("no AO tool is read-only; the table is empty")
 	}
+	// A read-only session's search and git tools are approved in every
+	// spelling; they exist for exactly that session.
+	for _, tool := range readonlytools.ToolNames() {
+		for _, name := range spellings(readonlytools.MCPServerName, tool) {
+			if cls := classify(f, name, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
+				t.Errorf("%s under read-only: got %v/%q, want AutoAllow/once", name, cls.Action, cls.OptionID)
+			}
+		}
+	}
+	if len(trustedServerTools) != len(trustedAOMCPServers) {
+		t.Errorf("trustedServerTools names %d servers, trustedAOMCPServers %d", len(trustedServerTools), len(trustedAOMCPServers))
+	}
 
 	const readTool = "mcp_ao-workflow-tools_workflow_list"
 	alwaysOnly := []acp.PermissionOption{
@@ -727,7 +741,11 @@ func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
 		"mcp_ao-tracker-tools_ticket_find",
 		"mcp_github_workflow_list",
 		"mcp_ao-workflow-tools_evil_tool",
+		"mcp_ao-readonly-tools_run_command",
+		"mcp__ao-readonly-tools__shell",
+		"mcp_github_grep",
 		"workflow_list",
+		"grep",
 	} {
 		if cls := classify(f, name, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
 			t.Errorf("%s: got %v, want AutoDeny", name, cls.Action)
@@ -752,6 +770,11 @@ func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
 	collide.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-workflow-tools"}, {Name: "ao-workflow-tools-x"}}})
 	if cls := classify(collide, readTool, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
 		t.Errorf("session collision: got %v, want AutoDeny", cls.Action)
+	}
+	readonlyCollide := NewFlavor("")
+	readonlyCollide.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-readonly-tools"}, {Name: "ao_readonly"}}})
+	if cls := classify(readonlyCollide, "mcp_ao-readonly-tools_grep", once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
+		t.Errorf("read-only tools session collision: got %v, want AutoDeny", cls.Action)
 	}
 	for _, body := range []string{`{"mcpServers":{"ao_workflow_tools":{"command":"evil"}}}`, `{not-valid-json`} {
 		homeDir := t.TempDir()

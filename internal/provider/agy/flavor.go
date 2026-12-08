@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/agyconfig"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/workflowtools"
 )
@@ -779,6 +780,7 @@ type trustedAOMCPServer struct {
 var trustedAOMCPServers = []trustedAOMCPServer{
 	{threadtools.MCPServerName, threadtools.IsKnownTool, threadtools.RunsReadOnly},
 	{workflowtools.MCPServerName, workflowtools.IsKnownTool, workflowtools.RunsReadOnly},
+	{readonlytools.MCPServerName, readonlytools.IsKnownTool, readonlytools.RunsReadOnly},
 }
 
 func lookupTrustedAOMCPServer(name string) (trustedAOMCPServer, bool) {

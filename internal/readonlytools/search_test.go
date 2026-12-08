@@ -67,6 +67,17 @@ func TestGrepStaysInsideTheWorkspace(t *testing.T) {
 	}
 }
 
+// A workspace with nothing to search has no matches in either mode.
+func TestGrepFindsNothingInAnEmptyWorkspace(t *testing.T) {
+	t.Parallel()
+	root := openRoot(t, t.TempDir())
+	for mode, env := range envs(t) {
+		if got := mustCall(t, env, root, "grep", map[string]any{"pattern": "x"}); got != "0 matches" {
+			t.Errorf("%s: %q", mode, got)
+		}
+	}
+}
+
 func TestGrepRefusesBadInput(t *testing.T) {
 	t.Parallel()
 	_, root := newRepo(t)

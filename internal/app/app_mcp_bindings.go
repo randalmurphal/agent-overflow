@@ -228,6 +228,8 @@ func (a *App) ReconnectMcpServer(threadID, name string) error {
 	switch strings.TrimSpace(name) {
 	case appbrowser.ServerName:
 		return errors.New("reconnect mcp server: built-in MCP server is controlled in Settings")
+	case readonlyMCPName:
+		return errReadonlyToolsReconnect
 	}
 	return a.mcpService().ReconnectMcpServer(threadID, name)
 }
@@ -282,7 +284,8 @@ func (a *App) ListThreadMcpServers(threadID string) ([]ThreadMCPServer, error) {
 		liveSession = running.Token
 	}
 	scope := a.sessionScopeOf(thread)
-	return a.withTrackerMCPRow(thread, a.withWorkflowMCPRow(thread, a.withThreadMCPRow(thread, a.withRemoteMCPRow(thread, a.withBrowserMCPRow(thread, threadMCPServers(rows), live), live), live), live, scope), liveSession, scope), nil
+	out := a.withTrackerMCPRow(thread, a.withWorkflowMCPRow(thread, a.withThreadMCPRow(thread, a.withRemoteMCPRow(thread, a.withBrowserMCPRow(thread, threadMCPServers(rows), live), live), live), live, scope), liveSession, scope)
+	return a.withReadonlyMCPRow(thread, out, liveSession), nil
 }
 
 // ListWorkspaceMcpServers returns the config+cache view of a
@@ -343,6 +346,8 @@ func (a *App) SetThreadMcpServerEnabled(threadID, name string, enabled bool) err
 			return errWorkflowToolsAlwaysOn
 		case trackerMCPName:
 			return errTrackerToolsAlwaysOn
+		case readonlyMCPName:
+			return errReadonlyToolsAlwaysOn
 		case appbrowser.ServerName:
 			return a.setBrowserThreadMCPEnabled(thread, enabled)
 		}
