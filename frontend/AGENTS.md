@@ -204,6 +204,13 @@ the Go side does for a backend with nothing recorded. The test answers what its
 own action calls. A test that needs a binding absent installs a mock that
 rejects with the backend's error.
 
+`dependencies` lists every package the production build loads: what the
+bundle imports, Vite, its plugins and the shared tsconfig. `devDependencies`
+lists test, lint and type-check tooling only. A release can be built with
+only `dependencies` installed (`pnpm install --prod`), so a builder that
+mirrors and scans its inputs skips the rest; `make frontend-build-prod-deps`
+fails when the build loads or installs a `devDependencies` package.
+
 Do not edit `node_modules`. Temporary fixes for active dependencies live in
 versioned pnpm patches (documented in [`patches/README.md`](patches/README.md));
 adopted dormant code lives under `src/` with its license.
