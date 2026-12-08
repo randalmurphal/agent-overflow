@@ -209,7 +209,8 @@ bundle imports, Vite, its plugins and the shared tsconfig. `devDependencies`
 lists test, lint and type-check tooling only. A release can be built with
 only `dependencies` installed (`pnpm install --prod`), so a builder that
 mirrors and scans its inputs skips the rest; `make frontend-build-prod-deps`
-fails when the build loads or installs a `devDependencies` package.
+fails when the build needs a `devDependencies` package to load, or leaves one
+of the packages `devDependencies` names installed.
 
 Do not edit `node_modules`. Temporary fixes for active dependencies live in
 versioned pnpm patches (documented in [`patches/README.md`](patches/README.md));

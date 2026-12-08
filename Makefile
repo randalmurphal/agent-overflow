@@ -426,10 +426,11 @@ bindings-check:
 # newer (a merge, a branch switch), every target that runs the frontend
 # reinstalls first, and a current install costs one stat. `make install`
 # stays the first-time setup because it also fetches the Go tools and the
-# Playwright Chromium.
+# Playwright Chromium. pnpm leaves its record untouched when the install
+# already matches the lockfile, so the rule touches it.
 FRONTEND_DEPS := frontend/node_modules/.pnpm/lock.yaml
 $(FRONTEND_DEPS): frontend/pnpm-lock.yaml
-	cd frontend && pnpm install --frozen-lockfile
+	cd frontend && pnpm install --frozen-lockfile && touch node_modules/.pnpm/lock.yaml
 
 # frontend-lint runs oxlint over the frontend (frontend/.oxlintrc.json)
 # with warnings denied across the whole tree.
@@ -455,7 +456,7 @@ svelte-check frontend-build: $(FRONTEND_DEPS)
 # (frontend/AGENTS.md, Tests and dependencies).
 frontend-build-prod-deps: $(FRONTEND_DEPS)
 	{ (cd frontend && pnpm install --prod --frozen-lockfile) && $(WAILS3) task common:build:frontend:no-bindings && \
-		{ [ ! -e frontend/node_modules/vitest ] || { echo "ERROR: the build installed devDependencies" >&2; false; }; }; \
+		(cd frontend && node -e 'const dev = Object.keys(require("./package.json").devDependencies ?? {}).filter(name => require("fs").existsSync("node_modules/" + name)); if (dev.length) { console.error("ERROR: the build installed devDependencies: " + dev.join(", ")); process.exit(1); }'); \
 		status=$$?; (cd frontend && pnpm install --frozen-lockfile) && exit $$status; }
 
 # test-race exercises the concurrency-sensitive packages under -race.
