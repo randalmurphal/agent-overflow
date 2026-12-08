@@ -32,6 +32,7 @@ const TEST_FILE = /\.(?:test|spec|fixture)\.[tj]s$|\.manual\.ts$/;
 const NAMED = namedExports();
 const STEPS = stepExports();
 const RESET_TEXT = /(?:reset|clear)\w*ForTest|\bcreateStore\b/;
+const MISNAMED_RESET = /^(?:__)?(?:reset|clear)\w*ForTests$/;
 // The module that exports createStore: its key, and the end of an aliased
 // (non-relative) path to it.
 const STORE_KEY = /^src\/lib\/utils\/store\.svelte(?:\.ts)?$/;
@@ -223,6 +224,13 @@ export function calledByName(key: string, code: string): CalledByName {
     if (!exported.has(name) && !storeBindings.includes(name)) throw new Error(`testResets.ts names ${name} in ${key}, which does not export it`);
   }
   const stores = new Map(storeBindings.filter((name) => !named?.has(name) || steps.has(name)).map((name) => [name, `${name}.reset`]));
+  if (!packaged) {
+    for (const name of exported.keys()) {
+      if (MISNAMED_RESET.test(name) && !named?.has(name)) {
+        throw new Error(`${key} exports ${name}, which misses the between-test reset name pattern: rename it to singular ...ForTest so the test reset registry runs it`);
+      }
+    }
+  }
   const resets = packaged ? [] : [...exported.keys()].filter((name) => RESET_NAME.test(name));
   const autoResets = resets.filter((name) =>
     !named?.has(name) && !requiresArgument(functionOf(declared.get(exported.get(name)!), declared, name)));

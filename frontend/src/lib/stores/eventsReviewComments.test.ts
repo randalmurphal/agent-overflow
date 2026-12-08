@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { applyReviewCommentsChanged } from './eventsReviewComments';
 import {
   getPlanComments,
   refreshPlanComments,
-  resetProposedPlanCacheForTests,
 } from './proposedPlans.svelte';
 import {
   getDiffReviewComments,
@@ -51,14 +50,6 @@ function diffComment(id: string, body: string): DiffReviewComment {
 async function settle(): Promise<void> {
   for (let i = 0; i < 4; i += 1) await Promise.resolve();
 }
-
-beforeEach(() => {
-  resetProposedPlanCacheForTests();
-});
-
-afterEach(() => {
-  resetProposedPlanCacheForTests();
-});
 
 describe('applyReviewCommentsChanged — plan comments', () => {
   it('re-reads a plan’s set this client is holding', async () => {

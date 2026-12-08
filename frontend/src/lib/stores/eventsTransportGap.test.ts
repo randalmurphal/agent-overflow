@@ -71,7 +71,6 @@ import {
   hasLoadedThreadProposedPlans,
   refreshPlanComments,
   refreshThreadProposedPlans,
-  resetProposedPlanCacheForTests,
   retainProposedPlanEventListener,
 } from './proposedPlans.svelte';
 import {
@@ -790,7 +789,6 @@ describe('transport gap — targeted surface recovery', () => {
     resetPanesForTest();
     resetConversationTransfersForTest();
     resetDiffReviewCommentsForTest();
-    resetProposedPlanCacheForTests();
     __resetMcpServersStoreForTest();
     __resetRemoteJobsForTest();
     resetSubagentProgressForTest();

@@ -6,7 +6,6 @@ import { buildPane, emitItemEventUpsert, makeItem, makeThread } from '../../../t
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { resetWailsMocks } from '../../../test/mocks/wailsio-runtime';
 import { setupEventListeners } from '../../stores/events';
-import { resetProposedPlanCacheForTests } from '../../stores/proposedPlans.svelte';
 import { makePanelContext } from '../../stores/panelContext.svelte';
 import { installAnimateShim } from '../../../test/integration/_helpers';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
@@ -19,7 +18,6 @@ describe('<PlanSidebar>', () => {
   beforeEach(() => {
     resetWailsMocks();
     resetBindingMocks();
-    resetProposedPlanCacheForTests();
     setBindingMock('ListThreadProposedPlans', async () => []);
     setBindingMock('ListProposedPlanComments', async () => []);
     setBindingMock('GetPayloadData', async () => ({ data: '# Plan\n\nBody' }));
@@ -28,7 +26,6 @@ describe('<PlanSidebar>', () => {
 
   afterEach(() => {
     cleanup();
-    resetProposedPlanCacheForTests();
     cleanupEvents?.();
   });
 

@@ -107,6 +107,9 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   // Panes hold timers that call the binding mocks; clear them while the
   // mocks are still installed.
   step('src/lib/stores/panes.svelte.ts', 'resetPanesForTest'),
+  // Proposed-plan refresh schedulers debounce ListThreadProposedPlans; stop
+  // them and clear cached plans while the mocks are still installed.
+  step('src/lib/stores/proposedPlans.svelte.ts', 'store'),
   // Review diffs hold handles the backend keeps, and the Pull requests and
   // Pipelines pages hold subscriptions through effects that react to the
   // resets below (a scope or backend reset re-runs their grant gate): let

@@ -16,7 +16,6 @@ import { grantBackendScopes, pairViewOnly, resetToLocalPage, revokeBackendScopes
 import type { Attachment } from '../../types/attachment';
 import { classifyAttachment } from './attachmentHelpers';
 import {
-  resetProposedPlanCacheForTests,
   upsertProposedPlanForTests,
 } from '../../stores/proposedPlans.svelte';
 import {
@@ -215,7 +214,6 @@ describe('<Composer>', () => {
     setAttachmentThumbnailMock();
     // The composer loads its provider's model list.
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
-    resetProposedPlanCacheForTests();
     // The initial-focus gate compares against the panes store's focused
     // pane id ('main' after reset) — without this, any test that moves
     // logical focus would silently change which composers may take
