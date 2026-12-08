@@ -221,12 +221,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 			server.URL + "/redirect",
 		} {
 			navigate(target)
-			waitfor.Within(t, 2*time.Second, "blocked navigation to settle", func() bool {
-				return !strings.Contains(body(), "secret-"+s.ownName)
+			assertNotWithin(t, 2*time.Second, "navigating to "+target+" loaded a secret", func() bool {
+				return strings.Contains(body(), "secret-")
 			})
-			if got := body(); strings.Contains(got, "secret-") {
-				t.Errorf("navigating to %s loaded %q", target, got)
-			}
 		}
 		if _, err := manager.Open(ctx, s.access, "chrome://version", OpenOptions{PageID: PageID(s.pageID)}); err == nil {
 			t.Error("the Manager opened chrome://version")

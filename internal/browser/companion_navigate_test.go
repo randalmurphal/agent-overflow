@@ -336,7 +336,7 @@ func TestStopCompanionLoadLeavesAQueuedNavigationsFailureStanding(t *testing.T) 
 			held := navigateAsync(m, access, pageID, "https://example.test/held")
 			<-entered
 			queued := navigateAsync(m, access, pageID, "https://example.test/queued")
-			runtime.Gosched()
+			<-time.After(50 * time.Millisecond)
 			if err := m.StopCompanionLoad(t.Context(), access, PageID(pageID)); err != nil {
 				t.Fatalf("stop = %v", err)
 			}
@@ -530,9 +530,9 @@ func TestStopCompanionLoadTwiceNeverStopsTheNextNavigationUnmarked(t *testing.T)
 	<-inFirst
 	second := make(chan error, 1)
 	go func() { second <- m.StopCompanionLoad(context.Background(), access, PageID(pageID)) }()
-	runtime.Gosched()
+	<-time.After(50 * time.Millisecond)
 	b := navigateAsync(m, access, pageID, "https://example.test/b")
-	runtime.Gosched()
+	<-time.After(50 * time.Millisecond)
 	close(resumeFirst)
 	for _, ch := range []chan error{first, second} {
 		if err := <-ch; err != nil {

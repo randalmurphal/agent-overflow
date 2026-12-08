@@ -4,6 +4,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -117,16 +118,11 @@ func (e *wkEngine) Stop() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), nativeCallTimeout)
 	defer cancel()
 	onUI := wkOnMainThread()
-	if err := e.popups.closeAll(ctx, wkCloseViewSettled, onUI); err != nil {
+	err := e.popups.closeAll(ctx, wkCloseViewSettled, onUI)
+	settled := err == nil || !errors.Is(err, context.DeadlineExceeded)
+	e.popups.stopWork(onUI, settled)
+	if err != nil {
 		log.Printf("browser: close the held popups at stop: %v", err)
-	}
-	old := e.work
-	e.work = new(workgroup.Group)
-	e.popups = newHeldPopups(e.work)
-	if onUI {
-		old.Stop()
-	} else {
-		old.Close()
 	}
 }
 

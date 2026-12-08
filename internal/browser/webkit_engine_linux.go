@@ -4,6 +4,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -107,20 +108,11 @@ func (e *webkitEngine) Stop() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), nativeCallTimeout)
 	defer cancel()
 	onUI := gtkOnMainThread()
-	if err := e.popups.closeAll(ctx, webkitCloseViewSettled, onUI); err != nil {
+	err := e.popups.closeAll(ctx, webkitCloseViewSettled, onUI)
+	settled := err == nil || !errors.Is(err, context.DeadlineExceeded)
+	e.popups.stopWork(onUI, settled)
+	if err != nil {
 		log.Printf("browser: close the held popups at stop: %v", err)
-	}
-	old := e.work
-	e.work = new(workgroup.Group)
-	e.popups = newHeldPopups(e.work)
-	if onUI {
-		// A worker that posted a close to the UI thread is waiting for it.
-		// Waiting here would deadlock: the UI thread is this one. Stop
-		// refuses new work; the workers complete once the thread processes
-		// their queued closes after Stop returns.
-		old.Stop()
-	} else {
-		old.Close()
 	}
 }
 

@@ -308,7 +308,10 @@ func TestStopKeepsOutputTheReaderHasNotTakenYet(t *testing.T) {
 	// The reader starts only once stop has reaped the browser, so the line is
 	// still in the pipe when the group is gone.
 	go func() {
-		<-c.exited
+		select {
+		case <-c.exited:
+		case <-time.After(10 * time.Second):
+		}
 		c.read()
 	}()
 	if err := c.stop(); err != nil {

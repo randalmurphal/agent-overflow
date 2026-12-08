@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/browser/cdporder"
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/target"
@@ -40,9 +41,10 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	if lost != nil {
 		pages = e.claimLostLocked(lost)
 	}
+	lostWork := e.work
 	e.mu.Unlock()
 	if len(pages) > 0 {
-		e.work.Go(func() { e.reportLost(pages) })
+		lostWork.Go(func() { e.reportLost(pages) })
 	}
 
 	attachCtx, attachCancel := context.WithTimeout(e.ctx, e.attachTimeout)
@@ -80,9 +82,12 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	// tears the connection down rather than leaving a half-built browser
 	// behind.
 	targets := e.newTargets()
+	e.mu.Lock()
+	work := e.work
+	e.mu.Unlock()
 	attached := make(chan error, 1)
-	e.work.Go(func() {
-		err := dialCDPBrowser(browserCtx, func() error { return e.subscribe(browserCtx, targets) })
+	work.Go(func() {
+		err := dialCDPBrowser(browserCtx, func() error { return e.subscribe(browserCtx, targets, work) })
 		if err == nil {
 			err = enableBrowserPolicy(browserCtx)
 		}
@@ -103,8 +108,9 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	e.mu.Lock()
 	e.browserCtx, e.browserCancel, e.allocCancel = browserCtx, browserCancel, allocCancel
 	e.targets = targets
+	watchWork := e.work
 	e.mu.Unlock()
-	e.work.Go(func() { e.watchBrowser(browserCtx) })
+	watchWork.Go(func() { e.watchBrowser(browserCtx) })
 	return browserCtx, nil
 }
 
@@ -189,8 +195,7 @@ func (e *hostedEngine) browser() (context.Context, bool) {
 // A popup is the launcher's to report too (hosted_popups.go); the target
 // events only name its opener, for the browser-wide navigation policy,
 // whose paused requests this connection answers.
-func (e *hostedEngine) subscribe(browserCtx context.Context, targets *cdpTargets) error {
-	work := e.work
+func (e *hostedEngine) subscribe(browserCtx context.Context, targets *cdpTargets, work *workgroup.Group) error {
 	// The first subscription connects the browser (dialCDPBrowser), so the
 	// session is read after it.
 	if err := onBrowserEvent(browserCtx, work, target.TargetCreated, e.logf, func(event target.EventTargetCreated) {
