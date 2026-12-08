@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/testutil/mockexec"
 )
 
 // Every flag that writes, runs a program, reads or writes a file outside
@@ -357,9 +358,7 @@ func TestGitReadNeverRunsTheSignatureProgram(t *testing.T) {
 	gpg := filepath.Join(t.TempDir(), "gpg")
 	// Signs with a fake signature and records every run.
 	script := "#!/bin/sh\necho run >> '" + calls + "'\ncase \"$*\" in *--verify*) exit 0 ;; esac\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nfake\\n-----END PGP SIGNATURE-----\\n'\n"
-	if err := os.WriteFile(gpg, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mockexec.Write(t, gpg, script)
 	git(t, dir, "config", "gpg.program", gpg)
 	git(t, dir, "config", "log.showSignature", "true")
 	git(t, dir, "commit", "-q", "--allow-empty", "-S", "-m", "signed")
