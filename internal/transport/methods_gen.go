@@ -697,6 +697,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "WorkflowAnswerQuestion", ID: 4150249282, Scope: "threads:autonomy", Route: "home"},                                               // main.App.WorkflowAnswerQuestion
 	{Name: "WorkflowBindThread", ID: 1931806823, Scope: "threads:autonomy", Route: "home"},                                                   // main.App.WorkflowBindThread
 	{Name: "WorkflowCancelItem", ID: 4158962817, Scope: "threads:autonomy", Route: "home"},                                                   // main.App.WorkflowCancelItem
+	{Name: "WorkflowCleanupItem", ID: 4155125443, Scope: "threads:autonomy", Route: "home"},                                                  // main.App.WorkflowCleanupItem
 	{Name: "WorkflowCompleteTakeover", ID: 3393508470, Scope: "threads:autonomy", Route: "home"},                                             // main.App.WorkflowCompleteTakeover
 	{Name: "WorkflowCreateItemPR", ID: 1792283305, Scope: "threads:autonomy", Route: "home", Budget: 22 * time.Minute},                       // main.App.WorkflowCreateItemPR
 	{Name: "WorkflowDiscardItem", ID: 2163033761, Scope: "threads:autonomy", Route: "home"},                                                  // main.App.WorkflowDiscardItem

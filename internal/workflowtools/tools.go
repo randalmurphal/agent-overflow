@@ -311,17 +311,21 @@ const (
 	ControlActionSoftStop         ControlAction = "soft_stop"
 	ControlActionRetryUnit        ControlAction = "retry_unit"
 	ControlActionRetryFailedUnits ControlAction = "retry_failed_units"
+	// ControlActionCleanup removes the worktrees a cancelled or disposed run
+	// tree still holds and keeps its branches. It changes files on disk, so a
+	// read-only phase is refused it.
+	ControlActionCleanup ControlAction = "cleanup"
 )
 
 // ControlActions is run_control's action vocabulary, in schema order.
 var ControlActions = []ControlAction{
 	ControlActionPause, ControlActionResume, ControlActionCancel, ControlActionRerun,
-	ControlActionSoftStop, ControlActionRetryUnit, ControlActionRetryFailedUnits,
+	ControlActionSoftStop, ControlActionRetryUnit, ControlActionRetryFailedUnits, ControlActionCleanup,
 }
 
 func runControlSchema() map[string]any {
 	return tool("run_control",
-		"Control a run (pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units). done=true with readError means applied.",
+		"Control a run (pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units, cleanup). cleanup removes a cancelled or disposed run's worktrees, keeps its branches, and lists what it removed and kept. done=true with readError means applied.",
 		map[string]any{
 			"run_id": runIDProperty(),
 			"action": map[string]any{

@@ -347,7 +347,8 @@ func (w workflowToolsAdapter) ControlRun(ctx context.Context, input workflowtool
 	// Stopping a run starts no work, so only the actions that start a turn
 	// are admitted as the caller's work.
 	switch input.Action {
-	case workflowtools.ControlActionPause, workflowtools.ControlActionCancel, workflowtools.ControlActionSoftStop:
+	case workflowtools.ControlActionPause, workflowtools.ControlActionCancel, workflowtools.ControlActionSoftStop,
+		workflowtools.ControlActionCleanup:
 	case workflowtools.ControlActionResume, workflowtools.ControlActionRerun,
 		workflowtools.ControlActionRetryUnit, workflowtools.ControlActionRetryFailedUnits:
 		done, err := w.admitCallerWork(ctx)
@@ -378,6 +379,18 @@ func (w workflowToolsAdapter) ControlRun(ctx context.Context, input workflowtool
 		err = w.a.WorkflowRetryUnit(ctx, input.RunID, input.UnitID, input.Note)
 	case workflowtools.ControlActionRetryFailedUnits:
 		err = w.a.WorkflowRetryFailedUnits(ctx, input.RunID, input.Note)
+	case workflowtools.ControlActionCleanup:
+		result, err := w.a.WorkflowCleanupItem(ctx, input.RunID)
+		if err != nil {
+			return workflowtools.ControlDone{}, err
+		}
+		cleanup := &workflowtools.Cleanup{
+			Removed: result.Removed, Retained: make([]workflowtools.KeptCheckout, 0, len(result.Retained)),
+		}
+		for _, kept := range result.Retained {
+			cleanup.Retained = append(cleanup.Retained, workflowtools.KeptCheckout(kept))
+		}
+		return workflowtools.ControlDone{Cleanup: cleanup}, nil
 	}
 	return workflowtools.ControlDone{}, err
 }

@@ -159,7 +159,14 @@ func (f *fakeApp) ListRuns(context.Context, bool) (any, error) {
 func (f *fakeApp) ControlRun(_ context.Context, input ControlInput) (ControlDone, error) {
 	f.record("ControlRun")
 	f.control = input
-	return ControlDone{ArmedAt: f.armedAt}, f.errFor("ControlRun")
+	done := ControlDone{ArmedAt: f.armedAt}
+	if input.Action == ControlActionCleanup {
+		done.Cleanup = &Cleanup{
+			Removed:  []string{"/wt/root"},
+			Retained: []KeptCheckout{{Path: "/wt/unit", Branch: "workflow/unit", Reason: "1 uncommitted or untracked file"}},
+		}
+	}
+	return done, f.errFor("ControlRun")
 }
 
 func (f *fakeApp) AmendSeeds(context.Context, string, json.RawMessage) (any, error) {
@@ -739,6 +746,62 @@ func TestControlTakesOnlyItsActionsFields(t *testing.T) {
 	}
 	if app.control.Action != ControlActionResume || app.control.PhaseID != "p" || !app.control.RefreshDef {
 		t.Fatalf("control = %+v", app.control)
+	}
+}
+
+// cleanup changes files on disk: a read-only phase holding start-run may
+// steer the runs it started but not remove their checkouts. Every caller that
+// may write gets what was removed and kept, with the run read back after.
+func TestControlCleanupIsAWriteAndReportsWhatItKept(t *testing.T) {
+	ctx := context.Background()
+	args := json.RawMessage(`{"run_id":"run-1","action":"cleanup"}`)
+	readOnly := &fakeApp{}
+	if _, err := New(readOnly).Call(ctx, phase(true, def.GrantStartRun), "run_control", args); err == nil {
+		t.Fatal("a read-only phase cleaned up a run")
+	} else if code, message := publicCode(t, err); code != CodeReadOnly || !strings.Contains(message, "cleanup") {
+		t.Fatalf("read-only refusal = %s %q", code, message)
+	}
+	if len(readOnly.calls) != 0 {
+		t.Fatalf("calls = %v, want none before the refusal", readOnly.calls)
+	}
+	if _, err := New(&fakeApp{}).Call(ctx, phase(true, def.GrantStartRun), "run_control", json.RawMessage(`{"run_id":"run-1","action":"pause"}`)); err != nil {
+		t.Fatalf("a read-only phase was refused a pause: %v", err)
+	}
+	if _, err := New(&fakeApp{}).Call(ctx, interactive, "run_control", json.RawMessage(`{"run_id":"run-1","action":"cleanup","note":"x"}`)); err == nil {
+		t.Fatal("cleanup accepted a note")
+	}
+
+	for name, caller := range map[string]Caller{"interactive": interactive, "write phase": phase(false, def.GrantStartRun)} {
+		t.Run(name, func(t *testing.T) {
+			app := &fakeApp{status: Observed{State: "done"}}
+			result, err := New(app).Call(ctx, caller, "run_control", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleaned := result.(CleanedUp)
+			if app.control.Action != ControlActionCleanup || !slices.Equal(cleaned.Removed, []string{"/wt/root"}) ||
+				len(cleaned.Retained) != 1 || cleaned.Retained[0].Reason == "" || cleaned.Run == nil || cleaned.ReadError != "" {
+				t.Fatalf("result = %+v", cleaned)
+			}
+			encoded, err := json.Marshal(cleaned)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{`"removed":`, `"retained":`, `"run":`, `"reason":`} {
+				if !strings.Contains(string(encoded), field) {
+					t.Fatalf("%s lacks %s", encoded, field)
+				}
+			}
+		})
+	}
+
+	app := &fakeApp{fail: map[string]error{"RunStatus": errors.New("store unavailable")}}
+	result, err := New(app).Call(ctx, interactive, "run_control", args)
+	if err != nil {
+		t.Fatalf("a read failure after the cleanup failed the call: %v", err)
+	}
+	if cleaned := result.(CleanedUp); len(cleaned.Removed) != 1 || cleaned.Run != nil || !strings.Contains(cleaned.ReadError, "store unavailable") {
+		t.Fatalf("result = %+v, want what was removed and the read error", cleaned)
 	}
 }
 

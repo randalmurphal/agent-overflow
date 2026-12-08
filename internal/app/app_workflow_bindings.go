@@ -511,6 +511,37 @@ func (a *App) WorkflowDiscardItem(ctx context.Context, itemID string) (WorkflowD
 	return projectWorkflowDispositionReceipt(receipt), err
 }
 
+// WorkflowCleanupResult is what a run-tree cleanup removed and what it left
+// on disk, with why.
+type WorkflowCleanupResult struct {
+	Removed  []string           `json:"removed"`
+	Retained []RetainedWorktree `json:"retained"`
+}
+
+// WorkflowCleanupItem removes the worktrees a cancelled or disposed root run's
+// tree still holds and keeps every branch. A checkout with uncommitted work or
+// one a working thread occupies is kept and reported; a retry finishes what an
+// earlier cleanup left and clears the receipt's cleanupFailed mark.
+//
+//ao:scope threads:autonomy
+//ao:route home
+func (a *App) WorkflowCleanupItem(ctx context.Context, itemID string) (WorkflowCleanupResult, error) {
+	if err := a.authorizeScopedRunAction(ctx, itemID, "clean up workflow run"); err != nil {
+		return WorkflowCleanupResult{}, err
+	}
+	result, err := a.workflowApplication().CleanupItem(itemID)
+	if err != nil {
+		return WorkflowCleanupResult{}, err
+	}
+	projected := WorkflowCleanupResult{
+		Removed: result.Removed, Retained: make([]RetainedWorktree, 0, len(result.Retained)),
+	}
+	for _, kept := range result.Retained {
+		projected.Retained = append(projected.Retained, RetainedWorktree(kept))
+	}
+	return projected, nil
+}
+
 func projectWorkflowDispositionReceipt(value workflowapp.DispositionReceipt) WorkflowDispositionReceipt {
 	receipt := WorkflowDispositionReceipt{
 		Action: value.Action, Mode: value.Mode, SHA: value.SHA, PRRef: value.PRRef,

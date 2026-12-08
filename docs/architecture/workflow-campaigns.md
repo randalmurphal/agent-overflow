@@ -219,6 +219,7 @@ root's binding and through the run tree in the overlay.
 |---|---|
 | `soft_stop`, `pause`, `cancel` | the **root**. All three act on the whole tree, and the engine refuses them on a called run, naming the run that called it. |
 | `resume`, `retry_unit`, `retry_failed_units`, `rerun`, and `run_resolve` answering a question | the run that **parked**: the id in the wake message. |
+| `cleanup` | the **root**, once it is cancelled or disposed. It removes the worktrees of the whole tree and keeps every branch; a checkout with uncommitted work is kept and listed, and calling it again after that work is dealt with finishes the job. |
 
 **Usage limits.** A wide fan-out hits a provider wall and most of its
 units fail against it within a minute. The wave parks

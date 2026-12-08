@@ -11863,6 +11863,43 @@ export class WorkflowArtifact {
     }
 }
 
+/**
+ * WorkflowCleanupResult is what a run-tree cleanup removed and what it left
+ * on disk, with why.
+ */
+export class WorkflowCleanupResult {
+    "removed": string[];
+    "retained": RetainedWorktree[];
+
+    /** Creates a new WorkflowCleanupResult instance. */
+    constructor($$source: Partial<WorkflowCleanupResult> = {}) {
+        if (!("removed" in $$source)) {
+            this["removed"] = [];
+        }
+        if (!("retained" in $$source)) {
+            this["retained"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkflowCleanupResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkflowCleanupResult {
+        const $$createField0_0 = $$createType8;
+        const $$createField1_0 = $$createType115;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("removed" in $$parsedSource) {
+            $$parsedSource["removed"] = $$createField0_0($$parsedSource["removed"]);
+        }
+        if ("retained" in $$parsedSource) {
+            $$parsedSource["retained"] = $$createField1_0($$parsedSource["retained"]);
+        }
+        return new WorkflowCleanupResult($$parsedSource as Partial<WorkflowCleanupResult>);
+    }
+}
+
 export class WorkflowDefinitionCatalog {
     "baseBranch": string;
     "workflows": WorkflowDefinitionListing[];

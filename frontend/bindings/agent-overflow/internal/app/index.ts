@@ -247,6 +247,7 @@ export {
     WorkerFailure,
     WorkflowAgentRunBudget,
     WorkflowArtifact,
+    WorkflowCleanupResult,
     WorkflowDefinitionCatalog,
     WorkflowDefinitionInput,
     WorkflowDefinitionListing,

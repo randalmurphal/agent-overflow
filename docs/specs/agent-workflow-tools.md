@@ -124,8 +124,8 @@ work before sending it again.
 ### Control
 
 - `run_control(run_id, action, ...)`: `action` is one of `pause`, `resume`,
-  `cancel`, `rerun`, `soft_stop`, `retry_unit`, `retry_failed_units`. Each
-  takes only its own fields:
+  `cancel`, `rerun`, `soft_stop`, `retry_unit`, `retry_failed_units`,
+  `cleanup`. Each takes only its own fields:
 
   | Action | Fields |
   |---|---|
@@ -134,6 +134,13 @@ work before sending it again.
   | `soft_stop` | `clear` |
   | `retry_unit` | `unit_id` (required), `note` |
   | `retry_failed_units` | `note` |
+
+  `cleanup` removes the worktrees of a cancelled or disposed root run's tree
+  and keeps every branch (`App.WorkflowCleanupItem`). It writes files, so a
+  read-only phase is refused it with `workflow_read_only` even when it holds
+  `start-run`. It returns `{removed, retained: [{path, branch, reason}], run}`;
+  a checkout with uncommitted work, or one a working thread occupies, is
+  retained, and a later `cleanup` finishes it.
 
   Returns the run status document after the action; a scheduled resume
   returns `{armedAt, run}`. An action that took effect when the run cannot

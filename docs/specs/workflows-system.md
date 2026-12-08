@@ -668,7 +668,7 @@ run_inspect | run_narrative | run_list` (execution and reads: `run_watch`
 blocks server-side until the watched run moves, `tree` widening it to called
 runs; it exists because the alternative was 712 hand-rolled polls and one
 monitor that died silently, D58) · `run_control` (pause, resume, cancel,
-rerun, soft_stop, retry_unit, retry_failed_units) · `run_amend | run_guide |
+rerun, soft_stop, retry_unit, retry_failed_units, cleanup) · `run_amend | run_guide |
 run_resolve` (`run_amend` is `refresh_def`'s counterpart for inputs, D59:
 durable on a resting run, validated per key by the intake validator, its
 result stating when the run reads the change; `run_guide` is §7's
@@ -1208,7 +1208,12 @@ continue a *done* item), or dispose of it. A per-workflow **cleanup policy**
 (`auto` | `manual`, default `manual`) amends this: `auto` discards the
 worktree at terminal state once §3 artifacts are captured, and for writing
 workflows **only after a successful disposition has landed**; an unlanded
-branch is never silently discarded.
+branch is never silently discarded. Removing the worktrees, automatically or
+by the run's cleanup action (`run_control cleanup`, the run detail's
+`Remove worktree`) once a root run is cancelled or disposed, covers the whole
+call tree and its units, keeps every branch, and never forces: a checkout with
+uncommitted work is kept, the receipt's `cleanupFailed` says so, and the next
+cleanup finishes it.
 
 **Workspace flows down the call stack (§3a).** A call phase's child executes
 in the caller's workspace context: the item's primary worktree for a serial

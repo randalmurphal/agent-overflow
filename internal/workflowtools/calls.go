@@ -412,7 +412,7 @@ func (c *call) runList(ctx context.Context, raw json.RawMessage) (any, error) {
 // is refused by name rather than ignored.
 func controlFieldsFor(action ControlAction) ([]string, bool) {
 	switch action {
-	case ControlActionPause, ControlActionCancel:
+	case ControlActionPause, ControlActionCancel, ControlActionCleanup:
 		return nil, true
 	case ControlActionResume:
 		return []string{"phase_id", "refresh_def", "at"}, true
@@ -436,6 +436,8 @@ func controlActionEffect(action ControlAction) toolEffect {
 	case ControlActionPause, ControlActionResume, ControlActionCancel, ControlActionRerun,
 		ControlActionSoftStop, ControlActionRetryUnit, ControlActionRetryFailedUnits:
 		return effectRun
+	case ControlActionCleanup:
+		return effectWrite
 	}
 	return effectUnset
 }
@@ -499,6 +501,15 @@ func (c *call) runControl(ctx context.Context, raw json.RawMessage) (any, error)
 	// What state the run is in now is the useful answer to acting on it, but
 	// the action is done whether or not that read succeeds.
 	status, err := c.app.RunStatus(ctx, runID)
+	if done.Cleanup != nil {
+		cleaned := CleanedUp{Cleanup: *done.Cleanup}
+		if err != nil {
+			cleaned.ReadError = publicMessage(err)
+		} else {
+			cleaned.Run = status.Result
+		}
+		return cleaned, nil
+	}
 	if err != nil {
 		return ActionDone{RunID: runID, Action: string(args.Action), Done: true, ArmedAt: done.ArmedAt, ReadError: publicMessage(err)}, nil
 	}
@@ -513,6 +524,14 @@ func (c *call) runControl(ctx context.Context, raw json.RawMessage) (any, error)
 type ScheduledResume struct {
 	ArmedAt string `json:"armedAt"`
 	Run     any    `json:"run"`
+}
+
+// CleanedUp is run_control cleanup: what it removed and kept, and the run.
+// A read error leaves Run empty; the cleanup still happened.
+type CleanedUp struct {
+	Cleanup
+	Run       any    `json:"run,omitempty"`
+	ReadError string `json:"readError,omitempty"`
 }
 
 // ActionDone answers an action that took effect when the run could not be
