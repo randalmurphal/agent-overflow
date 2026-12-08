@@ -218,22 +218,22 @@ func ShellPromptOutput(absolutePath string) (_ string, err error) {
 		return "", fmt.Errorf("attachment: open shell output: %w", err)
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
+	// Read past the inline limit by one byte, never more, so a file that
+	// grows while it is read cannot allocate past it.
+	prefix, err := io.ReadAll(io.LimitReader(file, ShellInlineLimitBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("attachment: read shell output: %w", err)
+	}
+	if len(prefix) <= ShellInlineLimitBytes {
+		return cleanShellText(prefix), nil
+	}
 	info, err := file.Stat()
 	if err != nil {
 		return "", fmt.Errorf("attachment: stat shell output: %w", err)
 	}
-	size := info.Size()
-	if size <= ShellInlineLimitBytes {
-		data, err := io.ReadAll(file)
-		if err != nil {
-			return "", fmt.Errorf("attachment: read shell output: %w", err)
-		}
-		return cleanShellText(data), nil
-	}
-	head := make([]byte, shellExcerptBytes)
-	if _, err := io.ReadFull(file, head); err != nil {
-		return "", fmt.Errorf("attachment: read shell output: %w", err)
-	}
+	// A file that shrank since the read is at least as long as was read.
+	size := max(info.Size(), int64(len(prefix)))
+	head := prefix[:shellExcerptBytes]
 	tail := make([]byte, shellExcerptBytes)
 	if _, err := file.ReadAt(tail, size-shellExcerptBytes); err != nil {
 		return "", fmt.Errorf("attachment: read shell output: %w", err)

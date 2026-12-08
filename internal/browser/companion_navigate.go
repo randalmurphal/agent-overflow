@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"agent-overflow/internal/workspacefiles"
+	"agent-overflow/internal/workspacepath"
 )
 
 // NavigateCompanion is the pane's address bar: a file address opens the file
@@ -92,8 +95,11 @@ func (m *Manager) navigateCompanion(ctx context.Context, access Access, opts Ope
 	if filepath.IsAbs(address) {
 		return m.OpenFile(ctx, access, address, opts)
 	}
-	workspaceFile := filepath.Join(access.Workspace(), filepath.FromSlash(address))
-	if info, err := os.Stat(workspaceFile); err == nil && info.Mode().IsRegular() {
+	workspaceFile, ok, err := m.typedWorkspaceFile(access, address)
+	if err != nil {
+		return PageInfo{}, err
+	}
+	if ok {
 		return m.OpenFile(ctx, access, workspaceFile, opts)
 	}
 	lower := strings.ToLower(address)
@@ -112,6 +118,38 @@ func (m *Manager) navigateCompanion(ctx context.Context, access Access, opts Ope
 		}
 	}
 	return m.Open(ctx, access, address, opts)
+}
+
+// typedWorkspaceFile resolves a relative address to the regular file it
+// names, if any. Without outside-workspace access the lookup runs only
+// inside the workspace through os.Root, so an address that climbs out with
+// ../ or a symbolic link reads as a web address whether or not a file exists
+// at its target: the address bar cannot probe the host's files.
+func (m *Manager) typedWorkspaceFile(access Access, address string) (string, bool, error) {
+	workspace := access.Workspace()
+	if workspace == "" {
+		return "", false, nil
+	}
+	m.mu.Lock()
+	allowOutside := m.config.AllowOutsideWorkspace
+	m.mu.Unlock()
+	if allowOutside {
+		path := filepath.Join(workspace, filepath.FromSlash(address))
+		info, err := os.Stat(path)
+		return path, err == nil && info.Mode().IsRegular(), nil
+	}
+	rel, err := workspacepath.NormalizeRelative(filepath.FromSlash(address))
+	if err != nil {
+		return "", false, nil
+	}
+	file, _, err := workspacefiles.OpenRegularInRoot(workspace, rel)
+	if err != nil {
+		return "", false, nil
+	}
+	if err := file.Close(); err != nil {
+		return "", false, fmt.Errorf("browser: close %s: %w", rel, err)
+	}
+	return filepath.Join(workspace, rel), true, nil
 }
 
 // fileTarget is the file a typed address names: a path in the backend's own

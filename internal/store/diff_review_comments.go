@@ -393,27 +393,47 @@ func (s *Store) UpdateDiffReviewComment(owner DiffReviewOwner, commentID string,
 
 // DeleteOrResolveDiffReviewComment deletes a draft and resolves any other
 // comment. A resolved comment keeps no claim: no message's delivery can
-// return it to a draft.
-func (s *Store) DeleteOrResolveDiffReviewComment(owner DiffReviewOwner, commentID string, now int64) error {
-	comment, err := s.GetDiffReviewComment(owner, commentID)
-	if err != nil {
+// return it to a draft. The status is read by the guarded statements in one
+// transaction, so a comment sent concurrently is resolved, never deleted.
+func (s *Store) DeleteOrResolveDiffReviewComment(owner DiffReviewOwner, commentID string, now int64) (err error) {
+	if err := owner.validate(); err != nil {
 		return err
 	}
 	column, value := owner.column()
-	if comment.Status == "draft" {
-		if _, err := s.db.Exec(`DELETE FROM diff_review_comments WHERE `+column+` = ? AND id = ?`, value, commentID); err != nil {
-			return fmt.Errorf("store: delete draft diff review comment %s of %s: %w", commentID, owner, err)
-		}
-		return nil
-	}
-	_, err = s.db.Exec(
-		`UPDATE diff_review_comments
-		    SET status = 'resolved', updated_at = ?, claim_thread_id = '', claim_item_id = '', claim_settles = ''
-		  WHERE `+column+` = ? AND id = ?`,
-		now, value, commentID,
-	)
+	action := fmt.Sprintf("store: delete or resolve diff review comment %s of %s", commentID, owner)
+	tx, err := s.db.Begin()
 	if err != nil {
-		return fmt.Errorf("store: resolve diff review comment %s of %s: %w", commentID, owner, err)
+		return fmt.Errorf("%s: begin: %w", action, err)
+	}
+	defer rollbackTx(tx, action, &err)
+	res, err := tx.Exec(`DELETE FROM diff_review_comments WHERE `+column+` = ? AND id = ? AND status = 'draft'`, value, commentID)
+	if err != nil {
+		return fmt.Errorf("%s: delete draft: %w", action, err)
+	}
+	deleted, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%s: delete draft: %w", action, err)
+	}
+	if deleted == 0 {
+		res, err = tx.Exec(
+			`UPDATE diff_review_comments
+			    SET status = 'resolved', updated_at = ?, claim_thread_id = '', claim_item_id = '', claim_settles = ''
+			  WHERE `+column+` = ? AND id = ? AND status <> 'draft'`,
+			now, value, commentID,
+		)
+		if err != nil {
+			return fmt.Errorf("%s: resolve: %w", action, err)
+		}
+		resolved, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("%s: resolve: %w", action, err)
+		}
+		if resolved == 0 {
+			return fmt.Errorf("store: diff review comment %s not found on %s", commentID, owner)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%s: commit: %w", action, err)
 	}
 	return nil
 }

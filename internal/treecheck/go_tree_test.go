@@ -39,6 +39,8 @@ func TestEveryGoFile(t *testing.T) {
 		sortedKeysCheck(),
 		localWaitForCheck(),
 		noDiscardedJSONOrSensitiveChmodCheck(),
+		rawFileWritesCheck(),
+		homeFromEnvironmentCheck(),
 		surfacesGateCheck(),
 		keychainSeamCheck(),
 		gitSpawnCheck(),

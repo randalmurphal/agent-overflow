@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/atomicfile"
 )
 
 // Layout, batch, and rotation limits. The frontend depends on the path
@@ -138,34 +140,66 @@ func (t *Tracer) Bookmark(now time.Time) (string, error) {
 	name := fmt.Sprintf("bug-report-%s.jsonl", now.UTC().Format("20060102T150405Z"))
 	dest := filepath.Join(bookmarkDir, name)
 
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, sensitiveFilePerm)
-	if err != nil {
-		return "", fmt.Errorf("create ui trace bookmark file: %w", err)
-	}
-	if err := chmodSensitiveFile(dest); err != nil {
-		_ = out.Close()
-		return "", fmt.Errorf("repair ui trace bookmark permissions: %w", err)
-	}
-	defer out.Close()
-
 	// Concatenate `.1` (older history) before the current file so a
 	// linear read of the bookmark goes earliest-first, matching the
 	// JSONL append order any tooling already expects.
+	written, err := writeBookmark(dest, []string{t.path + ".1", t.path})
+	if err != nil || !written {
+		return "", err
+	}
+	return dest, nil
+}
+
+// writeBookmark streams sources into a private temporary file beside dest
+// and renames it over dest only once every source copied and the file is
+// synced, so a failed or interrupted bookmark leaves any earlier one at
+// dest whole. It answers false, writing nothing, when no source exists.
+func writeBookmark(dest string, sources []string) (bool, error) {
+	dir := filepath.Dir(dest)
+	// Named so the age-based prune also removes one a crash left behind.
+	tmp, err := os.CreateTemp(dir, "bug-report-*.partial.jsonl")
+	if err != nil {
+		return false, fmt.Errorf("create ui trace bookmark file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	wroteAny, err := fillBookmark(tmp, sources)
+	err = errors.Join(err, tmp.Close())
+	if err != nil || !wroteAny {
+		if removeErr := os.Remove(tmpPath); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove partial ui trace bookmark: %w", removeErr))
+		}
+		return false, err
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		return false, errors.Join(fmt.Errorf("publish ui trace bookmark: %w", err), os.Remove(tmpPath))
+	}
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return false, fmt.Errorf("publish ui trace bookmark: %w", err)
+	}
+	return true, nil
+}
+
+// fillBookmark copies each existing source into out, in order, and syncs
+// it. It answers whether any source existed.
+func fillBookmark(out *os.File, sources []string) (bool, error) {
+	if err := out.Chmod(sensitiveFilePerm); err != nil {
+		return false, fmt.Errorf("repair ui trace bookmark permissions: %w", err)
+	}
 	wroteAny := false
-	for _, src := range []string{t.path + ".1", t.path} {
+	for _, src := range sources {
 		appended, err := appendFile(out, src)
 		if err != nil {
-			return "", err
+			return false, err
 		}
 		wroteAny = wroteAny || appended
 	}
 	if !wroteAny {
-		// No trace data exists yet — clean up the empty file so the
-		// directory listing isn't polluted by zero-byte bookmarks.
-		_ = os.Remove(dest)
-		return "", nil
+		return false, nil
 	}
-	return dest, nil
+	if err := out.Sync(); err != nil {
+		return false, fmt.Errorf("sync ui trace bookmark: %w", err)
+	}
+	return true, nil
 }
 
 // PruneBookmarksOlderThan removes bug-report bookmark files under

@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
@@ -737,12 +737,8 @@ func (t threadToolsApp) ExportAnswer(ctx context.Context, caller threadtools.Cal
 		return threadtools.ExportFile{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"This computer has no data directory configured, so an answer cannot be written to a file.", nil)
 	}
-	dir := filepath.Join(t.app.configDir, threadExportDirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return threadtools.ExportFile{}, fmt.Errorf("thread tools: create export directory: %w", err)
-	}
-	path := filepath.Join(dir, "answer-"+token+".txt")
-	if err := os.WriteFile(path, answer, 0o600); err != nil {
+	path := filepath.Join(t.app.configDir, threadExportDirName, "answer-"+token+".txt")
+	if err := atomicfile.Write(path, answer); err != nil {
 		return threadtools.ExportFile{}, fmt.Errorf("thread tools: write answer file: %w", err)
 	}
 	digest := sha256.Sum256(answer)

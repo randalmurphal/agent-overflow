@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -526,5 +527,40 @@ func TestSearcherCloseStopsExpiryTimersAndClearsIndices(t *testing.T) {
 	s.mu.Unlock()
 	if afterIndices != 0 {
 		t.Fatalf("after Close: indices=%d, want 0", afterIndices)
+	}
+}
+
+// A listing past the byte limit stops git, keeps only whole paths, and is
+// an index marked truncated rather than an error that falls back to a walk.
+func TestBuildIndexFromGitCapsTheListing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake git is a POSIX shell pipeline")
+	}
+	origGit := gitCommand
+	t.Cleanup(func() { gitCommand = origGit })
+	gitCommand = func(ctx context.Context, cwd string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `seq 1 200000 | sed 's|.*|listed/file-&.go|' | tr '\n' '\0'`)
+	}
+
+	const limit = 64 << 10
+	idx, err := buildIndexFromGitCapped(t.TempDir(), 1_000_000, limit)
+	if err != nil {
+		t.Fatalf("buildIndexFromGitCapped: %v", err)
+	}
+	if !idx.truncated {
+		t.Fatal("a listing past the limit is not marked truncated")
+	}
+	files := 0
+	for _, entry := range idx.entries {
+		if entry.Kind != "file" {
+			continue
+		}
+		files++
+		if !strings.HasPrefix(entry.Path, "listed/file-") || !strings.HasSuffix(entry.Path, ".go") {
+			t.Fatalf("entry %q is a cut path", entry.Path)
+		}
+	}
+	if files == 0 || files*len("listed/file-1.go") > limit {
+		t.Fatalf("indexed %d files from a %d-byte limit", files, limit)
 	}
 }

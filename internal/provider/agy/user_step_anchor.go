@@ -95,26 +95,33 @@ type sqlQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-func stepsHasMetadataColumn(q sqlQuerier) bool {
+func stepsHasMetadataColumn(q sqlQuerier) (bool, error) {
 	rows, err := q.Query(`PRAGMA table_info(steps)`)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("inspect steps columns: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
+	found := false
+	for !found && rows.Next() {
 		var cid int
 		var name, colType string
 		var notNull, pk int
 		var dflt sql.NullString
-		if rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk) == nil && name == "metadata" {
-			return true
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, errors.Join(fmt.Errorf("inspect steps columns: %w", err), rows.Close())
 		}
+		found = name == "metadata"
 	}
-	return false
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, fmt.Errorf("inspect steps columns: %w", err)
+	}
+	return found, nil
 }
 
 func readNativeUserSteps(q sqlQuerier, minExclusiveIdx int) ([]nativeUserStep, int, error) {
-	hasMetaCol := stepsHasMetadataColumn(q)
+	hasMetaCol, err := stepsHasMetadataColumn(q)
+	if err != nil {
+		return nil, -1, err
+	}
 
 	var maxIdxNull sql.NullInt64
 	if err := q.QueryRow(`SELECT MAX(idx) FROM steps`).Scan(&maxIdxNull); err != nil {
@@ -126,7 +133,6 @@ func readNativeUserSteps(q sqlQuerier, minExclusiveIdx int) ([]nativeUserStep, i
 	}
 
 	var rows *sql.Rows
-	var err error
 	if hasMetaCol {
 		rows, err = q.Query(
 			`SELECT idx, COALESCE(step_payload, X''), COALESCE(metadata, X'') FROM steps WHERE step_type = ? AND idx > ? ORDER BY idx ASC`,
@@ -252,10 +258,12 @@ func resolveUserPromptCutIdx(tx *sql.Tx, target UserPromptCutTarget) (int, error
 // anchor, avoiding scanning any other steps or reading large step_payload blobs
 // when the metadata column already verifies the step hash.
 func resolveAnchoredCutIdx(tx *sql.Tx, rawAnchor string, anchorIdx int, anchorHash string) (int, error) {
-	hasMetaCol := stepsHasMetadataColumn(tx)
+	hasMetaCol, err := stepsHasMetadataColumn(tx)
+	if err != nil {
+		return 0, err
+	}
 	var stepType int
 	var metaBlob, payload []byte
-	var err error
 	if hasMetaCol {
 		err = tx.QueryRow(
 			`SELECT step_type, COALESCE(metadata, X'') FROM steps WHERE idx = ?`,

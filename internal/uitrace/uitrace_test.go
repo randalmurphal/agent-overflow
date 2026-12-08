@@ -398,3 +398,49 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 		t.Fatalf("mode %s = %o, want %o", path, got, want)
 	}
 }
+
+// A bookmark whose copy fails leaves the bookmark already at its name
+// whole, and no partial file behind.
+func TestBookmarkFailedCopyKeepsTheExistingBookmark(t *testing.T) {
+	dir := t.TempDir()
+	tr, err := New(dir)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, DirName), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(tr.path, []byte(`{"seq":1}`+"\n"), 0o600); err != nil {
+		t.Fatalf("seed current: %v", err)
+	}
+	at := time.Date(2026, 5, 19, 23, 0, 0, 0, time.UTC)
+	first, err := tr.Bookmark(at)
+	if err != nil {
+		t.Fatalf("first Bookmark: %v", err)
+	}
+	// A rotation that cannot be read as a file fails the next copy.
+	if err := os.Mkdir(tr.path+".1", 0o700); err != nil {
+		t.Fatalf("mkdir rotation: %v", err)
+	}
+	if _, err := tr.Bookmark(at); err == nil {
+		t.Fatal("Bookmark over an unreadable rotation succeeded")
+	}
+	data, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatalf("read the earlier bookmark: %v", err)
+	}
+	if string(data) != `{"seq":1}`+"\n" {
+		t.Fatalf("earlier bookmark = %q after a failed bookmark", data)
+	}
+	entries, err := os.ReadDir(filepath.Dir(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("bookmark dir = %v, want only the earlier bookmark", names)
+	}
+}

@@ -16,3 +16,5 @@ Transport and frontend filtering belong to callers.
 
 `read.go` is the one bounded reader for a single workspace file (review
 diffs, local images): every check runs on the open descriptor.
+`write.go` is the one writer: `WriteRegularInRoot` stays inside the root
+through symlinks and replaces the file atomically.

@@ -46,9 +46,9 @@ func userDownloadsDir() (string, error) {
 
 // userDownloadsPath is userDownloadsDir before its links are resolved.
 func userDownloadsPath() (string, error) {
-	home := os.Getenv("HOME")
-	if home == "" {
-		return "", errors.New("browser: no Downloads folder: HOME is not set")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("browser: no Downloads folder: %w", err)
 	}
 	dir := filepath.Join(home, "Downloads")
 	if runtime.GOOS == "linux" {

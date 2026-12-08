@@ -16,7 +16,6 @@ import (
 
 	"agent-overflow/internal/platform"
 	"agent-overflow/internal/procutil"
-	"agent-overflow/internal/stringsx"
 )
 
 func resolveCommand(opts LaunchOptions) CommandRunner {
@@ -204,31 +203,16 @@ func InstallPayload(ctx context.Context, distro, hostPath, wslPath string) error
 		return fmt.Errorf("translate host path: %w", err)
 	}
 
-	script := installPayloadScript(wslHostPath, wslPath, uniqueInstallTempPath(wslPath))
-
 	// --exec, never --: the -- form re-parses the joined argv through the
 	// user's login shell, mangling the script (see buildLaunchArgs).
-	cmd := exec.CommandContext(ctx, "wsl.exe", "-d", distro, "--exec", "/bin/sh", "-c", script)
+	argv := append([]string{"-d", distro, "--exec"}, installPayloadArgv(wslHostPath, wslPath, uniqueInstallTempPath(wslPath))...)
+	cmd := exec.CommandContext(ctx, "wsl.exe", argv...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("install payload into %s:%s: %w (output: %s)", distro, wslPath, err, string(out))
 	}
 	return nil
-}
-
-func installPayloadScript(wslHostPath, wslPath, tmpPath string) string {
-	return fmt.Sprintf(
-		"set -e; mkdir -p %s; rm -f %s; trap %s EXIT; cp %s %s; chmod +x %s; mv -f %s %s; trap - EXIT",
-		stringsx.ShellQuote(parentDir(wslPath)),
-		stringsx.ShellQuote(tmpPath),
-		stringsx.ShellQuote("rm -f "+tmpPath),
-		stringsx.ShellQuote(wslHostPath),
-		stringsx.ShellQuote(tmpPath),
-		stringsx.ShellQuote(tmpPath),
-		stringsx.ShellQuote(tmpPath),
-		stringsx.ShellQuote(wslPath),
-	)
 }
 
 func uniqueInstallTempPath(wslPath string) string {
@@ -260,21 +244,6 @@ func windowsToWSLPath(p string) (string, error) {
 		}
 	}
 	return string(out), nil
-}
-
-// parentDir returns the parent of a Linux-style path. We can't use
-// filepath.Dir because the Go Windows runtime uses backslashes there —
-// we need POSIX semantics for the WSL-side path.
-func parentDir(p string) string {
-	for i := len(p) - 1; i >= 0; i-- {
-		if p[i] == '/' {
-			if i == 0 {
-				return "/"
-			}
-			return p[:i]
-		}
-	}
-	return "."
 }
 
 // jobObjectLauncher pins a child process to a Win32 Job Object whose

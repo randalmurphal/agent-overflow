@@ -290,11 +290,14 @@ func verifyConversationSchema(db *sql.DB) error {
 			var name, colType string
 			var notNull, pk int
 			var dflt sql.NullString
-			if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr == nil {
-				found[name] = true
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+				return errors.Join(fmt.Errorf("inspect schema for %s: %w", table, err), rows.Close())
 			}
+			found[name] = true
 		}
-		_ = rows.Close()
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return fmt.Errorf("inspect schema for %s: %w", table, err)
+		}
 		if len(found) == 0 {
 			return fmt.Errorf("unsupported conversation schema: missing table %q", table)
 		}

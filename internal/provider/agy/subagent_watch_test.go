@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -2025,5 +2026,46 @@ func TestSpontaneousWakeUsageDrainsSplitLineLargerThanOneMiB(t *testing.T) {
 	}
 	if len(models) != 1 || models[0].Model != "gemini-4-neon" {
 		t.Fatalf("split-line wake models = %+v", models)
+	}
+}
+
+// A lookup whose read fails records no miss: the next lookup of the same
+// unchanged DB+WAL reads it again instead of trusting a scan that never
+// finished.
+func TestLookupBackgroundCommandsReadErrorRecordsNoMiss(t *testing.T) {
+	t.Parallel()
+	appDataDir := t.TempDir()
+	sessionID := "8a1d0c55-4f0e-4c59-9a43-3b7f5f0b8b11"
+	dbPath := filepath.Join(appDataDir, "conversations", sessionID+".db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	// idx without INTEGER affinity holds a value no scan into int accepts:
+	// the row read fails the way a damaged page does.
+	if _, err := db.Exec(`CREATE TABLE steps (idx, step_type INTEGER, status INTEGER, metadata BLOB, task_details BLOB, error_details BLOB, step_payload BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES ('unreadable', 132, ?, X'00', X'00')`,
+		cortexStepStatusRunning,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	flavor := NewFlavor(appDataDir)
+	var opens int
+	flavor.bgLookupOpenHook = func() { opens++ }
+	for range 2 {
+		if got := flavor.LookupBackgroundCommands(context.Background(), sessionID, []string{"call_bg"}, false, -1); len(got) != 0 {
+			t.Fatalf("lookup = %+v, want empty", got)
+		}
+	}
+	if opens != 2 {
+		t.Fatalf("opens = %d, want 2: a failed read cached a miss", opens)
 	}
 }

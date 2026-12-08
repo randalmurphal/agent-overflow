@@ -2,9 +2,8 @@ package app
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 
+	"agent-overflow/internal/workspacefiles"
 	"agent-overflow/internal/workspacepath"
 )
 
@@ -27,17 +26,11 @@ func (a *App) WriteWorkspaceFile(ws WorkspaceRef, relativePath, content string) 
 		return "", err
 	}
 
-	absolutePath := filepath.Join(workspace, normalizedPath)
-	if err := os.MkdirAll(filepath.Dir(absolutePath), 0o755); err != nil {
-		return "", fmt.Errorf("create parent directories: %w", err)
-	}
-	// 0o600 — workspace files written via this binding originate from
+	// 0o600: workspace files written via this binding originate from
 	// thread content (drafts, tool output snippets the UI persists for
 	// editing). They can carry secrets or partial provider responses
-	// the user wouldn't want world-readable on a shared host. Match the
-	// security posture of settings.json and saved payloads rather than
-	// leaving the file world-readable by default.
-	if err := os.WriteFile(absolutePath, []byte(content), 0o600); err != nil {
+	// the user wouldn't want world-readable on a shared host.
+	if err := workspacefiles.WriteRegularInRoot(workspace, normalizedPath, []byte(content), 0o600); err != nil {
 		return "", fmt.Errorf("write workspace file: %w", err)
 	}
 	return normalizedPath, nil

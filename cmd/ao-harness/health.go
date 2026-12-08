@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/harnessclient"
 )
 
@@ -71,15 +72,11 @@ func loadHealthCursor(dataDir string) healthCursor {
 }
 
 func saveHealthCursor(dataDir string, cursor healthCursor) error {
-	path := healthCursorPath(dataDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	body, err := json.MarshalIndent(cursor, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(body, '\n'), 0o600)
+	return atomicfile.Write(healthCursorPath(dataDir), append(body, '\n'))
 }
 
 // scanNewLines reads whole lines from `from.Offset` to end of file and

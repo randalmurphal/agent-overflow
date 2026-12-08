@@ -122,49 +122,6 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
-func TestParentDir(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"/home/user/.local/bin/agent-overflow", "/home/user/.local/bin"},
-		{"/agent-overflow", "/"},
-		{"agent-overflow", "."},
-		{"/", "/"},
-	}
-	for _, c := range cases {
-		got := parentDir(c.in)
-		if got != c.want {
-			t.Errorf("parentDir(%q) = %q; want %q", c.in, got, c.want)
-		}
-	}
-}
-
-func TestInstallPayloadScriptUsesAtomicRename(t *testing.T) {
-	tmpPath := "/home/user/.local/bin/agent-overflow.tmp.123"
-	script := installPayloadScript("/mnt/c/tmp/payload", "/home/user/.local/bin/agent-overflow", tmpPath)
-
-	required := []string{
-		"mkdir -p '/home/user/.local/bin'",
-		"rm -f '/home/user/.local/bin/agent-overflow.tmp.123'",
-		"cp '/mnt/c/tmp/payload' '/home/user/.local/bin/agent-overflow.tmp.123'",
-		"chmod +x '/home/user/.local/bin/agent-overflow.tmp.123'",
-		"mv -f '/home/user/.local/bin/agent-overflow.tmp.123' '/home/user/.local/bin/agent-overflow'",
-		"trap 'rm -f /home/user/.local/bin/agent-overflow.tmp.123' EXIT",
-	}
-	for _, fragment := range required {
-		if !strings.Contains(script, fragment) {
-			t.Fatalf("install payload script missing %q in %q", fragment, script)
-		}
-	}
-	if strings.Contains(script, "cp '/mnt/c/tmp/payload' '/home/user/.local/bin/agent-overflow'") {
-		t.Fatalf("install payload script copies directly over destination: %q", script)
-	}
-	if strings.Contains(script, "$") {
-		t.Fatalf("install payload script should not rely on shell expansion: %q", script)
-	}
-}
-
 // A launch whose bootstrap never comes kills its child and reaps it: the
 // child's exit is published, so exec's watch of the cancellable context
 // and the child's handles end with the launch, and the kill's exit status

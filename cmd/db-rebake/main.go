@@ -28,6 +28,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -225,25 +226,10 @@ func rebake(db *sql.DB, p plan, skipVacuum bool) error {
 
 	// foreign_key_check inside the transaction — a violation triggers
 	// the deferred Rollback and the whole rebake unwinds atomically.
-	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	violations, err := foreignKeyViolations(tx)
 	if err != nil {
-		return fmt.Errorf("foreign_key_check: %w", err)
+		return err
 	}
-	type fkRow struct {
-		Table, Parent string
-		RowID         sql.NullInt64
-		FKID          int
-	}
-	var violations []fkRow
-	for rows.Next() {
-		var fk fkRow
-		if err := rows.Scan(&fk.Table, &fk.RowID, &fk.Parent, &fk.FKID); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan fk_check: %w", err)
-		}
-		violations = append(violations, fk)
-	}
-	rows.Close()
 	if len(violations) > 0 {
 		for _, v := range violations {
 			log.Printf("FK VIOLATION: table=%s rowid=%v parent=%s fkid=%d",
@@ -419,4 +405,33 @@ CREATE TABLE items_rebake (
 		}
 	}
 	return nil
+}
+
+type fkViolation struct {
+	Table, Parent string
+	RowID         sql.NullInt64
+	FKID          int
+}
+
+// foreignKeyViolations reads PRAGMA foreign_key_check. A read that fails
+// part way is an error, never taken for a clean check.
+func foreignKeyViolations(q interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}) ([]fkViolation, error) {
+	rows, err := q.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return nil, fmt.Errorf("foreign_key_check: %w", err)
+	}
+	var violations []fkViolation
+	for rows.Next() {
+		var fk fkViolation
+		if err := rows.Scan(&fk.Table, &fk.RowID, &fk.Parent, &fk.FKID); err != nil {
+			return nil, errors.Join(fmt.Errorf("scan fk_check: %w", err), rows.Close())
+		}
+		violations = append(violations, fk)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, fmt.Errorf("read fk_check: %w", err)
+	}
+	return violations, nil
 }
