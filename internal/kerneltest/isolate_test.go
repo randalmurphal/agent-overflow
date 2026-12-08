@@ -146,6 +146,26 @@ func TestDetachHomeKeepsTheGoCaches(t *testing.T) {
 	}
 }
 
+// TestDetachHomeKeepsAnExplicitGoCache: a Go cache variable the
+// environment sets when DetachHome runs keeps its value.
+func TestDetachHomeKeepsAnExplicitGoCache(t *testing.T) {
+	caches, err := goCaches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caches["GOMODCACHE"] == "" {
+		t.Skip("no go command resolved a module cache")
+	}
+	explicit := filepath.Join(t.TempDir(), "modcache")
+	t.Setenv("GOMODCACHE", explicit)
+
+	DetachHome(t)
+
+	if got := os.Getenv("GOMODCACHE"); got != explicit {
+		t.Errorf("GOMODCACHE = %q after DetachHome, want the explicit %q", got, explicit)
+	}
+}
+
 func TestPoisonProviderBinaryRecordsSpawnAndFailsTheTest(t *testing.T) {
 	rec := &recordingTB{TB: t}
 	poison, sentinel := PoisonProviderBinary(rec)

@@ -1,6 +1,7 @@
 package kerneltest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -136,10 +137,11 @@ var (
 )
 
 // goCacheVars are the go command's directories that default to places
-// under HOME or the user cache directory. detachEnv pins them to what they
-// resolve to before the home moves: in the detached home the go command
-// would download a fresh module cache, whose read-only directories outlive
-// a plain os.RemoveAll, and rebuild every package.
+// under HOME or the user cache directory. detachEnv pins each one the
+// environment does not set to what it resolved to before the first detach:
+// in the detached home the go command would download a fresh module cache,
+// whose read-only directories outlive a plain os.RemoveAll, and rebuild
+// every package.
 var goCacheVars = []string{"GOPATH", "GOMODCACHE", "GOCACHE"}
 
 // goCaches resolves goCacheVars once per process, through the go command
@@ -151,6 +153,9 @@ var goCaches = sync.OnceValues(func() (map[string]string, error) {
 		return nil, nil
 	}
 	out, err := exec.Command(goCmd, append([]string{"env", "-json"}, goCacheVars...)...).Output()
+	if exitErr := (*exec.ExitError)(nil); errors.As(err, &exitErr) {
+		return nil, fmt.Errorf("resolve the Go caches: %w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve the Go caches: %w", err)
 	}
@@ -169,7 +174,7 @@ func detachEnv(home string, setenv func(key, value string) error) error {
 		return err
 	}
 	for _, key := range goCacheVars {
-		if value := caches[key]; value != "" {
+		if value := caches[key]; value != "" && os.Getenv(key) == "" {
 			if err := setenv(key, value); err != nil {
 				return err
 			}
