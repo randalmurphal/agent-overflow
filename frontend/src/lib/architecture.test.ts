@@ -800,6 +800,7 @@ const REPLICA_CATALOG_WRITE_ALLOWLIST: Record<string, string> = {};
 const EVENTS_ON_CALL = /\bEvents\s*\.\s*On\s*\(/;
 const SET_INTERVAL_CALL = /\bsetInterval\s*\(/;
 const WEIGHTED_LRU_MODULE = join(SRC_ROOT, 'lib', 'utils', 'weightedLruCache');
+const DRAFT_SOURCE_CACHE_MODULE = join(SRC_ROOT, 'lib', 'stores', 'draftSourceCache');
 const IDLE_CACHE_TRIM_MODULE = join(SRC_ROOT, 'lib', 'utils', 'idleCacheTrim');
 
 // Shrink-only: components that intentionally run their own bounded interval
@@ -820,6 +821,16 @@ const COMPONENT_SET_INTERVAL_ALLOWLIST: Record<string, string> = {
 const WEIGHTED_LRU_IDLE_TRIM_ALLOWLIST: Record<string, string> = {
   'lib/components/chat/markdown/renderedHeightCache.ts':
     'retains rendered-height entries (keyed by math/mermaid source up to 512 KiB / 2 MiB) across idle trim so remounted blocks keep their measured height without layout jumps',
+};
+
+// Shrink-only: draft source caches whose bounded max size is sufficient
+// retention without idle-trim wiring. A new createDraftSourceCache caller
+// must wire a trimmer or document its size bound here.
+const DRAFT_SOURCE_CACHE_IDLE_TRIM_ALLOWLIST: Record<string, string> = {
+  'lib/stores/diffReviewComments.svelte.ts':
+    'bounded at MAX_CACHED_DIFF_REVIEW_SOURCES (16); held entries survive, cold entries refetch on demand',
+  'lib/stores/prDiffReviewComments.svelte.ts':
+    'bounded at MAX_CACHED_PR_DRAFT_SOURCES (16); held entries survive, cold entries refetch on demand',
 };
 
 const REACTIVE_COLLECTION_CONSTRUCTORS = new Set(['Map', 'Set', 'SvelteMap', 'SvelteSet']);
@@ -2037,6 +2048,55 @@ describe('architecture', () => {
       'New violations.',
       'Wire a trim/clear function into utils/idleCacheTrim.ts (eager modules) or call registerIdleCacheTrimmer()'
       + ' (lazy modules like Mermaid/Math).',
+    );
+  });
+
+  // Draft source caches (createDraftSourceCache) are bounded by their max size
+  // argument, so cold entries evict automatically. A new caller must either wire
+  // a trimmer for aggressive idle release or document its size bound above.
+  it('accounts for every draft source cache in idle cache trimming', () => {
+    const idleTrimSource = sources.find((source) => source.path === 'lib/utils/idleCacheTrim.ts');
+    expect(idleTrimSource, 'lib/utils/idleCacheTrim.ts must exist').toBeDefined();
+    const idleTrimmedModules = new Set<string>();
+    for (const parsed of idleTrimSource!.imports) {
+      if (parsed.typeOnly) continue;
+      const local = resolveLocalModule(idleTrimSource!.file, parsed.specifier);
+      if (local !== null) idleTrimmedModules.add(local);
+    }
+
+    const offenders = new Map<string, string[]>();
+    let cacheModules = 0;
+    for (const source of sources) {
+      const usesDraftSourceCache = source.imports.some(
+        (parsed) =>
+          !parsed.typeOnly
+          && resolveLocalModule(source.file, parsed.specifier) === DRAFT_SOURCE_CACHE_MODULE
+          && (parsed.wholeModule || parsed.names.includes('createDraftSourceCache')),
+      );
+      if (!usesDraftSourceCache) continue;
+      cacheModules += 1;
+
+      const moduleKey = source.file.replace(/\.ts$/, '').replace(/\.svelte$/, '');
+      const trimmedDirectly = idleTrimmedModules.has(moduleKey);
+      const registersTrimmer = source.imports.some(
+        (parsed) =>
+          !parsed.typeOnly
+          && resolveLocalModule(source.file, parsed.specifier) === IDLE_CACHE_TRIM_MODULE
+          && (parsed.wholeModule || parsed.names.includes('registerIdleCacheTrimmer')),
+      );
+      if (!trimmedDirectly && !registersTrimmer) {
+        offenders.set(source.path, [
+          'constructs a draft source cache without idle-trim wiring',
+        ]);
+      }
+    }
+    expect(cacheModules, 'no createDraftSourceCache callers found; the scan would pass vacuously').toBeGreaterThan(0);
+    expectAllowlistExact(
+      offenders,
+      DRAFT_SOURCE_CACHE_IDLE_TRIM_ALLOWLIST,
+      'New violations.',
+      'Wire a trim/clear function into utils/idleCacheTrim.ts or call registerIdleCacheTrimmer(); '
+      + 'or add to DRAFT_SOURCE_CACHE_IDLE_TRIM_ALLOWLIST with why the size cap is sufficient.',
     );
   });
 });
