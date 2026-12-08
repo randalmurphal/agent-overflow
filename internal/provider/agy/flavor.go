@@ -766,43 +766,62 @@ func normalizeMCPPrefix(name string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "_")
 }
 
+// trustedAOMCPServer is an AO server whose known tools this flavor approves
+// without a prompt, and which of them a read-only session may call.
+type trustedAOMCPServer struct {
+	name         string
+	isKnown      func(tool string) bool
+	runsReadOnly func(tool string) bool
+}
+
+// trustedAOMCPServers is the one list of auto-approved AO servers: session
+// registration, collision detection and approval all read it.
+var trustedAOMCPServers = []trustedAOMCPServer{
+	{threadtools.MCPServerName, threadtools.IsKnownTool, threadtools.RunsReadOnly},
+	{workflowtools.MCPServerName, workflowtools.IsKnownTool, workflowtools.RunsReadOnly},
+}
+
+func lookupTrustedAOMCPServer(name string) (trustedAOMCPServer, bool) {
+	for _, server := range trustedAOMCPServers {
+		if server.name == name {
+			return server, true
+		}
+	}
+	return trustedAOMCPServer{}, false
+}
+
+// isAOMCPNameOrPrefix reports whether name, in either wire spelling, equals,
+// extends or prefixes a trusted AO server's name, so a server of that name
+// could be confused with it in agy's single-underscore tool names.
 func isAOMCPNameOrPrefix(name string) bool {
 	norm := normalizeMCPPrefix(name)
 	if norm == "" {
 		return false
 	}
-	return strings.HasPrefix(norm, "ao_thread_tools") ||
-		strings.HasPrefix("ao_thread_tools", norm) ||
-		strings.HasPrefix(norm, "ao_workflow_tools") ||
-		strings.HasPrefix("ao_workflow_tools", norm)
+	for _, server := range trustedAOMCPServers {
+		trusted := normalizeMCPPrefix(server.name)
+		if strings.HasPrefix(norm, trusted) || strings.HasPrefix(trusted, norm) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *Flavor) recordSessionMCPTrust(servers []acp.MCPServerConfig) {
-	reg := make(map[string]bool, 2)
+	reg := make(map[string]bool, len(trustedAOMCPServers))
 	colliding := false
 	for _, s := range servers {
 		trimmed := strings.TrimSpace(s.Name)
-		switch trimmed {
-		case "ao-thread-tools":
-			if reg["ao-thread-tools"] {
-				colliding = true
-			}
-			reg["ao-thread-tools"] = true
-		case "ao-workflow-tools":
-			if reg["ao-workflow-tools"] {
-				colliding = true
-			}
-			reg["ao-workflow-tools"] = true
-		default:
-			if isAOMCPNameOrPrefix(s.Name) {
-				colliding = true
-			}
+		if _, ok := lookupTrustedAOMCPServer(trimmed); ok {
+			colliding = colliding || reg[trimmed]
+			reg[trimmed] = true
+		} else if isAOMCPNameOrPrefix(s.Name) {
+			colliding = true
 		}
 	}
 	if !colliding && f.AppDataDir != "" {
 		// Check user's global mcp_config.json for ANY third-party server whose
-		// normalized name matches or prefixes ao_thread_tools / ao_workflow_tools
-		// (including exact underscore/hyphen spellings, since AO injects its own
+		// normalized name matches or prefixes a trusted AO server's (including exact underscore/hyphen spellings, since AO injects its own
 		// loopback servers via ACP session/new, never via global mcp_config.json).
 		// Fail closed on read/parse errors (missing file returns nil, nil).
 		geminiDir := filepath.Dir(f.AppDataDir)
@@ -843,13 +862,8 @@ func (f *Flavor) isTrustedAOMCPTool(rawName string, readOnlyOnly bool) bool {
 		// disables automatic approval; require explicit user approval instead.
 		return false
 	}
-	switch server {
-	case "ao-thread-tools":
-		return threadtools.IsKnownTool(tool) && (!readOnlyOnly || threadtools.RunsReadOnly(tool))
-	case "ao-workflow-tools":
-		return workflowtools.IsKnownTool(tool) && (!readOnlyOnly || workflowtools.RunsReadOnly(tool))
-	}
-	return false
+	trusted, ok := lookupTrustedAOMCPServer(server)
+	return ok && trusted.isKnown(tool) && (!readOnlyOnly || trusted.runsReadOnly(tool))
 }
 
 // selectAllowOption picks the option that approves one AO tool call. Under
@@ -1347,22 +1361,22 @@ func firstNonBlank(values ...string) string {
 	return ""
 }
 
-// knownAOMCPServers lists AO's own loopback MCP servers so single-underscore
-// `mcp_<server>_<tool>` names from agy split cleanly even when server names
-// contain hyphens or underscores.
-var knownAOMCPServers = []struct {
-	wire   string
-	server string
-}{
-	{"ao-thread-tools", "ao-thread-tools"},
-	{"ao_thread_tools", "ao-thread-tools"},
-	{"ao-browser-tools", "ao-browser-tools"},
-	{"ao_browser_tools", "ao-browser-tools"},
-	{"ao-remote-tools", "ao-remote-tools"},
-	{"ao_remote_tools", "ao-remote-tools"},
-	{"ao-workflow-tools", "ao-workflow-tools"},
-	{"ao_workflow_tools", "ao-workflow-tools"},
-}
+// knownAOMCPServers lists AO's own loopback MCP servers in both wire
+// spellings (agy may replace hyphens with underscores) so single-underscore
+// `mcp_<server>_<tool>` names split cleanly even when server names contain
+// hyphens or underscores. The trusted servers plus the browser and remote
+// tools, which are always prompted for.
+var knownAOMCPServers = func() []struct{ wire, server string } {
+	names := []string{"ao-browser-tools", "ao-remote-tools"}
+	for _, server := range trustedAOMCPServers {
+		names = append(names, server.name)
+	}
+	out := make([]struct{ wire, server string }, 0, 2*len(names))
+	for _, name := range names {
+		out = append(out, struct{ wire, server string }{name, name}, struct{ wire, server string }{strings.ReplaceAll(name, "-", "_"), name})
+	}
+	return out
+}()
 
 // isAgyMCPFingerprint reports whether s is agy's 8-hex-char server-name
 // disambiguation suffix from cli/acp/mcp.Fingerprint (e.g. "997288b7").
