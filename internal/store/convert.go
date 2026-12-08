@@ -268,7 +268,7 @@ func (s *Store) ConvertToIncrementalVacuum(ctx context.Context) (ConvertResult, 
 		// left and cannot report Busy.
 		if s.read != nil {
 			s.read.SetMaxIdleConns(0)
-			defer s.read.SetMaxIdleConns(readPoolConns)
+			defer s.read.SetMaxIdleConns(s.readConns)
 		}
 		var checkpoint CheckpointResult
 		var busy int64
