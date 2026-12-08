@@ -152,8 +152,7 @@ func (a *App) notifyOS(send notify.Send) error {
 // interrupts — the backend machine's own. A settings service that is not
 // wired yet answers from DefaultSettings, which has every notification
 // preference ON: an App that has not finished booting must not silently
-// start swallowing the notices it does raise during boot (the WSL "update
-// didn't apply" notice is exactly one).
+// swallow a notice it raises before the settings service is wired.
 func (a *App) backendScreenSettings() settings.Settings {
 	if a.settings == nil {
 		return settings.DefaultSettings

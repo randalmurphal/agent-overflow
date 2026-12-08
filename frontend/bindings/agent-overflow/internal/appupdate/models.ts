@@ -47,6 +47,14 @@ export class ReleaseSummary {
      */
     "isOlder": boolean;
 
+    /**
+     * Notes is the release's own description, as the feed publishes it.
+     * Only the picker's listing carries it, which a person opens on demand;
+     * a status that is retained and pushed names a release by tag and
+     * version alone. Bounded by the listing's read cap (maxReleaseListBytes).
+     */
+    "notes"?: string;
+
     /** Creates a new ReleaseSummary instance. */
     constructor($$source: Partial<ReleaseSummary> = {}) {
         if (!("tag" in $$source)) {

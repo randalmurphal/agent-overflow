@@ -477,7 +477,7 @@
       <SettingsField
         id="notifications.app-update"
         label="App update notices"
-        hint="When an update did not apply, or database maintenance could not finish and will retry."
+        hint="When a computer’s update finished or did not apply, or database maintenance could not finish and will retry."
       >
         <ToggleSwitch
           checked={settings.notifyAppUpdate}

@@ -8,10 +8,32 @@ import MachineUpdates from './MachineUpdates.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backends';
+import { methodNotFound } from '../../../test/helpers/olderComputer';
 import {
   initServiceUpdates,
+  type ReleaseSummary,
   type ServiceUpdateStatus,
 } from '../../stores/serviceUpdate.svelte';
+
+function release(tag: string, overrides: Partial<ReleaseSummary> = {}): ReleaseSummary {
+  return {
+    tag,
+    version: tag.replace(/^v/, ''),
+    name: '',
+    publishedAt: '',
+    prerelease: false,
+    isLatest: false,
+    isCurrent: false,
+    isOlder: false,
+    ...overrides,
+  } as ReleaseSummary;
+}
+
+async function openDisclosure(summary: HTMLElement): Promise<void> {
+  const details = summary.closest('details') as HTMLDetailsElement;
+  details.open = true;
+  await fireEvent(details, new Event('toggle'));
+}
 
 function status(overrides: Partial<ServiceUpdateStatus> = {}): ServiceUpdateStatus {
   return {
@@ -169,6 +191,129 @@ describe('<MachineUpdates>', () => {
     await fireEvent(details, new Event('toggle'));
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
   });
+  it('checks that machine for updates on demand and offers what it found', async () => {
+    stageBackend();
+    let resolve!: (value: ServiceUpdateStatus) => void;
+    const check = setBindingMock('CheckServiceUpdate', () => new Promise<ServiceUpdateStatus>((done) => { resolve = done; }));
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status(), REMOTE_BACKEND_UUID);
+    const button = await view.findByRole('button', { name: 'Check for updates' });
+    await fireEvent.click(button);
+    await waitFor(() => expect(check).toHaveBeenCalledOnce());
+    const checking = await view.findByRole('button', { name: 'Checking…' }) as HTMLButtonElement;
+    expect(checking.disabled).toBe(true);
+
+    resolve(status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+    await view.findByRole('button', { name: 'Update to 1.3.0' });
+    expect(view.queryByRole('button', { name: 'Check for updates' })).toBeNull();
+    expect(view.getByTestId('machine-update').textContent).not.toContain('Up to date');
+  });
+
+  it('confirms a check that found nothing newer', async () => {
+    setBindingMock('CheckServiceUpdate', async () => status());
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status());
+    const card = await view.findByTestId('machine-update');
+    expect(card.textContent).toContain('Up to date.');
+    expect(card.textContent).not.toContain('Checked just now');
+    await fireEvent.click(view.getByRole('button', { name: 'Check for updates' }));
+    await waitFor(() => expect(card.textContent).toContain('Up to date. Checked just now.'));
+  });
+
+  it('says an update that never reached a trial did not apply', async () => {
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status({ currentVersion: '1.3.0' }));
+    emitWailsEvent('service:update-outcome', {
+      updateId: 'u-9', outcome: 'failed', version: '1.3.0', target: '1.4.0', reason: 'The snapshot failed.',
+    });
+    const card = await view.findByTestId('machine-update');
+    await waitFor(() =>
+      expect(card.textContent).toContain('The update to version 1.4.0 didn’t apply. Running 1.3.0. The snapshot failed.'),
+    );
+    expect(card.textContent).not.toContain('rolled back');
+  });
+
+  it('keeps Check for updates disabled while an update is in flight', async () => {
+    const check = setBindingMock('CheckServiceUpdate', async () => status());
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status({ phase: 'staging', targetTag: 'v1.3.0' }));
+    const button = await view.findByRole('button', { name: 'Check for updates' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await fireEvent.click(button);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('says why a check failed and keeps the button', async () => {
+    setBindingMock('CheckServiceUpdate', async () => {
+      throw new Error('checking for a newer release: feed unavailable');
+    });
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status());
+    await fireEvent.click(await view.findByRole('button', { name: 'Check for updates' }));
+    await waitFor(() =>
+      expect(view.getByTestId('machine-update').textContent).toContain('Couldn’t check for updates. Feed unavailable.'),
+    );
+    expect(view.getByRole('button', { name: 'Check for updates' })).toBeTruthy();
+  });
+
+  it('drops the button on a computer whose version cannot check on demand', async () => {
+    setBindingMock('CheckServiceUpdate', async () => { throw methodNotFound(); });
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status());
+    await fireEvent.click(await view.findByRole('button', { name: 'Check for updates' }));
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Check for updates' })).toBeNull());
+    const card = view.getByTestId('machine-update');
+    expect(card.textContent).toContain('checks for updates on its own');
+    expect(card.textContent).not.toContain('method not registered');
+  });
+
+  it('loads the offered release’s notes only when they are opened', async () => {
+    stageBackend();
+    const list = setBindingMock('ListServiceReleases', async () => [
+      release('v1.3.0', { isLatest: true, notes: '## Fixes\n- The thing' }),
+      release('v1.2.0', { isCurrent: true }),
+    ]);
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }), REMOTE_BACKEND_UUID);
+    const summary = await view.findByText('Release notes for 1.3.0');
+    expect(list).not.toHaveBeenCalled();
+
+    await openDisclosure(summary);
+    await waitFor(() => expect(list).toHaveBeenCalledOnce());
+    const notes = await view.findByTestId('machine-update-notes');
+    await waitFor(() => expect(notes.querySelector('pre')?.textContent).toBe('## Fixes\n- The thing'));
+  });
+
+  it('says so when the offered release has no notes, and when they cannot load', async () => {
+    const list = setBindingMock('ListServiceReleases', async () => [release('v1.3.0', { isLatest: true })]);
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+    await openDisclosure(await view.findByText('Release notes for 1.3.0'));
+    await view.findByText('No release notes were published for this version.');
+
+    list.mockImplementation(async () => { throw new Error('list releases: feed unavailable'); });
+    emitWailsEvent('service:update-status', status({ latestVersion: '1.4.0', latestTag: 'v1.4.0' }));
+    await openDisclosure(await view.findByText('Release notes for 1.4.0'));
+    const notes = view.getByTestId('machine-update-notes');
+    await waitFor(() => expect(notes.textContent).toContain('Feed unavailable.'));
+  });
+
+  it('shows the picked version’s notes in the picker', async () => {
+    setBindingMock('ListServiceReleases', async () => [
+      release('v1.2.0', { isLatest: true, isCurrent: true }),
+      release('v1.1.0', { isOlder: true, notes: 'The older notes' }),
+    ]);
+    const view = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status());
+    await openDisclosure(await view.findByText('Install a specific version'));
+    const select = await view.findByRole('combobox') as HTMLSelectElement;
+    expect(view.queryByTestId('version-picker-notes')).toBeNull();
+    await fireEvent.change(select, { target: { value: 'v1.1.0' } });
+    const notes = await view.findByTestId('version-picker-notes');
+    expect(notes.textContent).toContain('Release notes for v1.1.0');
+    expect(notes.textContent).toContain('The older notes');
+  });
+
   it('shows cancellation only while the selected host advertises it', async () => {
     const cancel = setBindingMock('CancelServiceUpdate', async () => {});
     setBindingMock('GetServiceUpdateStatus', async () => status({ phase: 'canceled' }));

@@ -445,10 +445,20 @@ local command does, in the same order, and adds the download:
 5. **Request.** The supervisor takes it from there: the six states above, trial
    and all. A failure at any earlier step leaves the supervisor untouched.
 
+A machine checks the release feed at boot and every hour. **Check for
+updates** on its card runs that check now; it is disabled while an update is
+in flight, and a host whose version predates it says it checks on its own
+instead. Release notes for the offered release, and for a version picked in
+**Install a specific version**, load when you open them.
+
 The screen follows the flow live and then watches for the backend to come back.
 The update carries an id, so what it shows after the restart is the outcome of
 **your** update — committed, rolled back, or failed with the reason — rather
-than "the backend restarted".
+than "the backend restarted". The backend that boots also raises that outcome
+once as a notification under the app update notice preference: a screen it
+notifies shows the verdict and the version, and a paired phone gets an update
+notice naming the computer, since a push carries no detail; opening Settings →
+Updates there shows the full outcome. Later restarts do not repeat it.
 
 While this host advertises cancellation, **Cancel update** stops preparation.
 A canceled download or preflight cannot later request a restart. After the

@@ -819,10 +819,6 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 
 	srv := bootTransport(appService, listenAddr, bootTransportOptions{UpdatingTo: updatingTo})
 	appservice.ConfigureTransportNotifications(appService.App)
-	// Now that the bus exists, the boot check above can say its piece. The
-	// notice itself was recorded before the server started, so a client that
-	// checks for updates the instant it connects already sees it.
-	appservice.NotifyPendingUpdateApplyFailure(appService.App)
 	log.Printf("transport: headless mode")
 
 	phaseStarted := time.Now()
@@ -888,6 +884,11 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 	srv.MarkReady()
 	logBootPhase("headless.mark_ready", phaseStarted)
 	boot.end(nil)
+	// The boot check's notice was recorded before the server started, so a
+	// client that checks for updates the instant it connects already sees
+	// it. The notification waits for Start, whose settings and store its
+	// queue reads.
+	appservice.NotifyPendingUpdateApplyFailure(appService.App)
 
 	waitForHeadlessShutdown(appService, srv, shutdownRequested)
 }

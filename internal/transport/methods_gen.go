@@ -127,6 +127,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "CheckAgentProfiles", ID: 3008083046, Scope: "settings:read", Route: "home"},                                                      // main.App.CheckAgentProfiles
 	{Name: "CheckForUpdate", ID: 2347956003, Scope: "host", Route: "home", Budget: 1 * time.Minute},                                          // main.App.CheckForUpdate
 	{Name: "CheckProviderUpdates", ID: 987486764, Scope: "access:admin", Route: "selected", Budget: 2 * time.Minute},                         // main.App.CheckProviderUpdates
+	{Name: "CheckServiceUpdate", ID: 639991547, Scope: "access:admin", Route: "selected"},                                                    // main.App.CheckServiceUpdate
 	{Name: "CheckThreadImportUpdates", ID: 2932719708, Scope: "threads:operate", Route: "thread"},                                            // main.App.CheckThreadImportUpdates
 	{Name: "ClearBrowserSiteData", ID: 544013229, Scope: "terminal:operate", Route: "home"},                                                  // main.App.ClearBrowserSiteData
 	{Name: "ClearPushSenderCredential", ID: 1055713894, Scope: "access:admin", Route: "home", StepUp: true},                                  // main.App.ClearPushSenderCredential

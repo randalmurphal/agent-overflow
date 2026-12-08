@@ -1181,6 +1181,7 @@ export const GetServiceUpdateStatus = dispatch('GetServiceUpdateStatus');
 export const ListServiceReleases = dispatch('ListServiceReleases');
 export const RequestServiceUpdate = dispatch('RequestServiceUpdate');
 export const CancelServiceUpdate = dispatch('CancelServiceUpdate');
+export const CheckServiceUpdate = dispatch('CheckServiceUpdate');
 
 export const GetProviderUpdates = dispatch('GetProviderUpdates');
 export const CheckProviderUpdates = dispatch('CheckProviderUpdates');

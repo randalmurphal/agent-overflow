@@ -69,10 +69,11 @@ const (
 	// nobody can silence individually is one whose only answer is the master
 	// switch, which is the wrong price for one noisy workflow.
 	KindWorkflowAttention Kind = "workflow-attention"
-	// KindAppUpdate is an app-level notice with no thread: the WSL
-	// launcher's "update didn't apply", and a deferred store migration that
-	// left items to retry on the next start. Its own toggle too, same
-	// reasoning as KindWorkflowAttention.
+	// KindAppUpdate is an app-level notice with no thread: a desktop or
+	// WSL update that didn't apply, a supervised computer's update that
+	// committed or did not, and a deferred store migration that left items
+	// to retry on the next start. Its own toggle too, same reasoning as
+	// KindWorkflowAttention.
 	KindAppUpdate Kind = "app-update"
 	// KindThreadAttention is a thread whose agent flagged it as needing
 	// the user (thread_attention): a decision to make, work to review or a

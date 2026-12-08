@@ -64,6 +64,25 @@ describe('<UpdatesSettings>', () => {
     });
   });
 
+  describe('release notes', () => {
+    it('shows the available release’s notes in a disclosure, and nothing without notes', () => {
+      const s = getUpdateState();
+      s.supported = true;
+      s.phase = 'available';
+      s.latestVersion = '2.0.0';
+      s.releaseNotes = '## Fixes\n- The thing';
+      const view = render(UpdatesSettings);
+      const summary = view.getByText('Release notes');
+      expect(summary.tagName).toBe('SUMMARY');
+      expect(summary.closest('details')?.querySelector('pre')?.textContent).toBe('## Fixes\n- The thing');
+      view.unmount();
+
+      s.releaseNotes = '';
+      const bare = render(UpdatesSettings);
+      expect(bare.queryByText('Release notes')).toBeNull();
+    });
+  });
+
   describe('last-apply-failure notice', () => {
     const notice = 'Update to 2.0.0 didn’t apply — still running 1.0.0.';
 
@@ -105,12 +124,12 @@ describe('<UpdatesSettings>', () => {
   });
 
   describe('error-phase recovery', () => {
-    it('leaves Check for Updates enabled so a failed install can be retried', () => {
+    it('leaves Check for updates enabled so a failed install can be retried', () => {
       const s = getUpdateState();
       s.phase = 'error';
       s.error = 'Update install failed: swap failed';
       const { getByRole } = render(UpdatesSettings);
-      const button = getByRole('button', { name: 'Check for Updates' }) as HTMLButtonElement;
+      const button = getByRole('button', { name: 'Check for updates' }) as HTMLButtonElement;
       expect(button.disabled).toBe(false);
     });
   });
@@ -127,7 +146,7 @@ describe('<UpdatesSettings>', () => {
       expect(queryByRole('button', { name: 'Restart to update' })).toBeNull();
       const cancel = getByRole('button', { name: 'Cancel restart' }) as HTMLButtonElement;
       expect(cancel.disabled).toBe(false);
-      const check = getByRole('button', { name: 'Check for Updates' }) as HTMLButtonElement;
+      const check = getByRole('button', { name: 'Check for updates' }) as HTMLButtonElement;
       expect(check.disabled).toBe(true);
     });
 
@@ -170,7 +189,7 @@ describe('<UpdatesSettings>', () => {
       const { container, queryByRole, getByRole } = render(UpdatesSettings);
       expect(container.textContent).toContain('Restarting to apply the update…');
       expect(queryByRole('button', { name: 'Restart to update' })).toBeNull();
-      const check = getByRole('button', { name: 'Check for Updates' }) as HTMLButtonElement;
+      const check = getByRole('button', { name: 'Check for updates' }) as HTMLButtonElement;
       expect(check.disabled).toBe(true);
     });
   });

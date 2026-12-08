@@ -77,8 +77,10 @@ func ReportUnsuccessfulUpdate(a *App, to, reason string) {
 	a.updater.ReportUnsuccessfulUpdate(to, reason)
 }
 
-// notifyPendingUpdateApplyFailure presents the boot-detected failure only
-// after the notification transport has been wired. The same notice remains
+// NotifyPendingUpdateApplyFailure presents the boot-detected failure once,
+// on this computer's notifying screen and its paired phones, like every
+// other notification. Called after Start returns, since the notification
+// queue reads the settings and the store Start opens. The same notice stays
 // available through CheckForUpdate for the life of the process.
 func NotifyPendingUpdateApplyFailure(a *App) {
 	if a.updater == nil {
@@ -88,16 +90,15 @@ func NotifyPendingUpdateApplyFailure(a *App) {
 	if notice == "" {
 		return
 	}
-	// A fixed id, because there is exactly one of these per boot and a
-	// second would be the same fact restated.
-	send := notify.Send{
-		ID:     "app-update-apply-failure",
-		Kind:   notify.KindAppUpdate,
-		Title:  "Update didn't apply",
-		Body:   notice,
-		Target: notify.Target{Kind: notify.TargetNone, BackendID: a.notificationBackendID()},
-	}
-	if err := a.notifyOS(send); err != nil {
-		log.Printf("updater: could not present the update-apply notice: %v", err)
-	}
+	a.queueNotification(func() (notify.Notification, bool) {
+		// A fixed id, because there is exactly one of these per boot and a
+		// second would be the same fact restated.
+		return notify.Notification{Send: notify.Send{
+			ID:     "app-update-apply-failure",
+			Kind:   notify.KindAppUpdate,
+			Title:  "Update didn't apply",
+			Body:   notice,
+			Target: notify.Target{Kind: notify.TargetNone},
+		}}, true
+	})
 }

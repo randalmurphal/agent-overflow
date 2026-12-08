@@ -8,6 +8,7 @@
   import SettingsCallout from './SettingsCallout.svelte';
   import VersionPicker from './VersionPicker.svelte';
   import MachineUpdates from './MachineUpdates.svelte';
+  import ReleaseNotes from './ReleaseNotes.svelte';
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { remoteAccessAvailable } from '../../transport/buildVariant';
   import {
@@ -90,7 +91,7 @@
         onclick={() => void runUpdateCheck()}
         disabled={isUpdateFlowBusy(s.phase)}
       >
-        {checking ? 'Checking…' : 'Check for Updates'}
+        {checking ? 'Checking…' : 'Check for updates'}
       </button>
     </div>
 
@@ -124,11 +125,7 @@
         </div>
 
         {#if s.releaseNotes}
-          <details class="text-[0.71875rem] text-fg-muted">
-            <summary class="cursor-pointer text-fg-subtle hover:text-fg">Release notes</summary>
-            <pre
-              class="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap font-sans leading-relaxed">{s.releaseNotes}</pre>
-          </details>
+          <ReleaseNotes label="Release notes" notes={s.releaseNotes} />
         {/if}
       </section>
     {/if}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/appupdate"
+	"agent-overflow/internal/notify"
 	"agent-overflow/internal/supervise"
 	"agent-overflow/internal/workgroup"
 )
@@ -288,7 +289,9 @@ func ConfigureServiceUpdates(a *App, deps ServiceUpdateDeps) {
 			ticks = ticker.C
 		}
 		for {
-			a.checkServiceUpdate(ctx, deps)
+			if err := a.checkServiceUpdate(ctx, deps); err != nil && ctx.Err() == nil {
+				deps.Log("serve: could not check for a newer release: %v", err)
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -300,16 +303,18 @@ func ConfigureServiceUpdates(a *App, deps ServiceUpdateDeps) {
 
 // checkServiceUpdate asks the release source for the newest installable
 // release and publishes a status frame when the answer changed. A failed
-// check keeps the previous answer.
-func (a *App) checkServiceUpdate(ctx context.Context, deps ServiceUpdateDeps) {
+// check keeps the previous answer and returns the failure to its caller:
+// the loop logs it, CheckServiceUpdate answers it to the person who asked.
+//
+// It writes only LatestVersion and LatestTag, which an update flow carries
+// through its own status writes, so it runs beside a flow without waiting
+// for it or changing its phase, target or progress.
+func (a *App) checkServiceUpdate(ctx context.Context, deps ServiceUpdateDeps) error {
 	checkCtx, cancel := context.WithTimeout(ctx, serviceUpdateCheckTimeout)
 	latest, err := deps.Source.Latest(checkCtx)
 	cancel()
 	if err != nil {
-		if ctx.Err() == nil {
-			deps.Log("serve: could not check for a newer release: %v", err)
-		}
-		return
+		return err
 	}
 	var version, tag string
 	if latest != nil {
@@ -331,6 +336,7 @@ func (a *App) checkServiceUpdate(ctx context.Context, deps ServiceUpdateDeps) {
 	default:
 		deps.Log("serve: no newer release is published (this backend is %s)", a.version)
 	}
+	return nil
 }
 
 // stopServiceUpdateChecks ends the release check loop and waits for it.
@@ -456,6 +462,34 @@ func (a *App) ListServiceReleases() ([]ReleaseSummary, error) {
 		releases = []ReleaseSummary{}
 	}
 	return releases, nil
+}
+
+// CheckServiceUpdate runs the passive release check now, for the person who
+// pressed Check for updates, and answers the status it leaves. It is the
+// check the hourly loop runs: a newer answer is published on
+// `service:update-status` to every client, and it runs beside an update flow
+// without disturbing it. A feed that cannot be reached fails the call, so the
+// person who asked reads why, and the previous answer stays. Bounded by the
+// check timeout, inside the default method budget. `access:admin` for the
+// reason ListServiceReleases is: its answer is the public release list,
+// reduced to the newest entry.
+//
+//ao:scope access:admin
+//ao:route selected
+func (a *App) CheckServiceUpdate(ctx context.Context) (ServiceUpdateStatus, error) {
+	if a.shuttingDown.Load() {
+		return ServiceUpdateStatus{}, ErrShuttingDown
+	}
+	a.serviceUpdate.mu.Lock()
+	deps := a.serviceUpdate.deps
+	a.serviceUpdate.mu.Unlock()
+	if deps.Source == nil {
+		return ServiceUpdateStatus{}, ErrServiceUpdateUnavailable
+	}
+	if err := a.checkServiceUpdate(ctx, deps); err != nil {
+		return ServiceUpdateStatus{}, fmt.Errorf("checking for a newer release: %w", err)
+	}
+	return a.GetServiceUpdateStatus()
 }
 
 // RequestServiceUpdate downloads a release, proves it runs here, stages it,
@@ -773,4 +807,54 @@ func (a *App) serviceUpdateProgress() func(written, total int64) {
 			status.Total = total
 		})
 	}
+}
+
+// serviceUpdateNotificationComputerRunes bounds the computer's name inside a
+// notification title, so the version or the verdict beside it survives the
+// title budget.
+const serviceUpdateNotificationComputerRunes = 40
+
+// serviceUpdateOutcomeNotification is what a settled update says on a
+// notifying screen: which computer, which version, and, when it did not
+// commit, what it is running instead and why. One id per update, so a
+// presenter that saw it already replaces rather than stacks it. ok is false
+// for an outcome with no verdict to report.
+func serviceUpdateOutcomeNotification(outcome ServiceUpdateOutcome, computer string) (notify.Notification, bool) {
+	if outcome.Outcome == "" {
+		return notify.Notification{}, false
+	}
+	computer = notify.SummaryLine(computer, serviceUpdateNotificationComputerRunes)
+	if computer == "" {
+		computer = "Your computer"
+	}
+	target := outcome.Target
+	if target == "" {
+		target = outcome.Version
+	}
+	var title, body string
+	switch outcome.Outcome {
+	case string(supervise.UpdateCommitted):
+		title = computer + " updated to version " + outcome.Version
+	default:
+		verdict := "didn't apply"
+		if outcome.Outcome == string(supervise.UpdateRolledBack) {
+			verdict = "rolled back"
+		}
+		title = "Update to version " + target + " on " + computer + " " + verdict
+		body = "Still running version " + outcome.Version + "."
+		if reason := strings.TrimSpace(outcome.Reason); reason != "" {
+			body = "Still running version " + outcome.Version + ": " + reason
+		}
+	}
+	id := "service-update"
+	if outcome.UpdateID != "" {
+		id += ":" + outcome.UpdateID
+	}
+	return notify.Notification{Send: notify.Send{
+		ID:     id,
+		Kind:   notify.KindAppUpdate,
+		Title:  notify.SummaryLine(title, notify.MaxTitleRunes),
+		Body:   notify.SummaryLine(body, notify.MaxBodyRunes),
+		Target: notify.Target{Kind: notify.TargetNone},
+	}}, true
 }

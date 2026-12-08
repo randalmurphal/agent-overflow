@@ -138,9 +138,6 @@ func runServe(flags cliFlags) {
 		BootProgressObserver: supervisor.bootProgress(),
 	})
 	appservice.ConfigureTransportNotifications(appService.App)
-	// The bus exists now, so the boot's update check can say its piece to a
-	// client that connects immediately.
-	appservice.NotifyPendingUpdateApplyFailure(appService.App)
 	log.Printf("transport: serve mode")
 
 	bootCtx, bootCancel := context.WithCancel(context.Background())
@@ -167,6 +164,8 @@ func runServe(flags cliFlags) {
 	logBootPhase("serve.service_startup", phaseStarted)
 	srv.MarkReady()
 	boot.end(nil)
+	// After Start, whose settings and store the notification queue reads.
+	appservice.NotifyPendingUpdateApplyFailure(appService.App)
 
 	printServeEndpoints(os.Stdout, appservice.ServeEndpoints(appService.App, srv), srv.Addr())
 

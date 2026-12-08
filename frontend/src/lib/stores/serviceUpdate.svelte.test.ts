@@ -26,10 +26,12 @@ import { takePinnedBackend } from '../transport/backends';
 import { HOME_BACKEND } from '../transport/backendKey';
 import {
   canInstallSelectedRelease,
+  checkServiceUpdate,
   hasPendingServiceUpdate,
   initServiceUpdates,
   isServiceUpdateInFlight,
   loadMachineUpdate,
+  loadServiceReleaseNotes,
   loadServiceReleases,
   machineUpdate,
   requestServiceUpdate,
@@ -273,6 +275,196 @@ describe('serviceUpdate store', () => {
       emitWailsEvent('service:update-status', status({ phase: 'downloading' }));
       await requestServiceUpdate(HOME_BACKEND, 'v1.3.0');
       expect(request).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Check for updates', () => {
+    it('runs on the captured computer and shows the release it found', async () => {
+      stageBackend();
+      await grantBackendScopes('laptop', SCOPES);
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status(), REMOTE_BACKEND_UUID);
+      const check = setBindingMock('CheckServiceUpdate', async () => {
+        expect(takePinnedBackend()).toBe('laptop');
+        expect(machineUpdate('laptop').checking).toBe(true);
+        return status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' });
+      });
+      await checkServiceUpdate('laptop');
+      expect(check).toHaveBeenCalledOnce();
+      expect(machineUpdate('laptop').status?.latestVersion).toBe('1.3.0');
+      expect(machineUpdate('laptop').checking).toBe(false);
+      expect(hasPendingServiceUpdate()).toBe(true);
+      expect(machineUpdate(HOME_BACKEND).status).toBeNull();
+    });
+
+    it('does not check while an update is in flight or a check is running', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status({ phase: 'downloading' }));
+      const check = setBindingMock('CheckServiceUpdate', async () => status());
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(check).not.toHaveBeenCalled();
+
+      emitWailsEvent('service:update-status', status());
+      let resolve!: (value: ServiceUpdateStatus) => void;
+      check.mockImplementation(() => new Promise<ServiceUpdateStatus>((done) => { resolve = done; }));
+      const first = checkServiceUpdate(HOME_BACKEND);
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(check).toHaveBeenCalledOnce();
+      resolve(status());
+      await first;
+      expect(machineUpdate(HOME_BACKEND).checking).toBe(false);
+    });
+
+    it('keeps a frame that landed during the check over its older answer', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status());
+      let resolve!: (value: ServiceUpdateStatus) => void;
+      setBindingMock('CheckServiceUpdate', () => new Promise<ServiceUpdateStatus>((done) => { resolve = done; }));
+      const checking = checkServiceUpdate(HOME_BACKEND);
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.4.0', latestTag: 'v1.4.0' }));
+      resolve(status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      await checking;
+      expect(machineUpdate(HOME_BACKEND).status?.latestVersion).toBe('1.4.0');
+    });
+
+    it('shows why a check failed, and clears it on the next one', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      const check = setBindingMock('CheckServiceUpdate', async () => {
+        throw new Error('checking for a newer release: feed unavailable');
+      });
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(machineUpdate(HOME_BACKEND).checkError).toBe('Feed unavailable.');
+      expect(machineUpdate(HOME_BACKEND).status?.latestVersion).toBe('1.3.0');
+      expect(machineUpdate(HOME_BACKEND).checking).toBe(false);
+
+      check.mockImplementation(async () => status());
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(machineUpdate(HOME_BACKEND).checkError).toBe('');
+
+      // The hourly check publishing a different offer supersedes a failed one.
+      check.mockImplementation(async () => { throw new Error('feed unavailable'); });
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(machineUpdate(HOME_BACKEND).checkError).toBe('Feed unavailable.');
+      emitWailsEvent('service:update-status', status({ phase: 'staging' }));
+      expect(machineUpdate(HOME_BACKEND).checkError).toBe('Feed unavailable.');
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.4.0', latestTag: 'v1.4.0' }));
+      expect(machineUpdate(HOME_BACKEND).checkError).toBe('');
+    });
+
+    it('stands down on a computer whose version has no manual check, until it runs another version', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status({ currentVersion: '1.2.0' }));
+      const check = setBindingMock('CheckServiceUpdate', async () => { throw methodNotFound(); });
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(check).toHaveBeenCalledOnce();
+      expect(machineUpdate(HOME_BACKEND).checkUnavailable).toBe(true);
+      expect(machineUpdate(HOME_BACKEND).checkError).toBe('');
+      expect(machineUpdate(HOME_BACKEND).checking).toBe(false);
+
+      emitWailsEvent('service:update-status', status({ currentVersion: '1.2.0', phase: 'error' }));
+      expect(machineUpdate(HOME_BACKEND).checkUnavailable).toBe(true);
+      emitWailsEvent('service:update-status', status({ currentVersion: '1.3.0' }));
+      expect(machineUpdate(HOME_BACKEND).checkUnavailable).toBe(false);
+    });
+
+    it('relists an open picker when the check finds a release it does not hold', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status());
+      const list = setBindingMock('ListServiceReleases', async () => [release('v1.2.0', { isCurrent: true, isLatest: true })]);
+      await loadServiceReleases(HOME_BACKEND);
+      list.mockImplementation(async () => [
+        release('v1.3.0', { isLatest: true, notes: 'New things' }),
+        release('v1.2.0', { isCurrent: true }),
+      ]);
+      setBindingMock('CheckServiceUpdate', async () => status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      await checkServiceUpdate(HOME_BACKEND);
+      await tick();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(machineUpdate(HOME_BACKEND).releases.map((r) => r.tag)).toEqual(['v1.3.0', 'v1.2.0']);
+
+      // A check that finds the same release lists nothing again.
+      await checkServiceUpdate(HOME_BACKEND);
+      await tick();
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+
+    it('relists an opened listing when a pushed frame changes the offer', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status());
+      const list = setBindingMock('ListServiceReleases', async () => [release('v1.2.0', { isCurrent: true, isLatest: true })]);
+      // Never opened: the frame loads nothing.
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      expect(list).not.toHaveBeenCalled();
+
+      await loadServiceReleases(HOME_BACKEND);
+      list.mockImplementation(async () => [
+        release('v1.4.0', { isLatest: true, notes: 'Newest' }),
+        release('v1.2.0', { isCurrent: true }),
+      ]);
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.4.0', latestTag: 'v1.4.0' }));
+      expect(machineUpdate(HOME_BACKEND).releasesLoading).toBe(true);
+      await tick();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(machineUpdate(HOME_BACKEND).releases[0].notes).toBe('Newest');
+
+      // A phase frame with the same offer lists nothing again.
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.4.0', latestTag: 'v1.4.0', phase: 'error' }));
+      await tick();
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+
+    it('says a check found nothing newer until the next check or a different offer', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status());
+      const check = setBindingMock('CheckServiceUpdate', async () => status());
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(machineUpdate(HOME_BACKEND).checkedUpToDate).toBe(true);
+      emitWailsEvent('service:update-status', status({ phase: 'error' }));
+      expect(machineUpdate(HOME_BACKEND).checkedUpToDate).toBe(true);
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      expect(machineUpdate(HOME_BACKEND).checkedUpToDate).toBe(false);
+
+      check.mockImplementation(async () => status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(machineUpdate(HOME_BACKEND).checkedUpToDate).toBe(false);
+
+      check.mockImplementation(async () => { throw new Error('feed unavailable'); });
+      emitWailsEvent('service:update-status', status());
+      await checkServiceUpdate(HOME_BACKEND);
+      expect(machineUpdate(HOME_BACKEND).checkedUpToDate).toBe(false);
+    });
+  });
+
+  describe('release notes', () => {
+    it('load with the listing on demand, once while it holds the release', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
+      const list = setBindingMock('ListServiceReleases', async () => [
+        release('v1.3.0', { isLatest: true, notes: 'Fixes the thing' }),
+      ]);
+      expect(list).not.toHaveBeenCalled();
+      loadServiceReleaseNotes(HOME_BACKEND, 'v1.3.0');
+      loadServiceReleaseNotes(HOME_BACKEND, 'v1.3.0');
+      await tick();
+      expect(list).toHaveBeenCalledOnce();
+      expect(machineUpdate(HOME_BACKEND).releases[0].notes).toBe('Fixes the thing');
+      loadServiceReleaseNotes(HOME_BACKEND, 'v1.3.0');
+      await tick();
+      expect(list).toHaveBeenCalledOnce();
+    });
+
+    it('drop with the listing when the machine runs another version', async () => {
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status({ currentVersion: '1.2.0' }));
+      setBindingMock('ListServiceReleases', async () => [release('v1.3.0', { isLatest: true, notes: 'n' })]);
+      await loadServiceReleases(HOME_BACKEND);
+      emitWailsEvent('service:update-status', status({ currentVersion: '1.2.0', phase: 'staging' }));
+      expect(machineUpdate(HOME_BACKEND).releasesLoaded).toBe(true);
+      emitWailsEvent('service:update-status', status({ currentVersion: '1.3.0' }));
+      expect(machineUpdate(HOME_BACKEND).releasesLoaded).toBe(false);
+      expect(machineUpdate(HOME_BACKEND).releases).toEqual([]);
+      expect(machineUpdate(HOME_BACKEND).selectedTag).toBe('');
     });
   });
 

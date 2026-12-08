@@ -1841,7 +1841,9 @@ trial refusal in review):
   with its `UpdateID`; the supervisor's `service:update-outcome` frame
   (its scope fixed from `host`, which no session can hold, to
   `access:admin`) is what closes the loop for the client that asked.
-- *The RPCs*: `GetServiceUpdateStatus`, `ListServiceReleases`, and
+- *The RPCs*: `GetServiceUpdateStatus`, `ListServiceReleases` (each
+  release with its notes, read on demand; the status carries none),
+  `CheckServiceUpdate` (the passive check, run now and answered), and
   `CancelServiceUpdate` are
   `access:admin`; `RequestServiceUpdate(tag)` is `access:admin` +
   step-up, `route selected`. It refuses an invalid tag, the running
@@ -1861,7 +1863,8 @@ trial refusal in review):
   button that cannot work. The passive `Latest` check runs at boot and
   hourly until shutdown, unparked, during a trial too; it publishes a
   frame only when its answer changes and keeps the last answer when a
-  check fails.
+  check fails. The boot that announces a settled outcome also queues its
+  `app-update` notification, to the OS presenter and the push fan-out.
 - *Frontend half LANDED (2026-09-02)*: `stores/serviceUpdate.svelte.ts`,
   one box per attached backend keyed by the frame origin, status
   replaced wholesale, read on every hello the session holds

@@ -24,15 +24,22 @@
 //   - After `requested` the backend restarts. Its socket drops, the new
 //     process says hello, and that hello is what re-reads the status: the
 //     new version reports itself idle with its own `currentVersion`.
-//   - `service:update-outcome` is the supervisor's verdict, `committed` or
-//     `rolled-back`, carrying the `updateId` the request answered. It is
+//   - `service:update-outcome` is the supervisor's verdict, `committed`,
+//     `rolled-back` or `failed`, carrying the `updateId` the request answered. It is
 //     kept beside the status so the person who pressed Update is told how
 //     it ended, and cleared by the next request. It names TWO versions,
 //     because on a rollback the version that booted is not the version that
 //     failed. The backend publishes it at most once per settled update, so
 //     a machine that has rebooted since one does not re-announce it.
+//
+// Check for updates runs the backend's release check now and answers the
+// status it leaves; the backend also publishes it to every client. A
+// release's notes are not in the status: they ride the release listing,
+// which loads when the person opens the notes or the version picker, and
+// reloads when a status offers a release the loaded listing lacks.
 
 import {
+  CheckServiceUpdate,
   GetServiceUpdateStatus,
   ListServiceReleases,
   RequestServiceUpdate,
@@ -60,7 +67,7 @@ export type { ReleaseSummary, ServiceUpdateStatus };
 /** The supervisor's verdict on one update, as `service:update-outcome` spells it. */
 export interface ServiceUpdateOutcome {
   updateId: string;
-  outcome: 'committed' | 'rolled-back' | string;
+  outcome: 'committed' | 'rolled-back' | 'failed' | string;
   /** What actually booted. On a rollback this is the version that came back. */
   version: string;
   /** What the update was aiming at. On a rollback this is the version that failed. */
@@ -78,6 +85,19 @@ export interface MachineUpdate {
   requesting: boolean;
   canceling: boolean;
   requestError: string;
+  /** A Check for updates is in flight. */
+  checking: boolean;
+  checkError: string;
+  /**
+   * The last Check for updates found nothing newer. Cleared by the next
+   * check and by a different offer or version.
+   */
+  checkedUpToDate: boolean;
+  /**
+   * The machine's version has no manual check. It still checks on its own;
+   * cleared when the machine reports a different version.
+   */
+  checkUnavailable: boolean;
   outcome: ServiceUpdateOutcome | null;
   releases: readonly ReleaseSummary[];
   releasesLoaded: boolean;
@@ -92,6 +112,10 @@ const EMPTY: MachineUpdate = Object.freeze({
   requesting: false,
   canceling: false,
   requestError: '',
+  checking: false,
+  checkError: '',
+  checkedUpToDate: false,
+  checkUnavailable: false,
   outcome: null,
   releases: [],
   releasesLoaded: false,
@@ -172,12 +196,29 @@ function applyServiceUpdateStatus(key: BackendKey, status: ServiceUpdateStatus):
   if (recoveredOutcome) {
     seenOutcomeIdByBackend.set(key, recoveredOutcome.updateId);
   }
+  // A machine that now runs another version reads the release list
+  // differently (which one is current, which are older), and may have
+  // gained the manual check.
+  // A different offer is a newer answer than the last check, failed or not.
+  const previous = machines.get(key).status;
+  const versionChanged = previous !== null && previous.currentVersion !== status.currentVersion;
+  const offerChanged = (previous?.latestTag ?? '') !== (status.latestTag ?? '');
   patch(key, {
     status,
     loadError: '',
     requesting: false,
     ...(recoveredOutcome ? { outcome: recoveredOutcome } : {}),
+    ...(offerChanged || versionChanged ? { checkError: '', checkedUpToDate: false } : {}),
+    ...(versionChanged
+      ? { checkUnavailable: false, releases: [], releasesLoaded: false, selectedTag: '' }
+      : {}),
   });
+  // A listing the person already opened (notes or picker) follows the
+  // offer, so neither shows a list from before the release was published.
+  const latestTag = status.latestTag ?? '';
+  if (offerChanged && latestTag && machines.get(key).releasesLoaded) {
+    loadServiceReleaseNotes(key, latestTag);
+  }
 }
 
 /**
@@ -226,6 +267,45 @@ export async function loadServiceReleases(key: BackendKey): Promise<void> {
       releasesLoading: false,
       releasesError: userFacingError(err, 'Could not load available versions.'),
     });
+  }
+}
+
+/**
+ * Make sure the listing holds `tag`, for its release notes: loads it when
+ * it was never loaded, or when it was loaded before `tag` was published.
+ */
+export function loadServiceReleaseNotes(key: BackendKey, tag: string): void {
+  const m = machines.get(key);
+  if (m.releasesLoading || (m.releasesLoaded && m.releases.some((r) => r.tag === tag))) return;
+  void loadServiceReleases(key);
+}
+
+/**
+ * Run the machine's release check now (Check for updates). The answer is
+ * the status the check leaves; the frames it publishes reach every client.
+ * Not while an update is in flight: the offer it could change is not one
+ * the person can act on until that update ends.
+ */
+export async function checkServiceUpdate(key: BackendKey): Promise<void> {
+  const m = machines.get(key);
+  if (m.checking || m.requesting || isServiceUpdateInFlight(m.status?.phase ?? '')) return;
+  patch(key, { checking: true, checkError: '', checkedUpToDate: false });
+  const request = Symbol();
+  statusReads.set(key, request);
+  try {
+    const status = await withBackendTarget(key, () => CheckServiceUpdate());
+    if (status === null) {
+      patch(key, { checkUnavailable: true });
+      return;
+    }
+    // A frame or a newer read that landed meanwhile is at least as new.
+    if (statusReads.get(key) === request) applyServiceUpdateStatus(key, status);
+    patch(key, { checkedUpToDate: (machines.get(key).status?.latestVersion ?? '') === '' });
+  } catch (err) {
+    patch(key, { checkError: userFacingError(err, 'Could not check for updates.') });
+  } finally {
+    if (statusReads.get(key) === request) statusReads.delete(key);
+    patch(key, { checking: false });
   }
 }
 

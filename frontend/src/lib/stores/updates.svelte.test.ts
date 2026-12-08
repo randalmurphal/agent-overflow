@@ -500,7 +500,7 @@ describe('updates store', () => {
   describe('recovery from the error phase', () => {
     it('completes a full re-check → available → download → ready cycle', async () => {
       // After a failed install the UI rests in "error" with the staged
-      // artifact still on disk, and the only affordance is Check for Updates.
+      // artifact still on disk, and the only affordance is Check for updates.
       // That path must not be blocked anywhere: runUpdateCheck's overlap guard
       // deliberately does not list "error", and startUpdateDownload accepts
       // "available" whether it was reached from idle or from a failure.
