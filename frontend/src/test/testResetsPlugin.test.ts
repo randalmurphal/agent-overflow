@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asTransformed } from '../../scripts/knipResetExports';
 import { createStore } from '../lib/utils/store.svelte';
-import { calledByName, moduleKey, registration, workerOwnedSvelteTimer } from './config/testResetsPlugin';
+import { calledByName, moduleKey, refuseTopLevelHooks, registration, workerOwnedSvelteTimer } from './config/testResetsPlugin';
 import { WORKER_TIMEOUT_KEY } from './config/sharedWorkerKeys';
 import { RESET_REGISTRY_KEY } from './config/testResets';
 
@@ -261,6 +261,26 @@ describe('store registration', () => {
     expect(() => calledByName('src/lib/stores/paneLayout.svelte.ts', 'export function other() {}')).toThrow(
       'testResets.ts names resetPaneLayoutForTest in src/lib/stores/paneLayout.svelte.ts, which does not export it',
     );
+  });
+});
+
+describe('refuseTopLevelHooks', () => {
+  const HELPER = 'src/lib/utils/helper.ts';
+
+  it('refuses a helper that registers a hook at its top level, however it imports it', () => {
+    for (const code of [
+      "import { beforeEach } from 'vitest';\nbeforeEach(() => {});",
+      "import { afterAll as done } from 'vitest';\ndone(() => {});",
+      "import * as v from 'vitest';\nv.afterEach(() => {});",
+    ]) {
+      expect(() => refuseTopLevelHooks(HELPER, code), code).toThrow(`${HELPER} calls`);
+    }
+  });
+
+  it('allows a hook a function registers, a setup file, and a hook of another module', () => {
+    expect(() => refuseTopLevelHooks(HELPER, "import { beforeEach } from 'vitest';\nexport function install() { beforeEach(() => {}); }")).not.toThrow();
+    expect(() => refuseTopLevelHooks('src/test/setup.browser.ts', "import { afterAll } from 'vitest';\nafterAll(() => {});")).not.toThrow();
+    expect(() => refuseTopLevelHooks(HELPER, "import { beforeEach } from './hooks';\nbeforeEach(() => {});")).not.toThrow();
   });
 });
 

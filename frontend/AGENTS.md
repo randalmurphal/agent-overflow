@@ -175,7 +175,9 @@ wiring puts the module's back. `src/test/sharedGlobals.ts` fails a file
 that leaves one replaced, and `src/test/sharedWorker.ts` fails a unit file
 whose dynamic import is still in flight 10 s after its last test or
 rejects after it: await what a test starts. A helper module that registers
-test hooks exports a function its test files call. Files that use
+test hooks exports a function its test files call; the test transform
+refuses one that calls a hook at its top level
+(`src/test/config/testResetsPlugin.ts`). Files that use
 `vi.mock`, `vi.doMock`, `vi.unmock` or `vi.resetModules` run in
 `unit-isolated` or `browser-isolated`, a fresh context per file; the list is
 frozen (`src/test/config/isolatedFiles.json`), so a new test replaces a
