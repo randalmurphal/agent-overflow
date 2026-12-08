@@ -89,7 +89,7 @@
   "compact-assistant-handoff.spec.ts": 6,
   "compact-assistants-toggle.spec.ts": 14,
   "compact-async-questions.spec.ts": 7,
-  "compact-browser-lock.spec.ts": 96,
+  "compact-browser-lock.spec.ts": 109,
   "compact-codex-usage-resets.spec.ts": 10,
   "compact-commit-dialog.spec.ts": 2,
   "compact-companion-pane-headers.spec.ts": 11,

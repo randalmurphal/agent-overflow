@@ -119,24 +119,28 @@ export function suites(paths, harnessPackages) {
 
 // toolingSpecs names each Playwright spec that tests the suite's own
 // tooling rather than the app, with the classes of path that cannot change
-// its result. A pull request whose every path is in those classes, or is
-// another gate spec, leaves the spec out of every shard; any other path, a new
-// kind of file included, runs it. Another gate spec cannot reach it:
-// Playwright refuses a test file that imports another test file of the
-// run. A manual spec is no test file of the gate run, so it is not exempt.
+// its result. A pull request whose every path is in those classes leaves
+// the spec out of every shard; any other path, a new kind of file
+// included, runs it. Class gate-spec is another gate spec, which cannot
+// reach a tooling spec: Playwright refuses a test file that imports another
+// test file of the run. A shard runs only its own files, so only the
+// unsharded listing of shard-plan.spec.ts applies that refusal across
+// shards and to the skipped specs, and a gate spec runs it. A manual spec
+// is no test file of the gate run, so it is not exempt.
 export const toolingSpecs = {
   // A nested Playwright run, spawned with node, of tests/stalled-page/
   // against a synthetic page server: it boots no backend and opens no app
   // page. It reads e2e/ (the fixtures, src/page-stall.ts, Playwright's
   // version in e2e/package.json and the lockfile) and the browsers, which
   // are in class other.
-  'e2e/tests/stalled-page-capture.spec.ts': ['docs', 'frontend', 'frontend-test', 'go', 'go-test'],
+  'e2e/tests/stalled-page-capture.spec.ts': ['docs', 'frontend', 'frontend-test', 'go', 'go-test', 'gate-spec'],
   // They take no page: the store, the update commands, the mock scenarios
   // and their e2e helpers decide them.
-  'e2e/tests/upgrade-corpus-recovery.spec.ts': ['docs', 'frontend', 'frontend-test'],
-  'e2e/tests/upgrade-corpus-coverage.spec.ts': ['docs', 'frontend', 'frontend-test'],
+  'e2e/tests/upgrade-corpus-recovery.spec.ts': ['docs', 'frontend', 'frontend-test', 'gate-spec'],
+  'e2e/tests/upgrade-corpus-coverage.spec.ts': ['docs', 'frontend', 'frontend-test', 'gate-spec'],
   // Nested Playwright listings that start nothing: the suite's files and
-  // config (e2e/), and this planner and its timings.
+  // config (e2e/), and this planner and its timings. Every gate spec is
+  // one of its files.
   'e2e/tests/shard-plan.spec.ts': ['docs', 'frontend', 'frontend-test', 'go', 'go-test'],
 };
 
@@ -146,7 +150,7 @@ const gateSpec = path => /^e2e\/tests\/.+\.spec\.ts$/.test(path) && !path.endsWi
 // cannot change.
 export function skippedSpecs(paths, harnessPackages) {
   return Object.entries(toolingSpecs)
-    .filter(([spec, classes]) => paths.every(path => path !== spec && (gateSpec(path) || classes.includes(classify(path, harnessPackages)))))
+    .filter(([spec, classes]) => paths.every(path => path !== spec && classes.includes(gateSpec(path) ? 'gate-spec' : classify(path, harnessPackages))))
     .map(([spec]) => spec);
 }
 
@@ -208,17 +212,20 @@ export function validateShards(shards) {
 
 // timingsFromLogs reads the seconds each spec file took from the logs of
 // a run's e2e shards: the list reporter's line for each test, `[project] ›
-// tests/<file>:<line>:<column> › <titles> (<duration>)`. The file there is
-// where the test is declared, which for a shared flow is the flow, so the
-// listing (`playwright test --list --reporter=json` over the same tree)
-// names the spec file that runs each test. A test that ran in several logs,
-// or that several spec files run, counts its mean time in each file.
+// tests/<file>:<line>:<column> › <titles> <tags> (<duration>)`. The file
+// there is where the test is declared, which for a shared flow is the flow,
+// so the listing (`playwright test --list --reporter=json` over the same
+// tree) names the spec file that runs each test. A test that ran in several
+// logs, or that several spec files run, counts its mean time in each file.
 export function timingsFromLogs(listing, texts) {
   const owners = new Map();
   const visit = (suite, spec, titles) => {
     for (const child of suite.specs ?? []) {
       for (const run of child.tests) {
-        const key = `${run.projectName} › ${child.file}:${child.line}:${child.column} › ${[...titles, child.title].join(' › ')}`;
+        const title = `${run.projectName} › ${child.file}:${child.line}:${child.column} › ${[...titles, child.title].join(' › ')}`;
+        // The reporter appends each tag the line does not already hold.
+        const tags = (child.tags ?? []).map(tag => `@${tag}`).filter(tag => !title.includes(tag));
+        const key = [title, ...tags].join(' ');
         owners.set(key, [...(owners.get(key) ?? []), spec]);
       }
     }

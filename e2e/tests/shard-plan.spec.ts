@@ -6,8 +6,8 @@
 // plan's; given every file of the plan, every test of each file is kept in
 // each of its projects, shared *-flow.ts tests and the mobile-webkit
 // project's files included; given one shard, only its files run; and a
-// shard file that names nothing, or a file that is not there, fails the
-// run.
+// shard file that names nothing, or a file that is not there, or a
+// --shard on top of a shard file, fails the run.
 import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -45,7 +45,7 @@ function counts(suites: ListedSuite[]): Map<string, number> {
 }
 
 /** Lists the suite in a nested run, sharded by `shardFile` when it is set. */
-async function list(shardFile?: string): Promise<{ files: string[]; counts: Map<string, number> }> {
+async function list(shardFile?: string, args: string[] = []): Promise<{ files: string[]; counts: Map<string, number> }> {
   const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
   // The parent run's worker identity and its own shard must not reach the
   // nested runner.
@@ -54,7 +54,7 @@ async function list(shardFile?: string): Promise<{ files: string[]; counts: Map<
       ([key]) => !key.startsWith('TEST_') && !key.startsWith('PW_') && key !== 'AO_E2E_SHARD_FILE',
     ),
   );
-  const { stdout } = await run(process.execPath, [cli, 'test', '--list', '--reporter=json'], {
+  const { stdout } = await run(process.execPath, [cli, 'test', '--list', '--reporter=json', ...args], {
     cwd: E2E,
     env: { ...env, FORCE_COLOR: '0', ...(shardFile ? { AO_E2E_SHARD_FILE: shardFile } : {}) },
     maxBuffer: 64 * 1024 * 1024,
@@ -98,15 +98,17 @@ test('the shards run every test of the suite, each file on one runner', async ()
   ]);
 });
 
-test('a shard file that names no spec, or one that is not there, fails the run', async () => {
-  for (const [name, content, error] of [
-    ['empty', '\n', /names no spec files/],
-    ['missing', 'pane-find.spec.ts\nno-such.spec.ts\n', /names no-such\.spec\.ts, which is not in/],
-    ['outside', '../outside.spec.ts\n', /not a spec file under/],
+test('a shard file that names no spec, or one that is not there, or a --shard of it, fails the run', async () => {
+  for (const [name, content, error, args] of [
+    ['empty', '\n', /names no spec files/, []],
+    ['missing', 'pane-find.spec.ts\nno-such.spec.ts\n', /names no-such\.spec\.ts, which is not in/, []],
+    ['outside', '../outside.spec.ts\n', /not a spec file under/, []],
+    ['sharded', 'pane-find.spec.ts\n', /--shard would split again/, ['--shard=1/2']],
+    ['sharded-apart', 'pane-find.spec.ts\n', /--shard would split again/, ['--shard', '1/2']],
   ] as const) {
     const file = test.info().outputPath(name);
     await writeFile(file, content);
-    const failure = await list(file).then(
+    const failure = await list(file, [...args]).then(
       () => null,
       (err: { stderr?: string; stdout?: string }) => `${err.stdout}${err.stderr}`,
     );

@@ -28,15 +28,20 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * A project none of the files belong to runs nothing. It throws when the
  * file names nothing, a path outside `testDir` or a file that is not
  * there, or files no project runs, so a runner never passes on a share
- * it did not run.
+ * it did not run. It throws on a --shard in `argv` too: Playwright would
+ * shard the share again and run part of it.
  */
 export function applyShardFilter<T extends Record<string, ProjectFileRules>>(
   testDir: string,
   topIgnore: RegExp,
   projects: T,
   shardFile = process.env.AO_E2E_SHARD_FILE,
+  argv = process.argv,
 ): T {
   if (shardFile === undefined || shardFile === '') return projects;
+  if (argv.some((arg) => arg === '--shard' || arg.startsWith('--shard='))) {
+    throw new Error('AO_E2E_SHARD_FILE names a CI runner\'s share, which --shard would split again');
+  }
   const names = readFileSync(shardFile, 'utf8')
     .split('\n')
     .map((line) => line.trim())
@@ -55,9 +60,7 @@ export function applyShardFilter<T extends Record<string, ProjectFileRules>>(
     Object.entries(projects).map(([name, rules]) => {
       const own = files.filter(
         (file) =>
-          matches(rules.testMatch ?? DEFAULT_TEST_MATCH, file) &&
-          !matches(rules.testIgnore, file) &&
-          !matches(topIgnore, file),
+          matches(rules.testMatch ?? DEFAULT_TEST_MATCH, file) && !matches(rules.testIgnore ?? topIgnore, file),
       );
       for (const file of own) claimed.add(file);
       return [name, { ...rules, testMatch: own.map((file) => new RegExp(`^${escape(file)}$`)) }];

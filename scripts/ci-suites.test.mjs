@@ -76,10 +76,11 @@ test('the tooling specs are the Playwright specs the table names', () => {
 test('a pull request skips a tooling spec only when no path it changes can change the spec', () => {
   const cases = [
     [['frontend/src/lib/stores/x.svelte.ts', 'frontend/src/lib/a.test.ts', 'frontend/package.json', 'docs/x.md'], [stalled, recovery, coverage, shardPlan]],
-    // Another gate spec is in no spec's imports.
-    [['e2e/tests/pane-find.spec.ts', 'e2e/tests/compact-pane-find.spec.ts', 'frontend/src/lib/x.ts'], [stalled, recovery, coverage, shardPlan]],
+    // Another gate spec is in no spec's imports, which the shard plan
+    // spec's unsharded listing checks.
+    [['e2e/tests/pane-find.spec.ts', 'e2e/tests/compact-pane-find.spec.ts', 'frontend/src/lib/x.ts'], [stalled, recovery, coverage]],
     [['internal/app/app.go', 'internal/app/app_test.go', 'internal/store/store_test.go', 'cmd/ao-harness-e2e/main.go', 'go.sum'], [stalled, shardPlan]],
-    [['internal/store/migrations.go', 'e2e/tests/pane-find.spec.ts'], [stalled, shardPlan]],
+    [['internal/store/migrations.go', 'e2e/tests/pane-find.spec.ts'], [stalled]],
   ];
   for (const [paths, want] of cases) assert.deepEqual(skipped(paths).sort(), want.sort(), paths.join(' '));
 });
@@ -94,7 +95,8 @@ test('each path that can change the stalled-page capture spec runs it', () => {
 });
 
 test('each path that can change the shard plan spec runs it', () => {
-  for (const path of [shardPlan, 'e2e/shard-timings.json', 'e2e/playwright.config.ts', 'e2e/test-files.ts', 'e2e/src/shard-filter.ts',
+  for (const path of [shardPlan, 'e2e/tests/pane-find.spec.ts', 'e2e/tests/nested/x.spec.ts', 'e2e/shard-timings.json',
+    'e2e/playwright.config.ts', 'e2e/test-files.ts', 'e2e/src/shard-filter.ts',
     'e2e/package.json', 'e2e/tests/base-test.ts', 'scripts/ci-suites.mjs', 'build/test-inputs.mk', 'Makefile']) {
     assert.ok(!skipped(['frontend/src/lib/x.ts', path]).includes(shardPlan), path);
   }
@@ -188,18 +190,24 @@ test('the timings are each spec file\'s mean seconds per run, a shared flow\'s t
     { file: 'c.spec.ts', specs: [{ file: 'b-flow.ts', line: 5, column: 5, title: 'flow', tests: [{ projectName: 'desktop' }] }] },
     { file: 'compact-b.spec.ts', specs: [{ file: 'b-flow.ts', line: 5, column: 5, title: 'flow', tests: [{ projectName: 'compact' }, { projectName: 'mobile-webkit' }] }] },
     { file: 'quiet.spec.ts', specs: [{ file: 'quiet.spec.ts', line: 1, column: 1, title: 'never ran', tests: [{ projectName: 'desktop' }] }] },
+    // The reporter appends a tag the title does not hold, and the listing
+    // names it without its @.
+    { file: 'tagged.spec.ts', specs: [{ file: 'tagged.spec.ts', line: 2, column: 1, title: 'lifecycle', tags: ['chromium-lifecycle'], tests: [{ projectName: 'compact' }] },
+      { file: 'tagged.spec.ts', line: 8, column: 1, title: 'slow @slow', tags: ['slow', 'fast'], tests: [{ projectName: 'compact' }] }] },
   ] };
   const line = (project, test, duration) => `Job\tUNKNOWN STEP\t2026-12-08T12:56:12.9Z   ✓    2 [${project}] › tests/${test} (${duration})`;
   const first = [line('desktop', 'a.spec.ts:3:1 › one', '1.5s'), line('desktop', 'a.spec.ts:9:3 › group › two', '2m'),
     line('desktop', 'b-flow.ts:5:5 › flow', '10s'), line('desktop', 'b-flow.ts:5:5 › flow', '20s'),
     line('compact', 'b-flow.ts:5:5 › flow', '400ms'), line('mobile-webkit', 'b-flow.ts:5:5 › flow', '3.2s'),
-    line('desktop', 'removed.spec.ts:1:1 › gone', '9s'), '  -    4 [desktop] › tests/a.spec.ts:3:1 › one'].join('\n');
+    line('desktop', 'removed.spec.ts:1:1 › gone', '9s'), '  -    4 [desktop] › tests/a.spec.ts:3:1 › one',
+    line('compact', 'tagged.spec.ts:2:1 › lifecycle @chromium-lifecycle', '13.4s'), line('compact', 'tagged.spec.ts:8:1 › slow @slow @fast', '7s')].join('\n');
   const second = [line('desktop', 'a.spec.ts:3:1 › one', '2.5s'), `  ✘   7 [desktop] › tests/a.spec.ts:9:3 › group › two (60s)\r`].join('\n');
   assert.deepEqual(timingsFromLogs(listing, [first, second]), {
     'a.spec.ts': 92, // 2 + 90
     'b.spec.ts': 15,
     'c.spec.ts': 15,
     'compact-b.spec.ts': 4, // 0.4 + 3.2
+    'tagged.spec.ts': 20, // 13.4 + 7
   });
   assert.throws(() => timingsFromLogs(listing, ['no tests here']), /no test of the listing is in the logs/);
 });
