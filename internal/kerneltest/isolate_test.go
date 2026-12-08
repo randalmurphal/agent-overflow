@@ -2,6 +2,7 @@ package kerneltest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -111,6 +112,78 @@ func TestDetachHomeClearsProviderHomeOverrides(t *testing.T) {
 		if got := os.Getenv(key); got != home {
 			t.Errorf("%s = %q, want the detached home %q", key, got, home)
 		}
+	}
+}
+
+// TestDetachHomeKeepsTheGoCaches: the go command run in a detached home
+// uses the module and build caches it used before, not new ones under the
+// detached home.
+func TestDetachHomeKeepsTheGoCaches(t *testing.T) {
+	goCmd, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go command on PATH")
+	}
+	resolve := func() map[string]string {
+		t.Helper()
+		out, err := exec.Command(goCmd, append([]string{"env", "-json"}, goCacheVars...)...).Output()
+		if err != nil {
+			t.Fatalf("go env: %v", err)
+		}
+		var caches map[string]string
+		if err := json.Unmarshal(out, &caches); err != nil {
+			t.Fatal(err)
+		}
+		return caches
+	}
+	before := resolve()
+
+	home := DetachHome(t)
+
+	for key, value := range resolve() {
+		if value != before[key] || strings.HasPrefix(value, home) {
+			t.Errorf("%s = %q in the detached home %q, want %q", key, value, home, before[key])
+		}
+	}
+}
+
+// TestDetachHomeKeepsAnExplicitGoCache: a Go cache variable the
+// environment sets when DetachHome runs keeps its value.
+func TestDetachHomeKeepsAnExplicitGoCache(t *testing.T) {
+	caches, err := goCaches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caches["GOMODCACHE"] == "" {
+		t.Skip("no go command resolved a module cache")
+	}
+	explicit := filepath.Join(t.TempDir(), "modcache")
+	t.Setenv("GOMODCACHE", explicit)
+
+	DetachHome(t)
+
+	if got := os.Getenv("GOMODCACHE"); got != explicit {
+		t.Errorf("GOMODCACHE = %q after DetachHome, want the explicit %q", got, explicit)
+	}
+}
+
+// TestDetachHomeLeavesTheModuleCacheToAnExplicitGOPATH: with GOPATH set
+// and GOMODCACHE not, DetachHome pins no module cache, so the go command
+// puts it under that GOPATH.
+func TestDetachHomeLeavesTheModuleCacheToAnExplicitGOPATH(t *testing.T) {
+	caches, err := goCaches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caches["GOMODCACHE"] == "" {
+		t.Skip("no go command resolved a module cache")
+	}
+	t.Setenv("GOPATH", filepath.Join(t.TempDir(), "gopath"))
+	t.Setenv("GOMODCACHE", "")
+
+	DetachHome(t)
+
+	if got := os.Getenv("GOMODCACHE"); got != "" {
+		t.Errorf("GOMODCACHE = %q after DetachHome, want it left to the explicit GOPATH", got)
 	}
 }
 
@@ -231,7 +304,7 @@ func setProcessHome(t *testing.T, home string) {
 // the guard: the same environment DetachHome installs per test, applied with
 // os.Setenv to a fresh empty directory, overrides removed by presence.
 func TestDetachProcessHomeDetachesTheWholeProcess(t *testing.T) {
-	for _, key := range homeVars {
+	for _, key := range append(homeVars, goCacheVars...) {
 		t.Setenv(key, os.Getenv(key)) // registers the restore
 	}
 	for _, key := range providerHomeOverrideVars {

@@ -28,6 +28,11 @@ func (w *scriptWindow) SetURL(string) application.Window {
 // The desktop window hands Ctrl/Cmd+R to the SPA while it reports its
 // browser pane focused, and reloads the app otherwise.
 func TestWebviewShellRoutesReloadToTheFocusedBrowserPane(t *testing.T) {
+	// ensureClientID writes beside bootSettingsDir, which this keeps in
+	// the test's own tree rather than the developer's config directory.
+	previousRoot := dataDirRoot
+	dataDirRoot = t.TempDir()
+	t.Cleanup(func() { dataDirRoot = previousRoot })
 	shell := webviewShell{
 		title:   "Agent Overflow",
 		pageURL: func() string { return "http://127.0.0.1:4100/" },
@@ -73,6 +78,11 @@ func TestWebviewShellRawMessagesNeedTheOwnWindow(t *testing.T) {
 // desktop reads the rendezvous and mints a window ticket. A reload takes
 // the page URL again, and its origin is the one trusted after it.
 func TestWebviewShellChecksRawMessagesAgainstTheNavigatedOrigin(t *testing.T) {
+	// ensureClientID writes beside bootSettingsDir, which this keeps in
+	// the test's own tree rather than the developer's config directory.
+	previousRoot := dataDirRoot
+	dataDirRoot = t.TempDir()
+	t.Cleanup(func() { dataDirRoot = previousRoot })
 	page, reads := "http://127.0.0.1:4100/", 0
 	shell := webviewShell{
 		title:     "Agent Overflow",

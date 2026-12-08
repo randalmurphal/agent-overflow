@@ -224,6 +224,11 @@ func TestBootstrapStdoutPrefixIsStable(t *testing.T) {
 // launcher only knows the stdout path, and the fd-3 happy path is
 // already covered by the wsllauncher package's unit tests.
 func TestBootstrapWireRoundTrip(t *testing.T) {
+	// ensureClientID writes beside bootSettingsDir, which this keeps in
+	// the test's own tree rather than the developer's config directory.
+	previousRoot := dataDirRoot
+	dataDirRoot = t.TempDir()
+	t.Cleanup(func() { dataDirRoot = previousRoot })
 	dispatcher := transport.NewDispatcher()
 	bus := transport.NewEventBus(64)
 	srv, err := transport.New(transport.Config{

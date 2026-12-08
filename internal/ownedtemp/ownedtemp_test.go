@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -211,5 +212,155 @@ func TestSharedReleaseRemovesAnUnsharedDirectory(t *testing.T) {
 	}
 	if exists(t, shared.Dir) {
 		t.Fatal("Release left the directory")
+	}
+}
+
+// readOnlyTree fills dir with a tree whose directories are read-only, as
+// the go command leaves its module cache.
+func readOnlyTree(t *testing.T, dir string) {
+	t.Helper()
+	leaf := filepath.Join(dir, "home", "go", "pkg", "mod", "example.com", "m@v1.0.0")
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leaf, "go.mod"), []byte("module example.com/m\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for path := leaf; path != dir; path = filepath.Dir(path) {
+		if err := os.Chmod(path, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A failed test leaves no tree its TempDir cannot remove.
+	t.Cleanup(func() { _ = makeDirsWritable(dir) })
+}
+
+// TestReleaseRemovesReadOnlyDirectories: a release removes a directory a
+// read-only tree is in, which os.RemoveAll alone cannot do.
+func TestReleaseRemovesReadOnlyDirectories(t *testing.T) {
+	dir, release, err := Make(t.TempDir(), "ownedtemp-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnlyTree(t, dir)
+	if err := release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if exists(t, dir) {
+		t.Fatal("release left the directory")
+	}
+}
+
+// TestAFailedReleaseLeavesTheDirectoryToSweep: a release that cannot
+// remove everything keeps the lock file, unheld, so the next sweep removes
+// the directory instead of leaving one it cannot tell is abandoned.
+func TestAFailedReleaseLeavesTheDirectoryToSweep(t *testing.T) {
+	parent := t.TempDir()
+	dir, release, err := Make(parent, "ownedtemp-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "content"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	removeEntry = func(string) error { return refused }
+	err = release()
+	removeEntry = removeAll
+	if !errors.Is(err, refused) {
+		t.Fatalf("release = %v, want the refusal", err)
+	}
+	if !exists(t, filepath.Join(dir, lockName)) {
+		t.Fatal("the failed release removed the lock file")
+	}
+	if err := Sweep(parent, "ownedtemp-test-"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(t, dir) {
+		t.Fatal("the sweep after a failed release left the directory")
+	}
+}
+
+// TestSweepRemovesAbandonedDirectoriesWithoutALock: a directory that lost
+// its lock file goes once it has been unchanged for abandonedAge, read-only
+// tree and all; a younger one, and an old file, stay.
+func TestSweepRemovesAbandonedDirectoriesWithoutALock(t *testing.T) {
+	parent := t.TempDir()
+	old := time.Now().Add(-abandonedAge - time.Hour)
+	abandonedDir := filepath.Join(parent, "ownedtemp-test-abandoned")
+	recent := filepath.Join(parent, "ownedtemp-test-recent")
+	for _, dir := range []string{abandonedDir, recent} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readOnlyTree(t, abandonedDir)
+	if err := os.Chtimes(abandonedDir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(recent, time.Now().Add(-abandonedAge+time.Hour), time.Now().Add(-abandonedAge+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(parent, "ownedtemp-test-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Sweep(parent, "ownedtemp-test-"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{abandonedDir: false, recent: true, file: true} {
+		if got := exists(t, path); got != want {
+			t.Fatalf("%s present = %v, want %v", filepath.Base(path), got, want)
+		}
+	}
+	if n, err := Held(parent, "ownedtemp-test-"); err != nil || n != 0 {
+		t.Fatalf("Held = %d, %v; want no held directory", n, err)
+	}
+}
+
+// TestSweepDoesNotFollowASymbolicLink: a link named like an owned
+// directory stays, and so does everything in the directory it points to,
+// whether that has an unheld lock file or is old enough to be abandoned;
+// Held counts no link.
+func TestSweepDoesNotFollowASymbolicLink(t *testing.T) {
+	parent := t.TempDir()
+	targets := t.TempDir()
+	old := time.Now().Add(-abandonedAge - time.Hour)
+	var kept []string
+	for _, name := range []string{"unheld", "abandoned"} {
+		target := filepath.Join(targets, name)
+		content := filepath.Join(target, "content")
+		if err := os.MkdirAll(content, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if name == "unheld" {
+			if err := os.WriteFile(filepath.Join(target, lockName), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(target, old, old); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(parent, "ownedtemp-test-"+name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		kept = append(kept, link, content)
+	}
+
+	if n, err := Held(parent, "ownedtemp-test-"); err != nil || n != 0 {
+		t.Errorf("Held = %d, %v; want no link counted", n, err)
+	}
+	if err := Sweep(parent, "ownedtemp-test-"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range kept {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("the sweep removed %s: %v", path, err)
+		}
 	}
 }

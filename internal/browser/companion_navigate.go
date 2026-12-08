@@ -130,10 +130,7 @@ func (m *Manager) typedWorkspaceFile(access Access, address string) (string, boo
 	if workspace == "" {
 		return "", false, nil
 	}
-	m.mu.Lock()
-	allowOutside := m.config.AllowOutsideWorkspace
-	m.mu.Unlock()
-	if allowOutside {
+	if m.allowOutsideWorkspace() {
 		path := filepath.Join(workspace, filepath.FromSlash(address))
 		info, err := os.Stat(path)
 		return path, err == nil && info.Mode().IsRegular(), nil

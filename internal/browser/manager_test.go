@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,6 +207,152 @@ func TestAuthorizeFileStaysWithinGrantedRoots(t *testing.T) {
 	wantOutside, _ := filepath.EvalSymlinks(outside)
 	if got, err := manager.authorizeFile(access.Caller(), outside); err != nil || got != wantOutside {
 		t.Fatalf("outside with grant = %q, %v", got, err)
+	}
+}
+
+// A path outside the granted roots is refused before it is looked at: a
+// file, a directory and a missing path there all get the same answer, so
+// the refusal cannot probe the host's files. Inside the roots, and with
+// outside access on, the file itself is checked.
+func TestAuthorizeFileRefusesOutsideBeforeLookingAtIt(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{config: Config{}, scopes: make(map[jarKey]*jarScope), engine: newFakeEngine()}
+	caller := manager.Bind(Caller{ThreadID: "t", Workspace: root}).Caller()
+
+	var refusals []string
+	for _, path := range []string{outsideFile, outsideDir, filepath.Join(outsideDir, "missing.txt")} {
+		_, err := manager.authorizeFile(caller, path)
+		if err == nil {
+			t.Fatalf("%s outside the workspace was allowed", path)
+		}
+		refusals = append(refusals, err.Error())
+	}
+	if refusals[1] != refusals[0] || refusals[2] != refusals[0] {
+		t.Fatalf("refusals differ by what exists outside the workspace: %q", refusals)
+	}
+
+	for path, want := range map[string]string{
+		filepath.Join(root, "missing.txt"): "open file",
+		filepath.Join(root, "dir"):         "not a regular file",
+	} {
+		if _, err := manager.authorizeFile(caller, path); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s inside the workspace = %v, want %q", path, err, want)
+		}
+	}
+	manager.config.AllowOutsideWorkspace = true
+	if _, err := manager.authorizeFile(caller, filepath.Join(outsideDir, "missing.txt")); err == nil || !strings.Contains(err.Error(), "open file") {
+		t.Errorf("a missing outside file with outside access = %v, want it reported missing", err)
+	}
+}
+
+// A link in the workspace is checked by where it leads, whether or not
+// its target exists: to anything outside it is refused alike, so the
+// refusal cannot tell an outside target that exists, is missing or cannot
+// be looked into apart, and to a missing file inside it the file is
+// reported missing.
+func TestAuthorizeFileFollowsLinksToMissingTargets(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outsideDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// inside.txt exists in the workspace and beside it, so a ".." applied
+	// before the link before it would land on the workspace's.
+	for _, file := range []string{filepath.Join(outsideDir, "secret.txt"), filepath.Join(root, "inside.txt"), filepath.Join(base, "inside.txt")} {
+		if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	locked := filepath.Join(outsideDir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	links := map[string]string{
+		"to-outside-file":     filepath.Join(outsideDir, "secret.txt"),
+		"to-outside-missing":  filepath.Join(outsideDir, "missing.txt"),
+		"to-outside-dir":      outsideDir,
+		"to-missing-parent":   filepath.Join(outsideDir, "missing", "file.txt"),
+		"to-link-to-outside":  filepath.Join(root, "to-outside-missing"),
+		"to-relative-outside": filepath.Join("..", "outside", "missing.txt"),
+		"to-inside-missing":   "missing.txt",
+		"to-unreadable":       filepath.Join(locked, "file.txt"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	manager := &Manager{config: Config{}, scopes: make(map[jarKey]*jarScope), engine: newFakeEngine()}
+	caller := manager.Bind(Caller{ThreadID: "t", Workspace: root}).Caller()
+
+	for name := range links {
+		_, err := manager.authorizeFile(caller, filepath.Join(root, name))
+		if name == "to-inside-missing" {
+			if err == nil || !strings.Contains(err.Error(), "open file") {
+				t.Errorf("%s = %v, want the missing file inside reported", name, err)
+			}
+		} else if !errors.Is(err, errFileOutsideWorkspace) {
+			t.Errorf("%s = %v, want the outside refusal", name, err)
+		}
+	}
+	// A ".." applies to where the link before it leads, as the kernel
+	// looks a path up, existing target or missing.
+	sep := string(filepath.Separator)
+	for _, path := range []string{
+		root + sep + "to-outside-dir" + sep + ".." + sep + "inside.txt",
+		root + sep + "to-missing-parent" + sep + ".." + sep + "inside.txt",
+	} {
+		if _, err := manager.authorizeFile(caller, path); !errors.Is(err, errFileOutsideWorkspace) {
+			t.Errorf("%s = %v, want the outside refusal", path, err)
+		}
+	}
+	if _, err := manager.authorizeFile(caller, root+sep+"to-inside-missing"+sep+".."+sep+"inside.txt"); err != nil {
+		t.Errorf("a link inside followed by .. to a file inside = %v", err)
+	}
+}
+
+// A workspace reached through a linked ancestor directory, as macOS's
+// /var is a link to /private/var, holds its files under either spelling,
+// the missing ones included.
+func TestAuthorizeFileUnderALinkedAncestor(t *testing.T) {
+	real := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(real, "ws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "ws", "index.html"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "var")
+	if err := os.Symlink(real, linked); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	manager := &Manager{config: Config{}, scopes: make(map[jarKey]*jarScope), engine: newFakeEngine()}
+	for _, workspace := range []string{filepath.Join(linked, "ws"), filepath.Join(real, "ws")} {
+		caller := manager.Bind(Caller{ThreadID: "t", Workspace: workspace}).Caller()
+		for _, base := range []string{linked, real} {
+			if _, err := manager.authorizeFile(caller, filepath.Join(base, "ws", "index.html")); err != nil {
+				t.Errorf("workspace %s, file under %s: %v", workspace, base, err)
+			}
+			_, err := manager.authorizeFile(caller, filepath.Join(base, "ws", "missing.txt"))
+			if err == nil || !strings.Contains(err.Error(), "open file") {
+				t.Errorf("workspace %s, missing file under %s = %v, want it reported missing", workspace, base, err)
+			}
+		}
 	}
 }
 

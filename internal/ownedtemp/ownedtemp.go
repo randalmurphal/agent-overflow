@@ -6,7 +6,8 @@
 // the next Sweep of that prefix removes. A Shared directory's lock is also
 // held by the processes it is passed to, so it outlives none of them, and
 // on Linux a directory can also stay owned while a mount namespace has a
-// process (KeepForMountNamespace).
+// process (KeepForMountNamespace). A directory that lost its lock file is
+// removed once it has gone abandonedAge without a change.
 //
 // Standard library and filelock only, so test fixtures that must stay
 // light can use it.
@@ -18,13 +19,25 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
+	"time"
 
 	"agent-overflow/internal/filelock"
 )
 
 // lockName is the file in each directory its owner keeps locked.
 const lockName = ".ownedtemp-lock"
+
+// abandonedAge is how long a directory without a lock file goes unchanged
+// before Sweep takes it as abandoned: its lock file went with a removal
+// that failed partway, or a temp cleaner pruned it, as macOS does to files
+// in $TMPDIR it has not seen accessed for three days. Make publishes the
+// lock moments after it creates the directory, so a younger one may be
+// between the two.
+const abandonedAge = 24 * time.Hour
+
+// removeEntry removes one entry of a directory being removed. A variable
+// so a test can make a removal fail; nothing else assigns it.
+var removeEntry = removeAll
 
 // Make creates a directory in parent (os.TempDir() when empty) named
 // prefix plus a random suffix, owned by this process. release removes it;
@@ -38,15 +51,7 @@ func Make(parent, prefix string) (dir string, release func() error, err error) {
 	if err != nil {
 		return "", nil, errors.Join(err, os.RemoveAll(dir))
 	}
-	return dir, func() error {
-		// The lock goes first: Windows cannot remove an open file.
-		releaseErr := filelock.Release(lock)
-		removeErr := os.RemoveAll(dir)
-		if removeErr != nil {
-			removeErr = fmt.Errorf("remove %s: %w", dir, removeErr)
-		}
-		return errors.Join(releaseErr, removeErr)
-	}, nil
+	return dir, func() error { return removeLocked(dir, lock) }, nil
 }
 
 // ErrInUse is wrapped by Shared.Release when another process still owns
@@ -122,9 +127,10 @@ func lockDir(dir string) (*os.File, error) {
 // Sweep removes the directories in parent (os.TempDir() when empty) named
 // prefix plus anything whose owner is gone: their lock file is there,
 // nobody holds it, and no process is in the mount namespace a directory
-// records (KeepForMountNamespace). A directory without the lock file stays: Make has not
-// locked it yet, or a process that does not use this package made it and
-// may still use it. It returns what it could not inspect or remove.
+// records (KeepForMountNamespace). A directory without the lock file stays
+// until it has gone abandonedAge without a change: Make may not have locked
+// it yet. A prefix is therefore one only this package's directories use.
+// It returns what it could not inspect or remove.
 func Sweep(parent, prefix string) error {
 	if parent == "" {
 		parent = os.TempDir()
@@ -163,43 +169,155 @@ func Held(parent, prefix string) (int, error) {
 		if removed {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, lockName)); err == nil {
-			held++
-		} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		owned, err := heldDir(dir)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("inspect %s: %w", dir, err))
+		} else if owned {
+			held++
 		}
 	}
 	return held, errors.Join(errs...)
 }
 
-// removeIfOwnerGone removes dir when its lock file is there and nobody
-// holds it, and reports whether it did.
+// heldDir reports whether dir is a directory itself, not a symbolic link,
+// with a lock file.
+func heldDir(dir string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	_, err = os.Lstat(filepath.Join(dir, lockName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// removeIfOwnerGone removes dir when nobody owns it and reports whether it
+// did: its lock file is there and nobody holds it, or it has none and is
+// abandoned.
 func removeIfOwnerGone(dir string) (bool, error) {
-	gone, err := ownerGone(dir)
+	lock, gone, err := takeIfOwnerGone(dir)
 	if err != nil {
 		return false, fmt.Errorf("inspect %s: %w", dir, err)
 	}
 	if !gone {
 		return false, nil
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if lock != nil {
+		if err := removeLocked(dir, lock); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if err := removeAll(dir); err != nil {
 		return false, fmt.Errorf("remove %s: %w", dir, err)
 	}
 	return true, nil
 }
 
-func ownerGone(dir string) (bool, error) {
+// takeIfOwnerGone reports whether dir's owner is gone. When dir has a lock
+// file, the lock is returned held, for removeLocked. Only a directory
+// itself is looked into: a symbolic link or a file is nobody's to remove.
+func takeIfOwnerGone(dir string) (lock *os.File, gone bool, err error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil || !info.IsDir() {
+		return nil, false, err
+	}
 	file, err := os.OpenFile(filepath.Join(dir, lockName), os.O_RDWR, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return false, nil
+	if errors.Is(err, fs.ErrNotExist) {
+		gone, err := abandoned(dir, info)
+		return nil, gone, err
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	locked, err := filelock.TryLock(file)
 	if err != nil || !locked {
-		return false, errors.Join(err, file.Close())
+		return nil, false, errors.Join(err, file.Close())
 	}
 	inUse, err := mountNamespaceInUse(dir)
-	return err == nil && !inUse, errors.Join(err, filelock.Release(file))
+	if err != nil || inUse {
+		return nil, false, errors.Join(err, filelock.Release(file))
+	}
+	return file, true, nil
+}
+
+// abandoned reports whether dir, a directory without a lock file, has gone
+// abandonedAge without a change and no process holds it through the mount
+// namespace it records.
+func abandoned(dir string, info fs.FileInfo) (bool, error) {
+	if time.Since(info.ModTime()) < abandonedAge {
+		return false, nil
+	}
+	inUse, err := mountNamespaceInUse(dir)
+	return err == nil && !inUse, err
+}
+
+// removeLocked removes dir, whose lock this process holds. Everything but
+// the lock file goes while the lock is held, so a removal that fails
+// leaves the directory with its lock file for the next Sweep rather than
+// one Sweep has to wait abandonedAge for. The lock file goes last:
+// Windows cannot remove an open file.
+func removeLocked(dir string, lock *os.File) error {
+	removeErr := removeAllBut(dir, lockName)
+	releaseErr := filelock.Release(lock)
+	if removeErr == nil {
+		removeErr = removeAll(dir)
+	}
+	if removeErr != nil {
+		removeErr = fmt.Errorf("remove %s: %w", dir, removeErr)
+	}
+	return errors.Join(removeErr, releaseErr)
+}
+
+// removeAllBut removes every entry of dir except keep.
+func removeAllBut(dir, keep string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if entry.Name() != keep {
+			errs = append(errs, removeEntry(filepath.Join(dir, entry.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeAll is os.RemoveAll for a tree that read-only directories may
+// protect, as they protect the go command's module cache: when a removal
+// is refused, it makes every directory in the tree writable and tries once
+// more. Windows clears a read-only file's attribute itself.
+func removeAll(path string) error {
+	err := os.RemoveAll(path)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	if err := makeDirsWritable(path); err != nil {
+		return fmt.Errorf("make %s writable: %w", path, err)
+	}
+	return os.RemoveAll(path)
+}
+
+// makeDirsWritable gives the owner full access to every directory in the
+// tree at root, without following symbolic links. Each directory is
+// chmodded before it is read, so one that could not be read can be.
+func makeDirsWritable(root string) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if entry == nil || !entry.IsDir() {
+			return err
+		}
+		if chmodErr := os.Chmod(path, 0o700); chmodErr != nil {
+			return chmodErr
+		}
+		return err
+	})
 }
