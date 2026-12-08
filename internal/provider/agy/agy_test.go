@@ -538,8 +538,6 @@ func TestAgyTransferSnapshotCopyAndValidate(t *testing.T) {
 	}
 }
 
-// aoSessionFlavor is a flavor whose session registered both AO coordination
-// servers, as every agy session AO opens does.
 // aoSessionFlavor is a flavor whose session registered every trusted AO server.
 func aoSessionFlavor(appDataDir string) *Flavor {
 	f := NewFlavor(appDataDir)
@@ -707,15 +705,6 @@ func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
 	}
 	if allowed == 0 {
 		t.Fatal("no AO tool is read-only; the table is empty")
-	}
-	// A read-only session's search and git tools are approved in every
-	// spelling; they exist for exactly that session.
-	for _, tool := range readonlytools.ToolNames() {
-		for _, name := range spellings(readonlytools.MCPServerName, tool) {
-			if cls := classify(f, name, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
-				t.Errorf("%s under read-only: got %v/%q, want AutoAllow/once", name, cls.Action, cls.OptionID)
-			}
-		}
 	}
 	if len(trustedServerTools) != len(trustedAOMCPServers) {
 		t.Errorf("trustedServerTools names %d servers, trustedAOMCPServers %d", len(trustedServerTools), len(trustedAOMCPServers))

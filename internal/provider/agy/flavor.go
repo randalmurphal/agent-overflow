@@ -823,8 +823,10 @@ func (f *Flavor) recordSessionMCPTrust(servers []acp.MCPServerConfig) {
 	}
 	if !colliding && f.AppDataDir != "" {
 		// Check user's global mcp_config.json for ANY third-party server whose
-		// normalized name matches or prefixes a trusted AO server's (including exact underscore/hyphen spellings, since AO injects its own
-		// loopback servers via ACP session/new, never via global mcp_config.json).
+		// normalized name matches or prefixes a trusted AO server's
+		// (including exact underscore/hyphen spellings, since AO injects its
+		// own loopback servers via ACP session/new, never via global
+		// mcp_config.json).
 		// Fail closed on read/parse errors (missing file returns nil, nil).
 		geminiDir := filepath.Dir(f.AppDataDir)
 		homeDir := filepath.Dir(geminiDir)

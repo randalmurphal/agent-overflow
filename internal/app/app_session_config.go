@@ -81,6 +81,10 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 // the thread row without a restart. Returns true when the session now
 // matches the row (or there is no session to reconcile — the next lazy
 // start reads the row directly); false when only a restart can converge.
+// A change can apply live and still return false: agy keeps the MCP
+// servers it started with, so a runtime mode the session's read-only tools
+// no longer suit (readonlyToolsMatchSession) is recorded as applied and
+// converged by a restart once the thread is quiet.
 //
 // One apply at a time per thread (configApplyLocks): the body is a
 // read-modify-write over session.LaunchOptions, and two concurrent reconciles
@@ -246,19 +250,13 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 		if update.HasModel {
 			a.clearAppliedModelFallback(threadID, sess.Token, fallbackRevision)
 		}
-		// The mode applied live, but agy keeps the MCP servers it started
-		// with: when the read-only tools no longer suit the new mode, a
-		// restart once the thread is quiet gives the session the right set.
-		// Their calls are refused meanwhile once the mode leaves read-only.
-		a.sessionManager().updateLaunchOpts(threadID, sess.Token, opts)
-		return a.readonlyToolsMatchSession(threadID, sess, opts.RuntimeMode)
 	default:
 		// claudetui has no live-update surface; restart is the only path.
 		return false
 	}
 
 	a.sessionManager().updateLaunchOpts(threadID, sess.Token, opts)
-	return true
+	return a.readonlyToolsMatchSession(threadID, sess, opts.RuntimeMode)
 }
 
 // liveClaudeReconcileConcurrency bounds one settings-driven sweep. Each
