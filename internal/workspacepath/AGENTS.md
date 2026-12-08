@@ -5,8 +5,10 @@ Pure lexical validation for user-supplied workspace-relative paths.
 semantics, then rejects empty, absolute, dot, and parent-escaping results.
 
 The package does not read the filesystem, resolve symlinks, establish
-existence, or check workspace ownership. Callers perform those operations after
-joining the accepted relative path beneath their verified workspace root.
+existence, or check workspace ownership. A lexically accepted path can still
+leave the workspace through a symlink, so callers do I/O on it through an
+`os.Root` opened on their verified workspace root (`internal/workspacefiles`),
+never through `filepath.Join`.
 Provider-supplied absolute-to-relative normalization belongs to
 `internal/triage/tool_paths.go` and has different semantics.
 

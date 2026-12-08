@@ -14,9 +14,10 @@ import (
 //   - not `.` or `..`
 //   - does not begin with a parent-directory traversal segment
 //
-// Callers can safely `filepath.Join(workspaceRoot, normalized)` on a
-// successful return without escaping the root. Errors are
-// user-facing-friendly — they prefix `workspace path` so the calling
+// The check is lexical only: a symlink inside the workspace can still lead
+// a joined path outside it. Callers do file I/O through an os.Root opened on
+// the workspace (workspacefiles.OpenRegularInRoot, WriteRegularInRoot), not
+// through filepath.Join. Errors prefix `workspace path` so the calling
 // binding can surface them verbatim.
 func NormalizeRelative(relativePath string) (string, error) {
 	trimmed := strings.TrimSpace(relativePath)

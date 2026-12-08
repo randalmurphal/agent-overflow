@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"agent-overflow/internal/testutil"
@@ -108,5 +109,32 @@ func TestWriteWorkspaceFileRejectsParentEscape(t *testing.T) {
 
 	if _, err := app.WriteWorkspaceFile(ref, "../outside.md", "nope"); err == nil {
 		t.Fatal("expected parent escape path to fail")
+	}
+}
+
+// A symlink inside the checkout must not let the binding create or replace
+// anything outside it.
+func TestWriteWorkspaceFileRefusesSymlinkEscape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on Windows")
+	}
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	workspace := initMainGitRepo(t)
+	ref := testWorkspaceRef(t, app, workspace)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(workspace, "linked")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := app.WriteWorkspaceFile(ref, filepath.Join("linked", "nested", "plan.md"), "nope"); err == nil {
+		t.Fatal("expected a write through an escaping symlink to fail")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("write escaped the workspace: %v", entries)
 	}
 }
