@@ -351,3 +351,36 @@ func TestAllocations(t *testing.T) {
 		t.Errorf("Enter and leave allocate %v, want at most 2", n)
 	}
 }
+
+// GoEntered hands a goroutine to a member that already entered, and Close
+// waits until that goroutine finishes.
+func TestGoEnteredIsJoinedByClose(t *testing.T) {
+	t.Parallel()
+	var g Group
+	leave, ok := g.Enter()
+	if !ok {
+		t.Fatal("Enter refused on an open group")
+	}
+	release := make(chan struct{})
+	var finished atomic.Bool
+	closed := make(chan struct{})
+	go func() {
+		g.Close()
+		close(closed)
+	}()
+	awaitWaiting(t, &g)
+	g.GoEntered(leave, func() {
+		<-release
+		finished.Store(true)
+	})
+	select {
+	case <-closed:
+		t.Fatal("Close returned with the GoEntered worker still running")
+	default:
+	}
+	close(release)
+	receive(t, closed, "Close did not wait for the GoEntered worker")
+	if !finished.Load() {
+		t.Fatal("Close returned before the GoEntered worker finished")
+	}
+}

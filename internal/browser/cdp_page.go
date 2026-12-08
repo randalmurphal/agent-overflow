@@ -28,8 +28,9 @@ type cdpPage struct {
 	handle ids.PageHandle
 	hooks  pageHooks
 
-	// readers joins the CDP event reader goroutines this page started
-	// (consumeEvents, the console reader). They end when ctx is done.
+	// readers tracks the CDP event reader goroutines this page started
+	// (consumeEvents, the console reader). They end when ctx is done;
+	// no teardown joins them because cancelling ctx is their stop signal.
 	readers workgroup.Group
 
 	frames  *frameTracker

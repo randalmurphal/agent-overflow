@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 )
 
 // eventStep is one CDP event fed to a handler, named for failure messages.
@@ -169,7 +170,7 @@ func (r *popupRecorder) newestURL(handle string) string {
 func newTargetTestProfile(t *testing.T, events engineEvents) *headlessProfile {
 	t.Helper()
 	engine := &headlessEngine{
-		ctx: t.Context(), events: events, logf: t.Logf,
+		ctx: t.Context(), events: events, logf: t.Logf, work: new(workgroup.Group),
 		profiles: make(map[*headlessProfile]struct{}), pageProfile: make(map[ids.PageHandle]*headlessProfile),
 	}
 	p := &headlessProfile{engine: engine, handle: "profile"}

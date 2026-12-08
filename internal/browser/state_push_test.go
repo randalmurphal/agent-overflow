@@ -58,7 +58,10 @@ func (c *statePushes) take() int {
 // arrived, or the deadline passed, and the Manager's lifecycle work has
 // finished: a push can come from it (refreshHistoryState).
 func (c *statePushes) settle(want int) int {
-	deadline := time.After(3 * time.Second)
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
 	for {
 		c.mu.Lock()
 		n := c.n
@@ -67,9 +70,9 @@ func (c *statePushes) settle(want int) int {
 			break
 		}
 		select {
-		case <-deadline:
+		case <-timer.C:
 			goto done
-		case <-time.After(time.Millisecond):
+		case <-tick.C:
 		}
 	}
 done:

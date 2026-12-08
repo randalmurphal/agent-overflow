@@ -96,8 +96,9 @@ type headlessEngine struct {
 	setups cdpPageSetups
 	// work joins goroutines the engine starts outside a launched browser's
 	// readers: lost-page reports and browser watchers started from the
-	// relaunch path. Stop waits for them.
-	work workgroup.Group
+	// relaunch path. Stop waits for them. A pointer so Stop replaces it
+	// without racing concurrent callers.
+	work *workgroup.Group
 
 	// tempRoot is where an ephemeral profile's directory is created and
 	// the only directory Start sweeps. Empty in a unit test's engine,
@@ -139,6 +140,7 @@ func newHeadlessChromiumEngine(ctx context.Context, configDir string, opts Headl
 		reaper:       opts.Reaper,
 		events:       events,
 		logf:         log.Printf,
+		work:         new(workgroup.Group),
 		closeTimeout: chromiumCloseTimeout,
 		profiles:     make(map[*headlessProfile]struct{}),
 		pageProfile:  make(map[ids.PageHandle]*headlessProfile),
@@ -211,8 +213,9 @@ func (e *headlessEngine) Stop() {
 			e.logf("browser: profile %s did not stop cleanly: %v", p.Handle(), err)
 		}
 	}
-	e.work.Close()
-	e.work = workgroup.Group{}
+	old := e.work
+	e.work = new(workgroup.Group)
+	old.Close()
 }
 
 func (e *headlessEngine) liveProfiles() []*headlessProfile {

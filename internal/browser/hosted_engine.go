@@ -124,8 +124,10 @@ type hostedEngine struct {
 
 	// work joins goroutines the engine starts outside page-level readers:
 	// connection watchers, lost-page reports, the quiet-download ask, and
-	// the view-scale drain. Stop waits for them.
-	work workgroup.Group
+	// the view-scale drain. Stop waits for them. A pointer so Stop
+	// replaces it without racing concurrent callers that captured it
+	// under e.mu.
+	work *workgroup.Group
 
 	// attachMu serializes ensureBrowser so a burst of concurrent creates
 	// establishes one browser connection rather than one each.
@@ -212,6 +214,7 @@ func newHostedEngine(ctx context.Context, relay hostRelay, send func(webview2hos
 		events:          events,
 		accelerators:    accelerators,
 		logf:            log.Printf,
+		work:            new(workgroup.Group),
 		createTimeout:   hostCreateTimeout,
 		attachTimeout:   hostAttachTimeout,
 		clearTimeout:    hostClearTimeout,
@@ -343,8 +346,11 @@ func (e *hostedEngine) Stop() {
 		e.events.DownloadProgress(end.progress)
 		paid(end)
 	}
-	e.work.Close()
-	e.work = workgroup.Group{}
+	old := e.work
+	e.mu.Lock()
+	e.work = new(workgroup.Group)
+	e.mu.Unlock()
+	old.Close()
 }
 
 // FileURL answers the file URL the Windows-side renderer can actually

@@ -164,12 +164,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 		if n := len(smokePopups(ctx, t, manager, s.access, s.pageID)); n != 3 {
 			t.Fatalf("%d popups became tabs, want 3", n)
 		}
-		waitfor.Within(t, 2*time.Second, "popups settled without showing the outside file", func() bool {
-			return len(smokePopups(ctx, t, manager, s.access, s.pageID)) >= 3
+		assertNotWithin(t, 2*time.Second, "a popup shows the outside file", func() bool {
+			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside))
 		})
-		if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
-			t.Fatal("a popup shows the outside file")
-		}
 		if got := evalString(s.access, s.pageID, `window.r1 + " " + window.r2`); got != "[object Window] null" {
 			t.Errorf("window.open answered %q, want a window and null for noopener", got)
 		}
@@ -192,9 +189,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 		await(t, "the opener's own file to load in the no-gesture popup", func() bool {
 			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+s.ownName)
 		})
-		if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
-			t.Fatal("a no-gesture popup shows the outside file")
-		}
+		assertNotWithin(t, 2*time.Second, "a no-gesture popup shows the outside file", func() bool {
+			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside))
+		})
 	})
 
 	t.Run("documents", func(t *testing.T) {
@@ -288,4 +285,25 @@ func smokePopupsShow(ctx context.Context, t *testing.T, manager *Manager, access
 		}
 	}
 	return false
+}
+
+// assertNotWithin polls bad for window and fails the test if it ever returns
+// true. It preserves a negative observation window so a slow forbidden event
+// does not pass undetected.
+func assertNotWithin(t *testing.T, window time.Duration, failure string, bad func() bool) {
+	t.Helper()
+	deadline := time.NewTimer(window)
+	defer deadline.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if bad() {
+			t.Fatal(failure)
+		}
+		select {
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
+	}
 }

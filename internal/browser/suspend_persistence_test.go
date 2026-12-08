@@ -250,6 +250,26 @@ func TestARestoreFinishingAfterCloseKeepsThePageSaved(t *testing.T) {
 	}
 }
 
+// A reload of a suspended page that races Close (lifeWork is stopped before
+// the restore goroutine starts) answers that the manager is shutting down
+// rather than hanging forever on the restore's done channel.
+func TestAReloadRacingCloseDoesNotHang(t *testing.T) {
+	dir := t.TempDir()
+	manager, _ := newRestoreManager(t, dir, ManagerOptions{})
+	access := manager.Bind(Caller{ThreadID: "thread", Workspace: t.TempDir()})
+	page := mustOpen(t, manager, access, "https://example.test/page")
+	if err := manager.SuspendThread(t.Context(), access.ThreadID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := manager.SelectPage(t.Context(), access, PageID(page.ID))
+	if err == nil || !strings.Contains(err.Error(), "shutting down") {
+		t.Fatalf("a reload after Close = %v, want shutting down", err)
+	}
+}
+
 // A suspension caught mid-way by a shutdown leaves its page live for Close
 // to save, and one caught by a clear of the saved pages (the browser turned
 // off, or its site data cleared) records nothing.

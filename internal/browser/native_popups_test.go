@@ -193,3 +193,63 @@ func TestAStopOnTheUIThreadClosesItsPopupsInline(t *testing.T) {
 		t.Fatal("the stop left the popup held")
 	}
 }
+
+// An off-thread discard posts its close to the UI thread and waits for it.
+// Stop on the UI thread must not deadlock: the queued close has not run, the
+// discard worker is in the work group, and waiting for the work group would
+// block the very thread the queued close needs to run on. The fix: on the UI
+// thread, Stop refuses new work (Stop) but does not Wait; the workers
+// complete once the thread processes their queued closes.
+func TestAStopOnTheUIThreadDoesNotDeadlockWithAQueuedDiscard(t *testing.T) {
+	loop := &queuedLoop{}
+	const dispatch = 100 * time.Millisecond
+	thread := uicall.NewThread(loop.post, func() bool { return true }, dispatch)
+	release := func(unsafe.Pointer) error {
+		if !thread.Settle(func() {}) {
+			return errors.New("the loop went away")
+		}
+		return nil
+	}
+	work := new(workgroup.Group)
+	popups := newHeldPopups(work)
+	popups.hold("popup", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
+
+	// Start a discard off-thread: it enters the work group, calls release,
+	// which posts to the queued loop and waits.
+	discardDone := make(chan error, 1)
+	go func() {
+		discardDone <- popups.discard(t.Context(), "popup", release)
+	}()
+	// Wait for the discard worker to have posted its close to the loop.
+	waitfor.Within(t, 2*time.Second, "the discard to post its close", func() bool {
+		loop.mu.Lock()
+		n := len(loop.queued)
+		loop.mu.Unlock()
+		return n > 0
+	})
+
+	// Now simulate Stop on the UI thread: closeAll(here=true), then
+	// refuse new work. This must not deadlock.
+	stopDone := make(chan struct{})
+	go func() {
+		defer close(stopDone)
+		_ = popups.closeAll(t.Context(), release, true)
+		work.Stop()
+	}()
+	waitfor.Within(t, 2*time.Second, "Stop to return without deadlock", func() bool {
+		select {
+		case <-stopDone:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// Drain the queued closes so the discard workers complete.
+	loop.drain()
+	select {
+	case <-discardDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the discard never finished after the loop was drained")
+	}
+}

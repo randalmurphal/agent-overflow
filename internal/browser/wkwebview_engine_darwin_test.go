@@ -33,7 +33,7 @@ func holdDownloadEvents(t *testing.T, manager *Manager) (release func()) {
 // The windowless half of that rule is tag-free, in manager_test.go.
 
 func TestNativeEngineNeedsAWindowToExist(t *testing.T) {
-	if engine := newNativeEngine(t.TempDir(), ManagerOptions{}, engineEvents{}); engine != nil {
+	if engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{}, engineEvents{}); engine != nil {
 		t.Fatal("without a window provider there must be no native engine at all")
 	}
 }
@@ -42,7 +42,7 @@ func TestNativeEngineRefusesToStartBeforeTheWindowExists(t *testing.T) {
 	// The provider exists from boot but answers nil until the app loop has
 	// created the window. Starting then must fail cleanly — never reach AppKit,
 	// and never leave the engine reporting itself as running.
-	engine := newNativeEngine(t.TempDir(), ManagerOptions{
+	engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{
 		NativeWindow: func() unsafe.Pointer { return nil },
 	}, engineEvents{})
 	if engine == nil {
@@ -62,7 +62,7 @@ func TestNativeEngineRefusesToStartBeforeTheWindowExists(t *testing.T) {
 }
 
 func TestNativeEngineRefusesProfilesWhileStopped(t *testing.T) {
-	engine := newNativeEngine(t.TempDir(), ManagerOptions{
+	engine := newNativeEngine(t.Context(), t.TempDir(), ManagerOptions{
 		NativeWindow: func() unsafe.Pointer { return nil },
 	}, engineEvents{})
 	if engine == nil {

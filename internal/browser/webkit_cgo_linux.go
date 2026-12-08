@@ -502,14 +502,14 @@ var webkitOrphanWork workgroup.Group
 
 func webkitWorkGroup(pageID uint64) *workgroup.Group {
 	if p := webkitLookupPage(pageID); p != nil {
-		return &p.engine.work
+		return p.engine.work
 	}
 	return &webkitOrphanWork
 }
 
 func webkitProfileWorkGroup(profileID uint64) *workgroup.Group {
 	if p := webkitLookupProfile(profileID); p != nil {
-		return &p.engine.work
+		return p.engine.work
 	}
 	return &webkitOrphanWork
 }

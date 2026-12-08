@@ -108,7 +108,10 @@ func settleReports(t *testing.T, engine *hostedEngine, pageID string) {
 // reportsProcessed answers whether the engine processed every report of
 // pageID (of every page when empty) it accepted, within hostedTestDeadline.
 func reportsProcessed(engine *hostedEngine, pageID string) bool {
-	deadline := time.Now().Add(hostedTestDeadline)
+	timer := time.NewTimer(hostedTestDeadline)
+	defer timer.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
 	for {
 		busy := engine.pages.busy()
 		if pageID != "" {
@@ -117,10 +120,11 @@ func reportsProcessed(engine *hostedEngine, pageID string) bool {
 		if !busy {
 			return true
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-timer.C:
 			return false
+		case <-tick.C:
 		}
-		<-time.After(time.Millisecond)
 	}
 }
 

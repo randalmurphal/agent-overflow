@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/workgroup"
 )
 
 // The headless engine is exercised against a FAKE Chromium: a shell script
@@ -229,6 +230,7 @@ func newTestHeadlessEngine(t *testing.T, binary string) *headlessEngine {
 		reaper:   procutiltest.Reaper(),
 		events:   engineEvents{},
 		logf:     func(format string, args ...any) { t.Logf(format, args...) },
+		work:     new(workgroup.Group),
 		// Long enough that a fake that exits when asked is never killed
 		// instead.
 		closeTimeout: headlessTestDeadline,

@@ -434,6 +434,27 @@ func TestHostedEngineReShowRestoresThePlacementScale(t *testing.T) {
 	}
 }
 
+// A concurrent scale-drain admission and Stop does not race on the work
+// group: the old group refuses new Go calls after Stop replaces it, and
+// the new group is ready for the next run.
+func TestHostedEngineScaleDrainRacingStopDoesNotPanic(t *testing.T) {
+	engine, _ := newTestHostedEngine(t, stubRelay{}, engineEvents{})
+	bindTestPage(t, engine, "page1", "TARGET-1")
+	page := &cdpPage{ctx: t.Context()}
+	engine.mu.Lock()
+	engine.drivers["page1"] = page
+	engine.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 100 {
+			engine.applyViewScale("page1", viewScale{placement: float64(i%3+1) * 0.5, paneRatio: 1})
+		}
+	}()
+	engine.Stop()
+	<-done
+}
+
 // answerDevTools runs a DevTools open of page, answers its directive as
 // the launcher would with kind and errText (no answer when kind is
 // empty), and returns what the open answered.

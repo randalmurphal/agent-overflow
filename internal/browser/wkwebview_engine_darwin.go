@@ -49,8 +49,9 @@ func newNativeEngine(ctx context.Context, _ string, opts ManagerOptions, events 
 	e := &wkEngine{
 		ctx: ctx, window: opts.NativeWindow, events: events,
 		slots: make(map[int]bool),
+		work:  new(workgroup.Group),
 	}
-	e.popups = newHeldPopups(&e.work)
+	e.popups = newHeldPopups(e.work)
 	return e
 }
 
@@ -65,8 +66,10 @@ type wkEngine struct {
 	started bool
 
 	// work joins goroutines the engine starts outside page-level readers:
-	// CGO callback dispatches and popup releases. Stop waits for them.
-	work   workgroup.Group
+	// CGO callback dispatches and popup releases. Stop waits for them
+	// off the UI thread; on it, Stop refuses new work and the queued
+	// closes complete once the thread processes them.
+	work   *workgroup.Group
 	popups *heldPopups
 	pane   nativePanes
 	// mu guards slots, the park view rows in use (claimSlot).
@@ -111,18 +114,20 @@ func (e *wkEngine) Stop() {
 	e.startMu.Lock()
 	e.started = false
 	e.startMu.Unlock()
-	// The window and its park view stay: the SPA lives in it, and re-attaching
-	// is idempotent. Only pages AO created are torn down, and profiles have
-	// already been disposed by their owner. A held popup closes through the
-	// receipt its discard settles, so a discard made meanwhile answers
-	// once the close has run (heldPopups.closeAll).
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), nativeCallTimeout)
 	defer cancel()
-	if err := e.popups.closeAll(ctx, wkCloseViewSettled, wkOnMainThread()); err != nil {
+	onUI := wkOnMainThread()
+	if err := e.popups.closeAll(ctx, wkCloseViewSettled, onUI); err != nil {
 		log.Printf("browser: close the held popups at stop: %v", err)
 	}
-	e.work.Close()
-	e.work = workgroup.Group{}
+	old := e.work
+	e.work = new(workgroup.Group)
+	e.popups = newHeldPopups(e.work)
+	if onUI {
+		old.Stop()
+	} else {
+		old.Close()
+	}
 }
 
 // ClearSiteData is this engine's half of the Settings action (engineSiteData in

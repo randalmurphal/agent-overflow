@@ -510,14 +510,14 @@ var wkOrphanWork workgroup.Group
 
 func wkWorkGroup(pageID uint64) *workgroup.Group {
 	if p := wkLookupPage(pageID); p != nil {
-		return &p.engine.work
+		return p.engine.work
 	}
 	return &wkOrphanWork
 }
 
 func wkProfileWorkGroup(profileID uint64) *workgroup.Group {
 	if p := wkLookupProfile(profileID); p != nil {
-		return &p.engine.work
+		return p.engine.work
 	}
 	return &wkOrphanWork
 }

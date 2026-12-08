@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/workgroup"
 )
 
 // The ends of a headless profile's browser, tested against plain contexts
@@ -41,6 +42,7 @@ func newLifetimeProfile(t *testing.T) *lifetimeProfile {
 	lp := &lifetimeProfile{}
 	lp.engine = &headlessEngine{
 		ctx:         t.Context(),
+		work:        new(workgroup.Group),
 		logf:        func(format string, args ...any) { t.Logf(format, args...) },
 		profiles:    make(map[*headlessProfile]struct{}),
 		pageProfile: make(map[ids.PageHandle]*headlessProfile),

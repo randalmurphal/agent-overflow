@@ -190,7 +190,7 @@ func (e *hostedEngine) browser() (context.Context, bool) {
 // events only name its opener, for the browser-wide navigation policy,
 // whose paused requests this connection answers.
 func (e *hostedEngine) subscribe(browserCtx context.Context, targets *cdpTargets) error {
-	work := &e.work
+	work := e.work
 	// The first subscription connects the browser (dialCDPBrowser), so the
 	// session is read after it.
 	if err := onBrowserEvent(browserCtx, work, target.TargetCreated, e.logf, func(event target.EventTargetCreated) {

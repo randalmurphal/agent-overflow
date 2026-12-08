@@ -191,7 +191,8 @@ var ErrNotConnected = errors.New("cdporder: the context's browser is not connect
 // their sessions' queues before chromedp sees them.
 type Tap struct {
 	chromedp.Transport
-	// handlers joins the goroutines running queue handlers.
+	// handlers tracks the goroutines running queue handlers. No
+	// teardown joins them: each ends when its queue closes.
 	handlers workgroup.Group
 	mu       sync.Mutex
 	sessions map[target.SessionID]map[*queue]struct{}

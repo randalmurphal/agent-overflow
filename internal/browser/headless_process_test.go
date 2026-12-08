@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/testutil/waitfor"
-
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
@@ -306,11 +304,11 @@ func TestStopKeepsOutputTheReaderHasNotTakenYet(t *testing.T) {
 		exited:   make(chan struct{}),
 	}
 	go c.watchExit()
-	pid := waitForPID(t, pidFile)
+	waitForPID(t, pidFile)
 	// The reader starts only once stop has reaped the browser, so the line is
 	// still in the pipe when the group is gone.
 	go func() {
-		waitfor.Within(t, headlessTestDeadline, "process to exit", func() bool { return !alive(pid) })
+		<-c.exited
 		c.read()
 	}()
 	if err := c.stop(); err != nil {
