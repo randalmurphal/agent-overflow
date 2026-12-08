@@ -20,7 +20,6 @@ import {
   projectTurnStarted,
 } from '../../stores/threadStatuses.svelte';
 import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
-import { resetProposedPlanCacheForTests } from '../../stores/proposedPlans.svelte';
 import { registerComposerPicker } from '../../stores/composerPickerRegistry.svelte';
 import {
   registerPaneTitleRename,
@@ -99,7 +98,6 @@ function optionNames(getAll: (id: string) => HTMLElement[]): string[] {
 
 describe('composer command menu', () => {
   beforeEach(() => {
-    resetProposedPlanCacheForTests();
     resetPaneLayoutForTest();
     installBaseMocks();
   });

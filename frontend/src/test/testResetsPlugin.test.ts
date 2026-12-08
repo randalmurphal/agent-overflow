@@ -57,6 +57,12 @@ describe('registration', () => {
     );
   });
 
+  it('rejects a plural ForTests reset export that would silently skip between-test reset', () => {
+    expect(() => registration(STORE, 'export function resetCountForTests() {}')).toThrow(
+      `${STORE} exports resetCountForTests, which misses the between-test reset name pattern: rename it to singular ...ForTest so the test reset registry runs it`,
+    );
+  });
+
   it('rejects an export testResets.ts names that the module does not have', () => {
     expect(() => registration('src/test/helpers/backends.ts', 'export function stageBackend() {}')).toThrow(
       'testResets.ts names resetStagedBackends in src/test/helpers/backends.ts, which does not export it',

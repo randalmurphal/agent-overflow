@@ -16,7 +16,6 @@ import { mockLocalImage } from '../../../test/mocks/attachmentTransfer';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { installAnimateShim } from '../../../test/integration/_helpers';
 import { makePanelContext } from '../../stores/panelContext.svelte';
-import { resetProposedPlanCacheForTests } from '../../stores/proposedPlans.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { Item } from '../../types/models';
 import { __reportImageBoxForTest } from '../../utils/imageTiers';
@@ -28,13 +27,11 @@ beforeAll(installAnimateShim);
 
 beforeEach(() => {
   resetBindingMocks();
-  resetProposedPlanCacheForTests();
   setBindingMock('ListProposedPlanComments', async () => []);
 });
 
 afterEach(() => {
   cleanup();
-  resetProposedPlanCacheForTests();
 });
 
 function payload(data: string): void {

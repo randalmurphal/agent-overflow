@@ -4,7 +4,7 @@
 // which forced PlanSidebar to read pane.items as a fallback and coupled it
 // to chat streaming.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   clearProposedPlansForThread,
   getCachedPlanMarkdown,
@@ -18,7 +18,6 @@ import {
   getThreadCurrentProposedPlan,
   getThreadProposedPlans,
   refreshThreadProposedPlans,
-  resetProposedPlanCacheForTests,
 } from './proposedPlans.svelte';
 import { trimColdCaches } from '../utils/idleCacheTrim';
 import { applyItemStreamEvent } from './eventsItemStream';
@@ -45,10 +44,6 @@ function planItem(overrides: Partial<Item> = {}): Item {
     ...overrides,
   };
 }
-
-afterEach(() => {
-  resetProposedPlanCacheForTests();
-});
 
 describe('proposed-plan cache sync upsert', () => {
   it('exposes a freshly-upserted plan immediately via getThreadCurrentProposedPlan', () => {
