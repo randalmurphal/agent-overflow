@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestDiffReviewCommentsDraftLifecycle(t *testing.T) {
@@ -825,5 +827,50 @@ func TestDeleteOrResolveDiffReviewCommentActsOnTheCurrentStatus(t *testing.T) {
 	}
 	if err := s.DeleteOrResolveDiffReviewComment(DiffReviewOwner{}, "sent", 40); err == nil {
 		t.Fatal("delete with an invalid owner succeeded")
+	}
+}
+
+// A draft sent while its delete waits for the writer is resolved, never
+// deleted: the delete reads the status in its own write, not before it.
+func TestDeleteOrResolveDiffReviewCommentResolvesADraftSentWhileItWaits(t *testing.T) {
+	s := newTestStore(t)
+	thread := makeThread("diff-review-race-thread", "claude")
+	if err := s.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	owner := ThreadReviewOwner(thread.ID)
+	if _, err := s.CreateDiffReviewComment(DiffReviewComment{
+		ID: "racing", ThreadID: thread.ID, Scope: string(DiffReviewScopeWorkspace), SourceKey: "diff-1",
+		FilePath: "app.ts", NewLine: 3, Side: "new", Body: "Body", CreatedAt: 10, UpdatedAt: 10,
+	}); err != nil {
+		t.Fatalf("CreateDiffReviewComment: %v", err)
+	}
+
+	// The send holds the one writer connection with its update uncommitted:
+	// a reader still sees a draft.
+	send, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send.Exec(`UPDATE diff_review_comments SET status = 'sent', sent_at = 20, sent_turn_id = 'user:1' WHERE thread_id = ? AND id = 'racing'`, thread.ID); err != nil {
+		_ = send.Rollback()
+		t.Fatal(err)
+	}
+	waits := s.db.Stats().WaitCount
+	done := make(chan error, 1)
+	go func() { done <- s.DeleteOrResolveDiffReviewComment(owner, "racing", 30) }()
+	waitfor.Until(t, "the delete to wait for the writer", func() bool { return s.db.Stats().WaitCount > waits })
+	if err := send.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("DeleteOrResolveDiffReviewComment: %v", err)
+	}
+	got, err := s.GetDiffReviewComment(owner, "racing")
+	if err != nil {
+		t.Fatalf("a comment sent while its delete waited was deleted: %v", err)
+	}
+	if got.Status != "resolved" {
+		t.Fatalf("status = %q, want resolved", got.Status)
 	}
 }
