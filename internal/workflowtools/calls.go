@@ -407,30 +407,50 @@ func (c *call) runList(ctx context.Context, raw json.RawMessage) (any, error) {
 	return result, failed(err)
 }
 
-// controlFields is which optional run_control fields each action takes. A
-// field set for an action that does not take it is refused by name rather
-// than ignored.
-var controlFields = map[string][]string{
-	"pause":              nil,
-	"cancel":             nil,
-	"resume":             {"phase_id", "refresh_def", "at"},
-	"rerun":              {"guidance", "refresh_def"},
-	"soft_stop":          {"clear"},
-	"retry_unit":         {"unit_id", "note"},
-	"retry_failed_units": {"note"},
+// controlFieldsFor is which optional run_control fields an action takes, and
+// whether the action exists. A field set for an action that does not take it
+// is refused by name rather than ignored.
+func controlFieldsFor(action ControlAction) ([]string, bool) {
+	switch action {
+	case ControlActionPause, ControlActionCancel:
+		return nil, true
+	case ControlActionResume:
+		return []string{"phase_id", "refresh_def", "at"}, true
+	case ControlActionRerun:
+		return []string{"guidance", "refresh_def"}, true
+	case ControlActionSoftStop:
+		return []string{"clear"}, true
+	case ControlActionRetryUnit:
+		return []string{"unit_id", "note"}, true
+	case ControlActionRetryFailedUnits:
+		return []string{"note"}, true
+	}
+	return nil, false
+}
+
+// controlActionEffect is what an action changes. run_control is an effectRun
+// tool, which a read-only phase may hold; an action that changes more than a
+// run is classified here so that phase is refused it.
+func controlActionEffect(action ControlAction) toolEffect {
+	switch action {
+	case ControlActionPause, ControlActionResume, ControlActionCancel, ControlActionRerun,
+		ControlActionSoftStop, ControlActionRetryUnit, ControlActionRetryFailedUnits:
+		return effectRun
+	}
+	return effectUnset
 }
 
 func (c *call) runControl(ctx context.Context, raw json.RawMessage) (any, error) {
 	var args struct {
-		RunID      string `json:"run_id"`
-		Action     string `json:"action"`
-		PhaseID    string `json:"phase_id"`
-		RefreshDef bool   `json:"refresh_def"`
-		At         string `json:"at"`
-		Guidance   string `json:"guidance"`
-		UnitID     string `json:"unit_id"`
-		Note       string `json:"note"`
-		Clear      bool   `json:"clear"`
+		RunID      string        `json:"run_id"`
+		Action     ControlAction `json:"action"`
+		PhaseID    string        `json:"phase_id"`
+		RefreshDef bool          `json:"refresh_def"`
+		At         string        `json:"at"`
+		Guidance   string        `json:"guidance"`
+		UnitID     string        `json:"unit_id"`
+		Note       string        `json:"note"`
+		Clear      bool          `json:"clear"`
 	}
 	if err := decode(raw, &args); err != nil {
 		return nil, err
@@ -438,9 +458,17 @@ func (c *call) runControl(ctx context.Context, raw json.RawMessage) (any, error)
 	if err := required("run_id", args.RunID); err != nil {
 		return nil, err
 	}
-	allowed, ok := controlFields[args.Action]
+	allowed, ok := controlFieldsFor(args.Action)
 	if !ok {
 		return nil, invalidf("action must be one of %s.", joinNames(ControlActions))
+	}
+	if c.caller.Phase && c.caller.ReadOnly {
+		switch controlActionEffect(args.Action) {
+		case effectRead, effectRun:
+		case effectUnset, effectWrite:
+			return nil, errorsx.Public(CodeReadOnly, fmt.Sprintf(
+				"run_control %s changes files on disk, and this phase runs read-only.", args.Action), nil)
+		}
 	}
 	set := map[string]bool{
 		"phase_id": strings.TrimSpace(args.PhaseID) != "", "refresh_def": args.RefreshDef,
@@ -453,10 +481,10 @@ func (c *call) runControl(ctx context.Context, raw json.RawMessage) (any, error)
 			return nil, invalidf("%s does not apply to %s.", field, args.Action)
 		}
 	}
-	if args.Action == "resume" && set["at"] && (set["phase_id"] || set["refresh_def"]) {
+	if args.Action == ControlActionResume && set["at"] && (set["phase_id"] || set["refresh_def"]) {
 		return nil, invalidf("at schedules the bare resume; it does not take phase_id or refresh_def.")
 	}
-	if args.Action == "retry_unit" && !set["unit_id"] {
+	if args.Action == ControlActionRetryUnit && !set["unit_id"] {
 		return nil, invalidf("retry_unit needs unit_id; run_status lists the failed units.")
 	}
 	runID := strings.TrimSpace(args.RunID)
@@ -472,7 +500,7 @@ func (c *call) runControl(ctx context.Context, raw json.RawMessage) (any, error)
 	// the action is done whether or not that read succeeds.
 	status, err := c.app.RunStatus(ctx, runID)
 	if err != nil {
-		return ActionDone{RunID: runID, Action: args.Action, Done: true, ArmedAt: done.ArmedAt, ReadError: publicMessage(err)}, nil
+		return ActionDone{RunID: runID, Action: string(args.Action), Done: true, ArmedAt: done.ArmedAt, ReadError: publicMessage(err)}, nil
 	}
 	if done.ArmedAt != "" {
 		return ScheduledResume{ArmedAt: done.ArmedAt, Run: status.Result}, nil

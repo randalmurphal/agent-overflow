@@ -308,7 +308,7 @@ func TestEveryAdmissionRefusesWorkOfAnEndedSession(t *testing.T) {
 			t.Fatalf("a run start from an ended session = %v, want it refused", err)
 		}
 		tools := workflowToolsAdapter{a: fixture.app}
-		for _, action := range []string{"resume", "rerun", "retry_unit", "retry_failed_units"} {
+		for _, action := range []workflowtools.ControlAction{workflowtools.ControlActionResume, workflowtools.ControlActionRerun, workflowtools.ControlActionRetryUnit, workflowtools.ControlActionRetryFailedUnits} {
 			if _, err := tools.ControlRun(ctx, workflowtools.ControlInput{Action: action, RunID: result.ItemID}); !errors.Is(err, errSessionEnded) {
 				t.Fatalf("run %s from an ended session = %v, want it refused", action, err)
 			}

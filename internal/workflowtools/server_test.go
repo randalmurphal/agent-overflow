@@ -737,7 +737,7 @@ func TestControlTakesOnlyItsActionsFields(t *testing.T) {
 	if _, err := New(app).Call(context.Background(), interactive, "run_control", json.RawMessage(`{"run_id":"r","action":"resume","phase_id":"p","refresh_def":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if app.control.Action != "resume" || app.control.PhaseID != "p" || !app.control.RefreshDef {
+	if app.control.Action != ControlActionResume || app.control.PhaseID != "p" || !app.control.RefreshDef {
 		t.Fatalf("control = %+v", app.control)
 	}
 }

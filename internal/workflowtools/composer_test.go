@@ -77,7 +77,7 @@ func TestRenderComposerContextNamesTheSurfaceAndTheLiveState(t *testing.T) {
 	for _, row := range composerRepair {
 		if _, after, ok := strings.Cut(row.left, "run_control "); ok {
 			action := strings.Fields(after)[0]
-			if !slices.Contains(ControlActions, action) {
+			if !slices.Contains(ControlActions, ControlAction(action)) {
 				t.Errorf("row %q names action %q, which run_control does not take", row.left, action)
 			}
 		}

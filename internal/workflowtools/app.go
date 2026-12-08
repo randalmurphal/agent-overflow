@@ -153,7 +153,7 @@ type NarrativeInput struct {
 // set; the server refuses the rest before the app sees them.
 type ControlInput struct {
 	RunID      string
-	Action     string
+	Action     ControlAction
 	PhaseID    string
 	RefreshDef bool
 	At         string
