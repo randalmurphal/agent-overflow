@@ -3,6 +3,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { PAGE_VERSION_GLOBAL, buildReleaseVersion, bundleIdPlugin } from "./scripts/bundleId.ts";
+import { eagerBudgetPlugin } from "./scripts/eagerBudget.ts";
 
 // Phase B aliases @wailsio/runtime to the local transport shim. The shim
 // exposes the same surface the generated bindings depend on (Call.ByID,
@@ -38,8 +39,15 @@ export default defineConfig({
   // the same content id `internal/bundle` computes over the same tree.
   // It is what lets a phone running the bundle its APK shipped with
   // recognise that id in a hello and decline to download itself
-  // (`scripts/bundleId.ts` argues both halves).
-  plugins: [tailwindcss(), svelte({ configFile: false }), bundleIdPlugin(pageVersion)],
+  // (`scripts/bundleId.ts` argues both halves). `eagerBudgetPlugin` fails a
+  // production build whose startup assets leave the band in
+  // `scripts/eagerBudget.json` (`scripts/eagerBudget.ts`).
+  plugins: [
+    tailwindcss(),
+    svelte({ configFile: false }),
+    bundleIdPlugin(pageVersion),
+    eagerBudgetPlugin(resolve(import.meta.dirname, "scripts/eagerBudget.json")),
+  ],
   server: {
     watch: {
       // The dev server only runs for a harness serving working-tree
@@ -86,20 +94,20 @@ export default defineConfig({
               name: "ui-vendor",
               test: /node_modules\/@lucide\/svelte\//,
             },
-            // Transport shim is small but every chat surface imports
-            // through it (the @wailsio/runtime alias). Keep it in its
-            // own chunk so a future change to the transport doesn't
-            // bust the ui-vendor cache for unrelated upgrades.
+            // The transport and the @wailsio/runtime alias every binding
+            // imports. A group takes the modules its members import too,
+            // so this chunk also carries code beyond src/lib/transport/,
+            // and it loads at startup. Its own chunk keeps a transport
+            // change from busting the ui-vendor cache.
             {
               name: "transport-vendor",
               test: /src\/lib\/transport\//,
             },
-            // The markdown renderer is a sizeable amount of code
-            // (Streamdown core + the absorbed marked lexer + element
-            // renderers + token utilities) and only the chat surface
-            // uses it. Splitting it off keeps the main `index.js`
-            // bundle from ballooning on initial load and means upgrades
-            // don't bust unrelated chunks.
+            // The markdown renderer (Streamdown core, the absorbed marked
+            // lexer, element renderers and token utilities). It loads at
+            // startup because a restored thread paints its messages
+            // rendered; its own chunk keeps a renderer change from busting
+            // the entry chunk's cache.
             //
             // `src/lib/markdown/` is first-party source (the tree used
             // to be a vendored package plus the `marked` dependency; see
@@ -109,7 +117,7 @@ export default defineConfig({
             // slash so `markdown/` matches the directory, never a
             // sibling file. Verify against `dist/assets` after any
             // edit here: a regex that matches nothing fails silently by
-            // folding ~153KB into the entry chunk.
+            // folding the renderer into the entry chunk.
             {
               name: "markdown-vendor",
               test: /(?:node_modules\/idiomorph|src\/lib\/markdown)\//,

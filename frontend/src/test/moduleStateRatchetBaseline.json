@@ -367,7 +367,6 @@
   "lib/stores/readAloudSource.svelte.ts|reset|resetReadAloudSourcesForTest",
   "lib/stores/remoteJobs.svelte.ts|reset|__resetRemoteJobsForTest",
   "lib/stores/reviewCommentWrites.svelte.ts|collection|commentWriteKey",
-  "lib/stores/reviewDiffFiles.ts|binding|transfer",
   "lib/stores/reviewSectionSizes.svelte.ts|state|heights",
   "lib/stores/selectedBackend.svelte.ts|binding|activePaneId",
   "lib/stores/selectedBackend.svelte.ts|binding|focusedThread",

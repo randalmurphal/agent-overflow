@@ -1,5 +1,6 @@
 import { errString } from '../utils/errors';
 import { GetEditDiffImage, GetReviewDiffFileSizes, GetReviewDiffImage } from './bindings';
+import { fetchTicketedBytes } from '../transport/attachmentTransfer';
 import { withBackendTarget } from '../transport/backends';
 import { TransportError } from '../transport/wsClient';
 import type { BackendKey } from '../transport/backendKey';
@@ -273,14 +274,9 @@ export async function readDiffImage(target: DiffFilesTarget, file: ReviewFile): 
   return { old: { ...answer.old }, new: { ...answer.new }, maxBytes: answer.maxBytes };
 }
 
-// The transfer client loads with the first image read, which keeps it out
-// of the review state's module graph (every thread pane's).
-let transfer: Promise<typeof import('../transport/attachmentTransfer')> | null = null;
-
 /** One side's bytes behind the single-use URL an image answer gave. */
 export async function fetchDiffImageBytes(target: DiffFilesTarget, url: string): Promise<Blob> {
-  transfer ??= import('../transport/attachmentTransfer');
-  return (await transfer).fetchTicketedBytes(target.backend, url, 'Could not load image');
+  return fetchTicketedBytes(target.backend, url, 'Could not load image');
 }
 
 /** The identity of the open whose files `target` reads, as the media
