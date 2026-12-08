@@ -321,3 +321,42 @@ func TestSweepRemovesAbandonedDirectoriesWithoutALock(t *testing.T) {
 		t.Fatalf("Held = %d, %v; want no held directory", n, err)
 	}
 }
+
+// TestSweepDoesNotFollowASymbolicLink: a link named like an owned
+// directory stays, and so does everything in the directory it points to,
+// whether that has an unheld lock file or is old enough to be abandoned.
+func TestSweepDoesNotFollowASymbolicLink(t *testing.T) {
+	parent := t.TempDir()
+	targets := t.TempDir()
+	old := time.Now().Add(-abandonedAge - time.Hour)
+	var kept []string
+	for _, name := range []string{"unheld", "abandoned"} {
+		target := filepath.Join(targets, name)
+		content := filepath.Join(target, "content")
+		if err := os.MkdirAll(content, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if name == "unheld" {
+			if err := os.WriteFile(filepath.Join(target, lockName), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(target, old, old); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(parent, "ownedtemp-test-"+name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		kept = append(kept, link, content)
+	}
+
+	if err := Sweep(parent, "ownedtemp-test-"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range kept {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("the sweep removed %s: %v", path, err)
+		}
+	}
+}

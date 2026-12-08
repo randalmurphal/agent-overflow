@@ -203,11 +203,19 @@ func removeIfOwnerGone(dir string) (bool, error) {
 }
 
 // takeIfOwnerGone reports whether dir's owner is gone. When dir has a lock
-// file, the lock is returned held, for removeLocked.
+// file, the lock is returned held, for removeLocked. Only a directory
+// itself is looked into: a symbolic link or a file is nobody's to remove.
 func takeIfOwnerGone(dir string) (lock *os.File, gone bool, err error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil || !info.IsDir() {
+		return nil, false, err
+	}
 	file, err := os.OpenFile(filepath.Join(dir, lockName), os.O_RDWR, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		gone, err := abandoned(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		gone, err := abandoned(dir, info)
 		return nil, gone, err
 	}
 	if err != nil {
@@ -224,18 +232,11 @@ func takeIfOwnerGone(dir string) (lock *os.File, gone bool, err error) {
 	return file, true, nil
 }
 
-// abandoned reports whether dir, which has no lock file, is a directory
-// that has gone abandonedAge without a change and that no process holds
-// through the mount namespace it records.
-func abandoned(dir string) (bool, error) {
-	info, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.IsDir() || time.Since(info.ModTime()) < abandonedAge {
+// abandoned reports whether dir, a directory without a lock file, has gone
+// abandonedAge without a change and no process holds it through the mount
+// namespace it records.
+func abandoned(dir string, info fs.FileInfo) (bool, error) {
+	if time.Since(info.ModTime()) < abandonedAge {
 		return false, nil
 	}
 	inUse, err := mountNamespaceInUse(dir)
