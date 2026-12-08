@@ -142,9 +142,10 @@ func TestLoopRouteSessionContinueWithNoPriorSessionRunsCold(t *testing.T) {
 }
 
 // A HUMAN gate's reject synthesizes a loop decision whose route index points at
-// the `human:` route it came from. Neither knob is authorable there, so reading
-// one off that route would apply a declaration validation refuses — the re-entry
-// stays cold and unoverridden.
+// the `human:` route it came from. Route-level knobs are not authorable there (a
+// reject declares its `session:` on the reject itself), so reading one off that
+// route would apply a declaration validation refuses: the re-entry stays cold
+// and unoverridden.
 func TestHumanGateRejectIgnoresLoopKnobsOnItsOwnRoute(t *testing.T) {
 	work := agentPhase("work", nil, []def.Route{{To: "review"}})
 	work.Prompt = "the phase's own body"
@@ -235,6 +236,50 @@ func TestLoopRouteSessionContinueIntoACallPhaseLeavesNoIdBehind(t *testing.T) {
 	if entry.Launch.ReusesThread() {
 		t.Fatalf("phase after the call continued session %q, which belongs to a phase it never ran",
 			entry.Launch.ThreadID())
+	}
+	refusals := sink.matching(LogEventLoopSession)
+	if len(refusals) != 1 || !strings.Contains(refusals[0].Message, "starts no session of its own") {
+		t.Fatalf("loop-session log = %+v, want the refused continuation stated once", refusals)
+	}
+}
+
+// A `session: continue` loop aimed at a FAN-OUT phase is refused statically by
+// `def.Phase.RunsOwnSession`, and a frozen snapshot that carries one anyway is
+// held to the same predicate here: the round's units and join start cold and
+// the refusal is logged, rather than the join silently resuming the previous
+// attempt's session.
+func TestLoopRouteSessionContinueIntoAFanOutRunsTheJoinCold(t *testing.T) {
+	sink := &recordingLog{}
+	workflow := def.Workflow{ID: "fanloop", Phases: []def.Phase{
+		staticFanOutPhase("work", 1, nil, []def.Route{{To: "review"}}),
+		agentPhase("review", nil, []def.Route{
+			{Loop: "work", Max: def.LiteralBound(1), Session: def.SessionContinue},
+			{To: "done"},
+		}),
+	}}
+	h := newHarness(t, Config{Log: sink}, map[string]def.Workflow{"fanloop": workflow}, []string{"project"}, nil)
+	item := startFanOut(t, h, "fanloop")
+	h.runner.completeRun(t, unitKey(item, "work", 1, "work-unit-0"), Outcome{Kind: OutcomeDone, Envelope: unitDoneEnvelope("v1")})
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	seedThread(t, h.store, "join-thread")
+	if err := h.store.AttachWorkItemPhaseRun(item, "work", 1, "join-thread", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.runner.completeRun(t, unitKey(item, "work", 1, "work-join"), Outcome{Kind: OutcomeDone, Envelope: doneEnvelope(true)})
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	completePhases(t, h, item, 1) // review takes the loop back into the fan-out
+
+	h.runner.completeRun(t, unitKey(item, "work", 2, "work-unit-0"), Outcome{Kind: OutcomeDone, Envelope: unitDoneEnvelope("v2")})
+	if err := h.engine.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	join := h.runner.startFor(t, unitKey(item, "work", 2, "work-join"))
+	if join.Launch.ReusesThread() {
+		t.Fatalf("attempt 2 join reused session %q; a fan-out runs no session of its own to continue", join.Launch.ThreadID())
 	}
 	refusals := sink.matching(LogEventLoopSession)
 	if len(refusals) != 1 || !strings.Contains(refusals[0].Message, "starts no session of its own") {

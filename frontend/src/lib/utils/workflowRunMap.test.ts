@@ -572,6 +572,55 @@ describe('§5.1 skeleton ∪ records', () => {
     expect(node.attempts[1].duration).toBe('1m');
   });
 
+  // A human gate whose reject loops to its own phase records each revision
+  // round as the next attempt of that phase: no gate edge is drawn, so the
+  // projection only has to keep the rounds ordered in place, with the parked
+  // latest round as the one frontier entry.
+  it('same-phase human reject | rounds render as ascending attempts, latest parked round is the frontier', () => {
+    const view = makeView([makeRun('root', {
+      state: 'needs-human', reason: 'gate',
+      skeleton: [skeletonPhase('design'), skeletonPhase('implement')],
+      phases: [
+        makePhase('design', { attempt: 3, status: 'parked', endedAt: 0, startedAt: 9_900_000, cause: 'awaiting approval' }),
+        makePhase('design', { attempt: 1 }),
+        makePhase('design', { attempt: 2, startedAt: 3_000, endedAt: 4_000 }),
+      ],
+    })]);
+    const segments = segmentsOf(view, 'root');
+    expect(segments.map((node) => [node.phaseId, node.ghost])).toEqual([['design', false], ['implement', true]]);
+    expect(nodeById(segments, 'design').attempts.map((attempt) => [attempt.attempt, attempt.label]))
+      .toEqual([[1, 'design ·1'], [2, 'design ·2'], [3, 'design ·3']]);
+    const model = buildRunMap(view, NOW);
+    expect(model.frontier.map((entry) => [entry.label, entry.attempt, entry.needsHuman])).toEqual([['design', 3, true]]);
+  });
+
+  it('same-phase human reject on a fan-out | each round keeps its own units', () => {
+    const view = makeView([makeRun('root', {
+      state: 'running',
+      skeleton: [skeletonPhase('design', { shape: 'fan-out' }), skeletonPhase('implement')],
+      phases: [
+        makePhase('design', { attempt: 1 }),
+        makePhase('design', { attempt: 2, status: 'running', endedAt: 0, startedAt: 9_000_000 }),
+      ],
+      units: [
+        makeUnit('lens-a', { phaseId: 'design' }),
+        makeUnit('lens-b', { phaseId: 'design', unitIndex: 1 }),
+        makeUnit('merge', { phaseId: 'design', unitIndex: 99, kind: 'join' }),
+        makeUnit('lens-a', { phaseId: 'design', attempt: 2, status: 'running', endedAt: 0 }),
+        makeUnit('lens-b', { phaseId: 'design', attempt: 2, unitIndex: 1, status: 'pending', startedAt: 0, endedAt: 0 }),
+        makeUnit('merge', { phaseId: 'design', attempt: 2, unitIndex: 99, kind: 'join', status: 'pending', startedAt: 0, endedAt: 0 }),
+      ],
+    })]);
+    const segments = segmentsOf(view, 'root');
+    const first = fanOf(segments, 'design', 1);
+    expect(first.done.entries.map((chip) => chip.unitId)).toEqual(['lens-a', 'lens-b']);
+    expect(first.join?.status.kind).toBe('done');
+    const second = fanOf(segments, 'design', 2);
+    expect(second.columns.map((column) => column.unit.unitId)).toEqual(['lens-a']);
+    expect(second.join?.status.kind).toBe('pending');
+    expect(buildRunMap(view, NOW).frontier.map((entry) => [entry.label, entry.attempt])).toEqual([['lens-a', 2]]);
+  });
+
   it('check phase (isCheck) | normal node rules with the flag carried through', () => {
     const view = makeView([makeRun('root', {
       skeleton: [skeletonPhase('audit', { isCheck: true })], phases: [makePhase('audit')],

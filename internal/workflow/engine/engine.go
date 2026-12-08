@@ -398,19 +398,20 @@ func (e *Engine) resume(itemID, targetPhase string, refreshDefinition bool) erro
 		return fmt.Errorf("resume item %q: disposition requires WorkflowMergeItem, WorkflowCreateItemPR, or WorkflowDiscardItem", itemID)
 	}
 	if Reason(item.item.Reason) == ReasonGate {
-		humanGate, err := e.isHumanGate(item)
+		humanGate, allowsSelfResume, err := e.isHumanGate(item)
 		if err != nil {
 			return err
 		}
-		// A decision the gate declared belongs to ResolveHumanGate, so re-entering
-		// the phase that is waiting on one is refused. Naming a DIFFERENT phase is
-		// not that decision: it is the human abandoning the gate to redo earlier
-		// work, which is the one escape from a gate whose reject budget is spent —
-		// and it enters that phase from outside every cycle through it, refilling
-		// the loop bounds that got there (`freshLoopEntry`).
-		if humanGate && (targetPhase == "" || targetPhase == item.phaseID) {
+		// A decision the gate declared belongs to ResolveHumanGate, so a bare
+		// resume is refused. Naming a phase is not that decision: it is the human
+		// abandoning the gate to redo work, which is the one escape from a gate
+		// whose reject budget is spent, and it enters that phase from outside
+		// every cycle through it, refilling the loop bounds that got there
+		// (`freshLoopEntry`). The parked phase itself is such a target only when
+		// the gate's reject loops to it.
+		if humanGate && (targetPhase == "" || targetPhase == item.phaseID && !allowsSelfResume) {
 			return fmt.Errorf(
-				"resume item %q: human gate decisions require ResolveHumanGate; naming an earlier phase instead abandons the gate and re-enters that phase",
+				"resume item %q: human gate decisions require ResolveHumanGate; naming the phase its reject re-enters, or an earlier one, instead abandons the gate and re-enters that phase",
 				itemID,
 			)
 		}

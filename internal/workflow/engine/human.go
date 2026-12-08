@@ -334,7 +334,7 @@ func (e *Engine) resolveHumanGate(itemID string, choice HumanDecision, note stri
 
 	decision := decisionForTarget(route.Human.Approve, trace.Decision.RouteIndex)
 	if choice == HumanReject {
-		reject := route.Human.Reject
+		reject := *route.Human.Reject
 		edge := def.GateEdgeKey(phase.ID, trace.Decision.RouteIndex)
 		phaseContexts, err := e.store.ListWorkItemPhaseContexts(itemID)
 		if err != nil {
@@ -363,11 +363,7 @@ func (e *Engine) resolveHumanGate(itemID string, choice HumanDecision, note stri
 				itemID, max, reject.Loop,
 			)
 		}
-		decision = def.RouteDecision{
-			Kind: def.DecisionLoop, RouteIndex: trace.Decision.RouteIndex,
-			Target: reject.Loop, Feedback: append([]string(nil), reject.Feedback...),
-			LoopEdge: edge, Max: max,
-		}
+		decision = def.HumanRejectDecision(phase.ID, trace.Decision.RouteIndex, reject, max)
 	}
 	intervention, err := json.Marshal(HumanIntervention{Decision: choice, Note: note})
 	if err != nil {
@@ -433,22 +429,34 @@ func (e *Engine) recoverPersistedHumanDecision(itemID string) (bool, error) {
 	return true, e.continuePersistedHumanDecision(item, current, trace.Decision, vars)
 }
 
-func (e *Engine) isHumanGate(item *runtimeItem) (bool, error) {
+// isHumanGate reports whether a gate-parked item waits on a human decision,
+// and whether a resume naming the parked phase itself may abandon that gate.
+// The second is true only for an undecided `human:` route whose reject loops
+// to its own phase: there, re-entering the phase is the reject target, so it is
+// the same escape a resume naming an earlier reject target is for any other
+// gate, and the one way out once the reject bound is spent.
+func (e *Engine) isHumanGate(item *runtimeItem) (isGate, allowsSelfResume bool, err error) {
 	phases, err := e.store.ListWorkItemPhases(item.item.ID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	current, ok := phaseAttempt(phases, item.phaseID, item.attempt)
 	if !ok || len(current.GateTrace) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	var trace def.GateTrace
 	if err := decodeJSON(current.GateTrace, &trace); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return trace.Decision.Kind == def.DecisionHuman ||
+	isGate = trace.Decision.Kind == def.DecisionHuman ||
 		item.item.StepMode && stepModeAutomaticDecision(trace.Decision.Kind) ||
-		len(current.Intervention) > 0, nil
+		len(current.Intervention) > 0
+	if trace.Decision.Kind == def.DecisionHuman && len(current.Intervention) == 0 {
+		route, found := loopRoute(item.workflow, item.phaseID, trace.Decision.RouteIndex)
+		allowsSelfResume = found && route.Human != nil && route.Human.Reject != nil &&
+			route.Human.Reject.Loop == item.phaseID
+	}
+	return isGate, allowsSelfResume, nil
 }
 
 func (e *Engine) continuePersistedHumanDecision(item *runtimeItem, current store.WorkItemPhase, decision def.RouteDecision, vars map[string]any) error {

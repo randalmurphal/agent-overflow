@@ -126,6 +126,16 @@ func (p Phase) EffectiveShape() Shape {
 	return p.Shape
 }
 
+// RunsOwnSession reports whether one attempt of this phase is one agent turn on
+// one provider session: the only shape a loop re-entry can continue warm or
+// give a route-level prompt override. A tool phase runs a command, a call phase
+// delegates to a child run, and a fan-out's units and join each hold their own
+// session. Validation and the engine both ask this predicate so a frozen
+// snapshot the validator never saw is held to the same rule.
+func (p Phase) RunsOwnSession() bool {
+	return !p.IsCall() && p.EffectiveShape() == ShapeSingle && p.Driver == DriverAgent
+}
+
 // DynamicFanOut reports whether the phase stamps its units from one template
 // over an array variable instead of declaring them statically. Any of the three
 // dynamic fields counts, so a half-authored dynamic form is validated as a
@@ -274,8 +284,8 @@ type Route struct {
 	Notify bool `yaml:"notify,omitempty" json:"notify,omitempty"`
 	// Session decides whether the attempt this loop creates runs on the target
 	// phase's OWN previous session or on a new one. It is legal on a `loop:`
-	// route alone: every other route kind enters a different phase, which has no
-	// session of its own to continue.
+	// route alone; a `human:` route declares it on its reject (LoopTarget), the
+	// one edge of that route that re-enters a phase it has already run.
 	//
 	// `fresh` is the default and the behaviour every loop had before this field:
 	// cold re-entry, which is what a review phase wants — an adjudicator that
@@ -310,27 +320,39 @@ const (
 	SessionContinue RouteSession = "continue"
 )
 
-// EffectiveSession resolves a route's declared session mode, defaulting to
-// SessionFresh. Every consumer goes through it, so an unset field and an
-// explicit `fresh` can never be read differently — and a frozen snapshot that
-// predates the field resolves to the behaviour it actually ran under.
-func (r Route) EffectiveSession() RouteSession {
-	if r.Session == SessionContinue {
+// Effective resolves a declared session mode, defaulting to SessionFresh.
+// Every consumer goes through it, so an unset field and an explicit `fresh`
+// can never be read differently, and a frozen snapshot that predates the field
+// resolves to the behaviour it actually ran under.
+func (s RouteSession) Effective() RouteSession {
+	if s == SessionContinue {
 		return SessionContinue
 	}
 	return SessionFresh
 }
+
+// EffectiveSession is the route's `session:` resolved by RouteSession.Effective.
+func (r Route) EffectiveSession() RouteSession { return r.Session.Effective() }
 
 type HumanRoute struct {
 	Approve string      `yaml:"approve" json:"approve"`
 	Reject  *LoopTarget `yaml:"reject" json:"reject"`
 }
 
+// LoopTarget is a human route's reject edge. Unlike an autonomous `loop:`, its
+// target may be the gate's own phase: the operator's rejection is the
+// independent judgement that makes a same-phase revision round meaningful.
 type LoopTarget struct {
 	Loop     string    `yaml:"loop" json:"loop"`
 	Max      LoopBound `yaml:"max" json:"max"`
 	Feedback []string  `yaml:"feedback,omitempty" json:"feedback,omitempty"`
+	// Session is the reject round's `session:` mode, with the meaning and
+	// target-shape rule a loop route's has.
+	Session RouteSession `yaml:"session,omitempty" json:"session,omitempty"`
 }
+
+// EffectiveSession is the reject's `session:` resolved by RouteSession.Effective.
+func (t LoopTarget) EffectiveSession() RouteSession { return t.Session.Effective() }
 
 // Predicate is a closed recursive predicate language. Exactly one field is set.
 type Predicate struct {

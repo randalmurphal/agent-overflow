@@ -47,7 +47,8 @@ type RouteDecision struct {
 	Notify bool `json:"notify,omitempty"`
 	// Session is the route's `session:` mode, carried onto the decision so the
 	// persisted gate trace states which one the gate ASKED for. Like Notify it
-	// is set only where the mode can mean anything — a loop decision — so a
+	// is set only where the mode can mean anything (a loop decision, from a loop
+	// route or a human reject; see HumanRejectDecision), so a
 	// trace can never claim a session mode for a route that entered a different
 	// phase. What the attempt actually ran under is a separate fact: a
 	// continuation the engine could not honour falls back to a fresh session
@@ -174,6 +175,23 @@ func decisionForRoute(route Route, routeIndex int) RouteDecision {
 		decision.Target = route.To
 	}
 	decision.Notify = route.Notify && ContinuesPastGate(decision.Kind)
+	return decision
+}
+
+// HumanRejectDecision is the loop decision an operator's reject of a `human:`
+// route produces. max is the reject bound already resolved against the gate's
+// variables. It is the human-route counterpart of decisionForRoute, and the one
+// place a reject's `session:` reaches a decision; only the non-default mode is
+// recorded, as on a loop route.
+func HumanRejectDecision(phaseID string, routeIndex int, reject LoopTarget, max int) RouteDecision {
+	decision := RouteDecision{
+		Kind: DecisionLoop, RouteIndex: routeIndex,
+		Target: reject.Loop, Feedback: append([]string(nil), reject.Feedback...),
+		LoopEdge: GateEdgeKey(phaseID, routeIndex), Max: max,
+	}
+	if reject.EffectiveSession() == SessionContinue {
+		decision.Session = SessionContinue
+	}
 	return decision
 }
 

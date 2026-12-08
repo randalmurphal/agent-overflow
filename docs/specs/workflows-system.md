@@ -536,10 +536,38 @@ never park, fail, or delay the run. Called runs' notifies compose as the
 **root's** progress wake naming the descendant; an unbound root has no
 progress surface and the decoration is inert.
 
+**A `human:` reject may re-enter the gate's own phase (D78).** An
+autonomous `loop:` targets a strict ancestor of its phase: a gate that re-runs
+its own phase on its own verdict is a blind self-retry. A `human:` route's
+`reject.loop` may also name the gate's own phase, because the operator's
+rejection is the independent judge between rounds, so a human-gated phase
+needs no extra phase whose only job is to host the gate:
+
+```yaml
+- id: design
+  inputs:
+    design.plan: {schema: {type: string}, optional: true}  # the previous round
+    history.design: {schema: {type: array}}
+  gate:
+    routes:
+      - human:
+          approve: implement
+          reject: {loop: design, max: 3, session: continue}
+```
+
+Each rejection completes the parked attempt and enters the next attempt of the
+same phase, with the operator's note and the reject's `feedback:` values (a
+fan-out's units and join receive the note). A required self-input is still
+refused, since round 1 has no value for it; read the previous round through an
+optional self-input or `history.<phase>`. Forward and approve edges back into
+the cycle stay `gate.unbounded-cycle`.
+
 **A loop route owns its round's temperature and its question (D60/D61).** Two
 knobs, legal on `loop:` routes only (and only where the target runs one
 session of its own, refused statically against tool, call, and fan-out
-targets):
+targets). A `human:` route declares `session:` under its `reject:` with the
+same meaning and target rule; it takes no `prompt:`, because the operator's
+note is that round's question:
 
 - **`session: continue | fresh`**. `fresh` (the default, unchanged) re-enters
   cold; `continue` runs the new logical round **on the target phase's most
@@ -575,9 +603,11 @@ the live options named: approve, a resume with `phase_id` set to the target (ent
 loop's target from outside is a fresh entry that refills its bound), or
 cancel. The run stays parked exactly as it was (D47; converting the park
 to `retries-exhausted`, as rev 1 did, destroyed the still-declared approve).
-A human-gate park likewise refuses a bare resume and a resume at the parked
-phase (the decision belongs to `run_resolve`), while naming a *different*
-phase is allowed: that is the human abandoning the gate to redo earlier work.
+A human-gate park likewise refuses a bare resume (the decision belongs to
+`run_resolve`). Naming a phase is allowed: that is the human abandoning the
+gate to redo work. The parked phase itself is such a target only on an
+undecided `human:` gate whose reject loops to it (D78); for any other gate a
+resume at the parked phase is refused.
 
 **What a gate reads to decide:**
 

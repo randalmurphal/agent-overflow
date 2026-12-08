@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // The two per-round knobs a loop route carries: `session:` (continue the target
@@ -347,5 +350,286 @@ func TestGateDecisionCarriesOnlyANonDefaultSession(t *testing.T) {
 				t.Fatalf("session did not survive the gate trace round trip: %s", encoded)
 			}
 		})
+	}
+}
+
+// selfLoopWorkflowYAML is a human-gated design phase whose reject re-enters the
+// same phase: no intermediate phase exists only to host the gate. The reject
+// carries an own-output feedback ref, an own-output seeded bound, and
+// `session: continue`; the phase reads its own previous attempt through an
+// optional self-input and `history.design`.
+const selfLoopWorkflowYAML = `id: design-review
+name: Design review
+inputs:
+  goal:
+    schema:
+      type: string
+phases:
+  - id: design
+    driver: agent
+    provider: codex
+    model: test-model
+    prompt: design.md
+    inputs:
+      goal:
+        schema:
+          type: string
+      design.plan:
+        schema:
+          type: string
+        optional: true
+      history.design:
+        schema:
+          type: array
+    outputs:
+      plan:
+        schema:
+          type: string
+      open-questions:
+        schema:
+          type: string
+        optional: true
+      rounds:
+        schema:
+          type: number
+    gate:
+      routes:
+        - human:
+            approve: implement
+            reject:
+              loop: design
+              max: design.rounds
+              feedback: [design.open-questions]
+              session: continue
+  - id: implement
+    driver: agent
+    provider: codex
+    model: test-model
+    prompt: implement.md
+    inputs:
+      design.plan:
+        schema:
+          type: string
+    gate:
+      routes:
+        - to: done
+`
+
+func writeSelfLoopWorkflow(t *testing.T, body string) ResolvedWorkflow {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"workflow.yaml": body,
+		"design.md":     "design {{goal}}",
+		"implement.md":  "implement {{design.plan}}",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "workflow.yaml")
+	workflow, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ResolvedWorkflow{Workflow: workflow, Scope: ScopeShared, Path: path}
+}
+
+func TestHumanRejectSelfLoopValidatesCleanAndMatchesThePublishedSchema(t *testing.T) {
+	resolved := writeSelfLoopWorkflow(t, selfLoopWorkflowYAML)
+	if result := Validate(resolved, validBindings(), nil); len(result.Findings) != 0 {
+		t.Fatalf("same-phase human reject findings:\n%s", formatFindings(result.Findings))
+	}
+	reject := resolved.Workflow.Phases[0].Gate.Routes[0].Human.Reject
+	if reject.Loop != "design" || reject.Session != SessionContinue {
+		t.Fatalf("parsed reject = %+v", reject)
+	}
+
+	var published map[string]any
+	if err := json.Unmarshal(AuthoringSchema(), &published); err != nil {
+		t.Fatal(err)
+	}
+	var authored any
+	if err := yaml.Unmarshal([]byte(selfLoopWorkflowYAML), &authored); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateFixtureSchema(authored, published, published, "$"); err != nil {
+		t.Fatalf("published schema refuses a same-phase human reject: %v", err)
+	}
+}
+
+// A required self-input has no value on attempt 1, so the same-phase reject
+// does not make it legal: only an optional self-input reads the previous round.
+func TestHumanRejectSelfLoopStillRefusesARequiredSelfInput(t *testing.T) {
+	body := strings.Replace(selfLoopWorkflowYAML, `      design.plan:
+        schema:
+          type: string
+        optional: true
+      history.design:`, `      design.plan:
+        schema:
+          type: string
+      history.design:`, 1)
+	result := Validate(writeSelfLoopWorkflow(t, body), validBindings(), nil)
+	if !hasFinding(result.Findings, "variable.dominance", `phase "design" input "design.plan"`) {
+		t.Fatalf("missing variable.dominance for a required self-input:\n%s", formatFindings(result.Findings))
+	}
+}
+
+// legalityGraph is a diamond: a branches to b or c, both join at d. d is
+// dominated by a alone, so b is a non-dominating ancestor of d.
+func legalityGraph() Workflow {
+	tool := func(id string, routes ...Route) Phase {
+		return Phase{
+			ID: id, Driver: DriverTool, Check: "test",
+			Outputs: map[string]Variable{"ok": {Schema: JSONSchema{Type: "boolean"}}},
+			Gate:    Gate{Routes: routes},
+		}
+	}
+	return Workflow{ID: "diamond", Name: "Diamond", Phases: []Phase{
+		tool("a", Route{When: &Predicate{Eq: &Comparison{Ref: "a.ok", Value: true}}, To: "b"}, Route{To: "c"}),
+		tool("b", Route{To: "d"}),
+		tool("c", Route{To: "d"}),
+		tool("d", Route{To: "done"}),
+	}}
+}
+
+// Every edge kind against every target relation. A human reject alone may
+// target its own phase; an autonomous loop stays strict-ancestor-only, and a
+// forward or approve edge back into the cycle is unbounded whatever it targets.
+func TestLoopTargetLegalityMatrix(t *testing.T) {
+	loop := func(target string) Route { return Route{Loop: target, Max: LiteralBound(1)} }
+	reject := func(target string) Route {
+		return Route{Human: &HumanRoute{Approve: "done", Reject: &LoopTarget{Loop: target, Max: LiteralBound(1)}}}
+	}
+	approve := func(target string) Route {
+		return Route{Human: &HumanRoute{Approve: target, Reject: &LoopTarget{Loop: "a", Max: LiteralBound(1)}}}
+	}
+	forward := func(target string) Route { return Route{To: target} }
+	const none = ""
+	cases := []struct {
+		name   string
+		source string
+		route  Route
+		want   string
+	}{
+		{"loop strict ancestor", "d", loop("a"), none},
+		{"loop self", "d", loop("d"), "gate.loop-ancestor"},
+		{"loop descendant", "a", loop("d"), "gate.loop-ancestor"},
+		{"loop non-dominator", "d", loop("b"), "gate.loop-ancestor"},
+		{"reject strict ancestor", "d", reject("a"), none},
+		{"reject self", "d", reject("d"), none},
+		{"reject descendant", "a", reject("d"), "gate.loop-ancestor"},
+		{"reject non-dominator", "d", reject("b"), "gate.loop-ancestor"},
+		{"forward self", "d", forward("d"), "gate.unbounded-cycle"},
+		{"forward ancestor", "d", forward("a"), "gate.unbounded-cycle"},
+		{"approve self", "d", approve("d"), "gate.unbounded-cycle"},
+		{"approve ancestor", "d", approve("a"), "gate.unbounded-cycle"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			workflow := legalityGraph()
+			index := map[string]int{"a": 0, "b": 1, "c": 2, "d": 3}[testCase.source]
+			route := testCase.route
+			// Conditional, so the source's own routes stay reachable and the
+			// graph's dominators are the diamond's.
+			route.When = &Predicate{Eq: &Comparison{Ref: testCase.source + ".ok", Value: false}}
+			workflow.Phases[index].Gate.Routes = append([]Route{route}, workflow.Phases[index].Gate.Routes...)
+			result := Validate(ResolvedWorkflow{Workflow: workflow, Scope: ScopeShared}, nil, nil)
+			element := `phase "` + testCase.source + `" route 0`
+			for _, code := range []string{"gate.loop-ancestor", "gate.unbounded-cycle"} {
+				if got := hasFinding(result.Findings, code, element); got != (code == testCase.want) {
+					t.Fatalf("%s on %s = %v, want %v:\n%s", code, element, got, code == testCase.want, formatFindings(result.Findings))
+				}
+			}
+		})
+	}
+}
+
+// A human reject's `session:` follows the loop route's rules: a closed
+// vocabulary, and `continue` only into a target that runs one session of its
+// own, including when the target is the gate's own phase.
+func TestHumanRejectSessionFollowsTheLoopRouteRules(t *testing.T) {
+	rejectInto := func(r *ResolvedWorkflow, target string, session RouteSession) {
+		*loopRouteOf(r) = Route{Human: &HumanRoute{Approve: "done", Reject: &LoopTarget{
+			Loop: target, Max: LiteralBound(2), Session: session,
+		}}}
+	}
+	t.Run("continue into an agent phase", func(t *testing.T) {
+		resolved := writableValidFixture(t)
+		rejectInto(&resolved, "implement", SessionContinue)
+		if result := Validate(resolved, validBindings(), nil); !result.Valid() {
+			t.Fatalf("findings:\n%s", formatFindings(result.Findings))
+		}
+	})
+	for name, testCase := range map[string]struct {
+		target  string
+		session RouteSession
+		mutate  func(*ResolvedWorkflow)
+	}{
+		"unknown mode":           {"implement", "warm", func(*ResolvedWorkflow) {}},
+		"continue into own tool": {"review", SessionContinue, func(*ResolvedWorkflow) {}},
+		"continue into a fan-out": {"implement", SessionContinue, func(r *ResolvedWorkflow) {
+			r.Workflow.Phases[1].Shape = ShapeFanOut
+			r.Workflow.Phases[1].Driver, r.Workflow.Phases[1].Provider = "", ""
+			r.Workflow.Phases[1].Model, r.Workflow.Phases[1].Prompt = "", ""
+			r.Workflow.Phases[1].FanOut = []Unit{{ID: "lens", Provider: "codex", Model: "test-model", Prompt: "implement.md"}}
+			r.Workflow.Phases[1].Join = &Unit{ID: "combine", Provider: "codex", Model: "test-model", Prompt: "implement.md"}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resolved := writableValidFixture(t)
+			testCase.mutate(&resolved)
+			rejectInto(&resolved, testCase.target, testCase.session)
+			result := Validate(resolved, validBindings(), nil)
+			if !hasFinding(result.Findings, "gate.session", `phase "review" route 1`) {
+				t.Fatalf("missing gate.session finding:\n%s", formatFindings(result.Findings))
+			}
+		})
+	}
+}
+
+// Every authored field of a gate route reaches the published schema, which
+// refuses unknown keys: a Go field without a schema entry is one an editor
+// rejects in a definition the validator accepts.
+func TestEveryRouteFieldIsPublished(t *testing.T) {
+	var published map[string]any
+	if err := json.Unmarshal(AuthoringSchema(), &published); err != nil {
+		t.Fatal(err)
+	}
+	defs := published["$defs"].(map[string]any)
+	for definition, value := range map[string]any{"route": Route{}, "human": HumanRoute{}, "loopTarget": LoopTarget{}} {
+		schema := defs[definition].(map[string]any)
+		if schema["additionalProperties"] != false {
+			t.Errorf("$defs.%s admits unknown keys", definition)
+		}
+		properties := schema["properties"].(map[string]any)
+		kind := reflect.TypeOf(value)
+		for index := 0; index < kind.NumField(); index++ {
+			name, _, _ := strings.Cut(kind.Field(index).Tag.Get("yaml"), ",")
+			if _, ok := properties[name]; !ok {
+				t.Errorf("$defs.%s lacks %q, which %s.%s authors", definition, name, kind.Name(), kind.Field(index).Name)
+			}
+		}
+	}
+}
+
+func TestHumanRejectDecisionCarriesOnlyANonDefaultSession(t *testing.T) {
+	feedback := []string{"design.open-questions"}
+	for session, want := range map[RouteSession]RouteSession{
+		"": "", SessionFresh: "", SessionContinue: SessionContinue,
+	} {
+		decision := HumanRejectDecision("design", 2, LoopTarget{Loop: "design", Feedback: feedback, Session: session}, 3)
+		wantDecision := RouteDecision{
+			Kind: DecisionLoop, RouteIndex: 2, Target: "design", Feedback: feedback,
+			LoopEdge: "design:2", Max: 3, Session: want,
+		}
+		if !reflect.DeepEqual(decision, wantDecision) {
+			t.Fatalf("session %q decision = %+v, want %+v", session, decision, wantDecision)
+		}
+		decision.Feedback[0] = "mutated"
+		if feedback[0] != "design.open-questions" {
+			t.Fatal("decision aliases the definition's feedback slice")
+		}
 	}
 }

@@ -54,7 +54,15 @@ export async function resolveWorkflowRun(
         : 'Stopping — locks released, worktree kept');
       return true;
     }
-    recordWorkflowReceipt(receipt);
+    recordWorkflowReceipt({
+      ...receipt,
+      resolvedStop: {
+        state: item.state,
+        reason: item.reason ?? '',
+        phaseId: item.currentPhaseId ?? '',
+        endedAt: item.endedAt ?? 0,
+      },
+    });
     addToast('success', receipt.message);
     if (isWorkflowSweepActive()) {
       cancelWorkflowAutoAdvance();

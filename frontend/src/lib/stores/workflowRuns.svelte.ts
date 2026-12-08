@@ -159,6 +159,30 @@ export function recordWorkflowReceipt(receipt: WorkflowResolvedReceipt): void {
   receipts.current = new Map(receipts.current).set(receipt.itemId, receipt);
 }
 
+/** Drops session receipts whose run has since re-parked for attention
+ * (`needs-human` or `failed`) at a newer stop (for example, attempt 2 of a
+ * same-phase human reject loop). A run reaching `done` after an approval keeps
+ * its session receipt so the sweep advances to the all-clear summary. */
+function pruneStaleReceipts(items: readonly WorkItem[]): void {
+  if (receipts.current.size === 0) return;
+  let next: Map<string, WorkflowResolvedReceipt> | null = null;
+  for (const item of items) {
+    const receipt = receipts.current.get(item.id);
+    if (!receipt?.resolvedStop) continue;
+    if (item.state !== 'needs-human' && item.state !== 'failed') continue;
+    const stop = receipt.resolvedStop;
+    const sameStop =
+      item.state === stop.state
+      && (item.reason ?? '') === stop.reason
+      && (item.currentPhaseId ?? '') === stop.phaseId
+      && (item.endedAt ?? 0) === stop.endedAt;
+    if (sameStop) continue;
+    next ??= new Map(receipts.current);
+    next.delete(item.id);
+  }
+  if (next) receipts.current = next;
+}
+
 export function clearWorkflowReceipts(): void {
   if (receipts.current.size === 0) return;
   receipts.current = new Map();
@@ -209,7 +233,9 @@ async function readRuns(all: boolean): Promise<void> {
         if (item.triageThreadId) noteThread(item.triageThreadId, backend);
       }, (result) => {
         if (revision === listRevision.current) {
-          runs.current = retainUnavailableComputerRows(runs.current, result, (item) => workflowItemBackend(item.id));
+          const nextRuns = retainUnavailableComputerRows(runs.current, result, (item) => workflowItemBackend(item.id));
+          runs.current = nextRuns;
+          pruneStaleReceipts(nextRuns);
         } else if (overlayLoaded.current || attentionRequested.current) {
           // A post-deadline share superseded by a project deletion still proves
           // that computer is now reachable: reconcile once so surviving runs on
@@ -455,6 +481,15 @@ export function applyWorkflowItemState(event: WorkflowItemStateEvent): void {
   if (event.to !== 'running') {
     const next = new Map(livePhases.current);
     if (next.delete(event.itemId)) livePhases.current = next;
+    // A run returning to needs-human or failed after a prior session action
+    // needs fresh controls and sweep inclusion rather than inheriting the
+    // earlier stop's receipt. A transition to done keeps the approval receipt
+    // so the sweep can advance cleanly to all-clear.
+    if (receipts.current.has(event.itemId) && (event.to === 'needs-human' || event.to === 'failed')) {
+      const nextReceipts = new Map(receipts.current);
+      nextReceipts.delete(event.itemId);
+      receipts.current = nextReceipts;
+    }
   }
 }
 

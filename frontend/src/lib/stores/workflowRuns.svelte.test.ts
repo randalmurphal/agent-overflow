@@ -41,6 +41,9 @@ import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, resetBindingMocks, setBindingMock } from '../../test/mocks/bindings-app';
 import { trimColdCaches } from '../utils/idleCacheTrim';
 import { addProjectLocal, deleteProjectLocal, resetProjectsForTest } from './projects.svelte';
+import { resolveWorkflowRun } from './workflowResolve';
+import { advanceWorkflowSweep } from './workflowSweep';
+import { getWorkflowsOverlayTop } from './workflowsOverlay.svelte';
 import { captureThreadMetadataRead, forgetProject, noteFamilyRowsFromCall, noteProject, noteRowsFromCall, projectBackend, workflowItemBackend } from '../transport/entityIndex';
 import { COMPUTER_READ_DEADLINE_MS } from './computerRows';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -621,6 +624,92 @@ describe('workflowRuns store', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('session receipts on re-parked runs', () => {
+  it('clears the receipt when a rejected run re-parks so controls and sweep include the revision', async () => {
+    const parked = item('run-self-loop', {
+      state: 'needs-human',
+      reason: 'gate',
+      currentPhaseId: 'design',
+      endedAt: 1000,
+    });
+    overlayBindings([parked]);
+    await loadWorkflowsOverlayData(['p1']);
+    setBindingMock('WorkflowResolveGate', async () => undefined);
+
+    const ok = await resolveWorkflowRun(parked, { kind: 'request-changes', note: 'revise' }, 1.25);
+    expect(ok).toBe(true);
+    expect(getWorkflowReceipt('run-self-loop')?.kind).toBe('restarted');
+
+    // Moving to running keeps the receipt visible while the revision executes.
+    applyWorkflowItemState({ itemId: 'run-self-loop', projectId: 'p1', from: 'needs-human', to: 'running' });
+    expect(getWorkflowReceipt('run-self-loop')?.kind).toBe('restarted');
+
+    // Re-parking on the next revision clears the receipt so the new gate is actionable and swept.
+    applyWorkflowItemState({ itemId: 'run-self-loop', projectId: 'p1', from: 'running', to: 'needs-human', reason: 'gate' });
+    expect(getWorkflowReceipt('run-self-loop')).toBeUndefined();
+
+    advanceWorkflowSweep(1);
+    expect(getWorkflowsOverlayTop()).toEqual({ level: 'run', itemId: 'run-self-loop' });
+  });
+
+  it('prunes a stale receipt on list refresh after a missed re-park event, but keeps it for the same stop', async () => {
+    const firstStop = item('run-refresh', {
+      state: 'needs-human',
+      reason: 'gate',
+      currentPhaseId: 'design',
+      endedAt: 1000,
+    });
+    setBindingMock('WorkflowListUnresolvedItems', async () => [firstStop]);
+    await hydrateWorkflowAttention();
+    setBindingMock('WorkflowResolveGate', async () => undefined);
+
+    await resolveWorkflowRun(firstStop, { kind: 'request-changes', note: 'revise' }, 0.5);
+    expect(getWorkflowReceipt('run-refresh')?.kind).toBe('restarted');
+
+    // A refresh returning the exact same stop preserves the receipt.
+    await hydrateWorkflowAttention();
+    expect(getWorkflowReceipt('run-refresh')?.kind).toBe('restarted');
+
+    // A refresh returning a newer stop on the same run drops the stale receipt.
+    setBindingMock('WorkflowListUnresolvedItems', async () => [{
+      ...firstStop,
+      endedAt: 2500,
+    }]);
+    await hydrateWorkflowAttention();
+    expect(getWorkflowReceipt('run-refresh')).toBeUndefined();
+  });
+
+  it('keeps the approval receipt when approving a final gate routes the run straight to done', async () => {
+    const parked = item('run-approve-done', {
+      state: 'needs-human',
+      reason: 'gate',
+      currentPhaseId: 'review',
+      endedAt: 1000,
+    });
+    overlayBindings([parked]);
+    await loadWorkflowsOverlayData(['p1']);
+    setBindingMock('WorkflowResolveGate', async () => undefined);
+
+    await resolveWorkflowRun(parked, { kind: 'approve' }, 1.0);
+    expect(getWorkflowReceipt('run-approve-done')?.kind).toBe('approved');
+
+    // Final gate approval immediately completes the run; receipt stays for all-clear.
+    applyWorkflowItemState({ itemId: 'run-approve-done', projectId: 'p1', from: 'needs-human', to: 'running' });
+    applyWorkflowItemState({ itemId: 'run-approve-done', projectId: 'p1', from: 'running', to: 'done' });
+    setBindingMock('WorkflowListUnresolvedItems', async () => [{
+      ...parked,
+      state: 'done',
+      reason: '',
+      endedAt: 2000,
+    }]);
+    await hydrateWorkflowAttention();
+    expect(getWorkflowReceipt('run-approve-done')?.kind).toBe('approved');
+
+    advanceWorkflowSweep(1, 'run-approve-done');
+    expect(getWorkflowsOverlayTop()).toEqual({ level: 'all-clear' });
   });
 });
 
