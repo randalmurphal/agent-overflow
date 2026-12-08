@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import schemas from '../../../../../internal/threadtools/schemas.go?raw';
+import readonlyTools from '../../../../../internal/readonlytools/tools.go?raw';
 import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
 import {
   AO_TOOL_SERVERS,
@@ -7,6 +8,7 @@ import {
   THREAD_TOOLS_SERVER,
   WORKFLOW_TOOLS_SERVER,
   TRACKER_TOOLS_SERVER,
+  READONLY_TOOLS_SERVER,
   aoToolFacts,
   aoToolPresentation,
   aoToolServer,
@@ -37,8 +39,9 @@ describe('AO tool presentation', () => {
     expect(THREAD_TOOLS_SERVER).toBe('ao-thread-tools');
     expect(WORKFLOW_TOOLS_SERVER).toBe('ao-workflow-tools');
     expect(TRACKER_TOOLS_SERVER).toBe('ao-tracker-tools');
+    expect(READONLY_TOOLS_SERVER).toBe(/const MCPServerName = "([^"]+)"/.exec(readonlyTools)?.[1]);
     expect(Object.keys(AO_TOOL_SERVERS).sort()).toEqual(
-      [BROWSER_TOOLS_SERVER, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER, TRACKER_TOOLS_SERVER].sort(),
+      [BROWSER_TOOLS_SERVER, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER, TRACKER_TOOLS_SERVER, READONLY_TOOLS_SERVER].sort(),
     );
   });
 
@@ -304,6 +307,42 @@ describe('AO tool presentation', () => {
       expect(aoToolFacts(meta(TRACKER_TOOLS_SERVER, 'ticket_find', { mine: true, status: 'Done', group: 'done', sprint: 'active' }))).toEqual([]);
       expect(aoToolFacts(meta(TRACKER_TOOLS_SERVER, 'ticket_read', { key: 'WEB-1', history: true }))).toEqual([]);
       expect(aoToolFacts(meta(TRACKER_TOOLS_SERVER, 'ticket_read', { more: 'eyJjIjoiYSJ9' }))).toEqual([]);
+    });
+  });
+
+  describe('read-only tools', () => {
+    it('presents every tool the read-only tools server lists', () => {
+      const table = /var toolTable = \[\]toolSpec\{([\s\S]*?)\n\}/.exec(readonlyTools)?.[1] ?? '';
+      const tools = [...table.matchAll(/^\s*name:\s*"([a-z_]+)",/gm)].map((match) => match[1]);
+      expect(tools.length).toBeGreaterThan(2);
+      expect(Object.keys(AO_TOOL_SERVERS[READONLY_TOOLS_SERVER].tools).sort()).toEqual([...tools].sort());
+    });
+
+    it.each([
+      ['grep', { pattern: 'func Call' }, 'search', '"func Call"'],
+      ['grep', { pattern: 'TODO', path: 'internal/app', glob: '*.go' }, 'search', '"TODO" in internal/app'],
+      ['find_files', { pattern: '*_test.go' }, 'find', '*_test.go'],
+      ['find_files', { pattern: '*.md', path: 'docs' }, 'find', '*.md in docs'],
+      ['find_files', { path: 'docs' }, 'find', 'docs'],
+      ['find_files', {}, 'find', 'every file'],
+      ['git_read', { command: 'status' }, 'git', 'status'],
+      ['git_read', { command: 'log', args: ['--oneline', '-n', '5', '--', 'go.mod'] }, 'git', 'log --oneline -n 5 -- go.mod'],
+    ])('%s %j', (tool, input, label, what) => {
+      const p = aoToolPresentation(meta(READONLY_TOOLS_SERVER, tool, input))!;
+      expect(p).toMatchObject({ icon: 'search', label, what, headerLabel: `Workspace ${label}` });
+    });
+
+    it('lists only the options the header leaves out', () => {
+      expect(aoToolFacts(meta(READONLY_TOOLS_SERVER, 'grep', {
+        pattern: 'x', path: 'src', glob: '*.ts', ignore_case: true, context: 2, max_results: 50,
+      }))).toEqual([
+        { label: 'glob', value: '*.ts' },
+        { label: 'ignore case', value: 'true' },
+        { label: 'context', value: '2' },
+        { label: 'max results', value: '50' },
+      ]);
+      expect(aoToolFacts(meta(READONLY_TOOLS_SERVER, 'find_files', { pattern: '*.md', path: 'docs' }))).toEqual([]);
+      expect(aoToolFacts(meta(READONLY_TOOLS_SERVER, 'git_read', { command: 'diff', args: ['--stat'] }))).toEqual([]);
     });
   });
 

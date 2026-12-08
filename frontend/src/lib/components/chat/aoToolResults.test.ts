@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
-import { NO_AO_NAMES, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, TRACKER_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER, type AoToolNames } from './aoTools';
+import { NO_AO_NAMES, READONLY_TOOLS_SERVER, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, TRACKER_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER, type AoToolNames } from './aoTools';
 import {
+  PREVIEW_MAX,
   aoResultView,
   aoToolError,
   browserResultView,
@@ -637,12 +638,52 @@ describe('tracker tool results', () => {
   });
 });
 
+describe('read-only tool results', () => {
+  const read = (tool: string, data: string) => aoResultView(READONLY_TOOLS_SERVER, tool, data, {}, NO_AO_NAMES);
+
+  it('reads the summary line as the outcome and the output as a folded preview', () => {
+    const grep = read('grep', '2 matches\ninternal/a.go:3:  func A() {}\ninternal/b.go:9:func B() {}\n')!;
+    expect(grep.outcome).toBe('2 matches');
+    expect(grep.preview).toEqual({ label: 'output', text: 'internal/a.go:3:  func A() {}\ninternal/b.go:9:func B() {}' });
+    expect(grep).toMatchObject({ link: null, facts: [], lines: [], note: '' });
+    expect(read('find_files', '1 file\ndocs/README.md')).toMatchObject({ outcome: '1 file', preview: { label: 'output', text: 'docs/README.md' } });
+    expect(read('git_read', 'git diff: 2 lines\n  indented\n+added')).toMatchObject({
+      outcome: 'git diff: 2 lines',
+      preview: { text: '  indented\n+added' },
+    });
+  });
+
+  it('keeps the truncated mark on the outcome', () => {
+    expect(read('grep', '400 matches (truncated)\na.go:1:x')).toMatchObject({ outcome: '400 matches (truncated)', preview: { text: 'a.go:1:x' } });
+  });
+
+  it('reads a reply with no results as its summary alone', () => {
+    expect(read('grep', '0 matches')).toMatchObject({ outcome: '0 matches', preview: null });
+    expect(read('find_files', '0 files\n')).toMatchObject({ outcome: '0 files', preview: null });
+  });
+
+  it('bounds the preview and reports an empty reply as undecoded', () => {
+    const long = read('git_read', `git show: 1 line\n${'x'.repeat(PREVIEW_MAX + 10)}`)!;
+    expect(long.preview!.text).toHaveLength(PREVIEW_MAX);
+    expect(long.preview!.text.endsWith('…')).toBe(true);
+    expect(read('grep', '  \n')).toBeNull();
+  });
+
+  it('splits the server code off an error', () => {
+    expect(aoToolError('[readonly_invalid_request] "--output" is not allowed here.')).toEqual({
+      code: 'readonly_invalid_request',
+      message: '"--output" is not allowed here.',
+    });
+  });
+});
+
 describe('aoResultView', () => {
   it('dispatches by server', () => {
     expect(aoResultView(THREAD_TOOLS_SERVER, 'thread_status', json({ requests: [] }), {}, NO_AO_NAMES)!.outcome).toBe('nothing open');
     expect(aoResultView(WORKFLOW_TOOLS_SERVER, 'run_status', json({ run: { itemId: 'r', state: 'running' }, outcome: 'running' }), {}, NO_AO_NAMES)!.outcome).toBe('running');
     expect(aoResultView(BROWSER_TOOLS_SERVER, 'browser_close_page', json({ closed: true }), {}, NO_AO_NAMES)!.facts).toEqual([{ label: 'closed', value: 'true' }]);
     expect(aoResultView(TRACKER_TOOLS_SERVER, 'ticket_find', json({ tickets: [] }), {}, NO_AO_NAMES)!.outcome).toBe('no tickets');
+    expect(aoResultView(READONLY_TOOLS_SERVER, 'grep', '1 match\na:1:b', {}, NO_AO_NAMES)!.outcome).toBe('1 match');
     expect(aoResultView('docs', 'lookup', json({ a: 1 }), {}, NO_AO_NAMES)).toBeNull();
   });
 });
