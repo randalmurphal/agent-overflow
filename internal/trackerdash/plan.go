@@ -123,15 +123,17 @@ func unattributable(why string) *MetricError {
 
 // planAsks is what statement text, the wrapped statement a count runs,
 // reads of the copy, from its program on s, an empty session whose layout
-// readLayout read.
-func (s *session) planAsks(text string) (asks, error) {
+// readLayout read. A plan its context ends is that context's error, not
+// the widget's.
+func (s *session) planAsks(ctx context.Context, text string) (asks, error) {
 	s.take()
 	s.setWrapping(true)
+	defer s.setWrapping(false)
 	cursors := map[int64]string{}
 	used := map[string]map[string]bool{}
 	// The plan reads no parameter's value (the copy has no statistics),
 	// but the driver binds every one the statement names.
-	err := s.query(context.Background(), "EXPLAIN "+text, func(scan func(...any) error) error {
+	err := s.query(ctx, "EXPLAIN "+text, func(scan func(...any) error) error {
 		var addr, p1, p2, p3, p5 int64
 		var op string
 		var p4, comment any
@@ -175,8 +177,10 @@ func (s *session) planAsks(text string) (asks, error) {
 		}
 		return nil
 	}, hostParams(0, 0, "")...)
-	s.setWrapping(false)
 	if denied := s.take(); err != nil {
+		if ctx.Err() != nil {
+			return asks{}, ctx.Err()
+		}
 		if me, ok := errors.AsType[*MetricError](err); ok {
 			return asks{}, me
 		}

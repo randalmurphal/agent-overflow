@@ -311,20 +311,26 @@ func (e *Evaluator) Dashboards(ctx context.Context, k Kind, estimateUnit int, ow
 	estimates := estimatesOf(estimateUnit)
 	l := Listing{Proposals: []ProposalView{}}
 	err := onEmpty(ctx, func(s *session) error {
-		v, err := builtinView(s, k, estimates)
+		v, err := builtinView(ctx, s, k, estimates)
 		if err != nil {
 			return err
 		}
 		l.Dashboards = append(l.Dashboards, v)
 		for _, d := range own.Dashboards {
-			v, _ := s.view(d, own.Metrics, k.planning(), estimates)
+			v, _, err := s.view(ctx, d, own.Metrics, k.planning(), estimates)
+			if err != nil {
+				return err
+			}
 			l.Dashboards = append(l.Dashboards, v)
 		}
 		proposed := make([]Widget, 0, len(own.Proposals))
 		for _, p := range own.Proposals {
 			proposed = append(proposed, p.Widget)
 		}
-		pv, _ := s.view(Dashboard{Widgets: proposed}, own.Metrics, k.planning(), estimates)
+		pv, _, err := s.view(ctx, Dashboard{Widgets: proposed}, own.Metrics, k.planning(), estimates)
+		if err != nil {
+			return err
+		}
 		for i, v := range pv.Widgets {
 			l.Proposals = append(l.Proposals, ProposalView{View: v, Thread: own.Proposals[i].Thread})
 		}
@@ -363,9 +369,12 @@ func onEmpty(ctx context.Context, f func(*session) error) error {
 // builtinView is the built-in dashboard of kind k with its metrics
 // prepared on the empty session s. A built-in metric that does not
 // prepare is this package's defect.
-func builtinView(s *session, k Kind, estimates string) (DashboardView, error) {
+func builtinView(ctx context.Context, s *session, k Kind, estimates string) (DashboardView, error) {
 	d, metrics := builtin(k)
-	v, preps := s.view(d, metrics, k.planning(), estimates)
+	v, preps, err := s.view(ctx, d, metrics, k.planning(), estimates)
+	if err != nil {
+		return DashboardView{}, err
+	}
 	for name, pr := range preps {
 		if pr.err != nil {
 			return DashboardView{}, fmt.Errorf("built-in metric %s: %w", name, pr.err)
@@ -388,7 +397,10 @@ func (e *Evaluator) metricReads(ctx context.Context, k Kind) (map[string]asks, e
 	r := map[string]asks{}
 	err := onEmpty(ctx, func(s *session) error {
 		d, metrics := builtin(k)
-		_, preps := s.view(d, metrics, k.planning(), "points")
+		_, preps, err := s.view(ctx, d, metrics, k.planning(), "points")
+		if err != nil {
+			return err
+		}
 		for name, pr := range preps {
 			if pr.err != nil {
 				return fmt.Errorf("built-in metric %s: %w", name, pr.err)
@@ -420,7 +432,7 @@ func ownReads(ctx context.Context, metrics []Metric) (map[string]asks, error) {
 			if m.Validate() != nil {
 				continue
 			}
-			p, err := s.prepare(m)
+			p, err := s.prepare(ctx, m)
 			if err != nil {
 				p.asks = asks{failed: err}
 			}
@@ -444,8 +456,8 @@ type prepResult struct {
 // view is d's view, its metrics validated and prepared on s: each
 // widget's How and whether it counts now. A metric that fails either, or
 // a widget that cannot draw its metric, is that metric's widgets'
-// failure.
-func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, estimates string) (DashboardView, map[string]prepResult) {
+// failure. A view whose ctx ends is that context's error.
+func (s *session) view(ctx context.Context, d Dashboard, metrics map[string]Metric, pl planning, estimates string) (DashboardView, map[string]prepResult, error) {
 	ranges, def := rangesOf(pl)
 	v := DashboardView{ID: d.ID, Title: d.Title, Ranges: ranges, DefaultRange: def}
 	preps := map[string]prepResult{}
@@ -456,7 +468,10 @@ func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, esti
 			err := m.Validate()
 			var p prepared
 			if err == nil {
-				p, err = s.prepare(m)
+				p, err = s.prepare(ctx, m)
+			}
+			if err != nil && ctx.Err() != nil {
+				return DashboardView{}, nil, ctx.Err()
 			}
 			pr = prepResult{p: p}
 			if err != nil {
@@ -478,7 +493,7 @@ func (s *session) view(d Dashboard, metrics map[string]Metric, pl planning, esti
 			Now: pr.err == nil && !pr.p.cols.periodBound(m), State: pr.err == nil && pr.p.cols.state(), Series: m.Series, Pace: m.Pace, Overlap: m.Overlap,
 			How: how(m, pr.p, pl, estimates)})
 	}
-	return v, preps
+	return v, preps, nil
 }
 
 // valueUnit is the unit m's numbers are in as the copy holds them, for a
@@ -906,33 +921,37 @@ func (e *Evaluator) begin(ctx context.Context, b Board, r Request, counts func(w
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.deadline)
 	relations, asked, err := e.relationsOf(ctx, o.kind, o.metrics, builtins, own)
-	var ev *evaluation
 	if err == nil {
-		ev, err = e.open(ctx, b, loc, o.now, relations, asked)
+		o.ev, err = e.open(ctx, b, loc, o.now, relations, asked)
+	}
+	if err == nil {
+		o.ctx = ctx
+		if err = o.resolve(b, r, loc); err != nil {
+			if closeErr := o.ev.close(); closeErr != nil {
+				err = errors.Join(err, closeErr)
+			}
+		}
 	}
 	if err != nil {
 		// Whatever step the deadline ended, planning the read, opening
-		// the copy or filling it, says the evaluation was too slow.
+		// the copy, filling it or preparing its metrics, says the
+		// evaluation was too slow.
 		err = tooSlow(ctx, err)
 		cancel()
 		release()
 		return nil, err
 	}
-	o.ev, o.ctx, o.end = ev, ctx, func() error {
-		err := ev.close()
+	o.end = func() error {
+		err := o.ev.close()
 		cancel()
 		release()
 		return err
 	}
-	if err := o.resolve(b, r, loc); err != nil {
-		if closeErr := o.end(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
-		return nil, err
-	}
 	return o, nil
 }
 
+// resolve reads the copy's planning, range and narrowing, and prepares
+// the metrics of the widgets counted, under the evaluation's ctx.
 func (o *opened) resolve(b Board, r Request, loc *time.Location) error {
 	pl := planning{sprints: o.ev.export.PlansSprints, cycles: b.Cycles}
 	if o.kind != nil && o.kind.PlansSprints != pl.sprints {
@@ -953,8 +972,13 @@ func (o *opened) resolve(b Board, r Request, loc *time.Location) error {
 	if o.n, err = o.ev.narrowing(r); err != nil {
 		return err
 	}
-	o.view, o.preps = o.ev.s.view(o.d, o.metrics, pl, o.ev.estimates)
-	_, preps := o.ev.s.view(Dashboard{Widgets: o.proposals}, o.metrics, pl, o.ev.estimates)
+	if o.view, o.preps, err = o.ev.s.view(o.ctx, o.d, o.metrics, pl, o.ev.estimates); err != nil {
+		return err
+	}
+	_, preps, err := o.ev.s.view(o.ctx, Dashboard{Widgets: o.proposals}, o.metrics, pl, o.ev.estimates)
+	if err != nil {
+		return err
+	}
 	maps.Copy(o.preps, preps)
 	return nil
 }

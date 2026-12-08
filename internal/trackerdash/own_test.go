@@ -326,23 +326,27 @@ func TestABoardGoneAtTheDeadlineIsToldAsGone(t *testing.T) {
 
 // The list of dashboards and proposals counts nothing, so it answers
 // while every count this computer allows is out; How this is counted
-// names the board's estimates as a count does.
+// names the board's estimates as a count does. On the bubble's clock the
+// context ends only once everything waits, which a wait for a slot
+// would.
 func TestTheListAnswersWhileEveryCountIsOut(t *testing.T) {
 	t.Parallel()
-	e := evaluator()
-	for range maxEvaluations {
-		e.slots <- struct{}{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), busyWait/4)
-	defer cancel()
-	b := keeping(teamBoard().board())
-	list, err := e.Dashboards(ctx, Kind{PlansSprints: true, Epics: true}, store.MirrorEstimateTime, b.Own)
-	if err != nil || len(list.Dashboards) != 2 || len(list.Proposals) != 1 {
-		t.Fatalf("the list with every count out: %+v, %v", list, err)
-	}
-	if !slices.ContainsFunc(list.Dashboards[0].Widgets, func(w WidgetView) bool { return strings.Contains(w.How.Counts, "estimated hours") }) {
-		t.Errorf("a time board's built-in does not count estimated hours: %+v", list.Dashboards[0].Widgets)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := evaluator()
+		for range maxEvaluations {
+			e.slots <- struct{}{}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), busyWait/4)
+		defer cancel()
+		b := keeping(teamBoard().board())
+		list, err := e.Dashboards(ctx, Kind{PlansSprints: true, Epics: true}, store.MirrorEstimateTime, b.Own)
+		if err != nil || len(list.Dashboards) != 2 || len(list.Proposals) != 1 {
+			t.Fatalf("the list with every count out: %+v, %v", list, err)
+		}
+		if !slices.ContainsFunc(list.Dashboards[0].Widgets, func(w WidgetView) bool { return strings.Contains(w.How.Counts, "estimated hours") }) {
+			t.Errorf("a time board's built-in does not count estimated hours: %+v", list.Dashboards[0].Widgets)
+		}
+	})
 }
 
 // A tried widget says the unit its numbers are in: a count's tickets, a

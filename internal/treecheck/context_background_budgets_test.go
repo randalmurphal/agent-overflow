@@ -219,7 +219,6 @@ var contextBackgroundBudgets = map[string]int{
 	"internal/tracker/linear/refresh/main.go":                   1,
 	"internal/tracker/tempo/client.go":                          1,
 	"internal/tracker/trackerapi/client.go":                     1,
-	"internal/trackerdash/plan.go":                              1,
 	"internal/transport/auxlistener.go":                         1,
 	"internal/transport/previewlisten.go":                       1,
 	"internal/transport/server.go":                              2,

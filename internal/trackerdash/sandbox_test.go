@@ -53,7 +53,7 @@ func metricOf(sql string) Metric {
 }
 
 func runSQL(s *session, m Metric) ([]contribution, error) {
-	p, err := s.prepare(m)
+	p, err := s.prepare(context.Background(), m)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func TestTheDeadlineCountsThePrepare(t *testing.T) {
 	t.Parallel()
 	s := sealed(t)
 	start := time.Now()
-	p, err := s.prepare(metricOf(`SELECT id AS ticket FROM tickets`))
+	p, err := s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets`))
 	call := time.Since(start)
 	if err != nil {
 		t.Fatal(err)
@@ -501,12 +501,12 @@ func TestThePlanReaderRefusesWhatItCannotAttribute(t *testing.T) {
 				delete(s.layout.roots, root)
 			}
 		}
-		_, err := s.prepare(metricOf(`SELECT ticket FROM labels`))
+		_, err := s.prepare(context.Background(), metricOf(`SELECT ticket FROM labels`))
 		if err == nil || !strings.Contains(err.Error(), "could not tell what it reads of the board (OpenRead opens b-tree") {
 			t.Errorf("a cursor on a b-tree the layout does not know: %v; want the refusal naming OpenRead", err)
 		}
 		s.layout.columns["tickets"] = s.layout.columns["tickets"][:1]
-		_, err = s.prepare(metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
+		_, err = s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
 		if err == nil || !strings.Contains(err.Error(), "could not tell what it reads of the board (Column 21 of tickets, which has 1)") {
 			t.Errorf("a column past the layout's: %v; want the refusal naming it", err)
 		}
@@ -528,7 +528,7 @@ func TestTheLayoutReadsAKeyNotDeclaredFirst(t *testing.T) {
 		return strings.Replace(schema, "type TEXT, priority TEXT) WITHOUT ROWID;", "type TEXT, priority TEXT, extra TEXT, PRIMARY KEY ("+key+")) WITHOUT ROWID;", 1)
 	}
 	err := emptyFor(t, tickets("id, extra"), func(s *session) error {
-		p, err := s.prepare(metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
+		p, err := s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets WHERE type = 'Bug'`))
 		if err != nil {
 			return err
 		}
@@ -576,5 +576,79 @@ func TestMirrorConnBoundary(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// A caller that leaves ends planning and preparing with its context's
+// error, never a widget's: a plan of the wrapped statement, a prepare on
+// a filled session, whose driver prepare watches no context, and a view
+// of a dashboard each answer context.Canceled once ctx is canceled.
+func TestPlanningEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	notTheWidgets := func(what string, err error) {
+		t.Helper()
+		if _, isMetric := errors.AsType[*MetricError](err); isMetric || !errors.Is(err, context.Canceled) {
+			t.Errorf("%s under a canceled context = %v; want context.Canceled", what, err)
+		}
+	}
+	err := emptyFor(t, store.MirrorExportSchema, func(s *session) error {
+		p, err := s.prepare(context.Background(), metricOf(`SELECT id AS ticket FROM tickets`))
+		if err != nil {
+			return err
+		}
+		_, err = s.planAsks(canceled, s.wrapped(p))
+		notTheWidgets("a plan", err)
+		d, metrics := builtin(Kind{PlansSprints: true})
+		_, _, err = s.view(canceled, d, metrics, planning{sprints: true}, "points")
+		notTheWidgets("a view", err)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sealed(t).prepare(canceled, metricOf(`SELECT id AS ticket FROM tickets`))
+	notTheWidgets("a prepare on a filled session", err)
+}
+
+// A caller that leaves while its metric runs ends the run with its
+// context's error, not the widget's, and the session answers the next
+// run: keep cancels the caller's context inside SQLite's first step,
+// which the cancel interrupts.
+func TestARunEndsWithItsCaller(t *testing.T) {
+	t.Parallel()
+	s := sealed(t)
+	p, err := s.prepare(context.Background(), metricOf(`SELECT a.ticket AS ticket FROM changes a, changes b`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err = s.run(ctx, p, ms(testNow), 0, "points", kept{keep: func(contribution) bool {
+		cancel()
+		return false
+	}})
+	if _, isMetric := errors.AsType[*MetricError](err); isMetric || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose caller left = %v; want context.Canceled", err)
+	}
+	if rows, err := runSQL(s, metricOf(`SELECT id AS ticket FROM tickets`)); err != nil || len(rows) != 10 {
+		t.Fatalf("the run after: %d rows, %v", len(rows), err)
+	}
+}
+
+// A board with no fill is refused with an error before a session opens,
+// and leaves no slot or sink behind. Not parallel: it reads the sink
+// registry, which parallel tests' sessions fill.
+func TestABoardWithNoFillIsAnError(t *testing.T) {
+	e := evaluator()
+	if _, err := e.Evaluate(context.Background(), Board{Epics: true}, utcSprints3); err == nil || !strings.Contains(err.Error(), "the board has no fill") {
+		t.Fatalf("a board with no fill = %v; want its error", err)
+	}
+	sessionSinks.mu.Lock()
+	left := len(sessionSinks.m)
+	sessionSinks.mu.Unlock()
+	if len(e.slots) != 0 || left != 0 {
+		t.Fatalf("%d slots and %d sinks held after a board with no fill", len(e.slots), left)
 	}
 }
