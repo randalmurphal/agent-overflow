@@ -1,35 +1,36 @@
 package testutil
 
 import (
+	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
 // InitGitRepo creates a temporary git repository with an initial commit and
 // returns its path. The repo uses "main" as the default branch.
+//
+// The repository is a copy of one built once per process (gitRepoSnapshot),
+// so a call starts one git process, the index refresh, instead of five.
+// Every copy holds the same commit.
 func InitGitRepo(t *testing.T) string {
 	t.Helper()
-
+	files, err := plainRepoSnapshot.load(t)
+	if err != nil {
+		t.Fatalf("build template repository: %v", err)
+	}
 	repo := t.TempDir()
-	if err := RunGitAllowError(repo, "init", "-b", "main"); err != nil {
-		RunGit(t, repo, "init")
-		RunGit(t, repo, "checkout", "-b", "main")
+	if err := materializeRepo(files, repo, ""); err != nil {
+		t.Fatalf("copy template repository: %v", err)
 	}
-	RunGit(t, repo, "config", "user.name", "Agent Overflow")
-	RunGit(t, repo, "config", "user.email", "agent-overflow@example.com")
-
-	filePath := filepath.Join(repo, "README.txt")
-	if err := os.WriteFile(filePath, []byte("hello\n"), 0o644); err != nil {
-		t.Fatalf("write repo file: %v", err)
-	}
-	RunGit(t, repo, "add", "README.txt")
-	RunGit(t, repo, "commit", "-m", "initial commit")
-
 	return repo
 }
 
@@ -39,18 +40,203 @@ func InitGitRepo(t *testing.T) string {
 //
 // The bare repo is a local path, so nothing here touches a network: it
 // behaves like a real remote for fetch/push/ahead-behind purposes while
-// staying inside t.TempDir().
+// staying inside t.TempDir(). Both are copies of a pair built once per
+// process, as InitGitRepo's repository is.
 func InitGitRepoWithOrigin(t *testing.T) (string, string) {
 	t.Helper()
-
-	bare := t.TempDir()
-	if err := RunGitAllowError(bare, "init", "--bare", "-b", "main"); err != nil {
-		RunGit(t, bare, "init", "--bare")
+	files, err := originRepoSnapshot.load(t)
+	if err != nil {
+		t.Fatalf("build template repository with origin: %v", err)
 	}
-	repo := InitGitRepo(t)
-	RunGit(t, repo, "remote", "add", "origin", bare)
-	RunGit(t, repo, "push", "-u", "origin", "main")
+	bare := t.TempDir()
+	if err := os.CopyFS(bare, subFS(files, snapshotBare)); err != nil {
+		t.Fatalf("copy template origin: %v", err)
+	}
+	repo := t.TempDir()
+	if err := materializeRepo(files, repo, bare); err != nil {
+		t.Fatalf("copy template repository: %v", err)
+	}
 	return repo, bare
+}
+
+// gitRepoSnapshot is a repository, and for InitGitRepoWithOrigin its bare
+// origin, held in memory: the first load builds them with git in a
+// directory of the calling test's and reads every file but the sample
+// hooks; later loads return the same files. A failed build is returned
+// and the next load builds again. The files live in memory rather than in
+// a fixturedir directory so the packages that call these helpers need no
+// fixturedir.Guard.
+type gitRepoSnapshot struct {
+	mu    sync.Mutex
+	files fstest.MapFS
+	// build writes the repository at dir/snapshotRepo and, when the
+	// snapshot has one, its origin at dir/snapshotBare.
+	build func(dir string) error
+}
+
+const (
+	snapshotRepo = "repo"
+	snapshotBare = "bare"
+	// originToken stands for the bare repository's path in the files that
+	// name it (the clone's .git/config); materializeRepo writes each
+	// copy's own path in its place.
+	originToken = "@@testutil-origin-path@@"
+)
+
+var (
+	plainRepoSnapshot  = &gitRepoSnapshot{build: buildPlainRepo}
+	originRepoSnapshot = &gitRepoSnapshot{build: buildOriginRepo}
+)
+
+func (s *gitRepoSnapshot) load(t *testing.T) (fstest.MapFS, error) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.files != nil {
+		return s.files, nil
+	}
+	dir := t.TempDir()
+	if err := s.build(dir); err != nil {
+		return nil, err
+	}
+	files, err := readRepoSnapshot(dir)
+	if err != nil {
+		return nil, err
+	}
+	s.files = files
+	return files, nil
+}
+
+func buildPlainRepo(dir string) error {
+	repo := filepath.Join(dir, snapshotRepo)
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		return err
+	}
+	if err := RunGitAllowError(repo, "init", "-b", "main"); err != nil {
+		if err := RunGitAllowError(repo, "init"); err != nil {
+			return err
+		}
+		if err := RunGitAllowError(repo, "checkout", "-b", "main"); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.txt"), []byte("hello\n"), 0o644); err != nil {
+		return fmt.Errorf("write repo file: %w", err)
+	}
+	for _, args := range [][]string{
+		{"config", "user.name", "Agent Overflow"},
+		{"config", "user.email", "agent-overflow@example.com"},
+		{"add", "README.txt"},
+		{"commit", "-m", "initial commit"},
+	} {
+		if err := RunGitAllowError(repo, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func buildOriginRepo(dir string) error {
+	bare := filepath.Join(dir, snapshotBare)
+	if err := os.Mkdir(bare, 0o755); err != nil {
+		return err
+	}
+	if err := RunGitAllowError(bare, "init", "--bare", "-b", "main"); err != nil {
+		if err := RunGitAllowError(bare, "init", "--bare"); err != nil {
+			return err
+		}
+	}
+	if err := buildPlainRepo(dir); err != nil {
+		return err
+	}
+	repo := filepath.Join(dir, snapshotRepo)
+	if err := RunGitAllowError(repo, "remote", "add", "origin", bare); err != nil {
+		return err
+	}
+	return RunGitAllowError(repo, "push", "-u", "origin", "main")
+}
+
+// readRepoSnapshot reads the tree under dir, leaving out the sample hooks
+// git init writes, and puts originToken where a file names the bare
+// repository. It fails when a file names the build directory any other
+// way, which would leave every copy pointing at a removed directory.
+func readRepoSnapshot(dir string) (fstest.MapFS, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	bares := []string{filepath.Join(dir, snapshotBare), filepath.Join(resolved, snapshotBare)}
+	files := fstest.MapFS{}
+	err = filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || file == dir {
+			return err
+		}
+		name, err := filepath.Rel(dir, file)
+		if err != nil {
+			return err
+		}
+		name = filepath.ToSlash(name)
+		if entry.IsDir() {
+			files[name] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", name)
+		}
+		if strings.HasSuffix(name, ".sample") && path.Base(path.Dir(name)) == "hooks" {
+			return nil
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		for _, bare := range bares {
+			data = bytes.ReplaceAll(data, []byte(bare), []byte(originToken))
+		}
+		if bytes.Contains(data, []byte(dir)) || bytes.Contains(data, []byte(resolved)) {
+			return fmt.Errorf("%s names the build directory %s", name, dir)
+		}
+		files[name] = &fstest.MapFile{Data: data, Mode: 0o644}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// materializeRepo copies the snapshot's repository into dir, which must
+// be empty, naming bare as its origin, and refreshes the index so git
+// sees the copied files, which have new inodes and times, as clean.
+func materializeRepo(files fstest.MapFS, dir, bare string) error {
+	repo := subFS(files, snapshotRepo)
+	if bare != "" {
+		named := make(fstest.MapFS, len(repo))
+		for name, file := range repo {
+			if bytes.Contains(file.Data, []byte(originToken)) {
+				copied := *file
+				copied.Data = bytes.ReplaceAll(file.Data, []byte(originToken), []byte(bare))
+				file = &copied
+			}
+			named[name] = file
+		}
+		repo = named
+	}
+	if err := os.CopyFS(dir, repo); err != nil {
+		return err
+	}
+	return RunGitAllowError(dir, "update-index", "-q", "--refresh")
+}
+
+// subFS is the part of files under prefix, as its own MapFS.
+func subFS(files fstest.MapFS, prefix string) fstest.MapFS {
+	sub := fstest.MapFS{}
+	for name, file := range files {
+		if rest, ok := strings.CutPrefix(name, prefix+"/"); ok {
+			sub[rest] = file
+		}
+	}
+	return sub
 }
 
 // AdvanceOriginMain pushes one commit to bare's main branch through a
