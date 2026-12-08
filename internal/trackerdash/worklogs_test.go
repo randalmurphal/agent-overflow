@@ -399,7 +399,8 @@ func runOne(t *testing.T, q, zone string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := openSession(context.Background(), loc)
+	ctx := context.Background()
+	s, err := open(ctx, loc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +410,7 @@ func runOne(t *testing.T, q, zone string) string {
 		}
 	}()
 	var a, b, c string
-	if err := s.conn.QueryRowContext(context.Background(), q).Scan(&a, &b, &c); err != nil {
+	if err := s.query(ctx, q, func(scan func(...any) error) error { return scan(&a, &b, &c) }); err != nil {
 		t.Fatal(err)
 	}
 	return a + "|" + b + "|" + c

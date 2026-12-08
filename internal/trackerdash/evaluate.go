@@ -3,7 +3,6 @@ package trackerdash
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -350,22 +349,11 @@ func estimatesOf(unit int) string {
 // a count's is, whose prepares read what each statement reads (plan.go),
 // and closes it.
 func onEmpty(ctx context.Context, f func(*session) error) error {
-	s, err := openSession(ctx, time.UTC)
+	s, err := openEmpty(ctx, store.MirrorExportSchema)
 	if err != nil {
 		return err
 	}
-	err = func() error {
-		if _, err := s.conn.ExecContext(ctx, store.MirrorExportSchema); err != nil {
-			return fmt.Errorf("create the export's relations: %w", err)
-		}
-		if err := s.readLayout(ctx); err != nil {
-			return err
-		}
-		if err := s.gate(ctx); err != nil {
-			return refuse("dashboard_unsealed", "the dashboard was not counted, because its copy of the board could not be sealed", err)
-		}
-		return f(s)
-	}()
+	err = f(s)
 	if closeErr := s.close(); closeErr != nil {
 		return errors.Join(err, closeErr)
 	}
@@ -598,18 +586,18 @@ type ticketRow struct {
 	created, updated    int64
 }
 
-// open opens a session, fills it with b's export of relations, with the
-// viewer's logged time up to today in loc at now, and seals it, then
-// reads the rows every widget names. asked is what each metric
-// reads of the copy, from its plan on an empty session.
+// open opens a session filled with b's export of relations, with the
+// viewer's logged time up to today in loc at now, and sealed, then reads
+// the rows every widget names. asked is what each metric reads of the
+// copy, from its plan on an empty session.
 func (e *Evaluator) open(ctx context.Context, b Board, loc *time.Location, now time.Time, relations []string, asked map[string]asks) (*evaluation, error) {
-	s, err := openSession(ctx, loc)
+	s, export, err := openFilled(ctx, loc, b.Fill, relations, now.In(loc).Format(time.DateOnly))
 	if err != nil {
 		return nil, err
 	}
 	s.asked, s.deadline = asked, e.metric
-	ev := &evaluation{s: s, loc: loc, now: now.UnixMilli()}
-	if err := ev.fill(ctx, b, relations, now.In(loc).Format(time.DateOnly)); err != nil {
+	ev := &evaluation{s: s, loc: loc, now: now.UnixMilli(), export: export, estimates: estimatesOf(export.EstimateUnit)}
+	if err := ev.read(ctx, relations); err != nil {
 		if closeErr := s.close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
@@ -618,33 +606,25 @@ func (e *Evaluator) open(ctx context.Context, b Board, loc *time.Location, now t
 	return ev, nil
 }
 
-func (ev *evaluation) fill(ctx context.Context, b Board, relations []string, loggedThrough string) error {
-	export, ok, err := b.Fill(ctx, ev.s.conn, relations, loggedThrough)
-	switch {
-	case err != nil:
-		return fmt.Errorf("copy the board for its dashboard: %w", err)
-	case !ok:
-		return refuse("dashboard_board_gone", "this board is no longer on this computer's list of boards; pick another board", nil)
-	}
-	if err := ev.s.gate(ctx); err != nil {
-		return refuse("dashboard_unsealed", "the dashboard was not counted, because its copy of the board could not be sealed", err)
-	}
-	ev.export = export
-	ev.estimates = estimatesOf(export.EstimateUnit)
+// read reads the rows of the sealed copy every widget names, and the
+// days of logged time it holds as read when it holds worklogs.
+func (ev *evaluation) read(ctx context.Context, relations []string) error {
 	if err := ev.readBoard(ctx); err != nil || !slices.Contains(relations, "worklog_days") {
 		return err
 	}
-	first, err := time.Parse(time.DateOnly, export.LoggedFrom)
+	first, err := time.Parse(time.DateOnly, ev.export.LoggedFrom)
 	if err != nil {
-		return fmt.Errorf("the copy's first day of logged time %q is not a date: %w", export.LoggedFrom, err)
+		return fmt.Errorf("the copy's first day of logged time %q is not a date: %w", ev.export.LoggedFrom, err)
 	}
 	ev.keptFrom = placed(first, ev.loc) - 1
 	ev.readDays = map[string]bool{}
-	return ev.query(ctx, `SELECT day FROM worklog_days`, func(r *sql.Rows) error {
+	return ev.s.query(ctx, `SELECT day FROM worklog_days`, func(scan func(...any) error) error {
 		var day string
-		err := r.Scan(&day)
+		if err := scan(&day); err != nil {
+			return err
+		}
 		ev.readDays[day] = true
-		return err
+		return nil
 	})
 }
 
@@ -665,59 +645,53 @@ func tooSlow(ctx context.Context, err error) error {
 // which the ranges, the narrowing and the labels need.
 func (ev *evaluation) readBoard(ctx context.Context) error {
 	ev.tickets, ev.people, ev.epics = map[string]ticketRow{}, map[string]string{}, map[string]Name{}
-	err := ev.query(ctx, `SELECT id, name, state, coalesce(start_at, 0), coalesce(end_at, 0), coalesce(completed_at, 0), position FROM sprints`, func(r *sql.Rows) error {
+	err := ev.s.query(ctx, `SELECT id, name, state, coalesce(start_at, 0), coalesce(end_at, 0), coalesce(completed_at, 0), position FROM sprints`, func(scan func(...any) error) error {
 		var s sprintRow
-		err := r.Scan(&s.id, &s.name, &s.state, &s.startAt, &s.endAt, &s.completedAt, &s.position)
+		if err := scan(&s.id, &s.name, &s.state, &s.startAt, &s.endAt, &s.completedAt, &s.position); err != nil {
+			return err
+		}
 		ev.sprints = append(ev.sprints, s)
-		return err
+		return nil
 	})
 	if err == nil {
 		// The creation and last update are held for the evaluation's life
 		// alone, as the rest of the evaluation is: the span a row with no
 		// instant could have happened in (place). A creation not known is
 		// 0, any time before the update.
-		err = ev.query(ctx, `SELECT id, key, coalesce(assignee, ''), coalesce(epic, ''), coalesce(created_at, 0), coalesce(updated_at, 0) FROM tickets`, func(r *sql.Rows) error {
+		err = ev.s.query(ctx, `SELECT id, key, coalesce(assignee, ''), coalesce(epic, ''), coalesce(created_at, 0), coalesce(updated_at, 0) FROM tickets`, func(scan func(...any) error) error {
 			var id string
 			var t ticketRow
-			err := r.Scan(&id, &t.key, &t.assignee, &t.epic, &t.created, &t.updated)
+			if err := scan(&id, &t.key, &t.assignee, &t.epic, &t.created, &t.updated); err != nil {
+				return err
+			}
 			ev.tickets[id] = t
-			return err
+			return nil
 		})
 	}
 	if err == nil {
-		err = ev.query(ctx, `SELECT id, name FROM people`, func(r *sql.Rows) error {
+		err = ev.s.query(ctx, `SELECT id, name FROM people`, func(scan func(...any) error) error {
 			var id, name string
-			err := r.Scan(&id, &name)
+			if err := scan(&id, &name); err != nil {
+				return err
+			}
 			ev.people[id] = name
-			return err
+			return nil
 		})
 	}
 	if err == nil {
-		err = ev.query(ctx, `SELECT id, key, title FROM epics`, func(r *sql.Rows) error {
+		err = ev.s.query(ctx, `SELECT id, key, title FROM epics`, func(scan func(...any) error) error {
 			var id, key, title string
-			err := r.Scan(&id, &key, &title)
+			if err := scan(&id, &key, &title); err != nil {
+				return err
+			}
 			ev.epics[id] = Name{ID: id, Label: key + " " + title}
-			return err
+			return nil
 		})
 	}
 	if err != nil {
 		return fmt.Errorf("read the board's copy: %w", err)
 	}
 	return nil
-}
-
-func (ev *evaluation) query(ctx context.Context, q string, scan func(*sql.Rows) error, args ...any) (err error) {
-	rows, err := ev.s.conn.QueryContext(ctx, q, args...)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	for rows.Next() {
-		if err := scan(rows); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }
 
 func (ev *evaluation) close() error { return ev.s.close() }
@@ -737,10 +711,10 @@ func (ev *evaluation) titles(ctx context.Context, rows []*TicketRow) error {
 	for chunk := range slices.Chunk(ids, maxParams) {
 		q := `SELECT t.id, t.title, coalesce(s.name, ''), t.points FROM tickets t LEFT JOIN statuses s ON s.id = t.status
 			WHERE t.id IN (?` + strings.Repeat(", ?", len(chunk)-1) + `)`
-		err := ev.query(ctx, q, func(r *sql.Rows) error {
+		err := ev.s.query(ctx, q, func(scan func(...any) error) error {
 			var id, title, status string
 			var points *float64
-			if err := r.Scan(&id, &title, &status, &points); err != nil {
+			if err := scan(&id, &title, &status, &points); err != nil {
 				return err
 			}
 			for _, row := range byID[id] {

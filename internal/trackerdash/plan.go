@@ -88,12 +88,15 @@ func (s *session) readLayout(ctx context.Context) error {
 		// its own, which the count of b-trees refuses.
 		q := `SELECT x.name, x.key FROM pragma_index_list(?1) i JOIN pragma_index_xinfo(i.name) x
 		  WHERE i.origin = 'pk' ORDER BY x.seqno`
-		if wr, err := s.withoutRowid(ctx, table); err != nil {
+		var wr bool
+		err := s.query(ctx, `SELECT wr FROM pragma_table_list(?1) WHERE schema = 'main'`, func(scan func(...any) error) error { return scan(&wr) }, table)
+		if err != nil {
 			return fmt.Errorf("read the layout of %s: %w", table, err)
-		} else if !wr {
+		}
+		if !wr {
 			q = `SELECT name, 0 FROM pragma_table_info(?1) ORDER BY cid`
 		}
-		err := s.query(ctx, q, func(scan func(...any) error) error {
+		err = s.query(ctx, q, func(scan func(...any) error) error {
 			var name string
 			var key bool
 			if err := scan(&name, &key); err != nil {
@@ -111,27 +114,6 @@ func (s *session) readLayout(ctx context.Context) error {
 	}
 	s.layout = l
 	return nil
-}
-
-// withoutRowid is whether relation table of main is WITHOUT ROWID.
-func (s *session) withoutRowid(ctx context.Context, table string) (bool, error) {
-	var wr bool
-	err := s.conn.QueryRowContext(ctx, `SELECT wr FROM pragma_table_list(?) WHERE schema = 'main'`, table).Scan(&wr)
-	return wr, err
-}
-
-// query runs q with args on s's connection and calls row for each row.
-func (s *session) query(ctx context.Context, q string, row func(scan func(...any) error) error, args ...any) error {
-	rows, err := s.conn.QueryContext(ctx, q, args...)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		if err := row(rows.Scan); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-	}
-	return errors.Join(rows.Err(), rows.Close())
 }
 
 // unattributable is a program the plan reader cannot say the reads of.

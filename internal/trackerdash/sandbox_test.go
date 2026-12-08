@@ -4,6 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -32,18 +36,11 @@ func sealed(t *testing.T) *session {
 // sealedOpen is sealed's session, which the caller closes.
 func sealedOpen(t *testing.T) *session {
 	t.Helper()
-	ctx := context.Background()
-	s, err := openSession(ctx, time.UTC)
-	if err != nil {
-		t.Fatal(err)
-	}
 	f := teamBoard().exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
 		INSERT INTO changes SELECT 't1', 'status', i, i, NULL, '1', '3', NULL, NULL FROM n`)
-	if _, _, err := f.fill()(ctx, s.conn, nil, "2026-11-25"); err != nil {
-		t.Fatal(errors.Join(err, s.close()))
-	}
-	if err := s.gate(ctx); err != nil {
-		t.Fatal(errors.Join(err, s.close()))
+	s, _, err := openFilled(context.Background(), time.UTC, f.fill(), nil, "2026-11-25")
+	if err != nil {
+		t.Fatal(err)
 	}
 	// The copy holds every relation; what metricOf's metric reads of it is
 	// read from its plan on an empty session, which these tests do not do.
@@ -234,28 +231,39 @@ func TestGateRefusesAConnectionHoldingAnotherDatabase(t *testing.T) {
 	}
 }
 
-// The gate's seals hold beneath the authorizer: with it taken off a
-// sealed connection, an ATTACH passes the attached-database limit of 0,
-// a write meets query_only, and every lowered limit reads back as set.
+// The gate's seals hold beneath the authorizer on a filled session and
+// an empty one alike: with it taken off, an ATTACH passes the
+// attached-database limit of 0, a write meets query_only, and every
+// lowered limit reads back as set.
 func TestGateSealsHoldWithoutTheAuthorizer(t *testing.T) {
 	t.Parallel()
-	s := sealed(t)
 	ctx := context.Background()
-	err := s.conn.Raw(func(dc any) error {
-		return dc.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(nil)
-	})
+	empty, err := openEmpty(ctx, store.MirrorExportSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.conn.ExecContext(ctx, `ATTACH 'file::memory:' AS x`); err == nil || !strings.Contains(err.Error(), "too many attached databases") {
-		t.Errorf("ATTACH without the authorizer = %v; want the attached-database limit's refusal", err)
-	}
-	if _, err := s.conn.ExecContext(ctx, `INSERT INTO people VALUES ('x', 'y')`); err == nil || !strings.Contains(err.Error(), "readonly") {
-		t.Errorf("INSERT without the authorizer = %v; want query_only's refusal", err)
-	}
-	for _, l := range limits {
-		if n, err := sqlite.Limit(s.conn, l.id, -1); err != nil || n != l.value {
-			t.Errorf("limit %s = %d, %v; want %d", l.name, n, err, l.value)
+	t.Cleanup(func() {
+		if err := empty.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for name, s := range map[string]*session{"filled": sealed(t), "empty": empty} {
+		err := s.conn.Raw(func(dc any) error {
+			return dc.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.conn.ExecContext(ctx, `ATTACH 'file::memory:' AS x`); err == nil || !strings.Contains(err.Error(), "too many attached databases") {
+			t.Errorf("%s: ATTACH without the authorizer = %v; want the attached-database limit's refusal", name, err)
+		}
+		if _, err := s.conn.ExecContext(ctx, `INSERT INTO people VALUES ('x', 'y')`); err == nil || !strings.Contains(err.Error(), "readonly") {
+			t.Errorf("%s: INSERT without the authorizer = %v; want query_only's refusal", name, err)
+		}
+		for _, l := range limits {
+			if n, err := sqlite.Limit(s.conn, l.id, -1); err != nil || n != l.value {
+				t.Errorf("%s: limit %s = %d, %v; want %d", name, l.name, n, err, l.value)
+			}
 		}
 	}
 }
@@ -322,7 +330,7 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := openSession(ctx, york)
+	s, err := open(ctx, york, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,8 +351,9 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 	if left != 0 {
 		t.Errorf("%d session sinks left in the registry after every session closed", left)
 	}
-	// A statement naming a key no open session holds fails.
-	s, err = openSession(ctx, time.UTC)
+	// A statement naming a key no open session holds fails, even as the
+	// wrapper, the one statement the authorizer lets call bounded_rows.
+	s, err = open(ctx, time.UTC, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,8 +362,10 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	s.setWrapping(true)
 	var n int64
-	err = s.conn.QueryRowContext(ctx, `SELECT bounded_rows('0123456789abcdef0123456789abcdef', 't1')`).Scan(&n)
+	err = s.query(ctx, `SELECT bounded_rows('0123456789abcdef0123456789abcdef', 't1')`, func(scan func(...any) error) error { return scan(&n) })
+	s.setWrapping(false)
 	if err == nil || !strings.Contains(err.Error(), "names no open dashboard session") {
 		t.Errorf("bounded_rows under a key no session holds = %d, %v", n, err)
 	}
@@ -433,7 +444,7 @@ func TestASessionThatCannotConnectLeavesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := openSession(ctx, time.UTC); err == nil || !strings.Contains(err.Error(), "open the dashboard's database") {
+		if _, err := open(ctx, time.UTC, nil); err == nil || !strings.Contains(err.Error(), "open the dashboard's database") {
 			t.Fatalf("a session opened under a canceled context = %v; want its connection's failure", err)
 		}
 		sessionSinks.mu.Lock()
@@ -458,29 +469,18 @@ func TestASessionThatCannotConnectLeavesNothing(t *testing.T) {
 	})
 }
 
-// emptyFor runs f on an empty session whose layout readLayout read, its
-// relations made by schema.
+// emptyFor runs f on an empty session of schema's relations (openEmpty).
 func emptyFor(t *testing.T, schema string, f func(*session) error) error {
 	t.Helper()
-	ctx := context.Background()
-	s, err := openSession(ctx, time.UTC)
+	s, err := openEmpty(context.Background(), schema)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer func() {
 		if err := s.close(); err != nil {
 			t.Error(err)
 		}
 	}()
-	if _, err := s.conn.ExecContext(ctx, schema); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.readLayout(ctx); err != nil {
-		return err
-	}
-	if err := s.gate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	return f(s)
 }
 
@@ -543,5 +543,38 @@ func TestTheLayoutReadsAKeyNotDeclaredFirst(t *testing.T) {
 	if err := emptyFor(t, tickets("priority, id"), func(*session) error { return nil }); err == nil ||
 		!strings.Contains(err.Error(), "column tickets.priority is part of its relation's key") {
 		t.Errorf("a layout whose key holds priority: %v; want its refusal", err)
+	}
+}
+
+// The connection is sandbox.go's: no other file of the package imports
+// database/sql or reaches a session's conn or db, so every statement
+// outside it goes through session.query on a session open sealed, and
+// the fill is the one holder of the connection before the gate.
+func TestMirrorConnBoundary(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if name == "sandbox.go" || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			if imp.Path.Value == `"database/sql"` {
+				t.Errorf("%s imports database/sql; only sandbox.go holds the connection", fset.Position(imp.Pos()))
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "conn" || sel.Sel.Name == "db") {
+				t.Errorf("%s reaches .%s; use session.query", fset.Position(sel.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
 	}
 }

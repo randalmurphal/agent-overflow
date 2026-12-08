@@ -96,8 +96,9 @@ var exportTables = func() map[string]bool {
 	return m
 }()
 
-// session is one evaluation's connection: opened, filled, gated, run and
-// closed by one goroutine.
+// session is one evaluation's connection: opened, filled and gated by
+// open, then run and closed by one goroutine. Its connection stays in
+// this file; the rest of the package reads it through query.
 type session struct {
 	db   *sql.DB
 	conn *sql.Conn
@@ -134,9 +135,11 @@ type connector struct{ d *sqlite.Driver }
 func (c connector) Connect(context.Context) (driver.Conn, error) { return c.d.Open(snapshotDSN) }
 func (c connector) Driver() driver.Driver                        { return c.d }
 
-// openSession opens a private in-memory database on loc's driver, its
-// sink registered under the session's key until it closes.
-func openSession(ctx context.Context, loc *time.Location) (*session, error) {
+// open opens a private in-memory database on loc's driver, its sink
+// registered under the session's key until it closes, runs setup on it
+// (none when nil) and seals it (gate): no caller holds a session the gate
+// has not sealed. A failure closes it.
+func open(ctx context.Context, loc *time.Location, setup func(*session) error) (*session, error) {
 	d, err := driverFor(loc)
 	if err != nil {
 		return nil, err
@@ -147,14 +150,59 @@ func openSession(ctx context.Context, loc *time.Location) (*session, error) {
 	}
 	s.db = sql.OpenDB(connector{d})
 	s.db.SetMaxOpenConns(1)
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
+	if s.conn, err = s.db.Conn(ctx); err != nil {
 		closeSink(s.key)
 		closeErr := s.db.Close()
 		return nil, errors.Join(fmt.Errorf("open the dashboard's database: %w", err), closeErr)
 	}
-	s.conn = conn
+	if setup != nil {
+		err = setup(s)
+	}
+	if err == nil {
+		if err = s.gate(ctx); err != nil {
+			err = refuse("dashboard_unsealed", "the dashboard was not counted, because its copy of the board could not be sealed", err)
+		}
+	}
+	if err != nil {
+		if closeErr := s.close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+		return nil, err
+	}
 	return s, nil
+}
+
+// openEmpty is a session of schema's empty relations whose layout
+// readLayout read, on which a prepare reads what its statement reads
+// (plan.go).
+func openEmpty(ctx context.Context, schema string) (*session, error) {
+	return open(ctx, time.UTC, func(s *session) error {
+		if _, err := s.conn.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("create the export's relations: %w", err)
+		}
+		return s.readLayout(ctx)
+	})
+}
+
+// openFilled is a session on loc's driver that fill filled with the
+// board's export of relations, with the viewer's logged time up to
+// loggedThrough, and its export. The fill is the one holder of the
+// connection outside this file, and holds it before the gate.
+func openFilled(ctx context.Context, loc *time.Location, fill Fill, relations []string, loggedThrough string) (*session, store.MirrorExport, error) {
+	var export store.MirrorExport
+	s, err := open(ctx, loc, func(s *session) error {
+		var ok bool
+		var err error
+		export, ok, err = fill(ctx, s.conn, relations, loggedThrough)
+		switch {
+		case err != nil:
+			return fmt.Errorf("copy the board for its dashboard: %w", err)
+		case !ok:
+			return refuse("dashboard_board_gone", "this board is no longer on this computer's list of boards; pick another board", nil)
+		}
+		return nil
+	})
+	return s, export, err
 }
 
 // close closes the connection and its database: nothing of the
@@ -218,22 +266,30 @@ func (s *session) gate(ctx context.Context) error {
 
 // databases is the names the connection lists, in order.
 func (s *session) databases(ctx context.Context) ([]string, error) {
-	rows, err := s.conn.QueryContext(ctx, `SELECT name FROM pragma_database_list ORDER BY seq`)
-	if err != nil {
-		return nil, err
-	}
 	var names []string
-	for rows.Next() {
+	err := s.query(ctx, `SELECT name FROM pragma_database_list ORDER BY seq`, func(scan func(...any) error) error {
 		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, errors.Join(err, rows.Close())
+		if err := scan(&name); err != nil {
+			return err
 		}
 		names = append(names, name)
+		return nil
+	})
+	return names, err
+}
+
+// query runs q with args on s's connection and calls row for each row.
+func (s *session) query(ctx context.Context, q string, row func(scan func(...any) error) error, args ...any) error {
+	rows, err := s.conn.QueryContext(ctx, q, args...)
+	if err != nil {
+		return err
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
+	for rows.Next() {
+		if err := row(rows.Scan); err != nil {
+			return errors.Join(err, rows.Close())
+		}
 	}
-	return names, nil
+	return errors.Join(rows.Err(), rows.Close())
 }
 
 // authorize allows a SELECT, reads of the export's tables in main and the
