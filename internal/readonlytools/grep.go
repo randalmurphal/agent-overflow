@@ -2,14 +2,17 @@ package readonlytools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -67,14 +70,28 @@ func runGrep(ctx context.Context, env toolEnv, root Root, raw json.RawMessage) (
 	if err != nil {
 		return "", err
 	}
+	r, err := os.OpenRoot(root.path)
+	if err != nil {
+		return "", errorsx.Public(codeFailed, "The workspace cannot be read.", err)
+	}
+	defer func() { _ = r.Close() }()
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 	out := &lineSink{maxLines: limit(args.MaxResults, grepDefault, grepMax), maxBytes: grepOutMax}
 	if env.rg != "" {
-		err = grepRG(ctx, env.rg, root, rel, args, match, contextLines, out)
+		err = grepRG(ctx, env.rg, root, r, rel, args, match, contextLines, out)
 	} else {
-		err = grepGo(ctx, root, rel, args, match, contextLines, out)
+		err = grepGo(ctx, root, r, rel, args, match, contextLines, out)
 	}
-	if err != nil {
+	switch ctxErr := ctx.Err(); {
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		out.full = true
+	case ctxErr != nil:
+		return "", ctxErr
+	case err != nil:
 		return "", err
+	default:
+		out.finish()
 	}
 	unit, units := "match", "matches"
 	switch {
@@ -86,16 +103,43 @@ func runGrep(ctx context.Context, env toolEnv, root Root, raw json.RawMessage) (
 	return reply(plural(out.lines, unit, units), out.full, out.buf.String()), nil
 }
 
+// eachFile calls fn with every file the search reads, until fn returns
+// false: rel itself when it names a file, so a file named outright is read
+// even when .gitignore lists it, otherwise every file listFiles names
+// under rel. Either way only files the glob matches.
+func eachFile(ctx context.Context, root Root, r *os.Root, rel RelPath, match func(string) bool, fn func(string) bool) error {
+	if info, err := r.Lstat(rel.slash); err == nil && !info.IsDir() {
+		if match(rel.slash) {
+			fn(rel.slash)
+		}
+		return nil
+	}
+	return listFiles(ctx, root, rel, func(name string) bool { return !match(name) || fn(name) })
+}
+
+// rgArgMax bounds the file names one rg run is given.
+const rgArgMax = 128 << 10
+
 // grepRG runs ripgrep with its config file ignored, symlinks not followed,
-// and the pattern and path each passed as one attached or positional value
-// that rg cannot read as a flag. The glob is not rg's: a --glob overrides
-// .gitignore and ignores a file named outright, so rg names each file with
-// a NUL after it and rgFilter applies the same glob the Go search does.
-func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArgs, match func(string) bool, contextLines int, out *lineSink) error {
+// and the pattern and paths each passed as one attached or positional
+// value that rg cannot read as a flag. Searching a directory with no glob,
+// rg walks it. rg's --glob would override .gitignore and is ignored for a
+// file named outright, so otherwise rg is given the files eachFile names,
+// in runs whose names total about rgArgMax bytes. rg reads a file named
+// outright however large or binary it is, and follows a symlink, so each
+// name is first checked as the Go search checks it.
+func grepRG(ctx context.Context, rg string, root Root, r *os.Root, rel RelPath, args grepArgs, match func(string) bool, contextLines int, out *lineSink) error {
 	argv := []string{
-		"--no-config", "--color=never", "--no-heading", "--with-filename", "--null", "--line-number", "--hidden",
-		"--glob=!.git", "--path-separator=/", "--sort=path", "--max-filesize=1M",
+		"--no-config", "--color=never", "--no-heading", "--with-filename", "--line-number", "--hidden", "--crlf",
+		"--glob=!.git", "--path-separator=/", "--max-filesize=1M",
 		"--max-columns=" + strconv.Itoa(maxColumns), "--max-columns-preview",
+	}
+	if !root.isRepo() {
+		// The walk listFiles falls back to skips these; git's listing
+		// does not, so a repository's tracked build/ stays searchable.
+		for _, dir := range slices.Sorted(maps.Keys(workspacefiles.IgnoredDirs)) {
+			argv = append(argv, "--glob=!"+dir+"/")
+		}
 	}
 	if args.IgnoreCase {
 		argv = append(argv, "--ignore-case")
@@ -103,46 +147,96 @@ func grepRG(ctx context.Context, rg string, root Root, rel RelPath, args grepArg
 	if args.FixedStrings {
 		argv = append(argv, "--fixed-strings")
 	}
+	var sink io.Writer = out
 	if args.FilesOnly {
-		argv = append(argv, "--files-with-matches")
+		// With --crlf rg ends each name with \r\n; with --null, a NUL.
+		argv = append(argv, "--files-with-matches", "--null")
+		sink = nulNames{out}
 	}
 	if contextLines > 0 {
 		argv = append(argv, "--context="+strconv.Itoa(contextLines))
 	}
-	argv = append(argv, "--regexp="+args.Pattern)
-	if !rel.isRoot() {
-		argv = append(argv, "--", rel.slash)
+	argv = append(argv, "--regexp="+args.Pattern, "--")
+	if info, err := r.Lstat(rel.slash); args.Glob == "" && err == nil && info.IsDir() {
+		if !rel.isRoot() {
+			argv = append(argv, rel.slash)
+		}
+		_, err := runRG(ctx, rg, root, argv, sink, out)
+		return err
 	}
-	res := runChild(ctx, root, &rgFilter{out: out, match: match, filesOnly: args.FilesOnly}, func(ctx context.Context) *exec.Cmd {
+	var names []string
+	size := 0
+	var runErr error
+	flush := func() bool {
+		if len(names) == 0 {
+			return true
+		}
+		// rg prints `--` between files when it shows context; between
+		// runs the separator is this one's.
+		w := sink
+		if contextLines > 0 && out.lines > 0 {
+			w = &separated{w: out}
+		}
+		more, err := runRG(ctx, rg, root, slices.Concat(argv, names), w, out)
+		names, size, runErr = names[:0], 0, err
+		return more && err == nil
+	}
+	err := eachFile(ctx, root, r, rel, match, func(name string) bool {
+		if _, ok := readSearchable(r, name, binarySniff); !ok {
+			return true
+		}
+		names = append(names, name)
+		if size += len(name) + 1; size < rgArgMax {
+			return true
+		}
+		return flush()
+	})
+	if err == nil && runErr == nil {
+		flush()
+	}
+	return cmp.Or(runErr, err)
+}
+
+// runRG runs rg once, writing to w, which writes to out, and reports
+// whether another run may add to out.
+func runRG(ctx context.Context, rg string, root Root, argv []string, w io.Writer, out *lineSink) (bool, error) {
+	before := out.lines
+	res := runChild(ctx, root, w, func(ctx context.Context) *exec.Cmd {
 		return exec.CommandContext(ctx, rg, argv...)
 	})
 	switch {
 	case res.stopped:
-		return nil
+		return false, nil
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return false, ctx.Err()
 	case res.timedOut:
 		out.full = true
-		return nil
+		return false, nil
 	}
-	out.finish()
 	// rg exits 1 for no match and 2 for an error, which includes an
 	// unreadable file among matches and a search with no file to read; only
 	// another error with no output fails.
-	if res.err == nil || res.exitCode == 1 || res.exitCode == 2 && (out.lines > 0 || strings.Contains(res.stderr, "No files were searched")) {
-		return nil
+	if res.err == nil || res.exitCode == 1 || res.exitCode == 2 && (out.lines > before || strings.Contains(res.stderr, "No files were searched")) {
+		return true, nil
 	}
 	msg := "The search failed"
 	if res.stderr != "" {
 		msg += ": " + res.stderr
 	}
-	return errorsx.Public(codeInvalid, msg, res.err)
+	return false, errorsx.Public(codeInvalid, msg, res.err)
 }
 
-// grepGo is the search when rg is not installed: the files listFiles
+// nulNames writes rg's NUL-terminated file names one per line.
+type nulNames struct{ w io.Writer }
+
+func (n nulNames) Write(p []byte) (int, error) {
+	return n.w.Write(bytes.ReplaceAll(p, []byte{0}, []byte{'\n'}))
+}
+
+// grepGo is the search when rg is not installed: the files eachFile
 // names, opened through an os.Root so no symlink leads outside, matched
 // with Go's regexp, printed as rg prints them.
-func grepGo(ctx context.Context, root Root, rel RelPath, args grepArgs, match func(string) bool, contextLines int, out *lineSink) error {
+func grepGo(ctx context.Context, root Root, r *os.Root, rel RelPath, args grepArgs, match func(string) bool, contextLines int, out *lineSink) error {
 	pattern := args.Pattern
 	if args.FixedStrings {
 		pattern = regexp.QuoteMeta(pattern)
@@ -154,22 +248,12 @@ func grepGo(ctx context.Context, root Root, rel RelPath, args grepArgs, match fu
 	if err != nil {
 		return errorsx.Public(codeInvalid, "The pattern is not a valid regular expression: "+err.Error(), err)
 	}
-	r, err := os.OpenRoot(root.path)
-	if err != nil {
-		return errorsx.Public(codeFailed, "The workspace cannot be read.", err)
-	}
-	defer func() { _ = r.Close() }()
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
 	first := true
-	err = listFiles(ctx, root, rel, func(name string) bool {
+	return eachFile(ctx, root, r, rel, match, func(name string) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		if !match(name) {
-			return true
-		}
-		data, ok := readSearchable(r, name)
+		data, ok := readSearchable(r, name, grepFileMax)
 		if !ok {
 			return true
 		}
@@ -181,23 +265,12 @@ func grepGo(ctx context.Context, root Root, rel RelPath, args grepArgs, match fu
 		first = first && !found
 		return werr == nil
 	})
-	switch ctxErr := ctx.Err(); {
-	case errors.Is(ctxErr, context.DeadlineExceeded):
-		out.full = true
-		return nil
-	case ctxErr != nil:
-		return ctxErr
-	case err != nil:
-		return err
-	}
-	out.finish()
-	return nil
 }
 
-// readSearchable reads a regular, text file of at most grepFileMax bytes;
-// symlinks, special files, larger and binary files are skipped as rg skips
-// them. Every check runs on the open descriptor.
-func readSearchable(r *os.Root, name string) ([]byte, bool) {
+// readSearchable reads the first n bytes of a regular, text file of at
+// most grepFileMax bytes; symlinks, special files, larger and binary files
+// are skipped as rg skips them. Every check runs on the open descriptor.
+func readSearchable(r *os.Root, name string, n int64) ([]byte, bool) {
 	if info, err := r.Lstat(name); err != nil || !info.Mode().IsRegular() {
 		return nil, false
 	}
@@ -207,84 +280,19 @@ func readSearchable(r *os.Root, name string) ([]byte, bool) {
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > grepFileMax {
 		return nil, false
 	}
-	data, err := workspacefiles.ReadOpened(f, info, grepFileMax)
+	var data []byte
+	if n < grepFileMax {
+		data, err = io.ReadAll(io.LimitReader(f, n))
+	} else {
+		data, err = workspacefiles.ReadOpened(f, info, grepFileMax)
+	}
 	if err != nil || bytes.IndexByte(data[:min(len(data), binarySniff)], 0) >= 0 {
 		return nil, false
 	}
 	return data, true
-}
-
-// rgFilter reads rg's --null output, keeps the records of files the glob
-// matches, and writes them as the Go search prints them: `path:n:text`,
-// `path-n-text`, `--` between groups that both have kept lines, and a bare
-// path per file with --files-with-matches.
-type rgFilter struct {
-	out       *lineSink
-	match     func(string) bool
-	filesOnly bool
-	partial   []byte
-	wrote     bool
-	separator bool
-}
-
-func (f *rgFilter) Write(p []byte) (int, error) {
-	end := byte('\n')
-	if f.filesOnly {
-		end = 0
-	}
-	for i, b := range p {
-		if b != end {
-			f.partial = append(f.partial, b)
-			if len(f.partial) > grepOutMax {
-				f.out.full = true
-				return i, errStop
-			}
-			continue
-		}
-		if err := f.record(f.partial); err != nil {
-			return i, err
-		}
-		f.partial = f.partial[:0]
-	}
-	return len(p), nil
-}
-
-func (f *rgFilter) record(rec []byte) error {
-	if f.filesOnly {
-		if !f.match(string(rec)) {
-			return nil
-		}
-		_, err := f.out.Write(append(rec, '\n'))
-		return err
-	}
-	if string(rec) == "--" {
-		f.separator = true
-		return nil
-	}
-	name, rest, ok := bytes.Cut(rec, []byte{0})
-	if !ok || !f.match(string(name)) {
-		return nil
-	}
-	// rest is `n:text` or `n-text`; the mark after the number repeats
-	// after the path.
-	digits := bytes.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' })
-	if digits <= 0 {
-		return nil
-	}
-	mark := rest[digits]
-	if f.separator && f.wrote {
-		if _, err := f.out.Write([]byte("--\n")); err != nil {
-			return err
-		}
-	}
-	f.separator, f.wrote = false, true
-	line := make([]byte, 0, len(name)+len(rest)+2)
-	line = append(append(append(append(line, name...), mark), rest...), '\n')
-	_, err := f.out.Write(line)
-	return err
 }
 
 // grepFile writes one file's matches: `path:n:text` for a match and
@@ -321,7 +329,8 @@ func grepFile(w io.Writer, name string, data []byte, re *regexp.Regexp, contextL
 			if matched[j] {
 				sep = ":"
 			}
-			text := strings.TrimSuffix(lines[j], "\r")
+			// The line keeps a CRLF ending's \r, as rg --crlf prints it.
+			text := lines[j]
 			if len(text) > maxColumns {
 				text = text[:maxColumns] + omittedTail
 			}

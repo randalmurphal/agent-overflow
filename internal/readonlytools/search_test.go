@@ -11,7 +11,7 @@ import (
 )
 
 // grep answers the same in both modes: rg when installed, the Go search
-// otherwise. rg sorts by path; the Go search keeps git's listing order, so
+// otherwise. rg prints files in the order its threads finish them, so
 // lines are compared as sets, and a truncated reply by its summary and size.
 func TestGrepModesAgree(t *testing.T) {
 	t.Parallel()
@@ -35,6 +35,12 @@ func TestGrepModesAgree(t *testing.T) {
 		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go", "glob": "*.go", "files_only": true}, "1 file\ninternal/util/util.go"},
 		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go", "glob": "*.md"}, "0 matches"},
 		{map[string]any{"pattern": "Hello", "path": "internal/util/util.go", "glob": "!*.go"}, "0 matches"},
+		// A file named outright is searched even when .gitignore lists it,
+		// and skipped when it is binary, as a walk skips it.
+		{map[string]any{"pattern": "hello", "path": "ignored.txt"}, "1 match\nignored.txt:1:hello from an ignored file"},
+		{map[string]any{"pattern": "hello", "path": "ignored.txt", "glob": "*.md"}, "0 matches"},
+		{map[string]any{"pattern": "hello", "path": "bin.dat"}, "0 matches"},
+		{map[string]any{"pattern": "hello", "glob": "*.dat"}, "0 matches"},
 		// Brace alternatives mean the same in both modes.
 		{map[string]any{"pattern": "hello", "ignore_case": true, "glob": "*.{md,txt}"}, "2 matches\ndocs/guide.md:3:Say hello.\nnotes/untracked.txt:1:hello untracked"},
 		{map[string]any{"pattern": "hello", "ignore_case": true, "context": 1, "glob": "*.{md,txt}"}, "4 lines\ndocs/guide.md-2-\ndocs/guide.md:3:Say hello.\n--\nnotes/untracked.txt:1:hello untracked"},
@@ -66,8 +72,10 @@ func TestGrepStaysInsideTheWorkspace(t *testing.T) {
 	}
 	root := openRoot(t, dir)
 	for mode, env := range envs(t) {
-		if got := mustCall(t, env, root, "grep", map[string]any{"pattern": "topsecret"}); got != "0 matches" {
-			t.Errorf("%s: followed a symlink out: %q", mode, got)
+		for _, args := range []map[string]any{{"pattern": "topsecret"}, {"pattern": "topsecret", "glob": "*"}} {
+			if got := mustCall(t, env, root, "grep", args); got != "0 matches" {
+				t.Errorf("%s grep %v: followed a symlink out: %q", mode, args, got)
+			}
 		}
 		for _, path := range []string{"leak.txt", "leakdir", "..", outside} {
 			if _, err := callTool(t, env, root, "grep", map[string]any{"pattern": "topsecret", "path": path}); err == nil {
@@ -131,8 +139,7 @@ func TestGrepBoundsOutputBytes(t *testing.T) {
 
 func TestFindFilesInARepository(t *testing.T) {
 	t.Parallel()
-	dir, root := newRepo(t)
-	writeFile(t, dir, "node_modules/pkg/index.go", "package pkg")
+	_, root := newRepo(t)
 	for args, want := range map[string]string{
 		`{}`:                                       "5 files\n.gitignore\ndocs/guide.md\ninternal/util/util.go\nmain.go\nnotes/untracked.txt",
 		`{"pattern":"*.go"}`:                       "2 files\ninternal/util/util.go\nmain.go",
@@ -153,6 +160,92 @@ func TestFindFilesInARepository(t *testing.T) {
 	for _, args := range []string{`{"path":".."}`, `{"pattern":"[x"}`, `{"path":"missing"}`, `{"pattern":"*.{go"}`, `{"pattern":"*}.go"}`, `{"pattern":"{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"}`} {
 		if _, err := callTool(t, toolEnv{}, root, "find_files", rawJSON(args)); err == nil {
 			t.Errorf("find_files %s succeeded", args)
+		}
+	}
+}
+
+// In a repository .gitignore alone decides what is searched: a tracked
+// build/ directory is listed and searched in both modes.
+func TestTrackedBuildOutputIsSearched(t *testing.T) {
+	t.Parallel()
+	dir, root := newRepo(t)
+	writeFile(t, dir, "build/gen.go", "// generated\n")
+	git(t, dir, "add", "build/gen.go")
+	if got := mustCall(t, toolEnv{}, root, "find_files", map[string]any{"pattern": "build/**"}); got != "1 file\nbuild/gen.go" {
+		t.Errorf("find_files: %q", got)
+	}
+	for mode, env := range envs(t) {
+		for _, args := range []map[string]any{
+			{"pattern": "generated"},
+			{"pattern": "generated", "glob": "*.go"},
+		} {
+			if got, want := mustCall(t, env, root, "grep", args), "1 match\nbuild/gen.go:1:// generated"; got != want {
+				t.Errorf("%s grep %v: %q, want %q", mode, args, got, want)
+			}
+		}
+	}
+}
+
+// Outside a repository both modes skip the ignored directory names, with
+// or without a glob.
+func TestGrepOutsideARepositorySkipsIgnoredDirs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "needle\n")
+	writeFile(t, dir, "node_modules/c.txt", "needle\n")
+	writeFile(t, dir, "sub/dist/d.txt", "needle\n")
+	root := openRoot(t, dir)
+	for mode, env := range envs(t) {
+		for _, args := range []map[string]any{{"pattern": "needle"}, {"pattern": "needle", "glob": "*.txt"}} {
+			if got, want := mustCall(t, env, root, "grep", args), "1 match\na.txt:1:needle"; got != want {
+				t.Errorf("%s grep %v: %q, want %q", mode, args, got, want)
+			}
+		}
+	}
+}
+
+// A line ending in CRLF matches `$` in both modes and is printed as it is
+// in the file.
+func TestGrepModesAgreeOnCRLF(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "c.txt", "say hello\r\nbye\r\n")
+	root := openRoot(t, dir)
+	for mode, env := range envs(t) {
+		for _, tc := range []struct {
+			args map[string]any
+			want string
+		}{
+			{map[string]any{"pattern": "hello$"}, "1 match\nc.txt:1:say hello\r"},
+			{map[string]any{"pattern": "hello$", "context": 1, "glob": "*.txt"}, "2 lines\nc.txt:1:say hello\r\nc.txt-2-bye\r"},
+		} {
+			if got := mustCall(t, env, root, "grep", tc.args); got != tc.want {
+				t.Errorf("%s grep %v: %q, want %q", mode, tc.args, got, tc.want)
+			}
+		}
+	}
+}
+
+// A file over grepFileMax is skipped in both modes, also when it is named
+// outright or matched by a glob.
+func TestGrepSkipsLargeFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "big.txt", strings.Repeat("a", grepFileMax)+"\nneedle\n")
+	writeFile(t, dir, "small.txt", "needle\n")
+	root := openRoot(t, dir)
+	for mode, env := range envs(t) {
+		for _, tc := range []struct {
+			args map[string]any
+			want string
+		}{
+			{map[string]any{"pattern": "needle"}, "1 match\nsmall.txt:1:needle"},
+			{map[string]any{"pattern": "needle", "glob": "*.txt"}, "1 match\nsmall.txt:1:needle"},
+			{map[string]any{"pattern": "needle", "path": "big.txt"}, "0 matches"},
+		} {
+			if got := mustCall(t, env, root, "grep", tc.args); got != tc.want {
+				t.Errorf("%s grep %v: %q, want %q", mode, tc.args, got, tc.want)
+			}
 		}
 	}
 }

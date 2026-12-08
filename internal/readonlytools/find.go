@@ -170,16 +170,13 @@ func matchSegments(pattern, segs []string) bool {
 
 // listFiles calls fn with every file under rel as a workspace-relative
 // slash path until fn returns false. In a repository git lists them, so
-// .gitignore applies; elsewhere, or when git cannot list them, a walk
-// through an os.Root that never follows symlinks does. Both skip
-// workspacefiles.IgnoredDirs.
+// .gitignore alone decides and a tracked build/ is listed; elsewhere, or
+// when git cannot list them, a walk through an os.Root that never follows
+// symlinks does, skipping workspacefiles.IgnoredDirs.
 func listFiles(ctx context.Context, root Root, rel RelPath, fn func(string) bool) error {
 	if root.isRepo() {
 		emitted := false
 		res := runChild(ctx, root, &nulSink{fn: func(name string) bool {
-			if ignoredPath(name) {
-				return true
-			}
 			emitted = true
 			return fn(name)
 		}}, func(ctx context.Context) *exec.Cmd {
@@ -204,15 +201,6 @@ func pathArgs(rel RelPath) []string {
 		return nil
 	}
 	return []string{"--", rel.slash}
-}
-
-func ignoredPath(name string) bool {
-	for seg := range strings.SplitSeq(path.Dir(name), "/") {
-		if _, skip := workspacefiles.IgnoredDirs[seg]; skip {
-			return true
-		}
-	}
-	return false
 }
 
 func walkFiles(ctx context.Context, root Root, rel RelPath, fn func(string) bool) error {
