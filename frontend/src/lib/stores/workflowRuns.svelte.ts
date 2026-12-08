@@ -37,7 +37,7 @@ import {
 } from './bindings';
 import { addErrorToast } from './toast.svelte';
 import { userFacingError } from '../utils/userFacingError';
-import { patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } from './workflowData';
+import { isWorkflowParked, patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } from './workflowData';
 import { readComputerRows, retainUnavailableComputerRows } from './computerRows';
 import { attachedBackends, backendById, onBackendDetached, onBackendsChanged, requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
@@ -159,6 +159,27 @@ export function recordWorkflowReceipt(receipt: WorkflowResolvedReceipt): void {
   receipts.current = new Map(receipts.current).set(receipt.itemId, receipt);
 }
 
+/** Drops session receipts whose run has since parked at a newer stop (for
+ * example, attempt 2 of a same-phase human reject loop). */
+function pruneStaleReceipts(items: readonly WorkItem[]): void {
+  if (receipts.current.size === 0) return;
+  let next: Map<string, WorkflowResolvedReceipt> | null = null;
+  for (const item of items) {
+    const receipt = receipts.current.get(item.id);
+    if (!receipt?.resolvedStop || !isWorkflowParked(item)) continue;
+    const stop = receipt.resolvedStop;
+    const sameStop =
+      item.state === stop.state
+      && (item.reason ?? '') === stop.reason
+      && (item.currentPhaseId ?? '') === stop.phaseId
+      && (item.endedAt ?? 0) === stop.endedAt;
+    if (sameStop) continue;
+    next ??= new Map(receipts.current);
+    next.delete(item.id);
+  }
+  if (next) receipts.current = next;
+}
+
 export function clearWorkflowReceipts(): void {
   if (receipts.current.size === 0) return;
   receipts.current = new Map();
@@ -209,7 +230,9 @@ async function readRuns(all: boolean): Promise<void> {
         if (item.triageThreadId) noteThread(item.triageThreadId, backend);
       }, (result) => {
         if (revision === listRevision.current) {
-          runs.current = retainUnavailableComputerRows(runs.current, result, (item) => workflowItemBackend(item.id));
+          const nextRuns = retainUnavailableComputerRows(runs.current, result, (item) => workflowItemBackend(item.id));
+          runs.current = nextRuns;
+          pruneStaleReceipts(nextRuns);
         } else if (overlayLoaded.current || attentionRequested.current) {
           // A post-deadline share superseded by a project deletion still proves
           // that computer is now reachable: reconcile once so surviving runs on
@@ -455,6 +478,20 @@ export function applyWorkflowItemState(event: WorkflowItemStateEvent): void {
   if (event.to !== 'running') {
     const next = new Map(livePhases.current);
     if (next.delete(event.itemId)) livePhases.current = next;
+    // A run returning to a parked state (needs-human, failed, or done awaiting
+    // disposition) after a prior session action needs fresh controls and sweep
+    // inclusion rather than inheriting the earlier stop's receipt.
+    if (receipts.current.has(event.itemId)) {
+      const patched = runs.current.find((item) => item.id === event.itemId);
+      const reparked = patched
+        ? isWorkflowParked(patched)
+        : event.to === 'needs-human' || event.to === 'failed' || event.to === 'done';
+      if (reparked) {
+        const nextReceipts = new Map(receipts.current);
+        nextReceipts.delete(event.itemId);
+        receipts.current = nextReceipts;
+      }
+    }
   }
 }
 

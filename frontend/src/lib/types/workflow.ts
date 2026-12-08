@@ -95,6 +95,15 @@ export interface WorkflowResolvedReceipt {
   kind: 'approved' | 'answered' | 'handed-off' | 'restarted' | 'merged' | 'pr' | 'discarded';
   message: string;
   costUsd: number;
+  /** Snapshot of the parked stop this receipt resolved, so a later re-park on
+   * the same run (such as a same-phase human reject revision) drops the old
+   * receipt instead of hiding the new gate. */
+  resolvedStop?: {
+    state: string;
+    reason: string;
+    phaseId: string;
+    endedAt: number;
+  };
 }
 
 export type {
