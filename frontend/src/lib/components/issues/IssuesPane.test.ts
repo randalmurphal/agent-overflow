@@ -677,6 +677,12 @@ describe('the Issues pane', () => {
 });
 
 describe('changing a card on the board', () => {
+  // A card's field editor loads on the first edit; load it before the
+  // first test waits on it.
+  beforeAll(async () => {
+    await import('./CardFieldEditor.svelte');
+  });
+
   it('sets the points typed at the card\'s estimate, through the ticket\'s write', async () => {
     install();
     const estimate = setBindingMock('SetTrackerEstimate', async (): Promise<WriteView> => ({ parts: [{ step: 'estimate', state: 'applied' }] }) as WriteView);
