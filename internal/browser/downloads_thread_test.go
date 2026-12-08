@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A finished download is in the thread's state with its source page, size
@@ -92,13 +93,12 @@ func TestDownloadProgressCoalescesIntoOneStatePush(t *testing.T) {
 	if n := countKind(log.take(), "state"); n != 0 {
 		t.Fatalf("progress pushed %d states before the interval, want 0", n)
 	}
-	deadline := time.Now().Add(5 * time.Second)
 	var pushed []CompanionEvent
-	for time.Now().Before(deadline) && countKind(pushed, "state") == 0 {
-		time.Sleep(10 * time.Millisecond)
+	waitfor.Until(t, "a progress state push", func() bool {
 		pushed = append(pushed, log.take()...)
-	}
-	time.Sleep(150 * time.Millisecond)
+		return countKind(pushed, "state") > 0
+	})
+	<-time.After(150 * time.Millisecond)
 	pushed = append(pushed, log.take()...)
 	if n := countKind(pushed, "state"); n != 1 {
 		t.Fatalf("200 progress reports pushed %d states, want 1", n)

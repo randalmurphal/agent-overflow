@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -105,17 +106,12 @@ var (
 // awaitRetired waits until the engine has no record of page.
 func awaitRetired(t *testing.T, engine *hostedEngine, page string) {
 	t.Helper()
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+	waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("engine to retire page %s", page), func() bool {
 		engine.pages.mu.Lock()
+		defer engine.pages.mu.Unlock()
 		_, kept := engine.pages.records[ids.PageHandle(page)]
-		engine.pages.mu.Unlock()
-		if !kept {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the engine never retired page %s", page)
-		}
-	}
+		return !kept
+	})
 }
 
 // awaitCreated answers the engine page id of the next page created.
@@ -278,12 +274,9 @@ var receiptStates = []receiptState{
 			inWindow := make(chan struct{})
 			l.manager.popupListing = func() {
 				close(inWindow)
-				for deadline := time.Now().Add(hostedTestDeadline); listed(l.manager, ids.PageHandle(popup)); time.Sleep(time.Millisecond) {
-					if time.Now().After(deadline) {
-						t.Error("the action never took the popup's tab out during its listing")
-						return
-					}
-				}
+				waitfor.Within(t, hostedTestDeadline, "the action to take the popup's tab out during its listing", func() bool {
+					return !listed(l.manager, ids.PageHandle(popup))
+				})
 			}
 			release()
 			awaitClosed(t, inWindow, "the popup's listing")
@@ -314,16 +307,11 @@ var receiptStates = []receiptState{
 		return &receiptPage{page: popup, cause: pageClosedReason, list: func(t *testing.T) string {
 			l.report(popup, webview2host.ReportClosed, "")
 			release()
-			deadline := time.Now().Add(hostedTestDeadline)
-			for {
-				if d, _ := l.manager.admissions.Disposition(ids.PageHandle(popup)); d != popupadmit.Pending {
-					return opener
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the popup's adoption never ended")
-				}
-				time.Sleep(time.Millisecond)
-			}
+			waitfor.Within(t, hostedTestDeadline, "the popup's adoption to end", func() bool {
+				d, _ := l.manager.admissions.Disposition(ids.PageHandle(popup))
+				return d != popupadmit.Pending
+			})
+			return opener
 		}}
 	}},
 }
@@ -434,36 +422,31 @@ func (a *announcements) sink(event CompanionEvent) {
 
 func (a *announcements) await(t *testing.T, name string) []ThreadDownload {
 	t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	var got []ThreadDownload
+	waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("announcement of %s", name), func() bool {
 		a.mu.Lock()
-		got := append([]ThreadDownload(nil), a.seen[name]...)
+		got = append([]ThreadDownload(nil), a.seen[name]...)
 		a.mu.Unlock()
-		if len(got) > 0 || time.Now().After(deadline) {
-			return got
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return len(got) > 0
+	})
+	return got
 }
 
 // holderRow waits until holder's log lists download id settled, and
 // answers it.
 func holderRow(t *testing.T, holder *managedPage, id string) DownloadInfo {
 	t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
-		var listed []DownloadInfo
+	var result DownloadInfo
+	waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("download %s to settle in holder's log", id), func() bool {
 		for _, row := range holder.downloads.list() {
-			listed = append(listed, row)
 			if row.ID == id && row.State != downloadStateRunning {
-				return row
+				result = row
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the holder's log lists %+v, not download %s settled", listed, id)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return false
+	})
+	return result
 }
 
 // tabPage answers the page of the thread's live tab with id tab.
@@ -567,7 +550,7 @@ func receiptRow(t *testing.T, state receiptState, kind receiptKind, action recei
 					// The close joins the page's queued end, which runs
 					// once the browser has stopped.
 					go func() {
-						awaitLifeClosed(l.manager)
+						awaitLifeClosed(t, l.manager)
 						settle()
 					}()
 				}
@@ -626,10 +609,9 @@ func receiptRow(t *testing.T, state receiptState, kind receiptKind, action recei
 
 // awaitLifeClosed waits, within hostedTestDeadline, until the Manager's
 // close has stopped the browser and begun waiting for the work it joins.
-func awaitLifeClosed(m *Manager) {
-	for deadline := time.Now().Add(hostedTestDeadline); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if m.lifeWork.Waiting() {
-			return
-		}
-	}
+func awaitLifeClosed(t *testing.T, m *Manager) {
+	t.Helper()
+	waitfor.Within(t, hostedTestDeadline, "lifeWork to be waiting", func() bool {
+		return m.lifeWork.Waiting()
+	})
 }

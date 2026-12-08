@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A download a popup started and finished before its adoption began is
@@ -103,7 +104,7 @@ func TestAPopupsDownloadEndsBeforeItsCloseInEveryOrder(t *testing.T) {
 						s(manager, engine)
 					}
 				})
-				time.Sleep(50 * time.Millisecond)
+				<-time.After(50 * time.Millisecond)
 			}
 			manager.adoptPopup(engine.popup(opener, "popup"))
 			wg.Wait()
@@ -236,12 +237,9 @@ func TestAPopupsTabTakenOutBeforeItsDownloadsSettleKeepsThem(t *testing.T) {
 						// The remover takes the tab out in one m.mu hold,
 						// which this polls for every millisecond; what of it
 						// waits for this listing finishes after.
-						for deadline := time.Now().Add(hostedTestDeadline); listed(manager, "popup"); time.Sleep(time.Millisecond) {
-							if time.Now().After(deadline) {
-								t.Error("the remover never took the popup's tab out")
-								return
-							}
-						}
+						waitfor.Within(t, hostedTestDeadline, "the remover to take the popup's tab out", func() bool {
+							return !listed(manager, "popup")
+						})
 					}
 					manager.adoptPopup(engine.popup(opener, "popup"))
 					wg.Wait()
@@ -250,20 +248,15 @@ func TestAPopupsTabTakenOutBeforeItsDownloadsSettleKeepsThem(t *testing.T) {
 					}
 					// The tab's teardown, which stops what its leave
 					// canceled, is done once no jar holds it closing.
-					for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+					waitfor.Within(t, hostedTestDeadline, "the popup's tab to finish closing", func() bool {
 						manager.mu.Lock()
 						closing := false
 						for _, scope := range manager.scopes {
 							closing = closing || scope.closing[tab.id] != nil
 						}
 						manager.mu.Unlock()
-						if !closing {
-							break
-						}
-						if time.Now().After(deadline) {
-							t.Fatal("the popup's tab never finished closing")
-						}
-					}
+						return !closing
+					})
 					var got []string
 					for _, d := range tab.downloads.list() {
 						got = append(got, fmt.Sprintf("%s %s %d %s", d.ID, d.State, d.Bytes, d.Error))
@@ -300,11 +293,9 @@ func TestAPopupsTabTakenOutBeforeItsDownloadsSettleKeepsThem(t *testing.T) {
 						// Every stop's cancel comes before its discard, and
 						// the last discard settles the reservation, so the
 						// cancels below are final.
-						for deadline := time.Now().Add(hostedTestDeadline); manager.artifactBytes.Used() != wantUsed; time.Sleep(time.Millisecond) {
-							if time.Now().After(deadline) {
-								t.Fatalf("%d artifact bytes are reserved, want %d", manager.artifactBytes.Used(), wantUsed)
-							}
-						}
+						waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("artifact bytes to reach %d", wantUsed), func() bool {
+							return manager.artifactBytes.Used() == wantUsed
+						})
 					}
 					if got := engine.cancels(); !slices.Equal(got, kind.cancels) {
 						t.Fatalf("the engine was asked to cancel %q, want %q", got, kind.cancels)
@@ -350,11 +341,9 @@ func TestAParkedDownloadIsBoundedBeforeItsFate(t *testing.T) {
 	// Its row's stop settles the reservation once its file is gone, after
 	// that stop's own cancel, which retries parking's in case it failed
 	// (stopOverCap): two cancels, and none after.
-	for deadline := time.Now().Add(hostedTestDeadline); manager.artifactBytes.Used() != before; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("after the fate %d artifact bytes are reserved, want %d", manager.artifactBytes.Used(), before)
-		}
-	}
+	waitfor.Within(t, hostedTestDeadline, "artifact bytes to be released", func() bool {
+		return manager.artifactBytes.Used() == before
+	})
 	if got := engine.cancels(); !slices.Equal(got, []downloadID{"dl-1", "dl-1"}) {
 		t.Fatalf("the engine was asked to cancel %q, want dl-1 by parking's stop and by its row's", got)
 	}
@@ -392,11 +381,9 @@ func TestAParkedDownloadRefusedAtItsFateLeavesNoFile(t *testing.T) {
 			manager.removeClosedPage("popup")
 			awaitRemoved(t, file)
 			// The reservation settles once the file is gone.
-			for deadline := time.Now().Add(hostedTestDeadline); manager.artifactBytes.Used() != before; time.Sleep(time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatalf("%d artifact bytes are reserved, want %d", manager.artifactBytes.Used(), before)
-				}
-			}
+			waitfor.Within(t, hostedTestDeadline, "artifact bytes to be released", func() bool {
+				return manager.artifactBytes.Used() == before
+			})
 		})
 	}
 }
@@ -508,12 +495,9 @@ func TestParkedDownloadsGoToTheOpenerAfterTheTimeout(t *testing.T) {
 	}
 	// The row is listed, then takes its newest progress.
 	want := []string{"dl-1 in_progress 49"}
-	for deadline := time.Now().Add(hostedTestDeadline); !slices.Equal(downloadsOf(manager, opener), want); {
-		if time.Now().After(deadline) {
-			t.Fatalf("tab %s lists %q, want %q", opener, downloadsOf(manager, opener), want)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, hostedTestDeadline, "the opener's downloads to show the popup's", func() bool {
+		return slices.Equal(downloadsOf(manager, opener), want)
+	})
 }
 
 // A popup parks at most maxParkedDownloads downloads, and the Manager at
@@ -559,12 +543,9 @@ func TestParkedDownloadsWithNoListedOpenerAreCanceled(t *testing.T) {
 	manager.downloadProgress(progressOf("dl-done", downloadCompleted, 100))
 	manager.removeClosedPage(opener)
 	manager.removeClosedPage("popup")
-	for deadline := time.Now().Add(hostedTestDeadline); len(engine.cancels()) == 0; {
-		if time.Now().After(deadline) {
-			t.Fatal("the running download was never canceled")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, hostedTestDeadline, "the running download to be canceled", func() bool {
+		return len(engine.cancels()) > 0
+	})
 	if got := engine.cancels(); !slices.Equal(got, []downloadID{"dl-running"}) {
 		t.Fatalf("canceled %v", got)
 	}

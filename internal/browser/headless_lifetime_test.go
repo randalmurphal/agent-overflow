@@ -9,9 +9,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The ends of a headless profile's browser, tested against plain contexts
@@ -40,6 +40,7 @@ func newLifetimeProfile(t *testing.T) *lifetimeProfile {
 	t.Helper()
 	lp := &lifetimeProfile{}
 	lp.engine = &headlessEngine{
+		ctx:         t.Context(),
 		logf:        func(format string, args ...any) { t.Logf(format, args...) },
 		profiles:    make(map[*headlessProfile]struct{}),
 		pageProfile: make(map[ids.PageHandle]*headlessProfile),
@@ -60,10 +61,11 @@ func newLifetimeProfile(t *testing.T) *lifetimeProfile {
 // lifetimeBrowser is a launched browser with no process of its own: its
 // connection is ctx, and its downloads go to a fake directory.
 func lifetimeBrowser(ctx context.Context, cancel, allocCancel context.CancelFunc) *launchedBrowser {
-	return &launchedBrowser{
+	b := &launchedBrowser{
 		ctx: ctx, cancel: cancel, allocCancel: allocCancel,
-		downloads: newDownloadTracker(engineEvents{}, func(downloadID) {}, newFakeDownloadFiles()),
 	}
+	b.downloads = newDownloadTracker(engineEvents{}, func(downloadID) {}, newFakeDownloadFiles(), &b.readers)
+	return b
 }
 
 func (lp *lifetimeProfile) closedPages() []string {
@@ -78,13 +80,7 @@ func (lp *lifetimeProfile) closedPages() []string {
 // waited for rather than slept past.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, what, cond)
 }
 
 // publish makes a browser the profile's without the watcher adopt starts,
@@ -241,7 +237,6 @@ func TestDisposeLeavesTheWatcherSilent(t *testing.T) {
 		t.Fatalf("dispose: %v", err)
 	}
 
-	time.Sleep(50 * time.Millisecond)
 	if got := lp.closedPages(); len(got) != 0 {
 		t.Fatalf("an ordinary Dispose reported %v closed through the watcher", got)
 	}

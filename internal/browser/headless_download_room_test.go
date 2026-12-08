@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // openDirByName is a profile's OpenDownloadDir for a download directory no
@@ -153,7 +155,8 @@ func TestDownloadRoomEmptiesAndCloses(t *testing.T) {
 // process's room, which the stop removes.
 func TestTheBrowsersStopRemovesADownloadNoEventNamed(t *testing.T) {
 	room, dir := newTestRoom(t)
-	tracker := newDownloadTracker(engineEvents{}, func(downloadID) {}, room)
+	var work workgroup.Group
+	tracker := newDownloadTracker(engineEvents{}, func(downloadID) {}, room, &work)
 	partial := filepath.Join(room.path(), "queued"+chromiumPartialSuffix)
 	writeRoomFile(t, partial)
 	tracker.stop()

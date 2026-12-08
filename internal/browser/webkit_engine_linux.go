@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/serialqueue"
+	"agent-overflow/internal/workgroup"
 )
 
 // The WebKitGTK engine's process half (spec §6); its profile half is
@@ -34,17 +35,19 @@ import (
 // window at all (`--connect`, the harness, `go test`), and selectEngine gives
 // those the headless engine when serve boot asks for it and no engine
 // otherwise, which is why this is a capability answer and never a GOOS check.
-func newNativeEngine(configDir string, opts ManagerOptions, events engineEvents) browserEngine {
+func newNativeEngine(ctx context.Context, configDir string, opts ManagerOptions, events engineEvents) browserEngine {
 	if opts.NativeWindow == nil {
 		return nil
 	}
-	return &webkitEngine{
-		configDir: configDir, window: opts.NativeWindow, events: events,
-		popups: newHeldPopups(),
+	e := &webkitEngine{
+		ctx: ctx, configDir: configDir, window: opts.NativeWindow, events: events,
 	}
+	e.popups = newHeldPopups(&e.work)
+	return e
 }
 
 type webkitEngine struct {
+	ctx       context.Context
 	configDir string
 	window    func() unsafe.Pointer
 	events    engineEvents
@@ -54,6 +57,9 @@ type webkitEngine struct {
 	startMu sync.Mutex
 	started bool
 
+	// work joins goroutines the engine starts outside page-level readers:
+	// CGO callback dispatches and popup releases. Stop waits for them.
+	work   workgroup.Group
 	popups *heldPopups
 	pane   nativePanes
 
@@ -100,11 +106,13 @@ func (e *webkitEngine) Stop() {
 	// already been disposed by their owner. A held popup closes through the
 	// receipt its discard settles, so a discard made meanwhile answers
 	// once the close has run (heldPopups.closeAll).
-	ctx, cancel := context.WithTimeout(context.Background(), nativeCallTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), nativeCallTimeout)
 	defer cancel()
 	if err := e.popups.closeAll(ctx, webkitCloseViewSettled, gtkOnMainThread()); err != nil {
 		log.Printf("browser: close the held popups at stop: %v", err)
 	}
+	e.work.Close()
+	e.work = workgroup.Group{}
 }
 
 // holdPopup takes ownership of an engine-created view, opened by the page

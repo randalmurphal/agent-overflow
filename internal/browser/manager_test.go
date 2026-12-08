@@ -17,14 +17,14 @@ import (
 // platform tag.
 
 func TestSelectEngineWithoutAWindowHasNoEngine(t *testing.T) {
-	engine := selectEngine(t.TempDir(), ManagerOptions{}, engineEvents{})
+	engine := selectEngine(t.Context(), t.TempDir(), ManagerOptions{}, engineEvents{})
 	if _, ok := engine.(unavailableEngine); !ok {
 		t.Fatalf("windowless selection = %T, want no engine", engine)
 	}
 }
 
 func TestSelectEngineTakesTheFakeEngineWhenPinned(t *testing.T) {
-	engine := selectEngine(t.TempDir(), ManagerOptions{FakeEngine: true}, engineEvents{})
+	engine := selectEngine(t.Context(), t.TempDir(), ManagerOptions{FakeEngine: true}, engineEvents{})
 	if _, ok := engine.(*fakeEngine); !ok {
 		t.Fatalf("pinned selection = %T, want the fake engine", engine)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -287,26 +288,21 @@ func TestAPopupWhoseCloseWasReceivedIsNeverListed(t *testing.T) {
 
 			l.report(popupID, webview2host.ReportClosed, "")
 			release()
-			deadline := time.Now().Add(300 * time.Millisecond)
 			if gated == "history" {
-				deadline = time.Now().Add(hostedTestDeadline)
-			}
-			for {
-				if _, listed := l.tabs(string(access.ThreadID()))[ids.PageHandle(popupID)]; listed {
-					t.Fatal("the Manager listed a popup whose close was received")
-				}
-				if gated == "history" {
-					if d, _ := l.manager.admissions.Disposition(ids.PageHandle(popupID)); d == popupadmit.Ended {
-						break
+				waitfor.Until(t, "the popup's listing to commit", func() bool {
+					if _, listed := l.tabs(string(access.ThreadID()))[ids.PageHandle(popupID)]; listed {
+						t.Fatal("the Manager listed a popup whose close was received")
 					}
-				}
-				if time.Now().After(deadline) {
-					if gated == "history" {
-						t.Fatal("the popup's listing never committed")
+					d, _ := l.manager.admissions.Disposition(ids.PageHandle(popupID))
+					return d == popupadmit.Ended
+				})
+			} else {
+				waitfor.Within(t, 300*time.Millisecond, "closed popup not to be listed", func() bool {
+					if _, listed := l.tabs(string(access.ThreadID()))[ids.PageHandle(popupID)]; listed {
+						t.Fatal("the Manager listed a popup whose close was received")
 					}
-					break
-				}
-				time.Sleep(time.Millisecond)
+					return true
+				})
 			}
 			unblock()
 			l.awaitDownloads(access, downloadStateCompleted)
@@ -343,13 +339,9 @@ func TestListedPopupsDoNotShareTheirOpenersLane(t *testing.T) {
 	}
 
 	sendDownload(t, l.engine, b, webview2host.DownloadReport{ID: "dl-b", Seq: 1, State: webview2host.DownloadRunning, Path: `C:\Users\dev\Downloads\b.bin`, Received: 5, Total: 10})
-	deadline := time.Now().Add(hostedTestDeadline)
-	for !slices.Equal(l.pageDownloads(string(access.ThreadID()), b), []string{downloadStateRunning}) {
-		if time.Now().After(deadline) {
-			t.Fatalf("popup b's download waited behind popup a's conversion: b lists %v", l.pageDownloads(string(access.ThreadID()), b))
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "popup b's download to be listed running", func() bool {
+		return slices.Equal(l.pageDownloads(string(access.ThreadID()), b), []string{downloadStateRunning})
+	})
 	l.report(b, webview2host.ReportClosed, "")
 	l.awaitTabGone(string(access.ThreadID()), b)
 	unblock()
@@ -426,13 +418,9 @@ func TestAPopupsFirstDownloadAfterItsEndNeverStarts(t *testing.T) {
 					t.Fatalf("close the opener: %v", err)
 				}
 				release()
-				deadline := time.Now().Add(hostedTestDeadline)
-				for l.engine.pages.admits(ids.PageHandle(popupID)) {
-					if time.Now().After(deadline) {
-						t.Fatal("the Manager never discarded the popup")
-					}
-					time.Sleep(time.Millisecond)
-				}
+				waitfor.Until(t, "the Manager to discard the popup", func() bool {
+					return !l.engine.pages.admits(ids.PageHandle(popupID))
+				})
 			}
 			sendDownload(t, l.engine, popupID, webview2host.DownloadReport{ID: "dl-b", Seq: 1, State: webview2host.DownloadRunning, Path: `C:\Users\dev\Downloads\b.bin`, Received: 1, Total: 10})
 			settleReports(t, l.engine, "")

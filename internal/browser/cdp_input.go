@@ -125,7 +125,7 @@ func (p *cdpPage) drag(ctx context.Context, path []Point, mask int64, mouse func
 	dragCtx, endDrag := context.WithCancel(ctx)
 	defer endDrag()
 	dragData := make(chan *input.DragData, 1)
-	onTargetEvent(dragCtx, input.DragIntercepted, func(string, ...any) {}, func(intercepted input.EventDragIntercepted) {
+	onTargetEvent(dragCtx, &p.readers, input.DragIntercepted, func(string, ...any) {}, func(intercepted input.EventDragIntercepted) {
 		if intercepted.Data != nil {
 			select {
 			case dragData <- intercepted.Data:

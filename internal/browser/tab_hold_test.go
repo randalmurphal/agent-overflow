@@ -9,33 +9,31 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // awaitStructureWaiters waits until n goroutines wait out a jar switch at
 // the structural gate (lockStructure).
 func awaitStructureWaiters(t *testing.T, n int) {
 	t.Helper()
-	buf := make([]byte, 1<<20)
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-		size := runtime.Stack(buf, true)
-		if size == len(buf) {
-			buf = make([]byte, 2*len(buf))
-			continue
-		}
-		waiting := 0
-		for _, stack := range strings.Split(string(buf[:size]), "\n\n") {
-			header, _, _ := strings.Cut(stack, "\n")
-			if strings.Contains(header, "[select") && strings.Contains(stack, "browser.(*Manager).lockStructure(") {
-				waiting++
+	waitfor.Until(t, fmt.Sprintf("%d goroutines to reach the structural gate", n), func() bool {
+		buf := make([]byte, 1<<20)
+		for {
+			size := runtime.Stack(buf, true)
+			if size < len(buf) {
+				waiting := 0
+				for _, stack := range strings.Split(string(buf[:size]), "\n\n") {
+					header, _, _ := strings.Cut(stack, "\n")
+					if strings.Contains(header, "[select") && strings.Contains(stack, "browser.(*Manager).lockStructure(") {
+						waiting++
+					}
+				}
+				return waiting >= n
 			}
+			buf = make([]byte, 2*len(buf))
 		}
-		if waiting >= n {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("%d goroutines never reached the structural gate", n)
+	})
 }
 
 // livePagesAt counts the live pages, in every jar, whose address is url.

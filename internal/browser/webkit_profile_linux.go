@@ -194,7 +194,7 @@ func (p *webkitProfile) newPageShell(hooks pageHooks, id uint64) (*webkitPage, e
 	if id == 0 {
 		id = webkitPageSeq.Add(1)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(p.engine.ctx)
 	page := &webkitPage{
 		engine: p.engine, profile: p, id: id,
 		hooks: hooks, ctx: ctx, cancel: cancel,

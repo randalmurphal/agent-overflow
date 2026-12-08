@@ -122,7 +122,7 @@ func TestHostedEngineAsksAgainForACancelTheLauncherNeverNamed(t *testing.T) {
 			r := snapshot("dl-a-1", webview2host.DownloadRunning, int64(i+2))
 			r.Cancel = cancel
 			reportDownload(t, engine, "page1", r)
-			time.Sleep(quiet / 5)
+			<-time.After(quiet / 5)
 		}
 		return sink.drain()
 	}

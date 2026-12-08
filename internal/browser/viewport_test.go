@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The thread viewport follows the pane by default: a page fills the pane at
@@ -105,13 +107,9 @@ func (f *paneFollowFixture) awaitActiveAt(t *testing.T, w, h int) {
 // signal in flight; only after this does the channel speak for later passes.
 func (f *paneFollowFixture) awaitFollowIdle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for f.followScheduled() {
-		if time.Now().After(deadline) {
-			t.Fatal("the pane-follow drain never went idle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the pane-follow drain to go idle", func() bool {
+		return !f.followScheduled()
+	})
 	for {
 		select {
 		case <-f.applied:

@@ -227,7 +227,7 @@ func (m *Manager) createReserved(r *tabReservation) (*managedPage, error) {
 		// change between reading it and acting on it. A switch writing its
 		// saved copy is waited for: the listing is a change of the tabs it
 		// captured. Without a cancel: a switch ends with its one write.
-		_ = m.lockStructure(context.Background(), tb)
+		_ = m.lockStructure(m.ctx, tb)
 		closed = pending.closed
 		verdict = p.unlistedEnd.Verdict(err != nil)
 		outcome = m.unlistedOutcomeLocked(p, !closed, verdict)

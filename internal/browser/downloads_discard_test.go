@@ -4,7 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A download that ends keeping no file removes the file it was admitted
@@ -34,15 +35,9 @@ func unremovable(t *testing.T, file string) int64 {
 // awaitCharged waits for the quotas to hold workspace and artifacts bytes.
 func awaitCharged(t *testing.T, m *Manager, authority *workspaceAuthority, workspace, artifacts int64) {
 	t.Helper()
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		gotWorkspace, gotArtifacts := authority.pool.Pool().Used(), m.artifactBytes.Used()
-		if gotWorkspace == workspace && gotArtifacts == artifacts {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the quotas hold %d and %d bytes, want %d and %d", gotWorkspace, gotArtifacts, workspace, artifacts)
-		}
-	}
+	waitfor.Until(t, "the quotas to hold the expected bytes", func() bool {
+		return authority.pool.Pool().Used() == workspace && m.artifactBytes.Used() == artifacts
+	})
 }
 
 // discardEnds are the ends of an artifact download that keep no file: the

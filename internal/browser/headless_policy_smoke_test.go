@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestHeadlessChromiumRealNavigationPolicy holds a real Chromium, driven by
@@ -91,14 +92,7 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 	}
 	await := func(t *testing.T, what string, done func() bool) {
 		t.Helper()
-		waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		for !done() {
-			if waitCtx.Err() != nil {
-				t.Fatalf("%s never happened", what)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+		waitfor.Until(t, what, done)
 	}
 
 	type side struct {
@@ -170,10 +164,11 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 		if n := len(smokePopups(ctx, t, manager, s.access, s.pageID)); n != 3 {
 			t.Fatalf("%d popups became tabs, want 3", n)
 		}
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
-				t.Fatal("a popup shows the outside file")
-			}
+		waitfor.Within(t, 2*time.Second, "popups settled without showing the outside file", func() bool {
+			return len(smokePopups(ctx, t, manager, s.access, s.pageID)) >= 3
+		})
+		if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
+			t.Fatal("a popup shows the outside file")
 		}
 		if got := evalString(s.access, s.pageID, `window.r1 + " " + window.r2`); got != "[object Window] null" {
 			t.Errorf("window.open answered %q, want a window and null for noopener", got)
@@ -197,10 +192,8 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 		await(t, "the opener's own file to load in the no-gesture popup", func() bool {
 			return smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+s.ownName)
 		})
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
-				t.Fatal("a no-gesture popup shows the outside file")
-			}
+		if smokePopupsShow(ctx, t, manager, s.access, s.pageID, "secret-"+filepath.Base(outside)) {
+			t.Fatal("a no-gesture popup shows the outside file")
 		}
 	})
 
@@ -231,7 +224,9 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 			server.URL + "/redirect",
 		} {
 			navigate(target)
-			time.Sleep(time.Second)
+			waitfor.Within(t, 2*time.Second, "blocked navigation to settle", func() bool {
+				return !strings.Contains(body(), "secret-"+s.ownName)
+			})
 			if got := body(); strings.Contains(got, "secret-") {
 				t.Errorf("navigating to %s loaded %q", target, got)
 			}

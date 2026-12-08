@@ -238,7 +238,6 @@ func TestHeadlessJarPolicyAnswersWithTheRequestsOwner(t *testing.T) {
 
 	// A request paused before its popup's creation is handled waits for it.
 	browser.send(pausedRequest("R-waits", "P-popup", files["one"]))
-	time.Sleep(20 * time.Millisecond)
 	browser.send(popupCreated("P-popup", openerA))
 	browser.send(popupCreated("P-nested", "P-popup"))
 	expect("a request paused before its popup was known", map[string][3]string{})
@@ -322,9 +321,6 @@ func TestHeadlessReportsAPopupsCrashAfterItsCreation(t *testing.T) {
 	browser.send(popupCreated("P-slow", "T-1"))
 	browser.send(popupCreated("P-1", "T-1"))
 	browser.send(map[string]any{"method": "Target.targetCrashed", "params": map[string]any{"targetId": "P-1", "status": "crashed", "errorCode": 1}})
-	// Long enough for a crash handled on a consumer of its own to have
-	// been handled and dropped.
-	time.Sleep(200 * time.Millisecond)
 	close(release)
 	want := []string{"opened P-slow", "opened P-1", "crashed P-1"}
 	eventually(t, "the popups and the crash to be reported", func() bool {

@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"strings"
@@ -70,7 +69,7 @@ func (m *Manager) pageCrashed(handle ids.PageHandle, reason string) {
 	p.cancelOps()
 	p.mu.Lock()
 	// Without a cancel: a switch ends with its one write.
-	_ = m.lockStructure(context.Background(), p.owner)
+	_ = m.lockStructure(m.ctx, p.owner)
 	var scope *jarScope
 	for _, candidate := range m.scopes {
 		if candidate.pages[p.id] == p {

@@ -369,7 +369,7 @@ func TestHeadlessProfileSurfacesWhyTheBrowserRefusedToStart(t *testing.T) {
 // that asked for one and has none gets no engine rather than a broken one.
 func TestSelectEngineTakesTheHeadlessEngineOnlyWhenAsked(t *testing.T) {
 	browser := writeFakeChromium(t, "chromium")
-	engine := selectEngine(t.TempDir(), ManagerOptions{
+	engine := selectEngine(t.Context(), t.TempDir(), ManagerOptions{
 		HeadlessChromium: &HeadlessChromiumOptions{Binary: browser.path, Reaper: procutiltest.Reaper()},
 	}, engineEvents{})
 	if _, ok := engine.(*headlessEngine); !ok {
@@ -378,7 +378,7 @@ func TestSelectEngineTakesTheHeadlessEngineOnlyWhenAsked(t *testing.T) {
 
 	// Without a reaper to end its browsers with the backend there is no
 	// engine.
-	unreaped := selectEngine(t.TempDir(), ManagerOptions{
+	unreaped := selectEngine(t.Context(), t.TempDir(), ManagerOptions{
 		HeadlessChromium: &HeadlessChromiumOptions{Binary: browser.path},
 	}, engineEvents{})
 	if waiting, ok := unreaped.(*headlessRetryEngine); !ok || waiting.available() {
@@ -386,7 +386,7 @@ func TestSelectEngineTakesTheHeadlessEngineOnlyWhenAsked(t *testing.T) {
 	}
 
 	missing := filepath.Join(t.TempDir(), "chromium")
-	none := selectEngine(t.TempDir(), ManagerOptions{
+	none := selectEngine(t.Context(), t.TempDir(), ManagerOptions{
 		HeadlessChromium: &HeadlessChromiumOptions{Binary: missing, Reaper: procutiltest.Reaper()},
 	}, engineEvents{})
 	if waiting, ok := none.(*headlessRetryEngine); !ok || waiting.available() {

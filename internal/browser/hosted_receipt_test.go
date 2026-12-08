@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -232,17 +233,16 @@ func receivedWhilePending(end func(l *popupLauncher, page string)) func(t *testi
 		awaitClosed(t, reached, "the held end")
 		return &receivedScene{l: l, access: access, page: popup, release: release, list: func() bool {
 			releaseListing()
-			deadline := time.Now().Add(hostedTestDeadline)
-			for {
-				if d, _ := l.manager.admissions.Disposition(ids.PageHandle(popup)); d != popupadmit.Pending {
-					_, listed := l.tabs(string(access.ThreadID()))[ids.PageHandle(popup)]
-					return listed
+			var isListed bool
+			waitfor.Within(t, hostedTestDeadline, "the popup's listing to commit", func() bool {
+				d, _ := l.manager.admissions.Disposition(ids.PageHandle(popup))
+				if d != popupadmit.Pending {
+					_, isListed = l.tabs(string(access.ThreadID()))[ids.PageHandle(popup)]
+					return true
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("the popup's listing never committed")
-				}
-				time.Sleep(time.Millisecond)
-			}
+				return false
+			})
+			return isListed
 		}}
 	}
 }

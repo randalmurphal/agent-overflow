@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // stalledDownloadServer serves attachments that write written bytes of
@@ -49,7 +50,7 @@ func realDownloadEngine(t *testing.T, started func(downloadStart) downloadAdmiss
 		t.Skip("set AO_HEADLESS_CHROMIUM_SMOKE=1 to launch this machine's real Chromium")
 	}
 	t.Setenv("HOME", t.TempDir())
-	engine, err := newHeadlessChromiumEngine(t.TempDir(), HeadlessChromiumOptions{Reaper: procutiltest.Reaper()}, engineEvents{
+	engine, err := newHeadlessChromiumEngine(t.Context(), t.TempDir(), HeadlessChromiumOptions{Reaper: procutiltest.Reaper()}, engineEvents{
 		PopupOpened:      func(enginePopup) {},
 		PageClosed:       func(ids.PageHandle) {},
 		PageCrashed:      func(ids.PageHandle, string) {},
@@ -107,20 +108,15 @@ func filesUnder(t *testing.T, dir string) map[string]int64 {
 // n partial files under dir.
 func awaitPartials(t *testing.T, dir string, n, written int) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	waitfor.Within(t, 30*time.Second, fmt.Sprintf("Chromium to write %d bytes of %d downloads into %s", written, n, dir), func() bool {
 		count := 0
 		for path, size := range filesUnder(t, dir) {
 			if strings.HasSuffix(path, chromiumPartialSuffix) && size >= int64(written) {
 				count++
 			}
 		}
-		if count >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Chromium wrote %d bytes of %d downloads, want %d, into %s", written, count, n, dir)
-		}
-	}
+		return count >= n
+	})
 }
 
 // wantEmptyDownloadDir fails for anything left under dir.

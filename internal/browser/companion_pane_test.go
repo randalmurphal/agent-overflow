@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The pane presentation contract every paneHost engine is built against
@@ -325,21 +326,14 @@ func attachSizedPane(t *testing.T, manager *Manager, engine *recordingPaneHost, 
 // pass queued nor one running, and no presentation pass runs.
 func awaitViewportIdle(t *testing.T, manager *Manager, threadID string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the viewport drain never went idle", func() bool {
 		manager.mu.Lock()
 		st := manager.viewportSyncLocked(ThreadID(threadID))
 		_, presenting := manager.presenting[ThreadID(threadID)]
 		busy := st.busy || st.dirty || presenting
 		manager.mu.Unlock()
-		if !busy {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the viewport drain never went idle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return !busy
+	})
 }
 
 // Presentation passes of a thread never overlap: a pass asked for while one

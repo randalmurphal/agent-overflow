@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // assertJarKept fails unless the thread is still in the worktree jar with
@@ -109,8 +109,8 @@ func TestATabOpenedDuringAnUnconfirmedSwitchOpensAfterIt(t *testing.T) {
 	manager.switchWritten = func() {
 		writes++
 		go func() { opened <- mustOpen(t, manager, access, "https://example.test/live") }()
-		// Time for the open to reach the gate, which it may not pass.
-		time.Sleep(50 * time.Millisecond)
+		// Yield so the goroutine reaches the gate, which it may not pass.
+		runtime.Gosched()
 	}
 	err := manager.SetJar(context.Background(), access, JarThread, JarSwitchIfNoLiveTab)
 	manager.switchWritten = nil

@@ -63,6 +63,18 @@ func (g *Group) Enter() (leave func(), ok bool) {
 	return func() { once.Do(g.done) }, true
 }
 
+// GoEntered runs fn on its own goroutine as a member that entered with
+// Enter. The caller must have called Enter successfully; this takes
+// ownership of leave, calling it when fn returns. It routes the goroutine
+// through the Group without a second admission, for callers that need
+// synchronous setup between Enter and the goroutine launch.
+func (g *Group) GoEntered(leave func(), fn func()) {
+	go func() {
+		defer leave()
+		fn()
+	}()
+}
+
 // Stop refuses every later Go and Enter without waiting. It may be called
 // more than once.
 func (g *Group) Stop() {

@@ -202,14 +202,14 @@ func settleOverCap(entry *DownloadInfo) {
 // caller's locks, since a cancel may wait on the engine's UI thread.
 func (m *Manager) stopOverCap(scope *jarScope, id downloadID, running bool, discard downloadDiscard) {
 	cancel := running && scope != nil
-	go func() {
+	m.lifeWork.Go(func() {
 		if cancel {
 			if err := scope.profile.CancelDownload(id); err != nil && !errors.Is(err, errDownloadEnded) {
 				log.Printf("browser: cancel download %s over its size cap: %v", id, err)
 			}
 		}
 		m.finishDiscard(discard)
-	}()
+	})
 }
 
 // placeArtifact moves a finished artifact download from the file its engine

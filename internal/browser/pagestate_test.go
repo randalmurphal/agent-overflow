@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // Loading reports apply newest first by their order, whatever order they are
@@ -49,20 +51,13 @@ func waitFavicon(t *testing.T, m *Manager, access Access, pageID, want string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "favicon to settle", func() bool {
 		tab, _ := findTab(m, access, pageID)
 		p.metaMu.RLock()
 		idle := !p.load.reading && !p.load.want
 		p.metaMu.RUnlock()
-		if tab.Favicon == want && idle {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("favicon %.40q (reading: %v), want %.40q", tab.Favicon, !idle, want)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return tab.Favicon == want && idle
+	})
 }
 
 func iconURL(name string) string {
@@ -84,8 +79,9 @@ func TestALoadBeforeAttachmentReadsTheFaviconOnceAttached(t *testing.T) {
 	engine.onNewPage = func(hooks pageHooks) {
 		hooks.Loading(true, 1)
 		hooks.Loading(false, 2)
-		// A read begun now would find no driver or context.
-		time.Sleep(20 * time.Millisecond)
+		// A read begun now would find no driver or context;
+		// the creation finishes once this callback returns.
+		<-time.After(20 * time.Millisecond)
 	}
 	access := manager.Bind(Caller{ThreadID: "thread", Workspace: t.TempDir()})
 	page, err := manager.NewCompanionPage(t.Context(), access, "")

@@ -113,7 +113,7 @@ func runWire(t *testing.T, wire []*cdproto.Message, frames []string, delay func(
 	handled := make(chan struct{}, len(wire))
 	var n int
 	stop := tap.Watch(wireSession, lifecycleMethods, func(m cdporder.Message) {
-		time.Sleep(delay(n))
+		<-time.After(delay(n))
 		n++
 		p.lifecycle(m, seeded)
 		handled <- struct{}{}

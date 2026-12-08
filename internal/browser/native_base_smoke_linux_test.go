@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestNativeEngineRealPageBase shows a page whose document has no
@@ -88,32 +89,36 @@ func TestNativeEngineRealPageBase(t *testing.T) {
 		t.Helper()
 		var share float64
 		var last []byte
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		found := false
+		waitfor.Within(t, 10*time.Second, step+": the pane region to be painted", func() bool {
 			img, raw := westonScreenshot(t)
 			last = raw
 			if region.Empty() {
-				// The blank tab shows first: the pane is where its color is.
 				region = boundsOf(img, pane)
 				if region.Dx() < 100 || region.Dy() < 100 {
-					continue
+					return false
 				}
 			}
 			share = shareOf(img, region, want)
 			if share > 0.99 {
+				found = true
 				if shots != "" {
 					if err := os.WriteFile(filepath.Join(shots, step+".png"), raw, 0o644); err != nil {
 						t.Errorf("%s: keep the screenshot: %v", step, err)
 					}
 				}
-				return
+				return true
 			}
-		}
-		if shots != "" && last != nil {
-			if err := os.WriteFile(filepath.Join(shots, step+"-failed.png"), last, 0o644); err != nil {
-				t.Errorf("%s: keep the screenshot: %v", step, err)
+			return false
+		})
+		if !found {
+			if shots != "" && last != nil {
+				if err := os.WriteFile(filepath.Join(shots, step+"-failed.png"), last, 0o644); err != nil {
+					t.Errorf("%s: keep the screenshot: %v", step, err)
+				}
 			}
+			t.Fatalf("%s: %.0f%% of the pane region %v is %v", step, share*100, region, want)
 		}
-		t.Fatalf("%s: %.0f%% of the pane region %v is %v", step, share*100, region, want)
 	}
 	activate := func(pageID string) {
 		t.Helper()
@@ -203,7 +208,7 @@ func TestNativeEngineRealHiddenPageBase(t *testing.T) {
 	shot := func(step string, want color.RGBA) {
 		t.Helper()
 		var share float64
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		waitfor.Within(t, 10*time.Second, step+": the screenshot to match", func() bool {
 			raw, err := manager.Screenshot(ctx, access, ScreenshotOptions{PageID: PageID(blank.ID)})
 			if err != nil {
 				t.Fatalf("%s: screenshot: %v", step, err)
@@ -212,11 +217,9 @@ func TestNativeEngineRealHiddenPageBase(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: decode the screenshot: %v", step, err)
 			}
-			if share = shareNear(img, want); share > 0.99 {
-				return
-			}
-		}
-		t.Fatalf("%s: %.0f%% of the screenshot is %v", step, share*100, want)
+			share = shareNear(img, want)
+			return share > 0.99
+		})
 	}
 	shot("shown blank tab", color.RGBA{0x1e, 0x1e, 0x2e, 0xff})
 	hide := false
@@ -318,13 +321,9 @@ func TestNativeEngineRealHeldBase(t *testing.T) {
 	}
 	waitFor := func(step string, want color.RGBA) {
 		t.Helper()
-		var got float64
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-			if got = share(want); got > 0.99 && region.Dx() >= 100 && region.Dy() >= 100 {
-				return
-			}
-		}
-		t.Fatalf("%s: %.0f%% of the pane region %v is %v", step, got*100, region, want)
+		waitfor.Within(t, 10*time.Second, step+": the pane region to match", func() bool {
+			return share(want) > 0.99 && region.Dx() >= 100 && region.Dy() >= 100
+		})
 	}
 	waitFor("blank tab shown", pane)
 	hide := false
@@ -344,7 +343,9 @@ func TestNativeEngineRealHeldBase(t *testing.T) {
 		_, err := manager.Visibility(ctx, access, &show, PageID(blank.ID))
 		shown <- err
 	}()
-	time.Sleep(time.Second)
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	<-timer.C
 	if got := share(pane); got > 0.99 {
 		t.Fatalf("the document was shown on the pane's color while its white base was held (%.0f%% of %v)", got*100, region)
 	}
@@ -430,21 +431,19 @@ func TestNativeEngineRealStaticPageShowsAgain(t *testing.T) {
 		t.Helper()
 		var share float64
 		var last []byte
-		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		waitfor.Within(t, 3*time.Second, step+": the pane to match", func() bool {
 			img, raw := westonScreenshot(t)
 			last = raw
 			if region.Empty() {
 				region = boundsOf(img, blue)
 				if region.Dx() < 100 || region.Dy() < 100 {
 					region = image.Rectangle{}
-					continue
+					return false
 				}
 			}
 			share = shareOf(img, region, want)
-			if (share > 0.99) == yes {
-				break
-			}
-		}
+			return (share > 0.99) == yes
+		})
 		if shots != "" && last != nil {
 			if err := os.WriteFile(filepath.Join(shots, step+".png"), last, 0o644); err != nil {
 				t.Errorf("%s: keep the screenshot: %v", step, err)

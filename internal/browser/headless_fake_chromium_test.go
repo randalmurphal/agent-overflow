@@ -220,6 +220,7 @@ func waitForPID(t *testing.T, pidFile string) int {
 func newTestHeadlessEngine(t *testing.T, binary string) *headlessEngine {
 	t.Helper()
 	engine := &headlessEngine{
+		ctx:       t.Context(),
 		configDir: t.TempDir(),
 		// The engine's own temp root, so an ephemeral profile lands here
 		// and Start's sweep never reads the machine's real one.

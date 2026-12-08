@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // agentTransitions answers the page's Agent flag in each state event the
@@ -112,19 +114,18 @@ func TestAgentActivityClearsAfterTheLastCallOut(t *testing.T) {
 		}
 	}
 	endA()
-	time.Sleep(60 * time.Millisecond)
+	<-time.After(60 * time.Millisecond)
 	if !agentShown(m, access, firstID) {
 		t.Fatal("the activity cleared while a call was still in the page")
 	}
 	endB()
 	endB() // a repeated end leaves nothing twice
 	var got []bool
-	deadline := time.Now().Add(5 * time.Second)
-	for len(got) < 2 && time.Now().Before(deadline) {
+	waitfor.Until(t, "the agent transitions in then out", func() bool {
 		last := len(got) > 0 && got[len(got)-1]
 		got = append(got, agentTransitions(log, firstID, last)...)
-		time.Sleep(5 * time.Millisecond)
-	}
+		return len(got) >= 2
+	})
 	if len(got) != 2 || !got[0] || got[1] {
 		t.Fatalf("Agent transitions = %v, want in then out", got)
 	}

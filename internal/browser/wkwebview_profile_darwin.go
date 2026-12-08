@@ -189,7 +189,7 @@ func (p *wkProfile) newPageShell(hooks pageHooks, id uint64) (*wkPage, error) {
 	if id == 0 {
 		id = wkPageSeq.Add(1)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(p.engine.ctx)
 	page := &wkPage{
 		engine: p.engine, profile: p, id: id,
 		hooks: hooks, ctx: ctx, cancel: cancel, slot: -1,
@@ -248,7 +248,7 @@ func (p *wkProfile) registerDownload(handle downloadID, ptr unsafe.Pointer) bool
 	p.downloads[handle] = entry
 	wkDownloadOwners.Store(handle, p)
 	p.mu.Unlock()
-	go p.sampleDownload(entry)
+	p.engine.work.Go(func() { p.sampleDownload(entry) })
 	return true
 }
 

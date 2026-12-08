@@ -136,7 +136,7 @@ func (m *Manager) scheduleViewport(threadID ThreadID) {
 	}
 	st.busy = true
 	m.mu.Unlock()
-	go m.drainViewport(threadID, st)
+	m.lifeWork.Go(func() { m.drainViewport(threadID, st) })
 }
 
 // drainViewport runs passes until no request is left. Each pass lays the
@@ -291,7 +291,7 @@ func (m *Manager) applyViewportLocked(p *managedPage) error {
 	m.mu.Lock()
 	width, height := sessionViewport(p.owner.session)
 	m.mu.Unlock()
-	ctx, cancel := operationContext(context.Background(), p.ctx, 5*time.Second)
+	ctx, cancel := operationContext(m.ctx, p.ctx, 5*time.Second)
 	defer cancel()
 	if err := p.driver.SetViewport(ctx, width, height); err != nil {
 		p.viewportFailed.Store(packViewport(width, height))

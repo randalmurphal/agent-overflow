@@ -667,7 +667,7 @@ func (m *Manager) stopRefused(d *parkedDownload, discard downloadDiscard) {
 		return
 	}
 	// Stopped before: its engine was asked to cancel it then.
-	go m.finishDiscard(discard)
+	m.lifeWork.Go(func() { m.finishDiscard(discard) })
 }
 
 // stopParked has the engine cancel a parked download still running, and
@@ -681,14 +681,14 @@ func (m *Manager) stopParked(d *parkedDownload, discard downloadDiscard) {
 	running := d.newest == nil || d.newest.State.running()
 	// With its profile gone, so is the browser that ran it. Off the
 	// caller's locks: a cancel may wait on the engine's UI thread.
-	go func() {
+	m.lifeWork.Go(func() {
 		if running && open {
 			if err := scope.profile.CancelDownload(d.start.ID); err != nil && !errors.Is(err, errDownloadEnded) {
 				log.Printf("browser: cancel download %s listed in no tab: %v", d.start.ID, err)
 			}
 		}
 		m.finishDiscard(discard)
-	}()
+	})
 }
 
 // fates is the record of popup fates, the newest orderSlack. The caller

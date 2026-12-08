@@ -34,6 +34,7 @@ var errFakeEngineHasNoPage = errors.New("browser: the fake browser engine render
 // is a download (fake_downloads.go), reported through events when the
 // Manager wired them (selectEngine).
 type fakeEngine struct {
+	ctx     context.Context
 	mu      sync.Mutex
 	running bool
 	seq     atomic.Uint64
@@ -64,7 +65,7 @@ type fakeEngine struct {
 // DownloadSaving is the engine the fake stands in for (saving).
 func (e *fakeEngine) DownloadSaving() downloadSaving { return e.saving }
 
-func newFakeEngine() *fakeEngine { return &fakeEngine{} }
+func newFakeEngine() *fakeEngine { return &fakeEngine{ctx: context.Background()} }
 
 func (e *fakeEngine) Start(context.Context) error {
 	e.mu.Lock()
@@ -130,7 +131,7 @@ func (p *fakeProfile) NewPage(_ context.Context, hooks pageHooks) (pageDriver, e
 	if p.disposed {
 		return nil, errors.New("browser: workspace profile is closed")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(p.engine.ctx)
 	page := &fakePage{
 		profile: p, hooks: hooks, ctx: ctx, cancel: cancel,
 		handle:   ids.PageHandle(fmt.Sprintf("fake-page-%d", p.engine.seq.Add(1))),

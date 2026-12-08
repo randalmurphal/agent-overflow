@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A popup opened by a popup still being adopted waits for that adoption
@@ -121,7 +122,7 @@ func TestAPopupOfAnOpenerNotListedYetGoesOnAtItsListing(t *testing.T) {
 			}
 			listed := make(chan bool, 1)
 			go func() { listed <- manager.awaitOpener(ids.PageHandle(opener)) }()
-			time.Sleep(50 * time.Millisecond)
+			<-time.After(50 * time.Millisecond)
 			if closing && restored {
 				// The restore finds its record gone and abandons the page.
 				if err := manager.ClosePage(context.Background(), access, PageID(pageID)); err != nil {
@@ -134,18 +135,13 @@ func TestAPopupOfAnOpenerNotListedYetGoesOnAtItsListing(t *testing.T) {
 				}
 				// The close waits for the creation it marks.
 				go func() { _ = manager.ClosePage(context.Background(), access, PageID(tabs[0].ID)) }()
-				for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+				waitfor.Within(t, hostedTestDeadline, "the creating tab to be closed", func() bool {
 					manager.mu.Lock()
 					pending := manager.pending[PageID(tabs[0].ID)]
 					marked := pending != nil && pending.closed
 					manager.mu.Unlock()
-					if marked {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("the creating tab was never closed")
-					}
-				}
+					return marked
+				})
 			}
 			start := time.Now()
 			release()
@@ -183,18 +179,12 @@ func TestAPopupReportedBeforeItsOpenerWaitsForIt(t *testing.T) {
 	manager, engine, access, opener := newAdoptionManager(t)
 	childDone := make(chan struct{})
 	go func() { manager.adoptPopup(engine.popup("parent", "child")); close(childDone) }()
-	for deadline := time.Now().Add(hostedTestDeadline); ; {
+	waitfor.Within(t, hostedTestDeadline, "the child's adoption to start", func() bool {
 		manager.mu.Lock()
 		_, adopting := manager.adopting["child"]
 		manager.mu.Unlock()
-		if adopting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the child's adoption never started")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return adopting
+	})
 	manager.adoptPopup(engine.popup(opener, "parent"))
 	<-childDone
 	if n := len(manager.ownedPages(access.tb)); n != 3 {
@@ -336,13 +326,9 @@ func TestAPopupBeingAdoptedHoldsItsProfile(t *testing.T) {
 	if listed(manager, "popup") {
 		t.Fatal("a popup whose opener closed was listed")
 	}
-	deadline := time.Now().Add(hostedTestDeadline)
-	for !disposed() {
-		if time.Now().After(deadline) {
-			t.Fatal("the profile was never disposed once the adoption ended")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, hostedTestDeadline, "the profile to be disposed", func() bool {
+		return disposed()
+	})
 	manager.mu.Lock()
 	scopes := len(manager.scopes)
 	manager.mu.Unlock()
@@ -416,13 +402,9 @@ func TestPopupsBeingAdoptedCountAgainstTheCaps(t *testing.T) {
 			t.Fatal("an admitted popup was never attached")
 		}
 	}
-	deadline := time.Now().Add(hostedTestDeadline)
-	for len(engine.discards()) != 1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("discarded %v while the others are attached, want the one past the cap", engine.discards())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, hostedTestDeadline, "the popup past the cap to be discarded", func() bool {
+		return len(engine.discards()) == 1
+	})
 	for _, release := range releases {
 		release()
 	}

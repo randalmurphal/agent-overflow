@@ -7,10 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/target"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A download in a frame no page owns yet and no popup names, a popup's
@@ -33,29 +36,28 @@ func TestHeadlessDownloadWaitsForItsFramesPage(t *testing.T) {
 		DownloadProgress: func(downloadProgress) {},
 	})
 	p.engine.ownerWait = 5 * time.Second
-	d := p.downloadTracker(t.Context(), newHeadlessTargets(p), newFakeDownloadFiles())
+	var work workgroup.Group
+	t.Cleanup(work.Close)
+	d := p.downloadTracker(t.Context(), newHeadlessTargets(p), newFakeDownloadFiles(), &work)
 	d.cancel = func(downloadID) {
 		mu.Lock()
 		canceled++
 		mu.Unlock()
 	}
 	d.willBegin(cdpbrowser.EventDownloadWillBegin{GUID: guid, FrameID: frame})
-	time.Sleep(20 * requestOwnerPoll)
 	mu.Lock()
 	listed = true
 	mu.Unlock()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "download admitted", func() bool {
 		mu.Lock()
-		gotAdmitted, gotCanceled := admitted, canceled
-		mu.Unlock()
-		if gotAdmitted > 0 || gotCanceled > 0 || time.Now().After(deadline) {
-			if gotAdmitted != 1 || gotCanceled != 0 {
-				t.Fatalf("admitted %d times, cancelled %d times; want admitted once and never cancelled", gotAdmitted, gotCanceled)
-			}
-			return
-		}
-		time.Sleep(requestOwnerPoll)
+		defer mu.Unlock()
+		return admitted > 0 || canceled > 0
+	})
+	mu.Lock()
+	gotAdmitted, gotCanceled := admitted, canceled
+	mu.Unlock()
+	if gotAdmitted != 1 || gotCanceled != 0 {
+		t.Fatalf("admitted %d times, cancelled %d times; want admitted once and never cancelled", gotAdmitted, gotCanceled)
 	}
 }
 
@@ -92,7 +94,9 @@ func TestHeadlessPopupDownloadSettlesInAnyOrder(t *testing.T) {
 		})
 		p.engine.ownerWait = wait
 		h := newHeadlessTargets(p)
-		downloads := p.downloadTracker(t.Context(), h, newFakeDownloadFiles())
+		var work workgroup.Group
+		t.Cleanup(work.Close)
+		downloads := p.downloadTracker(t.Context(), h, newFakeDownloadFiles(), &work)
 		downloads.cancel = func(downloadID) {
 			mu.Lock()
 			got.canceled++
@@ -119,10 +123,10 @@ func TestHeadlessPopupDownloadSettlesInAnyOrder(t *testing.T) {
 		for _, step := range order {
 			step.run()
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for !result().admitted && result().canceled == 0 && time.Now().Before(deadline) {
-			time.Sleep(requestOwnerPoll)
-		}
+		waitfor.Until(t, "download settled", func() bool {
+			r := result()
+			return r.admitted || r.canceled > 0
+		})
 		if got := result(); !got.admitted || got.canceled != 0 {
 			t.Errorf("handled as [%s]: admitted %v, cancelled %d times; want admitted and never cancelled", stepNames(order), got.admitted, got.canceled)
 		}
@@ -130,10 +134,9 @@ func TestHeadlessPopupDownloadSettlesInAnyOrder(t *testing.T) {
 	t.Run("a frame no popup names", func(t *testing.T) {
 		_, d, result := newRig(50 * time.Millisecond)
 		d.willBegin(cdpbrowser.EventDownloadWillBegin{GUID: guid, FrameID: "F-unknown"})
-		deadline := time.Now().Add(5 * time.Second)
-		for result().canceled == 0 && time.Now().Before(deadline) {
-			time.Sleep(requestOwnerPoll)
-		}
+		waitfor.Until(t, "unknown frame download cancelled", func() bool {
+			return result().canceled > 0
+		})
 		if got := result(); got.admitted || got.canceled != 1 {
 			t.Fatalf("admitted %v, cancelled %d times; want refused and cancelled once", got.admitted, got.canceled)
 		}

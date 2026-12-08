@@ -42,10 +42,10 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	}
 	e.mu.Unlock()
 	if len(pages) > 0 {
-		go e.reportLost(pages)
+		e.work.Go(func() { e.reportLost(pages) })
 	}
 
-	attachCtx, attachCancel := context.WithTimeout(context.Background(), e.attachTimeout)
+	attachCtx, attachCancel := context.WithTimeout(e.ctx, e.attachTimeout)
 	e.mu.Lock()
 	e.attachCancel = attachCancel
 	e.mu.Unlock()
@@ -63,7 +63,7 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	// NoModifyURL: the URL was already rewritten onto the relay listener,
 	// and chromedp's own /json/version probe would re-read the Windows-side
 	// address and dial it.
-	allocCtx, allocCancel := cdporder.NewAllocator(context.Background(), wsURL)
+	allocCtx, allocCancel := cdporder.NewAllocator(e.ctx, wsURL)
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(func(format string, args ...any) {
 		e.logf("browser: chromedp: "+format, args...)
 	}))
@@ -81,13 +81,13 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	// behind.
 	targets := e.newTargets()
 	attached := make(chan error, 1)
-	go func() {
+	e.work.Go(func() {
 		err := dialCDPBrowser(browserCtx, func() error { return e.subscribe(browserCtx, targets) })
 		if err == nil {
 			err = enableBrowserPolicy(browserCtx)
 		}
 		attached <- err
-	}()
+	})
 	select {
 	case err := <-attached:
 		if err != nil {
@@ -104,7 +104,7 @@ func (e *hostedEngine) ensureBrowser() (context.Context, error) {
 	e.browserCtx, e.browserCancel, e.allocCancel = browserCtx, browserCancel, allocCancel
 	e.targets = targets
 	e.mu.Unlock()
-	go e.watchBrowser(browserCtx)
+	e.work.Go(func() { e.watchBrowser(browserCtx) })
 	return browserCtx, nil
 }
 
@@ -190,9 +190,10 @@ func (e *hostedEngine) browser() (context.Context, bool) {
 // events only name its opener, for the browser-wide navigation policy,
 // whose paused requests this connection answers.
 func (e *hostedEngine) subscribe(browserCtx context.Context, targets *cdpTargets) error {
+	work := &e.work
 	// The first subscription connects the browser (dialCDPBrowser), so the
 	// session is read after it.
-	if err := onBrowserEvent(browserCtx, target.TargetCreated, e.logf, func(event target.EventTargetCreated) {
+	if err := onBrowserEvent(browserCtx, work, target.TargetCreated, e.logf, func(event target.EventTargetCreated) {
 		if event.TargetInfo != nil {
 			targets.created(event.TargetInfo, nil)
 		}
@@ -200,23 +201,23 @@ func (e *hostedEngine) subscribe(browserCtx context.Context, targets *cdpTargets
 		return err
 	}
 	session := chromedp.FromContext(browserCtx).Browser
-	if err := onBrowserEvent(browserCtx, fetch.RequestPaused, e.logf, func(event fetch.EventRequestPaused) {
+	if err := onBrowserEvent(browserCtx, work, fetch.RequestPaused, e.logf, func(event fetch.EventRequestPaused) {
 		frame := frameID(event.FrameID)
-		answerPausedRequest(browserCtx, session, event, func(rawURL string) bool {
+		answerPausedRequest(browserCtx, work, session, event, func(rawURL string) bool {
 			return awaitRequestOwner(browserCtx, e.ownerWait, func() (bool, bool) { return e.allowRequest(targets, frame, rawURL) }, e.logf)
 		})
 	}); err != nil {
 		return err
 	}
-	if err := onBrowserEvent(browserCtx, target.TargetDestroyed, e.logf, func(event target.EventTargetDestroyed) {
+	if err := onBrowserEvent(browserCtx, work, target.TargetDestroyed, e.logf, func(event target.EventTargetDestroyed) {
 		e.targetDestroyed(targets, event)
 	}); err != nil {
 		return err
 	}
-	if err := onBrowserEvent(browserCtx, target.TargetCrashed, e.logf, e.targetCrashed); err != nil {
+	if err := onBrowserEvent(browserCtx, work, target.TargetCrashed, e.logf, e.targetCrashed); err != nil {
 		return err
 	}
-	return onBrowserEvent(browserCtx, target.TargetInfoChanged, e.logf, func(event target.EventTargetInfoChanged) {
+	return onBrowserEvent(browserCtx, work, target.TargetInfoChanged, e.logf, func(event target.EventTargetInfoChanged) {
 		e.targetInfoChanged(targets, event)
 	})
 }

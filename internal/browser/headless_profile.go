@@ -58,7 +58,7 @@ func (p *headlessProfile) closeBrowser(b *launchedBrowser) error {
 	if p.ephemeralRoot == "" && b.process != nil {
 		b.cancel()
 		b.allocCancel()
-		if err := b.process.close(p.engine.closeTimeout); err != nil {
+		if err := b.process.close(context.WithoutCancel(p.engine.ctx), p.engine.closeTimeout); err != nil {
 			p.engine.logf("browser: profile %s: Chromium did not exit when asked, so it is killed: %v", p.handle, err)
 		}
 	}

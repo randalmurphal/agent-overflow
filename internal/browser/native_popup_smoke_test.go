@@ -94,8 +94,7 @@ func TestNativeEngineRealPopupOpensAChildWhileHeld(t *testing.T) {
 			titles[tab.Title]++
 		}
 		if titles["parent"] > 0 && titles["child"] > 0 {
-			// One window, one tab.
-			time.Sleep(500 * time.Millisecond)
+			<-time.After(500 * time.Millisecond)
 			titles = map[string]int{}
 			for _, tab := range manager.CompanionState(access.Caller()).Pages {
 				titles[tab.Title]++

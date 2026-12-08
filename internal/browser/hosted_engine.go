@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/chromedp/cdproto/target"
 )
@@ -95,6 +96,7 @@ type hostReport struct {
 }
 
 type hostedEngine struct {
+	ctx    context.Context
 	relay  hostRelay
 	send   func(webview2host.Directive)
 	events engineEvents
@@ -119,6 +121,11 @@ type hostedEngine struct {
 	// pages waiting, each with the timer that retires it at the bound.
 	closeFallback  time.Duration
 	closeFallbacks map[ids.PageHandle]*time.Timer
+
+	// work joins goroutines the engine starts outside page-level readers:
+	// connection watchers, lost-page reports, the quiet-download ask, and
+	// the view-scale drain. Stop waits for them.
+	work workgroup.Group
 
 	// attachMu serializes ensureBrowser so a burst of concurrent creates
 	// establishes one browser connection rather than one each.
@@ -197,8 +204,9 @@ type hostedEngine struct {
 	backendPath func(ctx context.Context, path string) (string, error)
 }
 
-func newHostedEngine(relay hostRelay, send func(webview2host.Directive), accelerators func() keybindings.AcceleratorSet, events engineEvents) *hostedEngine {
+func newHostedEngine(ctx context.Context, relay hostRelay, send func(webview2host.Directive), accelerators func() keybindings.AcceleratorSet, events engineEvents) *hostedEngine {
 	e := &hostedEngine{
+		ctx:             ctx,
 		relay:           relay,
 		send:            send,
 		events:          events,
@@ -232,7 +240,7 @@ func newHostedEngine(relay hostRelay, send func(webview2host.Directive), acceler
 		backendPath:   func(ctx context.Context, path string) (string, error) { return runWSLPath(ctx, "-u", path) },
 	}
 	e.targets = e.newTargets()
-	e.pages = newHostedPages(e.process, func(stop <-chan struct{}) { go e.askQuietDownloads(stop) }, func(page ids.PageHandle, closed bool, crash string, openers []ids.PageHandle) {
+	e.pages = newHostedPages(e.ctx, e.process, func(stop <-chan struct{}) { e.work.Go(func() { e.askQuietDownloads(stop) }) }, func(page ids.PageHandle, closed bool, crash string, openers []ids.PageHandle) {
 		e.events.PageEndReceived(page, closed, crash, openers)
 	})
 	return e
@@ -335,6 +343,8 @@ func (e *hostedEngine) Stop() {
 		e.events.DownloadProgress(end.progress)
 		paid(end)
 	}
+	e.work.Close()
+	e.work = workgroup.Group{}
 }
 
 // FileURL answers the file URL the Windows-side renderer can actually

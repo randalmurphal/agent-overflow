@@ -4,7 +4,8 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The next selection waits for an admitted one's selection, never for its
@@ -52,13 +53,9 @@ func TestASelectionDoesNotWaitForANewTabsLoad(t *testing.T) {
 	})
 	// The step selects at once; its own restore of a is held at the same
 	// gate.
-	deadline := time.Now().Add(10 * time.Second)
-	for activeTab(m, access) != a.ID {
-		if time.Now().After(deadline) {
-			t.Fatal("the step waited for the new tab's load")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the step to select its tab", func() bool {
+		return activeTab(m, access) == a.ID
+	})
 	release()
 	mustDeliver(t, opening, "the new tab")
 	mustDeliver(t, clicked, "the step")

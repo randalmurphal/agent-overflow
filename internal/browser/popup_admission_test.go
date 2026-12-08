@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // historyGatePage is an adopted popup's fake page whose history read, the
@@ -154,17 +155,10 @@ func TestAPopupsEndsDecideItsTab(t *testing.T) {
 					want = trace.after
 				}
 				awaitAdmission(t, manager, "popup")
-				deadline := time.Now().Add(hostedTestDeadline)
-				for {
-					got, tabs := popupOutcome(manager, access, opener)
-					if got == int(want) {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatalf("the thread's tabs are %+v, want the popup's %v", tabs, []string{"live", "crashed", "none"}[want])
-					}
-					time.Sleep(time.Millisecond)
-				}
+				waitfor.Within(t, hostedTestDeadline, "the popup's outcome", func() bool {
+					got, _ := popupOutcome(manager, access, opener)
+					return got == int(want)
+				})
 				pushMu.Lock()
 				wasLive := publishedLive
 				pushMu.Unlock()
@@ -173,10 +167,10 @@ func TestAPopupsEndsDecideItsTab(t *testing.T) {
 				}
 				discards := engine.discards()
 				if stage == "during an attach that fails" {
-					for len(discards) == 0 && time.Now().Before(deadline) {
-						time.Sleep(time.Millisecond)
+					waitfor.Within(t, hostedTestDeadline, "the popup to be discarded", func() bool {
 						discards = engine.discards()
-					}
+						return len(discards) > 0
+					})
 					if !slices.Equal(discards, []ids.PageHandle{"popup"}) {
 						t.Fatalf("discarded %v: a popup with no driver is the engine's to close", discards)
 					}
@@ -214,8 +208,7 @@ func TestACrashedPopupOfAClosedThreadLeavesNoRecord(t *testing.T) {
 			manager.mu.Unlock()
 			release()
 			awaitAdmission(t, manager, "popup")
-			deadline := time.Now().Add(hostedTestDeadline)
-			for {
+			waitfor.Within(t, hostedTestDeadline, "the closed thread to release its records", func() bool {
 				manager.mu.Lock()
 				adopting := manager.adopting["popup"]
 				records := 0
@@ -225,15 +218,8 @@ func TestACrashedPopupOfAClosedThreadLeavesNoRecord(t *testing.T) {
 					}
 				}
 				manager.mu.Unlock()
-				if adopting == nil && records == 0 {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("the closed thread keeps %d records, adopting %v", records, adopting != nil)
-				}
-				time.Sleep(time.Millisecond)
-			}
-			time.Sleep(20 * time.Millisecond)
+				return adopting == nil && records == 0
+			})
 			manager.mu.Lock()
 			defer manager.mu.Unlock()
 			for id, rec := range manager.suspended {
@@ -268,28 +254,27 @@ func TestACrashedPopupWaitsOutAJarSwitch(t *testing.T) {
 			access.tb.switching = gate
 			manager.mu.Unlock()
 			release()
-			awaitPopupWaiting := time.Now().Add(100 * time.Millisecond)
-			for time.Now().Before(awaitPopupWaiting) {
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			for {
 				if got, tabs := popupOutcome(manager, access, opener); got == 1 {
 					t.Fatalf("the crashed popup was listed during the switch: %+v", tabs)
 				}
-				time.Sleep(time.Millisecond)
+				select {
+				case <-timer.C:
+					goto switchDone
+				case <-time.After(time.Millisecond):
+				}
 			}
+		switchDone:
 			manager.mu.Lock()
 			access.tb.switching = nil
 			manager.mu.Unlock()
 			close(gate)
-			deadline := time.Now().Add(hostedTestDeadline)
-			for {
-				got, tabs := popupOutcome(manager, access, opener)
-				if got == 1 {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("after the switch the thread's tabs are %+v, want the popup crashed", tabs)
-				}
-				time.Sleep(time.Millisecond)
-			}
+			waitfor.Within(t, hostedTestDeadline, "the popup to show as crashed after the switch", func() bool {
+				got, _ := popupOutcome(manager, access, opener)
+				return got == 1
+			})
 		})
 	}
 }
@@ -382,16 +367,10 @@ func TestALongPopupChainsDownloadFindsItsRootTab(t *testing.T) {
 // listed, with its tab in the same hold, or ended.
 func awaitAdmission(t *testing.T, m *Manager, handle string) {
 	t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
-		if d, ok := m.admissions.Disposition(ids.PageHandle(handle)); ok && d != popupadmit.Pending {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the admission of %s was never decided", handle)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, hostedTestDeadline, "the admission of "+handle+" to be decided", func() bool {
+		d, ok := m.admissions.Disposition(ids.PageHandle(handle))
+		return ok && d != popupadmit.Pending
+	})
 }
 
 // popupOutcome answers what the thread shows of the popup next to its

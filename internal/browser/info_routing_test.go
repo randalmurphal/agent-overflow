@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // suspendedURL answers the address the suspension saved for pageID.
@@ -193,19 +194,12 @@ func TestHostedReportsBeforeTheAttachReachThePage(t *testing.T) {
 			"targetId": "TARGET-1", "type": "page", "title": "t", "url": address, "attached": true, "canAccessOpener": false,
 		}}})
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the Manager to hold the final report for the unattached page", func() bool {
 		manager.mu.Lock()
 		held, ok := manager.heldInfo.get("page1")
 		manager.mu.Unlock()
-		if ok && held.url == final {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Manager holds %+v for the unattached page, want the final report", held)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return ok && held.url == final
+	})
 	engine.mu.Lock()
 	engine.onNewFakePage = func(page *fakePage) {
 		page.mu.Lock()

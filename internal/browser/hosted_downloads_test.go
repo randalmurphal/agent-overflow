@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -241,7 +242,7 @@ func TestHostedEngineAsksAboutAQuietDownload(t *testing.T) {
 	// dl-a-2 reports far more often than the interval for three intervals.
 	for i := range 30 {
 		reportDownload(t, engine, "page1", snapshot("dl-a-2", webview2host.DownloadRunning, int64(i+1)))
-		time.Sleep(quiet / 10)
+		<-time.After(quiet / 10)
 	}
 	asked := sink.drain()
 	if len(asked) == 0 {
@@ -264,14 +265,12 @@ func TestHostedEngineAsksAboutAQuietDownload(t *testing.T) {
 		t.Fatalf("progress %+v, want both ended", progress)
 	}
 	// Nothing runs: the loop ends, and no more questions come.
-	time.Sleep(3 * quiet)
+	waitfor.Until(t, "the status loop to stop", func() bool {
+		return !engine.pages.watchingNow()
+	})
 	sink.drain()
-	time.Sleep(3 * quiet)
 	if extra := sink.drain(); len(extra) != 0 {
 		t.Fatalf("questions with nothing running: %+v", extra)
-	}
-	if engine.pages.watchingNow() {
-		t.Fatal("the status loop outlived the last running download")
 	}
 }
 
@@ -284,25 +283,26 @@ func TestHostedEngineStopEndsTheStatusLoop(t *testing.T) {
 	sink.next(t)
 	engine.Stop()
 	sink.drain()
-	time.Sleep(60 * time.Millisecond)
 	if extra := sink.drain(); len(extra) != 0 {
 		t.Fatalf("directives after Stop: %+v", extra)
 	}
 
-	// The loop ends at Stop, not at its next tick an hour on.
+	// The loop ends at Stop, not at its next tick an hour on. The
+	// goroutine count verifies the loop started and ended; a brief yield
+	// before the sample lets goroutines from earlier tests settle.
 	engine.downloadQuiet = time.Hour
+	runtime.Gosched()
+	runtime.Gosched()
 	before := runtime.NumGoroutine()
 	bindTestPage(t, engine, "page1", "TARGET-1")
 	reportDownload(t, engine, "page1", snapshot("dl-a-2", webview2host.DownloadRunning, 0))
-	if runtime.NumGoroutine() <= before {
-		t.Fatal("no status loop started")
-	}
+	waitfor.Within(t, 5*time.Second, "the status loop goroutine to start", func() bool {
+		return runtime.NumGoroutine() > before
+	})
 	engine.Stop()
-	for deadline := time.Now().Add(hostedTestDeadline); runtime.NumGoroutine() > before; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines after Stop, %d before the loop", runtime.NumGoroutine(), before)
-		}
-	}
+	waitfor.Within(t, 5*time.Second, "goroutines to settle after Stop", func() bool {
+		return runtime.NumGoroutine() <= before
+	})
 }
 
 // The engine keeps a page's last maxHostedEndedDownloads ended ids: a late

@@ -183,7 +183,7 @@ func (e *hostedEngine) attachPopup(profile *hostedProfile, handle ids.PageHandle
 		pageCancel()
 		return nil, fmt.Errorf("browser: popup %s closed before it was adopted", handle)
 	}
-	setup, release := e.setups.begin(context.Background(), e.attachTimeout)
+	setup, release := e.setups.begin(e.ctx, e.attachTimeout)
 	driver, err := startCDPPage(setup, browserCtx, pageCtx, pageCancel, hooks)
 	release()
 	e.pages.attached(handle)

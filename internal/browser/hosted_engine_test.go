@@ -9,13 +9,14 @@ import (
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/keybindings"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 
 	"github.com/chromedp/cdproto/target"
 )
 
 func TestHostedEngineStartRequiresWiring(t *testing.T) {
-	engine := newHostedEngine(nil, nil, nil, engineEvents{})
+	engine := newHostedEngine(t.Context(), nil, nil, nil, engineEvents{})
 	if err := engine.Start(context.Background()); err == nil {
 		t.Fatal("an unwired pane host started")
 	}
@@ -370,19 +371,12 @@ func TestHostedEngineViewScaleIsLatestWins(t *testing.T) {
 	for i := 1; i <= 50; i++ {
 		engine.applyViewScale("page1", viewScale{placement: float64(i) / 100})
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the scale drain to go idle", func() bool {
 		engine.mu.Lock()
 		busy := engine.scales["page1"].busy
 		engine.mu.Unlock()
-		if !busy {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the scale drain never went idle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return !busy
+	})
 	page.metricsMu.Lock()
 	got := page.viewScale
 	page.metricsMu.Unlock()
@@ -410,20 +404,13 @@ func TestHostedEngineReShowRestoresThePlacementScale(t *testing.T) {
 	engine.drivers["page1"] = page
 	engine.mu.Unlock()
 	scaleOf := func() float64 {
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		waitfor.Until(t, "the scale drain to go idle", func() bool {
 			engine.mu.Lock()
 			st := engine.scales["page1"]
 			busy := st != nil && st.busy
 			engine.mu.Unlock()
-			if !busy {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the scale drain never went idle")
-			}
-			time.Sleep(time.Millisecond)
-		}
+			return !busy
+		})
 		page.metricsMu.Lock()
 		defer page.metricsMu.Unlock()
 		return page.viewScale
@@ -456,20 +443,15 @@ func answerDevTools(t *testing.T, engine *hostedEngine, sink *directiveSink, pag
 	done := make(chan error, 1)
 	go func() { done <- engine.OpenPageDevTools(t.Context(), ids.PageHandle(page)) }()
 	var directive webview2host.Directive
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the devtools directive to be sent", func() bool {
 		sink.mu.Lock()
 		sent := len(sink.all) > before
 		if sent {
 			directive = sink.all[before]
 		}
 		sink.mu.Unlock()
-		if sent {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the devtools directive was never sent")
-		}
-	}
+		return sent
+	})
 	if directive.Op != webview2host.OpDevTools || directive.PageID != page || directive.Request == 0 {
 		t.Fatalf("the devtools open sent %+v", directive)
 	}

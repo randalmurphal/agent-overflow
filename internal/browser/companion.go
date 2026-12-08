@@ -182,7 +182,7 @@ func (m *Manager) openUserTab(ctx context.Context, access Access, turn *turnorde
 		// a navigation that fails before its operation would not push it.
 		// A relabel waits out a jar switch (lockHeld); no cancel, a switch
 		// ends with its one write.
-		if err := m.lockHeld(context.Background(), access, hold); err != nil {
+		if err := m.lockHeld(m.ctx, access, hold); err != nil {
 			return p.cachedInfo(), err
 		}
 		if m.labelHolderLocked(p.owner, p.id, label) == "" {

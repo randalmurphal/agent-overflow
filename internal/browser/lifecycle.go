@@ -243,7 +243,7 @@ func (m *Manager) runClose(scope *jarScope, c *pageClose) {
 	release := m.releaseScopeLocked(scope)
 	m.mu.Unlock()
 	if release {
-		ctx, cancel := context.WithTimeout(context.Background(), disposeTimeout)
+		ctx, cancel := context.WithTimeout(m.ctx, disposeTimeout)
 		c.err = m.disposeScope(ctx, scope)
 		cancel()
 	}
@@ -300,7 +300,7 @@ func (m *Manager) abandonPage(scope *jarScope, p *managedPage) error {
 	release := m.releaseScopeLocked(scope)
 	m.mu.Unlock()
 	if release {
-		return m.disposeScope(context.Background(), scope)
+		return m.disposeScope(m.ctx, scope)
 	}
 	return nil
 }
@@ -385,7 +385,7 @@ func (m *Manager) disposeReleased(ended endedDownloads, scope *jarScope, threadI
 		if scope == nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), disposeTimeout)
+		ctx, cancel := context.WithTimeout(m.ctx, disposeTimeout)
 		defer cancel()
 		if err := m.disposeScope(ctx, scope); err != nil {
 			m.reportTeardown(threadID, pageID, err)

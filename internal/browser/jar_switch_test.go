@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 
 	"agent-overflow/internal/browser/ids"
 )
@@ -25,16 +28,10 @@ func tabURLs(m *Manager, access Access) []string {
 // waitDisposed waits until the profile of jar has been disposed.
 func waitDisposed(t *testing.T, engine *jarEngine, jar string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if profile := engine.profile(jar); profile != nil && profile.disposed.Load() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the profile of %s was never disposed", jar)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("the profile of %s to be disposed", jar), func() bool {
+		profile := engine.profile(jar)
+		return profile != nil && profile.disposed.Load()
+	})
 }
 
 // restore restores one tab as the pane's selection does, in the background.
@@ -194,8 +191,8 @@ func TestTabsChangedDuringASwitchChangeAfterIt(t *testing.T) {
 			opened <- info
 		}()
 		go func() { closed <- manager.ClosePage(context.Background(), access, PageID(gone.ID)) }()
-		// Time for both to reach the gate; neither may pass it.
-		time.Sleep(50 * time.Millisecond)
+		// Yield so both goroutines reach the gate; neither may pass it.
+		runtime.Gosched()
 		if got := tabURLs(manager, access); !slices.Equal(got, []string{"https://example.test/gone", "https://example.test/kept"}) {
 			t.Errorf("during the switch's write the tabs are %q", got)
 		}
@@ -394,18 +391,11 @@ func TestClosedSwitchedTabsKeepTheirSlotsUntilTheirPagesClose(t *testing.T) {
 	release()
 	// Each old page finishes closing on its own goroutine and frees its slot
 	// then, so every one of the eight new pages may wait for one.
-	deadline := time.Now().Add(5 * time.Second)
 	for i := range maxPagesPerThread {
-		for {
+		waitfor.Until(t, fmt.Sprintf("page %d to open after old pages closed", i+1), func() bool {
 			_, err := manager.NewPage(t.Context(), access)
-			if err == nil {
-				break
-			}
-			if !strings.Contains(err.Error(), "still shutting down") || time.Now().After(deadline) {
-				t.Fatalf("page %d after the old pages closed: %v", i+1, err)
-			}
-			time.Sleep(time.Millisecond)
-		}
+			return err == nil
+		})
 	}
 }
 
@@ -487,21 +477,15 @@ func TestClearingSiteDataDuringASwitchLeavesNothing(t *testing.T) {
 	setJar(t, manager, access, JarThread)
 	restored := restore(manager, access, page.ID)
 	// The restore is waiting for the switch's teardown.
-	deadline := time.Now().Add(5 * time.Second)
-	for tab, _ := findTab(manager, access, page.ID); !tab.Restoring; tab, _ = findTab(manager, access, page.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("the switched tab never started restoring")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the switched tab to start restoring", func() bool {
+		tab, _ := findTab(manager, access, page.ID)
+		return tab.Restoring
+	})
 	cleared := make(chan error, 1)
 	go func() { cleared <- manager.ClearSiteData(t.Context()) }()
-	for len(tabIDs(manager, access)) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("clearing site data kept the switched tab")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "clearing site data to remove all tabs", func() bool {
+		return len(tabIDs(manager, access)) == 0
+	})
 	release()
 	if err := <-cleared; err != nil {
 		t.Fatal(err)

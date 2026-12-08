@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 type showResult struct {
@@ -198,16 +200,10 @@ func TestAShowWhosePaneDetachesDuringASwitchDoesNothing(t *testing.T) {
 		var shown <-chan showResult
 		manager.switchWritten = func() {
 			shown = show(manager, numbered(context.Background(), mount.ID, 1), access)
-			deadline := time.Now().Add(10 * time.Second)
-			for !orderStats(manager, mount.ID).Taken {
-				if time.Now().After(deadline) {
-					t.Error("the show never took its turn")
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
-			// Time for the show to reach the gate, which it may not pass.
-			time.Sleep(50 * time.Millisecond)
+			waitfor.Until(t, "the show never took its turn", func() bool {
+				return orderStats(manager, mount.ID).Taken
+			})
+			<-time.After(50 * time.Millisecond)
 			manager.DetachPane(MountID(mount.ID))
 		}
 		err = manager.SetJar(context.Background(), access, JarThread, JarSwitchConfirmed)

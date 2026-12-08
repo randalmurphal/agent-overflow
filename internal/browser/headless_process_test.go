@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
@@ -101,7 +103,6 @@ func TestStartChromiumRefusesALaunchNoReaperWatches(t *testing.T) {
 	if _, _, err := startChromium(testLaunchContext(t, headlessTestDeadline), nil, binary, nil, nil); !errors.Is(err, procutil.ErrNoReaper) {
 		t.Fatalf("start without a reaper: %v, want ErrNoReaper", err)
 	}
-	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the browser ran without a reaper: %v", err)
 	}
@@ -309,10 +310,7 @@ func TestStopKeepsOutputTheReaderHasNotTakenYet(t *testing.T) {
 	// The reader starts only once stop has reaped the browser, so the line is
 	// still in the pipe when the group is gone.
 	go func() {
-		deadline := time.Now().Add(headlessTestDeadline)
-		for alive(pid) && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
+		waitfor.Within(t, headlessTestDeadline, "process to exit", func() bool { return !alive(pid) })
 		c.read()
 	}()
 	if err := c.stop(); err != nil {

@@ -66,8 +66,10 @@ func TestNativeEngineRealWithdrawnOperationNeverRuns(t *testing.T) {
 		t.Fatalf("a navigation the GTK thread did not take in time answered %v", err)
 	}
 	// One turn of the thread after the hold: what was queued before it ran.
+	// Two turns: one for work queued during the hold, one for any follow-up
+	// it dispatched to the thread.
 	uiThread.Run(func() {})
-	time.Sleep(time.Second)
+	uiThread.Run(func() {})
 	if n := late.Load(); n != 0 {
 		t.Fatalf("the navigation answered as failed ran afterwards: /late was requested %d times", n)
 	}

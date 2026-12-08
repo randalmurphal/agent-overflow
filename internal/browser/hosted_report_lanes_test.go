@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"github.com/chromedp/cdproto/target"
 
 	"agent-overflow/internal/browser/ids"
@@ -38,11 +40,9 @@ func TestASlowCompletionHoldsNoOtherPagesReport(t *testing.T) {
 	}
 	awaitSeen := func(want string) {
 		t.Helper()
-		for deadline := time.Now().Add(hostedTestDeadline); !slices.Contains(took(), want); time.Sleep(time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("the Manager never heard %q: %v", want, took())
-			}
-		}
+		waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("the Manager to hear %q", want), func() bool {
+			return slices.Contains(took(), want)
+		})
 	}
 	engine.events.DownloadStarted = func(start downloadStart) downloadAdmission {
 		note("start %s", start.ID)
@@ -107,13 +107,9 @@ func TestASlowCompletionHoldsNoOtherPagesReport(t *testing.T) {
 		t.Fatalf("the popup was recorded as %+v, want opened by page-a", popup)
 	}
 	want := []string{fmt.Sprintf("%d dl-2 50", acceptedSnapshot), fmt.Sprintf("%d  0", acceptedClose)}
-	var waiting []string
-	for deadline := time.Now().Add(hostedTestDeadline); !slices.Equal(waiting, want); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("page-b's lane waits on %v, want its progress as one snapshot, then its close", waiting)
-		}
-		waiting = engine.pages.waiting("page-b")
-	}
+	waitfor.Within(t, hostedTestDeadline, "page-b's lane to hold its progress and close", func() bool {
+		return slices.Equal(engine.pages.waiting("page-b"), want)
+	})
 	if got := took(); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "dl-1 completed") || s == "closed page-b" }) {
 		t.Fatalf("page-b's completion or close reached the Manager before its path was converted: %v", got)
 	}
@@ -243,7 +239,6 @@ func TestStopJoinsTheAcceptedReports(t *testing.T) {
 		t.Fatal("Stop returned with the path conversion still under way")
 	}
 	_, progress := recorder.take()
-	time.Sleep(20 * time.Millisecond)
 	if _, late := recorder.take(); len(progress) != 1 || progress[0].ID != "dl-1" || progress[0].State != downloadCompleted || progress[0].FilePath != "" || len(late) != 0 {
 		t.Fatalf("the Manager heard %+v while the engine stopped and %+v after", progress, late)
 	}
@@ -317,9 +312,7 @@ func TestAPagesOwnEndFollowsItsAcceptedReports(t *testing.T) {
 // behind the one it runs.
 func awaitLaneQueue(t *testing.T, engine *hostedEngine, page string, n int) {
 	t.Helper()
-	for deadline := time.Now().Add(hostedTestDeadline); len(engine.pages.waiting(ids.PageHandle(page))) < n; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("page %s's lane holds %v, want %d waiting", page, engine.pages.waiting(ids.PageHandle(page)), n)
-		}
-	}
+	waitfor.Within(t, hostedTestDeadline, fmt.Sprintf("page %s's lane to hold %d waiting", page, n), func() bool {
+		return len(engine.pages.waiting(ids.PageHandle(page))) >= n
+	})
 }

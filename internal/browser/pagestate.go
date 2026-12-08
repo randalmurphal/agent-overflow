@@ -153,7 +153,7 @@ func (m *Manager) readFaviconOnce(p *managedPage) bool {
 // readFavicon reads the page's favicon. A page that cannot answer (a CSP, a
 // failed fetch, no icon, a non-http document) has none.
 func (m *Manager) readFavicon(p *managedPage) string {
-	ctx, cancel := operationContext(context.Background(), p.ctx, faviconTimeout)
+	ctx, cancel := operationContext(m.ctx, p.ctx, faviconTimeout)
 	defer cancel()
 	value, _, err := runEvaluation(ctx, func(ctx context.Context, source string) (json.RawMessage, error) {
 		return p.driver.Evaluate(ctx, source, false)

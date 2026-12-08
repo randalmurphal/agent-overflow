@@ -1,6 +1,9 @@
 package browser
 
-import "log"
+import (
+	"context"
+	"log"
+)
 
 // selectEngine picks the engine this process hosts pages in. It is a table of
 // four WIRING facts the caller supplies, never a `runtime.GOOS` check: the
@@ -24,16 +27,17 @@ import "log"
 // no browser tools, and one sentence saying so. A serve host with no Chromium
 // on it refuses the same way through `headlessRetryEngine`, which a later
 // refresh of installed tools can still give a browser.
-func selectEngine(configDir string, opts ManagerOptions, events engineEvents) browserEngine {
+func selectEngine(ctx context.Context, configDir string, opts ManagerOptions, events engineEvents) browserEngine {
 	switch {
 	case opts.FakeEngine:
 		engine := newFakeEngine()
+		engine.ctx = ctx
 		engine.events = events
 		return engine
 	case opts.PaneHost != nil:
-		return newHostedEngine(opts.PaneHost.Relay, opts.PaneHost.Directive, opts.Accelerators, events)
+		return newHostedEngine(ctx, opts.PaneHost.Relay, opts.PaneHost.Directive, opts.Accelerators, events)
 	case opts.HeadlessChromium != nil:
-		engine, err := newHeadlessChromiumEngine(configDir, *opts.HeadlessChromium, events)
+		engine, err := newHeadlessChromiumEngine(ctx, configDir, *opts.HeadlessChromium, events)
 		if err != nil {
 			// The ONE line a serve host gets about its missing browser. It
 			// is logged here because this is where the outcome is known,
@@ -42,11 +46,11 @@ func selectEngine(configDir string, opts ManagerOptions, events engineEvents) br
 			// The engine refuses until a refresh of installed tools finds a
 			// browser (Manager.RetryUnavailableEngine).
 			log.Printf("browser tools off: %v", err)
-			return &headlessRetryEngine{configDir: configDir, events: events}
+			return &headlessRetryEngine{ctx: ctx, configDir: configDir, events: events}
 		}
 		return engine
 	}
-	if engine := newNativeEngine(configDir, opts, events); engine != nil {
+	if engine := newNativeEngine(ctx, configDir, opts, events); engine != nil {
 		return engine
 	}
 	return unavailableEngine{}

@@ -92,12 +92,17 @@ func (m *Manager) forgettingLocked() bool { return m.forgetting > 0 }
 // Close shuts the manager down. The pages open at that moment are saved as
 // suspended pages first, so they come back in their threads after a restart.
 func (m *Manager) Close() error {
+	defer m.cancel()
 	m.mu.Lock()
 	m.closed = true
 	// An adoption waiting for its opener ends (awaitOpener).
 	m.listingChangedLocked()
 	m.mu.Unlock()
-	err := errors.Join(m.saveOpenPages(), m.closeBrowser(context.Background()))
+	cleanupCtx := context.WithoutCancel(m.ctx)
+	err := errors.Join(m.saveOpenPages(), m.closeBrowser(cleanupCtx))
+	// Cancel the lifecycle context so goroutines in lifeWork that wait on
+	// m.ctx unblock and return.
+	m.cancel()
 	// The browser's close disposed every profile, closing pages included; a
 	// close or disposal still running finishes against it, as does what a
 	// page's reported end does and a popup's adoption, each of which may
@@ -145,7 +150,7 @@ func (m *Manager) closeIdleBrowser() {
 	if !idle {
 		return
 	}
-	if err := m.closeBrowserLocked(context.Background()); err != nil {
+	if err := m.closeBrowserLocked(m.ctx); err != nil {
 		log.Printf("browser: idle close: %v", err)
 	}
 }
@@ -248,7 +253,7 @@ func (m *Manager) closeBrowserLocked(caller context.Context) error {
 		// Engine teardown releases any command that was still waiting. A
 		// disposal still running after that is closeCtx's timeout, reported
 		// below.
-		released, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		released, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), 2*time.Second)
 		_ = disposals.WaitContext(released)
 		cancel()
 	}

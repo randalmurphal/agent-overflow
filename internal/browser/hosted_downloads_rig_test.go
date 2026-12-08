@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -107,7 +108,8 @@ func settleReports(t *testing.T, engine *hostedEngine, pageID string) {
 // reportsProcessed answers whether the engine processed every report of
 // pageID (of every page when empty) it accepted, within hostedTestDeadline.
 func reportsProcessed(engine *hostedEngine, pageID string) bool {
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
+	deadline := time.Now().Add(hostedTestDeadline)
+	for {
 		busy := engine.pages.busy()
 		if pageID != "" {
 			_, busy = engine.pages.laneOf(ids.PageHandle(pageID))
@@ -118,6 +120,7 @@ func reportsProcessed(engine *hostedEngine, pageID string) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
+		<-time.After(time.Millisecond)
 	}
 }
 
@@ -226,12 +229,7 @@ func reportAsync(t *testing.T, engine *hostedEngine, pageID string, report webvi
 func awaitQueued(t *testing.T, engine *hostedEngine, pageID, id string, received int64) {
 	t.Helper()
 	suffix := fmt.Sprintf(" %s %d", id, received)
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		if slices.ContainsFunc(engine.pages.waiting(ids.PageHandle(pageID)), func(w string) bool { return strings.HasSuffix(w, suffix) }) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no snapshot of %s at %d bytes waits on page %s's lane: %v", id, received, pageID, engine.pages.waiting(ids.PageHandle(pageID)))
-		}
-	}
+	waitfor.Until(t, fmt.Sprintf("snapshot of %s at %d bytes on page %s's lane", id, received, pageID), func() bool {
+		return slices.ContainsFunc(engine.pages.waiting(ids.PageHandle(pageID)), func(w string) bool { return strings.HasSuffix(w, suffix) })
+	})
 }

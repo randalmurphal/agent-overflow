@@ -11,7 +11,10 @@ import (
 	"time"
 	"unsafe"
 
+	"agent-overflow/internal/workgroup"
+
 	"agent-overflow/internal/browser/uicall"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // queuedLoop is a UI loop whose posts wait until the test runs them, as a
@@ -67,7 +70,9 @@ func TestANativeDiscardAnswersWithinItsDeadlineAndARetryJoinsIt(t *testing.T) {
 		}
 		return closed
 	}
-	popups := newHeldPopups()
+	var work workgroup.Group
+	t.Cleanup(work.Close)
+	popups := newHeldPopups(&work)
 	view := heldPopupView{view: unsafe.Pointer(new(byte)), opener: "opener", n: 1}
 	popups.hold("popup", view)
 
@@ -93,12 +98,10 @@ func TestANativeDiscardAnswersWithinItsDeadlineAndARetryJoinsIt(t *testing.T) {
 	waited := make(chan error, 1)
 	go func() { waited <- popups.discard(waiting, "popup", release) }()
 	<-waiting.waiting
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the close to run", func() bool {
 		loop.drain()
-		if closes.Load() > 0 || time.Now().After(deadline) {
-			break
-		}
-	}
+		return closes.Load() > 0
+	})
 	if err := <-waited; !errors.Is(err, closed) {
 		t.Fatalf("the discard waiting for the close answered %v, want its outcome", err)
 	}
@@ -124,7 +127,9 @@ func TestAStopsPopupCloseIsTheOneADiscardJoins(t *testing.T) {
 		thread.Settle(func() { closes.Add(1) })
 		return closed
 	}
-	popups := newHeldPopups()
+	var work workgroup.Group
+	t.Cleanup(work.Close)
+	popups := newHeldPopups(&work)
 	popups.hold("discarded", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 	popups.hold("held", heldPopupView{view: unsafe.Pointer(new(byte)), n: 2})
 	early, cancel := context.WithTimeout(t.Context(), time.Millisecond)
@@ -135,17 +140,12 @@ func TestAStopsPopupCloseIsTheOneADiscardJoins(t *testing.T) {
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- popups.closeAll(t.Context(), release, false) }()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the stop to begin the held popup's close", func() bool {
 		popups.mu.Lock()
 		closing := popups.releasing["held"] != nil
 		popups.mu.Unlock()
-		if closing {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the stop never began the held popup's close")
-		}
-	}
+		return closing
+	})
 	during, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 	defer cancel()
 	if err := popups.discard(during, "held", release); !errors.Is(err, errNativeReleasePending) {
@@ -156,12 +156,10 @@ func TestAStopsPopupCloseIsTheOneADiscardJoins(t *testing.T) {
 		t.Fatalf("the stop returned %v before the closes ran", err)
 	default:
 	}
-	for deadline := time.Now().Add(5 * time.Second); closes.Load() < 2; time.Sleep(time.Millisecond) {
+	waitfor.Until(t, "the closes to run", func() bool {
 		loop.drain()
-		if time.Now().After(deadline) {
-			t.Fatal("the closes never ran")
-		}
-	}
+		return closes.Load() >= 2
+	})
 	if err := <-stopped; !errors.Is(err, closed) {
 		t.Fatalf("the stop answered %v, want the closes' outcome", err)
 	}
@@ -181,7 +179,9 @@ func TestAStopOnTheUIThreadClosesItsPopupsInline(t *testing.T) {
 		closes++
 		return nil
 	}
-	popups := newHeldPopups()
+	var work workgroup.Group
+	t.Cleanup(work.Close)
+	popups := newHeldPopups(&work)
 	popups.hold("held", heldPopupView{view: unsafe.Pointer(new(byte)), n: 1})
 	if err := popups.closeAll(t.Context(), release, true); err != nil {
 		t.Fatalf("the stop answered %v", err)

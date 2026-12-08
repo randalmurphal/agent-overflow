@@ -417,7 +417,7 @@ func (m *Manager) navigationAllowed(access Caller, rawURL string) bool {
 			// file://wsl.localhost/...); authorize the backend path behind
 			// it. A URL the engine cannot map names a filesystem the
 			// backend cannot reach, so it stays blocked.
-			mapped, err := engine.BackendFilePath(context.Background(), rawURL)
+			mapped, err := engine.BackendFilePath(m.ctx, rawURL)
 			if err != nil {
 				return false
 			}

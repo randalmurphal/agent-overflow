@@ -29,6 +29,8 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/cdp/jsonv2"
 	"github.com/chromedp/cdproto/target"
@@ -66,7 +68,7 @@ var errUnordered = errors.New("cdporder: the browser connection gives no ordered
 // that feeds Watch.
 type allocator struct {
 	wsURL string
-	wg    sync.WaitGroup
+	wg    workgroup.Group
 	mu    sync.Mutex
 	taps  map[*chromedp.Browser]*Tap
 }
@@ -89,7 +91,7 @@ func (a *allocator) Allocate(ctx context.Context, opts ...chromedp.BrowserOption
 	}
 	// The connection outlives ctx until chromedp has closed its pages, as
 	// remote.Allocator's does.
-	wctx, cancel := context.WithCancel(context.Background())
+	wctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	a.wg.Go(func() {
 		<-ctx.Done()
 		// ctx has ended, so Cancel answers that end or the lost
@@ -122,7 +124,7 @@ func (a *allocator) Allocate(ctx context.Context, opts ...chromedp.BrowserOption
 }
 
 // Wait blocks until the allocator's connections are released.
-func (a *allocator) Wait() { a.wg.Wait() }
+func (a *allocator) Wait() { a.wg.Close() }
 
 // Attaches says the allocator connects to a browser already running.
 func (a *allocator) Attaches() bool { return true }
@@ -189,6 +191,8 @@ var ErrNotConnected = errors.New("cdporder: the context's browser is not connect
 // their sessions' queues before chromedp sees them.
 type Tap struct {
 	chromedp.Transport
+	// handlers joins the goroutines running queue handlers.
+	handlers workgroup.Group
 	mu       sync.Mutex
 	sessions map[target.SessionID]map[*queue]struct{}
 	// pending is each watched command sent and not answered yet, by
@@ -226,7 +230,7 @@ func (t *Tap) Watch(session target.SessionID, methods []string, handle func(Mess
 	}
 	t.sessions[session][q] = struct{}{}
 	t.mu.Unlock()
-	go q.run()
+	t.handlers.Go(q.run)
 	var once sync.Once
 	return func() {
 		once.Do(func() {

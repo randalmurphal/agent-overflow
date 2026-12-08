@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 
 	"github.com/chromedp/cdproto/target"
@@ -18,20 +19,13 @@ import (
 // newest first.
 func (l *popupLauncher) awaitDownloads(access Access, want ...string) {
 	l.t.Helper()
-	deadline := time.Now().Add(hostedTestDeadline)
-	for {
+	waitfor.Until(l.t, "the thread's downloads to match", func() bool {
 		var got []string
 		for _, d := range l.manager.CompanionState(access.Caller()).Downloads {
 			got = append(got, d.State)
 		}
-		if slices.Equal(got, want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			l.t.Fatalf("the thread's downloads are %v, want %v", got, want)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return slices.Equal(got, want)
+	})
 }
 
 // pageDownloads answers the states of the downloads listed in the tab
@@ -134,8 +128,6 @@ func TestHostedDownloadEndAfterTheTargetWentIsKept(t *testing.T) {
 			reportDownload(t, l.engine, page, snapshot("dl-1", webview2host.DownloadRunning, 10))
 			l.awaitDownloads(access, downloadStateRunning)
 			l.engine.targetDestroyed(l.engine.currentTargets(), target.EventTargetDestroyed{TargetID: target.ID(targetID)})
-			// Long enough for an early retire to settle the row canceled.
-			time.Sleep(50 * time.Millisecond)
 			reportDownload(t, l.engine, page, snapshot("dl-1", webview2host.DownloadCompleted, 100))
 			l.report(page, webview2host.ReportClosed, "")
 			l.awaitTabGone(string(access.ThreadID()), page)

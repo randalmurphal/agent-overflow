@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestNativeEngineRealDownloadCancelMeetsItsRelease cancels a real
@@ -101,9 +103,9 @@ func TestNativeEngineRealDownloadCancelMeetsItsRelease(t *testing.T) {
 		profile.releaseDownload(id)
 		close(released)
 	}()
-	for profile.heldDownload(id) != nil {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the download to be released", func() bool {
+		return profile.heldDownload(id) == nil
+	})
 	close(gate)
 	if err := <-canceled; !errors.Is(err, errDownloadEnded) {
 		t.Fatalf("a cancel that met the download's release answered %v, want that it ended", err)
@@ -153,16 +155,10 @@ func TestNativeEngineRealDownloadFailingBeforeItsFileIsFreed(t *testing.T) {
 	if _, _, err := manager.Evaluate(ctx, access, PageID(page.ID), `document.getElementById("d").click(); true`, nil); err != nil {
 		t.Fatalf("start the download: %v", err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); ; {
+	waitfor.Within(t, 30*time.Second, "WebKit to start and free the download", func() bool {
 		started, freed := webkitDownloadCounts()
-		if started > startedBefore && started-freed == startedBefore-freedBefore {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("since the click WebKit started %d downloads and freed %d; want one started and freed", started-startedBefore, freed-freedBefore)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return started > startedBefore && started-freed == startedBefore-freedBefore
+	})
 	if listed := manager.CompanionState(access.Caller()).Downloads; len(listed) != 0 {
 		t.Fatalf("a download that failed before its destination is listed: %+v", listed)
 	}

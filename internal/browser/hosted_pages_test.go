@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 )
 
@@ -63,7 +64,7 @@ func blockedPages(t *testing.T) (pages *hostedPages, taken <-chan *acceptedWork,
 	t.Helper()
 	works := make(chan *acceptedWork, 64)
 	next := make(chan struct{})
-	pages = newHostedPages(func(ctx context.Context, w *acceptedWork) {
+	pages = newHostedPages(t.Context(), func(ctx context.Context, w *acceptedWork) {
 		works <- w
 		select {
 		case <-next:
@@ -162,7 +163,7 @@ func heldPages(t *testing.T) (pages *hostedPages, taken <-chan *acceptedWork, re
 		}
 		return gates[id]
 	}
-	pages = newHostedPages(func(ctx context.Context, w *acceptedWork) {
+	pages = newHostedPages(t.Context(), func(ctx context.Context, w *acceptedWork) {
 		id := string(w.snapshot.ID)
 		if w.kind != acceptedSnapshot {
 			id = fmt.Sprintf("%s %d", w.page, w.kind)
@@ -259,14 +260,10 @@ func TestAPopupsWorkKeepsItsOrderWhenItsUnlistedOpenerGoes(t *testing.T) {
 	}
 	release(fmt.Sprintf("popup %d", acceptedClose))
 	takeID(t, taken, "dl-c1")
-	for deadline := time.Now().Add(hostedTestDeadline); ; time.Sleep(time.Millisecond) {
-		if _, ok := pages.state("popup"); !ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the popup's record never went")
-		}
-	}
+	waitfor.Until(t, "the popup's record to go", func() bool {
+		_, ok := pages.state("popup")
+		return !ok
+	})
 	pages.receive("child", receivedSnapshot(runningSnapshot("dl-c2", 1)))
 	if lane, _ := pages.laneOf("child"); lane != "popup" {
 		t.Fatalf("the child's later work runs on lane %q, want its gone opener's id", lane)

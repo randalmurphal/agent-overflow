@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 )
 
@@ -18,6 +20,7 @@ type stateRig struct {
 	t *testing.T
 	*downloadTracker
 	files *fakeDownloadFiles
+	work  workgroup.Group
 
 	mu      sync.Mutex
 	answer  downloadAdmission
@@ -80,7 +83,7 @@ func newStateRig(t *testing.T) *stateRig {
 			r.cancels++
 			r.mu.Unlock()
 		}
-	}, r.files)
+	}, r.files, &r.work)
 	lifetime, end := context.WithCancel(context.Background())
 	t.Cleanup(end)
 	// The wait's own clock never fires: the test is its every turn.

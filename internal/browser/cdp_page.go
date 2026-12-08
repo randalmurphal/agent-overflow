@@ -16,6 +16,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/workgroup"
 )
 
 // cdpPage drives one Chrome target. It owns the CDP bookkeeping the tools need
@@ -26,6 +27,10 @@ type cdpPage struct {
 	cancel context.CancelFunc
 	handle ids.PageHandle
 	hooks  pageHooks
+
+	// readers joins the CDP event reader goroutines this page started
+	// (consumeEvents, the console reader). They end when ctx is done.
+	readers workgroup.Group
 
 	frames  *frameTracker
 	network *networkTracker
@@ -258,7 +263,7 @@ func (p *cdpPage) watchDocumentTitle() error {
 		return nil
 	}
 	ctx := p.ctx
-	onTargetEvent(ctx, cdpruntime.BindingCalled, log.Printf, func(event cdpruntime.EventBindingCalled) {
+	onTargetEvent(ctx, &p.readers, cdpruntime.BindingCalled, log.Printf, func(event cdpruntime.EventBindingCalled) {
 		if event.Name != documentTitleBinding {
 			return
 		}

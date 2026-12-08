@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // loop is a UI loop a test runs by hand: each post queues its closure
@@ -145,16 +147,14 @@ func TestASettledReleaseAnswersWhenItRan(t *testing.T) {
 	thread = NewThread(gone.post, gone.alive, short)
 	go func() { answered <- thread.Settle(func() {}) }()
 	// The loop goes away once the release is queued on it.
-	for {
+	waitfor.Until(t, "the settle to post its release", func() bool {
 		gone.mu.Lock()
-		if len(gone.queued) > 0 {
-			gone.gone = true
-			gone.mu.Unlock()
-			break
-		}
-		gone.mu.Unlock()
-		time.Sleep(time.Millisecond)
-	}
+		defer gone.mu.Unlock()
+		return len(gone.queued) > 0
+	})
+	gone.mu.Lock()
+	gone.gone = true
+	gone.mu.Unlock()
 	if <-answered {
 		t.Fatal("a settle whose loop went away answered that its release ran")
 	}

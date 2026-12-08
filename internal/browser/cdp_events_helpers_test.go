@@ -169,7 +169,7 @@ func (r *popupRecorder) newestURL(handle string) string {
 func newTargetTestProfile(t *testing.T, events engineEvents) *headlessProfile {
 	t.Helper()
 	engine := &headlessEngine{
-		events: events, logf: t.Logf,
+		ctx: t.Context(), events: events, logf: t.Logf,
 		profiles: make(map[*headlessProfile]struct{}), pageProfile: make(map[ids.PageHandle]*headlessProfile),
 	}
 	p := &headlessProfile{engine: engine, handle: "profile"}

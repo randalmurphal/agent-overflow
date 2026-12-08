@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // tabPushes holds each tabs manager's state pushes (newTabsManager).
@@ -41,28 +43,25 @@ func newTabsManager(t *testing.T, addresses ...string) (*Manager, Access, []stri
 // holds until it ends, which runs after its close returned.
 func openTab(t *testing.T, m *Manager, access Access, address string) (PageInfo, error) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		page, err := m.NewCompanionPage(t.Context(), access, address)
-		if err == nil || !strings.Contains(err.Error(), "still shutting down") || time.Now().After(deadline) {
-			return page, err
-		}
-		time.Sleep(time.Millisecond)
-	}
+	var page PageInfo
+	var err error
+	waitfor.Until(t, "new companion page past shutting-down", func() bool {
+		page, err = m.NewCompanionPage(t.Context(), access, address)
+		return err == nil || !strings.Contains(err.Error(), "still shutting down")
+	})
+	return page, err
 }
 
 // reopenTab is ReopenClosedTab, waiting out closed tabs' teardowns as
 // openTab does.
 func reopenTab(t *testing.T, m *Manager, access Access) error {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err := m.ReopenClosedTab(t.Context(), access)
-		if err == nil || !strings.Contains(err.Error(), "still shutting down") || time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(time.Millisecond)
-	}
+	var err error
+	waitfor.Until(t, "reopen past shutting-down", func() bool {
+		err = m.ReopenClosedTab(t.Context(), access)
+		return err == nil || !strings.Contains(err.Error(), "still shutting down")
+	})
+	return err
 }
 
 // newestPush is the newest state the manager pushed, as a client keeps it.
@@ -389,7 +388,9 @@ func TestAReopenedTabForgottenAfterItsPopOpensNothing(t *testing.T) {
 			m.startMu.Lock()
 			go func() {
 				defer m.startMu.Unlock()
-				for {
+				tick := time.NewTicker(time.Millisecond)
+				defer tick.Stop()
+				for range tick.C {
 					m.mu.Lock()
 					waiting := len(m.pending) > 0
 					if waiting {
@@ -399,7 +400,6 @@ func TestAReopenedTabForgottenAfterItsPopOpensNothing(t *testing.T) {
 					if waiting {
 						return
 					}
-					time.Sleep(time.Millisecond)
 				}
 			}()
 		}},

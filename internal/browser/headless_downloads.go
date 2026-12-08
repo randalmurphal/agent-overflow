@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/workgroup"
+
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 )
 
@@ -55,6 +57,7 @@ import (
 // its end report took it: what the report leaves of its file is withdrawn.
 type downloadTracker struct {
 	events engineEvents
+	work   *workgroup.Group
 	// cancel starts a cancel no caller waits on, of a download the tracker
 	// refused, and returns at once: it runs as a report, after those
 	// decided before it.
@@ -197,20 +200,20 @@ func (d *trackedDownload) to(next trackedState) {
 	d.state = next
 }
 
-func newDownloadTracker(events engineEvents, cancel func(id downloadID), files downloadFiles) *downloadTracker {
-	return &downloadTracker{events: events, cancel: cancel, files: files, downloads: make(map[downloadID]*trackedDownload)}
+func newDownloadTracker(events engineEvents, cancel func(id downloadID), files downloadFiles, work *workgroup.Group) *downloadTracker {
+	return &downloadTracker{events: events, work: work, cancel: cancel, files: files, downloads: make(map[downloadID]*trackedDownload)}
 }
 
-// trackerCanceler is the tracker's cancel: it runs on a goroutine of its
-// own, so a Chromium slow to answer holds no report behind it, and no
-// caller waits on it, so a failure is logged.
-func trackerCanceler(cancel func(id downloadID) error, logf func(string, ...any)) func(id downloadID) {
+// trackerCanceler is the tracker's cancel: it runs on a goroutine of work,
+// so a Chromium slow to answer holds no report behind it, and no caller
+// waits on it, so a failure is logged.
+func trackerCanceler(cancel func(id downloadID) error, logf func(string, ...any), work *workgroup.Group) func(id downloadID) {
 	return func(id downloadID) {
-		go func() {
+		work.Go(func() {
 			if err := cancel(id); err != nil {
 				logf("browser: cancel download %s: %v", id, err)
 			}
-		}()
+		})
 	}
 }
 
@@ -314,7 +317,7 @@ func (t *downloadTracker) decideLocked(event cdpbrowser.EventDownloadWillBegin, 
 			// under way, leaves it to go on.
 			if !d.waiting {
 				d.waiting = true
-				go t.awaitOwner(event)
+				t.work.Go(func() { t.awaitOwner(event) })
 			}
 		}
 	default:

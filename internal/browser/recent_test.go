@@ -10,7 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func recentURLs(m *Manager, access Access) []string {
@@ -295,19 +296,12 @@ func overtakeOpen(t *testing.T, m *Manager, access Access, pageID string, overta
 	<-entered
 	overtaken := make(chan error, 1)
 	go func() { overtaken <- overtake() }()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the page to leave the live set", func() bool {
 		m.mu.Lock()
 		live, _ := m.livePageLocked(PageID(pageID))
 		m.mu.Unlock()
-		if live != p {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the page never left the live set")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return live != p
+	})
 	close(release)
 	<-done
 	return <-overtaken

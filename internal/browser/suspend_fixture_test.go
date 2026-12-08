@@ -94,7 +94,11 @@ func (p *gatedPage) Navigate(ctx context.Context, rawURL string) error {
 	p.engine.mu.Unlock()
 	if gate != nil {
 		p.engine.navigating <- rawURL
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	return p.pageDriver.Navigate(ctx, rawURL)
 }
@@ -105,7 +109,11 @@ func (p *gatedPage) Info(ctx context.Context) (string, string, error) {
 	p.engine.mu.Unlock()
 	if gate != nil {
 		p.engine.reading <- struct{}{}
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		}
 	}
 	return p.pageDriver.Info(ctx)
 }

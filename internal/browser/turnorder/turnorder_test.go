@@ -3,8 +3,11 @@ package turnorder
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // clock is a GapTimer whose waits expire only when the test fires them.
@@ -100,13 +103,9 @@ func refused(t *testing.T, done <-chan admission) {
 
 func waitFor(t *testing.T, o *Order, waiting int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for o.Stats().Waiting != waiting {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d waiting, want %d", o.Stats().Waiting, waiting)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("%d waiting", waiting), func() bool {
+		return o.Stats().Waiting == waiting
+	})
 }
 
 // Numbers arriving reversed take their turns in order, each standing in
