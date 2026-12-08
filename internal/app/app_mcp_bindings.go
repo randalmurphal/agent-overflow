@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"strings"
 
+	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/mcpapp"
 	"agent-overflow/internal/mcpstatus"
@@ -222,7 +225,8 @@ func (a *App) TriggerMcpAuth(threadID, name string) (MCPAuthInitResult, error) {
 //
 //ao:scope settings:write
 func (a *App) ReconnectMcpServer(threadID, name string) error {
-	if isAppManagedMCPServer(name) && name != remoteMCPName && name != threadMCPName && name != workflowMCPName && name != trackerMCPName {
+	switch strings.TrimSpace(name) {
+	case appbrowser.ServerName:
 		return errors.New("reconnect mcp server: built-in MCP server is controlled in Settings")
 	}
 	return a.mcpService().ReconnectMcpServer(threadID, name)
@@ -330,22 +334,26 @@ func (a *App) SetThreadMcpServerEnabled(threadID, name string, enabled bool) err
 		if err != nil {
 			return err
 		}
-		if name == remoteMCPName {
+		switch strings.TrimSpace(name) {
+		case remoteMCPName:
 			return a.setRemoteThreadMCPEnabled(thread, enabled)
-		}
-		if name == threadMCPName {
+		case threadMCPName:
 			return a.setThreadToolsThreadMCPEnabled(thread, enabled)
-		}
-		if name == workflowMCPName {
+		case workflowMCPName:
 			return errWorkflowToolsAlwaysOn
-		}
-		if name == trackerMCPName {
+		case trackerMCPName:
 			return errTrackerToolsAlwaysOn
+		case appbrowser.ServerName:
+			return a.setBrowserThreadMCPEnabled(thread, enabled)
 		}
-		return a.setBrowserThreadMCPEnabled(thread, enabled)
+		return fmt.Errorf("set thread mcp server enabled: %s: %w", name, errNoManagedSwitch)
 	}
 	return a.mcpService().SetThreadMcpServerEnabled(threadID, name, enabled)
 }
+
+// errNoManagedSwitch is an app-managed server SetThreadMcpServerEnabled has
+// no case for; every name in appManagedMCPServers needs one.
+var errNoManagedSwitch = errors.New("built-in MCP server has no switch")
 
 // SetWorkspaceMcpServerEnabled is the draft-composer counterpart of
 // SetThreadMcpServerEnabled: no thread row exists yet, so the toggle

@@ -327,6 +327,10 @@ func (a *App) startSessionNow(threadID string) error {
 		a.triageRouter().MarkThreadActive(threadID, sessionToken)
 	}
 
+	// A read-only session refuses every write, so its memory comes
+	// without the write rules; claude-tui leaves approvals to the
+	// terminal, so its mode never refuses one.
+	readOnly := opts.RuntimeMode == provider.RuntimeReadOnly && provider.CapabilitiesForProvider(t.Provider).EnforcesRuntimeMode
 	registeredTools := false
 	defer func() {
 		if !registeredTools {
@@ -399,10 +403,6 @@ func (a *App) startSessionNow(threadID string) error {
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
-	// A read-only session refuses every write, so its memory comes
-	// without the write rules; claude-tui leaves approvals to the
-	// terminal, so its mode never refuses one.
-	readOnly := opts.RuntimeMode == provider.RuntimeReadOnly && provider.CapabilitiesForProvider(t.Provider).EnforcesRuntimeMode
 	mem, err := a.readSessionMemory(t, agent.Agent, opts.Resume != "", readOnly)
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
