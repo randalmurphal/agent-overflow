@@ -46,8 +46,6 @@ type Store struct {
 	// gate holds new physical connections off while the database file
 	// is being replaced. Both pools open through it; see connGate.
 	gate *connGate
-	// scratch is Options.scratch: Close runs no TRUNCATE checkpoint.
-	scratch bool
 	// fileMu serializes the operations that own the whole database file
 	// or the writer connection's local state across several statements:
 	// RestoreFrom and ConvertToIncrementalVacuum. Ordinary accessors do
@@ -151,9 +149,7 @@ type Options struct {
 	checkpointInterval time.Duration
 	// scratch is for a database the caller deletes after use
 	// (NewScratchFromTemplate): both pools open with synchronous=OFF
-	// (scratchWriterConnPragmas, scratchReaderConnPragmas), and neither the
-	// open nor Close runs a TRUNCATE checkpoint, which only reclaims disk
-	// for a file that outlives the process.
+	// (scratchWriterConnPragmas, scratchReaderConnPragmas).
 	scratch bool
 }
 
@@ -217,7 +213,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if err != nil {
 		return failed(err)
 	}
-	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run, scratch: opts.scratch}
+	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run}
 
 	// Reclaim the WAL file before anything can read from it. Every other
 	// checkpoint the app runs is PASSIVE, which recycles WAL pages for
@@ -229,11 +225,9 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	// structurally free, since the read pool is not open yet and no RPC has
 	// been served. Failure is logged, never fatal: an oversized WAL is a
 	// disk-space problem, not a reason to refuse to start.
-	if !s.scratch {
-		checkpointed := time.Now()
-		bootCheckpoint, bootErr := s.TruncateCheckpoint()
-		s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
-	}
+	checkpointed := time.Now()
+	bootCheckpoint, bootErr := s.TruncateCheckpoint()
+	s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
 
 	if read, err := openReadPool(db, dbPath, gate, readerPragmas); err != nil {
 		return failed(err)
@@ -241,9 +235,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 		s.read = read
 	}
 	if s.read != nil {
-		// The boot checkpoint copied every commit the migrations made. A
-		// scratch store runs none, so its open-time frames wait in the WAL
-		// for the checkpoint after its next commit.
+		// The boot checkpoint copied every commit the migrations made.
 		select {
 		case <-commits:
 		default:
@@ -469,11 +461,9 @@ func (s *Store) Close() error {
 			errs = append(errs, fmt.Errorf("store: close read pool: %w", err))
 		}
 	}
-	if !s.scratch {
-		checkpointed := time.Now()
-		closeCheckpoint, checkpointErr := s.truncateCheckpoint(0)
-		s.logCheckpoint("close", checkpointed, closeCheckpoint, checkpointErr)
-	}
+	checkpointed := time.Now()
+	closeCheckpoint, checkpointErr := s.truncateCheckpoint(0)
+	s.logCheckpoint("close", checkpointed, closeCheckpoint, checkpointErr)
 	if err := s.db.Close(); err != nil {
 		errs = append(errs, fmt.Errorf("store: close writer: %w", err))
 	}

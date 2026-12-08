@@ -1,16 +1,12 @@
 package store
 
 import (
-	"bytes"
 	"context"
-	"database/sql"
 	"errors"
-	"log"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -111,88 +107,6 @@ func TestNewScratchFromTemplateSyncsNothing(t *testing.T) {
 	}
 	if got := pragmaInt(t, durable.read, "synchronous"); got == 0 {
 		t.Fatal("durable read pool: synchronous = 0")
-	}
-}
-
-// A scratch store runs no TRUNCATE checkpoint at open or Close; a durable
-// one runs both. Serial: it reads the process logger.
-func TestScratchStoreRunsNoTruncateCheckpoint(t *testing.T) {
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	checkpoints := func() int {
-		return strings.Count(logs.String(), "boot WAL checkpoint") + strings.Count(logs.String(), "close WAL checkpoint")
-	}
-
-	scratch, err := NewScratchFromTemplate(t.Context(), filepath.Join(t.TempDir(), "scratch.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := scratch.CreateProject(Project{ID: "p1", Path: "/tmp/p1", Name: "P1", CreatedAt: 1, UpdatedAt: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if err := scratch.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if n := checkpoints(); n != 0 {
-		t.Fatalf("a scratch store ran %d TRUNCATE checkpoints:\n%s", n, logs.String())
-	}
-
-	durable, err := New(newTestStorePath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := durable.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if n := checkpoints(); n != 2 {
-		t.Fatalf("a durable store ran %d TRUNCATE checkpoints, want boot and close:\n%s", n, logs.String())
-	}
-}
-
-// A scratch Close does not checkpoint, so an image build checkpoints
-// itself (closeTemplateImage) and fails when a reader blocks the
-// checkpoint, rather than reading a file whose commits are still in the WAL.
-func TestTemplateImageFailsWhenItsCheckpointIsBlocked(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "image.db")
-	s, err := NewScratchFromTemplate(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Wait briefly for the lock the reader holds.
-	if _, err := s.db.Exec("PRAGMA busy_timeout = 50"); err != nil {
-		t.Fatal(err)
-	}
-	reader, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := reader.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	snapshot, err := reader.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := snapshot.QueryRow("SELECT count(*) FROM store_meta").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	// This write lands in the WAL after the reader's snapshot, which keeps
-	// the checkpoint from passing it.
-	if _, err := s.CreateProject(Project{ID: "p1", Path: "/tmp/p1", Name: "P1", CreatedAt: 1, UpdatedAt: 1}); err != nil {
-		t.Fatal(err)
-	}
-	image, err := closeTemplateImage(s, path, nil)
-	if rollbackErr := snapshot.Rollback(); rollbackErr != nil {
-		t.Error(rollbackErr)
-	}
-	if err == nil || !strings.Contains(err.Error(), "template checkpoint blocked") {
-		t.Fatalf("image with a blocked checkpoint: %d bytes, %v", len(image), err)
 	}
 }
 

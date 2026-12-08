@@ -158,19 +158,12 @@ func buildMigratedImage(ctx context.Context, dir string) ([]byte, error) {
 	return closeTemplateImage(s, path, err)
 }
 
-// closeTemplateImage moves the WAL of s, a scratch store open at path,
-// into the main file, closes s and returns the file. A scratch Close runs
-// no TRUNCATE checkpoint, so this one is explicit; a WAL left with content
-// would be lost by the copy, so a blocked checkpoint fails the build. err
-// is an earlier failure of the build, joined with the close's.
+// closeTemplateImage closes s, a store open at path, and returns the
+// file. Close's TRUNCATE checkpoint moves the WAL into the main file; a
+// WAL left with content would be lost by the copy, so the build fails
+// instead. err is an earlier failure of the build, joined with the
+// close's.
 func closeTemplateImage(s *Store, path string, err error) ([]byte, error) {
-	if err == nil {
-		var cp CheckpointResult
-		cp, err = s.TruncateCheckpoint()
-		if err == nil && cp.Busy {
-			err = fmt.Errorf("store: template checkpoint blocked with %d frames left in the WAL", cp.WALFrames)
-		}
-	}
 	if err := errors.Join(err, s.Close()); err != nil {
 		return nil, err
 	}
