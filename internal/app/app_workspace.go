@@ -11,9 +11,8 @@ import (
 // checkout and returns the normalized relative path. Workspace-keyed because
 // the subject is the directory, not a thread: the thread is only how the
 // caller found it. The ref goes through ResolveWorkspace, so an arbitrary
-// caller-supplied directory cannot be written to: only the project root or
-// one of its registered worktrees. The write itself stays inside that
-// checkout through symlinks and replaces the file atomically.
+// caller-supplied directory cannot be written to — only the project root or
+// one of its registered worktrees.
 //
 //ao:scope git:operate
 func (a *App) WriteWorkspaceFile(ws WorkspaceRef, relativePath, content string) (string, error) {
