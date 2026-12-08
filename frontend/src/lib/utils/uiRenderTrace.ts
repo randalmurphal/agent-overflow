@@ -5,6 +5,7 @@ import { redactDiagnosticText } from './diagnosticRedaction';
 import { UI_TRACE_MAX_LINE_BYTES } from './uiTraceLimits';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { HOME_BACKEND } from '../transport/backendKey';
+import { createStore } from './store.svelte';
 
 // The trace surface is opt-in at build time via VITE_AGENT_OVERFLOW_UI_TRACE
 // (set by `make dev DEBUG=1` / `make dev-wsl DEBUG=1`). Vite inlines the
@@ -88,6 +89,16 @@ const pendingDomTraces = new Map<string, PendingDomTrace>();
 const lastDomTraceAtByKey = new Map<string, number>();
 let fileFlushTimer: number | null = null;
 let lastTraceFilePath: string | null = null;
+
+// A test ends by cancelling its frames and timers, which strands a pending
+// DOM trace: its key would swallow every later schedule and keep the
+// element its build closure reads.
+const store = createStore();
+const bugReportHotkeyInstalled = store.value(() => false);
+store.onReset(() => {
+  clearUiRenderTrace();
+  enabled = initialEnabled();
+});
 
 function initialEnabled(): boolean {
   // When the build gate is true, the env var was set at build time —
@@ -224,17 +235,15 @@ export function installUiRenderTraceApi(): void {
 // The user pastes the path; whoever's reading the report greps for
 // `user.bugReport` to land on the bug moment with full surrounding
 // context. Active only in DEBUG=1 builds.
-let bugReportHotkeyInstalled = false;
-
 function installBugReportHotkey(): void {
   if (!UI_TRACE_BUILD_GATE || typeof window === 'undefined') return;
   // Idempotent: installUiRenderTraceApi can be called more than once (HMR
   // re-eval, re-mount, repeated test setup). Without this guard each call adds
   // another keydown listener and a single Ctrl+Shift+B fires N captures —
   // N bookmarks, N×frames duplicated in the trace.
-  if (bugReportHotkeyInstalled) return;
-  bugReportHotkeyInstalled = true;
-  window.addEventListener('keydown', (e) => {
+  if (bugReportHotkeyInstalled.current) return;
+  bugReportHotkeyInstalled.current = true;
+  store.lifetime.listen(window, 'keydown', (e) => {
     // Match the lowercase key code so the binding works regardless of
     // shift's effect on `e.key`. `code` is the physical key.
     if (!e.ctrlKey || !e.shiftKey) return;

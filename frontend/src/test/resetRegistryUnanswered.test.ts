@@ -51,3 +51,11 @@ it('records nothing for a binding a test makes absent with a rejecting mock', as
   await expect(GitPush('/w')).rejects.toThrow('absent');
   expect(resetRegistry.takeUnansweredBindings()).toEqual([]);
 });
+
+it('runs registered module and binding-mock resets when reset() is called at file retirement', async () => {
+  setBindingMock('GitPush', async () => undefined);
+  await expect(GitPush('/w')).resolves.toBeUndefined();
+  expect(await resetRegistry.reset()).toEqual([]);
+  swallow(() => GitPush('/w'));
+  expect(resetRegistry.takeUnansweredBindings()).toHaveLength(1);
+});

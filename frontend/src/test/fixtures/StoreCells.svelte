@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Renders a store's state cell and SvelteMap collection, for the browser
-  // test of createStore (lib/utils/store.browser.test.ts).
+  // Renders a store's state cell and SvelteMap collection, for the
+  // component test of createStore (lib/utils/store.svelte.test.ts).
   import type { SvelteMap } from 'svelte/reactivity';
   import type { Cell } from '../../lib/utils/store.svelte';
 

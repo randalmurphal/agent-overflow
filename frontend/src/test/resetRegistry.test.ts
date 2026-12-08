@@ -14,11 +14,10 @@ describe('between tests', () => {
   });
 });
 
-describe('the modules a file loaded', () => {
-  it('registers the stores this file imports and none it does not', () => {
-    const keys = resetRegistry.keys();
-    expect(keys).toContain('src/lib/stores/toast.svelte.ts');
-    expect(keys).not.toContain('src/lib/stores/settings.svelte.ts');
-    expect(keys).not.toContain('src/lib/stores/threads.svelte.ts');
+describe('the modules a realm loaded', () => {
+  it('registers a store module as it loads, for every later test of the realm', async () => {
+    expect(resetRegistry.keys()).toContain('src/lib/stores/toast.svelte.ts');
+    await import('../lib/stores/threadFilter.svelte');
+    expect(resetRegistry.keys()).toContain('src/lib/stores/threadFilter.svelte.ts');
   });
 });

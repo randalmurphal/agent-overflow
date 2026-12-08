@@ -72,7 +72,3 @@ export function backendNow(backendId: BackendKey = HOME_BACKEND): number {
   return Date.now() + backendClockSkew(backendId);
 }
 
-/** Test seam: drop every registered reading. */
-export function resetBackendClocksForTest(): void {
-  sources.clear();
-}

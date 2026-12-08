@@ -10,6 +10,7 @@
 import { vi, type Mock } from 'vitest';
 import { RESET_REGISTRY_KEY } from '../config/testResets';
 import type { ResetRegistry } from '../resetRegistry';
+import { KEYBINDING_DEFAULTS } from '../../lib/generated/keybindingDefaults';
 
 type MockedFn = Mock<(...args: unknown[]) => unknown>;
 
@@ -147,6 +148,14 @@ function daysFromTo(from: string, to: string): string[] {
   return out;
 }
 const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
+  // What a computer's hydration reads again when it reconnects
+  // (stores/computerHydration): the shipped shortcuts with no user file
+  // (app_keybindings.go), no provider statuses or update checks yet, and a
+  // provider with no models listed.
+  GetKeybindings: async () => ({ bindings: KEYBINDING_DEFAULTS }),
+  GetProviderStatuses: async () => [],
+  GetProviderUpdates: async () => [],
+  GetModelsForProvider: async () => ({ models: [], provenance: 'shipped' }),
   // A computer's sign-in state and accounts (stores/computerAccounts). With
   // no sign-in running the backend answers idle for the provider asked
   // about (app_provider_account_bindings.go GetProviderLoginState).

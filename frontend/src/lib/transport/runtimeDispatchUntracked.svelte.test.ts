@@ -28,16 +28,20 @@ const client = {
   close: vi.fn(),
 };
 
+// The resolvers are the pane module's wiring, armed once when it loads:
+// each test stands its own in and puts the module's back.
+let restoreResolvers: Array<() => void> = [];
+
 beforeEach(() => {
   client.callByID.mockClear();
   __attachBackendForTest(HOME_DESCRIPTOR, client as unknown as Parameters<typeof __attachBackendForTest>[1]);
   selection.__resetSelectedBackendForTest();
-  selection.setActiveBackendPaneResolver(() => null);
+  restoreResolvers = [selection.setActiveBackendPaneResolver(() => null), selection.setFocusedThreadResolver(() => null)];
   index.__resetEntityIndexForTest();
 });
 
 afterEach(() => {
-  selection.setFocusedThreadResolver(() => null);
+  for (const restore of restoreResolvers) restore();
 });
 
 it('an effect issuing a selected-routed call does not re-run when the focused pane or the index changes', () => {

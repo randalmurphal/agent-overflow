@@ -26,6 +26,7 @@ import { registerNestedScroller } from './wheelAttribution';
 import { observedScrollTopFromEvent } from './eventObservation';
 import type { AttributedReaderInput } from './types';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
+import { setUiRenderTraceEnabled } from '../uiRenderTrace';
 
 const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
 
@@ -1672,6 +1673,12 @@ describe('listener and timer ownership', () => {
       value: () => ({ left: 0, right: 110, top: 0, bottom: 500, width: 110, height: 500 }),
     });
   }
+
+  // The trace's batched file write arms a timer of its own; these tests
+  // count the intent's.
+  beforeEach(() => {
+    setUiRenderTraceEnabled(false);
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();

@@ -20,6 +20,8 @@ export const RUN_FIXTURES = [
   'lateImport.fixture.ts',
   'afterLateImport.fixture.ts',
   'rejectsImport.fixture.ts',
+  'leavesSvelteRoot.fixture.ts',
+  'afterLeavesSvelteRoot.fixture.ts',
   'releasesWorker.fixture.ts',
 ] as const;
 
@@ -29,4 +31,7 @@ export const RETIREMENT_FAILURES = ['leavesGlobal.fixture.ts', 'skippedLeavesGlo
 /** Collected without a run, in one worker. */
 export const COLLECT_FIXTURES = ['collectsListener.fixture.ts', 'afterCollectsListener.fixture.ts'] as const;
 
-export const FIXTURE_ORDER: readonly string[] = [...new Set([...RUN_FIXTURES, ...RETIREMENT_FAILURES, ...COLLECT_FIXTURES])];
+/** Run with setup files that never call installFileHooks(). */
+export const NO_FILE_HOOKS_FIXTURES = ['noFileHooks.fixture.ts'] as const;
+
+export const FIXTURE_ORDER: readonly string[] = [...new Set([...RUN_FIXTURES, ...RETIREMENT_FAILURES, ...COLLECT_FIXTURES, ...NO_FILE_HOOKS_FIXTURES])];

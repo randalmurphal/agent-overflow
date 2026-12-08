@@ -1,5 +1,6 @@
-// Evaluates only once the gate opens, then adds a listener and has a reset
-// that runs between tests.
+// Evaluates only once the gate opens, then adds a listener, which follows a
+// top-level await and so is the open file's, and has a reset that runs
+// between tests.
 import { fixtureState, listen } from './fixtureState';
 
 const state = fixtureState();

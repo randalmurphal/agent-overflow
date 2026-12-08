@@ -78,7 +78,9 @@ describe('where the week would be', () => {
     setBindingMock('TrackerWorklogs', async () => { throw refused; });
     setBindingMock('RefreshTrackerWorklogs', async () => { throw refused; });
     const view = render(TimeScreen, BASE);
-    expect(await view.findByTestId('time-read-error')).toHaveTextContent('Could not read your logged time: The computer this reached does not support this action. It may run a different version of Agent Overflow. If so, update the older one, or reload a page left open during an update.');
+    // The refusal's own sentence, as the page words it (versionMismatch.ts
+    // when its wording is installed).
+    expect(await view.findByTestId('time-read-error')).toHaveTextContent(`Could not read your logged time: ${refused.message}`);
   });
 
   it('reads nothing while the pane does not show it', async () => {

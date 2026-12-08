@@ -4,7 +4,11 @@ import { tick } from 'svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { CHAT_MARKDOWN_SETTLED_CONTEXT } from './markdownSettledContext';
-import { resetCodeSpanCacheForTest } from './markdown/codeSpanCache';
+import {
+  getCachedBlockSpans,
+  requestBlockSpans,
+  resetCodeSpanCacheForTest,
+} from './markdown/codeSpanCache';
 import { isCodeBlockUnwrapped } from './markdown/codeWrapState';
 import { installDiagnosticsCapture } from '../../../test/helpers/diagnostics';
 import {
@@ -1358,5 +1362,52 @@ describe('<ChatMarkdown> code-block spans', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(__streamdownCodeHostStatsForTest().lastAdopted).toBeLessThanOrEqual(8);
+  });
+
+  it('ignores in-flight HighlightCode settlements after resetCodeSpanCacheForTest', async () => {
+    let resolveFirst: ((value: ReturnType<typeof keywordSpans>) => void) | undefined;
+    let resolveSecond: ((value: ReturnType<typeof keywordSpans>) => void) | undefined;
+    let callCount = 0;
+    setBindingMock('HighlightCode', () => {
+      callCount += 1;
+      return new Promise<ReturnType<typeof keywordSpans>>((resolve) => {
+        if (callCount === 1) resolveFirst = resolve;
+        else resolveSecond = resolve;
+      });
+    });
+
+    const first = requestBlockSpans('python', SOURCE);
+    await waitFor(() => expect(resolveFirst).toBeDefined());
+    resetCodeSpanCacheForTest();
+
+    // A second request for the same key starts after the reset.
+    const second = requestBlockSpans('python', SOURCE);
+    await waitFor(() => expect(resolveSecond).toBeDefined());
+
+    // Settling the pre-reset request must not populate the cache or evict the
+    // post-reset inFlight entry (a third request must coalesce onto `second`).
+    resolveFirst!(keywordSpans());
+    expect(await first).toBeNull();
+    expect(getCachedBlockSpans('python', SOURCE)).toBeNull();
+
+    const coalesced = requestBlockSpans('python', SOURCE);
+    expect(coalesced).toBe(second);
+    expect(callCount).toBe(2);
+
+    resolveSecond!(keywordSpans());
+    await second;
+    expect(getCachedBlockSpans('python', SOURCE)).not.toBeNull();
+
+    // A pre-reset rejection must not mutate warnedLanguages or emit a toast.
+    let rejectStale: ((err: Error) => void) | undefined;
+    setBindingMock('HighlightCode', () => new Promise<ReturnType<typeof keywordSpans>>((_, reject) => {
+      rejectStale = reject;
+    }));
+    const staleReject = requestBlockSpans('rust', 'fn main() {}');
+    await waitFor(() => expect(rejectStale).toBeDefined());
+    resetCodeSpanCacheForTest();
+    rejectStale!(new Error('boom'));
+    expect(await staleReject).toBeNull();
+    expect(getToasts()).toEqual([]);
   });
 });

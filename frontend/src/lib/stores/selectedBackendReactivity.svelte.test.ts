@@ -1,15 +1,23 @@
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import * as selection from './selectedBackend.svelte';
 import * as index from '../transport/entityIndex';
 
 // Keep one Svelte runtime: cold-start tests reset the module graph, which would
 // separate a statically compiled effect from dynamically reimported signals.
+//
+// The resolvers are the pane module's wiring, armed once when it loads:
+// each test stands its own in and puts the module's back.
+let restoreResolvers: Array<() => void> = [];
+
 beforeEach(() => {
   selection.__resetSelectedBackendForTest();
-  selection.setFocusedThreadResolver(() => null);
-  selection.setActiveBackendPaneResolver(() => null);
+  restoreResolvers = [selection.setFocusedThreadResolver(() => null), selection.setActiveBackendPaneResolver(() => null)];
   index.__resetEntityIndexForTest();
+});
+
+afterEach(() => {
+  for (const restore of restoreResolvers) restore();
 });
 
 it.each(['thread', 'project'] as const)('updates mounted selection when the focused %s owner arrives after hydration', (kind) => {

@@ -31,6 +31,7 @@ import { errString } from '../utils/errors';
 // page knows about the versions.
 
 import type { BackendKey } from './backendKey';
+import { createStore } from '../utils/store.svelte';
 
 export const UNSUPPORTED_SENTENCE =
   'The computer this reached does not support this action. It may run a different version of Agent Overflow. If so, update the older one, or reload a page left open during an update.';
@@ -162,12 +163,15 @@ export interface DispatchRefusalWording {
 /** Where a wording failure is reported (utils/frontendErrorCapture.ts). */
 export type DispatchRefusalDiagnosticsSink = (message: string, detail: string) => void;
 
-let wording: DispatchRefusalWording | null = null;
+// A test that installs its own wording, or none, leaves the next test the
+// app's again (testResets.ts installs it before each test that loads it).
+const store = createStore();
+const wording = store.value<DispatchRefusalWording | null>(() => null);
 let diagnosticsSink: DispatchRefusalDiagnosticsSink | null = null;
 
 /** Installed once at boot by `src/main.ts`; null uninstalls (tests). */
 export function installDispatchRefusalWording(next: DispatchRefusalWording | null): void {
-  wording = next;
+  wording.current = next;
 }
 
 export function setDispatchRefusalDiagnosticsSink(sink: DispatchRefusalDiagnosticsSink | null): void {
@@ -180,9 +184,9 @@ export function setDispatchRefusalDiagnosticsSink(sink: DispatchRefusalDiagnosti
  * name, which words the refusal with the sentences above.
  */
 export function captureRefusingComputer(backend: BackendKey): RefusingComputer {
-  if (wording !== null) {
+  if (wording.current !== null) {
     try {
-      return wording.capture(backend);
+      return wording.current.capture(backend);
     } catch (err) {
       report(err);
     }
@@ -196,9 +200,9 @@ export function captureRefusingComputer(backend: BackendKey): RefusingComputer {
  */
 export function dispatchRefusalMessage(kind: DispatchRefusalKind, computer: RefusingComputer): string {
   const fallback = kind === 'unsupported' ? UNSUPPORTED_SENTENCE : UNREADABLE_SENTENCE;
-  if (wording === null) return fallback;
+  if (wording.current === null) return fallback;
   try {
-    return wording.word(kind, computer) || fallback;
+    return wording.current.word(kind, computer) || fallback;
   } catch (err) {
     report(err);
     return fallback;

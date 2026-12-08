@@ -1,21 +1,27 @@
 // The purge seam: who registers, what a scope means, and the promise that
 // a step which fails cannot strand the person doing the removing.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  __resetClientPurgeForTest,
-  onPurgeClientState,
+  onPurgeClientState as registerPurgeStep,
   purgeClientState,
+  type ClientPurgeStep,
   type PurgeScope,
 } from './clientPurge';
 
-beforeEach(() => {
-  __resetClientPurgeForTest();
-});
+// Steps the modules loaded before this file registered stay registered:
+// each test removes only its own.
+const removers: Array<() => void> = [];
+
+function onPurgeClientState(step: ClientPurgeStep): () => void {
+  const remove = registerPurgeStep(step);
+  removers.push(remove);
+  return remove;
+}
 
 afterEach(() => {
-  __resetClientPurgeForTest();
+  for (const remove of removers.splice(0)) remove();
   vi.restoreAllMocks();
 });
 

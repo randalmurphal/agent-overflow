@@ -1,7 +1,7 @@
 // The transport seam: what `resolveTransport()` answers with, and what
 // that handle promises about the connection it stands for. The RPC and
 // event paths that ride it are covered in runtime.test.ts.
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockClient } = vi.hoisted(() => ({
   mockClient: {
@@ -32,8 +32,11 @@ import { setBackendIdentityFromBootstrap } from './backendIdentity';
 
 // `src/test/setup.ts` loads the real `wsClient` before this file's
 // `vi.mock` registers, so the registry attached home over it. Re-point the
-// held entry at the fake instead — the seam exists for exactly this ordering.
-__attachBackendForTest(HOME_DESCRIPTOR, mockClient as unknown as Parameters<typeof __attachBackendForTest>[1]);
+// held entry at the fake before each test instead, the ordering the seam
+// exists for: the between-test reset points it back.
+beforeEach(() => {
+  __attachBackendForTest(HOME_DESCRIPTOR, mockClient as unknown as Parameters<typeof __attachBackendForTest>[1]);
+});
 
 const BACKEND_A = '62c8a1de-0a3f-4f4b-9d0a-2b6b1a5b0f11';
 const BACKEND_B = 'f0f7b0c4-6d0e-4a4a-8a3f-9c2f1a7d4e55';

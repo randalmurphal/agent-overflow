@@ -6,7 +6,8 @@
 //     nothing of it is active and that its own listener and timer work;
 //   - two files that fail only at their retirement, one that ran and one
 //     whose tests are all skipped, with the default reporter;
-//   - two files collected without a run, in one worker.
+//   - two files collected without a run, in one worker;
+//   - a file whose setup files never call installFileHooks().
 //
 // This pins the Vitest behavior sharedWorkerRunner.ts relies on: that
 // `onAfterRunSuite` runs for a file that ran before its result is
@@ -14,16 +15,19 @@
 // skipped, that `onBeforeCollect` runs before each file a worker collects
 // (which retires a file that failed while loading), and that the result
 // the first two leave is the one the reporter counts and the exit code
-// reflects. A Vitest upgrade that changes any of
-// them fails here. About 6 s, most of it the three Vitest starts.
+// reflects; and that Vitest keeps every module but the test file
+// evaluated across a worker's files, under a module graph the runner can
+// drop a retired test file from. A Vitest upgrade that changes any of
+// them fails here. About 8 s, most of it the four Vitest starts.
 import { beforeAll, expect, it } from 'vitest';
 import { runNodeWorkload } from './helpers/nodeWorkload';
-import { FIXTURE_ORDER } from './sharedWorker/fixtureOrder';
+import { workerOrder } from './sharedWorkerRunner';
+import { FIXTURE_ORDER, RUN_FIXTURES } from './sharedWorker/fixtureOrder';
 import { sharedWorkerFixturesWorkload, type FixtureFile, type FixtureRuns } from './sharedWorker/fixtures.workload';
 
 // Every file the child loads, read as text so `vitest --changed` runs this
 // file when a fixture changes; the child's config names them as strings.
-const FIXTURE_SOURCES = import.meta.glob('./sharedWorker/*.ts', { query: '?raw', import: 'default', eager: true });
+const FIXTURE_SOURCES = import.meta.glob(['./sharedWorker/*.ts', './sharedWorker/*.svelte'], { query: '?raw', import: 'default', eager: true });
 
 let runs: FixtureRuns;
 
@@ -51,6 +55,20 @@ function expectFailedAfterPassing(name: string): string {
   return errors.join('\n');
 }
 
+/** The note a failing run fixture's errors end with: every run fixture
+ * before it but the first, which holds the other worker. */
+function ranBefore(name: (typeof RUN_FIXTURES)[number]): string {
+  const before = RUN_FIXTURES.slice(1, RUN_FIXTURES.indexOf(name)).map((other) => `  src/test/sharedWorker/${other}`);
+  return [`src/test/sharedWorker/${name} ran after these files in its worker, in order:`, ...before].join('\n');
+}
+
+it('notes the files that ran before a failing one in its worker, as a note with no stack, and nothing for the first', () => {
+  expect(workerOrder('src/a.test.ts', [])).toBeNull();
+  const note = workerOrder('src/c.test.ts', ['src/a.test.ts', 'src/b.test.ts'])!;
+  expect(note.message).toBe('src/c.test.ts ran after these files in its worker, in order:\n  src/a.test.ts\n  src/b.test.ts');
+  expect(note.stack).toBe(note.message);
+});
+
 it('runs every fixture file in the directory', () => {
   const fixtures = Object.keys(FIXTURE_SOURCES).filter((path) => path.endsWith('.fixture.ts')).map((path) => path.split('/').at(-1));
   expect(fixtures.sort()).toEqual([...FIXTURE_ORDER].sort());
@@ -65,7 +83,7 @@ it('fails a file that leaves a global changed, after its tests passed', () => {
   expect(expectFailedAfterPassing('leavesGlobal.fixture.ts')).toContain('leavesGlobal.fixture.ts left shared globals changed for the next file in its worker');
 });
 
-it("charges what a file's document teardown installs and imports to that file, and releases it with the file", () => {
+it("charges what a file's document teardown installs to that file, and keeps what a module it imports installs while loading", () => {
   expectPassed('leavesElement.fixture.ts');
   expectPassed('afterLeavesElement.fixture.ts');
 });
@@ -84,21 +102,37 @@ it('retires a file whose tests are all skipped before the next file starts', () 
 });
 
 it('retires a file that fails while loading before the next file starts', () => {
-  expect(ran('failsLoading.fixture.ts').errors).toEqual(['fixture fails while loading']);
+  expect(ran('failsLoading.fixture.ts').errors).toEqual(['fixture fails while loading', ranBefore('failsLoading.fixture.ts')]);
   expectPassed('afterFailsLoading.fixture.ts');
 });
 
-it('waits for the imports a file started, then releases what they installed and re-evaluates every module', () => {
+it('waits for the imports a file started, then keeps the modules they loaded for the next file, with their resets and without the file', () => {
   expectPassed('lateImport.fixture.ts');
   expectPassed('afterLateImport.fixture.ts');
 });
 
-it('fails a file whose import rejects after its last test, naming the import and the rejection', () => {
-  expect(expectFailedAfterPassing('rejectsImport.fixture.ts')).toBe(
+it('fails a file whose import rejects after its last test, naming the import, the rejection and the files its worker ran before it', () => {
+  expect(expectFailedAfterPassing('rejectsImport.fixture.ts').split('\n')).toEqual([
     'src/test/sharedWorker/rejectsImport.fixture.ts started a dynamic import that rejected after its last test: ' +
       'src/test/sharedWorker/rejectsImport.fixture.ts: import("./rejectingModule"): the rejecting module failed after the last test. ' +
       'Await the import in the test that starts it.',
-  );
+    ...ranBefore('rejectsImport.fixture.ts').split('\n'),
+  ]);
+});
+
+it("keeps Svelte's delegated document listener live for the worker's later files", () => {
+  expectPassed('leavesSvelteRoot.fixture.ts');
+  expectPassed('afterLeavesSvelteRoot.fixture.ts');
+});
+
+it('refuses a file whose setup files never installed the between-test hooks', () => {
+  expect(runs.noFileHooks.map(({ name, state, errors }) => ({ name, state, errors }))).toEqual([{
+    name: 'noFileHooks.fixture.ts',
+    state: 'fail',
+    errors: [
+      'installFileHooks() did not run for src/test/sharedWorker/noFileHooks.fixture.ts: a setup file of the unit project must call it (resetRegistry.ts)',
+    ],
+  }]);
 });
 
 it('publishes a retirement failure as the first result of a file that ran, so a reporter counting at module end counts a failure', () => {

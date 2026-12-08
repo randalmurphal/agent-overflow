@@ -12,14 +12,17 @@
 // links as plain references: the timeline's motion has one owner
 // (frontend-scroll.md), and nothing in a transcript names these anchors.
 
-let installed = false;
+import { createStore } from '../../../utils/store.svelte';
+
+const store = createStore();
+const installed = store.value(() => false);
 
 /** Installs the document-level handler once per page. */
 export function ensureFragmentLinkDelegate(): void {
-  if (installed || typeof document === 'undefined') return;
-  installed = true;
-  document.addEventListener('click', handleFragmentClick);
-  document.addEventListener('auxclick', handleFragmentAuxClick);
+  if (installed.current || typeof document === 'undefined') return;
+  installed.current = true;
+  store.lifetime.listen(document, 'click', handleFragmentClick);
+  store.lifetime.listen(document, 'auxclick', handleFragmentAuxClick);
 }
 
 function fragmentLink(target: EventTarget | null): HTMLAnchorElement | null {

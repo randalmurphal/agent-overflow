@@ -4,13 +4,29 @@
 // is appended to the module's test transform only: product code carries no
 // hook, and the line imports nothing, so a module gains no import-graph
 // edge to the test setup and a test file selects only what it imports.
+//
+// A source module's top level is also bracketed for the `unit` runner
+// (sharedWorker.ts), which charges what it installs to the worker rather
+// than to the file open when it loaded. Vite hoists the module's imports
+// above the opening call, so the bracket holds its own statements only.
+// The opening call shares the module's first line, so stack line numbers
+// do not move.
+//
+// A worker or page evaluates a helper module once, so the transform refuses
+// one that registers a test hook at its top level (refuseTopLevelHooks).
+//
+// Svelte's runtime latches its delegated-event slot until a timer it sets
+// clears it. Charged to the file that clicked, or faked by its test, that
+// timer would be dropped and the latch would hold the last clicked element
+// for the worker; the timer takes the worker's own setTimeout instead.
 import { posix, relative, sep } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
+import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './sharedWorkerKeys.ts';
 import { namedExports, RESET_NAME, RESET_REGISTRY_KEY, stepExports } from './testResets.ts';
 
 type Node = { type: string; [key: string]: unknown };
 
-const TEST_FILE = /\.(?:test|spec)\.[tj]s$|\.manual\.ts$/;
+const TEST_FILE = /\.(?:test|spec|fixture)\.[tj]s$|\.manual\.ts$/;
 // What testResets.ts names, read once: every transformed module looks
 // itself up here.
 const NAMED = namedExports();
@@ -241,6 +257,53 @@ export function registration(key: string, code: string): string | null {
   return registryLine(key, `loaded(${JSON.stringify(key)}, { ${members} }, ${JSON.stringify(auto)}${owning})`, lifetimeGuard);
 }
 
+const moduleLoad = (loading: boolean) => `;globalThis[Symbol.for(${JSON.stringify(MODULE_LOAD_KEY)})]?.(${loading});`;
+const MODULE_LOAD_START = moduleLoad(true);
+const MODULE_LOAD_END = `\n${moduleLoad(false)}\n`;
+
+const SVELTE_EVENTS = 'svelte/src/internal/client/dom/elements/events.js';
+/** `code`, Svelte's event module, with its one timer on the worker's own
+ * setTimeout when the runner provides one. */
+export function workerOwnedSvelteTimer(code: string): string {
+  const calls = code.split('setTimeout(').length - 1;
+  if (calls !== 1) throw new Error(`${SVELTE_EVENTS} calls setTimeout ${calls} times, expected the one that clears its event slot: update testResetsPlugin.ts for this Svelte`);
+  return code.replace('setTimeout(', `(globalThis[Symbol.for(${JSON.stringify(WORKER_TIMEOUT_KEY)})] ?? setTimeout)(`);
+}
+
+const HOOKS = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll']);
+// A setup file runs again for each test file, and its hooks are that file's.
+const SETUP_FILE = /^src\/test\/setup[^/]*\.ts$/;
+const IMPORTS_VITEST = /\bfrom\s*['"]vitest['"]/;
+
+/** Refuses a helper module that registers a test hook at its top level: a
+ * worker or page evaluates it once, so only the first test file to import
+ * it would get the hook. */
+export function refuseTopLevelHooks(key: string, code: string): void {
+  if (SETUP_FILE.test(key) || !IMPORTS_VITEST.test(code)) return;
+  const program = parseAst(code) as unknown as { body: Node[] };
+  const hooks = new Map<string, string>();
+  const namespaces = new Set<string>();
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration' || (statement.source as Node).value !== 'vitest') continue;
+    for (const specifier of statement.specifiers as Node[]) {
+      const local = (specifier.local as Node).name as string;
+      if (specifier.type === 'ImportNamespaceSpecifier') namespaces.add(local);
+      const imported = specifier.type === 'ImportSpecifier' ? (specifier.imported as Node).name as string : '';
+      if (HOOKS.has(imported)) hooks.set(local, imported);
+    }
+  }
+  for (const call of atModuleLoad(program.body, (node) => node.type === 'CallExpression')) {
+    const callee = call.callee as Node;
+    const hook = callee.type === 'Identifier' ? hooks.get(callee.name as string)
+      : callee.type === 'MemberExpression' && !callee.computed && (callee.object as Node).type === 'Identifier' && namespaces.has((callee.object as Node).name as string) && HOOKS.has((callee.property as Node).name as string)
+        ? (callee.property as Node).name as string
+        : undefined;
+    if (hook !== undefined) {
+      throw new Error(`${key} calls ${hook}() at its top level, which registers it only for the first test file to import the module in a worker or page: export a function that registers it, and call that from each test file`);
+    }
+  }
+}
+
 export function testResetsPlugin(root: string): Plugin {
   return {
     name: 'test-resets',
@@ -249,8 +312,11 @@ export function testResetsPlugin(root: string): Plugin {
       if (id.includes('?')) return null;
       const key = moduleKey(root, id);
       if (key === null) return null;
+      if (key === SVELTE_EVENTS) code = workerOwnedSvelteTimer(code);
+      if (key.startsWith('src/')) refuseTopLevelHooks(key, code);
       const line = registration(key, code);
-      return line === null ? null : { code: code + line, map: null };
+      if (!key.startsWith('src/')) return key === SVELTE_EVENTS || line !== null ? { code: code + (line ?? ''), map: null } : null;
+      return { code: `${MODULE_LOAD_START}${code}${MODULE_LOAD_END}${line ?? ''}`, map: null };
     },
   };
 }

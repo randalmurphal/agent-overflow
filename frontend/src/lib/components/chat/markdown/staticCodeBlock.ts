@@ -1,4 +1,5 @@
 import { escapeHtml } from '../../../utils/html';
+import { createStore } from '../../../utils/store.svelte';
 import { fenceLanguage, type Tokens } from '../../../markdown';
 import { addToast } from '../../../stores/toast.svelte';
 import { copyToClipboard, reportCopyFailure } from '../../../utils/clipboard';
@@ -298,7 +299,8 @@ export function renderCachedStaticCodeBlockHtml(
   );
 }
 
-let delegateInstalled = false;
+const store = createStore();
+const delegateInstalled = store.value(() => false);
 const copyResetTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 
 function reportStaticCodeCopyFailure(error: unknown): void {
@@ -418,11 +420,11 @@ function handleStaticCodeRun(event: MouseEvent): void {
 
 /** One document listener replaces one Svelte button set per settled fence. */
 export function ensureStaticCodeDelegate(): void {
-  if (delegateInstalled) return;
-  document.addEventListener('click', (event) => {
+  if (delegateInstalled.current) return;
+  store.lifetime.listen(document, 'click', (event) => {
     handleStaticCodeRun(event);
     handleStaticCodeWrap(event);
     void handleStaticCodeCopy(event).catch(reportStaticCodeCopyFailure);
   });
-  delegateInstalled = true;
+  delegateInstalled.current = true;
 }

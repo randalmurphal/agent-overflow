@@ -346,6 +346,12 @@ jobs:
         if: matrix.project == 'browser' && fromJSON(needs.toolchain.outputs.vitest-checks)['stall-watchdog']
         working-directory: frontend
         run: ../bin/ao-netns pnpm run check:stall-watchdog
+      # The browser project's file lifecycle: what a file leaves on the
+      # shared page is undone, or fails it, before the next file.
+      - name: Check the browser file lifecycle
+        if: matrix.project == 'browser' && fromJSON(needs.toolchain.outputs.vitest-checks)['browser-files']
+        working-directory: frontend
+        run: ../bin/ao-netns pnpm run check:browser-files
       - uses: ./.github/actions/cache-save
 
   # One build of the binaries and the frontend/dist they embed, which the

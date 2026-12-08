@@ -22,45 +22,54 @@
 // MOUNTED and swap visibility in CSS: unmounting the pane strip on every
 // trip back to the list would reload the thread each time.
 
+import { createStore } from '../utils/store.svelte';
+
 const COMPACT_QUERY = '(max-width: 640px) and (pointer: coarse)';
 
 export type CompactScreen = 'list' | 'thread';
 
-let compact = $state(false);
-let screen: CompactScreen = $state('list');
+const store = createStore();
+const compact = store.state(() => false);
+const screen = store.state<CompactScreen>(() => 'list');
 // The pane the compact strip shows, held reactively so readers need no
 // geometry. A measurement, never an intention: only PaneHost writes it,
 // from the strip's position each time that position is published or
 // settles, and clears it when compact ends or the strip unmounts.
-let shownPaneId: string | null = $state(null);
+const shownPaneId = store.state<string | null>(() => null);
+// The cells return to the wide layout; so does what <html> says of it.
+store.onReset(() => {
+  if (typeof document === 'undefined') return;
+  document.documentElement.classList.remove('layout-compact');
+  delete document.documentElement.dataset.compactScreen;
+});
 
 export function isCompactLayout(): boolean {
-  return compact;
+  return compact.current;
 }
 
 export function getCompactScreen(): CompactScreen {
-  return screen;
+  return screen.current;
 }
 
 export function showCompactList(): void {
-  screen = 'list';
+  screen.current = 'list';
   stamp();
 }
 
 export function showCompactThread(): void {
-  screen = 'thread';
+  screen.current = 'thread';
   stamp();
 }
 
 /** PaneHost only: the compact strip's centre is over `paneId` (null: no
  * strip, or no pane under it). */
 export function noteCompactPaneShown(paneId: string | null): void {
-  shownPaneId = paneId;
+  shownPaneId.current = paneId;
 }
 
 /** The pane the compact strip shows (reactive; null off compact). */
 export function compactShownPaneId(): string | null {
-  return shownPaneId;
+  return shownPaneId.current;
 }
 
 /**
@@ -87,8 +96,8 @@ export function onScreenCompactPaneId(): string | null {
 function stamp(): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.toggle('layout-compact', compact);
-  if (compact) root.dataset.compactScreen = screen;
+  root.classList.toggle('layout-compact', compact.current);
+  if (compact.current) root.dataset.compactScreen = screen.current;
   else delete root.dataset.compactScreen;
 }
 
@@ -100,22 +109,22 @@ export function installLayoutMode(): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
   const mql = window.matchMedia(COMPACT_QUERY);
   const apply = (): void => {
-    compact = mql.matches;
+    compact.current = mql.matches;
     stamp();
   };
   apply();
   mql.addEventListener('change', apply);
   return () => {
     mql.removeEventListener('change', apply);
-    compact = false;
+    compact.current = false;
     stamp();
   };
 }
 
 /** Tests set the mode directly; the media query is not theirs to drive. */
 export function setCompactLayoutForTest(next: boolean): void {
-  compact = next;
-  screen = 'list';
-  shownPaneId = null;
+  compact.current = next;
+  screen.current = 'list';
+  shownPaneId.current = null;
   stamp();
 }

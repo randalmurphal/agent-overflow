@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
-import { frame, makeHarness, now, resetSpringClockForTest } from './springTestHarness';
+import { frame, makeHarness, now, resetSpringClockForTest, installSpringHarness } from './springTestHarness';
 import { getObservedDisplayFramePeriodMs } from './cadence';
+
+installSpringHarness();
 
 it.each([[144, 165], [165, 144]])(
   'keeps cruise steps even at %iHz when animation timestamps follow a %iHz clock',

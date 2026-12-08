@@ -12,6 +12,8 @@ export type FixtureState = {
   lateEvaluations: number;
   lateResets: number;
   teardownEvaluations: number;
+  /** A mask leavesElement.fixture.ts registered with the worker's sprite. */
+  mask: string;
 };
 
 type Gate = { readonly opened: Promise<void>; open(): void };
@@ -28,7 +30,7 @@ function gate(): Gate {
 
 export function fixtureState(): FixtureState {
   const worker = globalThis as { [KEY]?: FixtureState };
-  worker[KEY] ??= { hits: {}, lateGate: gate(), rejectGate: gate(), lateEvaluations: 0, lateResets: 0, teardownEvaluations: 0 };
+  worker[KEY] ??= { hits: {}, lateGate: gate(), rejectGate: gate(), lateEvaluations: 0, lateResets: 0, teardownEvaluations: 0, mask: '' };
   return worker[KEY];
 }
 

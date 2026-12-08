@@ -28,35 +28,41 @@
 // file; one it installs later is the next file's.
 import { posix } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { TestRunner, vi, type RunnerTestFile, type RunnerTestSuite, type VitestTestRunner } from 'vitest';
+import { TestRunner, type RunnerTestFile, type RunnerTestSuite, type VitestTestRunner } from 'vitest';
 import { SHARED_WORKER_KEY, TRACK_IMPORT_KEY } from './config/sharedWorkerKeys';
 import { RESET_REGISTRY_KEY } from './config/testResets';
 import type { ResetRegistry } from './resetRegistry';
 import { sharedGlobalChanges, snapshotSharedGlobals, type SharedGlobalsSnapshot } from './sharedGlobals';
-import { WorkerFiles, retireFile, type OpenFile } from './sharedWorker';
+import { WorkerBody, clearSiteData, restoreVitest, retireFile, trackedWorkerFiles, type OpenFile, type WorkerFiles } from './sharedWorker';
 
 // How long a file's dynamic imports may take to settle after its last
 // hook. A test that awaits what it starts never waits here.
 const IMPORT_BOUND_MS = 10_000;
 
+// The part of Vite's module graph a worker evaluates modules into that
+// retiring a file uses. Vitest keeps it on its runner without a public
+// type; sharedWorkerRunner.test.ts fails when that changes.
+type ModuleGraph = {
+  getModulesByFile(file: string): ReadonlySet<object> | undefined;
+  invalidateModule(node: object): void;
+};
+
 // happy-dom's control API on the environment's window.
 type HappyDOM = { abort(): Promise<void>; setURL(url: string): void };
 
-// A fresh window has an empty, unfocused body with no selection, no
-// attributes on <html> or <body>, no cookies and the configured URL.
+// A fresh window has an unfocused body, empty but for the mask sprites,
+// with no selection, no attributes on <html> or <body>, no cookies or
+// storage, and the configured URL.
 // <head> keeps the styles Svelte injects once per component module.
-async function resetDocument(href: string | null): Promise<void> {
+async function resetDocument(body: WorkerBody, href: string | null): Promise<void> {
   await (window as unknown as { happyDOM: HappyDOM }).happyDOM.abort();
   (document.activeElement as HTMLElement | null)?.blur?.();
   document.getSelection()?.removeAllRanges();
-  document.body.replaceChildren();
+  body.empty();
   for (const element of [document.documentElement, document.body]) {
     for (const name of element.getAttributeNames()) element.removeAttribute(name);
   }
-  for (const cookie of document.cookie.split(';')) {
-    const name = cookie.split('=')[0]?.trim();
-    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-  }
+  clearSiteData();
   if (href !== null && location.href !== href) (window as unknown as { happyDOM: HappyDOM }).happyDOM.setURL(href);
 }
 
@@ -70,30 +76,23 @@ type Open = { readonly path: string; task: RunnerTestFile | null; readonly file:
 // the worker uses: one set of wrappers, one open file.
 class WorkerLifecycle {
   private readonly files: WorkerFiles;
+  private readonly body = new WorkerBody();
   private current: Open | null = null;
+  // The files the worker retired, in order, for a failure's report.
+  private readonly ran: string[] = [];
 
   // Built before the first collection: the environment's window exists,
   // and no setup file has loaded an app module yet.
-  constructor() {
-    const files = new WorkerFiles({
+  constructor(private readonly modules: ModuleGraph) {
+    const real = {
       setTimeout: globalThis.setTimeout,
       clearTimeout: globalThis.clearTimeout,
       setInterval: globalThis.setInterval,
       clearInterval: globalThis.clearInterval,
       setImmediate: globalThis.setImmediate,
       clearImmediate: globalThis.clearImmediate,
-    });
-    files.trackListeners(window);
-    files.trackListeners(document);
-    // happy-dom keeps a window resize listener for each MediaQueryList
-    // change listener, out of reach of the window wrapper above.
-    const matchMedia = window.matchMedia;
-    window.matchMedia = function (this: Window, query: string): MediaQueryList {
-      const list = matchMedia.call(this, query);
-      files.trackListeners(list);
-      return list;
     };
-    files.trackTimers(globalThis);
+    const files = trackedWorkerFiles(real);
     (globalThis as { [key: symbol]: unknown })[Symbol.for(TRACK_IMPORT_KEY)] = <T>(promise: Promise<T>, label: string) => files.track(promise, label);
     this.files = files;
   }
@@ -113,6 +112,11 @@ class WorkerLifecycle {
    * file's module-scope changes count against it (sharedWorkerStart.ts). */
   startFile(): void {
     if (this.current === null) throw new Error('sharedWorkerStart.ts ran with no test file open');
+    // The registry outlives the file, and only a setup file can give the
+    // file its between-test hooks: without them no module resets.
+    if (registry()?.takeFileHooksInstalled() !== true) {
+      throw new Error(`installFileHooks() did not run for ${this.current.file.name}: a setup file of the unit project must call it (resetRegistry.ts)`);
+    }
     this.current.start = { globals: snapshotSharedGlobals(), href: location.href };
   }
 
@@ -123,20 +127,11 @@ class WorkerLifecycle {
     if (open === null || (task !== undefined && open.task !== task)) return null;
     this.current = null;
     const { start } = open;
-    const registry = () => (globalThis as { [key: symbol]: ResetRegistry | undefined })[Symbol.for(RESET_REGISTRY_KEY)];
     const errors = await retireFile(open.file, this.files, {
       takeUnansweredBindings: () => registry()?.takeUnansweredBindings() ?? [],
-      restoreVitest: () => {
-        vi.unstubAllGlobals();
-        vi.unstubAllEnvs();
-        vi.restoreAllMocks();
-        // Vitest holds every mock that recorded a call, with its
-        // arguments, until it is cleared.
-        vi.clearAllMocks();
-        vi.useRealTimers();
-      },
-      resetDocument: () => resetDocument(start?.href ?? null),
-      resetModules: () => vi.resetModules(),
+      restoreVitest,
+      resetDocument: () => resetDocument(this.body, start?.href ?? null),
+      resetModules: () => registry()?.reset() ?? Promise.resolve([]),
       globalChanges: () => (start === null ? [] : sharedGlobalChanges(start.globals)),
       importBoundMs: IMPORT_BOUND_MS,
       sleep: (ms, signal) => sleep(ms, undefined, { signal }),
@@ -146,15 +141,43 @@ class WorkerLifecycle {
     if (start === null && open.task?.result?.state !== 'fail') {
       errors.push(new Error(`sharedWorkerStart.ts did not run for ${open.file.name}: it must be the last setup file of the unit project`));
     }
+    // Vitest evaluates each test file afresh and never imports a retired
+    // one again: drop its exports, code and source map from the graph.
+    for (const node of this.modules.getModulesByFile(open.path) ?? []) this.modules.invalidateModule(node);
+    if (errors.length > 0 || open.task?.result?.state === 'fail') {
+      const order = workerOrder(open.file.name, this.ran);
+      if (order !== null) errors.push(order);
+    }
+    this.ran.push(open.file.name);
     return { task: open.task, name: open.file.name, errors };
   }
 }
 
+const registry = () => (globalThis as { [key: symbol]: ResetRegistry | undefined })[Symbol.for(RESET_REGISTRY_KEY)];
+
+/** Which files ran before `name` in its worker, in order, or null when it
+ * ran first: a failure that depends on one of them reproduces with them run
+ * first in one worker, so the list is whole. A note, with no stack. */
+export function workerOrder(name: string, before: readonly string[]): Error | null {
+  if (before.length === 0) return null;
+  const note = new Error(`${name} ran after these files in its worker, in order:\n  ${before.join('\n  ')}`);
+  note.stack = note.message;
+  return note;
+}
+
 /** The worker's lifecycle, built by the first runner that asks. */
-function workerLifecycle(): WorkerLifecycle {
+function workerLifecycle(runner: TestRunner): WorkerLifecycle {
   const worker = globalThis as { [key: symbol]: WorkerLifecycle | undefined };
   const key = Symbol.for(SHARED_WORKER_KEY);
-  return (worker[key] ??= new WorkerLifecycle());
+  return (worker[key] ??= new WorkerLifecycle(moduleGraph(runner)));
+}
+
+function moduleGraph(runner: TestRunner): ModuleGraph {
+  const graph = (runner as unknown as { moduleRunner?: { evaluatedModules?: Partial<ModuleGraph> } }).moduleRunner?.evaluatedModules;
+  if (typeof graph?.getModulesByFile !== 'function' || typeof graph.invalidateModule !== 'function') {
+    throw new Error("the unit project's runner found no module graph on Vitest's runner: a Vitest upgrade moved it (sharedWorkerRunner.ts)");
+  }
+  return graph as ModuleGraph;
 }
 
 function isFile(suite: RunnerTestSuite): suite is RunnerTestFile {
@@ -179,7 +202,7 @@ export default class SharedWorkerRunner extends TestRunner {
    * result went out already: it retires first, and its result is sent
    * again with the retirement's errors. */
   async onBeforeCollect(paths: string[]): Promise<void> {
-    const lifecycle = workerLifecycle();
+    const lifecycle = workerLifecycle(this);
     const retired = await lifecycle.retire();
     if (retired !== null && retired.errors.length > 0) {
       // A file whose tags were refused has no task.
@@ -192,7 +215,7 @@ export default class SharedWorkerRunner extends TestRunner {
   }
 
   async onCollected(files: RunnerTestFile[]): Promise<void> {
-    for (const file of files) workerLifecycle().collected(file);
+    for (const file of files) workerLifecycle(this).collected(file);
   }
 
   /** A file whose tests are all skipped or todo retires here: none of its
@@ -202,7 +225,7 @@ export default class SharedWorkerRunner extends TestRunner {
   override async onBeforeRunSuite(suite: RunnerTestSuite): Promise<void> {
     await super.onBeforeRunSuite(suite);
     if (!isFile(suite) || (suite.mode !== 'skip' && suite.mode !== 'todo')) return;
-    const retired = await workerLifecycle().retire(suite);
+    const retired = await workerLifecycle(this).retire(suite);
     if (retired !== null && retired.errors.length > 0) failFile(suite, retired.errors);
   }
 
@@ -211,7 +234,7 @@ export default class SharedWorkerRunner extends TestRunner {
   override async onAfterRunSuite(suite: RunnerTestSuite): Promise<void> {
     await super.onAfterRunSuite(suite);
     if (!isFile(suite)) return;
-    const retired = await workerLifecycle().retire(suite);
+    const retired = await workerLifecycle(this).retire(suite);
     if (retired !== null && retired.errors.length > 0) failFile(suite, retired.errors);
   }
 }

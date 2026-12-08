@@ -6,23 +6,22 @@ import {
   backendNow,
   forgetBackendClock,
   registerBackendClock,
-  resetBackendClocksForTest,
 } from './backendClock';
-import { HOME_BACKEND } from './backendKey';
 import { relativeTime } from '../utils/format';
 
 const NOW = 1_700_000_000_000;
 
 describe('backendClock', () => {
   beforeEach(() => {
-    resetBackendClocksForTest();
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    resetBackendClocksForTest();
+    // The home entry's reading is the backend registry's, registered once
+    // when it attached: forget only the backend these tests register.
+    forgetBackendClock('laptop');
   });
 
   it('answers this device’s own clock for a backend that never said', () => {
@@ -42,7 +41,6 @@ describe('backendClock', () => {
   });
 
   it('keeps each backend on its own clock', () => {
-    registerBackendClock(HOME_BACKEND, () => 0);
     registerBackendClock('laptop', () => 5 * 60_000);
     expect(backendNow()).toBe(NOW);
     expect(backendNow('laptop')).toBe(NOW + 5 * 60_000);
@@ -62,14 +60,15 @@ describe('backendClock', () => {
 
 describe('relativeTime against a skewed backend', () => {
   beforeEach(() => {
-    resetBackendClocksForTest();
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    resetBackendClocksForTest();
+    // The home entry's reading is the backend registry's, registered once
+    // when it attached: forget only the backend these tests register.
+    forgetBackendClock('laptop');
   });
 
   it('reads a fresh row as fresh when the backend clock runs ahead', () => {

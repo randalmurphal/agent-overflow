@@ -9,11 +9,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { wsClient } from '../transport/wsClient';
 import {
   refreshWatchedThreads,
-  registerWatchedScopeSource,
-  registerWatchedThreadSource,
-  resetWatchedThreadSourcesForTest,
+  registerWatchedScopeSource as registerScopeSource,
+  registerWatchedThreadSource as registerThreadSource,
   watchThreadsBeforeMount,
 } from './watchedThreads';
+
+// The sources the modules loaded before this file registered stay
+// registered, and answer nothing with no pane open: each test releases
+// only its own.
+const releases: Array<() => void> = [];
+
+function registerWatchedThreadSource(source: Parameters<typeof registerThreadSource>[0]): () => void {
+  const release = registerThreadSource(source);
+  releases.push(release);
+  return release;
+}
+
+function registerWatchedScopeSource(source: Parameters<typeof registerScopeSource>[0]): () => void {
+  const release = registerScopeSource(source);
+  releases.push(release);
+  return release;
+}
 
 /** Every set pushed to the transport, in order. */
 let pushed: string[][];
@@ -31,7 +47,6 @@ function lastScopes(): string[] {
 
 describe('watched-thread composition', () => {
   beforeEach(() => {
-    resetWatchedThreadSourcesForTest();
     pushed = [];
     pushedScopes = [];
     vi.spyOn(wsClient, 'setWatchedThreads').mockImplementation((ids, scopes) => {
@@ -41,7 +56,7 @@ describe('watched-thread composition', () => {
   });
 
   afterEach(() => {
-    resetWatchedThreadSourcesForTest();
+    for (const release of releases.splice(0)) release();
     vi.restoreAllMocks();
   });
 

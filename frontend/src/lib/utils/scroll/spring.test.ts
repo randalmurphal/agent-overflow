@@ -7,10 +7,13 @@ import {
   advanceClock,
   pendingRafCount,
   type Harness,
+  installSpringHarness,
 } from './springTestHarness';
 import { observeDisplayFrameStepMs } from './cadence';
 import { createAnimationFrameBatcher } from '../animationFrameBatcher';
 import { setDocumentResumeAtForTest } from './documentResume';
+
+installSpringHarness();
 
 function firstFrameDisplacement(h: Harness, target: number, dt: number, animationTs?: number): number {
   h.setTarget(target);

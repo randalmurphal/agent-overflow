@@ -234,6 +234,7 @@ export function plan({ paths, mergeBase, harnessPackages, listGraph, listReaders
   const checks = vitestCheckRuns('pull_request', paths, harnessPackages);
   if (checks['test-selection']) add('vitest-test-selection');
   if (checks['stall-watchdog']) add('vitest-stall-watchdog');
+  if (checks['browser-files']) add('vitest-browser-files');
   return steps;
 }
 

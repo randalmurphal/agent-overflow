@@ -125,6 +125,7 @@ test('the skip pattern matches the skipped files in the title Playwright greps, 
 const vitestCheckSteps = {
   'test-selection': { leg: 'unit', script: 'check:test-selection', file: 'frontend/scripts/vitest-changed.check.mjs' },
   'stall-watchdog': { leg: 'browser', script: 'check:stall-watchdog', file: 'frontend/scripts/check-stalled-page-watchdog.mjs' },
+  'browser-files': { leg: 'browser', script: 'check:browser-files', file: 'frontend/scripts/check-browser-files.mjs' },
 };
 const checksRun = paths => vitestCheckRuns('pull_request', paths, harness);
 const selects = (check, path) => checksRun(['frontend/src/lib/x.ts', path])[check];
@@ -132,10 +133,10 @@ const selects = (check, path) => checksRun(['frontend/src/lib/x.ts', path])[chec
 test('the Vitest tooling checks are the ones the table names, and every run but a pull request runs them all', () => {
   assert.deepEqual(Object.keys(vitestChecks).sort(), Object.keys(vitestCheckSteps).sort());
   for (const event of ['push', 'workflow_dispatch']) {
-    assert.deepEqual(vitestCheckRuns(event, undefined, harness), { 'test-selection': true, 'stall-watchdog': true }, event);
+    assert.deepEqual(vitestCheckRuns(event, undefined, harness), { 'test-selection': true, 'stall-watchdog': true, 'browser-files': true }, event);
   }
   const printed = execFileSync('node', ['scripts/ci-suites.mjs', 'plan', 'push'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
-  assert.match(printed, /^vitest-checks=\{"test-selection":true,"stall-watchdog":true\}$/m);
+  assert.match(printed, /^vitest-checks=\{"test-selection":true,"stall-watchdog":true,"browser-files":true\}$/m);
 });
 
 test('each path that can change the affected-test selection check runs it', () => {
@@ -162,6 +163,15 @@ test('each path that can change the stalled-page watchdog check runs it', () => 
   }
 });
 
+test('each path that can change the browser file lifecycle check runs it', () => {
+  for (const path of ['frontend/scripts/check-browser-files.mjs', 'frontend/src/test/browserFiles/leavesPage.fixture.ts',
+    'frontend/src/test/browserFiles/vitest.config.ts', 'frontend/src/test/setup.browser.ts', 'frontend/src/test/browserFiles.ts',
+    'frontend/src/test/browserFonts.ts', 'frontend/src/test/sharedWorker.ts', 'frontend/src/test/sharedGlobals.ts', 'frontend/vitest.config.ts',
+    'frontend/package.json', 'frontend/pnpm-lock.yaml', 'scripts/playwright-browsers.sh']) {
+    assert.equal(selects('browser-files', path), true, path);
+  }
+});
+
 test('the files a config loads are its relative imports that are not type-only, followed through each file', () => {
   const files = {
     'a/config.ts': "import { x } from './plugins/x.ts';\nimport type { T } from '../lib/types.ts';\nimport {\n  y,\n} from '../scripts/y.ts';\nimport 'pkg';\nexport const load = () => import('./lazy.ts');\n",
@@ -182,7 +192,7 @@ test('the files a config loads are its relative imports that are not type-only, 
 });
 
 test('a pull request skips a Vitest tooling check when no path it changes can change the check', () => {
-  const none = { 'test-selection': false, 'stall-watchdog': false };
+  const none = { 'test-selection': false, 'stall-watchdog': false, 'browser-files': false };
   for (const path of ['frontend/src/test/mocks/bindings-app.ts', 'frontend/src/test/helpers/nodeWorkload.ts', 'frontend/src/test/setup.ts',
     'frontend/vite.config.ts', 'frontend/src/lib/a.test.ts', 'internal/app/app.go', 'internal/stringsx/findfold.go']) {
     assert.deepEqual(checksRun(['frontend/src/lib/x.ts', path]), none, path);

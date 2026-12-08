@@ -22,6 +22,7 @@ import { uploadDictationPiece } from '../transport/attachmentTransfer';
 import { hasScope } from '../transport/scopes';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 import { TransportError } from '../transport/wsClient';
 import { bytesToBase64 } from '../utils/base64';
 import type { BackendKey } from '../transport/backendKey';
@@ -29,10 +30,12 @@ import type { DictationRemote, DictationSession, DictationSourceKind } from '../
 
 // What each computer can dictate with once asked, absent until then. A
 // sign-in, sign-out or Settings > Voice change there re-reads it.
-const sources = new SvelteMap<BackendKey, DictationSourceSet>();
-// Each read's generation per computer. Only the newest read applies, so an
-// answer from before a sign-in or a detach never lands after it.
-const generations = new Map<BackendKey, number>();
+const store = createStore();
+const sources = store.collection(new SvelteMap<BackendKey, DictationSourceSet>());
+// Each read's generation per computer, a token no later read shares. Only
+// the newest read applies, so an answer from before a sign-in or a detach
+// never lands after it, even once the computer is attached and asked again.
+const generations = store.collection(new Map<BackendKey, object>());
 
 /** The computer's code for a live recording that switching live off ended
  * (internal/dictation, LiveSwitchedOffCode). */
@@ -76,7 +79,7 @@ export function dictationSignedIn(backend: BackendKey): boolean {
 /** Ask `backend` again whether it can transcribe; the newest answer wins.
  * A caller without permission to dictate there asks nothing. */
 export async function refreshDictationSources(backend: BackendKey): Promise<void> {
-  const generation = (generations.get(backend) ?? 0) + 1;
+  const generation = {};
   generations.set(backend, generation);
   if (!hasScope('threads:operate', backend)) {
     sources.delete(backend);
@@ -163,7 +166,7 @@ interface ComposerDictation {
   shown: () => boolean;
 }
 
-const sessions = new Map<string, ComposerDictation>();
+const sessions = store.collection(new Map<string, ComposerDictation>());
 
 export function registerComposerDictation(
   paneId: string,

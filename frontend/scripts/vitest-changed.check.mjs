@@ -11,17 +11,20 @@
 //     the frontend's own;
 //   - a deletion or rename, made with git in a scratch repository, runs the
 //     projects whole exactly when a test can read the removed path, through
-//     the entry point the package script runs.
+//     the entry point the package script runs;
+//   - every test file on disk is in exactly one project, and the package
+//     script's modes run every project but `manual`.
 //
 //   cd frontend && ../bin/ao-netns pnpm run check:test-selection
 //
 // The paths the tables below name are inputs of the check, and CI runs it
 // on a pull request that changes one (scripts/ci-suites.mjs).
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MODES } from './vitest-changed.mjs';
 
 const FRONTEND = resolve(import.meta.dirname, '..');
 
@@ -40,13 +43,23 @@ export const READERS = [
   { kind: 'fixture a child Vitest runs', changed: 'src/test/sharedWorker/skipped.fixture.ts', reader: 'src/test/sharedWorkerRunner.test.ts' },
 ];
 
-// Inputs every file of one project reads: its runner and what the runner
-// imports. Vitest follows a project's runner itself.
+// Inputs every file of one project reads: its runner or setup file and
+// what that imports. Vitest follows a project's runner and setup files
+// itself.
 export const PROJECT_INPUTS = [
   { changed: 'src/test/sharedWorkerRunner.ts', project: 'unit' },
   { changed: 'src/test/sharedWorker.ts', project: 'unit' },
   { changed: 'src/test/sharedGlobals.ts', project: 'unit' },
+  { changed: 'src/test/browserFiles.ts', project: 'browser' },
+  { changed: 'src/test/browserFonts.ts', project: 'browser' },
+  { changed: 'src/test/sharedWorker.ts', project: 'browser' },
 ];
+
+// A browser instance's project is `<name> (<browser>)`, which
+// `--project <name>` selects.
+const projectName = (project) => project.name.replace(/ \([^)]*\)$/, '');
+// The projects the package script's modes run.
+const MODE_PROJECTS = Object.values(MODES).flatMap((args) => args.filter((_, index) => args[index - 1] === '--project'));
 
 // Inputs every test file reads without an import: a change to the
 // frontend's own runs every file, and another package's runs none.
@@ -130,7 +143,7 @@ async function main() {
   }
 
   const { createVitest } = await import('vitest/node');
-  const vitest = await createVitest('test', { watch: false, project: ['unit', 'unit-isolated'] }, {}, {});
+  const vitest = await createVitest('test', { watch: false, project: MODE_PROJECTS }, {}, {});
   try {
     for (const { kind, changed, reader } of READERS) {
       // The list `--changed` hands the resolver (VitestSpecifications.filterTestsBySource).
@@ -144,9 +157,9 @@ async function main() {
     const everySpec = await vitest.getRelevantTestSpecifications();
     const total = everySpec.length;
     for (const { changed, project } of PROJECT_INPUTS) {
-      const projectTotal = everySpec.filter((spec) => spec.project.name === project).length;
+      const projectTotal = everySpec.filter((spec) => projectName(spec.project) === project).length;
       vitest.config.related = [resolve(FRONTEND, changed)];
-      const selected = (await vitest.getRelevantTestSpecifications()).filter((spec) => spec.project.name === project).length;
+      const selected = (await vitest.getRelevantTestSpecifications()).filter((spec) => projectName(spec.project) === project).length;
       console.log(`a change to ${changed} selects ${selected} of the ${projectTotal} ${project} files`);
       if (selected !== projectTotal) failures.push(`a change to ${changed} selects ${selected} of the ${projectTotal} ${project} files, expected all`);
     }
@@ -163,11 +176,40 @@ async function main() {
     await vitest.close();
   }
 
+  failures.push(...await projectPartition());
+
   console.log(`checked in ${((performance.now() - started) / 1000).toFixed(1)} s`);
   if (failures.length > 0) {
     console.error(failures.join('\n'));
     process.exit(1);
   }
+}
+
+// Each test file in one project, and each project but `manual` in a mode.
+async function projectPartition() {
+  const failures = [];
+  const { createVitest } = await import('vitest/node');
+  const vitest = await createVitest('test', { watch: false }, {}, {});
+  try {
+    const owners = new Map();
+    for (const spec of await vitest.globTestSpecifications()) {
+      owners.set(spec.moduleId, [...(owners.get(spec.moduleId) ?? []), spec.project.name]);
+    }
+    const onDisk = globSync('src/**/*.{test,spec}.{ts,js}', { cwd: FRONTEND, exclude: (path) => path.includes('node_modules') });
+    for (const file of onDisk) {
+      const projects = owners.get(resolve(FRONTEND, file)) ?? [];
+      if (projects.length !== 1) failures.push(`${file} is in ${projects.length === 0 ? 'no project' : `the projects ${projects.join(', ')}`}, not one`);
+    }
+    const projects = vitest.projects.map(projectName).filter((name) => name !== 'manual');
+    for (const name of projects) {
+      const runs = MODE_PROJECTS.filter((mode) => mode === name).length;
+      if (runs !== 1) failures.push(`the modes of scripts/vitest-changed.mjs run the ${name} project ${runs} times, not once`);
+    }
+    console.log(`${onDisk.length} test files in the projects ${projects.join(', ')}, which the modes run`);
+  } finally {
+    await vitest.close();
+  }
+  return failures;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

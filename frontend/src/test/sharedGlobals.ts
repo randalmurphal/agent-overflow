@@ -34,7 +34,9 @@ const TARGETS: ReadonlyArray<readonly [string, () => object]> = [
 ];
 
 // Vitest rebinds these per file.
-const IGNORED_GLOBALS = new Set(['__vitest_worker__', '__vitest_mocker__', '__vitest_required__', 'console']);
+// `event` is the event a browser is dispatching (window.event), read
+// through an accessor: it changes as events run, not by replacement.
+const IGNORED_GLOBALS = new Set(['__vitest_worker__', '__vitest_mocker__', '__vitest_required__', 'console', 'event']);
 
 function compared(value: unknown): boolean {
   return typeof value === 'function' || value === null || typeof value !== 'object';

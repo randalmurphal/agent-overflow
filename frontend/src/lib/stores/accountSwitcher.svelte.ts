@@ -4,16 +4,19 @@
 // No target pane: unlike the thread picker, switching a provider account is an
 // app-wide action with nothing pane-scoped to resolve against.
 
-let open = $state(false);
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
+const open = store.state(() => false);
 
 export function isAccountSwitcherOpen(): boolean {
-  return open;
+  return open.current;
 }
 
 export function closeAccountSwitcher(): void {
-  open = false;
+  open.current = false;
 }
 
 export function toggleAccountSwitcher(): void {
-  open = !open;
+  open.current = !open.current;
 }

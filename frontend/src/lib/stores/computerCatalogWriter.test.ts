@@ -7,6 +7,7 @@ import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';
 import { invalidateCatalogStamp, observeCatalogStamp } from '../replica/catalogStamp';
 import {
+  CATALOG_RETRY_DELAYS_MS,
   catalogProvenance,
   catalogTreeOf,
   markCatalogTree,
@@ -24,7 +25,12 @@ beforeEach(() => {
   vi.spyOn(replicaSession, 'putReplicaTree').mockImplementation(replica.tree);
   vi.spyOn(replicaSession, 'replicaToken').mockImplementation(() => replica.token);
 });
+// The stores' writers register where the queue reads each catalog when
+// their modules load, once per worker: the writers a test makes stand in for
+// them, and each test puts theirs back.
+const restoreSources: Array<() => void> = [];
 afterEach(() => {
+  for (const restore of restoreSources.splice(0).reverse()) restore();
   vi.useRealTimers();
   vi.restoreAllMocks();
   replica.tree.mockReset();
@@ -32,6 +38,11 @@ afterEach(() => {
 });
 
 const KINDS: readonly CatalogKind[] = ['projects', 'threads', 'groups'];
+// A failed read arms the catalog reader's retry (catalogLoad.svelte.ts),
+// whose answer is a round that asks for a write. The sidebar's reader is
+// registered whenever its module has loaded in the worker, so a test that
+// fails a read and then expects no write looks no further than the retry.
+const BEFORE_RETRY_MS = CATALOG_RETRY_DELAYS_MS[0]! - 1;
 const group = (id: string): ThreadGroup => ({ id, name: id, projectId: 'p', createdAt: 0, updatedAt: 0 });
 const project = (id: string): ProjectWithCounts => ({
   project: { id, name: id, path: `/${id}`, sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false }, threadCount: 0,
@@ -47,12 +58,13 @@ const thread = (id: string): Thread => ({
 function stores(options: { valueThreads?: boolean } = {}) {
   const ownerOf = (id: string) => id.split(':')[0];
   const rows = { projects: [] as ProjectWithCounts[], threads: [] as Thread[], groups: [] as ThreadGroup[] };
-  return {
-    rows,
+  const writers = {
     projects: computerCatalogWriter('projects', () => rows.projects, (next) => { rows.projects = next; }, (row) => ownerOf(row.project.id)),
     threads: computerCatalogWriter('threads', () => rows.threads, (next) => { rows.threads = next; }, (row) => ownerOf(row.id), { rowsAreValues: options.valueThreads }),
     groups: computerCatalogWriter('groups', () => rows.groups, (next) => { rows.groups = next; }, (row) => ownerOf(row.id)),
   };
+  for (const writer of Object.values(writers)) restoreSources.push(writer.restoreSource);
+  return { rows, ...writers };
 }
 
 function attach(backend: BackendKey): void {
@@ -86,6 +98,19 @@ it('writes a change as the whole tree of its computer, with only that computer\'
   expect([catalogs.projects.stamp, catalogs.threads.stamp, catalogs.groups.stamp, token]).toEqual(['projects-stamp', 'threads-stamp', 'groups-stamp', 1]);
 });
 
+it('reads a catalog from the writer a later one replaced once that one puts it back', async () => {
+  vi.useFakeTimers();
+  attach('gpu');
+  const { rows, groups } = stores();
+  rows.groups = [group('gpu:a')];
+  const standIn = computerCatalogWriter('groups', () => [group('gpu:stand-in')], () => {}, (row) => row.id.split(':')[0]);
+  standIn.restoreSource();
+  answerTree('gpu');
+  groups.changed('gpu');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(writes()).toEqual([{ backend: 'gpu', projects: [], threads: [], groups: [group('gpu:a')] }]);
+});
+
 it('keeps a request made while the catalogs are not one tree, and writes it when they become one', async () => {
   vi.useFakeTimers();
   attach('gpu');
@@ -109,7 +134,7 @@ it('writes nothing for kept rows a read adopted when nothing asked for a write',
   stores();
   const kept = { kind: 'tree', tree: 'read-1' } as const;
   for (const kind of KINDS) settleCatalogRead(kind, 'gpu', { answered: false, error: new Error('offline'), kept, changed: false });
-  await vi.advanceTimersByTimeAsync(3 * CATALOG_WRITE_SPACING_MS);
+  await vi.advanceTimersByTimeAsync(BEFORE_RETRY_MS);
   expect(replica.tree).not.toHaveBeenCalled();
 });
 
@@ -122,7 +147,7 @@ it('writes nothing while one catalog is partial', async () => {
   settleCatalogRead('threads', 'gpu', { answered: false, error: new Error('offline'), kept, changed: false });
   settleCatalogRead('groups', 'gpu', { answered: false, error: new Error('offline'), kept: PARTIAL_PROVENANCE, changed: false });
   groups.changed('gpu');
-  await vi.advanceTimersByTimeAsync(3 * CATALOG_WRITE_SPACING_MS);
+  await vi.advanceTimersByTimeAsync(BEFORE_RETRY_MS);
   expect(catalogProvenance('gpu', 'groups')).toEqual(PARTIAL_PROVENANCE);
   expect(replica.tree).not.toHaveBeenCalled();
 });

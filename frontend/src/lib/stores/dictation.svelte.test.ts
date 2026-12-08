@@ -75,6 +75,22 @@ describe('dictation availability', () => {
     expect(dictationSubscriptionReady('laptop')).toBe(false);
   });
 
+  it('drops a read from before a detach once the computer is attached and asked again', async () => {
+    attachLaptop();
+    const answers = heldAnswers();
+    const stale = refreshDictationSources('laptop');
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    detachBackend('laptop');
+    attachLaptop();
+    const fresh = refreshDictationSources('laptop');
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](true);
+    await fresh;
+    answers[0](false);
+    await stale;
+    expect(dictationSubscriptionReady('laptop')).toBe(true);
+  });
+
   it('asks nothing without permission to dictate there, and forgets the old answer', async () => {
     attachLaptop();
     setBindingMock('DictationSources', async () => ({ subscription: true }));

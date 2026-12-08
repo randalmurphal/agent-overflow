@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { asTransformed } from '../../scripts/knipResetExports';
 import { createStore } from '../lib/utils/store.svelte';
-import { calledByName, moduleKey, registration } from './config/testResetsPlugin';
+import { calledByName, moduleKey, refuseTopLevelHooks, registration, workerOwnedSvelteTimer } from './config/testResetsPlugin';
+import { WORKER_TIMEOUT_KEY } from './config/sharedWorkerKeys';
 import { RESET_REGISTRY_KEY } from './config/testResets';
 
 const STORE = 'src/lib/stores/example.svelte.ts';
@@ -66,17 +67,18 @@ describe('registration', () => {
     const key = 'src/lib/stores/transportStatus.svelte.ts';
     const line = registration(key, [
       'export function __setTransportStatusForTest(status) {}',
+      'export function __setTransportHelloForTest(next, backend) {}',
       'export function resetTransportStatusForTest() {}',
       'export function resetOtherForTest() {}',
       'export function transportStatus() {}',
     ].join('\n'));
     const seen: unknown[] = [];
-    evaluate(line!, { __setTransportStatusForTest: 1, resetTransportStatusForTest: 2, resetOtherForTest: 3, transportStatus: 4 }, {
+    evaluate(line!, { __setTransportStatusForTest: 1, __setTransportHelloForTest: 5, resetTransportStatusForTest: 2, resetOtherForTest: 3, transportStatus: 4 }, {
       loaded: (...args: unknown[]) => seen.push(args),
     });
     // The step's export, and the reset that runs by name; not the reset
     // listed as not run between tests, nor the module's other exports.
-    expect(seen).toEqual([[key, { resetOtherForTest: 3, __setTransportStatusForTest: 1 }, ['resetOtherForTest']]]);
+    expect(seen).toEqual([[key, { resetOtherForTest: 3, __setTransportStatusForTest: 1, __setTransportHelloForTest: 5 }, ['resetOtherForTest']]]);
   });
 
   it('has a source module without resets say when it has loaded, and leaves a package alone', () => {
@@ -259,6 +261,62 @@ describe('store registration', () => {
     expect(() => calledByName('src/lib/stores/paneLayout.svelte.ts', 'export function other() {}')).toThrow(
       'testResets.ts names resetPaneLayoutForTest in src/lib/stores/paneLayout.svelte.ts, which does not export it',
     );
+  });
+});
+
+describe('refuseTopLevelHooks', () => {
+  const HELPER = 'src/lib/utils/helper.ts';
+
+  it('refuses a helper that registers a hook at its top level, however it imports it', () => {
+    for (const code of [
+      "import { beforeEach } from 'vitest';\nbeforeEach(() => {});",
+      "import { afterAll as done } from 'vitest';\ndone(() => {});",
+      "import * as v from 'vitest';\nv.afterEach(() => {});",
+      "import { beforeEach } from 'vitest';\nif (typeof window !== 'undefined') beforeEach(() => {});",
+      "import { afterEach } from 'vitest';\n{ afterEach(() => {}); }",
+    ]) {
+      expect(() => refuseTopLevelHooks(HELPER, code), code).toThrow(`${HELPER} calls`);
+    }
+  });
+
+  it('allows a hook a function registers, a setup file, and a hook of another module', () => {
+    expect(() => refuseTopLevelHooks(HELPER, "import { beforeEach } from 'vitest';\nexport function install() { beforeEach(() => {}); }")).not.toThrow();
+    expect(() => refuseTopLevelHooks('src/test/setup.browser.ts', "import { afterAll } from 'vitest';\nafterAll(() => {});")).not.toThrow();
+    expect(() => refuseTopLevelHooks(HELPER, "import { beforeEach } from './hooks';\nbeforeEach(() => {});")).not.toThrow();
+  });
+});
+
+describe('workerOwnedSvelteTimer', () => {
+  const EVENTS = 'export function clearSlot(slot) { setTimeout(() => { slot.value = null; }, 0); }';
+
+  /** Runs the rewritten module's one timer call, with `local` as the module's setTimeout. */
+  function timerOf(code: string, worker: unknown, local: unknown): void {
+    const key = Symbol.for(WORKER_TIMEOUT_KEY);
+    const holder = globalThis as { [key: symbol]: unknown };
+    const installed = holder[key];
+    if (worker === undefined) delete holder[key];
+    else holder[key] = worker;
+    try {
+      new Function('setTimeout', `${code.replace('export ', '')}\nclearSlot({});`)(local);
+    } finally {
+      if (installed === undefined) delete holder[key];
+      else holder[key] = installed;
+    }
+  }
+
+  it("puts Svelte's one event-slot timer on the worker's own setTimeout, and on the module's without one", () => {
+    const code = workerOwnedSvelteTimer(EVENTS);
+    const worker: string[] = [];
+    const local: string[] = [];
+    timerOf(code, () => worker.push('worker'), () => local.push('local'));
+    expect([worker, local]).toEqual([['worker'], []]);
+    timerOf(code, undefined, () => local.push('local'));
+    expect(local).toEqual(['local']);
+  });
+
+  it('refuses a module that does not call setTimeout exactly once', () => {
+    expect(() => workerOwnedSvelteTimer('export const none = 1;')).toThrow('calls setTimeout 0 times');
+    expect(() => workerOwnedSvelteTimer(`${EVENTS}\nsetTimeout(() => {}, 1);`)).toThrow('calls setTimeout 2 times');
   });
 });
 

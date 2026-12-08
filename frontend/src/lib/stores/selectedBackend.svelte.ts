@@ -63,9 +63,15 @@ export function initializeSelectedBackend(computers: readonly { id: BackendKey }
 // no registration order to get right.
 let focusedThread: (() => Pick<Thread, 'id' | 'projectId'> | null) | null = null;
 
-/** Arm the focused-pane resolver. Called once, by stores/panes.svelte. */
-export function setFocusedThreadResolver(resolve: () => Pick<Thread, 'id' | 'projectId'> | null): void {
+/** Arm the focused-pane resolver. Called once, by stores/panes.svelte.
+ * Returns what puts back the one it replaced, for a test that stands one
+ * in: the pane module arms it only when it loads. */
+export function setFocusedThreadResolver(resolve: () => Pick<Thread, 'id' | 'projectId'> | null): () => void {
+  const previous = focusedThread;
   focusedThread = resolve;
+  return () => {
+    focusedThread = previous;
+  };
 }
 // Per-pane overrides: a draft placeholder staging a thread on another
 // machine. Keyed by pane id, dropped when the pane closes
@@ -149,10 +155,15 @@ export function setPaneBackend(paneId: string, backendId: BackendKey | null): vo
 
 /**
  * Arm the resolver for "which pane's staged machine counts right now".
- * Called once, by stores/panes.svelte, beside the focused-thread resolver.
+ * Called once, by stores/panes.svelte, beside the focused-thread resolver,
+ * and restored the same way.
  */
-export function setActiveBackendPaneResolver(resolve: () => string | null): void {
+export function setActiveBackendPaneResolver(resolve: () => string | null): () => void {
+  const previous = activePaneId;
   activePaneId = resolve;
+  return () => {
+    activePaneId = previous;
+  };
 }
 
 /** Test seam: back to the single-backend answer. */

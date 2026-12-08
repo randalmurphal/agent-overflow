@@ -7,6 +7,7 @@ import {
   resolvePaneBoundaryDrag,
   type PaneBoundaryDrag,
 } from '../utils/paneWidths';
+import { createStore } from '../utils/store.svelte';
 import { getPaneHostWidth } from './layoutMetrics.svelte';
 import { compactShownPaneId, getCompactScreen, isCompactLayout } from './layoutMode.svelte';
 import type { AgentPaneScopeSnapshot } from '../types/settings';
@@ -107,7 +108,8 @@ function defaultMainPaneLayoutItem(): PaneLayoutItem {
   };
 }
 
-let layoutItems: PaneLayoutItem[] = $state([]);
+const store = createStore();
+const layoutItems = store.state<PaneLayoutItem[]>(() => []);
 let mutationRevision = 0;
 export function paneLayoutMutationRevision(): number { return mutationRevision; }
 // Records layout intent independently of writing a snapshot, so a startup
@@ -132,11 +134,11 @@ export function onPaneLayoutItemsRemoved(listener: (paneIds: readonly string[]) 
 // one pane already, so it ignores the promotion, refuses a new one, and
 // PaneHost clears it on entering compact. PaneHost owns the animation
 // toward this intent (panePromotion.svelte.ts).
-let promotedPaneId: string | null = $state(null);
+const promotedPaneId = store.state<string | null>(() => null);
 
 /** Reactive: the promoted pane, null when none or under compact. */
 export function getPromotedPaneId(): string | null {
-  return isCompactLayout() ? null : promotedPaneId;
+  return isCompactLayout() ? null : promotedPaneId.current;
 }
 
 /**
@@ -145,13 +147,13 @@ export function getPromotedPaneId(): string | null {
  */
 export function promotePane(paneId: string): boolean {
   if (isCompactLayout()) return false;
-  if (!layoutItems.some((item) => item.paneId === paneId)) return false;
-  promotedPaneId = paneId;
+  if (!layoutItems.current.some((item) => item.paneId === paneId)) return false;
+  promotedPaneId.current = paneId;
   return true;
 }
 
 export function demotePane(): void {
-  promotedPaneId = null;
+  promotedPaneId.current = null;
 }
 
 /**
@@ -169,14 +171,14 @@ export function demotePane(): void {
  */
 export function isPaneOnScreen(paneId: string): boolean {
   if (isCompactLayout()) return getCompactScreen() === 'thread' && compactShownPaneId() === paneId;
-  return promotedPaneId === null || promotedPaneId === paneId;
+  return promotedPaneId.current === null || promotedPaneId.current === paneId;
 }
 
 function replaceLayoutItems(next: PaneLayoutItem[]): void {
-  const previous = layoutItems;
-  layoutItems = next;
-  if (promotedPaneId !== null && !next.some((item) => item.paneId === promotedPaneId)) {
-    promotedPaneId = null;
+  const previous = layoutItems.current;
+  layoutItems.current = next;
+  if (promotedPaneId.current !== null && !next.some((item) => item.paneId === promotedPaneId.current)) {
+    promotedPaneId.current = null;
   }
   if (removalListeners.size === 0) return;
   const kept = new Set(next.map((item) => item.paneId));
@@ -238,7 +240,7 @@ function cloneLayoutItem(item: PaneLayoutItem): PaneLayoutItem {
 }
 
 export function getPaneLayoutItems(): PaneLayoutItem[] {
-  return layoutItems;
+  return layoutItems.current;
 }
 
 // Membership + pairing identity of the layout, independent of widths.
@@ -248,14 +250,14 @@ export function getPaneLayoutItems(): PaneLayoutItem[] {
 // width churn from re-running reactive consumers (e.g. ChatView's
 // read-mark gates via getFocusedThreadPaneId).
 const paneMembershipKey = $derived(
-  layoutItems.map((item) => `${item.paneId}<${item.sourcePaneId ?? ''}`).join('\n'),
+  layoutItems.current.map((item) => `${item.paneId}<${item.sourcePaneId ?? ''}`).join('\n'),
 );
 
 const sourcePaneIdByPaneId = $derived.by(() => {
   void paneMembershipKey;
   return untrack(() => {
     const bySource = new Map<string, string | null>();
-    for (const item of layoutItems) bySource.set(item.paneId, item.sourcePaneId ?? null);
+    for (const item of layoutItems.current) bySource.set(item.paneId, item.sourcePaneId ?? null);
     return bySource;
   });
 });
@@ -264,7 +266,7 @@ const sourcePaneIdByPaneId = $derived.by(() => {
 // this lookup too.
 const kindByPaneId = $derived.by(() => {
   void paneMembershipKey;
-  return untrack(() => new Map(layoutItems.map((item) => [item.paneId, item.kind])));
+  return untrack(() => new Map(layoutItems.current.map((item) => [item.paneId, item.kind])));
 });
 
 /**
@@ -289,25 +291,25 @@ export function addPaneLayoutItem(
   insertIndex?: number,
   options?: PaneLayoutMutationOptions,
 ): void {
-  if (layoutItems.some((existing) => existing.paneId === item.paneId)) return;
+  if (layoutItems.current.some((existing) => existing.paneId === item.paneId)) return;
   const nextItem = cloneLayoutItem(item);
   const index = insertIndex === undefined
-    ? layoutItems.length
-    : Math.max(0, Math.min(layoutItems.length, insertIndex));
+    ? layoutItems.current.length
+    : Math.max(0, Math.min(layoutItems.current.length, insertIndex));
   // Resnap so an insert aimed INSIDE a source+companions block (e.g. "new
   // pane right of the focused pane" while that pane has a review open)
   // lands after the block instead of splitting it.
-  layoutItems = resnapCompanionItems([
-    ...layoutItems.slice(0, index),
+  layoutItems.current = resnapCompanionItems([
+    ...layoutItems.current.slice(0, index),
     nextItem,
-    ...layoutItems.slice(index),
+    ...layoutItems.current.slice(index),
   ]);
   if (shouldPersist(options)) requestLayoutPersistence();
 }
 
 export function removePaneLayoutItem(paneId: string, options?: PaneLayoutMutationOptions): void {
-  const next = layoutItems.filter((item) => item.paneId !== paneId);
-  if (next.length === layoutItems.length) return;
+  const next = layoutItems.current.filter((item) => item.paneId !== paneId);
+  if (next.length === layoutItems.current.length) return;
   replaceLayoutItems(next);
   if (shouldPersist(options)) requestLayoutPersistence();
 }
@@ -318,7 +320,7 @@ export function removePaneLayoutItem(paneId: string, options?: PaneLayoutMutatio
 // neighbor's companion run. Blocks are [lead + its companions]; moving by
 // one means moving past the whole adjacent block.
 export function movePaneLayoutItem(paneId: string, direction: -1 | 1): void {
-  const blocks = groupPaneBlocks(layoutItems);
+  const blocks = groupPaneBlocks(layoutItems.current);
   const blockIndex = blocks.findIndex((block) => block.some((item) => item.paneId === paneId));
   if (blockIndex < 0) return;
   const nextIndex = blockIndex + direction;
@@ -326,18 +328,18 @@ export function movePaneLayoutItem(paneId: string, direction: -1 | 1): void {
   const next = blocks.slice();
   const [block] = next.splice(blockIndex, 1);
   next.splice(nextIndex, 0, block);
-  layoutItems = resnapCompanionItems(next.flat());
+  layoutItems.current = resnapCompanionItems(next.flat());
   requestLayoutPersistence();
 }
 
 export function movePaneLayoutItemToIndex(paneId: string, insertIndex: number): void {
-  const index = layoutItems.findIndex((item) => item.paneId === paneId);
+  const index = layoutItems.current.findIndex((item) => item.paneId === paneId);
   if (index < 0) return;
-  const next = layoutItems.slice();
+  const next = layoutItems.current.slice();
   const [item] = next.splice(index, 1);
   const clamped = Math.max(0, Math.min(next.length, insertIndex));
   next.splice(clamped, 0, item);
-  layoutItems = resnapCompanionItems(next);
+  layoutItems.current = resnapCompanionItems(next);
   requestLayoutPersistence();
 }
 
@@ -464,14 +466,14 @@ export interface PaneBoundaryDragArgs
 // the drag-start snapshot, so repeated calls retrace instead of
 // accumulating. Semantics live in utils/paneWidths.ts.
 export function applyPaneBoundaryDrag(args: PaneBoundaryDragArgs): void {
-  const leftIndex = layoutItems.findIndex((item) => item.paneId === args.leftPaneId);
+  const leftIndex = layoutItems.current.findIndex((item) => item.paneId === args.leftPaneId);
   if (leftIndex < 0) return;
   if (args.rightPaneId !== null) {
-    if (layoutItems[leftIndex + 1]?.paneId !== args.rightPaneId) return;
-  } else if (leftIndex !== layoutItems.length - 1) {
+    if (layoutItems.current[leftIndex + 1]?.paneId !== args.rightPaneId) return;
+  } else if (leftIndex !== layoutItems.current.length - 1) {
     return;
   }
-  const widths = layoutItems.map(
+  const widths = layoutItems.current.map(
     (item) => args.startWidths.get(item.paneId) ?? normalizePaneWidthPx(item.widthPx),
   );
   const resolved = resolvePaneBoundaryDrag({
@@ -485,8 +487,8 @@ export function applyPaneBoundaryDrag(args: PaneBoundaryDragArgs): void {
   });
   if (!resolved) return;
   const next = resolved.map(normalizePaneWidthPx);
-  if (layoutItems.every((item, index) => item.widthPx === next[index])) return;
-  layoutItems = layoutItems.map((item, index) =>
+  if (layoutItems.current.every((item, index) => item.widthPx === next[index])) return;
+  layoutItems.current = layoutItems.current.map((item, index) =>
     item.widthPx === next[index] ? item : { ...item, widthPx: next[index] },
   );
   requestLayoutPersistence(true);
@@ -495,8 +497,8 @@ export function applyPaneBoundaryDrag(args: PaneBoundaryDragArgs): void {
 /** Double-click reset: every pane back to the density minimum (equal fit). */
 export function equalizePaneWidths(minPaneWidth: number): void {
   const width = normalizePaneWidthPx(minPaneWidth);
-  if (layoutItems.every((item) => item.widthPx === width)) return;
-  layoutItems = layoutItems.map((item) => ({ ...item, widthPx: width }));
+  if (layoutItems.current.every((item) => item.widthPx === width)) return;
+  layoutItems.current = layoutItems.current.map((item) => ({ ...item, widthPx: width }));
   requestLayoutPersistence();
 }
 
@@ -505,24 +507,24 @@ export function equalizePaneWidths(minPaneWidth: number): void {
 // stale scrollWidth read could rescale an overflowing layout (see
 // minAnchorPaneWidths for why overflow widths must be left alone).
 export function minAnchorPaneLayoutWidths(minPaneWidth: number): void {
-  if (layoutItems.length === 0) return;
+  if (layoutItems.current.length === 0) return;
   // Unmeasured host: cannot know whether the strip overflows, so leave
   // the widths alone.
   const hostWidth = getPaneHostWidth();
   if (!Number.isFinite(hostWidth)) return;
   // Dividers are zero-width overlays (see PaneDivider), so the panes'
   // widths alone decide whether the strip fits the host.
-  const total = layoutItems.reduce(
+  const total = layoutItems.current.reduce(
     (sum, item) => sum + normalizePaneWidthPx(item.widthPx),
     0,
   );
   if (total > hostWidth + OVERFLOW_EPSILON_PX) return;
   const anchored = minAnchorPaneWidths(
-    layoutItems.map((item) => item.widthPx),
+    layoutItems.current.map((item) => item.widthPx),
     minPaneWidth,
   );
   if (!anchored) return;
-  layoutItems = layoutItems.map((item, index) => ({
+  layoutItems.current = layoutItems.current.map((item, index) => ({
     ...item,
     widthPx: normalizePaneWidthPx(anchored[index]),
   }));
@@ -530,16 +532,16 @@ export function minAnchorPaneLayoutWidths(minPaneWidth: number): void {
 }
 
 export function averagePaneWidthPx(): number {
-  if (layoutItems.length === 0) return FALLBACK_PANE_WIDTH_PX;
-  const total = layoutItems.reduce(
+  if (layoutItems.current.length === 0) return FALLBACK_PANE_WIDTH_PX;
+  const total = layoutItems.current.reduce(
     (sum, item) => sum + normalizePaneWidthPx(item.widthPx),
     0,
   );
-  return total / layoutItems.length;
+  return total / layoutItems.current.length;
 }
 
 export function resetPaneLayoutForTest(): void {
-  promotedPaneId = null;
+  promotedPaneId.current = null;
   replaceLayoutItems([defaultMainPaneLayoutItem()]);
 }
 
