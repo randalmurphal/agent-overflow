@@ -235,66 +235,84 @@ func validatePoint(point Point) error {
 }
 
 // canonicalRoot is path made absolute, with its symbolic links resolved
-// where canonicalPath can resolve them and as spelled where it cannot.
+// where canonicalPath can resolve them and lexically where it cannot.
 func canonicalRoot(path string) (string, error) {
-	abs, err := filepath.Abs(strings.TrimSpace(path))
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := canonicalPath(abs); err == nil {
+	path = strings.TrimSpace(path)
+	if resolved, err := canonicalPath(path); err == nil {
 		return resolved, nil
 	}
-	return abs, nil
+	return filepath.Abs(path)
 }
 
-// maxLinkHops bounds the symbolic links canonicalPath follows beyond what
-// exists, as the kernel bounds one lookup's.
+// maxLinkHops bounds the symbolic links canonicalPath follows, as the
+// kernel bounds one lookup's.
 const maxLinkHops = 40
 
-// canonicalPath is the absolute path abs with every symbolic link
-// resolved, those on the way to something that does not exist included:
-// the deepest existing ancestor is resolved and the rest joined to it, and
-// a link whose target is missing is followed to where its target would
-// be. So a missing path is placed where creating it would put it.
-func canonicalPath(abs string) (string, error) {
-	return resolveLinks(abs, maxLinkHops)
+// canonicalPath is path made absolute with every symbolic link resolved,
+// in the order the kernel looks it up: component by component from the
+// left, each link followed before a ".." after it applies. A link whose
+// target is missing is followed to where the target would be, and the
+// components under a missing one are joined as spelled, so a missing path
+// is placed where creating it would put it.
+func canonicalPath(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = wd + string(filepath.Separator) + path
+	}
+	volume := filepath.VolumeName(path)
+	resolved := volume + string(filepath.Separator)
+	rest := path[len(volume):]
+	hops := 0
+	for rest != "" {
+		var name string
+		name, rest = firstComponent(rest)
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+			continue
+		}
+		next := filepath.Join(resolved, name)
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Mode()&fs.ModeSymlink == 0) {
+			resolved = next
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if hops++; hops > maxLinkHops {
+			return "", fmt.Errorf("resolve %s: too many symbolic links", path)
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsAbs(target) {
+			volume = filepath.VolumeName(target)
+			resolved = volume + string(filepath.Separator)
+			target = target[len(volume):]
+		}
+		rest = target + string(filepath.Separator) + rest
+	}
+	return resolved, nil
 }
 
-func resolveLinks(path string, hops int) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil || !errors.Is(err, fs.ErrNotExist) {
-		return resolved, err
+// firstComponent splits path's first component from the rest.
+func firstComponent(path string) (name, rest string) {
+	start := 0
+	for start < len(path) && os.IsPathSeparator(path[start]) {
+		start++
 	}
-	parent := filepath.Dir(path)
-	if parent == path {
-		return "", err
+	end := start
+	for end < len(path) && !os.IsPathSeparator(path[end]) {
+		end++
 	}
-	dir, err := resolveLinks(parent, hops)
-	if err != nil {
-		return "", err
-	}
-	joined := filepath.Join(dir, filepath.Base(path))
-	info, err := os.Lstat(joined)
-	if errors.Is(err, fs.ErrNotExist) {
-		return joined, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if info.Mode()&fs.ModeSymlink == 0 {
-		return joined, nil
-	}
-	if hops == 0 {
-		return "", fmt.Errorf("resolve %s: too many symbolic links", path)
-	}
-	target, err := os.Readlink(joined)
-	if err != nil {
-		return "", err
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(dir, target)
-	}
-	return resolveLinks(target, hops-1)
+	return path[start:end], path[end:]
 }
 
 // errFileOutsideWorkspace refuses a file outside every root a caller may
@@ -312,20 +330,17 @@ func (m *Manager) authorizeFile(access Caller, path string) (string, error) {
 // file granted by its directory. The file is looked at only once it is
 // granted, so a refusal says nothing about what exists outside the roots.
 func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.FileInfo, error) {
-	abs, err := filepath.Abs(strings.TrimSpace(path))
-	if err != nil {
-		return "", nil, fmt.Errorf("browser: resolve file: %w", err)
-	}
-	resolved, resolveErr := canonicalPath(abs)
+	var resolved string
 	var download os.FileInfo
+	var err error
 	if m.allowOutsideWorkspace() {
-		if resolveErr != nil {
-			resolved = abs
+		if resolved, err = canonicalRoot(path); err != nil {
+			return "", nil, fmt.Errorf("browser: resolve file: %w", err)
 		}
 	} else {
 		// A path whose links cannot be followed has no place to check
 		// against the roots, and is refused as one outside them.
-		if resolveErr != nil {
+		if resolved, err = canonicalPath(strings.TrimSpace(path)); err != nil {
 			return "", nil, errFileOutsideWorkspace
 		}
 		if download, err = m.fileGrant(access, resolved); err != nil {

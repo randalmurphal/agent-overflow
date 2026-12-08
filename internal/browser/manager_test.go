@@ -259,10 +259,20 @@ func TestAuthorizeFileRefusesOutsideBeforeLookingAtIt(t *testing.T) {
 // be looked into apart, and to a missing file inside it the file is
 // reported missing.
 func TestAuthorizeFileFollowsLinksToMissingTargets(t *testing.T) {
-	root := t.TempDir()
-	outsideDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("secret"), 0o600); err != nil {
-		t.Fatal(err)
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outsideDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// inside.txt exists in the workspace and beside it, so a ".." applied
+	// before the link before it would land on the workspace's.
+	for _, file := range []string{filepath.Join(outsideDir, "secret.txt"), filepath.Join(root, "inside.txt"), filepath.Join(base, "inside.txt")} {
+		if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	locked := filepath.Join(outsideDir, "locked")
 	if err := os.Mkdir(locked, 0o700); err != nil {
@@ -278,7 +288,7 @@ func TestAuthorizeFileFollowsLinksToMissingTargets(t *testing.T) {
 		"to-outside-dir":      outsideDir,
 		"to-missing-parent":   filepath.Join(outsideDir, "missing", "file.txt"),
 		"to-link-to-outside":  filepath.Join(root, "to-outside-missing"),
-		"to-relative-outside": filepath.Join("..", filepath.Base(outsideDir), "missing.txt"),
+		"to-relative-outside": filepath.Join("..", "outside", "missing.txt"),
 		"to-inside-missing":   "missing.txt",
 		"to-unreadable":       filepath.Join(locked, "file.txt"),
 	}
@@ -292,17 +302,27 @@ func TestAuthorizeFileFollowsLinksToMissingTargets(t *testing.T) {
 
 	for name := range links {
 		_, err := manager.authorizeFile(caller, filepath.Join(root, name))
-		switch {
-		case name == "to-inside-missing":
+		if name == "to-inside-missing" {
 			if err == nil || !strings.Contains(err.Error(), "open file") {
 				t.Errorf("%s = %v, want the missing file inside reported", name, err)
 			}
-		case name == "to-relative-outside" && filepath.Dir(root) != filepath.Dir(outsideDir):
-			// t.TempDir puts both in one parent; elsewhere the relative
-			// target names nothing in particular.
-		case !errors.Is(err, errFileOutsideWorkspace):
+		} else if !errors.Is(err, errFileOutsideWorkspace) {
 			t.Errorf("%s = %v, want the outside refusal", name, err)
 		}
+	}
+	// A ".." applies to where the link before it leads, as the kernel
+	// looks a path up, existing target or missing.
+	sep := string(filepath.Separator)
+	for _, path := range []string{
+		root + sep + "to-outside-dir" + sep + ".." + sep + "inside.txt",
+		root + sep + "to-missing-parent" + sep + ".." + sep + "inside.txt",
+	} {
+		if _, err := manager.authorizeFile(caller, path); !errors.Is(err, errFileOutsideWorkspace) {
+			t.Errorf("%s = %v, want the outside refusal", path, err)
+		}
+	}
+	if _, err := manager.authorizeFile(caller, root+sep+"to-inside-missing"+sep+".."+sep+"inside.txt"); err != nil {
+		t.Errorf("a link inside followed by .. to a file inside = %v", err)
 	}
 }
 
