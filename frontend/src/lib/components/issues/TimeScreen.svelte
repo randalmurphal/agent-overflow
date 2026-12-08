@@ -171,8 +171,8 @@
   const ctx: TimeWriteContext | null = $derived(author ? { backend, connection, author, computer: computerName } : null);
   // The board the screen writes on. A form, a draft's popover, a menu and
   // the note of where a write landed are of one board: each is null again
-  // when it switches, and the body is keyed on it, so a confirmation
-  // inside a component ends too.
+  // when it switches. A Discard confirmation and a question's finder end
+  // with it in their own components, so the body stays mounted.
   const board = $derived(`${backend}\n${connection}\n${author ?? ''}`);
 
   // The week shown, held while the screen shows it; a week moved away
@@ -465,192 +465,192 @@
   {:else if !author || !ctx}
     <p class="px-4 py-6 text-sm text-fg-muted" data-testid="time-no-account">The app does not know which account is yours on this connection. Verify the connection in Settings.</p>
   {:else}
-    <!-- What was open on one board ends when the board switches. -->
-    {#key board}
-      {@const writeCtx = ctx}
-      <div class="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 py-1.5 text-xs" data-testid="time-toolbar">
-        <IconButton label="Previous week" size="sm" testId="time-previous" onClick={() => moveWeek(addDays(monday, -7))}>
-          {#snippet children()}<Icon icon={ChevronLeft} size={14} strokeWidth={2} />{/snippet}
-        </IconButton>
-        <IconButton label="Next week" size="sm" testId="time-next" onClick={() => moveWeek(addDays(monday, 7))}>
-          {#snippet children()}<Icon icon={ChevronRight} size={14} strokeWidth={2} />{/snippet}
-        </IconButton>
-        <span class="whitespace-nowrap font-semibold text-fg" data-testid="time-week">{weekLabel(monday)}</span>
-        {#if monday !== mondayOf(today)}
-          <button type="button" class="rounded-[var(--radius-control)] px-1.5 py-0.5 text-accent hover:bg-surface-1 compact:min-h-9 compact:px-2 compact:select-none" data-testid="time-this-week" onclick={() => { today = localDay(new Date()); moveWeek(mondayOf(today)); }}>This week</button>
-        {/if}
-        {#if shape && !loading}
-          <span class="whitespace-nowrap text-fg-muted" data-testid="time-week-total">
-            <b class="font-semibold tabular-nums text-fg">{weekTotal}</b>{weekTotalNote(shape, reading)}
-          </span>
-        {/if}
-        <span class="flex-1"></span>
-        <Segmented
-          ariaLabel="Layout"
-          value={layout}
-          onChange={setLayout}
-          options={[{ value: 'day', label: 'By day' }, { value: 'ticket', label: 'By ticket' }]}
-        />
+    {@const writeCtx = ctx}
+    <div class="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 py-1.5 text-xs" data-testid="time-toolbar">
+      <IconButton label="Previous week" size="sm" testId="time-previous" onClick={() => moveWeek(addDays(monday, -7))}>
+        {#snippet children()}<Icon icon={ChevronLeft} size={14} strokeWidth={2} />{/snippet}
+      </IconButton>
+      <IconButton label="Next week" size="sm" testId="time-next" onClick={() => moveWeek(addDays(monday, 7))}>
+        {#snippet children()}<Icon icon={ChevronRight} size={14} strokeWidth={2} />{/snippet}
+      </IconButton>
+      <span class="whitespace-nowrap font-semibold text-fg" data-testid="time-week">{weekLabel(monday)}</span>
+      {#if monday !== mondayOf(today)}
+        <button type="button" class="rounded-[var(--radius-control)] px-1.5 py-0.5 text-accent hover:bg-surface-1 compact:min-h-9 compact:px-2 compact:select-none" data-testid="time-this-week" onclick={() => { today = localDay(new Date()); moveWeek(mondayOf(today)); }}>This week</button>
+      {/if}
+      {#if shape && !loading}
+        <span class="whitespace-nowrap text-fg-muted" data-testid="time-week-total">
+          <b class="font-semibold tabular-nums text-fg">{weekTotal}</b>{weekTotalNote(shape, reading)}
+        </span>
+      {/if}
+      <span class="flex-1"></span>
+      <Segmented
+        ariaLabel="Layout"
+        value={layout}
+        onChange={setLayout}
+        options={[{ value: 'day', label: 'By day' }, { value: 'ticket', label: 'By ticket' }]}
+      />
+    </div>
+    {#if weekState?.failure}
+      <p class="border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="time-refresh-failure">{weekState.failure.message} The week is shown as this computer last read it.</p>
+    {/if}
+    {#if supportState?.error}
+      <div class="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="time-support-failure">
+        <span class="min-w-0 flex-1">Which tickets are support could not be read, so no entry shows what it is worth: {userFacingError(supportState.error)}</span>
+        <button type="button" class="shrink-0 text-accent hover:underline" data-testid="time-support-retry" onclick={() => void readSupportAgain()}>Try again</button>
       </div>
-      {#if weekState?.failure}
-        <p class="border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="time-refresh-failure">{weekState.failure.message} The week is shown as this computer last read it.</p>
-      {/if}
-      {#if supportState?.error}
-        <div class="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="time-support-failure">
-          <span class="min-w-0 flex-1">Which tickets are support could not be read, so no entry shows what it is worth: {userFacingError(supportState.error)}</span>
-          <button type="button" class="shrink-0 text-accent hover:underline" data-testid="time-support-retry" onclick={() => void readSupportAgain()}>Try again</button>
-        </div>
-      {/if}
-      {#each weekState?.receipts ?? [] as r (r.id)}
-        <div class="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="time-receipt">
-          <span class="min-w-0 flex-1">{r.sentence}</span>
-          <button type="button" class="shrink-0 text-accent hover:underline" data-testid="time-receipt-refresh" onclick={refresh}>Refresh</button>
-        </div>
-      {/each}
-      {#if readFailure}
+    {/if}
+    {#each weekState?.receipts ?? [] as r (r.id)}
+      <div class="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning" role="status" data-testid="time-receipt">
+        <span class="min-w-0 flex-1">{r.sentence}</span>
+        <button type="button" class="shrink-0 text-accent hover:underline" data-testid="time-receipt-refresh" onclick={refresh}>Refresh</button>
+      </div>
+    {/each}
+    {#if readFailure}
+      <!-- Details opened on one board's failure close when the board switches. -->
+      {#key board}
         <ErrorNotice
           message="Could not read your logged time: {readFailure.report.reason}"
           captured={readFailure}
           onDismiss={() => { readFailure = null; }}
           testId="time-read-error"
         />
+      {/key}
+    {/if}
+    {#if shape}
+      <TimeDraftBanner ctx={writeCtx} {monday} {shape} />
+    {/if}
+    {#if savedNote}
+      <div class="flex items-center gap-2 border-b border-border-subtle bg-surface-1 px-3 py-1.5 text-xs text-fg-muted" role="status" data-testid="time-saved-elsewhere">
+        <span class="min-w-0 flex-1">{savedNote}</span>
+        <IconButton label="Dismiss" size="xs" variant="tint" testId="time-saved-elsewhere-dismiss" onClick={() => { savedNote = null; }}>
+          {#snippet children()}<Icon icon={X} size={12} strokeWidth={2.25} />{/snippet}
+        </IconButton>
+      </div>
+    {/if}
+    <div class="min-h-0 flex-1 overflow-auto px-3 py-2" data-testid="time-body">
+      {#if layout === 'day'}
+        {#if compact && shownDay}
+          <div class="mb-2">
+            <TimeDayStrip days={drawn.days} selected={shownDay} {today} onSelect={(d) => { compactDay = d; }} />
+          </div>
+        {/if}
+        <TimeByDay
+          ctx={writeCtx}
+          shape={drawn}
+          {worth}
+          {today}
+          onlyDay={compact ? shownDay : null}
+          reading={drawnReading}
+          {openIssue}
+          onOpenTicket={(w) => openTicket(ticketOf(w))}
+          onChange={(w, anchor) => openForm({ anchor, ticket: ticketOf(w), day: w.day, worklog: w })}
+          {onEntryMenu}
+          onLogDay={(day, anchor) => openForm({ anchor, ticket: null, day })}
+          {onDayMenu}
+          onOpenDraftTicket={(e) => openTicket({ issue: e.issue ?? '', key: e.key ?? '', title: e.title ?? '' })}
+          onEditDraft={openDraft}
+          onLogByHand={logByHand}
+        />
+      {:else}
+        <TimeByTicket
+          shape={drawn}
+          {worth}
+          {tickets}
+          {today}
+          {compact}
+          reading={drawnReading}
+          {openIssue}
+          onOpenTicket={openTicket}
+          {onCell}
+          {onCellMenu}
+          onLogOther={(anchor) => openForm({ anchor, ticket: null, day: null })}
+          {questions}
+          onQuestions={(i, anchor) => { draft = { kind: 'questions', anchor, day: drawn.days[i].day }; }}
+        />
       {/if}
-      {#if shape}
-        <TimeDraftBanner ctx={writeCtx} {monday} {shape} />
-      {/if}
-      {#if savedNote}
-        <div class="flex items-center gap-2 border-b border-border-subtle bg-surface-1 px-3 py-1.5 text-xs text-fg-muted" role="status" data-testid="time-saved-elsewhere">
-          <span class="min-w-0 flex-1">{savedNote}</span>
-          <IconButton label="Dismiss" size="xs" variant="tint" testId="time-saved-elsewhere-dismiss" onClick={() => { savedNote = null; }}>
-            {#snippet children()}<Icon icon={X} size={12} strokeWidth={2.25} />{/snippet}
-          </IconButton>
-        </div>
-      {/if}
-      <div class="min-h-0 flex-1 overflow-auto px-3 py-2" data-testid="time-body">
-        {#if layout === 'day'}
-          {#if compact && shownDay}
-            <div class="mb-2">
-              <TimeDayStrip days={drawn.days} selected={shownDay} {today} onSelect={(d) => { compactDay = d; }} />
+    </div>
+
+    {#if form}
+      {@const open = form}
+      <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
+      {#key open}
+        <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={(reason) => closeForm(open.anchor, reason)} panel>
+          <WorklogForm
+            ctx={writeCtx}
+            ticket={open.ticket}
+            day={open.day}
+            worklog={formWorklog}
+            confirmDelete={open.confirmDelete}
+            resolves={open.unknown}
+            candidates={tickets}
+            waiting={unknownSettled ? UNKNOWN_SETTLED : undefined}
+            {onSaved}
+            onDone={() => closeForm(open.anchor)}
+          />
+        </Popover>
+      {/key}
+    {/if}
+
+    {#if draft}
+      {@const d = draft}
+      <!-- One popover per opening, as the form's. -->
+      {#key d}
+        <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={(reason) => closeDraft(d.anchor, reason)} panel>
+          {#if d.kind === 'questions'}
+            <div class="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 p-3" data-testid="time-draft-questions">
+              {#each draftQuestions as q (q.id)}
+                <TimeDraftQuestion ctx={writeCtx} entry={q} />
+              {/each}
+            </div>
+          {:else if draftEntry && draftEntry.state === 'drafted'}
+            <TimeDraftForm ctx={writeCtx} entry={draftEntry} onDone={() => closeDraft(d.anchor)} />
+          {:else if draftEntry}
+            <div class="w-[min(20rem,calc(100vw-2rem))] p-3">
+              <TimeDraftEntry ctx={writeCtx} entry={draftEntry} onEdit={() => {}} onLogByHand={(e) => { draft = null; logByHand(e, d.anchor); }} />
             </div>
           {/if}
-          <TimeByDay
-            ctx={writeCtx}
-            shape={drawn}
-            {worth}
-            {today}
-            onlyDay={compact ? shownDay : null}
-            reading={drawnReading}
-            {openIssue}
-            onOpenTicket={(w) => openTicket(ticketOf(w))}
-            onChange={(w, anchor) => openForm({ anchor, ticket: ticketOf(w), day: w.day, worklog: w })}
-            {onEntryMenu}
-            onLogDay={(day, anchor) => openForm({ anchor, ticket: null, day })}
-            {onDayMenu}
-            onOpenDraftTicket={(e) => openTicket({ issue: e.issue ?? '', key: e.key ?? '', title: e.title ?? '' })}
-            onEditDraft={openDraft}
-            onLogByHand={logByHand}
-          />
-        {:else}
-          <TimeByTicket
-            shape={drawn}
-            {worth}
-            {tickets}
-            {today}
-            {compact}
-            reading={drawnReading}
-            {openIssue}
-            onOpenTicket={openTicket}
-            {onCell}
-            {onCellMenu}
-            onLogOther={(anchor) => openForm({ anchor, ticket: null, day: null })}
-            {questions}
-            onQuestions={(i, anchor) => { draft = { kind: 'questions', anchor, day: drawn.days[i].day }; }}
-          />
-        {/if}
-      </div>
+        </Popover>
+      {/key}
+    {/if}
 
-      {#if form}
-        {@const open = form}
-        <!-- One form per opening: another entry opened from the keyboard mounts its own. -->
-        {#key open}
-          <Popover anchor={open.anchor} open={true} role="dialog" ariaLabel={open.worklog ? 'Change logged time' : 'Log time'} onClose={(reason) => closeForm(open.anchor, reason)} panel>
-            <WorklogForm
-              ctx={writeCtx}
-              ticket={open.ticket}
-              day={open.day}
-              worklog={formWorklog}
-              confirmDelete={open.confirmDelete}
-              resolves={open.unknown}
-              candidates={tickets}
-              waiting={unknownSettled ? UNKNOWN_SETTLED : undefined}
-              {onSaved}
-              onDone={() => closeForm(open.anchor)}
-            />
-          </Popover>
-        {/key}
-      {/if}
-
-      {#if draft}
-        {@const d = draft}
-        <!-- One popover per opening, as the form's. -->
-        {#key d}
-          <Popover anchor={d.anchor} open={true} role="dialog" ariaLabel={d.kind === 'questions' ? 'Questions of the draft' : 'Drafted time'} onClose={(reason) => closeDraft(d.anchor, reason)} panel>
-            {#if d.kind === 'questions'}
-              <div class="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 p-3" data-testid="time-draft-questions">
-                {#each draftQuestions as q (q.id)}
-                  <TimeDraftQuestion ctx={writeCtx} entry={q} />
-                {/each}
-              </div>
-            {:else if draftEntry && draftEntry.state === 'drafted'}
-              <TimeDraftForm ctx={writeCtx} entry={draftEntry} onDone={() => closeDraft(d.anchor)} />
-            {:else if draftEntry}
-              <div class="w-[min(20rem,calc(100vw-2rem))] p-3">
-                <TimeDraftEntry ctx={writeCtx} entry={draftEntry} onEdit={() => {}} onLogByHand={(e) => { draft = null; logByHand(e, d.anchor); }} />
-              </div>
-            {/if}
-          </Popover>
-        {/key}
-      {/if}
-
-      {#if menu}
-        {@const m = menu}
-        <ContextMenu x={m.x} y={m.y} ariaLabel={m.kind === 'day' ? 'Day actions' : m.kind === 'cell' ? 'Cell actions' : 'Entry actions'} onDismiss={() => { menu = null; }}>
-          {#if m.kind === 'entry'}
-            <MenuItem label="Change" testId="time-menu-change" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: ticketOf(m.worklog), day: m.worklog.day, worklog: m.worklog }))} />
-            <MenuItem label="Delete" variant="danger" testId="time-menu-delete" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: ticketOf(m.worklog), day: m.worklog.day, worklog: m.worklog, confirmDelete: true }))} />
-            {#if m.worklog.key}
-              {@const key = m.worklog.key}
-              <MenuDivider />
-              <MenuItem label="Open ticket" testId="time-menu-open" onSelect={() => fromMenu(() => openTicket(ticketOf(m.worklog)))} />
-              <MenuItem label="Copy key" testId="time-menu-copy-key" onSelect={() => fromMenu(() => { void copyKey(key); })} />
-            {/if}
-          {:else if m.kind === 'cell'}
-            <MenuItem label={m.entries.length ? 'Log more here' : 'Log time here'} testId="time-menu-log-here" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: m.ticket, day: m.day }))} />
-            {#if m.drafted.length}
-              <MenuDivider />
-              {#each m.drafted as e (e.id)}
-                <MenuItem label="Drafted {formatTimeSpent(e.minutes * 60)}: {e.reason}" testId="time-menu-draft" onSelect={() => fromMenu(() => openDraft(e, m.anchor))} />
-              {/each}
-            {/if}
-            {#if m.entries.length}
-              <MenuDivider />
-              {#each m.entries as w (w.id)}
-                {@const label = `${formatTimeSpent(w.spent_seconds)}${w.description ? `: ${w.description}` : ''}`}
-                <MenuItem label="Change {label}" testId="time-menu-change" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: m.ticket, day: m.day, worklog: w }))} />
-                <MenuItem label="Delete {label}" variant="danger" testId="time-menu-delete" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: m.ticket, day: m.day, worklog: w, confirmDelete: true }))} />
-              {/each}
-            {/if}
-            {#if m.ticket.key}
-              {@const key = m.ticket.key}
-              <MenuDivider />
-              <MenuItem label="Open ticket" testId="time-menu-open" onSelect={() => fromMenu(() => openTicket(m.ticket))} />
-              <MenuItem label="Copy key" testId="time-menu-copy-key" onSelect={() => fromMenu(() => { void copyKey(key); })} />
-            {/if}
-          {:else}
-            <MenuItem label="Log time on {dayInSentence(m.day)}" testId="time-menu-log-day" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: null, day: m.day }))} />
+    {#if menu}
+      {@const m = menu}
+      <ContextMenu x={m.x} y={m.y} ariaLabel={m.kind === 'day' ? 'Day actions' : m.kind === 'cell' ? 'Cell actions' : 'Entry actions'} onDismiss={() => { menu = null; }}>
+        {#if m.kind === 'entry'}
+          <MenuItem label="Change" testId="time-menu-change" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: ticketOf(m.worklog), day: m.worklog.day, worklog: m.worklog }))} />
+          <MenuItem label="Delete" variant="danger" testId="time-menu-delete" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: ticketOf(m.worklog), day: m.worklog.day, worklog: m.worklog, confirmDelete: true }))} />
+          {#if m.worklog.key}
+            {@const key = m.worklog.key}
+            <MenuDivider />
+            <MenuItem label="Open ticket" testId="time-menu-open" onSelect={() => fromMenu(() => openTicket(ticketOf(m.worklog)))} />
+            <MenuItem label="Copy key" testId="time-menu-copy-key" onSelect={() => fromMenu(() => { void copyKey(key); })} />
           {/if}
-        </ContextMenu>
-      {/if}
-    {/key}
+        {:else if m.kind === 'cell'}
+          <MenuItem label={m.entries.length ? 'Log more here' : 'Log time here'} testId="time-menu-log-here" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: m.ticket, day: m.day }))} />
+          {#if m.drafted.length}
+            <MenuDivider />
+            {#each m.drafted as e (e.id)}
+              <MenuItem label="Drafted {formatTimeSpent(e.minutes * 60)}: {e.reason}" testId="time-menu-draft" onSelect={() => fromMenu(() => openDraft(e, m.anchor))} />
+            {/each}
+          {/if}
+          {#if m.entries.length}
+            <MenuDivider />
+            {#each m.entries as w (w.id)}
+              {@const label = `${formatTimeSpent(w.spent_seconds)}${w.description ? `: ${w.description}` : ''}`}
+              <MenuItem label="Change {label}" testId="time-menu-change" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: m.ticket, day: m.day, worklog: w }))} />
+              <MenuItem label="Delete {label}" variant="danger" testId="time-menu-delete" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: m.ticket, day: m.day, worklog: w, confirmDelete: true }))} />
+            {/each}
+          {/if}
+          {#if m.ticket.key}
+            {@const key = m.ticket.key}
+            <MenuDivider />
+            <MenuItem label="Open ticket" testId="time-menu-open" onSelect={() => fromMenu(() => openTicket(m.ticket))} />
+            <MenuItem label="Copy key" testId="time-menu-copy-key" onSelect={() => fromMenu(() => { void copyKey(key); })} />
+          {/if}
+        {:else}
+          <MenuItem label="Log time on {dayInSentence(m.day)}" testId="time-menu-log-day" onSelect={() => fromMenu(() => openForm({ anchor: m.anchor, ticket: null, day: m.day }))} />
+        {/if}
+      </ContextMenu>
+    {/if}
   {/if}
 </div>

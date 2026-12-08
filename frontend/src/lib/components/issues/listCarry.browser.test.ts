@@ -476,6 +476,22 @@ describe('a drop whose move is being looked up', () => {
     expect(await picksUp(host, '5003')).toBe(true);
     expect(move).not.toHaveBeenCalled();
   });
+
+  it('closes a shown choice and lets the card move again when another board is shown', async () => {
+    const lookups = heldLookups();
+    const move = setBindingMock('MoveTrackerIssue', async () => ({ parts: [{ step: 'move', state: 'applied' }] }));
+    const { host, show } = await mountBoards();
+    await dropOn(host, '5003', 'Done');
+    await waitFor(() => lookups.asked() === 1, 'the lookup out');
+    lookups.answer(0);
+    await waitFor(() => choice('WEB-5003') !== null, 'the choice');
+    show(REF2);
+    expect(choice('WEB-5003')).toBeNull();
+    show(REF);
+    await waitFor(() => cardEl(host, '5003') !== null, 'board 1 again');
+    expect(await picksUp(host, '5003')).toBe(true);
+    expect(move).not.toHaveBeenCalled();
+  });
 });
 
 describe('ranking cards one after another in a column', () => {

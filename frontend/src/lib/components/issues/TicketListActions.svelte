@@ -91,13 +91,24 @@
   /** A thread carries each ticket as one attachment of its first message. */
   const MAX_THREAD_TICKETS = DEFAULT_MAX_ATTACHMENT_COUNT;
   const NOTE_TARGETS = ['status', fieldTarget('assignee')];
+  const NO_IDS: ReadonlySet<string> = new Set();
 
-  let chosen = $state.raw<ReadonlySet<string>>(new Set());
-  // A count again keeps the tickets still listed.
-  $effect.pre(() => {
-    const listed = new Set(rows.map((r) => r.id));
-    if ([...chosen].some((id) => !listed.has(id))) chosen = new Set([...chosen].filter((id) => listed.has(id)));
+  // The selection, by ticket ID. A count again keeps the tickets still
+  // listed: the derived prunes the last selection written (`lastChosen`)
+  // against the new rows, and skips the rows when nothing is selected.
+  let lastChosen = NO_IDS;
+  let chosen = $derived.by((): ReadonlySet<string> => {
+    const listed = rows;
+    if (lastChosen.size === 0) return lastChosen;
+    const ids = new Set(listed.map((r) => r.id));
+    if ([...lastChosen].every((id) => ids.has(id))) return lastChosen;
+    lastChosen = new Set([...lastChosen].filter((id) => ids.has(id)));
+    return lastChosen;
   });
+  function setChosen(next: ReadonlySet<string>): void {
+    lastChosen = next;
+    chosen = next;
+  }
   const selected = $derived(uniqueTickets(rows.filter((r) => chosen.has(r.id))));
   const selecting = $derived(selected.length > 0);
 
@@ -109,7 +120,7 @@
   function toggle(r: TicketRow): void {
     const next = new Set(chosen);
     if (!next.delete(r.id)) next.add(r.id);
-    chosen = next;
+    setChosen(next);
   }
 
   // The status each ticket this list moved is in now, by ticket ID,
@@ -118,11 +129,7 @@
   // so its next move starts from where this one left them. One status
   // write is out per ticket at a time (the write store), so a ticket's
   // later settle is its later move.
-  const movedTo = new SvelteMap<string, string>();
-  $effect.pre(() => {
-    void rows;
-    untrack(() => movedTo.clear());
-  });
+  const movedTo = $derived.by(() => (void rows, new SvelteMap<string, string>()));
   const statusOf = (r: TicketRow) => movedTo.get(r.id) ?? r.status;
 
   function listTicket(r: TicketRow): ListTicket {
@@ -223,7 +230,7 @@
   async function move(status: ListStatus): Promise<void> {
     const tickets = acting;
     endAction();
-    chosen = new Set();
+    setChosen(NO_IDS);
     const already = tickets.filter((t) => status.moves.get(t.ctx.key) === null).length;
     say(`Moving ${many(tickets.length - already)} to ${status.name}…`, false);
     const out = await moveTickets(tickets, status, (t) => movedTo.set(t.ctx.ref.issue, status.name));
@@ -233,7 +240,7 @@
   async function assign(person: PickItem | null): Promise<void> {
     const tickets = acting;
     endAction();
-    chosen = new Set();
+    setChosen(NO_IDS);
     say(`${person ? `Assigning ${many(tickets.length)} to ${person.name}` : `Unassigning ${many(tickets.length)}`}…`, false);
     const out = await assignTickets(tickets, person);
     say(madeWords(out, person ? `assigned to ${person.name}` : 'unassigned'), true);
@@ -256,7 +263,7 @@
     const ids = chosen;
     draft = { for: '', text: '' };
     endAction();
-    chosen = new Set();
+    setChosen(NO_IDS);
     starting = tickets.length;
     say(`Starting a thread on ${many(tickets.length)}…`, false);
     const made = await askAboutTickets(tickets.map((t) => t.ctx), source.project, typed.trim(), () => { if (!gone) onThread?.(); });
@@ -268,7 +275,7 @@
     }
     note = null;
     draft = { for: typedFor, text: typed };
-    if (chosen.size === 0 && !open) chosen = ids;
+    if (chosen.size === 0 && !open) setChosen(ids);
   }
 
   const threadOff = $derived(
@@ -277,6 +284,8 @@
     (selected.length > MAX_THREAD_TICKETS ? `A thread takes at most ${MAX_THREAD_TICKETS} tickets, one file each; ${selected.length} are selected.` : ''),
   );
   const writeOff = $derived(source.writeBlocked);
+  // Why actions are off, each reason once.
+  const offMessage = $derived(writeOff && threadOff && writeOff !== threadOff ? `${writeOff} ${threadOff}` : writeOff || threadOff);
 
   const ITEM = { widget: 'border-t border-border-subtle first:border-t-0', drill: 'border-b border-border-subtle last:border-b-0' };
   const PICK = { widget: 'pr-1.5', drill: 'pl-5 pr-2' };
@@ -323,8 +332,10 @@
       </div>
       {#if writes.size > 0}
         <div class="flex flex-col gap-0.5 pb-1 {variant === 'drill' ? 'px-5' : ''}" data-testid="ticket-list-notes">
-          {#each NOTE_TARGETS.filter((t) => writes.has(t)) as target (target)}
-            <TicketWriteNote ticketKey={keyOf(r)} {target} fieldName={cardFieldName} />
+          {#each NOTE_TARGETS as target (target)}
+            {#if writes.has(target)}
+              <TicketWriteNote ticketKey={keyOf(r)} {target} fieldName={cardFieldName} />
+            {/if}
           {/each}
         </div>
       {/if}
@@ -353,12 +364,12 @@
         <Icon icon={MessageSquare} size={12} strokeWidth={2} /> Start a thread
       </Button>
     </span>
-    <IconButton label="Clear the selection" size="xs" testId="ticket-list-clear" onClick={() => { chosen = new Set(); }}>
+    <IconButton label="Clear the selection" size="xs" testId="ticket-list-clear" onClick={() => setChosen(NO_IDS)}>
       {#snippet children()}<Icon icon={X} size={12} strokeWidth={2} />{/snippet}
     </IconButton>
     <!-- Why an action is off, in words a tap reaches as well as a pointer. -->
-    {#if writeOff || threadOff}
-      <p class="basis-full text-[0.6875rem] text-fg-muted" data-testid="ticket-list-off">{[...new Set([writeOff, threadOff].filter(Boolean))].join(' ')}</p>
+    {#if offMessage}
+      <p class="basis-full text-[0.6875rem] text-fg-muted" data-testid="ticket-list-off">{offMessage}</p>
     {/if}
   </div>
 {:else if note}
@@ -402,7 +413,7 @@
   open={open === 'assign'}
   label="Assign {many(acting.length)} to"
   load={(text) => assignablePeople(acting, text, reads?.signal ?? AbortSignal.abort())}
-  checked={new Set()}
+  checked={NO_IDS}
   clearLabel="Unassigned"
   onPick={(person) => void assign(person)}
   onClose={endAction}

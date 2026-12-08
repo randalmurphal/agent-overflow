@@ -279,6 +279,17 @@ describe('Move to', () => {
     expect(view.getByTestId('ticket-list-off').textContent?.trim()).toBe('This device may not change tickets on this computer.');
   });
 
+  it('says each reason an action is off once', async () => {
+    const both = draw([rowOf(1)], { writeBlocked: 'This device may not change tickets.', threadBlocked: 'Pick the project its thread goes in.' });
+    await select('WEB-1');
+    expect(both.getByTestId('ticket-list-off').textContent?.trim()).toBe('This device may not change tickets. Pick the project its thread goes in.');
+    both.unmount();
+
+    const same = draw([rowOf(1)], { writeBlocked: 'This computer is not connected.', threadBlocked: 'This computer is not connected.' });
+    await select('WEB-1');
+    expect(same.getByTestId('ticket-list-off').textContent?.trim()).toBe('This computer is not connected.');
+  });
+
   it('stops the moves a closed menu still waited to read, so the next action is not queued behind them', async () => {
     const asked: string[] = [];
     const held: Array<() => void> = [];

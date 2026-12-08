@@ -3,6 +3,7 @@
   // captured output. Sibling of ComposerAttachmentRow: same slot in the
   // card, same "staged for this message" role.
 
+  import { SvelteSet } from 'svelte/reactivity';
   import ComposerTerminalChip from './ComposerTerminalChip.svelte';
   import type { TerminalChip } from '../../types/draft';
 
@@ -19,8 +20,8 @@
 
   let { chips, onRemove, visible = true }: Props = $props();
 
-  let expandedChips = new Set<string>();
-  let expandedVersion = $state(0);
+  // Each chip reads only its own id, so toggling one chip re-renders only it.
+  const expandedChips = new SvelteSet<string>();
 
   function handleToggleChip(id: string) {
     if (expandedChips.has(id)) {
@@ -28,12 +29,11 @@
     } else {
       expandedChips.add(id);
     }
-    expandedVersion++;
   }
 
-  function isChipExpanded(id: string): boolean {
-    void expandedVersion;
-    return expandedChips.has(id);
+  function handleRemoveChip(id: string) {
+    expandedChips.delete(id);
+    onRemove(id);
   }
 </script>
 
@@ -45,9 +45,9 @@
     {#each chips as chip (chip.id)}
       <ComposerTerminalChip
         {chip}
-        expanded={isChipExpanded(chip.id)}
+        expanded={expandedChips.has(chip.id)}
         onToggle={handleToggleChip}
-        onRemove={onRemove}
+        onRemove={handleRemoveChip}
       />
     {/each}
   </div>

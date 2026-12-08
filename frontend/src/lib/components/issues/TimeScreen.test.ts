@@ -977,6 +977,45 @@ describe('what a form or a confirmation acts on', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it('keeps the toolbar and body mounted across a switch of board, and a confirmation across a new context of the same board', async () => {
+    answerBoards([drafted(11, '2026-11-11', 60)], [drafted(11, '2026-11-11', 60, { connection: 'c2' })]);
+    // The second board was shown first, so its week shows at once.
+    const view = render(TimeScreen, OTHER_BOARD);
+    await view.findByTestId('time-draft-entry');
+    await view.rerender(BASE);
+    await waitFor(() => expect(getBindingMock('TrackerWorklogs')!.mock.calls.some((c) => c[0] === 'c1')).toBe(true));
+    const toolbar = view.getByTestId('time-toolbar');
+    const timeBody = view.getByTestId('time-body');
+    await fireEvent.click(await view.findByTestId('time-draft-discard-week'));
+    // The same board under a new context object: the question stays.
+    await view.rerender({ ...BASE, computerName: 'Laptop (renamed)' });
+    expect(view.getByTestId('time-draft-discard-week-confirm')).toBeInTheDocument();
+    await view.rerender(OTHER_BOARD);
+    expect(view.getByTestId('time-draft-entry')).toBeInTheDocument();
+    expect(view.getByTestId('time-toolbar')).toBe(toolbar);
+    expect(view.getByTestId('time-body')).toBe(timeBody);
+    expect(view.queryByTestId('time-draft-discard-week-confirm')).toBeNull();
+  });
+
+  it('closes a question\'s ticket finder when the board switches, and keeps it open for the same board', async () => {
+    answerBoards([asked(13, '2026-11-12', 25)], [asked(13, '2026-11-12', 25, { connection: 'c2' })]);
+    setBindingMock('SearchTrackerIssues', async () => []);
+    // The second board was shown first, so its question shows at once.
+    const view = render(TimeScreen, OTHER_BOARD);
+    await view.findByTestId('time-draft-question');
+    await view.rerender(BASE);
+    await waitFor(() => expect(getBindingMock('TrackerWorklogs')!.mock.calls.some((c) => c[0] === 'c1')).toBe(true));
+    await fireEvent.click(within(await view.findByTestId('time-draft-question')).getByTestId('time-draft-question-other'));
+    expect(await body().findByTestId('ticket-picker-find')).toBeInTheDocument();
+    await view.rerender({ ...BASE, computerName: 'Laptop (renamed)' });
+    expect(body().getByTestId('ticket-picker-find')).toBeInTheDocument();
+    const question = view.getByTestId('time-draft-question');
+    await view.rerender(OTHER_BOARD);
+    // The same question row, its finder closed by the switch itself.
+    expect(view.getByTestId('time-draft-question')).toBe(question);
+    expect(body().queryByTestId('ticket-picker-find')).toBeNull();
+  });
+
   it('removes a hand-logged entry on the board it was logged from, after a switch of board', async () => {
     const unknown = drafted(15, '2026-11-11', 90, { state: 'unknown', refusal: 'may already be logged' });
     answerBoards([unknown], [{ ...unknown, connection: 'c2' }]);
