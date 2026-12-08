@@ -18,10 +18,11 @@ const (
 )
 
 // gitGlobal precedes every subcommand: no pager, no index refresh, pathspecs
-// taken literally, and the config entries that run a program neutralized.
+// taken literally, and the config entries that run a program neutralized
+// (log.showSignature runs gpg.program on every signed commit shown).
 var gitGlobal = []string{
 	"--no-pager", "--no-optional-locks", "--literal-pathspecs",
-	"-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "core.pager=cat",
+	"-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "log.showSignature=false",
 }
 
 func gitArgv(command string, injected, args []string) []string {

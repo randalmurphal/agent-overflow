@@ -344,3 +344,32 @@ func TestGitReadStaysInsideTheWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// A repository configured to show signatures (log.showSignature) still
+// never runs its signature program from git_read.
+func TestGitReadNeverRunsTheSignatureProgram(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir, root := newRepo(t)
+	calls := filepath.Join(t.TempDir(), "calls")
+	gpg := filepath.Join(t.TempDir(), "gpg")
+	// Signs with a fake signature and records every run.
+	script := "#!/bin/sh\necho run >> '" + calls + "'\ncase \"$*\" in *--verify*) exit 0 ;; esac\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nfake\\n-----END PGP SIGNATURE-----\\n'\n"
+	if err := os.WriteFile(gpg, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "config", "gpg.program", gpg)
+	git(t, dir, "config", "log.showSignature", "true")
+	git(t, dir, "commit", "-q", "--allow-empty", "-S", "-m", "signed")
+	signing, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("the fake signature program never ran to sign: %v", err)
+	}
+	mustCall(t, toolEnv{}, root, "git_read", map[string]any{"command": "log", "args": []string{"-n", "1"}})
+	mustCall(t, toolEnv{}, root, "git_read", map[string]any{"command": "show", "args": []string{"-s"}})
+	if after, _ := os.ReadFile(calls); len(after) != len(signing) {
+		t.Fatalf("git_read ran the signature program %d times", strings.Count(string(after), "run")-strings.Count(string(signing), "run"))
+	}
+}
