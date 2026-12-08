@@ -71,7 +71,7 @@ func TestMultipleResultsPerTurn_TextSegmentsDoNotCollide(t *testing.T) {
 		t.Fatalf("first turn-complete: %v", err)
 	}
 
-	// The fourth text segment — the post-Reads final summary. This
+	// The fourth text segment: the post-Reads final summary. This
 	// arrives WITHOUT a fresh EventTurnStart, hitting the path where
 	// currentTurnIndex falls back to LastTurnIndex (the turn row is
 	// already persisted at index 0 from the first complete). With the
@@ -117,9 +117,9 @@ func TestMultipleResultsPerTurn_TextSegmentsDoNotCollide(t *testing.T) {
 			t.Errorf("missing row %q in %+v", want, textItems)
 		}
 	}
-	// Block-2 content (which the original bug overwrote) must survive.
+	// Block-2 content must survive block 4.
 	if !strings.Contains(textItems["text:0:1"], "Both background tasks are running") {
-		t.Errorf("text:0:1 = %q, want to contain block-2 content (original bug overwrote with block-4)", textItems["text:0:1"])
+		t.Errorf("text:0:1 = %q, want to contain block-2 content, not block-4's", textItems["text:0:1"])
 	}
 	if !strings.Contains(textItems["text:0:3"], "Both background tasks finished") {
 		t.Errorf("text:0:3 = %q, want to contain block-4 content", textItems["text:0:3"])
@@ -160,7 +160,7 @@ func TestMultipleResultsPerTurn_ThinkingBlocksDoNotCollide(t *testing.T) {
 	}
 
 	// Third thinking arrives after the first complete with no fresh
-	// EventTurnStart — same wire pattern as the text-segment case.
+	// EventTurnStart: same wire pattern as the text-segment case.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventThinking, ThreadID: "t1",
 		Content: "thought three (post-clear)", Timestamp: time.Now(),
@@ -192,7 +192,7 @@ func TestMultipleResultsPerTurn_ThinkingBlocksDoNotCollide(t *testing.T) {
 }
 
 // TestMultipleResultsPerTurn_ErrorRowsDoNotCollide pins the fix for
-// errorSeqByScope. Two errors before the first turn-close, one after —
+// errorSeqByScope. Two errors before the first turn-close, one after:
 // without the fix, the post-close error landed at error:0:0 and
 // overwrote the first one.
 func TestMultipleResultsPerTurn_ErrorRowsDoNotCollide(t *testing.T) {
@@ -223,7 +223,7 @@ func TestMultipleResultsPerTurn_ErrorRowsDoNotCollide(t *testing.T) {
 		t.Fatalf("first turn-complete: %v", err)
 	}
 
-	// Third error arrives post-clear with no fresh EventTurnStart —
+	// Third error arrives post-clear with no fresh EventTurnStart:
 	// errorSeqByScope must survive so the new error gets seq=2.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventError, ThreadID: "t1",
@@ -356,7 +356,7 @@ func TestRoundEmissionPerWireResult(t *testing.T) {
 
 // TestRoundEmission_RecoveryResume_OrphanCompleteIsSilent pins the
 // crash-recovery resume edge case: a fresh app/session starts up,
-// reattaches to a thread, fires EventInit (no settled marker —
+// reattaches to a thread, fires EventInit (no settled marker;
 // CleanupThread wiped state on prior shutdown), and a real wire
 // EventTurnComplete eventually arrives without any preceding
 // EventTurnStart in this process. Per the round emission contract:
@@ -450,7 +450,7 @@ func TestCurrentRoundByThreadIsBoundedByCleanupThread(t *testing.T) {
 // TestRoundEmission_CrossThreadIsolation pins the per-thread keying
 // of currentRoundByThread: thread A's round id must never be returned for
 // thread B's takeOpenRound. Provider events are serialized per
-// thread, so this isolation isn't a concurrency requirement today —
+// thread, so this isolation isn't a concurrency requirement today,
 // but it's a correctness boundary the design depends on, and a
 // regression that swapped per-thread map access for a single global
 // slot would silently corrupt round routing without this assertion.
@@ -495,7 +495,7 @@ func TestRoundEmission_CrossThreadIsolation(t *testing.T) {
 		t.Fatalf("threads share a round id %q — per-thread keying is broken", t1Round)
 	}
 
-	// Complete t1 — the emit MUST carry t1's round id, leaving t2's
+	// Complete t1: the emit MUST carry t1's round id, leaving t2's
 	// slot intact.
 	emissions.reset()
 	if err := router.Handle(provider.ProviderEvent{
@@ -520,7 +520,7 @@ func TestRoundEmission_CrossThreadIsolation(t *testing.T) {
 		t.Errorf("t2 round slot was disturbed: got %q, want %q", t2RoundStillOpen.TurnID, t2Round)
 	}
 
-	// Complete t2 — emit must carry t2's round id, not t1's.
+	// Complete t2: emit must carry t2's round id, not t1's.
 	emissions.reset()
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, ThreadID: "t2",
@@ -669,7 +669,7 @@ func TestMarkInterrupt_ThenTurnCompleteThenLateText(t *testing.T) {
 		t.Fatalf("user interrupt: %v", err)
 	}
 
-	// EventTurnComplete fires clearOpenTurn — this is the wipe point
+	// EventTurnComplete fires clearOpenTurn: this is the wipe point
 	// that, on master, would wipe the segment counter and set up the
 	// collision for the next text delta.
 	if err := router.Handle(provider.ProviderEvent{
@@ -680,7 +680,7 @@ func TestMarkInterrupt_ThenTurnCompleteThenLateText(t *testing.T) {
 		t.Fatalf("turn-complete: %v", err)
 	}
 
-	// Late text delta after clearOpenTurn — the wire continued emitting
+	// Late text delta after clearOpenTurn: the wire continued emitting
 	// while Esc was being processed. Under the architectural fix the
 	// segment counter is preserved across clearOpenTurn, so this lands
 	// at text:0:2; on master it would land at text:0:1 (counter wiped)
@@ -782,9 +782,9 @@ func TestCounterMapsBoundedByCleanupThread(t *testing.T) {
 
 	router.mu.Lock()
 	defer router.mu.Unlock()
-	// Every one of these — the id-allocating counters, the logical-turn
+	// Every one of these (the id-allocating counters, the logical-turn
 	// settlement ledger that survives turn boundaries by design, and the
-	// per-round id slot — lives on the thread's state entry, so the
+	// per-round id slot) lives on the thread's state entry, so the
 	// one assertion that the entry is gone covers all of them and every
 	// field added beside them later.
 	for _, threadID := range threadIDs {
@@ -833,7 +833,7 @@ func TestClearOpenTurnSweepsPendingApprovalsAndUserInputs(t *testing.T) {
 		ThreadID:  "t1",
 	}, "")
 
-	// Fire EventTurnComplete — clearOpenTurn must sweep all three maps.
+	// Fire EventTurnComplete: clearOpenTurn must sweep all three maps.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, ThreadID: "t1",
 		TurnComplete: normalTurnCompleteMeta(),
@@ -866,7 +866,7 @@ func TestClearOpenTurnSweepsPendingApprovalsAndUserInputs(t *testing.T) {
 // envelope as EventTurnComplete. Together they must:
 //
 //  1. Produce exactly one provider:turn_completed emission (the wire
-//     turn-complete settles the turn — no synthesis, since the fatal
+//     turn-complete settles the turn: no synthesis, since the fatal
 //     opted in to "wire complete will follow").
 //  2. Persist exactly one api_error row (the EventError handler routes
 //     enum-tagged errors to kind:api_error rather than the generic
@@ -1131,7 +1131,7 @@ func TestSoftThenRealTurnComplete_RealisticCascade(t *testing.T) {
 		t.Fatalf("turn start: %v", err)
 	}
 
-	// Soft complete carries the peeked assistant_message_id — the
+	// Soft complete carries the peeked assistant_message_id: the
 	// parser would have stamped it from the prior `assistant`
 	// envelope. This is the production-path shape.
 	if err := router.Handle(provider.ProviderEvent{
@@ -1442,17 +1442,16 @@ func parentContentBlockStart(threadID, blockType string) provider.ProviderEvent 
 // fix: the CLI splits one logical turn into multiple wire messages,
 // closing each segment with a parent message_delta stop_reason (the
 // soft round-close) and resuming the SAME turn with a fresh parent
-// message — no intervening `result` or `system.init`. The soft-close
+// message; no intervening `result` or `system.init`. The soft-close
 // fires provider:turn_completed (clearing the working indicator + Stop
 // button) and settles the turn; the first parent content block of the
 // resumed segment reopens the same turn (reopenSoftClosedTurn) and
 // re-emits provider:turn_started so the indicator lights back up.
 //
-// Models the real captured sequence (provider-events-2026-05-28.ndjson.2,
-// thread a20f339e / 501fa978): two soft-close→resume cycles in one
+// Models a captured sequence: two soft-close→resume cycles in one
 // logical turn (e.g. ToolSearch end_turn, then ExitPlanMode end_turn),
 // each followed by a thinking/text resume. Asserts the indicator
-// re-arms on EACH cycle — a single-cycle test under-covers it.
+// re-arms on EACH cycle: a single-cycle test under-covers it.
 func TestParentContentResumeReArmsAfterSoftClose(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -1695,7 +1694,7 @@ func TestResultAfterSoftCloseSettlesOrphanStreamingItem(t *testing.T) {
 
 	// The model continues the SAME logical turn: content_block_start
 	// re-opens the round, then thinking streams... and STALLS. No
-	// content_block_stop is ever emitted for it — it is orphaned at
+	// content_block_stop is ever emitted for it: it is orphaned at
 	// status=streaming.
 	if err := router.Handle(parentContentBlockStart("t1", "thinking")); err != nil {
 		t.Fatalf("continuation re-arm: %v", err)
@@ -1943,7 +1942,7 @@ func TestCLIRetrySnapshotRecoversContentAndSettlesOrphan(t *testing.T) {
 	router.WaitForPendingSettles()
 
 	// 2. Continuation of the same turn: attempt-1 thinking streams and
-	// stalls — no content_block_stop. Orphan at streaming.
+	// stalls; no content_block_stop. Orphan at streaming.
 	if err := router.Handle(parentContentBlockStart("t1", "thinking")); err != nil {
 		t.Fatalf("continuation re-arm: %v", err)
 	}
@@ -1988,7 +1987,7 @@ func TestCLIRetrySnapshotRecoversContentAndSettlesOrphan(t *testing.T) {
 	}
 	router.WaitForPendingSettles()
 
-	// No row may be left streaming — the direct encoding of "no stuck
+	// No row may be left streaming: the direct encoding of "no stuck
 	// thinking spinner".
 	allItems, err := st.ListItems("t1")
 	if err != nil {

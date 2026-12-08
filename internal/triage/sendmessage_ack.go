@@ -14,7 +14,7 @@ import (
 // tool_result flag (claude-wire.md §"`SendMessage` ack"): the CLI
 // answers a refused send with a normal `is_error:false` result whose
 // `tool_use_result.success` is false. These are the keys the row
-// persists so the frontend can show what the CLI's own TUI shows — the
+// persists so the frontend can show what the CLI's own TUI shows: the
 // one-line reply, red when refused, and the recipient by name.
 const (
 	// MetaSendReplyKey is the CLI's one-line reply, newline-collapsed and
@@ -23,8 +23,8 @@ const (
 	// MetaRecipientTaskIDKey is the agent the CLI resolved the recipient
 	// to (`pin.id`), when it was an agent of this session.
 	MetaRecipientTaskIDKey = "recipient_task_id"
-	// MetaRecipientDescriptionKey is that agent's launch description —
-	// what the tray and the agents panel call it — resolved at persist
+	// MetaRecipientDescriptionKey is that agent's launch description
+	// (what the tray and the agents panel call it) resolved at persist
 	// time because the launch row is rarely in the same loaded window as
 	// the send (Core Principle 4).
 	MetaRecipientDescriptionKey = "recipient_description"
@@ -66,7 +66,7 @@ func ApplySendMessageAck(toolName string, obj map[string]json.RawMessage, meta *
 // resolved against: the ack's pin when the CLI named one, else the
 // row's own `input.to` (older CLIs ack a queued send without a pin, and
 // the model addresses an agent by its id). The caller's lookup is what
-// validates the fallback — a `to` that matches no launch in this thread
+// validates the fallback: a `to` that matches no launch in this thread
 // is a peer session or a name, and stays as typed.
 func SendMessageRecipientTaskID(patch map[string]json.RawMessage, launchMeta string) string {
 	if raw, ok := patch[MetaRecipientTaskIDKey]; ok {
@@ -108,8 +108,8 @@ func (r *Router) stampSendMessageRecipient(threadID string, launch store.Item, p
 
 // StampSendMessageRecipient adds the resolved recipient launch's
 // description (and the task id it resolved through) to a SendMessage
-// row's meta patch. Pure: the caller found `launchMeta` — the Router in
-// the store, the session importer in its own batch — and this is the one
+// row's meta patch. Pure: the caller found `launchMeta` (the Router in
+// the store, the session importer in its own batch) and this is the one
 // spelling of what gets stamped. A launch with no description stamps
 // nothing, so the row falls back to the recipient as typed.
 func StampSendMessageRecipient(patch map[string]json.RawMessage, taskID, launchMeta string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/trace"
@@ -98,7 +100,7 @@ func newTestRouterWithTelemetry(t *testing.T) (*Router, *turnTelemetryProbe, *st
 	if err != nil {
 		t.Fatalf("turns.errored counter: %v", err)
 	}
-	r.SetTelemetry(tp.Tracer("test"), TurnMetrics{
+	r.SetTelemetry(t.Context(), tp.Tracer("test"), TurnMetrics{
 		TurnsStarted:   turnsStarted,
 		TurnsCompleted: turnsCompleted,
 		TurnsErrored:   turnsErrored,
@@ -483,7 +485,7 @@ func TestConcurrentTurnSpanStartCannotOverwriteNewerGeneration(t *testing.T) {
 		trace.WithSpanProcessor(recorder),
 	)
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	r.SetTelemetry(tp.Tracer("generation-test"), TurnMetrics{})
+	r.SetTelemetry(t.Context(), tp.Tracer("generation-test"), TurnMetrics{})
 
 	firstDone := make(chan struct{})
 	go func() {
@@ -521,7 +523,7 @@ func TestCleanupInvalidatesSpanStartBeforeRegistration(t *testing.T) {
 		trace.WithSpanProcessor(recorder),
 	)
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	r.SetTelemetry(tp.Tracer("cleanup-generation-test"), TurnMetrics{})
+	r.SetTelemetry(t.Context(), tp.Tracer("cleanup-generation-test"), TurnMetrics{})
 
 	startDone := make(chan struct{})
 	go func() {
@@ -559,4 +561,92 @@ func (r *Router) activeTurnSpanCountLocked() int {
 		}
 	}
 	return n
+}
+
+type telemetryOwnerKey struct{}
+
+// ctxCounter records the context of every Add.
+type ctxCounter struct {
+	metric.Int64Counter
+	mu   sync.Mutex
+	ctxs []context.Context
+}
+
+func (c *ctxCounter) Add(ctx context.Context, _ int64, _ ...metric.AddOption) {
+	c.mu.Lock()
+	c.ctxs = append(c.ctxs, ctx)
+	c.mu.Unlock()
+}
+
+func (c *ctxCounter) recorded() []context.Context {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]context.Context(nil), c.ctxs...)
+}
+
+// TestTelemetryRecordsUnderCancelledOwnerContext: spans and counters run
+// under the owner's context, with its values and trace parent, and keep
+// recording after the owner cancels it, as app shutdown does before it
+// drains the router.
+func TestTelemetryRecordsUnderCancelledOwnerContext(t *testing.T) {
+	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	recorder := tracetest.NewSpanRecorder()
+	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	ownerCtx, parent := tp.Tracer("owner").Start(
+		context.WithValue(t.Context(), telemetryOwnerKey{}, "owner"), "owner")
+	defer parent.End()
+	ownerCtx, cancelOwner := context.WithCancel(ownerCtx)
+	items := &ctxCounter{}
+	r.SetTelemetry(ownerCtx, tp.Tracer("turns"), TurnMetrics{ItemsPersisted: items})
+	cancelOwner()
+
+	r.openTurnSpan(provider.ProviderEvent{ThreadID: "thread-1"}, 1)
+	r.finishTurnSpan("thread-1", turnOutcome{kind: turnOutcomeCompleted})
+	now := time.Now().UnixMilli()
+	if err := r.PersistItem(store.Item{
+		ID: "row-1", ThreadID: "thread-1", Kind: "assistant_text", Role: "assistant",
+		Status: statusCompleted, Summary: "done", CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("persist: %v", err)
+	}
+
+	var turnSpan trace.ReadOnlySpan
+	for _, span := range recorder.Ended() {
+		if span.Name() == "turn.lifecycle" {
+			turnSpan = span
+		}
+	}
+	if turnSpan == nil {
+		t.Fatal("no turn.lifecycle span recorded after the owner was cancelled")
+	}
+	if got, want := turnSpan.Parent().SpanID(), parent.SpanContext().SpanID(); got != want {
+		t.Errorf("turn span parent = %s, want the owner's span %s", got, want)
+	}
+	ctxs := items.recorded()
+	if len(ctxs) != 1 {
+		t.Fatalf("items.persisted adds = %d, want 1", len(ctxs))
+	}
+	if err := ctxs[0].Err(); err != nil {
+		t.Errorf("items.persisted context ended with the owner: %v", err)
+	}
+	if got := ctxs[0].Value(telemetryOwnerKey{}); got != "owner" {
+		t.Errorf("items.persisted context value = %v, want the owner's", got)
+	}
+	// The second call named only ItemsPersisted; the turn counters the
+	// first call wired keep recording.
+	assertTurnMetrics(t, telemetry.metrics, 1, 1, 0)
+}
+
+// TestSetTelemetryNilTracerKeepsTurnCounters: the turn outcome counters
+// are recorded where a turn's span ends, so a nil tracer still opens one.
+func TestSetTelemetryNilTracerKeepsTurnCounters(t *testing.T) {
+	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r.SetTelemetry(t.Context(), nil, TurnMetrics{})
+
+	r.openTurnSpan(provider.ProviderEvent{ThreadID: "thread-1"}, 1)
+	r.finishTurnSpan("thread-1", providerErrorTurnOutcome("boom"))
+
+	assertTurnMetrics(t, telemetry.metrics, 1, 0, 1)
 }

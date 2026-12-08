@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // itemEvents returns the provider:item_event emissions in a window, in
@@ -495,17 +496,14 @@ func TestWireRefreshTimerPushesTheAnchor(t *testing.T) {
 		t.Fatalf("persist child: %v", err)
 	}
 	var refreshed *store.Item
-	for deadline := time.Now().Add(5 * time.Second); refreshed == nil; time.Sleep(5 * time.Millisecond) {
+	waitfor.Until(t, "the refresh timer to push agent-1", func() bool {
 		for _, row := range itemUpserts(emissions.snapshot()) {
 			if row.ID == "agent-1" {
-				row := row
 				refreshed = &row
 			}
 		}
-		if refreshed == nil && time.Now().After(deadline) {
-			t.Fatalf("the refresh timer did not push agent-1; pushed %v", pushedIDs(itemUpserts(emissions.snapshot())))
-		}
-	}
+		return refreshed != nil
+	})
 	stored, _, err := st.GetThreadItem("t1", "agent-1")
 	if err != nil {
 		t.Fatalf("read agent-1: %v", err)

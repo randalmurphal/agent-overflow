@@ -40,7 +40,7 @@ func TestAnswerRecordsAreScopedToTheirRequest(t *testing.T) {
 
 // The router refuses only on evidence it has: an answer it forwarded. A
 // request it has no record of goes through, so the provider's own staleness
-// check stays the authority on whether the id is answerable — reporting
+// check stays the authority on whether the id is answerable: reporting
 // "someone else answered" about a request nobody answered would be a worse
 // report than the one this closes.
 func TestAnUnknownRequestIsPassedThroughRatherThanRefused(t *testing.T) {
@@ -71,7 +71,7 @@ func TestAClaimWithNoRequestIdIsNotArbitrated(t *testing.T) {
 
 // A write that never reached the provider leaves the prompt open. If the
 // record survived, the prompt would be wedged: still rendered, and every
-// later attempt — including a retry from the client that just failed —
+// later attempt (including a retry from the client that just failed)
 // refused as already handled.
 func TestAReleasedClaimCanBeRetried(t *testing.T) {
 	r, _, _ := newTestRouter(t)
@@ -105,7 +105,7 @@ func TestAnswerRecordsDoNotOutliveTheirThread(t *testing.T) {
 }
 
 // Two clients answering in the same instant is the case the record exists for,
-// and the arbitration has to hold when both calls are genuinely concurrent —
+// and the arbitration has to hold when both calls are genuinely concurrent:
 // exactly one may win.
 func TestConcurrentAnswersProduceExactlyOneWinner(t *testing.T) {
 	r, _, _ := newTestRouter(t)

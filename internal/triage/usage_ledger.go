@@ -1,4 +1,4 @@
-// Package triage — usage-ledger persistence for settled turns.
+// Package triage: usage-ledger persistence for settled turns.
 // Providers deliver per-turn per-model usage deltas on the turn-complete
 // meta; this file projects them into append-only store rows. Context-meter
 // state is a separate concern (usage_compaction.go).

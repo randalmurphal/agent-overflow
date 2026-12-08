@@ -3,7 +3,6 @@
 package triage
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,24 +18,20 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/usermessage"
+	"agent-overflow/internal/workgroup"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	metricnoop "go.opentelemetry.io/otel/metric/noop"
-	"go.opentelemetry.io/otel/trace"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 // ErrUnhandledEventKind is returned by Handle when the switch lands in its
-// default branch — i.e. a new EventKind was added to the provider package
+// default branch, i.e. a new EventKind was added to the provider package
 // without a matching case here. The exhaustiveness test flags this so new
 // provider event kinds can't slip through without an explicit routing
 // decision.
 var ErrUnhandledEventKind = errors.New("triage: unhandled event kind")
 
-// TurnMetrics is the subset of OTel counters the router records. Kept as a
-// struct of interfaces so the router never has to nil-check each instrument
-// (we fill in noop instances when telemetry is disabled).
+// TurnMetrics is the subset of OTel counters the router records. A nil
+// instrument records nothing.
 type TurnMetrics struct {
 	TurnsStarted      metric.Int64Counter
 	TurnsCompleted    metric.Int64Counter
@@ -75,16 +70,17 @@ type Router struct {
 	// (SetQuietTurnClassifier), or is nil. Leaf lock.
 	quietTurnMu sync.Mutex
 	quietTurn   func(threadID string, turnIndex int) bool
-	tracer      trace.Tracer
-	metrics     TurnMetrics
+	// telemetry is the configuration SetTelemetry published, or nil while
+	// telemetry is off.
+	telemetry atomic.Pointer[turnTelemetry]
 	// deferredPersistGate is a test-only hook (same-package tests set it
 	// directly) called inside the anchored echo section AFTER the pending
-	// entry is popped and BEFORE its row persists — the window
+	// entry is popped and BEFORE its row persists: the window
 	// NextFlushSequence's anchor exists to close. Nil in production.
 	deferredPersistGate func()
 	// turnRowWrittenGate is a test-only hook (SetTurnRowWrittenGate)
 	// called in handleTurnStart AFTER the turns row is written and
-	// BEFORE the open turn is set — the window SampleInterrupt waits
+	// BEFORE the open turn is set: the window SampleInterrupt waits
 	// out. Read under mu. Nil in production.
 	turnRowWrittenGate func(threadID string)
 	// scopedWriteGate is a test-only hook (SetScopedWriteGate) called by
@@ -112,7 +108,7 @@ type Router struct {
 	// threads holds the per-thread correlation state, one entry per
 	// thread with a live (or recently torn-down) session. Guarded by
 	// r.mu. cleanupThread drops the whole entry, which is what makes the
-	// per-thread sweep complete BY CONSTRUCTION — see thread_state.go.
+	// per-thread sweep complete BY CONSTRUCTION: see thread_state.go.
 	threads map[string]*threadState
 	// identities holds the per-thread state that must SURVIVE cleanup:
 	// monotonic epochs/generations and the two per-thread locks. Entries
@@ -142,31 +138,21 @@ type Router struct {
 	// every Handle call AFTER the routing switch runs. Stored atomically
 	// so the production path pays only one atomic load with no mutex lock.
 	eventHook atomic.Pointer[func(provider.ProviderEvent)]
-	// inflight counts Handle() calls currently in progress. Wait drains
-	// this to zero so app shutdown can flush observability + persistence
-	// without racing against events mid-persist. Counter is bumped at
-	// the top of Handle and decremented via defer so a panic still
-	// releases the wait.
-	inflight sync.WaitGroup
-	// settleWG counts every settle goroutine in flight (goSettle).
-	// Block-stop and stream-item settles run on their own goroutine so
-	// the provider read-loop doesn't pay the SQLite-write latency
-	// mid-turn (the freeze hot path between a thinking block ending and
-	// the next agent output streaming in). It is the shutdown drain
-	// (Wait, WaitForPendingSettles), so SQLite isn't closed underneath an
-	// in-flight settle; in-turn paths wait on their own thread's settles
-	// (settles below).
-	settleWG sync.WaitGroup
-	// settles counts each thread's settle goroutines in flight
-	// (goSettle), so a thread's in-turn barrier (waitThreadSettles) waits
-	// on its own settles and not on every thread's. Guarded by settleMu;
-	// an entry exists only while its count is positive.
-	settleMu sync.Mutex
-	settles  map[string]*threadSettles
-	// refreshWG tracks the armed anchor refresh timers and their running
-	// flushes; DrainWireItemRefresh is its drain. wire_items.go says why
-	// it is not settleWG.
-	refreshWG sync.WaitGroup
+	// inflight joins the Handle calls in progress. Wait drains it so app
+	// shutdown flushes observability and persistence only after every
+	// event mid-persist has been written.
+	inflight workgroup.Group
+	// settleGroup joins every settle goroutine (goSettle). Block-stop and
+	// stream-item settles run off the provider read loop so it does not pay
+	// the SQLite write mid-turn. It is the shutdown drain (Wait,
+	// WaitForPendingSettles), so SQLite is not closed under a settle;
+	// in-turn paths wait only on their own thread's settles
+	// (threadIdentity.settles).
+	settleGroup workgroup.Group
+	// refreshGroup joins the armed anchor refresh timers and their running
+	// flushes; DrainWireItemRefresh is its drain. wire_items.go says why it
+	// is not settleGroup.
+	refreshGroup workgroup.Group
 	// wireRefresh holds each thread's pending anchor refresh: the rows
 	// pushed since the last one and the timer that will run it. Guarded
 	// by r.mu. An entry exists only while a refresh is pending, and it is
@@ -180,12 +166,12 @@ type Router struct {
 	// See flush_queue.go.
 	dispatchFlush FlushDispatcher
 	// flushUserTextConfirmed is an app-layer callback invoked after a
-	// flush-queued user_text row is confirmed by its provider echo —
+	// flush-queued user_text row is confirmed by its provider echo:
 	// the deferred persist (persistDeferredUserText) and the eager
 	// quiet row's stamp (attachProviderItemIDToUserRow, non-interrupt-
 	// anchored only). Used for side effects that require the row to
 	// exist at its final position with provider ids stamped, such as
-	// message anchor recording. Direct sends never fire it — their
+	// message anchor recording. Direct sends never fire it: their
 	// anchor is recorded at send time in app_send.go.
 	flushUserTextConfirmed func(threadID string, item store.Item)
 	// flushSendConsumed is the app-layer signal that the provider consumed
@@ -231,7 +217,7 @@ type Router struct {
 	// their per-file preview patches plus the full unified patch;
 	// diff-kind payload full writes carry the patch alone. payloadID is
 	// the persisted payloads row, so the observer can write derived
-	// span blobs back against it. May run on the provider read loop —
+	// span blobs back against it. May run on the provider read loop:
 	// implementations must not block. Wired via SetDiffPayloadObserver
 	// at router construction; nil disables it. Backs highlight span
 	// persistence and the remote diff seed push.
@@ -239,7 +225,7 @@ type Router struct {
 	// commandSettled is an app-layer observer of a shell command's
 	// tool_call row persisted in a terminal status, with the command it
 	// ran. Every write of such a row reports it, so a row re-persisted
-	// after settling reports again. May run on the provider read loop —
+	// after settling reports again. May run on the provider read loop:
 	// implementations must not block. Wired via SetCommandSettledObserver
 	// at router construction; nil disables it.
 	commandSettled func(threadID, command string)
@@ -273,14 +259,14 @@ func (r *Router) endAssistantText(threadID, itemID, text string) {
 }
 
 // SetDiffPayloadObserver wires the diff payload observer (see the
-// diffPayloadPersisted field). Call before the router handles events —
+// diffPayloadPersisted field). Call before the router handles events:
 // it is read without synchronization on the persist paths.
 func (r *Router) SetDiffPayloadObserver(fn func(threadID, payloadID string, previews []string, patch string)) {
 	r.diffPayloadPersisted = fn
 }
 
 // SetCommandSettledObserver wires the settled-command observer (see the
-// commandSettled field). Call before the router handles events — it is
+// commandSettled field). Call before the router handles events: it is
 // read without synchronization on the persist paths.
 func (r *Router) SetCommandSettledObserver(fn func(threadID, command string)) {
 	r.commandSettled = fn
@@ -311,7 +297,7 @@ func (r *Router) notifyCommandSettled(item store.Item) {
 // payload to the observer: the per-file preview patches from meta (the
 // exact strings the frontend's diff cards parse and render) plus the
 // full unified patch that landed in the payload's data blob. Callers
-// must pass complete content — never a streaming delta, whose spans
+// must pass complete content, never a streaming delta, whose spans
 // would key to text no reader ever holds.
 func (r *Router) notifyDiffPayloadPersisted(threadID, payloadID string, meta ToolResultMeta, patch string) {
 	if r.diffPayloadPersisted == nil || payloadID == "" {
@@ -376,27 +362,12 @@ func (r *Router) SetQuietTurnClassifier(fn func(threadID string, turnIndex int) 
 // NewRouter creates a triage router. Telemetry is off by default; wire a
 // tracer and metrics via SetTelemetry to enable spans and counters.
 func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
-	noopMeter := metricnoop.NewMeterProvider().Meter("triage/router")
-	ts, _ := noopMeter.Int64Counter("turns.started")
-	tc, _ := noopMeter.Int64Counter("turns.completed")
-	te, _ := noopMeter.Int64Counter("turns.errored")
-	ip, _ := noopMeter.Int64Counter("items.persisted")
-	pp, _ := noopMeter.Int64Counter("payloads.persisted")
 	r := &Router{
-		store:  st,
-		emit:   emit,
-		tracer: tracenoop.NewTracerProvider().Tracer("triage/router"),
-		metrics: TurnMetrics{
-			TurnsStarted:      ts,
-			TurnsCompleted:    tc,
-			TurnsErrored:      te,
-			ItemsPersisted:    ip,
-			PayloadsPersisted: pp,
-		},
+		store:                      st,
+		emit:                       emit,
 		threads:                    make(map[string]*threadState),
 		identities:                 make(map[string]*threadIdentity),
 		wireRefresh:                make(map[string]*wireItemRefresh),
-		settles:                    make(map[string]*threadSettles),
 		unknownSessionStatusLogged: make(map[string]struct{}),
 		delays: routerDelays{
 			wireRefreshQuiet:     wireRefreshQuiet,
@@ -430,36 +401,8 @@ type routerDelays struct {
 	usageEmit            time.Duration
 }
 
-// SetTelemetry wires tracer + metric instruments. Safe to call with nil
-// tracer (falls back to noop). Zero-valued TurnMetrics is accepted only if
-// every instrument is non-nil — we don't silently promote nil counters to
-// noop here because that would mask wiring mistakes.
-func (r *Router) SetTelemetry(tracer trace.Tracer, m TurnMetrics) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if tracer == nil {
-		tracer = tracenoop.NewTracerProvider().Tracer("triage/router")
-	}
-	r.tracer = tracer
-	if m.TurnsStarted != nil {
-		r.metrics.TurnsStarted = m.TurnsStarted
-	}
-	if m.TurnsCompleted != nil {
-		r.metrics.TurnsCompleted = m.TurnsCompleted
-	}
-	if m.TurnsErrored != nil {
-		r.metrics.TurnsErrored = m.TurnsErrored
-	}
-	if m.ItemsPersisted != nil {
-		r.metrics.ItemsPersisted = m.ItemsPersisted
-	}
-	if m.PayloadsPersisted != nil {
-		r.metrics.PayloadsPersisted = m.PayloadsPersisted
-	}
-}
-
 // SetEventHook installs a test-only observer that fires after every
-// Handle call. Production code must leave this nil — the hook exists so
+// Handle call. Production code must leave this nil: the hook exists so
 // tests can synchronize on the routing pipeline without depending on a
 // wire-level emission. Pass nil to clear.
 func (r *Router) SetEventHook(hook func(provider.ProviderEvent)) {
@@ -526,8 +469,7 @@ func (r *Router) Handle(evt provider.ProviderEvent) error {
 // host. A stop alone does not retire a session, so a stopped thread's own
 // trailing frames still report true, as the host's teardown needs them.
 func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, err error) {
-	r.inflight.Add(1)
-	defer r.inflight.Done()
+	defer mustEnter(&r.inflight)()
 	// Deferred before the hook so it runs after it: the final check sees
 	// every replacement committed while the frame was being handled.
 	defer func() { current = evt.SessionToken == "" || r.SessionCurrent(evt.ThreadID, evt.SessionToken) }()
@@ -538,7 +480,7 @@ func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, e
 		// draining in-flight lines after StopSession returned, and a
 		// host drain that stalled can leave a dead session's frames
 		// queued behind a replacement start; persisting them would
-		// pollute the timeline (Bug B5) or hand the replacement the dead
+		// pollute the timeline or hand the replacement the dead
 		// process's state. Only the host's session-start path
 		// (MarkThreadActive) re-admits a thread, and only for the session
 		// it names, so no frame can re-admit itself.
@@ -561,12 +503,11 @@ func (r *Router) HandleSessionFrame(evt provider.ProviderEvent) (current bool, e
 // HandleSynthetic routes a host-synthesized event exactly like Handle
 // but bypasses the stopped-thread gate. Host events are not stale wire
 // frames from a torn-down subprocess (the gate's target), and several
-// fire precisely while the thread is stopped — the send-failure settle
+// fire precisely while the thread is stopped: the send-failure settle
 // in app_send.go and reconnect-failure errors via emitErrorToThread.
 // Wire events from provider read loops must keep going through Handle.
 func (r *Router) HandleSynthetic(evt provider.ProviderEvent) error {
-	r.inflight.Add(1)
-	defer r.inflight.Done()
+	defer mustEnter(&r.inflight)()
 	defer r.fireEventHook(evt)
 	return r.dispatchReportingRefusals(evt)
 }
@@ -586,7 +527,7 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 	// proves the provider went through with the next API call flips an
 	// open retry row from running to completed. The list excludes
 	// EventAPIRetry (would close the row it just opened) and
-	// EventError (the error closes the turn — the retry row's running
+	// EventError (the error closes the turn: the retry row's running
 	// state is correct context for the failure that followed). See
 	// api_retry.go:maybeMarkAPIRetryCompleted.
 	if isAPIRetryForwardProgress(evt.Kind) {
@@ -728,7 +669,7 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 }
 
 // fireEventHook runs the installed test-only observer. Deferred from
-// Handle so the hook fires after the routing switch — callers can rely
+// Handle so the hook fires after the routing switch: callers can rely
 // on persistence and emissions having completed before the hook runs.
 func (r *Router) fireEventHook(evt provider.ProviderEvent) {
 	if hook := r.eventHook.Load(); hook != nil {
@@ -739,20 +680,20 @@ func (r *Router) fireEventHook(evt provider.ProviderEvent) {
 // settleBreadth decides how broadly settleStreamingBeforeTimelineBoundary
 // settles in-flight streaming when the boundary event is UNSCOPED (scope "").
 // A scoped boundary (parent_tool_use_id set) always settles just that scope;
-// this choice only changes the unscoped case. Callers must pick deliberately —
+// this choice only changes the unscoped case. Callers must pick deliberately:
 // the two semantics are genuinely different, not interchangeable.
 type settleBreadth int
 
 const (
 	// settleBoundaryScopeOnly settles only the boundary's own scope. An
 	// unscoped main-loop tool start runs in PARALLEL with a backgrounded
-	// subagent's stream — settling the whole turn would chop the subagent's
+	// subagent's stream: settling the whole turn would chop the subagent's
 	// live text mid-stream and fragment its message into separate rows. Tool
 	// starts use this (TestSubagentTextSurvivesMainLoopToolStart).
 	settleBoundaryScopeOnly settleBreadth = iota
 	// settleAllScopesIfUnscoped settles every scope's streaming at the turn
 	// when the boundary is UNSCOPED (a scoped boundary still settles just its
-	// own scope — breadth only changes the unscoped case). An unscoped error is
+	// own scope: breadth only changes the unscoped case). An unscoped error is
 	// a turn-wide row that DELIBERATELY splits scoped subagent text around it
 	// (TestUnscopedErrorSplitsScopedAssistantTextAroundVisibleErrorRow). The
 	// error uses this breadth because it applies to the entire turn.
@@ -763,7 +704,7 @@ const (
 // text/thinking at a provider boundary, such as a Claude tool start or error.
 // A scoped boundary settles just its own scope; an unscoped boundary settles
 // per breadth (see settleBreadth). settleStreamingScope resolves the scope's
-// turn — turnIndexForScope falls through to the current turn for scope "".
+// turn: turnIndexForScope falls through to the current turn for scope "".
 // Settling every scope unconditionally is reserved for handleTurnComplete,
 // where the turn is actually ending.
 func (r *Router) settleStreamingBeforeTimelineBoundary(evt provider.ProviderEvent, boundary string, breadth settleBreadth) {
@@ -820,7 +761,7 @@ func (r *Router) handleToolStart(evt provider.ProviderEvent) error {
 	}
 	// Lifecycle row first so the file-change / command-mutation helpers
 	// below find an existing item to attach their rich payload onto via
-	// UpsertItem — otherwise they'd race to AppendItem with the same
+	// UpsertItem, otherwise they'd race to AppendItem with the same
 	// evt.ItemID and trip the UNIQUE id constraint. The launch row is
 	// carried to them rather than read again.
 	launch, err := r.persistToolCallLaunch(evt)
@@ -849,8 +790,8 @@ func (r *Router) handleToolComplete(evt provider.ProviderEvent) error {
 	// command_output meta from the cumulative payload, and a buffered
 	// tail flushing after that rebuild would clobber the converged meta
 	// with delta-derived jitter (and the rebuild would miss the tail).
-	// Normally a no-op — Codex ships the aggregated-output Replace right
-	// before completion, which discards the buffer — this covers
+	// Normally a no-op (Codex ships the aggregated-output Replace right
+	// before completion, which discards the buffer) this covers
 	// completions whose aggregatedOutput is absent.
 	if itemID != "" {
 		if err := r.flushAndDropStreamingItem(evt.ThreadID, itemID); err != nil {
@@ -907,25 +848,25 @@ func (r *Router) handleToolComplete(evt provider.ProviderEvent) error {
 	return r.emitInline(evt)
 }
 
-// handleInit reacts to a wire `system/init` envelope (Claude only — Codex
+// handleInit reacts to a wire `system/init` envelope (Claude only: Codex
 // has no equivalent). The init announces the CLI acting on new input: a
 // CLI turn's start, or, after the model's message ended while the CLI
 // withholds its `result` behind a running local_agent, a new invocation in
 // the same CLI turn. Each is a logical turn of its own
 // (docs/architecture/turn-lifecycle.md §Turns the provider starts):
 //
-//  1. **AO send** — a pending send that has not opened a turn yet is the
+//  1. **AO send**: a pending send that has not opened a turn yet is the
 //     message this turn was started for. handleTurnStart opens it at the
 //     send's dispatcher-stamped index and claims the entry (OpenedTurn)
 //     without consuming it; its confirmation pops it. A self-wake that
 //     races a send already on stdin takes the send's turn (§Stdin race).
 //
-//  2. **Provider-started turn** — no AO message started it: the CLI woke
+//  2. **Provider-started turn**: no AO message started it; the CLI woke
 //     itself (a background-task notification, a scheduled wakeup) or a
 //     peer session's message started it. openProviderStartedTurn opens a
 //     new logical turn.
 //
-//  3. **No turn** — an init while a round is open (a repeated init), an
+//  3. **No turn**: an init while a round is open (a repeated init), an
 //     AO internal command (`/effort`, `/fast`, `/rename`), or an idle
 //     session attaching. Nothing opens.
 func (r *Router) handleInit(evt provider.ProviderEvent) error {
@@ -939,7 +880,7 @@ func (r *Router) handleInit(evt provider.ProviderEvent) error {
 				} else if changed {
 					// This write is the only place a thread gains its resume
 					// cursor during a session, and the sidebar's fork
-					// affordance gates on it — without a push, a thread
+					// affordance gates on it: without a push, a thread
 					// created mid-run never shows Fork until the next full
 					// thread-list load.
 					r.emitThreadPatch(evt.ThreadID, ThreadUpdateEvent{SessionRef: &info.SessionID})
@@ -952,7 +893,7 @@ func (r *Router) handleInit(evt provider.ProviderEvent) error {
 			// Same shape for the command list: init restates the whole set
 			// at every session / resume boundary, and it is the only
 			// discovery surface carrying MCP prompt commands. Emitted only
-			// when the envelope carried one — see provider_commands.go.
+			// when the envelope carried one: see provider_commands.go.
 			r.emitSessionSlashCommands(evt.ThreadID, info.SlashCommands)
 		}
 	}
@@ -1085,7 +1026,7 @@ func (r *Router) handleThreadRename(evt provider.ProviderEvent) error {
 // Per-turn token/cost accounting lives on turn-complete metadata; summing those
 // totals here would over-count multi-call turns and subagent work.
 //
-// Subagent-emitted token usage (ParentToolUseID set) is dropped — subagent
+// Subagent-emitted token usage (ParentToolUseID set) is dropped: subagent
 // context tracking is private to the subagent; surfacing it on the parent
 // meter would conflate two unrelated context windows. Mirrors the Claude
 // pattern in `internal/provider/claude/parse_assistant.go:appendContextUsageEvent`.
@@ -1150,7 +1091,7 @@ func (r *Router) handleError(evt provider.ProviderEvent) error {
 	//   3. drain the turn's queued rows as errored (drainTurnQueue; a
 	//      background task's outcome row keeps the outcome it reported)
 	//   4. synthesize EventTurnComplete with TruncatedTurnCompleteMeta if no wire
-	//      TurnComplete is expected (subprocess exit case) — not needed
+	//      TurnComplete is expected (subprocess exit case), not needed
 	//      for a fatal EventError on an otherwise-alive session.
 	//
 	// The order matters for the frontend: by the time the error row
@@ -1200,8 +1141,8 @@ func failedProviderItemID(meta json.RawMessage) string {
 // persistProviderErrorItem builds and persists a system error item
 // through the shared per-turn error-id counter and the same
 // already-persisted dedup handleError applies, so error rows from any
-// source — wire EventError, orphan error results in handleTurnComplete
-// — slot together without id collisions or duplicate rows.
+// source (wire EventError, orphan error results in handleTurnComplete)
+// slot together without id collisions or duplicate rows.
 //
 // `assistant.error` from Claude carries the SDK enum on `meta.error`
 // (rate_limit, authentication_failed, ...). Those persist as
@@ -1280,7 +1221,7 @@ func (r *Router) finishFatalProviderError(threadID string, now int64, summary st
 	// Synthesize a truncated TurnComplete only when no wire
 	// TurnComplete is expected downstream. `meta.expect_turn_complete`
 	// opts in to "the subprocess is still alive, a real wire
-	// TurnComplete will still arrive" — the common case for a fatal
+	// TurnComplete will still arrive": the common case for a fatal
 	// EventError that represents a mid-turn refusal. Absent that
 	// opt-in we assume the subprocess exited (stdout EOF, crash)
 	// and emit the synthetic TurnComplete so the frontend working
@@ -1357,7 +1298,7 @@ func (r *Router) hasMatchingErrorItem(threadID string, turnIndex int, kind strin
 // fatalExpectsWireTurnComplete reports whether a fatal error carries
 // the opt-in `expect_turn_complete: true` flag, signalling that the
 // provider process is still alive and a real TurnComplete will follow.
-// When absent (the common case — subprocess exit, stream EOF), the
+// When absent (the common case: subprocess exit, stream EOF), the
 // router synthesizes a TurnComplete with TruncatedTurnCompleteMeta so the frontend
 // working indicator flips off without needing the wire event.
 func fatalExpectsWireTurnComplete(meta json.RawMessage) bool {
@@ -1376,7 +1317,7 @@ func fatalExpectsWireTurnComplete(meta json.RawMessage) bool {
 // EventTurnComplete with TruncatedTurnCompleteMeta onto the routing pipeline so the
 // frontend observes the turn's termination even when no wire
 // TurnComplete arrives (subprocess exit, stream EOF). The synthetic
-// event reuses the turn-complete handler's idempotent plumbing — it
+// event reuses the turn-complete handler's idempotent plumbing: it
 // closes the span, clears the open turn, and emits any final
 // thread-updated the UI needs to settle state. The handler reads the
 // turn it should close from the router's openTurns map, so callers do
@@ -1384,7 +1325,7 @@ func fatalExpectsWireTurnComplete(meta json.RawMessage) bool {
 //
 // Dispatched through the handler directly (not through Handle) to
 // avoid re-entering routing-layer guards such as the stopped-thread
-// marker check — the fatal path has already committed to closing the
+// marker check: the fatal path has already committed to closing the
 // turn. The test-only event hook is fired manually so synthesis
 // observers still see the event.
 func (r *Router) synthesizeTruncatedTurnComplete(threadID string, now int64) error {
@@ -1415,7 +1356,7 @@ func (r *Router) emitInline(evt provider.ProviderEvent) error {
 // state and, when every child for a spawn_agent launch is terminal,
 // synthesize the transcript `tool_completion` sibling (via
 // maybeDeferOrPersist, same stream-safety as the unifiedExec path). The
-// raw notification is not forwarded to the frontend — the sibling row
+// raw notification is not forwarded to the frontend: the sibling row
 // upsert is the only UI-visible consequence.
 //
 // See docs/architecture/turn-lifecycle.md.
@@ -1449,13 +1390,13 @@ func (r *Router) handleSubagentStatus(evt provider.ProviderEvent) error {
 // alone (listing also depends on whether the thread has items or draft
 // content, which only the backend knows; store.sidebarListedClause):
 //
-//   - "full"     the row's current state — converge a row the client already
+//   - "full"     the row's current state: converge a row the client already
 //     has. Says nothing about membership, so a client that does
 //     not have the row ignores it. A row whose placement is owned
 //     has no sidebar row, so a client drops it from its sidebar
 //     and keeps any pane that shows it.
 //   - "patch"    changed fields only, keyed by ID.
-//   - "listed"   the row belongs in the active sidebar now — insert it if
+//   - "listed"   the row belongs in the active sidebar now: insert it if
 //     absent (creation of a listed row, fork, terminal start, unarchive,
 //     the first item, draft content or worktree of a never-sent thread,
 //     and a placement or group move that gives an owned thread a row).
@@ -1474,7 +1415,7 @@ type ThreadUpdateEvent struct {
 	Model      *string       `json:"model,omitempty"`
 	SessionRef *string       `json:"sessionRef,omitempty"`
 	// UpdatedAt carries a sidebar-activity bump, and ONLY the one an
-	// activity-counting user_text persist produced — never a turn
+	// activity-counting user_text persist produced, never a turn
 	// completion or an approval request, which reach the client on their
 	// own channels. It is the one patch field a receiver applies without a
 	// cached row: the bump lands in the per-thread live-activity box, not
@@ -1511,7 +1452,7 @@ func (r *Router) emitThreadPatch(threadID string, patch ThreadUpdateEvent) {
 // It exists because `threadColumns` computes derived sidebar state
 // (hasActionableProposedPlan, hasIncompleteTurn, hasFailedTurn) that a turn can change
 // from inside triage, and `provider:item_event` is narrowed to the threads
-// a connection is watching — so a client with no pane on this thread would
+// a connection is watching, so a client with no pane on this thread would
 // otherwise never learn the plan is sitting there.
 //
 // The projection's subqueries make this heavier than emitThreadPatch's
@@ -1534,7 +1475,7 @@ type ThreadErrorNoticeEvent struct {
 
 // emitErrorNotice fires the wildcard companion to an emitted `error`
 // upsert, so the sidebar's Failed pill reaches threads this client is not
-// watching. Called from the ONE persist funnel that carries error rows —
+// watching. Called from the ONE persist funnel that carries error rows:
 // every no-turn_completed error class (non-fatal wire errors, orphan error
 // results, ambiguous-turn-start timeout, flush-dispatch failure, steer
 // failure) reaches the store through PersistItem.
@@ -1559,7 +1500,7 @@ func (r *Router) emitErrorNotice(item store.Item) {
 // bumpThreadActivity is the single chokepoint for advancing
 // threads.updated_at at the three sidebar-bump boundaries (user_text
 // persist, turn settle, approval / user-input request). Logs and
-// continues on error — the underlying turn/approval/persist write
+// continues on error: the underlying turn/approval/persist write
 // already succeeded; sidebar ordering is best-effort. The nil-store
 // short-circuit supports tests that construct a Router with no store
 // (e.g. interactive_requests_test.go).
@@ -1580,7 +1521,7 @@ func (r *Router) bumpThreadActivity(threadID string, at int64, reason string) {
 // the bump plus the `thread:updated` patch that tells the sidebar about it.
 //
 // The patch is tied to the BUMP rather than added inside bumpThreadActivity
-// because the other two bump boundaries already announce themselves —
+// because the other two bump boundaries already announce themselves:
 // `provider:turn_completed` and the approval / user-input request channels
 // are wildcard, and their handlers do the same sidebar reordering. Only the
 // user_text bump had no carrier of its own: it rode `countsAsActivity` on
@@ -1588,9 +1529,9 @@ func (r *Router) bumpThreadActivity(threadID string, at int64, reason string) {
 // longer receives.
 //
 // Failures do not suppress the patch. `MarkThreadActivity` is best-effort
-// (log and continue), and the item upsert it used to ride was emitted
-// regardless too, so suppressing here would make the sidebar quieter than
-// it is today on exactly the write that already went wrong.
+// (log and continue), and the item upsert is emitted regardless, so
+// suppressing here would leave the sidebar quiet on exactly the write that
+// went wrong.
 func (r *Router) bumpThreadActivityForUserText(threadID string, at int64) {
 	if threadID == "" {
 		return
@@ -1633,9 +1574,9 @@ func (r *Router) persistItemQuiet(item store.Item, payload *store.Payload) error
 
 // persistItemQuietReturning persists without emitting and returns the stored
 // row, which carries store-assigned fields (notably item_index from
-// nextItemIndexTx). Callers that need to emit a tailored upsert — e.g. a
+// nextItemIndexTx). Callers that need to emit a tailored upsert, e.g. a
 // streaming row whose first chunk ships as a delta rather than being baked
-// into the creation summary — must emit THIS, not the hand-built pre-persist
+// into the creation summary: must emit THIS, not the hand-built pre-persist
 // struct, or the emitted row would carry item_index 0 and mis-sort.
 func (r *Router) persistItemQuietReturning(item store.Item, payload *store.Payload) (store.Item, error) {
 	return r.persistItemWithEmit(item, payload, nil, false)
@@ -1655,7 +1596,7 @@ func (r *Router) persistItemWithEmit(item store.Item, payload *store.Payload, in
 
 	// parent_id invariant (spec invariant 7): items.parent_id must point
 	// to an existing tool_call row. Drop invalid / cyclic refs here rather
-	// than rejecting the whole persistence — a dangling parent would only
+	// than rejecting the whole persistence: a dangling parent would only
 	// hide the row from the UI, not corrupt the thread.
 	if item.ParentID != "" {
 		if dropped, reason := r.shouldDropParentID(item.ThreadID, item.ID, item.ParentID); dropped {
@@ -1746,15 +1687,12 @@ func (r *Router) afterItemPersisted(persisted store.Item, payload, inputPayload 
 		r.emitItemUpsert(persisted)
 		r.emitErrorNotice(persisted)
 	}
-	r.metrics.ItemsPersisted.Add(context.Background(), 1,
-		metric.WithAttributes(attribute.String("kind", persisted.Kind)))
+	r.telemetry.Load().itemPersisted(persisted.Kind)
 	if payload != nil {
-		r.metrics.PayloadsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", payload.Kind)))
+		r.telemetry.Load().payloadPersisted(payload.Kind)
 	}
 	if inputPayload != nil {
-		r.metrics.PayloadsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", inputPayload.Kind)))
+		r.telemetry.Load().payloadPersisted(inputPayload.Kind)
 	}
 }
 
@@ -1794,8 +1732,7 @@ func (r *Router) persistItemWithPayloadAppend(item store.Item, payloadID string,
 	if emit {
 		r.emitItemUpsert(persisted)
 	}
-	r.metrics.ItemsPersisted.Add(context.Background(), 1,
-		metric.WithAttributes(attribute.String("kind", persisted.Kind)))
+	r.telemetry.Load().itemPersisted(persisted.Kind)
 	return nil
 }
 

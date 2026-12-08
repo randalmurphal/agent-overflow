@@ -70,7 +70,7 @@ func TestNormalizeDisplayPath(t *testing.T) {
 	}{
 		{"absolute path inside workspace", "/work/project/src/foo.go", "src/foo.go"},
 		{"already relative", "src/foo.go", "src/foo.go"},
-		// Display paths preserve outside-workspace locations —
+		// Display paths preserve outside-workspace locations:
 		// diffs against /tmp scratch files still render.
 		{"absolute path outside workspace", "/tmp/scratch.txt", "/tmp/scratch.txt"},
 		{"NUL byte", "foo\x00.go", ""},

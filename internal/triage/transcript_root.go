@@ -13,16 +13,16 @@ import (
 // The transcript root (claude-wire.md §E6).
 //
 // Resuming an idle async agent rebinds the CLI's task lifecycle onto the
-// resuming tool's own call — the CARRIER — while the agent's own
+// resuming tool's own call (the CARRIER) while the agent's own
 // conversation tree stays where it started: the CLI persists the launch
 // toolUseId in the agent's metadata and keeps stamping it as
 // `parent_tool_use_id` on every sidechain row of every later round.
 //
 // So a carrier is a LIFECYCLE row, never a transcript root. Everything
-// the agent produces — in round one and in every resumed round — is
+// the agent produces (in round one and in every resumed round) is
 // parented to the ORIGINAL launch. Treating the carrier as a scope
-// reparented 474 already-delivered round-1 rows onto it and duplicated
-// 220 more under it on one live thread (2026-09-03).
+// would reparent the agent's already-delivered round-1 rows onto it and
+// duplicate later rows under it.
 //
 // Three mechanisms enforce that here:
 //
@@ -119,7 +119,7 @@ func (r *Router) transcriptRootOrSelf(threadID string, launch store.Item) (store
 //
 //  1. the carrier's own `transcript_root_id` stamp (the parser knew the
 //     original binding, or an earlier resolution stamped it);
-//  2. the `resumes_tool_use_id` chain, walked to its end — a round-3
+//  2. the `resumes_tool_use_id` chain, walked to its end: a round-3
 //     carrier points at the round-2 carrier, not at the launch;
 //  3. `FindOriginalAgentLaunchByTaskID`, the oldest row carrying the
 //     task_id with the carrier excluded. Exact, and the only path that
@@ -204,7 +204,7 @@ func (r *Router) rememberCarrierRoot(threadID, carrierID, rootID string) {
 
 // carrierRootRewrite answers "is this parent a resume carrier?" for one
 // live event. The empty-parent short-circuit runs before the lock, so a
-// top-level event — every event on a thread with no agents — pays a
+// top-level event (every event on a thread with no agents) pays a
 // string comparison and nothing else.
 func (r *Router) carrierRootRewrite(threadID, parentToolUseID string) string {
 	if parentToolUseID == "" {
@@ -221,8 +221,8 @@ func (r *Router) carrierRootRewrite(threadID, parentToolUseID string) string {
 
 // stampTranscriptRootOnCarrier records the resolved root on the carrier's
 // own meta patch when the parser could not (it never saw the launch). One
-// stamp makes every later reader — this process, a restarted one, and the
-// frontend — answer "is this a carrier" from the row alone. A stamp that
+// stamp makes every later reader (this process, a restarted one, and the
+// frontend) answer "is this a carrier" from the row alone. A stamp that
 // names another row is corrected: rootID was resolved through the stamp,
 // so it differs only when the stamp named a carrier rather than the root
 // (a parser that recorded a same-binding re-announce as a root).

@@ -11,7 +11,103 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
+
+// turnTelemetry is one telemetry configuration of the Router. It is
+// immutable once published; SetTelemetry replaces it whole.
+type turnTelemetry struct {
+	// ctx carries the owner's values to every span and counter. It is
+	// detached from the owner's cancellation: shutdown cancels the owner
+	// before it drains the router, and that drain still records.
+	ctx     context.Context
+	tracer  trace.Tracer
+	metrics TurnMetrics
+}
+
+// SetTelemetry turns on the router's turn spans and counters under the
+// owner's ctx. A nil tracer records counters without exporting spans. A
+// nil instrument in m keeps the one an earlier call set, or records
+// nothing.
+func (r *Router) SetTelemetry(ctx context.Context, tracer trace.Tracer, m TurnMetrics) {
+	if tracer == nil {
+		// Turn outcome counters are recorded where the turn's span ends,
+		// so a turn still needs a span when no tracer is wired.
+		tracer = tracenoop.NewTracerProvider().Tracer("triage/router")
+	}
+	next := &turnTelemetry{ctx: context.WithoutCancel(ctx), tracer: tracer, metrics: m}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if prev := r.telemetry.Load(); prev != nil {
+		next.metrics = mergeTurnMetrics(prev.metrics, m)
+	}
+	r.telemetry.Store(next)
+}
+
+// mergeTurnMetrics returns prev with every non-nil instrument of next.
+func mergeTurnMetrics(prev, next TurnMetrics) TurnMetrics {
+	pick := func(p, n metric.Int64Counter) metric.Int64Counter {
+		if n != nil {
+			return n
+		}
+		return p
+	}
+	return TurnMetrics{
+		TurnsStarted:      pick(prev.TurnsStarted, next.TurnsStarted),
+		TurnsCompleted:    pick(prev.TurnsCompleted, next.TurnsCompleted),
+		TurnsErrored:      pick(prev.TurnsErrored, next.TurnsErrored),
+		ItemsPersisted:    pick(prev.ItemsPersisted, next.ItemsPersisted),
+		PayloadsPersisted: pick(prev.PayloadsPersisted, next.PayloadsPersisted),
+	}
+}
+
+// The event methods below record nothing on a nil *turnTelemetry
+// (telemetry off) or for a nil instrument.
+
+// itemPersisted counts one written row of kind.
+func (t *turnTelemetry) itemPersisted(kind string) {
+	if t != nil {
+		t.add(t.metrics.ItemsPersisted, attribute.String("kind", kind))
+	}
+}
+
+// payloadPersisted counts one written payload of kind.
+func (t *turnTelemetry) payloadPersisted(kind string) {
+	if t != nil {
+		t.add(t.metrics.PayloadsPersisted, attribute.String("kind", kind))
+	}
+}
+
+// turnStarted counts one opened turn span of provider.
+func (t *turnTelemetry) turnStarted(provider string) {
+	if t != nil {
+		t.add(t.metrics.TurnsStarted, attribute.String("provider", provider))
+	}
+}
+
+// turnEnded counts one ended turn span as errored or completed.
+func (t *turnTelemetry) turnEnded(errored bool) {
+	if t == nil {
+		return
+	}
+	if errored {
+		t.add(t.metrics.TurnsErrored)
+	} else {
+		t.add(t.metrics.TurnsCompleted)
+	}
+}
+
+// add adds one to c with attrs; t is not nil.
+func (t *turnTelemetry) add(c metric.Int64Counter, attrs ...attribute.KeyValue) {
+	if c == nil {
+		return
+	}
+	if len(attrs) == 0 {
+		c.Add(t.ctx, 1)
+		return
+	}
+	c.Add(t.ctx, 1, metric.WithAttributes(attrs...))
+}
 
 type turnOutcomeKind uint8
 
@@ -72,7 +168,6 @@ func (o turnOutcome) errored() bool {
 // terminal counter.
 func (r *Router) openTurnSpan(evt provider.ProviderEvent, turnIndex int) {
 	r.mu.Lock()
-	tracer := r.tracer
 	id := r.identity(evt.ThreadID)
 	id.turnSpanGeneration++
 	generation := id.turnSpanGeneration
@@ -83,13 +178,17 @@ func (r *Router) openTurnSpan(evt provider.ProviderEvent, turnIndex int) {
 	if existing != nil {
 		existing.End()
 	}
+	tel := r.telemetry.Load()
+	if tel == nil {
+		return
+	}
 	thread, err := r.store.GetThread(evt.ThreadID)
 	if err != nil {
 		// Provider and model attributes require the thread row. Dropping the
 		// span is preferable to exporting a span with misleading identity.
 		return
 	}
-	_, span := tracer.Start(context.Background(), "turn.lifecycle",
+	_, span := tel.tracer.Start(tel.ctx, "turn.lifecycle",
 		trace.WithAttributes(
 			attribute.String("thread.id", evt.ThreadID),
 			attribute.String("provider", thread.Provider),
@@ -105,8 +204,7 @@ func (r *Router) openTurnSpan(evt provider.ProviderEvent, turnIndex int) {
 	}
 	r.state(evt.ThreadID).turnSpan = span
 	r.mu.Unlock()
-	r.metrics.TurnsStarted.Add(context.Background(), 1,
-		metric.WithAttributes(attribute.String("provider", thread.Provider)))
+	tel.turnStarted(thread.Provider)
 }
 
 // finishTurnSpan atomically claims the thread's active span. Exactly one
@@ -134,9 +232,7 @@ func (r *Router) recordTurnSpanOutcome(span trace.Span, outcome turnOutcome) {
 		err := errors.New(outcome.description)
 		span.RecordError(err)
 		span.SetStatus(codes.Error, outcome.description)
-		r.metrics.TurnsErrored.Add(context.Background(), 1)
-	} else {
-		r.metrics.TurnsCompleted.Add(context.Background(), 1)
 	}
+	r.telemetry.Load().turnEnded(outcome.errored())
 	span.End()
 }

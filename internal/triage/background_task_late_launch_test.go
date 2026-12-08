@@ -1,9 +1,10 @@
 package triage
 
 // Tests for the pre-row background-task correlation hold and the
-// session-end settle (2026-08-31 tray-zombie class). Claude emits
-// `system/task_started` on the main wire the moment ANY agent —
-// including a nested async subagent — backgrounds a shell, but the
+// session-end settle that keep a late launch from becoming a tray zombie.
+// Claude emits
+// `system/task_started` on the main wire the moment ANY agent
+// (including a nested async subagent) backgrounds a shell, but the
 // launch row for a subagent-owned Bash only lands when the subagent
 // transcript projection catches up. Dropping the meta update there
 // permanently stripped the row of its task_id: no Stop button, no
@@ -48,7 +49,7 @@ func TestTaskStartedBeforeLaunchRowStampsTaskID(t *testing.T) {
 		"input":         map[string]any{"description": "child agent"},
 	})
 
-	// task_started for the subagent-owned shell — BEFORE its row exists.
+	// task_started for the subagent-owned shell, BEFORE its row exists.
 	handleToolStart(t, router, "t1", "bg-late", "", map[string]any{
 		"task_id":            "tsk-late",
 		"parent_tool_use_id": "agent-1",
@@ -87,7 +88,7 @@ func TestTaskStartedBeforeLaunchRowStampsTaskID(t *testing.T) {
 	}
 
 	// The hold is consumed: a second create must not re-apply anything
-	// (take semantics — bounded map cannot accrete).
+	// (take semantics; bounded map cannot accrete).
 	if _, ok := router.takePendingToolCorrelation("t1", "bg-late"); ok {
 		t.Error("hold should have been consumed by the create")
 	}
@@ -189,7 +190,7 @@ func TestSettleBackgroundLaunchesForSessionEnd(t *testing.T) {
 		"toolName": "Bash",
 		"input":    map[string]any{"command": "ls"},
 	})
-	// Rowless stash on t1 (a subagent-private shell) — must be pruned.
+	// Rowless stash on t1 (a subagent-private shell): must be pruned.
 	if err := st.UpsertPendingBackgroundTerminal(store.PendingBackgroundTaskTerminal{
 		ThreadID: "t1", TaskID: "tsk-rowless", Status: "completed",
 		Source: "task_updated", CreatedAt: time.Now().UnixMilli(),
@@ -197,7 +198,7 @@ func TestSettleBackgroundLaunchesForSessionEnd(t *testing.T) {
 		t.Fatalf("seed rowless stash: %v", err)
 	}
 
-	// t2: still-running launch on another thread — must be untouched.
+	// t2: still-running launch on another thread; must be untouched.
 	handleToolStart(t, router, "t2", "bg-other", "Bash", map[string]any{
 		"toolName":      "Bash",
 		"is_background": true,
@@ -208,7 +209,7 @@ func TestSettleBackgroundLaunchesForSessionEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	// agent-1, bg-nested, bg-top — the foreground row is exempt.
+	// agent-1, bg-nested, bg-top: the foreground row is exempt.
 	if settled != 3 {
 		t.Fatalf("settled = %d, want 3 (agent + nested + top-level)", settled)
 	}

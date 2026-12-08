@@ -9,8 +9,8 @@ import (
 )
 
 // A message another Claude session sent to this one reaches the same
-// top-level, no-pending-send branch as provider-injected context — no
-// pending entry CAN match, because the CLI mints the uuid — but it is not
+// top-level, no-pending-send branch as provider-injected context (no
+// pending entry CAN match, because the CLI mints the uuid) but it is not
 // the same thing and must not persist as "Injected provider context". The
 // parser proved its provenance (a structured `origin.kind == "peer"` or a
 // balanced wrapper), so it persists as a message with a named author.
@@ -59,7 +59,7 @@ func TestHandleUserText_PeerMessage_PersistsAMessageWithItsAuthor(t *testing.T) 
 		t.Fatalf("decode persisted meta: %v", err)
 	}
 	// The attribution is what keeps a user-role row from being a lie about
-	// WHO — same field and vocabulary as Codex's external-queue rows, so
+	// WHO: same field and vocabulary as Codex's external-queue rows, so
 	// the frontend has one branch for both.
 	if got, _ := meta["origin"].(string); got != crossSessionMessageOrigin {
 		t.Fatalf("meta.origin = %v, want %q", meta["origin"], crossSessionMessageOrigin)
@@ -72,7 +72,7 @@ func TestHandleUserText_PeerMessage_PersistsAMessageWithItsAuthor(t *testing.T) 
 	}
 }
 
-// An older CLI shape carries no name, only a socket address — and a
+// An older CLI shape carries no name, only a socket address, and a
 // delivery whose author cannot be named is still not something the user
 // typed. The absent key must be ABSENT rather than empty, so the renderer
 // can fall back instead of labelling the message as being from nobody.

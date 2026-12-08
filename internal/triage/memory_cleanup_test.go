@@ -18,7 +18,7 @@ func TestUnknownSessionStatusLoggedStaysBounded(t *testing.T) {
 		t.Skipf("cap too large for a test budget: %d", unknownSessionStatusCap)
 	}
 
-	// Flood with unique unknown content strings — each is a new key.
+	// Flood with unique unknown content strings: each is a new key.
 	// This tests the cap behaviour without requiring a full provider
 	// event flow: logUnknownSessionStatusOnce is package-private so
 	// the test can drive it directly.

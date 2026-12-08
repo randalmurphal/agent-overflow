@@ -1,16 +1,12 @@
 package triage
 
 import (
-	"context"
 	"fmt"
 	"time"
 
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/usermessage"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 // PersistAndRegisterPendingQuietFlushSendWithExpectation publishes the quiet
@@ -169,7 +165,7 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 		r.emitItemUpsert(row)
 	}
 	if pending.DeferredItem != nil {
-		r.metrics.ItemsPersisted.Add(context.Background(), 1, metric.WithAttributes(attribute.String("kind", rows[0].Kind)))
+		r.telemetry.Load().itemPersisted(rows[0].Kind)
 	}
 	if plan.Placement && userTextCountsAsThreadActivity(rows[0]) {
 		r.bumpThreadActivityForUserText(threadID, now)

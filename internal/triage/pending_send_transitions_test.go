@@ -12,7 +12,7 @@ import (
 // takes queued FLUSH entries only, splits them by whether their echo
 // already arrived, preserves FIFO order inside each partition, and
 // leaves nothing behind for a replacement session's echo to match. The
-// second call is the "called twice" leg — a drain that ran once must
+// second call is the "called twice" leg: a drain that ran once must
 // find the registry empty of its own entries rather than hand the same
 // message back a second time.
 func TestTakeUnconfirmedFlushSendsLocked_PartitionsAndIsTotal(t *testing.T) {
@@ -74,7 +74,7 @@ func TestTakeUnconfirmedFlushSendsLocked_PartitionsAndIsTotal(t *testing.T) {
 // TestPendingSendEchoStashes_AreCopyScopedAndIdempotent covers the
 // popped-copy transitions: each writes only its own field, the
 // anchor-recorded claim is a one-way flag that a second call leaves
-// alone, and none of it touches the registry — the copy is the echo
+// alone, and none of it touches the registry; the copy is the echo
 // path's alone until reinsertPendingSendHead hands it back.
 func TestPendingSendEchoStashes_AreCopyScopedAndIdempotent(t *testing.T) {
 	r := NewRouter(nil, func(eventchan.Event) {})

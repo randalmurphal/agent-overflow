@@ -52,7 +52,7 @@ func TestActiveTurnSnapshotTracksAndClearsLiveRound(t *testing.T) {
 //  1. Flip every still-streaming NON-BACKGROUND item on that turn to
 //     status=errored with summary suffixed by " — interrupted"
 //     (em-dash + " interrupted"). Backgrounded tool_call launches are
-//     EXEMPT per invariant 24 — they legitimately outlive the turn
+//     EXEMPT per invariant 24: they legitimately outlive the turn
 //     and their status stays running.
 //  2. Drain the interrupt queue. A queued background completion lands
 //     with the outcome its task reported (reportsBackgroundOutcome):
@@ -96,7 +96,7 @@ func TestTurnCompleteTruncatedFlipsRunningAndDrainsQueue(t *testing.T) {
 		t.Fatalf("text delta: %v", err)
 	}
 
-	// 3. EventBackgroundTaskTerminal for the background task — this
+	// 3. EventBackgroundTaskTerminal for the background task: this
 	// fires the sibling-row upsert, which goes onto the interrupt queue
 	// because text is streaming. source=task_output exercises the
 	// observation path that writes the sibling (task_updated alone
@@ -222,7 +222,7 @@ func TestTurnCompleteTruncatedFlipsRunningAndDrainsQueue(t *testing.T) {
 // wiring: a single EventTurnStart must (a) insert a turns row with
 // completed_at=NULL, (b) emit provider:turn_started with the settle
 // payload shape the frontend consumes, and (c) be idempotent under
-// re-sent EventTurnStart (Claude re-init after an interrupt) — the
+// re-sent EventTurnStart (Claude re-init after an interrupt); the
 // second insert must not fail on the UNIQUE(thread_id, turn_index)
 // constraint and must not reset started_at.
 func TestHandleEventTurnStart_InsertsTurnRow(t *testing.T) {
@@ -259,7 +259,7 @@ func TestHandleEventTurnStart_InsertsTurnRow(t *testing.T) {
 	}
 
 	// Emission shape. The frontend payload's TurnID is a per-round
-	// uuid (allocated where handleTurnStart opens the round) —
+	// uuid (allocated where handleTurnStart opens the round):
 	// distinct from the persisted logical-turn id (`expectedTurnID =
 	// "t1:5"`) on purpose. Frontend idempotency keys on TurnID and
 	// each round (a continuation after a soft close, a retry) needs its
@@ -363,7 +363,7 @@ func TestHandleEventTurnComplete_UpdatesTurnRow(t *testing.T) {
 	}
 
 	// Emission shape. The completed payload's TurnID is the per-round
-	// uuid that turn_started allocated — same round, same id —
+	// uuid that turn_started allocated (same round, same id)
 	// distinct from the persisted logical id ("t1:3"). See
 	// docs/architecture/turn-lifecycle.md §Rounds and turns.
 	started := filterEmissions(emissions.snapshot(), "provider:turn_started")
@@ -512,7 +512,7 @@ func TestHandleEventTurnComplete_ForceClosesOrphans(t *testing.T) {
 	}
 
 	// Two inline (non-background) tool_calls open in this turn. Neither
-	// gets a matching EventToolComplete — simulating a dropped result.
+	// gets a matching EventToolComplete: simulating a dropped result.
 	for _, id := range []string{"inline-1", "inline-2"} {
 		startMeta, _ := json.Marshal(map[string]any{
 			"toolName": "Bash",
@@ -552,7 +552,7 @@ func TestHandleEventTurnComplete_ForceClosesOrphans(t *testing.T) {
 // TestHandleEventTurnComplete_ExemptsBackgroundedLaunches pins
 // invariant 24: backgrounded launches (is_background=true) must NOT
 // be force-closed at turn-complete. The background work legitimately
-// outlives its launching turn — the sibling tool_completion row
+// outlives its launching turn: the sibling tool_completion row
 // arrives later via EventBackgroundTaskTerminal.
 func TestHandleEventTurnComplete_ExemptsBackgroundedLaunches(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -578,7 +578,7 @@ func TestHandleEventTurnComplete_ExemptsBackgroundedLaunches(t *testing.T) {
 		t.Fatalf("bg start: %v", err)
 	}
 
-	// One inline launch in parallel — exercises the force-close path
+	// One inline launch in parallel: exercises the force-close path
 	// alongside the exemption so we're sure the iteration isn't
 	// globally short-circuited by the first bg row.
 	inlineMeta, _ := json.Marshal(map[string]any{
@@ -601,7 +601,7 @@ func TestHandleEventTurnComplete_ExemptsBackgroundedLaunches(t *testing.T) {
 		t.Fatalf("turn complete: %v", err)
 	}
 
-	// Background launch stays running — it must NOT be force-closed.
+	// Background launch stays running: it must NOT be force-closed.
 	bg, ok, err := st.GetThreadItem("t1", "bg-exempt")
 	if err != nil || !ok {
 		t.Fatalf("missing bg-exempt: found=%v err=%v", ok, err)
@@ -626,7 +626,7 @@ func TestHandleEventTurnComplete_ExemptsBackgroundedLaunches(t *testing.T) {
 // TestHandleEventTurnComplete_InterruptedMapsCanonicalStopReason pins
 // the Meta.aborted → stop_reason "interrupted" normalization. A turn
 // the provider aborts must surface as interrupted in the turns row
-// and on the frontend payload — regardless of whatever the provider's
+// and on the frontend payload: regardless of whatever the provider's
 // stop_reason happened to be (Claude's "error_during_execution"
 // subtype or Codex's normalized interrupted stop reason.
 func TestHandleEventTurnComplete_InterruptedMapsCanonicalStopReason(t *testing.T) {
@@ -676,7 +676,7 @@ func TestHandleEventTurnComplete_InterruptedMapsCanonicalStopReason(t *testing.T
 // TestMarkInterrupt_ExemptsBackgroundedLaunches pins invariant 24
 // on the user-interrupt (Esc) path. A user hitting stop mid-turn flips
 // every running/streaming NON-BACKGROUND item with a " — stopped"
-// suffix, but backgrounded tool_call launches must stay running — the
+// suffix, but backgrounded tool_call launches must stay running: the
 // background task legitimately outlives the turn, and the sibling
 // tool_completion row (written later via EventBackgroundTaskTerminal)
 // is what carries the stopped marker if the task itself gets
@@ -728,7 +728,7 @@ func TestMarkInterrupt_ExemptsBackgroundedLaunches(t *testing.T) {
 		t.Fatal("MarkInterrupt returned empty error id")
 	}
 
-	// Backgrounded launch stays running — it must NOT be flipped.
+	// Backgrounded launch stays running: it must NOT be flipped.
 	bg, ok, err := st.GetThreadItem("t1", "bg-stopped-exempt")
 	if err != nil || !ok {
 		t.Fatalf("missing bg-stopped-exempt: found=%v err=%v", ok, err)
@@ -773,7 +773,7 @@ func TestMarkInterrupt_ExemptsBackgroundedLaunches(t *testing.T) {
 //   - A follow-up EventTurnComplete with the SAME evt.TurnID updates
 //     that row rather than creating or touching a sibling.
 //   - The frontend payload (TurnStartedEvent / TurnCompletedEvent)
-//     carries a per-round uuid as TurnID — frontend idempotency keys
+//     carries a per-round uuid as TurnID: frontend idempotency keys
 //     on TurnID, so each round (a Claude continuation after a soft
 //     close, a retried turn/started in Codex, etc.) gets a fresh
 //     frontend-visible identifier even when the persisted row keeps
@@ -792,7 +792,7 @@ func TestHandleEventTurnStartScopesCodexTurnIDAndPreservesWireID(t *testing.T) {
 	const wireTurnID = "turn-codex-1"
 	startedAt := time.UnixMilli(1_700_000_000_000)
 
-	// Turn start with evt.TurnID populated — Codex's turn/started path.
+	// Turn start with evt.TurnID populated: Codex's turn/started path.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  "t1",
@@ -837,7 +837,7 @@ func TestHandleEventTurnStartScopesCodexTurnIDAndPreservesWireID(t *testing.T) {
 
 	// provider:turn_started payload carries a per-round uuid. The wire
 	// id ("turn-codex-1") survives in provider_turn_id (asserted
-	// above) but does NOT appear on the frontend payload — the
+	// above) but does NOT appear on the frontend payload: the
 	// frontend uses its own per-round identity for indicator /
 	// composer / Stop-button gating, decoupled from whatever the
 	// provider names the logical turn.
@@ -892,20 +892,20 @@ func TestHandleEventTurnStartScopesCodexTurnIDAndPreservesWireID(t *testing.T) {
 	if settled.AssistantMessageID != "msg_complete_1" {
 		t.Errorf("assistant_message_id = %q, want msg_complete_1", settled.AssistantMessageID)
 	}
-	// Started_at must survive the update unchanged — the complete
+	// Started_at must survive the update unchanged: the complete
 	// path must not rewrite the wall clock.
 	if settled.StartedAt != startedAt.UnixMilli() {
 		t.Errorf("started_at mutated on complete: %d, want %d", settled.StartedAt, startedAt.UnixMilli())
 	}
 
-	// The synthetic id still must not appear — the complete event must
+	// The synthetic id still must not appear: the complete event must
 	// not spawn a second row via the fallback path.
 	if _, synthFound, _ := st.GetTurn("t1:0"); synthFound {
 		t.Error("EventTurnComplete with wire id spuriously created a synthetic sibling row (id t1:0)")
 	}
 
 	// provider:turn_completed payload carries the SAME per-round uuid
-	// that turn_started emitted — the round opened by handleTurnStart
+	// that turn_started emitted: the round opened by handleTurnStart
 	// closes here. A different value would mean the round bookkeeping
 	// (currentRoundByThread / takeOpenRound) is mis-routing rounds.
 	completed := filterEmissions(emissions.snapshot(), "provider:turn_completed")
@@ -929,7 +929,7 @@ func TestHandleEventTurnStartScopesCodexTurnIDAndPreservesWireID(t *testing.T) {
 
 // --- Orphan error-result surfacing (pre-init / no-round failures) ---
 //
-// The incident shape these pin: a Claude session restarted onto an
+// The shape these pin: a Claude session restarted onto an
 // unusable --resume-session-at cursor emits a single
 // result{error_during_execution} BEFORE system/init and nothing else.
 // No round opened, no turns row exists, yet the failure must reach the
@@ -981,7 +981,7 @@ func TestTurnCompleteErrorNoRoundPersistsErrorItem(t *testing.T) {
 		t.Fatalf("no provider:item_event emitted for the orphan error item")
 	}
 
-	// The pending head is not consumed — CleanupThread or the wire user
+	// The pending head is not consumed: CleanupThread or the wire user
 	// echo owns the pop.
 	if !router.HasPendingSendForThread("t1") {
 		t.Fatalf("pending send was consumed by the orphan error branch")
@@ -1028,7 +1028,7 @@ func TestTurnCompleteErrorNoRoundFallsBackToLastTurnIndex(t *testing.T) {
 }
 
 // TestTurnCompleteErrorNoRoundSkipsQueueFlush: a session that just
-// reported a hard failure cannot serve queued sends — the boundary
+// reported a hard failure cannot serve queued sends; the boundary
 // flush must not dispatch into it.
 func TestTurnCompleteErrorNoRoundSkipsQueueFlush(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -1062,7 +1062,7 @@ func TestTurnCompleteErrorNoRoundSkipsQueueFlush(t *testing.T) {
 // discriminator between the orphan branch and the legitimate late-fold
 // path: a trailing result{is_error} arriving AFTER a soft close
 // settled the turn must fold its error onto the turns row via
-// persistLateTurnPayload — not mint an orphan error item.
+// persistLateTurnPayload, not mint an orphan error item.
 func TestLateErrorResultOnSettledTurnFoldsWithoutErrorItem(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -1118,7 +1118,7 @@ func TestLateErrorResultOnSettledTurnFoldsWithoutErrorItem(t *testing.T) {
 // replaces the live session without CleanupThread, so
 // without MarkThreadActive clearing settledTurns, a replacement session
 // dying pre-init would have its orphan error result misrouted into
-// persistLateTurnPayload by the PRIOR session's settlement marker —
+// persistLateTurnPayload by the PRIOR session's settlement marker;
 // folding the error onto a finished turn's row instead of persisting
 // the error item the user needs to see.
 func TestMarkThreadActiveResetsSettlementLedger(t *testing.T) {
@@ -1176,7 +1176,7 @@ func TestMarkThreadActiveResetsSettlementLedger(t *testing.T) {
 		t.Fatalf("error item turn = %d, want pending-send attribution 3", errorItem.TurnIndex)
 	}
 
-	// The settled prior turn must be untouched — no late-fold mutation.
+	// The settled prior turn must be untouched: no late-fold mutation.
 	turn, found, err := st.GetTurnByThreadIndex("t1", 2)
 	if err != nil || !found {
 		t.Fatalf("turns row lookup: found=%v err=%v", found, err)
@@ -1187,8 +1187,8 @@ func TestMarkThreadActiveResetsSettlementLedger(t *testing.T) {
 }
 
 // TestTurnCompleteErrorWithOpenRoundUnchanged: when a round IS open,
-// the error result takes exactly the pre-existing path — round emit
-// with the error payload, turns-row settle — and the orphan branch
+// the error result takes exactly the pre-existing path (round emit
+// with the error payload, turns-row settle) and the orphan branch
 // stays out of the way (no extra error item).
 func TestTurnCompleteErrorWithOpenRoundUnchanged(t *testing.T) {
 	router, st, emissions := newTestRouter(t)

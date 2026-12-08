@@ -218,7 +218,7 @@ func TestSessionStatusErrorIsIdempotent(t *testing.T) {
 
 // TestCleanupThreadSynthesizesTruncatedTurnComplete pins the safety
 // net for "session ended cleanly mid-turn without a wire
-// turn-complete" — CleanupThread spots the still-open turn and
+// turn-complete": CleanupThread spots the still-open turn and
 // synthesizes the truncated turn-complete before tearing down state
 // so the frontend's working indicator never gets stranded.
 //

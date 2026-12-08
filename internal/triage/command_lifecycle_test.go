@@ -59,7 +59,7 @@ func countCommandLifecycleEmissions(emissions *emissionLog) int {
 // the stdin write the acks answer.
 //
 // The registrar is picked from the id grammar so the entry's sendShape
-// matches what the App layer would have stamped — the ack tests exercise
+// matches what the App layer would have stamped: the ack tests exercise
 // both a direct send and a queued flush row, and registering a
 // `:flush:` id through the direct surface is exactly the mismatch
 // send_shape.go panics on.
@@ -145,7 +145,7 @@ func TestCommandLifecycle_StartedAfterRoundClosedIsNewTurn(t *testing.T) {
 	}
 }
 
-// A send with no turn running is a new turn by definition — there is no
+// A send with no turn running is a new turn by definition: there is no
 // round it could have been folded into.
 func TestCommandLifecycle_StartedWithNoRoundAtQueueIsNewTurn(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -242,7 +242,7 @@ func TestCommandLifecycle_TerminalStatesReleaseCorrelation(t *testing.T) {
 
 // The no-ack baseline: a CLI that emits no lifecycle frames must leave
 // every other routing decision untouched. Nothing to assert beyond "no
-// emissions" — which is exactly the point.
+// emissions", which is exactly the point.
 func TestCommandLifecycle_NoAcksEmitNothing(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -271,7 +271,7 @@ func TestCommandLifecycle_CleanupThreadDropsCorrelation(t *testing.T) {
 }
 
 // The cap protects against a CLI that stops sending terminal acks. Past
-// it, new correlations are refused — the lifecycle detail degrades to the
+// it, new correlations are refused: the lifecycle detail degrades to the
 // older-CLI baseline rather than growing router memory forever.
 func TestCommandLifecycle_CorrelationMapIsBounded(t *testing.T) {
 	router, st, _ := newTestRouter(t)

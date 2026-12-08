@@ -11,7 +11,7 @@ import (
 
 // The user echo of a turn another Codex process queued onto this thread
 // (`codex queue --thread`) reaches the same no-pending-send branch as
-// injected context — AO never sent it — but the session stamped its
+// injected context (AO never sent it) but the session stamped its
 // origin from the turn/started attribution, so it is a user row with a
 // named provenance, never "Injected provider context".
 func TestHandleUserText_ExternalQueueEcho_PersistsAUserRowWithOrigin(t *testing.T) {
@@ -81,8 +81,8 @@ func TestHandleUserText_UnknownOrigin_StaysInjectedContext(t *testing.T) {
 
 // Codex stamps `delivery: "async"` on the stop envelope of an agentMessage
 // the model sent mid-turn (send_user_message_async). The persisted row
-// must carry it — the frontend's "Interim" chip reads item meta, not the
-// wire — on both delivery paths: a block that streamed first, and one
+// must carry it (the frontend's "Interim" chip reads item meta, not the
+// wire) on both delivery paths: a block that streamed first, and one
 // that arrived complete with no prior deltas.
 func TestContentBlockStopCarriesDeliveryOntoTheRow(t *testing.T) {
 	t.Run("streamed block", func(t *testing.T) {
@@ -180,8 +180,8 @@ func TestHandleUserText_ForeignQueueEchoAheadOfOurs_LeavesThePendingSendAlone(t 
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	// Codex registers with NO expected provider item id — item ids are
-	// provider-assigned — which is exactly what leaves the entry defenceless
+	// Codex registers with NO expected provider item id (item ids are
+	// provider-assigned) which is exactly what leaves the entry defenceless
 	// against a FIFO pop.
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:m1", ours, now, PendingSendExpectation{ProviderItemID: ""})
 

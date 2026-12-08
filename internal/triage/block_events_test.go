@@ -69,7 +69,7 @@ func TestContentBlockStopSettlesStreamingItem(t *testing.T) {
 		t.Errorf("summary lost on settle: got %q", settled.Summary)
 	}
 
-	// Repeat EventContentBlockStop must be a no-op — once a block is
+	// Repeat EventContentBlockStop must be a no-op: once a block is
 	// settled, a late provider re-send shouldn't re-flip the row.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventContentBlockStop,

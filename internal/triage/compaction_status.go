@@ -10,14 +10,14 @@ import (
 
 // CompactingStateEvent is the payload of `provider:compacting`, the live
 // per-thread flag that the provider is summarizing this thread's context
-// right now — a window that can run for minutes with no other wire
+// right now: a window that can run for minutes with no other wire
 // traffic (2-3 minutes is typical for a full-window compaction).
 //
-// Live session state, never history (root CLAUDE.md principle 2): the
+// Live session state, never history: the
 // timeline's durable record of a compaction is the `compaction` divider
 // row the boundary event persists; this flag only drives the activity
 // label while the work is in flight. Unlike `provider:fast_mode`,
-// absence here is not "unknown" — triage owns the window and closes it
+// absence here is not "unknown": triage owns the window and closes it
 // itself, so the reconnect snapshot (`LiveStateSnapshot`) carries it: a
 // frontend refreshed mid-compaction would otherwise show a stale
 // "Working" label for the rest of a multi-minute silent window.
@@ -39,7 +39,7 @@ type CompactingStateEvent struct {
 //
 // A failed close carries the wire's error string; it is logged rather
 // than surfaced because each caller already has its own user-facing
-// channel — a manual /compact failure comes back as the command's own
+// channel: a manual /compact failure comes back as the command's own
 // result row, and both CLIs retry auto-compaction on the next turn by
 // design.
 func (r *Router) handleCompactionStatus(evt provider.ProviderEvent) error {
@@ -85,12 +85,12 @@ func (r *Router) handleCompactionStatus(evt provider.ProviderEvent) error {
 // clearCompacting closes the thread's compacting window, emitting the
 // inactive frame only when a window was open. Beyond the explicit close
 // frame, two defensive callers keep the flag from sticking: the
-// compact-boundary handler (both providers' success signal — Claude
+// compact-boundary handler (both providers' success signal; Claude
 // also sends the explicit close ~20ms earlier, so that one no-ops) and
 // turn completion (a FAILED Codex compaction abandons its item without
 // completing it, so the turn boundary is its only reliable close).
 // cleanupThread and MarkThreadActive delete the map entry without
-// emitting — the frontend drops its copy on the same session-teardown
+// emitting: the frontend drops its copy on the same session-teardown
 // path that drops fast-mode state.
 func (r *Router) clearCompacting(threadID string) {
 	if threadID == "" {

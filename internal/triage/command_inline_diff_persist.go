@@ -1,4 +1,4 @@
-// Package triage — persistence half of the command inline diff pipeline.
+// Package triage: persistence half of the command inline diff pipeline.
 // This file captures and retains the inline-diff preview derived at
 // command_execution start, then attaches it to the completed tool-call
 // item once the command finishes successfully.

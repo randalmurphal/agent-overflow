@@ -11,13 +11,13 @@ import "agent-overflow/internal/store"
 // meanings: Action names what the receiver must DO with the row, not which RPC
 // ran, because membership of the sidebar list is not derivable from the row
 // alone. The list the client holds is the non-archived projects, so archiving
-// removes a row that still exists — a distinction "the row changed" cannot
+// removes a row that still exists: a distinction "the row changed" cannot
 // carry.
 //
-//   - "full"     the row's current state — converge a row the client already
+//   - "full"     the row's current state: converge a row the client already
 //     has. Says nothing about membership, so a client that does not have the
 //     row ignores it. Rename, reorder, and worktree-setup writes use it.
-//   - "listed"   the row belongs in the sidebar now — insert it if absent
+//   - "listed"   the row belongs in the sidebar now: insert it if absent
 //     (create, unarchive, and the implicit create that happens when a thread
 //     is started in a workspace no project covers yet).
 //   - "unlisted" the row has left the sidebar but still exists (archive).

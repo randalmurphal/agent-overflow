@@ -74,8 +74,8 @@ func (w *revWitness) emit(ev eventchan.Event) {
 	record.storedRev, record.readErr = stored.Rev, err
 	if evt.Item != nil {
 		// The row a faithful upsert carries is the stored row put through
-		// the same wire projection. When it is not — the streaming reveal
-		// blanks the summary on purpose — the event is not a copy of the
+		// the same wire projection. When it is not (the streaming reveal
+		// blanks the summary on purpose) the event is not a copy of the
 		// stored row and must say so with its revision.
 		projected := itemwire.Project(stored, true)
 		record.wireIsStoredRow = reflect.DeepEqual(*evt.Item, projected)
@@ -98,8 +98,8 @@ func (w *revWitness) snapshot() []revEmission {
 // wire either costs a page on every reopen (too old) or proves a window
 // fresh that is not (too new).
 //
-// It drives a whole mocked turn — assistant text, a tool call and its
-// completion, a second text block, turn settle — and checks every item
+// It drives a whole mocked turn (assistant text, a tool call and its
+// completion, a second text block, turn settle) and checks every item
 // event against SQLite AT THE MOMENT IT IS PUSHED. Checking afterwards
 // would prove nothing: the next event rewrites the row, so a stale wire
 // rev would look like a fresh one the store has since moved past.
@@ -110,8 +110,8 @@ func (w *revWitness) snapshot() []revEmission {
 //     row's revision, which is only possible if the emit site sends a row
 //     read back inside its write transaction (the triggers stamp `rev`
 //     after the statement, so an input struct is stale or zero);
-//   - an upsert whose row the emitter altered on purpose — the streaming
-//     reveal blanks the summary so the text can arrive as deltas — must
+//   - an upsert whose row the emitter altered on purpose (the streaming
+//     reveal blanks the summary so the text can arrive as deltas) must
 //     carry store.UnstampedItemRev, because the client's copy is not the
 //     stored row until the deltas and the settle patch land;
 //   - a patch must carry the revision its own write produced, since the

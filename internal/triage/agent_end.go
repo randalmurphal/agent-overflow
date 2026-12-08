@@ -1,14 +1,10 @@
 package triage
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
 	"time"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 
 	"agent-overflow/internal/store"
 )
@@ -102,12 +98,10 @@ func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, 
 		}
 	}
 	for _, row := range rows {
-		r.metrics.ItemsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", row.Kind)))
+		r.telemetry.Load().itemPersisted(row.Kind)
 	}
 	if payload != nil {
-		r.metrics.PayloadsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", payload.Kind)))
+		r.telemetry.Load().payloadPersisted(payload.Kind)
 	}
 	return true, errors.Join(streamErr, queueErr, requestErr, errors.Join(flushErrs...))
 }

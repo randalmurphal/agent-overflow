@@ -10,13 +10,13 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// command_result.go — the persisted row for a slash command the provider CLI
+// command_result.go: the persisted row for a slash command the provider CLI
 // executed itself (Claude's `<synthetic>`-model assistant envelope; see
 // docs/references/claude-wire.md §"Slash commands").
 //
 // It is history, not live state: the user asked for `/usage` and the answer
 // belongs in the transcript. It is NOT model output, which is why it gets its
-// own kind rather than riding `assistant_text` — the renderer must not
+// own kind rather than riding `assistant_text`: the renderer must not
 // attribute it to the parent agent. A forked command can stamp its own agent
 // source so the renderer presents that answer as sourced Markdown without
 // changing the durable role.
@@ -25,7 +25,7 @@ import (
 // command output on 2.1.219), so the row is written completed in one shot. The
 // trailing `result` envelope repeats the same text in `result.result`;
 // parse_result.go reads that field only to build an error message, so no second
-// row can arise from it — TestCommandResultSequenceProducesOneRow pins that.
+// row can arise from it: TestCommandResultSequenceProducesOneRow pins that.
 
 const (
 	itemKindCommandResult = "command_result"
@@ -48,7 +48,7 @@ const (
 //
 // Command is deliberately absent: the CLI reports the command's NAME only
 // afterwards, on the `<command-name>` metadata echo that arrives after this
-// envelope — which handleUserText consumes as the send's echo (stamping the
+// envelope, which handleUserText consumes as the send's echo (stamping the
 // optimistic user row) or drops when unmatched, never showing the XML.
 // Correlating the two would mean holding parser state across envelopes for a
 // cosmetic label; the row is legible without it.
@@ -118,7 +118,7 @@ func CommandResultItemID(turnIndex int, providerItemID string, seq int) string {
 
 // handleCommandResult persists one command_result row.
 //
-// The row is attributed to the thread's current turn — a local command runs
+// The row is attributed to the thread's current turn: a local command runs
 // inside a wire round of its own (`system/init` → synthetic assistant →
 // `result`), so there is always a turn index to hang it on, and the
 // currentTurnIndex fallback to 0 matches every other timeline-notification-
@@ -180,7 +180,7 @@ func (r *Router) handleCommandResult(evt provider.ProviderEvent) error {
 		return r.persistItem(item, nil)
 	}
 	// Oversized output: the summary keeps the preview and the full bytes go to
-	// a payload the frontend fetches on demand — triage's standing rule that
+	// a payload the frontend fetches on demand; triage's standing rule that
 	// meta is cheap and data is heavy.
 	return r.attachPayloadToItem(item, evt, payloadKindCommandResult, preview, true)
 }
@@ -196,8 +196,8 @@ func (r *Router) handleCommandResult(evt provider.ProviderEvent) error {
 // the send path holds. The provider package stamps the flag, correlating its
 // send-time record with the reply through the command's own lifecycle uuid, so
 // nothing here parses output text or holds state across envelopes. An unmarked
-// event — every other command, every REFUSED state echo, every provider that
-// emits no lifecycle bracket, every imported row — persists exactly as before.
+// event (every other command, every REFUSED state echo, every provider that
+// emits no lifecycle bracket, every imported row) persists exactly as before.
 //
 // Suppression is scoped to the ROW. The event still reaches every other
 // consumer, which is what lets the live-config reconciler settle an /effort

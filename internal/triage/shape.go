@@ -1,12 +1,12 @@
-// Package triage — the exported row-shape surface.
+// Package triage: the exported row-shape surface.
 //
 // Everything in this file is a PURE projection: provider wire meta (or
 // an already-persisted row) in, `store.Item` / `store.Payload` field
 // values out. No Router, no store access, no clock, no side effects.
 //
-// It exists as its own file because triage is no longer the only writer
-// of AO's timeline rows. `internal/sessionimport` replays historical
-// provider sessions straight into SQLite — deliberately NOT through
+// It exists as its own file because triage is not the only writer of
+// AO's timeline rows. `internal/sessionimport` replays historical
+// provider sessions straight into SQLite: deliberately NOT through
 // `Router` (see docs/specs and the import plan: the Router has live-only
 // side effects and would persist imported prompts as notifications), so
 // the only way an imported thread can look identical to a live one is
@@ -66,7 +66,7 @@ type ToolStartMeta struct {
 	// ResumesToolUseID, Description and SubagentType carry Claude's
 	// resume-rebind linkage: system/task_started rebinding an idle
 	// async agent's task_id onto a NEW tool_use (e.g. the harness's
-	// SendMessage call) — see claude-wire.md §E6. ResumesToolUseID is
+	// SendMessage call): see claude-wire.md §E6. ResumesToolUseID is
 	// the tool_use_id of the ORIGINAL launch this tool_use is
 	// resuming; Description and SubagentType are the original agent's
 	// identity straight off the rebind task_started envelope. All are
@@ -448,7 +448,7 @@ func AssistantTextPayloadID(itemID string) string {
 // ThinkingPayloadID is the deterministic payload id for a streaming
 // thinking-style row, keyed off the item id so later deltas address the same
 // blob without a Store round-trip. Shared by handleThinking, the
-// persistCompletedThinkingItem fallback, and handleCompactionReasoning — the
+// persistCompletedThinkingItem fallback, and handleCompactionReasoning: the
 // last reuses the thinking streaming machinery under its reserved scope, so its
 // payload follows the same convention.
 func ThinkingPayloadID(itemID string) string {
@@ -475,7 +475,7 @@ func ToolCallInputPayloadID(itemID string) string {
 // row in place.
 //
 // `wait_agent` / `resume_agent` are the two: the launch records that the
-// parent WAITED, and the sibling records what it was told — two facts at two
+// parent WAITED, and the sibling records what it was told; two facts at two
 // times, which one upserted row cannot hold. Every other tool settles in
 // place.
 //

@@ -24,7 +24,7 @@ func historyStamp(t *testing.T, st *store.Store, threadID string) store.HistoryS
 // turn-completion frame: the stamps it carries must cover every item
 // event already on the wire, and must never run ahead of what the store
 // actually holds. Both halves are asserted as a sandwich around the
-// emission — a stamp below the pre-completion read would let a client
+// emission: a stamp below the pre-completion read would let a client
 // mark a replica current while missing rows it was just sent, and a
 // stamp above the post-settle read would do the same for rows nobody has
 // written yet.
@@ -94,7 +94,7 @@ func TestTurnCompletedEventCarriesHistoryStamps(t *testing.T) {
 // direction: the thread row is gone by the time the round closes (the
 // user deleted the thread mid-turn). The frame must still emit, with the
 // zero stamp. Zero is below every real stamp, so a client treats it as
-// "know nothing" and re-syncs — the safe answer. Carrying whatever the
+// "know nothing" and re-syncs: the safe answer. Carrying whatever the
 // last successful read returned would not be.
 func TestTurnCompletedEventStampsVanishedThreadAsZero(t *testing.T) {
 	router, st, emissions := newTestRouter(t)

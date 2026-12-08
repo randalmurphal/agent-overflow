@@ -265,9 +265,6 @@ func TestDuplicateContentPresentStopReassertIsNoOp(t *testing.T) {
 			settled := items[0]
 
 			emissions.reset()
-			// Distinguishable UnixMilli if the no-op ever regressed into a
-			// rewrite.
-			time.Sleep(2 * time.Millisecond)
 			if err := router.Handle(stop); err != nil {
 				t.Fatalf("duplicate stop: %v", err)
 			}
@@ -282,7 +279,9 @@ func TestDuplicateContentPresentStopReassertIsNoOp(t *testing.T) {
 			if err != nil || !found {
 				t.Fatalf("re-read row: found=%v err=%v", found, err)
 			}
-			if after.Status != settled.Status || after.Summary != settled.Summary || after.UpdatedAt != settled.UpdatedAt {
+			// Every write bumps Rev, so a rewrite shows even within one
+			// millisecond.
+			if after.Rev != settled.Rev || after.Status != settled.Status || after.Summary != settled.Summary || after.UpdatedAt != settled.UpdatedAt {
 				t.Errorf("duplicate stop mutated the row: before=%+v after=%+v", settled, after)
 			}
 			// The duplicate must not have minted a second row either.

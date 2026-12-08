@@ -8,11 +8,11 @@ import (
 	"agent-overflow/internal/slicesx"
 )
 
-// provider_commands.go — the live per-thread projection of which slash
+// provider_commands.go: the live per-thread projection of which slash
 // commands the provider CLI will execute itself.
 //
 // Same posture as fast_mode.go, and for the same reasons: this is session
-// state, never history (root CLAUDE.md principle 2). The CLI restates the whole
+// state, never history. The CLI restates the whole
 // set on every `system/init` and re-pushes it wholesale on
 // `system/commands_changed`, so the newest frame is the whole answer, nothing
 // is persisted, and a frontend that missed frames re-learns at the next session
@@ -26,8 +26,8 @@ import (
 // probe's `initialize` response carries (internal/claudecommands). Two reasons:
 // the probe answers for a probe identity, not for this thread's session, and
 // triage may not reach into a provider-specific cache. It emits what each wire
-// frame actually said — names from `system/init`, full entries from
-// `commands_changed` — and the binding layer that has both does the overlay.
+// frame actually said (names from `system/init`, full entries from
+// `commands_changed`) and the binding layer that has both does the overlay.
 
 // ProviderCommandsEvent is the payload of `provider:commands`.
 //
@@ -44,7 +44,7 @@ type ProviderCommandsEvent struct {
 }
 
 // emitSessionSlashCommands forwards the names `system/init` carried. No-op on
-// an empty list — see the absence rule above.
+// an empty list: see the absence rule above.
 func (r *Router) emitSessionSlashCommands(threadID string, names []string) {
 	if r == nil || threadID == "" || len(names) == 0 {
 		return
@@ -60,7 +60,7 @@ func (r *Router) emitSessionSlashCommands(threadID string, names []string) {
 //
 // Unlike the init path, an EMPTY list here IS emitted: the parser only produces
 // this event when the envelope actually carried a `commands` key, so an empty
-// payload is the CLI saying "nothing is available now" — a real replacement a
+// payload is the CLI saying "nothing is available now"; a real replacement a
 // live menu has to apply.
 func (r *Router) handleCommandsChanged(evt provider.ProviderEvent) error {
 	var meta provider.CommandsChangedMeta
@@ -83,7 +83,7 @@ func (r *Router) emitProviderCommands(threadID string, commands []provider.Slash
 	// both wire producers are Claude envelopes today, but claude-tui replays
 	// the same shapes under its own provider name, and a frontend that keys a
 	// command menu by provider must not be told the wrong one. A missing
-	// thread row leaves it empty — the thread id already identifies the
+	// thread row leaves it empty: the thread id already identifies the
 	// target, so an unknown provider is not worth dropping the frame over.
 	attribution, err := r.store.GetThreadContextSettings(threadID)
 	if err != nil {

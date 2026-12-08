@@ -74,7 +74,7 @@ func TestPermissionDeniedPersistsNoticeAndAnnotatesTheToolCall(t *testing.T) {
 	if err := json.Unmarshal([]byte(notice.Meta), &noticeMeta); err != nil {
 		t.Fatalf("notice meta: %v", err)
 	}
-	// The reason is the whole point of the row — the sanitizer must not
+	// The reason is the whole point of the row: the sanitizer must not
 	// drop it back to {kind,title}.
 	if noticeMeta["decisionReason"] != "Denied by alwaysDenyRules: Bash(rm:*)" {
 		t.Fatalf("notice meta = %+v", noticeMeta)
@@ -154,7 +154,7 @@ func TestPermissionDeniedWithoutAToolRowFabricatesNothing(t *testing.T) {
 }
 
 // A re-delivered envelope upserts the same row rather than minting a
-// second notice — the deterministic id is what makes that true.
+// second notice: the deterministic id is what makes that true.
 func TestPermissionDeniedIsIdempotentOnRedelivery(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -224,7 +224,7 @@ func TestPermissionDeniedWorkspaceBoundaryReachesTheRow(t *testing.T) {
 	}
 }
 
-// permission_retry carries no tool_use_id at all — it is per command
+// permission_retry carries no tool_use_id at all: it is per command
 // NAME. It must persist as a plain notice and annotate nothing.
 func TestPermissionRetryPersistsAPlainNotice(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -314,7 +314,7 @@ func TestPermissionNoticeSummaryFallback(t *testing.T) {
 // A subagent's denial belongs to the subagent. `system/permission_denied`
 // is a top-level envelope (no parent_tool_use_id), so without inheriting
 // the denied tool row's scope the notice rendered as a main-timeline row
-// between agent cards (incident 2026-08-22, read-only review thread).
+// between agent cards.
 func TestPermissionDeniedInheritsTheSubagentScopeOfTheDeniedTool(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")

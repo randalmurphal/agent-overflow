@@ -776,7 +776,7 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	telemetryMetrics := a.telemetry.Metrics()
 
 	r := a.newTriageRouter(st)
-	r.SetTelemetry(a.telemetry.Tracer(), triage.TurnMetrics{
+	r.SetTelemetry(a.lifeCtx(), a.telemetry.Tracer(), triage.TurnMetrics{
 		TurnsStarted:      telemetryMetrics.TurnsStarted,
 		TurnsCompleted:    telemetryMetrics.TurnsCompleted,
 		TurnsErrored:      telemetryMetrics.TurnsErrored,

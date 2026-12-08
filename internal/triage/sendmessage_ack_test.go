@@ -12,8 +12,8 @@ import (
 
 // Drives one SendMessage launch + completion through the Router on a
 // Claude thread and returns the settled row. The completion carries the
-// wire's own `is_error:false` in every case — the CLI never flags a
-// refused send on the tool_result block — so the verdict can only have
+// wire's own `is_error:false` in every case (the CLI never flags a
+// refused send on the tool_result block) so the verdict can only have
 // come from the ack.
 func settleSendMessage(t *testing.T, router *Router, st *store.Store, threadID, itemID, to string, toolUseResult string) store.Item {
 	t.Helper()
@@ -53,8 +53,8 @@ func decodeMeta(t *testing.T, raw string) map[string]any {
 }
 
 // A refused send arrives as a normal `is_error:false` tool_result whose
-// ack says `success:false`. The row must read as errored — status,
-// summary suffix, stored meta and the payload header all agreeing — and
+// ack says `success:false`. The row must read as errored (status,
+// summary suffix, stored meta and the payload header all agreeing) and
 // carry the CLI's own one-line reason for the frontend to show red.
 func TestSendMessageRefusalReadsTheAckNotTheWireFlag(t *testing.T) {
 	router, st, _ := newTestRouter(t)

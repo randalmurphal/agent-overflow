@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestUsageProgressSurvivesInterruptThenReconcilesLateResult(t *testing.T) {
@@ -82,10 +83,9 @@ func TestUsageThrottleTrailingTimerAndIndependentLanes(t *testing.T) {
 		r.throttledEmitUsage("t", provider.UsageEvent{ThreadID: "t", Action: action, UsedTokens: 10})
 		r.throttledEmitUsage("t", provider.UsageEvent{ThreadID: "t", Action: action, UsedTokens: 20})
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for len(emissions.snapshot()) < 4 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "both lanes' trailing updates", func() bool {
+		return len(emissions.snapshot()) >= 4
+	})
 	events := emissions.snapshot()
 	if len(events) != 4 {
 		t.Fatalf("quiet provider lost trailing updates: %+v", events)
@@ -102,19 +102,28 @@ func TestUsageThrottleTrailingTimerAndIndependentLanes(t *testing.T) {
 
 func TestUsageThrottleCleanupCancelsBothTimers(t *testing.T) {
 	r, s, emissions := newTestRouter(t)
+	r.delays.usageEmit = time.Hour
 	createTestThread(t, s, "t1")
 	for _, action := range []string{"usage", "progress"} {
 		r.throttledEmitUsage("t1", provider.UsageEvent{ThreadID: "t1", Action: action, UsedTokens: 10})
 		r.throttledEmitUsage("t1", provider.UsageEvent{ThreadID: "t1", Action: action, UsedTokens: 20})
 	}
+	r.mu.Lock()
+	st := r.state("t1")
+	timers := []*time.Timer{st.usageEmitThrottle.timer, st.usageProgressThrottle.timer}
+	r.mu.Unlock()
 	r.CleanupThread("t1")
 	count := len(filterEmissions(emissions.snapshot(), "provider:usage"))
 	if count != 4 {
 		t.Fatalf("cleanup failed to flush both lanes: %d", count)
 	}
-	time.Sleep(usageEmitMinInterval + 20*time.Millisecond)
-	if after := len(filterEmissions(emissions.snapshot(), "provider:usage")); after != count {
-		t.Fatalf("timer emitted after cleanup: %d -> %d", count, after)
+	for i, timer := range timers {
+		if timer == nil {
+			t.Fatalf("lane %d armed no trailing timer", i)
+		}
+		if timer.Stop() {
+			t.Errorf("lane %d's trailing timer was still armed after cleanup", i)
+		}
 	}
 }
 

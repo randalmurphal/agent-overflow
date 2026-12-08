@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // sendsPendingProbe checks SendsPending after each step against the answer
@@ -94,13 +95,9 @@ func TestSendsPendingFollowsTheFlushHandoff(t *testing.T) {
 		Kind: "user_text", Role: "user", Status: "completed", Summary: "queued",
 	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "echo-1"})
 	release()
-	deadline := time.Now().Add(2 * time.Second)
-	for router.QueuedFlushItemCount("t1") != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("dispatcher never released its claim")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	waitfor.Until(t, "the dispatcher to release its claim", func() bool {
+		return router.QueuedFlushItemCount("t1") == 0
+	})
 	probe.step("flushed, awaiting its echo", true)
 
 	if err := router.Handle(provider.ProviderEvent{

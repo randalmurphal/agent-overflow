@@ -37,7 +37,7 @@ func threadPatchSessionRefs(emissions *emissionLog) []string {
 // TestHandleInit_SessionRefAssignment_EmitsThreadPatch pins the
 // sessionRef push: the sidebar's fork affordance gates on the cached
 // row's sessionRef, and handleInit's UpdateSessionRef is the only
-// writer during a session — so the assignment must announce itself as
+// writer during a session, so the assignment must announce itself as
 // a thread:updated patch, exactly once per actual change. A resumed
 // session restating the same id on every init stays silent (the
 // duplicate would be harmless but noisy), and a moved ref announces
@@ -115,7 +115,7 @@ func TestHandleInit_PendingSendPresent_FiresHandleTurnStart(t *testing.T) {
 		t.Errorf("payload.ThreadID = %q, want t1", payload.ThreadID)
 	}
 
-	// handleInit only GATES on the pending-send marker — it does not pop
+	// handleInit only GATES on the pending-send marker: it does not pop
 	// it. The pop happens in handleUserText when the matching replay
 	// envelope arrives. Popping here would race the wire user-text
 	// envelope and either leave a stranded marker (if pop here) or leak a
@@ -336,7 +336,7 @@ func TestHandleInit_PendingSendPlusSettledTurn_PrefersTurnStartPath(t *testing.T
 		t.Fatalf("persist user item for turn 1: %v", err)
 	}
 
-	// Now AO sends turn 1 — pending-send is registered for turn 1
+	// Now AO sends turn 1: pending-send is registered for turn 1
 	// while settledTurns[t1:0] is still set. handleInit must take the
 	// handleTurnStart path so the new logical turn opens correctly.
 	router.RegisterPendingSendWithExpectation("t1", "user:1", 1, PendingSendExpectation{})

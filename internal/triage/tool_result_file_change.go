@@ -190,7 +190,7 @@ func extractFileChanges(item map[string]json.RawMessage, workspaceRoot string) [
 
 	changes := make([]fileChange, 0, len(rawChanges))
 	for _, change := range rawChanges {
-		path := normalizeFileChangeDisplayPath(rawString(change, "path"), workspaceRoot)
+		path := normalizeFileChangeDisplayPath(jsonStringAt(change["path"]), workspaceRoot)
 		if path == "" {
 			continue
 		}
@@ -206,7 +206,7 @@ func extractFileChanges(item map[string]json.RawMessage, workspaceRoot string) [
 			Path:         path,
 			PreviousPath: previousPath,
 			Kind:         kind,
-			Diff:         rawString(change, "diff"),
+			Diff:         jsonStringAt(change["diff"]),
 		})
 	}
 	return changes
@@ -676,18 +676,6 @@ func normalizeChangeKind(raw json.RawMessage) (string, string) {
 		}
 	}
 	return "modified", ""
-}
-
-func rawString(m map[string]json.RawMessage, key string) string {
-	raw, ok := m[key]
-	if !ok {
-		return ""
-	}
-	var value string
-	if json.Unmarshal(raw, &value) != nil {
-		return ""
-	}
-	return value
 }
 
 func SummarizeToolResult(meta ToolResultMeta) string {

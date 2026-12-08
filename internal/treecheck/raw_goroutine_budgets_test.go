@@ -186,8 +186,6 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/transport/server_rebind.go":                  2,
 	"internal/transport/startup_progress.go":               1,
 	"internal/transport/tlssniff.go":                       2,
-	"internal/triage/router.go":                            3,
-	"internal/triage/turn_lifecycle.go":                    2,
 	"internal/webview2host/cdptunnel.go":                   4,
 	"internal/webview2host/reportqueue.go":                 1,
 	"internal/workflow/engine/engine.go":                   1,

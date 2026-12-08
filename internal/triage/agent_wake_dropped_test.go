@@ -3,10 +3,10 @@ package triage
 // A parked agent whose wake the CLI drops (claude-wire.md §E6b, dropped
 // wake): the owned command reports, the CLI fails to resume the agent and
 // records the drop, and nothing else on the wire says so. The sequences
-// are the router.Handle shape the parser produces for the 2026-10-14
-// capture (local_agent_dropped_wake_20261014.ndjson), and the stop
-// replies are the 2026-09-08 captures' order plus that capture's reply to
-// a stop of the dropped agent.
+// are the router.Handle shape the parser produces for the captured wire
+// (local_agent_dropped_wake_20261014.ndjson), and the stop replies follow
+// the owned-shell wake captures' order plus that capture's reply to a stop
+// of the dropped agent.
 
 import (
 	"testing"
@@ -56,7 +56,7 @@ func parkedAgentWithShell(t *testing.T, router *Router, st *store.Store) {
 	parkStop(t, router, "t1", "agent", "task-agent", "WAITING", "u1")
 }
 
-// The incident: the shell reports, the wake is dropped, and the parked
+// The shell reports, the wake is dropped, and the parked
 // agent ends there instead of waiting on its session.
 func TestDroppedWake_EndsTheParkedAgent(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -223,7 +223,7 @@ func TestStopAck_KillFrameAfterTheReplyKeepsOneStoppedEnd(t *testing.T) {
 	}
 }
 
-// The 2026-10-14 capture: a stop of an agent whose wake was dropped gets
+// A stop of an agent whose wake was dropped gets
 // the bare reply. The reply is the Stop's only answer, and it ends the
 // agent as stopped.
 func TestStopAck_AloneEndsTheParkedAgentAsStopped(t *testing.T) {

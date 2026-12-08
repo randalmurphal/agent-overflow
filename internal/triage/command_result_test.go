@@ -113,7 +113,7 @@ func TestCommandResult_ForkedAgentResultPreservesSourceAndMarkdownMetadata(t *te
 }
 
 // A repeated envelope (replay, reconnect) must upsert the same row rather than
-// stack duplicates — the provider message id is what makes that possible.
+// stack duplicates: the provider message id is what makes that possible.
 func TestCommandResult_IsIdempotentOnProviderID(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -188,7 +188,7 @@ func TestCommandResult_EmptyOutputPersistsNothing(t *testing.T) {
 
 // TestCommandResult_FullWireSequenceProducesExactlyOneRow replays the probe's
 // whole envelope sequence through the real Claude parser and the router. The
-// regression it guards is `result.result` — the trailing result envelope
+// regression it guards is `result.result`: the trailing result envelope
 // repeats the command's output verbatim, and it must not become a second row.
 // The `<command-name>` metadata echo must not become a user bubble either.
 func TestCommandResult_FullWireSequenceProducesExactlyOneRow(t *testing.T) {
@@ -251,15 +251,15 @@ func triageFixtureLines(t *testing.T, path string) [][]byte {
 	return lines
 }
 
-// TestCommandEcho_ConsumesPendingSendAndTurnIndexingSurvives replays the
-// 2026-08-04 incident shape end to end. A provider slash command's replay
-// echo (`<command-name>` triple, carrying the send's client-minted uuid)
-// used to be suppressed at the parser as injected content, so the send's
-// pending-send entry was never consumed. The stranded entry then poisoned
+// TestCommandEcho_ConsumesPendingSendAndTurnIndexingSurvives drives a
+// provider slash command end to end. Its replay echo (`<command-name>`
+// triple, carrying the send's client-minted uuid) must consume the send's
+// pending-send entry. A stranded entry would poison
 // resolveTurnIndexOnStart for every later send in the session: the next
-// init peeked the stale head, reopened the SETTLED turn's index, the new
-// response's rows sorted above the newer user message, and the reset
-// id-scope counters overwrote rows the settled turn had persisted.
+// init would peek the stale head and reopen the SETTLED turn's index, the
+// new response's rows would sort above the newer user message, and the
+// reset id-scope counters would overwrite rows the settled turn had
+// persisted.
 //
 // The echo now reaches triage flagged `command_echo`: a matched echo
 // consumes its entry and stamps the optimistic row (typed text kept, XML

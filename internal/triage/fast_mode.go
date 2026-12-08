@@ -8,13 +8,13 @@ import (
 // per-thread projection of what the provider says fast mode is actually
 // doing right now.
 //
-// This is session state, never history (root CLAUDE.md principle 2): the
+// This is session state, never history: the
 // CLI restates it on every `system/init` and every `result`, so the
 // newest frame is the whole answer and nothing is persisted. A frontend
 // that missed frames re-learns the state at the next turn boundary.
 //
 // Absence is silence. The router only emits when the wire carried a
-// report, so a thread with no frame yet means "unknown" — the UI must not
+// report, so a thread with no frame yet means "unknown": the UI must not
 // render that as a denial. See provider.FastModeStatus.
 type FastModeStateEvent struct {
 	ThreadID       string `json:"threadId"`
@@ -37,7 +37,7 @@ func (r *Router) emitFastModeState(threadID string, status *provider.FastModeSta
 }
 
 // fastModeStatusFromTurnComplete pulls the optional fast-mode report off a
-// turn-complete event. Only the wire payload carries one — a soft round
+// turn-complete event. Only the wire payload carries one: a soft round
 // close or a synthesized truncation is AO's own signal and knows nothing
 // about the provider's fast-mode state, so neither may fabricate one.
 func fastModeStatusFromTurnComplete(evt provider.ProviderEvent) *provider.FastModeStatus {

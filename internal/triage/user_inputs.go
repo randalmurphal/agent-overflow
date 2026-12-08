@@ -159,7 +159,7 @@ func (r *Router) handleUserInputResolved(evt provider.ProviderEvent) error {
 
 // persistResolvedUserInput writes the user's submitted answers onto the
 // persisted tool-call row. The two providers reach this point with different
-// row lifecycles, so the write-back differs by provider — dispatched on
+// row lifecycles, so the write-back differs by provider: dispatched on
 // isCodexThread, the same provider seam the tool-completion path uses:
 //
 //   - Codex `request_user_input` is a synthetic tool call AO fabricates to
@@ -168,7 +168,7 @@ func (r *Router) handleUserInputResolved(evt provider.ProviderEvent) error {
 //   - Claude `AskUserQuestion` is a real CLI tool that emits its own
 //     `tool_result` completion later. Here we merge the answers (and the
 //     normalized question list) onto the still-running launch row and leave its
-//     status untouched — see mergeUserInputAnswersIntoLaunch.
+//     status untouched: see mergeUserInputAnswersIntoLaunch.
 func (r *Router) persistResolvedUserInput(evt provider.ProviderEvent, request provider.UserInputRequest, decision string, answers map[string]provider.UserInputAnswer) error {
 	if r.store == nil {
 		return nil
@@ -268,7 +268,7 @@ func (r *Router) completeCodexUserInputToolCall(evt provider.ProviderEvent, requ
 		ItemID:   request.ToolUseID,
 		ItemType: "request_user_input",
 		// The synthetic row is the prompt's only timeline presence, so
-		// it carries the scope resolved at request time — otherwise a
+		// it carries the scope resolved at request time, otherwise a
 		// child agent's question renders as the main agent's.
 		ParentToolUseID: stringsx.FirstNonEmptyTrimmed(request.ParentToolUseID, evt.ParentToolUseID),
 		Meta:            meta,

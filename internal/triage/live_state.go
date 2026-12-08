@@ -24,7 +24,7 @@ type LiveStateSnapshot struct {
 	// CompactingSinceUnixMs is the open compacting window's start (epoch
 	// ms), or 0 when the provider is not compacting this thread's
 	// context. Snapshot-carried because the window can span minutes of
-	// total wire silence — a reconnect inside it has no upcoming frame
+	// total wire silence: a reconnect inside it has no upcoming frame
 	// to re-learn the state from. See compaction_status.go.
 	CompactingSinceUnixMs int64
 	// TurnOwed is whether a turn is owed or starting: a send written to the
@@ -93,7 +93,7 @@ func (r *Router) LiveStateSnapshotForThread(threadID string) LiveStateSnapshot {
 	//     message exists only as the composer's pending marker.
 	//   - Quiet (QuietItem): the row IS in SQLite, reserving its timeline
 	//     position, but it was persisted without a provider:item_event and
-	//     is revealed on consumption — so it is still the composer's
+	//     is revealed on consumption, so it is still the composer's
 	//     marker, not a timeline row, until the echo lands.
 	//   - Anchored at an interrupt: the row is persisted AND emitted, so
 	//     the user is already reading it in the timeline. No marker. The
@@ -102,7 +102,7 @@ func (r *Router) LiveStateSnapshotForThread(threadID string) LiveStateSnapshot {
 	//     with an emit and drops DeferredItem in the same locked step,
 	//     PromoteQuietFlushSends bumps an already-persisted quiet row and
 	//     emits it, and both restore paths clear the claim when their
-	//     write fails — so it outranks a retained copy on the same entry,
+	//     write fails, so it outranks a retained copy on the same entry,
 	//     which a same-id re-registration marked alongside it can leave
 	//     behind. Checked FIRST for that reason.
 	//   - A flush resend carries neither copy: its row was persisted and

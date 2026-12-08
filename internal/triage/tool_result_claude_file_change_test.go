@@ -267,7 +267,7 @@ func TestExtractClaude_IsErrorDropsSuccessfulShape(t *testing.T) {
 	}
 }
 
-// tool_use_result wire shape variance — Claude's parser
+// tool_use_result wire shape variance: Claude's parser
 // (parse_user.go indexToolUseResults) accepts bare object, object
 // keyed by tool_use_id, or array. The extractor's
 // pickClaudeToolUseResultEntry handles all three; the bare object is
@@ -484,12 +484,12 @@ func TestEndToEndClaudeEditProducesDiffPayload(t *testing.T) {
 
 	parser := claude.NewParser()
 
-	// 1. system.init — gives the parser a session id.
+	// 1. system.init: gives the parser a session id.
 	if _, err := parser.ParseLine("t-e2e", []byte(`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-6","tools":["Edit"],"cwd":"`+workspace+`"}`)); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
-	// 2. assistant tool_use — Edit on /tmp/diff-test.txt.
+	// 2. assistant tool_use: Edit on /tmp/diff-test.txt.
 	assistant := []byte(`{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"tool_use","id":"tu_edit_e2e","name":"Edit","input":{"file_path":"/tmp/diff-test.txt","old_string":"old line","new_string":"new line"}}]}}`)
 	startEvents, err := parser.ParseLine("t-e2e", assistant)
 	if err != nil {
@@ -510,7 +510,7 @@ func TestEndToEndClaudeEditProducesDiffPayload(t *testing.T) {
 		}
 	}
 
-	// 3. user tool_result — bare-object tool_use_result with
+	// 3. user tool_result: bare-object tool_use_result with
 	// structuredPatch (the FileEditTool wire shape).
 	user := []byte(`{"type":"user","tool_use_result":{"filePath":"/tmp/diff-test.txt","oldString":"old line","newString":"new line","structuredPatch":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,"lines":["-old line","+new line"]}]},"message":{"role":"user","content":[{"tool_use_id":"tu_edit_e2e","type":"tool_result","content":"The file /tmp/diff-test.txt has been updated successfully."}]}}`)
 	completeEvents, err := parser.ParseLine("t-e2e", user)
@@ -567,7 +567,7 @@ func TestEndToEndClaudeEditProducesDiffPayload(t *testing.T) {
 }
 
 func TestPersistClaudeFileChangeToolResult_RoutesViaLaunchRowToolName(t *testing.T) {
-	// Integration: simulates the wire ordering — launch row created
+	// Integration: simulates the wire ordering; launch row created
 	// at EventToolStart with toolName="Edit", complete event arrives
 	// with empty ItemType but rich tool_use_result. Triage must
 	// resolve the tool name from the persisted launch row and

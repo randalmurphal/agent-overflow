@@ -93,7 +93,7 @@ func TestAdvisorEndToEndProducesToolCallRowAndPayload(t *testing.T) {
 	}
 
 	// The unknown `assistant_message_id` field is preserved verbatim
-	// through validJSONObjectString — the typed ToolStartMeta struct
+	// through validJSONObjectString: the typed ToolStartMeta struct
 	// doesn't enumerate it, but the raw round-trip keeps every top-level
 	// key. The call envelope reports no advisor iteration, so the
 	// parent's model must not be stamped as the advisor's.

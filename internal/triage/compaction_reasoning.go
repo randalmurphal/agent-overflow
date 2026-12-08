@@ -9,7 +9,7 @@ import (
 )
 
 // handleCompactionReasoning streams the claudetui compaction summarizer's
-// reasoning as its own top-level `compaction_reasoning` row — the live "compact"
+// reasoning as its own top-level `compaction_reasoning` row: the live "compact"
 // tail that settles just above the `compaction` divider. It is dispatched only
 // for EventThinking carrying provider.CompactionReasoningScope (see Handle), and
 // reuses the thinking streaming machinery (active-block maps, tail-bounded
@@ -18,8 +18,8 @@ import (
 //
 // Turn resolution is direct (currentTurnIndex), NOT turnIndexForEvent: the
 // reserved scope is not a real subagent parent (turnIndexForScope would look it
-// up as an item and miss). The summarizer streams in the compaction window — the
-// prior turn just settled, the next has not opened — so the reasoning row shares
+// up as an item and miss). The summarizer streams in the compaction window (the
+// prior turn just settled, the next has not opened) so the reasoning row shares
 // the divider's turn, and because it is created during streaming (before the
 // divider persists at PostCompact) it sorts just before the divider.
 func (r *Router) handleCompactionReasoning(evt provider.ProviderEvent) error {
@@ -98,8 +98,8 @@ func (r *Router) handleCompactionReasoning(evt provider.ProviderEvent) error {
 
 // settleCompactionReasoning finalizes the live reasoning row when the
 // summarizer's thinking block stops (EventContentBlockStop carrying the reserved
-// scope). It reuses the thinking settle — the block was registered in the
-// thinking active-block maps under the reserved scope — flipping the row to
+// scope). It reuses the thinking settle (the block was registered in the
+// thinking active-block maps under the reserved scope) flipping the row to
 // completed. The committed compaction summary lands separately on the divider.
 func (r *Router) settleCompactionReasoning(evt provider.ProviderEvent) error {
 	turnIndex, err := r.currentTurnIndex(evt.ThreadID)

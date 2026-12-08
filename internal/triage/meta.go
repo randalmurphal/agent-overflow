@@ -30,7 +30,7 @@ type CommandOutputMeta struct {
 	// DevServerURL is the loopback URL this command announced, if any
 	// (see dev_server_url.go). Present so a collapsed command row can
 	// offer "open in browser" without loading the output blob. While the
-	// row streams this reflects the current flush window only — the
+	// row streams this reflects the current flush window only: the
 	// completion rebuild recomputes it over the cumulative payload, and
 	// the row keeps the first detection for its visible lifetime.
 	DevServerURL string `json:"devServerUrl,omitempty"`
@@ -212,8 +212,8 @@ func compactCommandLine(text string) string {
 // stripANSIControlSequences removes ANSI/OSC escape sequences from a command
 // line, preserving every other byte (case, spacing) for the compact preview.
 // The escape-boundary logic is shared with the claudetui PTY scan via
-// stringsx.SkipANSIEscape, so this also drops OSC / charset / bare-ESC sequences
-// that the old CSI-only stripper used to leak into the preview.
+// stringsx.SkipANSIEscape, so OSC / charset / bare-ESC sequences are dropped
+// along with CSI ones.
 func stripANSIControlSequences(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
@@ -242,7 +242,7 @@ func ExtractThinkingMeta(content string) ThinkingMeta {
 }
 
 // ExtractCompactionMeta builds the cheap meta view for a compaction payload
-// from the committed summary — the user-facing headline of a compaction. The
+// from the committed summary: the user-facing headline of a compaction. The
 // preview + size let the frontend label the expandable row without loading the
 // data blob.
 func ExtractCompactionMeta(summary string) CompactionMeta {

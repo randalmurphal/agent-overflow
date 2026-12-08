@@ -290,7 +290,7 @@ func (r *Router) patchWrittenRow(threadID, id string, patch func(item *store.Ite
 // hasQueuedInterruptItems reports whether any deferred persists are
 // queued for threadID. The promoted-echo boundary path uses it to
 // decide whether a drain (and a re-bump of the promoted row) is needed
-// before sampling the turn's max item_index (round-6, R6-2).
+// before sampling the turn's max item_index.
 func (r *Router) hasQueuedInterruptItems(threadID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

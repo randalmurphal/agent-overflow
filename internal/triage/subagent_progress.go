@@ -13,8 +13,8 @@ import (
 
 // Live subagent progress (docs/specs/agent-visibility.md).
 //
-// A running subagent's counters — tool count, token spend, elapsed,
-// current activity line — are live UI state, never history: Claude
+// A running subagent's counters (tool count, token spend, elapsed,
+// current activity line) are live UI state, never history: Claude
 // emits a `task_progress` tick after every tool round and Codex a
 // `thread/tokenUsage/updated` per child turn (a Codex child's tool count
 // is triage's own, codex_execution_tools.go), and persisting each tick
@@ -41,7 +41,7 @@ const (
 	subagentProgressMetaKey = "subagentProgress"
 	// subagentBackgroundedAtMetaKey is the launch-row meta key stamped with
 	// the epoch-ms timestamp at which a FOREGROUND agent was moved to the
-	// background mid-flight — the point its sidechain streaming stopped.
+	// background mid-flight: the point its sidechain streaming stopped.
 	subagentBackgroundedAtMetaKey = "subagentBackgroundedAt"
 )
 
@@ -150,7 +150,7 @@ func mergeSubagentProgress(base, tick provider.SubagentProgressMeta) provider.Su
 	// the run while Claude's own UI moved on. Latest also lets a
 	// terminal's authoritative usage correct an earlier, larger tick.
 	// Zero still means "this provider did not report it", which is what
-	// the guard is for — the other counters here are genuinely monotonic
+	// the guard is for: the other counters here are genuinely monotonic
 	// and keep their max.
 	if tick.TotalTokens > 0 {
 		out.TotalTokens = tick.TotalTokens

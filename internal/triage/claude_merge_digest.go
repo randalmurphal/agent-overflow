@@ -106,7 +106,7 @@ func (st *threadState) unresolvedFlushDigests() int {
 	return keep
 }
 
-// dropFlushSendDigests removes the named rows from the ledger — used when a
+// dropFlushSendDigests removes the named rows from the ledger: used when a
 // fold deletes them, so a later echo cannot decompose against a row that no
 // longer exists. Caller holds r.mu.
 func (st *threadState) dropFlushSendDigests(aoItemIDs []string) {
@@ -143,9 +143,9 @@ func (st *threadState) dropFlushSendDigests(aoItemIDs []string) {
 //     outbound block sequences of the immediately preceding flush sends on
 //     this thread, in order.
 //
-// All three must hold. Anything else — a longer echo whose tail is not this
+// All three must hold. Anything else (a longer echo whose tail is not this
 // send's blocks, a prefix that does not divide cleanly at a send boundary, a
-// leftover remainder — is content this function cannot explain, and it returns
+// leftover remainder) is content this function cannot explain, and it returns
 // nil after logging rather than guessing. Today's behaviour (one row per AO
 // message, a revert that refuses the missing uuid) is the safe residue.
 //

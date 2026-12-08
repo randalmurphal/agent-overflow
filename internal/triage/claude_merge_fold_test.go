@@ -412,7 +412,7 @@ func TestClaudeMergeFold_ThreeMessages(t *testing.T) {
 // longer than the send it names, whose extra leading blocks are NOT what AO
 // wrote for the preceding message, is content AO cannot account for. Guessing
 // would fold the wrong text into the wrong row, so nothing is folded and the
-// rows stay exactly as dispatched — the loud, pre-existing behaviour.
+// rows stay exactly as dispatched: the loud, pre-existing behaviour.
 func TestClaudeMergeFold_UnexplainedPrefixLeavesRowsAlone(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")

@@ -8,7 +8,7 @@ import (
 	"agent-overflow/internal/provider"
 )
 
-// CommandLifecycleEvent is the payload of `provider:command_lifecycle` —
+// CommandLifecycleEvent is the payload of `provider:command_lifecycle`:
 // Claude's delivery narrative for a user message AO wrote to the CLI's
 // stdin, projected onto the AO row the message belongs to.
 //
@@ -22,20 +22,20 @@ import (
 //
 // Older CLIs emit no lifecycle frames at all, so a consumer must render
 // correctly from the queue events alone. Every field here is additive
-// detail on top of that baseline — never a precondition for it.
+// detail on top of that baseline, never a precondition for it.
 type CommandLifecycleEvent struct {
 	ThreadID string `json:"threadId"`
 	// CommandUUID is the client-minted envelope uuid the CLI echoed back.
 	CommandUUID string `json:"commandUuid"`
 	// UserItemID is the AO row the uuid was registered against
 	// (`user:<turn>`, `user:<turn>:flush:<n>`, `user:<turn>:steer:<n>`).
-	// Empty when the ack arrived for a uuid this router never registered
-	// — a message from a previous process, or a CLI-minted id.
+	// Empty when the ack arrived for a uuid this router never registered:
+	// a message from a previous process, or a CLI-minted id.
 	UserItemID string                         `json:"userItemId,omitempty"`
 	State      provider.CommandLifecycleState `json:"state"`
 	// Delivery is set only on `started`, and reports whether the message
 	// was drained INTO the turn that was running when it was queued
-	// ("mid_turn" — the CLI redirected that turn) or began a turn of its
+	// ("mid_turn": the CLI redirected that turn) or began a turn of its
 	// own ("new_turn"). Empty on every other state.
 	Delivery CommandDelivery `json:"delivery,omitempty"`
 }
@@ -44,12 +44,12 @@ type CommandLifecycleEvent struct {
 type CommandDelivery string
 
 const (
-	// CommandDeliveredMidTurn — the message reached the model while the
+	// CommandDeliveredMidTurn: the message reached the model while the
 	// round it was queued into was still open, i.e. Claude's queue
 	// processor drained it between a tool result and the next API round
 	// and the running turn changed course.
 	CommandDeliveredMidTurn CommandDelivery = "mid_turn"
-	// CommandDeliveredNewTurn — the round the message was queued into had
+	// CommandDeliveredNewTurn: the round the message was queued into had
 	// already closed (or none was open), so the message ran as its own
 	// turn.
 	CommandDeliveredNewTurn CommandDelivery = "new_turn"
@@ -76,7 +76,7 @@ type commandLifecycleEntry struct {
 // maxCommandLifecycleEntriesPerThread bounds the correlation map. Entries
 // are released on the terminal ack (`completed` / `cancelled`) and swept
 // by cleanupThread, so in the normal case the map holds only what is
-// actually in flight — at most the flush queue's own cap. The bound
+// actually in flight: at most the flush queue's own cap. The bound
 // exists for the pathological case where a CLI stops sending terminal
 // acks: past it, new entries are refused (the lifecycle detail degrades
 // to nothing, which is exactly the older-CLI baseline) rather than
@@ -97,8 +97,8 @@ const maxCommandLifecycleEntriesPerThread = 64
 //   - no acks (older CLI): nothing registers, nothing emits, and the
 //     queue events alone drive the UI exactly as they did before.
 //
-// A `started` ack with no registered entry still emits — the state is
-// true and the frontend simply has no row to attach it to — but carries
+// A `started` ack with no registered entry still emits (the state is
+// true and the frontend simply has no row to attach it to) but carries
 // no Delivery, because classifying without the enqueue-time round would
 // mean guessing.
 func (r *Router) handleCommandLifecycle(evt provider.ProviderEvent) error {
@@ -365,8 +365,8 @@ func (r *Router) DrainAllUndeliveredSends() map[string][]UnconfirmedFlushItem {
 // queued against the round open when it reached the model.
 //
 // Same non-empty round id ⇒ the CLI drained it INTO that turn. Anything
-// else — the round closed, a different round opened, or none was open at
-// enqueue time (a send with no turn running) — is a turn of its own.
+// else: the round closed, a different round opened, or none was open at
+// enqueue time (a send with no turn running): is a turn of its own.
 func classifyCommandDelivery(roundAtQueue, roundAtStart string) CommandDelivery {
 	if roundAtQueue != "" && roundAtQueue == roundAtStart {
 		return CommandDeliveredMidTurn
@@ -424,7 +424,7 @@ func (r *Router) takeCommandLifecycle(threadID, commandUUID string) (commandLife
 }
 
 // pendingSendItemIDForProviderID looks up the AO row id registered under
-// a client-minted wire id. Read-only — the FIFO entry stays put; only the
+// a client-minted wire id. Read-only: the FIFO entry stays put; only the
 // wire echo may consume it.
 func (r *Router) pendingSendItemIDForProviderID(threadID, providerItemID string) string {
 	if providerItemID == "" {

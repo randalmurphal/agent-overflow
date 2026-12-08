@@ -23,8 +23,8 @@ import (
 // dedupes replay-or-self-prompt envelopes that don't correspond to
 // any pending AO send.
 //
-// All state lives on Router (router.go). The methods here use r.mu —
-// the existing Router mutex — and never introduce a separate lock; the
+// All state lives on Router (router.go). The methods here use r.mu
+// (the existing Router mutex) and never introduce a separate lock; the
 // pending-send maps share the same critical section as every other
 // per-thread correlation map so a CleanupThread sweep is consistent
 // across all of them.
@@ -51,8 +51,8 @@ type pendingSend struct {
 	QuietItem    *store.Item
 
 	// Shape is the send's grammar class, stamped by whichever registrar
-	// the send path called. It is the authoritative flush classifier —
-	// readers branch on `Shape == sendShapeFlush` — and it is pinned to
+	// the send path called. It is the authoritative flush classifier
+	// (readers branch on `Shape == sendShapeFlush`) and it is pinned to
 	// the App layer's id grammar by the registration-time assertion in
 	// send_shape.go.
 	Shape sendShape
@@ -60,31 +60,31 @@ type pendingSend struct {
 	// when the app knows it at dispatch time. Claude-family sends mint a
 	// uuidv4 and pass it as the outbound envelope's top-level `uuid`; the
 	// CLI echoes it verbatim (verified for direct sends on 2.1.150 and
-	// for queued mid-turn sends on 2.1.202 — spike 2026-07-09, see
-	// claude-wire.md §Outbound user message). An entry carrying this id
+	// for queued mid-turn sends on 2.1.202; see claude-wire.md
+	// §Outbound user message). An entry carrying this id
 	// is consumed by ID EQUALITY only, so a provider-injected user
-	// envelope (whose uuid the CLI minted) can never pop it — the
+	// envelope (whose uuid the CLI minted) can never pop it: the
 	// injection-during-queue-wait collision. Empty for Codex (item ids
 	// are provider-assigned, unknowable at send time), which keeps the
 	// FIFO head-pop semantics.
 	ExpectedProviderItemID string
 
 	// ExpectedClientID is the `clientUserMessageId` this send was
-	// dispatched with — always the entry's own AOItemID, so the field is
+	// dispatched with: always the entry's own AOItemID, so the field is
 	// really a flag: "this send's echo names itself". Codex threads it
 	// back on the `userMessage` echo as `clientId`
 	// (`TurnInput::UserInput{client_id}` → `UserMessageItem.client_id`,
 	// rust-v0.149.0), which is the only identity key that works there at
-	// all — item ids are provider-assigned, so ExpectedProviderItemID is
+	// all: item ids are provider-assigned, so ExpectedProviderItemID is
 	// structurally unavailable.
 	//
 	// Set means the entry is consumable ONLY by an echo carrying this
 	// client id. An echo with NO client id must skip it, head or not:
 	// that shape is either another producer's row off the provider's own
 	// queue or a pre-identity send, and FIFO-popping an entry that is
-	// waiting to name itself is the 2026-08-24 mispop — a direct-send
-	// echo popped a queued entry, stamping one message onto the other's
-	// row and leaving the real echo to persist as injected context.
+	// waiting to name itself lets a direct-send echo pop a queued entry,
+	// stamping one message onto the other's row and leaving the real echo
+	// to persist as injected context.
 	// Empty for Claude-family sends (identity is
 	// ExpectedProviderItemID) and for any Codex send predating the
 	// stamp, both of which keep the FIFO head-pop.
@@ -97,8 +97,8 @@ type pendingSend struct {
 	//
 	// The echo carries the same fingerprint of what the provider actually
 	// acknowledged (provider.MetaUserContentBlockDigestKey), so an echo whose
-	// blocks are a strict SUPERSET of this — ending with it, and prefixed by
-	// the digests of earlier flush sends on the thread — is the Claude CLI's
+	// blocks are a strict SUPERSET of this (ending with it, and prefixed by
+	// the digests of earlier flush sends on the thread) is the Claude CLI's
 	// queue-boundary merge rather than this message's own ack. See
 	// claude_merge_fold.go.
 	ExpectedContentBlockDigest []string
@@ -109,13 +109,13 @@ type pendingSend struct {
 
 	// AnchoredAtInterrupt marks a flush entry whose row was already
 	// placed at its user-visible timeline position by the interrupt
-	// handler — either bumped to the turn tail (PromoteQuietFlushSends,
+	// handler: either bumped to the turn tail (PromoteQuietFlushSends,
 	// quiet eager-persist rows) or persisted at the turn tail
 	// (EagerPersistDeferredFlushSends, deferred rows). The echo-side
 	// reposition in attachProviderItemIDToUserRow must skip these: rows
 	// landing between the interrupt and the echo are the interrupted
 	// turn's post-interrupt tail, which the user already watched stream
-	// BELOW the anchored message — an echo-time bump would leapfrog the
+	// BELOW the anchored message; an echo-time bump would leapfrog the
 	// message over them and persist that inverted order.
 	AnchoredAtInterrupt bool
 
@@ -128,8 +128,8 @@ type pendingSend struct {
 	// WasDeferred marks an entry whose row was originally deferred
 	// (persist-at-echo) and reached SQLite only through the interrupt
 	// eager-persist. Its row owns a FRESH turn index, so if its echo
-	// lands with no init having opened that turn — the interrupt raced
-	// the CLI's mid-loop queue drain and the old round is still live —
+	// lands with no init having opened that turn (the interrupt raced
+	// the CLI's mid-loop queue drain and the old round is still live)
 	// attachProviderItemIDToUserRow must open the logical turn exactly
 	// like the still-deferred path does. Promoted eager rows (shared
 	// turn) must NOT get that call: their index belongs to an earlier,
@@ -143,12 +143,12 @@ type pendingSend struct {
 
 	// InterruptedTurnIndex is the logical turn that was open when a
 	// user interrupt claimed this entry (-1 when none has). Stamped
-	// pre-ack by MarkFlushSendsInterrupted — the CLI's mid-loop
+	// pre-ack by MarkFlushSendsInterrupted: the CLI's mid-loop
 	// queue drain can echo the entry back during the ack wait, before
-	// the eager persist runs (round-6, R6-4) — and again by
+	// the eager persist runs, and again by
 	// EagerPersistDeferredFlushSends. The echo's openQueuedEchoTurn
 	// settles its still-open predecessor as "interrupted" only when
-	// that predecessor IS this turn — the one the user provably cut.
+	// that predecessor IS this turn: the one the user provably cut.
 	// When one interrupt eager-persists several deferred rows and the
 	// CLI echoes them back to back, the later echoes settle their
 	// SIBLINGS' turns, which ended naturally as the CLI drained the
@@ -158,11 +158,11 @@ type pendingSend struct {
 	// EchoConsumed marks an entry that was reinserted after its echo's
 	// store write failed: the provider PROVABLY consumed the message
 	// (the echo arrived), only AO's write didn't stick. A session-death
-	// drain must not hand such an entry back as restorable — restoring
+	// drain must not hand such an entry back as restorable: restoring
 	// it to the draft/queue would re-send a message the resumed
-	// transcript already contains, duplicating it in provider context
-	// (round-5, R5-3). The drain instead self-heals the timeline row
-	// from the retained copy and drops the entry.
+	// transcript already contains, duplicating it in provider context. The
+	// drain instead self-heals the timeline row from the retained copy and
+	// drops the entry.
 	EchoConsumed bool
 
 	// EchoProviderItemID / EchoParentUUID carry the consumed echo's
@@ -170,11 +170,10 @@ type pendingSend struct {
 	// on the popped entry before dispatching to the fallible handlers,
 	// so a reinserted EchoConsumed entry still knows the transcript
 	// uuid and parent that the failed stamp lost. The session-death
-	// self-heal merges them into the healed row (and its anchor) —
+	// self-heal merges them into the healed row (and its anchor):
 	// without them the healed row has no slice anchor and a later
 	// revert degrades to the ordinal fallback, or full-clones, while
-	// the provider transcript still contains the message (round-6,
-	// R6-1).
+	// the provider transcript still contains the message.
 	EchoProviderItemID string
 	EchoParentUUID     string
 
@@ -182,9 +181,8 @@ type pendingSend struct {
 	// anchor was recorded on the FIRST echo's failure path (the row
 	// existed; only the stamp write failed). That first echo is the
 	// true consumption boundary, so a retry's success path must not
-	// run the hook again — it only folds the retry's provider ids
-	// into the existing anchor via UpdateMessageAnchorProviderIDs
-	// (round-10, R10-2).
+	// run the hook again: it only folds the retry's provider ids
+	// into the existing anchor via UpdateMessageAnchorProviderIDs.
 	AnchorRecordedAtEcho bool
 
 	// OpenedTurn marks an entry whose TurnIndex a provider turn start
@@ -290,7 +288,7 @@ type PendingSendExpectation struct {
 	ProviderItemID string
 
 	// ByClientID marks a send dispatched with `clientUserMessageId` set
-	// to the entry's own AOItemID — every Codex `turn/start` and
+	// to the entry's own AOItemID: every Codex `turn/start` and
 	// `turn/steer`. The registrar copies the AOItemID into
 	// pendingSend.ExpectedClientID, so the caller never restates it and
 	// the two can never disagree. See pendingSend.ExpectedClientID for
@@ -300,7 +298,7 @@ type PendingSendExpectation struct {
 	// ContentBlockDigest is the per-block fingerprint of the content blocks
 	// this send writes to the provider. Supplied only where the provider can
 	// acknowledge a message that contains MORE than what was sent under its
-	// id — headless Claude's queue-boundary merge. See
+	// id: headless Claude's queue-boundary merge. See
 	// pendingSend.ExpectedContentBlockDigest.
 	ContentBlockDigest []string
 
@@ -320,13 +318,13 @@ type PendingSendExpectation struct {
 	QueueMembers []FlushQueueMember
 }
 
-// RegisterPendingSendWithExpectation registers a direct send — the
+// RegisterPendingSendWithExpectation registers a direct send: the
 // turn-opening `user:<turnIndex>` row. The echo
 // consumes the entry by the identity `expect` declares: ProviderItemID
 // for the Claude family, {ByClientID: true} for every Codex send and
 // steer, and the zero value for a send whose echo names nothing
-// (claude-tui) — that entry falls back to FIFO consumption.
-// EnqueuedAt is stamped from time.Now here — Phase E uses it for
+// (claude-tui); that entry falls back to FIFO consumption.
+// EnqueuedAt is stamped from time.Now here: Phase E uses it for
 // diagnostics on stranded entries and the wall clock at the register
 // call is the natural reference.
 func (r *Router) RegisterPendingSendWithExpectation(threadID, aoItemID string, turnIndex int, expect PendingSendExpectation) {
@@ -335,8 +333,8 @@ func (r *Router) RegisterPendingSendWithExpectation(threadID, aoItemID string, t
 
 // RegisterPendingSteerSendWithExpectation registers a mid-turn Codex
 // steer (`user:<turn>:steer:<n>`). Structurally identical to a direct
-// send — the row is already persisted at its intended slot and must
-// never be repositioned — but a DISTINCT shape, because "already
+// send (the row is already persisted at its intended slot and must
+// never be repositioned) but a DISTINCT shape, because "already
 // placed" is the only thing the two have in common and a steer is not a
 // turn opener.
 func (r *Router) RegisterPendingSteerSendWithExpectation(threadID, aoItemID string, turnIndex int, expect PendingSendExpectation) {
@@ -344,7 +342,7 @@ func (r *Router) RegisterPendingSteerSendWithExpectation(threadID, aoItemID stri
 }
 
 // RegisterPendingFlushResendWithExpectation registers a fresh entry for
-// a flush row that is ALREADY persisted at its interrupt position — the
+// a flush row that is ALREADY persisted at its interrupt position: the
 // Codex post-interrupt re-send (app_session.go). It is the flush shape
 // registered through the direct surface: no queue item id, no retained
 // copy, because the interrupt's eager persist already owns both. The
@@ -358,7 +356,7 @@ func (r *Router) RegisterPendingFlushResendWithExpectation(threadID, aoItemID st
 // row whose persistence is gated on the wire echo. The row's item_index
 // is recomputed at echo time (persistDeferredUserText) so the queued
 // message lands after content the model emitted between dispatch and
-// echo — see the pendingSend doc comment.
+// echo: see the pendingSend doc comment.
 func (r *Router) RegisterPendingFlushSendWithExpectation(threadID, queueItemID string, item store.Item, enqueuedAt int64, expect PendingSendExpectation) {
 	r.registerPendingSend(threadID, item.ID, item.TurnIndex, queueItemID, enqueuedAt, &item, nil, expect, sendShapeFlush, false)
 }
@@ -445,7 +443,7 @@ func (r *Router) registerPendingSend(threadID, aoItemID string, turnIndex int, q
 // HasPendingSendForThread reports whether the FIFO holds at least one
 // entry for threadID. Used by handleInit's Phase F gate to decide
 // whether an incoming wire init corresponds to an AO send still
-// awaiting confirmation. Read-only — does not mutate state. Exported
+// awaiting confirmation. Read-only: does not mutate state. Exported
 // so the send-failure cleanup path in app_send.go (and tests in
 // package main) can verify the marker is in the expected state.
 func (r *Router) HasPendingSendForThread(threadID string) bool {
@@ -607,15 +605,15 @@ func (r *Router) consumePendingSendByProviderID(threadID, providerItemID string)
 // modes, decided by how the entry was registered:
 //
 //   - Identity: an entry with ExpectedProviderItemID set (Claude-family
-//     sends — AO mints the uuid and the CLI echoes it verbatim; verified
-//     for direct sends on 2.1.150 and queued mid-turn sends on 2.1.202,
-//     spike 2026-07-09) is consumed ONLY when the echo's id equals it.
+//     sends; AO mints the uuid and the CLI echoes it verbatim; verified
+//     for direct sends on 2.1.150 and queued mid-turn sends on 2.1.202)
+//     is consumed ONLY when the echo's id equals it.
 //     A provider-injected user envelope carries a CLI-minted uuid that
 //     can never equal an AO-minted one, so an injection arriving while a
 //     queued send waits out a running turn (the collision window is the
-//     whole remaining turn — the CLI echoes queued sends at turn pickup,
-//     not enqueue) can no longer pop the real send's entry.
-//   - FIFO: an entry with no expected id (legacy Codex — item ids are
+//     whole remaining turn: the CLI echoes queued sends at turn pickup,
+//     not enqueue) cannot pop the real send's entry.
+//   - FIFO: an entry with no expected id (legacy Codex; item ids are
 //     provider-assigned, unknowable at dispatch) pops at the head,
 //     preserving the original ordering semantics.
 //
@@ -625,7 +623,7 @@ func (r *Router) consumePendingSendByProviderID(threadID, providerItemID string)
 //
 // Carve-out: an echo with NO providerItemID pops the head even in
 // identity mode. Injected envelopes always carry a top-level uuid, so an
-// id-less echo cannot be an injection — but it IS the shape both
+// id-less echo cannot be an injection, but it IS the shape both
 // downstream branches log loudly about (stuck queue-confirm, parser gap),
 // and consuming keeps those diagnostics reachable instead of stranding
 // the entry silently. "The head" there means the head of the entries an
@@ -638,7 +636,7 @@ func (r *Router) consumePendingSendByProviderID(threadID, providerItemID string)
 // that works on Codex.
 //
 // A Codex entry has no expected provider item id (item ids are
-// provider-assigned), so it falls to FIFO — and FIFO is wrong the moment the
+// provider-assigned), so it falls to FIFO, and FIFO is wrong the moment the
 // provider's own queue can hold rows this app did not write. `codex queue
 // --thread` writes into the same FIFO the app-server drains, so a foreign row
 // AHEAD of AO's dispatches first, and its echo would pop AO's entry: the
@@ -665,11 +663,11 @@ func (r *Router) consumePendingSendByProviderID(threadID, providerItemID string)
 // That last clause is the structural half of the fix, and it holds
 // independently of how many senders stamp an id. An entry with
 // ExpectedClientID set has ANNOUNCED that its echo will name it, so an echo
-// carrying no client id is provably not that entry's — and both id-less modes
+// carrying no client id is provably not that entry's, and both id-less modes
 // must skip it, the FIFO head-pop as well as the ExpectedProviderItemID scan.
 // Without the skip a direct-send echo (no `clientId` on the wire) FIFO-pops
-// whatever sits at the head, which on 2026-08-24 was a queued entry still
-// waiting for its own `clientId` echo: the direct send's text landed on the
+// whatever sits at the head, such as a queued entry still
+// waiting for its own `clientId` echo: the direct send's text lands on the
 // queued row and the queued send's echo arrived with nothing left to match, so
 // it persisted as "Injected provider context". Once every Codex send stamps an
 // id the mixed case disappears; until then the skip alone already prevents it.
@@ -720,7 +718,7 @@ func (r *Router) consumeMatchingPendingSend(threadID, providerItemID, clientID s
 // threadID's queue, preserving the relative order of the survivors.
 // Caller MUST hold r.mu and guarantee i is in range. Copies into a
 // fresh slice so the map doesn't pin the previous backing array (which
-// still references the popped entry) — queues are tiny, so the
+// still references the popped entry): queues are tiny, so the
 // allocation is cheap and the GC behavior is obvious.
 func (r *Router) popPendingSendAtLocked(threadID string, i int) pendingSend {
 	st := r.state(threadID)
@@ -774,14 +772,14 @@ func (r *Router) popPendingSendByItemIDLocked(threadID, aoItemID string) (pendin
 // failed (e.g. a provider write returned an error after queueing a
 // follow-up). Preserves relative order of surviving entries. Exported
 // because the send path in `app_send.go` (package main) calls this
-// when sendToProvider fails — without it, the marker stays live and a
+// when sendToProvider fails: without it, the marker stays live and a
 // later wire init would mis-route the next AO send onto a dead turn.
 func (r *Router) ClearPendingSendForFailure(threadID, aoItemID string) {
 	if threadID == "" || aoItemID == "" {
 		return
 	}
 	// Anchor lock so the removal is total against an in-flight echo's
-	// failure reinsert (round-5, R5-2).
+	// failure reinsert.
 	anchor := r.flushAnchor(threadID)
 	anchor.Lock()
 	defer anchor.Unlock()
@@ -908,7 +906,7 @@ func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampTok
 // pending send entries for threadID. Returns (0, false) when no entries
 // exist. Used by the flush dispatch turn allocator to avoid assigning
 // the same turn index to two messages queued during the same active
-// turn — deferred items don't land in the items/turns tables until
+// turn: deferred items don't land in the items/turns tables until
 // echo, so store.LastTurnIndex alone can't see them.
 func (r *Router) MaxPendingSendTurnIndex(threadID string) (int, bool) {
 	r.mu.Lock()
@@ -961,7 +959,7 @@ func (r *Router) flushAnchor(threadID string) *sync.Mutex {
 // recorded by markWireOnlyUserTextSeen. Both echo-handling paths mark
 // exactly at their durability point (row persisted / stamp committed),
 // so a false here after an error means no durable write happened for
-// the envelope — the caller can safely reinsert the popped pending
+// the envelope: the caller can safely reinsert the popped pending
 // entry for retry or death-drain recovery.
 func (r *Router) isWireOnlyUserTextSeen(threadID, providerItemID string) bool {
 	if threadID == "" || providerItemID == "" {
@@ -983,14 +981,14 @@ func (r *Router) isWireOnlyUserTextSeen(threadID, providerItemID string) bool {
 // at or ahead of the head when consumed); identity-matched entries
 // don't care about position. Keeping the entry live means a
 // re-delivered echo can retry instead of persisting an injected-context
-// duplicate (round-4 review, CT4-3).
+// duplicate.
 //
 // The reinserted entry is marked EchoConsumed: the arrival of the echo
 // proved the provider transcript contains the message even though AO's
 // write failed, so a session-death drain must self-heal the timeline
 // row from the retained copy instead of restoring the message to the
-// draft — a restore would re-send content the provider context already
-// has (round-5, R5-3).
+// draft; a restore would re-send content the provider context already
+// has.
 func (r *Router) reinsertPendingSendHead(threadID string, entry pendingSend) {
 	entry.EchoConsumed = true
 	r.mu.Lock()
@@ -1009,7 +1007,7 @@ type EagerPersistedFlush struct {
 	TurnIndex  int
 	// ItemIndex is the store-assigned position within the turn.
 	// Fork/revert slicing is position-ordered, so tests pin that a
-	// real index (not a zero placeholder) was threaded through — a
+	// real index (not a zero placeholder) was threaded through: a
 	// zero would place a Codex steer persisted mid-turn ahead of the
 	// content it actually followed.
 	ItemIndex int
@@ -1017,8 +1015,7 @@ type EagerPersistedFlush struct {
 	Meta      string
 	// QueueItemID and EnqueuedAt carry the original queue identity so a
 	// failed Codex resend can return the message to the flush queue
-	// with its Zone 1 identity and FIFO position intact (round-13,
-	// CT13-2).
+	// with its Zone 1 identity and FIFO position intact.
 	QueueItemID string
 	EnqueuedAt  int64
 	// TurnInput is the send's pendingSend.TurnInput: it went out as the
@@ -1039,46 +1036,45 @@ type EagerPersistedFlush struct {
 // here instead would race the ack wait: the read loop keeps processing
 // wire events during it, so the cut turn can settle (clearing
 // openTurns) before this runs, and its echo would then settle it
-// "end_turn" instead of "interrupted" (round-5, R5-4).
+// "end_turn" instead of "interrupted".
 //
-// The whole transition + persist runs under the thread's flush anchor lock, which the
-// echo path (handleUserText) also holds across its pending-send pop and
-// row write: an echo therefore consumes each entry either strictly
-// before this transition (still DeferredItem — the normal deferred
+// The whole transition + persist runs under the thread's flush anchor lock,
+// which the echo path (handleUserText) also holds across its pending-send pop
+// and row write: an echo therefore consumes each entry either strictly
+// before this transition (still DeferredItem; the normal deferred
 // persist; the snapshot loop below then skips the popped entry) or
 // strictly after the persist committed or failed-and-unclaimed (the
 // attach path finds the row, or self-heals from QuietItem on failure).
 // The mid-transition window that stranded a consumed message
-// unstamped (round-3 review, cold-1/CT-2) cannot be observed.
+// unstamped cannot be observed.
 //
 // Under r.mu: MOVES each entry's DeferredItem to QuietItem, sets
-// WasDeferred, and claims AnchoredAtInterrupt — all before any store
+// WasDeferred, and claims AnchoredAtInterrupt; all before any store
 // write. Nilling DeferredItem routes the echo path to
 // attachProviderItemIDToUserRow instead of persistDeferredUserText
 // (re-persist); the QuietItem copy keeps the message recoverable when
 // the session dies before the echo (DrainUnconfirmedFlushItems
 // restores the draft from it and the death path deletes the persisted
 // row). If the persist fails, the WHOLE transition is undone
-// (restorePendingSendDeferred) — not just the claim: an entry left
+// (restorePendingSendDeferred), not just the claim: an entry left
 // with QuietItem set but no persisted row would make a second
 // interrupt take the quiet-promote path and bump a row that doesn't
-// exist, so repeated interrupts could never make the message visible
-// (round-6, R6-6). Restored entries retry the eager persist on the
-// next interrupt and route their echo through the normal deferred
-// persist.
+// exist, so repeated interrupts could never make the message visible.
+// Restored entries retry the eager persist on the next interrupt and route
+// their echo through the normal deferred persist.
 //
 // Each item is persisted via persistItem (UpsertItem + emit) so the
 // frontend receives a provider:item_event upsert immediately.
 //
 // The confirmed hook (message anchor record) runs here for each
 // persisted row, still under the thread's flush anchor lock: this is
-// the rows' baseline record — fork/revert stays offered even if the
-// session dies before the echo — and the echo later fills the anchor's
-// provider ids at the true consumption boundary (round-7, R7-1). The
+// the rows' baseline record (fork/revert stays offered even if the
+// session dies before the echo) and the echo later fills the anchor's
+// provider ids at the true consumption boundary. The
 // record must commit before the mutex releases, or an echo in the gap
 // would stamp the row while UpdateMessageAnchorProviderIDs no-ops
 // against an anchor that doesn't exist yet, leaving it permanently
-// without provider ids (round-4 review, CT4-1).
+// without provider ids.
 func (r *Router) EagerPersistDeferredFlushSends(threadID string, interruptedTurnIndex int, tok FlushStampToken) []EagerPersistedFlush {
 	if threadID == "" || r.store == nil {
 		return nil
@@ -1092,7 +1088,7 @@ func (r *Router) EagerPersistDeferredFlushSends(threadID string, interruptedTurn
 	// replacement recycles deterministic flush IDs, and death recovery
 	// re-registers same-ID entries that a stale interrupt returning
 	// post-ack must not claim, persist, or (Codex) re-send through the
-	// dead session (round-11, CT11-1). Replacement registration can
+	// dead session. Replacement registration can
 	// only follow the death drain, which serializes behind this
 	// function's anchor lock, so the epoch check at claim time covers
 	// the store writes below too.
@@ -1103,10 +1099,10 @@ func (r *Router) EagerPersistDeferredFlushSends(threadID string, interruptedTurn
 	}
 	pending := r.pendingSendsLocked(threadID)
 	// The stamp re-write covers only entries REGISTERED between this
-	// interrupt's pre-ack Mark and now — Mark already stamped everything
+	// interrupt's pre-ack Mark and now: Mark already stamped everything
 	// else. It is fenced by the mark token's stamp epoch: a concurrent
 	// interrupt that Marked during the ack wait published a NEWER stamp
-	// that this pass's post-ack value must not clobber (round-9, R9-5).
+	// that this pass's post-ack value must not clobber.
 	stampCurrent := id.flushStampEpoch == tok.stampEpoch
 	type eagerSnapshot struct {
 		item        store.Item
@@ -1175,39 +1171,36 @@ func (r *Router) EagerPersistDeferredFlushSends(threadID string, interruptedTurn
 // user interrupt so quietly-persisted flush messages transition from
 // Zone 2 (queued marker) to the timeline immediately, rather than
 // waiting for the provider echo. The pending send entries stay in the
-// FIFO — the echo still stamps provider_item_id via
+// FIFO: the echo still stamps provider_item_id via
 // attachProviderItemIDToUserRow.
 //
-// The whole claim + bump-and-mark runs under the thread's flush anchor lock, which the
-// echo path (handleUserText) also holds across its pending-send pop and
-// row write. That makes every popped snapshot truthful: an echo that
+// The whole claim + bump-and-mark runs under the thread's flush anchor lock,
+// which the echo path (handleUserText) also holds across its pending-send pop
+// and row write. That makes every popped snapshot truthful: an echo that
 // consumed the entry BEFORE this promote's claim removes it from the
-// pending list (the snapshot loop below skips it — consumed
+// pending list (the snapshot loop below skips it; consumed
 // pre-promotion, not promoted-above-tail, correctly unmarked); an echo
-// popping AFTER sees either a committed bump+marker (claim held —
+// popping AFTER sees either a committed bump+marker (claim held;
 // stamp-only, boundary derivable from the marker) or a
-// failed-and-unclaimed entry (claim reverted — the echo's own bump is
+// failed-and-unclaimed entry (claim reverted; the echo's own bump is
 // the fallback positioning). The mid-flight windows where a popped
 // claim had no durable marker, or a failed bump could not be unclaimed
-// because the entry was already consumed, cannot be observed (round-3
-// review, cold-2/cold-3/CT-1/CT-4).
+// because the entry was already consumed, cannot be observed.
 //
 // The confirmed hook (message anchor record) runs here for each
 // promoted row, still under the thread's flush anchor lock: this is
-// the promoted rows' baseline record — fork/revert stays offered even
-// if the session dies before the echo — and the echo later fills the
-// anchor's provider ids at the true consumption boundary (round-7,
-// R7-1). The record must commit before the mutex releases, or an echo
-// in the gap would stamp the row while UpdateMessageAnchorProviderIDs
-// no-ops against an anchor that doesn't exist yet, leaving it
-// permanently without provider ids (round-4 review, CT4-1). Returns
+// the promoted rows' baseline record (fork/revert stays offered even
+// if the session dies before the echo) and the echo later fills the
+// anchor's provider ids at the true consumption boundary. The record must
+// commit before the mutex releases, or an echo in the gap would stamp the row
+// while UpdateMessageAnchorProviderIDs no-ops against an anchor that doesn't
+// exist yet, leaving it permanently without provider ids. Returns
 // the promoted rows at their post-bump position.
 //
 // tok is the interrupt's pre-ack mark token; its thread reactivation
 // epoch fences the whole claim + bump against a session replacement
-// that re-registered same-ID entries during the ack wait — a stale
-// interrupt must not promote (or anchor) the replacement's rows
-// (round-11, CT11-1).
+// that re-registered same-ID entries during the ack wait: a stale
+// interrupt must not promote (or anchor) the replacement's rows.
 func (r *Router) PromoteQuietFlushSends(threadID string, tok FlushStampToken) []store.Item {
 	if threadID == "" || r.store == nil {
 		return nil
@@ -1226,7 +1219,7 @@ func (r *Router) PromoteQuietFlushSends(threadID string, tok FlushStampToken) []
 	for i := range pending {
 		// Already-anchored entries were promoted (and anchor-recorded) by
 		// an earlier interrupt; a second interrupt before the echo must
-		// not bump them again — the row's anchored position IS the
+		// not bump them again: the row's anchored position IS the
 		// boundary a later fork/revert slices at, and a re-bump would
 		// move it past content that arrived after the first interrupt.
 		if pending[i].DeferredItem == nil && !pending[i].AnchoredAtInterrupt && pending[i].Shape == sendShapeFlush {
@@ -1249,7 +1242,7 @@ func (r *Router) PromoteQuietFlushSends(threadID string, tok FlushStampToken) []
 	promoted := make([]store.Item, 0, len(ids))
 	for _, id := range ids {
 		// Bump and promotion marker land in ONE transaction: the marker is
-		// the durable twin of the AnchoredAtInterrupt claim — the
+		// the durable twin of the AnchoredAtInterrupt claim; the
 		// interrupted round's trailing rows will persist BELOW this row,
 		// yet precede it in the provider transcript (Claude appends the
 		// queued_command attachment only at consumption), and revert /
@@ -1308,10 +1301,10 @@ func sendIDsOf(meta usermessage.Meta) []string {
 // deferred→quiet transition after its store persist failed: the
 // retained copy moves back to DeferredItem, and the WasDeferred /
 // AnchoredAtInterrupt claims clear. The entry is then
-// indistinguishable from a never-eager-persisted deferred send — a
+// indistinguishable from a never-eager-persisted deferred send: a
 // second interrupt retries the persist instead of quiet-promoting a
 // row that doesn't exist, and the echo routes through
-// persistDeferredUserText (round-6, R6-6). InterruptedTurnIndex is
+// persistDeferredUserText. InterruptedTurnIndex is
 // deliberately KEPT: the interrupt that failed to persist still cut
 // its turn, and the echo's predecessor settle needs that fact.
 // Runs under the anchor lock held by the caller, so no echo can
@@ -1341,22 +1334,21 @@ func (r *Router) restorePendingSendDeferred(threadID, aoItemID string) {
 // paths BEFORE awaiting the provider's interrupt ack: the read loop
 // keeps settling wire events during that wait, so the CLI's mid-loop
 // queue drain can consume an entry before the post-ack eager persist
-// ever sees it — the echo would then settle the cut turn "end_turn"
-// instead of "interrupted" (round-6, R6-4). Deferred-ORIGIN entries
+// ever sees it; the echo would then settle the cut turn "end_turn"
+// instead of "interrupted". Deferred-ORIGIN entries
 // (WasDeferred, eager-persisted by an EARLIER interrupt, awaiting
 // echo) need the refresh too, not just still-deferred ones: a second
 // interrupt cuts the first prompt's response turn, and a stale
 // first-interrupt stamp would settle that turn "end_turn" with the
-// settlement claim blocking the truncated result from correcting it
-// (round-7, R7-5).
+// settlement claim blocking the truncated result from correcting it.
 //
 // FlushStampToken fences one MarkFlushSendsInterrupted call's
-// follow-ups — RestoreFlushSendsInterrupted on a failed interrupt and
-// the post-ack eager stamp — against concurrent interrupts (stamp
+// follow-ups (RestoreFlushSendsInterrupted on a failed interrupt and
+// the post-ack eager stamp) against concurrent interrupts (stamp
 // epoch) and session replacement (thread reactivation epoch: death
 // recovery drains the FIFO and deterministic flush IDs let a
 // replacement session re-register same-ID entries that a stale
-// follow-up must not touch — round-9, R9-6). Opaque to callers.
+// follow-up must not touch). Opaque to callers.
 type FlushStampToken struct {
 	prev        map[string]int
 	stampEpoch  uint64
@@ -1380,13 +1372,12 @@ type interruptMark struct {
 }
 
 // When the interrupt request itself fails, the caller passes the
-// returned token to RestoreFlushSendsInterrupted — restore, not a flat
+// returned token to RestoreFlushSendsInterrupted: restore, not a flat
 // -1 clear: entries re-stamped by this call may carry a PRIOR
 // interrupt's still-valid stamp that a wipe would destroy. The token's
 // stamp epoch (bumped only when at least one entry was stamped) fences
 // the restore against interrupts that are not serialized with each
-// other: a stop press racing the revert path's interrupt (round-8,
-// R8-2).
+// other: a stop press racing the revert path's interrupt.
 func (r *Router) MarkFlushSendsInterrupted(threadID string, interruptedTurnIndex int) FlushStampToken {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1411,7 +1402,7 @@ func (r *Router) MarkFlushSendsInterrupted(threadID string, interruptedTurnIndex
 	// stamped: an entry the CLI's queue drain popped just before this
 	// call is mid-persist with a -1 stamp retained, and the list is the
 	// only way its openQueuedEchoTurn can still learn which turn the
-	// interrupt cut (round-10, R10-6).
+	// interrupt cut.
 	id.interruptMarks = append(id.interruptMarks, interruptMark{
 		seq:  r.flushStampSeq,
 		turn: interruptedTurnIndex,
@@ -1427,26 +1418,26 @@ func (r *Router) MarkFlushSendsInterrupted(threadID string, interruptedTurnIndex
 
 // RestoreFlushSendsInterrupted reverts MarkFlushSendsInterrupted after
 // a failed interrupt request, writing back each entry's previous stamp.
-// Entries consumed in the meantime are gone from the FIFO and skipped —
+// Entries consumed in the meantime are gone from the FIFO and skipped:
 // their echo already settled under the tentative stamp, the safe side
 // of that race (the provider provably drained them mid-interrupt).
 //
 // The restore applies only while the token's stamp epoch is still the
 // thread's current one: a concurrent interrupt that Marked after this
-// call re-stamped every surviving entry, and its stamp is live — a
+// call re-stamped every surviving entry, and its stamp is live; a
 // succeeded later interrupt's provenance must not be reverted by an
 // earlier call's failure. A restore arriving under a newer epoch is
 // PARKED instead of dropped, and an applied restore steps the epoch
-// back and chains through parked epochs — overlapping interrupts that
+// back and chains through parked epochs: overlapping interrupts that
 // all fail unwind fully regardless of failure order, while an unwind
 // parked under a succeeded interrupt's epoch stays (correctly)
-// unreachable (round-9, R9-2). A token from before a session
+// unreachable. A token from before a session
 // replacement (thread reactivation epoch moved) no-ops entirely, and
 // stale-generation parked unwinds are dropped when the chain reaches
-// them (round-9, R9-6).
+// them.
 func (r *Router) RestoreFlushSendsInterrupted(threadID string, tok FlushStampToken) {
 	if tok.seq == 0 {
-		// Zero-value token — no Mark ever ran for it.
+		// Zero-value token: no Mark ever ran for it.
 		return
 	}
 	r.mu.Lock()
@@ -1462,10 +1453,10 @@ func (r *Router) RestoreFlushSendsInterrupted(threadID string, tok FlushStampTok
 		return
 	}
 	// The thread-level mark list unwinds independently of the stamp
-	// epochs — Mark appends even when it stamped no entries, so this
-	// must run before every stamp-path early return (round-10, R10-6).
+	// epochs: Mark appends even when it stamped no entries, so this
+	// must run before every stamp-path early return.
 	// Removal is seq-keyed, so overlapping failed interrupts unwind
-	// correctly in any restore order (round-11, R11-3).
+	// correctly in any restore order.
 	r.removeInterruptMarkLocked(threadID, tok.seq)
 	if len(tok.prev) == 0 {
 		return
@@ -1515,7 +1506,7 @@ func (r *Router) applyFlushStampRestoreLocked(threadID string, tok FlushStampTok
 }
 
 // removeInterruptMarkLocked deletes seq's entry from the thread's
-// interrupt-mark list, wherever it sits — a failed interrupt withdraws
+// interrupt-mark list, wherever it sits: a failed interrupt withdraws
 // exactly its own claim, leaving every other live mark in place, so
 // overlapping failures unwind correctly in any restore order.
 // Idempotent: a duplicate removal finds nothing. Caller holds r.mu.
@@ -1532,7 +1523,7 @@ func (r *Router) removeInterruptMarkLocked(threadID string, seq uint64) {
 // unclaimPendingSendAnchor reverts an AnchoredAtInterrupt claim whose
 // store write failed, restoring the echo-time bump as the row's
 // fallback positioning. No-op when the entry was consumed in the
-// meantime — the echo already handled the row under the claimed
+// meantime: the echo already handled the row under the claimed
 // (stamp-only) semantics, which is the safe side of the race.
 func (r *Router) unclaimPendingSendAnchor(threadID, aoItemID string) {
 	r.mu.Lock()
@@ -1593,7 +1584,7 @@ func (r *Router) markPendingSendsAnchoredAtInterrupt(threadID string, ids map[st
 
 // MarkPendingSendAnchoredAtInterrupt is the app-layer entry point for
 // pending entries REGISTERED during interrupt handling for a row that
-// is already at its user-visible position — the Codex re-send after
+// is already at its user-visible position: the Codex re-send after
 // interrupt registers a fresh non-deferred entry for the
 // eagerly-persisted flush row, and its echo must stamp without
 // re-bumping, exactly like the entries the triage-internal interrupt

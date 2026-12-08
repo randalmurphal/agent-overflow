@@ -1,8 +1,8 @@
-// Package triage — Claude-flavored file_change tool_result extractor.
+// Package triage: Claude-flavored file_change tool_result extractor.
 //
 // Sibling of tool_result_file_change.go (Codex extractor). The two
-// providers describe a file edit with completely different wire shapes
-// — Codex sends a normalised `meta.item.changes[]` with per-file
+// providers describe a file edit with completely different wire shapes:
+// Codex sends a normalised `meta.item.changes[]` with per-file
 // `path`/`kind`/`diff`, while Claude attaches a per-tool
 // `tool_use_result` sibling whose shape varies by tool name. This file
 // translates the four Claude file-edit tools' result shapes into the
@@ -35,7 +35,7 @@ import (
 // ExtractClaudeFileChangeToolResult translates a Claude EventToolComplete
 // Meta into the same (ToolResultMeta, unified-diff bytes) shape the
 // Codex extractor returns. Returns ok=false when the wire shape doesn't
-// carry enough data to render — caller treats it as a no-op (typical
+// carry enough data to render: caller treats it as a no-op (typical
 // on EventToolStart, where tool_use_result hasn't been emitted yet).
 //
 // `fallbackFilePath` comes from the persisted launch row's
@@ -141,7 +141,7 @@ func hasClaudeToolResultFields(obj map[string]json.RawMessage) bool {
 
 // claudeStructuredPatchHunk mirrors the upstream `hunkSchema` shape from
 // claude-code-source-code/src/tools/FileEditTool/types.ts. `Lines`
-// entries are the body — each starts with `+`, `-`, or ` `. There is
+// entries are the body: each starts with `+`, `-`, or ` `. There is
 // no `@@` header on the wire; we synthesize one from the line counts.
 type claudeStructuredPatchHunk struct {
 	OldStart int      `json:"oldStart"`
@@ -152,7 +152,7 @@ type claudeStructuredPatchHunk struct {
 }
 
 // claudeStructuredPatchToFileChange handles Edit, MultiEdit, and Write
-// (type:"update") — anything that ships hunks via `structuredPatch`.
+// (type:"update"): anything that ships hunks via `structuredPatch`.
 // Multiple hunks against one file are concatenated into a single
 // fileChange entry (Claude tool calls are 1:1 with a file).
 func claudeStructuredPatchToFileChange(payload map[string]json.RawMessage, fallbackFilePath, workspaceRoot string) (ToolResultMeta, []byte, bool) {
@@ -215,7 +215,7 @@ func formatClaudeStructuredPatchBody(hunks []claudeStructuredPatchHunk) string {
 // non-empty `structuredPatch` (the "update" path) takes precedence
 // and delegates to the shared structured-patch helper. Otherwise it
 // treats the payload as a "create" with the file's full content as
-// the added body — emitted via the `kind:"added"` branch of
+// the added body: emitted via the `kind:"added"` branch of
 // buildUnifiedPatch which prepends `--- /dev/null`. Older wire shapes
 // may omit `type`; structuredPatch presence is the stronger signal.
 func claudeWriteToFileChange(payload map[string]json.RawMessage, fallbackFilePath, workspaceRoot string) (ToolResultMeta, []byte, bool) {
@@ -232,8 +232,8 @@ func claudeWriteToFileChange(payload map[string]json.RawMessage, fallbackFilePat
 		return ToolResultMeta{}, nil, false
 	}
 
-	content := rawString(payload, "content")
-	typ := rawString(payload, "type")
+	content := jsonStringAt(payload["content"])
+	typ := jsonStringAt(payload["type"])
 	if typ == "create" || (typ == "" && content != "") {
 		changes := []fileChange{{Path: normalizedPath, Kind: "added", Diff: content}}
 		return finaliseClaudeFileChange(changes)
@@ -243,7 +243,7 @@ func claudeWriteToFileChange(payload map[string]json.RawMessage, fallbackFilePat
 
 // notebookEditDiffInputCap bounds the total input size fed to
 // go-difflib.GetUnifiedDiffString. The underlying SequenceMatcher is
-// O(N²) expected, O(N³) worst case — a multi-MB notebook on the
+// O(N²) expected, O(N³) worst case: a multi-MB notebook on the
 // triage hot path would stall the per-thread router. Above this cap
 // we fall through to the summary-only path. 256 KiB
 // keeps worst-case latency comfortably under ~50ms on typical
@@ -252,7 +252,7 @@ const notebookEditDiffInputCap = 256 * 1024
 
 // claudeNotebookEditToFileChange synthesises a unified diff between
 // `original_file` and `updated_file`. NotebookEdit is the one Claude
-// file-edit tool that doesn't ship a structuredPatch — the upstream
+// file-edit tool that doesn't ship a structuredPatch: the upstream
 // schema (NotebookEditTool.ts:60-85) carries the whole-file before/after
 // instead. go-difflib produces a deterministic, well-tested unified
 // diff with 3 lines of context (matching the `CONTEXT_LINES = 3`
@@ -271,7 +271,7 @@ func claudeNotebookEditToFileChange(payload map[string]json.RawMessage, fallback
 	updated := claudeNotebookContentField(payload, "updated_file", "updatedFile")
 
 	// Cap input before invoking difflib (see notebookEditDiffInputCap).
-	// Identical-content fallback also lands here — the row still
+	// Identical-content fallback also lands here: the row still
 	// appears with the path.
 	if len(original)+len(updated) > notebookEditDiffInputCap {
 		return claudeNotebookSummaryOnly(normalizedPath)
@@ -286,7 +286,7 @@ func claudeNotebookEditToFileChange(payload map[string]json.RawMessage, fallback
 	}
 	patch, err := difflib.GetUnifiedDiffString(udiff)
 	if err != nil {
-		// Library failure — drop the row rather than persist a stub.
+		// Library failure: drop the row rather than persist a stub.
 		// difflib doesn't actually return errors in practice (the
 		// signature is a future-proofing artifact), so this is
 		// defense-in-depth.
@@ -330,20 +330,20 @@ func finaliseClaudeFileChange(changes []fileChange) (ToolResultMeta, []byte, boo
 }
 
 func claudeFilePathFromPayload(payload map[string]json.RawMessage, fallback string) string {
-	if path := rawString(payload, "filePath"); path != "" {
+	if path := jsonStringAt(payload["filePath"]); path != "" {
 		return path
 	}
-	if path := rawString(payload, "file_path"); path != "" {
+	if path := jsonStringAt(payload["file_path"]); path != "" {
 		return path
 	}
 	return fallback
 }
 
 func claudeNotebookPathFromPayload(payload map[string]json.RawMessage, fallback string) string {
-	if path := rawString(payload, "notebookPath"); path != "" {
+	if path := jsonStringAt(payload["notebookPath"]); path != "" {
 		return path
 	}
-	if path := rawString(payload, "notebook_path"); path != "" {
+	if path := jsonStringAt(payload["notebook_path"]); path != "" {
 		return path
 	}
 	return claudeFilePathFromPayload(payload, fallback)
@@ -353,10 +353,10 @@ func claudeNotebookPathFromPayload(payload map[string]json.RawMessage, fallback 
 // snake_case / camelCase variants. Returns "" if neither key is set or
 // the value isn't a string.
 func claudeNotebookContentField(payload map[string]json.RawMessage, primary, secondary string) string {
-	if v := rawString(payload, primary); v != "" {
+	if v := jsonStringAt(payload[primary]); v != "" {
 		return v
 	}
-	return rawString(payload, secondary)
+	return jsonStringAt(payload[secondary])
 }
 
 // ExtractClaudeLaunchFilePath reads the file path the Claude tool

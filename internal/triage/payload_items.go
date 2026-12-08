@@ -93,12 +93,11 @@ func (r *Router) newCommandOutputToolCall(
 }
 
 // bufferCommandOutputDelta routes a streaming Codex output chunk through
-// the stream-persist buffer instead of writing it straight through. The
-// old per-chunk path cost one item read, a payload append, a full item
-// upsert, and a wire upsert PER CHUNK — a chatty command (build logs,
-// file dumps) turned into hundreds of SQLite transactions and frontend
-// upserts per second. Buffered, each flush window (100ms / 64KB) pays
-// that cost once.
+// the stream-persist buffer instead of writing it straight through. A
+// per-chunk write costs one item read, a payload append, a full item
+// upsert, and a wire upsert, so a chatty command (build logs, file dumps)
+// would cost hundreds of SQLite transactions and frontend upserts per
+// second. Buffered, each flush window (100ms / 64KB) pays that cost once.
 func (r *Router) bufferCommandOutputDelta(evt provider.ProviderEvent, itemID string) error {
 	if !r.hasCommandOutputBuffer(evt.ThreadID, itemID) {
 		// Window start: verify the row once per flush window. The row
@@ -254,8 +253,8 @@ func (r *Router) handleProposedPlan(evt provider.ProviderEvent) error {
 	}
 	// AFTER the item upsert, preserving the order a pane already sees. The
 	// plan row is what makes hasActionableProposedPlan true, and that
-	// derived column is how every OTHER surface — the sidebar pill on a
-	// thread with no pane — learns a plan is awaiting a decision.
+	// derived column is how every OTHER surface (the sidebar pill on a
+	// thread with no pane) learns a plan is awaiting a decision.
 	r.emitThreadRow(evt.ThreadID)
 	return nil
 }
@@ -304,34 +303,10 @@ func eventItemID(evt provider.ProviderEvent) string {
 	if evt.ItemID != "" {
 		return strings.TrimSpace(evt.ItemID)
 	}
-	if id := strings.TrimSpace(metaNestedString(evt.Meta, "item", "id")); id != "" {
+	if id := strings.TrimSpace(jsonStringAt(evt.Meta, "item", "id")); id != "" {
 		return id
 	}
-	return strings.TrimSpace(metaNestedString(evt.Meta, "itemId"))
-}
-
-func metaNestedString(raw json.RawMessage, path ...string) string {
-	if len(raw) == 0 || len(path) == 0 {
-		return ""
-	}
-
-	var current any
-	if err := json.Unmarshal(raw, &current); err != nil {
-		return ""
-	}
-	for _, segment := range path {
-		obj, ok := current.(map[string]any)
-		if !ok {
-			return ""
-		}
-		next, ok := obj[segment]
-		if !ok {
-			return ""
-		}
-		current = next
-	}
-	value, _ := current.(string)
-	return value
+	return strings.TrimSpace(jsonStringAt(evt.Meta, "itemId"))
 }
 
 func (r *Router) newToolCallItem(
@@ -399,9 +374,9 @@ func (r *Router) attachPayloadToItemWithEmit(
 	// Append-only hot path: when the item already owns a payload of the
 	// same kind and the caller isn't replacing the blob wholesale, we
 	// append the delta inside SQLite and update meta + summary without
-	// ever reading the prior data into Go memory. The former path —
-	// GetPayloadData → append(existing, data...) → write full blob —
-	// was O(N^2) in cumulative payload size. Meta is derived from the
+	// ever reading the prior data into Go memory; reading, appending and
+	// rewriting the whole blob would be O(N^2) in cumulative payload size.
+	// Meta is derived from the
 	// DELTA alone while streaming. command_output meta gets rebuilt
 	// from the cumulative payload at completion; for diff the caller
 	// passes replace=true anyway, so we stay on the full-write branch
@@ -418,10 +393,9 @@ func (r *Router) attachPayloadToItemWithEmit(
 		if item.CreatedAt == 0 {
 			item.CreatedAt = now
 		}
-		// Chunk append + item upsert run as ONE store transaction — this
-		// fires per 100ms command-output flush window (and per diff
-		// append), where the former AppendPayloadData → persistItem pair
-		// cost two writer-lock acquisitions for one logical operation.
+		// Chunk append + item upsert run as ONE store transaction, so the
+		// 100ms command-output flush window (and each diff append) takes
+		// one writer lock per logical operation instead of two.
 		if err := r.persistItemWithPayloadAppend(item, payloadID, data, metaJSON, emit); err != nil {
 			return fmt.Errorf("append %s payload %s: %w", payloadKind, payloadID, err)
 		}
@@ -496,7 +470,7 @@ func BuildPayloadMeta(payloadKind string, evt provider.ProviderEvent) string {
 		// Compaction reasoning shares the thinking payload shape (preview +
 		// optional signature); both render as a tail-clipped reasoning body.
 		tm := ExtractThinkingMeta(evt.Content)
-		tm.Signature = metaNestedString(evt.Meta, "signature")
+		tm.Signature = jsonStringAt(evt.Meta, "signature")
 		data, err := json.Marshal(tm)
 		if err != nil {
 			log.Printf("triage: marshal thinking meta: %v", err)

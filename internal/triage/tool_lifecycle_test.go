@@ -257,7 +257,7 @@ func TestCodexCompletionOnlyToolBetweenCompletedMessages(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	router.settleWG.Wait()
+	router.settleGroup.Wait()
 
 	meta, _ := json.Marshal(map[string]any{
 		"toolName": "close_agent",
@@ -408,7 +408,7 @@ func TestToolCompleteOnErroredFlipsToErrored(t *testing.T) {
 // launch row's status (invariant: launch stays running until the actual
 // task_lifecycle terminal arrives) and must NOT create a sibling
 // completion row. The sibling is the responsibility of
-// handleBackgroundTaskTerminal — see
+// handleBackgroundTaskTerminal: see
 // TestHandleEventBackgroundTaskTerminal_InsertsSibling for the
 // sibling-row assertions.
 func TestToolCompleteOnBackgroundedKeepsLaunchRunning(t *testing.T) {
@@ -470,7 +470,7 @@ func TestToolCompleteOnBackgroundedPromotesMissingFlag(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// Start without is_background — simulate a provider drift.
+	// Start without is_background: simulate a provider drift.
 	startMeta, _ := json.Marshal(map[string]any{
 		"toolName": "Bash",
 		"input":    map[string]any{"command": "long &"},
@@ -519,7 +519,7 @@ func TestToolCompleteOnBackgroundedPromotesMissingFlag(t *testing.T) {
 // completion's `watch_task` marker must land on the launch row's meta
 // (the keep-running flip does a selective one-key merge), the row still
 // counts as live background work (reaper / revert / context-repair
-// consumers), but the flush-queue predicate ignores it — a persistent
+// consumers), but the flush-queue predicate ignores it; a persistent
 // watch must not starve a queued user send until session end.
 func TestToolCompleteWatchTaskKeepsRunningButNotQueueBlocking(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -612,7 +612,7 @@ func TestToolCompleteBackgroundStaysQueueBlocking(t *testing.T) {
 
 // TestToolCompleteWithNoLaunchIsNoop guards against orphan completions
 // (e.g. a partial replay that lost the start). We tolerate missing
-// launches silently — failing here would mean a bad provider stream
+// launches silently: failing here would mean a bad provider stream
 // could corrupt the timeline.
 func TestToolCompleteWithNoLaunchIsNoop(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -655,7 +655,7 @@ func TestToolStartWithoutItemIDIsNoop(t *testing.T) {
 }
 
 // TestToolStartIdempotentOnReplay covers duplicate EventToolStart
-// delivery — e.g. Claude's resynthesised system/task_started after a
+// delivery, e.g. Claude's resynthesised system/task_started after a
 // reconnect, which lands a second EventToolStart with the same ItemID.
 // The second start must not collide on the UNIQUE id constraint;
 // instead the row's summary refreshes and is_background can flip if
@@ -1220,8 +1220,8 @@ func TestMcpCompletionContentAttachesPayload(t *testing.T) {
 }
 
 // TestTaskStartedMergesTaskIDIntoItemMeta (Bug A) verifies that the
-// Claude adapter's `system/task_started` event — an EventToolStart
-// carrying ONLY task_id in Meta — is treated as a meta-merge onto an
+// Claude adapter's `system/task_started` event (an EventToolStart
+// carrying ONLY task_id in Meta) is treated as a meta-merge onto an
 // existing tool_call row. The launch row's summary / tool_name /
 // status are preserved; only items.meta.task_id is updated.
 func TestTaskStartedMergesTaskIDIntoItemMeta(t *testing.T) {
@@ -1274,8 +1274,8 @@ func TestTaskStartedMergesTaskIDIntoItemMeta(t *testing.T) {
 }
 
 // TestSubagentModelMergesIntoItemMetaWithoutClobber verifies that the
-// claude parser's per-subagent model meta-update — an EventToolStart
-// carrying ONLY `subagent_model` in Meta — merges onto the parent
+// claude parser's per-subagent model meta-update (an EventToolStart
+// carrying ONLY `subagent_model` in Meta) merges onto the parent
 // Agent tool_call row. The launch row's summary / tool_name / status
 // are preserved; only items.meta.subagent_model is added. This is the
 // signal the SubagentGroup card reads to render `<agent_type>
@@ -1463,7 +1463,7 @@ func TestMirroredCommandRowChangesToSkillInPlace(t *testing.T) {
 
 // TestMergeItemMetaCorrelationFieldsRebuildsMalformedExisting verifies
 // that a corrupt items.meta blob (e.g. truncated JSON from a prior
-// crash) does not block the merge — the helper rebuilds the meta
+// crash) does not block the merge: the helper rebuilds the meta
 // around the requested correlation fields rather than carrying the
 // malformed payload forward. SQLite's CHECK(json_valid(meta))
 // constraint guarantees we never see garbage on the integration path,
@@ -1484,7 +1484,7 @@ func TestMergeItemMetaCorrelationFieldsRebuildsMalformedExisting(t *testing.T) {
 	if parsed["subagent_model"] != "claude-opus-4-7" {
 		t.Errorf("subagent_model not on rebuilt meta: %v", parsed["subagent_model"])
 	}
-	// The malformed fragment is dropped on rebuild — no carry-forward.
+	// The malformed fragment is dropped on rebuild: no carry-forward.
 	if _, lingering := parsed["toolName"]; lingering {
 		t.Errorf("malformed meta carried partial fields forward: %v", parsed)
 	}
@@ -1521,7 +1521,7 @@ func TestTaskStartedMetaMergeNoopsWhenItemMissing(t *testing.T) {
 // items.meta.task_id and stashes the terminal keyed by both task_id
 // and the resolved tool_use_id.
 //
-// Post-stash refactor: task_updated NEVER writes the sibling — it
+// Post-stash refactor: task_updated NEVER writes the sibling; it
 // stashes the terminal in pending_background_task_terminals so the
 // tray query hides the launch. The sibling is written later when
 // the agent observes completion via TaskOutput or
@@ -1647,7 +1647,7 @@ func TestKilledTaskUpdatedWithoutLaunchDoesNotCreateOrphanCompletion(t *testing.
 // row frozen at running. The timeline renders "agent dispatched this
 // background tool" and "the background work actually finished" as two
 // historically accurate rows. Note: a task_updated-sourced terminal
-// alone only stashes — see TestHandleEventBackgroundTaskTerminal_StashThenObservationFlow.
+// alone only stashes; see TestHandleEventBackgroundTaskTerminal_StashThenObservationFlow.
 func TestHandleEventBackgroundTaskTerminal_InsertsSibling(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -1711,7 +1711,7 @@ func TestHandleEventBackgroundTaskTerminal_InsertsSibling(t *testing.T) {
 		t.Error("expected sibling to carry a result payload")
 	}
 
-	// A second invocation with the same task_id must be idempotent — no
+	// A second invocation with the same task_id must be idempotent: no
 	// new row; the existing sibling is re-upserted in place.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventBackgroundTaskTerminal, ThreadID: "t1", ItemID: "bg-insert",
@@ -1827,7 +1827,7 @@ func TestHandleEventBackgroundTaskTerminal_StashThenObservationFlow(t *testing.T
 	}
 
 	// Phase 2: task_output observation arrives. Different (richer)
-	// fields — output_file present here, status/exit_code already in
+	// fields: output_file present here, status/exit_code already in
 	// stash. Drains stash, writes sibling, emits state=drained.
 	emissions.reset()
 	observeMeta, _ := json.Marshal(map[string]any{
@@ -1859,7 +1859,7 @@ func TestHandleEventBackgroundTaskTerminal_StashThenObservationFlow(t *testing.T
 		t.Errorf("output_file = %v, want /tmp/long-job.txt (from observation)", doneMeta["output_file"])
 	}
 
-	// Stash drained — no longer present.
+	// Stash drained: no longer present.
 	if _, found, err := st.GetPendingBackgroundTerminal("t1", "tsk-flow"); err != nil {
 		t.Fatalf("read stash post-drain: %v", err)
 	} else if found {
@@ -1947,9 +1947,9 @@ func TestHandleEventBackgroundTaskTerminal_AppendsAtCurrentTurn(t *testing.T) {
 // sibling on the launch's turn, not the thread's current one. Every
 // other row under that launch is pinned to the launch's turn (invariant
 // 10), so a sibling parked on the main thread's later turn sorts after
-// every row the agent writes afterwards — the "done" row rode the tail
-// of the agent's newest activity run for the rest of its life (live
-// 2026-09-01). The top-level rule above is unchanged.
+// every row the agent writes afterwards: the "done" row rode the tail
+// of the agent's newest activity run for the rest of its life. The
+// top-level rule above is unchanged.
 func TestHandleEventBackgroundTaskTerminal_ScopedSiblingStaysOnLaunchTurn(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -2061,8 +2061,8 @@ func TestHandleEventBackgroundTaskTerminal_AppendsToLatestPersistedTurn(t *testi
 // TestHandleEventBackgroundTaskTerminal_Enriches covers the two-event
 // task-updated + TaskOutput sequence where the second call carries a
 // richer payload (exit_code, output_file) than the first. The sibling
-// row must upsert in place — same id, same turn and item index even when
-// a later turn is open, no duplicate row — and the richer payload must
+// row must upsert in place (same id, same turn and item index even when
+// a later turn is open, no duplicate row) and the richer payload must
 // win.
 func TestHandleEventBackgroundTaskTerminal_Enriches(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -2081,9 +2081,9 @@ func TestHandleEventBackgroundTaskTerminal_Enriches(t *testing.T) {
 		t.Fatalf("seed launch: %v", err)
 	}
 
-	// First terminal from TaskOutput — basic shape (no exit_code /
+	// First terminal from TaskOutput: basic shape (no exit_code /
 	// output_file yet). Note: task_updated alone wouldn't create a
-	// sibling under the post-stash model — see
+	// sibling under the post-stash model; see
 	// TestHandleEventBackgroundTaskTerminal_StashThenObservationFlow.
 	basicMeta, _ := json.Marshal(map[string]any{
 		"task_id":     "tsk-enrich",
@@ -2106,7 +2106,7 @@ func TestHandleEventBackgroundTaskTerminal_Enriches(t *testing.T) {
 		t.Fatalf("initial turn_index=%d, want 0", initial.TurnIndex)
 	}
 
-	// Second terminal from TaskOutput — richer payload, while a later
+	// Second terminal from TaskOutput: richer payload, while a later
 	// turn is the write head.
 	seedOpenTurn(t, router, st, "t1", 2)
 	exit := 0
@@ -2260,7 +2260,7 @@ func TestRecoverOrphanedBackgroundTasks(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// Seed a backgrounded launch with task_id meta — mimics the live
+	// Seed a backgrounded launch with task_id meta: mimics the live
 	// flow where Claude task_started attached the task_id correlation.
 	startMeta, _ := json.Marshal(map[string]any{
 		"toolName":      "Bash",
@@ -2306,7 +2306,7 @@ func TestRecoverOrphanedBackgroundTasks(t *testing.T) {
 		t.Errorf("Status = %q, want %q", dones[0].Status, statusKilled)
 	}
 
-	// Recovery never writes a stash row — it goes straight to the
+	// Recovery never writes a stash row: it goes straight to the
 	// sibling, so a half-state crash leaves the launch re-discoverable
 	// by the next sweep.
 	if _, found, err := st.GetPendingBackgroundTerminal("t1", "tsk-orphan"); err != nil {
@@ -2357,7 +2357,7 @@ func TestRecoverOrphanedBackgroundTasks(t *testing.T) {
 // a moment ago, so a client that mounted before the sweep finished holds
 // a lock answer the sweep just invalidated. Each recovered launch nudges
 // through writeBackgroundCompletionSibling, which is why the sweep needs
-// no post-pass emit of its own — and could not have one, since the
+// no post-pass emit of its own, and could not have one, since the
 // channel is thread-keyed and the sweep spans threads.
 func TestRecoverOrphanedBackgroundTasksNudgesTheWorkspaceLock(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -2394,7 +2394,7 @@ func TestRecoverOrphanedBackgroundTasksNudgesTheWorkspaceLock(t *testing.T) {
 // is_background=1 with NO task_id; the synthetic completion sibling is
 // keyed off the LAUNCH id (backgroundCompletionID), so no task_id is
 // needed. Before the claude-tui fix the store query excluded these and
-// they rendered "running" forever after a restart — this is the
+// they rendered "running" forever after a restart: this is the
 // regression guard for that.
 func TestRecoverOrphanedBackgroundTasksWithoutTaskID(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -2458,8 +2458,8 @@ func TestRecoverOrphanedBackgroundTasksWithoutTaskID(t *testing.T) {
 // meant a stash row stranded from a prior app session would leave
 // its launch visible as "running" forever on next boot.
 //
-// Now recovery drains the stash and uses its data — status, exit
-// code, output file — to write the session_died sibling. The user
+// Now recovery drains the stash and uses its data (status, exit
+// code, output file) to write the session_died sibling. The user
 // sees the real outcome the host captured rather than a generic
 // stopped state.
 func TestRecoverOrphanedBackgroundTasksDrainsStash(t *testing.T) {
@@ -2499,7 +2499,7 @@ func TestRecoverOrphanedBackgroundTasksDrainsStash(t *testing.T) {
 		ExitCode:   &exit,
 		OutputFile: "/tmp/stash-output.txt",
 		Source:     "task_updated",
-		CreatedAt:  100, // ancient — would be filtered by synth retention
+		CreatedAt:  100, // ancient: would be filtered by synth retention
 	}); err != nil {
 		t.Fatalf("seed stash: %v", err)
 	}
@@ -2512,7 +2512,7 @@ func TestRecoverOrphanedBackgroundTasksDrainsStash(t *testing.T) {
 		t.Fatalf("recovered = %d, want 1", recovered)
 	}
 
-	// Sibling materialised with the stash's status — "completed" with
+	// Sibling materialised with the stash's status: "completed" with
 	// exit 0 maps to statusCompleted, not statusKilled.
 	dones := findItemsByKind(t, st, "t1", itemKindBackgroundDone)
 	if len(dones) != 1 {
@@ -2525,14 +2525,14 @@ func TestRecoverOrphanedBackgroundTasksDrainsStash(t *testing.T) {
 		t.Errorf("Status = %q, want %q (merged from stash, not the no-stash 'killed' default)", dones[0].Status, statusCompleted)
 	}
 
-	// Stash row is gone — the drain is atomic, no half-state left.
+	// Stash row is gone: the drain is atomic, no half-state left.
 	if _, found, err := st.GetPendingBackgroundTerminal("t1", "tsk-stash-orphan"); err != nil {
 		t.Fatalf("read stash: %v", err)
 	} else if found {
 		t.Error("recovery should have drained the stash")
 	}
 
-	// Tray no longer shows the launch as "running alone" — the new
+	// Tray no longer shows the launch as "running alone": the new
 	// sibling pairs with it.
 	live, err := st.ListLiveBackgroundTasks("t1", 0)
 	if err != nil {
@@ -2584,7 +2584,7 @@ func TestForceClosedRow_LateCompletionDoesNotResurrect(t *testing.T) {
 		t.Fatalf("tool start: %v", err)
 	}
 
-	// 3. Turn completes without any matching EventToolComplete —
+	// 3. Turn completes without any matching EventToolComplete:
 	// simulates a dropped tool_result. Force-close flips the row to
 	// errored with the force-close marker.
 	if err := router.Handle(provider.ProviderEvent{
@@ -2596,7 +2596,7 @@ func TestForceClosedRow_LateCompletionDoesNotResurrect(t *testing.T) {
 	}
 
 	// Sanity: the force-close safety net ran and left the row errored
-	// with the force-close marker — without this, the later
+	// with the force-close marker; without this, the later
 	// resurrection assertion wouldn't be meaningful.
 	preLate, ok, err := st.GetThreadItem("t1", "late-complete")
 	if err != nil || !ok {
@@ -2631,7 +2631,7 @@ func TestForceClosedRow_LateCompletionDoesNotResurrect(t *testing.T) {
 	if postLate.Status != statusErrored {
 		t.Errorf("spec invariant 23: late EventToolComplete resurrected a force-closed row: status=%q, want %q", postLate.Status, statusErrored)
 	}
-	// The force-close marker must survive intact — neither stripped
+	// The force-close marker must survive intact: neither stripped
 	// nor duplicated by the dropped late completion.
 	if !strings.Contains(postLate.Summary, "turn ended with tool unresolved") {
 		t.Errorf("spec invariant 23: force-close marker stripped by late completion: %q", postLate.Summary)
@@ -2656,7 +2656,7 @@ func TestForceClosedRow_LateCompletionDoesNotResurrect(t *testing.T) {
 // TestBackgroundTerminalStatus_KilledMapping locks in the Phase 1
 // distinction between killed (user-initiated stop) and errored
 // (runtime failure). A backgroundTaskTerminalMeta with status=killed
-// must map to statusKilled — even when is_error=true (the parser
+// must map to statusKilled, even when is_error=true (the parser
 // stamps is_error on every non-completed terminal, so the status
 // precedence has to favour killed over the generic errored bucket).
 // Every other non-completed status still collapses to statusErrored
@@ -2691,7 +2691,7 @@ func TestBackgroundTerminalStatus_KilledMapping(t *testing.T) {
 			// SDK-normalized form of `killed`: print.ts:2042-2047 maps
 			// the XML-form `killed` to `stopped` for SDK consumers.
 			// In normal flow, a stash from `task_updated` provides the
-			// raw `killed` and this case is unreachable — but if a
+			// raw `killed` and this case is unreachable, but if a
 			// `task_notification` arrives without a prior task_updated
 			// (notification-only path) the SDK form lands directly on
 			// the meta. Defensive mapping renders correctly as Stopped
@@ -2722,7 +2722,7 @@ func TestBackgroundTerminalStatus_KilledMapping(t *testing.T) {
 		})
 	}
 
-	// statusKilled must be the literal 'killed' — the store CHECK
+	// statusKilled must be the literal 'killed': the store CHECK
 	// constraint (migration v22) pins this literal, and the frontend
 	// renders the stopped RowError copy off this exact string. A rename
 	// would silently slip past the other tests in this file.
@@ -2812,7 +2812,7 @@ func TestAskUserQuestionLifecycle_StartCompletedFlipsToCompleted(t *testing.T) {
 	}
 
 	// Both questions (from launch) and answers (from completion)
-	// should be present in the merged item.meta — that's how the
+	// should be present in the merged item.meta: that's how the
 	// frontend AskUserQuestionCard renders the per-option check/X
 	// grid.
 	var meta map[string]any
@@ -2909,7 +2909,7 @@ func TestAskUserQuestionLifecycle_PreservesPreviewInQuestions(t *testing.T) {
 	createTestThread(t, st, "t1")
 
 	// Preview bodies use markers that DON'T match their option labels
-	// or descriptions — otherwise a stripped `preview` field would
+	// or descriptions, otherwise a stripped `preview` field would
 	// still pass the assertions because the labels/descriptions
 	// already contain "Compact" / "Spacious".
 	startMeta, _ := json.Marshal(map[string]any{
@@ -2951,7 +2951,7 @@ func TestAskUserQuestionLifecycle_PreservesPreviewInQuestions(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("expected 1 tool_call, got %d", len(items))
 	}
-	// Distinguishing markers — appear ONLY inside the preview field.
+	// Distinguishing markers: appear ONLY inside the preview field.
 	// If the preview is silently stripped at any layer (parser,
 	// triage, persistence), these assertions fail even though the
 	// option labels and descriptions still contain the strings
@@ -2971,13 +2971,13 @@ func TestAskUserQuestionLifecycle_PreservesPreviewInQuestions(t *testing.T) {
 // text, so it must sort before it.
 //
 // The interrupt queue must defer a main-scope completion only behind a
-// SAME-scope (main) stream, never behind a subagent-scope stream — a main-scope
+// SAME-scope (main) stream, never behind a subagent-scope stream: a main-scope
 // "-> done" row can't fragment subagent-nested text. The old thread-wide check
 // queued the completion behind the subagent stream; because backgrounded
 // subagents stream continuously, the queue drained only at idle, landing the
 // completion AFTER the later main text.
 //
-// Reproduces thread 4d82b192 turn 18: "Report CPU model -> done" (Agent A)
+// Reproduces a captured turn: "Report CPU model -> done" (Agent A)
 // rendered after "First back" because A's completion was queued behind Agent B's
 // still-streaming subagent text and drained past "First back".
 func TestBackgroundCompletionOrdersBeforeLaterMainTextDespiteSubagentStream(t *testing.T) {
@@ -3028,7 +3028,7 @@ func TestBackgroundCompletionOrdersBeforeLaterMainTextDespiteSubagentStream(t *t
 		Meta: completionMeta, Content: `Agent "Report CPU model" completed`, Timestamp: time.Now(),
 	})
 
-	// Main loop then emits its acknowledgment — a NEW main-scope text row that
+	// Main loop then emits its acknowledgment: a NEW main-scope text row that
 	// arrived AFTER A's completion and must therefore sort after it.
 	step("First back", provider.ProviderEvent{
 		Kind: provider.EventTextDelta, ThreadID: "t1", Role: "assistant",
@@ -3077,7 +3077,7 @@ func TestBackgroundCompletionOrdersBeforeLaterMainTextDespiteSubagentStream(t *t
 // TestSameScopeBackgroundCompletionStillDefersBehindOwnSubagentStream is the
 // positive control for the scope-aware deferral: the fix must NOT over-correct.
 // A completion in the SAME scope as the open stream still has to defer
-// (invariant 11) — a row nested under a subagent can't render above that
+// (invariant 11): a row nested under a subagent can't render above that
 // subagent's own still-streaming text.
 //
 // A backgrounded tool runs INSIDE subagent agentB (scope "agentB"); its
@@ -3122,7 +3122,7 @@ func TestSameScopeBackgroundCompletionStillDefersBehindOwnSubagentStream(t *test
 		Meta: innerMeta, ParentToolUseID: "agentB", Timestamp: time.Now(),
 	})
 
-	// agentB streams text (scope "agentB") — opens the same-scope stream.
+	// agentB streams text (scope "agentB"): opens the same-scope stream.
 	step("agentB text", provider.ProviderEvent{
 		Kind: provider.EventTextDelta, ThreadID: "t1", Role: "assistant",
 		Content: "inner work", ParentToolUseID: "agentB", Timestamp: time.Now(),
@@ -3145,7 +3145,7 @@ func TestSameScopeBackgroundCompletionStillDefersBehindOwnSubagentStream(t *test
 			"it must defer behind agentB's own stream", len(queued))
 	}
 
-	// agentB keeps streaming, then its block closes — draining the queue.
+	// agentB keeps streaming, then its block closes: draining the queue.
 	step("agentB text 2", provider.ProviderEvent{
 		Kind: provider.EventTextDelta, ThreadID: "t1", Role: "assistant",
 		Content: " continues", ParentToolUseID: "agentB", Timestamp: time.Now(),
@@ -3183,7 +3183,7 @@ func TestSameScopeBackgroundCompletionStillDefersBehindOwnSubagentStream(t *test
 	}
 }
 
-// TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch — the
+// TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch: the
 // keep-running flip's first arm (promote foreground→background) merged
 // `watch_task`, but a launch that was ALREADY background at start took
 // the second arm, whose early return silently lost the marker. §E7's
@@ -3196,7 +3196,7 @@ func TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// run_in_background:true marks the launch background AT START —
+	// run_in_background:true marks the launch background AT START:
 	// the shape the current CLI does not send for Monitor, and the one
 	// that used to skip the merge.
 	startMeta, _ := json.Marshal(map[string]any{
@@ -3242,11 +3242,11 @@ func TestToolCompleteWatchTaskMergesOntoAlreadyBackgroundLaunch(t *testing.T) {
 // TestToolCompleteUnflaggedSettlesFlaggedClaudeLaunch pins the completion
 // path's authority on a Claude thread: the launch row's is_background
 // came from the tool_use INPUT (`run_in_background:true`), and a
-// completion the parser did NOT classify as a backgrounding ack — a hook
-// deny, a permission denial — settles the row in place and clears the
-// flag. Before this the row stayed `running` forever with no task_id,
-// and a top-level one blocked the idle reaper and the flush queue for
-// the life of the session (2026-09-02).
+// completion the parser did NOT classify as a backgrounding ack (a hook
+// deny, a permission denial) settles the row in place and clears the
+// flag. Otherwise the row stays `running` forever with no task_id, and a
+// top-level one blocks the idle reaper and the flush queue for the life of
+// the session.
 func TestToolCompleteUnflaggedSettlesFlaggedClaudeLaunch(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -3307,7 +3307,7 @@ func TestToolCompleteUnflaggedSettlesFlaggedClaudeLaunch(t *testing.T) {
 // landing on the launch row when `system/task_started` never did
 // (reconnect gap, or a sidechain row the correlation hold could not
 // reach): the tray row then has something to stop by and the later
-// terminal can resolve to it. A task_started that DID land wins — first
+// terminal can resolve to it. A task_started that DID land wins: first
 // non-empty value stays.
 func TestToolCompleteBackgroundAckStampsTaskID(t *testing.T) {
 	router, st, _ := newTestRouter(t)

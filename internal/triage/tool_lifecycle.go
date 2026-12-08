@@ -44,7 +44,7 @@ const (
 	// ItemKindError is the generic provider / dispatch failure row. It is
 	// the one kind the sidebar's Failed pill matches, which is why an
 	// emitted row of this kind also fires thread:error_notice
-	// (Router.emitErrorNotice) — api_error deliberately does not. Exported
+	// (Router.emitErrorNotice): api_error deliberately does not. Exported
 	// because internal/app persists three failure rows of this kind (send,
 	// steer, flush dispatch) and the notice keys on the exact string.
 	ItemKindError = "error"
@@ -73,14 +73,14 @@ const (
 // already-persisted tool_call row (merging correlation metadata that
 // arrived on a later signal) rather than launching a new tool. Two forms:
 //   - an explicit meta_update_only flag (Codex spawn-agent receiver labels);
-//   - the implicit shape — no toolName, no input, carrying one of the
+//   - the implicit shape: no toolName, no input, carrying one of the
 //     correlation keys: task_id and/or parent_tool_use_id from Claude's
 //     system/task_started (they ride together), or subagent_model from a
 //     subagent assistant envelope.
 //
 // The handleToolStart gate and persistToolCallLaunch MUST agree on this. If
 // the gate under-detects, the event runs settleStreamingBeforeTimelineBoundary
-// and wrongly settles whatever streaming text is live — for the subagent
+// and wrongly settles whatever streaming text is live: for the subagent
 // model-stamp (ItemID = parent Agent tool_use_id, no ParentToolUseID, so it
 // settles the MAIN scope) that fragments the main message mid-stream whenever
 // a backgrounded subagent reports in. If persist under-detects it fabricates a
@@ -185,10 +185,10 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 			// launch row only lands when the subagent transcript
 			// projection catches up (an async agent can lag by a full
 			// turn). Hold the correlation fields for the create path
-			// below instead of dropping them — the drop permanently
-			// severed the task_id ↔ tool_use_id mapping (no Stop
-			// button, no terminal correlation: the tray-zombie class,
-			// 2026-08-31). A row that never materializes is fine: the
+			// below instead of dropping them: a drop would permanently
+			// sever the task_id ↔ tool_use_id mapping (no Stop
+			// button, no terminal correlation, a tray zombie). A row
+			// that never materializes is fine: the
 			// hold is bounded and swept with the threadState.
 			r.holdPendingToolCorrelation(evt.ThreadID, itemID, itemMetaCorrelationFields{
 				TaskID:          meta.TaskID,
@@ -337,7 +337,7 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 		// A persisted row's PARENT never moves. A re-delivered
 		// EventToolStart carrying a different scope is either a §E6
 		// carrier the parser bound the lifecycle to (the row's rows
-		// stay under the transcript root — transcript_root.go) or a
+		// stay under the transcript root: transcript_root.go) or a
 		// correlation the wire got to late; either way, reparenting an
 		// existing row silently relocates it out from under the card
 		// it already renders in. The event's scope still fills an
@@ -368,7 +368,7 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 	}
 
 	// Apply correlation metadata that arrived BEFORE this row existed
-	// (a held metaUpdateOnly — see the hold above). Runs for both the
+	// (a held metaUpdateOnly: see the hold above). Runs for both the
 	// fresh-create and re-discovered branches: either way this is the
 	// first time the correlation fields have a row to land on.
 	held, heldFound := r.takePendingToolCorrelation(evt.ThreadID, itemID)
@@ -440,7 +440,7 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 //
 // Returns empty when the tool isn't a user-input prompt or the meta
 // is missing the questions array. A malformed JSON payload is logged
-// (matching the policy in mergePathRefsIntoMeta) and skipped — the
+// (matching the policy in mergePathRefsIntoMeta) and skipped: the
 // row still persists, just without an allowlist.
 func userInputValidationTexts(toolName, metaJSON string) []string {
 	switch strings.TrimSpace(toolName) {
@@ -505,7 +505,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 	// Spec invariant 23 (docs/architecture/turn-lifecycle.md §Force-close
 	// safety net): once the turn-complete handler has force-closed a
 	// running tool_call to `errored`, the turn is over and any late
-	// EventToolComplete is noise — it must not resurrect the row or
+	// EventToolComplete is noise; it must not resurrect the row or
 	// rewrite the force-close summary. We extend that rule to every
 	// non-running terminal (errored / completed / declined): a row that
 	// has already settled should not be re-opened by a duplicate /
@@ -537,7 +537,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 		return r.persistItemWithInputPayload(launch, nil, launchInputPayload)
 	}
 
-	// Backgrounded tool_result is a placeholder — Claude sends it to
+	// Backgrounded tool_result is a placeholder: Claude sends it to
 	// close the wire-level tool_use block (universal tool-lifecycle
 	// invariant 20) but the real terminal for the task arrives later
 	// via EventBackgroundTaskTerminal. Per spec:
@@ -545,18 +545,18 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 	// row must STAY running + is_background=true. Refresh the
 	// is_background meta on the launch row (in case the start event
 	// missed the flag) but don't flip status and don't create a sibling
-	// tool_completion — that sibling now lives under
+	// tool_completion: that sibling now lives under
 	// handleBackgroundTaskTerminal.
 	//
 	// On a Claude thread the completion's OWN classification decides
-	// (`meta.IsBackground`, positive evidence read off the ack —
+	// (`meta.IsBackground`, positive evidence read off the ack:
 	// claude-wire.md §E2/§E2b): the launch row's flag came from the
 	// tool_use INPUT (`run_in_background:true`), and a flagged launch the
 	// CLI refused (hook deny, permission denial) answers with an error
-	// result and no task. Honouring the launch flag here kept such rows
-	// `running` forever with nothing to stop them by, and a top-level
-	// one blocked the idle reaper and the flush queue for as long as the
-	// session lived (2026-09-02). A Codex row's flag is stamped by the
+	// result and no task. Honouring the launch flag here would keep such
+	// rows `running` forever with nothing to stop them by, and a top-level
+	// one would block the idle reaper and the flush queue for as long as
+	// the session lived. A Codex row's flag is stamped by the
 	// projector from wire-typed signals (codex_background.go, invariant
 	// 25), not by its completion, so there the launch flag stays the
 	// authority.
@@ -571,7 +571,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 			}
 			changed = true
 		}
-		// Selective one-key merges — the full completion meta (tool_result
+		// Selective one-key merges: the full completion meta (tool_result
 		// echo, tool_use_result) must NOT bloat the launch row. The watch
 		// marker can be new in either arm: §E7's real Monitor launch
 		// carries no run_in_background (the ack is what backgrounds it),
@@ -630,7 +630,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 		// patch (handleSubagentBackgrounded), but the result is not a
 		// backgrounding ack: the command was refused, or it finished as
 		// it was moved. Nothing will ever settle this row but the result
-		// in hand. Clear the flag (column AND meta — the tray, the reaper
+		// in hand. Clear the flag (column AND meta: the tray, the reaper
 		// and the flush queue read the column; the stored meta is what a
 		// re-discovered launch merges from) and settle in place below
 		// like any inline tool.
@@ -692,7 +692,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 	// around instead of converging on the total. Rebuild the meta once at
 	// completion from the cumulative payload data so the final card
 	// reflects the full command output. This is one full blob read per
-	// command — acceptable overhead at turn boundary — and only touches
+	// command (acceptable overhead at turn boundary) and only touches
 	// the payload.meta column (data blob stays put).
 	if launch.PayloadID != "" && launch.PayloadKind == "command_output" {
 		if err := r.rebuildCommandOutputMeta(launch.ThreadID, launch.PayloadID); err != nil {
@@ -740,7 +740,7 @@ func (r *Router) persistToolCallCompletion(evt provider.ProviderEvent, launch st
 		r.emitBackgroundTray(evt.ThreadID, launch.ID)
 	}
 	// This row just went terminal. An AWAITED agent launch settles HERE
-	// and nowhere else — no completion sibling, no child terminal — so
+	// and nowhere else (no completion sibling, no child terminal) so
 	// this is the one moment its live counters can become durable.
 	return r.persistFinalSubagentProgressIfLaunch(persisted, evt.SessionToken)
 }
@@ -779,7 +779,7 @@ func (r *Router) persistFinalSubagentProgressIfLaunch(launch store.Item, session
 	if !isLaunch {
 		// A tick named a row nothing is attributed to. Drop the live
 		// entry rather than stamp agent counters onto a plain tool
-		// card — and rather than leave it to be swept at thread
+		// card, and rather than leave it to be swept at thread
 		// cleanup, where it would still be reported as live progress.
 		r.TakeSubagentProgress(launch.ThreadID, launch.ID)
 		return nil
@@ -817,7 +817,7 @@ func (r *Router) persistToolCallCompletedWithoutLaunch(evt provider.ProviderEven
 }
 
 // shouldPersistCodexCompletionWithoutLaunch names the Codex tools whose
-// item/completed is the WHOLE lifecycle — no item/started row precedes them —
+// item/completed is the WHOLE lifecycle (no item/started row precedes them)
 // and which therefore have to mint their own top-level row.
 //
 // MultiAgentV2's `send_input` item is completion-only too. It remains an
@@ -1102,7 +1102,7 @@ func decodeBackgroundTaskTerminalMeta(raw json.RawMessage) backgroundTaskTermina
 //     observation-event drain can merge the host's outcome into
 //     the persisted sibling. Reconnect-replay is idempotent (PK is
 //     thread_id+task_id). The chat-side `tool_completion` sibling
-//     is NOT written here — it comes later via task_notification
+//     is NOT written here: it comes later via task_notification
 //     (structured envelope or synthetic <task-notification> XML)
 //     or TaskOutput drain. The tray simply continues rendering the
 //     launch as "running" until the observation arrives; in practice
@@ -1110,13 +1110,13 @@ func decodeBackgroundTaskTerminalMeta(raw json.RawMessage) backgroundTaskTermina
 //     batch so the gap is sub-perceptual.
 //
 //   - source="task_updated", status="killed": Claude reports that the
-//     provider killed/stopped the background process — a user stop
+//     provider killed/stopped the background process; a user stop
 //     (StopClaudeTask → stop_task control_request → CLI replies
 //     task_updated{killed}), a foreground agent exiting and taking its
 //     shells with it, or session close (claude-wire.md §Background
 //     task ownership). Renders immediately without waiting for a later
 //     task_notification. When no launch row exists YET, the terminal
-//     is stashed instead of dropped — the row may land later via the
+//     is stashed instead of dropped: the row may land later via the
 //     subagent transcript projection (settleStashedTerminalForLate-
 //     Launch drains it then; the session-end settle prunes stashes
 //     whose row never materializes).
@@ -1131,7 +1131,7 @@ func decodeBackgroundTaskTerminalMeta(raw json.RawMessage) backgroundTaskTermina
 // drains and writes the sibling through the same shared helper.
 //
 // Persistence uses maybeDeferOrPersist so a mid-stream terminal queues
-// behind the active streaming block (invariant 11 — intended-order
+// behind the active streaming block (invariant 11: intended-order
 // item_index assignment).
 func (r *Router) handleBackgroundTaskTerminal(evt provider.ProviderEvent) error {
 	meta := decodeBackgroundTaskTerminalMeta(evt.Meta)
@@ -1153,9 +1153,9 @@ func (r *Router) handleBackgroundTaskTerminal(evt provider.ProviderEvent) error 
 // `provider:background_task_state{exited}` emit below (Tray-A: tray
 // reflects process state, not agent state).
 //
-// Launch resolution is best-effort. A missing launch is acceptable —
+// Launch resolution is best-effort. A missing launch is acceptable:
 // observation may still arrive later (carrying its own task_id), the
-// launch row itself may land later (subagent transcript projection —
+// launch row itself may land later (subagent transcript projection:
 // settleStashedTerminalForLateLaunch drains by task_id then), and the
 // session-end settle sweeps whatever remains.
 func (r *Router) stashBackgroundTaskTerminal(evt provider.ProviderEvent, meta backgroundTaskTerminalMeta) error {
@@ -1221,18 +1221,18 @@ func (r *Router) stashBackgroundTaskTerminal(evt provider.ProviderEvent, meta ba
 // RecoverOrphanedBackgroundTasks walks every persisted Claude
 // backgrounded tool_call row that is still `running`, still live, and
 // has no completion sibling. These are launches whose owning provider
-// session died with the previous app instance — the agent will never
+// session died with the previous app instance: the agent will never
 // observe completion (the session is gone), so we synthesise the
 // observation here by writing the chat-side `tool_completion` sibling
 // directly. Covers both `claude` (headless) and `claude-tui`; the
-// latter's launches carry no task_id, which is fine — the sibling is
+// latter's launches carry no task_id, which is fine: the sibling is
 // keyed off the launch id (backgroundCompletionID), not the task_id.
 //
 // If a `pending_background_task_terminals` stash row exists for the
 // launch (only possible when it has a task_id), we drain it and merge
 // its data (status/exit_code/output_file) into the synthesized meta so
 // the recovered sibling reflects the real outcome the host captured.
-// When there's no stash we fall back to status="killed" — the host
+// When there's no stash we fall back to status="killed": the host
 // never reported an exit, so "we killed it at app shutdown" is the
 // closest truthful state. The sibling carries `source="session_died"`
 // in both cases so the frontend can render the distinct provenance.
@@ -1266,20 +1266,20 @@ func (r *Router) RecoverOrphanedBackgroundTasks() (int, error) {
 
 // SettleBackgroundLaunchesForSessionEnd is the per-thread, live-app
 // equivalent of RecoverOrphanedBackgroundTasks: called when a Claude
-// session ends — user stop, idle reaper, config restart
+// session ends; user stop, idle reaper, config restart
 // (teardownAndCloseSession), or unexpected process death
 // (handleSessionDied). Background shells die with the CLI process and a
 // later resume does not revive them (claude-wire.md §Background task
 // ownership), so every still-running backgrounded launch on the thread
 // is settled the same way boot recovery would have: stash drained into
 // the completion sibling when the host reported an exit, status
-// "killed" otherwise, source "session_died" either way. Before this,
-// rows the wire could no longer settle — above all NESTED launches,
-// which invariant 24 exempts from every top-level lifecycle gate —
-// ticked in the tray until the next app restart.
+// "killed" otherwise, source "session_died" either way, so rows the
+// wire can no longer settle (above all NESTED launches, which invariant
+// 24 exempts from every top-level lifecycle gate) do not tick in the tray
+// until the next app restart.
 //
 // The store query self-filters to Claude providers (threads join), so
-// calling it for a Codex thread is a cheap no-op — Codex background
+// calling it for a Codex thread is a cheap no-op: Codex background
 // rows are owned by the ghost-flip/reconcile path.
 //
 // Leftover stash rows for the thread are pruned afterwards: with the
@@ -1338,7 +1338,7 @@ func (r *Router) settleOrphanedBackgroundLaunches(launches []store.Item) (int, e
 			}
 		}
 		if !stashFound {
-			// No host-reported outcome — the launch was running when the
+			// No host-reported outcome: the launch was running when the
 			// app died. "killed" is the closest truthful state.
 			meta.Status = "killed"
 		}
@@ -1359,8 +1359,8 @@ func (r *Router) settleOrphanedBackgroundLaunches(launches []store.Item) (int, e
 // A killed task_updated whose launch row does not exist YET (a
 // subagent-owned shell killed when its agent exits, before the
 // transcript projection persisted the launch) is stashed instead of
-// dropped: the Take-then-drop here used to destroy the only record of
-// the exit, leaving the late-arriving row a permanent running zombie.
+// dropped: dropping it would destroy the only record of the exit,
+// leaving the late-arriving row a permanent running zombie.
 // The late-launch drain (settleStashedTerminalForLateLaunch) or the
 // session-end settle consumes it.
 func (r *Router) observeBackgroundTaskTerminal(evt provider.ProviderEvent, meta backgroundTaskTerminalMeta) error {
@@ -1422,7 +1422,7 @@ func (r *Router) observeBackgroundTaskTerminal(evt provider.ProviderEvent, meta 
 // signals are real, but they are not parent-level tool rows.
 //
 // No-ops (no sibling row, no drained emit) when the resolved launch is
-// not backgrounded — inline/awaited launches complete in place via
+// not backgrounded: inline/awaited launches complete in place via
 // their own tool_result. See the IsBackground gate below.
 func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, meta backgroundTaskTerminalMeta, stashWasDrained bool) error {
 	launch, launchFound, err := r.resolveBackgroundTaskLaunch(evt.ThreadID, evt.ItemID, meta.ToolUseID, meta.TaskID)
@@ -1430,7 +1430,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 		return err
 	}
 	if launchFound && launch.Kind != itemKindToolCall {
-		// Defensive — task_id index already filters by kind, but a
+		// Defensive: task_id index already filters by kind, but a
 		// future kind that adopts task_id mustn't be folded in.
 		launchFound = false
 		launch = store.Item{}
@@ -1441,11 +1441,11 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	if !launch.IsBackground {
 		// Inline/awaited launches (including local_agent subagents
 		// launched WITHOUT run_in_background) complete in place via
-		// their own tool_result — the launch row itself flips to
+		// their own tool_result: the launch row itself flips to
 		// completed with the agent's real result text. Claude still
 		// emits the full task lifecycle (task_started/task_updated/
 		// task_notification) for these launches too (task_started
-		// fires for every Bash/Task, foreground and background — see
+		// fires for every Bash/Task, foreground and background: see
 		// provider/claude/CLAUDE.md §task_started), which is how this
 		// signal reaches here at all. Writing a sibling for a
 		// foreground launch would produce a redundant "-> done" row
@@ -1488,7 +1488,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	// ride the sibling's FIRST write. A later write (a task_updated
 	// status flip after a TaskOutput drain already created the row)
 	// adding it would grow a mounted card, which the row contract
-	// forbids — same rule as the enrich path. Queue-aware so a second
+	// forbids: same rule as the enrich path. Queue-aware so a second
 	// terminal arriving while the first sibling sits in interruptQueue
 	// merges monotonically instead of overwriting it.
 	var existing *store.Item
@@ -1504,7 +1504,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 		// caller: the drain path stamps this field before it can know
 		// whether a sibling already exists (a stash can outlive a
 		// TaskOutput-written sibling), and a caption landing on a
-		// mounted card grows it — see captionForSiblingWrite.
+		// mounted card grows it; see captionForSiblingWrite.
 		meta.NotificationSummary = ""
 	}
 	launchTurnIndex := launch.TurnIndex
@@ -1553,7 +1553,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 				// sibling created later by a TaskOutput drain). First
 				// write only, never for a watch task, and never when
 				// the notification carries an output_file (the report
-				// becomes the payload — see captionForSiblingWrite).
+				// becomes the payload: see captionForSiblingWrite).
 				captionForSiblingWrite(existing, launch, notificationMeta.OutputFile, notification.Summary),
 			),
 		)
@@ -1620,7 +1620,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 	}
 
 	// The sibling is the background launch's record (the launch row
-	// itself never changes after the spawn — invariant 24), so this is
+	// itself never changes after the spawn: invariant 24), so this is
 	// where its live counters become durable. Folded BEFORE the write so
 	// the row lands complete: a card mounted from this frame must not
 	// grow its counters a patch later.
@@ -1691,7 +1691,7 @@ func mergeStashIntoTerminalMeta(meta *backgroundTaskTerminalMeta, stash store.Pe
 
 // backgroundTerminalStatus maps the task-lifecycle status to the
 // canonical item status enum. task_updated uses completed | failed |
-// killed — TaskOutput uses completed with an is_error / exit_code
+// killed: TaskOutput uses completed with an is_error / exit_code
 // signal. `killed` maps to its own statusKilled for provider-reported
 // stopped/killed tasks; every other non-completed status collapses to
 // statusErrored so the UI renders a distinct "failed" badge.
@@ -1702,12 +1702,12 @@ func backgroundTerminalStatus(meta backgroundTaskTerminalMeta) string {
 	// marker), but a provider stop/kill is still distinct from a
 	// runtime failure and must render as Stopped, not Failed.
 	//
-	// `stopped` is the SDK-normalized form of `killed` — `print.ts`
+	// `stopped` is the SDK-normalized form of `killed`: `print.ts`
 	// upstream maps the XML-form `killed` to `stopped` for SDK
 	// consumers (claude-code-source-code/src/cli/print.ts:2042-2047).
 	// In normal flow `task_updated{killed}` is routed through observe
 	// with the raw `killed`, and task_notification's enrich path
-	// doesn't recompute Status — so this case is only reached on a
+	// doesn't recompute Status, so this case is only reached on a
 	// notification-only sequence (no preceding task_updated). The
 	// defensive mapping renders Stopped instead of collapsing to the
 	// errored `default` branch.
@@ -1729,17 +1729,17 @@ func backgroundTerminalStatus(meta backgroundTaskTerminalMeta) string {
 		}
 		return statusErrored
 	default:
-		// Unknown provider-side status — fall back to errored so a
+		// Unknown provider-side status: fall back to errored so a
 		// non-completed state never renders as a successful badge.
 		return statusErrored
 	}
 }
 
 // resumeCarrierIdentity rewrites a resume carrier's Summary to the
-// agent-centric form ("Agent: <description>") — so the row and the
+// agent-centric form ("Agent: <description>") (so the row and the
 // "-> done" completion sibling buildBackgroundTerminalSummary derives
 // from it read as the resumed agent's own completion instead of
-// "SendMessage -> done" — and returns a meta patch carrying the
+// "SendMessage -> done") and returns a meta patch carrying the
 // ORIGINAL agent's identity (subagent_type / subagent_model /
 // description) for the carrier row, so every surface that renders the
 // carrier (timeline leaf, background tray, completion card) reads the
@@ -1749,7 +1749,7 @@ func backgroundTerminalStatus(meta backgroundTaskTerminalMeta) string {
 //
 // A carrier is recognized by the parser's resume stamps
 // (resumes_tool_use_id, or the wire-sourced description /
-// subagent_type — parse_system.go writes any of them ONLY on its
+// subagent_type: parse_system.go writes any of them ONLY on its
 // resume-detection path), so ordinary background launches flowing
 // through the same keep-running flip (§E5 async acks,
 // run_in_background, Monitor) return unchanged without a lookup.
@@ -1790,8 +1790,8 @@ func (r *Router) resumeCarrierIdentity(threadID string, launch store.Item) (stri
 		summary = original.Summary
 	} else if carrierMeta.Description != "" {
 		// Intentional duplication of the "Agent: <preview>" shape the
-		// launch path derives via BuildToolCallSummary+toolInputPreview
-		// — there is no input JSON here to feed that pipeline, only the
+		// launch path derives via BuildToolCallSummary+toolInputPreview;
+		// there is no input JSON here to feed that pipeline, only the
 		// bare description string off the rebind task_started. Bound it
 		// the same way toolInputPreview bounds every other summary
 		// (80 runes, newlines stripped) so a model-chosen description
@@ -1911,7 +1911,7 @@ func backgroundTerminalOutcome(meta backgroundTaskTerminalMeta) string {
 // launches get command_output so Bash/exec rows share the same UI;
 // non-command background tasks keep the generic tool_call_result body.
 // Returns nil when the event has neither body content nor structured
-// meta fields worth persisting — the store row alone carries the
+// meta fields worth persisting: the store row alone carries the
 // status + summary so an empty terminal is still renderable.
 func backgroundTerminalPayload(launch store.Item, evt provider.ProviderEvent, meta backgroundTaskTerminalMeta, now int64) *store.Payload {
 	hasBody := strings.TrimSpace(evt.Content) != ""
@@ -1980,9 +1980,9 @@ func backgroundTerminalPayload(launch store.Item, evt provider.ProviderEvent, me
 // invariant 10). The write-head rule below would file it under whatever
 // turn the main thread has moved on to, and because the scope's other
 // rows keep landing on the launch's turn, a sibling parked on a later
-// turn sorts after every row the agent will ever write — the "done"
+// turn sorts after every row the agent will ever write: the "done"
 // row of a subagent's background Bash stuck at the tail of the agent's
-// newest activity run (live incident 2026-09-01).
+// newest activity run.
 //
 // A TOP-LEVEL row follows the write head: background work can outlive
 // its launching turn by minutes or hours, and when it completes during
@@ -2029,7 +2029,7 @@ func (r *Router) backgroundCompletionTurnIndex(threadID string, launchTurnIndex 
 
 // rebuildCommandOutputMeta recomputes command_output payload meta from
 // the cumulative payload data. Used at EventToolComplete to counteract
-// the per-delta meta jitter in the streaming append path — each delta
+// the per-delta meta jitter in the streaming append path: each delta
 // updates meta from the delta alone (line count of THIS chunk), so the
 // final collapsed card would otherwise show the last chunk's count
 // rather than the total. Reading the full blob once here and writing
@@ -2045,7 +2045,7 @@ func (r *Router) rebuildCommandOutputMeta(threadID, payloadID string) error {
 		return fmt.Errorf("read existing command_output meta: %w", err)
 	}
 	// Preserve whatever command / exitCode the streaming path captured
-	// on the last delta — they do not accumulate, so the last-seen
+	// on the last delta: they do not accumulate, so the last-seen
 	// value is already the correct terminal value.
 	var prior CommandOutputMeta
 	if strings.TrimSpace(pm.Meta) != "" {
@@ -2371,7 +2371,7 @@ func mergeItemMetaCorrelationFields(existing string, fields itemMetaCorrelationF
 	}
 	var parsed map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(existing), &parsed); err != nil {
-		// Malformed meta — rebuild from scratch rather than silently
+		// Malformed meta: rebuild from scratch rather than silently
 		// carry the broken payload forward.
 		parsed = map[string]json.RawMessage{}
 	}
@@ -2419,17 +2419,16 @@ func mergeItemMetaCorrelationFields(existing string, fields itemMetaCorrelationF
 // maxPendingToolCorrelationsPerThread bounds the pre-row correlation
 // hold (threadState.pendingToolCorrelations). Entries exist only in the
 // window between a `system/task_started` meta update and the launch
-// row's persist — normally one wire hop; the transcript-projection lag
+// row's persist: normally one wire hop; the transcript-projection lag
 // for async subagents stretches it to a turn. 64 concurrent
 // pre-row backgrounded shells per thread is far past any real fan-out;
-// past the cap new holds are dropped (logged), matching the old
-// behavior for the excess only.
+// past the cap new holds are dropped (logged).
 const maxPendingToolCorrelationsPerThread = 64
 
 // holdPendingToolCorrelation stashes correlation fields from a
 // metaUpdateOnly EventToolStart whose tool_call row has not been
 // persisted yet. Repeated holds for the same tool_use merge (first
-// non-empty value wins per field — task_started and the
+// non-empty value wins per field: task_started and the
 // subagent-model stamp arrive as separate updates).
 func (r *Router) holdPendingToolCorrelation(threadID, itemID string, fields itemMetaCorrelationFields) {
 	if fields.TaskID == "" && fields.SubagentModel == "" && fields.ParentToolUseID == "" && len(fields.LaunchStamps) == 0 {
@@ -2479,7 +2478,7 @@ func (r *Router) takePendingToolCorrelation(threadID, itemID string) (itemMetaCo
 // while the launch row did not exist yet, writing the completion
 // sibling the normal observe path would have written. Called right
 // after the launch row's synchronous persist, so sibling resolution
-// finds it. No stash means the shell is still running — nothing to do.
+// finds it. No stash means the shell is still running: nothing to do.
 // Mirrors RecoverOrphanedBackgroundTasks' drain: a crash between the
 // Take and the sibling write leaves a stashless running launch, which
 // the session-end settle recovers as killed.

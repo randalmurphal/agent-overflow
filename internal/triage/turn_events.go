@@ -59,7 +59,7 @@ type TurnCompletedEvent struct {
 	Quiet bool `json:"quiet,omitempty"`
 	// HistoryRev / HistoryEpoch are the thread's history invalidation
 	// stamps (docs/architecture/thread-replica-sync.md §3) read at the moment
-	// this event was built — BEFORE the settlement writes that follow it
+	// this event was built, BEFORE the settlement writes that follow it
 	// in handleTurnComplete, so settle-time item writes (stranded
 	// streaming rows, force-closed orphan tool_calls) only ever make the
 	// stamps understate, costing one redundant window fetch (§3.4).
@@ -67,13 +67,13 @@ type TurnCompletedEvent struct {
 	// The stamps are NOT a full attestation: writers outside this
 	// goroutine (the async highlight-span worker) can commit a rev bump
 	// before the read here while their frame reaches the client after
-	// this event — or never, across a disconnect. That is why the client
+	// this event, or never, across a disconnect. That is why the client
 	// adopts event-carried stamps in memory only, where a missed frame
 	// self-heals through replay/gap handling, and persists to its replica
 	// exclusively the stamps a SyncThreadWindow response attested (§4).
 	//
 	// Zero (or any non-positive value) means "no usable stamp" and the
-	// client ignores it — that rule is the guard, not any inference from
+	// client ignores it: that rule is the guard, not any inference from
 	// the number. It is what the fields carry when the thread row was
 	// gone by the time the event was built, or the stamp read failed. On
 	// a post-v55 store a real stamp for a thread that has ever persisted
@@ -90,7 +90,7 @@ func (e TurnCompletedEvent) EventThreadID() string { return e.ThreadID }
 // `provider:session_died`. Emitted when a provider process exits
 // abnormally (non-zero code, killed by signal, or read-loop EOF
 // without a clean turn boundary). Drives the session-error banner with
-// the Reconnect call-to-action — the working indicator is cleared
+// the Reconnect call-to-action: the working indicator is cleared
 // separately via the synthesized `provider:turn_completed` and the
 // timeline row showing process-exit info is persisted as a
 // `notification`-kind item with `meta.kind = "session_died"`. Three
@@ -114,7 +114,7 @@ type SessionDiedEvent struct {
 // Carries the latest live-todo list from either Claude TodoWrite / the Task*
 // family or Codex update_plan. Both providers normalise to a shared step
 // shape before this point. The frontend renders this in the activity rail and
-// intentionally does NOT add a row to the chat timeline — a todo list is
+// intentionally does NOT add a row to the chat timeline: a todo list is
 // state about the conversation, not an entry in it. It is nonetheless
 // persisted, on the thread row (threads.live_todo, migration v65), so it
 // survives the session and the process that reported it; ThreadPane remains
@@ -149,14 +149,14 @@ type TodoStep struct {
 // from the chat sibling row ("agent observation state"). Two states
 // today:
 //
-//   - "exited"  — host signalled process exit (Claude system/task_updated
+//   - "exited": host signalled process exit (Claude system/task_updated
 //     stashed). Tray hides the launch row from this point on; no chat row yet.
-//   - "drained" — agent observation event consumed the stash and the
+//   - "drained": agent observation event consumed the stash and the
 //     tool_completion sibling has been written. Frontend re-queries the
 //     tray (the launch is already filtered out by the stash predicate;
 //     this event just nudges the UI to refresh).
 //
-// Pure UI nudge — the SQLite tray query is the source of truth (filters
+// Pure UI nudge: the SQLite tray query is the source of truth (filters
 // on the pending_background_task_terminals table). Frontends that miss
 // the event still get correct state on their next mount/query; the
 // event just avoids a polling loop in the steady state.
@@ -169,7 +169,7 @@ type BackgroundTaskStateEvent struct {
 }
 
 // turnCompleteMeta is the internal projection of provider.TurnCompleteMeta.
-// EventTurnComplete no longer decodes semantic state from ProviderEvent.Meta;
+// EventTurnComplete does not decode semantic state from ProviderEvent.Meta;
 // producers must populate ProviderEvent.TurnComplete with one of the typed
 // provider-neutral payloads.
 type turnCompleteMeta struct {
@@ -178,7 +178,7 @@ type turnCompleteMeta struct {
 	AssistantMessageID string
 	Usage              json.RawMessage
 	// ModelUsage is the per-model split of Usage (both are per-turn
-	// deltas — see provider.WireTurnCompleteMeta). Usage persists on the
+	// deltas: see provider.WireTurnCompleteMeta). Usage persists on the
 	// turns row; ModelUsage appends usage-ledger rows.
 	ModelUsage []provider.ModelTokenUsage
 	// OwnUsage is the thread's own share of what ModelUsage accounts

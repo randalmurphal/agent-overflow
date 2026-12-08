@@ -1,4 +1,4 @@
-// Package triage — approval-request coordination and item id derivation.
+// Package triage: approval-request coordination and item id derivation.
 // This file holds the pending-approval map plumbing plus the helpers that
 // convert approval events into persisted items and routed frontend events.
 
@@ -19,7 +19,7 @@ import (
 // worked out at request time (see resolveInteractiveScope). The
 // resolution has to survive until the decision arrives, because the
 // row applyApprovalDecision may have to synthesize is created AFTER the
-// asking agent's own row could be looked up — a declined tool that
+// asking agent's own row could be looked up: a declined tool that
 // never ran has no persisted row to inherit a parent from.
 type pendingApprovalState struct {
 	Request provider.ApprovalRequest
@@ -38,14 +38,14 @@ func eventParentID(evt provider.ProviderEvent) string {
 //
 // Precedence, strongest evidence first:
 //
-//  1. a scope the PARSER resolved — Claude carries the asking agent's
+//  1. a scope the PARSER resolved: Claude carries the asking agent's
 //     `agent_id` on `can_use_tool`, which the parser maps through its
 //     task_id ↔ tool_use_id table;
 //  2. a scope the EVENT envelope carries;
 //  3. the requested tool's OWN persisted row scope. `can_use_tool`
 //     arrives before the tool runs but AFTER the assistant tool_use that
 //     announced it, so the row normally exists and its parent_id already
-//     is the attribution — for Agent launches and forked skills alike.
+//     is the attribution, for Agent launches and forked skills alike.
 //
 // A missing row leaves the request top-level, which is the honest
 // record: better a main-timeline approval than one nested under a guess.
@@ -64,7 +64,7 @@ func (r *Router) resolveInteractiveScope(evt provider.ProviderEvent, parserScope
 }
 
 // persistedToolCallScope reads a tool_call row's own parent_id. Empty
-// when the id names nothing, names a non-tool row, or the read fails —
+// when the id names nothing, names a non-tool row, or the read fails:
 // a lookup error is logged and reads as "top level", because the prompt
 // must still reach the user.
 func (r *Router) persistedToolCallScope(threadID, toolUseID string) string {
@@ -194,8 +194,8 @@ func decodeApprovalResolvedMeta(raw json.RawMessage) (requestID, decision string
 		readJSONID(payload["requestId"]),
 	)
 	decision = stringsx.FirstNonEmptyTrimmed(
-		readJSONString(payload["decision"]),
-		readJSONNestedString(payload["resolution"], "decision"),
+		jsonStringAt(payload["decision"]),
+		jsonStringAt(payload["resolution"], "decision"),
 	)
 	if raw, ok := payload["updatedInput"]; ok && len(raw) > 0 {
 		updatedInput = raw
@@ -216,40 +216,6 @@ func readJSONID(raw json.RawMessage) string {
 		return fmt.Sprintf("%d", asInt)
 	}
 	return ""
-}
-
-func readJSONString(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var value string
-	if json.Unmarshal(raw, &value) == nil {
-		return value
-	}
-	return ""
-}
-
-func readJSONNestedString(raw json.RawMessage, path ...string) string {
-	if len(raw) == 0 || len(path) == 0 {
-		return ""
-	}
-	var current any
-	if json.Unmarshal(raw, &current) != nil {
-		return ""
-	}
-	for _, segment := range path {
-		obj, ok := current.(map[string]any)
-		if !ok {
-			return ""
-		}
-		next, ok := obj[segment]
-		if !ok {
-			return ""
-		}
-		current = next
-	}
-	value, _ := current.(string)
-	return value
 }
 
 func approvalItemID(evt provider.ProviderEvent, request provider.ApprovalRequest) string {
@@ -330,7 +296,7 @@ func (r *Router) handleApprovalRequest(evt provider.ProviderEvent) error {
 	}
 	// Approval requests are one of the three sidebar-bump boundaries
 	// (alongside user_text persist and turn settle): the agent is
-	// blocked waiting on the user. Resolutions don't bump — the user's
+	// blocked waiting on the user. Resolutions don't bump: the user's
 	// reply lands as a user_text upsert which already bumps activity.
 	requestedAt := eventTimestampMillis(evt)
 	r.bumpThreadActivity(evt.ThreadID, requestedAt, "approval request")
@@ -434,7 +400,7 @@ func (r *Router) applyApprovalDecision(
 	item.Decision = decision
 	// The synthesized row stands in for a tool that never ran, so it
 	// inherits the scope resolved when the prompt was raised. Nothing
-	// else can supply it: the tool has no persisted row of its own —
+	// else can supply it: the tool has no persisted row of its own;
 	// that absence is why we are here.
 	item.ParentID = strings.TrimSpace(request.ParentToolUseID)
 	if approvalLosesExecution(decision) {

@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"context"
 	"log"
 	"time"
 
@@ -45,7 +46,7 @@ import (
 // carries store.UnstampedItemRev and takes neither path: the settle patch
 // is what makes the client's copy a stored row again.
 //
-// The refresh timers are tracked by r.refreshWG, not r.settleWG, so the
+// The refresh timers are joined by r.refreshGroup, not r.settleGroup, so the
 // shutdown's settle drain does not sit out a quiet period:
 // DrainWireItemRefresh runs every pending refresh at once and waits only
 // for the ones already running.
@@ -62,6 +63,10 @@ type wireItemRefresh struct {
 	emitted  map[string]int64
 	timer    *time.Timer
 	deadline time.Time
+	// leave ends the timer's refreshGroup membership: the timer's callback
+	// calls it when it returns, or a synchronous flush that stopped the
+	// timer before it fired.
+	leave func()
 }
 
 func (r *Router) emitItemUpsert(item store.Item) {
@@ -240,14 +245,12 @@ func patchFromPartial(u store.ItemPartialUpdate) ItemPatchFields {
 //
 // Every thread takes the debounced refresh, including one with no live
 // state (a write from an app method, or a host-synthesized settle after
-// teardown). Such a thread used to run its refresh here, synchronously,
-// so that no deferred refresh could race its next write. That refresh is
-// the decorated page read of every anchor the write stamped, and on the
-// provider event path it cost a descendant walk per write (about 180 ms
-// on a thread with a large agent). A deferred refresh reads after the
-// writes that armed it, and a write that lands while one is running
-// arms the next, so the thread converges on its stored rows the same way
-// a live thread does.
+// teardown). The refresh is the decorated page read of every anchor the
+// write stamped, a descendant walk too costly to run per write on the
+// provider event path. A deferred refresh reads after the writes that
+// armed it, and a write that lands while one is running arms the next,
+// so the thread converges on its stored rows the same way a live thread
+// does.
 func (r *Router) noteWireItemEmitted(threadID, itemID string, rev int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -267,9 +270,9 @@ func (r *Router) noteWireItemEmitted(threadID, itemID string, rev int64) {
 	now := time.Now()
 	if pending.timer == nil {
 		pending.deadline = now.Add(r.delays.wireRefreshMaxWait)
-		r.refreshWG.Add(1)
+		pending.leave = mustEnter(&r.refreshGroup)
 		pending.timer = time.AfterFunc(r.delays.wireRefreshQuiet, func() {
-			defer r.refreshWG.Done()
+			defer pending.leave()
 			r.refreshWireItems(threadID, r.takeWireRefresh(threadID, pending, false))
 		})
 		return
@@ -284,7 +287,7 @@ func (r *Router) noteWireItemEmitted(threadID, itemID string, rev int64) {
 
 // takeWireRefresh hands a pending set to its flush. The timer's own
 // callback passes its entry and cancel=false: it takes the entry only if
-// no synchronous flush took it first, and its refreshWG slot is released
+// no synchronous flush took it first, and its refreshGroup membership ends
 // by the callback. A synchronous flush passes nil (whatever is pending)
 // and cancel=true, and releases the slot itself when it beat the timer;
 // a timer that already fired keeps the slot and finds nothing to do.
@@ -297,7 +300,7 @@ func (r *Router) takeWireRefresh(threadID string, want *wireItemRefresh, cancel 
 	}
 	delete(r.wireRefresh, threadID)
 	if cancel && pending.timer != nil && pending.timer.Stop() {
-		r.refreshWG.Done()
+		pending.leave()
 	}
 	return pending.emitted
 }
@@ -318,9 +321,23 @@ func (r *Router) DrainWireItemRefresh() {
 	if r == nil {
 		return
 	}
-	r.settleWG.Wait()
+	r.settleGroup.Wait()
 	r.flushAllWireItemRefresh()
-	r.refreshWG.Wait()
+	r.refreshGroup.Wait()
+}
+
+// drainWireItemRefreshContext is DrainWireItemRefresh for Wait, which has
+// already joined the settles, bounded by ctx. The flush runs as a
+// refreshGroup member, so a flush still running when ctx ends is joined by
+// a later DrainWireItemRefresh.
+func (r *Router) drainWireItemRefreshContext(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	if !r.refreshGroup.Go(r.flushAllWireItemRefresh) {
+		panic(errGroupStopped)
+	}
+	return r.refreshGroup.WaitContext(ctx)
 }
 
 // flushAllWireItemRefresh runs every thread's pending refresh now.

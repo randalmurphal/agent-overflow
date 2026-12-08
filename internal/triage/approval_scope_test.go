@@ -143,7 +143,7 @@ func TestApprovalScopeStaysEmptyForTopLevelAndUnknownTools(t *testing.T) {
 // TestDeclinedApprovalSynthesizedRowInheritsTheScope pins the persisted
 // half: a tool declined before it ever ran has no row of its own, so the
 // row applyApprovalDecision synthesizes must carry the scope resolved
-// when the prompt was raised — otherwise the decline renders as the main
+// when the prompt was raised, otherwise the decline renders as the main
 // agent's.
 func TestDeclinedApprovalSynthesizedRowInheritsTheScope(t *testing.T) {
 	r, st, _ := newTestRouter(t)

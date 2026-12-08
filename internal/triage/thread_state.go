@@ -4,28 +4,26 @@ import (
 	"sync"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// threadState is the Router's per-thread correlation state — everything
-// cleanupThread used to delete one map at a time. The whole struct is
-// dropped in a single `delete(r.threads, threadID)`, which is what makes
-// the sweep complete BY CONSTRUCTION: a new field added here cannot be
-// forgotten by a cleanup path, because there is no per-field cleanup path
-// left to forget it in.
+// threadState is the Router's per-thread correlation state: everything
+// cleanupThread sweeps. The whole struct is dropped in a single
+// `delete(r.threads, threadID)`, which is what makes the sweep complete BY
+// CONSTRUCTION: a new field added here cannot be forgotten by a cleanup
+// path, because there is no per-field cleanup path left to forget it in.
 //
-// Every field keeps the ownership comment it carried as a Router map;
-// those comments are the review record for why the state exists and when
-// it may be dropped, and they move with the field, not with the file.
+// Every field's comment says why the state exists and when it may be
+// dropped; the comment moves with the field.
 //
-// Lock: r.mu guards every field, exactly as it guarded the maps these
-// came from. There is deliberately no per-thread mutex here — the two
-// per-thread LOCKS the router does own (flush anchor, drain) live on
-// threadIdentity, because losing them at cleanup would split their
-// serialization domain.
+// Lock: r.mu guards every field. There is deliberately no per-thread
+// mutex here: the two per-thread LOCKS the router does own (flush
+// anchor, drain) live on threadIdentity, because losing them at cleanup
+// would split their serialization domain.
 //
-// Keys: fields that used to be composite-keyed maps (threadID|scope,
-// threadID:itemID, ...) are re-keyed on the INNER key only. The thread
+// Keys: maps are keyed on the per-thread key only (scope, itemID, ...),
+// never on a composite with the thread id. The thread
 // dimension is the map this struct hangs off, so a per-thread sweep is a
 // single delete instead of a full-map prefix scan.
 type threadState struct {
@@ -87,7 +85,7 @@ type threadState struct {
 	errorSeqByScope      map[string]int
 	compactionSeqByScope map[string]int
 	// timelineSeqByScope allocates per-(turn, label) ids for the timeline
-	// rows whose wire envelope carries no usable provider id of its own —
+	// rows whose wire envelope carries no usable provider id of its own:
 	// notifications, and command results whose synthetic envelope omitted
 	// `message.id`. The label dimension keeps those namespaces apart; go
 	// through nextScopeSequence rather than indexing it directly.
@@ -116,7 +114,7 @@ type threadState struct {
 	// itemID.
 	//
 	// Lock order for the buffers: threadIdentity.streamFlushMu is taken FIRST
-	// and r.mu nested inside it (every flush funnel does exactly this —
+	// and r.mu nested inside it (every flush funnel does exactly this;
 	// flushStreamPersistenceKey, flushStreamingItem,
 	// flushStreamingThread, flushAllStreamPersistence, and the
 	// replaceCommandOutput rewrite). Never acquire streamFlushMu while
@@ -136,7 +134,7 @@ type threadState struct {
 	// streamingPathRefsLast carries the live-stream pathRefs state per
 	// streaming assistant_text row: the incremental pathlinks scanner
 	// (regex only over each flush's appended tail; stat re-validation
-	// of all known candidates per tick — the full rescan used to make
+	// of all known candidates per tick; a full rescan would make
 	// total scan work quadratic in message length) plus the dedupe
 	// snapshot that lets unchanged windows skip the meta JSON
 	// round-trip, the SQLite UPDATE, and the action:"meta" emission.
@@ -188,7 +186,7 @@ type threadState struct {
 	// turn/completed (the catchall). See codex_background.go for the
 	// lifecycle details and invariant 25 for the wire-typed-signal rule
 	// this implements. A restarted session never inherits trackers from a
-	// prior session — the wire replays item/started for still-inProgress
+	// prior session: the wire replays item/started for still-inProgress
 	// items and the projector re-observes them fresh.
 	codexBackground *codexBackgroundState
 
@@ -214,7 +212,7 @@ type threadState struct {
 	// confirmation. Triage's send path appends an entry when it dispatches
 	// a user message; the matching wire EventUserText pops the head.
 	// Bounded by user attention (typically 0-1 entries per thread).
-	// Lifecycle: user-send-time carry-over — swept at cleanup as a safety
+	// Lifecycle: user-send-time carry-over; swept at cleanup as a safety
 	// net. See pending_send.go.
 	pendingSends []pendingSend
 	// undeliveredSends holds sends the provider retired without running
@@ -254,10 +252,10 @@ type threadState struct {
 	// queuedFlushItems is the "queued user message awaiting provider
 	// boundary" state. Populated when the user types into the composer
 	// mid-turn and submits; drained when no top-level foreground tool or
-	// queue-blocking background task remains (watch tasks — Monitor,
-	// meta.watch_task — never block the drain; see
+	// queue-blocking background task remains (watch tasks such as Monitor
+	// or meta.watch_task never block the drain; see
 	// HasQueueBlockingBackgroundToolCall). Lifecycle: spans turn
-	// boundaries by design, so NOT swept by clearOpenTurn — only at
+	// boundaries by design, so NOT swept by clearOpenTurn, only at
 	// session teardown. See flush_queue.go.
 	queuedFlushItems []QueuedFlushItem
 
@@ -265,8 +263,8 @@ type threadState struct {
 	// subagent_model / parent_tool_use_id) from a metaUpdateOnly
 	// EventToolStart that arrived BEFORE its tool_call row was persisted,
 	// keyed by tool_use_id. Claude emits `system/task_started` on the
-	// main wire the moment ANY agent — including a nested async
-	// subagent — backgrounds a shell, but the launch row for a
+	// main wire the moment ANY agent (including a nested async
+	// subagent) backgrounds a shell, but the launch row for a
 	// subagent-owned Bash only lands later, when the subagent transcript
 	// projection catches up. Dropping the update there permanently
 	// strips the row of its task_id: no Stop button, no terminal
@@ -398,9 +396,9 @@ type threadIdentity struct {
 	// settle-goroutine drain releases it before persisting the handed-off
 	// rows, and the promoted-echo boundary path checking
 	// hasQueuedInterruptItems in that window sees an empty queue while
-	// rows are still uncommitted — they then land above the sampled
+	// rows are still uncommitted; they then land above the sampled
 	// boundary and a revert cuts them as "response" although the session
-	// slice keeps them (round-7, R7-3). Queue APPENDS need no covering:
+	// slice keeps them. Queue APPENDS need no covering:
 	// they happen only on the serial provider read loop, which is busy
 	// running the echo. Lock order: taken after the thread's flush anchor
 	// (echo path), before streamFlushMu and r.mu; never replaced (same
@@ -425,14 +423,19 @@ type threadIdentity struct {
 	// Lock order: after anchorLock and drainLock, before r.mu. Never
 	// replaced (same reasoning as anchorLock).
 	streamFlushMu sync.Mutex
+	// settles joins the thread's settle goroutines (goSettle), so its
+	// in-turn barrier (waitThreadSettles) waits on its own settles and not
+	// on every thread's. A leaf. Never replaced (same reasoning as
+	// anchorLock).
+	settles workgroup.Group
 
 	// claimedFlushItems holds batch items mid-handoff between the
 	// queue delete in tryFlushQueue and the dispatcher's synchronous
 	// in-flight record. Folded into QueuedFlushItemCount so the App's
 	// pending-work count sees a draining batch as queued →
-	// claimed → in-flight, never invisible (round-14 close-out, C14-1),
+	// claimed → in-flight, never invisible,
 	// and into QueuedFlushItems so the same handoff cannot publish a
-	// queue_state_changed snapshot that omits the item — Zone 1 dropped
+	// queue_state_changed snapshot that omits the item: Zone 1 dropped
 	// it before its queue_flushed existed, leaving the message in no
 	// zone at all. Held only across the dispatcher callback;
 	// tryFlushQueue's deferred release always runs and removes exactly
@@ -441,12 +444,10 @@ type threadIdentity struct {
 	// On the never-deleted identity, NOT threadState, because the claim
 	// must survive cleanupThread: the dispatcher callback runs outside
 	// r.mu, so a session teardown can sweep the thread mid-handoff. On
-	// deletable state that sweep vanished the claim (count lied to the
-	// revert predicate) and a successor session's fresh claim could then
-	// be eaten by the old dispatch's deferred decrement (campaign review
-	// 2026-08-25, codex finding 1). Pre-split this was a Router-level map
-	// that cleanup deliberately never touched; this placement restores
-	// that lifetime. Guarded by r.mu, exactly as that map was.
+	// deletable state that sweep would vanish the claim (the count would
+	// lie to the revert predicate) and a successor session's fresh claim
+	// could then be eaten by the old dispatch's deferred decrement.
+	// Guarded by r.mu.
 	claimedFlushItems []QueuedFlushItem
 
 	// dispatchGeneration is the app's dispatch generation for the thread
@@ -460,7 +461,7 @@ type threadIdentity struct {
 
 	// epoch counts MarkThreadActive calls. An asynchronous teardown
 	// captures the epoch before unregistering a dead session and hands it
-	// to CleanupThreadIfEpoch, which no-ops when the epoch has moved —
+	// to CleanupThreadIfEpoch, which no-ops when the epoch has moved,
 	// i.e. the host committed to a replacement session while the teardown
 	// goroutine was still in flight. Never reset (a reset to 0 would let a
 	// stale captured 0 match); growth is bounded by the number of distinct
@@ -470,8 +471,8 @@ type threadIdentity struct {
 	// stopped remembers that CleanupThread explicitly stopped the thread.
 	// While set, Handle drops events that would persist to the store so
 	// late-arriving readLoop lines from the torn-down subprocess do not
-	// leave orphan rows on the stopped thread (Bug B5). Cleared ONLY by
-	// the host's session-start path via MarkThreadActive — never by a wire
+	// leave orphan rows on the stopped thread. Cleared ONLY by
+	// the host's session-start path via MarkThreadActive, never by a wire
 	// event. A session that dies before emitting anything recognizable
 	// (e.g. Claude failing a fork start's --resume-session-at validation pre-init)
 	// must still have its error results routed, so the host declares the
@@ -499,7 +500,7 @@ type threadIdentity struct {
 
 	// effectiveModelRevision is monotonic for the process lifetime. Set /
 	// clear emissions can cross between provider and teardown goroutines;
-	// the revision lets the frontend reject stale delivery — which only
+	// the revision lets the frontend reject stale delivery, which only
 	// works if it outlives the session whose teardown emitted the clear.
 	effectiveModelRevision uint64
 
@@ -507,7 +508,7 @@ type threadIdentity struct {
 	// stamped at least one entry. Interrupt paths are not serialized
 	// against each other (a stop press can race the revert path's
 	// interrupt), so a failed interrupt's RestoreFlushSendsInterrupted
-	// only applies while its own epoch is still current — a newer Mark's
+	// only applies while its own epoch is still current: a newer Mark's
 	// live stamp must not be clobbered by an older call's failure. Never
 	// reset: a cleanup reset would let a stale pre-cleanup token match a
 	// fresh epoch.
@@ -516,8 +517,8 @@ type threadIdentity struct {
 	// while a newer Mark's stamp was live. An applied restore chains down
 	// through parked epochs so overlapping interrupts that ALL fail unwind
 	// fully regardless of failure order; an unwind parked under an epoch
-	// whose interrupt succeeded is permanently unreachable — the succeeded
-	// stamp stays, which is correct — and its entry is the map's only
+	// whose interrupt succeeded is permanently unreachable (the succeeded
+	// stamp stays, which is correct) and its entry is the map's only
 	// (negligible) growth. Parked tokens from before a session replacement
 	// are dropped when the chain reaches them (thread epoch mismatch).
 	flushStampUnwinds map[uint64]FlushStampToken
@@ -525,17 +526,15 @@ type threadIdentity struct {
 	// interruptMarks records every live MarkFlushSendsInterrupted call as
 	// {seq, interrupted turn} in call order. The per-entry stamp cannot
 	// cover an echo whose pending entry was POPPED before the mark ran but
-	// is still persisting — openQueuedEchoTurn reads the newest entry's
-	// turn so that in-flight echo still settles the cut turn "interrupted"
-	// (round-10, R10-6). Appended even when the mark stamped no FIFO
-	// entries (the popped entry is exactly why the FIFO can be empty). A
-	// failed interrupt's restore removes ITS entry wherever it sits
-	// (seq-keyed, so overlapping failures unwind correctly in any order —
-	// round-11, R11-3); a succeeded interrupt's entry lingers until
-	// MarkThreadActive clears the list — an in-flight echo cannot survive
-	// session replacement, and a replacement after revert REUSES turn
-	// indexes, so a cross-session record would mislabel a reused index
-	// (round-11, CT11-2).
+	// is still persisting: openQueuedEchoTurn reads the newest entry's
+	// turn so that in-flight echo still settles the cut turn "interrupted".
+	// Appended even when the mark stamped no FIFO entries (the popped entry
+	// is exactly why the FIFO can be empty). A failed interrupt's restore
+	// removes ITS entry wherever it sits (seq-keyed, so overlapping failures
+	// unwind correctly in any order); a succeeded interrupt's entry lingers
+	// until MarkThreadActive clears the list: an in-flight echo cannot
+	// survive session replacement, and a replacement after revert REUSES turn
+	// indexes, so a cross-session record would mislabel a reused index.
 	//
 	// It lives HERE, not on threadState, because cleanupThread
 	// deliberately does not drop it: a teardown's own synthesized
@@ -554,7 +553,7 @@ type threadIdentity struct {
 }
 
 // state returns the thread's mutable correlation state, creating it on
-// first use. Callers must hold r.mu. Use this on WRITE paths only —
+// first use. Callers must hold r.mu. Use this on WRITE paths only:
 // a read path must not mint state for a thread that has none, or every
 // live-state query for an idle thread would leak an entry (see
 // threadStateIfPresent).
@@ -570,8 +569,7 @@ func (r *Router) state(threadID string) *threadState {
 // threadStateIfPresent returns the thread's correlation state, or nil
 // when the thread has none. Callers must hold r.mu. Read paths use this
 // so that querying an unknown thread stays allocation-free and cannot
-// grow the map — the nil result reads exactly like the zero values the
-// old per-field maps returned for a missing key.
+// grow the map: a nil result reads as the zero value of every field.
 func (r *Router) threadStateIfPresent(threadID string) *threadState {
 	return r.threads[threadID]
 }

@@ -1,4 +1,4 @@
-// Package triage — context-window usage and compaction routing.
+// Package triage: context-window usage and compaction routing.
 // decodeContextWindow / encodeContextWindow normalise the provider snapshots
 // that drive the composer meter; generic token-spend accounting is deliberately
 // excluded because it does not represent current context occupancy.
@@ -32,10 +32,10 @@ func decodeContextWindow(raw json.RawMessage) (provider.ContextWindow, bool) {
 	var window provider.ContextWindow
 	if json.Unmarshal(raw, &window) == nil {
 		// Require at least one real signal (tokens or percentage). An
-		// `Exceeded`-only payload with no tokens is meaningless — the
+		// `Exceeded`-only payload with no tokens is meaningless: the
 		// sentinel only makes sense alongside a real `MaxTokens` reading,
 		// and Codex always emits both together (`fill_to_context_window`
-		// pegs both sides). Leave UsedPercentage as-is — the authoritative
+		// pegs both sides). Leave UsedPercentage as-is: the authoritative
 		// value is computed in persistAndEmitContextWindow via the
 		// provider-aware formula (Codex subtracts a 12000-token baseline;
 		// Claude uses the plain ratio). Pre-computing here would force
@@ -87,7 +87,7 @@ func (r *Router) handleCompaction(evt provider.ProviderEvent) error {
 	if window, ok := decodeContextWindow(evt.Meta); ok {
 		return r.persistAndEmitContextWindow(evt.ThreadID, window)
 	}
-	// Compaction with no window in meta (Codex's typical case — the wire
+	// Compaction with no window in meta (Codex's typical case: the wire
 	// notification carries the raw item-completed params, not a normalized
 	// ContextWindow). Do NOT clear last_token_usage here. Codex emits a
 	// fresh `thread/tokenUsage/updated` after `recompute_token_usage`
@@ -100,8 +100,8 @@ func (r *Router) handleCompaction(evt provider.ProviderEvent) error {
 
 // persistSubagentCompaction writes a SUBAGENT's compaction as a row under
 // its launch, on the launch's turn, and touches nothing else. A subagent
-// compacts its OWN context, which is private to it — the same reason
-// handleTokenUsage drops scoped usage — so the thread's compacting
+// compacts its OWN context, which is private to it (the same reason
+// handleTokenUsage drops scoped usage) so the thread's compacting
 // window, its usage-emit throttle and its context meter, all of which
 // describe the main agent, stay exactly where they are. The live mirror
 // (claude parse_transcript_mirror.go) delivers the boundary at its real
@@ -168,7 +168,7 @@ func (r *Router) compactionItemID(evt provider.ProviderEvent, turnIndex int) (id
 // boundary's meta (the verbatim compactMetadata the parser passes through) and
 // returns the meta with that key removed. That keeps items.meta a cheap
 // {trigger} blob while the heavy summary routes to a payload. When no summary
-// is present — headless claude, Codex, or a context-window snapshot — it
+// is present (headless claude, Codex, or a context-window snapshot) it
 // returns the meta unchanged byte-for-byte so trigger persistence and
 // context-window decoding are untouched.
 func ExtractCompactionSummary(meta json.RawMessage) (summary string, rest json.RawMessage) {
@@ -179,7 +179,7 @@ func ExtractCompactionSummary(meta json.RawMessage) (summary string, rest json.R
 	if json.Unmarshal(meta, &obj) != nil || obj == nil {
 		return "", meta
 	}
-	summary = jsonRawString(obj["summary"])
+	summary = jsonStringAt(obj["summary"])
 	if summary == "" {
 		return "", meta
 	}
@@ -215,19 +215,6 @@ func BuildCompactionPayload(itemID, summary string, now int64) *store.Payload {
 		Data:      []byte(summary),
 		CreatedAt: now,
 	}
-}
-
-// jsonRawString decodes a JSON string value, returning "" when the raw is
-// empty or not a string.
-func jsonRawString(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var s string
-	if json.Unmarshal(raw, &s) != nil {
-		return ""
-	}
-	return s
 }
 
 func (r *Router) persistAndEmitContextWindow(threadID string, window provider.ContextWindow) error {

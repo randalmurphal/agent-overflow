@@ -20,7 +20,7 @@ func usageTurnCompleteMeta(models ...provider.ModelTokenUsage) *provider.WireTur
 	}
 }
 
-// TestTurnCompleteAppendsUsageLedgerRows — a settled turn with per-model
+// TestTurnCompleteAppendsUsageLedgerRows: a settled turn with per-model
 // usage lands one ledger row per model, attributed to the thread's
 // provider family and project.
 func TestTurnCompleteAppendsUsageLedgerRows(t *testing.T) {
@@ -107,7 +107,7 @@ func TestWorkflowTurnUsageStampsLiveWorkItemAttribution(t *testing.T) {
 	}
 }
 
-// TestResultAfterSoftCloseAppendsUsageLedger — a soft round-close ends the
+// TestResultAfterSoftCloseAppendsUsageLedger: a soft round-close ends the
 // round with no usage and leaves the turn open; the trailing wire result
 // settles the turn and must append ledger rows for its usage.
 func TestResultAfterSoftCloseAppendsUsageLedger(t *testing.T) {
@@ -157,7 +157,7 @@ func TestResultAfterSoftCloseAppendsUsageLedger(t *testing.T) {
 // turn (no intervening EventTurnStart, so currentTurnIndex is unchanged)
 // routes to persistLateTurnPayload carrying delta B. Both deltas must
 // land as separate ledger rows that sum correctly, and the turn must
-// still count once — the turns row settles on the first event only.
+// still count once: the turns row settles on the first event only.
 func TestUsageLedgerCascadeIsAdditive(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -180,7 +180,7 @@ func TestUsageLedgerCascadeIsAdditive(t *testing.T) {
 		t.Fatalf("first settle: %v", err)
 	}
 	// Second EventTurnComplete for the same already-settled turn (no
-	// EventTurnStart in between) — routes to persistLateTurnPayload,
+	// EventTurnStart in between): routes to persistLateTurnPayload,
 	// carrying delta B (out=8, cost 0.01).
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnComplete, ThreadID: "t1",
@@ -212,7 +212,7 @@ func TestUsageLedgerCascadeIsAdditive(t *testing.T) {
 	}
 }
 
-// TestSubagentTurnCompleteSkipsUsageLedger — a nested turn complete
+// TestSubagentTurnCompleteSkipsUsageLedger: a nested turn complete
 // (ParentToolUseID set) must not append rows even if a future producer
 // attaches usage.
 func TestSubagentTurnCompleteSkipsUsageLedger(t *testing.T) {
@@ -246,7 +246,7 @@ func TestSubagentTurnCompleteSkipsUsageLedger(t *testing.T) {
 	}
 }
 
-// TestCodexWorkflowTurnUsageAttributesTokenOnlyRows — the attribution seam is
+// TestCodexWorkflowTurnUsageAttributesTokenOnlyRows: the attribution seam is
 // provider-agnostic and has to STAY that way. A Codex phase turn reports tokens
 // and no cost anywhere on its wire, so its ledger rows carry `cost_source =
 // none` and a zero `cost_usd`; if the work-item stamp were skipped for them (or
@@ -291,7 +291,7 @@ func TestCodexWorkflowTurnUsageAttributesTokenOnlyRows(t *testing.T) {
 		t.Fatalf("attributed tokens = %d, want 5250 — codex phase spend must land on the run", usage.TotalTokens)
 	}
 	// The dollars are absent on purpose. They are supplied at read time from the
-	// rate table, keyed off cost_source='none' — which is exactly why the row has
+	// rate table, keyed off cost_source='none', which is exactly why the row has
 	// to say `none` rather than `wire` with a zero.
 	if usage.CostUSD != 0 {
 		t.Fatalf("wire cost = %v, want 0: codex reports none", usage.CostUSD)

@@ -173,7 +173,7 @@ func TestCleanupThread_SweepsPendingSendAndWireOnlySeen(t *testing.T) {
 		t.Fatalf("CleanupThread should leave consume returning ok=false")
 	}
 
-	// After cleanup, the wire-only set is gone — a previously-seen id
+	// After cleanup, the wire-only set is gone: a previously-seen id
 	// must register as new again.
 	if !router.markWireOnlyUserTextSeen("t1", "wire-1") {
 		t.Fatalf("CleanupThread should sweep wireOnlyUserTextSeen — first sighting after cleanup should return true")
@@ -234,7 +234,7 @@ func TestEagerPersistDeferredFlushSends_PersistsAndNilsDeferred(t *testing.T) {
 		t.Fatalf("item 2 not found in store: found=%v err=%v", found2, err)
 	}
 
-	// DeferredItem should be nil'd — echo takes stamp-only branch.
+	// DeferredItem should be nil'd: echo takes stamp-only branch.
 	head, ok := router.consumeMatchingPendingSend("t1", "", "")
 	if !ok {
 		t.Fatalf("expected pending send to be consumable")
@@ -262,7 +262,7 @@ func TestEagerPersistDeferredFlushSends_SkipsNonFlushPendingSends(t *testing.T) 
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	// Direct send (non-flush) — has no QueueItemID.
+	// Direct send (non-flush): has no QueueItemID.
 	router.RegisterPendingSendWithExpectation("t1", "user:0", 0, PendingSendExpectation{})
 
 	result := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1"))
@@ -334,7 +334,7 @@ func TestClearPendingSendsByItemIDs_EmptyThread(t *testing.T) {
 }
 
 // Identity matching: when entries carry an ExpectedProviderItemID, the echo's
-// provider_item_id selects the matching entry — not the FIFO head — and a
+// provider_item_id selects the matching entry (not the FIFO head) and a
 // non-matching echo consumes nothing (it is provider-injected content).
 
 func TestConsumeMatchingPendingSend_IdentityMatchPopsByID(t *testing.T) {
@@ -389,16 +389,16 @@ func TestConsumeMatchingPendingSend_IDLessEchoPopsHead(t *testing.T) {
 	}
 }
 
-// The 2026-08-24 mispop. An entry registered with ByClientID has announced
+// An entry registered with ByClientID has announced
 // that its echo will name it, so an echo carrying NO client id is provably
-// somebody else's — and FIFO-popping it anyway stamps one message onto the
+// somebody else's, and FIFO-popping it anyway stamps one message onto the
 // other's row and leaves the real echo to persist as injected context. The
 // id-less echo must skip past it to the first entry that can actually be
 // consumed positionally.
 func TestConsumeMatchingPendingSend_IDLessEchoSkipsClientIDEntries(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 
-	// A queued send dispatched with `clientUserMessageId` — it sits at the
+	// A queued send dispatched with `clientUserMessageId`: it sits at the
 	// head, waiting for the echo that names it.
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:m1", store.Item{
 		ID:        "user:3:flush:1",
@@ -431,8 +431,8 @@ func TestConsumeMatchingPendingSend_IDLessEchoSkipsClientIDEntries(t *testing.T)
 	}
 }
 
-// With every entry expecting a client id — the steady state once all Codex
-// sends stamp one — an id-less echo consumes NOTHING rather than falling back
+// With every entry expecting a client id (the steady state once all Codex
+// sends stamp one) an id-less echo consumes NOTHING rather than falling back
 // to the head.
 func TestConsumeMatchingPendingSend_IDLessEcho_MatchesNothingWhenAllEntriesExpectClientIDs(t *testing.T) {
 	router, _, _ := newTestRouter(t)
@@ -473,8 +473,8 @@ func TestConsumeMatchingPendingSend_IdentityScanSkipsClientIDEntries(t *testing.
 	}
 }
 
-// The registrar derives ExpectedClientID from the entry's own AOItemID — the
-// id that went on the wire as `clientUserMessageId` — so a caller can never
+// The registrar derives ExpectedClientID from the entry's own AOItemID (the
+// id that went on the wire as `clientUserMessageId`) so a caller can never
 // register an expectation that disagrees with what was dispatched.
 func TestRegisterPendingSendWithExpectation_StampsTheAOItemIDAsTheClientID(t *testing.T) {
 	router, _, _ := newTestRouter(t)

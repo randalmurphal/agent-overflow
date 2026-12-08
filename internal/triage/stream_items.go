@@ -16,7 +16,7 @@ import (
 // the trailing N code points. The frontend mirrors this constant in
 // `frontend/src/lib/stores/thread.svelte.ts` (`THINKING_TAIL_RUNES`)
 // so the in-memory pane summary matches what the server writes at
-// settle time — a divergence would cause the row to visibly shrink at
+// settle time: a divergence would cause the row to visibly shrink at
 // the streaming → completed transition. Keep the two in sync.
 //
 // Sized to overflow the 3-line collapsed-view box (`max-h-[3lh]` at
@@ -272,7 +272,7 @@ func streamedText(content string) string {
 //
 // If the creation upsert carried the content, the frontend per-item smoother
 // would seed it as already-revealed and it would snap in as one block with no
-// animation — very visible when the first chunk is large (a whole
+// animation: very visible when the first chunk is large (a whole
 // assistant-message text block from parse_assistant, or the opening burst
 // after a thinking block). Routing ALL content through deltas lets every
 // chunk animate; the non-first delta path already does this, so this just
@@ -307,12 +307,12 @@ func (r *Router) emitStreamingBlockStart(
 
 // persistCompletedBlockEmitStreaming persists an already-complete
 // text/thinking row (with its payload), then emits it in the STREAMING
-// wire shape — creation upsert with a blanked summary and streaming
-// status, the full content as one delta, and a settle patch — instead
+// wire shape (creation upsert with a blanked summary and streaming
+// status, the full content as one delta, and a settle patch) instead
 // of a single completed upsert.
 //
 // Used for top-level blocks recovered from a never-streamed assistant
-// snapshot (CLI-internal retry — see parse_assistant.go's
+// snapshot (CLI-internal retry: see parse_assistant.go's
 // appendRecoveredBlockEvent). The frontend animates only content that
 // arrives as deltas (a per-item smoother reveals a streaming row's
 // deltas); a completed upsert mounts the row fully formed, which lands
@@ -328,7 +328,7 @@ func (r *Router) emitStreamingBlockStart(
 // summary so a dropped delta still leaves the row's visible text
 // correct. For thinking rows that summary is the tail-trimmed preview,
 // which the frontend reveal store treats as equal to the streamed text
-// (not an overwrite) — see threadStreamingReveal's applyPatch.
+// (not an overwrite): see threadStreamingReveal's applyPatch.
 func (r *Router) persistCompletedBlockEmitStreaming(
 	item store.Item,
 	payload *store.Payload,

@@ -496,9 +496,9 @@ func TestAgentStopLandsWithItsReport(t *testing.T) {
 }
 
 // A stop that arrives while the main agent streams waits behind the
-// stream, and lands with its report when the stream ends. The report
-// used to be attached by a second write that looked only in the store,
-// missed the queued row and was dropped.
+// stream, and lands with its report when the stream ends. A second write
+// that looked only in the store would miss the queued row and drop the
+// report.
 func TestAgentStopQueuedBehindAStreamKeepsItsReport(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")

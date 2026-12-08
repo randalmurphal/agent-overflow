@@ -12,7 +12,7 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// codex_background_exec.go — the unified-exec half of the Codex background
+// codex_background_exec.go: the unified-exec half of the Codex background
 // projection: the per-process trackers behind the running-task tray, the
 // wire-typed backgrounding stamp and the
 // command history a typed `item/completed` persists.

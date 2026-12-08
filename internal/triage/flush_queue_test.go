@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordingDispatcher captures every dispatch call so tests can assert
@@ -40,17 +42,10 @@ func (rd *recordingDispatcher) snapshot() []dispatchCall {
 
 func (rd *recordingDispatcher) waitForAtLeastCalls(t *testing.T, want int) []dispatchCall {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		calls := rd.snapshot()
-		if len(calls) >= want {
-			return calls
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("dispatcher calls: got %d, want at least %d", len(calls), want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("at least %d dispatcher calls", want), func() bool {
+		return len(rd.snapshot()) >= want
+	})
+	return rd.snapshot()
 }
 
 func makeQueueItem(id, message string) QueuedFlushItem {
@@ -272,7 +267,7 @@ func TestFlushQueuedItems_DispatchesQueuedItems(t *testing.T) {
 // fireFlushTriggerOnce tracked a "fired this round" marker so a
 // second call within the same round no-op'd. That blocked any user
 // message queued AFTER the first drain from ever reaching the
-// provider while the round stayed open — observed in production with
+// provider while the round stayed open: observed in production with
 // a long-running multi-bash sequence (subagents + 2 inline bashes):
 // the first-seam flush set the marker, the user queued a second
 // message during the first bash, and the second bash's trigger was
@@ -289,7 +284,7 @@ func TestTryFlushQueue_SecondCallWithNewItems_FiresAgain(t *testing.T) {
 	}
 
 	// User queues a second message after the first drain. Within the
-	// same wire round, the next top-level tool_use must drain again —
+	// same wire round, the next top-level tool_use must drain again,
 	// otherwise the second message is locked out for the rest of the
 	// round (the production bug).
 	router.RegisterQueueItem("t1", makeQueueItem("queue:1", "second"))
@@ -326,7 +321,7 @@ func TestTryFlushQueue_SecondCallEmptyQueue_NoOp(t *testing.T) {
 		t.Fatalf("first fire: returned false")
 	}
 
-	// No new items — the second call sees an empty queue and no-ops.
+	// No new items: the second call sees an empty queue and no-ops.
 	// This is the natural idempotency the queue-empty check provides;
 	// the previous per-round marker was redundant for this case.
 	if router.tryFlushQueue("t1", "") {
@@ -359,7 +354,7 @@ func TestTryFlushQueue_NilDispatcher_DoesNotConsume(t *testing.T) {
 	if router.tryFlushQueue("t1", "") {
 		t.Errorf("fire with nil dispatcher: returned true, want false")
 	}
-	// Items must remain queued — without a dispatcher there's no one
+	// Items must remain queued: without a dispatcher there's no one
 	// to receive the batch, so consuming would lose data.
 	if !router.HasQueuedFlushItems("t1") {
 		t.Errorf("queue drained despite nil dispatcher")
@@ -445,7 +440,7 @@ func TestCleanupThread_SweepsQueue(t *testing.T) {
 		t.Errorf("CleanupThread did not sweep queuedFlushItems")
 	}
 
-	// A fresh registration after cleanup must drain normally — no
+	// A fresh registration after cleanup must drain normally: no
 	// stale state from the prior session blocks the new flush.
 	router.RegisterQueueItem("t1", makeQueueItem("queue:2", "z"))
 	if !router.tryFlushQueue("t1", "") {
@@ -471,8 +466,8 @@ func TestCleanupThread_IsolatedPerThread(t *testing.T) {
 	}
 }
 
-// TestTryFlushQueue_BatchStaysCountedAcrossHandoff pins the round-14
-// close-out fix for the boundary-drain handoff window (C14-1): between
+// TestTryFlushQueue_BatchStaysCountedAcrossHandoff pins the
+// boundary-drain handoff window: between
 // deleting a batch from queuedFlushItems and the App dispatcher
 // recording it in-flight, the batch must still be visible through
 // QueuedFlushItemCount (the claim count). Without it, the App's
@@ -577,11 +572,11 @@ func TestNextFlushSequence_CountsThisTurnsFlushRows(t *testing.T) {
 }
 
 // TestNextFlushSequence_SerializesWithDeferredEchoPersist pins the
-// allocation race behind the codex-steer e2e flake (2026-08-25): the
+// allocation race between a flush id and a deferred echo persist: the
 // echo path pops a deferred entry and persists its row inside one
 // flush-anchored section, so while that section runs the message is in
 // NEITHER the registry nor SQLite. NextFlushSequence must take the same
-// anchor — an unanchored reader landing in the window re-issues the
+// anchor: an unanchored reader landing in the window re-issues the
 // consumed message's sequence, and the next steer's echo upserts over
 // its row (three queued steers, "second prompt" gone).
 //
@@ -638,7 +633,7 @@ func TestNextFlushSequence_SerializesWithDeferredEchoPersist(t *testing.T) {
 	}()
 
 	// (a) The allocation must block on the anchor. A result now means it
-	// read both sources inside the window — the collision.
+	// read both sources inside the window: the collision.
 	select {
 	case res := <-allocDone:
 		t.Fatalf("NextFlushSequence returned %d (err=%v) inside the pop->persist window; want it blocked on the flush anchor", res.seq, res.err)

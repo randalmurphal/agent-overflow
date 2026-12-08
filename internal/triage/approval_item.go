@@ -1,13 +1,10 @@
 package triage
 
 import (
-	"context"
 	"fmt"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 func (r *Router) updateApprovalItem(item store.Item, request provider.ApprovalRequest, decision string, now int64) error {
@@ -46,7 +43,7 @@ func (r *Router) updateApprovalItem(item store.Item, request provider.ApprovalRe
 		}
 		if changed {
 			r.emitItemUpsert(persisted)
-			r.metrics.ItemsPersisted.Add(context.Background(), 1, metric.WithAttributes(attribute.String("kind", persisted.Kind)))
+			r.telemetry.Load().itemPersisted(persisted.Kind)
 			r.takeApprovalDecision(item.ThreadID, item.ID)
 			return nil
 		}

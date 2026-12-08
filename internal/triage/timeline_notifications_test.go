@@ -18,7 +18,7 @@ func TestTimelineNotificationsUseTurnWideIDs(t *testing.T) {
 
 	// Two distinct notification kinds (review_status + warning) so the
 	// turn-wide ID counter can be exercised. EventTodoUpdate used to
-	// land here too; it now bypasses persistence — see
+	// land here too; it now bypasses persistence: see
 	// TestTodoUpdateEmitsWithoutPersistence.
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventNotification,
@@ -90,7 +90,7 @@ func TestTimelineNotificationAfterCleanupKeepsEarlierRows(t *testing.T) {
 
 // TestTodoUpdateEmitsWithoutTimelineRow pins the contract: EventTodoUpdate
 // produces a provider:todo_update emission for the frontend live panel and
-// writes no timeline row — a todo list is state about the conversation, not
+// writes no timeline row; a todo list is state about the conversation, not
 // an entry in it. It IS persisted, on the thread row.
 func TestTodoUpdateEmitsWithoutTimelineRow(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
@@ -148,7 +148,7 @@ func TestTodoUpdateEmitsWithoutTimelineRow(t *testing.T) {
 	}
 }
 
-// TestTodoUpdateEmptyDropsSilently guards the defensive empty check —
+// TestTodoUpdateEmptyDropsSilently guards the defensive empty check:
 // a malformed or empty wire payload must not produce a no-op emission
 // the frontend would render as "no todos".
 func TestTodoUpdateEmptyDropsSilently(t *testing.T) {
@@ -211,7 +211,7 @@ func TestTodoUpdateEmptyClearsPersistedTodo(t *testing.T) {
 		t.Fatalf("empty todo update did not clear the persisted list: %+v", stored)
 	}
 	// Clearing a prior live snapshot must reach live panes too, not just the
-	// backend refresh copy — an in-memory pane only re-reads the backend on
+	// backend refresh copy: an in-memory pane only re-reads the backend on
 	// refresh.
 	if got := todoEmissionCount(emissions) - countBefore; got != 1 {
 		t.Fatalf("clearing a prior snapshot: got %d new emissions, want 1 (the live clear)", got)
@@ -224,7 +224,7 @@ func TestTodoUpdateEmptyClearsPersistedTodo(t *testing.T) {
 // Triage stores what the provider reported and nothing else: the age filter
 // that hides a finished list belongs to the reader (app_live_state.go), so a
 // stale all-completed list must still be on the row. Persisting it is what
-// lets the reader decide — and what makes a list the provider merely finished
+// lets the reader decide, and what makes a list the provider merely finished
 // distinguishable from one it cleared.
 func TestTodoUpdateStoresCompletedListVerbatim(t *testing.T) {
 	router, st, _ := newTestRouter(t)
@@ -250,7 +250,7 @@ func TestTodoUpdateStoresCompletedListVerbatim(t *testing.T) {
 }
 
 // A persistence failure must not cost the user the live update they are
-// looking at — but it must be reported. The failure is forced with a thread
+// looking at, but it must be reported. The failure is forced with a thread
 // that has no row, which is what a deletion racing the write looks like.
 func TestTodoUpdateStillEmitsWhenThePersistFails(t *testing.T) {
 	router, _, emissions := newTestRouter(t)
@@ -365,7 +365,7 @@ func TestTimelineNotificationMetaIsAllowlisted(t *testing.T) {
 }
 
 // The clear's emit gate answers "is a pane showing something", and the
-// store's "was anything stored" is only a proxy for it — a proxy a failed
+// store's "was anything stored" is only a proxy for it: a proxy a failed
 // call cannot supply. A SET that failed just before may have left a pane
 // showing a list over an empty column; a clear gated on the store would then
 // never take it down. So a failed clear emits: the eager-clear residue heals

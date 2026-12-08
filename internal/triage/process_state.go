@@ -52,7 +52,7 @@ type processBound struct {
 	// thread after a provider fallback. The durable threads.model remains
 	// the user's requested model; this live projection is cleared with the
 	// provider session and included in GetThreadLiveState hydration. Its
-	// monotonic revision counter lives on threadIdentity — it must
+	// monotonic revision counter lives on threadIdentity: it must
 	// survive the session that produced it.
 	effectiveModel    string
 	effectiveModelSet bool
