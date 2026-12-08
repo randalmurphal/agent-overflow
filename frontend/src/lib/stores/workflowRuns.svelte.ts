@@ -37,7 +37,7 @@ import {
 } from './bindings';
 import { addErrorToast } from './toast.svelte';
 import { userFacingError } from '../utils/userFacingError';
-import { isWorkflowParked, patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } from './workflowData';
+import { patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } from './workflowData';
 import { readComputerRows, retainUnavailableComputerRows } from './computerRows';
 import { attachedBackends, backendById, onBackendDetached, onBackendsChanged, requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
@@ -159,14 +159,17 @@ export function recordWorkflowReceipt(receipt: WorkflowResolvedReceipt): void {
   receipts.current = new Map(receipts.current).set(receipt.itemId, receipt);
 }
 
-/** Drops session receipts whose run has since parked at a newer stop (for
- * example, attempt 2 of a same-phase human reject loop). */
+/** Drops session receipts whose run has since re-parked for attention
+ * (`needs-human` or `failed`) at a newer stop (for example, attempt 2 of a
+ * same-phase human reject loop). A run reaching `done` after an approval keeps
+ * its session receipt so the sweep advances to the all-clear summary. */
 function pruneStaleReceipts(items: readonly WorkItem[]): void {
   if (receipts.current.size === 0) return;
   let next: Map<string, WorkflowResolvedReceipt> | null = null;
   for (const item of items) {
     const receipt = receipts.current.get(item.id);
-    if (!receipt?.resolvedStop || !isWorkflowParked(item)) continue;
+    if (!receipt?.resolvedStop) continue;
+    if (item.state !== 'needs-human' && item.state !== 'failed') continue;
     const stop = receipt.resolvedStop;
     const sameStop =
       item.state === stop.state
@@ -478,19 +481,14 @@ export function applyWorkflowItemState(event: WorkflowItemStateEvent): void {
   if (event.to !== 'running') {
     const next = new Map(livePhases.current);
     if (next.delete(event.itemId)) livePhases.current = next;
-    // A run returning to a parked state (needs-human, failed, or done awaiting
-    // disposition) after a prior session action needs fresh controls and sweep
-    // inclusion rather than inheriting the earlier stop's receipt.
-    if (receipts.current.has(event.itemId)) {
-      const patched = runs.current.find((item) => item.id === event.itemId);
-      const reparked = patched
-        ? isWorkflowParked(patched)
-        : event.to === 'needs-human' || event.to === 'failed' || event.to === 'done';
-      if (reparked) {
-        const nextReceipts = new Map(receipts.current);
-        nextReceipts.delete(event.itemId);
-        receipts.current = nextReceipts;
-      }
+    // A run returning to needs-human or failed after a prior session action
+    // needs fresh controls and sweep inclusion rather than inheriting the
+    // earlier stop's receipt. A transition to done keeps the approval receipt
+    // so the sweep can advance cleanly to all-clear.
+    if (receipts.current.has(event.itemId) && (event.to === 'needs-human' || event.to === 'failed')) {
+      const nextReceipts = new Map(receipts.current);
+      nextReceipts.delete(event.itemId);
+      receipts.current = nextReceipts;
     }
   }
 }

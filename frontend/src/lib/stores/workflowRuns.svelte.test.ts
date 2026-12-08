@@ -681,6 +681,36 @@ describe('session receipts on re-parked runs', () => {
     await hydrateWorkflowAttention();
     expect(getWorkflowReceipt('run-refresh')).toBeUndefined();
   });
+
+  it('keeps the approval receipt when approving a final gate routes the run straight to done', async () => {
+    const parked = item('run-approve-done', {
+      state: 'needs-human',
+      reason: 'gate',
+      currentPhaseId: 'review',
+      endedAt: 1000,
+    });
+    overlayBindings([parked]);
+    await loadWorkflowsOverlayData(['p1']);
+    setBindingMock('WorkflowResolveGate', async () => undefined);
+
+    await resolveWorkflowRun(parked, { kind: 'approve' }, 1.0);
+    expect(getWorkflowReceipt('run-approve-done')?.kind).toBe('approved');
+
+    // Final gate approval immediately completes the run; receipt stays for all-clear.
+    applyWorkflowItemState({ itemId: 'run-approve-done', projectId: 'p1', from: 'needs-human', to: 'running' });
+    applyWorkflowItemState({ itemId: 'run-approve-done', projectId: 'p1', from: 'running', to: 'done' });
+    setBindingMock('WorkflowListUnresolvedItems', async () => [{
+      ...parked,
+      state: 'done',
+      reason: '',
+      endedAt: 2000,
+    }]);
+    await hydrateWorkflowAttention();
+    expect(getWorkflowReceipt('run-approve-done')?.kind).toBe('approved');
+
+    advanceWorkflowSweep(1, 'run-approve-done');
+    expect(getWorkflowsOverlayTop()).toEqual({ level: 'all-clear' });
+  });
 });
 
 describe('reads a reset superseded', () => {
