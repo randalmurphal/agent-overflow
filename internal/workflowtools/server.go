@@ -78,9 +78,13 @@ func (c Caller) refusal(spec toolSpec) error {
 	if !c.Phase {
 		return nil
 	}
-	if spec.writes && c.ReadOnly {
-		return errorsx.Public(CodeReadOnly, fmt.Sprintf(
-			"%s writes, and this phase runs read-only. Record campaign memory in your envelope's memory field instead.", spec.name), nil)
+	if c.ReadOnly {
+		switch spec.effect {
+		case effectRead, effectRun:
+		case effectUnset, effectWrite:
+			return errorsx.Public(CodeReadOnly, fmt.Sprintf(
+				"%s writes, and this phase runs read-only. Record campaign memory in your envelope's memory field instead.", spec.name), nil)
+		}
 	}
 	if len(spec.grants) == 0 {
 		return nil

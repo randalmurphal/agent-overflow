@@ -146,3 +146,28 @@ func TestARowCarryingOnlyAComputerIdIsStillNamed(t *testing.T) {
 		t.Fatalf("stamp(unpaired) = %q, %q", id, name)
 	}
 }
+
+// TestEveryToolIsClassifiedAndReadOnlyIsPinned: an unclassified tool fails
+// closed, and widening what a read-only session may call takes an edit here.
+func TestEveryToolIsClassifiedAndReadOnlyIsPinned(t *testing.T) {
+	if len(ToolNames) != len(toolTable) {
+		t.Fatalf("ToolNames has %d names, toolTable %d rows", len(ToolNames), len(toolTable))
+	}
+	readOnly := map[string]bool{"thread_search": true, "thread_show": true, "thread_item": true, "thread_options": true, "thread_status": true}
+	for i, row := range toolTable {
+		if row.effect == effectUnset {
+			t.Errorf("%s has no effect", row.name)
+		}
+		if ToolNames[i] != row.name || !IsKnownTool(row.name) {
+			t.Errorf("row %d (%s) is not ToolNames[%d] = %s or not known", i, row.name, i, ToolNames[i])
+		}
+		if got := RunsReadOnly(row.name); got != readOnly[row.name] {
+			t.Errorf("RunsReadOnly(%s) = %v, want %v", row.name, got, readOnly[row.name])
+		}
+	}
+	for _, name := range []string{"", "thread_delete", "mcp_ao-thread-tools_thread_show"} {
+		if IsKnownTool(name) || RunsReadOnly(name) {
+			t.Errorf("unknown tool %q is known or read-only", name)
+		}
+	}
+}

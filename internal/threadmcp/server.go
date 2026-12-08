@@ -94,8 +94,13 @@ func (s *Server[T]) SetDisabledError(err error) { s.disabledErr = err }
 // given. Call it before the first RegisterThread.
 func (s *Server[T]) OmitAlwaysLoad() { s.omitAlwaysLoad = true }
 
-// RegisterThread issues the thread a capability URL for one provider
-// session, replacing the URL any earlier session held.
+// RegisterThread issues the thread's capability URL to one provider
+// session, replacing any earlier session's grant. The URL is the thread's
+// route for as long as the thread is registered: a session that follows a
+// revoked or retired one gets the same URL, so a client that keys its tool
+// names on the URL (agy fingerprints it) keeps them across idle reaps and
+// restarts. While another session still holds the grant the route rotates,
+// so the overlapping session's URL stops working at once.
 func (s *Server[T]) RegisterThread(threadID, session string, access T) (map[string]any, error) {
 	if strings.TrimSpace(threadID) == "" || session == "" {
 		return nil, fmt.Errorf("MCP: thread and session are required")
@@ -105,34 +110,40 @@ func (s *Server[T]) RegisterThread(threadID, session string, access T) (map[stri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.dropLocked(threadID)
 	if s.closed {
 		return nil, fmt.Errorf("MCP server is closed")
 	}
-	token := uuid.NewString()
-	s.threadToToken[threadID] = token
+	token, granted, active := s.heldLocked(threadID)
+	if token == "" || active && granted.session != session {
+		delete(s.capabilities, token)
+		token = uuid.NewString()
+		s.threadToToken[threadID] = token
+	}
 	s.capabilities[token] = capability[T]{threadID: threadID, session: session, access: access}
 	return map[string]any{s.name: map[string]any{"url": s.baseURL + "/mcp/" + token}}, nil
 }
 
 // UnregisterThread revokes the thread's capability, whichever session holds
-// it, and forgets the thread's toggle. Requests already admitted keep
-// running; Retire is the revocation that waits for them.
+// it, and forgets the thread's route and toggle, so a later registration of
+// the same id never reuses a deleted thread's URL. Requests already admitted
+// keep running; Retire is the revocation that waits for them.
 func (s *Server[T]) UnregisterThread(threadID string) {
 	s.mu.Lock()
-	s.dropLocked(threadID)
+	delete(s.capabilities, s.threadToToken[threadID])
+	delete(s.threadToToken, threadID)
 	delete(s.threadEnabled, threadID)
 	s.mu.Unlock()
 }
 
-// RevokeThread retires the thread's capability if session holds it, so a
-// late teardown of an old session never revokes its replacement. The thread
-// toggle survives a provider restart; UnregisterThread also forgets it.
+// RevokeThread revokes the thread's capability if session holds it, so a
+// late teardown of an old session never revokes its replacement. The route
+// and the thread toggle survive for the next session; UnregisterThread
+// forgets both.
 func (s *Server[T]) RevokeThread(threadID, session string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if granted, ok := s.capabilities[s.threadToToken[threadID]]; ok && granted.session == session {
-		s.dropLocked(threadID)
+	if token, granted, active := s.heldLocked(threadID); active && granted.session == session {
+		delete(s.capabilities, token)
 	}
 }
 
@@ -140,20 +151,22 @@ func (s *Server[T]) RevokeThread(threadID, session string) {
 // returns once no request admitted under any of the thread's capabilities
 // is still running. The caller keeps the thread from registering again
 // until it has released what those requests used; a new capability would
-// admit requests Retire does not refuse. The thread toggle is kept.
+// admit requests Retire does not refuse. The route and toggle are kept.
 func (s *Server[T]) Retire(threadID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.dropLocked(threadID)
+	delete(s.capabilities, s.threadToToken[threadID])
 	for s.requests[threadID] > 0 {
 		s.requestsDone.Wait()
 	}
 }
 
-// dropLocked removes the thread's capability and keeps its toggle.
-func (s *Server[T]) dropLocked(threadID string) {
-	delete(s.capabilities, s.threadToToken[threadID])
-	delete(s.threadToToken, threadID)
+// heldLocked returns the thread's route token and, when a session currently
+// holds it, that session's capability.
+func (s *Server[T]) heldLocked(threadID string) (token string, granted capability[T], active bool) {
+	token = s.threadToToken[threadID]
+	granted, active = s.capabilities[token]
+	return token, granted, active
 }
 
 func (s *Server[T]) SetThreadEnabled(threadID string, enabled bool) {
@@ -174,16 +187,19 @@ func (s *Server[T]) ThreadEnabled(threadID string) bool {
 func (s *Server[T]) HoldsSession(threadID, session string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	granted, ok := s.capabilities[s.threadToToken[threadID]]
-	return ok && session != "" && granted.session == session
+	_, granted, active := s.heldLocked(threadID)
+	return active && session != "" && granted.session == session
 }
 
+// HasThread reports whether some session currently holds the thread's
+// capability. A revoked or retired thread keeps its route but reports false.
 func (s *Server[T]) HasThread(threadID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.threadToToken[threadID]
-	return ok
+	_, _, active := s.heldLocked(threadID)
+	return active
 }
+
 func (s *Server[T]) Close() error {
 	s.mu.Lock()
 	s.closed = true
