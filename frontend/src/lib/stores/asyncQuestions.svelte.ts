@@ -123,7 +123,7 @@ function createDraft(threadId: string, backend: BackendKey, storageKey: string, 
       } catch (error) {
         if (isAlreadyHandled(error)) {
           pending = null; save(); refreshAsyncQuestions(threadId);
-          throw new Error('Some questions were already answered or dismissed on another screen. Your other answers are saved; review and send them again.');
+          throw new Error('Some questions were already answered or dismissed on another screen. Your other answers are saved; review and send them again.', { cause: error });
         }
         if (error instanceof TransportError && error.code !== 'timeout') {
           pending = null; save(); refreshAsyncQuestions(threadId);

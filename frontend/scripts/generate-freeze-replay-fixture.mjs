@@ -108,9 +108,9 @@ function query(db, sql) {
     });
   } catch (err) {
     if (err.code === 'ENOENT') {
-      throw new Error('the `sqlite3` CLI is not on PATH — install it and re-run');
+      throw new Error('the `sqlite3` CLI is not on PATH — install it and re-run', { cause: err });
     }
-    throw new Error(`sqlite3 failed: ${err.stderr || err.message}`);
+    throw new Error(`sqlite3 failed: ${err.stderr || err.message}`, { cause: err });
   }
   return out
     .split('\n')

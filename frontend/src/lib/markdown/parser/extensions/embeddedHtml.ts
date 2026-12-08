@@ -221,11 +221,11 @@ interface InlineClaims {
 	/** `paired`, and the image forms. */
 	readonly claimed: ReadonlySet<string>;
 }
-const INLINE_FORMS: readonly string[] = [...Object.keys(INLINE_PAIR_TARGETS), ...HTML_INLINE_TAGS, 'a'];
+const INLINE_FORMS: ReadonlySet<string> = new Set([...Object.keys(INLINE_PAIR_TARGETS), ...HTML_INLINE_TAGS, 'a']);
 const inlineClaims = (policy: HtmlPolicy): InlineClaims => {
 	const paired = new Set<string>();
 	for (const [name, rule] of policy.elements) {
-		if (rule === 'remove' || INLINE_FORMS.includes(name)) paired.add(name);
+		if (rule === 'remove' || INLINE_FORMS.has(name)) paired.add(name);
 	}
 	return { paired, claimed: new Set([...paired, 'picture', 'img']) };
 };

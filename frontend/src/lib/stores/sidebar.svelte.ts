@@ -82,7 +82,7 @@ export const PROJECT_SORT_OPTIONS = [
   { value: 'createdAt', label: 'Created' },
   { value: 'manual', label: 'Manual' },
 ] as const satisfies ReadonlyArray<{ value: ProjectSortMode; label: string }>;
-const PROJECT_SORT_MODES: readonly ProjectSortMode[] = PROJECT_SORT_OPTIONS.map((option) => option.value);
+const PROJECT_SORT_MODES: ReadonlySet<string> = new Set(PROJECT_SORT_OPTIONS.map((option) => option.value));
 
 const PROVIDER_ICONS_KEY = 'sidebar:showProviderIcons';
 let showProviderIcons = $state(readFrontendValue(PROVIDER_ICONS_KEY) === true);
@@ -132,7 +132,7 @@ function readProjectSortMode(): ProjectSortMode {
   if (typeof localStorage === 'undefined') return DEFAULT_PROJECT_SORT_MODE;
   try {
     const raw = localStorage.getItem(SORT_MODE_KEY);
-    if (raw && PROJECT_SORT_MODES.includes(raw as ProjectSortMode)) {
+    if (raw && PROJECT_SORT_MODES.has(raw)) {
       return raw as ProjectSortMode;
     }
     return DEFAULT_PROJECT_SORT_MODE;
@@ -354,7 +354,7 @@ export function setProjectSortMode(mode: ProjectSortMode): void {
  */
 export function syncSidebarFromSettings(): void {
   const s = getSettings();
-  const goMode = PROJECT_SORT_MODES.includes(s.projectSortMode)
+  const goMode = PROJECT_SORT_MODES.has(s.projectSortMode)
     ? s.projectSortMode
     : DEFAULT_PROJECT_SORT_MODE;
   if (goMode === DEFAULT_PROJECT_SORT_MODE && projectSortMode !== DEFAULT_PROJECT_SORT_MODE) {

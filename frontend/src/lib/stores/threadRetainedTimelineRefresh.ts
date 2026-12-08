@@ -47,6 +47,11 @@ export async function refreshRetainedTimelineWindow(options: {
   const backend = requireEntityBackend(ownership);
   const current = () => options.isCurrent() && threadBackend(threadId) === ownership;
   let page = options.page;
+  // Copies on the first change and updates that copy after, so a page that
+  // needed nothing keeps its identity (callers compare it).
+  const revise = (patch: Partial<RuledRead<PagedItems>>) => {
+    page = page === options.page ? { ...page, ...patch } : Object.assign(page, patch);
+  };
   const floor = retained.oldest;
   const chunks: Item[][] = [];
   const ids = new Set<string>();
@@ -66,14 +71,14 @@ export async function refreshRetainedTimelineWindow(options: {
     if (!current() || older.activityRunRule !== page.activityRunRule) return options.page;
     if (older.items.length === 0) {
       if (older.hasMoreOlder) throw new Error('History refresh returned no older rows with more history remaining');
-      page = { ...page, hasMore: false, hasMoreOlder: false };
+      revise({ hasMore: false, hasMoreOlder: false });
       break;
     }
     if (compareCursors(older.oldestCursor, before) >= 0) throw new Error('History refresh did not advance');
     addItems(older.items as Item[]);
     for (const run of older.runs ?? []) if (!runs.has(run.firstItemId)) runs.set(run.firstItemId, run);
-    page = { ...page, oldestCursor: older.oldestCursor,
-      oldestTurnIndex: older.oldestTurnIndex, hasMore: older.hasMoreOlder, hasMoreOlder: older.hasMoreOlder };
+    revise({ oldestCursor: older.oldestCursor,
+      oldestTurnIndex: older.oldestTurnIndex, hasMore: older.hasMoreOlder, hasMoreOlder: older.hasMoreOlder });
   }
   const ceiling = retained.newest;
   while (current() && !retained.followingTail && ceiling && page.hasMoreNewer && compareCursors(page.newestCursor, ceiling) < 0) {
@@ -83,17 +88,17 @@ export async function refreshRetainedTimelineWindow(options: {
     if (!current() || newer.activityRunRule !== page.activityRunRule) return options.page;
     if (newer.items.length === 0) {
       if (newer.hasMoreNewer) throw new Error('History refresh returned no newer rows with more history remaining');
-      page = { ...page, hasMoreNewer: false };
+      revise({ hasMoreNewer: false });
       break;
     }
     if (compareCursors(newer.newestCursor, after) <= 0) throw new Error('History refresh did not advance');
     addItems(newer.items as Item[]);
     for (const run of newer.runs ?? []) runs.set(run.firstItemId, run);
-    page = { ...page, newestCursor: newer.newestCursor,
-      newestTurnIndex: newer.newestTurnIndex, hasMoreNewer: newer.hasMoreNewer };
+    revise({ newestCursor: newer.newestCursor,
+      newestTurnIndex: newer.newestTurnIndex, hasMoreNewer: newer.hasMoreNewer });
   }
   if (!current()) return options.page;
-  if (chunks.length > 1) page = { ...page, items: mergeItemsById(chunks.flat(), []), runs: [...runs.values()] };
+  if (chunks.length > 1) revise({ items: mergeItemsById(chunks.flat(), []), runs: [...runs.values()] });
   const retainedRuns = retained.runs.filter(span => !retained.followingTail || span.items.some(item =>
     compareCursors(item, page.oldestCursor) >= 0 && compareCursors(item, page.newestCursor) <= 0));
   return refreshRetainedRunWindows(threadId, page, retainedRuns, shape, current, selection, retained.followingTail);

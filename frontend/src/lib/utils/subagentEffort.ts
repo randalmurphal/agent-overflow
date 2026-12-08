@@ -27,8 +27,8 @@ export function findClaudeCatalogModel(models: readonly ModelInfo[], model: stri
   const id = model.trim();
   if (!id) return undefined;
   const untiered = id.replace(/\[[^\]]+\]$/, '');
-  const candidates = [id, untiered, untiered.replace(/-\d{8}$/, '')];
-  return models.find((candidate) => candidates.includes(candidate.slug));
+  const candidates = new Set([id, untiered, untiered.replace(/-\d{8}$/, '')]);
+  return models.find((candidate) => candidates.has(candidate.slug));
 }
 
 /**

@@ -21,13 +21,14 @@
 		maxWeight: _MERMAID_CACHE_MAX_CHARS,
 		weightOf: (key, entry) => key.length + entry.svg.length
 	});
-	let loadedMermaid: any = null;
+	type MermaidApi = typeof import('mermaid').default;
+	let loadedMermaid: MermaidApi | null = null;
 
 	registerIdleCacheTrimmer(() =>
 		_mermaidSvgCache.trimTo({ maxEntries: _MERMAID_IDLE_KEEP, maxWeight: 1024 * 1024 })
 	);
 
-	function loadMermaid(): Promise<any> {
+	function loadMermaid(): Promise<MermaidApi> {
 		if (loadedMermaid) return Promise.resolve(loadedMermaid);
 		return import('mermaid').then((mod) => {
 			if (!loadedMermaid) {
@@ -37,7 +38,7 @@
 				loaded.initialize(mermaidRenderConfig(''));
 				loadedMermaid = loaded;
 			}
-			return loadedMermaid;
+			return loadedMermaid ?? mod.default;
 		});
 	}
 
@@ -147,7 +148,7 @@
 		id: string;
 	} = $props();
 
-	let mermaid = $state.raw<any>(loadedMermaid);
+	let mermaid = $state.raw<MermaidApi | null>(loadedMermaid);
 	// The source Mermaid last rejected; that source shows as written.
 	let rejected = $state<string | null>(null);
 	const failed = $derived(rejected === token.text ? { [RENDER_FAILED_ATTR]: '' } : {});
@@ -161,7 +162,7 @@
 		}
 	});
 
-	const renderMermaid = async (code: string, element: HTMLElement) => {
+	const renderMermaid = async (api: MermaidApi, code: string, element: HTMLElement) => {
 		let uniqueId = '';
 		try {
 			// Sanitize the code first
@@ -196,7 +197,7 @@
 			} else {
 				let diagramType = '';
 				try {
-					diagramType = mermaid.detectType(sanitizedCode);
+					diagramType = api.detectType(sanitizedCode);
 				} catch {
 					diagramType = '';
 				}
@@ -205,9 +206,9 @@
 					...mermaidConfig
 				};
 
-				mermaid.initialize(defaultConfig);
+				api.initialize(defaultConfig);
 
-				const result = await mermaid.render(uniqueId, sanitizedCode);
+				const result = await api.render(uniqueId, sanitizedCode);
 				svgString = result.svg;
 				_mermaidSvgCache.set(cacheKey, { svg: svgString, baseId: uniqueId });
 			}
@@ -231,12 +232,13 @@
 	{#if rejected === token.text}
 		<SourceText text={token.text} />
 	{:else if mermaid}
+		{@const api = mermaid}
 		<div
 			class={streamdown.theme.mermaid.base}
 			{@attach (node) => {
 				// An attachment returns a cleanup or nothing; the render is
 				// fire-and-forget, exactly as it has always been.
-				void renderMermaid(token.text, node);
+				void renderMermaid(api, token.text, node);
 			}}
 		>
 			<div class={streamdown.theme.mermaid.buttons}>

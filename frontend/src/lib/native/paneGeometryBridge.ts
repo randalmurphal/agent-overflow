@@ -51,6 +51,7 @@ export function postPaneGeometry(report: PaneGeometryReport): boolean {
   if (!paneGeometryBridgeAvailable()) return false;
   // The bridge method needs its owning receiver: call it on webview.
   const webview = (window as Window & BridgeWindow).chrome!.webview!;
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- WebView2 host channel, not window.postMessage
   webview.postMessage!(MESSAGE_PREFIX + JSON.stringify(report));
   return true;
 }
@@ -85,6 +86,7 @@ export function postPaneFocusIntent(message: PaneFocusIntentMessage): boolean {
   const w = window as Window & FocusBridgeWindow;
   const webview = w.chrome?.webview;
   if (w[FOCUS_CAPABILITY_GLOBAL] !== 1 || typeof webview?.postMessage !== 'function') return false;
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- WebView2 host channel, not window.postMessage
   webview.postMessage(FOCUS_MESSAGE_PREFIX + JSON.stringify(message));
   return true;
 }

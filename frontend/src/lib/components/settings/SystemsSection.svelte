@@ -224,9 +224,9 @@
   }
 
   /** The refusals a second confirm can answer. */
-  const FORGET_CONFIRMATIONS: readonly unknown[] = ['thread_requests_open', 'remote_completions_held'];
+  const FORGET_CONFIRMATIONS: ReadonlySet<unknown> = new Set(['thread_requests_open', 'remote_completions_held']);
   function forgetNeedsConfirmation(err: unknown): boolean {
-    return !!err && typeof err === 'object' && FORGET_CONFIRMATIONS.includes((err as { code?: unknown }).code);
+    return !!err && typeof err === 'object' && FORGET_CONFIRMATIONS.has((err as { code?: unknown }).code);
   }
 
   /**

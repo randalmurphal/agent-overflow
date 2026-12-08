@@ -301,7 +301,7 @@
 {:else if token.type === 'alert'}
 	<Alert {id} {token} {children} />
 {:else if token.type === 'footnoteRef'}
-	<Slot props={{ token }} render={streamdown.snippets.footnoteRef}>
+	<Slot props={{ children, token }} render={streamdown.snippets.footnoteRef}>
 		<FootnoteRef {token} />
 	</Slot>
 {:else if token.type === 'inline-citations'}

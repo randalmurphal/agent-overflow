@@ -51,7 +51,8 @@ export async function refreshRetainedRunWindows(
   if (retained.length === 0) return page;
   const backend = requireEntityBackend(threadBackend(threadId));
   const readShape = { ...shape, runWindowRows: ACTIVITY_RUN_WINDOW_ROWS_MAX };
-  let result = page;
+  // Owned here, so each span's read updates it in place.
+  const result = { ...page };
   const pending = [...retained];
   while (pending.length > 0) {
     const span = pending.pop()!;
@@ -139,13 +140,13 @@ export async function refreshRetainedRunWindows(
     }
     const overlaps = (first: TimelineCursor, last: TimelineCursor) => replaced.some(range =>
       compareCursors(first, range.last) <= 0 && compareCursors(last, range.first) >= 0);
-    result = { ...result,
+    Object.assign(result, {
       items: mergeItemsById(rows, result.items.filter(item => !overlaps(cursor(item), cursor(item))) as Item[]),
       runs: [...result.runs.filter(run => { const range = bounds(run); return !overlaps(range.first, range.last); }), ...refreshed],
       oldestCursor: oldest, newestCursor: newest,
       oldestTurnIndex: oldest.turnIndex, newestTurnIndex: newest.turnIndex,
       hasMore: hasMoreOlder, hasMoreOlder, hasMoreNewer,
-    };
+    });
   }
   return result;
 }

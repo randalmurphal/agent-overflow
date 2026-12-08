@@ -220,6 +220,16 @@ class EmptyLineBoundaryChecker implements StabilityChecker {
   }
 }
 
+// Contexts are cached per line and kept as a block's stable context, so a
+// transition returns a new context rather than writing into a held one.
+function withListEnded(context: BlockContext): BlockContext {
+  return { ...context, inList: false, listOrdered: undefined, listIndent: undefined, listMayEnd: false }
+}
+
+function withFootnoteEnded(context: BlockContext): BlockContext {
+  return { ...context, inFootnote: false, footnoteIdentifier: undefined }
+}
+
 /**
  * 边界检测器
  */
@@ -310,13 +320,7 @@ export class BoundaryDetector {
         lines,
       )
       if (listBoundaryBeforeLine >= 0) {
-        tempContext = {
-          ...tempContext,
-          inList: false,
-          listOrdered: undefined,
-          listIndent: undefined,
-          listMayEnd: false,
-        }
+        tempContext = withListEnded(tempContext)
       }
       // FootnoteContextUpdater has the same transition shape. An unindented
       // line ends the definition, but clearing the flag before the checker ran
@@ -328,11 +332,7 @@ export class BoundaryDetector {
         ? i - 1
         : -1
       if (footnoteBoundaryBeforeLine >= 0) {
-        tempContext = {
-          ...tempContext,
-          inFootnote: false,
-          footnoteIdentifier: undefined,
-        }
+        tempContext = withFootnoteEnded(tempContext)
       }
 
       // 在 updateContext 之前检查明确的块边界

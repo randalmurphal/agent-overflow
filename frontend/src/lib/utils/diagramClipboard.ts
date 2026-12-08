@@ -58,7 +58,7 @@ async function writeText(text: () => string, failure: string): Promise<void> {
     await clipboard.writeText(text());
   } catch (err) {
     reportCopyFailure(`${failure}:`, err);
-    throw new Error(`${failure}: ${errString(err)}`);
+    throw new Error(`${failure}: ${errString(err)}`, { cause: err });
   }
 }
 

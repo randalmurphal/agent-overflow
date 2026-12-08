@@ -130,16 +130,17 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     if (mutation.kind === 'upsert') {
       const accepted: Item[] = [];
       const moved = new Set<string>();
+      // The batch's context rows fold here and publish as one scope write.
+      const context = scope && { root: scope.root, lifecycle: scope.lifecycle, completion: scope.completion };
       for (const item of mutation.items) {
-        const contextItem = scope && (item.id === scope.root.id ? scope.root
-          : item.id === scope.lifecycle.id ? scope.lifecycle
-          : item.id === scope.completion?.id ? scope.completion : undefined);
-        if (scope && contextItem && !isItemStatusRegression(contextItem as Item, item)) {
+        const contextItem = context && (item.id === context.root.id ? context.root
+          : item.id === context.lifecycle.id ? context.lifecycle
+          : item.id === context.completion?.id ? context.completion : undefined);
+        if (context && contextItem && !isItemStatusRegression(contextItem as Item, item)) {
           contextVersion++;
-          scope = { ...scope,
-            root: item.id === scope.root.id ? item : scope.root,
-            lifecycle: item.id === scope.lifecycle.id ? item : scope.lifecycle,
-            completion: item.id === scope.completion?.id ? item : scope.completion };
+          if (item.id === context.root.id) context.root = item;
+          if (item.id === context.lifecycle.id) context.lifecycle = item;
+          if (item.id === context.completion?.id) context.completion = item;
         }
         if (selection.digestItemId && isWindowedTimelineRow(item, selection)
           && (item.kind === 'user_text' || item.kind === 'assistant_text') && !getItemById(item.id)
@@ -164,6 +165,8 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
           || item.completionOf === scope?.lifecycle.id
           || parseJsonObject(item.meta)?.transcript_root_id === selection.scopeRootId) contextRefresh.request();
       }
+      if (scope && context && (context.root !== scope.root || context.lifecycle !== scope.lifecycle
+        || context.completion !== scope.completion)) scope = { ...scope, ...context };
       remove(moved);
       if (stream.applyProviderItemUpserts(accepted)?.changedItems.length) lastLiveContentAt = nowForLiveContent();
       if (reads.size && accepted.some(item => !getItemById(item.id))) missedStreamUpdate = true;

@@ -74,7 +74,8 @@ export async function writePngToClipboard(
   } catch (err) {
     const cause = payloadFailure ?? err;
     reportCopyFailure(`${failure}:`, cause);
-    throw new Error(`${failure}: ${errString(cause)}`);
+    // oxlint-disable-next-line eslint/preserve-caught-error -- the payload's own rejection, when there was one, is the cause
+    throw new Error(`${failure}: ${errString(cause)}`, { cause });
   }
 }
 

@@ -303,6 +303,7 @@ export const lexCapture = (
 export type GenericToken = {
     type: string;
     raw: string;
+    // oxlint-disable-next-line typescript/no-explicit-any -- marked's open token contract, documented above
 } & Record<string, any>;
 export type Extension = {
     name: string;

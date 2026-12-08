@@ -59,6 +59,8 @@ it('walks shipped cursors across a run larger than one response and restates the
   const result = await refreshRetainedRunWindows('t', fresh, groupActivityRunSpans(all, MEMBERS_ON_SIGHT_RULE), shape, () => true);
   expect(result.items.map(item => item.id)).toEqual(all.map(item => item.id));
   expect(result.runs).toEqual([run(0, 649, 0, 649)]);
+  expect(fresh.items).toHaveLength(30);
+  expect(fresh.runs).toEqual([run(0, 649, 620, 649)]);
   expect(read).toHaveBeenCalledTimes(4);
   expect(restate).toHaveBeenCalledOnce();
 });

@@ -14,6 +14,8 @@
 // the injected script) and internal/uiwindow.DeliverPageTicket (the
 // wiring, in all three window hosts).
 
+import { postToHostBridge } from '../native/hostBridge';
+
 // The page-URL marker, mirroring pagehost.Param / pagehost.Webview. Not
 // a credential: it says "your ticket is arriving by injection, wait for
 // it" and grants nothing. Read once at module load for the reason
@@ -66,8 +68,6 @@ interface HostBridge {
 
 interface HostWindow {
   _wails?: HostBridge;
-  chrome?: { webview?: { postMessage?: (message: string) => void } };
-  webkit?: { messageHandlers?: { external?: { postMessage?: (message: string) => void } } };
   [TICKET_GLOBAL]?: unknown;
 }
 
@@ -139,19 +139,7 @@ function announceToHost(): boolean {
     bridge.invoke(HOST_READY_MESSAGE);
     return true;
   }
-  // Native bridge methods require their owning receiver (WebView2/WKWebView).
-  // Extracting postMessage into a function loses that receiver in production.
-  const webview = w.chrome?.webview;
-  if (typeof webview?.postMessage === 'function') {
-    webview.postMessage(HOST_READY_MESSAGE);
-    return true;
-  }
-  const external = w.webkit?.messageHandlers?.external;
-  if (typeof external?.postMessage === 'function') {
-    external.postMessage(HOST_READY_MESSAGE);
-    return true;
-  }
-  return false;
+  return postToHostBridge(HOST_READY_MESSAGE);
 }
 
 // awaitInjectedPageTicket resolves with the ticket this document's host

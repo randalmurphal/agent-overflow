@@ -33,6 +33,7 @@ it('posts whole pieces while rendering and the part-filled tail at flush', async
   });
   source.start();
   await context.startRendering();
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePort, which has no target origin
   node.port.postMessage('flush');
   await flushed;
 
