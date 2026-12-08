@@ -2,6 +2,7 @@ import { render } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import type { WorkflowItemDetail, WorkItem } from '../../types/workflow';
 import WorkflowEvidence from './WorkflowEvidence.svelte';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 function detail(overrides: Partial<WorkflowItemDetail> = {}): WorkflowItemDetail {
   return {
@@ -158,5 +159,34 @@ describe('WorkflowEvidence exhausted limits', () => {
 
     expect(rendered.getByTestId('workflow-paused-receipt')).toHaveTextContent('paused by you');
     expect(rendered.queryByTestId('wf-failure-evidence')).toBeNull();
+  });
+});
+
+describe('WorkflowEvidence after cleanup', () => {
+  // An empty worktree path resolves to the project root; a disposed run whose
+  // worktree is gone must not diff the root as if it were the run's changes.
+  it('shows no diff for a disposed run whose worktree is gone, and says the cleanup left one', () => {
+    setBindingMock('WorkflowFetchPRReviewComments', async () => ({ count: 0, threads: [] }));
+    const view = detail();
+    Object.assign(view.item, {
+      state: 'done', reason: '', worktreePath: '', branch: 'workflow/run',
+      disposition: { action: 'pr', prRef: 'https://example.test/pr/1', policy: 'manual', at: 1, cleanupFailed: true },
+    });
+    const rendered = render(WorkflowEvidence, { ...props(view), kind: 'done' as const });
+    expect(rendered.queryByTestId('workflow-gate-diff')).toBeNull();
+    expect(rendered.getByTestId('workflow-disposition-cleanup').textContent).toContain('still on disk');
+  });
+
+  it('tells a cancelled run whose worktree was removed from one that never had one', () => {
+    const removed = detail();
+    Object.assign(removed.item, { state: 'cancelled', reason: '', worktreePath: '', branch: 'workflow/run' });
+    const rendered = render(WorkflowEvidence, { ...props(removed), kind: 'cancelled' as const });
+    expect(rendered.getByTestId('workflow-cancelled-receipt').textContent).toContain('removed, branch workflow/run kept');
+    rendered.unmount();
+
+    const never = detail();
+    Object.assign(never.item, { state: 'cancelled', reason: '', worktreePath: '', branch: '' });
+    const plain = render(WorkflowEvidence, { ...props(never), kind: 'cancelled' as const });
+    expect(plain.getByTestId('workflow-cancelled-receipt').textContent).toContain('not created');
   });
 });

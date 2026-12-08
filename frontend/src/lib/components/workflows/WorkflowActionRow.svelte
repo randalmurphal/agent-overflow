@@ -6,19 +6,20 @@
   // through here, which is why this is also where the §8 key target is
   // registered: one component decides what `a` means in each state.
   //
-  // Destructive actions never fire on first press — `Drop unit` and `Stop this
-  // run` arm a confirm (Esc disarms, §2.2) and `Discard` opens the §4.5 loss
-  // preview. There is no un-previewed destructive path.
+  // Destructive actions never fire on first press — `Drop unit`, `Stop this
+  // run` and `Remove worktree` arm a confirm (Esc disarms, §2.2) and `Discard`
+  // opens the §4.5 loss preview. There is no un-previewed destructive path.
   //
   // Receipts, toasts and the sweep auto-advance are the shared resolution path
   // in stores/workflowResolve.ts — the discard dialog resolves through the
   // same one.
 
   import { tick } from 'svelte';
-  import type { WorkItem, WorkflowItemDetail } from '../../types/workflow';
+  import { parseWorkflowDisposition, type WorkItem, type WorkflowItemDetail } from '../../types/workflow';
   import {
     workflowActionForKey,
     workflowActionRow,
+    workflowHasCheckout,
     workflowResolutionKind,
     type WorkflowActionButton,
     type WorkflowActionId,
@@ -74,7 +75,15 @@
       ? { armed: item.softStop === true }
       : undefined,
   );
-  let row = $derived(workflowActionRow({ kind, nextPhaseId, softStop }));
+  let disposition = $derived(parseWorkflowDisposition(item.disposition));
+  let row = $derived(workflowActionRow({
+    kind,
+    nextPhaseId,
+    softStop,
+    resolved: disposition !== null,
+    checkout: workflowHasCheckout(item, detail, disposition),
+    cleanupFailed: disposition?.cleanupFailed === true,
+  }));
   let receipt = $derived(getWorkflowReceipt(item.id));
   let armed = $derived(getWorkflowArmedAction());
   let latestThreadId = $derived([...(detail.phases ?? [])].reverse().find((phase) => phase.threadId)?.threadId ?? '');
@@ -186,7 +195,12 @@
       case 'cancel': void act({ kind: 'cancel' }); return;
       // Preview is consent (§4.5): discard never destroys from this row.
       case 'discard': setWorkflowsOverlayDialog('discard'); return;
+      case 'cleanup': void act({ kind: 'cleanup' }); return;
       case 'back': popWorkflowsOverlay(); return;
+      default: {
+        const unhandled: never = action.id;
+        throw new Error(`unhandled workflow action ${String(unhandled)}`);
+      }
     }
   }
 

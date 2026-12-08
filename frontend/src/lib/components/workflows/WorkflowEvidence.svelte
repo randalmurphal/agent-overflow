@@ -136,7 +136,9 @@
     </blockquote>
   {/if}
 
-  {#if kind === 'gate' || kind === 'done'}
+  <!-- A disposed run whose worktree is gone has nothing to diff: an empty
+       path would resolve to the project root and diff that instead. -->
+  {#if kind === 'gate' || (kind === 'done' && (!disposition || item.worktreePath))}
     <WorkflowGateDiff workspace={diffWorkspace} threadId={diffThreadId} baseBranch={item.baseBranch ?? ''} expandFirst={expandFirstDiff} />
   {/if}
 
@@ -180,7 +182,7 @@
 
   {#if kind === 'cancelled'}
     <p class="text-sm text-fg-muted" data-testid="workflow-cancelled-receipt">
-      cancelled · worktree {item.worktreePath ? 'kept' : 'not created'}
+      cancelled · worktree {item.worktreePath ? 'kept' : item.branch ? `removed, branch ${item.branch} kept` : 'not created'}
     </p>
   {/if}
 

@@ -7,7 +7,13 @@
 
 import { compositeKey } from './compositeKey';
 import { workflowClosedDuration } from './format';
-import type { WorkItem, WorkItemPhase, WorkItemUnit, WorkflowItemDetail } from '../types/workflow';
+import type {
+  WorkItem,
+  WorkItemPhase,
+  WorkItemUnit,
+  WorkflowDispositionReceipt,
+  WorkflowItemDetail,
+} from '../types/workflow';
 
 export type WorkflowResolutionKind =
   | 'gate'
@@ -41,6 +47,7 @@ export type WorkflowActionId =
   | 'clear-soft-stop'
   | 'cancel'
   | 'discard'
+  | 'cleanup'
   | 'back';
 
 export type WorkflowActionKey = 'a' | 'r' | 't' | 'u';
@@ -206,6 +213,45 @@ export interface WorkflowActionRowInput {
    * that will happen.
    */
   softStop?: { armed: boolean };
+  /**
+   * The run carries a disposition receipt, so merge, PR and discard are spent:
+   * the backend refuses each of them on a run that has one.
+   */
+  resolved?: boolean;
+  /** A worktree of the run may still be on disk (`workflowHasCheckout`). */
+  checkout?: boolean;
+  /** An earlier cleanup left a checkout behind; the action retries it. */
+  cleanupFailed?: boolean;
+}
+
+/**
+ * Whether a ROOT run may still hold a worktree on disk: its own, a fan-out
+ * unit's, or one an earlier cleanup kept. A called run's checkouts belong to
+ * the root's cleanup, so a called run never offers one.
+ */
+export function workflowHasCheckout(
+  item: Pick<WorkItem, 'parentItemId' | 'worktreePath'>,
+  detail: Pick<WorkflowItemDetail, 'units'>,
+  disposition: Pick<WorkflowDispositionReceipt, 'cleanupFailed'> | null,
+): boolean {
+  if (item.parentItemId) return false;
+  return Boolean(item.worktreePath)
+    || (detail.units ?? []).some((unit) => Boolean(unit.worktreePath))
+    || disposition?.cleanupFailed === true;
+}
+
+/**
+ * Remove a cancelled or disposed run's worktrees, keeping its branches. It
+ * arms a confirm because it changes the disk, but loses no commit.
+ */
+function cleanupAction(input: WorkflowActionRowInput): WorkflowActionButton[] {
+  if (!input.checkout) return [];
+  return [{
+    id: 'cleanup',
+    label: input.cleanupFailed ? 'Retry cleanup' : 'Remove worktree',
+    variant: 'secondary',
+    arms: true,
+  }];
 }
 
 export function workflowActionRow(input: WorkflowActionRowInput): WorkflowActionButton[] {
@@ -220,6 +266,8 @@ export function workflowActionRow(input: WorkflowActionRowInput): WorkflowAction
       // input is the whole affordance (D32 removed the thread escape).
       return [];
     case 'failed':
+      // A discarded failed run has nothing left to rerun or discard.
+      if (input.resolved) return [...cleanupAction(input), { id: 'back', label: 'Back', variant: 'ghost' }];
       return [
         { id: 'rerun', label: 'Rerun with guidance', key: 'a', variant: 'primary' },
         { id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' },
@@ -269,6 +317,7 @@ export function workflowActionRow(input: WorkflowActionRowInput): WorkflowAction
         { id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' },
       ];
     case 'done':
+      if (input.resolved) return [...cleanupAction(input), { id: 'back', label: 'Back', variant: 'ghost' }];
       return [
         { id: 'merge', label: 'Merge to base', key: 'a', variant: 'primary' },
         { id: 'create-pr', label: 'Create PR', variant: 'secondary' },
@@ -300,7 +349,8 @@ export function workflowActionRow(input: WorkflowActionRowInput): WorkflowAction
     }
     case 'cancelled':
       return [
-        { id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' },
+        ...(input.resolved ? [] : [{ id: 'discard', label: 'Discard', key: 'r', variant: 'danger-outline' } as const]),
+        ...cleanupAction(input),
         { id: 'back', label: 'Back', variant: 'ghost' },
       ];
   }

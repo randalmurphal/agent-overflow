@@ -136,6 +136,33 @@ describe('WorkflowActionRow', () => {
     expect(getBindingMock('WorkflowDiscardItem')).toBeUndefined();
   });
 
+  // Once a run is disposed its merge, PR and discard are spent; what is left
+  // is removing a worktree still on disk, armed like every destructive step.
+  it('offers a disposed run only its cleanup, armed, and runs it on confirm', async () => {
+    setBindingMock('WorkflowCleanupItem', async () => ({ removed: ['/wt/run-1'], retained: [] }));
+    const view = mount({
+      state: 'done', reason: '', worktreePath: '/wt/run-1',
+      disposition: { action: 'pr', prRef: 'https://example.test/pr/1', policy: 'manual', at: 1 },
+    } as Partial<WorkItem>);
+    const ids = [...view.container.querySelectorAll('[data-action-id]')].map((button) => button.getAttribute('data-action-id'));
+    expect(ids).toEqual(['cleanup', 'back']);
+    expect(actionButton(view, 'cleanup').textContent).toContain('Remove worktree');
+    await fireEvent.click(actionButton(view, 'cleanup'));
+    expect(getBindingMock('WorkflowCleanupItem')).not.toHaveBeenCalled();
+    await waitFor(() => expect(actionButton(view, 'cleanup').textContent).toContain('confirm?'));
+    await fireEvent.click(actionButton(view, 'cleanup'));
+    await waitFor(() => expect(getBindingMock('WorkflowCleanupItem')).toHaveBeenCalledWith('run-1'));
+  });
+
+  it('offers a retry when an earlier cleanup kept a worktree, and nothing once all are gone', () => {
+    const disposed = { state: 'done', reason: '', disposition: { action: 'merged', policy: 'manual', at: 1, cleanupFailed: true } };
+    const retry = mount({ ...disposed, worktreePath: '' } as Partial<WorkItem>);
+    expect(actionButton(retry, 'cleanup').textContent).toContain('Retry cleanup');
+    retry.unmount();
+    const clean = mount({ ...disposed, worktreePath: '', disposition: { action: 'merged', policy: 'manual', at: 1 } } as Partial<WorkItem>);
+    expect(clean.container.querySelector('[data-action-id="cleanup"]')).toBeNull();
+  });
+
   it('arms Stop this run before it fires, and the label says so', async () => {
     const view = mount({ state: 'running', reason: '' });
     const stop = actionButton(view, 'cancel');

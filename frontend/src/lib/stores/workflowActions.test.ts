@@ -1,11 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WorkItem } from '../types/workflow';
-import { dispatchWorkflowAction, workflowActionConfirmationKey, type WorkflowActionBindings } from './workflowActions';
+import type { WorkItem, WorkflowResolvedReceipt } from '../types/workflow';
+import {
+  dispatchWorkflowAction,
+  workflowActionConfirmationKey,
+  type WorkflowActionBindings,
+  type WorkflowActionResult,
+} from './workflowActions';
+
+function receiptOf(result: WorkflowActionResult): WorkflowResolvedReceipt {
+  if (result.kind !== 'receipt') throw new Error(`expected a receipt, got the notice ${result.message}`);
+  return result.receipt;
+}
 
 function bindings(): WorkflowActionBindings {
   return {
     answerQuestion: vi.fn(async () => undefined),
     cancelItem: vi.fn(async () => undefined),
+    cleanupItem: vi.fn(async () => ({ removed: ['/wt/run'], retained: [] })),
     completeTakeover: vi.fn(async () => undefined),
     createPR: vi.fn(async () => ({ prRef: '#12' })),
     discardItem: vi.fn(async () => ({ discarded: { removedWorktrees: ['a', 'b', 'c'] } })),
@@ -52,34 +63,34 @@ describe('workflow action dispatch', () => {
     const guided = await dispatchWorkflowAction(item, { kind: 'rerun', guidance: 'skip the cache' }, 2, deps);
     expect(deps.rerunItem).toHaveBeenNthCalledWith(1, 'run', '', false);
     expect(deps.rerunItem).toHaveBeenNthCalledWith(2, 'run', 'skip the cache', false);
-    expect(blind?.message).toBe('Rerunning — the diagnosis seeds the new attempt');
-    expect(guided?.message).toBe('Rerunning — your guidance seeds the new attempt');
+    expect(receiptOf(blind).message).toBe('Rerunning — the diagnosis seeds the new attempt');
+    expect(receiptOf(guided).message).toBe('Rerunning — your guidance seeds the new attempt');
   });
 
   it('uses the disposition base and human merge mode in merge receipts', async () => {
     const receipt = await dispatchWorkflowAction({ id: 'run', baseBranch: 'main' } as WorkItem, { kind: 'merge' }, 1, bindings());
-    expect(receipt?.message).toBe('Merged to release — fast-forward 12345678 · worktree cleaned');
+    expect(receiptOf(receipt).message).toBe('Merged to release — fast-forward 12345678 · worktree cleaned');
   });
 
   it('omits worktree cleanup from a merge receipt when cleanup failed', async () => {
     const deps = bindings();
     deps.mergeItem = vi.fn(async () => ({ base: 'main', mode: 'ff', sha: 'abc', cleanupFailed: true }));
     const receipt = await dispatchWorkflowAction({ id: 'run' } as WorkItem, { kind: 'merge' }, 1, deps);
-    expect(receipt?.message).toBe('Merged to main — fast-forward abc');
+    expect(receiptOf(receipt).message).toBe('Merged to main — fast-forward abc');
   });
 
   it('accounts for the worktrees a discard actually removed', async () => {
     const many = await dispatchWorkflowAction(item, { kind: 'discard' }, 1, bindings());
-    expect(many?.message).toBe('Discarded — 3 worktrees removed, record kept');
+    expect(receiptOf(many).message).toBe('Discarded — 3 worktrees removed, record kept');
 
     const oneDeps = bindings();
     oneDeps.discardItem = vi.fn(async () => ({ discarded: { removedWorktrees: ['only'] } }));
-    expect((await dispatchWorkflowAction(item, { kind: 'discard' }, 1, oneDeps))?.message)
+    expect(receiptOf(await dispatchWorkflowAction(item, { kind: 'discard' }, 1, oneDeps)).message)
       .toBe('Discarded — 1 worktree removed, record kept');
 
     const noneDeps = bindings();
     noneDeps.discardItem = vi.fn(async () => ({ discarded: null }));
-    expect((await dispatchWorkflowAction(item, { kind: 'discard' }, 1, noneDeps))?.message)
+    expect(receiptOf(await dispatchWorkflowAction(item, { kind: 'discard' }, 1, noneDeps)).message)
       .toBe('Discarded — record kept');
   });
 
@@ -89,8 +100,8 @@ describe('workflow action dispatch', () => {
     const dropped = await dispatchWorkflowAction(item, { kind: 'drop-unit', unitId: 'port-3', note: '' }, 1, deps);
     expect(deps.retryUnit).toHaveBeenCalledWith('run', 'port-3', 'flaky');
     expect(deps.dropUnit).toHaveBeenCalledWith('run', 'port-3', '');
-    expect(retried?.message).toContain('port-3');
-    expect(dropped?.message).toBe('Unit dropped — the join proceeds without port-3');
+    expect(receiptOf(retried).message).toContain('port-3');
+    expect(receiptOf(dropped).message).toBe('Unit dropped — the join proceeds without port-3');
   });
 
   // The whole-attempt repair names no unit — it has no single one to name — so
@@ -100,7 +111,7 @@ describe('workflow action dispatch', () => {
     const receipt = await dispatchWorkflowAction(item, { kind: 'retry-failed-units', note: 'limit reset' }, 3, deps);
     expect(deps.retryFailedUnits).toHaveBeenCalledWith('run', 'limit reset');
     expect(deps.retryUnit).not.toHaveBeenCalled();
-    expect(receipt).toMatchObject({
+    expect(receiptOf(receipt)).toMatchObject({
       itemId: 'run',
       kind: 'restarted',
       message: 'Retrying every failed unit — finished units keep their results',
@@ -108,20 +119,55 @@ describe('workflow action dispatch', () => {
     });
   });
 
-  it('returns no receipt for the actions that do not resolve the run', async () => {
+  it('answers a notice, never a receipt, for the actions that do not resolve the run', async () => {
     const deps = bindings();
-    expect(await dispatchWorkflowAction(item, { kind: 'pause' }, 1, deps)).toBeNull();
-    expect(await dispatchWorkflowAction(item, { kind: 'cancel' }, 1, deps)).toBeNull();
+    expect(await dispatchWorkflowAction(item, { kind: 'pause' }, 1, deps)).toEqual({
+      kind: 'notice', level: 'info', message: 'Paused — the in-flight turn was stopped, the worktree is kept',
+    });
+    expect(await dispatchWorkflowAction(item, { kind: 'pause', endSessions: true }, 1, deps)).toEqual({
+      kind: 'notice', level: 'info', message: 'Paused and sessions ended, the worktree is kept',
+    });
+    expect(await dispatchWorkflowAction(item, { kind: 'cancel' }, 1, deps)).toEqual({
+      kind: 'notice', level: 'info', message: 'Stopping — locks released, worktree kept',
+    });
     expect(deps.pauseItem).toHaveBeenCalledWith('run');
+    expect(deps.pauseItemAndEndSessions).toHaveBeenCalledWith('run');
     expect(deps.cancelItem).toHaveBeenCalledWith('run');
   });
 
+  // A stop request leaves the run running; its notice says which way it went
+  // rather than claiming the run stopped.
   it('carries both directions of the stop request to the one binding', async () => {
     const deps = bindings();
-    expect(await dispatchWorkflowAction(item, { kind: 'soft-stop', armed: true }, 1, deps)).toBeNull();
+    expect(await dispatchWorkflowAction(item, { kind: 'soft-stop', armed: true }, 1, deps))
+      .toEqual({ kind: 'notice', level: 'info', message: 'The run stops after this wave' });
     expect(deps.requestSoftStop).toHaveBeenCalledWith('run', true);
-    expect(await dispatchWorkflowAction(item, { kind: 'soft-stop', armed: false }, 1, deps)).toBeNull();
+    expect(await dispatchWorkflowAction(item, { kind: 'soft-stop', armed: false }, 1, deps))
+      .toEqual({ kind: 'notice', level: 'info', message: 'The run continues past this wave' });
     expect(deps.requestSoftStop).toHaveBeenLastCalledWith('run', false);
+  });
+
+  // A cleanup changes the disk, not the run: it answers a notice that says
+  // what went and, first, what stayed and why.
+  it('reports what a cleanup removed and what it kept', async () => {
+    const deps = bindings();
+    expect(await dispatchWorkflowAction(item, { kind: 'cleanup' }, 1, deps))
+      .toEqual({ kind: 'notice', level: 'success', message: '1 worktree removed — branches kept' });
+    expect(deps.cleanupItem).toHaveBeenCalledWith('run');
+
+    deps.cleanupItem = vi.fn(async () => ({
+      removed: ['/wt/a', '/wt/b'],
+      retained: [{ path: '/wt/unit', reason: '1 uncommitted or untracked file' }],
+    }));
+    expect(await dispatchWorkflowAction(item, { kind: 'cleanup' }, 1, deps)).toEqual({
+      kind: 'notice', level: 'warning',
+      message: '1 worktree kept — /wt/unit: 1 uncommitted or untracked file · 2 worktrees removed',
+    });
+
+    deps.cleanupItem = vi.fn(async () => ({ removed: null, retained: null }));
+    expect(await dispatchWorkflowAction(item, { kind: 'cleanup' }, 1, deps)).toEqual({
+      kind: 'notice', level: 'success', message: 'Nothing to remove — the worktrees are already gone',
+    });
   });
 
   it('dispatches every remaining action to its exact binding', async () => {
@@ -136,8 +182,7 @@ describe('workflow action dispatch', () => {
       const deps = bindings();
       const result = await dispatchWorkflowAction(item, testCase.action, 3, deps);
       expect(deps[testCase.binding]).toHaveBeenCalledWith(...testCase.args);
-      expect(result?.kind ?? null).toBe(testCase.receipt);
-      if (result) expect(result.costUsd).toBe(3);
+      expect(receiptOf(result)).toMatchObject({ kind: testCase.receipt, costUsd: 3 });
     }
   });
 });

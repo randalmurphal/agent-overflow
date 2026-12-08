@@ -698,6 +698,56 @@ test('discard previews exactly what it would destroy before it destroys it', asy
   await expect(page.getByTestId('workflow-all-clear-summary')).toContainText('1 discarded');
 });
 
+test('a disposed run offers only its worktree cleanup, and the cleanup keeps the branch', async ({
+  harness,
+  page,
+}) => {
+  await setClaudeScenario(harness, 'overlay-cleanup', oneDoneTurn);
+  const project = await seedWorkflow(
+    harness,
+    'overlay-cleanup-project',
+    'cleanup-flow',
+    singlePhaseWorkflow('cleanup-flow', '        - to: done', 'write'),
+  );
+  const item = await startWorkflow(harness, project.projectId, 'cleanup-flow', 'Landed run');
+  await waitForWorkflowState(harness, item.id, 'done');
+  // `cleanup: manual`: the merge lands the branch and leaves the worktree.
+  await harness.rpc('WorkflowMergeItem', item.id);
+  const merged = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
+  const worktreePath = merged.item.worktreePath ?? '';
+  const branch = merged.item.branch ?? '';
+  expect(worktreePath).not.toBe('');
+
+  await harness.open(page);
+  await page.getByTestId('sidebar-tool-workflows').click();
+  // A disposed run is resolved, so home files it under Recent.
+  await page.getByTestId('workflow-recent-toggle').click();
+  await page.getByTestId('workflow-run-row').filter({ hasText: 'Landed run' }).click();
+  await expect(page.getByTestId('workflow-run-detail')).toHaveAttribute('data-item-id', item.id);
+
+  // Merge, Create PR and Discard are spent once the receipt exists.
+  const actions = page.getByTestId('workflow-action');
+  await expect(actions).toHaveCount(2);
+  await expect(page.locator('[data-action-id="merge"]')).toHaveCount(0);
+  await expect(page.locator('[data-action-id="discard"]')).toHaveCount(0);
+  const cleanup = page.locator('[data-action-id="cleanup"]');
+  await expect(cleanup).toHaveText('Remove worktree');
+
+  // It arms first: the first press removes nothing.
+  await cleanup.click();
+  await expect(cleanup).toContainText('confirm?');
+  const armed = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
+  expect(armed.item.worktreePath).toBe(worktreePath);
+
+  await cleanup.click();
+  await expect(page.getByRole('alert')).toContainText('1 worktree removed — branches kept');
+  await expect(cleanup).toHaveCount(0);
+  await expect(actions).toHaveCount(1);
+  const cleaned = await harness.rpc<WorkflowDetail>('WorkflowGetItem', item.id);
+  expect(cleaned.item.worktreePath ?? '').toBe('');
+  expect(cleaned.item.branch).toBe(branch);
+});
+
 test('New run starts a workflow from the pane', async ({ harness, page }) => {
   await setClaudeScenario(harness, 'overlay-intake', oneDoneTurn);
   const project = await seedWorkflow(
