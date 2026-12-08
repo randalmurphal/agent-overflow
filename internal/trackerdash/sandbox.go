@@ -138,7 +138,8 @@ func (c connector) Driver() driver.Driver                        { return c.d }
 // open opens a private in-memory database on loc's driver, its sink
 // registered under the session's key until it closes, runs setup on it
 // (none when nil) and seals it (gate): no caller holds a session the gate
-// has not sealed. A failure closes it.
+// has not sealed. A failure closes it; a gate whose ctx ended fails with
+// that context's error, not as unsealed.
 func open(ctx context.Context, loc *time.Location, setup func(*session) error) (*session, error) {
 	d, err := driverFor(loc)
 	if err != nil {
@@ -159,7 +160,12 @@ func open(ctx context.Context, loc *time.Location, setup func(*session) error) (
 		err = setup(s)
 	}
 	if err == nil {
-		if err = s.gate(ctx); err != nil {
+		err = s.gate(ctx)
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
+			err = ctx.Err()
+		default:
 			err = refuse("dashboard_unsealed", "the dashboard was not counted, because its copy of the board could not be sealed", err)
 		}
 	}
@@ -287,8 +293,9 @@ func (s *session) query(ctx context.Context, q string, row func(scan func(...any
 	if err != nil {
 		return err
 	}
+	scan := rows.Scan
 	for rows.Next() {
-		if err := row(rows.Scan); err != nil {
+		if err := row(scan); err != nil {
 			return errors.Join(err, rows.Close())
 		}
 	}

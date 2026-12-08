@@ -417,30 +417,27 @@ func (e *Evaluator) metricReads(ctx context.Context, k Kind) (map[string]asks, e
 }
 
 // ownReads is what each of metrics reads of the copy, by name, from their
-// plans on an empty session. A metric whose prepare fails reads none and
-// keeps the failure, which its widget shows once the count prepares it
-// again: the copy's schema is the empty session's, so a statement fails
-// there as it failed here, and one whose plan the reader could not read
-// fails with that.
-func ownReads(ctx context.Context, metrics []Metric) (map[string]asks, error) {
+// plans on the empty session s. A metric whose prepare fails reads none
+// and keeps the failure, which its widget shows once the count prepares
+// it again: the copy's schema is the empty session's, so a statement
+// fails there as it failed here, and one whose plan the reader could not
+// read fails with that. Reads whose ctx ends are that context's error.
+func (s *session) ownReads(ctx context.Context, metrics []Metric) (map[string]asks, error) {
 	r := map[string]asks{}
-	if len(metrics) == 0 {
-		return r, nil
-	}
-	err := onEmpty(ctx, func(s *session) error {
-		for _, m := range metrics {
-			if m.Validate() != nil {
-				continue
-			}
-			p, err := s.prepare(ctx, m)
-			if err != nil {
-				p.asks = asks{failed: err}
-			}
-			r[m.Name] = p.asks
+	for _, m := range metrics {
+		if m.Validate() != nil {
+			continue
 		}
-		return nil
-	})
-	return r, err
+		p, err := s.prepare(ctx, m)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			p.asks = asks{failed: err}
+		}
+		r[m.Name] = p.asks
+	}
+	return r, nil
 }
 
 // boardRelations are the relations every count fills beside its metrics':
@@ -1052,9 +1049,15 @@ func (e *Evaluator) relationsOf(ctx context.Context, k *Kind, metrics map[string
 			asked[name] = reads[name]
 		}
 	}
-	reads, err := ownReads(ctx, own)
-	if err != nil {
-		return nil, nil, err
+	var reads map[string]asks
+	if len(own) > 0 {
+		err := onEmpty(ctx, func(s *session) (err error) {
+			reads, err = s.ownReads(ctx, own)
+			return err
+		})
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, m := range own {
 		if a, ok := reads[m.Name]; ok {
@@ -1222,9 +1225,14 @@ func (e *Evaluator) proposals(ctx context.Context, b Board, r Request) (_ []Widg
 		}
 		out = append(out, o.widget(w, m, c))
 	}
-	if err := o.ev.titles(o.ctx, listed(out)); err != nil {
+	titlesErr := o.ev.titles(o.ctx, listed(out))
+	if ctx.Err() != nil {
+		// The caller left: o.ctx ended with it, not with the deadline.
+		return nil, nil, ctx.Err()
+	}
+	if titlesErr != nil {
 		if o.ctx.Err() == nil {
-			return failed(err)
+			return failed(titlesErr)
 		}
 		for i := range out {
 			if len(out[i].Tickets) > 0 {

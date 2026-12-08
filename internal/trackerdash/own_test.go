@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // inProgress is a metric a project keeps: the tickets in progress now, by
@@ -524,6 +526,70 @@ func TestACountPastTheLimitWaitsThenIsRefusedAsBusy(t *testing.T) {
 	})
 }
 
+// A caller that leaves while a metric counts, the dashboard's or a
+// proposal's, ends the call with its context's error, not an answer or a
+// widget's failure; the evaluator gives back its turn and the session's
+// sink, and answers the next call. The metric never ends by itself, so
+// the cancel lands in its run, which the test waits to see on the
+// goroutines' stacks. Not parallel: it reads the sink registry and the
+// stacks, which parallel tests' sessions fill.
+func TestACallerLeavingMidCountEndsTheCall(t *testing.T) {
+	// Twelve copies of the board's ten tickets joined: 10^12 rows to read.
+	endless, never := "SELECT t0.id AS ticket, t0.assignee AS bucket FROM tickets t0", "t0.id"
+	for i := 1; i < 12; i++ {
+		endless += fmt.Sprintf(", tickets t%d", i)
+		never += fmt.Sprintf(" || t%d.id", i)
+	}
+	endless += " WHERE " + never + " = ''"
+	for _, c := range []struct {
+		name, metric string
+		// fills is the copies filled before the endless count's.
+		fills int
+	}{{"the dashboard's", "w_1", 0}, {"a proposal's", "w_2", 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := evaluator()
+			b := keeping(teamBoard().board())
+			m := b.Own.Metrics[c.metric]
+			m.SQL = endless
+			b.Own.Metrics = maps.Clone(b.Own.Metrics)
+			b.Own.Metrics[c.metric] = m
+			fill := b.Fill
+			filled := make(chan struct{}, 2)
+			b.Fill = func(ctx context.Context, conn *sql.Conn, relations []string, through string) (store.MirrorExport, bool, error) {
+				filled <- struct{}{}
+				return fill(ctx, conn, relations, through)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.Evaluate(ctx, b, Request{Dashboard: "d_1", TimeZone: "UTC"})
+				done <- err
+			}()
+			for range c.fills + 1 {
+				<-filled
+			}
+			waitfor.Until(t, "the endless metric to run", func() bool {
+				buf := make([]byte, 1<<20)
+				return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "trackerdash.(*session).run(")
+			})
+			cancel()
+			err := <-done
+			_, isMetric := errors.AsType[*MetricError](err)
+			if _, refused := errors.AsType[*Refusal](err); refused || isMetric || !errors.Is(err, context.Canceled) {
+				t.Fatalf("a call whose caller left mid-count = %v; want context.Canceled", err)
+			}
+			if len(e.slots) != 0 || sinksHeld() != 0 {
+				t.Fatalf("%d turns and %d sinks held after the caller left", len(e.slots), sinksHeld())
+			}
+			a := mustEvaluate(t, e, keeping(teamBoard().board()), Request{Dashboard: "d_1", TimeZone: "UTC"})
+			if len(a.Widgets) != 2 || a.Widgets[0].Error != "" || a.Widgets[1].Error != "" {
+				t.Fatalf("the call after: %+v", a.Widgets)
+			}
+		})
+	}
+}
+
 // One evaluator answers many callers at once from its first call:
 // counts of two kinds of board in two zones, drills, tries and lists,
 // each as another evaluator answers it alone, and callers that left with
@@ -578,9 +644,7 @@ func TestOneEvaluatorCountsConcurrently(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		sessionSinks.mu.Lock()
-		sinks := len(sessionSinks.m)
-		sessionSinks.mu.Unlock()
+		sinks := sinksHeld()
 		e.readsMu.Lock()
 		kinds := len(e.reads)
 		e.readsMu.Unlock()

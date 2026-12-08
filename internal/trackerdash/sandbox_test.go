@@ -345,10 +345,7 @@ func TestSessionsLeaveNoRegistrationBehind(t *testing.T) {
 	if !hasUTC || !hasYork || registrations != 5*zones {
 		t.Errorf("%d registrations over %d zone drivers (UTC %v, New York %v); want 5 a zone", registrations, zones, hasUTC, hasYork)
 	}
-	sessionSinks.mu.Lock()
-	left := len(sessionSinks.m)
-	sessionSinks.mu.Unlock()
-	if left != 0 {
+	if left := sinksHeld(); left != 0 {
 		t.Errorf("%d session sinks left in the registry after every session closed", left)
 	}
 	// A statement naming a key no open session holds fails, even as the
@@ -447,10 +444,7 @@ func TestASessionThatCannotConnectLeavesNothing(t *testing.T) {
 		if _, err := open(ctx, time.UTC, nil); err == nil || !strings.Contains(err.Error(), "open the dashboard's database") {
 			t.Fatalf("a session opened under a canceled context = %v; want its connection's failure", err)
 		}
-		sessionSinks.mu.Lock()
-		left := len(sessionSinks.m)
-		sessionSinks.mu.Unlock()
-		if left != 0 {
+		if left := sinksHeld(); left != 0 {
 			t.Errorf("%d session sinks left in the registry after the session failed to open", left)
 		}
 		synctest.Wait()
@@ -465,6 +459,38 @@ func TestASessionThatCannotConnectLeavesNothing(t *testing.T) {
 		}
 		if n != 0 {
 			t.Errorf("%d database connection openers run after the session failed to open; its database was not closed", n)
+		}
+	})
+}
+
+// A session whose context ends after its copy is filled, before the gate
+// seals it, fails with that context's error, not as unsealed: a caller
+// that left gets context.Canceled, and an evaluation whose deadline ended
+// there is refused as too slow. In a bubble, so the fill that waits out
+// the deadline waits on the bubble's clock.
+func TestAGateWhoseContextEndedIsNotUnsealed(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := open(ctx, time.UTC, func(*session) error {
+		cancel()
+		return nil
+	})
+	if _, refused := errors.AsType[*Refusal](err); refused || !errors.Is(err, context.Canceled) {
+		t.Errorf("a session whose caller left before its gate = %v; want context.Canceled", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := evaluator()
+		e.deadline = time.Minute
+		b := teamBoard().board()
+		fill := b.Fill
+		b.Fill = func(ctx context.Context, conn *sql.Conn, relations []string, through string) (store.MirrorExport, bool, error) {
+			export, ok, err := fill(ctx, conn, relations, through)
+			<-ctx.Done()
+			return export, ok, err
+		}
+		_, err := e.Evaluate(context.Background(), b, utcSprints3)
+		if r, ok := errors.AsType[*Refusal](err); !ok || r.Code != "dashboard_too_slow" {
+			t.Errorf("an evaluation whose deadline ended before its gate = %v; want the too-slow refusal", err)
 		}
 	})
 }
@@ -581,8 +607,9 @@ func TestMirrorConnBoundary(t *testing.T) {
 
 // A caller that leaves ends planning and preparing with its context's
 // error, never a widget's: a plan of the wrapped statement, a prepare on
-// a filled session, whose driver prepare watches no context, and a view
-// of a dashboard each answer context.Canceled once ctx is canceled.
+// a filled session, whose driver prepare watches no context, a view of a
+// dashboard and an own metric's reads each answer context.Canceled once
+// ctx is canceled.
 func TestPlanningEndsWithItsContext(t *testing.T) {
 	t.Parallel()
 	canceled, cancel := context.WithCancel(context.Background())
@@ -603,6 +630,8 @@ func TestPlanningEndsWithItsContext(t *testing.T) {
 		d, metrics := builtin(Kind{PlansSprints: true})
 		_, _, err = s.view(canceled, d, metrics, planning{sprints: true}, "points")
 		notTheWidgets("a view", err)
+		_, err = s.ownReads(canceled, []Metric{metricOf(`SELECT id AS ticket FROM tickets`)})
+		notTheWidgets("an own metric's reads", err)
 		return nil
 	})
 	if err != nil {
@@ -637,18 +666,22 @@ func TestARunEndsWithItsCaller(t *testing.T) {
 	}
 }
 
-// A board with no fill is refused with an error before a session opens,
-// and leaves no slot or sink behind. Not parallel: it reads the sink
-// registry, which parallel tests' sessions fill.
+// A board with no fill is an error where its copy would be filled, and
+// the evaluation gives back its turn.
 func TestABoardWithNoFillIsAnError(t *testing.T) {
+	t.Parallel()
 	e := evaluator()
 	if _, err := e.Evaluate(context.Background(), Board{Epics: true}, utcSprints3); err == nil || !strings.Contains(err.Error(), "the board has no fill") {
 		t.Fatalf("a board with no fill = %v; want its error", err)
 	}
-	sessionSinks.mu.Lock()
-	left := len(sessionSinks.m)
-	sessionSinks.mu.Unlock()
-	if len(e.slots) != 0 || left != 0 {
-		t.Fatalf("%d slots and %d sinks held after a board with no fill", len(e.slots), left)
+	if len(e.slots) != 0 {
+		t.Fatalf("%d turns held after a board with no fill", len(e.slots))
 	}
+}
+
+// sinksHeld is how many sessions' sinks the registry holds.
+func sinksHeld() int {
+	sessionSinks.mu.Lock()
+	defer sessionSinks.mu.Unlock()
+	return len(sessionSinks.m)
 }
