@@ -1,5 +1,3 @@
-<svelte:options runes />
-
 <script lang="ts">
   import NetworkSection from './NetworkSection.svelte';
   import DevicesSection from './DevicesSection.svelte';

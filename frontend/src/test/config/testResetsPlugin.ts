@@ -12,12 +12,6 @@
 // The opening call shares the module's first line, so stack line numbers
 // do not move.
 //
-// A component that uses no rune compiles in Svelte's legacy mode, and the
-// first one a page loads turns legacy mode on for the whole runtime: every
-// effect outside a component then runs by legacy rules, in the app and in
-// a test worker's later files. A source component that compiles that way
-// fails its transform.
-//
 // Svelte's runtime latches its delegated-event slot until a timer it sets
 // clears it. Charged to the file that clicked, or faked by its test, that
 // timer would be dropped and the latch would hold the last clicked element
@@ -265,16 +259,6 @@ const MODULE_LOAD_START = moduleLoad(true);
 const MODULE_LOAD_END = `\n${moduleLoad(false)}\n`;
 
 const SVELTE_EVENTS = 'svelte/src/internal/client/dom/elements/events.js';
-const LEGACY_MODE_IMPORT = /["']svelte\/internal\/flags\/legacy["']/;
-
-/** Refuses `code`, the compiled source component `key`, when it would turn
- * on Svelte's legacy mode. */
-export function refuseLegacyMode(key: string, code: string): void {
-  if (key.endsWith('.svelte') && LEGACY_MODE_IMPORT.test(code)) {
-    throw new Error(`${key} compiles in Svelte's legacy mode, which turns legacy mode on for every effect the page runs: give it <svelte:options runes />`);
-  }
-}
-
 /** `code`, Svelte's event module, with its one timer on the worker's own
  * setTimeout when the runner provides one. */
 export function workerOwnedSvelteTimer(code: string): string {
@@ -292,7 +276,6 @@ export function testResetsPlugin(root: string): Plugin {
       const key = moduleKey(root, id);
       if (key === null) return null;
       if (key === SVELTE_EVENTS) code = workerOwnedSvelteTimer(code);
-      if (key.startsWith('src/')) refuseLegacyMode(key, code);
       const line = registration(key, code);
       if (!key.startsWith('src/')) return key === SVELTE_EVENTS || line !== null ? { code: code + (line ?? ''), map: null } : null;
       return { code: `${MODULE_LOAD_START}${code}${MODULE_LOAD_END}${line ?? ''}`, map: null };

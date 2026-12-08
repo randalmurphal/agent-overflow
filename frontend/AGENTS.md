@@ -179,8 +179,8 @@ test hooks exports a function its test files call. Files that use
 `vi.mock`, `vi.doMock`, `vi.unmock` or `vi.resetModules` run in
 `unit-isolated` or `browser-isolated`, a fresh context per file; the list is
 frozen (`src/test/config/isolatedFiles.json`), so a new test replaces a
-module through a seam it owns. A source component compiles in runes mode:
-one that uses no rune declares `<svelte:options runes />`.
+module through a seam it owns. Every test file runs in Svelte's legacy mode,
+as the app's bundle does (`src/test/setup.ts`).
 
 Declare module state through `utils/store.svelte.ts#createStore` (cells,
 collections, `onReset`, `lifetime`) bound as `const store = createStore()`

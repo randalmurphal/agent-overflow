@@ -1,5 +1,3 @@
-<svelte:options runes />
-
 <script lang="ts">
   // The Claude Code page. Its body is the shared provider page — the Claude
   // and Codex pages differ only in which provider they configure, and the

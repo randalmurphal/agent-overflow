@@ -4,6 +4,9 @@
 // arrive as callbacks, the same arrangement `ownerlessRootHelpers.svelte.ts`
 // uses.
 
+import { mount, unmount } from 'svelte';
+import SameBatchCycle from './SameBatchCycle.svelte';
+
 export interface FlushCycle {
   /** Effect runs so far — the evidence the cycle actually spun. */
   runs(): number;
@@ -75,18 +78,13 @@ export function startProbeRoot(seen: number[]): {
  * runtime after the hunk — `infinite_loop_guard()` now depends on
  * `invoke_error_boundary`'s return value, and a wrong answer there would turn
  * this into a hang instead of a throw.
+ *
+ * The effect is a component's: under the legacy mode the app runs in
+ * (src/test/setup.ts), only an effect of a runes component runs again for a
+ * write of its own.
  */
 export function startSameBatchCycle(): FlushCycle {
-  const signal = $state({ n: 0 });
   let runs = 0;
-
-  const dispose = $effect.root(() => {
-    $effect(() => {
-      void signal.n;
-      runs += 1;
-      signal.n += 1;
-    });
-  });
-
-  return { runs: () => runs, dispose };
+  const component = mount(SameBatchCycle, { target: document.createElement('div'), props: { onRun: () => { runs += 1; } } });
+  return { runs: () => runs, dispose: () => void unmount(component) };
 }

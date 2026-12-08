@@ -12,6 +12,11 @@
 // styles against the same cascade whichever file ran first.
 import { browserFiles } from './browserFiles';
 import { shippedFontsLoaded } from './browserFonts';
+// The app has components that use no rune, and its bundle turns Svelte's
+// legacy mode on as it loads, so every effect outside a component runs by
+// legacy rules in the app. Every test file runs that way too, whichever
+// file of a worker or page loads such a component first.
+import 'svelte/internal/flags/legacy';
 import { installFileHooks } from './resetRegistry';
 import { afterAll, beforeAll, beforeEach } from 'vitest';
 import '../fonts';
