@@ -131,7 +131,7 @@ class WorkerLifecycle {
       takeUnansweredBindings: () => registry()?.takeUnansweredBindings() ?? [],
       restoreVitest,
       resetDocument: () => resetDocument(this.body, start?.href ?? null),
-      globalChanges: () => (start === null ? [] : sharedGlobalChanges(start.globals)),
+      globalChanges: async () => (start === null ? [] : sharedGlobalChanges(start.globals)),
       importBoundMs: IMPORT_BOUND_MS,
       sleep: (ms, signal) => sleep(ms, undefined, { signal }),
     });

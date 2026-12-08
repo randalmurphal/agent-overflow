@@ -7,7 +7,8 @@
 // in order: a file that leaves the document, the viewport, a listener, a
 // timer, a frame loop and a DOM prototype member changed, then a file that
 // checks the page is clean and kept its modules, fonts and stylesheet. The
-// first must fail for the member alone and the second must pass. Then a
+// first must fail for the member alone and the second must pass; the timer
+// the first leaves between files is reported and fails neither. Then a
 // file none of whose tests run and a file that fails while loading, each
 // leaving the page changed as it loads, never reach their afterAll: the
 // file after each must find the page clean and fail for the member the one
@@ -56,6 +57,9 @@ function problems(result, files) {
     failures.push(`leavesPage.fixture.ts did not fail for the member it left alone: ${leaves?.message ?? 'no message'}`);
   }
   if (after?.status !== 'passed' || !passed(after)) failures.push(`afterLeavesPage.fixture.ts ended ${after?.status ?? 'unreported'}, not passed`);
+  if (!result.output.includes('after src/test/browserFiles/leavesPage.fixture.ts retired and before src/test/browserFiles/afterLeavesPage.fixture.ts started, code installed a resource')) {
+    failures.push('the timer leavesPage.fixture.ts left between files was not reported');
+  }
   // A file that never reaches its afterAll is retired by the next file's
   // open, which cleans the page and fails for what it left.
   const skipped = file('skipsAll.fixture.ts');

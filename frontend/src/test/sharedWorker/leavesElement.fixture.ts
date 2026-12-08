@@ -20,6 +20,8 @@ it('leaves an element that adds a listener and starts an import when it is remov
   // new mask then makes the sprite module build another root.
   document.body.replaceChildren();
   maskSpriteRef('shared-worker-fixture-2', 24, 24, 'fill="black"', '<rect width="12" height="12"/>');
+  // Emptied again, the body loses the rebuilt root too.
+  document.body.replaceChildren();
   document.body.append(document.createElement('ao-fixture-leaver'));
 });
 

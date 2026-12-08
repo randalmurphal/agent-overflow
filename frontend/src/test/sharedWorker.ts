@@ -41,10 +41,13 @@ const isMaskSprite = (node: Node): node is Element => node instanceof Element &&
  * (utils/maskSprite.ts and the @lucide/svelte patch) belong to modules that
  * stay evaluated, and markup an app cache kept names their masks by id, so
  * emptying the body keeps them, and puts back one a test removed (a test
- * that empties the body itself) unless its module has made another.
+ * that empties the body itself) unless its module has made another. Of the
+ * roots a test removed for one sprite, the last is the one its module holds,
+ * with every mask: a module that lost its root builds another with them all.
  */
 export class WorkerBody {
-  private readonly removedSprites = new Set<Element>();
+  // The last root removed for each sprite, by its marker.
+  private readonly removedSprites = new Map<string, Element>();
   private readonly observer = new MutationObserver((records) => this.noteRemoved(records));
 
   constructor() {
@@ -56,15 +59,17 @@ export class WorkerBody {
     this.noteRemoved(this.observer.takeRecords());
     for (const node of Array.from(document.body.childNodes)) if (!isMaskSprite(node)) node.remove();
     const present = new Set(Array.from(document.body.children, (node) => node.getAttribute('data-mask-sprite')));
-    for (const sprite of this.removedSprites) {
-      if (!sprite.isConnected && !present.has(sprite.getAttribute('data-mask-sprite'))) document.body.append(sprite);
+    for (const [marker, sprite] of this.removedSprites) {
+      if (!sprite.isConnected && !present.has(marker)) document.body.append(sprite);
     }
     this.removedSprites.clear();
     this.observer.takeRecords();
   }
 
   private noteRemoved(records: MutationRecord[]): void {
-    for (const record of records) for (const node of record.removedNodes) if (isMaskSprite(node)) this.removedSprites.add(node);
+    for (const record of records) {
+      for (const node of record.removedNodes) if (isMaskSprite(node)) this.removedSprites.set(node.getAttribute('data-mask-sprite') ?? '', node);
+    }
   }
 }
 
@@ -122,8 +127,9 @@ export type Retirement = {
   /** Vitest's own per-file state: stubs, mocks, fake timers. */
   restoreVitest(): void;
   resetDocument(): Promise<void>;
-  /** The globals the file left changed. */
-  globalChanges(): string[];
+  /** The globals the file left changed, once its listeners and timers are
+   * released, so nothing of the file runs while they are compared. */
+  globalChanges(): Promise<string[]>;
   /** How long the file's imports may take to settle, in all. */
   readonly importBoundMs: number;
   /** Resolves after `ms` on a timer no file owns; `signal` cancels it. */
@@ -179,7 +185,7 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
     ));
   }
   files.close(file);
-  const changes = retirement.globalChanges();
+  const changes = await retirement.globalChanges();
   if (changes.length > 0) {
     errors.push(new Error(
       `${file.name} left shared globals changed for the next file in its worker; restore them in afterEach or afterAll, or use vi.stubGlobal: ${changes.join('; ')}`,

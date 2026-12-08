@@ -1,5 +1,6 @@
 // Runs after leavesPage.fixture.ts in the same page.
 import { expect, it } from 'vitest';
+import { page } from 'vitest/browser';
 import { shippedFontsLoaded } from '../browserFonts';
 import { fixtureState } from './fixtureState';
 
@@ -21,6 +22,8 @@ it('starts on a clean page that kept its modules, fonts, stylesheet and masks', 
   expect(document.getSelection()?.rangeCount ?? 0).toBe(0);
   expect(document.cookie).not.toContain('aoLeft');
   expect({ width: window.innerWidth, height: window.innerHeight }).toEqual(fixtureState.viewport);
+  page.viewport = fixtureState.viewportCall!;
+  expect([localStorage.getItem('ao-resized'), document.getElementById('ao-resized')], "the restore's resize ran no listener of the file").toEqual([null, null]);
 
   const before = { ...fixtureState };
   window.dispatchEvent(new Event('ao-fixture'));

@@ -14,6 +14,8 @@ export const fixtureState = {
   fonts: null as Promise<void> | null,
   /** A mask the leaving file registered with the page's sprite. */
   mask: '',
+  /** `page.viewport` before the leaving file wrapped it. */
+  viewportCall: null as ((width: number, height: number) => Promise<void>) | null,
   /** Calls of the listeners the files that never reached their afterAll left. */
   unretiredHits: 0,
 };

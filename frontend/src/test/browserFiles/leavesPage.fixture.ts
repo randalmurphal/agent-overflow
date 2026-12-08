@@ -14,6 +14,8 @@ it('leaves the document, the viewport, a mask, a listener, a timer and a frame l
   // new mask then makes the sprite module build another root.
   document.body.replaceChildren();
   maskSpriteRef('browser-files-fixture-2', 24, 24, 'fill="black"', '<rect width="12" height="12"/>');
+  // Emptied again, the body loses the rebuilt root too.
+  document.body.replaceChildren();
   fixtureState.viewport = { width: window.innerWidth, height: window.innerHeight };
   const input = document.createElement('input');
   input.id = 'ao-left';
@@ -37,5 +39,21 @@ it('leaves the document, the viewport, a mask, a listener, a timer and a frame l
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+  // The retirement's viewport restore resizes the page, so a resize lands
+  // during it; this wrapper makes one land every time. What the file's
+  // resize listener would write then must not reach the next file.
+  window.addEventListener('resize', () => {
+    localStorage.setItem('ao-resized', '1');
+    document.body.append(Object.assign(document.createElement('div'), { id: 'ao-resized' }));
+  });
+  const viewport = page.viewport.bind(page);
+  fixtureState.viewportCall = viewport;
+  // It also runs once the file closed, so the timer it sets is installed
+  // between files: released at once and reported.
+  page.viewport = (width, height) => {
+    window.dispatchEvent(new Event('resize'));
+    setTimeout(() => fixtureState.intervalTicks++, 60_000);
+    return viewport(width, height);
+  };
   Object.defineProperty(HTMLElement.prototype, 'aoFixtureLeftover', { value: () => 0, configurable: true });
 });

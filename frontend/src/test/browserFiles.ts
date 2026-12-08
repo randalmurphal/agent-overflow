@@ -12,8 +12,9 @@
 //     returns the focus to it; <html> and <body> get back the attributes
 //     they had when the page started; <head> drops the nodes the file added
 //     other than the stylesheets Vite injects for the modules it loaded;
-//     selection, scroll, cookies and storage are cleared; and the viewport
-//     returns to the page's starting size before the globals are compared;
+//     selection, scroll, cookies and storage are cleared; and, once the
+//     file's listeners and timers are released, the viewport returns to the
+//     page's starting size before the globals are compared;
 //   - a file that leaves a global or a DOM prototype member replaced fails.
 // A file that failed while loading, or none of whose tests ran, never
 // reaches its afterAll: the next file's open retires it, and the next file
@@ -47,6 +48,7 @@ class BrowserFiles {
   // Bound: Chromium's timer functions refuse any receiver but the window.
   private readonly realSetTimeout = globalThis.setTimeout.bind(globalThis);
   private current: Open | null = null;
+  private opened = false;
   // What the page started with, before its first file ran.
   private readonly html = attributesOf(document.documentElement);
   private readonly bodyAttributes = attributesOf(document.body);
@@ -69,12 +71,15 @@ class BrowserFiles {
   async open(name: string): Promise<void> {
     const before = this.current?.file.name;
     const unretired = before === undefined ? [] : await this.retire();
-    // What code installed while no file was open is released at once, and
-    // fails no file: the page tracks no file's promises or imports, so a
-    // retirement cannot wait for work a file left in flight, as the unit
-    // runner waits for its imports, and that work lands at a time no test
-    // controls.
-    const { file } = this.files.open(name);
+    // What code installed while no file was open is released at once and
+    // reported, and fails no file: the page tracks no file's promises or
+    // imports, so a retirement cannot wait for work a file left in flight,
+    // as the unit runner waits for its imports, and that work lands at a
+    // time no test controls. Before the page's first file, the setup
+    // file's imports load the app's stylesheet and fonts: that is the page's.
+    const { file, leftovers } = this.files.open(name);
+    if (leftovers !== null && this.opened) console.warn(leftovers.message);
+    this.opened = true;
     const inherited = unretired.length === 0 ? [] : [new Error(
       `${before}, which ran before ${name} in its page, never reached its afterAll (it failed while loading, or none of its tests ran), and retiring it found:\n${unretired.map((error) => error.message).join('\n')}`,
     )];
@@ -89,8 +94,11 @@ class BrowserFiles {
     const errors = await retireFile(open.file, this.files, {
       takeUnansweredBindings: () => resetRegistry.takeUnansweredBindings(),
       restoreVitest,
-      resetDocument: () => this.resetDocument(open.head),
-      globalChanges: () => sharedGlobalChanges(open.globals),
+      resetDocument: async () => this.resetDocument(open.head),
+      globalChanges: async () => {
+        await this.restoreViewport();
+        return sharedGlobalChanges(open.globals);
+      },
       importBoundMs: 0,
       sleep: (ms, signal) => new Promise((resolve) => {
         const handle = this.realSetTimeout(resolve, ms);
@@ -100,7 +108,7 @@ class BrowserFiles {
     return [...open.inherited, ...errors];
   }
 
-  private async resetDocument(head: ReadonlySet<Node>): Promise<void> {
+  private resetDocument(head: ReadonlySet<Node>): void {
     document.getSelection()?.removeAllRanges();
     this.body.empty();
     // A copy: removing from the live list would skip the next node.
@@ -111,6 +119,11 @@ class BrowserFiles {
     restoreAttributes(document.body, this.bodyAttributes);
     clearSiteData();
     window.scrollTo(0, 0);
+  }
+
+  // After the file's listeners and timers are released: the restore takes a
+  // round trip to the browser, and resizes the page.
+  private async restoreViewport(): Promise<void> {
     const { width, height } = this.viewport;
     if (window.innerWidth !== width || window.innerHeight !== height) await page.viewport(width, height);
   }
