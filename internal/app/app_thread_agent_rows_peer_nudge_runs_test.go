@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/transport"
 )
 
@@ -359,7 +360,7 @@ func TestTheOwnerWaitTakesTheRemoteNudgeRunsItRecorded(t *testing.T) {
 		restThere(t, pair, child, gate)
 	}
 	ended := map[string]bool{}
-	waitUntil(t, 10*time.Second, func() bool {
+	waitUntil(t, testutil.WaitBudget(t), func() bool {
 		page, err := pair.source.ListThreadPastAgentRows(t.Context(), pair.caller.ID, store.PastAgentRowsCursor{}, 8)
 		if err != nil {
 			t.Fatal(err)
@@ -372,7 +373,7 @@ func TestTheOwnerWaitTakesTheRemoteNudgeRunsItRecorded(t *testing.T) {
 		return len(ended) == 2
 	})
 	nudgeThere(t, pair, "the person there", child)
-	waitUntil(t, 10*time.Second, func() bool {
+	waitUntil(t, testutil.WaitBudget(t), func() bool {
 		kept := destNudges(t, agentPair)
 		return len(kept) == 1 && kept[0].End == nil && !ended[kept[0].Token]
 	})
