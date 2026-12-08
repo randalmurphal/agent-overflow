@@ -7,9 +7,11 @@
 package workspacefiles
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 
 	"agent-overflow/internal/appimage"
 	"agent-overflow/internal/gitenv"
+	"agent-overflow/internal/procutil"
 )
 
 const (
@@ -277,14 +280,44 @@ func isGitRepo(root string) bool {
 // IgnoredDirs is applied on top of git's filtering as belt-and-braces — a repo
 // that accidentally commits node_modules/ still stays out of the picker.
 func buildIndexFromGit(root string, maxEntries int) (*workspaceIndex, error) {
+	return buildIndexFromGitCapped(root, maxEntries, gitListingLimit)
+}
+
+// gitListingLimit caps the bytes of one git ls-files listing read into
+// memory. It is far more paths than maxEntries keeps; a listing past it
+// stops git and indexes the whole paths read, marked truncated.
+const gitListingLimit = 16 << 20
+
+func buildIndexFromGitCapped(root string, maxEntries int, limit int) (*workspaceIndex, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := gitCommand(ctx, root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-	out, err := cmd.Output()
+	procutil.ConfigureGroup(cmd)
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("workspacefiles: git ls-files in %s: %w", root, err)
 	}
-	return indexGitPaths(string(out), maxEntries), nil
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("workspacefiles: git ls-files in %s: %w", root, err)
+	}
+	listing, readErr := io.ReadAll(io.LimitReader(stdout, int64(limit)+1))
+	truncated := len(listing) > limit
+	if truncated {
+		// Enough read: stop git, whose exit status is then the kill's, and
+		// keep only whole NUL-terminated paths.
+		cancel()
+		listing = listing[:bytes.LastIndexByte(listing[:limit], 0)+1]
+	}
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return nil, fmt.Errorf("workspacefiles: read git ls-files in %s: %w", root, readErr)
+	}
+	if waitErr != nil && !truncated {
+		return nil, fmt.Errorf("workspacefiles: git ls-files in %s: %w", root, waitErr)
+	}
+	idx := indexGitPaths(string(listing), maxEntries)
+	idx.truncated = idx.truncated || truncated
+	return idx, nil
 }
 
 // indexGitPaths indexes the NUL-separated paths git ls-files printed. Each

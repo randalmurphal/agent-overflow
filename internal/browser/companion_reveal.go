@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/platform"
+	"agent-overflow/internal/procutil"
 )
 
 // revealCommand is one fully-formed OS command that opens the system file
@@ -178,16 +179,30 @@ func runRevealCommand(ctx context.Context, command revealCommand, ignoreExitStat
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, command.Name, command.Args...)
-	output, err := cmd.CombinedOutput()
+	// A launcher such as xdg-open can exit at once and leave the file
+	// manager it started holding its output: RunDrained returns once the
+	// output stays quiet instead of waiting for that window to close, and
+	// the process group lets the timeout stop everything the command began.
+	procutil.ConfigureGroup(cmd)
+	output := procutil.NewTailBuffer(revealOutputLimit)
+	err := procutil.RunDrained(runCtx, cmd, output, output, revealOutputLinger)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if ignoreExitStatus && errors.As(err, &exitErr) && runCtx.Err() == nil {
 			return nil
 		}
-		return fmt.Errorf("browser: %s reveal failed: %w: %s", command.Name, err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("browser: %s reveal failed: %w: %s", command.Name, err, strings.TrimSpace(output.String()))
 	}
 	return nil
 }
+
+const (
+	// revealOutputLimit caps the output kept from one reveal command.
+	revealOutputLimit = 64 << 10
+	// revealOutputLinger is how long a reveal's output may stay open and
+	// quiet after the command exits.
+	revealOutputLinger = 500 * time.Millisecond
+)
 
 func runWSLPath(ctx context.Context, args ...string) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

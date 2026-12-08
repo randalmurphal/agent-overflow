@@ -1,15 +1,17 @@
 package claude
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"agent-overflow/internal/mcpstatus"
+	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
 )
 
@@ -38,9 +40,12 @@ type MCPStatusFetcher struct {
 const DefaultMCPStatusTimeout = 15 * time.Second
 
 // mcpStatusWaitDelay is how long Fetch waits after the deadline's SIGTERM
-// before killing the CLI and abandoning its output pipes. A variable only so
-// tests can shorten it.
+// before killing the CLI's process group and abandoning its output pipes.
+// A variable only so tests can shorten it.
 var mcpStatusWaitDelay = 2 * time.Second
+
+// mcpStatusOutputLimit caps each of stdout and stderr kept from one probe.
+const mcpStatusOutputLimit = 256 << 10
 
 // Fetch satisfies mcpstatus.Fetcher. The provider arg is ignored
 // (always ProviderClaude); it's present so the Cache.Fetcher contract
@@ -67,34 +72,34 @@ func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]m
 		cmd.Dir = f.Cwd
 	}
 	cmd.Env = provider.BuildEnvironment(line.Env(f.Env))
-	// TERM at the deadline, KILL only after WaitDelay — never exec's default
-	// instant SIGKILL. This runs in the canonical home under a tight timeout,
-	// and the CLI may be mid OAuth refresh when the deadline lands; Anthropic
-	// retires the previous refresh token the moment the token endpoint
-	// answers, so a SIGKILL between that answer and the CLI's credential
-	// write destroys the login with no copy anywhere.
-	cmd.Cancel = func() error {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		return nil
+	// The CLI starts each stdio server it health-checks, so the probe runs
+	// in its own process group and the deadline stops the whole group: TERM,
+	// and KILL only after the grace, never exec's default instant SIGKILL.
+	// This runs in the canonical home under a tight timeout, and the CLI may
+	// be mid OAuth refresh when the deadline lands; Anthropic retires the
+	// previous refresh token the moment the token endpoint answers, so a
+	// SIGKILL between that answer and the CLI's credential write destroys
+	// the login with no copy anywhere. WaitDelay bounds Wait on a pipe a
+	// leftover member still holds.
+	grace := mcpStatusWaitDelay
+	procutil.ConfigureGroup(cmd)
+	cmd.Cancel = func() error { return procutil.StopConfiguredGroup(cmd, grace) }
+	cmd.WaitDelay = grace
+	stdout := procutil.NewTailBuffer(mcpStatusOutputLimit)
+	stderr := procutil.NewTailBuffer(mcpStatusOutputLimit)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	runErr := cmd.Run()
+	// A server the CLI left running when it exited is stopped the same way.
+	if err := procutil.StopConfiguredGroup(cmd, grace); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		log.Printf("claude mcp list: stop leftover servers: %v", err)
 	}
-	// WaitDelay also bounds the time `cmd.Wait` will spend after ctx expires
-	// waiting for grandchild processes that inherit our stdout pipe
-	// (e.g., a `sleep` inside a bash script) to close their fds. Without
-	// it, a hung mcp-list invocation can keep Run() blocked long past
-	// the context deadline because Wait blocks on the I/O-copy
-	// goroutines, which block on the pipe staying open. Two seconds matches
-	// the probes' kill grace: long enough for a credential write, short
-	// enough that a hung fetch still returns promptly.
-	cmd.WaitDelay = mcpStatusWaitDelay
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if runErr != nil {
 		// Even on non-zero exit, stdout might still carry parseable
 		// lines — `mcp list` returns 0 in practice, but treat any
 		// captured output as authoritative if present.
-		if stdout.Len() == 0 {
-			return nil, fmt.Errorf("claude mcp list: %w (stderr: %s)", err, provider.SanitizeChildStderr(stderr.String()))
+		if stdout.String() == "" {
+			return nil, fmt.Errorf("claude mcp list: %w (stderr: %s)", runErr, provider.SanitizeChildStderr(stderr.String()))
 		}
 	}
 	return parseMCPList(stdout.String(), time.Now()), nil

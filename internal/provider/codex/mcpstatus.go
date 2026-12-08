@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/mcpstatus"
+	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
 )
 
@@ -42,6 +43,10 @@ type MCPStatusFetcher struct {
 // dragging the UI.
 const DefaultMCPStatusTimeout = 10 * time.Second
 
+// mcpStatusStopGrace is how long the probe's process group has to exit
+// after SIGTERM before it is killed.
+const mcpStatusStopGrace = 500 * time.Millisecond
+
 // Fetch satisfies mcpstatus.Fetcher. The provider arg is ignored
 // (always ProviderCodex).
 func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]mcpstatus.ServerStatus, error) {
@@ -64,9 +69,12 @@ func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]m
 		cmd.Dir = f.Cwd
 	}
 	cmd.Env = provider.BuildEnvironment(f.Env.Clear(provider.CodexHomeEnv))
-	// Bound the post-cancel wait when grandchildren hold our stdout
-	// pipe open (mirrors the Claude fetcher rationale).
-	cmd.WaitDelay = 500 * time.Millisecond
+	// Its own process group, so cancellation stops the stdio MCP servers
+	// app-server starts along with it; WaitDelay bounds Wait on a pipe a
+	// leftover member still holds.
+	procutil.ConfigureGroup(cmd)
+	cmd.Cancel = func() error { return procutil.StopConfiguredGroup(cmd, mcpStatusStopGrace) }
+	cmd.WaitDelay = mcpStatusStopGrace
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("codex mcp status stdin pipe: %w", err)
@@ -79,8 +87,11 @@ func (f *MCPStatusFetcher) Fetch(ctx context.Context, _ mcpstatus.Provider) ([]m
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("codex mcp status start: %w", err)
 	}
+	// Teardown cancels before it waits: a server that does not exit on
+	// stdin EOF is stopped now, not at the deadline.
 	defer func() {
 		_ = stdin.Close()
+		cancel()
 		_ = cmd.Wait()
 	}()
 
