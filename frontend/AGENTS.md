@@ -149,8 +149,11 @@ per-token root style writes. Theme architecture is documented in
   derived would restore once its inputs grow back.
   `src/lib/svelte5Fundamentals.static.test.ts` freezes the remaining sites and
   prints the fix for a new one; oxlint bans the Svelte 4 APIs.
-- Lazy feature surfaces must keep a stable dynamic-import promise. Verify eager
-  entry chunks when changing a lazy boundary.
+- Lazy feature surfaces must keep a stable dynamic-import promise.
+  `src/lib/architecture.test.ts` (Rules 4d and 4e) fails an `import()` of a
+  module the startup graph already loads and a startup import of a lazy
+  package. A production build fails when its startup assets leave the byte
+  band in `scripts/eagerBudget.json` (`scripts/eagerBudget.ts`).
 - Key global CSS selectors on a class, id, element, or attribute. Avoid
   featureless selector compounds that broaden style invalidation.
 - Random identifiers come from `utils/randomId.ts`; plain HTTP remote clients
