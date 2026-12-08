@@ -3,7 +3,6 @@
 package triage
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,11 +20,7 @@ import (
 	"agent-overflow/internal/usermessage"
 	"agent-overflow/internal/workgroup"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	metricnoop "go.opentelemetry.io/otel/metric/noop"
-	"go.opentelemetry.io/otel/trace"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 // ErrUnhandledEventKind is returned by Handle when the switch lands in its
@@ -35,9 +30,8 @@ import (
 // decision.
 var ErrUnhandledEventKind = errors.New("triage: unhandled event kind")
 
-// TurnMetrics is the subset of OTel counters the router records. Kept as a
-// struct of interfaces so the router never has to nil-check each instrument
-// (we fill in noop instances when telemetry is disabled).
+// TurnMetrics is the subset of OTel counters the router records. A nil
+// instrument records nothing.
 type TurnMetrics struct {
 	TurnsStarted      metric.Int64Counter
 	TurnsCompleted    metric.Int64Counter
@@ -76,8 +70,9 @@ type Router struct {
 	// (SetQuietTurnClassifier), or is nil. Leaf lock.
 	quietTurnMu sync.Mutex
 	quietTurn   func(threadID string, turnIndex int) bool
-	tracer      trace.Tracer
-	metrics     TurnMetrics
+	// telemetry is the configuration SetTelemetry published, or nil while
+	// telemetry is off.
+	telemetry atomic.Pointer[turnTelemetry]
 	// deferredPersistGate is a test-only hook (same-package tests set it
 	// directly) called inside the anchored echo section AFTER the pending
 	// entry is popped and BEFORE its row persists — the window
@@ -367,23 +362,9 @@ func (r *Router) SetQuietTurnClassifier(fn func(threadID string, turnIndex int) 
 // NewRouter creates a triage router. Telemetry is off by default; wire a
 // tracer and metrics via SetTelemetry to enable spans and counters.
 func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
-	noopMeter := metricnoop.NewMeterProvider().Meter("triage/router")
-	ts, _ := noopMeter.Int64Counter("turns.started")
-	tc, _ := noopMeter.Int64Counter("turns.completed")
-	te, _ := noopMeter.Int64Counter("turns.errored")
-	ip, _ := noopMeter.Int64Counter("items.persisted")
-	pp, _ := noopMeter.Int64Counter("payloads.persisted")
 	r := &Router{
-		store:  st,
-		emit:   emit,
-		tracer: tracenoop.NewTracerProvider().Tracer("triage/router"),
-		metrics: TurnMetrics{
-			TurnsStarted:      ts,
-			TurnsCompleted:    tc,
-			TurnsErrored:      te,
-			ItemsPersisted:    ip,
-			PayloadsPersisted: pp,
-		},
+		store:                      st,
+		emit:                       emit,
 		threads:                    make(map[string]*threadState),
 		identities:                 make(map[string]*threadIdentity),
 		wireRefresh:                make(map[string]*wireItemRefresh),
@@ -418,34 +399,6 @@ type routerDelays struct {
 	streamPersist        time.Duration
 	commandOutputPersist time.Duration
 	usageEmit            time.Duration
-}
-
-// SetTelemetry wires tracer + metric instruments. Safe to call with nil
-// tracer (falls back to noop). Zero-valued TurnMetrics is accepted only if
-// every instrument is non-nil — we don't silently promote nil counters to
-// noop here because that would mask wiring mistakes.
-func (r *Router) SetTelemetry(tracer trace.Tracer, m TurnMetrics) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if tracer == nil {
-		tracer = tracenoop.NewTracerProvider().Tracer("triage/router")
-	}
-	r.tracer = tracer
-	if m.TurnsStarted != nil {
-		r.metrics.TurnsStarted = m.TurnsStarted
-	}
-	if m.TurnsCompleted != nil {
-		r.metrics.TurnsCompleted = m.TurnsCompleted
-	}
-	if m.TurnsErrored != nil {
-		r.metrics.TurnsErrored = m.TurnsErrored
-	}
-	if m.ItemsPersisted != nil {
-		r.metrics.ItemsPersisted = m.ItemsPersisted
-	}
-	if m.PayloadsPersisted != nil {
-		r.metrics.PayloadsPersisted = m.PayloadsPersisted
-	}
 }
 
 // SetEventHook installs a test-only observer that fires after every
@@ -1734,15 +1687,12 @@ func (r *Router) afterItemPersisted(persisted store.Item, payload, inputPayload 
 		r.emitItemUpsert(persisted)
 		r.emitErrorNotice(persisted)
 	}
-	r.metrics.ItemsPersisted.Add(context.Background(), 1,
-		metric.WithAttributes(attribute.String("kind", persisted.Kind)))
+	r.countItemPersisted(persisted.Kind)
 	if payload != nil {
-		r.metrics.PayloadsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", payload.Kind)))
+		r.countPayloadPersisted(payload.Kind)
 	}
 	if inputPayload != nil {
-		r.metrics.PayloadsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", inputPayload.Kind)))
+		r.countPayloadPersisted(inputPayload.Kind)
 	}
 }
 
@@ -1782,8 +1732,7 @@ func (r *Router) persistItemWithPayloadAppend(item store.Item, payloadID string,
 	if emit {
 		r.emitItemUpsert(persisted)
 	}
-	r.metrics.ItemsPersisted.Add(context.Background(), 1,
-		metric.WithAttributes(attribute.String("kind", persisted.Kind)))
+	r.countItemPersisted(persisted.Kind)
 	return nil
 }
 

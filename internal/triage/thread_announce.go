@@ -46,7 +46,11 @@ func NewThreadAnnouncer(read func(threadID string) (store.Thread, error), listed
 // Listed or Unlisted). A read failure is logged: the write that prompted the
 // frame already succeeded, and the client converges on its next list read.
 func (an *ThreadAnnouncer) Announce(emit func(eventchan.Event), action, threadID string) {
-	an.AnnounceWithin(context.Background(), emit, action, threadID)
+	if threadID == "" {
+		return
+	}
+	defer an.locks.Lock(threadID)()
+	an.announceLocked(emit, action, threadID)
 }
 
 // AnnounceWithin is Announce for a caller whose wait for the lock ctx bounds:
@@ -62,6 +66,12 @@ func (an *ThreadAnnouncer) AnnounceWithin(ctx context.Context, emit func(eventch
 		return
 	}
 	defer release()
+	an.announceLocked(emit, action, threadID)
+}
+
+// announceLocked is the body of Announce and AnnounceWithin; the caller
+// holds threadID's lock.
+func (an *ThreadAnnouncer) announceLocked(emit func(eventchan.Event), action, threadID string) {
 	row, err := an.read(threadID)
 	if err != nil {
 		log.Printf("announce thread %s: %v", threadID, err)

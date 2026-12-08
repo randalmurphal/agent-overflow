@@ -15,8 +15,6 @@ import (
 	"agent-overflow/internal/workgroup"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -822,8 +820,7 @@ func (r *Router) forceCloseOrphanToolCalls(threadID string, turnIndex int, now i
 		if err := r.flushAndDropStreamingItem(threadID, item.ID); err != nil {
 			flushErrs = append(flushErrs, fmt.Errorf("flush orphan tool stream %s/%s: %w", threadID, item.ID, err))
 		}
-		r.metrics.ItemsPersisted.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("kind", item.Kind)))
+		r.countItemPersisted(item.Kind)
 	}
 	return errors.Join(flushErrs...)
 }
@@ -1997,7 +1994,7 @@ func (r *Router) flipTurnItemsErrored(
 				}
 				r.emitItemUpsert(persisted)
 				r.emitErrorNotice(persisted)
-				r.metrics.ItemsPersisted.Add(context.Background(), 1, metric.WithAttributes(attribute.String("kind", persisted.Kind)))
+				r.countItemPersisted(persisted.Kind)
 				break
 			}
 			var found bool
