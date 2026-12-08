@@ -62,90 +62,46 @@ func isNonToolCodexItemType(itemType string) bool {
 	return nonTool
 }
 
+// itemFrame is one item/started or item/completed notification's params
+// with the top-level object and its item decoded once. The dispatch path
+// reads the item in several places and a completed item can carry a large
+// output, so each reader takes the frame instead of decoding params again.
+type itemFrame struct {
+	method string
+	params json.RawMessage
+	// top is the params object, nil when params is not a JSON object.
+	top map[string]json.RawMessage
+	// item is params.item, nil when it is absent or not a JSON object.
+	item     map[string]json.RawMessage
+	itemType string
+}
+
+// decodeItemFrame decodes the params of an item/started or item/completed
+// notification. It returns nil for any other method.
+func decodeItemFrame(method string, params json.RawMessage) *itemFrame {
+	if method != "item/started" && method != "item/completed" {
+		return nil
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(params, &top) != nil {
+		top = nil
+	}
+	item := readRawObject(top, "item")
+	return &itemFrame{method: method, params: params, top: top, item: item, itemType: classifyCodexItemTypeFromItem(item)}
+}
+
+func (f *itemFrame) turnID() string { return readRawString(f.top, "turnId") }
+
+func (f *itemFrame) itemID() string { return readRawString(f.item, "id") }
+
 // classifyItemNotification handles `item/*` methods — the tool-call
 // lifecycle (started/updated/completed) plus the streaming deltas and
 // reasoning channels.
 func classifyItemNotification(threadID, method string, params json.RawMessage, now time.Time) ([]provider.ProviderEvent, bool) {
+	if frame := decodeItemFrame(method, params); frame != nil {
+		return classifyItemFrame(threadID, frame, now), true
+	}
 	switch method {
-	case "item/started":
-		itemID := readNestedString(params, "item", "id")
-		itemType := classifyCodexItemType(params)
-		switch itemType {
-		case "agentMessage", "assistantMessage":
-			var envelope struct {
-				Item map[string]json.RawMessage `json:"item"`
-			}
-			if err := json.Unmarshal(params, &envelope); err != nil {
-				return []provider.ProviderEvent{{Kind: provider.EventError, ThreadID: threadID, Content: "decode assistant message: " + err.Error()}}, true
-			}
-			if questions, exists := envelope.Item["questions"]; exists && string(questions) != "null" {
-				return []provider.ProviderEvent{{Kind: provider.EventContentBlockStart, ThreadID: threadID, TurnID: readTopLevelString(params, "turnId"), ItemID: itemID, Meta: agentMessageBlockMeta(envelope.Item), Timestamp: now}}, true
-			}
-			return nil, true
-		case "enteredReviewMode":
-			review := readNestedString(params, "item", "review")
-			return []provider.ProviderEvent{{
-				Kind:      provider.EventNotification,
-				ThreadID:  threadID,
-				TurnID:    readTopLevelString(params, "turnId"),
-				ItemID:    itemID,
-				ItemType:  itemType,
-				Content:   reviewStatusSummary("Code review started", review),
-				Meta:      mergeMetaKeys(params, map[string]any{"kind": "review_status", "title": "Code review started"}),
-				Timestamp: now,
-			}}, true
-		case "contextCompaction":
-			// Compaction start (manual thread/compact/start or auto,
-			// codex ≥0.96 — all three core compaction paths emit the
-			// item pair). Opens the live compacting window; the matching
-			// item/completed arrives below as EventCompactBoundary and
-			// closes it. A FAILED compaction never completes its item
-			// (core sends an error and abandons it), so triage also
-			// clears on turn completion.
-			meta, _ := json.Marshal(provider.CompactionStatusMeta{Active: true})
-			return []provider.ProviderEvent{{
-				Kind:      provider.EventCompactionStatus,
-				ThreadID:  threadID,
-				TurnID:    readTopLevelString(params, "turnId"),
-				ItemID:    itemID,
-				ItemType:  itemType,
-				Meta:      meta,
-				Timestamp: now,
-			}}, true
-		case "send_input", "close_agent", "exitedReviewMode", "hookPrompt", "subAgentActivity":
-			// subAgentActivity: codex >= 0.146's emit_sub_agent_activity
-			// (codex-rs/core/src/tools/handlers/multi_agents_v2.rs) fires
-			// item/started AND item/completed for the same item, for every
-			// activity kind. The completed leg is the whole story —
-			// classifySubAgentActivityCompleted synthesizes the begin/end
-			// pair for kind "started", a lone completion for "interacted",
-			// and a status event for "interrupted". Letting the started leg
-			// reach the generic tool branch below mints a raw tool_call row
-			// named "subAgentActivity": transient for the two kinds whose
-			// completed leg upserts the same item id, but permanent for
-			// "interrupted", whose completed leg is a status event and never
-			// settles the row — turn-end reconciliation then flips it to
-			// errored.
-			return nil, true
-		}
-		if itemType == "" || isNonToolCodexItemType(itemType) {
-			// Drop non-tool item/started events; they have their own
-			// triage channels (see nonToolItemTypes doc above).
-			return nil, true
-		}
-		return []provider.ProviderEvent{{
-			Kind:      provider.EventToolStart,
-			ThreadID:  threadID,
-			TurnID:    readTopLevelString(params, "turnId"),
-			ItemID:    itemID,
-			ItemType:  itemType,
-			Meta:      enrichItemMeta(params),
-			Timestamp: now,
-		}}, true
-
-	case "item/completed":
-		return classifyItemCompleted(threadID, params, now), true
-
 	// The streaming delta cases below decode params ONCE into a flat typed
 	// struct — they fire per chunk on the read-loop goroutine, avoiding both
 	// map allocation and per-field RawMessage unmarshals.
@@ -316,19 +272,95 @@ func classifyItemNotification(threadID, method string, params json.RawMessage, n
 	return nil, false
 }
 
+// classifyItemFrame classifies an item/started or item/completed
+// notification.
+func classifyItemFrame(threadID string, frame *itemFrame, now time.Time) []provider.ProviderEvent {
+	if frame.method == "item/completed" {
+		return classifyItemCompleted(threadID, frame, now)
+	}
+	itemID := frame.itemID()
+	itemType := frame.itemType
+	switch itemType {
+	case "agentMessage", "assistantMessage":
+		if questions, exists := frame.item["questions"]; exists && string(questions) != "null" {
+			return []provider.ProviderEvent{{Kind: provider.EventContentBlockStart, ThreadID: threadID, TurnID: frame.turnID(), ItemID: itemID, Meta: agentMessageBlockMeta(frame.item), Timestamp: now}}
+		}
+		return nil
+	case "enteredReviewMode":
+		review := readRawString(frame.item, "review")
+		return []provider.ProviderEvent{{
+			Kind:      provider.EventNotification,
+			ThreadID:  threadID,
+			TurnID:    frame.turnID(),
+			ItemID:    itemID,
+			ItemType:  itemType,
+			Content:   reviewStatusSummary("Code review started", review),
+			Meta:      mergeMetaKeys(frame.params, map[string]any{"kind": "review_status", "title": "Code review started"}),
+			Timestamp: now,
+		}}
+	case "contextCompaction":
+		// Compaction start (manual thread/compact/start or auto,
+		// codex ≥0.96; all three core compaction paths emit the
+		// item pair). Opens the live compacting window; the matching
+		// item/completed arrives below as EventCompactBoundary and
+		// closes it. A FAILED compaction never completes its item
+		// (core sends an error and abandons it), so triage also
+		// clears on turn completion.
+		meta, _ := json.Marshal(provider.CompactionStatusMeta{Active: true})
+		return []provider.ProviderEvent{{
+			Kind:      provider.EventCompactionStatus,
+			ThreadID:  threadID,
+			TurnID:    frame.turnID(),
+			ItemID:    itemID,
+			ItemType:  itemType,
+			Meta:      meta,
+			Timestamp: now,
+		}}
+	case "send_input", "close_agent", "exitedReviewMode", "hookPrompt", "subAgentActivity":
+		// subAgentActivity: codex >= 0.146's emit_sub_agent_activity
+		// (codex-rs/core/src/tools/handlers/multi_agents_v2.rs) fires
+		// item/started AND item/completed for the same item, for every
+		// activity kind. The completed leg is the whole story:
+		// classifySubAgentActivityCompleted synthesizes the begin/end
+		// pair for kind "started", a lone completion for "interacted",
+		// and a status event for "interrupted". Letting the started leg
+		// reach the generic tool branch below mints a raw tool_call row
+		// named "subAgentActivity": transient for the two kinds whose
+		// completed leg upserts the same item id, but permanent for
+		// "interrupted", whose completed leg is a status event and never
+		// settles the row, and turn-end reconciliation then flips it to
+		// errored.
+		return nil
+	}
+	if itemType == "" || isNonToolCodexItemType(itemType) {
+		// Drop non-tool item/started events; they have their own
+		// triage channels (see nonToolItemTypes doc above).
+		return nil
+	}
+	return []provider.ProviderEvent{{
+		Kind:      provider.EventToolStart,
+		ThreadID:  threadID,
+		TurnID:    frame.turnID(),
+		ItemID:    itemID,
+		ItemType:  itemType,
+		Meta:      enrichItemMetaFromItem(frame.params, frame.item),
+		Timestamp: now,
+	}}
+}
+
 // classifyItemCompleted breaks out item/completed because the plan-item
 // branch (itemType=="plan") produces a different event kind than the
 // generic tool-complete branch.
-func classifyItemCompleted(threadID string, params json.RawMessage, now time.Time) []provider.ProviderEvent {
-	item := readNestedObject(params, "item")
-	itemID := readRawString(item, "id")
-	itemType := classifyCodexItemTypeFromItem(item)
-	turnID := readTopLevelString(params, "turnId")
+func classifyItemCompleted(threadID string, frame *itemFrame, now time.Time) []provider.ProviderEvent {
+	params, item := frame.params, frame.item
+	itemID := frame.itemID()
+	itemType := frame.itemType
+	turnID := frame.turnID()
 	if itemType == "" {
 		return nil
 	}
 	if itemType == "subAgentActivity" {
-		return classifySubAgentActivityCompleted(threadID, params, now)
+		return classifySubAgentActivityCompleted(threadID, frame, now)
 	}
 	switch itemType {
 	case "contextCompaction":
@@ -368,7 +400,7 @@ func classifyItemCompleted(threadID string, params json.RawMessage, now time.Tim
 	// This is the receive-side mirror of Claude's `isReplay:true` promotion
 	// in parse_user.go.
 	if itemType == "plan" {
-		planMarkdown := extractCodexPlanMarkdown(params)
+		planMarkdown := extractCodexPlanMarkdown(frame)
 		if planMarkdown == "" {
 			return nil
 		}
@@ -503,13 +535,6 @@ type subAgentActivity struct {
 // camelCase.
 const userMessageClientIDMetaKey = "client_id"
 
-func decodeSubAgentActivity(method string, params json.RawMessage) (subAgentActivity, bool) {
-	if method != "item/completed" {
-		return subAgentActivity{}, false
-	}
-	return decodeSubAgentActivityItem(readNestedObject(params, "item"))
-}
-
 func decodeSubAgentActivityItem(item map[string]json.RawMessage) (subAgentActivity, bool) {
 	if item == nil || readRawString(item, "type") != "subAgentActivity" {
 		return subAgentActivity{}, false
@@ -541,12 +566,13 @@ func decodeSubAgentActivityItem(item map[string]json.RawMessage) (subAgentActivi
 // child thread and task path, and on codex 0.162+ the child's resolved model
 // and reasoning effort; raw function-call metadata can enrich safe fields such
 // as role, but V2's encrypted prompt is unavailable to clients.
-func classifySubAgentActivityCompleted(threadID string, params json.RawMessage, now time.Time) []provider.ProviderEvent {
-	activity, ok := decodeSubAgentActivity("item/completed", params)
+func classifySubAgentActivityCompleted(threadID string, frame *itemFrame, now time.Time) []provider.ProviderEvent {
+	activity, ok := decodeSubAgentActivityItem(frame.item)
 	if !ok {
 		return nil
 	}
-	turnID := readTopLevelString(params, "turnId")
+	params := frame.params
+	turnID := frame.turnID()
 	switch activity.Kind {
 	case "started":
 		startMeta := subAgentActivityCollabMeta(params, activity, "spawnAgent", "inProgress", true)
@@ -807,10 +833,6 @@ func dynamicContentItemsText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-func classifyCodexItemType(params json.RawMessage) string {
-	return classifyCodexItemTypeFromItem(readNestedObject(params, "item"))
 }
 
 func classifyCodexItemTypeFromItem(item map[string]json.RawMessage) string {

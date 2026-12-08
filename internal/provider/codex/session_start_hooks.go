@@ -212,7 +212,7 @@ func writeSerdeJSONString(b *strings.Builder, text string) {
 // expectation still pending forgets the thread's records
 // (SessionStartDelivery.ForgetWhilePending), and so does the end of the
 // read loop (endSessionStartDeliveryAtTeardown).
-func (s *Session) observeSessionStartHooks(method string, params json.RawMessage) bool {
+func (s *Session) observeSessionStartHooks(method string, params json.RawMessage, frame *itemFrame) bool {
 	if s.sessionStart == nil {
 		return false
 	}
@@ -267,7 +267,7 @@ func (s *Session) observeSessionStartHooks(method string, params json.RawMessage
 	case "thread/compacted":
 		s.expectSessionStartAfterCompaction()
 	case "item/completed":
-		if bytes.Contains(params, []byte(`"contextCompaction"`)) && classifyCodexItemType(params) == "contextCompaction" {
+		if frame != nil && frame.itemType == "contextCompaction" {
 			s.expectSessionStartAfterCompaction()
 		}
 	case "turn/started":

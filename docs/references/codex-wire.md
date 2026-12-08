@@ -457,7 +457,7 @@ Every `ThreadItem` subtype has its own shape
  }}
 ```
 
-### Item types handled by `classifyCodexItemType` (protocol.go:648)
+### Item types handled by `classifyCodexItemTypeFromItem` (protocol_item.go)
 
 | Wire `type` | Item kind | Notes |
 |---|---|---|
@@ -1073,7 +1073,7 @@ status; they cannot close the root turn.
 
 The parent's `spawn_agent` item carries `agentsStates`, a map of
 `thread_id → CollabAgentStatus`. Updated on the item envelope as
-state changes. Surfaced by `enrichItemMeta` in `protocol.go` (the
+state changes. Surfaced by `enrichItemMetaFromItem` in `protocol_meta.go` (the
 `collabAgentToolCall` branch copies it into `extras.input.agentsStates`
 alongside `tool` / `prompt` / `receiverThreadIds`) for launch correlation and
 background projection. The immutable timeline spawn row does not render that

@@ -119,13 +119,8 @@ func isChildSuppressedThreadNotification(method string) bool {
 // emits compaction as `item/*` with `item.type:"contextCompaction"` instead of
 // only the older `thread/compacted` notification, so this mirrors
 // isChildSuppressedThreadNotification for that item shape.
-func isChildSuppressedItemNotification(method string, params json.RawMessage) bool {
-	switch method {
-	case "item/started", "item/completed":
-		return classifyCodexItemType(params) == "contextCompaction"
-	default:
-		return false
-	}
+func isChildSuppressedItemNotification(frame *itemFrame) bool {
+	return frame != nil && frame.itemType == "contextCompaction"
 }
 
 func (s *Session) childLifecycleEvents(method string, params json.RawMessage, parentToolUseID string) []provider.ProviderEvent {
@@ -700,22 +695,25 @@ func (s *Session) rememberSubAgentActivityProfile(activity subAgentActivity) {
 	})
 }
 
-func (s *Session) observeSubAgentActivityOwnership(method string, params json.RawMessage) []string {
-	activity, ok := decodeSubAgentActivity(method, params)
+func (s *Session) observeSubAgentActivityOwnership(frame *itemFrame) []string {
+	if frame == nil || frame.method != "item/completed" {
+		return nil
+	}
+	activity, ok := decodeSubAgentActivityItem(frame.item)
 	if !ok {
 		return nil
 	}
-	return s.rememberSubAgentActivityOwnership(providerThreadIDFromParams(params), activity)
+	return s.rememberSubAgentActivityOwnership(providerThreadIDFromParams(frame.params), activity)
 }
 
 // collabRoutedReceiverThreadIDs names the receivers a completed V1 spawn_agent
 // or resume_agent item may have made deliverable. The drain routes only the
 // ones that maybeRememberCollabReceiverThreads left live.
-func collabRoutedReceiverThreadIDs(method string, params json.RawMessage) []string {
-	if method != "item/completed" {
+func collabRoutedReceiverThreadIDs(frame *itemFrame) []string {
+	if frame == nil || frame.method != "item/completed" {
 		return nil
 	}
-	item := readNestedObject(params, "item")
+	item := frame.item
 	if item == nil || readRawString(item, "type") != "collabAgentToolCall" {
 		return nil
 	}
@@ -927,11 +925,11 @@ func subagentThreadStartedRole(params json.RawMessage) string {
 	)
 }
 
-func (s *Session) maybeRememberCollabReceiverThreads(method string, params json.RawMessage) {
-	if method != "item/completed" {
+func (s *Session) maybeRememberCollabReceiverThreads(frame *itemFrame) {
+	if frame == nil || frame.method != "item/completed" {
 		return
 	}
-	item := readNestedObject(params, "item")
+	item := frame.item
 	if item == nil || readRawString(item, "type") != "collabAgentToolCall" {
 		return
 	}
@@ -942,6 +940,7 @@ func (s *Session) maybeRememberCollabReceiverThreads(method string, params json.
 		return
 	}
 
+	sourceThreadID := providerThreadIDFromParams(frame.params)
 	switch tool {
 	case "spawn_agent":
 		launchMeta := collabLaunchMeta{
@@ -951,7 +950,7 @@ func (s *Session) maybeRememberCollabReceiverThreads(method string, params json.
 			ReceiverThreadIDs: append([]string(nil), receiverThreadIDs...),
 		}
 		for _, receiverThreadID := range receiverThreadIDs {
-			if !s.registerChildOwnership(providerThreadIDFromParams(params), receiverThreadID, "", itemID) {
+			if !s.registerChildOwnership(sourceThreadID, receiverThreadID, "", itemID) {
 				continue
 			}
 			s.scheduleCollabMetadataRead(receiverThreadID, itemID, launchMeta)
@@ -967,16 +966,16 @@ func (s *Session) maybeRememberCollabReceiverThreads(method string, params json.
 			return
 		}
 		for _, receiverThreadID := range receiverThreadIDs {
-			s.resumeClosedChild(providerThreadIDFromParams(params), receiverThreadID)
+			s.resumeClosedChild(sourceThreadID, receiverThreadID)
 		}
 	}
 }
 
-func (s *Session) maybeRewriteCollabControlItemID(evt *provider.ProviderEvent, params json.RawMessage) {
-	if evt == nil || evt.Kind != provider.EventSubagentStatus {
+func (s *Session) maybeRewriteCollabControlItemID(evt *provider.ProviderEvent, frame *itemFrame) {
+	if evt == nil || evt.Kind != provider.EventSubagentStatus || frame == nil {
 		return
 	}
-	item := readNestedObject(params, "item")
+	item := frame.item
 	if item == nil {
 		return
 	}

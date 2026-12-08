@@ -329,8 +329,7 @@ func canonicalSubagentStatus(status string) string {
 // We concatenate every text UserInput entry before running the regex so
 // a notification split across multiple entries (shouldn't happen today
 // but cheap to tolerate) is still detected.
-func extractSubagentNotificationsAndRemainderFromUserMessage(params json.RawMessage) ([]subagentNotification, string) {
-	item := readNestedObject(params, "item")
+func extractSubagentNotificationsAndRemainderFromUserMessage(item map[string]json.RawMessage) ([]subagentNotification, string) {
 	if item == nil {
 		return nil, ""
 	}

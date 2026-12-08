@@ -20,7 +20,7 @@ func answerChildProfileReads(fx *connFixture) {
 	})
 }
 
-func newMultiAgentV2RoutingSession(t *testing.T, onEvent func(provider.ProviderEvent)) *Session {
+func newMultiAgentV2RoutingSession(t testing.TB, onEvent func(provider.ProviderEvent)) *Session {
 	t.Helper()
 	fx := newConnFixture(t)
 	answerChildProfileReads(fx)
@@ -81,6 +81,22 @@ func TestMultiAgentV2ActivityStartedLegIsDropped(t *testing.T) {
 				t.Fatalf("started leg events = %+v, want none", events)
 			}
 		})
+	}
+}
+
+// The started leg repeats the completed leg's item but emits no spawn row, so
+// it must not map the child either: a mapped child's held frames are released
+// at the end of dispatch, which would put them ahead of the spawn row.
+func TestMultiAgentV2ActivityStartedLegDoesNotMapChild(t *testing.T) {
+	t.Parallel()
+	s := newMultiAgentV2RoutingSession(t, nil)
+	feed(t, s, v2ActivityNotification("item/started", "root-provider-thread", "root-turn", "spawn-a", "started", "child-a", "/root/reviewer"))
+	if got := s.parentToolUseForProviderThread("child-a"); got != "" {
+		t.Fatalf("started leg mapped child-a to %q, want unmapped", got)
+	}
+	feed(t, s, v2ActivityLine("root-provider-thread", "root-turn", "spawn-a", "started", "child-a", "/root/reviewer"))
+	if got := s.parentToolUseForProviderThread("child-a"); got != "spawn-a" {
+		t.Fatalf("completed leg mapped child-a to %q, want spawn-a", got)
 	}
 }
 

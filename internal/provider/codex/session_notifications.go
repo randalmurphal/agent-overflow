@@ -87,21 +87,25 @@ func (s *Session) dispatchNotificationDirectWithThreadID(method string, params j
 // intercept, fold what belongs on the parent, then classify and emit. Each
 // step takes and returns its values explicitly so the two the route is carried
 // on — params (rewritten) and providerThreadID (re-derived) — stay visible at
-// this call site rather than mutating behind a pipeline.
+// this call site rather than mutating behind a pipeline. The route also
+// returns the item frame (decodeItemFrame) of an item/started or
+// item/completed notification: ownership, the child compaction gate,
+// classification and event preparation read the item from it instead of
+// decoding params again.
 func (s *Session) dispatchRoutableNotification(method string, params json.RawMessage, providerThreadID string) {
-	params, providerThreadID, routed := s.resolveNotificationRoute(method, params, providerThreadID)
+	params, providerThreadID, frame, routed := s.resolveNotificationRoute(method, params, providerThreadID)
 	if routed {
 		return
 	}
-	parentToolUseID, mappedChildThreadIDs, consumed := s.claimNotificationOwnership(method, params, providerThreadID)
+	parentToolUseID, mappedChildThreadIDs, consumed := s.claimNotificationOwnership(method, params, frame, providerThreadID)
 	if consumed {
 		return
 	}
-	if s.interceptChildNotification(method, params, providerThreadID, parentToolUseID) {
+	if s.interceptChildNotification(method, params, frame, providerThreadID, parentToolUseID) {
 		return
 	}
 	s.foldNotificationOntoParent(method, params)
-	s.classifyAndEmitNotification(method, params, providerThreadID, parentToolUseID, mappedChildThreadIDs)
+	s.classifyAndEmitNotification(method, params, frame, providerThreadID, parentToolUseID, mappedChildThreadIDs)
 }
 
 // resolveNotificationRoute answers which thread this frame belongs to, and
@@ -113,20 +117,22 @@ func (s *Session) dispatchRoutableNotification(method string, params json.RawMes
 // (rawResponseItem/completed is the sole method it rewrites, see
 // raw_tool_calls.go). A review notification belongs to the inline-review
 // projection, which owns its own turn ids, so it never reaches the steps
-// below; the returned flag says the frame is already routed.
+// below; the returned flag says the frame is already routed. The item frame
+// is decoded from the final params.
 func (s *Session) resolveNotificationRoute(
 	method string,
 	params json.RawMessage,
 	providerThreadID string,
-) (json.RawMessage, string, bool) {
+) (json.RawMessage, string, *itemFrame, bool) {
 	params = s.observeRawResponseItem(method, params)
 	if method == "rawResponseItem/completed" {
 		providerThreadID = providerThreadIDFromParams(params)
 	}
-	if s.handleReviewSpecialNotification(method, params) {
-		return params, providerThreadID, true
+	frame := decodeItemFrame(method, params)
+	if s.handleReviewSpecialNotification(method, params, frame) {
+		return params, providerThreadID, frame, true
 	}
-	return params, providerThreadID, false
+	return params, providerThreadID, frame, false
 }
 
 // claimNotificationOwnership records what this frame proves about child-thread
@@ -142,9 +148,10 @@ func (s *Session) resolveNotificationRoute(
 func (s *Session) claimNotificationOwnership(
 	method string,
 	params json.RawMessage,
+	frame *itemFrame,
 	providerThreadID string,
 ) (parentToolUseID string, mappedChildThreadIDs []string, consumed bool) {
-	mappedChildThreadIDs = s.observeSubAgentActivityOwnership(method, params)
+	mappedChildThreadIDs = s.observeSubAgentActivityOwnership(frame)
 	// Cannot miss for a child frame; see dispatchesWireThread.
 	parentToolUseID = s.parentToolUseForProviderThread(providerThreadID)
 	if s.emitSubagentNotificationsFromRawMailboxCarrier(method, params, providerThreadID, parentToolUseID) {
@@ -169,6 +176,7 @@ func (s *Session) claimNotificationOwnership(
 func (s *Session) interceptChildNotification(
 	method string,
 	params json.RawMessage,
+	frame *itemFrame,
 	providerThreadID string,
 	parentToolUseID string,
 ) bool {
@@ -235,7 +243,7 @@ func (s *Session) interceptChildNotification(
 		return true
 	}
 	childStateNotification := isChildSuppressedThreadNotification(method) ||
-		isChildSuppressedItemNotification(method, params)
+		isChildSuppressedItemNotification(frame)
 	if childStateNotification {
 		// Drop child-thread state notifications that would otherwise
 		// overwrite the parent thread's projection. See the suppression
@@ -294,14 +302,15 @@ func (s *Session) foldNotificationOntoParent(method string, params json.RawMessa
 func (s *Session) classifyAndEmitNotification(
 	method string,
 	params json.RawMessage,
+	frame *itemFrame,
 	providerThreadID string,
 	parentToolUseID string,
 	mappedChildThreadIDs []string,
 ) {
-	if parentToolUseID == "" && s.observeSessionStartHooks(method, params) {
+	if parentToolUseID == "" && s.observeSessionStartHooks(method, params, frame) {
 		return
 	}
-	events, handled := s.classifyNotificationWithBufferedPlan(method, params)
+	events, handled := s.classifyNotificationWithBufferedPlan(method, params, frame)
 	if !handled {
 		s.warnUnclaimedNotification(method)
 	}
@@ -327,7 +336,7 @@ func (s *Session) classifyAndEmitNotification(
 		events = nil
 	}
 	events = s.scopeReviewEvents(events)
-	suppressSubagentNotificationCarrier := s.emitSubagentNotificationsFromUserCarrier(method, params, events)
+	suppressSubagentNotificationCarrier := s.emitSubagentNotificationsFromUserCarrier(frame, events)
 
 	for i := range events {
 		evt := &events[i]
@@ -344,7 +353,7 @@ func (s *Session) classifyAndEmitNotification(
 		if parentToolUseID != "" {
 			evt.ScopeThreadID = providerThreadID
 		}
-		s.prepareNotificationEvent(evt, method, params, parentToolUseID)
+		s.prepareNotificationEvent(evt, frame, parentToolUseID)
 		if evt.Kind == provider.EventTurnStart && evt.TurnID != "" && !s.claimTurnStart(evt.TurnID) {
 			// The app-server occasionally re-sends turn/started (recovery,
 			// retries). Suppress the duplicate so downstream persistence sees
@@ -365,18 +374,18 @@ func (s *Session) classifyAndEmitNotification(
 	// completion there. V2 establishes it above from subAgentActivity. In every
 	// case, drain only after the spawn or resume row has reached triage so fast
 	// child output cannot race ahead of it.
-	mappedChildThreadIDs = append(mappedChildThreadIDs, collabRoutedReceiverThreadIDs(method, params)...)
+	mappedChildThreadIDs = append(mappedChildThreadIDs, collabRoutedReceiverThreadIDs(frame)...)
 	s.drainDeferredChildWireEvents(mappedChildThreadIDs...)
 }
 
-func (s *Session) emitSubagentNotificationsFromUserCarrier(method string, params json.RawMessage, events []provider.ProviderEvent) bool {
+func (s *Session) emitSubagentNotificationsFromUserCarrier(frame *itemFrame, events []provider.ProviderEvent) bool {
 	// Detect <subagent_notification> tags injected by Codex core into the next
 	// user-message item after a detached child agent reaches a terminal state
 	// with no parent `wait` outstanding.
-	if method != "item/completed" || !hasProviderEventKind(events, provider.EventUserText) {
+	if frame == nil || frame.method != "item/completed" || !hasProviderEventKind(events, provider.EventUserText) {
 		return false
 	}
-	notifications, remainder := extractSubagentNotificationsAndRemainderFromUserMessage(params)
+	notifications, remainder := extractSubagentNotificationsAndRemainderFromUserMessage(frame.item)
 	// Codex-injected subagent notifications are standalone contextual user
 	// fragments. If a tag appears inside ordinary user prose, treat it as
 	// literal text rather than a forgeable control message.
@@ -536,19 +545,19 @@ func (s *Session) claimSubagentNotification(parentItemID string, generation uint
 	return true
 }
 
-func (s *Session) prepareNotificationEvent(evt *provider.ProviderEvent, method string, params json.RawMessage, parentToolUseID string) {
+func (s *Session) prepareNotificationEvent(evt *provider.ProviderEvent, frame *itemFrame, parentToolUseID string) {
 	if parentToolUseID != "" {
 		evt.ParentToolUseID = parentToolUseID
 	}
-	s.maybeRewriteCollabControlItemID(evt, params)
-	s.maybeRememberCollabReceiverThreads(method, params)
+	s.maybeRewriteCollabControlItemID(evt, frame)
+	s.maybeRememberCollabReceiverThreads(frame)
 	s.enrichRawToolCallMetadata(evt)
-	s.enrichSubAgentActivitySpawnMetadata(evt, params)
+	s.enrichSubAgentActivitySpawnMetadata(evt)
 	s.preserveWaitAgentReceiverTargets(evt)
 	s.enrichCollabReceiverMetadata(evt)
 }
 
-func (s *Session) enrichSubAgentActivitySpawnMetadata(evt *provider.ProviderEvent, params json.RawMessage) {
+func (s *Session) enrichSubAgentActivitySpawnMetadata(evt *provider.ProviderEvent) {
 	if evt == nil || evt.ItemType != "collab_agent" {
 		return
 	}

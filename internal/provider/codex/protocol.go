@@ -40,10 +40,20 @@ func ClassifyNotification(threadID, method string, params json.RawMessage) []pro
 // notification_catalog.go. Returning no events is NOT the same answer:
 // plenty of claimed methods deliberately produce none.
 func classifyNotification(threadID, method string, params json.RawMessage) ([]provider.ProviderEvent, bool) {
+	return classifyDecodedNotification(threadID, method, params, nil)
+}
+
+// classifyDecodedNotification is classifyNotification for a caller that
+// already decoded the notification's item frame (decodeItemFrame); a nil
+// frame is decoded here when the method has one.
+func classifyDecodedNotification(threadID, method string, params json.RawMessage, frame *itemFrame) ([]provider.ProviderEvent, bool) {
 	now := time.Now()
 
 	if events, ok := classifyTurnNotification(threadID, method, params, now); ok {
 		return events, true
+	}
+	if frame != nil {
+		return classifyItemFrame(threadID, frame, now), true
 	}
 	if events, ok := classifyItemNotification(threadID, method, params, now); ok {
 		return events, true

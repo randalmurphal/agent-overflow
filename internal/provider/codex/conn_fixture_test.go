@@ -22,7 +22,7 @@ const fixtureWait = 5 * time.Second
 // classified and routed by the code a live connection runs, and every line the
 // session writes is visible to the test.
 type connFixture struct {
-	t    *testing.T
+	t    testing.TB
 	conn *Conn
 	pipe *linePipe
 
@@ -39,7 +39,7 @@ type connFixture struct {
 // newConnFixture starts a Conn on an in-memory pipe. Cleanup closes the Conn,
 // which ends its read loop and tears down every session on it, and fails the
 // test for a request the session wrote that nobody answered.
-func newConnFixture(t *testing.T) *connFixture {
+func newConnFixture(t testing.TB) *connFixture {
 	t.Helper()
 	fx := &connFixture{
 		t:       t,
@@ -270,7 +270,7 @@ func (fx *connFixture) observeWrite(line []byte) {
 	}
 }
 
-func mustJSONLine(t *testing.T, v any) []byte {
+func mustJSONLine(t testing.TB, v any) []byte {
 	t.Helper()
 	data, err := json.Marshal(v)
 	if err != nil {

@@ -556,6 +556,6 @@ func parseSubagentNotifications(text string) []subagentNotification {
 // extractSubagentNotificationsAndRemainderFromUserMessage without the
 // remainder.
 func extractSubagentNotificationsFromUserMessage(params json.RawMessage) []subagentNotification {
-	notifications, _ := extractSubagentNotificationsAndRemainderFromUserMessage(params)
+	notifications, _ := extractSubagentNotificationsAndRemainderFromUserMessage(readNestedObject(params, "item"))
 	return notifications
 }

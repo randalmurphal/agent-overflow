@@ -221,41 +221,29 @@ func codexTextParts(raw json.RawMessage) []string {
 	return parts
 }
 
-func extractCodexPlanMarkdown(data json.RawMessage) string {
-	var payload map[string]json.RawMessage
-	if json.Unmarshal(data, &payload) != nil {
+// extractCodexPlanMarkdown reads a completed plan item's markdown from the
+// first non-empty of its candidate fields.
+func extractCodexPlanMarkdown(frame *itemFrame) string {
+	if frame.top == nil {
 		return ""
 	}
-
-	candidates := []string{
-		readNestedString(data, "item", "text"),
-		readNestedString(data, "item", "summary"),
-		readNestedString(data, "item", "title"),
-		readNestedString(data, "item", "result", "text"),
-		readNestedString(data, "item", "result", "summary"),
-		readTopLevelString(data, "text"),
-		readTopLevelString(data, "summary"),
-		readTopLevelString(data, "message"),
-	}
-	for _, candidate := range candidates {
-		if candidate != "" {
-			return candidate
+	for _, key := range [...]string{"text", "summary", "title"} {
+		if value := readRawString(frame.item, key); value != "" {
+			return value
 		}
 	}
-
-	var item map[string]json.RawMessage
-	if rawItem, ok := payload["item"]; ok && json.Unmarshal(rawItem, &item) == nil {
-		if rawResult, ok := item["result"]; ok {
-			var result map[string]json.RawMessage
-			if json.Unmarshal(rawResult, &result) == nil {
-				if command := readRawString(result, "command"); command != "" {
-					return command
-				}
-			}
+	result := readRawObject(frame.item, "result")
+	for _, key := range [...]string{"text", "summary"} {
+		if value := readRawString(result, key); value != "" {
+			return value
 		}
 	}
-
-	return ""
+	for _, key := range [...]string{"text", "summary", "message"} {
+		if value := readRawString(frame.top, key); value != "" {
+			return value
+		}
+	}
+	return readRawString(result, "command")
 }
 
 func readRawString(m map[string]json.RawMessage, key string) string {

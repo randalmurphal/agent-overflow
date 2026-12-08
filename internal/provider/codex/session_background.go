@@ -21,7 +21,7 @@ const backgroundTerminalListPageLimit = 50
 // ItemID joins to the transcript row (the `commandExecution` item id AO
 // already persists) and ProcessID is the app-server handle
 // TerminateBackgroundTerminal takes — the same value the item meta
-// carries as `process_id` (see enrichItemMeta). The host-OS metrics are
+// carries as `process_id` (see enrichItemMetaFromItem). The host-OS metrics are
 // nullable upstream (`Option<u32>` / `Option<f64>` / `Option<u64>`), so
 // they are pointers here: "not reported" and "zero" are different facts
 // and a UI that renders 0% CPU for an unmeasured process is lying.
