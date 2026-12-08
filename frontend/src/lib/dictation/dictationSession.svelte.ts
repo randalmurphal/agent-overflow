@@ -12,6 +12,12 @@
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
 
+function reportCancelFailure(err: unknown): void {
+  const detail = errString(err);
+  console.warn('dictation: cancel failed after abandon', detail);
+  reportFrontendDiagnostic('dictation: cancel failed after abandon', detail);
+}
+
 export type DictationPhase = 'idle' | 'starting' | 'recording' | 'transcribing';
 
 /** How this engine's MediaRecorder records: the container the computer
@@ -576,11 +582,7 @@ class Attempt implements Recording {
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
       this.released = true;
-      void this.remote.cancel(recordingId).catch((err: unknown) => {
-        const detail = errString(err);
-        console.warn('dictation: cancel failed after abandon', detail);
-        reportFrontendDiagnostic('dictation: cancel failed after abandon', detail);
-      });
+      void this.remote.cancel(recordingId).catch(reportCancelFailure);
     }
   }
 
@@ -678,9 +680,7 @@ class LiveAttempt implements Recording {
         this.recordingId = recordingId;
         if (this.abandoned) {
           this.released = true;
-          void this.remote.cancel(recordingId).catch((err: unknown) => {
-            reportFrontendDiagnostic('dictation: cancel failed after abandon', errString(err));
-          });
+          void this.remote.cancel(recordingId).catch(reportCancelFailure);
           return;
         }
         this.pump();
@@ -796,11 +796,7 @@ class LiveAttempt implements Recording {
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
       this.released = true;
-      void this.remote.cancel(recordingId).catch((err: unknown) => {
-        const detail = errString(err);
-        console.warn('dictation: cancel failed after abandon', detail);
-        reportFrontendDiagnostic('dictation: cancel failed after abandon', detail);
-      });
+      void this.remote.cancel(recordingId).catch(reportCancelFailure);
     }
   }
 

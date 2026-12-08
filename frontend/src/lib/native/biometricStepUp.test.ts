@@ -785,6 +785,70 @@ describe('biometricStepUp native lifecycle', () => {
     expect(recheckStatusCalls).toBeGreaterThan(0);
   });
 
+  it('stale isAvailable failure does not clear a newer pairing pending recheck', async () => {
+    vi.useFakeTimers();
+    seam.pairedSessions.set('mac-avail', 'sess-old');
+    // isAvailable blocks for the first sync, returns normally for the second.
+    let rejectAvail!: (err: unknown) => void;
+    const availCalls: number[] = [];
+    seam.bridge!.isAvailable.mockImplementation(() => {
+      const n = availCalls.push(availCalls.length);
+      if (n === 1) return new Promise((_resolve, reject) => { rejectAvail = reject; });
+      return Promise.resolve({ available: true, strongBoxSupported: true, reason: 'ok' });
+    });
+    seam.bridge!.hasKey.mockResolvedValue({
+      exists: false,
+      pendingCandidates: [{
+        candidateId: 'bbbb',
+        publicKeyThumbprint: 'thumb-b',
+        createdAtMs: 1,
+        ceremonyId: 'cer-avail',
+      }],
+    });
+    let statusResolvers: Array<{
+      resolve: (val: { enrolled: boolean; canEnroll: boolean; pendingEnrollmentCeremonyIds?: string[]; pendingEnrollmentCeremoniesAuthoritative?: boolean }) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    seam.statusHook = () =>
+      new Promise((resolve, reject) => { statusResolvers.push({ resolve, reject }); });
+
+    // Start sync under session A — blocks on isAvailable.
+    const staleSync = syncBiometricStepUpStatus('mac-avail');
+    // Let the first sync reach its isAvailable call.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(availCalls.length).toBe(1);
+
+    // Session changes to B; a new sync starts.
+    seam.pairedSessions.set('mac-avail', 'sess-new');
+    const freshSync = syncBiometricStepUpStatus('mac-avail');
+    // Let the second sync advance through isAvailable + hasKey to DeviceStepUpStatus.
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(statusResolvers.length).toBe(1));
+
+    // Fresh sync succeeds with an open ceremony → schedules recheck.
+    statusResolvers[0].resolve({
+      enrolled: false,
+      canEnroll: true,
+      pendingEnrollmentCeremonyIds: ['cer-avail'],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+    await freshSync;
+
+    // Session A's isAvailable fails. Without the fix,
+    // clearPendingRecheck runs before isStale and erases session B's timer.
+    let recheckStatusCalls = 0;
+    seam.statusHook = async () => {
+      recheckStatusCalls++;
+      return { enrolled: false, canEnroll: false };
+    };
+    rejectAvail(new Error('old bridge failure'));
+    await staleSync;
+
+    // Advance timers to fire the recheck.
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(recheckStatusCalls).toBeGreaterThan(0);
+  });
+
   it('logs and retries transient discardEnrollment failures with a bounded limit', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

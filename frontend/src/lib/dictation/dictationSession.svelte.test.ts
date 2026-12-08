@@ -915,4 +915,19 @@ describe('cancel error reporting', () => {
     expect(await diagnostics.messages()).toContain('dictation: cancel failed after abandon');
     expect(diagnostics.warnings().join('\n')).toContain('live cancel refused');
   });
+
+  it('records a diagnostic and console.warn when the late live cancel fails during connect', async () => {
+    const beginDef = deferred<string>();
+    const f = live();
+    f.remote.live.begin.mockReturnValueOnce(beginDef.promise);
+    f.remote.live.cancel.mockRejectedValueOnce(new Error('late cancel refused'));
+    await f.session.start();
+    expect(f.session.phase).toBe('recording');
+    f.session.cancel();
+    expect(f.session.phase).toBe('idle');
+    beginDef.resolve('late-rec');
+    await settle();
+    expect(await diagnostics.messages()).toContain('dictation: cancel failed after abandon');
+    expect(diagnostics.warnings().join('\n')).toContain('late cancel refused');
+  });
 });

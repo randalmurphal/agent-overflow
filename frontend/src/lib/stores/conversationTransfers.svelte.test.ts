@@ -232,6 +232,28 @@ it('silences disconnected destination discard and still cancels the source', asy
   expect(cancel).toHaveBeenCalledTimes(1);
 });
 
+it('silences not_found destination discard and still cancels the source', async () => {
+  stop = initConversationTransfers(); await tick();
+  setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+    takePinnedBackend();
+    throw new TransportError('not_found', 'no such transfer');
+  });
+  const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+  await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it('silences transfer_conflict destination discard and still cancels the source', async () => {
+  stop = initConversationTransfers(); await tick();
+  setBindingMock('DiscardUnpreparedThreadTransfer', async () => {
+    takePinnedBackend();
+    throw new TransportError('transfer_conflict', 'already prepared');
+  });
+  const cancel = setBindingMock('CancelThreadTransfer', async () => { takePinnedBackend(); });
+  await cancelConversationTransfer('tower', row({ direction: 'outgoing' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
 it('offers and opens no transfer in a build without remote access', () => {
   expect(canOfferConversationTransfer(thread)).toBe(true);
   stageNoRemoteBuild();

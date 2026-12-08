@@ -192,7 +192,10 @@ export async function cancelConversationTransfer(backend: BackendKey, row: Conve
       try {
         await withBackendTarget(peer.id, () => DiscardUnpreparedThreadTransfer(row.id));
       } catch (err) {
-        if (!(err instanceof DisconnectedError)) destinationDiscardError = err;
+        if (!(err instanceof DisconnectedError) &&
+          !(err instanceof TransportError && (err.code === 'not_found' || err.code === 'transfer_conflict'))) {
+          destinationDiscardError = err;
+        }
       }
     }
     await withBackendTarget(backend, () => CancelThreadTransfer(row.threadId, row.id));

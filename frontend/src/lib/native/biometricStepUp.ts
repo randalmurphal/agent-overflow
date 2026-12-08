@@ -226,8 +226,8 @@ export async function syncBiometricStepUpStatus(
   try {
     availability = await plugin.isAvailable();
   } catch {
-    clearPendingRecheck(backend);
     if (isStale()) return biometricStepUpSnapshot(backend);
+    clearPendingRecheck(backend);
     return setBiometricStepUpState(backend, {
       hardwareAvailable: false,
       strongBoxSupported: false,
