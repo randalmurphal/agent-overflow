@@ -9,7 +9,7 @@ import { findTextSegments } from '../../../utils/findHighlights';
 import { markdownFindText } from './markdownFindText';
 import { FORGE_ATTACHMENT_SOURCE_CONTEXT } from './forgeAttachmentContext';
 import { parseForgeAttachmentHref, type ForgeAttachmentSource } from '../../../utils/forgeAttachments';
-import { resetAppearanceForTest, setAppearance } from '../../../stores/appearance.svelte';
+import { setAppearance } from '../../../stores/appearance.svelte';
 
 // A link or image destination is decided once (the destination hooks),
 // whatever syntax wrote it: the same href and claim on both forges and
@@ -291,18 +291,14 @@ describe('an authored image on the page\'s own origin', () => {
     ] as const),
   )('in the %s scheme, %s with ftp: sources paints its fallback on GitHub', async (mode, _name, write) => {
     setBindingMock('SetAppearance', async () => {});
-    try {
-      void setAppearance({ mode });
-      for (const streaming of [false, true]) {
-        const other = `${otherOrigin()}${FIXTURE}?other-${++probe}`;
-        const root = await mounted(write('ftp://example.invalid/a.png', other), GITHUB, streaming);
-        await waitFor(() => expect(root.querySelector('img')?.getAttribute('src')).toBe(other));
-        expect(root.textContent).not.toContain('unavailable');
-        expect(root.textContent).not.toContain('does not display');
-        document.body.innerHTML = '';
-      }
-    } finally {
-      resetAppearanceForTest();
+    void setAppearance({ mode });
+    for (const streaming of [false, true]) {
+      const other = `${otherOrigin()}${FIXTURE}?other-${++probe}`;
+      const root = await mounted(write('ftp://example.invalid/a.png', other), GITHUB, streaming);
+      await waitFor(() => expect(root.querySelector('img')?.getAttribute('src')).toBe(other));
+      expect(root.textContent).not.toContain('unavailable');
+      expect(root.textContent).not.toContain('does not display');
+      document.body.innerHTML = '';
     }
   });
 });

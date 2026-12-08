@@ -40,6 +40,7 @@ import {
 import { backendKeyForOrigin, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { threadRowFrameMark } from './threadRowFrames';
+import { createStore } from '../utils/store.svelte';
 
 /** What a source needs from whoever is holding the key. */
 export interface GitStatusCtx {
@@ -75,7 +76,12 @@ export interface GitStatusCtx {
 // `git:status` pushes route nowhere — a header frozen at whatever it last
 // saw, healed only by a full re-attach.
 type AliasOwner = symbol;
-const localKeysByCwd = new Map<string, Map<string, AliasOwner>>();
+
+// The entries live in `entities` below; a reset of this store drops them
+// (onReset) and clears what routes and orders them.
+const store = createStore();
+
+const localKeysByCwd = store.collection(new Map<string, Map<string, AliasOwner>>());
 
 function addAlias(cwdKey: string, key: string, owner: AliasOwner): void {
   let keys = localKeysByCwd.get(cwdKey);
@@ -94,10 +100,9 @@ function removeAlias(cwdKey: string, key: string, owner: AliasOwner): void {
 }
 
 // Unsequenced compatibility only: the latest status applied to each held
-// key, as a number no other apply ever has. `withCheckoutAnswer` reads it to
-// tell whether a status landed while an unsequenced answer was in flight.
-const lastApplyByKey = new Map<string, number>();
-let applySequence = 0;
+// key, as an object no other apply ever has. `withCheckoutAnswer` reads it
+// to tell whether a status landed while an unsequenced answer was in flight.
+const lastApplyByKey = store.collection(new Map<string, object>());
 
 // A `git:status` frame can overtake the subscribe reply whose alias would
 // route it. While a subscribe is in flight on a backend, its sequenced frames
@@ -105,8 +110,8 @@ let applySequence = 0;
 // They are dropped when that backend's last in-flight subscribe settles or is
 // aborted; a disconnect aborts every run on the backend, so a kept frame
 // never meets a restarted process.
-const keptFramesByBackend = new Map<BackendKey, Map<string, GitStatus>>();
-const subscribesInFlight = new Map<BackendKey, number>();
+const keptFramesByBackend = store.collection(new Map<BackendKey, Map<string, GitStatus>>());
+const subscribesInFlight = store.collection(new Map<BackendKey, number>());
 
 function seqOf(status: GitStatus | null | undefined): number {
   const seq = status?.seq;
@@ -130,12 +135,12 @@ function seqOf(status: GitStatus | null | undefined): number {
 function applyStatus(key: string, status: GitStatus): void {
   const seq = seqOf(status);
   if (seq === 0) {
-    store.apply(key, status);
+    entities.apply(key, status);
     return;
   }
-  const heldSeq = seqOf(store.snapshot(key));
+  const heldSeq = seqOf(entities.snapshot(key));
   if (seq < heldSeq) return;
-  store.apply(key, status, { keepValue: seq === heldSeq });
+  entities.apply(key, status, { keepValue: seq === heldSeq });
 }
 
 function keepFrame(backend: BackendKey, cwdKey: string, status: GitStatus): void {
@@ -164,7 +169,7 @@ function trackSubscribe(backend: BackendKey, signal: AbortSignal): () => void {
   return settle;
 }
 
-const store = createEntityStore<GitStatus, GitStatusCtx>({
+const entities = createEntityStore<GitStatus, GitStatusCtx>({
   name: 'gitStatus',
   backendForKey: workspaceKeyBackend,
   source: async ({ key, getCtx, signal }) => {
@@ -211,8 +216,8 @@ const store = createEntityStore<GitStatus, GitStatusCtx>({
     }
   },
   onApply: (key, value, prev) => {
-    lastApplyByKey.set(key, ++applySequence);
-    if (!value.isRepo || applyingSeed) return;
+    lastApplyByKey.set(key, {});
+    if (!value.isRepo || applyingSeed.current) return;
     const branch = value.branch ?? '';
     // First observation for a key always writes: the thread rows' cached
     // branch may predate anything this session saw. That costs one UPDATE
@@ -226,16 +231,17 @@ const store = createEntityStore<GitStatus, GitStatusCtx>({
     lastApplyByKey.delete(key);
   },
 });
+store.onReset(() => entities.resetForTest());
 
 // ONE listener for the whole app. Events are addressed by canonical cwd;
 // every local key aliased to it observes the same status. Installed lazily on
 // first attach or from App.svelte onMount so importing the app graph on the
 // pairing screen never triggers a premature backend connect.
-let gitStatusEventOff: (() => void) | null = null;
+const gitStatusEventOff = store.value<(() => void) | null>(() => null);
 
 function ensureGitStatusEventListener(): void {
-  if (gitStatusEventOff !== null) return;
-  gitStatusEventOff = wailsEventOn('git:status', (payload, origin) => {
+  if (gitStatusEventOff.current !== null) return;
+  gitStatusEventOff.current = store.lifetime.add(wailsEventOn('git:status', (payload, origin) => {
     if (!payload?.cwd) return;
     // The frame names a directory; the connection it arrived on names the
     // machine. Neither is enough alone.
@@ -245,14 +251,14 @@ function ensureGitStatusEventListener(): void {
     const keys = localKeysByCwd.get(cwdKey);
     if (!keys) return;
     for (const key of keys.keys()) applyStatus(key, payload.status);
-  });
+  }));
 }
 
 export function installGitStatusEventListener(): () => void {
   ensureGitStatusEventListener();
   return () => {
-    gitStatusEventOff?.();
-    gitStatusEventOff = null;
+    gitStatusEventOff.current?.();
+    gitStatusEventOff.current = null;
   };
 }
 
@@ -265,7 +271,8 @@ export function installGitStatusEventListener(): () => void {
 // from here closes a cycle whose init order decides whether an event handler
 // registers. The pane side arms the bridge when IT loads (same shape as
 // `setToolPaneOpenExclusion`), so there is no registration order to get
-// right and no test reset that can disarm it.
+// right. It lives on a store of its own that no test reset runs
+// (testResets.ts, NOT_BETWEEN_TESTS), since nothing arms it again.
 export interface GitStatusPaneBridge {
   /** Push a thread row an RPC started at `mark` returned into the registry
    *  and every pane on it (panes.svelte#syncThreadReply). */
@@ -275,17 +282,18 @@ export interface GitStatusPaneBridge {
   reportWorkspaceError(workspaceKey: string, message: string, err?: unknown): void;
 }
 
-let paneBridge: GitStatusPaneBridge | null = null;
+const wiring = createStore();
+const paneBridge = wiring.value<GitStatusPaneBridge | null>(() => null);
 
 export function setGitStatusPaneBridge(bridge: GitStatusPaneBridge): void {
-  paneBridge = bridge;
+  paneBridge.current = bridge;
 }
 
 function bridge(): GitStatusPaneBridge | null {
-  if (paneBridge === null) {
+  if (paneBridge.current === null) {
     console.error('gitStatus: no pane bridge installed — import stores/panes.svelte to arm it');
   }
-  return paneBridge;
+  return paneBridge.current;
 }
 
 // ---------------------------------------------------------------------------
@@ -302,17 +310,22 @@ function bridge(): GitStatusPaneBridge | null {
 // switched worktrees is no longer in this workspace and simply is not
 // matched. Nothing is written optimistically, so there is no stale local
 // value to repair afterwards — the returned rows are the truth.
-const queuedBranchByWorkspace = new Map<string, string>();
-let branchPersistRunning = false;
+const queuedBranchByWorkspace = store.collection(new Map<string, string>());
+// The running drain's token. The reset between tests clears it (nothing
+// resets this store in the app), which stops that drain at its next step, so
+// it neither writes nor reports into the next test.
+const branchPersistToken = store.value<object | null>(() => null);
 
 function queueBranchPersist(workspaceKey: string, branch: string): void {
   queuedBranchByWorkspace.set(workspaceKey, branch);
-  if (branchPersistRunning) return;
-  branchPersistRunning = true;
-  void drainBranchPersistQueue();
+  if (branchPersistToken.current !== null) return;
+  const token = {};
+  branchPersistToken.current = token;
+  void drainBranchPersistQueue(token);
 }
 
-async function drainBranchPersistQueue(): Promise<void> {
+async function drainBranchPersistQueue(token: object): Promise<void> {
+  const current = (): boolean => branchPersistToken.current === token;
   try {
     while (queuedBranchByWorkspace.size > 0) {
       const next = queuedBranchByWorkspace.entries().next();
@@ -332,17 +345,19 @@ async function drainBranchPersistQueue(): Promise<void> {
         const rows = (await withBackendTarget(workspaceKeyBackend(workspaceKey), () =>
           UpdateThreadBranch(workspaceKeyPath(workspaceKey), branch),
         )) as Thread[] | null;
+        if (!current()) return;
         if (rows && rows.length > 0) {
           const paneBridge = bridge();
           for (const row of rows) paneBridge?.syncThreadReply(row, mark);
         }
       } catch (err) {
+        if (!current()) return;
         console.error('Failed to persist observed git branch:', err);
         reportBranchPersistFailure(workspaceKey, err);
       }
     }
   } finally {
-    branchPersistRunning = false;
+    if (current()) branchPersistToken.current = null;
   }
 }
 
@@ -379,17 +394,17 @@ export function attachGitStatus(key: string, ctx: GitStatusCtx): EntityAttachmen
   if (!hasScope('git:operate', workspaceKeyBackend(key))) return NO_GIT_STATUS;
   assertAttachableWhileSeeding(key);
   ensureGitStatusEventListener();
-  return store.attach(key, ctx);
+  return entities.attach(key, ctx);
 }
 
 /** Read a workspace's status without attaching. Reactive. */
 export function peekGitStatus(key: string | null): GitStatus | null {
-  return key === null ? null : store.peek(key);
+  return key === null ? null : entities.peek(key);
 }
 
 /** Read a workspace's error without attaching. Reactive; null when healthy. */
 export function peekGitStatusError(key: string | null): string | null {
-  return key === null ? null : store.peekError(key);
+  return key === null ? null : entities.peekError(key);
 }
 
 /**
@@ -418,7 +433,7 @@ export async function refreshGitStatus(
     applyStatus(key, result);
   } catch (err) {
     if (currentKey() !== key) return;
-    store.applyError(key, err);
+    entities.applyError(key, err);
   }
 }
 
@@ -487,7 +502,7 @@ export function createGitStatusView(getThread: () => Thread | null): GitStatusVi
 
 /** Tests: the workspaces currently held. */
 export function gitStatusKeys(): string[] {
-  return store.keys();
+  return entities.keys();
 }
 
 /**
@@ -502,7 +517,7 @@ export function gitStatusKeys(): string[] {
  * to the fresh one.
  */
 export function resyncGitStatusAfterGap(backend: BackendKey = HOME_BACKEND): void {
-  for (const key of store.keys()) if (workspaceKeyBackend(key) === backend) store.invalidate(key);
+  for (const key of entities.keys()) if (workspaceKeyBackend(key) === backend) entities.invalidate(key);
 }
 
 // ---------------------------------------------------------------------------
@@ -514,12 +529,12 @@ export function resyncGitStatusAfterGap(backend: BackendKey = HOME_BACKEND): voi
 // state with no backend behind it. Seeding suspends the store first: such a
 // test has no GitStatusSubscribe to answer, and the failing source would
 // paint an error over the seed. The reference is held so the entry exists at
-// all; __resetGitStatusStoreForTest releases it and lifts the suspension.
-const testHolds = new Map<string, EntityAttachment<GitStatus>>();
-let seedingForTest = false;
+// all; the reset after the test drops it and lifts the suspension.
+const testHolds = store.collection(new Map<string, EntityAttachment<GitStatus>>());
+const seedingForTest = store.value(() => false);
 // Set while a test seeds a status: a seed is not a backend observation, so
 // it starts no branch write.
-let applyingSeed = false;
+const applyingSeed = store.value(() => false);
 
 /**
  * A seed may be written with a bare PATH, which reads as "the workspace at
@@ -534,14 +549,14 @@ function seedKey(key: string): string {
 }
 
 function ensureTestHold(key: string): void {
-  if (!seedingForTest) {
-    store.suspend();
-    seedingForTest = true;
+  if (!seedingForTest.current) {
+    entities.suspend();
+    seedingForTest.current = true;
   }
   if (!testHolds.has(key)) {
     // The store is suspended while seeding, so this reference never sources
     // and the ref is never read.
-    testHolds.set(key, store.attach(key, { workspace: null }));
+    testHolds.set(key, entities.attach(key, { workspace: null }));
   }
 }
 
@@ -553,7 +568,7 @@ function ensureTestHold(key: string): void {
  * wants a real subscribe mock and no seeding at all.
  */
 function assertAttachableWhileSeeding(key: string): void {
-  if (!seedingForTest || testHolds.has(key)) return;
+  if (!seedingForTest.current || testHolds.has(key)) return;
   throw new Error(
     `gitStatus: __seedGitStatusForTest has suspended the store, so attaching ${key} `
       + 'would never source. Seed that workspace too, or drop the seam and mock GitStatusSubscribe.',
@@ -563,35 +578,16 @@ function assertAttachableWhileSeeding(key: string): void {
 export function __seedGitStatusForTest(key: string, status: GitStatus): void {
   const held = seedKey(key);
   ensureTestHold(held);
-  applyingSeed = true;
+  applyingSeed.current = true;
   try {
     applyStatus(held, { ...status });
   } finally {
-    applyingSeed = false;
+    applyingSeed.current = false;
   }
 }
 
 export function __seedGitStatusErrorForTest(key: string, message: string): void {
   const held = seedKey(key);
   ensureTestHold(held);
-  store.applyError(held, new Error(message));
-}
-
-/**
- * Test seam: drop every entry, alias, and queued write, as a fresh module
- * load would, and re-arm the `git:status` listener (the shared wails-runtime
- * mock clears every subscriber between tests, and this module registers at
- * load time — which happens once per file). Calls no backend: the test
- * holds' releases come after the drop and do nothing.
- */
-export function __resetGitStatusStoreForTest(): void {
-  store.resetForTest();
-  for (const hold of testHolds.values()) hold.release();
-  testHolds.clear();
-  seedingForTest = false;
-  localKeysByCwd.clear();
-  queuedBranchByWorkspace.clear();
-  branchPersistRunning = false;
-  gitStatusEventOff?.();
-  gitStatusEventOff = null;
+  entities.applyError(held, new Error(message));
 }

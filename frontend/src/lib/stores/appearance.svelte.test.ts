@@ -457,6 +457,25 @@ describe('setAppearance', () => {
     expect(getAppearance().mode).toBe('light');
   });
 
+  it('does not revert a newer choice of the key it wrote', async () => {
+    await loadAppearance();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let failFirst!: (err: unknown) => void;
+    setBindingMock('SetAppearance', () => new Promise((_resolve, reject) => { failFirst = reject; }));
+
+    // A code-theme write goes out and will fail…
+    const first = setAppearance({ codeTheme: 'monokai' });
+    await vi.waitFor(() => expect(failFirst).toBeTypeOf('function'));
+    // …and a newer code theme lands (and persists) while it is in flight.
+    setBindingMock('SetAppearance', async () => undefined);
+    await setAppearance({ codeTheme: 'dracula' });
+    failFirst(new Error('disk full'));
+    await first;
+
+    expect(getAppearance().codeTheme).toBe('dracula');
+    expect(JSON.parse(localStorage.getItem(KEY)!).codeTheme).toBe('dracula');
+  });
+
   it('keeps the local choice and stops persisting when the write is refused', async () => {
     await loadAppearance();
     setBindingMock('SetAppearance', async () => {
@@ -527,5 +546,31 @@ describe('syncWindowBackground', () => {
     await setAppearance({ mode: 'light' });
     await syncWindowBackground('#303037');
     expect(getBindingMock('SetWindowBackgroundColor')!.mock.calls).toHaveLength(0);
+  });
+});
+
+// The two tests below run in order: the first leaves a selection write and
+// a window paint out, the second answers them after the between-test reset.
+describe('appearance across the reset after a test', () => {
+  let refuseLeaked: (err: unknown) => void = () => {};
+  let paintLeaked: () => void = () => {};
+
+  it('leaves a selection write and a window paint out', () => {
+    setBindingMock('SetAppearance', () => new Promise((_resolve, reject) => { refuseLeaked = reject; }));
+    void setAppearance({ mode: 'dark' });
+    setBindingMock('SetWindowBackgroundColor', () => new Promise<void>((resolve) => { paintLeaked = resolve; }));
+    void syncWindowBackground('#101010');
+    expect(getAppearance().mode).toBe('dark');
+  });
+
+  it('takes neither answer', async () => {
+    const persist = getBindingMock('SetAppearance');
+    refuseLeaked(methodNotFound());
+    paintLeaked();
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    expect(isAppearanceWritable()).toBe(true);
+    expect(getAppearance()).toMatchObject({ mode: 'system', windowBackground: '' });
+    expect(persist).not.toHaveBeenCalled();
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 });

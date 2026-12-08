@@ -156,6 +156,8 @@ import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
 import { FORM_READ_AGE_MS } from '../pageTiming';
 import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { ignoreRejection } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 
 /** The ticket a write is made to, as the screen holds it. */
 export interface TicketWriteContext {
@@ -185,8 +187,14 @@ export interface TicketWrite {
 // warm across repeat writes so re-editing the same ticket does not bump
 // `creationVersion` and wake every boxless board card; settled empty boxes
 // are pruned on idle trim and backend detach.
-const NO_WRITES: ReadonlyMap<string, TicketWrite> = new Map();
+const store = createStore();
+
+const NO_WRITES: ReadonlyMap<string, TicketWrite> = Object.freeze(new Map());
 const writes = createKeyedSignalRegistry<ReadonlyMap<string, TicketWrite>>(NO_WRITES);
+store.onReset(() => {
+  writes.reset();
+  consent.clear();
+});
 
 function putWrite(ticket: string, target: string, write: TicketWrite | null): void {
   const held = untrack(() => writes.get(ticket));
@@ -233,10 +241,9 @@ export interface TicketMoveDraft {
 
 type Draft = TicketDraft | TicketMoveDraft;
 
-const drafts = new SvelteMap<string, { readonly draft: Draft }>();
+const drafts = store.collection(new SvelteMap<string, { readonly draft: Draft }>());
 // The tickets each pane holds open or on its Back trail, by holder.
-const draftHolders = new Map<number, ReadonlySet<string>>();
-let nextDraftHolder = 0;
+const draftHolders = store.collection(new Map<object, ReadonlySet<string>>());
 
 // A ticket key never holds a NUL, so the first one ends it.
 function writeKey(ticket: string, target: string): string {
@@ -263,7 +270,7 @@ export const BOARD_CARD_TARGETS: readonly string[] = ['status', 'rank', 'sprint'
 
 // The mounted controls of each write key, each with whether its surface
 // is shown now.
-const drawers = new Map<string, Set<() => boolean>>();
+const drawers = store.collection(new Map<string, Set<() => boolean>>());
 
 /** A mounted control of the ticket's target, on a surface shown while
  * `shown` answers true: the target's outcome is kept for it (the rule at
@@ -396,7 +403,7 @@ onTicketPanesChanged(pruneDrafts);
  * it holds open or on its Back trail. A ticket pane's tickets are held
  * through its record (`stores/ticketPanes.svelte#ticketPaneRefs`). */
 export function holdTicketDrafts(): { set(tickets: readonly string[]): void; release(): void } {
-  const id = nextDraftHolder++;
+  const id = {};
   draftHolders.set(id, new Set());
   return {
     set(tickets) {
@@ -463,10 +470,22 @@ async function run(
   if (heldWrite(h.key, target)?.pending) return null;
   landing.sending();
   const subject = options.subject ?? null;
-  putWrite(h.key, target, { pending: true, outcome: null, saveAnyway: null, subject });
-  if (options.after) await options.after;
+  const pending: TicketWrite = { pending: true, outcome: null, saveAnyway: null, subject };
+  putWrite(h.key, target, pending);
+  // Only the reset between tests takes a pending write away (nothing resets
+  // this store in the app): what follows each await then belongs to
+  // nothing on screen.
+  const held = (): boolean => heldWrite(h.key, target) === pending;
+  if (options.after) {
+    await options.after;
+    if (!held()) return null;
+  }
   const outcome = await sendWrite(h.backend, computerName(h.backend), landing.words, send, options.failure);
-  for (const view of landing.settle(outcome)) await view;
+  if (!held()) return outcome;
+  for (const view of landing.settle(outcome)) {
+    await view;
+    if (!held()) return outcome;
+  }
   const again = landing.landed(outcome);
   if (!targetShown(h.key, target)) {
     putWrite(h.key, target, null);
@@ -498,7 +517,7 @@ function write(
       const ticket = trackerTicketSettled(t.key, options.comment);
       // A comment's page read may fail while the boards are awaited: the
       // runner's await of it throws it.
-      ticket.catch(() => undefined);
+      void ignoreRejection(ticket, 'observed-elsewhere');
       return [boards, ticket];
     },
     landed(outcome) {
@@ -728,9 +747,14 @@ interface UploadQueue {
   sent: number;
 }
 
-const uploadQueues = new Map<string, UploadQueue>();
-const uploads = new SvelteMap<string, TicketUploads>();
-let nextUpload = 0;
+const uploadQueues = store.collection(new Map<string, UploadQueue>());
+const uploads = store.collection(new SvelteMap<string, TicketUploads>());
+// Counts on across resets, so a target never names two files.
+function tokenMint(): () => number {
+  let last = 0;
+  return () => (last += 1);
+}
+const nextUpload = tokenMint();
 
 /** The ticket's upload in progress; reactive. */
 export function ticketUploads(ticket: string): TicketUploads | null {
@@ -772,17 +796,22 @@ export function attachTicketFiles(t: TicketWriteContext, files: readonly File[])
 
 async function drainUploads(queue: UploadQueue): Promise<void> {
   const { t } = queue;
+  // The reset between tests drops the queue (nothing resets this store in
+  // the app): the files left in it are not sent.
+  const current = (): boolean => uploadQueues.get(t.key) === queue;
   try {
-    for (let file = queue.files.shift(); file; file = queue.files.shift()) {
+    for (let file = queue.files.shift(); file && current(); file = queue.files.shift()) {
       queue.sent += 1;
-      const target = `${ATTACH_TARGET_PREFIX}${nextUpload++}`;
+      const target = `${ATTACH_TARGET_PREFIX}${nextUpload()}`;
       uploads.set(t.key, { name: file.name, size: file.size, index: queue.sent, total: queue.sent + queue.files.length, target });
       const sending = file;
       await write(t, target, () => uploadTrackerAttachmentBytes(t.ref.backend, t.ref.connection, t.ref.issue, sending), false, { failure: uploadFailure, subject: file.name });
     }
   } finally {
-    uploadQueues.delete(t.key);
-    uploads.delete(t.key);
+    if (current()) {
+      uploadQueues.delete(t.key);
+      uploads.delete(t.key);
+    }
   }
 }
 
@@ -836,9 +865,9 @@ export interface HeldRead<T> {
 // - One read per key is out at a time, and a second ask while it is out
 //   waits for its answer. Only the read that set an entry settles it, so
 //   a read from before a reconnect settles nothing.
-const heldReads = new SvelteMap<string, HeldEntry<unknown>>();
+const heldReads = store.collection(new SvelteMap<string, HeldEntry<unknown>>());
 // Each connection's Refreshes counted, which a form on screen follows.
-const formRefreshes = new SvelteMap<string, number>();
+const formRefreshes = store.collection(new SvelteMap<string, number>());
 
 /** A held read as the map holds it: the connection it was read on
  * (`composeWorkspaceKey`), when its value was read (0 once Refresh made
@@ -1024,16 +1053,4 @@ export function sprintChoices(t: TicketWriteContext): Promise<SprintChoiceView[]
  * (TrackerMoves): what a Board card's carry and Move to… offer. */
 export function ticketMoves(t: TicketWriteContext): Promise<MoveView[]> {
   return withBackendTarget(t.ref.backend, () => TrackerMoves(t.ref.connection, t.ref.issue));
-}
-
-export function resetTicketWritesForTest(): void {
-  writes.reset();
-  drawers.clear();
-  drafts.clear();
-  draftHolders.clear();
-  uploadQueues.clear();
-  uploads.clear();
-  heldReads.clear();
-  formRefreshes.clear();
-  consent.clear();
 }

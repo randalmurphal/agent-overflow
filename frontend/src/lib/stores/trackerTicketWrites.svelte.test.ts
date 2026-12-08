@@ -5,7 +5,6 @@ import {
   editTicketFields,
   fieldTarget,
   loadTicketLinkTypes,
-  resetTicketWritesForTest,
   ticketLinkTypes,
   ticketWrite,
   type TicketWriteContext,
@@ -17,6 +16,7 @@ import { trimColdCaches } from '../utils/idleCacheTrim';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';
+import { getToasts } from './toast.svelte';
 
 function ticketCtx(issue: string, backend: BackendKey = HOME_BACKEND): TicketWriteContext {
   const ref = { backend, projectId: 'p1', connection: 'c1', issue };
@@ -29,7 +29,6 @@ function applied(): WriteView {
 
 describe('trackerTicketWrites lifecycle', () => {
   afterEach(() => {
-    resetTicketWritesForTest();
     vi.useRealTimers();
   });
 
@@ -95,5 +94,38 @@ describe('trackerTicketWrites lifecycle', () => {
     } finally {
       stop();
     }
+  });
+});
+
+// The two tests below run in order: the first leaves a write pending, the
+// second sees what the between-test reset left of it, then lets the first
+// write's send fail and a second leaked write's wait end.
+describe('trackerTicketWrites across the reset after a test', () => {
+  const ctx = ticketCtx('reset-1');
+  const target = fieldTarget('priority');
+  const edit = [{ field: 'priority', value: { kind: 'option', id: 'p1' } }] as never;
+  let failLeaked: (err: Error) => void = () => {};
+  let endWait: () => void = () => {};
+
+  it('leaves a write pending', () => {
+    setBindingMock('EditTrackerIssue', () => new Promise<WriteView>((_resolve, reject) => { failLeaked = reject; }));
+    void editTicketFields(ctx, target, edit);
+    expect(ticketWrite(ctx.key, target)?.pending).toBe(true);
+    const waiting = fieldTarget('assignee');
+    void editTicketFields(ctx, waiting, [{ field: 'assignee', value: { kind: 'user', id: 'u1' } }] as never, new Promise((resolve) => { endWait = resolve; }));
+    expect(ticketWrite(ctx.key, waiting)?.pending).toBe(true);
+  });
+
+  it('starts with no write held, and the leaked write settles into nothing', async () => {
+    expect(ticketWrite(ctx.key, target)).toBeNull();
+    const sent = setBindingMock('EditTrackerIssue', () => new Promise<WriteView>(() => {}));
+    void editTicketFields(ctx, target, edit);
+    failLeaked(new Error('socket closed'));
+    endWait();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(ticketWrite(ctx.key, target)?.pending).toBe(true);
+    // The write that waited sends nothing once its wait ends.
+    expect(sent.mock.calls.map((call) => (call[1] as { fields: { field: string }[] }).fields[0].field)).toEqual(['priority']);
+    expect(getToasts()).toEqual([]);
   });
 });

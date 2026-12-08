@@ -440,6 +440,32 @@ describe('thread wakes store', () => {
       });
     }
 
+    it("asks a reopened tray again after a bulk answer, though the closed tray's read settled first", async () => {
+      vi.useFakeTimers();
+      noteThread('agent', HOME_BACKEND);
+      const { list, reads } = heldListings();
+      setBindingMock('ListStandingAgentWakes', async () => [{ threadId: 'agent', rows: [row('l1', { state: 'done' })] }]);
+      const closed = retainThreadWakes('agent');
+      await vi.advanceTimersByTimeAsync(0);
+      closed();
+      const release = retainThreadWakes('agent');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(list).toHaveBeenCalledTimes(2);
+      // The closed tray's read settles while the reopened tray's is out.
+      reads[0]!.answer({ rows: [row('l1')], moreReminders: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      // The reopened tray's read may predate the bulk answer: it is asked again.
+      void refreshAgentWakes();
+      await vi.advanceTimersByTimeAsync(0);
+      reads[1]!.answer({ rows: [row('l1')], moreReminders: 0 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(list).toHaveBeenCalledTimes(3);
+      reads[2]!.answer({ rows: [row('l1', { state: 'done' })], moreReminders: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(threadWakesRetentionForTest()).toEqual({ outstanding: 0, loopsAt: 0, remindersAt: 0, trayReads: 0 });
+      release();
+    });
+
     it("keeps a tray's answer over the sidebar's read of the thread that started before it, frames included", async () => {
       vi.useFakeTimers();
       noteThread('agent', HOME_BACKEND);
@@ -542,5 +568,32 @@ describe('thread wakes store', () => {
       applyThreadWakesChanged({ threadId: 'plain', id: 'l3', row: row('l3') }, HOME_BACKEND);
       expect(getAgentWakeRows('plain')).toEqual([]);
     });
+  });
+});
+
+// The two tests below run in order: the first leaves a tray's read out, the
+// second answers it after the between-test reset released the tray.
+describe('thread wakes across the reset after a test', () => {
+  let answer: (wakes: ThreadWakes) => void = () => {};
+
+  it('leaves a tray read out', async () => {
+    replaceAllThreads([thread('plain')]);
+    vi.useFakeTimers();
+    try {
+      const read = setBindingMock('ListThreadWakes', () => new Promise<ThreadWakes>((resolve) => { answer = resolve; }));
+      retainThreadWakes('plain');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops that read\'s answer', async () => {
+    answer({ rows: [row('l1')], moreReminders: 0 });
+    await flush();
+    expect(getAgentWakeRows('plain')).toEqual([]);
+    expect(getThreadWakeListing('plain')).toBeNull();
+    expect(threadWakesRetentionForTest()).toEqual({ outstanding: 0, loopsAt: 0, remindersAt: 0, trayReads: 0 });
   });
 });

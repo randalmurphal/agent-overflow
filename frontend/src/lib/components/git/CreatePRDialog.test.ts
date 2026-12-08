@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import CreatePRDialog from './CreatePRDialog.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { __resetGitStatusStoreForTest, __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
+import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
+import { __setTransportStatusForTest } from '../../stores/transportStatus.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import type { GitActionOutcome, GitActionResult, GitStatus } from '../../types/git';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
@@ -180,7 +181,8 @@ describe('<CreatePRDialog>', () => {
   it('keeps naming the forge while the status is read again', async () => {
     setBindingMock('GitCreatePR', async () => {
       // The connection drops and the status is read again from nothing.
-      __resetGitStatusStoreForTest();
+      __setTransportStatusForTest({ status: 'disconnected', nextAttemptAt: null });
+      __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
       return { action: 'pr', prUrl: 'https://gitlab.com/o/r/-/merge_requests/3' } as GitActionResult;
     });
     const { onClose, getByTestId } = await mount(status({ forge: 'gitlab' }));

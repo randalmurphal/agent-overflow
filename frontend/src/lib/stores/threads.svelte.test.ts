@@ -20,7 +20,6 @@ import { setBindingMock } from '../../test/mocks/bindings-app';
 import {
   ensureAgentWakes,
   getAgentWakeRows,
-  resetThreadWakesForTest,
 } from './threadWakes.svelte';
 import * as replicaSession from '../replica/session';
 import { applyThreadDeleted, applyThreadUpdated } from './eventsThreadRows';
@@ -288,7 +287,6 @@ describe('standing agent state on removal', () => {
   }
 
   async function primeAgentState(): Promise<void> {
-    resetThreadWakesForTest();
     setBindingMock('ListThreadWakes', async () => ({
       rows: [{ id: 'l1', kind: 'loop', label: 'beat', state: 'armed' }], moreReminders: false,
     }));

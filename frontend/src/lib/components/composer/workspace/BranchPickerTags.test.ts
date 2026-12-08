@@ -15,8 +15,8 @@ import {
 } from '../../../stores/worktreeIntent.svelte';
 import { buildPane as buildRegisteredPane, makeThread as makeBaseThread } from '../../../../test/helpers/chat';
 import { recentBranchSelections, recordBranchSelection } from '../../../stores/branchMru';
-import { __resetGitStatusStoreForTest, __seedGitStatusForTest } from '../../../stores/gitStatusStore.svelte';
-import { __setTransportHelloForTest } from '../../../stores/transportStatus.svelte';
+import { __seedGitStatusForTest } from '../../../stores/gitStatusStore.svelte';
+import { __setTransportHelloForTest, __setTransportStatusForTest } from '../../../stores/transportStatus.svelte';
 import { getToasts } from '../../../stores/toast.svelte';
 import { idleWorkspaceActivity } from '../../../../test/helpers/workspaceLock';
 import { createThreadPane } from '../../../stores/thread.svelte';
@@ -310,15 +310,16 @@ describe('<BranchPicker> tags', () => {
     expect(pane.gitStatus.status?.openPrLookupPending).toBeFalsy();
   });
 
-  it('keeps the status of a workspace released and reacquired during the checkout', async () => {
+  it('keeps the status read again when the connection drops during the checkout', async () => {
     __seedGitStatusForTest('/repo', status());
     const pane = await buildPane('main');
     mockLists();
     const onBranch = { branch: 'feat/new', isDefaultBranch: false };
     setBindingMock('GitCheckout', async () => {
-      // The only holder leaves and comes back: the fresh hold's first status
-      // is the same count of applies as before, and newer than the answer.
-      __resetGitStatusStoreForTest();
+      // The connection drops and comes back: the held status goes, and the
+      // first status read again is newer than the answer.
+      __setTransportStatusForTest({ status: 'disconnected', nextAttemptAt: null });
+      __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
       __seedGitStatusForTest('/repo', status({ ...onBranch, openPrNumber: 7, openPrUrl: 'https://forge/pr/7' }));
       return {
         workspacePath: '/repo', worktreePath: '', branch: 'feat/new',

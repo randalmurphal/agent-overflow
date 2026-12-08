@@ -10,7 +10,6 @@ import { flushSync } from 'svelte';
 import { fakeSpeechEngine } from '../../../test/helpers/speech';
 import {
   readAloudPhase,
-  resetReadAloudForTest,
   useOpenAIEngineForTest,
   watchReadAloudVoices,
 } from '../../stores/readAloud.svelte';
@@ -95,13 +94,14 @@ describe('<VoiceSettings>', () => {
 
 describe('<VoiceSettings> read aloud', () => {
   let fake: ReturnType<typeof fakeSpeechEngine>;
+  let stopWatch: () => void;
 
   beforeEach(async () => {
     resetToLocalPage();
     localStorage.clear();
     reloadReadAloudPreferencesForTest();
     fake = fakeSpeechEngine(2);
-    watchReadAloudVoices(fake.engine);
+    stopWatch = watchReadAloudVoices(fake.engine);
     await settleSpeech();
     answerNoKeyFile();
     await seed({});
@@ -168,7 +168,7 @@ describe('<VoiceSettings> read aloud', () => {
   });
 
   it('says so and disables the controls when this device has no voices', async () => {
-    resetReadAloudForTest();
+    stopWatch();
     watchReadAloudVoices(fakeSpeechEngine(0).engine);
     await settleSpeech();
     setReadAloudPreference('enabled', true);
@@ -356,6 +356,8 @@ describe('<VoiceSettings> OpenAI voices', () => {
   let available: boolean;
   let device: ReturnType<typeof fakeSpeechEngine>;
   let clips: Array<{ backend: string; voice: string; stopped: boolean }>;
+  // The watch boot() started, stopped before boot() watches again.
+  let stopWatch: (() => void) | null = null;
 
   function fakeClipEngine(backend: string): SpeechEngine {
     return {
@@ -372,9 +374,9 @@ describe('<VoiceSettings> OpenAI voices', () => {
   }
 
   async function boot(deviceVoices: number): Promise<void> {
-    resetReadAloudForTest();
+    stopWatch?.();
     device = fakeSpeechEngine(deviceVoices);
-    watchReadAloudVoices(device.engine);
+    stopWatch = watchReadAloudVoices(device.engine);
     useOpenAIEngineForTest(fakeClipEngine);
     await settleSpeech();
   }

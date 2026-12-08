@@ -11,7 +11,6 @@ import { fakeSpeechEngine } from '../../../test/helpers/speech';
 import {
   readAloudPhase,
   replyReadingKey,
-  resetReadAloudForTest,
   useOpenAIEngineForTest,
   watchReadAloudVoices,
 } from '../../stores/readAloud.svelte';
@@ -30,12 +29,13 @@ async function settle(): Promise<void> {
 
 describe('<AssistantMessage> read aloud', () => {
   let fake: ReturnType<typeof fakeSpeechEngine>;
+  let stopWatch: () => void;
 
   beforeEach(async () => {
     localStorage.clear();
     reloadReadAloudPreferencesForTest();
     fake = fakeSpeechEngine();
-    watchReadAloudVoices(fake.engine);
+    stopWatch = watchReadAloudVoices(fake.engine);
     setReadAloudPreference('enabled', true);
     await settle();
   });
@@ -53,8 +53,8 @@ describe('<AssistantMessage> read aloud', () => {
     off.unmount();
 
     setReadAloudPreference('enabled', true);
-    resetReadAloudForTest();
-    watchReadAloudVoices(fakeSpeechEngine(0).engine);
+    stopWatch();
+    stopWatch = watchReadAloudVoices(fakeSpeechEngine(0).engine);
     await settle();
     const mute = render(AssistantMessage, { props: { item: makeItem({ summary: 'The answer.' }) } });
     await waitFor(() => expect(mute.getByTestId('assistant-message-copy-slot')).toBeTruthy());
@@ -157,8 +157,8 @@ describe('<AssistantMessage> read aloud', () => {
   });
 
   it('offers the control through the computer’s OpenAI voice on a device with none, and waits for its first sentence', async () => {
-    resetReadAloudForTest();
-    watchReadAloudVoices(fakeSpeechEngine(0).engine);
+    stopWatch();
+    stopWatch = watchReadAloudVoices(fakeSpeechEngine(0).engine);
     const clips: Array<{ voice: string; onPiece: (index: number) => void }> = [];
     useOpenAIEngineForTest(() => ({
       voices: async () => [],
@@ -219,8 +219,8 @@ describe('<AssistantMessage> read aloud', () => {
     contested.unmount();
 
     // With no device voice there is nothing to read it with.
-    resetReadAloudForTest();
-    watchReadAloudVoices(fakeSpeechEngine(0).engine);
+    stopWatch();
+    stopWatch = watchReadAloudVoices(fakeSpeechEngine(0).engine);
     useOpenAIEngineForTest(clipEngine);
     await settle();
     const mute = render(AssistantMessage, { props: { item } });
