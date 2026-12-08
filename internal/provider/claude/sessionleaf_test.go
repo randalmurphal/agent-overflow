@@ -1,8 +1,11 @@
 package claude
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/procutil/procutiltest"
 )
 
 func TestSessionLeafScannerIgnoresOrphanAdvisorAndDuplicateReplay(t *testing.T) {
@@ -93,7 +96,7 @@ func TestSessionLeafScannerIgnoresSidechainRows(t *testing.T) {
 // resolves that leaf against the FILE, which filters sidechains out
 // before searching, so the lookup could only ever miss.
 func TestLiveLeafTrackerIgnoresSidechainUserRowsByParentToolUseID(t *testing.T) {
-	tracker := newClaudeLeafTracker("")
+	tracker := newClaudeLeafTracker("", maxLiveLeafSeenUUIDs)
 	ingestTrackerLine(tracker, []byte(`{"type":"user","uuid":"u1","message":{"role":"user","content":"run the agent"}}`))
 	ingestTrackerLine(tracker, []byte(`{"type":"assistant","uuid":"a-launch","parentUuid":"u1","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"toolu_task","name":"Agent","input":{}}]}}`))
 	if got := tracker.canonicalLeaf(); got != "a-launch" {
@@ -162,7 +165,7 @@ func TestSessionLeafScannerResolvesNonAdvisorServerToolResults(t *testing.T) {
 // row and the turn continues. The orphan stays out of the leaf (a cursor
 // must never land on it) but nothing else about the session changes.
 func TestLiveLeafTrackerAdvancesPastOrphanedAdvisor(t *testing.T) {
-	tracker := newClaudeLeafTracker("")
+	tracker := newClaudeLeafTracker("", maxLiveLeafSeenUUIDs)
 	ingestTrackerLine(tracker, []byte(`{"type":"user","uuid":"u1","message":{"role":"user","content":"start"}}`))
 	ingestTrackerLine(tracker, []byte(`{"type":"assistant","uuid":"a-bash","parentUuid":"u1","message":{"id":"msg-1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}`))
 	ingestTrackerLine(tracker, []byte(`{"type":"assistant","uuid":"a-advisor","parentUuid":"a-bash","message":{"id":"msg-1","role":"assistant","content":[{"type":"server_tool_use","id":"srvtoolu_1","name":"advisor","input":{}}]}}`))
@@ -178,5 +181,60 @@ func TestLiveLeafTrackerAdvancesPastOrphanedAdvisor(t *testing.T) {
 	}
 	if got, want := strings.Join(state.UnresolvedServerToolUUIDs, ","), "a-advisor"; got != want {
 		t.Fatalf("UnresolvedServerToolUUIDs = %q, want %q", got, want)
+	}
+}
+
+// A live session's uuid dedup holds only the newest maxLiveLeafSeenUUIDs
+// uuids, and a replay echo of a row inside that window still cannot move
+// the leaf back.
+func TestLiveLeafTrackerSeenUUIDsAreBounded(t *testing.T) {
+	s, _ := liveUpdateTestSession(t, Config{Reaper: procutiltest.Reaper(), BasePermissionMode: "default"})
+	tracker := s.leafTracker
+	if tracker.seenWindow == nil {
+		t.Fatal("live session tracker has no bounded seen window")
+	}
+	rows := maxLiveLeafSeenUUIDs + 100
+	for i := range rows {
+		ingestTrackerLine(tracker, fmt.Appendf(nil, `{"type":"user","uuid":"u-%d","message":{"role":"user","content":"x"}}`, i))
+	}
+	if got := tracker.seenWindow.Len(); got != maxLiveLeafSeenUUIDs {
+		t.Fatalf("seen uuids = %d, want the window of %d", got, maxLiveLeafSeenUUIDs)
+	}
+	if _, ok := tracker.seenWindow.Peek("u-99"); ok {
+		t.Fatal("u-99 is still in the window; the oldest uuids must be evicted")
+	}
+	if _, ok := tracker.seenWindow.Peek(fmt.Sprintf("u-%d", rows-maxLiveLeafSeenUUIDs)); !ok {
+		t.Fatal("the oldest uuid inside the window was evicted")
+	}
+
+	ingestTrackerLine(tracker, []byte(`{"type":"user","uuid":"u-recent","message":{"role":"user","content":"go"}}`))
+	ingestTrackerLine(tracker, []byte(`{"type":"assistant","uuid":"a-last","parentUuid":"u-recent","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"done"}]}}`))
+	ingestTrackerLine(tracker, []byte(`{"type":"user","uuid":"u-recent","isReplay":true,"message":{"role":"user","content":"go"}}`))
+	if got := tracker.canonicalLeaf(); got != "a-last" {
+		t.Fatalf("canonicalLeaf after replay echo = %q, want a-last", got)
+	}
+}
+
+// A cold scan keeps every uuid it read, so a row the file re-persists at
+// its tail is a duplicate however far back its first sighting is.
+func TestSessionLeafScannerDedupsTailReplayBeyondLiveWindow(t *testing.T) {
+	var b strings.Builder
+	parent := ""
+	for i := range maxLiveLeafSeenUUIDs + 10 {
+		uuid := fmt.Sprintf("u-%d", i)
+		fmt.Fprintf(&b, `{"type":"user","uuid":%q,"parentUuid":%q,"message":{"role":"user","content":"x"}}`+"\n", uuid, parent)
+		parent = uuid
+	}
+	b.WriteString(`{"type":"user","uuid":"u-0","isReplay":true,"message":{"role":"user","content":"x"}}` + "\n")
+
+	tracker, _, err := scanSessionTrackerAndBranch(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatalf("scanSessionTrackerAndBranch: %v", err)
+	}
+	if tracker.seenWindow != nil || len(tracker.seenUUIDs) != maxLiveLeafSeenUUIDs+10 {
+		t.Fatalf("cold scan dedup: window %v, set of %d uuids, want only a set of %d", tracker.seenWindow != nil, len(tracker.seenUUIDs), maxLiveLeafSeenUUIDs+10)
+	}
+	if got, want := tracker.canonicalLeaf(), parent; got != want {
+		t.Fatalf("canonicalLeaf = %q, want %q", got, want)
 	}
 }

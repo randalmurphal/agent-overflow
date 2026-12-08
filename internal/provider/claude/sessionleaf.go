@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/boundedcache"
 	"agent-overflow/internal/provider/claude/sessionfork"
 )
 
@@ -18,6 +19,16 @@ const (
 	maxClaudeSessionLeafLineBytes = 32 * 1024 * 1024
 	maxClaudeSessionLeafFileBytes = 512 * 1024 * 1024
 	maxClaudeSessionLeafRows      = 500_000
+
+	// maxLiveLeafSeenUUIDs bounds the uuid dedup window of a live session's
+	// tracker, which otherwise grows by one entry per stdout row for the
+	// life of the process. A live duplicate is the replay echo of a row the
+	// same turn just reported (claude-wire.md, "Outbound `user` message"), and
+	// a resumed process does not re-emit earlier rows, so the window only
+	// needs to span the rows between a row and its echo. A cold scan keeps
+	// every uuid in a plain set, bounded by maxClaudeSessionLeafRows: a file
+	// can re-persist an early uuid at its tail.
+	maxLiveLeafSeenUUIDs = 4096
 )
 
 // SessionLeafState is the Claude transcript continuation state a cold
@@ -37,18 +48,30 @@ type claudeLeafTracker struct {
 	mu sync.Mutex
 
 	canonicalLeafUUID string
-	seenUUIDs         map[string]struct{}
-	pendingByToolID   map[string]string
-	unresolvedByUUID  map[string]map[string]struct{}
+	// The uuid dedup is one of two: seenWindow, the newest first-seen
+	// uuids of a live session, or seenUUIDs, every uuid of a cold scan
+	// whose caller bounds the rows it reads.
+	seenWindow       *boundedcache.LRU[string, struct{}]
+	seenUUIDs        map[string]struct{}
+	pendingByToolID  map[string]string
+	unresolvedByUUID map[string]map[string]struct{}
 }
 
-func newClaudeLeafTracker(seedCanonicalLeaf string) *claudeLeafTracker {
-	return &claudeLeafTracker{
+// newClaudeLeafTracker makes a tracker whose uuid dedup remembers the
+// newest maxSeen uuids (maxLiveLeafSeenUUIDs for a live session), or, with
+// maxSeen 0, every uuid, for a cold scan that bounds its own rows.
+func newClaudeLeafTracker(seedCanonicalLeaf string, maxSeen int) *claudeLeafTracker {
+	t := &claudeLeafTracker{
 		canonicalLeafUUID: strings.TrimSpace(seedCanonicalLeaf),
-		seenUUIDs:         make(map[string]struct{}),
 		pendingByToolID:   make(map[string]string),
 		unresolvedByUUID:  make(map[string]map[string]struct{}),
 	}
+	if maxSeen > 0 {
+		t.seenWindow = boundedcache.New(boundedcache.Config[string, struct{}]{MaxEntries: maxSeen})
+	} else {
+		t.seenUUIDs = make(map[string]struct{})
+	}
+	return t
 }
 
 // claudeSessionRow is the decoded superset envelope shared by the leaf
@@ -241,11 +264,19 @@ func (t *claudeLeafTracker) stateForColdResume() SessionLeafState {
 }
 
 func (t *claudeLeafTracker) alreadySeenLocked(uuid string) bool {
+	if t.seenWindow != nil {
+		_, ok := t.seenWindow.Peek(uuid)
+		return ok
+	}
 	_, ok := t.seenUUIDs[uuid]
 	return ok
 }
 
 func (t *claudeLeafTracker) markSeenLocked(uuid string) {
+	if t.seenWindow != nil {
+		t.seenWindow.Put(uuid, struct{}{})
+		return
+	}
 	t.seenUUIDs[uuid] = struct{}{}
 }
 
@@ -297,12 +328,12 @@ func scanSessionLeafReader(r io.Reader) (SessionLeafState, error) {
 
 // scanSessionTrackerAndBranch is the shared single-pass scan feeding
 // both transcript consumers: the file-order leaf tracker and the
-// branch/filter index. One decode serves both — the superset envelope
+// branch/filter index. One decode serves both: the superset envelope
 // carries every field either ingest path reads. Callers own the
 // interpretation (leaf repair for cold resume, pin repair for fork
-// starts).
+// starts). The row cap bounds the tracker's uuid set.
 func scanSessionTrackerAndBranch(r io.Reader) (*claudeLeafTracker, *claudeBranchIndex, error) {
-	tracker := newClaudeLeafTracker("")
+	tracker := newClaudeLeafTracker("", 0)
 	branch := newClaudeBranchIndex()
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 1024*1024), maxClaudeSessionLeafLineBytes)
