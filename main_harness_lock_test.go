@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,10 +136,27 @@ func TestHarnessBootModeNamesTheFlag(t *testing.T) {
 // path, not just available to it — `make harness` calls prepareHarness
 // directly and has no other liveness check at all.
 func TestPrepareHarnessTakesTheInstanceLock(t *testing.T) {
-	// prepareHarness redirects HOME (and USERPROFILE on Windows) for the
-	// process; restore them for the tests after this one.
-	t.Setenv("HOME", os.Getenv("HOME"))
-	t.Setenv("USERPROFILE", os.Getenv("USERPROFILE"))
+	// prepareHarness redirects HOME, XDG_CONFIG_HOME and, on Windows,
+	// USERPROFILE for the process; restore them for the tests after this
+	// one, which would otherwise write into this test's removed TempDir.
+	// The check is registered first so it runs after the restores.
+	before := os.Environ()
+	t.Cleanup(func() {
+		after := os.Environ()
+		for _, entry := range after {
+			if !slices.Contains(before, entry) {
+				t.Errorf("the test left %q in the environment", entry)
+			}
+		}
+		for _, entry := range before {
+			if !slices.Contains(after, entry) {
+				t.Errorf("the test removed %q from the environment", entry)
+			}
+		}
+	})
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "USERPROFILE"} {
+		t.Setenv(key, os.Getenv(key))
+	}
 	root := t.TempDir()
 	// t.TempDir follows the umask, and prepareHarness refuses a group- or
 	// world-writable data root before it takes the lock.
