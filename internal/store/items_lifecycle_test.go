@@ -2844,16 +2844,19 @@ func TestRunningAgentModelsAndPlan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("explain: %v", err)
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var id, parent, notused int
 			var detail string
 			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-				t.Fatalf("scan plan: %v", err)
+				t.Fatalf("scan plan: %v", errors.Join(err, rows.Close()))
 			}
 			if strings.Contains(detail, "SCAN items") {
+				_ = rows.Close()
 				t.Fatalf("plan fell back to table scan: %s", detail)
 			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatalf("close explain rows: %v", err)
 		}
 	}
 	assertKeyedSearch(runningBackgroundAgentStatusSQL, "idx_items_running_bg_tool_calls", "idx_items_completion_of", "idx_items_subagent_wake")

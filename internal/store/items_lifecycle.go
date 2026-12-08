@@ -255,20 +255,19 @@ func (s *Store) RunningBackgroundAgentStatus(threadID string) (bool, []string, e
 	if err != nil {
 		return false, nil, fmt.Errorf("store: running background agent status for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
 	hasActive := false
 	var models []string
 	for rows.Next() {
 		var model string
 		if err := rows.Scan(&model); err != nil {
-			return false, nil, fmt.Errorf("store: scan running background agent status for thread %s: %w", threadID, err)
+			return false, nil, errors.Join(fmt.Errorf("store: scan running background agent status for thread %s: %w", threadID, err), rows.Close())
 		}
 		hasActive = true
 		if model != "" {
 			models = append(models, model)
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return false, nil, fmt.Errorf("store: iterate running background agent status for thread %s: %w", threadID, err)
 	}
 	return hasActive, models, nil
@@ -291,16 +290,15 @@ func (s *Store) scanRunningAgentModels(query, threadID string) ([]string, error)
 	if err != nil {
 		return nil, fmt.Errorf("store: running agent models for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
 	var models []string
 	for rows.Next() {
 		var model string
 		if err := rows.Scan(&model); err != nil {
-			return nil, fmt.Errorf("store: scan running agent model for thread %s: %w", threadID, err)
+			return nil, errors.Join(fmt.Errorf("store: scan running agent model for thread %s: %w", threadID, err), rows.Close())
 		}
 		models = append(models, model)
 	}
-	if err := rows.Err(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, fmt.Errorf("store: iterate running agent models for thread %s: %w", threadID, err)
 	}
 	return models, nil
