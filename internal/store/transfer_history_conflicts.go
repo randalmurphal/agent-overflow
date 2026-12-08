@@ -63,7 +63,7 @@ func (s *Store) CheckTransferHistoryConflicts(ctx context.Context, candidate *St
 	}
 	// Returning moves may reuse immutable uploads left with their retired
 	// cache. Matching the owner alone must not replace a different upload record.
-	attachments, err := candidate.ListAttachments(threadID)
+	attachments, err := candidate.listAttachmentsContext(ctx, threadID)
 	if err != nil {
 		return err
 	}

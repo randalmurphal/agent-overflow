@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -143,12 +144,23 @@ func (s *Store) GetAttachment(id string) (Attachment, bool, error) {
 	return a, true, nil
 }
 
+// listAttachmentsSQL selects every attachment a thread owns in creation order.
+const listAttachmentsSQL = `SELECT ` + attachmentColumns + ` FROM attachments WHERE id IN (SELECT attachment_id FROM attachment_owners WHERE thread_id = ?) ORDER BY created_at ASC, id ASC`
+
 // ListAttachments returns every attachment for a thread in creation order.
 func (s *Store) ListAttachments(threadID string) ([]Attachment, error) {
-	rows, err := s.reader().Query(
-		`SELECT `+attachmentColumns+` FROM attachments WHERE id IN (SELECT attachment_id FROM attachment_owners WHERE thread_id = ?) ORDER BY created_at ASC, id ASC`,
-		threadID,
-	)
+	rows, err := s.reader().Query(listAttachmentsSQL, threadID)
+	return scanThreadAttachments(threadID, rows, err)
+}
+
+// listAttachmentsContext is ListAttachments for a caller whose context
+// bounds the wait for a read connection.
+func (s *Store) listAttachmentsContext(ctx context.Context, threadID string) ([]Attachment, error) {
+	rows, err := s.reader().QueryContext(ctx, listAttachmentsSQL, threadID)
+	return scanThreadAttachments(threadID, rows, err)
+}
+
+func scanThreadAttachments(threadID string, rows *sql.Rows, err error) ([]Attachment, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list attachments for %s: %w", threadID, err)
 	}
