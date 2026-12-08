@@ -297,9 +297,9 @@ func GuideProfileNames(roster Roster, offered []string, spawnerProvider string) 
 }
 
 // ApplicableNotes are the notes an agent is shown beside listed: a note for
-// both providers only when the listed profiles run on both, one for a
-// single provider only when they run on one and on at least two different
-// models, and the rest whenever any profile is listed.
+// both providers only when the listed profiles run on both Claude and Codex,
+// one for a single provider only when they do not and are on at least two
+// different models, and the rest whenever any profile is listed.
 func ApplicableNotes(notes []AgentNote, listed []ProfileOption) []string {
 	if len(listed) == 0 {
 		return nil
@@ -309,15 +309,16 @@ func ApplicableNotes(notes []AgentNote, listed []ProfileOption) []string {
 		providers[option.Provider] = true
 		models[option.Provider+"/"+option.Model] = true
 	}
+	both := providers[string(provider.Claude)] && providers[string(provider.Codex)]
 	out := make([]string, 0, len(notes))
 	for _, note := range notes {
 		switch note.When {
 		case NoteBothProviders:
-			if len(providers) < 2 {
+			if !both {
 				continue
 			}
 		case NoteOneProvider:
-			if len(providers) != 1 || len(models) < 2 {
+			if both || len(models) < 2 {
 				continue
 			}
 		}

@@ -7,8 +7,9 @@ import (
 
 // Each provider's versions order as numbers for every slug shape its
 // catalogs carry: 5 < 5.5 < 5.10 and 4.8 < 5 for Claude; a dotted minor,
-// a bare major and a suffix for Codex. The newest of the family wins
-// whatever order the provider lists them in.
+// a bare major and a suffix for Codex; a name after the version for
+// Antigravity's Gemini models and Claude's spelling for the ones it serves.
+// The newest of the family wins whatever order the provider lists them in.
 func TestResolveModelPicksTheNewestVersionOfAFamily(t *testing.T) {
 	cases := []struct {
 		provider, family string
@@ -28,6 +29,10 @@ func TestResolveModelPicksTheNewestVersionOfAFamily(t *testing.T) {
 		{"codex", "gpt-codex", []string{"gpt-5-codex", "gpt-5.3-codex", "gpt-5.3-codex-spark"}, "gpt-5.3-codex"},
 		{"codex", "gpt-codex-spark", []string{"gpt-5.3-codex", "gpt-5.3-codex-spark"}, "gpt-5.3-codex-spark"},
 		{"codex", "gpt-cyber", []string{"gpt-5.5-cyber-preview", "gpt-5.6-cyber"}, "gpt-5.6-cyber"},
+		{"agy", "gemini-neon", []string{"gemini-4-neon", "gemini-3.8-neon", "gemini-5-carbon"}, "gemini-4-neon"},
+		{"agy", "gemini-neon", []string{"gemini-4-neon", "gemini-4.10-neon", "gemini-4.5-neon"}, "gemini-4.10-neon"},
+		{"agy", "gemini-flash", []string{"gemini-3-flash", "gemini-3.8-flash", "gemini-2.5-flash"}, "gemini-3.8-flash"},
+		{"agy", "claude-sonnet", []string{"claude-sonnet-4-6", "claude-opus-5-5"}, "claude-sonnet-4-6"},
 	}
 	for _, tc := range cases {
 		ref := ParseModelRef(tc.provider, tc.family)
@@ -66,6 +71,14 @@ func TestParseModelRefReadsAFamilyOnlyWithoutAVersion(t *testing.T) {
 		{"codex", "gpt-4o", false},
 		{"codex", "o3", false},
 		{"codex", "claude-opus", false},
+		{"agy", "gemini-neon", true},
+		{"agy", "gemini-pro-orchestrator", true},
+		{"agy", "claude-sonnet", true},
+		{"agy", "gemini-4-neon", false},
+		{"agy", "gemini-3.8-flash", false},
+		{"agy", "claude-sonnet-4-6", false},
+		{"agy", "gemini", false},
+		{"agy", "gpt-oss-120b-medium", false},
 		{"gemini", "gemini-pro", false},
 		{"", "claude-opus", false},
 	}
@@ -121,8 +134,9 @@ func TestResolveModelPrecedence(t *testing.T) {
 	}
 }
 
-// The slugs a grammar cannot read are reported, in order; every model the
-// shipped catalogs carry is readable.
+// The slugs a grammar cannot read are reported, in order, except another
+// vendor's model on Antigravity; every model the shipped catalogs carry is
+// readable.
 func TestUnreadableModels(t *testing.T) {
 	got := UnreadableModels("claude", []string{"claude-opus-5-5", "claude-opus-6-preview", "claude-haiku-4-5", "claude-opus-7-20270101"})
 	if !slices.Equal(got, []string{"claude-opus-6-preview", "claude-opus-7-20270101"}) {
@@ -134,7 +148,11 @@ func TestUnreadableModels(t *testing.T) {
 	if got := UnreadableModels("gemini", []string{"anything"}); got != nil {
 		t.Errorf("a provider with no grammar reports %v", got)
 	}
-	for _, name := range []string{string(Claude), string(ClaudeTUI), string(Codex)} {
+	agy := []string{"gemini-4-neon", "gemini-3.1-pro-high", "gemini-pro-orchestrator", "claude-sonnet-4-6", "gpt-oss-120b-medium", "gemini-4-neon-2026", "claude-opus-6-20270101"}
+	if got := UnreadableModels("agy", agy); !slices.Equal(got, []string{"gemini-4-neon-2026", "claude-opus-6-20270101"}) {
+		t.Errorf("agy unreadable = %v", got)
+	}
+	for _, name := range []string{string(Claude), string(ClaudeTUI), string(Codex), string(Agy)} {
 		var slugs []string
 		for _, model := range ModelsForProvider(name) {
 			slugs = append(slugs, model.Slug)

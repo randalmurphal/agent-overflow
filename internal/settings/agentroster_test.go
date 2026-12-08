@@ -27,7 +27,7 @@ func TestTheSeededRosterIsValidAndReadByDefault(t *testing.T) {
 	for _, profile := range defaultAgentProfiles {
 		names[profile.Name] = true
 	}
-	for _, name := range []string{"Astra", "Sol", "Terra", "Luna", "Fable", "Opus", "Sonnet", "Haiku"} {
+	for _, name := range []string{"Astra", "Sol", "Terra", "Luna", "Fable", "Opus", "Sonnet", "Haiku", "Neon"} {
 		if !names[name] {
 			t.Errorf("no seeded profile for %s", name)
 		}
@@ -47,6 +47,7 @@ func TestTheSeedsShowEachProvidersLadderAndCompareFamiliesOnlyWhenBothRun(t *tes
 	want := []string{
 		"codex/Luna", "codex/Terra", "codex/Sol", "codex/Astra",
 		"claude/Haiku", "claude/Sonnet", "claude/Opus", "claude/Fable",
+		"agy/Neon",
 	}
 	if strings.Join(order, " ") != strings.Join(want, " ") {
 		t.Fatalf("seeded order = %v, want each provider's ladder lowest first: %v", order, want)
