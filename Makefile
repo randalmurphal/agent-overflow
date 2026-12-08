@@ -894,7 +894,8 @@ endif
 # e2e runs the Playwright harness suite (e2e/) against a fresh
 # harness-build. Browser downloads are versioned and cached by Playwright.
 # E2E_ARGS passes through to `playwright test`. CI builds once and runs
-# bin/ao-harness-e2e --shard=N/8 in each shard.
+# each shard's spec files, which scripts/ci-suites.mjs plans, through
+# AO_E2E_SHARD_FILE.
 E2E_ARGS ?=
 e2e e2e-mobile-browser: harness-build
 	cd e2e && pnpm install --frozen-lockfile

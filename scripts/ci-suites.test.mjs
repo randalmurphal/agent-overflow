@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { E2E_SHARDS, e2eGrepInvert, e2eShards, grepInvert, harnessTestPackages, jobs, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
+import { E2E_SHARDS, e2eShards, harnessTestPackages, jobs, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 import { PROJECT_INPUTS, READERS, TRIGGERS } from '../frontend/scripts/vitest-changed.check.mjs';
 
 const harness = harnessTestPackages('# packages\nE2E_TEST_PACKAGES := ./internal/frontendclient ./internal/store\n');
@@ -108,24 +108,6 @@ test('each path outside frontend/ and the other specs runs the upgrade-corpus sp
       assert.ok(!skipped(['frontend/src/lib/x.ts', path]).includes(spec), `${spec}: ${path}`);
     }
   }
-});
-
-test('the skip pattern matches the skipped files in the title Playwright greps, and only on a pull request', () => {
-  const pattern = new RegExp(grepInvert([stalled, coverage]), 'gi');
-  const matches = title => { pattern.lastIndex = 0; return pattern.test(title); };
-  assert.ok(matches(' desktop stalled-page-capture.spec.ts a failed test attaches the stack'));
-  assert.ok(matches(' mobile-webkit stalled-page-capture.spec.ts a failed test'));
-  assert.ok(matches(' desktop upgrade-corpus-coverage.spec.ts the corpus and the top-up'));
-  for (const title of [' desktop upgrade-corpus-recovery.spec.ts t', ' compact compact-stalled-page-capture.spec.ts t',
-    ' desktop stalled-page-capturexspec.ts t', ' desktop pane-find.spec.ts mentions stalled-page-capture.spec.tsx']) {
-    assert.ok(!matches(title), title);
-  }
-  assert.equal(grepInvert([]), '');
-  const frontendOnly = ['frontend/src/lib/x.ts'];
-  assert.equal(e2eGrepInvert('pull_request', frontendOnly, harness), grepInvert([stalled, recovery, coverage, shardPlan]));
-  assert.equal(e2eGrepInvert('pull_request', ['Makefile'], harness), '');
-  assert.equal(e2eGrepInvert('push', undefined, harness), '');
-  assert.equal(e2eGrepInvert('workflow_dispatch', undefined, harness), '');
 });
 
 const timings = JSON.parse(readFileSync(new URL('../e2e/shard-timings.json', import.meta.url), 'utf8'));
@@ -363,11 +345,13 @@ function workflowJobs(file) {
     const needs = /\n    needs: (\[[^\]]*\]|[a-z0-9-]+)\n/.exec(block)?.[1] ?? '';
     const section = name => new RegExp(`\\n    ${name}:\\n((?:      .*\\n|\\s*\\n)*)`).exec(block + '\n')?.[1] ?? '';
     found[id] = {
+      name: /\n    name: (.*)\n/.exec(block)?.[1] ?? '',
       needs: needs.replace(/[[\]\s]/g, '').split(',').filter(Boolean),
       if: /\n    if: (.*)\n/.exec(block)?.[1] ?? '',
       env: section('env'),
       permissions: section('permissions'),
       outputs: section('outputs'),
+      strategy: section('strategy'),
       steps: section('steps').split(/\n(?=      - )/).filter(step => step.trim()),
     };
   }
@@ -389,15 +373,22 @@ test('every job ci.yml runs follows its own key of the plan, and the result job 
   assert.ok(found['ci-result'].steps.some(step => /run: node scripts\/ci-suites\.mjs verdict\n/.test(step + '\n')), 'ci-result runs the verdict');
 });
 
-test('every Playwright shard skips the specs the plan names, and only those', () => {
+test('every Playwright shard runs the spec files the plan gives it, and only those', () => {
   const found = ciJobs();
-  assert.match(found.toolchain.outputs, /^      e2e-grep-invert: \$\{\{ steps\.plan\.outputs\.e2e-grep-invert \}\}$/m);
-  const runs = found.e2e.steps.filter(step => /run: bin\/ao-harness-e2e --shard=/.test(step));
+  assert.match(found.toolchain.outputs, /^      e2e-shards: \$\{\{ steps\.plan\.outputs\.e2e-shards \}\}$/m);
+  assert.equal(found.e2e.name, `Playwright harness suite (shard \${{ matrix.shard }} of ${E2E_SHARDS})`);
+  const matrix = /^        shard: \[(.*)\]$/m.exec(found.e2e.strategy);
+  assert.deepEqual(matrix?.[1].split(',').map(Number), Array.from({ length: E2E_SHARDS }, (_, i) => i + 1));
+  const runs = found.e2e.steps.filter(launches);
   assert.equal(runs.length, 1);
-  assert.match(runs[0], /run: bin\/ao-harness-e2e --shard=\$\{\{ matrix\.shard \}\}\/8 \$\{E2E_GREP_INVERT:\+"--grep-invert=\$E2E_GREP_INVERT"\}\n/);
-  assert.match(runs[0], /^          E2E_GREP_INVERT: \$\{\{ needs\.toolchain\.outputs\.e2e-grep-invert \}\}$/m);
+  // The plan reaches the step through its environment, never the script's
+  // text, and the launcher runs only the files of the shard file.
+  assert.match(runs[0], /\n        run: \|\n          node scripts\/ci-suites\.mjs shard \$\{\{ matrix\.shard \}\} > "\$RUNNER_TEMP\/e2e-shard\.txt"\n          AO_E2E_SHARD_FILE="\$RUNNER_TEMP\/e2e-shard\.txt" bin\/ao-harness-e2e\n/);
+  assert.match(runs[0], /^          SHARDS: \$\{\{ needs\.toolchain\.outputs\.e2e-shards \}\}$/m);
   for (const [id, job] of Object.entries(found)) {
-    if (id !== 'e2e' && id !== 'toolchain') assert.doesNotMatch(job.steps.join('\n') + job.env, /grep-invert/, id);
+    const text = job.steps.join('\n') + job.env;
+    assert.doesNotMatch(text, /--shard|grep-invert/, id);
+    if (id !== 'e2e' && id !== 'toolchain') assert.doesNotMatch(text, /e2e-shards|AO_E2E_SHARD_FILE/, id);
   }
 });
 
@@ -433,7 +424,7 @@ test('make e2e-browsers installs and runs nothing; the run targets run their own
   assert.equal(full.length, 1);
   assert.doesNotMatch(full[0], /\.spec\.ts/);
   // A local run has no change to select from: it runs every spec.
-  assert.doesNotMatch(full[0], /grep-invert/);
+  assert.doesNotMatch(full[0], /--shard|AO_E2E_SHARD_FILE/);
 });
 
 test('only the jobs that run the typechecked artifact skip the typecheck, and the build checks before it packs', () => {

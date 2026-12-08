@@ -35,9 +35,9 @@ concurrency:
 # group sweeps would otherwise wait on.
 #
 # The toolchain job publishes the run's plan (scripts/ci-suites.mjs): every
-# other job, each true or false, and the Playwright tooling specs the change
-# cannot reach, which every shard skips. The vitest job's tooling-check
-# steps read vitest-checks. Each job's `if` reads its own
+# other job, each true or false, and the spec files each Playwright shard
+# runs, less the tooling specs the change cannot reach. The vitest job's
+# tooling-check steps read vitest-checks. Each job's `if` reads its own
 # key, and the CI result job fails unless every job the plan selected
 # succeeded and every one it excluded was skipped
 # (scripts/ci-suites.test.mjs holds this file to that shape). Only cache-cleanup, which runs on a push alone,
@@ -53,7 +53,7 @@ jobs:
     outputs:
       image: ${{ steps.image.outputs.image }}
       plan: ${{ steps.plan.outputs.plan }}
-      e2e-grep-invert: ${{ steps.plan.outputs.e2e-grep-invert }}
+      e2e-shards: ${{ steps.plan.outputs.e2e-shards }}
       vitest-checks: ${{ steps.plan.outputs.vitest-checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +80,7 @@ jobs:
             node scripts/ci-suites.mjs plan "$GITHUB_EVENT_NAME" > "$RUNNER_TEMP/plan"
           fi
           cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
-          { echo '```'; cat "$RUNNER_TEMP/plan"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; grep -v '^e2e-shards=' "$RUNNER_TEMP/plan"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # The Linux Go checks share one job: each needs the same toolchain and
   # frontend bundle, which cost more than the checks themselves.
@@ -443,12 +443,17 @@ jobs:
       - name: Unpack the harness build
         run: tar --zstd -xf "$RUNNER_TEMP/harness-bin.tar.zst"
       - run: make e2e-browsers
-      # The plan's pattern skips the tooling specs the change cannot reach
-      # (scripts/ci-suites.mjs); empty, every spec runs.
-      - run: bin/ao-harness-e2e --shard=${{ matrix.shard }}/8 ${E2E_GREP_INVERT:+"--grep-invert=$E2E_GREP_INVERT"}
+      # The plan gives each shard whole spec files, balanced by their
+      # recorded time, less the tooling specs the change cannot reach
+      # (scripts/ci-suites.mjs); the shard file narrows the run to them
+      # (e2e/src/shard-filter.ts).
+      - name: Run the shard's spec files
+        run: |
+          node scripts/ci-suites.mjs shard ${{ matrix.shard }} > "$RUNNER_TEMP/e2e-shard.txt"
+          AO_E2E_SHARD_FILE="$RUNNER_TEMP/e2e-shard.txt" bin/ao-harness-e2e
         env:
           AO_E2E_WORKERS: "3"
-          E2E_GREP_INVERT: ${{ needs.toolchain.outputs.e2e-grep-invert }}
+          SHARDS: ${{ needs.toolchain.outputs.e2e-shards }}
       - name: Upload failure traces and the report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

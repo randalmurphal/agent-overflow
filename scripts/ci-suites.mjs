@@ -6,12 +6,10 @@
 //   node scripts/ci-suites.mjs plan EVENT [PATHS_FILE]
 //       (the toolchain job) prints plan=JSON for GITHUB_OUTPUT: every job
 //       of ci.yml but toolchain and ci-result, each true or false;
-//       e2e-grep-invert=, the Playwright --grep-invert pattern of the
-//       tooling specs the change cannot reach, empty to run every spec; and
 //       vitest-checks=JSON: each check of the Vitest tooling (vitestChecks
 //       below), true or false, which a step of the vitest job reads; and
-//       e2e-shards=JSON: the spec files each runner of the e2e job runs
-//       (e2eShards below). A pull request needs PATHS_FILE; a push or a
+//       e2e-shards=JSON: the spec files each runner of the e2e job runs,
+//       less the tooling specs the change cannot reach (e2eShards below). A pull request needs PATHS_FILE; a push or a
 //       manual run runs every suite, every spec and every check.
 //   node scripts/ci-suites.mjs shard N   (each runner of the e2e job, with
 //       the plan's e2e-shards in SHARDS) prints the spec files of shard N,
@@ -122,7 +120,7 @@ export function suites(paths, harnessPackages) {
 // toolingSpecs names each Playwright spec that tests the suite's own
 // tooling rather than the app, with the classes of path that cannot change
 // its result. A pull request whose every path is in those classes, or is
-// another gate spec, skips the spec in every shard; any other path, a new
+// another gate spec, leaves the spec out of every shard; any other path, a new
 // kind of file included, runs it. Another gate spec cannot reach it:
 // Playwright refuses a test file that imports another test file of the
 // run. A manual spec is no test file of the gate run, so it is not exempt.
@@ -150,19 +148,6 @@ export function skippedSpecs(paths, harnessPackages) {
   return Object.entries(toolingSpecs)
     .filter(([spec, classes]) => paths.every(path => path !== spec && (gateSpec(path) || classes.includes(classify(path, harnessPackages)))))
     .map(([spec]) => spec);
-}
-
-// grepInvert matches the tests of these spec files by the file part of
-// the title Playwright greps (project, file, describes, title, tags, joined
-// by spaces), or is empty.
-export function grepInvert(specs) {
-  if (specs.length === 0) return '';
-  const files = specs.map(spec => spec.slice('e2e/tests/'.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return `(^| )(${files.join('|')})( |$)`;
-}
-
-export function e2eGrepInvert(event, paths, harnessPackages) {
-  return event === 'pull_request' ? grepInvert(skippedSpecs(paths, harnessPackages)) : '';
 }
 
 // E2E_SHARDS is the number of runners the e2e job of ci.yml splits the
@@ -391,7 +376,6 @@ function main([command, ...args]) {
     const paths = pathsFile === undefined ? undefined : readFileSync(pathsFile, 'utf8').split('\n').filter(Boolean);
     const harness = harnessTestPackages();
     console.log(`plan=${JSON.stringify(plan(event, paths, harness))}`);
-    console.log(`e2e-grep-invert=${e2eGrepInvert(event, paths, harness)}`);
     console.log(`vitest-checks=${JSON.stringify(vitestCheckRuns(event, paths, harness))}`);
     console.log(`e2e-shards=${JSON.stringify(e2eShards(event, paths, harness))}`);
     return;
