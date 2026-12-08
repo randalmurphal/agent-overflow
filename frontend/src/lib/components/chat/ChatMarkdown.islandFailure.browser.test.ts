@@ -61,8 +61,10 @@ describe('an island its renderer rejects', () => {
     const source = `${inline}\n\n${display}\n\n\`\`\`mermaid\n${BAD_DIAGRAM}\n\`\`\`\n\nlast line`;
     const root = await mounted(source, forge);
 
-    // Inline: the formulas read where they stand.
-    await waitFor(() => expect(root.querySelectorAll('.math-inline [data-render-failed]')).toHaveLength(2));
+    // Inline: the formulas read where they stand. KaTeX and its stylesheet
+    // load on the first formula, which under a loaded run outlasts
+    // waitFor's one-second default, so the math waits share the diagram's.
+    await waitFor(() => expect(root.querySelectorAll('.math-inline [data-render-failed]')).toHaveLength(2), { timeout: 10_000 });
     expect(root.querySelector('p')!.innerText).toBe('Invalid: \\frac{1}{ and \\undefinedmacro');
 
     // Display math: the source once, the host settled on it.
@@ -70,7 +72,7 @@ describe('an island its renderer rejects', () => {
     await waitFor(() => {
       expect(display_.querySelector('[data-render-failed]')).not.toBeNull();
       expect(display_.classList.contains('math-rendered')).toBe(true);
-    });
+    }, { timeout: 10_000 });
     expect(display_.innerText.trim()).toBe('\\frac{1}{');
     expect(display_.querySelectorAll('pre')).toHaveLength(1);
 

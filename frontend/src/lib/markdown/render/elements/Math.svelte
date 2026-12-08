@@ -17,6 +17,17 @@
 		weightOf: (key, value) => key.length + value.length
 	});
 	let loadedKatex: KatexModule | null = null;
+	// KaTeX and its stylesheet load together on the first math block, so the
+	// stylesheet stays out of the eager CSS and no KaTeX markup paints
+	// unstyled. One promise for every mount.
+	let katexLoad: Promise<KatexModule> | null = null;
+	function loadKatex(): Promise<KatexModule> {
+		katexLoad ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([mod]) => {
+			loadedKatex ??= mod.default;
+			return loadedKatex;
+		});
+		return katexLoad;
+	}
 
 	registerIdleCacheTrimmer(() =>
 		_katexHtmlCache.trimTo({ maxEntries: _KATEX_IDLE_KEEP, maxWeight: 512 * 1024 })
@@ -29,7 +40,6 @@
 	import SourceText, { RENDER_FAILED_ATTR } from './SourceText.svelte';
 	import type { MathToken } from '../../parser/index';
 	import type { KatexOptions } from 'katex';
-	import 'katex/dist/katex.min.css';
 
 	const {
 		token,
@@ -45,10 +55,9 @@
 	onMount(() => {
 		if (katexInstance) return;
 		const resolveAsync = streamdown.registerAsyncResource?.();
-		import('katex')
-			.then((mod) => {
-				loadedKatex ??= mod.default;
-				katexInstance = loadedKatex;
+		loadKatex()
+			.then((katex) => {
+				katexInstance = katex;
 			})
 			.finally(() => resolveAsync?.());
 	});
