@@ -321,6 +321,7 @@ describe('forgeFactKeys', () => {
   });
 
   it('scans in time linear in the body', () => {
+    // The fastest of seven: a loaded worker only ever adds time to a run.
     const unit = `Fixes #12 by @octo in ${SHA}, ~bug and %v1, see owner/repo#3 and _a_b/c#4 here. `;
     const time = (repeat: number) => {
       const body = unit.repeat(repeat);
@@ -330,7 +331,7 @@ describe('forgeFactKeys', () => {
         forgeFactKeys(body, GITLAB);
         samples.push(performance.now() - start);
       }
-      return samples.sort((a, b) => a - b)[3];
+      return Math.min(...samples);
     };
     time(500);
     // Sixteen times the text: linear is about 16x, quadratic about 256x.
@@ -338,8 +339,8 @@ describe('forgeFactKeys', () => {
   });
 
   it('scans a long run of underscores before a sigil in linear time', () => {
-    // The median of five, so one descheduled run under a loaded worker
-    // does not read as superlinear.
+    // The fastest of five: a loaded worker only ever adds time to a run, so
+    // descheduled runs do not read as superlinear.
     const time = (length: number) => {
       const body = `${'_'.repeat(length)}x#1 `.repeat(4);
       const samples: number[] = [];
@@ -348,7 +349,7 @@ describe('forgeFactKeys', () => {
         forgeFactKeys(body, GITHUB);
         samples.push(performance.now() - start);
       }
-      return samples.sort((a, b) => a - b)[2];
+      return Math.min(...samples);
     };
     time(20_000);
     expect(time(320_000) / Math.max(time(20_000), 0.05)).toBeLessThan(48);
