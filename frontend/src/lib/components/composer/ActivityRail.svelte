@@ -28,7 +28,7 @@
   // the two holds the row at all times and the composer's measured height
   // never changes across rail transitions. The background controller and
   // the shared clock are owned by Composer for the same reason (its
-  // predicate reads `bg.count`) and arrive here as props.
+  // predicate reads the tray totals) and arrive here as props.
   //
   // The row is single-line by contract: Composer.svelte reserves exactly
   // one row of height (`composer-activity-reserve`) while the rail is
@@ -58,6 +58,7 @@
   import type { UsageStats } from '../../stores/usageQuery.svelte';
   import { activityRailChipClasses, activityRailRowClasses } from './activityRailClasses';
   import type { BackgroundController } from './activityRailBackground.svelte';
+  import type { ActivityRailTraySummary } from './activityRailHost.svelte';
   import type { WakeController } from './activityRailWakes.svelte';
   import type { AgentController } from './activityRailAgents.svelte';
   import ActivityRailAgentsBody from './ActivityRailAgentsBody.svelte';
@@ -78,9 +79,11 @@
     /** Composer-owned background-tasks controller (mounted there). */
     bg: BackgroundController;
     /** Composer-owned loops, watches and reminders of the thread. */
-    wakes?: WakeController;
+    wakes: WakeController;
+    /** Composer-owned Background tray totals over `bg` and `wakes`. */
+    tray: ActivityRailTraySummary;
     /** Composer-owned Agents rows of the thread. */
-    agents?: AgentController;
+    agents: AgentController;
     /** Composer-owned shared 1Hz clock for elapsed labels + retention. */
     clock: SharedNowClock;
     /** Composer-owned lifetime usage for the compact usage chip. */
@@ -98,6 +101,7 @@
     pane,
     bg,
     wakes,
+    tray,
     agents,
     clock,
     usage,
@@ -131,7 +135,7 @@
   let todosOpen = $derived(pane.activityRailTodosOpen);
   let backgroundOpen = $derived(pane.activityRailBackgroundOpen);
   let agentsOpen = $derived(pane.activityRailAgentsOpen);
-  let agentsShown = $derived((agents?.shown ?? 0) > 0);
+  let agentsShown = $derived(agents.shown > 0);
 
   // The whole badge as one string, not a count beside a `liveTodo.steps`
   // read: as two template expressions the merged text run carried both
@@ -165,11 +169,6 @@
   // working hairline/LEDs/timer are suppressed and only the "Input requested"
   // chip shows. `showWorking` gates every working-segment render below.
   let showWorking = $derived(isWorking && inputRequest === null);
-
-  // The tray lists background work and the thread's schedule together.
-  let backgroundCount = $derived(bg.count + (wakes?.count ?? 0));
-  let backgroundRunning = $derived(bg.runningCount + (wakes?.runningCount ?? 0));
-  let backgroundRunningRows = $derived(bg.runningCount + (wakes?.runningRowCount ?? 0));
 
   let rowEl: HTMLDivElement | undefined = $state(undefined);
   let density = $state<ActivityRailDensity>('full');
@@ -273,7 +272,7 @@
       </button>
     {/if}
 
-    {#if backgroundCount > 0}
+    {#if tray.count > 0}
       {#if inputRequest || showWorking || liveTodo}
         <span class="shrink-0 select-none text-fg-hint/60" data-activity-rail-separator aria-hidden="true">·</span>
       {/if}
@@ -281,16 +280,16 @@
         icon={SendToBack}
         name="Background"
         segment="background"
-        count={backgroundCount}
-        running={backgroundRunning > 0}
+        count={tray.count}
+        running={tray.runningCount > 0}
         open={backgroundOpen}
         onToggle={() => pane.toggleActivityRailBackground()}
         controls="activity-rail-background-body"
       />
     {/if}
 
-    {#if agents && agentsShown}
-      {#if inputRequest || showWorking || liveTodo || backgroundCount > 0}
+    {#if agentsShown}
+      {#if inputRequest || showWorking || liveTodo || tray.count > 0}
         <span class="shrink-0 select-none text-fg-hint/60" data-activity-rail-separator aria-hidden="true">·</span>
       {/if}
       <ActivityRailSegmentToggle
@@ -316,19 +315,19 @@
     <ActivityRailTodosBody {liveTodo} {pane} />
   {/if}
 
-  {#if backgroundOpen && backgroundCount > 0}
+  {#if backgroundOpen && tray.count > 0}
     <ActivityRailBackgroundBody
       tasks={bg.tasks}
       provider={bg.provider}
       threadId={bg.threadId}
       {pane}
-      runningCount={backgroundRunningRows}
+      runningCount={tray.runningRowCount}
       {wakes}
       now={clock.now}
     />
   {/if}
 
-  {#if agents && agentsOpen && agentsShown}
+  {#if agentsOpen && agentsShown}
     <ActivityRailAgentsBody {agents} {pane} now={clock.now} />
   {/if}
 </div>

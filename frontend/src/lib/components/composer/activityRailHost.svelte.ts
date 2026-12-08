@@ -9,11 +9,12 @@
 // drives via --composer-height — stays constant across turn
 // start/complete, background-task end, and every other rail transition;
 // the last message never jumps. Both branches flip in the same reactive
-// flush, so there is no 1-frame double-height blip either.
+// flush, so there is no 1-frame double-height blip either. Do not
+// re-derive "is the rail showing" anywhere else.
 //
-// Do not re-derive "is the rail showing" anywhere else: the spacer once
-// used its own predicate without the background term and stacked a
-// phantom second row whenever a background task outlived its turn.
+// The Background tray's totals are summed once here (`tray`): the rail's
+// toggle and body and the visibility predicate all read that sum, so a
+// tray contributor counts in all three or none.
 //
 // Must be called from component init context (the clock uses runes).
 // `mount()` subscribes the controller's event listeners; call it from the
@@ -35,6 +36,19 @@ import {
 import { createWakeController, type WakeController } from './activityRailWakes.svelte';
 import { createAgentController, type AgentController } from './activityRailAgents.svelte';
 
+/** The Background tray's totals over every contributor. */
+export interface ActivityRailTraySummary {
+  /** Rows the toggle counts. */
+  readonly count: number;
+  /** Rows doing work now: the toggle's pulse. */
+  readonly runningCount: number;
+  /** Rows shown as running, standing watches included: the body's
+   *  `N running`. */
+  readonly runningRowCount: number;
+  /** Rows a human must unblock: the toggle's attention tint. */
+  readonly attentionCount: number;
+}
+
 export interface ActivityRailHost {
   readonly bg: BackgroundController;
   /** The thread's loops, watches and reminders, listed in the same tray. */
@@ -42,6 +56,8 @@ export interface ActivityRailHost {
   /** The threads this thread is waiting on and the messages queued for it
    *  by other agents: the Agents segment. */
   readonly agents: AgentController;
+  /** The Background tray's totals over `bg` and `wakes`. */
+  readonly tray: ActivityRailTraySummary;
   readonly clock: SharedNowClock;
   /** The thread's lifetime usage, fetched only under compact, where the
    *  rail carries the usage chip; the chip renders from this same query. */
@@ -89,14 +105,23 @@ export function createActivityRailHost(
     if (!isCompactLayout() || !threadId) return null;
     return new UsageQuery({ threadId });
   });
+  const trayCount = $derived(bg.count + wakes.count);
+  const trayRunningCount = $derived(bg.runningCount + wakes.runningCount);
+  const trayRunningRowCount = $derived(bg.runningCount + wakes.runningRowCount);
+  const tray: ActivityRailTraySummary = {
+    get count() { return trayCount; },
+    get runningCount() { return trayRunningCount; },
+    get runningRowCount() { return trayRunningRowCount; },
+    get attentionCount() { return 0; },
+  };
+
   const hasSpend = $derived((usage.buckets?.[0] ?? null) !== null || usage.error !== null);
 
   const railVisible = $derived(
     hasInputRequest() ||
       isThreadWorking(getPane().threadId) ||
       getPane().liveTodo !== null ||
-      bg.count > 0 ||
-      wakes.count > 0 ||
+      tray.count > 0 ||
       agents.shown > 0 ||
       hasSpend,
   );
@@ -105,6 +130,7 @@ export function createActivityRailHost(
     get bg() { return bg; },
     get wakes() { return wakes; },
     get agents() { return agents; },
+    get tray() { return tray; },
     get clock() { return clock; },
     get usage() { return usage; },
     get railVisible() { return railVisible; },
