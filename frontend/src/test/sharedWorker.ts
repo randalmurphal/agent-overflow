@@ -13,7 +13,7 @@ import { errString } from '../lib/utils/errors';
 //     code evaluates later (the bound below fails the file otherwise), and
 //     one that rejects while the file retires fails the file;
 //   - Vitest's stubs, mocks and fake timers are restored, and the document
-//     body, focus, selection, URL and cookies are reset; the imports that
+//     body (but its mask sprites), focus, selection, URL and cookies are reset; the imports that
 //     teardown starts settle too, until a pass starts none;
 //   - the listeners its code added to `window`, `document` or a media
 //     query list, and the timers it left pending, are released;
@@ -31,6 +31,40 @@ import { errString } from '../lib/utils/errors';
 // listener, timer or import it installs while no file is open is released
 // at once and fails the next file. After the worker's last file there is
 // no next file, and no test left for it to reach.
+
+const isMaskSprite = (node: Node): node is Element => node instanceof Element && node.hasAttribute('data-mask-sprite');
+
+/**
+ * The worker's or page's <body> between files. The hidden mask sprites
+ * (utils/maskSprite.ts and the @lucide/svelte patch) belong to modules that
+ * stay evaluated, and markup an app cache kept names their masks by id, so
+ * emptying the body keeps them, and puts back one a test removed (a test
+ * that empties the body itself) unless its module has made another.
+ */
+export class WorkerBody {
+  private readonly removedSprites = new Set<Element>();
+  private readonly observer = new MutationObserver((records) => this.noteRemoved(records));
+
+  constructor() {
+    this.observer.observe(document.body, { childList: true });
+  }
+
+  /** Empties the body but for the mask sprites. */
+  empty(): void {
+    this.noteRemoved(this.observer.takeRecords());
+    for (const node of Array.from(document.body.childNodes)) if (!isMaskSprite(node)) node.remove();
+    const present = new Set(Array.from(document.body.children, (node) => node.getAttribute('data-mask-sprite')));
+    for (const sprite of this.removedSprites) {
+      if (!sprite.isConnected && !present.has(sprite.getAttribute('data-mask-sprite'))) document.body.append(sprite);
+    }
+    this.removedSprites.clear();
+    this.observer.takeRecords();
+  }
+
+  private noteRemoved(records: MutationRecord[]): void {
+    for (const record of records) for (const node of record.removedNodes) if (isMaskSprite(node)) this.removedSprites.add(node);
+  }
+}
 
 /** What retiring a file needs besides the file; the runner passes the
  * worker's own. */
@@ -109,16 +143,20 @@ export async function retireFile(file: OpenFile, files: WorkerFiles, retirement:
 // This module's path as stack frames name it.
 const THIS_FILE = decodeURIComponent(new URL(import.meta.url).pathname);
 
-type Timer = ReturnType<typeof setTimeout> | ReturnType<typeof setImmediate>;
-type TimerKind = 'timeout' | 'interval' | 'immediate';
+type Timer = ReturnType<typeof setTimeout> | ReturnType<typeof setImmediate> | number;
+type TimerKind = 'timeout' | 'interval' | 'immediate' | 'frame';
 
+/** The host's own timer functions. A browser has no immediates; only the
+ * browser project charges animation frames to a file. */
 type RealTimers = {
   readonly setTimeout: typeof setTimeout;
   readonly clearTimeout: typeof clearTimeout;
   readonly setInterval: typeof setInterval;
   readonly clearInterval: typeof clearInterval;
-  readonly setImmediate: typeof setImmediate;
-  readonly clearImmediate: typeof clearImmediate;
+  readonly setImmediate?: typeof setImmediate;
+  readonly clearImmediate?: typeof clearImmediate;
+  readonly requestAnimationFrame?: typeof requestAnimationFrame;
+  readonly cancelAnimationFrame?: typeof cancelAnimationFrame;
 };
 
 type ListenerEntry = { readonly target: EventTarget; readonly type: string; readonly capture: boolean };
@@ -286,7 +324,8 @@ export class WorkerFiles {
   private clear(handle: Timer, kind: TimerKind): void {
     if (kind === 'timeout') this.real.clearTimeout(handle as ReturnType<typeof setTimeout>);
     else if (kind === 'interval') this.real.clearInterval(handle as ReturnType<typeof setInterval>);
-    else this.real.clearImmediate(handle as ReturnType<typeof setImmediate>);
+    else if (kind === 'immediate') this.real.clearImmediate?.(handle as ReturnType<typeof setImmediate>);
+    else this.real.cancelAnimationFrame?.(handle as number);
   }
 
   /** Records `what`, installed while no file is open, for the next file.
@@ -382,15 +421,38 @@ export class WorkerFiles {
       added(handle, 'interval');
       return handle;
     } as typeof globalThis.setInterval;
-    host.setImmediate = function setImmediate(callback: (...a: unknown[]) => void, ...args: unknown[]) {
-      let owner: OpenFile | null = null;
-      const handle = real.setImmediate(() => {
-        owner?.timers.delete(handle);
-        callback(...args);
-      });
-      owner = added(handle, 'immediate');
-      return handle;
-    } as typeof globalThis.setImmediate;
+    const { setImmediate: realSetImmediate, clearImmediate: realClearImmediate } = real;
+    if (realSetImmediate !== undefined && realClearImmediate !== undefined) {
+      host.setImmediate = function setImmediate(callback: (...a: unknown[]) => void, ...args: unknown[]) {
+        let owner: OpenFile | null = null;
+        const handle = realSetImmediate(() => {
+          owner?.timers.delete(handle);
+          callback(...args);
+        });
+        owner = added(handle, 'immediate');
+        return handle;
+      } as typeof globalThis.setImmediate;
+      host.clearImmediate = function clearImmediate(handle) {
+        deleted(handle);
+        realClearImmediate(handle);
+      } as typeof globalThis.clearImmediate;
+    }
+    const { requestAnimationFrame: realFrame, cancelAnimationFrame: realCancelFrame } = real;
+    if (realFrame !== undefined && realCancelFrame !== undefined) {
+      host.requestAnimationFrame = function requestAnimationFrame(callback: FrameRequestCallback): number {
+        let owner: OpenFile | null = null;
+        const handle = realFrame((time) => {
+          owner?.timers.delete(handle);
+          callback(time);
+        });
+        owner = added(handle, 'frame');
+        return handle;
+      };
+      host.cancelAnimationFrame = function cancelAnimationFrame(handle: number): void {
+        deleted(handle);
+        realCancelFrame(handle);
+      };
+    }
     host.clearTimeout = function clearTimeout(handle) {
       deleted(handle);
       real.clearTimeout(handle);
@@ -399,9 +461,5 @@ export class WorkerFiles {
       deleted(handle);
       real.clearInterval(handle);
     } as typeof globalThis.clearInterval;
-    host.clearImmediate = function clearImmediate(handle) {
-      deleted(handle);
-      real.clearImmediate(handle);
-    } as typeof globalThis.clearImmediate;
   }
 }

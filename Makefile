@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -8,7 +8,7 @@
 help:
 	@printf '%s\n' \
 		'Build:   make build | make check | make verify | make frontend-build | make frontend-build-prod-deps' \
-		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make vitest-test-selection | make vitest-stall-watchdog | make script-tests' \
+		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make vitest-test-selection | make vitest-stall-watchdog | make vitest-browser-files | make script-tests' \
 		'Affected: make affected [BASE=origin/main] | make affected-plan' \
 		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
@@ -959,10 +959,10 @@ test: $(FRONTEND_DEPS)
 vitest-unit vitest-browser: netns-tool $(FRONTEND_DEPS)
 	cd frontend && AO_PERF_CONTRACT=1 "$(NETNS)" pnpm run $(if $(filter vitest-browser,$@),test:browser,test)$(if $(VITEST_BASE),:affected '$(VITEST_BASE)')
 
-# vitest-test-selection and vitest-stall-watchdog run the checks of the
-# Vitest tooling (scripts/ci-suites.mjs vitestChecks) that CI's vitest job
-# runs after the unit and browser projects.
-vitest-test-selection vitest-stall-watchdog: netns-tool $(FRONTEND_DEPS)
+# vitest-test-selection, vitest-stall-watchdog and vitest-browser-files run
+# the checks of the Vitest tooling (scripts/ci-suites.mjs vitestChecks) that
+# CI's vitest job runs after the unit and browser projects.
+vitest-test-selection vitest-stall-watchdog vitest-browser-files: netns-tool $(FRONTEND_DEPS)
 	cd frontend && "$(NETNS)" pnpm run check:$(patsubst vitest-%,%,$@)
 
 # affected runs, as Make goals, the checks the diff from the merge base of

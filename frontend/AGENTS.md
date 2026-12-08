@@ -11,7 +11,7 @@ repository formatter; preserve the surrounding style.
 
 Run the tests a change can affect with `../bin/ao-netns pnpm run test:affected
 <base>` (the unit projects) and `../bin/ao-netns pnpm run test:browser:affected
-<base>` (the browser project), where `<base>` is the branch the change goes
+<base>` (the browser projects), where `<base>` is the branch the change goes
 into, such as `origin/main`. They run `vitest --changed <base>`, or the
 projects whole when the diff removes a file a test reads
 (`scripts/vitest-changed.mjs`).
@@ -164,18 +164,23 @@ watchdog` error naming the silent file, or saying no file was running
 (`src/test/stalledPageWatchdog.ts`); `pnpm run check:stall-watchdog` checks
 the watchdog against blocked and live pages.
 
-Files in the `unit` Vitest project share a worker process, which evaluates
-each app module once, so module state and load-time wiring outlive a file.
-A test must restore every global and prototype method it changes; prefer
-`vi.stubGlobal`. A test that stands in for a module's load-time wiring
-puts the module's back. `src/test/sharedGlobals.ts` fails a file that
-leaves one replaced, and `src/test/sharedWorker.ts` fails one whose dynamic
-import is still in flight 10 s after its last test or rejects after it:
-await what a test starts. A helper module that registers test hooks
-exports a function its test files call. Files that use `vi.mock`,
-`vi.doMock`, `vi.unmock` or `vi.resetModules` run in the `unit-isolated`
-project automatically. A source component compiles in runes mode: one that
-uses no rune declares `<svelte:options runes />`.
+Files in the `unit` Vitest project share a worker process, and files in the
+`browser` project share a page; each evaluates an app module once, so
+module state and load-time wiring outlive a file. Between files the body,
+listeners, timers and Vitest's stubs are reset (`src/test/sharedWorker.ts`,
+`src/test/browserFiles.ts`; `pnpm run check:browser-files` checks the
+page's). A test must restore every global and prototype method it changes;
+prefer `vi.stubGlobal`. A test that stands in for a module's load-time
+wiring puts the module's back. `src/test/sharedGlobals.ts` fails a file
+that leaves one replaced, and `src/test/sharedWorker.ts` fails a unit file
+whose dynamic import is still in flight 10 s after its last test or
+rejects after it: await what a test starts. A helper module that registers
+test hooks exports a function its test files call. Files that use
+`vi.mock`, `vi.doMock`, `vi.unmock` or `vi.resetModules` run in
+`unit-isolated` or `browser-isolated`, a fresh context per file; the list is
+frozen (`src/test/config/isolatedFiles.json`), so a new test replaces a
+module through a seam it owns. A source component compiles in runes mode:
+one that uses no rune declares `<svelte:options runes />`.
 
 Declare module state through `utils/store.svelte.ts#createStore` (cells,
 collections, `onReset`, `lifetime`) bound as `const store = createStore()`

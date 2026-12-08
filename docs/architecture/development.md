@@ -132,7 +132,7 @@ merge base of `BASE` and `HEAD` can affect, untracked files included.
 `make affected-plan` prints the same goals and runs nothing.
 `scripts/affected.mjs` holds the selection: `scripts/ci-suites.mjs` decides
 the frontend and Vitest goals and the Vitest tooling checks
-(`vitest-test-selection`, `vitest-stall-watchdog`), and the Go packages are
+(`vitest-test-selection`, `vitest-stall-watchdog`, `vitest-browser-files`), and the Go packages are
 the owners of the changed paths, their importers, the packages whose tests
 import those, the packages whose tests name a changed file's path in a
 string literal, and `internal/treecheck` for any Go change. A `go.mod` or

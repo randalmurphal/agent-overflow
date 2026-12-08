@@ -9,6 +9,7 @@ import { threadPaneTracker } from './src/test/config/threadPaneTracker.ts';
 import { testResetsPlugin } from './src/test/config/testResetsPlugin.ts';
 import { rawImportsPlugin } from './src/test/config/rawImportsPlugin.ts';
 import { importTrackerPlugin } from './src/test/config/importTrackerPlugin.ts';
+import { expectFrozenIsolatedFiles, usesModuleGraphApi } from './src/test/config/moduleGraphApi.ts';
 import { StalledPageWatchdog } from './src/test/stalledPageWatchdog.ts';
 import { PAGE_VERSION_GLOBAL } from './scripts/bundleId.ts';
 
@@ -58,12 +59,18 @@ const unitExclude = [...configDefaults.exclude, 'src/**/*.browser.{test,spec}.{t
 // Vitest keeps a mocked module's exports by module id for the life of the
 // worker, so a later file mocking the same module would get the earlier
 // file's mock. Files that mock, unmock or re-evaluate modules therefore run
-// in `unit-isolated`, which gives each file a fresh context.
-const MODULE_GRAPH_API = /\bvi\.(?:mock|doMock|unmock|doUnmock|resetModules)\(/;
-const moduleMockFiles = globSync(unitInclude, {
+// in `unit-isolated`, which gives each file a fresh context. The `browser`
+// page does the same, and its such files run in `browser-isolated`.
+const browserInclude = ['src/**/*.browser.{test,spec}.{ts,js}'];
+const moduleGraphFiles = (include: string[]) => globSync(include, {
   cwd: import.meta.dirname,
-  exclude: (path) => path.includes('node_modules') || /\.browser\.(test|spec)\.[tj]s$/.test(path),
-}).filter((file) => MODULE_GRAPH_API.test(readFileSync(resolve(import.meta.dirname, file), 'utf8')));
+  exclude: (path) => path.includes('node_modules'),
+}).filter((file) => usesModuleGraphApi(readFileSync(resolve(import.meta.dirname, file), 'utf8')));
+const moduleMockFiles = moduleGraphFiles(unitInclude).filter((file) => !/\.browser\.(test|spec)\.[tj]s$/.test(file));
+const browserModuleMockFiles = moduleGraphFiles(browserInclude);
+const isolatedFiles = JSON.parse(readFileSync(resolve(import.meta.dirname, 'src/test/config/isolatedFiles.json'), 'utf8')) as { unit: string[]; browser: string[] };
+expectFrozenIsolatedFiles('unit', moduleMockFiles, isolatedFiles.unit);
+expectFrozenIsolatedFiles('browser', browserModuleMockFiles, isolatedFiles.browser);
 
 // A test or hook that runs this long is hung. The limit only catches a
 // hang: it sits far above any test's run time on a loaded CI runner, where
@@ -134,17 +141,97 @@ export const unitProject = defineProject({
   },
 });
 
+// The real-Chromium projects. `browser` runs its files in one page
+// (isolate: false), retired between files by setup.browser.ts
+// (src/test/browserFiles.ts); `browser-isolated` gives each file that uses
+// the module-graph API a page of its own. Exported for the lifecycle's own
+// check, which runs fixture files in this setting
+// (src/test/browserFiles/vitest.config.ts).
+export function browserProject(name: string, include: string[], exclude: string[], isolate: boolean) {
+  return defineProject({
+    // Mounting real Svelte components (MessageTimeline + rows) in the
+    // browser project needs the svelte plugin AND the same bindings/runtime
+    // aliases the unit project uses -- otherwise component imports of the
+    // generated Wails bindings resolve to the real transport client and the
+    // mount throws. tailwindcss stays so app.css compiles against the real
+    // cascade. Order: svelte first so .svelte transforms run before tailwind
+    // post-processes the emitted CSS.
+    plugins: [svelte(svelteOptions), tailwindcss(), testResetsPlugin(import.meta.dirname), rawImportsPlugin()],
+    server: repoServer,
+    resolve: happyDomResolve,
+    define: pageVersionDefine,
+    // Scan the browser test files (and their component imports) up front
+    // so Vite's dep optimizer pre-bundles everything they reach. Without
+    // this, deps discovered mid-run (@testing-library/svelte from the
+    // setup file; lucide icons / streamdown / idiomorph from mounting the
+    // real MessageTimeline) trigger a re-optimize + full reload that
+    // fails collection ("failed to find the current suite") on the first
+    // run after a cache wipe.
+    optimizeDeps: {
+      include: [
+        '@testing-library/svelte',
+        '@lucide/svelte/icons/circle',
+        '@lucide/svelte/icons/circle-check',
+        '@lucide/svelte/icons/text-wrap',
+        '@lucide/svelte/icons/arrow-up-down',
+        '@lucide/svelte/icons/folder-git-2',
+        '@lucide/svelte/icons/list-filter',
+        '@lucide/svelte/icons/link',
+        '@lucide/svelte/icons/smile-plus',
+      ],
+      entries: [
+        'src/**/*.browser.{test,spec}.{ts,js}',
+        'src/test/setup.browser.ts',
+      ],
+    },
+    test: {
+      name,
+      include,
+      exclude,
+      isolate,
+      testTimeout: HANG_TIMEOUT_MS,
+      hookTimeout: HANG_TIMEOUT_MS,
+      // Run after the unit projects, not beside them. Playwright drives
+      // Chromium from Vitest's main thread, which also transforms modules
+      // for every unit worker and stays saturated while they run. A pointer
+      // action is a chain of CDP round trips, each queued behind that work,
+      // so on a loaded host it outlives the test's deadline. The isolated
+      // files follow, so the two projects never run pages side by side.
+      sequence: { groupOrder: isolate ? 2 : 1 },
+      // Chromium needs none of setup.ts's happy-dom polyfills: only the
+      // file and test resets (see the file).
+      setupFiles: ['./src/test/setup.browser.ts'],
+      // The page's server binds the IPv4 loopback, not `localhost`:
+      // where that name is ::1 alone the server does not answer on
+      // 127.0.0.1, and tests load an image from the page's other
+      // loopback name (Chromium reaches `localhost` on either address).
+      api: { host: '127.0.0.1' },
+      browser: {
+        enabled: true,
+        provider: playwright(),
+        headless: true,
+        instances: [{ browser: 'chromium' }],
+        // These are geometry assertions on invisible off-screen divs; a
+        // failure screenshot is useless and would litter the tree with
+        // `.vitest/attachments/` byproducts.
+        screenshotFailures: false,
+      },
+    },
+  });
+}
+
 // Projects:
 //  - `unit` and `unit-isolated`: the default happy-dom component/store suite,
 //    split by module mocking as described above. Deliberately does NOT
 //    load tailwindcss -- those tests render against mocked bindings and don't
 //    exercise styles, and tailwind's plugin resolves project-level paths we'd
 //    otherwise have to stub.
-//  - `browser`: real-Chromium layout suite. happy-dom reports zero geometry, so
+//  - `browser` and `browser-isolated`: real-Chromium layout suite, split by
+//    module mocking as the unit projects are. happy-dom reports zero geometry, so
 //    pixel invariants (a row's trailing margin must stay inside its content box;
 //    markdown rows stay flush) can only be verified with a real layout engine.
-//    Loads tailwindcss so the test can import the production app.css and assert
-//    against the real cascade. Files matched by `*.browser.test.ts`.
+//    Loads tailwindcss so the setup can load the production app.css and tests
+//    assert against the real cascade. Files matched by `*.browser.test.ts`.
 //  - `manual`: operator-driven investigation drivers, matched by `*.manual.ts`.
 //    They need a locally generated corpus that cannot be committed, and a
 //    genuine finding WEDGES THE WORKER rather than failing an assertion —
@@ -197,73 +284,8 @@ export default defineConfig({
           exclude: unitExclude,
         },
       },
-      {
-        // Mounting real Svelte components (MessageTimeline + rows) in the
-        // browser project needs the svelte plugin AND the same bindings/runtime
-        // aliases the unit project uses -- otherwise component imports of the
-        // generated Wails bindings resolve to the real transport client and the
-        // mount throws. tailwindcss stays so app.css compiles against the real
-        // cascade. Order: svelte first so .svelte transforms run before tailwind
-        // post-processes the emitted CSS.
-        plugins: [svelte(svelteOptions), tailwindcss(), testResetsPlugin(import.meta.dirname), rawImportsPlugin()],
-        server: repoServer,
-        resolve: happyDomResolve,
-        define: pageVersionDefine,
-        // Scan the browser test files (and their component imports) up front
-        // so Vite's dep optimizer pre-bundles everything they reach. Without
-        // this, deps discovered mid-run (@testing-library/svelte from the
-        // setup file; lucide icons / streamdown / idiomorph from mounting the
-        // real MessageTimeline) trigger a re-optimize + full reload that
-        // fails collection ("failed to find the current suite") on the first
-        // run after a cache wipe.
-        optimizeDeps: {
-          include: [
-            '@testing-library/svelte',
-            '@lucide/svelte/icons/circle',
-            '@lucide/svelte/icons/circle-check',
-            '@lucide/svelte/icons/text-wrap',
-            '@lucide/svelte/icons/arrow-up-down',
-            '@lucide/svelte/icons/folder-git-2',
-            '@lucide/svelte/icons/list-filter',
-            '@lucide/svelte/icons/link',
-            '@lucide/svelte/icons/smile-plus',
-          ],
-          entries: [
-            'src/**/*.browser.{test,spec}.{ts,js}',
-            'src/test/setup.browser.ts',
-          ],
-        },
-        test: {
-          name: 'browser',
-          include: ['src/**/*.browser.{test,spec}.{ts,js}'],
-          testTimeout: HANG_TIMEOUT_MS,
-          hookTimeout: HANG_TIMEOUT_MS,
-          // Run after the unit projects, not beside them. Playwright drives
-          // Chromium from Vitest's main thread, which also transforms modules
-          // for every unit worker and stays saturated while they run. A pointer
-          // action is a chain of CDP round trips, each queued behind that work,
-          // so on a loaded host it outlives the test's deadline.
-          sequence: { groupOrder: 1 },
-          // Chromium needs none of setup.ts's happy-dom polyfills — only the
-          // cross-test resets of module-level stores/caches (see the file).
-          setupFiles: ['./src/test/setup.browser.ts'],
-          // The page's server binds the IPv4 loopback, not `localhost`:
-          // where that name is ::1 alone the server does not answer on
-          // 127.0.0.1, and tests load an image from the page's other
-          // loopback name (Chromium reaches `localhost` on either address).
-          api: { host: '127.0.0.1' },
-          browser: {
-            enabled: true,
-            provider: playwright(),
-            headless: true,
-            instances: [{ browser: 'chromium' }],
-            // These are geometry assertions on invisible off-screen divs; a
-            // failure screenshot is useless and would litter the tree with
-            // `.vitest/attachments/` byproducts.
-            screenshotFailures: false,
-          },
-        },
-      },
+      browserProject('browser', browserInclude, browserModuleMockFiles, false),
+      browserProject('browser-isolated', browserModuleMockFiles, [], true),
       {
         // Same environment as `unit` — the drivers mount real components and
         // reach the same mocked bindings — with a disjoint include glob and a

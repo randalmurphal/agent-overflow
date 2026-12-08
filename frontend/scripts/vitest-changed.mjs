@@ -29,9 +29,9 @@ import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'no
 import { fileURLToPath } from 'node:url';
 
 const FRONTEND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const MODES = {
+export const MODES = {
   unit: ['run', '--project', 'unit', '--project', 'unit-isolated'],
-  browser: ['run', '--project', 'browser'],
+  browser: ['run', '--project', 'browser', '--project', 'browser-isolated'],
 };
 const TEST_FILE = /\.(?:test|spec)\.[tj]s$|\.manual\.ts$/;
 const IMPORT = /(?:\bfrom|\bimport)\s*\(?\s*(['"])([^'"\n]+)\1/g;

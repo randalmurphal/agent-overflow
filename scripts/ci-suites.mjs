@@ -202,6 +202,10 @@ export const vitestChecks = {
   // no class matches.
   'stall-watchdog': path => vitestConfig(path) ||
     /^frontend\/(scripts\/check-stalled-page-watchdog\.mjs$|src\/test\/stalledPage\/)/.test(path),
+  // frontend/scripts/check-browser-files.mjs: the config, the check, its
+  // fixtures and child config, and the browser project's file lifecycle.
+  'browser-files': path => vitestConfig(path) ||
+    /^frontend\/(scripts\/check-browser-files\.mjs$|src\/test\/browserFiles\/|src\/test\/(setup\.browser|browserFiles|browserFonts|sharedWorker|sharedGlobals|resetRegistry)\.ts$)/.test(path),
 };
 
 export function vitestCheckRuns(event, paths, harnessPackages) {

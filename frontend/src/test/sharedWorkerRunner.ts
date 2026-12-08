@@ -33,7 +33,7 @@ import { MODULE_LOAD_KEY, SHARED_WORKER_KEY, TRACK_IMPORT_KEY, WORKER_TIMEOUT_KE
 import { RESET_REGISTRY_KEY } from './config/testResets';
 import type { ResetRegistry } from './resetRegistry';
 import { sharedGlobalChanges, snapshotSharedGlobals, type SharedGlobalsSnapshot } from './sharedGlobals';
-import { WorkerFiles, retireFile, type OpenFile } from './sharedWorker';
+import { WorkerBody, WorkerFiles, retireFile, type OpenFile } from './sharedWorker';
 
 // How long a file's dynamic imports may take to settle after its last
 // hook. A test that awaits what it starts never waits here.
@@ -50,14 +50,15 @@ type ModuleGraph = {
 // happy-dom's control API on the environment's window.
 type HappyDOM = { abort(): Promise<void>; setURL(url: string): void };
 
-// A fresh window has an empty, unfocused body with no selection, no
-// attributes on <html> or <body>, no cookies and the configured URL.
+// A fresh window has an unfocused body, empty but for the mask sprites,
+// with no selection, no attributes on <html> or <body>, no cookies and the
+// configured URL.
 // <head> keeps the styles Svelte injects once per component module.
-async function resetDocument(href: string | null): Promise<void> {
+async function resetDocument(body: WorkerBody, href: string | null): Promise<void> {
   await (window as unknown as { happyDOM: HappyDOM }).happyDOM.abort();
   (document.activeElement as HTMLElement | null)?.blur?.();
   document.getSelection()?.removeAllRanges();
-  document.body.replaceChildren();
+  body.empty();
   for (const element of [document.documentElement, document.body]) {
     for (const name of element.getAttributeNames()) element.removeAttribute(name);
   }
@@ -78,6 +79,7 @@ type Open = { readonly path: string; task: RunnerTestFile | null; readonly file:
 // the worker uses: one set of wrappers, one open file.
 class WorkerLifecycle {
   private readonly files: WorkerFiles;
+  private readonly body = new WorkerBody();
   private current: Open | null = null;
   // The files the worker retired, in order, for a failure's report.
   private readonly ran: string[] = [];
@@ -152,7 +154,7 @@ class WorkerLifecycle {
         vi.clearAllMocks();
         vi.useRealTimers();
       },
-      resetDocument: () => resetDocument(start?.href ?? null),
+      resetDocument: () => resetDocument(this.body, start?.href ?? null),
       globalChanges: () => (start === null ? [] : sharedGlobalChanges(start.globals)),
       importBoundMs: IMPORT_BOUND_MS,
       sleep: (ms, signal) => sleep(ms, undefined, { signal }),

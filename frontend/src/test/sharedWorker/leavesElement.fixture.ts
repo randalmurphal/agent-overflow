@@ -2,7 +2,8 @@
 // starts an import. The document reset removes it while the file retires,
 // so both are this file's.
 import { it } from 'vitest';
-import { listen } from './fixtureState';
+import { maskSpriteRef } from '../../lib/utils/maskSprite';
+import { fixtureState, listen } from './fixtureState';
 
 class Leaver extends HTMLElement {
   disconnectedCallback(): void {
@@ -11,7 +12,12 @@ class Leaver extends HTMLElement {
   }
 }
 
-it('leaves an element that adds a listener and starts an import when it is removed', () => {
+it('leaves an element that adds a listener and starts an import when it is removed, and a mask', () => {
   if (customElements.get('ao-fixture-leaver') === undefined) customElements.define('ao-fixture-leaver', Leaver);
+  fixtureState().mask = /#([\w-]+)/.exec(maskSpriteRef('shared-worker-fixture', 24, 24, 'fill="black"', '<rect width="24" height="24"/>'))![1]!;
+  // A test that empties the body takes the worker's sprite with it, and a
+  // new mask then makes the sprite module build another root.
+  document.body.replaceChildren();
+  maskSpriteRef('shared-worker-fixture-2', 24, 24, 'fill="black"', '<rect width="12" height="12"/>');
   document.body.append(document.createElement('ao-fixture-leaver'));
 });

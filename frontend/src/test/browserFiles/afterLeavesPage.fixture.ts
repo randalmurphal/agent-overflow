@@ -1,0 +1,31 @@
+// Runs after leavesPage.fixture.ts in the same page.
+import { expect, it } from 'vitest';
+import { shippedFontsLoaded } from '../browserFonts';
+import { fixtureState } from './fixtureState';
+
+it('starts on a clean page that kept its modules, fonts, stylesheet and masks', async () => {
+  expect(fixtureState.evaluations, 'the page evaluated the shared module once').toBe(1);
+  expect(shippedFontsLoaded(), 'the fonts loaded once for the page').toBe(fixtureState.fonts);
+  expect(document.fonts.check('400 12px "Geist Sans"')).toBe(true);
+  expect(document.querySelectorAll('style[data-vite-dev-id$="/src/app.css"]')).toHaveLength(1);
+
+  // Markup a cache kept names the page's masks by id.
+  expect(document.getElementById(fixtureState.mask)?.closest('svg[data-mask-sprite]')).toBeTruthy();
+  expect(document.querySelectorAll('svg[data-mask-sprite=""]'), 'one root per sprite module').toHaveLength(1);
+  expect(document.getElementById('ao-left')).toBeNull();
+  expect(document.getElementById('ao-left-style')).toBeNull();
+  expect(document.documentElement.hasAttribute('data-ao-left')).toBe(false);
+  expect(document.documentElement.style.getPropertyValue('--ao-left')).toBe('');
+  expect(document.body.className).toBe('');
+  expect(document.activeElement).toBe(document.body);
+  expect(document.getSelection()?.rangeCount ?? 0).toBe(0);
+  expect(document.cookie).not.toContain('aoLeft');
+  expect({ width: window.innerWidth, height: window.innerHeight }).toEqual(fixtureState.viewport);
+
+  const before = { ...fixtureState };
+  window.dispatchEvent(new Event('ao-fixture'));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect({ windowHits: fixtureState.windowHits, intervalTicks: fixtureState.intervalTicks, frames: fixtureState.frames })
+    .toEqual({ windowHits: before.windowHits, intervalTicks: before.intervalTicks, frames: before.frames });
+});

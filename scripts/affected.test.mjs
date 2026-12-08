@@ -73,13 +73,14 @@ test('the frontend and Vitest steps are ci-suites rule for every class', () => {
     for (const goal of ['vitest-unit', 'vitest-browser']) assert.equal(steps.includes(goal), want.vitest, `${kind} ${path} ${goal}`);
   }
   for (const path of [...Object.values(samples), 'frontend/vitest.config.ts', 'frontend/scripts/vitest-changed.check.mjs',
-    'frontend/scripts/check-stalled-page-watchdog.mjs', 'frontend/src/test/stalledPage/x.ts']) {
+    'frontend/scripts/check-stalled-page-watchdog.mjs', 'frontend/src/test/stalledPage/x.ts', 'frontend/scripts/check-browser-files.mjs']) {
     const want = vitestCheckRuns('pull_request', [path], harness);
     const steps = goals(fixturePlan([path]));
     for (const check of Object.keys(vitestChecks)) assert.equal(steps.includes(`vitest-${check}`), want[check], `${path} ${check}`);
   }
   assert.ok(goals(fixturePlan(['frontend/scripts/check-stalled-page-watchdog.mjs'])).includes('vitest-stall-watchdog'));
   assert.ok(goals(fixturePlan(['frontend/scripts/vitest-changed.check.mjs'])).includes('vitest-test-selection'));
+  assert.ok(goals(fixturePlan(['frontend/scripts/check-browser-files.mjs'])).includes('vitest-browser-files'));
 });
 
 test('script-tests runs for the paths the scripts read', () => {
@@ -309,7 +310,7 @@ test('the Makefile wires affected and affected-plan', () => {
 function checkout(t, goScript) {
   const { temp, repo } = tempRepo(t);
   for (const file of ['Makefile', 'build/go-build-tool.mk', 'build/test-inputs.mk', 'scripts/affected.mjs', 'scripts/ci-suites.mjs',
-    'frontend/scripts/vitest-changed.check.mjs']) {
+    'frontend/scripts/vitest-changed.check.mjs', 'frontend/scripts/vitest-changed.mjs']) {
     mkdirSync(dirname(join(repo, file)), { recursive: true });
     copyFileSync(join(root, file), join(repo, file));
   }
