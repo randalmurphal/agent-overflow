@@ -77,6 +77,7 @@ func abandoned(outcome attachedbackends.AbandonOutcome) sshsetup.Abandoned {
 		return sshsetup.AbandonRemoved
 	case attachedbackends.AbandonReplaced:
 		return sshsetup.AbandonReplaced
+	case attachedbackends.AbandonKept:
 	}
 	return sshsetup.AbandonKept
 }

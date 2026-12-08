@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -526,16 +527,16 @@ func executableProblem(probe Probe) error {
 	case ExecutableReady:
 		return nil
 	case ExecutableMissing:
-		return fmt.Errorf("Agent Overflow is not installed on %s. %s", probe.Target, manualInstall(probe))
+		return fmt.Errorf("Agent Overflow is not installed on %s. %s", probe.Target, manualInstall(probe)) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	case ExecutableLoaderError:
-		return fmt.Errorf("Agent Overflow on %s is installed but cannot start (%s). It may be the desktop build on a computer without its libraries; install the headless build there with: %s", probe.Target, detailOr(probe.Detail, "the system could not load it"), InstallCommand)
+		return fmt.Errorf("Agent Overflow on %s is installed but cannot start (%s). It may be the desktop build on a computer without its libraries; install the headless build there with: %s", probe.Target, detailOr(probe.Detail, "the system could not load it"), InstallCommand) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	case ExecutablePermissionDenied:
 		return fmt.Errorf("%s does not allow running %s. Make it executable (chmod 0755) or name another executable", probe.Target, detailOr(probe.Path, "the Agent Overflow executable"))
 	}
 	if probe.OS == "linux" && !probe.WSL {
 		return errors.New(strings.TrimSuffix(updateInstructions(probe.Target), "."))
 	}
-	return fmt.Errorf("Agent Overflow on %s is older than this computer's and cannot be set up over SSH. Update it on %s, restart it there (agent-overflow service stop, then agent-overflow service start, or reopen the app), then check again", probe.Target, probe.Target)
+	return fmt.Errorf("Agent Overflow on %s is older than this computer's and cannot be set up over SSH. Update it on %s, restart it there (agent-overflow service stop, then agent-overflow service start, or reopen the app), then check again", probe.Target, probe.Target) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 }
 
 func detailOr(detail, fallback string) string {
@@ -556,8 +557,16 @@ func (m *Manager) install(ctx context.Context, target string) error {
 	if err != nil {
 		return fmt.Errorf("stage the download: %w", err)
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
+	defer func() {
+		// The staged copy lives in the temp directory; a failed cleanup
+		// leaves a file there, which the log names.
+		if err := file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			log.Printf("sshsetup: close the staged download %s: %v", file.Name(), err)
+		}
+		if err := os.Remove(file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("sshsetup: remove the staged download %s: %v", file.Name(), err)
+		}
+	}()
 	digest, err := m.deps.Release.Fetch(ctx, version, &limitedWriter{w: file, left: artifactLimit})
 	if err != nil {
 		return fmt.Errorf("download Agent Overflow %s: %w", version, err)
@@ -594,11 +603,11 @@ func (m *Manager) startBackend(ctx context.Context, request Request, binary remo
 		args = []string{"service", "start"}
 	case ServiceNotInstalled:
 		if !request.InstallService {
-			return fmt.Errorf("Agent Overflow is installed on %s but is not running. Choose to install its background service, or start it there with agent-overflow service install", request.Target)
+			return fmt.Errorf("Agent Overflow is installed on %s but is not running. Choose to install its background service, or start it there with agent-overflow service install", request.Target) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		args = []string{"service", "install"}
 	default:
-		return fmt.Errorf("Agent Overflow is installed on %s but is not running, and its service manager did not answer. Start it there with agent-overflow serve, then try again", request.Target)
+		return fmt.Errorf("Agent Overflow is installed on %s but is not running, and its service manager did not answer. Start it there with agent-overflow serve, then try again", request.Target) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	m.step(held, StepService)
 	_, err := m.runStep(ctx, request.Target, cliCommand(binary, args...), strings.Join(args, " ")+" on "+request.Target)
@@ -690,7 +699,8 @@ func (m *Manager) pair(ctx context.Context, request Request, binary remoteBinary
 	paired, auto := false, false
 	var readErr error
 	protocolErr := func() error {
-		defer output.Close()
+		// Closing a pipe's read side cannot fail.
+		defer func() { _ = output.Close() }()
 		scanner := bufio.NewScanner(output)
 		scanner.Buffer(make([]byte, 4096), 16*1024)
 		for scanner.Scan() {
@@ -715,7 +725,7 @@ func (m *Manager) pair(ctx context.Context, request Request, binary remoteBinary
 						return fmt.Errorf("%s is already connected to this computer", request.Target)
 					}
 					if network == "tailnet" && deviceclient.IsUnreachable(err) {
-						return fmt.Errorf("This computer could not reach %s over your tailnet. Turn on Tailscale on this computer (Settings → Network), or pick local network instead", request.Target)
+						return fmt.Errorf("This computer could not reach %s over your tailnet. Turn on Tailscale on this computer (Settings → Network), or pick local network instead", request.Target) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 					}
 					return fmt.Errorf("connect to %s: %w", request.Target, err)
 				}

@@ -324,13 +324,14 @@ func serviceStatus(args []string, env serviceEnv, stdout, stderr io.Writer) int 
 			return operationalError(stderr, err)
 		}
 	} else {
-		fmt.Fprintf(stdout, "Manager:   %s\n", status.Manager)
-		fmt.Fprintf(stdout, "Unit:      %s (%s)\n", status.UnitPath, presentAbsent(status.Installed))
-		fmt.Fprintf(stdout, "Starts up: %s\n", yesNo(status.Enabled))
+		running := yesNo(status.Running)
 		if status.Detail != "" {
-			fmt.Fprintf(stdout, "Running:   %s (%s)\n", yesNo(status.Running), status.Detail)
-		} else {
-			fmt.Fprintf(stdout, "Running:   %s\n", yesNo(status.Running))
+			running += " (" + status.Detail + ")"
+		}
+		text := fmt.Sprintf("Manager:   %s\nUnit:      %s (%s)\nStarts up: %s\nRunning:   %s\n",
+			status.Manager, status.UnitPath, presentAbsent(status.Installed), yesNo(status.Enabled), running)
+		if err := writeOutput(stdout, text); err != nil {
+			return operationalError(stderr, err)
 		}
 	}
 	if !status.Running {

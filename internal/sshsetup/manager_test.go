@@ -107,7 +107,7 @@ func (r *remote) Run(ctx context.Context, target, command string, in io.Reader, 
 	}
 	r.mu.Unlock()
 	if fails {
-		fmt.Fprint(stderr, failure)
+		_, _ = fmt.Fprint(stderr, failure)
 		return errors.New("exit status 1")
 	}
 	switch name {
@@ -142,8 +142,8 @@ func (r *remote) commands() []string {
 // once redeemed, the number, then waits for the number on stdin.
 func console(link string, number string, entered chan<- string) func(context.Context, io.Reader, io.Writer) error {
 	return func(ctx context.Context, in io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", link)
-		fmt.Fprintf(out, `{"type":"verification","data":{"verificationNumber":%q}}`+"\n", number)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", link)
+		_, _ = fmt.Fprintf(out, `{"type":"verification","data":{"verificationNumber":%q}}`+"\n", number)
 		line, err := bufio.NewReader(in).ReadString('\n')
 		if entered != nil {
 			entered <- strings.TrimSpace(line)
@@ -154,7 +154,7 @@ func console(link string, number string, entered chan<- string) func(context.Con
 		if strings.TrimSpace(line) != number {
 			return errors.New("verification did not match; the pairing was canceled")
 		}
-		fmt.Fprintln(out, `{"type":"paired"}`)
+		_, _ = fmt.Fprintln(out, `{"type":"paired"}`)
 		return nil
 	}
 }
@@ -353,12 +353,12 @@ func TestMismatchedNumbersCancelAndRetireTheAttachment(t *testing.T) {
 // a remote failure nor a cancel retires it here.
 func TestADispatchedConfirmationIsNeverRetired(t *testing.T) {
 	r := &remote{t: t, probe: readyProbe, pair: func(_ context.Context, in io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
-		fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
+		_, _ = fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
 		if _, err := bufio.NewReader(in).ReadString('\n'); err != nil {
 			return err
 		}
-		fmt.Fprint(out, "")
+		_, _ = fmt.Fprint(out, "")
 		return errors.New("the backend refused the confirmation")
 	}}
 	a := newAttacher("123456")
@@ -397,8 +397,8 @@ func TestADispatchedConfirmationIsNeverRetired(t *testing.T) {
 func TestCancelBeforeDispatchStopsTheConsoleAndRetires(t *testing.T) {
 	stopped := make(chan struct{})
 	r := &remote{t: t, probe: readyProbe, pair: func(ctx context.Context, in io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", cleartextLink)
-		fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", cleartextLink)
+		_, _ = fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
 		<-ctx.Done()
 		close(stopped)
 		return ctx.Err()
@@ -432,8 +432,8 @@ func TestCancelBeforeDispatchStopsTheConsoleAndRetires(t *testing.T) {
 // it, and says so: the owner, not the setup, decides it stays.
 func TestCancelKeepsAPairingConfirmedElsewhere(t *testing.T) {
 	r := &remote{t: t, probe: readyProbe, pair: func(ctx context.Context, _ io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", cleartextLink)
-		fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", cleartextLink)
+		_, _ = fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
 		<-ctx.Done()
 		return ctx.Err()
 	}}
@@ -641,7 +641,7 @@ func TestTailnetSignInIsShownUntilTheNodeJoins(t *testing.T) {
 
 func TestErrorsAndRecordsNeverCarryTheInvitation(t *testing.T) {
 	r := &remote{t: t, probe: readyProbe, pair: func(_ context.Context, _ io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
 		return errors.New("exit 1")
 	}}
 	a := newAttacher("123456")
@@ -799,7 +799,7 @@ func TestATailnetThatCannotStartFailsAtOnce(t *testing.T) {
 func TestAnUnreachableTailnetSaysWhatToDo(t *testing.T) {
 	onTailnet := strings.Replace(readyProbe, `"route":"lan"`, `"route":"tailnet","tailnet":true`, 1)
 	r := &remote{t: t, probe: onTailnet, pair: func(_ context.Context, _ io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
 		return errors.New("exit 1")
 	}}
 	a := newAttacher("123456")
@@ -834,8 +834,8 @@ func TestProbeNamesTheFixForSSHRefusals(t *testing.T) {
 func TestCancelLetsTheConsoleWithdrawBeforeAbandoning(t *testing.T) {
 	var withdrew atomic.Bool
 	r := &remote{t: t, probe: readyProbe, pair: func(ctx context.Context, in io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", cleartextLink)
-		fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", cleartextLink)
+		_, _ = fmt.Fprintln(out, `{"type":"verification","data":{"verificationNumber":"123456"}}`)
 		if _, err := bufio.NewReader(in).ReadString('\n'); err != nil && ctx.Err() == nil {
 			withdrew.Store(true) // the console's deferred CancelDevicePairing
 		}
@@ -884,7 +884,7 @@ func TestAReplacedPairingIsNotReportedKept(t *testing.T) {
 // A computer already paired is reported, never re-paired over.
 func TestAnAlreadyConnectedComputerIsReported(t *testing.T) {
 	r := &remote{t: t, probe: readyProbe, pair: func(_ context.Context, _ io.Reader, out io.Writer) error {
-		fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
+		_, _ = fmt.Fprintf(out, `{"type":"invitation","data":{"url":%q}}`+"\n", pinnedLink)
 		return errors.New("the pairing was canceled")
 	}}
 	a := newAttacher("123456")

@@ -232,6 +232,7 @@ func (a sshAttacher) Abandon(ctx context.Context, attachment sshsetup.Attachment
 		return sshsetup.AbandonRemoved, err
 	case attachedbackends.AbandonReplaced:
 		return sshsetup.AbandonReplaced, err
+	case attachedbackends.AbandonKept:
 	}
 	return sshsetup.AbandonKept, err
 }
