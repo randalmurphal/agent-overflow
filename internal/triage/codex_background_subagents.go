@@ -684,16 +684,16 @@ func (r *Router) synthesizeCodexBackgroundCompletion(evt provider.ProviderEvent,
 		current := r.codexAgentRuntimeOrLaunch(launch)
 		// Snapshot profile and progress once onto this completion. Neither
 		// current runtime nor later child rows may enrich it afterwards.
-		completion.Meta = mergeItemMetaJSON(current.Meta, json.RawMessage(completion.Meta))
-		completion.Meta = mergeItemMetaJSON(completion.Meta, json.RawMessage(`{"codex_live_projection":false}`))
+		patches := []json.RawMessage{json.RawMessage(completion.Meta), json.RawMessage(`{"codex_live_projection":false}`)}
 		if progress, ok := r.PeekSubagentProgress(evt.ThreadID, launchID); ok {
 			progress.Activity = ""
 			fields, err := json.Marshal(map[string]any{subagentProgressMetaKey: progress})
 			if err != nil {
 				return err
 			}
-			completion.Meta = mergeItemMetaJSON(completion.Meta, fields)
+			patches = append(patches, fields)
 		}
+		completion.Meta = mergeItemMetaJSON(current.Meta, patches...)
 	}
 	if launch.ToolName == "collab_agent" {
 		var bounds struct {

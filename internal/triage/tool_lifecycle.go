@@ -211,12 +211,17 @@ func (r *Router) persistToolCallLaunch(evt provider.ProviderEvent) (toolLaunchOu
 			}
 		}
 		parentToolUseID := stringsx.FirstNonEmptyTrimmed(eventParentID(evt), meta.ParentToolUseID)
-		baseMeta := mergeItemMetaJSON(existing.Meta, evt.Meta)
-		mergedMeta, err := mergeItemMetaCorrelationFields(baseMeta, itemMetaCorrelationFields{
+		patch := newItemMetaPatch(existing.Meta)
+		patch.merge(evt.Meta)
+		err := patch.setCorrelation(itemMetaCorrelationFields{
 			TaskID:          meta.TaskID,
 			SubagentModel:   meta.SubagentModel,
 			ParentToolUseID: parentToolUseID,
 		})
+		mergedMeta := existing.Meta
+		if err == nil {
+			mergedMeta, err = patch.encode()
+		}
 		if err != nil {
 			log.Printf("triage: merge correlation fields into item meta %s: %v", itemID, err)
 			return toolLaunchOutcome{item: existing, found: true, alreadySettled: settled}, nil
@@ -2159,46 +2164,6 @@ func cloneRawMessageMap(src map[string]json.RawMessage) map[string]json.RawMessa
 	return dst
 }
 
-func mergeItemMetaJSON(existing string, incoming json.RawMessage) string {
-	if len(incoming) == 0 {
-		return existing
-	}
-	out, ok := mergeJSONObjectBytes(json.RawMessage(existing), incoming)
-	if !ok {
-		return existing
-	}
-	return string(out)
-}
-
-func mergeJSONObjectBytes(existing, incoming json.RawMessage) (json.RawMessage, bool) {
-	merged := map[string]json.RawMessage{}
-	if strings.TrimSpace(string(existing)) != "" {
-		if json.Unmarshal(existing, &merged) != nil || merged == nil {
-			merged = map[string]json.RawMessage{}
-		}
-	}
-	if len(incoming) > 0 {
-		var next map[string]json.RawMessage
-		if json.Unmarshal(incoming, &next) != nil || next == nil {
-			return nil, false
-		}
-		for key, value := range next {
-			if existingValue, ok := merged[key]; ok {
-				if nested, nestedOK := mergeJSONObjectBytes(existingValue, value); nestedOK {
-					merged[key] = nested
-					continue
-				}
-			}
-			merged[key] = value
-		}
-	}
-	out, err := json.Marshal(merged)
-	if err != nil {
-		return nil, false
-	}
-	return out, true
-}
-
 func toolInputPreview(input json.RawMessage) string {
 	if len(input) == 0 {
 		return ""
@@ -2345,7 +2310,6 @@ func TaskIDFromItemMeta(metaJSON string) string {
 	return ""
 }
 
-// mergeItemMetaCorrelationFields merges optional correlation fields
 // itemMetaCorrelationFields is the meta-only correlation payload triage
 // merges into an existing tool_call row. Empty fields mean "leave the
 // existing value alone".
@@ -2356,64 +2320,6 @@ type itemMetaCorrelationFields struct {
 	// LaunchStamps are the launch stamps a held model report carried
 	// (launchStampFields). Only the pre-row hold uses them.
 	LaunchStamps map[string]json.RawMessage
-}
-
-// mergeItemMetaCorrelationFields merges optional correlation fields into
-// an existing items.meta JSON blob, preserving every other field. Returns
-// the original string unchanged when none of the supplied values would
-// change the blob, so callers can skip an unnecessary upsert.
-func mergeItemMetaCorrelationFields(existing string, fields itemMetaCorrelationFields) (string, error) {
-	if fields.TaskID == "" && fields.SubagentModel == "" && fields.ParentToolUseID == "" {
-		return existing, nil
-	}
-	if existing == "" {
-		existing = "{}"
-	}
-	var parsed map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(existing), &parsed); err != nil {
-		// Malformed meta: rebuild from scratch rather than silently
-		// carry the broken payload forward.
-		parsed = map[string]json.RawMessage{}
-	}
-	changed := false
-	if fields.TaskID != "" {
-		next, ok, err := setStringFieldIfChanged(parsed, "task_id", fields.TaskID)
-		if err != nil {
-			return existing, err
-		}
-		if ok {
-			parsed = next
-			changed = true
-		}
-	}
-	if fields.SubagentModel != "" {
-		next, ok, err := setStringFieldIfChanged(parsed, "subagent_model", fields.SubagentModel)
-		if err != nil {
-			return existing, err
-		}
-		if ok {
-			parsed = next
-			changed = true
-		}
-	}
-	if fields.ParentToolUseID != "" {
-		next, ok, err := setStringFieldIfChanged(parsed, "parent_tool_use_id", fields.ParentToolUseID)
-		if err != nil {
-			return existing, err
-		}
-		if ok {
-			parsed = next
-			changed = true
-		}
-	}
-	if !changed {
-		return existing, nil
-	}
-	out, err := json.Marshal(parsed)
-	if err != nil {
-		return existing, err
-	}
-	return string(out), nil
 }
 
 // maxPendingToolCorrelationsPerThread bounds the pre-row correlation
@@ -2532,24 +2438,4 @@ func (r *Router) retireParkedLaunchesForRebind(threadID, carrierID, taskID strin
 	}
 	r.emitBackgroundTray(threadID, retired...)
 	return nil
-}
-
-// setStringFieldIfChanged writes value into parsed[key] when the
-// existing value differs (or is absent / non-string). Returns the
-// (possibly mutated in-place) map, a `changed` flag, and any
-// json.Marshal error. Encapsulates the "skip upsert when nothing
-// changed" check so each correlation field stays a one-liner above.
-func setStringFieldIfChanged(parsed map[string]json.RawMessage, key, value string) (map[string]json.RawMessage, bool, error) {
-	if raw, ok := parsed[key]; ok {
-		var current string
-		if json.Unmarshal(raw, &current) == nil && current == value {
-			return parsed, false, nil
-		}
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return parsed, false, err
-	}
-	parsed[key] = encoded
-	return parsed, true, nil
 }
