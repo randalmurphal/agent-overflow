@@ -395,3 +395,24 @@ describe('quota exceeded', () => {
     warn.mockRestore();
   });
 });
+
+describe('refused storage', () => {
+  it('installs, loads and persists without throwing when every storage call refuses', () => {
+    const refuse = () => { throw new DOMException('denied', 'SecurityError'); };
+    vi.stubGlobal('localStorage', {
+      get length(): number { return refuse(); },
+      key: refuse, getItem: refuse, setItem: refuse, removeItem: refuse, clear: refuse,
+    });
+    // A refused write warns once and disables persistence for the session.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      clearAllThreadSizePriorsForTest();
+      expect(() => installSizePriorsPersistence()).not.toThrow();
+      expect(getThreadSizePriors('t1')).toBeUndefined();
+      setThreadSizePriors('t1', geom(800), bucket());
+      expect(() => vi.advanceTimersByTime(1000)).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

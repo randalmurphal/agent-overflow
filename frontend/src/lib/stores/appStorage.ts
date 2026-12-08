@@ -23,12 +23,43 @@ interface ViewStore {
 }
 let saveFailureShown = false;
 const keyFor = (key: string, backend: BackendKey) => backend ? `${key}:${backend}` : key;
-function readLocal(key: string): string | null {
-  try { return localStorage.getItem(key); } catch { return null; }
+
+// Guarded access to browser storage for best-effort keys outside the view
+// bucket. A browser can refuse storage outright (disabled, blocked site
+// data, a sandboxed frame), and then reading even the global throws. Here
+// refused storage reads as empty and a refused removal answers false.
+// State that must fail closed (credentials, trust, membership) reads
+// storage directly so a refusal stops its operation.
+function browserStorage(): Storage | null {
+  try { return globalThis.localStorage ?? null; } catch { return null; }
+}
+export function localStorageAvailable(): boolean { return browserStorage() !== null; }
+export function readLocalValue(key: string): string | null {
+  try { return browserStorage()?.getItem(key) ?? null; } catch { return null; }
+}
+export function removeLocalValue(key: string): boolean {
+  try {
+    const storage = browserStorage();
+    storage?.removeItem(key);
+    return storage !== null;
+  } catch { return false; }
+}
+/** The stored keys that start with `prefix`, read as one snapshot. */
+export function localKeysWithPrefix(prefix: string): string[] {
+  const keys: string[] = [];
+  try {
+    const storage = browserStorage();
+    if (!storage) return keys;
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+  } catch { return keys; }
+  return keys;
 }
 function readBucket(backend: BackendKey): Map<string, string> {
   try {
-    const parsed: unknown = JSON.parse(readLocal(keyFor(BUCKET_KEY, backend)) ?? '{}');
+    const parsed: unknown = JSON.parse(readLocalValue(keyFor(BUCKET_KEY, backend)) ?? '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return new Map();
     return new Map(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
   } catch { return new Map(); }
@@ -36,7 +67,7 @@ function readBucket(backend: BackendKey): Map<string, string> {
 function storeFor(backend: BackendKey): ViewStore {
   let store = stores.get(backend);
   if (!store) {
-    const migrated = readLocal(keyFor(MIGRATED_KEY, backend)) === '1';
+    const migrated = readLocalValue(keyFor(MIGRATED_KEY, backend)) === '1';
     store = { backend, bucket: readBucket(backend), hydrated: migrated, migratedWritten: migrated,
       touched: new Set(), loading: null, generation: 0 };
     stores.set(backend, store);
@@ -78,9 +109,10 @@ export function appStorageDelete(key: string, backend: BackendKey = HOME_BACKEND
 export function appStorageAdoptLegacyKey(key: string, legacyKey: string, parse: (raw: string) => string | null): string | null {
   const existing = appStorageGet(key);
   if (existing !== null) return existing;
-  const raw = readLocal(legacyKey);
+  const raw = readLocalValue(legacyKey);
   if (raw === null) return null;
-  try { localStorage.removeItem(legacyKey); } catch { /* adoption remains idempotent */ }
+  // A removal storage refuses leaves the legacy key; adoption is idempotent.
+  removeLocalValue(legacyKey);
   const value = parse(raw);
   if (value !== null) appStorageSet(key, value);
   return value;

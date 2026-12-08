@@ -7,6 +7,8 @@ import { TransportError } from '../transport/wsClient';
 import { isAlreadyHandled } from '../transport/alreadyHandled';
 import type { BackendKey } from '../transport/backendKey';
 import { randomId } from '../utils/randomId';
+import { readLocalValue } from './appStorage';
+import { addErrorToast } from './toast.svelte';
 
 export type { AsyncQuestion } from './bindings';
 export const questionKey = (q: Pick<AsyncQuestion, 'itemId' | 'index'>): string => JSON.stringify([q.itemId, q.index]);
@@ -71,7 +73,7 @@ export function attachAsyncQuestionDraft(threadId: string) {
 
 function createDraft(threadId: string, backend: BackendKey, storageKey: string, collect: () => void) {
   let saved: SavedDraft = { answers: {}, active: '', pending: null };
-  const raw = localStorage.getItem(storageKey);
+  const raw = readLocalValue(storageKey);
   if (raw !== null) {
     const parsed = JSON.parse(raw) as SavedDraft;
     if (!parsed || !parsed.answers || typeof parsed.answers !== 'object' || Array.isArray(parsed.answers) || typeof parsed.active !== 'string'
@@ -88,7 +90,19 @@ function createDraft(threadId: string, backend: BackendKey, storageKey: string, 
   let active = $state(saved.active);
   let pending = $state<Submission | null>(saved.pending);
   let sending = $state(false);
-  function save(): void { localStorage.setItem(storageKey, JSON.stringify({ answers, active, pending })); }
+  let saveFailed = false;
+  // The answers stay in memory when storage refuses them; a failed save is
+  // reported once per streak and never fails the operation that made it.
+  function save(): void {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ answers, active, pending }));
+      saveFailed = false;
+    } catch (err) {
+      if (saveFailed) return;
+      saveFailed = true;
+      addErrorToast('This device could not save your answers. They may be lost when the app closes.', err);
+    }
+  }
   return {
     get answers() { return answers; },
     get active() { return active; },
