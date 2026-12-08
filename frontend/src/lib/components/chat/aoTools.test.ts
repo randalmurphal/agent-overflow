@@ -101,8 +101,8 @@ describe('AO tool presentation', () => {
     const tid = '7f2c9a41-aaaa-bbbb-cccc-dddddddddddd';
 
     it('presents every tool the thread tools server lists in its own words', () => {
-      const list = /var ToolNames = \[\]string\{([^}]*)\}/.exec(schemas)?.[1] ?? '';
-      const tools = [...list.matchAll(/"(thread_[a-z_]+)"/g)].map((match) => match[1]);
+      const table = /var toolTable = \[\]struct \{[^}]*\}\{([\s\S]*?)\n\}/.exec(schemas)?.[1] ?? '';
+      const tools = [...table.matchAll(/\{"(thread_[a-z_]+)",/g)].map((match) => match[1]);
       expect(tools.length).toBeGreaterThan(10);
       for (const tool of tools) {
         // A tool the table does not know lists its inputs as key=value.
