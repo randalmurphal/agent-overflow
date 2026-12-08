@@ -3,6 +3,12 @@
    `rendered.container` and `theme.code.container` do not emit 40–96rem
    viewport media queries that trigger full-document style recalcs on resize. */
 @source not inline("container");
+/* Tests, test helpers and operator drivers are not the app: classes they
+   name (fixtures, harness markup) must not reach the shipped stylesheet.
+   styles/tailwindSources.test.ts checks the scanned file set. */
+@source not "**/*.{test,spec}.{ts,js}";
+@source not "**/*.manual.ts";
+@source not "./test";
 @import "./styles/tokens.css";
 @import "./styles/syntax.css";
 
