@@ -276,8 +276,8 @@ func jsLength(s string) int {
 func TestInstructionsFitClaudesMCPDescriptionCap(t *testing.T) {
 	limit := provider.ClaudeMCPDescriptionLengthLimit
 	withProfiles := pairedShape()
-	withProfiles.Spawn = SpawnShape{Level: 1, Limit: 2, Providers: []string{"claude", "codex"},
-		Profiles: []string{"Astra", "Fable", "Sol", "Opus", "Sonnet", "Terra", "Haiku", "Luna"}}
+	withProfiles.Spawn = SpawnShape{Level: 1, Limit: 2, Providers: []string{"claude", "codex", "agy"},
+		Profiles: []string{"Astra", "Fable", "Sol", "Opus", "Sonnet", "Terra", "Haiku", "Luna", "Neon"}}
 	for _, shape := range []Shape{soloShape(), pairedShape(), withProfiles} {
 		text := New(newFakeApp("laptop")).Instructions(shape)
 		t.Logf("paired=%v: guide is %d characters", shape.Paired(), jsLength(text))

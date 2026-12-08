@@ -83,7 +83,7 @@ class WorkerLifecycle {
 
   // Built before the first collection: the environment's window exists,
   // and no setup file has loaded an app module yet.
-  constructor(private readonly modules: ModuleGraph) {
+  constructor(private readonly modules: ModuleGraph, private readonly setupFiles: readonly string[]) {
     const real = {
       setTimeout: globalThis.setTimeout,
       clearTimeout: globalThis.clearTimeout,
@@ -143,7 +143,12 @@ class WorkerLifecycle {
     }
     // Vitest evaluates each test file afresh and never imports a retired
     // one again: drop its exports, code and source map from the graph.
-    for (const node of this.modules.getModulesByFile(open.path) ?? []) this.modules.invalidateModule(node);
+    // The setup files go too, so the next file runs them. Vitest drops them
+    // only when it finds them under the URL it resolves, and `--changed`
+    // and `related` load them under another one first.
+    for (const path of [open.path, ...this.setupFiles]) {
+      for (const node of this.modules.getModulesByFile(path) ?? []) this.modules.invalidateModule(node);
+    }
     if (errors.length > 0 || open.task?.result?.state === 'fail') {
       const order = workerOrder(open.file.name, this.ran);
       if (order !== null) errors.push(order);
@@ -169,7 +174,7 @@ export function workerOrder(name: string, before: readonly string[]): Error | nu
 function workerLifecycle(runner: TestRunner): WorkerLifecycle {
   const worker = globalThis as { [key: symbol]: WorkerLifecycle | undefined };
   const key = Symbol.for(SHARED_WORKER_KEY);
-  return (worker[key] ??= new WorkerLifecycle(moduleGraph(runner)));
+  return (worker[key] ??= new WorkerLifecycle(moduleGraph(runner), [runner.config.setupFiles].flat()));
 }
 
 function moduleGraph(runner: TestRunner): ModuleGraph {

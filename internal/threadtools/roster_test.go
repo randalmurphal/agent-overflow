@@ -385,8 +385,8 @@ func TestAFamilyEffortTheNewestModelLacksIsThisComputersLack(t *testing.T) {
 }
 
 // A note for both providers shows only when the listed profiles run on
-// both; one for a single provider only when they all run on one and there
-// are two or more to choose between.
+// Claude and Codex; one for a single provider only when they do not and
+// there are two or more models to choose between.
 func TestApplicableNotesFollowTheProvidersListed(t *testing.T) {
 	defaults := SpawnDefaults{Provider: "claude", Model: "opus-5"}
 	both := ListProfiles(testRoster(), []ProviderOption{claudeOption, codexOption}, defaults)
@@ -400,6 +400,18 @@ func TestApplicableNotesFollowTheProvidersListed(t *testing.T) {
 	codex := ListProfiles(testRoster(), []ProviderOption{codexOption}, SpawnDefaults{Provider: "codex"})
 	if got := ApplicableNotes(testRoster().Notes, codex); !slices.Equal(got, []string{"always"}) {
 		t.Errorf("one Codex profile: notes %v, want no council of one model", got)
+	}
+	// A third provider beside one of the two is not both of them: the notes
+	// for both name Claude and Codex profiles.
+	for _, one := range []string{"claude", "codex"} {
+		mixed := []ProfileOption{{Provider: one, Model: "a"}, {Provider: "agy", Model: "b"}}
+		if got := ApplicableNotes(testRoster().Notes, mixed); !slices.Equal(got, []string{"always", "council of one"}) {
+			t.Errorf("%s and Antigravity: notes %v", one, got)
+		}
+	}
+	all := []ProfileOption{{Provider: "claude", Model: "a"}, {Provider: "codex", Model: "b"}, {Provider: "agy", Model: "c"}}
+	if got := ApplicableNotes(testRoster().Notes, all); !slices.Equal(got, []string{"always", "council of both"}) {
+		t.Errorf("all three providers: notes %v", got)
 	}
 	if got := ApplicableNotes(testRoster().Notes, nil); got != nil {
 		t.Errorf("no profiles: notes %v", got)

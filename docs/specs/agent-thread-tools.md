@@ -460,13 +460,13 @@ whose settings answer lacks the roster's keys runs a release before
 them: its page says `<computer> runs an older version: it has no agent
 profiles.` and checks and writes nothing there. Choosing
 notes (`agentNotes`) sit beside them, each shown always, only when the
-listed profiles run on both providers, or only when they run on one
-provider and at least two models. The app seeds eight profiles, each
+listed profiles run on both Claude and Codex, or only when they do not
+and run at least two models. The app seeds nine profiles, each
 provider's from the lowest tier to the highest, and six notes, among
 them one stating that tier is capability and effort is diligence. No
 seeded use-for line names another provider's profile, so a computer
-with one provider is never pointed at the other; the comparison across
-the families is a note shown only when both run. An edited roster or
+is never pointed at a provider it does not run; the comparison across
+Claude and Codex is a note shown only when both run. An edited roster or
 note list is the person's and no later seed replaces it. Restore puts
 back the seeds of the computer the page edits, which it asks that
 computer for (`AgentRosterSeeds`); the frontend holds no copy of them. A
@@ -540,7 +540,9 @@ exact model never moves. A slug the computer offers as written is that
 model before any family reading. A model the computer runs but no
 longer lists is never chosen for a family, and neither is a listed slug
 the version rule cannot read: the settings page names those under the
-profile, and the app logs them once each time the list changes. A
+profile, and the app logs them once each time the list changes.
+Antigravity's models from other vendors are exact-only and are not
+named. A
 family with no listed member leaves the profile out of that computer's
 `profiles` and refuses a spawn there with the models it lists; so does
 an effort the family's model there does not take, which the settings
@@ -1091,7 +1093,7 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > Defaults. A spawn inherits your provider, model, effort, and runtime
 > mode; keep them unless the task suits another agent. The user set up
 > agent profiles for that: pass `profile` with one of Luna, Terra, Sol,
-> Astra, Haiku, Sonnet, Opus or Fable, and any `provider`, `model`,
+> Astra, Haiku, Sonnet, Opus, Fable or Neon, and any `provider`, `model`,
 > `effort` or `runtime_mode` beside it overrides that part of the
 > profile. Pick a profile by its use-for line: `thread_options` lists
 > each one's, what it runs on each computer, and the user's notes on

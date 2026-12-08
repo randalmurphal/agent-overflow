@@ -98,7 +98,9 @@ func ResolveModel(ref ModelRef, listed, kept []string) (string, bool) {
 // UnreadableModels are the slugs providerName's grammar cannot read, in
 // the order given. They are never chosen for a family, so a provider that
 // changes how it spells a model is reported rather than silently left
-// behind. A provider with no versioned families has none.
+// behind. A provider with no versioned families has none. Antigravity also
+// lists other vendors' models, which are exact-only by design, so only a
+// Gemini or Claude spelling it cannot read is reported.
 func UnreadableModels(providerName string, slugs []string) []string {
 	read := modelGrammarFor(ProviderKind(providerName))
 	if read == nil {
@@ -106,6 +108,9 @@ func UnreadableModels(providerName string, slugs []string) []string {
 	}
 	var out []string
 	for _, slug := range slugs {
+		if ProviderKind(providerName) == Agy && !strings.HasPrefix(slug, "gemini-") && !strings.HasPrefix(slug, "claude-") {
+			continue
+		}
 		if _, _, ok := read(slug); !ok {
 			out = append(out, slug)
 		}
@@ -131,7 +136,7 @@ func modelGrammarFor(kind ProviderKind) modelGrammar {
 	case Codex:
 		return readCodexSlug
 	case Agy:
-		return nil
+		return readAgySlug
 	}
 	return nil
 }
@@ -163,6 +168,20 @@ func readCodexSlug(slug string) (string, []int, bool) {
 	}
 	version, ok := versionOf(match[1], match[2])
 	return "gpt" + match[3], version, ok
+}
+
+// Antigravity: `gemini-<major>[.<minor>]-<name>`, family `gemini-<name>`
+// (`gemini-4-neon` is `gemini-neon` 4, `gemini-3.8-flash` is `gemini-flash`
+// 3.8). It also lists Claude models, spelled as Claude spells them.
+var geminiSlug = regexp.MustCompile(`^gemini(?:-([0-9]+)(?:\.([0-9]+))?)?((?:-[a-z][a-z0-9]*)+)$`)
+
+func readAgySlug(slug string) (string, []int, bool) {
+	match := geminiSlug.FindStringSubmatch(slug)
+	if match == nil {
+		return readClaudeSlug(slug)
+	}
+	version, ok := versionOf(match[1], match[2])
+	return "gemini" + match[3], version, ok
 }
 
 // versionOf reads a major and an optional minor; no major is no version.

@@ -40,17 +40,22 @@ export class PatchTextNotResident extends Error {
 }
 
 // What the budget counts for a set of chunks: the bytes of its resident
-// chunks, and of those the bytes of the pinned ones.
+// chunks, and of those the bytes of the pinned ones, in `counts`.
 interface Held {
   bytes: number;
   pinned: number;
+  readonly counts: object;
+}
+
+function uncount(held: Held): void {
+  // A test's set can outlive the reset that replaced its counts.
+  if (held.counts !== patchMemory.counts()) return;
+  patchMemory.pin(-held.pinned);
+  patchMemory.remove(held.bytes);
 }
 
 // Chunks the owner never disposed stop being counted when collected.
-const heldText = new FinalizationRegistry<Held>((held) => {
-  patchMemory.remove(held.bytes);
-  patchMemory.pin(-held.pinned);
-});
+const heldText = new FinalizationRegistry<Held>(uncount);
 
 const encoder = new TextEncoder();
 
@@ -76,7 +81,7 @@ export class PatchChunks implements EvictableText {
   private readonly nextOffsets: number[] = [];
   private readonly sizes: number[] = [];
   private readonly pins: number[] = [];
-  private readonly held: Held = { bytes: 0, pinned: 0 };
+  private readonly held: Held = { bytes: 0, pinned: 0, counts: patchMemory.counts() };
   // The first chunk of the line still arriving, or -1. It and every
   // chunk after it hold one pin for that line.
   private openFirst = -1;
@@ -226,9 +231,8 @@ export class PatchChunks implements EvictableText {
    * stays readable; evicted text is lost. */
   dispose(): void {
     if (this.disposed) return;
-    patchMemory.pin(-this.held.pinned);
+    uncount(this.held);
     this.held.pinned = 0;
-    patchMemory.remove(this.held.bytes);
     this.held.bytes = 0;
     this.disposed = true;
     this.lostListeners = [];

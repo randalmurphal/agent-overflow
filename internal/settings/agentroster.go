@@ -57,8 +57,8 @@ const (
 	// AgentNoteBothProviders shows the note when the listed profiles run
 	// on both Claude and Codex.
 	AgentNoteBothProviders = "both_providers"
-	// AgentNoteOneProvider shows the note when the listed profiles all run
-	// on one provider and on at least two different models.
+	// AgentNoteOneProvider shows the note when the listed profiles do not
+	// run on both Claude and Codex and are on at least two different models.
 	AgentNoteOneProvider = "one_provider"
 )
 
@@ -152,6 +152,10 @@ var defaultAgentProfiles = []AgentProfile{
 		Name: "Fable", Provider: "claude", Model: "claude-fable", Effort: "high",
 		UseFor: "Design and product taste, and common-sense judgment on a plan or a result. Very expensive; moderate speed. Not for routine implementation.",
 	},
+	{
+		Name: "Neon", Provider: "agy", Model: "gemini-neon", Effort: "high",
+		UseFor: "Big-picture investigation, refactors, and performance or memory optimization. Fast and efficient, and tends toward simpler solutions. It can leave small loose ends behind, so follow a large change with a careful review pass.",
+	},
 }
 
 // The seeded notes. Advice that needs both families is its own note with
@@ -170,7 +174,7 @@ var defaultAgentNotes = []AgentNote{
 	},
 	{
 		When: AgentNoteBothProviders,
-		Text: "Across the two families: Terra is probably the best value, and Sonnet is about the same; Haiku and Luna are about the same.",
+		Text: "Across Claude and Codex: Terra is probably the best value, and Sonnet is about the same; Haiku and Luna are about the same.",
 	},
 	{
 		When: AgentNoteBothProviders,

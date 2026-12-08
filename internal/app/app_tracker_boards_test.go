@@ -565,7 +565,11 @@ func TestAHiddenTrackerBoardIsNotRead(t *testing.T) {
 	if err := f.a.SetTrackerSubscriptionVisible(ctx, sub.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	clock(2) // a read of board 1 under way at the hide ends
+	// The hidden board's pump takes a refresh only between its reads, so a
+	// read under way at the hide is counted when the refresh returns.
+	if err := f.a.RefreshTrackerSubscription(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
 	hidden := reads.of("1")
 	clock(5)
 	if got := reads.of("1"); got != hidden {

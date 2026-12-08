@@ -26,7 +26,7 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 		Spawn: threadtools.SpawnShape{
 			Level: 0, Limit: 2,
 			Providers: []string{"claude", "codex", "agy"},
-			Profiles:  []string{"Astra", "Fable", "Sol", "Opus", "Sonnet", "Terra", "Haiku", "Luna"},
+			Profiles:  []string{"Astra", "Fable", "Sol", "Opus", "Sonnet", "Terra", "Haiku", "Luna", "Neon"},
 		},
 		MaxWaitSeconds: 150,
 	}

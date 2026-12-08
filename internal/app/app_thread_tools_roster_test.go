@@ -486,6 +486,7 @@ func TestTheSpawnShapeNamesProfilesByOfferedProviderAndReadsNoModels(t *testing.
 func TestEveryListedProfileSpawnsWithWhatItLists(t *testing.T) {
 	f := newRequestFixture(t)
 	t.Cleanup(func() { _ = f.app.threadMCPServer().Close() })
+	attachFileAccountStoresForTest(t, f.app)
 	// The Codex catalog the app ships, in place of the live one tests turn off.
 	f.app.providerDiscoveryCaches.CodexModels = codexmodels.NewWith(time.Minute, func(context.Context, string, procutil.Reaper) ([]provider.ModelInfo, error) {
 		return provider.CodexModels, nil
@@ -513,6 +514,7 @@ func TestEveryListedProfileSpawnsWithWhatItLists(t *testing.T) {
 	}
 	if _, err := f.app.settings.Update(map[string]any{
 		"agentProfiles": roster, "claudeBinaryPath": claudeBinary, "codexBinaryPath": codexBinary,
+		"agyBinaryPath": writeSharedPoolAgyBinary(t, filepath.Join(t.TempDir(), "agy.log")),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -523,11 +525,11 @@ func TestEveryListedProfileSpawnsWithWhatItLists(t *testing.T) {
 		{string(provider.Codex), "gpt-5.6-sol", "xhigh"},
 	}
 	catalogs := []struct {
-		name          string
-		claude, codex bool
-	}{{"both", true, true}, {"Claude only", true, false}, {"Codex only", false, true}}
+		name               string
+		claude, codex, agy bool
+	}{{"all", true, true, true}, {"Claude only", true, false, false}, {"Codex only", false, true, false}, {"Claude and Antigravity", true, false, true}}
 	for _, catalog := range catalogs {
-		if _, err := f.app.settings.Update(map[string]any{"claudeEnabled": catalog.claude, "codexEnabled": catalog.codex}); err != nil {
+		if _, err := f.app.settings.Update(map[string]any{"claudeEnabled": catalog.claude, "codexEnabled": catalog.codex, "agyEnabled": catalog.agy}); err != nil {
 			t.Fatal(err)
 		}
 		for _, spec := range callers {
@@ -561,6 +563,9 @@ func TestEveryListedProfileSpawnsWithWhatItLists(t *testing.T) {
 				listed[option.Name] = option
 			}
 			t.Logf("%s: lists %v", where, slices.Sorted(maps.Keys(listed)))
+			if _, offered := listed["Neon"]; offered != catalog.agy {
+				t.Errorf("%s: Neon listed = %v, want %v", where, offered, catalog.agy)
+			}
 			for _, profile := range profiles {
 				option, offered := listed[profile.Name]
 				if !offered {
@@ -938,6 +943,59 @@ func TestTheSeededProfilesNameFamilies(t *testing.T) {
 		if !provider.ParseModelRef(profile.Provider, profile.Model).IsFamily() {
 			t.Errorf("seeded profile %s names %s/%s, which is not a family", profile.Name, profile.Provider, profile.Model)
 		}
+	}
+}
+
+// On a computer with Claude and Antigravity but no Codex, the seeds list
+// Neon on the newest model of its family there, and no seeded note points at
+// a Codex profile.
+func TestTheSeedsOnClaudeAndAntigravityListNeonAndNameNoCodexProfile(t *testing.T) {
+	t.Parallel()
+	f := newThreadToolsFixture(t)
+	if _, err := f.app.settings.Update(map[string]any{
+		"claudeBinaryPath": createMockBinary(t, "2.1.284 (Claude Code)"),
+		"agyBinaryPath":    createMockBinary(t, "agy 1.5.16"),
+		"codexEnabled":     false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	caller, err := createTestThread(t, f.app, string(provider.Claude), f.project.Path, "claude-opus-5", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := f.app.threadToolsServer().Call(t.Context(), threadtools.Caller{ThreadID: caller.ID}, "thread_options", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var options struct {
+		Profiles []threadtools.ProfileOption `json:"profiles"`
+		Notes    []string                    `json:"profile_notes"`
+	}
+	if err := json.Unmarshal(encoded, &options); err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(options.Profiles, func(option threadtools.ProfileOption) bool { return option.Name == "Neon" })
+	if index < 0 {
+		t.Fatalf("thread_options lists no Neon: %+v", options.Profiles)
+	}
+	if neon := options.Profiles[index]; neon.Provider != string(provider.Agy) || neon.Model != "gemini-4-neon" || neon.Effort != "high" {
+		t.Errorf("Neon runs %s/%s at %q, want agy/gemini-4-neon at high", neon.Provider, neon.Model, neon.Effort)
+	}
+	council := false
+	for _, note := range options.Notes {
+		council = council || strings.Contains(note, "convene a council: about three different models")
+		for _, name := range []string{"Luna", "Terra", "Codex"} {
+			if strings.Contains(note, name) {
+				t.Errorf("a note names %s on a computer without Codex: %q", name, note)
+			}
+		}
+	}
+	if !council {
+		t.Errorf("no council note among %v", options.Notes)
 	}
 }
 
