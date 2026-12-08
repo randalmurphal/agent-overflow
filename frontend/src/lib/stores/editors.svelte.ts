@@ -21,6 +21,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { withBackendTarget, attachedBackends, onBackendsChanged } from '../transport/backends';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { errString } from '../utils/errors';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import {
   isTransportClassError,
   onBackendHelloChange,
@@ -215,10 +216,7 @@ function createEditors(backend: BackendKey) {
 
     // Keep the queue usable after a failed write. The returned mutation still
     // rejects so the caller can surface the failure.
-    preferenceMutationTail = mutation.then(
-      () => undefined,
-      () => undefined,
-    );
+    preferenceMutationTail = ignoreRejection(mutation, 'observed-elsewhere');
     return mutation;
   }
 

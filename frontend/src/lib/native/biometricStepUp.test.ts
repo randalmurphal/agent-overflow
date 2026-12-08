@@ -675,6 +675,180 @@ describe('biometricStepUp native lifecycle', () => {
     expect(biometricStepUpUsable('mac-retry')).toBe(true);
   });
 
+  it('does not fire deferred reconciliation when a session change races the enrollment error catch', async () => {
+    seam.pairedSessions.set('mac-detach', 'sess-orig');
+    seam.finishEnrollError = new TransportError('method_error', 'enrollment lost');
+
+    let statusCalls = 0;
+    seam.statusHook = async (backend) => {
+      statusCalls++;
+      // The reconciliation DeviceStepUpStatus call: change the session
+      // before throwing so isSameLifecycle() returns false in the catch.
+      seam.pairedSessions.set(backend, 'sess-replaced');
+      throw new Error('connection lost during reconciliation');
+    };
+
+    await expect(enrollBiometricStepUp('mac-detach')).rejects.toThrow('enrollment lost');
+    // Wait for any fire-and-forget sync that leaveInFlightEnrollment
+    // would have started. Without the isSameLifecycle guard,
+    // syncBiometricStepUpStatus fires and calls DeviceStepUpStatus again.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(statusCalls).toBe(1);
+  });
+
+  it('does not defer reconciliation from inner discard failure after session change', async () => {
+    seam.pairedSessions.set('mac-inner', 'sess-inner');
+    // method_error is a definitive refusal that enters the discard path.
+    seam.finishEnrollError = new TransportError('method_error', 'enrollment refused');
+    seam.statusByBackend.set('mac-inner', {
+      enrolled: false,
+      canEnroll: false,
+      pendingEnrollmentCeremonyIds: [],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+    // discardEnrollment changes the session before rejecting so
+    // isSameLifecycle() returns false in the inner discard catch.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seam.bridge!.discardEnrollment.mockImplementation(async () => {
+      seam.pairedSessions.set('mac-inner', 'sess-replaced-inner');
+      throw new Error('keystore gone');
+    });
+
+    let statusCalls = 0;
+    seam.statusHook = async (backend) => {
+      statusCalls++;
+      return seam.statusByBackend.get(backend) ?? { enrolled: false, canEnroll: false };
+    };
+
+    await expect(enrollBiometricStepUp('mac-inner')).rejects.toThrow('enrollment refused');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The reconciliation DeviceStepUpStatus is 1 call. Without the
+    // isSameLifecycle guard on the inner discard catch,
+    // leaveInFlightEnrollment fires a second syncBiometricStepUpStatus.
+    expect(statusCalls).toBe(1);
+    warn.mockRestore();
+  });
+
+  it('stale status failure does not clear a newer pairing pending recheck', async () => {
+    vi.useFakeTimers();
+    seam.pairedSessions.set('mac-stale', 'sess-old');
+    let statusResolvers: Array<{
+      resolve: (val: { enrolled: boolean; canEnroll: boolean; pendingEnrollmentCeremonyIds?: string[]; pendingEnrollmentCeremoniesAuthoritative?: boolean }) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    seam.statusHook = () =>
+      new Promise((resolve, reject) => {
+        statusResolvers.push({ resolve, reject });
+      });
+    seam.bridge!.hasKey.mockResolvedValue({
+      exists: false,
+      pendingCandidates: [{
+        candidateId: 'aaaa',
+        publicKeyThumbprint: 'thumb-a',
+        createdAtMs: 1,
+        ceremonyId: 'cer-open',
+      }],
+    });
+
+    // Start a sync under session A.
+    const staleSync = syncBiometricStepUpStatus('mac-stale');
+    await vi.waitFor(() => expect(statusResolvers.length).toBe(1));
+
+    // Session changes to B; a new sync starts and schedules a recheck.
+    seam.pairedSessions.set('mac-stale', 'sess-new');
+    const freshSync = syncBiometricStepUpStatus('mac-stale');
+    await vi.waitFor(() => expect(statusResolvers.length).toBe(2));
+
+    // Fresh sync succeeds with an open ceremony → schedules recheck.
+    statusResolvers[1].resolve({
+      enrolled: false,
+      canEnroll: true,
+      pendingEnrollmentCeremonyIds: ['cer-open'],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+    await freshSync;
+
+    // Now the stale sync from session A fails. Without the fix,
+    // clearPendingRecheck runs before isStale and clears the recheck
+    // from session B.
+    let recheckStatusCalls = 0;
+    seam.statusHook = async () => {
+      recheckStatusCalls++;
+      return { enrolled: false, canEnroll: false };
+    };
+    statusResolvers[0].reject(new Error('old connection dropped'));
+    await staleSync;
+
+    // Advance timers to fire the recheck. With the fix, the recheck
+    // timer survives the stale failure and fires a new status sync.
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(recheckStatusCalls).toBeGreaterThan(0);
+  });
+
+  it('stale isAvailable failure does not clear a newer pairing pending recheck', async () => {
+    vi.useFakeTimers();
+    seam.pairedSessions.set('mac-avail', 'sess-old');
+    // isAvailable blocks for the first sync, returns normally for the second.
+    let rejectAvail!: (err: unknown) => void;
+    const availCalls: number[] = [];
+    seam.bridge!.isAvailable.mockImplementation(() => {
+      const n = availCalls.push(availCalls.length);
+      if (n === 1) return new Promise((_resolve, reject) => { rejectAvail = reject; });
+      return Promise.resolve({ available: true, strongBoxSupported: true, reason: 'ok' });
+    });
+    seam.bridge!.hasKey.mockResolvedValue({
+      exists: false,
+      pendingCandidates: [{
+        candidateId: 'bbbb',
+        publicKeyThumbprint: 'thumb-b',
+        createdAtMs: 1,
+        ceremonyId: 'cer-avail',
+      }],
+    });
+    let statusResolvers: Array<{
+      resolve: (val: { enrolled: boolean; canEnroll: boolean; pendingEnrollmentCeremonyIds?: string[]; pendingEnrollmentCeremoniesAuthoritative?: boolean }) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    seam.statusHook = () =>
+      new Promise((resolve, reject) => { statusResolvers.push({ resolve, reject }); });
+
+    // Start sync under session A — blocks on isAvailable.
+    const staleSync = syncBiometricStepUpStatus('mac-avail');
+    // Let the first sync reach its isAvailable call.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(availCalls.length).toBe(1);
+
+    // Session changes to B; a new sync starts.
+    seam.pairedSessions.set('mac-avail', 'sess-new');
+    const freshSync = syncBiometricStepUpStatus('mac-avail');
+    // Let the second sync advance through isAvailable + hasKey to DeviceStepUpStatus.
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(statusResolvers.length).toBe(1));
+
+    // Fresh sync succeeds with an open ceremony → schedules recheck.
+    statusResolvers[0].resolve({
+      enrolled: false,
+      canEnroll: true,
+      pendingEnrollmentCeremonyIds: ['cer-avail'],
+      pendingEnrollmentCeremoniesAuthoritative: true,
+    });
+    await freshSync;
+
+    // Session A's isAvailable fails. Without the fix,
+    // clearPendingRecheck runs before isStale and erases session B's timer.
+    let recheckStatusCalls = 0;
+    seam.statusHook = async () => {
+      recheckStatusCalls++;
+      return { enrolled: false, canEnroll: false };
+    };
+    rejectAvail(new Error('old bridge failure'));
+    await staleSync;
+
+    // Advance timers to fire the recheck.
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(recheckStatusCalls).toBeGreaterThan(0);
+  });
+
   it('logs and retries transient discardEnrollment failures with a bounded limit', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

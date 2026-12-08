@@ -11,7 +11,8 @@ import { providerHasFeature } from '../providers/catalog';
 import { type BackendKey } from '../transport/backendKey';
 import { getBackendIdentity } from '../transport/backendIdentity';
 import { backendById, withBackendTarget, attachedBackends } from '../transport/backends';
-import { TransportError } from '../transport/wsClient';
+
+import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { backendReachable, threadMachine, getAttachedBackends } from './attachedBackends.svelte';
 import { getTransportHelloFor, onBackendHelloChange } from './transportStatus.svelte';
 import { hasScope } from '../transport/scopes';
@@ -179,6 +180,7 @@ export async function retryConversationTransfer(backend: BackendKey, row: Conver
   await refreshComputerTransfers(backend);
 }
 export async function cancelConversationTransfer(backend: BackendKey, row: ConversationTransfer): Promise<void> {
+  let destinationDiscardError: unknown;
   if (row.direction === 'incoming') {
     await withBackendTarget(backend, () => DiscardUnpreparedThreadTransfer(row.id));
   } else {
@@ -187,12 +189,19 @@ export async function cancelConversationTransfer(backend: BackendKey, row: Conve
     // a later move. A prepared recipient instead needs source cancellation.
     const peer = attachedBackends().find((entry) => entry.backendId === row.peerBackendId);
     if (peer && backendReachable(peer.id)) {
-      try { await withBackendTarget(peer.id, () => DiscardUnpreparedThreadTransfer(row.id)); }
-      catch { /* Source cancellation below carries the required proof. */ }
+      try {
+        await withBackendTarget(peer.id, () => DiscardUnpreparedThreadTransfer(row.id));
+      } catch (err) {
+        if (!(err instanceof DisconnectedError) &&
+          !(err instanceof TransportError && (err.code === 'not_found' || err.code === 'transfer_conflict'))) {
+          destinationDiscardError = err;
+        }
+      }
     }
     await withBackendTarget(backend, () => CancelThreadTransfer(row.threadId, row.id));
   }
   await refreshComputerTransfers(backend);
+  if (destinationDiscardError) throw destinationDiscardError;
 }
 
 // The computer's list is bounded the same way (ListRecentThreadTransfers).

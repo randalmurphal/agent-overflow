@@ -17,6 +17,7 @@
 
 import type { ShellCommandEvent } from '../types/events';
 import { threadHasScope } from '../transport/entityScopes';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { randomId } from '../utils/randomId';
 import { isTransportClassError } from './transportStatus.svelte';
 import {
@@ -153,7 +154,8 @@ export async function stopShellCommand(threadId: string): Promise<void> {
   views.set(threadId, { ...view, stopping: true });
   try {
     // A run the backend has not registered yet cannot be stopped.
-    await starting.get(threadId)?.catch(() => undefined);
+    const pending = starting.get(threadId);
+    if (pending) await ignoreRejection(pending, 'observed-elsewhere');
     if (!isRunning(threadId, view.runId)) return;
     await StopThreadShellCommand(threadId, view.runId);
   } catch (err) {

@@ -17,6 +17,7 @@ import { computerHasSetting } from './settings.svelte';
 import { threadMachine } from './attachedBackends.svelte';
 import { addToast } from './toast.svelte';
 import { catalogWithdrawals, describeWithdrawals } from '../utils/catalogWithdrawals';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 const models = createKeyedSignalRegistry<ModelInfo[] | null>(null);
 const inFlight = new Map<string, Promise<ModelInfo[]>>();
@@ -62,7 +63,7 @@ function scheduleRetry(provider: ProviderID, backend: BackendKey, key: string): 
   retryTimers.set(key, setTimeout(() => {
     retryTimers.delete(key);
     if (models.get(key)) return;
-    void (inFlight.get(key) ?? loadProviderModels(provider, backend)).catch(() => {});
+    void ignoreRejection(inFlight.get(key) ?? loadProviderModels(provider, backend), 'best-effort');
   }, RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]));
 }
 
@@ -76,7 +77,7 @@ export async function ensureProviderModels(provider: ProviderID, backend: Backen
   if (cached) {
     if (hasScope('threads:operate', backend) && !inFlight.has(key) && Date.now() >= (refreshAfter.get(key) ?? 0)) {
       // Retain usable data while refreshing; expiry and failure are not warnings.
-      void loadProviderModels(provider, backend).catch(() => {});
+      void ignoreRejection(loadProviderModels(provider, backend), 'best-effort');
     }
     return Promise.resolve(cached);
   }

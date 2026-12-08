@@ -1,6 +1,7 @@
 import { randomId } from '../utils/randomId';
 import { base64ToBytes } from '../utils/base64';
 import { networkPlugin, type NetworkPlugin } from './networkPlugin';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 const CHUNK_BYTES = 64 * 1024;
 
@@ -19,7 +20,7 @@ export async function pinnedFetch(input: RequestInfo | URL, init: RequestInit | 
     if (closed) return;
     closed = true;
     request.signal.removeEventListener('abort', aborted);
-    await plugin.httpClose({ id }).catch(() => undefined);
+    await ignoreRejection(plugin.httpClose({ id }), 'best-effort');
   };
   const aborted = (): void => { void close(); };
   try {

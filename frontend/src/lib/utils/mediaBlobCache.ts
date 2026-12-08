@@ -22,6 +22,8 @@
 // A failure is not a memoized answer: the next mount, or the retry the
 // user triggers by reopening the thread, fetches again.
 
+import { ignoreRejection } from './ignoreFailure';
+
 export interface MediaBytes {
   /** An object URL, or a `data:` URL for SVG (see objectOrDataUrl). */
   url: string;
@@ -218,7 +220,7 @@ export function discardMediaBlobs(prefix: string): void {
       entry.discarded = true;
       entries.delete(key);
       cachedBytes -= entry.bytes;
-      void entry.value.catch(() => {});
+      void ignoreRejection(entry.value, 'observed-elsewhere');
     } else {
       drop(key, entry);
     }
@@ -283,7 +285,7 @@ export function __resetMediaBlobCacheForTest(): void {
   for (const entry of entries.values()) {
     if (entry.objectURL) revoke(entry.objectURL);
     // Swallow a rejection nobody is awaiting any more.
-    void entry.value.catch(() => {});
+    void ignoreRejection(entry.value, 'observed-elsewhere');
   }
   entries.clear();
   cachedBytes = 0;
@@ -317,7 +319,7 @@ function drop(key: string, entry: CacheEntry): void {
   cachedBytes -= entry.bytes;
   if (entry.objectURL) revoke(entry.objectURL);
   // Swallow a rejection nobody is awaiting any more.
-  void entry.value.catch(() => {});
+  void ignoreRejection(entry.value, 'observed-elsewhere');
 }
 
 function revoke(url: string): void {

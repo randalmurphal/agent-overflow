@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ignoreRejection } from '../../utils/ignoreFailure';
   // Settings → Remote access → Connect to a computer: the other machines this installation is attached
   // to. Desktop discovery and address entry enroll the same profile as an
   // invitation. The other machine opens pairing and confirms the number.
@@ -165,7 +166,7 @@
             );
             if (outcome === 'attached') {
               offerComputerSetup(attached.id);
-              try {
+              await ignoreRejection(async () => {
                 const snap = await syncBiometricStepUpStatus(attached.id);
                 if (
                   snap.hardwareAvailable &&
@@ -174,9 +175,7 @@
                 ) {
                   biometricOffer = { backendId: attached.id, name: attached.name };
                 }
-              } catch {
-                // Optional post-attachment offer; user can still enable in Settings -> Devices.
-              }
+              }, 'best-effort');
             }
           })
           // Outside the try below, which has already returned: a failure

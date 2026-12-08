@@ -83,6 +83,7 @@ import { withBackendTarget } from '../transport/backends';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
 
@@ -457,7 +458,7 @@ export function trackerTicketSettled(key: string, comment?: CommentChange): Prom
  * run; its failure is its caller's, and the next change runs after it. */
 function onPages(key: string, step: () => Promise<void>): Promise<void> {
   const next = (pageWork.get(key) ?? Promise.resolve()).then(step);
-  pageWork.set(key, next.catch(() => undefined));
+  pageWork.set(key, ignoreRejection(next, 'observed-elsewhere'));
   return next;
 }
 

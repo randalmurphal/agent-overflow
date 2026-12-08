@@ -12,6 +12,7 @@
 
 import type { Carry } from './listCarry';
 import { addErrorToast } from '../../stores/toast.svelte';
+import { ignoreRejection } from '../../utils/ignoreFailure';
 
 type CarryModule = typeof import('./listCarry');
 
@@ -79,7 +80,7 @@ export function createListPress<T>(screen: ListPressScreen<T>): { down(event: Po
     if (!target || target.closest('[data-card-mark]')) return;
     const at = screen.pressed(target);
     if (!at) return;
-    void loadCarry().catch(() => {});
+    void ignoreRejection(loadCarry(), 'best-effort');
     press = {
       id: event.pointerId, el: at.el, item: at.item, level: target.closest('[data-grab]') !== null,
       sx: event.clientX, sy: event.clientY, x: event.clientX, y: event.clientY, carry: null, starting: false,

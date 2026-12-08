@@ -1,4 +1,5 @@
 import { networkFetch } from './networkFetch';
+import { ignoreRejection, ignoreThrow } from '../utils/ignoreFailure';
 // Bootstrap manifest handling for the transport: the /bootstrap.json
 // fetch that exchanges the page's one-time ticket for its session
 // cookie, and WS-URL validation that restricts connections to the
@@ -413,11 +414,7 @@ async function fetchAuthenticatedManifest(
   try {
     assertStillBound();
   } catch (err) {
-    try {
-      await resp.body?.cancel();
-    } catch {
-      // Preserve the binding error if stream cancellation also fails.
-    }
+    await ignoreRejection(resp.body?.cancel(), 'best-effort');
     throw err;
   }
   return resp;
@@ -520,15 +517,12 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
     typeof window.history !== 'undefined' &&
     typeof window.history.replaceState === 'function'
   ) {
-    try {
+    ignoreThrow(() => {
       const retained = new URLSearchParams(window.location.search);
       retained.delete(PAGE_TICKET_PARAM);
       const suffix = retained.toString();
       window.history.replaceState(null, '', window.location.pathname + (suffix ? `?${suffix}` : '') + window.location.hash);
-    } catch {
-      // Some embeddings throw on replaceState; the ticket is spent
-      // either way, so swallowing is acceptable.
-    }
+    }, 'best-effort');
   }
   return data;
 }

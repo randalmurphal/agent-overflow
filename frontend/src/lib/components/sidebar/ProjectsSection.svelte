@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ignoreRejection } from '../../utils/ignoreFailure';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
   // The sidebar's two sections, Assistants above Projects, in one scroll
   // area: the Projects header and list here, the Assistants section
@@ -309,11 +310,7 @@
     } catch (err) {
       console.error('Failed to persist project order:', err);
       addErrorToast(userFacingError(err), err);
-      try {
-        await loadSidebarCatalogs();
-      } catch {
-        // Already shown by the catalog status row and retried there.
-      }
+      await ignoreRejection(() => loadSidebarCatalogs(), 'observed-elsewhere');
     }
   }
 

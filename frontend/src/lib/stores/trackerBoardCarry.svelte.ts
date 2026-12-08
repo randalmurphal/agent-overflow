@@ -36,6 +36,7 @@ import { columnList, listRows, listSprint, type WaitingCard } from './trackerBoa
 import { trackerTicketKey } from './trackerTicket.svelte';
 import { moveTicket, moveTicketToSprint, RankPlaceError, rankTicket, ticketWrites, type TicketWrite, type TicketWriteContext } from './trackerTicketWrites.svelte';
 import type { WriteOutcome } from './trackerWriteOutcome';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 const waiting = new SvelteMap<string, { readonly board: string; readonly card: WaitingCard }>();
 // The cards with a drop under way, by board and issue.
@@ -224,7 +225,7 @@ export function placeCard(board: string, ctx: TicketWriteContext, trackerBoard: 
 function inTurn(board: string, list: string, card: WaitingCard, write: (after: Promise<void> | undefined) => Promise<WriteOutcome | null>): Promise<WriteOutcome | null> {
   const k = `${board}\n${list}`;
   const sent = waitOn(board, card, () => write(ranks.get(k)));
-  const settled = sent.then(() => undefined, () => undefined);
+  const settled = ignoreRejection(sent, 'observed-elsewhere');
   ranks.set(k, settled);
   void settled.then(() => {
     if (ranks.get(k) === settled) ranks.delete(k);

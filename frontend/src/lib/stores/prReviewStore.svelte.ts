@@ -66,6 +66,7 @@ import {
   dropPRConflicts,
   reconcileConflictsWithHead,
 } from './prReviewConflicts.svelte';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import { dropForgeFacts, noteForgeFactsWorkspace, observePRFacts } from './forgeFacts.svelte';
 import type { WorkspaceRef } from '../types/git';
@@ -504,7 +505,7 @@ function readyFor(key: string): Promise<PRSnapshot> {
   });
   // Mark the deferred itself handled: a rejection that lands before any
   // pane awaited it is an ordinary outcome here, not an unhandled error.
-  promise.catch(() => {});
+  void ignoreRejection(promise, 'observed-elsewhere');
   readyByKey.set(key, { promise, resolve, reject });
   return promise;
 }

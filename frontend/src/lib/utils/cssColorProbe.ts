@@ -32,6 +32,8 @@
 // which `getPropertyValue('--card')` would return unresolved), and a 1×1
 // canvas turns that computed color into sRGB.
 
+import { ignoreThrow } from './ignoreFailure';
+
 /** Strict hex only — `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`. */
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
@@ -250,7 +252,7 @@ export function readTokenStyles(
   wrapper.appendChild(probe);
   document.body.appendChild(wrapper);
 
-  try {
+  ignoreThrow(() => {
     const computed = getComputedStyle(probe);
     let fontPending = fontFamilyToken !== undefined;
     if (fontFamilyToken !== undefined) {
@@ -261,7 +263,6 @@ export function readTokenStyles(
       fontPending = false;
       const raw = computed.fontFamily?.trim();
       if (!raw) return;
-      // Quoting of a single custom-ident family is engine-dependent.
       if (raw.replace(/["']/g, '') === FONT_SENTINEL) return;
       fontFamily = raw;
     };
@@ -271,24 +272,16 @@ export function readTokenStyles(
       batch.forEach((token, i) => {
         probe.style.setProperty(COLOR_SLOTS[i], `var(${token}, ${SENTINEL})`);
       });
-      // `getComputedStyle` is live: the first read below forces the style
-      // recalc, and every later read in this pass is served from the same
-      // snapshot. That is the whole point of the slot table.
       batch.forEach((token, i) => {
         const raw = computed.getPropertyValue(COLOR_SLOTS[i]);
         colors[token] = isSentinel(raw) ? undefined : toConcreteColor(raw);
       });
       if (fontPending) readFont();
-      // Clear so a short final chunk cannot read the previous chunk's slot.
       batch.forEach((_, i) => probe.style.removeProperty(COLOR_SLOTS[i]));
     }
     if (fontPending) readFont();
-  } catch {
-    // Leave whatever resolved before the throw; callers treat `undefined`
-    // as "omit".
-  } finally {
-    wrapper.remove();
-  }
+  }, 'best-effort');
+  wrapper.remove();
 
   return { colors, fontFamily };
 }

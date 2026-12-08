@@ -1,4 +1,5 @@
 import { errString } from './errors';
+import { ignoreRejection } from './ignoreFailure';
 import { patchMemory, type EvictableText } from './patchMemory.svelte';
 
 // The chunk texts of one patch and their residency under the memory
@@ -325,7 +326,7 @@ export class PatchChunks implements EvictableText {
         patchMemory.enforce();
       });
     this.reloads.set(chunk, read);
-    this.reloadChain = read.catch(() => {});
+    this.reloadChain = ignoreRejection(read, 'observed-elsewhere');
     return read;
   }
 }

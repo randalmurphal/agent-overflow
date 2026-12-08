@@ -15,6 +15,7 @@
 
 import { isNativeShell, nativePlatform } from './platform';
 import { speechPlugin, type SpeechPlugin } from './plugins';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 export interface SpeechVoice {
   id: string;
@@ -137,9 +138,9 @@ export function webSpeechEngine(synth: SpeechSynthesis): SpeechEngine {
         },
       };
       active = playback;
-      void done.finally(() => {
+      void ignoreRejection(done.finally(() => {
         if (active === playback) active = null;
-      }).catch(() => undefined);
+      }), 'best-effort');
       speakFrom(from);
       return playback;
     },
@@ -188,16 +189,16 @@ function nativeEngine(plugin: () => Promise<SpeechPlugin | null>): SpeechEngine 
       });
       const listeners: Array<{ remove: () => Promise<void> }> = [];
       const release = (): void => {
-        for (const listener of listeners.splice(0)) void listener.remove();
+        for (const listener of listeners.splice(0)) void ignoreRejection(listener.remove(), 'best-effort');
       };
-      void done.finally(release).catch(() => undefined);
+      void ignoreRejection(done.finally(release), 'best-effort');
       const playback = {
         session,
         done,
         stop: () => {
           if (settled) return;
           settle('stopped');
-          void plugin().then((speech) => speech?.stop({ session }));
+          void ignoreRejection(plugin().then((speech) => speech?.stop({ session })), 'best-effort');
         },
       };
       active = playback;

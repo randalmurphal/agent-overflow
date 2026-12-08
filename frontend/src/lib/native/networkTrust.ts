@@ -4,6 +4,7 @@
 // never falls back to WebPKI. Go uses this same sha256-of-leaf-DER contract.
 import { isNativeShell } from './platform';
 import type { PairingPayload } from '../transport/deviceSession';
+import { ignoreThrow } from '../utils/ignoreFailure';
 
 const KEY = 'agent-overflow:certificatePins';
 const PIN = /^sha256:[0-9a-f]{64}$/;
@@ -32,7 +33,10 @@ function pins(repair = false): Record<string, string> {
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, string>;
-  } catch { /* The explicit pairing action below is the only repair door. */ }
+  } catch {
+    if (repair) return { [DAMAGED]: 'true' };
+    throw new DamagedTrustError();
+  }
   if (repair) return { [DAMAGED]: 'true' };
   throw new DamagedTrustError();
 }
@@ -84,9 +88,9 @@ export function certificatePin(url: string): string | null {
 
 export function forgetCertificatePin(origin: string): void {
   if (!isNativeShell() || !origin) return;
-  try {
+  ignoreThrow(() => {
     const known = pins(true);
     delete known[origin];
     localStorage.setItem(KEY, JSON.stringify(known));
-  } catch { /* Trust storage failure must not prevent forgetting a connection. */ }
+  }, 'best-effort');
 }

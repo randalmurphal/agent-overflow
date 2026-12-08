@@ -3,6 +3,7 @@ import {
   recordBusyDrop,
 } from './perfStats';
 import type { MeterName, PerfRun } from './perf_types';
+import { ignoreThrow } from '../utils/ignoreFailure';
 
 interface MemoryPerformance extends Performance {
   memory?: { usedJSHeapSize?: number };
@@ -59,21 +60,15 @@ export function disarmMeters(state: PerfRun): void {
   if (state.busyChannel !== null) {
     const channel = state.busyChannel;
     state.busyChannel = null;
-    try {
+    ignoreThrow(() => {
       channel.port1.onmessage = null;
       channel.port1.close();
       channel.port2.close();
-    } catch {
-      // A closed port is the goal; a throw here changes nothing.
-    }
+    }, 'best-effort');
   }
   state.busyPending = false;
   for (const observer of state.observers) {
-    try {
-      observer.disconnect();
-    } catch {
-      // A disconnected observer is the goal; a throw here changes nothing.
-    }
+    ignoreThrow(() => observer.disconnect(), 'best-effort');
   }
   state.observers = [];
 }

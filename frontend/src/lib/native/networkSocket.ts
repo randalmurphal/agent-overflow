@@ -1,6 +1,7 @@
 import { errString } from '../utils/errors';
 import { randomId } from '../utils/randomId';
 import { networkPlugin, type NetworkPlugin, type SocketEvent } from './networkPlugin';
+import { ignoreRejection } from '../utils/ignoreFailure';
 
 // One bridge listener for every connection. Native events carry a per-dial id,
 // so an old socket's late close cannot affect its replacement.
@@ -54,7 +55,7 @@ export class PinnedSocket {
 
   close(code = 1000, reason = ''): void {
     if (this.readyState === 3) return;
-    if (this.started) void this.plugin?.socketClose({ id: this.id }).catch(() => undefined);
+    if (this.started) void ignoreRejection(this.plugin?.socketClose({ id: this.id }), 'best-effort');
     this.finish(code, reason);
   }
 

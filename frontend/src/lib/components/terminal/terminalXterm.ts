@@ -1,3 +1,4 @@
+import { ignoreThrow } from '../../utils/ignoreFailure';
 // Shared xterm.js construction for every terminal surface in the app — the
 // app-owned thread terminal (TerminalBody) and the claude-tui take-control
 // mirror (TakeControlTerminal). Both need the SAME load-bearing setup:
@@ -405,18 +406,13 @@ export function buildTerminal(
     if (webglAddon) {
       const canvases = terminal.element?.querySelectorAll('canvas') ?? [];
       for (const canvas of canvases) {
-        try {
+        ignoreThrow(() => {
           const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
           gl?.getExtension('WEBGL_lose_context')?.loseContext();
-        } catch {
-          // Context already lost or unavailable in headless environments.
-        }
+        }, 'best-effort');
       }
-      try {
-        webglAddon.dispose();
-      } catch {
-        // Ignore teardown races if the addon was already detached.
-      }
+      const addon = webglAddon;
+      ignoreThrow(() => addon.dispose(), 'best-effort');
       webglAddon = null;
       hasWebgl = false;
     }

@@ -49,7 +49,7 @@ export function fragmentTarget(root: Element, name: string): HTMLElement | null 
   try {
     decoded = decodeURIComponent(name);
   } catch {
-    // A malformed escape names itself.
+    decoded = name;
   }
   return root.querySelector<HTMLElement>(`[data-md-anchor="${CSS.escape(decoded)}"]`);
 }

@@ -16,6 +16,8 @@
 // without an audio engine; the decode half takes its two contexts from the
 // caller's environment, so a test can hand it stubs.
 
+import { ignoreRejection } from '../utils/ignoreFailure';
+
 /** The canonical cue geometry. internal/soundlib/wav.go refuses anything else. */
 export const CUE_SAMPLE_RATE = 44100;
 export const CUE_CHANNELS = 1;
@@ -102,7 +104,7 @@ export async function renderCueWav(file: File, engine?: CueAudioEngine): Promise
     // An AudioContext holds a hardware output stream open. Closing is
     // best-effort: a context the engine already tore down rejects, and that is
     // not a reason to fail a render that succeeded.
-    void Promise.resolve(context.close()).catch(() => {});
+    void ignoreRejection(Promise.resolve(context.close()), 'best-effort');
   }
 
   if (decoded.duration > CUE_MAX_SECONDS) {

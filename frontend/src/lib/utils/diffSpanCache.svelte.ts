@@ -547,8 +547,7 @@ async function requestSpans(
           ? HighlightEditPatchWithContext(subject, req)
           : HighlightPatchWithContext(primed.workspace, req));
       } catch {
-        // Priming refused — a session without `files:read`, or a scope failure.
-        // Fall through to the wire-safe unprimed request.
+        result = null;
       }
     }
     if (!result) {

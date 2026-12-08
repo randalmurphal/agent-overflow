@@ -3,6 +3,7 @@ import { ReadReviewDiff, ReleaseReviewDiff, type ReviewDiffChunk, type ReviewDif
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { ignoreRejection } from '../utils/ignoreFailure';
 import { PatchParser } from '../utils/patchParser';
 import type { PatchTextLost, PatchTextSource } from '../utils/patchChunks';
 
@@ -70,7 +71,7 @@ export class ReviewDiffSource {
   abandon(): void {
     const first = this.first;
     this.first = null;
-    first?.then((opened) => this.release(opened.id), () => {});
+    void ignoreRejection(first?.then((opened) => this.release(opened.id)), 'best-effort');
   }
 
   /**

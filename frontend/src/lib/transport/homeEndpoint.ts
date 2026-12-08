@@ -38,6 +38,7 @@ import { isNativeShell } from '../native/platform';
 import { forgetCertificatePin } from '../native/networkTrust';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { writeStorageValue } from '../utils/webStorage';
+import { ignoreThrow } from '../utils/ignoreFailure';
 
 /** localStorage key holding every backend's endpoint, home under `''`. */
 const ENDPOINTS_STORE_KEY = 'agent-overflow:backendEndpoints';
@@ -285,11 +286,7 @@ function readEndpointMap(): Record<string, string> | null {
     // somewhere unintended. A registry id may hold no space — it is the
     // prefix of every path-keyed composite key.
     if (typeof value !== 'string' || id.includes(' ')) continue;
-    try {
-      out[id] = normaliseEndpoint(value);
-    } catch {
-      // A damaged entry drops out; the rest of the map still works.
-    }
+    ignoreThrow(() => { out[id] = normaliseEndpoint(value); }, 'best-effort');
   }
   return out;
 }
