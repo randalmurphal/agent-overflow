@@ -153,7 +153,7 @@ func TestEveryToolIsClassifiedAndReadOnlyIsPinned(t *testing.T) {
 	if len(ToolNames) != len(toolTable) {
 		t.Fatalf("ToolNames has %d names, toolTable %d rows", len(ToolNames), len(toolTable))
 	}
-	readOnly := map[string]bool{"thread_search": true, "thread_show": true, "thread_item": true, "thread_options": true, "thread_status": true, "thread_reply": true}
+	readOnly := map[string]bool{"thread_search": true, "thread_show": true, "thread_item": true, "thread_options": true, "thread_status": true}
 	for i, row := range toolTable {
 		if row.effect == effectUnset {
 			t.Errorf("%s has no effect", row.name)

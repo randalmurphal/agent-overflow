@@ -707,6 +707,12 @@ func TestRetireWaitsForAdmittedRequests(t *testing.T) {
 		t.Fatal("Retire returned while an admitted call was running")
 	case <-time.After(50 * time.Millisecond):
 	}
+	// Capability revocation must happen before the drain wait so new requests
+	// are refused while the already-admitted call is still finishing.
+	duringDrain := postToolCall(t, url, "")
+	if duringDrain.StatusCode != http.StatusNotFound {
+		t.Fatalf("capability during Retire drain answered %d, want 404", duringDrain.StatusCode)
+	}
 	close(release)
 	select {
 	case <-retired:

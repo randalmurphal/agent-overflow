@@ -31,7 +31,7 @@ var toolTable = []struct {
 	{"thread_spawn", effectAct},
 	{"thread_send", effectAct},
 	{"thread_ask", effectAct},
-	{"thread_reply", effectReply},
+	{"thread_reply", effectAct},
 	{"thread_status", effectRead},
 	{"thread_cancel", effectAct},
 	{"thread_update", effectAct},
@@ -51,10 +51,7 @@ const (
 	effectUnset toolEffect = iota
 	// effectRead changes nothing outside AO's own export directory.
 	effectRead
-	// effectReply answers the ask a read-only scratch fork was made for:
-	// thread_ask forks the target read-only, and the fork replies with it.
-	effectReply
-	// effectAct starts, sends to, stops or changes a thread or its
+	// effectAct starts, sends to, replies to, stops, or changes a thread or its
 	// coordination state.
 	effectAct
 )
@@ -75,12 +72,11 @@ func IsKnownTool(name string) bool {
 }
 
 // RunsReadOnly reports whether a session confined to reading may call the
-// named tool: it changes nothing, or it is the reply a read-only fork exists
-// to give.
+// named tool without mutating threads or approving routed worker prompts.
 func RunsReadOnly(name string) bool {
 	effect, _ := toolEffectOf(name)
 	switch effect {
-	case effectRead, effectReply:
+	case effectRead:
 		return true
 	case effectUnset, effectAct:
 	}
