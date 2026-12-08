@@ -19,13 +19,20 @@
 	let loadedKatex: KatexModule | null = null;
 	// KaTeX and its stylesheet load together on the first math block, so the
 	// stylesheet stays out of the eager CSS and no KaTeX markup paints
-	// unstyled. One promise for every mount.
+	// unstyled. One promise for every mount while it is pending or loaded;
+	// a failed load is forgotten, so the next mount tries again.
 	let katexLoad: Promise<KatexModule> | null = null;
 	function loadKatex(): Promise<KatexModule> {
-		katexLoad ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([mod]) => {
-			loadedKatex ??= mod.default;
-			return loadedKatex;
-		});
+		katexLoad ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(
+			([mod]) => {
+				loadedKatex ??= mod.default;
+				return loadedKatex;
+			},
+			(error: unknown) => {
+				katexLoad = null;
+				throw error;
+			}
+		);
 		return katexLoad;
 	}
 
@@ -51,22 +58,28 @@
 
 	const streamdown = useStreamdown();
 	let katexInstance = $state.raw<KatexModule | null>(loadedKatex);
+	let loadFailed = $state(false);
 
 	onMount(() => {
 		if (katexInstance) return;
 		const resolveAsync = streamdown.registerAsyncResource?.();
 		loadKatex()
-			.then((katex) => {
-				katexInstance = katex;
-			})
+			.then(
+				(katex) => {
+					katexInstance = katex;
+				},
+				() => {
+					loadFailed = true;
+				}
+			)
 			.finally(() => resolveAsync?.());
 	});
 
-	// KaTeX's HTML; empty until KaTeX loads, null when it rejects the
-	// source, which then shows as written.
+	// KaTeX's HTML; empty until KaTeX loads, null when KaTeX failed to load
+	// or rejects the source, which then shows as written.
 	const html = $derived.by((): string | null => {
 		if (!katexInstance) {
-			return '';
+			return loadFailed ? null : '';
 		}
 		const code = token.text;
 		const displayMode = token.displayMode;
