@@ -236,11 +236,10 @@ type QueueDraftRestored struct {
 // deletes the queue rows and takes back the unconfirmed user rows.
 // Everything is written or nothing is, so no failure or crash leaves a
 // message both in the composer and in a row a later restore takes back
-// again, or in neither. A retired
-// row still marked pendingFlush that the residue rule calls history
-// (unconfirmedUserRowResidueSQL) refuses the whole restore: its message was
-// shown as sent and a later session ran, so neither the row nor its text may
-// move.
+// again, or in neither. A retired row still marked pendingFlush that the
+// residue rule calls history (unconfirmedUserRowResidueSQL) refuses the whole
+// restore with ErrUserRowIsHistory: its message was shown as sent and a later
+// session ran, so neither the row nor its text may move.
 func (s *Store) RestoreFlushQueueToDraft(r QueueDraftRestore) (QueueDraftRestored, error) {
 	threadID := r.Merged.ThreadID
 	if threadID == "" || r.Expected.ThreadID != threadID {
@@ -472,12 +471,60 @@ const listUnconfirmedUserRowsSQL = `SELECT u.thread_id, u.id FROM items u
     )
   ORDER BY u.thread_id, u.turn_index, u.item_index`
 
-// markedHistoryRowSQL finds the row (thread, id) when it is marked
-// pendingFlush (not confirmedUnrun) and the residue rule calls it history.
-const markedHistoryRowSQL = `SELECT EXISTS (SELECT 1 FROM items u
-  WHERE u.thread_id = ? AND u.id = ? AND ` + markedUserRowSQL + `
+// markedHistoryUserRowSQL is true when u is marked pendingFlush (not
+// confirmedUnrun) and the residue rule calls it history.
+const markedHistoryUserRowSQL = markedUserRowSQL + `
     AND NOT (` + confirmedUnrunMetaSQL + `)
-    AND NOT (` + unconfirmedUserRowResidueSQL + `))`
+    AND NOT (` + unconfirmedUserRowResidueSQL + `)`
+
+// markedHistoryRowSQL finds the row (thread, id) when it is marked history
+// (markedHistoryUserRowSQL).
+const markedHistoryRowSQL = `SELECT EXISTS (SELECT 1 FROM items u
+  WHERE u.thread_id = ? AND u.id = ? AND ` + markedHistoryUserRowSQL + `)`
+
+// listMarkedHistoryRowsSQL lists which of a thread's rows, bound as a JSON
+// array, are marked history (markedHistoryUserRowSQL).
+const listMarkedHistoryRowsSQL = `SELECT u.id FROM items u
+  WHERE u.thread_id = ? AND u.id IN (SELECT value FROM json_each(?)) AND ` + markedHistoryUserRowSQL
+
+// ErrUserRowIsHistory refuses to take back a user row still marked
+// pendingFlush that a later turn follows (markedHistoryUserRowSQL): its
+// message was shown as sent and a later session ran with it, so it stays in
+// the timeline and the message counts as delivered.
+var ErrUserRowIsHistory = errors.New("the row is history a later turn follows, not an unconfirmed message; it is kept")
+
+// MarkedHistoryUserRows reports which of ids, rows of threadID, the store
+// keeps as history and refuses to take back (ErrUserRowIsHistory), in one
+// statement. A caller holding messages whose rows these are treats them as
+// delivered rather than taking them back.
+func (s *Store) MarkedHistoryUserRows(threadID string, ids []string) (map[string]bool, error) {
+	history := make(map[string]bool)
+	if len(ids) == 0 {
+		return history, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("store: read history rows of %s: %w", threadID, err)
+	}
+	rows, err := s.reader().Query(listMarkedHistoryRowsSQL, threadID, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("store: read history rows of %s: %w", threadID, err)
+	}
+	scanErr := func() error {
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			history[id] = true
+		}
+		return rows.Err()
+	}()
+	if err := errors.Join(scanErr, rows.Close()); err != nil {
+		return nil, fmt.Errorf("store: read history rows of %s: %w", threadID, err)
+	}
+	return history, nil
+}
 
 // UnconfirmedUserRow names a user row the app reserved for a queued message
 // and never saw confirmed: its meta still carries `pendingFlush`

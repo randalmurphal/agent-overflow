@@ -207,6 +207,21 @@ func (a *App) heldSendIDs(threadID string) (map[string]bool, error) {
 	return held, nil
 }
 
+// forgetUnownedGateLocked drops threadID's gate for a receipt nothing here
+// owns any more, as a turn end does (settleBoundReceiptOnTurnEnd): one gone,
+// bound to another thread, or settled. A session that ends before its turn
+// does would otherwise leave the gate until the next turn end on the thread,
+// which a scratch ask's thread never has. It reports whether it dropped the
+// gate. Caller holds the token's settle lock.
+func (a *App) forgetUnownedGateLocked(threadID, token string, receipt store.ThreadRequestReceipt, found bool) bool {
+	if found && receipt.TargetThreadID == threadID &&
+		(receipt.State == store.ThreadReceiptAccepted || receipt.State == store.ThreadReceiptRunning) {
+		return false
+	}
+	a.forgetReceiptRunning(threadID, token)
+	return true
+}
+
 // settleReceiptOnSessionEnd settles one running receipt for its session's
 // end. One the provider took in with no turn open yet settles as never
 // answered. One it never took in settles as never read, unless its message
@@ -230,8 +245,11 @@ func (a *App) settleReceiptOnSessionEnd(threadID, session, token string, held ma
 		// Its own turn ended: the session's end is one of its thread's,
 		// which cut the turn it ran then, if any.
 		receipt, found, err := a.deliveredReceiptLocked(token)
-		if err != nil || !found || receipt.TargetThreadID != threadID || receipt.State != store.ThreadReceiptRunning {
+		if err != nil {
 			return threadSettlementWork{}, err
+		}
+		if a.forgetUnownedGateLocked(threadID, token, receipt, found) || receipt.State != store.ThreadReceiptRunning {
+			return threadSettlementWork{}, nil
 		}
 		return a.settleHeldReceiptLocked(receipt, gate, heldEnd{sessionEnded: true, session: session})
 	}
@@ -242,7 +260,7 @@ func (a *App) settleReceiptOnSessionEnd(threadID, session, token string, held ma
 	if err != nil {
 		return threadSettlementWork{}, err
 	}
-	if !found || receipt.TargetThreadID != threadID || receipt.State != store.ThreadReceiptRunning {
+	if a.forgetUnownedGateLocked(threadID, token, receipt, found) || receipt.State != store.ThreadReceiptRunning {
 		return threadSettlementWork{}, nil
 	}
 	settlement := interruptedSettlement(threadtools.Cause{Code: threadtools.CauseSessionEndedUnanswered}, "")
@@ -972,11 +990,18 @@ func (t threadToolsApp) replyLocked(caller threadtools.Caller, call threadtools.
 	}
 	text := []byte(call.Text)
 	switch receipt.State {
-	case store.ThreadReceiptRunning:
+	case store.ThreadReceiptAccepted, store.ThreadReceiptRunning:
+		// The target thread holds the token only once it has read the
+		// message, so a reply from it settles an `accepted` receipt too: the
+		// provider can start the turn and the agent answer before the
+		// dispatch marks the receipt `running` (bindRequestDelivery,
+		// markRequestDispatched), and both of those leave a settled
+		// receipt alone.
+		//
 		// The scratch thread stays: this reply is being written in it, and
 		// the caller drops it once the response has been handed back.
 		settled := false
-		work, settled, err = t.app.settleThreadReceiptLocked(call.Token, []string{store.ThreadReceiptRunning}, store.ThreadRequestSettlement{
+		work, settled, err = t.app.settleThreadReceiptLocked(call.Token, []string{store.ThreadReceiptAccepted, store.ThreadReceiptRunning}, store.ThreadRequestSettlement{
 			State:      store.ThreadReceiptReplied,
 			Answer:     text,
 			AnswerKind: store.ThreadAnswerReply,

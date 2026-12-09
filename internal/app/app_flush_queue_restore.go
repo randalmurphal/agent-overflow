@@ -318,6 +318,7 @@ func (a *App) finishFlushRestoreWithMutationsHeld(threadID string, restore flush
 // durable row (lockForQueuedRows).
 func (a *App) restoreFlushItemsToDraftOwing(threadID string, drained []triage.UnconfirmedFlushItem, reason string) flushRestore {
 	drained, withdrawnRows := a.withoutWithdrawnQueued(threadID, drained)
+	drained = a.withoutDeliveredHistory(threadID, drained)
 	if len(drained) == 0 {
 		// The rows of messages wholly withdrawn leave the timeline even so.
 		return flushRestore{requeueFailed: requeueOutcome{retire: a.retireWithdrawnRows(threadID, withdrawnRows)}}
@@ -484,15 +485,85 @@ func (a *App) withoutWithdrawnQueued(threadID string, drained []triage.Unconfirm
 }
 
 // retireWithdrawnRows takes the timeline rows of messages wholly withdrawn
-// out of the timeline (cleanupStaleFlushRow), joining what it could not.
+// out of the timeline (cleanupStaleFlushRow), joining what it could not. A
+// row the store keeps as history stays with its message, which was
+// delivered (store.ErrUserRowIsHistory).
 func (a *App) retireWithdrawnRows(threadID string, rows []string) error {
 	var failed []error
 	for _, row := range rows {
-		if _, err := a.cleanupStaleFlushRow(threadID, row); err != nil {
+		if _, err := a.cleanupStaleFlushRow(threadID, row); err != nil && !errors.Is(err, store.ErrUserRowIsHistory) {
 			failed = append(failed, fmt.Errorf("%s: %w", row, err))
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// historyRows reads which of rows, timeline rows of threadID, the store keeps
+// as history (store.MarkedHistoryUserRows). A failed read reports none: the
+// store still refuses to take one back (store.ErrUserRowIsHistory), and the
+// caller's next pass reads again.
+func (a *App) historyRows(threadID string, rows []string) map[string]bool {
+	if len(rows) == 0 {
+		return nil
+	}
+	history, err := a.store.MarkedHistoryUserRows(threadID, rows)
+	if err != nil {
+		log.Printf("flush queue: read which rows of %s are history: %v", threadID, err)
+		return nil
+	}
+	return history
+}
+
+// withoutDeliveredHistory is drained less the messages whose row the store
+// keeps as history (store.ErrUserRowIsHistory): a later turn ran with the row
+// shown as sent, so the message was delivered. It is neither taken back to
+// the composer nor queued again; it settles as a dispatched message does,
+// its queue rows retired with its injector's bookkeeping
+// (settleDeliveredHistory).
+func (a *App) withoutDeliveredHistory(threadID string, drained []triage.UnconfirmedFlushItem) []triage.UnconfirmedFlushItem {
+	var rows []string
+	for _, item := range drained {
+		if row := unconfirmedRowID(item); row != "" {
+			rows = append(rows, row)
+		}
+	}
+	history := a.historyRows(threadID, rows)
+	if len(history) == 0 {
+		return drained
+	}
+	kept := make([]triage.UnconfirmedFlushItem, 0, len(drained))
+	var delivered []triage.UnconfirmedFlushItem
+	for _, item := range drained {
+		if history[unconfirmedRowID(item)] {
+			delivered = append(delivered, item)
+		} else {
+			kept = append(kept, item)
+		}
+	}
+	a.settleDeliveredHistory(threadID, delivered)
+	return kept
+}
+
+// settleDeliveredHistory settles messages whose rows are history as
+// settleFlushGroup settles a dispatched group: their queue rows go in one
+// statement, then each injector's bookkeeping runs, which reads from the row
+// that the message was delivered.
+func (a *App) settleDeliveredHistory(threadID string, delivered []triage.UnconfirmedFlushItem) {
+	if len(delivered) == 0 {
+		return
+	}
+	ids := queueRowIDs(delivered)
+	for _, item := range delivered {
+		if item.QueueItemID != "" && !slices.Contains(ids, item.QueueItemID) {
+			ids = append(ids, item.QueueItemID)
+		}
+	}
+	if _, err := a.store.DeleteDispatchedFlushQueueItems(ids); err != nil {
+		log.Printf("flush queue: delete durable rows [%s] of %s, delivered as history: %v", strings.Join(ids, " "), threadID, err)
+	}
+	for _, item := range delivered {
+		item.Settlement.Settle("")
+	}
 }
 
 // memberCut is what withoutQueueMembers left of an item.
@@ -847,6 +918,8 @@ func (a *App) dropUnconfirmedSends(threadID string, dispatched []triage.QueuedFl
 			drained = append(drained, triage.UnconfirmedFlushItem{QueueItemID: item.ID, Payload: item.Payload, StaleUserItemID: item.StaleUserItemID})
 		}
 	}
+	// A message whose row is history was delivered: the drop leaves it.
+	drained = a.withoutDeliveredHistory(threadID, drained)
 	var queueItemIDs, userItemIDs []string
 	var failed []error
 	for _, item := range drained {
@@ -856,6 +929,10 @@ func (a *App) dropUnconfirmedSends(threadID string, dispatched []triage.QueuedFl
 		}
 		a.noteUnconfirmedAppMessagesDropped(threadID, item)
 		returned, err := a.store.RetireUndeliveredUserRow(threadID, rowID)
+		if errors.Is(err, store.ErrUserRowIsHistory) {
+			// It became history after the read above: delivered, and kept.
+			continue
+		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", rowID, err))
 			continue
@@ -1061,6 +1138,11 @@ func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.E
 		queueID := p.QueueItemID
 		if queueID == "" {
 			queueID = flushqueue.NewItemID()
+		}
+		// The provider never ran it, so a later turn must not make its row
+		// history the retry would settle as delivered.
+		if err := a.markUserRowConfirmedUnrun(threadID, p.UserItemID); err != nil {
+			log.Printf("flush queue: mark requeued row %s/%s unrun: %v", threadID, p.UserItemID, err)
 		}
 		a.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
 			ID:              queueID,

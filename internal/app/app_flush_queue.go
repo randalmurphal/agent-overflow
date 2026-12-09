@@ -583,7 +583,11 @@ func (a *App) retireWithdrawnCopies(threadID string, copies []triage.QueuedFlush
 // withdrawal from now on finds dispatched (flushItemWritten). A withdrawal
 // and a send of one message are thereby ordered: whichever takes the lock
 // first wins. The timeline row a dropped message still had goes with it
-// (retireWithdrawnCopies). The caller holds the thread's action lock.
+// (retireWithdrawnCopies). A message whose earlier row the store keeps as
+// history (store.ErrUserRowIsHistory) was delivered: it leaves the group
+// and settles as a dispatched one, so its row's refusal to be taken back
+// never holds the queue (settleDeliveredHistory). The caller holds the
+// thread's action lock.
 func (a *App) commitFlushGroup(threadID string, generation uint64, group []triage.QueuedFlushItem) ([]triage.QueuedFlushItem, error) {
 	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
 		return nil, ErrShuttingDown
@@ -602,17 +606,27 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 		unlock()
 		return nil, err
 	}
+	var staleRows []string
+	for _, item := range group {
+		staleRows = append(staleRows, staleRowsOf(item)...)
+	}
+	history := a.historyRows(threadID, staleRows)
 	sending := make([]triage.QueuedFlushItem, 0, len(group))
 	writing := make(map[string]struct{}, len(group))
 	dropped := make(map[string]struct{})
 	var withdrawn []triage.QueuedFlushItem
+	var delivered []triage.UnconfirmedFlushItem
 	for _, item := range group {
-		if item.NoRow || present[item.ID] {
-			sending = append(sending, item)
-			writing[item.ID] = struct{}{}
-		} else {
+		switch {
+		case !item.NoRow && !present[item.ID]:
 			dropped[item.ID] = struct{}{}
 			withdrawn = append(withdrawn, item)
+		case history[item.StaleUserItemID]:
+			dropped[item.ID] = struct{}{}
+			delivered = append(delivered, unconfirmedFromQueued(item))
+		default:
+			sending = append(sending, item)
+			writing[item.ID] = struct{}{}
 		}
 	}
 	a.flushDispatch.mu.Lock()
@@ -627,6 +641,7 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 	a.flushDispatch.mu.Unlock()
 	retireErr := a.retireWithdrawnCopies(threadID, withdrawn)
 	unlock()
+	a.settleDeliveredHistory(threadID, delivered)
 	a.finishRequeue(threadID, requeueOutcome{retire: retireErr})
 	return sending, nil
 }
@@ -1525,7 +1540,26 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 // so one member owns the obligation to clean it up before persisting again).
 // On success requeue is nil, and the string is the token of the session the
 // group was written to.
-func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem, doneSettle *func()) ([]QueueFlushedItem, bool, []triage.QueuedFlushItem, string, error) {
+//
+// A requeue whose fresh quiet row was never written to the provider (every
+// error return that hands the group back: the write was refused, as a
+// claude-tui session refuses one while a person holds its terminal, or
+// failed outright) marks that row confirmedUnrun. A later turn, such as one
+// the person starts from that terminal, then never makes the row history
+// (store.ErrUserRowIsHistory), so the retry sends the message instead of
+// settling it as delivered.
+func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem, doneSettle *func()) (flushed []QueueFlushedItem, emitted bool, requeueOut []triage.QueuedFlushItem, written string, err error) {
+	// unrunRow is the quiet row this dispatch persisted, from its persist
+	// until the provider write.
+	var unrunRow string
+	defer func() {
+		if err == nil || unrunRow == "" || len(requeueOut) == 0 || requeueOut[0].StaleUserItemID != unrunRow {
+			return
+		}
+		if markErr := a.markUserRowConfirmedUnrun(threadID, unrunRow); markErr != nil {
+			err = errors.Join(err, markErr)
+		}
+	}()
 	requeue := slices.Clone(group)
 	if a.shuttingDown.Load() {
 		return nil, false, requeue, "", ErrShuttingDown
@@ -1855,6 +1889,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		a.publishFlushDispatch(threadID, group, flushedItems)
 		// One row, one cleanup obligation: the first member owns it.
 		requeue[0].StaleUserItemID = userItem.ID
+		unrunRow = userItem.ID
 
 	} else {
 		// Deferred: row persists at echo time via persistDeferredUserText.

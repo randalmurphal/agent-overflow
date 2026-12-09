@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -399,6 +400,21 @@ func (a *App) noteRequestsWriting(threadID, session string, sendIDs []string) {
 // caller drops (receiptGate).
 func (a *App) noteReceiptRunning(threadID, token, session string) bool {
 	return a.noteReceiptGate(threadID, token, session, false)
+}
+
+// receiptRunsLocked reports whether token's receipt is one a dispatch or a
+// delivery still moves: `accepted` or `running`. A settled one takes no
+// gate. Its settlement forgot the gate under the same settle lock
+// (settleReadReceiptLocked), and nothing would forget one armed after it. A
+// failed read reports true, so a store error never drops a delivery. Caller
+// holds the token's settle lock.
+func (a *App) receiptRunsLocked(token string) bool {
+	receipt, found, err := a.store.GetThreadRequestReceipt(token)
+	if err != nil {
+		log.Printf("thread tools: read receipt %s before its gate: %v", token, err)
+		return true
+	}
+	return found && (receipt.State == store.ThreadReceiptAccepted || receipt.State == store.ThreadReceiptRunning)
 }
 
 // noteReceiptTakenIn records that session took the receipt's message in

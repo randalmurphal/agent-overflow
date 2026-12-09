@@ -215,7 +215,7 @@ func (t threadToolsApp) requeueRequestWithLock(token, targetThreadID string, mes
 func (t threadToolsApp) markRequestDispatched(token, targetThreadID, session, messageItemID string) {
 	unlock := t.app.threadRequestSettleLock(token)
 	defer unlock()
-	if !t.app.noteReceiptRunning(targetThreadID, token, session) {
+	if !t.app.receiptRunsLocked(token) || !t.app.noteReceiptRunning(targetThreadID, token, session) {
 		return
 	}
 	// The store moves a source row here to `running` in the same write.
@@ -258,7 +258,7 @@ func (a *App) rebindRequestDelivery(token, targetThreadID, session, messageItemI
 	func() {
 		unlock := a.threadRequestSettleLock(token)
 		defer unlock()
-		if !a.noteReceiptRunning(targetThreadID, token, session) {
+		if !a.receiptRunsLocked(token) || !a.noteReceiptRunning(targetThreadID, token, session) {
 			return
 		}
 		moved, err := a.writeReceiptBindingLocked(token, receiptBinding{
@@ -294,6 +294,14 @@ func (a *App) bindRequestDelivery(token, targetThreadID, session, messageItemID 
 	func() {
 		unlock := a.threadRequestSettleLock(token)
 		defer unlock()
+		if !a.receiptRunsLocked(token) {
+			// Settled while the message was on its way, a reply from the
+			// target included: nothing is left to watch, and a cancel
+			// waiting on this delivery stops the turn if it is the
+			// message's.
+			a.cancelOnDelivery(token, targetThreadID, turnIndex, ownTurn)
+			return
+		}
 		// The observer's gate is set BEFORE the row, so a turn that ends
 		// between the two still reaches this token. The gate only says
 		// "look"; the store row says whether there is anything to settle.
