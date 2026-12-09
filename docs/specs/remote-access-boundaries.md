@@ -40,7 +40,7 @@ handlers `ms-msdt`, `search-ms`, `ms-officecmd`, `ms-cxh`,
 prefix). Denied schemes render as a tagged blocked span; schemeless
 paths, Windows drive paths and unclaimed `file:` URLs render as an
 untagged reference. A click on any anchor goes through the click
-delegate (`utils/externalLinks.ts`, `openableExternalURL`) to the
+delegate (`stores/externalLinks.ts`, `openableExternalURL`) to the
 backend opener, which re-validates against the same list
 (`internal/externalurl`, `TestDeniedSchemesMatchFrontend` keeps the
 copies identical) and refuses `file:` separately because the Windows
@@ -71,7 +71,7 @@ the bytes, not by what the reference claimed: `file` kinds are never
 rendered, only saved to the owning computer, downloaded by the browser
 or opened on the forge, and `image/svg+xml` uses a `data:` URL rather
 than a blob URL so a navigated-to SVG cannot run script on the app
-origin. A forge `image` has the image menu (`utils/imageMenuActions.ts`):
+origin. A forge `image` has the image menu (`stores/imageMenuActions.ts`):
 Copy Image rasterises the original to PNG (the bytes the page holds, or
 a fetch of the original when it painted a display-size derivative), and the
 save row runs the same activation as a file chip, labelled "Open on

@@ -7,12 +7,13 @@
 
 import { compositeKey } from './compositeKey';
 import { workflowClosedDuration } from './format';
-import type {
-  WorkItem,
-  WorkItemPhase,
-  WorkItemUnit,
-  WorkflowDispositionReceipt,
-  WorkflowItemDetail,
+import {
+  parseWorkflowDisposition,
+  type WorkItem,
+  type WorkItemPhase,
+  type WorkItemUnit,
+  type WorkflowDispositionReceipt,
+  type WorkflowItemDetail,
 } from '../types/workflow';
 
 export type WorkflowResolutionKind =
@@ -237,6 +238,32 @@ export function workflowHasCheckout(
 ): boolean {
   if (item.parentItemId) return false;
   return detail.treeCheckout === true || disposition?.cleanupFailed === true;
+}
+
+/**
+ * The row input a run's record and evidence decide. The footer adds what only
+ * it knows (the next phase's name, the stop request).
+ */
+export function workflowRecordRowInput(
+  item: Pick<WorkItem, 'state' | 'reason' | 'parentItemId' | 'disposition'>,
+  detail: Pick<WorkflowItemDetail, 'treeCheckout'>,
+): WorkflowActionRowInput {
+  const disposition = parseWorkflowDisposition(item.disposition);
+  return {
+    kind: workflowResolutionKind(item),
+    disposed: disposition !== null,
+    checkout: workflowHasCheckout(item, detail, disposition),
+    cleanupFailed: disposition?.cleanupFailed === true,
+  };
+}
+
+/**
+ * The actions a session receipt keeps beside it. A merge or PR can leave the
+ * tree's worktrees on disk (`cleanup: manual`), and removing them is the one
+ * action left on a disposed run.
+ */
+export function workflowReceiptActions(row: readonly WorkflowActionButton[]): WorkflowActionButton[] {
+  return row.filter((action) => action.id === 'cleanup');
 }
 
 /**

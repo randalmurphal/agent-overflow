@@ -256,7 +256,9 @@ Unchanged from rev 1 except the set: all parked runs (every `needs-human`
 reason including paused/interrupted/unit-failed) **plus
 done-awaiting-disposition**, app-wide (respecting the project filter),
 oldest-parked first, wrapping. `j`/`k` step; acting shows the receipt then
-auto-advances (~650ms); exhaustion pushes **all-clear** (centered ✓,
+auto-advances (~650ms), except past a receipt that keeps `Remove worktree`
+(a disposition that left the tree's worktrees on disk), which stays until
+`Back` or `j`; exhaustion pushes **all-clear** (centered ✓,
 "Nothing needs you", session summary, `Back` → home). Child-run parks appear
 as their **root** run (one sweep stop per tree); the map opens at the
 parked node.

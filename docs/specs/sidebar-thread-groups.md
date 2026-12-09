@@ -269,11 +269,11 @@ Names are trimmed and non-empty; a blank rename is rejected.
   label), folder glyph before the name. The chevron centres on the
   top-level pin column, the member rail drops from its centre, members'
   pins centre under the folder glyph and their titles align with the
-  group name (`utils/sidebarRowMetrics.ts` derives each offset), member count when
+  group name (`stores/sidebarRowMetrics.ts` derives each offset), member count when
   collapsed, inline rename on double-click / F2, its own context menu
   (`ThreadGroupContextMenu.svelte`). Members render through `ThreadRow`
   at `indent = depth + 1` and reserve the pin gutter inside the group
-  rail. Shared row dimensions live in `utils/sidebarRowMetrics.ts`.
+  rail. Shared row dimensions live in `stores/sidebarRowMetrics.ts`.
   `ThreadRowPinButton` takes its writes as `onToggle` / `onCycleBurner`
   closures; its hover text says that right-click on a pin toggles front
   and back burner. Every thread row is a pin target.

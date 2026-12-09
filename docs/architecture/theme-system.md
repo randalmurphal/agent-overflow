@@ -79,7 +79,7 @@ pattern is the one to copy: `setProperty('--font-sans', …)` on `<html>`
 only when the user picked a non-default; `removeProperty` at the default
 so the cascade (`@theme` in app.css) stays the single source of truth.
 Memoized (`lastSans/lastMono`); lazy CSS import for Hack Nerd.
-`utils/zoom.ts` is the same shape for `fontSize`.
+`stores/zoom.ts` is the same shape for `fontSize`.
 
 **Perf constraint for a live theme editor**: every
 `setProperty` on `<html>` invalidates style for the entire document

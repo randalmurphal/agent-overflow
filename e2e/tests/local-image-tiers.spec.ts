@@ -1,6 +1,6 @@
 // A local image an agent wrote is painted from a display-density
 // derivative: the ladder tier for its box width at this device pixel ratio
-// (utils/imageTiers.ts, internal/attachment/derive.go). The <img> carries
+// (stores/imageTiers.ts, internal/attachment/derive.go). The <img> carries
 // the file's pixel size whichever tier is painted, so widening the pane
 // swaps a sharper tier into the same element and the row never reflows
 // through a placeholder; narrowing keeps what is painted. A click opens the

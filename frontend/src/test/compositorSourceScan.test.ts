@@ -34,4 +34,14 @@ describe('compositor source scan', () => {
     `;
     expect(findCompositorSourceFindings(source)).toEqual([]);
   });
+
+  it('ignores a comment after a template literal with substitutions', () => {
+    const source = `
+      const label = \`\${count} of \${total.at(\`\${index}\`)}\`;
+      const other = { key: \`a\${b}\` };
+      // a standing indicator must not use animate-spin
+    `;
+    expect(findCompositorSourceFindings(source)).toEqual([]);
+    expect(kinds(`const label = \`\${count}\`;\n<div class="animate-spin">`)).toEqual(['continuous spin animation']);
+  });
 });

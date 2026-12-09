@@ -1,7 +1,7 @@
 // Find in the thread terminal under the compact layout: the tab strip's
 // find button has the compact hit target, the bar covers the tab strip, not
 // the grid, with the on-screen key row still visible, and a query counts the
-// shell's lines. The browser's Back (the ladder utils/stepBack.ts runs)
+// shell's lines. The browser's Back (the ladder stores/stepBack.ts runs)
 // closes the bar first and leaves the terminal open, whether focus is in the
 // bar or back in the terminal; the next Back closes the terminal. Desktop
 // coverage: terminal-find.spec.ts. The key row while find has focus is the

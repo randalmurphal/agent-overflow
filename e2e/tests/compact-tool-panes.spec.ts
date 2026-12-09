@@ -1,7 +1,7 @@
 // Tool panes under the compact layout: Workflows opens from the list's tools
 // row as a full-width pane on the thread screen, and Back is one step at a
 // time. Inside a run detail the browser's Back (the same ladder as Android's,
-// utils/stepBack.ts) steps to the Workflows home first, then to the list; the
+// stores/stepBack.ts) steps to the Workflows home first, then to the list; the
 // header's Back does the same. Reopening the tool reveals the same pane.
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';

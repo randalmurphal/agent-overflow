@@ -1,5 +1,5 @@
 // The pane find bar under the compact layout and the browser's Back (the
-// ladder utils/stepBack.ts runs): with Settings opened over a thread whose
+// ladder stores/stepBack.ts runs): with Settings opened over a thread whose
 // find is open, Back closes Settings first and leaves the find open; the
 // next Back closes the find, and the one after returns to the list. With
 // find open in a thread and an agent pane opened from it on screen (focus

@@ -393,6 +393,42 @@ describe('workflowRuns store', () => {
     }
   });
 
+  it('a refresh during the overlay\'s first load lists every run, so a resolved run keeps its Recent row', async () => {
+    vi.useFakeTimers();
+    try {
+      // Boot: a cancelled run is resolved, so the attention listing omits it.
+      const cancelled = item('run-cancelled', { state: 'cancelled', reason: '' });
+      setBindingMock('WorkflowListUnresolvedItems', async () => []);
+      await hydrateWorkflowAttention();
+
+      let answerFirstListing!: (items: WorkItem[]) => void;
+      const listItems = setBindingMock('WorkflowListItems', () => new Promise<WorkItem[]>((resolve) => {
+        answerFirstListing = resolve;
+      }));
+      setBindingMock('WorkflowGetEngineState', async () => ({ paused: false }));
+      setBindingMock('WorkflowListDefinitions', async () => ({ baseBranch: 'main', workflows: [] }));
+      setBindingMock('WorkflowListItemCosts', async () => ({}));
+      const release = retainWorkflowOverlay();
+      const load = loadWorkflowsOverlayData(['p1']);
+      expect(isWorkflowOverlayLoaded()).toBe(false);
+
+      // A refresh (a connection edge, a run event) lands while the first
+      // listing is still out. It must not narrow the listing to attention rows.
+      listItems.mockImplementation(async () => [cancelled]);
+      refreshWorkflowRunsSoon();
+      await vi.advanceTimersByTimeAsync(1_000);
+      answerFirstListing([cancelled]);
+      await load;
+
+      expect(isWorkflowOverlayLoaded()).toBe(true);
+      expect(getWorkflowRun('run-cancelled')?.state).toBe('cancelled');
+      expect(getWorkflowsHomeGroups()[0]?.recent.map((run) => run.id)).toEqual(['run-cancelled']);
+      release();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('resets workflowsHome derived cache on idle trim only when the overlay is unmounted', async () => {
     resetWorkflowsHomeForTest();
     overlayBindings([item('run-1')]);

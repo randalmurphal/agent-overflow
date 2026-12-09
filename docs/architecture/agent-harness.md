@@ -1289,7 +1289,7 @@ The drain signal is deliberately NOT the bridge's settledness machinery.
 precisely so a run measures a renderer with no observer on it, and
 re-arming one to detect quiet would perturb the experiment it is timing.
 It is cheap store state instead: `window.__aoRevealDrain()`
-(`frontend/src/lib/utils/revealDrainProbe.ts`, whitelisted in the bridge's
+(`frontend/src/lib/stores/revealDrainProbe.ts`, whitelisted in the bridge's
 globals table) folds the pane registry into `{panes, draining, smoothers,
 boundaries}`: one SvelteMap size and one nullable field per pane, no DOM
 walk. The CLI polls it at 250ms and needs two consecutive empty readings,

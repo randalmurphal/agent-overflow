@@ -1,5 +1,5 @@
 // The lightbox under the compact layout tops out at the widest ladder tier
-// (utils/imageTiers.ts#fullSizeMaxWidth): a phone's webview decoding a
+// (stores/imageTiers.ts#fullSizeMaxWidth): a phone's webview decoding a
 // file past the derivative pixel cap can take the page down, so the
 // sharper image it loads behind the painted tier is the 5120 tier, never
 // the file itself. The timeline still paints the tier the phone's box

@@ -1,5 +1,5 @@
 // The browser's Back inside a review on the compact layout (the ladder
-// utils/stepBack.ts runs, as Android's Back does): a surface open inside
+// stores/stepBack.ts runs, as Android's Back does): a surface open inside
 // the review closes before the review. In a thread's companion review an
 // open menu, the full-screen diagram viewer, the open file-tree rail and
 // a CI job's log each close on one Back with the review still on screen,

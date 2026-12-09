@@ -39,7 +39,7 @@ the browser for `http(s)`, the mail client for `mailto:`, an editor for
 
 ## Frontend entry points
 
-Every UI path that opens a URL goes through `utils/externalLinks.ts`
+Every UI path that opens a URL goes through `stores/externalLinks.ts`
 (`handleExternalURL`), which picks the `OpenExternalURL` binding or
 `window.open` by run mode. There is no second wrapper. Current callers:
 

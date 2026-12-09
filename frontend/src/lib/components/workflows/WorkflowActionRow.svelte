@@ -15,11 +15,12 @@
   // same one.
 
   import { tick } from 'svelte';
-  import { parseWorkflowDisposition, type WorkItem, type WorkflowItemDetail } from '../../types/workflow';
+  import type { WorkItem, WorkflowItemDetail } from '../../types/workflow';
   import {
     workflowActionForKey,
     workflowActionRow,
-    workflowHasCheckout,
+    workflowReceiptActions,
+    workflowRecordRowInput,
     workflowResolutionKind,
     type WorkflowActionButton,
     type WorkflowActionId,
@@ -74,20 +75,10 @@
       ? { armed: item.softStop === true }
       : undefined,
   );
-  let disposition = $derived(parseWorkflowDisposition(item.disposition));
-  let row = $derived(workflowActionRow({
-    kind,
-    nextPhaseId,
-    softStop,
-    disposed: disposition !== null,
-    checkout: workflowHasCheckout(item, detail, disposition),
-    cleanupFailed: disposition?.cleanupFailed === true,
-  }));
+  let row = $derived(workflowActionRow({ ...workflowRecordRowInput(item, detail), nextPhaseId, softStop }));
   let receipt = $derived(getWorkflowReceipt(item.id));
-  // A session receipt replaces the row, but a merge or PR from this row can
-  // leave the tree's worktrees on disk (`cleanup: manual`), and removing them
-  // is the one action left: it stays beside the receipt.
-  let receiptRow = $derived(receipt ? row.filter((action) => action.id === 'cleanup') : []);
+  // A session receipt replaces the row; what it keeps beside it stays.
+  let receiptRow = $derived(receipt ? workflowReceiptActions(row) : []);
   let armed = $derived(getWorkflowArmedAction());
   let latestThreadId = $derived([...(detail.phases ?? [])].reverse().find((phase) => phase.threadId)?.threadId ?? '');
   // Work placed on another computer has its thread there, so its phase thread
