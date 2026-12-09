@@ -6,7 +6,6 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/codexghost"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
@@ -39,7 +38,7 @@ func (a *Service) RetireBackgroundRuntime(threadID string) error {
 	if a == nil || a.store == nil {
 		return nil
 	}
-	retired, err := a.store.RetireCodexBackgroundRuntime(threadID, codexghost.GhostSummary, time.Now().UnixMilli())
+	retired, err := a.store.RetireCodexBackgroundRuntime(threadID, ghostSummary, time.Now().UnixMilli())
 	if err != nil {
 		return fmt.Errorf("retire Codex background runtime for %s: %w", threadID, err)
 	}
@@ -87,7 +86,7 @@ func (a *Service) RecoverBackgroundRuntimeOnStartup() error {
 	if a == nil || a.store == nil {
 		return nil
 	}
-	retired, err := a.store.RecoverCodexBackgroundRuntime(codexghost.GhostSummary, time.Now().UnixMilli())
+	retired, err := a.store.RecoverCodexBackgroundRuntime(ghostSummary, time.Now().UnixMilli())
 	if len(retired) > 0 {
 		log.Printf("app: retired %d Codex background items from the prior app instance", len(retired))
 	}
@@ -200,7 +199,7 @@ func (a *Service) reconcileSession(ctx context.Context, threadID string, sess Li
 			}
 			defer doneStore()
 		}
-		retired, err := a.store.RetireCodexBackgroundRuntime(threadID, codexghost.GhostSummary, time.Now().UnixMilli())
+		retired, err := a.store.RetireCodexBackgroundRuntime(threadID, ghostSummary, time.Now().UnixMilli())
 		if err != nil {
 			return fmt.Errorf("app: reconcile Codex runtime retirement: %w", err)
 		}
