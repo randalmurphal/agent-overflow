@@ -502,6 +502,18 @@ describe('watchdog', () => {
     }
   });
 
+  it('arms a watchdog that does not keep a Node process alive', () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      startPerfRun({ meters: ['dom'] });
+      const index = timers.mock.calls.findIndex(([, ms]) => ms === PERF_WATCHDOG_MS);
+      expect((timers.mock.results[index].value as NodeJS.Timeout).hasRef()).toBe(false);
+    } finally {
+      stopPerfRun();
+      timers.mockRestore();
+    }
+  });
+
   it('does not fire after a normal stop', () => {
     useTimerFakes();
     try {

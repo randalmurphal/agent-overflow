@@ -27,6 +27,11 @@ export type LifetimeListenOptions =
   | boolean
   | (Omit<AddEventListenerOptions, 'once' | 'signal'> & { once?: never; signal?: never });
 
+/** `unref`: a Node timer does not keep its process alive (a no-op on a browser timer id). */
+export interface LifetimeTimeoutOptions {
+  unref?: boolean;
+}
+
 type Release = () => void;
 type Observing = { observe(...args: never[]): void; disconnect(): void };
 type Handler<T, E> = ((this: T, event: E) => unknown) | { handleEvent(event: E): unknown };
@@ -55,7 +60,7 @@ export interface Lifetime {
   listen<K extends keyof WebSocketEventMap>(target: WebSocketEventTarget | null | undefined, type: K, handler: (event: WebSocketEventMap[K]) => void): Release;
   listen(target: EventTarget | null | undefined, type: string, handler: EventListenerOrEventListenerObject, options?: LifetimeListenOptions): Release;
   /** Runs `fn` once after `ms` unless released or disposed first. */
-  timeout(fn: () => void, ms: number): Release;
+  timeout(fn: () => void, ms: number, options?: LifetimeTimeoutOptions): Release;
   /** Runs `fn` every `ms` until released or disposed. */
   interval(fn: () => void, ms: number): Release;
   /** Calls `observer.observe(...args)` and disconnects the observer at dispose. Returns `observer`. */
@@ -117,7 +122,7 @@ class LifetimeImpl implements Lifetime {
     return this.add(() => target.removeEventListener(type, listener, options));
   }
 
-  timeout(fn: () => void, ms: number): Release {
+  timeout(fn: () => void, ms: number, options?: LifetimeTimeoutOptions): Release {
     const live = this.#live;
     if (live === null) return NOOP;
     const release = (): void => {
@@ -126,6 +131,7 @@ class LifetimeImpl implements Lifetime {
     const handle = setTimeout(() => {
       if (live.delete(release)) fn();
     }, ms);
+    if (options?.unref) (handle as { unref?: () => void }).unref?.();
     live.add(release);
     return release;
   }

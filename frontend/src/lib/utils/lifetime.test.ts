@@ -320,6 +320,27 @@ describe('timers', () => {
     life.dispose();
   });
 
+  it('unrefs a Node timer on request and still fires it', () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const life = createLifetime();
+    const fn = vi.fn();
+    life.timeout(fn, 60_000);
+    life.timeout(fn, 60_000, { unref: true });
+    const [kept, unrefed] = timers.mock.results.map((result) => result.value as NodeJS.Timeout);
+    expect(kept.hasRef()).toBe(true);
+    expect(unrefed.hasRef()).toBe(false);
+    life.dispose();
+    timers.mockRestore();
+
+    vi.useFakeTimers();
+    const fires = createLifetime();
+    fires.timeout(fn, 10, { unref: true });
+    vi.advanceTimersByTime(10);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fires.size).toBe(0);
+    fires.dispose();
+  });
+
   it('holds only live entries across many transient timeouts and children', () => {
     vi.useFakeTimers();
     const life = createLifetime();

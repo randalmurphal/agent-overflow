@@ -78,7 +78,8 @@ export function armMutationClock(): void {
 
 function scheduleMutationClockDisarm(life: Lifetime): void {
   releaseLinger?.();
-  releaseLinger = life.timeout(disarmMutationClock, MUTATION_CLOCK_LINGER_MS);
+  // unref: the linger must never be what keeps a Node-side test process alive.
+  releaseLinger = life.timeout(disarmMutationClock, MUTATION_CLOCK_LINGER_MS, { unref: true });
 }
 
 /** Disconnects the observer and cancels the linger. Safe when not armed. */

@@ -146,6 +146,7 @@ export function clearPerfSelfDisarm(): void {
  */
 function armWatchdog(state: PerfRun): void {
   state.watchdog?.();
+  // unref: a watchdog must never be what keeps a Node-side test process alive.
   state.watchdog = state.life.timeout(() => {
     if (run !== state) return;
     run = null;
@@ -154,7 +155,7 @@ function armWatchdog(state: PerfRun): void {
     // it, and holding a run's histogram for a caller that vanished is the
     // retention this rig is supposed to be measuring.
     selfDisarmed = { runId: state.runId, afterMs: PERF_WATCHDOG_MS };
-  }, PERF_WATCHDOG_MS);
+  }, PERF_WATCHDOG_MS, { unref: true });
 }
 
 /** Arms the meters. Re-arming replaces the previous run rather than stacking observers. */

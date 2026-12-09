@@ -586,6 +586,18 @@ describe('mutation clock', () => {
     }
   });
 
+  it('arms a linger that does not keep a Node process alive', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await answerHarnessQuery({ v: 1, kind: 'viewport' });
+      const index = timers.mock.calls.findIndex(([, ms]) => ms === MUTATION_CLOCK_LINGER_MS);
+      expect((timers.mock.results[index].value as NodeJS.Timeout).hasRef()).toBe(false);
+    } finally {
+      stopHarnessBridge();
+      timers.mockRestore();
+    }
+  });
+
   // A settle POLL must observe ONE continuous history. Re-installing the
   // observer per lap would restart the clock every lap, and `settled` could
   // then never become true no matter how quiet the document went.
