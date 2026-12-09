@@ -131,9 +131,27 @@ origin. Do not weaken CSP, put credentials in navigation URLs, or confuse a page
 navigation with native/desktop route selection. Browser access keeps its existing
 same-origin behavior; the installed clients provide independent route selection.
 
-Each row in Remote access → Connect to a computer represents one computer. Its connection details can show
-the address in use and allow a verified address repair. Choosing a conversation
-or execution host remains separate from choosing a network route.
+Each row in Remote access → Connect to a computer represents one computer. Its connection details
+(`ComputerConnection.svelte`) list every known route with its kind (tailnet,
+LAN or other address), the route in use and the last check of each, and allow
+a verified address repair. An offline computer's status strip links there.
+Choosing a conversation or execution host remains separate from choosing a
+network route.
+
+The last check of each route is kept in memory by the client that selects:
+`deviceclient` for desktop and `--connect` carriers (listed by `ListBackends`),
+`transport/computerRoutes.ts` for native Android. Both name the same outcomes:
+`ok`, `timeout`, `pin-mismatch`, `different-computer`, `http-status`,
+`starting` and `unreachable`; a check its own race cancelled records nothing.
+Outcomes are never persisted and are pruned with the route set. Reading
+them holds no selection state: a computer reached without route selection (an
+older APK, a plain-HTTP pairing) keeps its ordinary socket path, and Check now
+refuses one. A certificate refusal is `pin-mismatch` only on a pinned route. Check now
+(`CheckBackendRoutes`, `checkComputerRoutes`) verifies every known route at
+once under the selection deadline without a credential. It records outcomes
+only: it never changes the pairing, its credential, the saved routes, the route
+in use or thread ownership. When a route answers for an offline computer, the
+next connection attempt runs at once and selects as usual.
 
 ## Validation
 

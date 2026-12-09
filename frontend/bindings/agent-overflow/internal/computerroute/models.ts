@@ -5,6 +5,32 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+/**
+ * Kind names the network an endpoint is reached through, for display. It
+ * is not trust: every kind is verified the same way before use.
+ */
+export enum Kind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * KindTailnet is a Tailscale MagicDNS name or tailnet address.
+     */
+    KindTailnet = "tailnet",
+
+    /**
+     * KindLAN is a private, link-local or mDNS address on a local network.
+     */
+    KindLAN = "lan",
+
+    /**
+     * KindAddress is any other address, such as a public domain.
+     */
+    KindAddress = "address",
+};
+
 export class Route {
     "endpoint": string;
     "certFingerprint"?: string;

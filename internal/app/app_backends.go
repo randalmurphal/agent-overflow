@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/attachedbackends"
+	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/secret"
@@ -116,6 +117,26 @@ func (a *App) RepairBackendAddress(ctx context.Context, id, endpoint string) (st
 		return "", errNoBackendProfiles
 	}
 	return a.backends.RepairAddress(ctx, id, endpoint)
+}
+
+// BackendRoute is one address of an attached machine with its last check.
+type BackendRoute = deviceclient.RouteStatus
+
+// CheckBackendRoutes verifies every known address of one attached machine
+// without a credential and answers each one's outcome, the one in use
+// marked. It never changes the pairing, its credential, its saved addresses
+// or which computer owns a thread; selecting an address stays with the next
+// connection. Bounded by the route selection deadline, inside the default
+// method budget.
+//
+//ao:scope host
+//ao:route home
+//ao:remote
+func (a *App) CheckBackendRoutes(ctx context.Context, id string) ([]BackendRoute, error) {
+	if a.backends == nil {
+		return nil, errNoBackendProfiles
+	}
+	return a.backends.CheckRoutes(ctx, id)
 }
 
 // awaitAttachment runs one confirmation wait on its own goroutine.

@@ -19,6 +19,9 @@ import * as attachedbackends$0 from "../attachedbackends/models.js";
 import * as cilog$0 from "../cilog/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as deviceclient$0 from "../deviceclient/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as flushqueue$0 from "../flushqueue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -659,6 +662,16 @@ export const BackendAttachment = attachedbackends$0.Attachment;
  * BackendAttachment is what AddBackend answers.
  */
 export type BackendAttachment = attachedbackends$0.Attachment;
+
+/**
+ * BackendRoute is one address of an attached machine with its last check.
+ */
+export const BackendRoute = deviceclient$0.RouteStatus;
+
+/**
+ * BackendRoute is one address of an attached machine with its last check.
+ */
+export type BackendRoute = deviceclient$0.RouteStatus;
 
 /**
  * BackgroundKillAgent is one live background agent a provider interrupt on

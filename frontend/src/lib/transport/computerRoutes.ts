@@ -1,10 +1,11 @@
 import { errString } from '../utils/errors';
 import { ignoreRejection, ignoreThrow } from '../utils/ignoreFailure';
+import { createLifetime } from '../utils/lifetime';
 // Native connection routes are frontend metadata, bound to one pairing. They
 // never share a storage write or lock with credential renewal. Every delayed
 // result rechecks that pairing before publishing or saving an address.
 import type { BackendKey } from './backendKey';
-import { mergeComputerRoutes, repairComputerRouteCandidates, type ComputerRoute } from './computerRoute';
+import { computerRouteCheckOutcome, computerRouteKind, mergeComputerRoutes, repairComputerRouteCandidates, type ComputerRoute, type ComputerRouteOutcome, type ComputerRouteStatus } from './computerRoute';
 import { canVerifyComputerRoutes, verifyComputerRoute } from '../native/computerRouteProbe';
 import { noVerifiedRouteSentence } from './disconnectWording';
 import { pinnedFetch } from '../native/networkHttp';
@@ -33,7 +34,11 @@ interface State {
   selection?: Promise<ComputerRoute>;
   cancel?: AbortController;
   retryAt: number;
+  /** Each known route's last health check. Never saved: a new state (a
+   * reopened page, a re-pairing) starts unchecked. Pruned with the routes. */
+  outcomes: Map<string, RouteCheck>;
 }
+interface RouteCheck { outcome: ComputerRouteOutcome; detail: string; at: number }
 
 // Match the native connection budget: DNS and a cold VPN path may take
 // several seconds. Racing routes still returns immediately on first success.
@@ -48,6 +53,7 @@ const ROUTE_FALLBACK_GRACE_MS = 1_000;
 const KEY = 'agent-overflow:computerRoutes:';
 const states = new Map<BackendKey, State>();
 const responseURLs = new WeakMap<Response, string>();
+const routeKey = (route: ComputerRoute) => `${route.endpoint} ${route.certFingerprint || ''}`;
 const sameRoute = (a: ComputerRoute, b: ComputerRoute) => a.endpoint === b.endpoint && (a.certFingerprint || '') === (b.certFingerprint || '');
 const bound = (profile: Profile, context: ComputerRouteContext) => profile.sessionId === context.sessionId && profile.backendId === context.backendId && sameRoute(profile.primary, context.primary);
 
@@ -69,7 +75,7 @@ function stateFor(context: ComputerRouteContext): State {
     state?.cancel?.abort();
     const profile = readProfile(context);
     const active = profile.routes.find((route) => route.endpoint === profile.lastEndpoint) ?? context.primary;
-    state = { context, profile, active, failed: !sameRoute(active, context.primary), revision: 0, retryAt: 0 };
+    state = { context, profile, active, failed: !sameRoute(active, context.primary), revision: 0, retryAt: 0, outcomes: new Map() };
     states.set(context.backend, state);
   }
   return state;
@@ -81,6 +87,32 @@ function save(state: State): void {
   const key = KEY + encodeURIComponent(state.context.backend);
   localStorage.setItem(key, raw);
   if (localStorage.getItem(key) !== raw) throw new Error('Could not save this computer’s connection addresses.');
+}
+
+/** Every route this computer is reached at: the original pairing address
+ * first (an advertised trust update for its origin takes its place), then
+ * the alternatives. Mirrors deviceclient's listLocked. */
+function knownRoutes(profile: Profile, primary: ComputerRoute): ComputerRoute[] {
+  const original = profile.routes.find((route) => route.endpoint === primary.endpoint) ?? primary;
+  return [original, ...profile.routes.filter((route) => route !== original)];
+}
+
+/** Keeps a finished check of a route. A check its own race cancelled is no
+ * outcome; one its deadline ended timed out. A route the profile dropped
+ * meanwhile goes with the next learn's pruning. */
+function recordCheck(state: State, route: ComputerRoute, error: unknown, timedOut: boolean, signal: AbortSignal): void {
+  let check: { outcome: ComputerRouteOutcome; detail: string };
+  if (error === undefined) check = { outcome: 'ok', detail: '' };
+  else if (signal.aborted) {
+    if (!timedOut) return;
+    check = { outcome: 'timeout', detail: '' };
+  } else check = computerRouteCheckOutcome(error, route);
+  state.outcomes.set(routeKey(route), { ...check, at: Date.now() });
+}
+
+function pruneChecks(state: State): void {
+  const known = new Set(knownRoutes(state.profile, state.context.primary).map(routeKey));
+  for (const key of state.outcomes.keys()) if (!known.has(key)) state.outcomes.delete(key);
 }
 
 function assertCurrent(state: State): void {
@@ -100,7 +132,8 @@ async function choose(state: State): Promise<ComputerRoute> {
   if (Date.now() < state.retryAt) throw new Error(noVerifiedRouteSentence(state.context.backend));
   const controller = new AbortController();
   state.cancel = controller;
-  const timer = setTimeout(() => controller.abort(), ROUTE_PROBE_TIMEOUT_MS);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, ROUTE_PROBE_TIMEOUT_MS);
   const revision = state.revision;
   const routes = [...state.profile.routes];
   if (!routes.some((route) => route.endpoint === state.context.primary.endpoint)) routes.push(state.context.primary);
@@ -115,7 +148,13 @@ async function choose(state: State): Promise<ComputerRoute> {
     // route that works: after a tailnet flap the tailnet route verifies in
     // a second while unroutable LAN candidates hang.
     const check = async (route: ComputerRoute) => {
-      await verifyComputerRoute(route, state.context.backendId, controller.signal);
+      try {
+        await verifyComputerRoute(route, state.context.backendId, controller.signal);
+      } catch (error) {
+        recordCheck(state, route, error, timedOut, controller.signal);
+        throw error;
+      }
+      recordCheck(state, route, undefined, timedOut, controller.signal);
       return route;
     };
     let grace: ReturnType<typeof setTimeout> | undefined;
@@ -258,6 +297,7 @@ export async function learnComputerRoutes(context: ComputerRouteContext, adverti
   const routes = mergeComputerRoutes(state.profile.routes, advertised);
   if (JSON.stringify(routes) === JSON.stringify(state.profile.routes)) return;
   state.profile = { ...state.profile, routes };
+  pruneChecks(state);
   // These addresses came from an authenticated manifest. A full storage
   // device may lose the hint on reopening, but cannot block this connection.
   ignoreThrow(() => save(state), 'best-effort');
@@ -324,10 +364,68 @@ export async function repairComputerAddress(context: ComputerRouteContext, endpo
   const previous = state.profile;
   state.profile = { ...previous, routes: mergeComputerRoutes(previous.routes, [verified]), lastEndpoint: verified.endpoint };
   try { save(state); } catch (error) { state.profile = previous; throw error; }
+  pruneChecks(state);
+  state.outcomes.set(routeKey(verified), { outcome: 'ok', detail: '', at: Date.now() });
   state.revision++;
   state.active = verified;
   state.failed = false;
   state.retryAt = 0;
   state.cancel?.abort();
   return verified.endpoint;
+}
+
+function snapshot(profile: Profile, primary: ComputerRoute, active: ComputerRoute, outcomes: ReadonlyMap<string, RouteCheck>): ComputerRouteStatus[] {
+  return knownRoutes(profile, primary).map((route) => {
+    const check = outcomes.get(routeKey(route));
+    return {
+      endpoint: route.endpoint,
+      kind: computerRouteKind(route.endpoint),
+      ...(route.endpoint === primary.endpoint ? { original: true } : {}),
+      ...(route.endpoint === active.endpoint ? { inUse: true } : {}),
+      ...(check ? { outcome: check.outcome, ...(check.detail ? { detail: check.detail } : {}), checkedAtMs: check.at } : {}),
+    };
+  });
+}
+
+/** Every known route of one paired computer, the one in use marked, each
+ * with its last check in this page. A pure read: it creates no selection
+ * state, so a computer this page reaches without route selection (an older
+ * APK, a plain-HTTP pairing) keeps its ordinary socket path, which a held
+ * state would otherwise take over (`computerSocketRoute`). */
+export function computerRoutesSnapshot(context: ComputerRouteContext): ComputerRouteStatus[] {
+  if (!context.current()) throw new Error('Computer pairing changed. Reconnect to continue.');
+  const held = states.get(context.backend);
+  if (held && bound(held.profile, context)) return snapshot(held.profile, context.primary, held.active, held.outcomes);
+  const profile = readProfile(context);
+  const active = profile.routes.find((route) => route.endpoint === profile.lastEndpoint) ?? context.primary;
+  return snapshot(profile, context.primary, active, new Map());
+}
+
+/** Check now: verifies every known route at once without a credential, under
+ * the selection deadline, and records each outcome. Changes neither the
+ * route in use nor the saved profile, pairing or credential; the next
+ * connection selects as it always does. */
+export async function checkComputerRoutes(context: ComputerRouteContext): Promise<ComputerRouteStatus[]> {
+  // The gate fetchComputerRoute applies before route selection holds state.
+  if (!context.primary.endpoint.startsWith('https://')) throw new Error('This computer is paired at an address without HTTPS, so its addresses cannot be checked.');
+  if (!await canVerifyComputerRoutes()) throw new Error('Install the latest Android APK to check this computer’s addresses.');
+  const state = stateFor(context);
+  assertCurrent(state);
+  const controller = new AbortController();
+  let timedOut = false;
+  const life = createLifetime();
+  life.timeout(() => { timedOut = true; controller.abort(); }, ROUTE_PROBE_TIMEOUT_MS);
+  life.add(() => controller.abort());
+  try {
+    await Promise.all(knownRoutes(state.profile, context.primary).map(async (route) => {
+      try {
+        await verifyComputerRoute(route, context.backendId, controller.signal);
+        recordCheck(state, route, undefined, timedOut, controller.signal);
+      } catch (error) {
+        recordCheck(state, route, error, timedOut, controller.signal);
+      }
+    }));
+  } finally { life.dispose(); }
+  assertCurrent(state);
+  return snapshot(state.profile, context.primary, state.active, state.outcomes);
 }

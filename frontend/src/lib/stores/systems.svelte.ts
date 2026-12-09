@@ -38,6 +38,7 @@ import {
   type AttachedBackend,
 } from './bindings';
 import { hasScope } from '../transport/scopes';
+import type { ComputerRouteStatus } from '../transport/computerRoute';
 import { remoteAccessAvailable } from '../transport/buildVariant';
 import { backendById, detachBackend } from '../transport/backends';
 import { purgeClientState } from '../transport/clientPurge';
@@ -96,6 +97,9 @@ export interface SystemStatus {
   lastReachedMs: number;
   deviceNameSyncError: string;
   ownDeviceSyncError: string;
+  /** Every known address, the one in use marked, with this host's last
+   *  check of each (Settings → connection details). */
+  routes: readonly ComputerRouteStatus[];
 }
 
 let statuses = $state.raw<ReadonlyMap<string, SystemStatus>>(new Map());
@@ -164,6 +168,7 @@ function publishSystems(rows: readonly AttachedBackend[]): void {
     lastReachedMs: row.lastReachedMs ?? 0,
     deviceNameSyncError: row.deviceNameSyncError ?? '',
     ownDeviceSyncError: row.ownDeviceSyncError ?? '',
+    routes: row.routes ?? [],
   }]));
 }
 

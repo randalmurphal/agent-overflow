@@ -257,10 +257,32 @@ export function connectedComputersFlow(): void {
       await reloadAtRoot(page);
       await settingsPage(page, 'Connect to a computer');
       await expect(computerRow).toContainText('Offline');
+      // Connection details: Check now asks this computer's carrier to check
+      // every saved address, and none answers at the old port. The check
+      // changes nothing about the pairing.
+      const details = computerRow.getByTestId('computer-connection');
+      await details.getByText('Connection details', { exact: true }).click();
+      await expect(details.getByTestId('computer-route').first()).toBeVisible();
+      const pairingBefore = (await home.rpc<Array<{ id: string; endpoint: string }>>('ListBackends')).find((row) => row.id === remoteId);
+      await details.getByRole('button', { name: 'Check now' }).click();
+      await expect(details.getByRole('button', { name: 'Check now' })).toBeEnabled();
+      const outcomes = details.getByTestId('computer-route-outcome');
+      await expect(outcomes.first()).not.toHaveText('Not checked yet');
+      for (const outcome of await outcomes.all()) await expect(outcome).not.toContainText(/Reachable|Not checked yet/);
+      const checked = (await home.rpc<Array<{ id: string; endpoint: string; routes: Array<{ outcome?: string }> }>>('ListBackends')).find((row) => row.id === remoteId);
+      expect(checked?.endpoint).toBe(pairingBefore?.endpoint);
+      expect(checked?.routes.length).toBeGreaterThan(0);
+      expect(checked?.routes.every((route) => route.outcome && route.outcome !== 'ok')).toBe(true);
+      await expect(computerRow).toContainText('Offline');
       await computerRow.getByRole('button', { name: 'Change address' }).click();
       await computerRow.getByLabel('New computer address').fill(`127.0.0.1:${port}`);
       await computerRow.getByRole('button', { name: 'Verify & reconnect' }).click();
       await expect(computerRow).toContainText('Connected');
+      // The repaired address is listed, answers a check, and is in use.
+      await details.getByRole('button', { name: 'Check now' }).click();
+      const repaired = details.getByTestId('computer-route').filter({ hasText: `127.0.0.1:${port}` });
+      await expect(repaired.getByTestId('computer-route-outcome')).toContainText('Reachable');
+      await expect(repaired.getByTestId('computer-route-in-use')).toBeVisible();
       expect(await home.rpc<Array<{ id: string }>>('ListBackends')).toEqual(expect.arrayContaining([expect.objectContaining({ id: remoteId })]));
       await closeSettings(page);
 

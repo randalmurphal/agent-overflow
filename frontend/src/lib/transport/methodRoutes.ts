@@ -73,6 +73,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	930267104: 'thread', // CancelThreadTransfer
 	2490904523: 'thread', // CancelThreadWake
 	3008083046: 'home', // CheckAgentProfiles
+	1054906143: 'home', // CheckBackendRoutes
 	2347956003: 'home', // CheckForUpdate
 	987486764: 'selected', // CheckProviderUpdates
 	639991547: 'selected', // CheckServiceUpdate

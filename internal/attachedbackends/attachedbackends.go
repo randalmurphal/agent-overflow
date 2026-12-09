@@ -34,6 +34,7 @@ import (
 	"golang.org/x/sync/singleflight"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -358,6 +359,10 @@ type Attached struct {
 	LastReachedMs       int64  `json:"lastReachedMs,omitempty"`
 	DeviceNameSyncError string `json:"deviceNameSyncError,omitempty"`
 	OwnDeviceSyncError  string `json:"ownDeviceSyncError,omitempty"`
+	// Routes is every address this device knows for the machine, the one
+	// in use marked, each with its last check by this process. Last-known
+	// like LastReachedMs: listing never checks; CheckRoutes does.
+	Routes []deviceclient.RouteStatus `json:"routes"`
 }
 
 // List reads every attached machine.
@@ -398,12 +403,21 @@ func (m *Manager) attached(session deviceclient.Session) Attached {
 		Endpoint:  session.Endpoint,
 	}
 	m.mu.Lock()
-	if held, ok := m.carriers[session.BackendID]; ok {
+	held, ok := m.carriers[session.BackendID]
+	if ok {
 		row.LastReachedMs = held.lastReachedMs.Load()
 		row.DeviceNameSyncError = held.nameError()
 		row.OwnDeviceSyncError = held.ownError()
 	}
 	m.mu.Unlock()
+	// The client is asked outside the manager mutex, a leaf
+	// (computer_state.go). A retired one is a replaced pairing whose
+	// routes are not this session's.
+	if ok && !held.client.Retired() {
+		row.Routes = held.client.RouteStatuses()
+	} else {
+		row.Routes = deviceclient.SessionRouteStatuses(session)
+	}
 	return row
 }
 
@@ -618,6 +632,28 @@ func (m *Manager) RepairAddress(ctx context.Context, id, endpoint string) (strin
 		held.markReachable()
 	}
 	return route.Endpoint, err
+}
+
+// CheckRoutes verifies every known address of one machine without a
+// credential and answers each one's outcome. It changes no pairing, saved
+// address or address in use. A machine offline with an address that
+// answered is probed at once, so it reconnects without waiting out the
+// prober's backoff.
+func (m *Manager) CheckRoutes(ctx context.Context, id string) ([]deviceclient.RouteStatus, error) {
+	ctx, stop := m.untilShutdown(ctx)
+	defer stop()
+	held, err := m.carrier(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	routes, err := held.client.CheckRoutes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(routes, func(route deviceclient.RouteStatus) bool { return route.Outcome == deviceclient.RouteReachable }) {
+		held.signalProbe(probeSignalWakeNetwork)
+	}
+	return routes, nil
 }
 
 // carrier is one attached machine's live hop.

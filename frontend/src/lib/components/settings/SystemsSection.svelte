@@ -24,6 +24,7 @@
   // composer's machine picker dims on.
 
   import ComputerActions from './ComputerActions.svelte';
+  import ComputerConnection from './ComputerConnection.svelte';
   import ComputerNickname from './ComputerNickname.svelte';
   import ComputerId from './ComputerId.svelte';
   import NearbyComputers from './NearbyComputers.svelte';
@@ -371,6 +372,7 @@
       <ComputerId backend={HOME_BACKEND} />
       <ComputerNickname backend={HOME_BACKEND} />
       <ComputerActions backend={HOME_BACKEND} />
+      <ComputerConnection backend={HOME_BACKEND} />
     </div>
   {/if}
   {#if !unavailable}
@@ -440,6 +442,7 @@
             <p class="mt-2 text-xs text-fg-muted" role="status">Device connections pending: {status?.ownDeviceSyncError ?? ''}</p>
           {/if}
           <ComputerActions backend={computer.id} />
+          <ComputerConnection backend={computer.id} />
         </div>
       {/each}
 

@@ -746,6 +746,7 @@ export const AddBackend = dispatch('AddBackend');
 export const RemoveBackend = dispatch('RemoveBackend');
 export const RenameBackend = dispatch('RenameBackend');
 export const RepairBackendAddress = dispatch('RepairBackendAddress');
+export const CheckBackendRoutes = dispatch('CheckBackendRoutes');
 export const ShutdownBackend = dispatch('ShutdownBackend');
 export const ListSSHConfigHosts = dispatch('ListSSHConfigHosts');
 export const ProbeSSHHost = dispatch('ProbeSSHHost');

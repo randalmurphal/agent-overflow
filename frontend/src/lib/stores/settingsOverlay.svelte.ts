@@ -13,6 +13,7 @@
 import { setToolPaneOpenExclusion } from './toolPanes.svelte';
 import { isCompactLayout } from './layoutMode.svelte';
 import type { BackendKey } from '../transport/backendKey';
+import { createStore } from '../utils/store.svelte';
 import {
   DEFAULT_SETTINGS_SECTION,
   settingsSectionAvailable,
@@ -25,6 +26,10 @@ let computer = $state<BackendKey | null>(null);
 // The project a deep link asked the Boards page to show, until the page
 // takes it.
 let boardsProject = $state<string | null>(null);
+const store = createStore();
+// The computer whose connection details a deep link (an offline computer's
+// status strip) asked to open, until its card takes it.
+const connectionDetails = store.state<BackendKey | null>(() => null);
 
 export function getSettingsComputer(): BackendKey | null { return computer; }
 export function setSettingsComputer(backend: BackendKey): void { computer = backend; }
@@ -68,6 +73,7 @@ export function openSettingsOverlay(nextSection: SettingsSection = section, back
   // A deep link to a specific section lands on that page directly.
   railOpen = target === DEFAULT_SETTINGS_SECTION;
   boardsProject = null;
+  connectionDetails.current = null;
   open = true;
 }
 
@@ -88,6 +94,26 @@ export function requestedTrackerBoardsProject(): string | null {
 /** The Boards page has chosen the requested project. */
 export function takeRequestedTrackerBoardsProject(): void {
   boardsProject = null;
+}
+
+/**
+ * Opens Settings > Connect to a computer on `backend`'s card with its
+ * connection details open. Only this deep link opens them: Pair again and
+ * the computer picker select a computer without asking for its details.
+ */
+export function openComputerConnectionDetails(backend: BackendKey): void {
+  openSettingsOverlay('systems', backend);
+  connectionDetails.current = backend;
+}
+
+/** The computer whose connection details a deep link asked for, if its card has not taken it. Reactive. */
+export function requestedComputerConnectionDetails(): BackendKey | null {
+  return connectionDetails.current;
+}
+
+/** The card has opened the requested details. */
+export function takeRequestedComputerConnectionDetails(): void {
+  connectionDetails.current = null;
 }
 
 /**

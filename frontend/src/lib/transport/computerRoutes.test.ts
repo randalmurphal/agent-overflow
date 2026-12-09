@@ -358,3 +358,136 @@ it('resolves to the fallback when every probe rejects without leaking unhandled 
     process.off('unhandledRejection', handler);
   }
 });
+
+const storageSnapshot = () => Object.fromEntries(Array.from({ length: localStorage.length }, (_, i) => {
+  const key = localStorage.key(i)!;
+  return [key, localStorage.getItem(key)];
+}));
+const lanRoute = (n: number) => ({ endpoint: `https://192.168.1.${n}:8443`, certFingerprint: `sha256:${String(n % 10).repeat(64)}` });
+
+it('records every probe outcome category in memory only and never changes the pairing on Check now', async () => {
+  const { ComputerRouteCheckError } = await import('./computerRoute');
+  const routes = await import('./computerRoutes');
+  const ctx = context();
+  const [other, gateway, changed, refused] = [lanRoute(5), lanRoute(6), lanRoute(7), lanRoute(8)];
+  await routes.learnComputerRoutes(ctx, [other, gateway, changed, refused]);
+  localStorage.setItem('agent-overflow:session:gpu', '{"credential":"keep"}');
+  const before = storageSnapshot();
+  expect(routes.computerRoutesSnapshot(ctx).map((route) => [route.endpoint, route.outcome, route.inUse ?? false, route.original ?? false])).toEqual([
+    [primary.endpoint, undefined, true, true],
+    [other.endpoint, undefined, false, false],
+    [gateway.endpoint, undefined, false, false],
+    [changed.endpoint, undefined, false, false],
+    [refused.endpoint, undefined, false, false],
+  ]);
+  mocks.probe.mockImplementation(async (route: { endpoint: string }) => {
+    if (route.endpoint === other.endpoint) throw new ComputerRouteCheckError('different-computer', 'This address belongs to a different computer.');
+    if (route.endpoint === gateway.endpoint) throw new ComputerRouteCheckError('http-status', 'Computer health answered HTTP 502.', 'HTTP 502');
+    // The native bridge's own sentences (NetworkPlugin.failureMessage), as a Capacitor rejection.
+    if (route.endpoint === changed.endpoint) throw { message: 'The computer\'s certificate could not be verified. Pair it again to verify its identity.' };
+    if (route.endpoint === refused.endpoint) throw new Error('The computer could not be reached');
+  });
+  const checked = await routes.checkComputerRoutes(ctx);
+  expect(checked.map((route) => [route.endpoint, route.outcome, route.detail])).toEqual([
+    [primary.endpoint, 'ok', undefined],
+    [other.endpoint, 'different-computer', undefined],
+    [gateway.endpoint, 'http-status', 'HTTP 502'],
+    [changed.endpoint, 'pin-mismatch', undefined],
+    [refused.endpoint, 'unreachable', 'The computer could not be reached'],
+  ]);
+  expect(checked.every((route) => typeof route.checkedAtMs === 'number')).toBe(true);
+  expect(checked.map((route) => route.kind)).toEqual(['address', 'lan', 'lan', 'lan', 'lan']);
+  // Nothing beyond the saved profile: storage, the session's credential and
+  // the route in use are as they were.
+  expect(storageSnapshot()).toEqual(before);
+  expect(checked.find((route) => route.inUse)?.endpoint).toBe(primary.endpoint);
+  expect(routes.computerRoutesSnapshot(ctx)).toEqual(checked);
+  expect(mocks.pinned).not.toHaveBeenCalled();
+
+  // The record lives with this page's state: a new state starts unchecked.
+  routes.forgetComputerRoutes('gpu');
+  expect(routes.computerRoutesSnapshot(ctx).every((route) => route.outcome === undefined)).toBe(true);
+});
+
+it('records a check its deadline ended as timed out', async () => {
+  vi.useFakeTimers();
+  const routes = await import('./computerRoutes');
+  const ctx = context();
+  await routes.learnComputerRoutes(ctx, [publicRoute]);
+  mocks.probe.mockImplementation((route: { endpoint: string }, _id, signal: AbortSignal) => route.endpoint === publicRoute.endpoint
+    ? new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    : Promise.resolve());
+  const checked = routes.checkComputerRoutes(ctx);
+  await vi.advanceTimersByTimeAsync(20_100);
+  expect((await checked).map((route) => route.outcome)).toEqual(['ok', 'timeout']);
+});
+
+it('records the outcomes a selection race finished, not the ones it cancelled', async () => {
+  const routes = await import('./computerRoutes');
+  const ctx = context();
+  await routes.learnComputerRoutes(ctx, [alternate, publicRoute]);
+  mocks.probe.mockImplementation(async (route: { endpoint: string }) => {
+    if (route.endpoint !== primary.endpoint) throw new Error('The computer could not be reached');
+  });
+  await routes.checkComputerRoutes(ctx);
+  // The primary just failed; the alternative now answers and wins, and the
+  // public route is still hanging when the race ends.
+  routes.failComputerRoute(ctx, primary.endpoint);
+  mocks.probe.mockImplementation((route: { endpoint: string }, _id, signal: AbortSignal) => {
+    if (route.endpoint === primary.endpoint) return Promise.reject(new Error('The computer did not respond in time'));
+    if (route.endpoint === alternate.endpoint) return Promise.resolve();
+    return new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  await routes.fetchComputerRoute(ctx, vi.fn(), request);
+  const after = routes.computerRoutesSnapshot(ctx);
+  expect(after.map((route) => [route.endpoint, route.outcome, route.inUse ?? false])).toEqual([
+    [primary.endpoint, 'timeout', false],
+    [alternate.endpoint, 'ok', true],
+    // Cancelled by the race: still what the last finished check found.
+    [publicRoute.endpoint, 'unreachable', false],
+  ]);
+});
+
+it('drops an outcome checked under a certificate the computer replaced', async () => {
+  const routes = await import('./computerRoutes');
+  const ctx = context();
+  await routes.learnComputerRoutes(ctx, [alternate]);
+  mocks.probe.mockRejectedValue(new Error('The computer could not be reached'));
+  await routes.checkComputerRoutes(ctx);
+  expect(routes.computerRoutesSnapshot(ctx)[1].outcome).toBe('unreachable');
+  await routes.learnComputerRoutes(ctx, [{ ...alternate, certFingerprint: `sha256:${'c'.repeat(64)}` }]);
+  expect(routes.computerRoutesSnapshot(ctx)[1]).toEqual({ endpoint: alternate.endpoint, kind: 'lan' });
+  // Pruned, not merely unread: trust moving back does not revive a check
+  // made before it was replaced.
+  await routes.learnComputerRoutes(ctx, [alternate]);
+  expect(routes.computerRoutesSnapshot(ctx)[1]).toEqual({ endpoint: alternate.endpoint, kind: 'lan' });
+});
+
+it('refuses Check now on an older APK and a snapshot of a changed pairing', async () => {
+  const routes = await import('./computerRoutes');
+  mocks.supported.mockResolvedValue(false);
+  await expect(routes.checkComputerRoutes(context())).rejects.toThrow('latest Android APK');
+  expect(mocks.probe).not.toHaveBeenCalled();
+  expect(() => routes.computerRoutesSnapshot({ ...context(), current: () => false })).toThrow('pairing changed');
+});
+
+// A held selection state takes over the socket path (computerSocketRoute).
+// Reading the details of a computer this page reaches without route
+// selection must leave that path as it was.
+it('reads a snapshot without taking over the socket path of a computer without route selection', async () => {
+  const routes = await import('./computerRoutes');
+  mocks.supported.mockResolvedValue(false);
+  const ctx = context();
+  expect(routes.computerRoutesSnapshot(ctx)).toEqual([{ endpoint: primary.endpoint, kind: 'address', original: true, inUse: true }]);
+  expect(routes.computerSocketRoute(ctx, 'wss://original.test/ws?t=one-use')).toBeNull();
+  await expect(routes.checkComputerRoutes(ctx)).rejects.toThrow('latest Android APK');
+  expect(routes.computerSocketRoute(ctx, 'wss://original.test/ws?t=one-use')).toBeNull();
+
+  // A plain-HTTP pairing is refused before any state is held, whatever the APK.
+  mocks.supported.mockResolvedValue(true);
+  const plain = { ...context(), backend: 'plain', primary: { endpoint: 'http://192.168.1.4:7777' } };
+  expect(routes.computerRoutesSnapshot(plain)).toEqual([{ endpoint: 'http://192.168.1.4:7777', kind: 'lan', original: true, inUse: true }]);
+  await expect(routes.checkComputerRoutes(plain)).rejects.toThrow('without HTTPS');
+  expect(mocks.probe).not.toHaveBeenCalled();
+  expect(routes.computerSocketRoute(plain, 'wss://192.168.1.4:7777/ws')).toBeNull();
+});

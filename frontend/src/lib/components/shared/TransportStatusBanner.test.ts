@@ -54,6 +54,8 @@ import {
   storedBackendEndpoint,
 } from '../../transport/homeEndpoint';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
+import { closeSettingsOverlay, getSettingsComputer, getSettingsSection, isSettingsOpen, requestedComputerConnectionDetails } from '../../stores/settingsOverlay.svelte';
+import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 import { __resetSelectedBackendForTest, setSelectedBackend } from '../../stores/selectedBackend.svelte';
 
 // The banner is gated behind a 1s boot grace (so a momentary pre-handshake
@@ -455,6 +457,49 @@ describe('<TransportStatusBanner>', () => {
       expect(queryByTestId('transport-status-banner')).toBeNull();
       recover('laptop', 'complete', true);
     } finally {
+      resetStagedBackends();
+    }
+  });
+
+  // An offline paired computer whose pairing this desktop holds links to
+  // its addresses: Settings opens on its card, which opens its details.
+  it('links an offline paired computer to its connection details, and only one this page holds', async () => {
+    stageBackend();
+    try {
+      __setBackendStatusForTest('laptop', { status: 'reconnecting', nextAttemptAt: Date.now() + 4_000, lastConnectedAt: Date.now() - 60_000 });
+      const paired = render(ComputerTransportStatus, { backend: 'laptop' });
+      await vi.advanceTimersByTimeAsync(UNREACHABLE_SETTLE_MS);
+      await fireEvent.click(paired.getByTestId('transport-status-connection-details'));
+      expect(isSettingsOpen()).toBe(true);
+      expect(getSettingsSection()).toBe('systems');
+      expect(getSettingsComputer()).toBe('laptop');
+      expect(requestedComputerConnectionDetails()).toBe('laptop');
+      closeSettingsOverlay();
+
+      // Connected again: nothing to look into.
+      __setBackendStatusForTest('laptop', { status: 'connected', nextAttemptAt: null });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(paired.queryByTestId('transport-status-connection-details')).toBeNull();
+      paired.unmount();
+
+      // A paired browser holds no `host`, so it holds none of this desktop's pairings.
+      await pairViewOnly();
+      __setBackendStatusForTest('laptop', { status: 'reconnecting', nextAttemptAt: Date.now() + 4_000, lastConnectedAt: Date.now() - 60_000 });
+      const viewer = render(ComputerTransportStatus, { backend: 'laptop' });
+      await vi.advanceTimersByTimeAsync(UNREACHABLE_SETTLE_MS);
+      expect(viewer.getByTestId('transport-status-banner')).toBeInTheDocument();
+      expect(viewer.queryByTestId('transport-status-connection-details')).toBeNull();
+      viewer.unmount();
+      resetToLocalPage();
+
+      // This computer's own strip: its routes are its listeners, not a pairing.
+      h.snapshot = { status: 'disconnected', nextAttemptAt: null };
+      const home = render(TransportStatusBanner);
+      await settleBootGrace();
+      expect(home.getByTestId('transport-status-banner')).toBeInTheDocument();
+      expect(home.queryByTestId('transport-status-connection-details')).toBeNull();
+    } finally {
+      resetToLocalPage();
       resetStagedBackends();
     }
   });
