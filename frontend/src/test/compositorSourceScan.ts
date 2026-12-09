@@ -96,8 +96,22 @@ function withoutComments(source: string): string {
     ts.LanguageVariant.Standard,
     htmlStripped,
   );
+  // The brace depth at each open template substitution: the `}` that closes
+  // one resumes the template, which the scanner reads only when asked to.
+  const substitutions: number[] = [];
+  let depth = 0;
   for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    if (
+    if (token === ts.SyntaxKind.TemplateHead) {
+      substitutions.push(depth);
+    } else if (token === ts.SyntaxKind.OpenBraceToken) {
+      depth += 1;
+    } else if (token === ts.SyntaxKind.CloseBraceToken) {
+      if (substitutions.at(-1) === depth) {
+        if (scanner.reScanTemplateToken(false) === ts.SyntaxKind.TemplateTail) substitutions.pop();
+      } else {
+        depth -= 1;
+      }
+    } else if (
       token === ts.SyntaxKind.SingleLineCommentTrivia
       || token === ts.SyntaxKind.MultiLineCommentTrivia
     ) {

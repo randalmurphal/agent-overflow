@@ -3642,7 +3642,7 @@ resume carrier shows its `run_effort`, else the launch's named effort, else
 its own `inherited_effort`. The effort is clamped against the catalog entry
 of the subagent's model, else its requested model; an alias the parser could
 not resolve shows an effort only when every catalog model of its family
-agrees on it (`frontend/src/lib/utils/subagentEffort.ts`). With
+agrees on it (`frontend/src/lib/stores/subagentEffort.ts`). With
 alternatives, it shows one only when the effort and every alternative clamp
 to the same tier on that model.
 Until `run_effort` arrives, frontmatter effort, `CLAUDE_CODE_EFFORT_LEVEL`,

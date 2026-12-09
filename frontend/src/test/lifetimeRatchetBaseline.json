@@ -354,7 +354,6 @@
   "lib/stores/trackerTime.svelte.ts|<top>|listener|document.addEventListener('visibilitychange')",
   "lib/stores/transportStatus.svelte.ts|trackReachability|timer|setTimeout(…, harnessInterval('unreachable-settle', UNREACHABLE_SETTLE_MS))",
   "lib/stores/updates.svelte.ts|initUpdates.backgroundChecks|timer|setInterval(…, UPDATE_CHECK_INTERVAL_MS)",
-  "lib/stores/workflowResolve.ts|resolveWorkflowRun|timer|setTimeout(…, WORKFLOW_AUTO_ADVANCE_MS)",
   "lib/stores/workflowRunMap.svelte.ts|invalidateSoon|timer|setTimeout(…, INVALIDATE_DEBOUNCE_MS)",
   "lib/stores/workingSprites.svelte.ts|imageSize.timer|timer|setTimeout(…, 5_000)",
   "lib/stores/worktreeSetup.svelte.ts|scheduleSuccessExpiry|timer|setTimeout(…, SUCCESS_LINGER_MS)",

@@ -93,7 +93,7 @@
   // expanded an elided file. Read-only composition: the row keeps its
   // marker for its whole life and this supplies the value behind it —
   // nothing merges the two, so no cached or replicated row can ever
-  // claim to be complete when it is not (utils/itemProjectionSource).
+  // claim to be complete when it is not (stores/itemProjectionSource).
   let recovered = $derived(readItemProjectionSource(item.threadId, item.id, item.updatedAt));
 
   // Recovered spans warm the same cache the persisted blob does, so a

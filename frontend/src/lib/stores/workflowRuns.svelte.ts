@@ -212,10 +212,21 @@ export function retainWorkflowOverlay(): () => void {
 export async function hydrateWorkflowAttention(): Promise<void> {
   attentionRequested.current = true;
   try {
-    await readRuns(false);
+    await readRuns(listsEveryRun());
   } catch (err) {
     console.warn('workflows: attention hydration failed:', err);
   }
+}
+
+/**
+ * Whether a runs read lists every run or only the unresolved ones. The overlay
+ * lists every run from the start of its load until it unmounts. Every read
+ * supersedes the reads before it, so a narrower read in that window would
+ * replace the overlay's listing with attention rows alone and leave Recent
+ * empty until unrelated activity.
+ */
+function listsEveryRun(): boolean {
+  return inFlight.current !== null || overlayMountedCount.current > 0;
 }
 
 async function readRuns(all: boolean): Promise<void> {
@@ -236,7 +247,7 @@ async function readRuns(all: boolean): Promise<void> {
           const nextRuns = retainUnavailableComputerRows(runs.current, result, (item) => workflowItemBackend(item.id));
           runs.current = nextRuns;
           pruneStaleReceipts(nextRuns);
-        } else if (overlayLoaded.current || attentionRequested.current) {
+        } else if (overlayLoaded.current || attentionRequested.current || listsEveryRun()) {
           // A post-deadline share superseded by a project deletion still proves
           // that computer is now reachable: reconcile once so surviving runs on
           // other projects are not left absent until unrelated activity.
@@ -334,10 +345,10 @@ const runsRefreshScheduler = createRefreshScheduler({
   delayMs: REFRESH_DEBOUNCE_MS,
   maxWaitMs: REFRESH_MAX_WAIT_MS,
   run: async () => {
-    if (!overlayLoaded.current && !attentionRequested.current) return;
-    const readAll = overlayLoaded.current && overlayMountedCount.current > 0;
+    const all = listsEveryRun();
+    if (!all && !overlayLoaded.current && !attentionRequested.current) return;
     try {
-      await readRuns(readAll);
+      await readRuns(all);
     } catch (err) {
       console.warn('workflows: run refresh failed:', err);
     }

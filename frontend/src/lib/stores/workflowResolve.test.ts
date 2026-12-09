@@ -139,6 +139,48 @@ describe('resolveWorkflowRun', () => {
     expect(getWorkflowsOverlayTop()).toEqual({ level: 'all-clear' });
   });
 
+  // `cleanup: manual`: a merge lands the branch and leaves the worktree, so
+  // the receipt keeps `Remove worktree` beside it. Moving on would take that
+  // button away 650ms after it appeared.
+  describe('a disposition from the sweep', () => {
+    const landed = { id: 'run-1', projectId: 'p', state: 'done', reason: '', endedAt: 10, createdAt: 10 } as WorkItem;
+    const disposed = { ...landed, disposition: JSON.stringify({ action: 'merged', policy: 'manual', at: 20 }) };
+    const answer = (treeCheckout: boolean) => ({ item: disposed, treeCheckout, phases: [], units: [], children: [] });
+
+    beforeEach(async () => {
+      setBindingMock('WorkflowListUnresolvedItems', async () => [landed, parked[1]]);
+      await hydrateWorkflowAttention();
+      pushWorkflowRunDetail('run-1', { sweep: true, sweepIndex: 0 });
+    });
+
+    it('stays on a receipt that keeps the worktree cleanup', async () => {
+      const read = setBindingMock('WorkflowGetItem', async () => answer(true));
+      await resolveWorkflowRun(landed, { kind: 'merge' }, 0, bindings());
+      await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS * 4);
+      expect(read).toHaveBeenCalledWith('run-1');
+      expect(getWorkflowsOverlayRunId()).toBe('run-1');
+      expect(getWorkflowReceipt('run-1')?.kind).toBe('merged');
+    });
+
+    it('moves on when the landing left nothing on disk', async () => {
+      setBindingMock('WorkflowGetItem', async () => answer(false));
+      await resolveWorkflowRun(landed, { kind: 'merge' }, 0, bindings());
+      await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS);
+      expect(getWorkflowsOverlayRunId()).toBe('run-2');
+    });
+
+    it('drops the advance when the pane session ends while the run is read', async () => {
+      let answerRead!: (value: ReturnType<typeof answer>) => void;
+      setBindingMock('WorkflowGetItem', () => new Promise((resolve) => { answerRead = resolve; }));
+      await resolveWorkflowRun(landed, { kind: 'merge' }, 0, bindings());
+      await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS);
+      cancelWorkflowAutoAdvance();
+      answerRead(answer(false));
+      await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS * 4);
+      expect(getWorkflowsOverlayRunId()).toBe('run-1');
+    });
+  });
+
   it('stays put when the human is not sweeping', async () => {
     pushWorkflowRunDetail('run-1', { sweep: false, sweepIndex: -1 });
     await resolveWorkflowRun(parked[0], { kind: 'approve' }, 0, bindings());

@@ -2645,7 +2645,7 @@ text above was deviated from:
   glide is the screen switch; the hardware back closes the companion
   on screen and reveals its thread before it goes to the list. A
   phone-sized BROWSER pointed at a remote host answers its own Back
-  (swipe or button) the same way: `utils/compactHistoryBack.svelte.ts`
+  (swipe or button) the same way: `stores/compactHistoryBack.svelte.ts`
   keeps one sentinel `pushState` entry while the app is away from root
   (the thread screen, or any registered overlay surface: the settings
   overlay, companions, modals, popovers, context menus), a

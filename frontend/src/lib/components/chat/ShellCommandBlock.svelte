@@ -1,7 +1,7 @@
 <script lang="ts">
   // A command the person ran from the composer, as its user message shows it:
   // the command line, how it ended, and the first lines of its output. The
-  // rest of the output is read when the block is opened (utils/shellOutput).
+  // rest of the output is read when the block is opened (stores/shellOutput).
   // Whether it is open is the pane's row state, so a block that leaves the
   // timeline's window and returns is as the reader left it.
   import ChevronDown from '@lucide/svelte/icons/chevron-down';

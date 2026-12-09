@@ -396,6 +396,24 @@ const AUTHORIZED_SCROLL_PRESENTATION_STATE = [
   'lib/components/chat/TranscriptDisclosureHeader.svelte|Tailwind transform utility|class:rotate-90={expandable && expanded}',
   "lib/components/chat/messageNavRailSync.ts|DOM transform property assignment|strip.style.transform = clip > 0 ? `translateY(${-clip}px)` : '';",
 ] as const;
+// Continuous rotation (`animate-spin`) asks the compositor for a frame every
+// vsync while it shows, so it is kept to transient loading feedback that ends
+// with the read or action it reports. A standing indicator uses
+// primitives/SteppedSpinner.svelte. Shrink-only.
+const TRANSIENT_SPIN_SITES: Record<string, { count: number; reason: string }> = {
+  'lib/components/accounts/AccountSwitcher.svelte': { count: 1, reason: 'an account usage refresh' },
+  'lib/components/issues/IssuesPane.svelte': { count: 3, reason: 'the board, dashboard and time refreshes' },
+  'lib/components/issues/TicketScreen.svelte': { count: 1, reason: 'a ticket refresh' },
+  'lib/components/primitives/Button.svelte': { count: 1, reason: 'the loading ring a pending button press shows' },
+  'lib/components/pulls/PullsPane.svelte': { count: 1, reason: 'a list refresh or the pump\'s first read' },
+  'lib/components/review/ReviewCIChips.svelte': { count: 1, reason: 'a CI refresh' },
+  'lib/components/review/ReviewCILogView.svelte': { count: 1, reason: 'a log reload' },
+  'lib/components/review/ReviewIconButton.svelte': { count: 1, reason: 'the action its caller marks as running' },
+  'lib/components/review/ReviewMergeSection.svelte': { count: 1, reason: 'a merge until the pump reports it' },
+  'lib/components/review/ReviewThreadFooter.svelte': { count: 1, reason: 'a thread resolve' },
+  'lib/components/review/ReviewToolbar.svelte': { count: 1, reason: 'a review reload' },
+  'lib/components/settings/ProviderAccountsSettings.svelte': { count: 1, reason: 'an account usage refresh' },
+};
 const PERFPROBE_SOURCES = import.meta.glob<string>('../../../scripts/perfprobe/**/*.mjs', { query: '?raw', import: 'default', eager: true });
 
 // ---------------------------------------------------------------------------
@@ -2142,6 +2160,22 @@ describe('architecture', () => {
       {},
       'New violations.',
       'Drive visible motion through scrollTop. Do not add compositor state to controller surfaces or restore probes that query the deleted layer class.',
+    );
+  });
+
+  it('keeps continuous spin to transient loading feedback', () => {
+    const offenders = new Map<string, string[]>();
+    for (const file of SCANNED.files(/\.(css|svelte|ts)$/)) {
+      const spins = findCompositorSourceFindings(SCANNED.text(file))
+        .filter((finding) => finding.kind === 'continuous spin animation')
+        .map((finding) => `${finding.line}: ${finding.source}`);
+      if (spins.length > 0) offenders.set(repoPath(file), spins);
+    }
+    expectSiteAllowlistExact(
+      offenders,
+      TRANSIENT_SPIN_SITES,
+      'New animate-spin sites.',
+      'A standing indicator uses primitives/SteppedSpinner.svelte; transient loading feedback uses Button\'s loading state.',
     );
   });
 
