@@ -53,7 +53,7 @@ func (a *App) ListThreadWorkerSummaries(ctx context.Context, after string) (Thre
 	view.counts = true
 	var memoryBg []string
 	if a.triageRouter() != nil {
-		memoryBg = append(memoryBg, a.triageRouter().ThreadsWithLiveSessionTimers(time.Now(), a.wakeupReapGrace())...)
+		memoryBg = append(memoryBg, a.triageRouter().ThreadsWithLiveSessionTimers(time.Now())...)
 		memoryBg = append(memoryBg, a.triageRouter().ThreadsWithLiveCodexBackground()...)
 	}
 	ids, more, err := a.store.ThreadsWithActiveSummary(view.waiting, view.live, memoryBg, after, threadWorkerSummaryPage)
@@ -117,16 +117,27 @@ func (a *App) threadWorkerSummary(ctx context.Context, view threadAgentView, thr
 		return ThreadWorkerSummary{}, err
 	}
 	summary.Background = bgCount
+	a.recordBackgroundSummaryCount(threadID, bgCount)
 	return summary, nil
 }
 
-// threadBackgroundCount sums the active items in threadID's Background tray:
-// running background tasks (including native subagents, Codex exec/subagents,
-// and remote watches), active loops/watches, open reminders, bound active root
+// threadBackgroundCount sums the active items in threadID's Background tray
+// using indexed store counts and in-memory triage state (no tray hydration):
+// running background tool calls, Codex background agents/terminals, running
+// remote watches, active loops/watches, open reminders, bound active root
 // workflow runs, and live provider-native session timers.
 func (a *App) threadBackgroundCount(threadID string) (int, error) {
-	bgTasks, err := a.runningBackgroundTaskCount(threadID)
-	if err != nil && !errors.Is(err, store.ErrForkPreparing) {
+	if a.store == nil || threadID == "" {
+		return 0, nil
+	}
+	if err := a.store.CheckForkReady(threadID); err != nil {
+		if errors.Is(err, store.ErrForkPreparing) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	bgTasks, err := a.countRunningBackgroundTasks(threadID)
+	if err != nil {
 		return 0, err
 	}
 	extras, err := a.store.CountThreadBackgroundTrayExtras(threadID)
@@ -135,7 +146,7 @@ func (a *App) threadBackgroundCount(threadID string) (int, error) {
 	}
 	sessionTimers := 0
 	if a.triageRouter() != nil {
-		sessionTimers = len(a.triageRouter().LiveSessionTimers(threadID, time.Now(), a.wakeupReapGrace()))
+		sessionTimers = len(a.triageRouter().LiveSessionTimers(threadID, time.Now()))
 	}
 	return bgTasks + extras + sessionTimers, nil
 }

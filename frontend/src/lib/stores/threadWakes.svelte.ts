@@ -64,6 +64,8 @@ interface LoopEntry {
 interface ReminderEntry {
   /** The soonest reminders that have not fired, at most REMINDER_LIMIT. */
   rows: readonly ThreadWakeRow[];
+  /** Live session-scoped recurring timers (tray-only, never touched by bulk agent wake reads). */
+  sessionLoops: readonly ThreadWakeRow[];
   /** Reminders past the bound, counted but not listed. */
   more: number;
 }
@@ -174,19 +176,20 @@ function replay(log: FrameLog, seq: number): void {
 
 /** The agent's live durable loops and watches; the shared empty array when none. */
 export function getAgentWakeRows(threadId: string): readonly ThreadWakeRow[] {
-  const rows = loops.get(threadId)?.rows ?? NO_ROWS;
-  return rows.some((row) => row.sessionScoped) ? rows.filter((row) => !row.sessionScoped) : rows;
+  return loops.get(threadId)?.rows ?? NO_ROWS;
 }
 
 /**
  * The thread's whole listing, or null until a tray retaining it has read
- * it. Loops come first, then the soonest reminders, as ListThreadWakes
- * orders them.
+ * it. Durable loops come first, then session-scoped recurring timers, then
+ * the soonest reminders, as ListThreadWakes orders them.
  */
 export function getThreadWakeListing(threadId: string): ThreadWakeListing | null {
   const listed = reminders.get(threadId);
   if (!listed) return null;
-  return { loops: loops.get(threadId)?.rows ?? NO_ROWS, reminders: listed.rows, moreReminders: listed.more };
+  const durableLoops = loops.get(threadId)?.rows ?? NO_ROWS;
+  const combinedLoops = listed.sessionLoops.length > 0 ? [...durableLoops, ...listed.sessionLoops] : durableLoops;
+  return { loops: combinedLoops, reminders: listed.rows, moreReminders: listed.more };
 }
 
 /**
@@ -243,11 +246,20 @@ function sameRows(a: readonly ThreadWakeRow[], b: readonly ThreadWakeRow[]): boo
   return a.length === b.length && a.every((row, i) => sameRow(row, b[i]));
 }
 
-/** Writes a tray's reminders unless they are what it holds, as setLoops does. */
-function setReminders(threadId: string, rows: readonly ThreadWakeRow[], more: number): void {
+/** Writes a tray's reminders and session-scoped loops unless unchanged, as setLoops does. */
+function setReminders(
+  threadId: string,
+  rows: readonly ThreadWakeRow[],
+  sessionLoops: readonly ThreadWakeRow[],
+  more: number,
+): void {
   const current = untrack(() => reminders.get(threadId));
-  if (current && current.more === more && sameRows(current.rows, rows)) return;
-  reminders.set(threadId, { rows, more });
+  if (current && current.more === more && sameRows(current.rows, rows) && sameRows(current.sessionLoops, sessionLoops)) return;
+  reminders.set(threadId, {
+    rows: rows.length === 0 ? NO_ROWS : rows,
+    sessionLoops: sessionLoops.length === 0 ? NO_ROWS : sessionLoops,
+    more,
+  });
 }
 
 /** Drops the thread's loops unless the sidebar or a tray still shows them. */
@@ -263,10 +275,15 @@ function dropLoopsIfUnshown(threadId: string): void {
  */
 function applyListing(threadId: string, backend: BackendKey, wakes: ThreadWakes | null | undefined, seq: number): void {
   const rows = wakes?.rows ?? [];
-  landLoops(threadId, backend, rows.filter(isLoop), seq);
+  landLoops(threadId, backend, rows.filter((row) => isLoop(row) && !row.sessionScoped), seq);
   if (!retained.has(threadId) || !admits(remindersAt, threadId, seq)) return;
   remindersAt.set(threadId, seq);
-  setReminders(threadId, rows.filter((row) => row.kind === 'reminder'), wakes?.moreReminders ?? 0);
+  setReminders(
+    threadId,
+    rows.filter((row) => row.kind === 'reminder'),
+    rows.filter((row) => isLoop(row) && Boolean(row.sessionScoped)),
+    wakes?.moreReminders ?? 0,
+  );
 }
 
 /** Each computer's bulk read in flight, by a ticket only that read holds. */
@@ -509,7 +526,7 @@ function applyReminderChange(threadId: string, id: string, row: ThreadWakeRow | 
     if (row && at >= 0 && listed.rows[at].nextAt === row.nextAt) {
       const rows = [...listed.rows];
       rows[at] = row;
-      setReminders(threadId, rows, listed.more);
+      setReminders(threadId, rows, listed.sessionLoops, listed.more);
       return;
     }
     readAgain(threadId);
@@ -523,7 +540,7 @@ function applyReminderChange(threadId: string, id: string, row: ThreadWakeRow | 
     rows.sort(compareReminders);
   }
   const more = rows.length > REMINDER_LIMIT ? rows.length - REMINDER_LIMIT : 0;
-  setReminders(threadId, more > 0 ? rows.slice(0, REMINDER_LIMIT) : rows, more);
+  setReminders(threadId, more > 0 ? rows.slice(0, REMINDER_LIMIT) : rows, listed.sessionLoops, more);
 }
 
 /** A frame for any thread of `backend` may have been lost: read every thread of it again. */

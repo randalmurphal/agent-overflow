@@ -22,9 +22,10 @@ import (
 // Call-sequence coverage (not just value coverage): a schedule replaces
 // any prior pending fire time (the harness keeps one wakeup per loop;
 // re-scheduling supersedes), a `{stop:true}` ack arrives as
-// ScheduledForUnixMs <= 0 and deletes the entry, and the entry ends with
-// its CLI process on every path (ClearProcessSchedule). Entries for
-// wakeups that already fired read as elapsed at the caller's comparison.
+// ScheduledForUnixMs <= 0 and deletes the entry, an elapsed wakeup is
+// cleared when the next turn opens or when its display timer fires, and
+// the entry ends with its CLI process on every path (ClearProcessSchedule
+// or MarkThreadActive replacement).
 func (r *Router) handleSessionWakeup(evt provider.ProviderEvent) error {
 	var meta provider.SessionWakeupMeta
 	if len(evt.Meta) > 0 {
@@ -32,22 +33,28 @@ func (r *Router) handleSessionWakeup(evt provider.ProviderEvent) error {
 			return fmt.Errorf("triage: decode session wakeup meta for thread %s: %w", evt.ThreadID, err)
 		}
 	}
+	var notify func(string)
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
-		// The timer belongs to a process the thread no longer runs.
-		return nil
-	}
-	if meta.ScheduledForUnixMs <= 0 {
-		if st := r.threadStateIfPresent(evt.ThreadID); st != nil {
-			st.pendingWakeupAt, st.pendingWakeupSet, st.pendingWakeupLabel = 0, false, ""
+	if !r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
+		if meta.ScheduledForUnixMs <= 0 {
+			if st := r.threadStateIfPresent(evt.ThreadID); st != nil && st.pendingWakeupSet {
+				st.pendingWakeupAt, st.pendingWakeupSet, st.pendingWakeupLabel = 0, false, ""
+				r.armScheduleExpiryTimerLocked(evt.ThreadID, st, time.Now())
+				notify = r.sessionScheduleChanged
+			}
+		} else {
+			st := r.state(evt.ThreadID)
+			st.pendingWakeupAt = meta.ScheduledForUnixMs
+			st.pendingWakeupSet = true
+			st.pendingWakeupLabel = strings.TrimSpace(meta.Label)
+			r.armScheduleExpiryTimerLocked(evt.ThreadID, st, time.Now())
+			notify = r.sessionScheduleChanged
 		}
-		return nil
 	}
-	st := r.state(evt.ThreadID)
-	st.pendingWakeupAt = meta.ScheduledForUnixMs
-	st.pendingWakeupSet = true
-	st.pendingWakeupLabel = strings.TrimSpace(meta.Label)
+	r.mu.Unlock()
+	if notify != nil {
+		notify(evt.ThreadID)
+	}
 	return nil
 }
 
@@ -56,10 +63,11 @@ func (r *Router) handleSessionWakeup(evt provider.ProviderEvent) error {
 // timer, lives only in the CLI process and fires as a turn the CLI starts
 // itself, so killing an idle-looking session would silently cancel it.
 // The provider sends the FULL list whenever it changes, each job with the
-// latest time it can next fire: a create, a delete, a CronList and every
-// fire (which moves a recurring job's deadline forward and releases a
-// fired one-shot). An empty list clears the record, and the record ends
-// with its CLI process like pendingWakeupAt (ClearProcessSchedule).
+// next match time and latest time it can fire: a create, a delete, a CronList
+// and every fire (which moves a recurring job's deadline forward and releases
+// a fired one-shot). An empty list clears the record, and the record ends
+// with its CLI process like pendingWakeupAt (ClearProcessSchedule or
+// MarkThreadActive replacement).
 func (r *Router) handleScheduledJobs(evt provider.ProviderEvent) error {
 	var meta provider.ScheduledJobsMeta
 	if len(evt.Meta) > 0 {
@@ -67,19 +75,26 @@ func (r *Router) handleScheduledJobs(evt provider.ProviderEvent) error {
 			return fmt.Errorf("triage: decode scheduled jobs meta for thread %s: %w", evt.ThreadID, err)
 		}
 	}
+	var notify func(string)
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
-		// The jobs belong to a process the thread no longer runs.
-		return nil
-	}
-	if len(meta.Jobs) == 0 {
-		if st := r.threadStateIfPresent(evt.ThreadID); st != nil {
-			st.scheduledJobs = nil
+	if !r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
+		if len(meta.Jobs) == 0 {
+			if st := r.threadStateIfPresent(evt.ThreadID); st != nil && len(st.scheduledJobs) > 0 {
+				st.scheduledJobs = nil
+				r.armScheduleExpiryTimerLocked(evt.ThreadID, st, time.Now())
+				notify = r.sessionScheduleChanged
+			}
+		} else {
+			st := r.state(evt.ThreadID)
+			st.scheduledJobs = meta.Jobs
+			r.armScheduleExpiryTimerLocked(evt.ThreadID, st, time.Now())
+			notify = r.sessionScheduleChanged
 		}
-		return nil
 	}
-	r.state(evt.ThreadID).scheduledJobs = meta.Jobs
+	r.mu.Unlock()
+	if notify != nil {
+		notify(evt.ThreadID)
+	}
 	return nil
 }
 
@@ -97,21 +112,91 @@ func (r *Router) ClearProcessSchedule(threadID string) bool {
 	if r == nil || threadID == "" {
 		return false
 	}
+	var notify func(string)
+	var hadTimers bool
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	st := r.threadStateIfPresent(threadID)
-	if st == nil {
-		return false
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		hadTimers = st.pendingWakeupSet || len(st.scheduledJobs) > 0
+		st.clearProcessSchedule()
+		if hadTimers {
+			notify = r.sessionScheduleChanged
+		}
 	}
-	hadTimers := st.pendingWakeupSet || len(st.scheduledJobs) > 0
-	st.clearProcessSchedule()
+	r.mu.Unlock()
+	if notify != nil {
+		notify(threadID)
+	}
 	return hadTimers
 }
 
 func (st *threadState) clearProcessSchedule() {
 	st.pendingWakeupAt, st.pendingWakeupSet, st.pendingWakeupLabel = 0, false, ""
 	st.scheduledJobs = nil
+	if st.scheduleExpiryTimer != nil {
+		st.scheduleExpiryTimer.Stop()
+		st.scheduleExpiryTimer = nil
+	}
+	st.scheduleExpiryGen++
 	st.clearBackgroundWakeHandoffLocked()
+}
+
+// clearElapsedWakeupLocked drops an already-due ScheduleWakeup when a turn
+// opens (its wake turn has started) and re-arms the expiry timer for any
+// remaining jobs. Caller holds r.mu.
+func (r *Router) clearElapsedWakeupLocked(threadID string, st *threadState, now time.Time) func(string) {
+	if st == nil || !st.pendingWakeupSet || now.UnixMilli() < st.pendingWakeupAt {
+		return nil
+	}
+	st.pendingWakeupAt, st.pendingWakeupSet, st.pendingWakeupLabel = 0, false, ""
+	r.armScheduleExpiryTimerLocked(threadID, st, now)
+	return r.sessionScheduleChanged
+}
+
+// armScheduleExpiryTimerLocked schedules a single one-shot callback at the
+// earliest future display deadline across pendingWakeupAt and scheduledJobs,
+// so trays and sidebar counts refresh automatically if a timer lapses without
+// another provider frame. Caller holds r.mu.
+func (r *Router) armScheduleExpiryTimerLocked(threadID string, st *threadState, now time.Time) {
+	if st == nil {
+		return
+	}
+	if st.scheduleExpiryTimer != nil {
+		st.scheduleExpiryTimer.Stop()
+		st.scheduleExpiryTimer = nil
+	}
+	st.scheduleExpiryGen++
+	gen := st.scheduleExpiryGen
+	nowMs := now.UnixMilli()
+	var earliest int64
+	if st.pendingWakeupSet && st.pendingWakeupAt > nowMs {
+		earliest = st.pendingWakeupAt
+	}
+	for _, job := range st.scheduledJobs {
+		if job.FireByUnixMs > nowMs && (earliest == 0 || job.FireByUnixMs < earliest) {
+			earliest = job.FireByUnixMs
+		}
+	}
+	if earliest == 0 {
+		return
+	}
+	delay := time.Duration(earliest-nowMs)*time.Millisecond + time.Millisecond
+	st.scheduleExpiryTimer = time.AfterFunc(delay, func() {
+		r.expireSessionSchedule(threadID, gen)
+	})
+}
+
+func (r *Router) expireSessionSchedule(threadID string, gen uint64) {
+	var notify func(string)
+	r.mu.Lock()
+	if st := r.threadStateIfPresent(threadID); st != nil && st.scheduleExpiryGen == gen {
+		st.scheduleExpiryTimer = nil
+		r.armScheduleExpiryTimerLocked(threadID, st, time.Now())
+		notify = r.sessionScheduleChanged
+	}
+	r.mu.Unlock()
+	if notify != nil {
+		notify(threadID)
+	}
 }
 
 // wakeDeadline is the latest time the session is known to resume itself:
@@ -198,8 +283,7 @@ func (r *Router) RecurringScheduledJobs(threadID string) []provider.ScheduledJob
 }
 
 // LiveSessionTimer describes one active provider-native session timer
-// (Claude ScheduleWakeup / CronCreate, or AGY synchronous schedule) held in
-// memory by a live provider session.
+// (Claude ScheduleWakeup / CronCreate) held in memory by a live session.
 type LiveSessionTimer struct {
 	ID        string
 	Kind      string
@@ -209,8 +293,8 @@ type LiveSessionTimer struct {
 }
 
 // LiveSessionTimers returns the thread's active provider-native session timers
-// whose next fire time has not elapsed past grace. Nil-safe.
-func (r *Router) LiveSessionTimers(threadID string, now time.Time, grace time.Duration) []LiveSessionTimer {
+// whose deadline is still in the future at now (without reaper grace). Nil-safe.
+func (r *Router) LiveSessionTimers(threadID string, now time.Time) []LiveSessionTimer {
 	threadID = strings.TrimSpace(threadID)
 	if r == nil || threadID == "" {
 		return nil
@@ -221,41 +305,42 @@ func (r *Router) LiveSessionTimers(threadID string, now time.Time, grace time.Du
 	if st == nil {
 		return nil
 	}
-	return st.liveSessionTimersLocked(now, grace)
+	return st.liveSessionTimersLocked(now.UnixMilli())
 }
 
 // ThreadsWithLiveSessionTimers returns every thread ID that currently holds at
-// least one active provider-native session timer within grace. Nil-safe.
-func (r *Router) ThreadsWithLiveSessionTimers(now time.Time, grace time.Duration) []string {
+// least one active provider-native session timer at now. Nil-safe.
+func (r *Router) ThreadsWithLiveSessionTimers(now time.Time) []string {
 	if r == nil {
 		return nil
 	}
+	nowMs := now.UnixMilli()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var ids []string
 	for threadID, st := range r.threads {
-		if st != nil && st.hasLiveSessionTimerLocked(now, grace) {
+		if st != nil && st.hasLiveSessionTimerLocked(nowMs) {
 			ids = append(ids, threadID)
 		}
 	}
 	return ids
 }
 
-func (st *threadState) hasLiveSessionTimerLocked(now time.Time, grace time.Duration) bool {
-	if st.pendingWakeupSet && now.Before(time.UnixMilli(st.pendingWakeupAt).Add(grace)) {
+func (st *threadState) hasLiveSessionTimerLocked(nowMs int64) bool {
+	if st.pendingWakeupSet && nowMs < st.pendingWakeupAt {
 		return true
 	}
 	for _, job := range st.scheduledJobs {
-		if now.Before(time.UnixMilli(job.FireByUnixMs).Add(grace)) {
+		if nowMs < job.FireByUnixMs {
 			return true
 		}
 	}
 	return false
 }
 
-func (st *threadState) liveSessionTimersLocked(now time.Time, grace time.Duration) []LiveSessionTimer {
+func (st *threadState) liveSessionTimersLocked(nowMs int64) []LiveSessionTimer {
 	var out []LiveSessionTimer
-	if st.pendingWakeupSet && now.Before(time.UnixMilli(st.pendingWakeupAt).Add(grace)) {
+	if st.pendingWakeupSet && nowMs < st.pendingWakeupAt {
 		label := strings.TrimSpace(st.pendingWakeupLabel)
 		if label == "" {
 			label = "Session wakeup"
@@ -268,7 +353,7 @@ func (st *threadState) liveSessionTimersLocked(now time.Time, grace time.Duratio
 		})
 	}
 	for _, job := range st.scheduledJobs {
-		if !now.Before(time.UnixMilli(job.FireByUnixMs).Add(grace)) {
+		if nowMs >= job.FireByUnixMs {
 			continue
 		}
 		kind := "reminder"
@@ -282,11 +367,15 @@ func (st *threadState) liveSessionTimersLocked(now time.Time, grace time.Duratio
 		if label == "" {
 			label = "Session timer"
 		}
+		nextAt := job.MatchUnixMs
+		if nextAt <= 0 {
+			nextAt = job.FireByUnixMs
+		}
 		out = append(out, LiveSessionTimer{
 			ID:        "session-job:" + job.ID,
 			Kind:      kind,
 			Label:     label,
-			NextAt:    job.FireByUnixMs,
+			NextAt:    nextAt,
 			Recurring: job.Recurring,
 		})
 	}

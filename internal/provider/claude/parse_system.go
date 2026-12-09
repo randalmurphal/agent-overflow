@@ -1543,6 +1543,11 @@ type backgroundTaskNotificationFields struct {
 	// `<task-notification>` XML path sets it from the block's `<usage>`.
 	Usage    provider.SubagentProgressMeta
 	UsageSet bool
+	// Consumed is true when the notification came from an isReplay user echo
+	// carrying `<task-notification>` XML, proving the model already consumed
+	// the notification inside the current turn (as opposed to the structured
+	// `system/task_notification` frame emitted before the wake turn).
+	Consumed bool
 }
 
 // buildBackgroundTaskNotificationEvent assembles the
@@ -1580,6 +1585,9 @@ func (p *Parser) buildBackgroundTaskNotificationEvent(threadID string, fields ba
 		// `Usage provider.SubagentProgressMeta \`json:"usage"\`` off this
 		// meta to persist the agent's final numbers on its launch row.
 		metaFields["usage"] = fields.Usage
+	}
+	if fields.Consumed {
+		metaFields["consumed"] = true
 	}
 	meta, _ := json.Marshal(metaFields)
 

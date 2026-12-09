@@ -639,6 +639,7 @@ type ScheduledJob struct {
 	ID           string `json:"id"`
 	Cron         string `json:"cron"`
 	Recurring    bool   `json:"recurring"`
+	MatchUnixMs  int64  `json:"matchUnixMs,omitempty"`
 	FireByUnixMs int64  `json:"fireByUnixMs"`
 	Label        string `json:"label,omitempty"`
 }

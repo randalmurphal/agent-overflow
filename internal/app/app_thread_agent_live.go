@@ -12,9 +12,10 @@ import (
 // A spawn's Agents row is open while the thread it made is not at rest
 // (docs/specs/standing-agents.md, "Owned workers"), whatever its request's
 // state. A thread is at rest when it has no turn, no queued message, no
-// open prompt, no running background work, no provider timer, no armed
-// loop, watch or reminder, and no open work below it at any depth that its
-// own runs started (docs/specs/standing-agents.md, "At rest").
+// open prompt, no running background work, no pending background-completion
+// wake handoff, no provider timer, no armed loop, watch or reminder, and no
+// open work below it at any depth that its own runs started
+// (docs/specs/standing-agents.md, "At rest").
 // liveWorkers is the one record of why the spawned threads are not at rest
 // by their own state. It is memory, so the boot records every thread a
 // recovered source names before any request settles on rest
@@ -155,7 +156,8 @@ func (a *App) workerUnrest(threadID string) (workerRest, error) {
 // shows them: what triage holds (workerHeldUnrest), then a turn whose row
 // is open (src.TurnOpen) as running; what it waits on (threadWaits: src,
 // what the store holds, with what memory holds of its background work);
-// the provider's timers (workerTimerUnrest). A source added later is one
+// a pending background-completion wake handoff (workerPendingWakeUnrest);
+// and the provider's timers (workerTimerUnrest). A source added later is one
 // more case in one of them, and the event that changes it one more call
 // of noteWorkerLiveness or noteWorkerWaiting, and for one memory holds, of
 // noteThreadRestChange.
@@ -438,9 +440,17 @@ func (a *App) waitsOnBackground(threadID string) bool {
 // (workerTimerUnrest). Triage records both before this runs.
 func (a *App) noteProviderWorkerLiveness(threadID string, evt provider.ProviderEvent) {
 	if evt.Kind == provider.EventSessionWakeup || evt.Kind == provider.EventScheduledJobs {
-		a.emitThreadWakeChange(ThreadWakeChange{ThreadID: threadID, ID: sessionTimerRefreshID})
 		a.noteWorkerLiveness(threadID)
 	}
+}
+
+func (a *App) noteSessionScheduleChanged(threadID string) {
+	if threadID == "" {
+		return
+	}
+	a.emitThreadWakeChange(ThreadWakeChange{ThreadID: threadID, ID: sessionTimerRefreshID})
+	a.noteWorkerLiveness(threadID)
+	a.noteBackgroundSummaryChanged(threadID)
 }
 
 // forgetLiveWorker records a thread's delete: the thread is forgotten, and

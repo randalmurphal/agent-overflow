@@ -3,17 +3,16 @@ package triage
 import (
 	"strings"
 	"time"
-
-	"agent-overflow/internal/provider"
 )
 
 // defaultBackgroundWakeHandoffDelay bounds the handoff between a top-level
-// background task completing while a thread has no open turn and the provider
-// opening the wake turn that reports the completion. Providers emit the
-// completion signal before the wake turn's start frame arrives (10-50 ms on
-// Claude, and across event batches on Codex and AGY). Holding rest across this
-// window prevents premature settlement of held notify requests; if the
-// provider does not wake, expiry triggers a fresh liveness reassessment.
+// background task completing (either while idle or unconsumed at turn end) and
+// the provider opening the wake turn that reports the completion. Providers
+// emit the completion signal before the wake turn's start frame arrives
+// (10-50 ms on Claude, and across event batches on Codex and AGY). Holding
+// rest across this window prevents premature settlement of held notify
+// requests; if the provider does not wake, expiry triggers a fresh liveness
+// reassessment.
 const defaultBackgroundWakeHandoffDelay = 2 * time.Second
 
 // SetBackgroundWakeHandoffDelayForTest overrides the handoff grace duration
@@ -24,12 +23,17 @@ func (r *Router) SetBackgroundWakeHandoffDelayForTest(d time.Duration) {
 	r.mu.Unlock()
 }
 
-// armBackgroundWakeHandoff opens a bounded handoff lease for a live session
-// whose top-level background task just completed while no turn is open.
-// Callers invoke this BEFORE persisting the completion sibling or dropping
-// in-memory live background state so rest assessment never observes an
-// unprotected gap between live background work and the upcoming wake turn.
-func (r *Router) armBackgroundWakeHandoff(threadID, sessionToken, detail string) {
+// noteBackgroundCompletion records a top-level background task completion for
+// a live session BEFORE the caller persists the completion sibling or drops
+// in-memory live background state.
+//
+//   - If no turn is open, arms the bounded handoff lease immediately so rest
+//     assessment never observes an unprotected gap before the wake turn opens.
+//   - If a turn is open, records the unconsumed completion keyed by task/launch
+//     id; if the model does not consume it mid-turn (Claude isReplay echo),
+//     clearOpenTurn promotes it into the timed handoff lease atomically as the
+//     turn closes.
+func (r *Router) noteBackgroundCompletion(threadID, sessionToken, key, detail string) {
 	threadID = strings.TrimSpace(threadID)
 	if r == nil || threadID == "" {
 		return
@@ -40,23 +44,81 @@ func (r *Router) armBackgroundWakeHandoff(threadID, sessionToken, detail string)
 	if delay > 0 && !r.frameRetiredLocked(threadID, sessionToken) {
 		st := r.state(threadID)
 		if !st.openTurnSet {
-			if st.bgWakeHandoffTimer != nil {
-				st.bgWakeHandoffTimer.Stop()
+			onChanged = r.armBackgroundWakeHandoffLocked(threadID, st, detail, delay)
+		} else {
+			if st.midTurnBgCompletions == nil {
+				st.midTurnBgCompletions = make(map[string]string)
 			}
-			st.bgWakeHandoffGen++
-			gen := st.bgWakeHandoffGen
-			st.bgWakeHandoffUntil = time.Now().Add(delay).UnixMilli()
-			st.bgWakeHandoffDetail = strings.TrimSpace(detail)
-			st.bgWakeHandoffTimer = time.AfterFunc(delay, func() {
-				r.expireBackgroundWakeHandoff(threadID, gen)
-			})
-			onChanged = r.backgroundWakeChanged
+			k := strings.TrimSpace(key)
+			if k == "" {
+				k = strings.TrimSpace(detail)
+			}
+			st.midTurnBgCompletions[k] = strings.TrimSpace(detail)
 		}
 	}
 	r.mu.Unlock()
 	if onChanged != nil {
 		onChanged(threadID)
 	}
+}
+
+// markMidTurnBackgroundCompletionConsumed clears a mid-turn completion record
+// once the provider confirms the running turn consumed its notification (for
+// example Claude's isReplay `<task-notification>` echo), so closing that turn
+// does not open a spurious handoff lease.
+func (r *Router) markMidTurnBackgroundCompletionConsumed(threadID, sessionToken, key string) {
+	threadID = strings.TrimSpace(threadID)
+	key = strings.TrimSpace(key)
+	if r == nil || threadID == "" || key == "" {
+		return
+	}
+	r.mu.Lock()
+	if !r.frameRetiredLocked(threadID, sessionToken) {
+		if st := r.threadStateIfPresent(threadID); st != nil && len(st.midTurnBgCompletions) > 0 {
+			delete(st.midTurnBgCompletions, key)
+		}
+	}
+	r.mu.Unlock()
+}
+
+// armBackgroundWakeHandoffLocked starts or refreshes the timed handoff lease
+// on st. Caller holds r.mu.
+func (r *Router) armBackgroundWakeHandoffLocked(threadID string, st *threadState, detail string, delay time.Duration) func(string) {
+	if st == nil || delay <= 0 {
+		return nil
+	}
+	if st.bgWakeHandoffTimer != nil {
+		st.bgWakeHandoffTimer.Stop()
+	}
+	st.bgWakeHandoffGen++
+	gen := st.bgWakeHandoffGen
+	st.bgWakeHandoffUntil = time.Now().Add(delay).UnixMilli()
+	st.bgWakeHandoffDetail = strings.TrimSpace(detail)
+	st.bgWakeHandoffTimer = time.AfterFunc(delay, func() {
+		r.expireBackgroundWakeHandoff(threadID, gen)
+	})
+	return r.backgroundWakeChanged
+}
+
+// promoteMidTurnBackgroundCompletionsLocked promotes any unconsumed mid-turn
+// background completions into the timed handoff lease as a turn closes.
+// Caller holds r.mu.
+func (r *Router) promoteMidTurnBackgroundCompletionsLocked(threadID string, st *threadState) func(string) {
+	if st == nil || len(st.midTurnBgCompletions) == 0 {
+		return nil
+	}
+	var detail string
+	for _, d := range st.midTurnBgCompletions {
+		if d != "" {
+			detail = d
+			break
+		}
+	}
+	clear(st.midTurnBgCompletions)
+	if r.delays.backgroundWakeHandoff <= 0 {
+		return nil
+	}
+	return r.armBackgroundWakeHandoffLocked(threadID, st, detail, r.delays.backgroundWakeHandoff)
 }
 
 func (r *Router) expireBackgroundWakeHandoff(threadID string, gen uint64) {
@@ -74,10 +136,16 @@ func (r *Router) expireBackgroundWakeHandoff(threadID string, gen uint64) {
 	}
 }
 
-// clearBackgroundWakeHandoffLocked cancels any active handoff lease on st.
-// Caller holds r.mu.
+// clearBackgroundWakeHandoffLocked cancels any active handoff lease and
+// mid-turn completion records on st. Caller holds r.mu.
 func (st *processBound) clearBackgroundWakeHandoffLocked() bool {
-	if st == nil || (st.bgWakeHandoffUntil == 0 && st.bgWakeHandoffTimer == nil) {
+	if st == nil {
+		return false
+	}
+	if len(st.midTurnBgCompletions) > 0 {
+		clear(st.midTurnBgCompletions)
+	}
+	if st.bgWakeHandoffUntil == 0 && st.bgWakeHandoffTimer == nil {
 		return false
 	}
 	if st.bgWakeHandoffTimer != nil {
@@ -99,6 +167,10 @@ func (st *processBound) stopProcessTimers() {
 	if st.bgWakeHandoffTimer != nil {
 		st.bgWakeHandoffTimer.Stop()
 		st.bgWakeHandoffTimer = nil
+	}
+	if st.scheduleExpiryTimer != nil {
+		st.scheduleExpiryTimer.Stop()
+		st.scheduleExpiryTimer = nil
 	}
 }
 
@@ -124,45 +196,4 @@ func (r *Router) PendingBackgroundWake(threadID string) (string, bool) {
 func (r *Router) HasPendingBackgroundWake(threadID string) bool {
 	_, ok := r.PendingBackgroundWake(threadID)
 	return ok
-}
-
-// isTopLevelTurnOutputEvent reports whether evt represents provider output
-// produced during a top-level turn (as opposed to session bookkeeping or a
-// subagent's nested stream).
-func isTopLevelTurnOutputEvent(evt provider.ProviderEvent) bool {
-	if eventParentID(evt) != "" {
-		return false
-	}
-	switch evt.Kind {
-	case provider.EventTextDelta,
-		provider.EventThinking,
-		provider.EventToolStart,
-		provider.EventToolComplete,
-		provider.EventContentBlockStart,
-		provider.EventProposedPlan,
-		provider.EventCommandOutput,
-		provider.EventCommandResult,
-		provider.EventDiff,
-		provider.EventCompactBoundary,
-		provider.EventTodoUpdate,
-		provider.EventTaskCreate,
-		provider.EventTaskUpdate,
-		provider.EventError:
-		return true
-	default:
-		return false
-	}
-}
-
-func (r *Router) markOpenTurnHadOutput(threadID, sessionToken string) {
-	if r == nil || threadID == "" {
-		return
-	}
-	r.mu.Lock()
-	if !r.frameRetiredLocked(threadID, sessionToken) {
-		if st := r.threadStateIfPresent(threadID); st != nil && st.openTurnSet {
-			st.openTurnHadOutput = true
-		}
-	}
-	r.mu.Unlock()
 }

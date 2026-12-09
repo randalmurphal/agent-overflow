@@ -417,6 +417,8 @@ func threadsWithActiveSummarySQL(limit int) string {
 }
 
 var countThreadBackgroundTrayExtrasSQL = `SELECT
+	(SELECT COUNT(*) FROM remote_watches rw INDEXED BY idx_remote_watches_thread
+	  WHERE rw.thread_id = ?1 AND ` + remoteCommandRunningSQL("rw") + `),
 	(SELECT COUNT(*) FROM agent_wakes aw INDEXED BY idx_agent_wakes_thread
 	  WHERE aw.thread_id = ?1 AND aw.state IN ('armed', 'running')),
 	(SELECT COUNT(*) FROM thread_requests rem INDEXED BY idx_thread_requests_open_created
@@ -425,15 +427,31 @@ var countThreadBackgroundTrayExtrasSQL = `SELECT
 	(SELECT COUNT(*) FROM work_items w INDEXED BY idx_work_items_origin_thread
 	  WHERE w.origin_thread_id = ?1 AND ` + boundActiveWorkflowRunSQL("w") + `)`
 
-// CountThreadBackgroundTrayExtras counts a thread's active loops/watches, open
-// reminders, and bound active root workflow runs in one indexed query.
+// CountThreadBackgroundTrayExtras counts a thread's running remote watches,
+// active loops/watches, open reminders, and bound active root workflow runs
+// in one indexed query.
 func (s *Store) CountThreadBackgroundTrayExtras(threadID string) (int, error) {
-	var wakes, reminders, workflows int
-	err := s.reader().QueryRow(countThreadBackgroundTrayExtrasSQL, threadID).Scan(&wakes, &reminders, &workflows)
+	var watches, wakes, reminders, workflows int
+	err := s.reader().QueryRow(countThreadBackgroundTrayExtrasSQL, threadID).Scan(&watches, &wakes, &reminders, &workflows)
 	if err != nil {
 		return 0, fmt.Errorf("store: count background tray extras for %s: %w", threadID, err)
 	}
-	return wakes + reminders + workflows, nil
+	return watches + wakes + reminders + workflows, nil
+}
+
+const hasTurnNonUserItemsSQL = `SELECT EXISTS(
+	SELECT 1 FROM items INDEXED BY idx_items_thread_turn_item_unique
+	 WHERE thread_id = ?1 AND turn_index = ?2 AND role <> 'user'
+)`
+
+// HasTurnNonUserItems reports whether turnIndex of threadID holds any persisted
+// item whose role is not "user" (assistant text, thinking, tool calls, errors).
+func (s *Store) HasTurnNonUserItems(threadID string, turnIndex int) (bool, error) {
+	var exists bool
+	if err := s.reader().QueryRow(hasTurnNonUserItemsSQL, threadID, turnIndex).Scan(&exists); err != nil {
+		return false, fmt.Errorf("store: check non-user items for %s/%d: %w", threadID, turnIndex, err)
+	}
+	return exists, nil
 }
 
 func jsonStringArray(values []string) (string, error) {

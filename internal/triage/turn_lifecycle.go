@@ -1408,9 +1408,9 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	st := r.state(threadID)
 	st.openTurn = turnIndex
 	st.openTurnSet = true
-	st.openTurnHadOutput = false
 	st.softClosedTurnSet = false
 	st.clearBackgroundWakeHandoffLocked()
+	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
 	st.seedStreamIndexes(turnIndex)
 	r.dropTurnStreamsLocked(threadID, st, turnIndex, true, agentScopes)
 	// Clear the settled marker so a re-init (Claude resend system.init
@@ -1420,6 +1420,9 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	// the second complete takes the late-fold path.
 	delete(st.settledTurns, turnIndex)
 	r.mu.Unlock()
+	if scheduleNotify != nil {
+		scheduleNotify(threadID)
+	}
 	return true, scopeErr
 }
 
@@ -1502,9 +1505,9 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	}
 	st.openTurn = turnIndex
 	st.openTurnSet = true
-	st.openTurnHadOutput = false
 	st.softClosedTurnSet = false
 	st.clearBackgroundWakeHandoffLocked()
+	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
 	st.seedStreamIndexes(turnIndex)
 	delete(st.settledTurns, turnIndex)
 	// Its predecessor's round is settled below before this turn's is
@@ -1521,6 +1524,9 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	// a replacement session's reused turn indexes (revert paths) never
 	// meet a dead session's marks.
 	r.mu.Unlock()
+	if scheduleNotify != nil {
+		scheduleNotify(threadID)
+	}
 
 	if hasOpen {
 		r.settleQueuedEchoPredecessor(threadID, open, startedAt, r.predecessorStopReason(threadID, open, interruptedTurnIndex), sessionToken)
@@ -1923,6 +1929,7 @@ func (r *Router) clearOpenTurn(threadID string, agentScopes map[string]bool) {
 	}
 	st.openTurn = 0
 	st.openTurnSet = false
+	bgWakeNotify := r.promoteMidTurnBackgroundCompletionsLocked(threadID, st)
 	// openAPIRetryRows tracks "thread has a running api_retry row that
 	// still needs flipping". By turn-end the row was either flipped
 	// already or the turn closed without forward progress; either way
@@ -1932,6 +1939,9 @@ func (r *Router) clearOpenTurn(threadID string, agentScopes map[string]bool) {
 		r.openAPIRetryCount.Add(-1)
 	}
 	r.mu.Unlock()
+	if bgWakeNotify != nil {
+		bgWakeNotify(threadID)
+	}
 }
 
 func isFatalProviderError(raw json.RawMessage) bool {
@@ -2589,6 +2599,8 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	// just died is replaced (processBound).
 	st := r.threadStateIfPresent(threadID)
 	hadEffectiveModel := st != nil && st.effectiveModelSet
+	hadSchedule := st != nil && (st.pendingWakeupSet || len(st.scheduledJobs) > 0)
+	hadBgWake := st != nil && st.bgWakeHandoffUntil != 0
 	if st != nil {
 		st.stopProcessTimers()
 		st.processBound = processBound{}
@@ -2608,9 +2620,17 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	if hadEffectiveModel {
 		effectiveModelRevision = r.nextEffectiveModelRevisionLocked(threadID)
 	}
+	scheduleNotify := r.sessionScheduleChanged
+	bgWakeNotify := r.backgroundWakeChanged
 	r.mu.Unlock()
 	if hadEffectiveModel {
 		r.emit(ModelFallbackChannel.With(ModelFallbackEvent{ThreadID: threadID, Revision: effectiveModelRevision}))
+	}
+	if hadSchedule && scheduleNotify != nil {
+		scheduleNotify(threadID)
+	}
+	if hadBgWake && bgWakeNotify != nil {
+		bgWakeNotify(threadID)
 	}
 }
 

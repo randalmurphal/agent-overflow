@@ -202,7 +202,7 @@ func (a *App) sessionTimerWakeRows(threadID string) []ThreadWakeRow {
 	if a.triageRouter() == nil {
 		return nil
 	}
-	timers := a.triageRouter().LiveSessionTimers(threadID, time.Now(), a.wakeupReapGrace())
+	timers := a.triageRouter().LiveSessionTimers(threadID, time.Now())
 	if len(timers) == 0 {
 		return nil
 	}

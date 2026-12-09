@@ -568,6 +568,37 @@ describe('thread wakes store', () => {
       applyThreadWakesChanged({ threadId: 'plain', id: 'l3', row: row('l3') }, HOME_BACKEND);
       expect(getAgentWakeRows('plain')).toEqual([]);
     });
+
+    it('keeps session-scoped recurring loops in the tray across bulk standing-agent resyncs and out of sidebar agent rows', async () => {
+      setBindingMock('ListThreadWakes', async () => ({
+        rows: [
+          row('durable-1', { kind: 'loop', label: 'Durable loop' }),
+          row('session-job:cron-1', { kind: 'loop', label: 'Session cron', sessionScoped: true }),
+          row('session-wakeup', { kind: 'reminder', label: 'Session wakeup', sessionScoped: true }),
+        ],
+        moreReminders: 0,
+      }));
+      setBindingMock('ListStandingAgentWakes', async () => [
+        { threadId: 'agent', rows: [row('durable-1', { kind: 'loop', label: 'Durable loop' })] },
+      ]);
+
+      const release = retainThreadWakes('agent');
+      await flush();
+
+      expect(getAgentWakeRows('agent').map((r) => r.id)).toEqual(['durable-1']);
+      expect(getThreadWakeListing('agent')?.loops.map((r) => r.id)).toEqual(['durable-1', 'session-job:cron-1']);
+      expect(getThreadWakeListing('agent')?.reminders.map((r) => r.id)).toEqual(['session-wakeup']);
+
+      // A bulk standing-agent resync omits session-scoped rows, but must not clobber the tray's session loop.
+      await refreshAgentWakes();
+      await flush();
+
+      expect(getAgentWakeRows('agent').map((r) => r.id)).toEqual(['durable-1']);
+      expect(getThreadWakeListing('agent')?.loops.map((r) => r.id)).toEqual(['durable-1', 'session-job:cron-1']);
+      expect(getThreadWakeListing('agent')?.reminders.map((r) => r.id)).toEqual(['session-wakeup']);
+
+      release();
+    });
   });
 });
 

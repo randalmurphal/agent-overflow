@@ -642,8 +642,11 @@ func TestThreadsWithActiveSummaryAndExtrasUseIndexes(t *testing.T) {
 		assertSearches(t, summaryPlan, "ThreadsWithActiveSummary", "w", []string{"idx_work_items_origin_thread"})
 
 		extrasPlan := explainPlan(t, s, countThreadBackgroundTrayExtrasSQL, threadID)
+		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "rw", []string{"idx_remote_watches_thread"})
 		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "aw", []string{"idx_agent_wakes_thread"})
 		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "rem", []string{"idx_thread_requests_open_created"})
 		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "w", []string{"idx_work_items_origin_thread"})
+
+		assertPlanSearches(t, s, "HasTurnNonUserItems", "items", []string{"idx_items_thread_turn_item_unique"}, hasTurnNonUserItemsSQL, threadID, 0)
 	}
 }

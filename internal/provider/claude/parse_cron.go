@@ -289,6 +289,7 @@ func (p *Parser) appendScheduledJobsSnapshot(events []provider.ProviderEvent, th
 			ID:           job.id,
 			Cron:         job.cron,
 			Recurring:    job.recurring,
+			MatchUnixMs:  job.match.UnixMilli(),
 			FireByUnixMs: job.fireBy.UnixMilli(),
 			Label:        job.label,
 		})

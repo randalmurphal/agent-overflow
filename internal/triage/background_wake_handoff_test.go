@@ -156,12 +156,147 @@ func TestBackgroundWakeHandoffLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("mid-turn unconsumed completion promotes to handoff lease on turn close", func(t *testing.T) {
+		var changed atomic.Int32
+		router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{
+			BackgroundWakeChanged: func(string) { changed.Add(1) },
+		})
+		createTestThread(t, st, "t-midturn")
+		router.SetBackgroundWakeHandoffDelayForTest(30 * time.Second)
+		router.MarkThreadActive("t-midturn", "tok-mid")
+
+		// Turn 0 is open when the background task finishes via system/task_notification.
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnStart, ThreadID: "t-midturn", TurnIndex: 0, SessionToken: "tok-mid", Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("turn 0 start: %v", err)
+		}
+		insertRunningBackgroundLaunch(t, st, "t-midturn", "toolu-mid", "task-mid", "Bash", "Bash: build")
+		if err := st.UpsertPendingBackgroundTerminal(store.PendingBackgroundTaskTerminal{
+			ThreadID: "t-midturn", TaskID: "task-mid", ToolUseID: "toolu-mid",
+			Status: "completed", Source: "task_updated", CreatedAt: time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatalf("stash terminal: %v", err)
+		}
+		notifMeta, _ := json.Marshal(map[string]any{"task_id": "task-mid", "tool_use_id": "toolu-mid", "status": "completed"})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventBackgroundTaskNotification, ThreadID: "t-midturn", ItemID: "toolu-mid",
+			Content: "Background command completed", Meta: notifMeta, SessionToken: "tok-mid", Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("handle task_notification: %v", err)
+		}
+		// While turn 0 is still open, handoff is staged (not yet armed as an idle lease).
+		if router.HasPendingBackgroundWake("t-midturn") {
+			t.Fatal("handoff should not arm while turn 0 is still open")
+		}
+		// Closing turn 0 without a mid-turn consumed echo promotes the completion to the handoff lease.
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnComplete, ThreadID: "t-midturn", SessionToken: "tok-mid",
+			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("turn 0 complete: %v", err)
+		}
+		detail, ok := router.PendingBackgroundWake("t-midturn")
+		if !ok || detail != "Bash: build" {
+			t.Fatalf("PendingBackgroundWake after turn close = (%q, %v), want (%q, true)", detail, ok, "Bash: build")
+		}
+		if changed.Load() < 1 {
+			t.Fatalf("BackgroundWakeChanged count = %d, want >= 1", changed.Load())
+		}
+	})
+
+	t.Run("mid-turn consumed task_notification does not arm handoff on turn close", func(t *testing.T) {
+		router, st, _ := newTestRouter(t)
+		createTestThread(t, st, "t-consumed")
+		router.SetBackgroundWakeHandoffDelayForTest(30 * time.Second)
+		router.MarkThreadActive("t-consumed", "tok-c")
+
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnStart, ThreadID: "t-consumed", TurnIndex: 0, SessionToken: "tok-c", Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("turn 0 start: %v", err)
+		}
+		insertRunningBackgroundLaunch(t, st, "t-consumed", "toolu-c", "task-c", "Bash", "Bash: test")
+		if err := st.UpsertPendingBackgroundTerminal(store.PendingBackgroundTaskTerminal{
+			ThreadID: "t-consumed", TaskID: "task-c", ToolUseID: "toolu-c",
+			Status: "completed", Source: "task_updated", CreatedAt: time.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatalf("stash terminal: %v", err)
+		}
+		// Structured notification arrives mid-turn, then Claude's isReplay echo marks it consumed.
+		rawMeta, _ := json.Marshal(map[string]any{"task_id": "task-c", "tool_use_id": "toolu-c", "status": "completed"})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventBackgroundTaskNotification, ThreadID: "t-consumed", ItemID: "toolu-c",
+			Content: "done", Meta: rawMeta, SessionToken: "tok-c", Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("structured notification: %v", err)
+		}
+		consumedMeta, _ := json.Marshal(map[string]any{"task_id": "task-c", "tool_use_id": "toolu-c", "status": "completed", "consumed": true})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventBackgroundTaskNotification, ThreadID: "t-consumed", ItemID: "toolu-c",
+			Content: "done", Meta: consumedMeta, SessionToken: "tok-c", Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("consumed replay notification: %v", err)
+		}
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnComplete, ThreadID: "t-consumed", SessionToken: "tok-c",
+			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("turn 0 complete: %v", err)
+		}
+		if router.HasPendingBackgroundWake("t-consumed") {
+			t.Fatal("consumed mid-turn notification must not arm a post-turn handoff lease")
+		}
+	})
+
+	t.Run("codex subagent completion arms handoff while idle", func(t *testing.T) {
+		router, st, _ := newTestRouter(t)
+		createCodexBackgroundTestThread(t, st, "t-codex")
+		router.SetBackgroundWakeHandoffDelayForTest(30 * time.Second)
+		router.MarkThreadActive("t-codex", "tok-cx")
+
+		seedOpenTurn(t, router, st, "t-codex", 0)
+		spawnMeta := buildSpawnAgentMeta(t, "child-1", "running")
+		for _, kind := range []provider.EventKind{provider.EventToolStart, provider.EventToolComplete} {
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: kind, ThreadID: "t-codex", ItemID: "spawn-1",
+				ItemType: "collab_agent", TurnID: "turn-0", Meta: spawnMeta,
+				SessionToken: "tok-cx", Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("spawn %s: %v", kind, err)
+			}
+		}
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnComplete, ThreadID: "t-codex", SessionToken: "tok-cx",
+			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("turn 0 complete: %v", err)
+		}
+
+		notifMeta, _ := json.Marshal(map[string]any{
+			"agent_path": "child-1",
+			"status":     "completed",
+		})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind:         provider.EventSubagentNotification,
+			ThreadID:     "t-codex",
+			Meta:         notifMeta,
+			SessionToken: "tok-cx",
+			Timestamp:    time.Now(),
+		}); err != nil {
+			t.Fatalf("handle codex subagent notification: %v", err)
+		}
+		if !router.HasPendingBackgroundWake("t-codex") {
+			t.Fatal("expected PendingBackgroundWake to be armed after Codex subagent terminal notification")
+		}
+	})
+
 	t.Run("clear process schedule cancels handoff lease", func(t *testing.T) {
 		router, st, _ := newTestRouter(t)
 		createTestThread(t, st, "t-clear")
 		router.SetBackgroundWakeHandoffDelayForTest(2 * time.Second)
 		router.MarkThreadActive("t-clear", "tok-clear")
-		router.armBackgroundWakeHandoff("t-clear", "tok-clear", "Bash: sleep 1")
+		router.noteBackgroundCompletion("t-clear", "tok-clear", "task-1", "Bash: sleep 1")
 		if !router.HasPendingBackgroundWake("t-clear") {
 			t.Fatal("expected handoff armed")
 		}
@@ -170,6 +305,97 @@ func TestBackgroundWakeHandoffLifecycle(t *testing.T) {
 			t.Fatal("ClearProcessSchedule must clear handoff lease")
 		}
 	})
+}
+
+func TestSessionTimerTransitionsEmitScheduleChanges(t *testing.T) {
+	t.Parallel()
+	changed := make(chan string, 16)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{
+		SessionScheduleChanged: func(id string) {
+			select {
+			case changed <- id:
+			default:
+			}
+		},
+	})
+	createTestThread(t, st, "t-sched")
+	router.MarkThreadActive("t-sched", "tok-1")
+
+	// 1. Short wakeup arms, emits change, then lapses cleanly at its deadline without grace.
+	shortAt := time.Now().Add(60 * time.Millisecond).UnixMilli()
+	wakeMeta, _ := json.Marshal(provider.SessionWakeupMeta{ScheduledForUnixMs: shortAt, Label: "Quick ping"})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventSessionWakeup, ThreadID: "t-sched", Meta: wakeMeta, SessionToken: "tok-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("handle wakeup: %v", err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(time.Second):
+		t.Fatal("expected SessionScheduleChanged on wakeup set")
+	}
+	// Wait for lapse timer.
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected SessionScheduleChanged when wakeup lapses")
+	}
+	if timers := router.LiveSessionTimers("t-sched", time.Now()); len(timers) != 0 {
+		t.Fatalf("LiveSessionTimers after lapse = %+v, want empty (no reaper grace)", timers)
+	}
+
+	// 2. Due wakeup clears when the wake turn opens (EventTurnStart).
+	pastAt := time.Now().Add(-time.Second).UnixMilli()
+	pastMeta, _ := json.Marshal(provider.SessionWakeupMeta{ScheduledForUnixMs: pastAt, Label: "Already due"})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventSessionWakeup, ThreadID: "t-sched", Meta: pastMeta, SessionToken: "tok-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("handle past wakeup: %v", err)
+	}
+	<-changed
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnStart, ThreadID: "t-sched", TurnIndex: 0, SessionToken: "tok-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("handle wake turn start: %v", err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(time.Second):
+		t.Fatal("expected SessionScheduleChanged when due wakeup clears on turn open")
+	}
+	if _, ok := router.PendingWakeupAt("t-sched"); ok {
+		t.Fatal("expected PendingWakeupAt cleared once due wake turn opened")
+	}
+
+	// 3. Cron job surfaces MatchUnixMs (not FireByUnixMs), and MarkThreadActive
+	//    session replacement clears it and emits SessionScheduleChanged.
+	matchAt := time.Now().Add(5 * time.Minute).UnixMilli()
+	fireBy := time.Now().Add(10 * time.Minute).UnixMilli()
+	jobsMeta, _ := json.Marshal(provider.ScheduledJobsMeta{
+		Jobs: []provider.ScheduledJob{{
+			ID: "c1", Cron: "*/5 * * * *", Recurring: true,
+			MatchUnixMs: matchAt, FireByUnixMs: fireBy, Label: "Poll CI",
+		}},
+	})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventScheduledJobs, ThreadID: "t-sched", Meta: jobsMeta, SessionToken: "tok-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("handle cron: %v", err)
+	}
+	<-changed
+	timers := router.LiveSessionTimers("t-sched", time.Now())
+	if len(timers) != 1 || timers[0].NextAt != matchAt {
+		t.Fatalf("LiveSessionTimers = %+v, want NextAt=%d (MatchUnixMs, not FireByUnixMs=%d)", timers, matchAt, fireBy)
+	}
+	router.MarkThreadActive("t-sched", "tok-2")
+	select {
+	case <-changed:
+	case <-time.After(time.Second):
+		t.Fatal("expected SessionScheduleChanged when MarkThreadActive drops timers on session replacement")
+	}
+	if timers := router.LiveSessionTimers("t-sched", time.Now()); len(timers) != 0 {
+		t.Fatalf("LiveSessionTimers after replacement = %+v, want empty", timers)
+	}
 }
 
 // TestEmptyPhantomTurnUnclaimsAndReopensDirectSend models the Claude --resume
@@ -283,5 +509,48 @@ func TestEmptyPhantomTurnUnclaimsAndReopensDirectSend(t *testing.T) {
 	turnRow, found, err = st.GetTurnByThreadIndex("t-phantom", 1)
 	if err != nil || !found || turnRow.CompletedAt == nil || turnRow.StopReason != "end_turn" {
 		t.Fatalf("settled turn 1 = %+v found=%v err=%v, want completed end_turn", turnRow, found, err)
+	}
+}
+
+// TestEmptyStopReasonTurnWithPersistedOutputDoesNotUnclaim ensures that a turn
+// which produced real assistant output (even with StopReason=="" and no echo)
+// is never misclassified as an empty phantom turn.
+func TestEmptyStopReasonTurnWithPersistedOutputDoesNotUnclaim(t *testing.T) {
+	t.Parallel()
+	router, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t-has-out")
+	router.MarkThreadActive("t-has-out", "tok-1")
+
+	now := time.Now().UnixMilli()
+	if _, err := st.UpsertItem(store.Item{
+		ID: "user:1", ThreadID: "t-has-out", TurnIndex: 1,
+		Kind: "user_text", Role: "user", Status: statusCompleted,
+		Summary: "hello", CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("insert user row: %v", err)
+	}
+	router.RegisterPendingSendWithExpectation("t-has-out", "user:1", 1, PendingSendExpectation{
+		ProviderItemID: "uuid-real",
+		Members:        []string{"thread-request:tok-out"},
+	})
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventInit, ThreadID: "t-has-out", SessionToken: "tok-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTextDelta, ThreadID: "t-has-out", ItemID: "asst-1",
+		Content: "Real reply", SessionToken: "tok-1", Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("text delta: %v", err)
+	}
+	if err := router.Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnComplete, ThreadID: "t-has-out", SessionToken: "tok-1",
+		TurnComplete: &provider.WireTurnCompleteMeta{StopReason: ""}, Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if _, state := router.PendingSendTurn("t-has-out", "user:1"); state == PendingSendWaiting {
+		t.Fatal("turn that persisted assistant text must not unclaim its pending send")
 	}
 }

@@ -54,10 +54,11 @@ func TestSessionTimersSurfaceReadOnlyInListThreadWakes(t *testing.T) {
 		Timestamp: time.Now(),
 	})
 
-	cronAt := time.Now().Add(5 * time.Minute).UnixMilli()
+	cronMatchAt := time.Now().Add(5 * time.Minute).UnixMilli()
+	cronFireBy := time.Now().Add(10 * time.Minute).UnixMilli()
 	jobsMeta, _ := json.Marshal(provider.ScheduledJobsMeta{
 		Jobs: []provider.ScheduledJob{
-			{ID: "cron-1", Cron: "*/5 * * * *", Recurring: true, FireByUnixMs: cronAt, Label: "Poll CI"},
+			{ID: "cron-1", Cron: "*/5 * * * *", Recurring: true, MatchUnixMs: cronMatchAt, FireByUnixMs: cronFireBy, Label: "Poll CI"},
 		},
 	})
 	handler(provider.ProviderEvent{
@@ -67,6 +68,9 @@ func TestSessionTimersSurfaceReadOnlyInListThreadWakes(t *testing.T) {
 		Timestamp: time.Now(),
 	})
 	waitProviderEvents(t, f.app, thread.ID)
+	if setChanges := countWakeChanges(); setChanges < 2 {
+		t.Fatalf("setting wakeup and cron emitted %d thread:wakes_changed frames, want >= 2", setChanges)
+	}
 
 	wakes, err := f.app.ListThreadWakes(thread.ID)
 	if err != nil {
@@ -87,8 +91,8 @@ func TestSessionTimersSurfaceReadOnlyInListThreadWakes(t *testing.T) {
 			}
 			sawWakeup = true
 		case sessionTimerJobPrefix + "cron-1":
-			if row.Kind != store.AgentWakeLoop || row.Label != "Poll CI" || row.NextAt != cronAt {
-				t.Errorf("cron row = %+v", row)
+			if row.Kind != store.AgentWakeLoop || row.Label != "Poll CI" || row.NextAt != cronMatchAt {
+				t.Errorf("cron row = %+v (want NextAt=%d MatchUnixMs, not FireByUnixMs=%d)", row, cronMatchAt, cronFireBy)
 			}
 			sawCron = true
 		}
@@ -266,7 +270,8 @@ func TestSidebarSummaryCombinesOpenWorkersAndBackgroundTrayItems(t *testing.T) {
 	}
 
 	// 3. Live summary-only emission: repeated running progress frames for an
-	//    already-known launch emit nothing; a count change emits SummaryOnly=true.
+	//    already-known launch emit nothing; a count decrease (N -> 0) emits
+	//    one SummaryOnly=true frame, and repeated 0 observations emit nothing.
 	summaryFrames := func() []ThreadAgentRowChange {
 		f.bus.mu.Lock()
 		defer f.bus.mu.Unlock()
@@ -282,23 +287,44 @@ func TestSidebarSummaryCombinesOpenWorkersAndBackgroundTrayItems(t *testing.T) {
 		return out
 	}
 
+	// Warmed at 4 by ListThreadWorkerSummaries above; same running launch
+	// updating progress must NOT emit any frame.
 	beforeFrames := len(summaryFrames())
 	runningRow := store.Item{ID: "toolu-bg-1", ThreadID: thread.ID, Status: "running"}
 	f.app.noteBackgroundTrayLiveness(triage.BackgroundTrayEvent{
 		ThreadID: thread.ID, LaunchIDs: []string{"toolu-bg-1"}, Rows: []store.Item{runningRow},
 	})
 	f.app.threadRequestsWG.Wait()
-	frames := summaryFrames()[beforeFrames:]
-	if len(frames) != 1 || !frames[0].SummaryOnly {
-		t.Fatalf("first tray frame emitted %+v, want 1 SummaryOnly frame", frames)
+	if got := len(summaryFrames()) - beforeFrames; got != 0 {
+		t.Fatalf("unchanged background count emitted %d frames, want 0", got)
 	}
 
-	// Same running launch updating progress: must NOT emit another frame.
-	f.app.noteBackgroundTrayLiveness(triage.BackgroundTrayEvent{
-		ThreadID: thread.ID, LaunchIDs: []string{"toolu-bg-1"}, Rows: []store.Item{runningRow},
-	})
+	// Decrease count from 4 -> 3 by settling the session timer; must emit one SummaryOnly frame.
+	beforeDecrease := len(summaryFrames())
+	f.app.triageRouter().ClearProcessSchedule(thread.ID)
 	f.app.threadRequestsWG.Wait()
-	if after := len(summaryFrames()) - beforeFrames; after != len(frames) {
-		t.Fatalf("repeated running progress tick emitted extra frame (%d -> %d)", len(frames), after)
+	decFrames := summaryFrames()[beforeDecrease:]
+	if len(decFrames) != 1 || !decFrames[0].SummaryOnly {
+		t.Fatalf("count decrease 4 -> 3 emitted %+v, want 1 SummaryOnly frame", decFrames)
 	}
+
+	// Repeated zero observation on an idle thread emits nothing.
+	idleThread, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatalf("create idle thread: %v", err)
+	}
+	f.app.noteBackgroundSummaryChanged(idleThread.ID)
+	f.app.threadRequestsWG.Wait()
+	f.app.noteBackgroundSummaryChanged(idleThread.ID)
+	f.app.threadRequestsWG.Wait()
+	f.bus.mu.Lock()
+	for _, ev := range f.bus.all {
+		if ev.Name == eventchan.ThreadAgentRowsChanged.String() {
+			if change, ok := ev.Data.(ThreadAgentRowChange); ok && change.ThreadID == idleThread.ID {
+				f.bus.mu.Unlock()
+				t.Fatalf("idle thread with 0 background items emitted unexpected frame: %+v", change)
+			}
+		}
+	}
+	f.bus.mu.Unlock()
 }

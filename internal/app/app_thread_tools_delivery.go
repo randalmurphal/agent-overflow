@@ -21,13 +21,14 @@ import (
 //
 // The send is composer-shaped on purpose: a busy thread queues the message at
 // its turn boundary instead of interrupting it, and an idle one starts a turn
-// now. The receipt moves to `running` when the message reaches the provider.
-// On the idle path the message opens its own turn, which binds the receipt at
-// once. On the queued path the provider still decides the turn: Claude can
-// drain the message into the running turn or hold it for a turn of its own,
-// so the receipt is bound only when triage reports the delivery
-// (bindDeliveredRequests), and a message merged into another queued send is
-// bound to the turn they ran in together.
+// now. The receipt moves to `running` when the message reaches the provider
+// (markRequestDispatched) without optimistically binding to a predicted turn
+// index: a resumed session can run a provider-initiated empty turn ahead of
+// stdin, and on the queued path Claude can drain the message into the running
+// turn or hold it for a turn of its own. The receipt is bound only when triage
+// reports delivery (bindDeliveredRequests), or at turn end when an echo-less
+// provider finishes a turn that claimed the send; a message merged into
+// another queued send is bound to the turn they ran in together.
 func (t threadToolsApp) dispatchRequest(
 	ctx context.Context, origin threadRequestOrigin, token, kind, targetThreadID, text string, wantsAnswer bool,
 ) error {

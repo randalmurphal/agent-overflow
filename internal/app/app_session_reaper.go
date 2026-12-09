@@ -181,9 +181,6 @@ func (a *App) idleCloseSession(threadID string, cutoffNano int64) error {
 	if wakeAt, ok := a.triageRouter().PendingWakeupAt(threadID); ok && now.Before(wakeAt.Add(a.wakeupReapGrace())) {
 		return nil
 	}
-	if a.triageRouter() != nil && a.triageRouter().HasPendingBackgroundWake(threadID) {
-		return nil
-	}
 	running, err := a.hasRunningBackgroundTasks(threadID)
 	if err != nil {
 		return fmt.Errorf("count running background tasks: %w", err)

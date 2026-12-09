@@ -132,6 +132,7 @@ func (a *App) withTriageQueue(cfg triage.RouterConfig) triage.RouterConfig {
 	// under way learns of it at the mark.
 	cfg.TurnOpening = a.noteThreadRestChange
 	cfg.BackgroundWakeChanged = a.noteWorkerLiveness
+	cfg.SessionScheduleChanged = a.noteSessionScheduleChanged
 	cfg.SendUndelivered = func(threadID string) {
 		// Off the provider event worker: the restore takes the thread
 		// action lock, which an interrupt holds while it waits on this

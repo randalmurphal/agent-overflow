@@ -455,9 +455,7 @@ func (a *App) unregisterSession(threadID, sessionToken string) {
 	// including a session a stop already took out of the registry; only a
 	// registered replacement, returned above, keeps its own record.
 	if a.triageRouter() != nil {
-		if a.triageRouter().ClearProcessSchedule(threadID) {
-			a.emitThreadWakeChange(ThreadWakeChange{ThreadID: threadID, ID: sessionTimerRefreshID})
-		}
+		a.triageRouter().ClearProcessSchedule(threadID)
 		// A worker its timers held may rest now (workerTimerUnrest).
 		a.noteWorkerLiveness(threadID)
 	}

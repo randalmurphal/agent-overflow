@@ -2,6 +2,7 @@ package triage
 
 import (
 	"fmt"
+	"log"
 	"slices"
 	"sync"
 	"time"
@@ -514,12 +515,43 @@ func (r *Router) claimTurnOpeningPendingSend(threadID string) (int, bool, bool) 
 // real turn reclaim the send's TurnIndex cleanly.
 func (r *Router) unclaimEmptyTurnPendingSend(threadID string, turnIndex int, sessionToken string) bool {
 	r.mu.Lock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		r.mu.Unlock()
+		return false
+	}
+	st := r.threadStateIfPresent(threadID)
+	eligible := false
+	if st != nil {
+		for i := range st.pendingSends {
+			entry := &st.pendingSends[i]
+			if entry.OpenedTurn && entry.TurnIndex == turnIndex &&
+				!entry.Started && !entry.EchoConsumed && !entry.DeliveryReported && entry.ExpectedProviderItemID != "" {
+				eligible = true
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	if !eligible {
+		return false
+	}
+	if r.store != nil {
+		hasOutput, err := r.store.HasTurnNonUserItems(threadID, turnIndex)
+		if err != nil {
+			log.Printf("triage: check turn %s/%d output before unclaim: %v", threadID, turnIndex, err)
+			return false
+		}
+		if hasOutput {
+			return false
+		}
+	}
+	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.frameRetiredLocked(threadID, sessionToken) {
 		return false
 	}
-	st := r.threadStateIfPresent(threadID)
-	if st == nil || st.openTurnHadOutput {
+	st = r.threadStateIfPresent(threadID)
+	if st == nil {
 		return false
 	}
 	unclaimed := false

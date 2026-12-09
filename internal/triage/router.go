@@ -168,6 +168,7 @@ type Router struct {
 	sendsPendingChanged    func(threadID string)
 	turnOpening            func(threadID string)
 	backgroundWakeChanged  func(threadID string)
+	sessionScheduleChanged func(threadID string)
 	assistantTextDelta     func(threadID, itemID, parentID, delta string)
 	assistantTextEnd       func(threadID, itemID, text string)
 	diffPayloadPersisted   func(threadID, payloadID string, previews []string, patch string)
@@ -317,6 +318,10 @@ type RouterConfig struct {
 	// outside r.mu so the app can bump rest revisions and reassess worker
 	// liveness.
 	BackgroundWakeChanged func(threadID string)
+	// SessionScheduleChanged is told when a thread's in-process session timers
+	// change (armed, updated, fired on turn open, lapsed, cleared on session
+	// end, or dropped on session replacement). It runs outside r.mu.
+	SessionScheduleChanged func(threadID string)
 
 	// AssistantTextDelta and AssistantTextEnd observe a streaming
 	// assistant_text row. Delta receives every piece of text the row
@@ -384,6 +389,7 @@ func NewRouter(cfg RouterConfig) *Router {
 		sendsPendingChanged:        cfg.SendsPendingChanged,
 		turnOpening:                cfg.TurnOpening,
 		backgroundWakeChanged:      cfg.BackgroundWakeChanged,
+		sessionScheduleChanged:     cfg.SessionScheduleChanged,
 		assistantTextDelta:         cfg.AssistantTextDelta,
 		assistantTextEnd:           cfg.AssistantTextEnd,
 		diffPayloadPersisted:       cfg.DiffPayloadPersisted,
@@ -557,9 +563,6 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 	// api_retry.go:maybeMarkAPIRetryCompleted.
 	if isAPIRetryForwardProgress(evt.Kind) {
 		r.maybeMarkAPIRetryCompleted(evt.ThreadID)
-	}
-	if isTopLevelTurnOutputEvent(evt) {
-		r.markOpenTurnHadOutput(evt.ThreadID, evt.SessionToken)
 	}
 	switch evt.Kind {
 	case provider.EventTextDelta:
