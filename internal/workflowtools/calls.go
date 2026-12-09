@@ -583,6 +583,33 @@ func (c *call) runGuide(ctx context.Context, raw json.RawMessage) (any, error) {
 	return result, failed(err)
 }
 
+func (c *call) runSteer(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		RunID           string   `json:"run_id"`
+		Text            string   `json:"text"`
+		UnitIDs         []string `json:"unit_ids"`
+		AllUnits        bool     `json:"all_units"`
+		FallbackToGuide bool     `json:"fallback_to_guide"`
+	}
+	if err := decode(raw, &args); err != nil {
+		return nil, err
+	}
+	if err := required("run_id", args.RunID); err != nil {
+		return nil, err
+	}
+	if err := required("text", args.Text); err != nil {
+		return nil, err
+	}
+	if args.AllUnits && len(args.UnitIDs) > 0 {
+		return nil, invalidf("Name units with unit_ids or set all_units, not both.")
+	}
+	result, err := c.app.SteerRun(ctx, SteerInput{
+		RunID: strings.TrimSpace(args.RunID), Text: args.Text, UnitIDs: args.UnitIDs,
+		AllUnits: args.AllUnits, FallbackToGuide: args.FallbackToGuide,
+	})
+	return result, failed(err)
+}
+
 func (c *call) runResolve(ctx context.Context, raw json.RawMessage) (any, error) {
 	var args struct {
 		RunID    string `json:"run_id"`

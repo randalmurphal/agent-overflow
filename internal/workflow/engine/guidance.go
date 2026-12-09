@@ -18,12 +18,11 @@ import (
 // free-running run was to park it — pause, edit, resume — which costs the turn
 // in flight and, for a campaign, a whole wave's worth of coordination.
 //
-// The boundary is a FRESH PHASE ENTRY and nothing else. There is deliberately no
-// mid-turn injection: correcting a turn already in flight is an explicitly
-// deferred non-feature (root CLAUDE.md), it maps to no provider wire event on
-// either CLI, and a prompt that arrived halfway through a turn would reach the
-// model as a second instruction with no contract saying which one wins. A run
-// that is mid-turn simply keeps the guidance pending until its next entry.
+// The boundary is a FRESH PHASE ENTRY and nothing else. Guidance never enters a
+// turn already in flight: a run that is mid-turn keeps it pending until its next
+// entry. Reaching the running turn itself is `Steer` (steer.go), a separate verb
+// with its own per-target outcome, because only some providers can take
+// mid-turn input and a caller must be told when this one could not.
 //
 // The slot is engine-owned in both directions. `Guide` decides who may leave an
 // entry and stamps its author and time; `deliverGuidance` decides which entries

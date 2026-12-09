@@ -2538,9 +2538,8 @@ each pinned by an incident-replay test:
   exactly when the caller needs to see it. Promptless boundaries
   (tool/call phases) skip and retain. Fan-out units and the join carry
   the phase's delivered guidance. A called run is guided directly (D59's
-  row-ownership truth). Mid-turn injection remains explicitly out of
-  scope: the slot is the `when_done` half only, per the standing
-  deferral of the correction flow.
+  row-ownership truth). The slot is the `when_done` half only; the live
+  half is a separate verb, `run_steer` (D79).
 
 ## Waiting and repair stop costing tokens (2026-08-10)
 
@@ -2955,3 +2954,77 @@ each pinned by an incident-replay test:
   attempt still holding an undecided human decision as an entry from outside
   the cycle, so the bound refills. Bare resume stays refused on every human
   gate. No new column, RPC or migration.
+
+## Live steering of a running turn (2026-12-09)
+
+- **D79. `run_steer` delivers one instruction into the turn in flight and
+  reports per target what happened.** D62's slot waits for a fresh phase
+  entry, which for a long turn is the whole turn too late. `run_steer` is
+  the live half: one instruction, `run_guide`'s bound and author stamp,
+  written into the running provider turn without interrupting it.
+
+  **Two owners, one fence.** `engine.Steer` plans in the command loop: it
+  reads the run row and the resident attempt together and decides every
+  run-level answer there (terminal, parked, call or tool phase, unit
+  selection). Delivery happens after the reply, off the loop, because it is
+  a provider round-trip. `workflowhost.Runner.Steer` takes the attempt's
+  `sendMu` for the whole decision and write, rechecks that the attempt is
+  still installed with a turn started (no backoff, no latched session
+  death, no takeover), and only then writes. Since `sendIfActive` and
+  `Stop` hold the same lock, no workflow send can open a turn on the thread
+  meanwhile, so the only turn a steer can reach is the one it checked; the
+  turn ending on its own during the write is answered by the provider.
+
+  **Outcomes are explicit.** `delivered_live`, `missed_turn_ended`,
+  `queued_as_guide`, `parked_needs_human`, `not_steerable` (with a reason),
+  `error`. A miss is reported by default so the caller can inspect the turn
+  that ended; `fallback_to_guide` turns any misses into ONE guidance entry
+  through `Guide`, which re-reads the run, so a run that parked or ended
+  meanwhile refuses it and the miss stays a miss with `guideError`. A park
+  is never settled by a steer: a gate or a question takes `run_resolve`,
+  and a parked question's text is returned for it.
+
+  **Fan-out targeting.** `unit_ids` or `all_units`; neither is refused with
+  the running units listed, both are refused, and so is an unknown unit.
+  `all_units` steers the running units and lists the rest as `skipped`
+  with their status. A named unit that already ended is a miss; one not yet
+  started is `not_steerable` (its prompt is composed).
+
+  **Codex and Antigravity.** `turn/steer` carries `expectedTurnId` and is
+  refused once that turn ends, so delivery is bounded to the turn that was
+  checked; `ErrTurnNotSteerable` (review, compaction) is `not_steerable`, a
+  no-active-turn refusal is a miss, and an unacknowledged write (an ACK
+  timeout or cancellation, or the connection closing after the frame was
+  written, `RequestConnClosedError`) is an `error` that keeps the
+  correlation for its echo. The ACP steer re-checks its open turn under the
+  session lock after `BeforePrompt`, in the critical section that admits the
+  prompt, so it can never open a fresh turn; once admitted it holds the turn
+  open until its own prompt ends, and the turn completes once, after the
+  steer, which is the completion the attempt settles on. A prompt written as
+  the session began closing is `ErrPromptUnconfirmed` (an `error`); a
+  refused one is `ErrSessionClosed` (`not_steerable`). Claude Code drains
+  stdin input into a running turn only between model calls and otherwise
+  runs it as a new turn after the envelope's result, which can leave a turn
+  working on the phase thread after the attempt settled, so it is refused.
+  Remote elements are refused: the hosted wire carries no steer.
+
+  **The planned turn, and nothing else.** `Runner.SteerTurn` reads each
+  target's `turnToken` on the command loop when the steer is planned; every
+  turn start draws a new token. A fan-out steer delivers unit by unit, so a
+  unit whose turn was replaced by a retry or an envelope correction while
+  an earlier unit's ACK was awaited is a miss, never a steer into the
+  replacement. `fallback_to_guide` runs in one turn of the loop against the
+  run as it is then: a run that parked meanwhile is answered
+  `parked_needs_human` with its question, and nothing is queued.
+
+  **The row exists only once confirmed.** The steer registers a deferred
+  pending send of shape steer
+  (`RegisterPendingDeferredSteerSendWithExpectation`), `user:steer:<id>`
+  at the running turn; the provider's echo writes the row where it names.
+  No unconfirmed row is ever in history, so a reload shows none and the
+  boot restore has none to hand to a composer; a definite refusal clears
+  the correlation, and a session teardown without the echo drops it rather
+  than giving it back (the app wrote it; it is not the person's text). The
+  message is `workflowrunner.SteerMessage`: the `<operator-steer>` block
+  with the same attribution and untrusted quoting as the guidance block,
+  plus the reminder that the turn still ends with the phase's envelope.

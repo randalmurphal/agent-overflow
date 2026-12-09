@@ -668,7 +668,9 @@ func (c *Conn) startRequestWithTimeout(ctx context.Context, method string, param
 		delete(c.pending, id)
 		c.pendingMu.Unlock()
 		if !ok {
-			return nil, fmt.Errorf("codex: %s: %w", method, errConnClosed)
+			// The frame is on the wire: the process may have acted on it
+			// before it went away, so this is not the pre-write refusal.
+			return nil, &RequestConnClosedError{Method: method}
 		}
 		var rpcResp struct {
 			Error *struct {

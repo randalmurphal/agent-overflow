@@ -40,7 +40,7 @@ that set, and the guide names only those tools.
 |---|---|
 | `workflow_list`, `workflow_validate`, `workflow_schema`, `memory_list` | no grant |
 | `workflow_new`, `memory_add` | no grant; withheld from read-only phases |
-| `run_start`, `run_control`, `run_amend`, `run_guide` | `start-run` |
+| `run_start`, `run_control`, `run_amend`, `run_guide`, `run_steer` | `start-run` |
 | `run_status`, `run_watch`, `run_output`, `run_inspect`, `run_narrative` | `start-run` or `introspect` |
 | `run_list` | `introspect` |
 | `run_resolve` | `resolve` |
@@ -149,6 +149,30 @@ work before sending it again.
   appliesNote, callerNote?}`.
 - `run_guide(run_id, text)`: `{itemId, pending, maxPending, by, state,
   reason?, phaseId?, deliversNote, callerNote?, quarantineNote?}`.
+- `run_steer(run_id, text, unit_ids?, all_units?, fallback_to_guide?)`:
+  delivers one instruction into the turn the run has in flight
+  ([live steering](workflows-system.md#7-the-human-surface-viewing-steering-and-needs-human)).
+  `text` has `run_guide`'s bound and its author is stamped from the caller's
+  credential. A fan-out phase needs `unit_ids` or `all_units`; with neither,
+  the call is refused and the refusal lists the running units. `unit_ids` and
+  `all_units` together, unit selectors on a single-shape phase, and an unknown
+  unit are refused. Returns `{itemId, state, reason?, phaseId?, attempt?,
+  outcome, targets: [{phaseId, attempt, unitId?, outcome, detail?}],
+  skipped?: [{unitId, status}], question?, by, byRun?, guidancePending?,
+  deliversNote?, guideError?}`. Each target's `outcome` is one of:
+
+  | Outcome | Meaning |
+  |---|---|
+  | `delivered_live` | the running turn accepted the instruction |
+  | `missed_turn_ended` | the turn had ended, or was replaced by a retry or envelope-correction turn, before the steer reached it; nothing was delivered |
+  | `queued_as_guide` | the turn had ended and `fallback_to_guide` queued the text as one `run_guide` entry |
+  | `parked_needs_human` | the run is parked, including a park that came between a miss and its `fallback_to_guide`, which then queues nothing; a gate or question takes `run_resolve`, and `question` carries a parked question's text |
+  | `not_steerable` | nothing here takes mid-turn input: a tool or call element, a remote element, a unit not started, a Claude provider, a turn between rungs of the retry ladder, a dead session, a takeover, a Codex review or compaction turn, or a finished run |
+  | `error` | the delivery failed, or was written and never acknowledged; `detail` says which |
+
+  The report's `outcome` is the targets' shared outcome or `mixed`.
+  `all_units` steers the running units and lists the rest in `skipped`.
+  `guideError` says why a requested fallback could not queue the text.
 - `run_resolve(run_id, decision, note?, answer?)`: `decision` is `approve`,
   `reject` or `answer`; `answer` requires `answer`. Returns the run status
   document, or `{itemId, action, done: true, readError}` as `run_control`

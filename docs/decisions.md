@@ -764,11 +764,16 @@ Mechanism in
 
 ## Workflows
 
-Decisions D1..D77 are in `docs/specs/workflows-system-decisions.md`. Rulings
+Decisions D1..D79 are in `docs/specs/workflows-system-decisions.md`. Rulings
 and anti-changes that live only here:
 
 - claude-tui hosts `ao-workflow-tools`; thread tools there are a separate
   decision ([agent workflow tools](specs/agent-workflow-tools.md), D77).
+- Mid-turn correction of a running phase is `run_steer` (D79): one
+  instruction into the live turn, reported per target, on Codex and
+  Antigravity. Claude phases are not steered, because Claude Code can run
+  the input as a new turn after the phase's envelope. A steer never settles
+  a gate or question, and its row exists only once the provider confirms it.
 - Workflows keep no clock. A scheduled or triggered run is started by a
   standing agent whose loop or watch wakes it
   ([standing agents](specs/standing-agents.md) ruling 13, D76).
@@ -1300,9 +1305,6 @@ and anti-changes that live only here:
 
 ## Decisions still required
 
-- Mid-turn correction workflow: a dedicated correction-needed mechanic is
-  outside the current scope. It requires its own product design rather than
-  being inferred from a provider wire event.
 - Computer nicknames: retain both the Go profile nickname (`RenameBackend`)
   and the per-frontend `computer-nicknames` preference until the owner decides
   whether existing profile names must remain visible to connected windows

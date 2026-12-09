@@ -80,6 +80,7 @@ var composerTools = []composerRow{
 	{"run_resolve(run_id, decision)", "approve or reject a parked gate, or answer a parked question"},
 	{"run_amend(run_id, seeds)", "fix a parked run's seeds; the result says when the run reads them"},
 	{"run_guide(run_id, text)", "steer a working run; delivered at its next phase entry, never mid-turn"},
+	{"run_steer(run_id, text, unit_ids?, all_units?)", "steer the turn in flight now; the result says per target whether it landed"},
 	{"memory_add(kind, text) / memory_list()", "the campaign's shared lessons, injected into every element's prompt"},
 	{"workflow_list / workflow_validate / workflow_new / workflow_schema", "author one"},
 }

@@ -74,13 +74,20 @@ type SessionHost interface {
 }
 
 // TurnHost is what the runner does inside a live turn: watch the provider's
-// events for the envelope that ends it, and send the prompt that starts it.
+// events for the envelope that ends it, send the prompt that starts it, and
+// steer it while it runs.
+//
+// `SteerWorkflowTurn` writes content into the thread's RUNNING turn through the
+// provider's native mid-turn input and never opens a turn: with no turn
+// running it returns ErrSteerNoActiveTurn rather than falling back to a send.
+// Its other typed refusals are the ErrSteer* sentinels in steer.go.
 type TurnHost interface {
 	SubscribeThreadTurnObserver(threadID string, observer func(string, provider.ProviderEvent)) func()
 	SendWorkflowMessage(
 		ctx context.Context, threadID, content string,
 		outputSchema json.RawMessage, onDispatch func(DispatchIdentity),
 	) error
+	SteerWorkflowTurn(ctx context.Context, threadID, content string) error
 }
 
 // ThreadHost is the AO thread a workflow element occupies: creating the one its

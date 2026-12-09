@@ -515,6 +515,12 @@ type Runner interface {
 	Start(context.Context, RunRequest, func(), func(Outcome)) error
 	Stop(context.Context, RunKey) (json.RawMessage, error)
 	StopForTakeover(context.Context, RunKey) (json.RawMessage, error)
+	// SteerTurn reads which turn the element is running, on the command loop
+	// when a steer is planned; it must not block. Steer hands one stamped
+	// instruction to exactly that turn, off the loop, deciding delivery under
+	// the same fence as the element's other sends; see Engine.Steer.
+	SteerTurn(RunKey) SteerTurn
+	Steer(context.Context, SteerTurn, GuidanceEntry) SteerDelivery
 }
 
 // Emitter is implemented by the later app/channel wiring packet. Emit runs on

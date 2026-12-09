@@ -29,6 +29,16 @@ const (
 // on the session, signalling the caller to start a fresh turn instead.
 var ErrNoActiveTurn = errors.New("acp: no active turn to steer")
 
+// ErrSessionClosed refuses a prompt on a session whose close has begun. A
+// prompt refused with it alone was never written.
+var ErrSessionClosed = errors.New("acp: session is closed")
+
+// ErrPromptUnconfirmed reports a prompt written to the agent whose response
+// no waiter will read, because the session began closing right after the
+// write. Whether the agent took it in is unknown; the close cancels it on the
+// server. It is returned wrapped with ErrSessionClosed.
+var ErrPromptUnconfirmed = errors.New("acp: prompt written but its session is closing")
+
 // RPCError represents a JSON-RPC 2.0 error returned by an ACP agent.
 type RPCError struct {
 	Method  string

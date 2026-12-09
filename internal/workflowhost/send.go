@@ -167,6 +167,7 @@ func (r *Runner) dispatchSendLocked(
 			// example, the envelope-feedback turn and a transient sub-attempt).
 			if !attempt.turnStarted && attempt.timerMode != workflowTimerBackoff {
 				attempt.turnStarted = true
+				r.beginTurnLocked(attempt)
 				attempt.pendingTransient = false
 				attempt.providerRetryHint = false
 				r.armWatchdogLocked(runKey, attempt)

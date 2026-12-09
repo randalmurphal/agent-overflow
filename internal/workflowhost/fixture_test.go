@@ -50,6 +50,7 @@ type fakeHost struct {
 	sessionActive  func(string) bool
 	subscribe      func(string, func(string, provider.ProviderEvent)) func()
 	send           func(context.Context, string, string, json.RawMessage, func(DispatchIdentity)) error
+	steer          func(context.Context, string, string) error
 	createThread   func(ThreadSpec) (store.Thread, error)
 	assistantTexts func(string) ([]string, error)
 	// dataStore lets the default CreateWorkflowThread persist a real row, so a
@@ -191,6 +192,13 @@ func (h *fakeHost) SendWorkflowMessage(
 		return nil
 	}
 	return h.send(ctx, threadID, content, outputSchema, onDispatch)
+}
+
+func (h *fakeHost) SteerWorkflowTurn(ctx context.Context, threadID, content string) error {
+	if h.steer == nil {
+		return ErrSteerNoSession
+	}
+	return h.steer(ctx, threadID, content)
 }
 
 // CreateWorkflowThread persists the minimum of what the App's own version does:

@@ -75,6 +75,10 @@ func (h workflowHostAdapter) SendWorkflowMessage(
 	return h.app.sendWorkflowMessage(ctx, threadID, content, outputSchema, onDispatch)
 }
 
+func (h workflowHostAdapter) SteerWorkflowTurn(ctx context.Context, threadID, content string) error {
+	return h.app.steerWorkflowTurn(ctx, threadID, content)
+}
+
 func (h workflowHostAdapter) CreateWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, error) {
 	return h.app.createWorkflowThread(spec)
 }

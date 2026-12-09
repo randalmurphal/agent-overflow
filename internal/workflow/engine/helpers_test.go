@@ -207,6 +207,16 @@ type fakeRunner struct {
 	// dropSend names the keys whose start succeeds but whose send never reached a
 	// model. Nothing acks for those, which is the case C2 exists for.
 	dropSend map[string]bool
+	// steers records every Steer call; steerAnswer decides its delivery, and
+	// delivers live when unset.
+	steers          []steerCall
+	steerAnswer     func(RunKey, GuidanceEntry) SteerDelivery
+	steerTurnAnswer func(RunKey) SteerTurn
+}
+
+type steerCall struct {
+	key   RunKey
+	entry GuidanceEntry
 }
 
 func newFakeRunner() *fakeRunner {
@@ -296,6 +306,34 @@ func (f *fakeRunner) StopForTakeover(_ context.Context, key RunKey) (json.RawMes
 	defer f.mu.Unlock()
 	f.takeoverKeys = append(f.takeoverKeys, key)
 	return append(json.RawMessage(nil), f.partials[runMapKey(key)]...), lookupByRun(f.stopErrs, key)
+}
+
+func (f *fakeRunner) SteerTurn(key RunKey) SteerTurn {
+	f.mu.Lock()
+	answer := f.steerTurnAnswer
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(key)
+	}
+	return SteerTurn{Key: key, Turn: 1}
+}
+
+func (f *fakeRunner) Steer(_ context.Context, turn SteerTurn, entry GuidanceEntry) SteerDelivery {
+	key := turn.Key
+	f.mu.Lock()
+	f.steers = append(f.steers, steerCall{key: key, entry: entry})
+	answer := f.steerAnswer
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(key, entry)
+	}
+	return SteerDelivery{Outcome: SteerDeliveredLive}
+}
+
+func (f *fakeRunner) steerCalls() []steerCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]steerCall(nil), f.steers...)
 }
 
 func (f *fakeRunner) complete(t *testing.T, itemID string, outcome Outcome) {

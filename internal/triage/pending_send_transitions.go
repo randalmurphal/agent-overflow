@@ -79,8 +79,15 @@ func (p *pendingSend) markAnchorRecordedAtEcho() {
 // FLUSH entry for threadID from the registry and returns it partitioned
 // by whether the provider provably consumed the message. FIFO order is
 // preserved within each partition, and entries the drain does not own
-// (direct sends, steers, and the Codex post-interrupt flush re-send,
-// none of which carry a queue item id) stay in the registry untouched.
+// (direct sends, row-backed steers, and the Codex post-interrupt flush
+// re-send, none of which carry a queue item id) stay in the registry
+// untouched.
+//
+// A deferred steer (RegisterPendingDeferredSteerSendWithExpectation) is
+// the drain's too, because nothing else would ever remove it: one whose echo
+// arrived is returned with the echoConsumed entries so its row is healed,
+// and one that never saw its echo is dropped. It is not restorable: the app
+// wrote it, so it never goes to the person's composer.
 //
 // The partition is a registry fact, not a caller policy:
 //
@@ -106,6 +113,12 @@ func (r *Router) takeUnconfirmedFlushSendsLocked(threadID string) (restorable, e
 	}
 	kept := make([]pendingSend, 0, len(st.pendingSends))
 	for _, entry := range st.pendingSends {
+		if entry.Shape == sendShapeSteer && entry.DeferredItem != nil {
+			if entry.EchoConsumed {
+				echoConsumed = append(echoConsumed, entry)
+			}
+			continue
+		}
 		if entry.QueueItemID == "" || entry.Shape != sendShapeFlush {
 			kept = append(kept, entry)
 			continue

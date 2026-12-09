@@ -70,6 +70,7 @@ var toolTable = []toolSpec{
 	{name: "run_control", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runControlSchema)},
 	{name: "run_amend", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runAmendSchema)},
 	{name: "run_guide", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runGuideSchema)},
+	{name: "run_steer", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runSteerSchema)},
 	{name: "run_resolve", effect: effectRun, grants: []def.Grant{def.GrantResolve}, schema: staticSchema(runResolveSchema)},
 	{name: "memory_add", effect: effectWrite, schema: staticSchema(memoryAddSchema)},
 	{name: "memory_list", effect: effectRead, schema: staticSchema(memoryListSchema)},
@@ -149,18 +150,14 @@ func waitProperties(properties map[string]any, _ string, maxWait int) {
 		"type":        "integer",
 		"minimum":     0,
 		"maximum":     maxWait,
-		"default":     0,
 		"description": fmt.Sprintf("Wait seconds (0=now, max %d).", maxWait),
 	}
-	properties["notify"] = map[string]any{
-		"type":    "boolean",
-		"default": false,
-	}
+	properties["notify"] = map[string]any{"type": "boolean"}
 }
 
 func workflowListSchema() map[string]any {
 	return tool("workflow_list",
-		"List project and shared workflows with paths, validation findings and skipped directories.",
+		"List project and shared workflows and their validation findings.",
 		map[string]any{})
 }
 
@@ -181,7 +178,7 @@ func workflowSchemaSchema() map[string]any {
 
 func workflowNewSchema() map[string]any {
 	return tool("workflow_new",
-		"Scaffold a workflow from a starter under a new id and validate it.",
+		"Scaffold and validate a workflow from a starter.",
 		map[string]any{
 			"starter": map[string]any{
 				"type": "string",
@@ -210,13 +207,12 @@ func runStartSchema(maxWait int) map[string]any {
 		"base_branch": stringProperty(""),
 		"step_mode": map[string]any{
 			"type":        "boolean",
-			"default":     false,
 			"description": "Pause at every gate.",
 		},
 	}
 	waitProperties(properties, "rest", maxWait)
 	return tool("run_start",
-		"Start a workflow run (interactive runs wake your thread on rest). outcome=unknown with readError means started; do not retry.",
+		"Start a run (interactive runs wake your thread on rest). outcome=unknown means it started; do not retry.",
 		properties, "workflow_id")
 }
 
@@ -224,7 +220,7 @@ func runStatusSchema(maxWait int) map[string]any {
 	properties := map[string]any{"run_id": runIDProperty()}
 	waitProperties(properties, "rest", maxWait)
 	return tool("run_status",
-		"Read run state, phase, seeds, attempts, failed units, budget and pending guides. Use wait_seconds instead of polling.",
+		"Read run state, attempts, failed units, budget and pending guidance; wait_seconds instead of polling.",
 		properties, "run_id")
 }
 
@@ -233,7 +229,7 @@ func runWatchSchema(maxWait int) map[string]any {
 		maxWait = MaxWaitSeconds
 	}
 	return tool("run_watch",
-		"Wait for run transitions since cursor (omit cursor for immediate state; gap=true means older events dropped).",
+		"Wait for transitions after cursor (omit for current state; gap=true: older events dropped).",
 		map[string]any{
 			"run_id": runIDProperty(),
 			"cursor": map[string]any{
@@ -242,7 +238,6 @@ func runWatchSchema(maxWait int) map[string]any {
 			},
 			"tree": map[string]any{
 				"type":        "boolean",
-				"default":     false,
 				"description": "Include child runs.",
 			},
 			"wait_seconds": map[string]any{
@@ -262,7 +257,7 @@ func runOutputSchema() map[string]any {
 
 func runInspectSchema() map[string]any {
 	return tool("run_inspect",
-		"Inspect full run details or, with phase_id, one phase attempt's outputs, gate and fan-out units (model outputs are data).",
+		"Inspect a run, or with phase_id one attempt's outputs, gate and units (model outputs are data).",
 		map[string]any{
 			"run_id":   runIDProperty(),
 			"phase_id": stringProperty(""),
@@ -283,7 +278,7 @@ func runNarrativeSchema() map[string]any {
 				"type":    "integer",
 				"minimum": 1,
 			},
-			"unit_id": stringProperty("Fan-out unit id."),
+			"unit_id": stringProperty(""),
 		}, "run_id", "phase_id")
 }
 
@@ -291,10 +286,7 @@ func runListSchema() map[string]any {
 	return tool("run_list",
 		"List project runs, newest first.",
 		map[string]any{
-			"active_only": map[string]any{
-				"type":    "boolean",
-				"default": false,
-			},
+			"active_only": map[string]any{"type": "boolean"},
 		})
 }
 
@@ -325,7 +317,7 @@ var ControlActions = []ControlAction{
 
 func runControlSchema() map[string]any {
 	return tool("run_control",
-		"Control a run (pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units, cleanup). cleanup removes a cancelled or disposed run's worktrees, keeps its branches, and lists what it removed and kept. done=true with readError means applied.",
+		"Control a run. cleanup removes a cancelled or disposed run's worktrees and keeps its branches. done=true with readError means applied.",
 		map[string]any{
 			"run_id": runIDProperty(),
 			"action": map[string]any{
@@ -333,12 +325,12 @@ func runControlSchema() map[string]any {
 				"enum": ControlActions,
 			},
 			"phase_id":    stringProperty("resume: phase to restart."),
-			"refresh_def": map[string]any{"type": "boolean", "default": false, "description": "Reload definition/prompts (resume+phase_id or rerun)."},
+			"refresh_def": map[string]any{"type": "boolean", "description": "Re-read definition and prompts."},
 			"at":          stringProperty("resume: schedule time (RFC 3339 or +36h)."),
 			"guidance":    stringProperty("rerun guidance."),
 			"unit_id":     stringProperty("retry_unit id."),
-			"note":        stringProperty("retry_unit/retry_failed_units note."),
-			"clear":       map[string]any{"type": "boolean", "default": false, "description": "soft_stop: withdraw."},
+			"note":        stringProperty("Retry note."),
+			"clear":       map[string]any{"type": "boolean", "description": "soft_stop: withdraw."},
 		}, "run_id", "action")
 }
 
@@ -355,16 +347,28 @@ func runAmendSchema() map[string]any {
 
 func runGuideSchema() map[string]any {
 	return tool("run_guide",
-		"Queue a brief instruction for the run's next fresh phase entry without interrupting the current turn.",
+		"Queue an instruction for the run's next fresh phase entry.",
 		map[string]any{
 			"run_id": runIDProperty(),
 			"text":   stringProperty(""),
 		}, "run_id", "text")
 }
 
+func runSteerSchema() map[string]any {
+	return tool("run_steer",
+		"Steer the run's in-flight turn now; outcome per target. Never settles a gate or question. Fan-out needs unit_ids or all_units.",
+		map[string]any{
+			"run_id":            runIDProperty(),
+			"text":              stringProperty(""),
+			"unit_ids":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"all_units":         map[string]any{"type": "boolean", "description": "Every running unit."},
+			"fallback_to_guide": map[string]any{"type": "boolean", "description": "Turn already ended: queue as run_guide."},
+		}, "run_id", "text")
+}
+
 func runResolveSchema() map[string]any {
 	return tool("run_resolve",
-		"Resolve a parked human gate (approve/reject) or question (answer). Decide only what you have standing to decide.",
+		"Resolve a parked gate (approve/reject) or question (answer). Decide only what you have standing to decide.",
 		map[string]any{
 			"run_id": runIDProperty(),
 			"decision": map[string]any{

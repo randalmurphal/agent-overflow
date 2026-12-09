@@ -66,6 +66,8 @@ type Runner struct {
 
 	mu   sync.Mutex
 	runs map[string]*workflowAttempt
+	// lastTurnToken is the last workflowAttempt.turnToken handed out.
+	lastTurnToken uint64
 	// hosted holds the hosted elements whose Start is running (hosted.go).
 	hosted map[string]*hostedElement
 	// remotes holds the elements running on paired computers (remote.go).
@@ -147,6 +149,11 @@ type workflowAttempt struct {
 	backoff             []time.Duration
 	transientRetryCount int
 	turnStarted         bool
+	// turnToken names the turn this attempt is running, for a steer planned
+	// against it (Runner.SteerTurn). Every turn start draws a new one from
+	// the runner, so a turn that ended and a turn that replaced it under the
+	// same RunKey never share one.
+	turnToken uint64
 	// currentTurnID is the id of the turn this attempt is waiting on, for
 	// providers that name their turns. It is the completion filter's whole basis:
 	// a replayed `turn/completed` for an earlier turn would otherwise finish the

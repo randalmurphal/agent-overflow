@@ -301,10 +301,41 @@ func IsRequestWaitCanceled(err error, method string) bool {
 	return method == "" || canceledErr.Method == method
 }
 
+// RequestConnClosedError reports that the full JSON-RPC request frame was
+// written to Codex and the connection closed before its response arrived.
+// Codex may have acted on the request first, so, like RequestTimeoutError,
+// delivery is ambiguous. It unwraps to the closed-connection sentinel a
+// request refused before its write returns, so a caller asking only whether
+// the session stopped reads both the same way.
+type RequestConnClosedError struct {
+	Method string
+}
+
+func (e *RequestConnClosedError) Error() string {
+	if e == nil {
+		return "codex: " + errConnClosed.Error()
+	}
+	return fmt.Sprintf("codex: %s: %v", e.Method, errConnClosed)
+}
+
+func (e *RequestConnClosedError) Unwrap() error { return errConnClosed }
+
+// IsRequestConnClosedAfterWrite reports whether err is a post-write
+// connection close for the given method (or any method when method == "").
+func IsRequestConnClosedAfterWrite(err error, method string) bool {
+	var closedErr *RequestConnClosedError
+	if !errors.As(err, &closedErr) {
+		return false
+	}
+	return method == "" || closedErr.Method == method
+}
+
 // IsAmbiguousSteer reports whether err means a `turn/steer` frame reached
-// Codex and either timed out or had its ACK wait cancelled before confirmation.
+// Codex and its ACK never arrived: the wait timed out, was cancelled, or the
+// connection closed after the write.
 func IsAmbiguousSteer(err error) bool {
-	return IsAmbiguousSteerTimeout(err) || IsRequestWaitCanceled(err, "turn/steer")
+	return IsAmbiguousSteerTimeout(err) || IsRequestWaitCanceled(err, "turn/steer") ||
+		IsRequestConnClosedAfterWrite(err, "turn/steer")
 }
 
 // IsAmbiguousTurnStart reports whether err means a `turn/start` frame reached

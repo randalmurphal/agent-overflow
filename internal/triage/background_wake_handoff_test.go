@@ -42,7 +42,9 @@ func TestBackgroundWakeHandoffLifecycle(t *testing.T) {
 			BackgroundWakeChanged: func(string) { changed.Add(1) },
 		})
 		createTestThread(t, st, "t-claude")
-		router.SetBackgroundWakeHandoffDelayForTest(2 * time.Second)
+		// Nothing here waits for the expiry; the lease must outlast a
+		// starved Handle between arming and the read.
+		router.SetBackgroundWakeHandoffDelayForTest(30 * time.Second)
 		router.MarkThreadActive("t-claude", "tok-1")
 
 		insertRunningBackgroundLaunch(t, st, "t-claude", "toolu-bg", "task-bg", "Bash", "Bash: go test ./...")
@@ -336,7 +338,7 @@ func TestBackgroundWakeHandoffLifecycle(t *testing.T) {
 	t.Run("clear process schedule cancels handoff lease", func(t *testing.T) {
 		router, st, _ := newTestRouter(t)
 		createTestThread(t, st, "t-clear")
-		router.SetBackgroundWakeHandoffDelayForTest(2 * time.Second)
+		router.SetBackgroundWakeHandoffDelayForTest(30 * time.Second)
 		router.MarkThreadActive("t-clear", "tok-clear")
 		router.noteBackgroundCompletion("t-clear", "tok-clear", "task-1", "Bash: sleep 1", true)
 		if !router.HasPendingBackgroundWake("t-clear") {
