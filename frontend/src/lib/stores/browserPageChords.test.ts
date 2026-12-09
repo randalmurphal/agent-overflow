@@ -3,13 +3,13 @@
 // dispatcher in that pane, or dropped when it no longer has the keyboard.
 
 import { describe, beforeEach, expect, it, vi } from 'vitest';
-import { applyBrowserCompanionState, resetBrowserCompanionForTest } from './browserCompanion.svelte';
+import { applyBrowserCompanionState } from './browserCompanion.svelte';
 import { demotePane, promotePane } from './paneLayout.svelte';
 import { focusPane, getFocusedPaneId, getPane } from './panes.svelte';
 import { makeCommandContext } from './builtinCommands.svelte';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import { notifyTerminalFocus } from './terminalStore.svelte';
-import { openBrowserPaneForTest } from '../../test/helpers/browserPane';
+import { openBrowserPaneForTest, showBrowserPaneForTest } from '../../test/helpers/browserPane';
 
 describe('accelerators from the native page view', () => {
   beforeEach(() => openBrowserPaneForTest('thread-browser', 'mount-1'));
@@ -144,20 +144,6 @@ describe('accelerators from the native page view', () => {
     expect(seen).toHaveLength(1);
   });
 
-  it('does not replay a chord in a client with no pane mounted', () => {
-    resetBrowserCompanionForTest();
-    const seen: KeyboardEvent[] = [];
-    const listener = (event: KeyboardEvent) => seen.push(event);
-    window.addEventListener('keydown', listener);
-    try {
-      applyBrowserCompanionState({ kind: 'accelerator', threadId: 'thread-browser', mount: 'mount-1', accelerator: { key: 'w', ctrl: true } });
-      applyBrowserCompanionState({ kind: 'accelerator', threadId: 'thread-browser', accelerator: { key: 'w', ctrl: true } });
-    } finally {
-      window.removeEventListener('keydown', listener);
-    }
-    expect(seen).toEqual([]);
-  });
-
   it('is inert without a chord', () => {
     const seen: KeyboardEvent[] = [];
     const listener = (event: KeyboardEvent) => seen.push(event);
@@ -169,4 +155,18 @@ describe('accelerators from the native page view', () => {
     }
     expect(seen).toEqual([]);
   });
+});
+
+it('does not replay a chord in a client with no pane mounted', () => {
+  showBrowserPaneForTest('thread-browser');
+  const seen: KeyboardEvent[] = [];
+  const listener = (event: KeyboardEvent) => seen.push(event);
+  window.addEventListener('keydown', listener);
+  try {
+    applyBrowserCompanionState({ kind: 'accelerator', threadId: 'thread-browser', mount: 'mount-1', accelerator: { key: 'w', ctrl: true } });
+    applyBrowserCompanionState({ kind: 'accelerator', threadId: 'thread-browser', accelerator: { key: 'w', ctrl: true } });
+  } finally {
+    window.removeEventListener('keydown', listener);
+  }
+  expect(seen).toEqual([]);
 });

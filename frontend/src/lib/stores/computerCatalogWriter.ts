@@ -57,6 +57,7 @@ interface CatalogSource<K extends CatalogKind> {
   owner(row: CatalogRows[K]): BackendKey | undefined;
   cache: CatalogRowCache | undefined;
 }
+// Each catalog store registers its source when it loads, so a reset keeps them.
 const sources: { [K in CatalogKind]?: CatalogSource<K> } = {};
 
 // What one computer has waiting and running.
@@ -77,11 +78,12 @@ interface ComputerWrites {
 const store = createStore();
 // Whether the hidden-page listener is on, from the first request.
 const watchingHidden = store.value(() => false);
-const computers = new Map<BackendKey, ComputerWrites>();
+const computers = store.collection(new Map<BackendKey, ComputerWrites>());
 // How many stamps this window has come to hold, per computer.
-const stampsObserved = new Map<BackendKey, number>();
-let queued = false;
-let epoch = 0;
+const stampsObserved = store.collection(new Map<BackendKey, number>());
+const queued = store.value(() => false);
+// Replaced at reset, so a drain or write begun before it lands nothing.
+const epoch = store.value(() => ({}));
 
 function clearSpacing(writes: ComputerWrites): void {
   writes.spacing?.();
@@ -103,12 +105,12 @@ function request(backend: BackendKey): void {
 }
 
 function schedule(): void {
-  if (queued) return;
-  queued = true;
-  const version = epoch;
+  if (queued.current) return;
+  queued.current = true;
+  const version = epoch.current;
   queueMicrotask(() => {
-    if (version !== epoch) return;
-    queued = false;
+    if (version !== epoch.current) return;
+    queued.current = false;
     for (const [backend, writes] of computers) drain(backend, writes);
   });
 }
@@ -145,9 +147,9 @@ function drain(backend: BackendKey, writes: ComputerWrites): void {
     writes.spacing = null;
     schedule();
   }, CATALOG_WRITE_SPACING_MS);
-  const version = epoch;
+  const version = epoch.current;
   void putReplicaTree(backend, catalogs, writes.token).then((outcome) => {
-    if (version !== epoch || computers.get(backend) !== writes) return;
+    if (version !== epoch.current || computers.get(backend) !== writes) return;
     writes.running = false;
     settle(backend, writes, outcome, started, observed);
     schedule();
@@ -198,15 +200,6 @@ function watchHidden(): void {
 /** Write `backend`'s tree: a round just answered and committed all three of its catalogs. */
 export function persistCatalogTree(backend: BackendKey): void {
   request(backend);
-}
-
-/** Test seam: drop every waiting write and timer. */
-export function resetCatalogWritesForTest(): void {
-  ++epoch;
-  queued = false;
-  for (const writes of computers.values()) clearSpacing(writes);
-  computers.clear();
-  stampsObserved.clear();
 }
 
 /**

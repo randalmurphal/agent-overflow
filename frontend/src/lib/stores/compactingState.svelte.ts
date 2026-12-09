@@ -15,6 +15,7 @@
 // key on a SvelteMap would subscribe every pane to the whole map.
 
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
 export interface CompactingStatePayload {
   threadId: string;
@@ -25,12 +26,14 @@ export interface CompactingStatePayload {
 
 const NOT_COMPACTING: number | undefined = undefined;
 
+const store = createStore();
 const sinceByThread = createKeyedSignalRegistry<number | undefined>(NOT_COMPACTING);
+store.onReset(() => sinceByThread.reset());
 
 // Revisions distinguish an in-flight read from later open/close events,
 // including a complete open/close cycle with the same final flag.
-const revisions = new Map<string, number>();
-let revision = 0;
+const revisions = store.collection(new Map<string, number>());
+const revision = store.value(() => 0);
 export function compactingRevision(threadId: string): number {
   return revisions.get(threadId) ?? 0;
 }
@@ -44,7 +47,7 @@ export function isThreadCompacting(threadId: string | null | undefined): boolean
 /** Apply a `provider:compacting` frame. */
 export function applyCompactingState(evt: CompactingStatePayload | undefined): void {
   if (!evt || !evt.threadId) return;
-  revisions.set(evt.threadId, ++revision);
+  revisions.set(evt.threadId, ++revision.current);
   if (evt.active) {
     sinceByThread.set(evt.threadId, evt.sinceUnixMs ?? 0);
   } else {
@@ -60,7 +63,7 @@ export function applyCompactingState(evt: CompactingStatePayload | undefined): v
  */
 export function hydrateCompactingState(threadId: string, sinceUnixMs: number, expectedRevision?: number): void {
   if (!threadId || (expectedRevision !== undefined && compactingRevision(threadId) !== expectedRevision)) return;
-  revisions.set(threadId, ++revision);
+  revisions.set(threadId, ++revision.current);
   if (sinceUnixMs > 0) {
     sinceByThread.set(threadId, sinceUnixMs);
   } else {
@@ -73,10 +76,4 @@ export function clearCompactingForThread(threadId: string): void {
   if (!threadId) return;
   sinceByThread.drop(threadId);
   revisions.delete(threadId);
-}
-
-/** Test-only fixture isolation, matching the sibling stores. */
-export function resetForTest(): void {
-  sinceByThread.reset();
-  revisions.clear();
 }

@@ -13,8 +13,8 @@ import { Lexer } from '../../markdown';
 import { findTextSegments } from '../../utils/findHighlights';
 import { foldFindText } from '../../utils/findMatch';
 import {
-  __resetForgeFactsForTest,
   __setResolveForgeFactsForTest,
+  dropForgeFacts,
   forgeFactReader,
   forgeFactsCounters,
   noteForgeFactsWorkspace,
@@ -23,7 +23,6 @@ import {
 } from '../../stores/forgeFacts.svelte';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
 import { imageFactKey, linesFactKey, type ForgeFact } from '../../utils/forgeFacts';
-import { __resetImageTiersForTest } from '../../stores/imageTiers';
 import { __resetMediaBlobCacheForTest, mediaBlobCacheStats } from '../../utils/mediaBlobCache';
 import { buildLocalImageHref } from '../../utils/pathLinkExtension';
 import { prKey } from '../../utils/prReference';
@@ -60,7 +59,7 @@ let calls: { keys: readonly string[]; answer: (facts: ForgeFact[]) => void }[] =
 
 /** A store holding nothing, whose requests wait for `answer`. */
 function freshFacts(): void {
-  __resetForgeFactsForTest();
+  dropForgeFacts(KEY);
   calls = [];
   const call: ResolveForgeFactsCall = (_b, _w, _p, _r, keys) => new Promise((resolve) => calls.push({ keys: [...keys], answer: (facts) => resolve({ facts }) }));
   __setResolveForgeFactsForTest(call);
@@ -78,9 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  __resetForgeFactsForTest();
   __resetMediaBlobCacheForTest();
-  __resetImageTiersForTest();
   vi.unstubAllGlobals();
   resetAttachmentTransferMocks();
   resetBindingMocks();
@@ -881,11 +878,11 @@ describe('a PR frame for mounted bodies', () => {
 
     const lexes = recordLexes();
     try {
-      forgeFactsCounters.scans = 0;
+      forgeFactsCounters.current.scans = 0;
       for (let i = 0; i < 3; i++) frameOf([FIRST, SECOND]);
       await answer();
       for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(forgeFactsCounters.scans).toBe(0);
+      expect(forgeFactsCounters.current.scans).toBe(0);
       expect(calls).toHaveLength(0);
       expect(lexes.sources).toEqual([]);
 
@@ -895,7 +892,7 @@ describe('a PR frame for mounted bodies', () => {
       await answer();
       await waitFor(() => expect(second.root().textContent).toContain('edited'));
       for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(forgeFactsCounters.scans).toBe(1);
+      expect(forgeFactsCounters.current.scans).toBe(1);
       expect(lexes.sources.length).toBeGreaterThan(0);
       // Only the edited body. Its blocks from the edit on lex again: the
       // committed renderer keeps the unchanged prefix of a body, not blocks

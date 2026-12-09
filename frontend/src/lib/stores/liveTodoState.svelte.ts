@@ -1,6 +1,7 @@
 import type { TodoStep } from '../types/events';
 import type { ThreadLiveState } from '../../../bindings/agent-overflow/internal/app/models';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * LiveTodo is the snapshot the activity rail's Todos segment renders.
@@ -37,7 +38,8 @@ export const LIVE_TODO_AUTOHIDE_MS = 5_000;
 interface LiveTodoUiPrefs {
   showAll: boolean;
 }
-const liveTodoUiPrefs = new Map<string, LiveTodoUiPrefs>();
+const store = createStore();
+const liveTodoUiPrefs = store.collection(new Map<string, LiveTodoUiPrefs>());
 
 function readLiveTodoUiPrefs(threadID: string | null): LiveTodoUiPrefs {
   if (!threadID) return { showAll: false };
@@ -62,18 +64,6 @@ export function dropLiveTodoUiPrefs(threadID: string | null): void {
 }
 
 /**
- * Test-only reset for the live-todo UI prefs map. The map is
- * intentionally module-scoped so per-thread open/closed state survives
- * thread switches in production; tests need to clear it between cases
- * so cross-test pollution doesn't flip a fresh pane's defaults.
- * Production code never calls this — same pattern as the markdown
- * enhancement caches in `markdownEnhance.ts`.
- */
-export function __resetLiveTodoUiPrefsForTest(): void {
-  liveTodoUiPrefs.clear();
-}
-
-/**
  * Per-thread Activity Rail expansion state. The rail itself appears only
  * when there's active work (turn / todos / background tasks / a pending
  * user-input request); these flags govern the section bodies below the rail.
@@ -94,7 +84,7 @@ function defaultActivityRailUiPrefs(): ActivityRailUiPrefs {
   return { todosOpen: false, backgroundOpen: false, agentsOpen: false, inputCollapsed: false };
 }
 
-const activityRailUiPrefs = new Map<string, ActivityRailUiPrefs>();
+const activityRailUiPrefs = store.collection(new Map<string, ActivityRailUiPrefs>());
 
 function readActivityRailUiPrefs(threadID: string | null): ActivityRailUiPrefs {
   if (!threadID) return defaultActivityRailUiPrefs();
@@ -109,10 +99,6 @@ function writeActivityRailUiPrefs(threadID: string | null, prefs: ActivityRailUi
 export function dropActivityRailUiPrefs(threadID: string | null): void {
   if (!threadID) return;
   activityRailUiPrefs.delete(threadID);
-}
-
-export function __resetActivityRailUiPrefsForTest(): void {
-  activityRailUiPrefs.clear();
 }
 
 type LiveTodoSnapshot = NonNullable<ThreadLiveState['todo']>;

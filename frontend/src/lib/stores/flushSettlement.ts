@@ -36,6 +36,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { hasScope } from '../transport/scopes';
 import type { FlushSettlement } from '../../../bindings/agent-overflow/internal/app/models';
+import { createStore } from '../utils/store.svelte';
 
 const FLUSH_SETTLEMENT = 'flush-settlement.v1';
 
@@ -43,7 +44,8 @@ interface SettlementFloor {
   at: FlushMark;
   unsettled: ReadonlySet<string>;
 }
-const floors = new Map<BackendKey, SettlementFloor>();
+const store = createStore();
+const floors = store.collection(new Map<BackendKey, SettlementFloor>());
 onBackendDetached(({ backendId }) => {
   floors.delete(backendId);
   for (const threadId of threadsWithFlushedOn(backendId)) {
@@ -54,10 +56,6 @@ onBackendDetached(({ backendId }) => {
 /** How many computers' settlement answers are retained. */
 export function __flushSettlementFloorsForTest(): number {
   return floors.size;
-}
-
-export function __resetFlushSettlementForTest(): void {
-  floors.clear();
 }
 
 function threadHasPane(threadId: string): boolean {

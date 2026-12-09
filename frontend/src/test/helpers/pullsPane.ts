@@ -13,7 +13,6 @@ import { resetPullsFiltersForTest } from '../../lib/stores/pullsPageFilters.svel
 import { __resetPipelinesPageForTest } from '../../lib/stores/pipelinesPage.svelte';
 import { __resetPipelineCIForTest } from '../../lib/stores/pipelineCI.svelte';
 import { __resetPRReviewStoreForTest } from '../../lib/stores/prReviewStore.svelte';
-import { resetAppStorageForTest } from '../../lib/stores/appStorage';
 import { resetPanesForTest } from '../../lib/stores/panes.svelte';
 import { setCompactLayoutForTest } from '../../lib/stores/layoutMode.svelte';
 import { resetToastsForTest } from '../../lib/stores/toast.svelte';
@@ -176,7 +175,6 @@ export function resetPullsPane(): void {
   __resetPRReviewStoreForTest();
   resetPullsFiltersForTest();
   resetPullsCommandsForTest();
-  resetAppStorageForTest();
   resetPanesForTest();
   resetToastsForTest();
   setCompactLayoutForTest(false);

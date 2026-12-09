@@ -5,6 +5,8 @@
 // Anything else that writes to the thread row while the delete is in flight
 // (a picker, a command, a sidebar action) waits for the cleanup to settle and
 // then acts on what the pane shows: the kept thread, or the placeholder.
+import { createStore } from '../utils/store.svelte';
+
 interface Claim {
   count: number;
   afterDeletion?: () => void;
@@ -12,7 +14,8 @@ interface Claim {
   settled: Promise<boolean>;
   settle: (deleted: boolean) => void;
 }
-const pending = new Map<string, Claim>();
+const store = createStore();
+const pending = store.collection(new Map<string, Claim>());
 
 export function deferEmptyDraftDeletion(threadId: string, afterDeletion: () => void): boolean {
   const cleanup = pending.get(threadId);

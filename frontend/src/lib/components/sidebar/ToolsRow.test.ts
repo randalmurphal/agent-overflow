@@ -26,7 +26,6 @@ import {
   resetPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
-import { resetAppStorageForTest } from '../../stores/appStorage';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { grantBackendScopes, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -60,7 +59,6 @@ function toolDataTransfer(): DataTransfer {
 
 function resetAll(): void {
   resetBindingMocks();
-  resetAppStorageForTest();
   resetWorkflowsOverlayForTest();
   endToolPaneDrag();
   setCompactLayoutForTest(false);

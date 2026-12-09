@@ -5,7 +5,6 @@ import {
   clearCompactingForThread,
   hydrateCompactingState,
   isThreadCompacting,
-  resetForTest,
 } from './compactingState.svelte';
 
 describe('compactingState', () => {
@@ -54,7 +53,6 @@ describe('compactingState', () => {
 });
 
 it('does not reopen compacting after a complete open/close cycle during the read', () => {
-  resetForTest();
   const revision = compactingRevision('t1');
   applyCompactingState({ threadId: 't1', active: true, sinceUnixMs: 100 });
   applyCompactingState({ threadId: 't1', active: false });

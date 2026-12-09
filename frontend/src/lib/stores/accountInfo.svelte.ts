@@ -5,6 +5,7 @@ import type { ProviderAccountEvent } from '../types/events';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { onBackendDetached } from '../transport/backends';
 import { compositeKey } from '../utils/compositeKey';
+import { createStore } from '../utils/store.svelte';
 
 type Provider = ProviderAccountEvent['provider'];
 type Account = ProviderAccountEvent['account'] & {
@@ -12,8 +13,9 @@ type Account = ProviderAccountEvent['account'] & {
   generation?: number;
 };
 
-const accounts = new SvelteMap<string, Account>();
-const generations = new Map<string, number>();
+const store = createStore();
+const accounts = store.collection(new SvelteMap<string, Account>());
+const generations = store.collection(new Map<string, number>());
 
 export function setProviderAccount(
   provider: Provider,
@@ -38,13 +40,6 @@ export function clearProviderAccount(provider: Provider, generation?: number, ba
   if (generation !== undefined && (generations.get(key) ?? 0) > generation) return;
   accounts.delete(key);
   if (generation !== undefined) generations.set(key, generation);
-}
-
-// Test-only reset. Mirrors the `resetForTest` pattern in
-// providerStatus.svelte.ts.
-export function resetForTest(): void {
-  accounts.clear();
-  generations.clear();
 }
 
 onBackendDetached(({ backendId }) => {

@@ -1,7 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { itemEventQueued, itemEventsSettled, pendingItemEventsSettled, resetItemEventSettlement } from './itemEventSettlement';
-
-afterEach(resetItemEventSettlement);
 
 it('waits through budgeted batches without waiting for later live events', async () => {
   itemEventQueued();

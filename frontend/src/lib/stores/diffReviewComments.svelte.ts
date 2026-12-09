@@ -8,6 +8,7 @@ import {
 import { createDraftSourceCache } from './draftSourceCache.svelte';
 import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { threadMachine } from './attachedBackends.svelte';
+import { createStore } from '../utils/store.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import type {
   DiffReviewComment,
@@ -26,16 +27,19 @@ import type {
 // callers inside a `$effect` to read+write the same key synchronously
 // and trip Svelte's update-depth guard.
 const MAX_CACHED_DIFF_REVIEW_SOURCES = 16;
-const fetchSeqBySource = new Map<string, number>();
-const sourceMetaByKey = new Map<string, { threadId: string; scope: DiffReviewScope; sourceKey: string }>();
-const holdCountByKey = new Map<string, number>();
-const inFlightByKey = new Map<string, number>();
+const store = createStore();
+const fetchSeqBySource = store.collection(new Map<string, number>());
+const sourceMetaByKey = store.collection(new Map<string, { threadId: string; scope: DiffReviewScope; sourceKey: string }>());
+const holdCountByKey = store.collection(new Map<string, number>());
+const inFlightByKey = store.collection(new Map<string, number>());
 const commentsBySource = createDraftSourceCache(MAX_CACHED_DIFF_REVIEW_SOURCES, (key) => {
   fetchSeqBySource.delete(key);
   if (!holdCountByKey.has(key) && !inFlightByKey.has(key)) sourceMetaByKey.delete(key);
 });
-const activeSourceByThread = new SvelteMap<string, SourceDiffReview | null>();
+store.onReset(() => commentsBySource.clear());
+const activeSourceByThread = store.collection(new SvelteMap<string, SourceDiffReview | null>());
 
+// Installed once at module load for the page's life, so it stays off the store.
 registerIdleCacheTrimmer(() => commentsBySource.trim());
 
 
@@ -217,15 +221,6 @@ export function replaceDiffReviewCommentsForTest(
   const key = cacheKey(threadId, scope, sourceKey);
   sourceMetaByKey.set(key, { threadId, scope, sourceKey });
   commentsBySource.put(key, normalizeComments(comments));
-}
-
-export function resetDiffReviewCommentsForTest(): void {
-  commentsBySource.clear();
-  fetchSeqBySource.clear();
-  sourceMetaByKey.clear();
-  holdCountByKey.clear();
-  inFlightByKey.clear();
-  activeSourceByThread.clear();
 }
 
 export function clearActiveDiffReviewSourceForThread(threadId: string): void {

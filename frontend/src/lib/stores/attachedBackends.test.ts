@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import {
-  __resetBackendNicknamesForTest, backendDisplayName, getAttachedBackends, setBackendNickname,
+  backendDisplayName, getAttachedBackends, setBackendNickname,
   threadMachine, threadMachineUnreachable, threadMachineUnreachableSettled, verifiedThreadMachine,
 } from './attachedBackends.svelte';
 import {
@@ -276,7 +276,6 @@ describe('connection errors name their computer', () => {
     expect(setBackendNickname('laptop', 'Lab box')).toBe(true);
     expect(backendDisplayName(entry)).toBe('Lab box');
     expect(offline()).toBe('Lab box is offline.');
-    __resetBackendNicknamesForTest();
     forgetRememberedIdentity('laptop');
   });
 
@@ -308,7 +307,6 @@ describe('connection errors name their computer', () => {
     // The next failure reads the new name.
     expect(new DisconnectedError('computer offline', { backend: 'laptop', reason: 'offline' }).message).toBe('Lab box is offline.');
     probe.dispose();
-    __resetBackendNicknamesForTest();
     __resetBackendIdentityForTest();
   });
 });

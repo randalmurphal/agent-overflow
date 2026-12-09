@@ -111,13 +111,17 @@ const NONE: CatalogProvenance = Object.freeze({ kind: 'none' });
 export const PARTIAL_PROVENANCE: HeldProvenance = Object.freeze({ kind: 'partial' });
 const PARTIAL = PARTIAL_PROVENANCE;
 
+// Owns the load states, the retry schedule and its timers.
+const store = createStore();
 // Boxless keys read LOADING: an attached computer that has not answered is
 // loading, not empty.
 const states = createKeyedSignalRegistry<CatalogLoad>(LOADING);
+store.onReset(() => states.reset());
 // Catalogs, by catalogKey, whose last read asked for a retry.
-const wantsRetry = new Set<string>();
+const wantsRetry = store.collection(new Set<string>());
 // Each catalog's provenance, by catalogKey; absent is `none`.
-const provenances = new Map<string, HeldProvenance>();
+const provenances = store.collection(new Map<string, HeldProvenance>());
+// The catalog writer observes trees from its module load, so a reset keeps them.
 const treeObservers = new Set<(backend: BackendKey) => void>();
 
 type CatalogReader = (backend: BackendKey) => Promise<void>;
@@ -125,10 +129,8 @@ interface RegisteredReader {
   kinds: readonly CatalogKind[];
   read: CatalogReader;
 }
+// Each catalog store registers its reader when it loads, so a reset keeps them.
 const readers: RegisteredReader[] = [];
-
-// Owns the retry timers.
-const store = createStore();
 
 interface CatalogRetry {
   /** Consecutive retries; picks the next delay. */
@@ -137,9 +139,13 @@ interface CatalogRetry {
   timer: (() => void) | null;
 }
 // One per reader and computer.
-const retries = new Map<RegisteredReader, Map<BackendKey, CatalogRetry>>();
+const retries = store.collection(new Map<RegisteredReader, Map<BackendKey, CatalogRetry>>());
 // The attempts in flight, per reader and computer.
-const inFlight = new Map<RegisteredReader, Map<BackendKey, Set<object>>>();
+const inFlight = store.collection(new Map<RegisteredReader, Map<BackendKey, Set<object>>>());
+// An attempt begun before a reset ends as a no-op: its set no longer holds it.
+store.onReset(() => {
+  for (const byBackend of inFlight.values()) for (const attempts of byBackend.values()) attempts.clear();
+});
 
 function catalogKey(kind: CatalogKind, backend: BackendKey): string {
   return `${kind}\u0000${backend}`;
@@ -413,12 +419,11 @@ export function __catalogRetryCountForTest(): number {
   return count;
 }
 
-/** Test seam: forget every state and timer. Readers are module wiring and stay. */
+/**
+ * Test seam: back to a client that has heard from no computer, mid-test,
+ * as the sidebar tests' restart does. Readers and tree observers are module
+ * wiring and stay.
+ */
 export function resetCatalogLoadForTest(): void {
-  for (const [reader, byBackend] of retries) for (const backend of byBackend.keys()) clearRetry(reader, backend);
-  for (const byBackend of inFlight.values()) for (const attempts of byBackend.values()) attempts.clear();
-  inFlight.clear();
-  wantsRetry.clear();
-  provenances.clear();
-  states.reset();
+  store.reset();
 }

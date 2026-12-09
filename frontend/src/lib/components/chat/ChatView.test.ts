@@ -19,7 +19,6 @@ import { makeSettings } from '../../../test/helpers/settings';
 import '../terminal/TerminalView.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest, resetPanesForTest } from '../../stores/panes.svelte';
-import { resetComposerDraftSnapshotStateForTest } from '../../stores/composerDraftSnapshots';
 import { getThreads } from '../../stores/threads.svelte';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
@@ -30,18 +29,15 @@ import {
 } from '../../stores/threadStatuses.svelte';
 import {
   applyUserMessageReverted,
-  resetResendRevertMarkersForTest,
 } from '../../stores/eventsMessageRevert';
 import type { Item, Thread } from '../../types/models';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { installPaneMocks, installThreadSwitchMocks, makeItem } from '../../../test/helpers/chat';
-import { resetLayoutMetricsForTest } from '../../stores/layoutMetrics.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import {
   resetPaneLayoutForTest,
 } from '../../stores/paneLayout.svelte';
-import { resetCompanionPanesForTest } from '../../stores/companionPanes.svelte';
 import { resetEditResendExecutionForTest } from './editResendFlow.svelte';
 import appCss from '../../../app.css?raw';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
@@ -84,12 +80,8 @@ beforeEach(() => {
   vi.stubGlobal('innerWidth', 1400);
   // The composer loads its provider's model list.
   setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
-  resetLayoutMetricsForTest();
   resetPaneLayoutForTest();
-  resetCompanionPanesForTest();
   resetPanesForTest();
-  resetComposerDraftSnapshotStateForTest();
-  resetResendRevertMarkersForTest();
   // The per-thread execute lane is module-level and released on settle;
   // tests that park the destructive RPC forever never settle, so the
   // reset is what stops one leaking into the next test's submit.

@@ -1,5 +1,6 @@
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
-import { createLifetime, type Lifetime } from '../utils/lifetime';
+import type { Lifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 // The browser pane's address bar focus, per thread: the focus a user asked
 // for with a new tab (openBrowserTab and the chat header's show arm it, the
@@ -39,10 +40,12 @@ export interface AddressFocusTicket {
 /** What made a focus request: a New Tab press, or the chat header's show. */
 export type AddressFocusGesture = 'new-tab' | 'show';
 
-const requests = new Map<string, FocusRequest[]>();
+const store = createStore();
+const requests = store.collection(new Map<string, FocusRequest[]>());
 // What each thread's wanted requests show the pane: the tabs they opened
 // (empty while none is named yet), or null with none wanted.
 const addressFocusIntents = createKeyedSignalRegistry<readonly string[] | null>(null);
+store.onReset(() => addressFocusIntents.reset());
 
 /**
  * Arms a focus request for one press on the thread: a show joins the
@@ -116,18 +119,19 @@ function withdrawAll(): void {
 }
 
 // The moving-on listeners, held while any request is wanted.
-let listening: Lifetime | null = null;
+const listening = store.value<Lifetime | null>(() => null);
 
 function listenForMovingOn(): void {
-  if (listening || typeof window === 'undefined') return;
-  listening = createLifetime();
-  listening.listen(window, 'pointerdown', withdrawAll, true);
-  listening.listen(window, 'keydown', withdrawAll, true);
+  if (listening.current || typeof window === 'undefined') return;
+  const life = store.lifetime.child();
+  life.listen(window, 'pointerdown', withdrawAll, true);
+  life.listen(window, 'keydown', withdrawAll, true);
+  listening.current = life;
 }
 
 function stopListeningForMovingOn(): void {
-  listening?.dispose();
-  listening = null;
+  listening.current?.dispose();
+  listening.current = null;
 }
 
 /**
@@ -164,7 +168,7 @@ export function takeAddressFocus(threadId: string, active: { id: string; creatin
 
 // The mounted pane's address bar, per thread, for the focus-address
 // command: the pane registers it while mounted (registerBrowserAddressBar).
-const addressBars = new Map<string, () => void>();
+const addressBars = store.collection(new Map<string, () => void>());
 
 /** Registers the thread's mounted address bar focuser; the result removes it. */
 export function registerBrowserAddressBar(threadId: string, focus: () => void): () => void {
@@ -180,14 +184,6 @@ export function focusBrowserAddressBar(threadId: string): boolean {
   if (!focus) return false;
   focus();
   return true;
-}
-
-/** Drops every request and registration; part of resetBrowserCompanionForTest. */
-export function resetBrowserAddressFocusForTest(): void {
-  requests.clear();
-  stopListeningForMovingOn();
-  addressFocusIntents.reset();
-  addressBars.clear();
 }
 
 /** Whether `threadId` currently holds a reactive intent box. Tests only. */

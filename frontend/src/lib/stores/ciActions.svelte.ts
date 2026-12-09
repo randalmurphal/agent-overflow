@@ -29,6 +29,7 @@ import { getTransportHelloFor } from './transportStatus.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import type { CIActionFlag, CIJob, CIPipeline } from '../types/models';
 import { errString } from '../utils/errors';
+import { createStore } from '../utils/store.svelte';
 
 export type CIJobActionKind = 'play_job' | 'retry_job' | 'cancel_job';
 export type CIPipelineActionKind = 'retry_failed' | 'cancel_pipeline';
@@ -106,10 +107,12 @@ interface PendingEntry extends CIPendingAction {
   readonly seq: number | null;
 }
 
-const pendingActions = new SvelteMap<number, PendingEntry>();
-let nextPending = 0;
+const store = createStore();
+// Keyed by a fresh symbol per press, so a press that outlives a reset never
+// names an entry made after it.
+const pendingActions = store.collection(new SvelteMap<symbol, PendingEntry>());
 // `<key>\n<target>` of each artifact download running (ciArtifactsTarget).
-const downloading = new SvelteSet<string>();
+const downloading = store.collection(new SvelteSet<string>());
 
 /**
  * The run identities of a pipeline, as the backend reserves them for an
@@ -185,7 +188,7 @@ export async function runCIAction(press: CIActionPress, kind: CIActionKind, jobI
     for (const [id, entry] of pendingActions) if (!stillPending(entry)) pendingActions.delete(id);
   });
   const call: CIActionCall = jobId === null ? { kind } : { kind, jobId };
-  const id = ++nextPending;
+  const id = Symbol('ci-action');
   const mine: PendingEntry = { kind, jobId, key, owner, runs: reserves, backend, launch: launchOf(backend), seq: null };
   pendingActions.set(id, mine);
   let seq: number;
@@ -238,9 +241,4 @@ export function dropCIActionsOf(owner: symbol): void {
   untrack(() => {
     for (const [id, entry] of pendingActions) if (entry.owner === owner) pendingActions.delete(id);
   });
-}
-
-export function __resetCIActionsForTest(): void {
-  pendingActions.clear();
-  downloading.clear();
 }

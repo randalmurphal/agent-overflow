@@ -6,10 +6,12 @@
 // setupEventListeners routes the channel here.
 
 import type { BackgroundTrayEvent } from '../types/events';
+import { createStore } from '../utils/store.svelte';
 
 type BackgroundTrayHandler = (evt: BackgroundTrayEvent) => void;
 
-const subscribers = new Set<BackgroundTrayHandler>();
+const store = createStore();
+const subscribers = store.collection(new Set<BackgroundTrayHandler>());
 
 export function onBackgroundTrayEvent(handler: BackgroundTrayHandler): () => void {
   subscribers.add(handler);

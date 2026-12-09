@@ -13,6 +13,7 @@ import { postPaneFocusIntent } from '../native/paneGeometryBridge';
 import { errString } from '../utils/errors';
 import { elementFocusScope, intendFocus, type FocusIntent } from '../utils/focusIntent';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 
 // Page focus intents (internal/browser/focus_intent.go): the user's request,
 // by the address bar's Enter or Escape, that one page take the keyboard. It
@@ -40,8 +41,13 @@ interface PageFocusIntent {
   actionsAtArm: number;
 }
 
-const pageFocusIntents = new Map<string, PageFocusIntent>();
-const pageFocusSeqs = new Map<string, number>();
+const store = createStore();
+const pageFocusIntents = store.collection(new Map<string, PageFocusIntent>());
+const pageFocusSeqs = store.collection(new Map<string, number>());
+// A reset ends each intent's place as the latest focus intent.
+store.onReset(() => {
+  for (const threadId of pageFocusIntents.keys()) retirePageFocus(threadId);
+});
 
 /**
  * Gives keyboard focus to `pageId`, the page the thread's pane shows in
@@ -171,9 +177,5 @@ observeBrowserCompanion({
       if (record.pane.mount === mount) withdrawPageFocus(threadId);
     }
     pageFocusSeqs.delete(mount);
-  },
-  resetForTest: () => {
-    for (const threadId of pageFocusIntents.keys()) retirePageFocus(threadId);
-    pageFocusSeqs.clear();
   },
 });

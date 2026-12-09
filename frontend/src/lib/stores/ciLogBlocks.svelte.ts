@@ -87,7 +87,9 @@ export interface CILogBlockView {
   readonly error: string | null;
 }
 
-const NO_CLIPPED: ReadonlySet<number> = new Set();
+// The empty set every block with nothing clipped shares, so a reload that
+// clips nothing leaves `clipped` unchanged. Read-only, not state.
+const NO_CLIPPED: ReadonlySet<number> = Object.freeze(new Set<number>());
 
 class Block implements CILogBlockView {
   lines = $state.raw<readonly string[] | null>(null);

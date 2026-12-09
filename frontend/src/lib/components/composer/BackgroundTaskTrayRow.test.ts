@@ -8,7 +8,6 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import type { ProviderID } from '../../providers/catalog';
 import { tick } from 'svelte';
 import { applySubagentProgress, resetForTest } from '../../stores/subagentProgress.svelte';
-import { __resetBackgroundTaskOutputForTest } from '../../stores/backgroundTaskOutput.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { replaceSubagentRunStates } from '../../stores/subagentRunState.svelte';
 
@@ -399,7 +398,6 @@ describe('<BackgroundTaskTrayRow> doors (agent-visibility)', () => {
       view.unmount();
       for (let i = 0; i < 6; i += 1) await tick();
       expect(unwatch).toHaveBeenCalledWith('thread-1', 'w-1');
-      __resetBackgroundTaskOutputForTest();
       resetBindingMocks();
     }
   });
@@ -443,7 +441,6 @@ describe('<BackgroundTaskTrayRow> doors (agent-visibility)', () => {
     } finally {
       view.unmount();
       for (let i = 0; i < 6; i += 1) await tick();
-      __resetBackgroundTaskOutputForTest();
       resetBindingMocks();
     }
   });

@@ -56,6 +56,7 @@ import { isScopeRefusal } from '../transport/scopeRefusal';
 import { handleExternalURL, installPreviewLinkActions } from './externalLinks';
 import { parsePreviewTarget, type PreviewAvailability, type PreviewLinkTarget } from '../utils/previewLinkExtension';
 import { userFacingError } from '../utils/userFacingError';
+import { createStore } from '../utils/store.svelte';
 
 export type { DevServerList };
 
@@ -86,7 +87,12 @@ const EMPTY: MachineDevServers = Object.freeze({
   signature: '',
 });
 
+const store = createStore();
 const machines = createKeyedSignalRegistry<MachineDevServers>(EMPTY);
+store.onReset(() => {
+  stopDevServers();
+  machines.reset();
+});
 
 /**
  * What a page has to re-render for. The preview host, plus the ports that
@@ -126,7 +132,7 @@ function listChanges(list: DevServerList): Partial<MachineDevServers> {
  * known about that machine. Deliberately not a field on the box: it is a
  * concurrency detail, and a render has no reason to wake for it.
  */
-const framesApplied = new Map<BackendKey, number>();
+const framesApplied = store.collection(new Map<BackendKey, number>());
 
 function framesSeen(key: BackendKey): number {
   return framesApplied.get(key) ?? 0;
@@ -470,7 +476,7 @@ export async function openPreview(threadId: string, port: number, path: string):
   }
 }
 
-let cancel: (() => void) | null = null;
+const cancel = store.value<(() => void) | null>(() => null);
 
 /**
  * Subscribe to `devserver:list` and read every attached machine's list on
@@ -482,7 +488,7 @@ let cancel: (() => void) | null = null;
  * Idempotent; answers a teardown.
  */
 export function initDevServers(): () => void {
-  if (cancel !== null) return stopDevServers;
+  if (cancel.current !== null) return stopDevServers;
   installPreviewLinkActions({ open: openPreview, allow: allowPreviewPort });
   const cancels = [
     wailsEventOn('devserver:list', (list, origin) => {
@@ -502,21 +508,14 @@ export function initDevServers(): () => void {
       framesApplied.delete(key);
     }),
   ];
-  cancel = () => {
+  cancel.current = () => {
     for (const c of cancels) c();
   };
   return stopDevServers;
 }
 
 export function stopDevServers(): void {
-  cancel?.();
-  cancel = null;
+  cancel.current?.();
+  cancel.current = null;
   installPreviewLinkActions(null);
-}
-
-/** Test-only: drop every machine and the subscriptions. */
-export function resetDevServersForTest(): void {
-  stopDevServers();
-  machines.reset();
-  framesApplied.clear();
 }

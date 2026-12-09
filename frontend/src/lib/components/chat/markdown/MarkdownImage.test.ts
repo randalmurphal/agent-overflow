@@ -9,7 +9,6 @@ import MarkdownImage from './MarkdownImage.svelte';
 import { closeImageLightbox, imageLightbox } from '../../../stores/imageLightbox.svelte';
 import {
   __reportImageBoxForTest,
-  __resetImageTiersForTest,
   lastImageTier,
   rememberImageTier,
 } from '../../../stores/imageTiers';
@@ -231,21 +230,17 @@ describe('<MarkdownImage>', () => {
     expect(fake.tiers()).toEqual([1440]);
   });
 
-  it('never upgrades the original, even one wider than the tier it was asked at', async () => {
-    // The backend serves an animated GIF or an SVG whole at every tier.
-    for (const original of [
-      { width: 3000, height: 1500, originalWidth: 3000, originalHeight: 1500, derived: false },
-      { width: 0, height: 0, originalWidth: 0, originalHeight: 0, derived: false },
-    ]) {
-      const fake = fakeSource(() => original);
-      const view = mount(fake.source);
-      __reportImageBoxForTest(700);
-      await fake.settle(720);
-      __reportImageBoxForTest(2000);
-      expect(fake.tiers()).toEqual([720]);
-      view.unmount();
-      __resetImageTiersForTest();
-    }
+  // The backend serves an animated GIF or an SVG whole at every tier.
+  it.each([
+    { width: 3000, height: 1500, originalWidth: 3000, originalHeight: 1500, derived: false },
+    { width: 0, height: 0, originalWidth: 0, originalHeight: 0, derived: false },
+  ])('never upgrades the original, even one wider than the tier it was asked at (%o)', async (original) => {
+    const fake = fakeSource(() => original);
+    mount(fake.source);
+    __reportImageBoxForTest(700);
+    await fake.settle(720);
+    __reportImageBoxForTest(2000);
+    expect(fake.tiers()).toEqual([720]);
   });
 
   it("asks no more than the original's width when the container is wider", async () => {

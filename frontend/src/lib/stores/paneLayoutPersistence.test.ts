@@ -11,13 +11,10 @@ import {
   applyPaneBoundaryDrag,
   setPaneLayoutItemsForTest,
 } from './paneLayout.svelte';
+import { getCompanionPane } from './companionPanes.svelte';
 import {
-  getCompanionPane,
-  resetCompanionPanesForTest,
-} from './companionPanes.svelte';
-import {
-  __resetAgentPaneStateForTest,
   agentScopeForPane,
+  disposeAgentStateForPane,
   openAgentCompanion,
 } from './agentPane.svelte';
 import {
@@ -40,7 +37,6 @@ import {
   appStorageGet,
   hydrateAppStorage,
   reinitAppStorageForTest,
-  resetAppStorageForTest,
 } from './appStorage';
 import { installPaneMocks, makeItem } from '../../test/helpers/chat';
 import { setHostWindowFromBootstrap } from '../transport/pageHost';
@@ -124,7 +120,8 @@ function persistedPaneLayout(): unknown {
  * Passing null leaves the bucket empty.
  */
 async function installUIStateMock(initialPaneLayout: unknown = makeSavedLayout([], null)) {
-  resetAppStorageForTest();
+  localStorage.clear();
+  reinitAppStorageForTest();
   setBindingMock('GetUIState', async () =>
     initialPaneLayout === null ? {} : { paneLayout: JSON.stringify(initialPaneLayout) },
   );
@@ -468,15 +465,17 @@ describe('pane layout persistence', () => {
       },
     ], 'left'));
 
-    // Drop the companion REGISTRY first: clearing a pane cascades
-    // closeCompanionsForSource, and a close persists — which would
-    // overwrite the snapshot under test before it is ever restored.
-    resetCompanionPanesForTest();
-    __resetAgentPaneStateForTest();
+    // Boot from that snapshot. Clearing the panes closes their companions,
+    // and a close persists, so the boot reads the snapshot saved above.
+    const saved = persistedPaneLayout();
+    disposeAgentStateForPane('left');
     resetPanesForTest();
     setPaneLayoutItemsForTest([]);
+    await installUIStateMock(saved);
 
     await loadPersistedPaneLayout([left]);
+
+    expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['left', 'agent-left']);
 
     expect(getCompanionPane('agent-left')).toEqual({
       paneId: 'agent-left',
@@ -533,16 +532,15 @@ describe('pane layout persistence', () => {
     // host bucket is never written and must not be read again either: a
     // server copy still holding the pre-pane layout would otherwise win,
     // and the reload would land on the wrong scope (agent-visibility-pane
-    // e2e). Companion registry first — clearing a pane cascades a close,
-    // and a close persists.
+    // e2e). The closing page stops saving first: clearing its panes closes
+    // their companions, and a close persists.
     const read = setBindingMock('GetUIState', async () => ({
       paneLayout: JSON.stringify(makeSavedLayout([{ paneId: 'left', threadId: 'left-thread', widthPx: 660 }], 'left')),
     }));
-    resetCompanionPanesForTest();
-    __resetAgentPaneStateForTest();
+    resetPaneLayoutPersistenceForTest();
+    disposeAgentStateForPane('left');
     resetPanesForTest();
     setPaneLayoutItemsForTest([]);
-    resetPaneLayoutPersistenceForTest();
     installPaneLayoutPersistence();
     reinitAppStorageForTest();
 
@@ -550,6 +548,7 @@ describe('pane layout persistence', () => {
     expect(read).not.toHaveBeenCalled();
     await loadPersistedPaneLayout([left]);
 
+    expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['left', 'agent-left']);
     expect(getCompanionPane('agent-left')).toEqual({
       paneId: 'agent-left',
       kind: 'agent',
@@ -593,8 +592,7 @@ describe('pane layout persistence', () => {
       { scopeItemId: 7, breadcrumb: [{ itemId: 'launch-1', label: 'x' }] },
     ]) {
       resetPanesForTest();
-      resetCompanionPanesForTest();
-      __resetAgentPaneStateForTest();
+      disposeAgentStateForPane('main');
       setPaneLayoutItemsForTest([]);
       await installUIStateMock({
         version: 3,
@@ -800,7 +798,6 @@ describe('pane layout persistence', () => {
     // The suite-wide beforeEach hydrates an empty layout into the
     // bucket; adoption only fires for a key with no bucket value at
     // all, so start this scenario from a truly empty bucket.
-    resetAppStorageForTest();
     const mocks = await installUIStateMock(null);
     localStorage.setItem(LEGACY_KEY, JSON.stringify(makeSavedLayout([
       { paneId: 'left', threadId: left.id, widthPx: 840 },
@@ -875,7 +872,6 @@ describe('pane layout persistence', () => {
     for (const paneLayout of cases) {
       resetPanesForTest();
       resetPaneLayoutForTest();
-      resetAppStorageForTest();
       seedPane('left', makeFixtureThread({ id: 'left-thread' }));
       setPaneLayoutItemsForTest([{ id: 'left', paneId: 'left', kind: 'thread', widthPx: 1 }]);
       await installUIStateMock(paneLayout);

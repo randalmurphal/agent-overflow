@@ -20,7 +20,6 @@ import {
 } from '../../stores/proposedPlans.svelte';
 import {
   refreshDiffReviewComments,
-  resetDiffReviewCommentsForTest,
   setActiveDiffReviewSource,
 } from '../../stores/diffReviewComments.svelte';
 import {
@@ -1858,16 +1857,12 @@ describe('<Composer>', () => {
         ? [{ id: 'd-1', threadId, scope: 'workspace', sourceKey, filePath: 'a.go', status: 'draft', side: 'new', newLine: 1, selectedText: '', body: 'Fix this.', createdAt: 1, updatedAt: 1 }]
         : []));
     setActiveDiffReviewSource('thread-1', 'workspace', 'src-1');
-    try {
-      const { getByLabelText, findByText, queryByText } = render(Composer, { props: { pane, draft } });
-      await fireEvent.input(getByLabelText('Message Input'), { target: { value: 'Please address these.' } });
-      await findByText('Send comments');
-      for (let index = 0; index < 40; index += 1) await refreshDiffReviewComments('thread-2', 'workspace', `other-${index}`);
-      await tick();
-      expect(queryByText('Send comments')).toBeTruthy();
-    } finally {
-      resetDiffReviewCommentsForTest();
-    }
+    const { getByLabelText, findByText, queryByText } = render(Composer, { props: { pane, draft } });
+    await fireEvent.input(getByLabelText('Message Input'), { target: { value: 'Please address these.' } });
+    await findByText('Send comments');
+    for (let index = 0; index < 40; index += 1) await refreshDiffReviewComments('thread-2', 'workspace', `other-${index}`);
+    await tick();
+    expect(queryByText('Send comments')).toBeTruthy();
   });
 
   it('can send a typed plan refinement without draft comments from the send menu', async () => {

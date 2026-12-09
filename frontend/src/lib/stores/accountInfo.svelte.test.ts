@@ -4,7 +4,6 @@ import { flushSync } from 'svelte';
 import {
   clearProviderAccount,
   getProviderAccount,
-  resetForTest,
   setProviderAccount,
 } from './accountInfo.svelte';
 
@@ -52,14 +51,19 @@ describe('accountInfo store', () => {
     expect(getProviderAccount('claude')).toBeNull();
   });
 
-  it('resetForTest clears every entry', () => {
-    setProviderAccount('claude', { subscriptionType: 'Claude Max' });
+  // The two tests below run in order: the first leaves selections and a
+  // generation, the second starts from neither after the between-test reset.
+  it('leaves selections for the reset after it', () => {
+    setProviderAccount('claude', { subscriptionType: 'Claude Max' }, 'claude-account', 5);
     setProviderAccount('codex', { subscriptionType: 'pro' });
+    expect(getProviderAccount('claude')?.accountId).toBe('claude-account');
+  });
 
-    resetForTest();
-
+  it('starts the next test with no selection or generation', () => {
     expect(getProviderAccount('claude')).toBeNull();
     expect(getProviderAccount('codex')).toBeNull();
+    setProviderAccount('claude', { subscriptionType: 'Claude Pro' }, 'older', 1);
+    expect(getProviderAccount('claude')?.accountId).toBe('older');
   });
 
   it('triggers $derived consumers when an account is set after construction', () => {

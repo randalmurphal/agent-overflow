@@ -17,7 +17,6 @@ import {
   resetPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
-import { resetCompanionPanesForTest } from '../../stores/companionPanes.svelte';
 import {
   resetKeybindingsStore,
   setKeybindingsForTest,
@@ -30,7 +29,6 @@ import {
   resetProjectsForTest,
 } from '../../stores/projects.svelte';
 import { resetSidebarForTest } from '../../stores/sidebar.svelte';
-import { resetEditorsForTest } from '../../stores/editors.svelte';
 import {
   applyThreadTitleGeneration,
   resetThreadTitleGenerationForTest,
@@ -98,9 +96,7 @@ describe('<ChatHeader>', () => {
     resetProjectsForTest();
     resetSidebarForTest();
     resetPanesForTest();
-    resetCompanionPanesForTest();
     resetPaneLayoutForTest();
-    resetEditorsForTest();
     resetThreadTitleGenerationForTest();
     // The header's actions menu loads the editor catalog on mount.
     setBindingMock('ListAvailableEditors', async () => []);

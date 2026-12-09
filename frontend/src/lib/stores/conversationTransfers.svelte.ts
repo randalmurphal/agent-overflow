@@ -24,6 +24,7 @@ import { userFacingError } from '../utils/userFacingError';
 import { refreshSidebarProjections } from './eventsThreadRows';
 import { randomId } from '../utils/randomId';
 import { createSnapshotStream } from './snapshotStream';
+import { createStore } from '../utils/store.svelte';
 
 export type ConversationTransfer = Awaited<ReturnType<typeof GetThreadTransfers>>[number];
 type TransferIntent = Awaited<ReturnType<typeof BeginThreadTransfer>>;
@@ -52,9 +53,10 @@ export interface TransferRequest {
 
 interface ComputerTransfers { rows: readonly ConversationTransfer[]; error: string }
 const EMPTY: ComputerTransfers = Object.freeze({ rows: [], error: '' });
+const store = createStore();
 const computers = createKeyedSignalRegistry<ComputerTransfers>(EMPTY);
-const revisions = new Map<BackendKey, number>();
-let pending = $state.raw<TransferRequest | null>(null);
+const revisions = store.collection(new Map<BackendKey, number>());
+const pending = store.raw<TransferRequest | null>(() => null);
 
 // A computer's transfer rows arrive as `thread:transfer` frames and as the
 // answers of Bind and the status read, and the transport writes frames
@@ -65,22 +67,25 @@ const transferFrames = createSnapshotStream<ConversationTransfer>({
   name: 'conversationTransfers',
   applyFrame: (backend, row) => receiveTransfer(backend, row),
 });
+store.onReset(() => { computers.reset(); transferFrames.reset(); });
 
 export function supportsConversationTransfer(backend: BackendKey): boolean {
   return getTransportHelloFor(backend)?.capabilities.includes('conversation.transfer.v1') ?? false;
 }
 export function computerTransfers(backend: BackendKey): ComputerTransfers { return computers.get(backend); }
-export function pendingConversationTransfer(): TransferRequest | null { return pending; }
+export function pendingConversationTransfer(): TransferRequest | null { return pending.current; }
 export function openConversationTransfer(thread: Thread, destination?: BackendKey): void {
   // A transfer needs another computer, which a build without remote access cannot reach.
   if (!remoteAccessAvailable()) return;
-  if (pending?.thread.id === thread.id && pending.submitted) {
-    const previous = computers.get(pending.source).rows.find((row) => row.id === pending?.operationID);
-    if (!previous || !terminal(previous)) { pending = { ...pending, open: true }; return; }
+  const current = pending.current;
+  if (current?.thread.id === thread.id && current.submitted) {
+    const previous = computers.get(current.source).rows.find((row) => row.id === current.operationID);
+    if (!previous || !terminal(previous)) { pending.current = { ...current, open: true }; return; }
   }
-  pending = { operationID: randomId(), thread, source: threadMachine(thread.id, thread.projectId), destination, open: true, submitted: false, submitting: false, error: '' };
-  void loadRecurringJobs(pending);
-  void loadStandingAgent(pending);
+  const request: TransferRequest = { operationID: randomId(), thread, source: threadMachine(thread.id, thread.projectId), destination, open: true, submitted: false, submitting: false, error: '' };
+  pending.current = request;
+  void loadRecurringJobs(request);
+  void loadStandingAgent(request);
 }
 // A transfer stops the source session, so the recurring jobs it holds end
 // rather than holding the transfer. The dialog names them before the user
@@ -110,14 +115,14 @@ export function canOfferConversationTransfer(thread: Thread): boolean {
     supportsConversationTransfer(source) && getAttachedBackends().some((entry) => entry.id !== source && supportsConversationTransfer(entry.id));
 }
 export function closeConversationTransfer(): void {
-  if (pending) pending = { ...pending, open: false };
+  if (pending.current) pending.current = { ...pending.current, open: false };
 }
 function patchRequest(id: string, patch: Partial<TransferRequest>): void {
-  if (pending?.operationID === id) pending = { ...pending, ...patch };
+  if (pending.current?.operationID === id) pending.current = { ...pending.current, ...patch };
 }
 
 export async function submitConversationTransfer(destination: BackendKey, projectID: string, kind: TransferKind, includeWorkspace: boolean): Promise<void> {
-  const request = pending;
+  const request = pending.current;
   if (!request || request.submitting) return;
   if (request.intent && (request.destination !== destination || request.intent.kind !== kind || request.intent.includeWorkspace !== includeWorkspace)) {
     patchRequest(request.operationID, { error: 'Finish or cancel the reserved transfer before changing its destination or mode.' }); return;
@@ -172,7 +177,7 @@ export async function recoverConversationTransfer(source: BackendKey, row: Conve
   const destination = attachedBackends().find((entry) => entry.backendId === intent.destinationBackendId)?.id;
   if (!destination || !backendReachable(destination)) throw new Error('Reconnect the destination computer to finish setup.');
   const projectID = await withBackendTarget(destination, () => GetThreadTransferDestinationProject(row.id));
-  pending = { operationID: row.id, thread, source, destination, projectID: projectID || undefined, kind: intent.kind as TransferKind, includeWorkspace: intent.includeWorkspace, intent, open: true, submitted: Boolean(projectID), submitting: false, error: '' };
+  pending.current = { operationID: row.id, thread, source, destination, projectID: projectID || undefined, kind: intent.kind as TransferKind, includeWorkspace: intent.includeWorkspace, intent, open: true, submitted: Boolean(projectID), submitting: false, error: '' };
 }
 
 export async function retryConversationTransfer(backend: BackendKey, row: ConversationTransfer): Promise<void> {
@@ -257,8 +262,4 @@ export function initConversationTransfers(): () => void {
     else if (!attachedBackends().some((entry) => entry.id === key)) { computers.drop(key); revisions.delete(key); }
   });
   return () => { stopEvent(); stopHello(); };
-}
-
-export function resetConversationTransfersForTest(): void {
-  computers.reset(); revisions.clear(); pending = null; transferFrames.reset();
 }

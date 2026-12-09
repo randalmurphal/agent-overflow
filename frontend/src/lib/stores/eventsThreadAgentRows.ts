@@ -25,6 +25,7 @@ export interface ThreadAgentRowChange {
  */
 type ThreadAgentRowsHandler = (change: ThreadAgentRowChange | null, backend: string) => void;
 
+// Not reset between tests: threadWorkerSummaries.svelte.ts subscribes at its module load.
 const subscribers = new Set<ThreadAgentRowsHandler>();
 
 export function onThreadAgentRowsChanged(handler: ThreadAgentRowsHandler): () => void {

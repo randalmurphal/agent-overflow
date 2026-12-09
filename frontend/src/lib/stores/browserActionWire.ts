@@ -19,6 +19,7 @@ import {
 } from './browserCompanion.svelte';
 import { errString } from '../utils/errors';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
 // The user's actions on a thread's browser as values, and the one function
 // that sends them (sendFromPane, sendForThread). Every BrowserCompanionDo
@@ -228,7 +229,8 @@ interface MountNumbering {
   unanswered: number;
 }
 
-const mountNumberings = new Map<BrowserMountId, MountNumbering>();
+const store = createStore();
+const mountNumberings = store.collection(new Map<BrowserMountId, MountNumbering>());
 
 /** The kinds that select a tab: the user's selection gestures. */
 const SELECTING_KINDS = new Set<WireKind>(['activate', 'step', 'new', 'reopen', 'duplicate', 'download-open', 'show-browser']);
@@ -239,6 +241,7 @@ const SELECTING_KINDS = new Set<WireKind>(['activate', 'step', 'new', 'reopen', 
 // hand (a link's new tab, the chat header's chip) counts on the mount
 // attached to its thread. A mount's count ends with it.
 const selectionsSent = createKeyedSignalRegistry<number>(0);
+store.onReset(() => selectionsSent.reset());
 
 /** How many tab selections have been sent from `mount`. Reactive. */
 export function browserSelectionsSent(mount: BrowserMountId): number {
@@ -367,9 +370,5 @@ observeBrowserCompanion({
   mountEnded: (mount) => {
     mountNumberings.delete(mount);
     selectionsSent.drop(mount);
-  },
-  resetForTest: () => {
-    mountNumberings.clear();
-    selectionsSent.reset();
   },
 });

@@ -40,6 +40,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { forgetThread, threadBackend } from '../transport/entityIndex';
 import { threadHasScope } from '../transport/entityScopes';
 import { TransportError } from '../transport/wsClient';
+import { createStore } from '../utils/store.svelte';
 
 // The registry hands out whole ThreadPanes; this module narrows them to
 // the ingest surface at its two acquisition points, so a new pane member
@@ -244,27 +245,28 @@ export function reconcileThreadRows(rows: Thread[]): void {
   for (const [oldThreadId, successor] of handedOff) moveAssistantPanes(oldThreadId, successor);
 }
 
-let sidebarRefreshQueued = false;
-let sidebarRefreshAll = false;
-const sidebarRefreshBackends = new Set<BackendKey>();
+const store = createStore();
+const sidebarRefreshQueued = store.value(() => false);
+const sidebarRefreshAll = store.value(() => false);
+const sidebarRefreshBackends = store.collection(new Set<BackendKey>());
 
 export function refreshSidebarProjections(only?: BackendKey): void {
   if (only === undefined) {
-    sidebarRefreshAll = true;
+    sidebarRefreshAll.current = true;
     sidebarRefreshBackends.clear();
-  } else if (!sidebarRefreshAll) {
+  } else if (!sidebarRefreshAll.current) {
     sidebarRefreshBackends.add(only);
   }
-  if (sidebarRefreshQueued) return;
-  sidebarRefreshQueued = true;
+  if (sidebarRefreshQueued.current) return;
+  sidebarRefreshQueued.current = true;
   // Replay recovery can invalidate many channels in one frame. They share
   // these projections; fetch once per computer (or once for all) after that
   // burst, while later invalidations still start a fresh read even if this
   // one's RPCs remain outstanding.
   queueMicrotask(() => {
-    const targets = sidebarRefreshAll ? undefined : [...sidebarRefreshBackends];
-    sidebarRefreshQueued = false;
-    sidebarRefreshAll = false;
+    const targets = sidebarRefreshAll.current ? undefined : [...sidebarRefreshBackends];
+    sidebarRefreshQueued.current = false;
+    sidebarRefreshAll.current = false;
     sidebarRefreshBackends.clear();
     // The projects, their threads and the groups that gather them, as one
     // round: a computer's three answers commit together, so the tree it

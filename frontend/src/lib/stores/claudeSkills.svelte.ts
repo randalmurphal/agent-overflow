@@ -19,6 +19,7 @@ import type { ClaudeSkill } from './bindings';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { hasScope } from '../transport/scopes';
 import { errString } from '../utils/errors';
+import { createStore } from '../utils/store.svelte';
 
 export type ClaudeSkillsStatus = 'unknown' | 'loading' | 'ready' | 'error';
 
@@ -30,9 +31,11 @@ export interface ClaudeSkillsEntry {
 
 const UNKNOWN: ClaudeSkillsEntry = { status: 'unknown', skills: [], error: '' };
 
+const store = createStore();
 const byWorkspace = createKeyedSignalRegistry<ClaudeSkillsEntry>(UNKNOWN);
-const inFlight = new Map<string, Promise<void>>();
-const keys = new Map<string, BackendKey>();
+store.onReset(() => byWorkspace.reset());
+const inFlight = store.collection(new Map<string, Promise<void>>());
+const keys = store.collection(new Map<string, BackendKey>());
 const MAX_WORKSPACES = 128;
 onBackendDetached(({ backendId }) => {
   for (const [key, backend] of keys) if (backend === backendId) {
@@ -102,11 +105,4 @@ export function ensureClaudeSkills(workspacePath: string | null | undefined, bac
     });
   inFlight.set(key, request);
   return request;
-}
-
-/** Test-only fixture isolation. */
-export function resetForTest(): void {
-  byWorkspace.reset();
-  inFlight.clear();
-  keys.clear();
 }

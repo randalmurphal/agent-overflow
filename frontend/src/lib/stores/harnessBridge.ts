@@ -62,10 +62,12 @@ import { hasScope } from '../transport/scopes';
 import { wailsEventOn } from './wailsEvents';
 import { onTransportStatusChange } from './transportStatus.svelte';
 import { randomId } from '../utils/randomId';
+import { createStore } from '../utils/store.svelte';
 
 type BridgeModule = typeof import('../harness/bridge');
 
-let bridgeModule: Promise<BridgeModule> | null = null;
+const store = createStore();
+const bridgeModule = store.value<Promise<BridgeModule> | null>(() => null);
 
 // Immutable for this document lifetime. Re-installing the bridge after a
 // reconnect must not let a stale page identity answer a newer page's query.
@@ -76,7 +78,7 @@ export function __frontendPageIDForTest(): string {
   return FRONTEND_PAGE_ID;
 }
 
-let pageRegistration: Promise<void> | null = null;
+const pageRegistration = store.value<Promise<void> | null>(() => null);
 
 function publishPageIdentity(): void {
   if (typeof window === 'undefined' || !window.history || typeof window.history.replaceState !== 'function') return;
@@ -91,17 +93,17 @@ function publishPageIdentity(): void {
 }
 
 function registerPage(): Promise<void> {
-  pageRegistration ??= Call.ByName('HarnessRegisterPage', FRONTEND_PAGE_ID, harnessPageMarker(),
+  pageRegistration.current ??= Call.ByName('HarnessRegisterPage', FRONTEND_PAGE_ID, harnessPageMarker(),
     typeof window !== 'undefined' ? window.location.origin : '').then((identity: unknown) => {
       if (!identity || typeof identity !== 'object' || (identity as { pageId?: unknown }).pageId !== FRONTEND_PAGE_ID) {
         throw new Error('harness page registration returned a different page identity');
       }
     });
-  return pageRegistration;
+  return pageRegistration.current;
 }
 
 function loadBridge(): Promise<BridgeModule> {
-  bridgeModule ??= import('../harness/bridge').then((mod) => {
+  bridgeModule.current ??= import('../harness/bridge').then((mod) => {
     // Activation installs no observer — the mutation clock is armed by the
     // queries that report `settled` and disarmed again when they stop
     // arriving. What this call does is give the chunk a clean slate: the
@@ -110,7 +112,7 @@ function loadBridge(): Promise<BridgeModule> {
     mod.activateHarnessBridge();
     return mod;
   });
-  return bridgeModule;
+  return bridgeModule.current;
 }
 
 async function answer(id: string, pageId: string, spec: unknown): Promise<void> {
@@ -177,12 +179,12 @@ export function installHarnessBridge(): () => void {
     stopTransportStatus = onTransportStatusChange((status) => {
       if (!active) return;
       if (status.status === 'connected') {
-        pageRegistration = null;
+        pageRegistration.current = null;
         void registerPage().catch((err) => {
           console.error('harness bridge: page registration failed:', err);
         });
       } else {
-        pageRegistration = null;
+        pageRegistration.current = null;
       }
     });
     // The initial transport may already be usable even when the status
@@ -200,12 +202,12 @@ export function installHarnessBridge(): () => void {
       stopSubscription = null;
       stopTransportStatus = null;
     };
-    if (!bridgeModule) {
+    if (!bridgeModule.current) {
       unregister();
       return;
     }
-    const pending = bridgeModule;
-    bridgeModule = null;
+    const pending = bridgeModule.current;
+    bridgeModule.current = null;
     void pending.then((mod) => {
       const receipt = mod.stopHarnessBridge('page-unload');
       if (receipt.errors.length > 0) {

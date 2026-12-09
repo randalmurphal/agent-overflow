@@ -16,7 +16,6 @@ import PaneHost from './PaneHost.svelte';
 import '../workflows/WorkflowsPane.svelte';
 import '../pulls/PullsPane.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { resetLayoutMetricsForTest } from '../../stores/layoutMetrics.svelte';
 import {
   focusPane,
   getFocusedPaneId,
@@ -34,7 +33,6 @@ import {
 import { lastToolKind, resetToolPanesForTest } from '../../stores/toolPanes.svelte';
 import { resetSettingsForTest } from '../../stores/settings.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactThread } from '../../stores/layoutMode.svelte';
-import { resetAppStorageForTest } from '../../stores/appStorage';
 import { installThreadSwitchMocks, makeThread } from '../../../test/helpers/chat';
 import { prependThread } from '../../stores/threads.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -101,12 +99,10 @@ function answerPullsList(): void {
 }
 
 function resetAll(): void {
-  resetLayoutMetricsForTest();
   resetToolPanesForTest();
   resetPanesForTest();
   resetPaneLayoutForTest();
   resetSettingsForTest();
-  resetAppStorageForTest();
 }
 
 describe('tool panes in the strip', () => {

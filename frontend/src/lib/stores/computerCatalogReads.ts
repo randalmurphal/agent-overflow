@@ -15,6 +15,7 @@
 import { onBackendDetached } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import type { CatalogKind } from '../replica/catalog';
+import { createStore } from '../utils/store.svelte';
 
 export type CatalogMutation<T> = (rows: T[]) => T[];
 
@@ -31,17 +32,18 @@ export interface CatalogRead<T> {
 
 type Journal = CatalogMutation<unknown>[];
 interface ComputerReads {
-  revision: Partial<Record<CatalogKind, number>>;
+  /** The newest read of each catalog, by a token only that read holds. */
+  newest: Partial<Record<CatalogKind, object>>;
   /** The reads recording, by their journal, with what releases each. */
   journals: Partial<Record<CatalogKind, Map<Journal, () => void>>>;
 }
 
-const computers = new Map<BackendKey, ComputerReads>();
-let next = 0;
+const store = createStore();
+const computers = store.collection(new Map<BackendKey, ComputerReads>());
 
 function readsOf(backend: BackendKey): ComputerReads {
   let reads = computers.get(backend);
-  if (!reads) { reads = { revision: {}, journals: {} }; computers.set(backend, reads); }
+  if (!reads) { reads = { newest: {}, journals: {} }; computers.set(backend, reads); }
   return reads;
 }
 
@@ -52,7 +54,7 @@ function readsOf(backend: BackendKey): ComputerReads {
 export function beginCatalogRead<T>(backend: BackendKey, kind: CatalogKind, onRelease: () => void = () => {}): CatalogRead<T> {
   const reads = readsOf(backend);
   const open = reads.journals[kind] ??= new Map();
-  const revision = reads.revision[kind] = ++next;
+  const token = reads.newest[kind] = {};
   for (const releaseOlder of open.values()) releaseOlder();
   let journal: Journal | null = [];
   const release = () => {
@@ -63,7 +65,7 @@ export function beginCatalogRead<T>(backend: BackendKey, kind: CatalogKind, onRe
   };
   open.set(journal, release);
   return {
-    current: () => revision === catalogRevision(backend, kind),
+    current: () => computers.get(backend)?.newest[kind] === token,
     replay: (rows) => {
       if (journal === null) throw new Error(`A ${kind} read replayed its journal after it was released.`);
       return (journal as CatalogMutation<T>[]).reduce((acc, mutation) => mutation(acc), rows);
@@ -78,19 +80,9 @@ export function recordCatalogMutation<T>(backend: BackendKey, kind: CatalogKind,
   for (const journal of computers.get(backend)?.journals[kind]?.keys() ?? []) journal.push(mutation as CatalogMutation<unknown>);
 }
 
-/** The newest read's revision; 0 before any. */
-export function catalogRevision(backend: BackendKey, kind: CatalogKind): number {
-  return computers.get(backend)?.revision[kind] ?? 0;
-}
-
 /** Test seam: the reads of `backend`'s catalog still recording. */
 export function openCatalogReadsForTest(backend: BackendKey, kind: CatalogKind): number {
   return computers.get(backend)?.journals[kind]?.size ?? 0;
 }
 
 onBackendDetached(({ backendId }) => { computers.delete(backendId); });
-
-/** Test seam: forget every read, as if every computer had detached. */
-export function resetCatalogReadsForTest(): void {
-  computers.clear();
-}

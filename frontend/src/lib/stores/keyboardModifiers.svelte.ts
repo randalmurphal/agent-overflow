@@ -171,11 +171,6 @@ export function jumpLabelForThread(threadId: string): string | undefined {
   return jumpLabelsByThreadId.current.get(threadId);
 }
 
-/** Test helper: a reset mid-test. */
-export function resetKeyboardModifiersForTest(): void {
-  store.reset();
-}
-
 export function setKeyboardModifierPlatformForTest(isMac: boolean | null): void {
   platformIsMacForTest.current = isMac;
 }

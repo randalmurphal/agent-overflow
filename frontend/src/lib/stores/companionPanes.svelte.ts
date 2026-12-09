@@ -39,6 +39,7 @@ import {
 import { deleteSideChatThread } from './sideChatThread';
 import { closeTicketPane } from './ticketPanes.svelte';
 import { closeToolPane, toolKindOf } from './toolPanes.svelte';
+import { createStore } from '../utils/store.svelte';
 
 export type CompanionKind = CompanionPaneKind;
 /**
@@ -62,8 +63,10 @@ export interface CompanionPaneState {
   sourcePaneId: string;
 }
 
-let companionPanes: ReadonlyMap<string, CompanionPaneState> = $state.raw(new Map());
-let unsubscribePaneDestroyed: (() => void) | null = null;
+const store = createStore();
+const companionPanes = store.raw<ReadonlyMap<string, CompanionPaneState>>(() => new Map());
+// Removes the pane-destroyed observer installCompanionPanes added.
+const unsubscribePaneDestroyed = store.value<(() => void) | null>(() => null);
 
 function companionPaneIdFor(sourcePaneId: string, kind: CompanionKind): string {
   return `${kind}-${sourcePaneId}`;
@@ -73,27 +76,27 @@ export function companionForSource(
   sourcePaneId: string,
   kind: CompanionKind,
 ): CompanionPaneState | null {
-  for (const state of companionPanes.values()) {
+  for (const state of companionPanes.current.values()) {
     if (state.sourcePaneId === sourcePaneId && state.kind === kind) return state;
   }
   return null;
 }
 
 export function getCompanionPane(paneId: string): CompanionPaneState | null {
-  return companionPanes.get(paneId) ?? null;
+  return companionPanes.current.get(paneId) ?? null;
 }
 
 function registerCompanionPane(state: CompanionPaneState): void {
-  const next = new Map(companionPanes);
+  const next = new Map(companionPanes.current);
   next.set(state.paneId, state);
-  companionPanes = next;
+  companionPanes.current = next;
 }
 
 function unregisterCompanionPane(paneId: string): void {
-  if (!companionPanes.has(paneId)) return;
-  const next = new Map(companionPanes);
+  if (!companionPanes.current.has(paneId)) return;
+  const next = new Map(companionPanes.current);
   next.delete(paneId);
-  companionPanes = next;
+  companionPanes.current = next;
 }
 
 // After the source and everything hanging from it, including the companions
@@ -117,7 +120,7 @@ function companionInsertIndex(sourcePaneId: string): number {
 export function companionsForSource(sourcePaneId: string): CompanionPaneState[] {
   const out: CompanionPaneState[] = [];
   for (const item of getPaneLayoutItems()) {
-    const state = companionPanes.get(item.paneId);
+    const state = companionPanes.current.get(item.paneId);
     if (state && state.sourcePaneId === sourcePaneId) out.push(state);
   }
   return out;
@@ -196,7 +199,9 @@ export function hideCompanion(paneId: string): void {
   takeDownCompanion(paneId, 'hide');
 }
 
-let companionClosedObservers: readonly CompanionClosedObserver[] = [];
+// Subscribers add themselves on first use, never at module load, so a reset
+// may drop them.
+const companionClosedObservers = store.value<readonly CompanionClosedObserver[]>(() => []);
 
 /** Observes a companion closed for good (`closeCompanion`, the source
  * pane's destroy cascade), never one hidden for a thread switch. `threadId`
@@ -204,14 +209,14 @@ let companionClosedObservers: readonly CompanionClosedObserver[] = [];
 export type CompanionClosedObserver = (sourcePaneId: string, kind: CompanionKind, threadId: string | null) => void;
 
 export function addCompanionClosedObserver(observer: CompanionClosedObserver): () => void {
-  companionClosedObservers = [...companionClosedObservers, observer];
+  companionClosedObservers.current = [...companionClosedObservers.current, observer];
   return () => {
-    companionClosedObservers = companionClosedObservers.filter((existing) => existing !== observer);
+    companionClosedObservers.current = companionClosedObservers.current.filter((existing) => existing !== observer);
   };
 }
 
 function takeDownCompanion(paneId: string, mode: 'close' | 'hide'): void {
-  const state = companionPanes.get(paneId);
+  const state = companionPanes.current.get(paneId);
   if (!state) return;
   // Read before the registry entry goes: the observers name the thread.
   const sourceThreadId = getPane(state.sourcePaneId)?.threadId ?? null;
@@ -227,7 +232,7 @@ function takeDownCompanion(paneId: string, mode: 'close' | 'hide'): void {
   }
   unregisterCompanionPane(paneId);
   if (mode === 'close') {
-    for (const observe of companionClosedObservers) observe(state.sourcePaneId, state.kind, sourceThreadId);
+    for (const observe of companionClosedObservers.current) observe(state.sourcePaneId, state.kind, sourceThreadId);
   }
   if (isThreadHostingPaneKind(state.kind)) {
     // A side chat and an agent thread companion own a ThreadPane each (the
@@ -259,7 +264,7 @@ function takeDownCompanion(paneId: string, mode: 'close' | 'hide'): void {
  * because panes.svelte.ts must not depend on companion stores.
  */
 export function closePaneById(paneId: string): void {
-  const companion = companionPanes.get(paneId);
+  const companion = companionPanes.current.get(paneId);
   if (companion) closeCompanion(companion.paneId);
   else if (toolKindOf(paneId)) closeToolPane(paneId);
   else if (paneLayoutKindOf(paneId) === 'ticket') closeTicketPane(paneId);
@@ -296,7 +301,7 @@ export function restoreCompanion(
  * thread) and for the destroyed-pane cascade below.
  */
 export function closeCompanionsForSource(sourcePaneId: string): void {
-  const paneIds = Array.from(companionPanes.values())
+  const paneIds = Array.from(companionPanes.current.values())
     .filter((state) => state.sourcePaneId === sourcePaneId)
     .map((state) => state.paneId);
   for (const paneId of paneIds) closeCompanion(paneId);
@@ -314,12 +319,6 @@ function onPaneDestroyed(destroyedPaneId: string): void {
 }
 
 export function installCompanionPanes(): void {
-  unsubscribePaneDestroyed?.();
-  unsubscribePaneDestroyed = addPaneDestroyedObserver(onPaneDestroyed);
-}
-
-export function resetCompanionPanesForTest(): void {
-  companionPanes = new Map();
-  unsubscribePaneDestroyed?.();
-  unsubscribePaneDestroyed = null;
+  unsubscribePaneDestroyed.current?.();
+  unsubscribePaneDestroyed.current = store.lifetime.add(addPaneDestroyedObserver(onPaneDestroyed));
 }

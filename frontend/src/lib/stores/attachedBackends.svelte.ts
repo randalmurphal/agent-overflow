@@ -30,6 +30,7 @@ import { relativeTime } from '../utils/format';
 import { backendUnreachableSettled, getTransportStatusFor } from './transportStatus.svelte';
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
 const NICKNAMES_KEY = 'computer-nicknames';
 const MAX_NICKNAMES = 128;
@@ -40,8 +41,9 @@ function readNicknames(): ReadonlyMap<string, string> {
     Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && row[0].length > 0 && row[0].length <= 128
     && typeof row[1] === 'string' && row[1].trim().length > 0 && row[1].length <= 80));
 }
-let nicknames = $state.raw(readNicknames());
-onFrontendValueChanged(NICKNAMES_KEY, () => { nicknames = readNicknames(); });
+const store = createStore();
+const nicknames = store.raw(readNicknames);
+onFrontendValueChanged(NICKNAMES_KEY, () => { nicknames.current = readNicknames(); });
 // Each attached computer's stable ID and live name, by key, so a reader of
 // one computer's identity wakes only when that computer's identity changes.
 // The transport holds both as plain values.
@@ -53,25 +55,25 @@ function syncIdentity(key: BackendKey): void {
 }
 onBackendIdentity((_identity, key) => { syncIdentity(key); });
 
-const initialList = registryBackends().slice();
-let list = $state.raw<readonly BackendEntry[]>(initialList);
-for (const entry of initialList) syncIdentity(entry.id);
-let displayNames = $derived(new Map(list.map((entry) => [entry.id, resolveDisplayName(entry)])));
+// A reset reads the transport registry again.
+const list = store.raw<readonly BackendEntry[]>(() => registryBackends().slice());
+for (const entry of list.current) syncIdentity(entry.id);
+const displayNames = $derived(new Map(list.current.map((entry) => [entry.id, resolveDisplayName(entry)])));
 
 onBackendsChanged(() => {
   // A fresh array so the signal moves; the ENTRIES are the registry's own
   // objects, because a backend's identity, scopes and status are getters
   // on them and a copy would freeze all three.
-  list = registryBackends().slice();
-  const attached = new Set(list.map((entry) => entry.id));
+  list.current = registryBackends().slice();
+  const attached = new Set(list.current.map((entry) => entry.id));
   for (const key of computerIds.keys()) if (!attached.has(key)) computerIds.drop(key);
   for (const key of liveNames.keys()) if (!attached.has(key)) liveNames.drop(key);
-  for (const entry of list) syncIdentity(entry.id);
+  for (const entry of list.current) syncIdentity(entry.id);
 });
 
 /** Every attached backend, home first. Reactive; safe in a `$derived`. */
 export function getAttachedBackends(): readonly BackendEntry[] {
-  return list;
+  return list.current;
 }
 
 /**
@@ -81,7 +83,7 @@ export function getAttachedBackends(): readonly BackendEntry[] {
  * shows no picker at all, so it looks exactly as it does today.
  */
 export function hasMultipleBackends(): boolean {
-  return list.length > 1;
+  return list.current.length > 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +92,7 @@ export function hasMultipleBackends(): boolean {
 
 /** The registry entry for a key, or undefined once it has detached. */
 export function attachedBackendEntry(key: BackendKey): BackendEntry | undefined {
-  for (const entry of list) if (entry.id === key) return entry;
+  for (const entry of list.current) if (entry.id === key) return entry;
   return undefined;
 }
 
@@ -107,7 +109,7 @@ export function backendComputerId(key: BackendKey): string {
  */
 export function backendNickname(key: BackendKey): string {
   const id = computerIds.get(key);
-  return id ? nicknames.get(id) ?? '' : '';
+  return id ? nicknames.current.get(id) ?? '' : '';
 }
 
 /** Nicknames belong to this frontend and the stable computer UUID, never an
@@ -117,17 +119,17 @@ export function setBackendNickname(key: BackendKey, value: string): boolean {
   if (!id) throw new Error('Connect to this computer once before naming it.');
   const nickname = value.trim();
   if (nickname.length > 80) throw new Error('Use a nickname of 80 characters or fewer.');
-  const next = new Map(nicknames);
+  const next = new Map(nicknames.current);
   next.delete(id);
   if (nickname) next.set(id, nickname);
   while (next.size > MAX_NICKNAMES) next.delete(next.keys().next().value!);
   if (!writeFrontendValue(NICKNAMES_KEY, [...next])) return false;
-  nicknames = next;
+  nicknames.current = next;
   return true;
 }
 
 function resolveDisplayName(entry: BackendEntry): string {
-  const current = list.find((candidate) => candidate.id === entry.id) ?? entry;
+  const current = list.current.find((candidate) => candidate.id === entry.id) ?? entry;
   return namedInMemory(current, computerIds.get(entry.id), liveNames.get(entry.id)) || rememberedIdentity(entry.id)?.name
     || current.name || entry.name || fallbackName(entry);
 }
@@ -136,7 +138,7 @@ function resolveDisplayName(entry: BackendEntry): string {
  * in the order a display name prefers them: this frontend's nickname for
  * the computer identity `computerId`, the pairing nickname, the live name. */
 function namedInMemory(entry: BackendEntry, computerId: string, liveName: string): string {
-  return (computerId ? nicknames.get(computerId) : undefined) || entry.nickname || liveName;
+  return (computerId ? nicknames.current.get(computerId) : undefined) || entry.nickname || liveName;
 }
 
 /** What the page's own computer is called until it has a name. */
@@ -181,12 +183,6 @@ export function installConnectionErrorNaming(): void {
 /** Resolve once per connection/identity/nickname change, not per sidebar row. */
 export function backendDisplayName(entry: BackendEntry): string {
   return displayNames.get(entry.id) || entry.name || fallbackName(entry);
-}
-
-/** Test seam: clear both in-memory and persisted frontend nicknames. */
-export function __resetBackendNicknamesForTest(): void {
-  writeFrontendValue(NICKNAMES_KEY, []);
-  nicknames = new Map();
 }
 
 /** Whether this backend's socket is open and serving. */
@@ -244,7 +240,7 @@ export function verifiedThreadMachine(threadId: string): BackendKey | null {
   try {
     // Routing's `requireEntityBackend`, over the reactive mirror of its
     // registry: an unknown owner runs on the sole attached computer.
-    return threadOwner(threadId) ?? (list.length === 1 ? list[0].id : null);
+    return threadOwner(threadId) ?? (list.current.length === 1 ? list.current[0].id : null);
   } catch {
     // `threadOwner` throws routing's refusal of a contested thread.
     return null;
@@ -273,7 +269,7 @@ export function threadActsHere(threadId: string): boolean {
  * paired host: the other computers can still be used while it is offline.
  */
 export function threadMachineUnreachable(threadId: string, projectId: string | null | undefined): boolean {
-  if (list.length < 2) return false;
+  if (list.current.length < 2) return false;
   const key = threadMachine(threadId, projectId);
   return !backendReachable(key);
 }
@@ -288,7 +284,7 @@ export function threadMachineUnreachable(threadId: string, projectId: string | n
 export function threadMachineCallable(threadId: string, projectId: string | null | undefined): boolean {
   const machine = threadMachine(threadId, projectId);
   if (backendReachable(machine)) return true;
-  return list.length < 2 && machine === HOME_BACKEND && hasScope('host');
+  return list.current.length < 2 && machine === HOME_BACKEND && hasScope('host');
 }
 
 /**
@@ -299,7 +295,7 @@ export function threadMachineCallable(threadId: string, projectId: string | null
  * `threadMachineUnreachable`, which answers at once.
  */
 export function threadMachineUnreachableSettled(threadId: string, projectId: string | null | undefined): boolean {
-  if (list.length < 2) return false;
+  if (list.current.length < 2) return false;
   return backendUnreachableSettled(threadMachine(threadId, projectId));
 }
 

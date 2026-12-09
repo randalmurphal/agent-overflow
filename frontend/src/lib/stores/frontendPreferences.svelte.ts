@@ -3,6 +3,7 @@
 import { FRONTEND_SETTINGS_KEYS, SETTINGS_DEFAULTS, FRONTEND_SETTING_OPTIONS, FRONTEND_SETTING_PATTERNS, FRONTEND_SETTING_RANGES } from '../generated/settingsDefaults';
 import type { Settings } from '../types/settings';
 import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
 
 const KEY = 'preferences';
 const keys = new Set<string>(FRONTEND_SETTINGS_KEYS);
@@ -47,34 +48,37 @@ export function validatedFrontendPreferences(value: object): Partial<Settings> {
   }));
 }
 
-let preferences = $state<Partial<Settings>>(read());
+const store = createStore();
+// Re-read at reset, so a test starts from the storage the reset wiped.
+const preferences = store.raw<Partial<Settings>>(read);
 
 export function isFrontendPreference(key: string): key is typeof FRONTEND_SETTINGS_KEYS[number] {
   return keys.has(key);
 }
 
 export function frontendPreferences(): Partial<Settings> {
-  return preferences;
+  return preferences.current;
 }
 
 export function seedFrontendPreferences(settings: Settings): void {
   const missing = Object.fromEntries(FRONTEND_SETTINGS_KEYS
-    .filter((key) => !Object.hasOwn(preferences, key))
+    .filter((key) => !Object.hasOwn(preferences.current, key))
     .map((key) => [key, settings[key]]));
   if (Object.keys(missing).length === 0) return;
-  preferences = { ...validatedFrontendPreferences(missing), ...preferences };
-  writeFrontendValue(KEY, preferences);
+  preferences.current = { ...validatedFrontendPreferences(missing), ...preferences.current };
+  writeFrontendValue(KEY, preferences.current);
 }
 
 export function updateFrontendPreferences(patch: Partial<Settings>): void {
   const local = validatedFrontendPreferences(patch);
   if (Object.keys(local).length === 0) return;
-  preferences = { ...preferences, ...local };
-  writeFrontendValue(KEY, preferences);
+  preferences.current = { ...preferences.current, ...local };
+  writeFrontendValue(KEY, preferences.current);
 }
 
-export function resetFrontendPreferencesForTest(seed: Partial<Settings> = read()): void {
-  preferences = seed;
+/** Test seam: replace the preferences in memory, leaving storage as it is. */
+export function __setFrontendPreferencesForTest(seed: Partial<Settings>): void {
+  preferences.current = seed;
 }
 
-onFrontendValueChanged(KEY, () => { preferences = read(); });
+onFrontendValueChanged(KEY, () => { preferences.current = read(); });

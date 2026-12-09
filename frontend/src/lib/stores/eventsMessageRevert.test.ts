@@ -1,5 +1,11 @@
 import { applyTurnStarted, applyTurnCompleted } from './eventsProvider';
-import { applyItemStreamEvent, flushItemEventQueue, resetItemEventQueue } from './eventsItemStream';
+import {
+  applyItemStreamEvent,
+  fenceConversationSnapshot,
+  flushItemEventQueue,
+  resetItemEventQueue,
+  survivesRevertedTurnEvent,
+} from './eventsItemStream';
 // The `user_message:reverted` fan-out: resend markers, idempotence, fencing,
 // and the composer draft it leaves alone. The truncation itself is covered
 // end-to-end in events.test.ts.
@@ -9,7 +15,6 @@ import {
   applyUserMessageReverted,
   consumeResendRevertMarker,
   onUserMessageReverted,
-  resetResendRevertMarkersForTest,
 } from './eventsMessageRevert';
 import { removeDeletedThread, removeThread } from './threads.svelte';
 import {
@@ -340,7 +345,7 @@ describe('applyUserMessageReverted', () => {
 });
 
 it('fences turn events that arrive after the RPC cut and allows the replacement turn', async () => {
-  resetItemEventQueue(); resetResendRevertMarkersForTest();
+  resetItemEventQueue();
   const pane = await seedPane();
   applyUserMessageReverted({ threadId: 'thread-a', userItemId: 'u:1', turnIndex: 1,
     historyRev: 30, historyEpoch: 1, itemEventSequence: 10, turnStartedSequence: 8, turnCompletedSequence: 7 });
@@ -354,7 +359,7 @@ it('fences turn events that arrive after the RPC cut and allows the replacement 
 });
 
 it('drops resend markers and revert revision tracking on permanent delete, while archive preserves them', async () => {
-  resetItemEventQueue(); resetResendRevertMarkersForTest();
+  resetItemEventQueue();
   await seedPane();
   const seen: number[] = [];
   const off = onUserMessageReverted((cut) => seen.push(cut.historyRev ?? 0));
@@ -384,4 +389,13 @@ it('drops resend markers and revert revision tracking on permanent delete, while
   } finally {
     off();
   }
+});
+
+// The thread-removed observer is acquired on the first fence and released by
+// the between-test reset, so the second run proves the next fence installs it again.
+it.each([1, 2])('drops a removed thread\'s fence (run %i)', () => {
+  fenceConversationSnapshot('thread-cut', 10, { turnStartedSequence: 8 });
+  expect(survivesRevertedTurnEvent('thread-cut', 'turnStartedSequence', 5)).toBe(false);
+  removeThread('thread-cut');
+  expect(survivesRevertedTurnEvent('thread-cut', 'turnStartedSequence', 5)).toBe(true);
 });

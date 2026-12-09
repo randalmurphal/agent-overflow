@@ -10,6 +10,7 @@ import { PATH_LINK_HREF_PREFIX } from '../utils/pathLinkExtension';
 import { FORGE_ATTACHMENT_HREF_PREFIX } from '../utils/forgeAttachments';
 import { isOpenableScheme, urlScheme } from '../markdown';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * What a preview anchor's click does, supplied by `stores/devServers`.
@@ -27,10 +28,11 @@ export interface PreviewLinkActions {
   allow: (backend: BackendKey, port: number) => Promise<void>;
 }
 
-let previewActions: PreviewLinkActions | null = null;
+const store = createStore();
+const previewActions = store.value<PreviewLinkActions | null>(() => null);
 
 export function installPreviewLinkActions(actions: PreviewLinkActions | null): void {
-  previewActions = actions;
+  previewActions.current = actions;
 }
 
 /**
@@ -180,8 +182,8 @@ function handleExternalLinkClick(event: MouseEvent): void {
     if (allow) {
       event.preventDefault();
       const port = Number(allow.dataset.previewAllow ?? '');
-      if (previewActions && Number.isSafeInteger(port)) {
-        void previewActions.allow(allow.dataset.previewBackend ?? '', port);
+      if (previewActions.current && Number.isSafeInteger(port)) {
+        void previewActions.current.allow(allow.dataset.previewBackend ?? '', port);
       }
       return;
     }
@@ -197,8 +199,8 @@ function handleExternalLinkClick(event: MouseEvent): void {
     if ((preview.dataset.previewState ?? '') !== 'open') return;
     const port = Number(preview.dataset.previewPort ?? '');
     const threadId = preview.dataset.previewThread ?? '';
-    if (!previewActions || !threadId || !Number.isSafeInteger(port)) return;
-    void previewActions.open(threadId, port, preview.dataset.previewPath ?? '/');
+    if (!previewActions.current || !threadId || !Number.isSafeInteger(port)) return;
+    void previewActions.current.open(threadId, port, preview.dataset.previewPath ?? '/');
     return;
   }
 

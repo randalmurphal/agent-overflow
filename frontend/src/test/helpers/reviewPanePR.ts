@@ -7,8 +7,7 @@ import { fireEvent, render, waitFor, type RenderResult } from '@testing-library/
 import { expect } from 'vitest';
 import ReviewPane from '../../lib/components/review/ReviewPane.svelte';
 import { makeStubPanelContext } from './panelContext';
-import { resetDiffReviewCommentsForTest } from '../../lib/stores/diffReviewComments.svelte';
-import { resetAppStorageForTest } from '../../lib/stores/appStorage';
+import { reinitAppStorageForTest } from '../../lib/stores/appStorage';
 import { resetToastsForTest } from '../../lib/stores/toast.svelte';
 import { setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { commitList } from './commitList';
@@ -69,10 +68,11 @@ function patch(): string {
   ].join('\n');
 }
 
-/** Resets every store the pane touches and installs the diff mocks. */
+/** Resets every store the pane touches and installs the diff mocks. A test
+ * that remounts mid-test also drops the persisted review filters. */
 export function resetReviewPanePR(): void {
-  resetAppStorageForTest();
-  resetDiffReviewCommentsForTest();
+  localStorage.clear();
+  reinitAppStorageForTest();
   resetPanesForTest();
   resetToastsForTest();
   setBindingMock('GetGitStatus', async () => ({}));

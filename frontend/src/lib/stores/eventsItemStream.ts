@@ -57,7 +57,9 @@ export function snapAllTimelinesToReceived(): void {
   snapTimelineSurfacesToReceived();
 }
 
-const itemUpsertSubscribers: Set<(item: Item) => void> = new Set();
+// Owns the event queue, the revert cuts, the flush timers and their handles.
+const store = createStore();
+const itemUpsertSubscribers = store.collection(new Set<(item: Item) => void>());
 const ITEM_EVENT_FLUSH_MAX_DELAY_MS = 50;
 export const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
 const ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS = 2_000;
@@ -79,20 +81,22 @@ interface QueuedItemEvent {
   readonly rowKey: string;
   sequence: number | undefined;
 }
-let itemEventQueue: (QueuedItemEvent | undefined)[] = [];
-let itemEventQueueChars = 0;
+const itemEventQueue = store.value<(QueuedItemEvent | undefined)[]>(() => []);
+const itemEventQueueChars = store.value(() => 0);
+const itemEventQueueStart = store.value(() => 0);
 
-const cuts = new Map<string, { sequence: number; turnIndex: number; kept: Set<string>; launchId?: string; turnStartedSequence?: number; turnCompletedSequence?: number }>();
+const cuts = store.collection(new Map<string, { sequence: number; turnIndex: number; kept: Set<string>; launchId?: string; turnStartedSequence?: number; turnCompletedSequence?: number }>());
+// Installed once at module load for the page's life, so it stays off the store.
 onThreadHistoryInvalidated((owns) => {
   for (const id of cuts.keys()) if (owns(id)) cuts.delete(id);
 });
-let cutRemovalObserverInstalled = false;
+const cutRemovalObserverInstalled = store.value(() => false);
 function ensureCutRemovalObserver(): void {
-  if (cutRemovalObserverInstalled) return;
-  cutRemovalObserverInstalled = true;
-  addThreadRemovedObserver((id) => {
+  if (cutRemovalObserverInstalled.current) return;
+  cutRemovalObserverInstalled.current = true;
+  store.lifetime.add(addThreadRemovedObserver((id) => {
     cuts.delete(id);
-  });
+  }));
 }
 
 export function fenceConversationSnapshot(threadId: string, sequence: number, turns?: { turnStartedSequence?: number; turnCompletedSequence?: number }): void {
@@ -143,8 +147,9 @@ export function fenceRevertedItemEvents(cut: UserMessageRevertedEvent): void {
   }
   // Unsequenced test/legacy deliveries still have a known ordering boundary
   // once they are in this queue. Stamp only those already received.
-  for (let i = itemEventQueueStart; i < itemEventQueue.length; i++) {
-    const entry = itemEventQueue[i];
+  const queue = itemEventQueue.current;
+  for (let i = itemEventQueueStart.current; i < queue.length; i++) {
+    const entry = queue[i];
     if (entry?.evt.threadId !== cut.threadId || entry.sequence !== undefined) continue;
     entry.sequence = cut.itemEventSequence ?? 0;
   }
@@ -162,9 +167,6 @@ function itemEventChars(evt: ItemStreamEvent): number {
   }
   return chars;
 }
-let itemEventQueueStart = 0;
-// Owns the flush timers and their handles.
-const store = createStore();
 // Cancels the requested flush frame.
 const itemEventFlushFrame = store.value<(() => void) | null>(() => null);
 // Cancels the fallback flush timer.
@@ -183,7 +185,7 @@ function requestFrame(callback: () => void): () => void {
 
 function onItemEventFallbackTimer(): void {
   itemEventFlushTimeout.current = null;
-  if (itemEventFallbackDueAt.current === 0 || itemEventQueueStart >= itemEventQueue.length) {
+  if (itemEventFallbackDueAt.current === 0 || itemEventQueueStart.current >= itemEventQueue.current.length) {
     itemEventFallbackDueAt.current = 0;
     return;
   }
@@ -216,12 +218,14 @@ function scheduleItemEventFlush(): void {
 
 export function resetItemEventQueue(): void {
   cancelItemEventFlushSchedule(true);
-  itemEventQueue = [];
-  itemEventQueueStart = 0;
-  itemEventQueueChars = 0;
+  itemEventQueue.current = [];
+  itemEventQueueStart.current = 0;
+  itemEventQueueChars.current = 0;
   resetItemEventSettlement();
   cuts.clear();
 }
+// The settlement counters and the flush frame live outside this store.
+store.onReset(resetItemEventQueue);
 
 function isValidItemForThread(item: Item | null | undefined, threadId: string): item is Item {
   if (!item || item.threadId !== threadId) return false;
@@ -501,14 +505,14 @@ export function applyItemStreamEvent(evt: ItemStreamEvent, sequence?: number): v
     rowKey: compositeKey(evt.threadId, evt.action === 'upsert' ? evt.item.id : evt.itemId),
     sequence,
   };
-  while (itemEventQueueStart < itemEventQueue.length &&
-    (itemEventQueue.length - itemEventQueueStart >= ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS ||
-      itemEventQueueChars + entry.chars > ITEM_EVENT_QUEUE_FORCE_FLUSH_CHARS)) {
+  while (itemEventQueueStart.current < itemEventQueue.current.length &&
+    (itemEventQueue.current.length - itemEventQueueStart.current >= ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS ||
+      itemEventQueueChars.current + entry.chars > ITEM_EVENT_QUEUE_FORCE_FLUSH_CHARS)) {
     flushItemEventQueue();
   }
-  itemEventQueue.push(entry);
+  itemEventQueue.current.push(entry);
   itemEventQueued();
-  itemEventQueueChars += entry.chars;
+  itemEventQueueChars.current += entry.chars;
   scheduleItemEventFlush();
 }
 
@@ -585,34 +589,35 @@ function applyItemRowEvent(evt: ItemRowEvent): void {
 export function flushItemEventQueue(): void {
   flushPendingHighlightLive();
   cancelItemEventFlushSchedule();
-  if (itemEventQueueStart >= itemEventQueue.length) {
-    itemEventQueue = [];
-    itemEventQueueStart = 0;
+  const queue = itemEventQueue.current;
+  if (itemEventQueueStart.current >= queue.length) {
+    itemEventQueue.current = [];
+    itemEventQueueStart.current = 0;
     return;
   }
 
   const events: QueuedItemEvent[] = [];
   let chars = 0;
-  let itemEventQueueEnd = itemEventQueueStart;
-  while (itemEventQueueEnd < itemEventQueue.length && events.length < ITEM_EVENT_FLUSH_MAX_EVENTS) {
-    const entry = itemEventQueue[itemEventQueueEnd]!;
+  let itemEventQueueEnd = itemEventQueueStart.current;
+  while (itemEventQueueEnd < queue.length && events.length < ITEM_EVENT_FLUSH_MAX_EVENTS) {
+    const entry = queue[itemEventQueueEnd]!;
     if (events.length > 0 && chars + entry.chars > ITEM_EVENT_FLUSH_MAX_CHARS) break;
     events.push(entry);
     chars += entry.chars;
     // Retire processed payload references immediately, even while a small
     // unprocessed tail keeps the backing queue array alive.
-    itemEventQueue[itemEventQueueEnd++] = undefined;
+    queue[itemEventQueueEnd++] = undefined;
   }
-  itemEventQueueChars -= chars;
+  itemEventQueueChars.current -= chars;
   noteCacheActivity();
-  if (itemEventQueueEnd >= itemEventQueue.length) {
-    itemEventQueue = [];
-    itemEventQueueStart = 0;
+  if (itemEventQueueEnd >= queue.length) {
+    itemEventQueue.current = [];
+    itemEventQueueStart.current = 0;
   } else {
-    itemEventQueueStart = itemEventQueueEnd;
-    if (itemEventQueueStart > ITEM_EVENT_FLUSH_MAX_EVENTS * 4) {
-      itemEventQueue = itemEventQueue.slice(itemEventQueueStart);
-      itemEventQueueStart = 0;
+    itemEventQueueStart.current = itemEventQueueEnd;
+    if (itemEventQueueEnd > ITEM_EVENT_FLUSH_MAX_EVENTS * 4) {
+      itemEventQueue.current = queue.slice(itemEventQueueEnd);
+      itemEventQueueStart.current = 0;
     }
   }
   // NOTE (2026-08-26, do not rebuild): rotating this flush across
@@ -792,7 +797,7 @@ export function flushItemEventQueue(): void {
     if (documentHidden()) snapAllTimelinesToReceived();
     // One failed mutation/subscriber must not strand the untouched queue tail
     // after this flush cancelled both of its wakeups. The error still surfaces.
-    if (itemEventQueueStart < itemEventQueue.length) scheduleItemEventFlush();
+    if (itemEventQueueStart.current < itemEventQueue.current.length) scheduleItemEventFlush();
     itemEventsSettled(events.length);
   }
 }

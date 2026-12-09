@@ -9,7 +9,6 @@ import {
 import {
   getJumpHintsVisible,
   jumpLabelForThread,
-  resetKeyboardModifiersForTest,
   setKeyboardModifierPlatformForTest,
   subscribeJumpHints,
   trackSidebarJumpRows,
@@ -42,10 +41,11 @@ function makeRow(threadId: string, eligible = true): HTMLElement {
 }
 
 describe('keyboardModifiers store', () => {
+  let bodyTracking: { destroy: () => void };
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = '';
-    trackSidebarJumpRows(document.body);
+    bodyTracking = trackSidebarJumpRows(document.body);
   });
 
   afterEach(() => {
@@ -197,7 +197,7 @@ describe('keyboardModifiers store', () => {
     });
 
     it('clears hints on sidebar removal and observes its replacement during the same hold', async () => {
-      resetKeyboardModifiersForTest();
+      bodyTracking.destroy();
       const release = subscribeJumpHints();
       const root = document.createElement('aside');
       document.body.append(root);

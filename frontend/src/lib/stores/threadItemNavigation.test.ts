@@ -1,13 +1,12 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { navigateToThreadItem } from './threadItemNavigation';
 import { createThreadPane } from './thread.svelte';
-import { agentStateForPane, __resetAgentPaneStateForTest } from './agentPane.svelte';
+import { agentStateForPane } from './agentPane.svelte';
 import { installPaneMocks, makeItem, makeThread } from '../../test/helpers/chat';
 import { resetBindingMocks, setBindingMock } from '../../test/mocks/bindings-app';
 import { getToasts } from './toast.svelte';
 
 beforeEach(resetBindingMocks);
-afterEach(__resetAgentPaneStateForTest);
 
 it('opens an unloaded nested search hit at the exact child, with ancestry and no main scroll request', async () => {
   const pane = createThreadPane({ paneId: 'search-main' });

@@ -97,7 +97,7 @@ export const POSTURE: readonly Step[] = [
 
 /** Run first after every test, in this order. */
 export const FIRST: readonly (Step | typeof STORAGE)[] = [
-  step('src/lib/stores/diffReviewComments.svelte.ts', 'resetDiffReviewCommentsForTest'),
+  step('src/lib/stores/diffReviewComments.svelte.ts', 'store'),
   // Unmount before any store resets, so no component reacts to them.
   step('@testing-library/svelte/src/pure.js', 'cleanup'),
   // A test store's cleanups may call the binding mocks.
@@ -134,7 +134,7 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   step('src/lib/utils/virtual/priorsStorage.ts', '__resetSizePriorsStorageForTest'),
   STORAGE,
   // appStorage's in-memory buckets outlive the storage wipe.
-  step('src/lib/stores/appStorage.ts', 'reinitAppStorageForTest'),
+  step('src/lib/stores/appStorage.ts', 'memory'),
 ];
 
 /** Reset-named exports that do not run by name, each with its reason. */

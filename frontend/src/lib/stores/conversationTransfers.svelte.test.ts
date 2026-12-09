@@ -14,7 +14,7 @@ import { refreshSidebarProjections } from './eventsThreadRows';
 import {
   cancelConversationTransfer,
   canOfferConversationTransfer, computerTransfers, initConversationTransfers, openConversationTransfer, pendingConversationTransfer,
-  recoverConversationTransfer, refreshComputerTransfers, resetConversationTransfersForTest,
+  recoverConversationTransfer, refreshComputerTransfers,
   submitConversationTransfer, type ConversationTransfer,
 } from './conversationTransfers.svelte';
 import { methodNotFound } from '../../test/helpers/olderComputer';
@@ -43,7 +43,7 @@ beforeEach(async () => {
   setBindingMock('GetStandingAgent', async () => { takePinnedBackend(); return null; });
 });
 afterEach(() => {
-  stop(); stop = () => {}; resetConversationTransfersForTest(); resetStagedBackends();
+  stop(); stop = () => {}; resetStagedBackends();
   for (const backend of ['tower', 'laptop']) revokeBackendScopes(backend);
   resetToLocalPage();
 });

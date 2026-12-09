@@ -20,6 +20,7 @@ import type { Thread } from '../types/models';
 import type { AgentPaneScopeSnapshot } from '../types/settings';
 import { TransportError } from '../transport/wsClient';
 import { normalizePaneWidthPx } from '../utils/paneWidths';
+import { createStore } from '../utils/store.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { agentScopeForPane, seedAgentStateForPane } from './agentPane.svelte';
 import { appStorageDelete, appStorageGet, appStorageSet } from './appStorage';
@@ -61,12 +62,14 @@ interface StashedCompanion {
 
 type HostedKind = 'side-chat' | 'agent-thread';
 
-const stashByThread = new Map<string, StashedCompanion[]>();
+const store = createStore();
+const stashByThread = store.collection(new Map<string, StashedCompanion[]>());
 // Side chats and agent thread companions being reopened, by pane id. The
 // pane has no thread until its mount settles, and leaving again before then
 // must still record it.
-const reopeningHosted = new Map<string, Thread>();
-let uninstall: (() => void) | null = null;
+const reopeningHosted = store.collection(new Map<string, Thread>());
+// Removes the pane and thread observers installCompanionStash added.
+const uninstall = store.value<(() => void) | null>(() => null);
 
 function storageKey(threadId: string): string {
   return `companionStash:${threadId}`;
@@ -343,18 +346,11 @@ export function followAssistantHandOffsInStash(successorOf: (thread: Thread) => 
 }
 
 export function installCompanionStash(): void {
-  uninstall?.();
+  uninstall.current?.();
   const offMounted = addPaneThreadMountedObserver(reopenStashedCompanions);
   const offRemoved = addThreadRemovedObserver(onThreadRemoved);
-  uninstall = () => {
+  uninstall.current = store.lifetime.add(() => {
     offMounted();
     offRemoved();
-  };
-}
-
-export function resetCompanionStashForTest(): void {
-  uninstall?.();
-  uninstall = null;
-  stashByThread.clear();
-  reopeningHosted.clear();
+  });
 }

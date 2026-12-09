@@ -2,15 +2,25 @@ import { BeginPasskeyStepUp, VerifyBrowserUnlock } from './bindings';
 import { HOME_BACKEND, backendById, withBackendTarget } from '../transport/backends';
 import { answerChallenge, PasskeyAbandonedError, passkeyOfferAnswered, passkeysSupported, passkeysUsable } from '../transport/passkey';
 import { createBrowserLock, BROWSER_LOCK_KEY, type BrowserLockState } from '../utils/browserLock';
-import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
-export const browserLock = $state<BrowserLockState>({ enabled: false, locked: false, busy: false, error: '' });
-let controller: ReturnType<typeof createBrowserLock> | null = null;
+const UNLOCKED: Readonly<BrowserLockState> = { enabled: false, locked: false, busy: false, error: '' };
+const store = createStore();
+const lock = store.raw<Readonly<BrowserLockState>>(() => UNLOCKED);
+const controller = store.value<ReturnType<typeof createBrowserLock> | null>(() => null);
+
+/** The lock as the cover and Settings show it. Reactive. */
+export const browserLock: Readonly<BrowserLockState> = {
+  get enabled() { return lock.current.enabled; },
+  get locked() { return lock.current.locked; },
+  get busy() { return lock.current.busy; },
+  get error() { return lock.current.error; },
+};
 
 /** Installed before the application mounts so saved locks cannot flash content. */
 export function installBrowserLock(changed: (locked: boolean) => void): () => void {
-  if (controller) throw new Error('Browser lock is already installed');
-  controller = createBrowserLock({
+  if (controller.current) throw new Error('Browser lock is already installed');
+  controller.current = createBrowserLock({
     storage: {
       getItem: (key) => localStorage.getItem(key),
       setItem: (key, value) => localStorage.setItem(key, value),
@@ -35,25 +45,25 @@ export function installBrowserLock(changed: (locked: boolean) => void): () => vo
       await withBackendTarget(HOME_BACKEND, () => VerifyBrowserUnlock(challenge.ceremonyId, JSON.parse(response)));
     },
     changed: (next) => {
-      Object.assign(browserLock, next);
+      lock.current = next;
       changed(next.locked);
     },
   });
-  const visibility = () => controller?.visibilityChanged(document.hidden);
-  const pagehide = () => controller?.visibilityChanged(true);
+  const visibility = () => controller.current?.visibilityChanged(document.hidden);
+  const pagehide = () => controller.current?.visibilityChanged(true);
   const pageshow = (event: PageTransitionEvent) => {
-    if (event.persisted) controller?.pageRestored();
+    if (event.persisted) controller.current?.pageRestored();
     visibility();
   };
   const storage = (event: StorageEvent) => {
-    if (event.key === BROWSER_LOCK_KEY || event.key === null) controller?.preferencesChanged();
+    if (event.key === BROWSER_LOCK_KEY || event.key === null) controller.current?.preferencesChanged();
   };
-  const life = createLifetime();
+  const life = store.lifetime.child();
   // Disposed newest first: the listeners come off before the controller goes.
   life.add(() => {
-    controller?.dispose();
-    controller = null;
-    Object.assign(browserLock, { enabled: false, locked: false, busy: false, error: '' });
+    controller.current?.dispose();
+    controller.current = null;
+    lock.current = UNLOCKED;
     changed(false);
   });
   life.listen(document, 'visibilitychange', visibility);
@@ -64,7 +74,7 @@ export function installBrowserLock(changed: (locked: boolean) => void): () => vo
   return life.dispose;
 }
 
-export function enableBrowserLock(): Promise<void> { return controller?.enable() ?? Promise.resolve(); }
-export function disableBrowserLock(): void { controller?.disable(); }
-export function unlockBrowser(): Promise<void> { return controller?.unlock() ?? Promise.resolve(); }
-export function setBrowserLockLocalPage(value: boolean): void { controller?.setLocalPage(value); }
+export function enableBrowserLock(): Promise<void> { return controller.current?.enable() ?? Promise.resolve(); }
+export function disableBrowserLock(): void { controller.current?.disable(); }
+export function unlockBrowser(): Promise<void> { return controller.current?.unlock() ?? Promise.resolve(); }
+export function setBrowserLockLocalPage(value: boolean): void { controller.current?.setLocalPage(value); }

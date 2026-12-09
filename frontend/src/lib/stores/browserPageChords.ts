@@ -3,6 +3,7 @@ import { pageIdOf, type PageId } from './browserActionWire';
 import { browserPaneMountId, observeBrowserCompanion, sourcePaneIdForThread } from './browserCompanion.svelte';
 import { companionForSource } from './companionPanes.svelte';
 import { focusPane, paneTakesCommandsWhenFocused } from './panes.svelte';
+import { createStore } from '../utils/store.svelte';
 
 // Chords pressed in a browser page: the engine claims a bound chord, the
 // backend routes it to the pane mount that showed the page as a Kind
@@ -15,7 +16,8 @@ interface PageChord {
   readonly pageId: PageId | null;
 }
 
-let replaying: PageChord | null = null;
+const store = createStore();
+const replaying = store.value<PageChord | null>(() => null);
 
 /**
  * Whether the keydown being dispatched is a chord pressed in a browser page.
@@ -25,7 +27,7 @@ let replaying: PageChord | null = null;
  * caret left there may already have it again.
  */
 export function isReplayingBrowserPageChord(): boolean {
-  return replaying !== null;
+  return replaying.current !== null;
 }
 
 /**
@@ -35,7 +37,7 @@ export function isReplayingBrowserPageChord(): boolean {
  * active by the time the event arrives.
  */
 export function browserPageChordPage(): PageId | null {
-  return replaying?.pageId ?? null;
+  return replaying.current?.pageId ?? null;
 }
 
 /**
@@ -65,7 +67,7 @@ function replayBrowserAccelerator(event: BrowserCompanionEvent): void {
   const companion = sourcePaneId ? companionForSource(sourcePaneId, 'browser') : null;
   if (!companion || !paneTakesCommandsWhenFocused(companion.paneId)) return;
   focusPane(companion.paneId);
-  replaying = { pageId: pageIdOf(event.pageId) };
+  replaying.current = { pageId: pageIdOf(event.pageId) };
   try {
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
@@ -78,7 +80,7 @@ function replayBrowserAccelerator(event: BrowserCompanionEvent): void {
       }),
     );
   } finally {
-    replaying = null;
+    replaying.current = null;
   }
 }
 

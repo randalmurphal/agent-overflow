@@ -9,7 +9,6 @@ import { Lexer } from '../../markdown';
 import {
   FACT_RETRY_MS,
   __forgeFactsHeldForTest,
-  __resetForgeFactsForTest,
   __setResolveForgeFactsForTest,
   forgeFactReader,
   observePRFacts,
@@ -43,7 +42,6 @@ beforeEach(async () => {
   // The emoji table arriving changes the extension list, which lexes and
   // sanitizes every block again; a count from here on is the facts' alone.
   await loadForgeEmoji();
-  __resetForgeFactsForTest();
   calls = [];
   const call: ResolveForgeFactsCall = (_b, _w, _p, _r, keys) => new Promise((resolve) => calls.push({ keys: [...keys], answer: (facts) => resolve({ facts }) }));
   __setResolveForgeFactsForTest(call);
@@ -51,7 +49,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  __resetForgeFactsForTest();
   document.body.innerHTML = '';
 });
 

@@ -49,6 +49,9 @@ import { pageGrantsKnownTracked, scopeGrant } from '../transport/scopes';
 import type { CapturedError } from './errorReports.svelte';
 import type { BoardChoice, CardView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { PRRef } from '../utils/prReference';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 /** A card field the Display menu turns on and off. Title always shows. */
 export type CardField = 'type' | 'key' | 'parent' | 'labels' | 'priority' | 'estimate' | 'assignee' | 'days';
@@ -107,10 +110,10 @@ function readHiddenFields(): ReadonlyMap<string, ReadonlySet<CardField>> {
   return out;
 }
 
-let hiddenFields = $state.raw(readHiddenFields());
-const compactColumns = new SvelteMap<string, number>();
+const hiddenFields = store.raw(readHiddenFields);
+const compactColumns = store.collection(new SvelteMap<string, number>());
 
-onFrontendValueChanged(HIDDEN_FIELDS_KEY, () => { hiddenFields = readHiddenFields(); });
+onFrontendValueChanged(HIDDEN_FIELDS_KEY, () => { hiddenFields.current = readHiddenFields(); });
 
 /** The board this client's person picked last; null before one was. Read
  * when a pane opens. */
@@ -126,24 +129,25 @@ function savePick(ref: TrackerBoardRef): void {
   writeFrontendValue(BOARD_KEY, { backend: ref.backend, projectId: ref.projectId, connection: ref.connection, board: ref.board });
 }
 
-const NOTHING_HIDDEN: ReadonlySet<CardField> = new Set();
+// The empty set every board with nothing hidden shares. Read-only, not state.
+const NOTHING_HIDDEN: ReadonlySet<CardField> = Object.freeze(new Set<CardField>());
 
 /** The fields hidden on a board's cards; reactive. */
 export function hiddenCardFields(ref: TrackerBoardRef): ReadonlySet<CardField> {
-  return hiddenFields.get(trackerBoardOnComputer(ref)) ?? NOTHING_HIDDEN;
+  return hiddenFields.current.get(trackerBoardOnComputer(ref)) ?? NOTHING_HIDDEN;
 }
 
 export function setCardFieldShown(ref: TrackerBoardRef, field: CardField, shown: boolean): void {
   const key = trackerBoardOnComputer(ref);
-  const hidden = new Set(hiddenFields.get(key));
+  const hidden = new Set(hiddenFields.current.get(key));
   if (shown) hidden.delete(field);
   else hidden.add(field);
-  const next = new Map(hiddenFields);
+  const next = new Map(hiddenFields.current);
   // Re-inserted so the board changed last is kept longest.
   next.delete(key);
   if (hidden.size > 0) next.set(key, hidden);
   while (next.size > MAX_BOARDS_REMEMBERED) next.delete(next.keys().next().value!);
-  if (writeFrontendValue(HIDDEN_FIELDS_KEY, [...next].map(([k, fields]) => [k, [...fields]]))) hiddenFields = next;
+  if (writeFrontendValue(HIDDEN_FIELDS_KEY, [...next].map(([k, fields]) => [k, [...fields]]))) hiddenFields.current = next;
 }
 
 /** Only mine as this client last set it: what a pane opens with. */
@@ -221,7 +225,7 @@ function readPlacements(): Partial<Record<IssuesScreen, TicketPlacement>> {
   return out;
 }
 
-let placements = $state.raw(readPlacements());
+const placements = store.raw(readPlacements);
 
 // A ticket opens over the board and beside every list (docs/specs/issues.md, "Pane").
 const DEFAULT_PLACEMENT: Readonly<Record<IssuesScreen, TicketPlacement>> = { board: 'over', backlog: 'beside', dashboards: 'beside', time: 'beside' };
@@ -229,12 +233,12 @@ const DEFAULT_PLACEMENT: Readonly<Record<IssuesScreen, TicketPlacement>> = { boa
 /** Where the screen shows a ticket when the pane is wide enough for
  * beside; the screen's default until the person chose. Reactive. */
 export function ticketPlacement(screen: IssuesScreen): TicketPlacement {
-  return placements[screen] ?? DEFAULT_PLACEMENT[screen];
+  return placements.current[screen] ?? DEFAULT_PLACEMENT[screen];
 }
 
 export function setTicketPlacement(screen: IssuesScreen, placement: TicketPlacement): void {
-  const next = { ...placements, [screen]: placement };
-  if (writeFrontendValue(PLACEMENT_KEY, next)) placements = next;
+  const next = { ...placements.current, [screen]: placement };
+  if (writeFrontendValue(PLACEMENT_KEY, next)) placements.current = next;
 }
 
 /** A section of a ticket on its computer: a tracker field's ID (a Jira
@@ -262,22 +266,22 @@ function readSections(): ReadonlyMap<string, boolean> {
   return out;
 }
 
-let sections = $state.raw(readSections());
+const sections = store.raw(readSections);
 
 /** Whether a section is open: as the person left it, else `opens`.
  * Reactive. */
 export function ticketSectionOpen(s: TicketSection, opens: boolean): boolean {
-  return sections.get(sectionKeyOf(s)) ?? opens;
+  return sections.current.get(sectionKeyOf(s)) ?? opens;
 }
 
 export function setTicketSectionOpen(s: TicketSection, open: boolean): void {
   const key = sectionKeyOf(s);
-  const next = new Map(sections);
+  const next = new Map(sections.current);
   // Re-inserted so the section changed last is kept longest.
   next.delete(key);
   next.set(key, open);
   while (next.size > MAX_SECTIONS_REMEMBERED) next.delete(next.keys().next().value!);
-  if (writeFrontendValue(SECTIONS_KEY, [...next])) sections = next;
+  if (writeFrontendValue(SECTIONS_KEY, [...next])) sections.current = next;
 }
 
 /** Each Backlog section's fold as the person set it, by board on its
@@ -292,8 +296,8 @@ function readBacklogFolds(): ReadonlyMap<string, boolean> {
   return out;
 }
 
-let backlogFolds = $state.raw(readBacklogFolds());
-onFrontendValueChanged(BACKLOG_FOLDS_KEY, () => { backlogFolds = readBacklogFolds(); });
+const backlogFolds = store.raw(readBacklogFolds);
+onFrontendValueChanged(BACKLOG_FOLDS_KEY, () => { backlogFolds.current = readBacklogFolds(); });
 
 function backlogFoldKey(ref: TrackerBoardRef, list: string): string {
   return `${trackerBoardOnComputer(ref)}\n${list}`;
@@ -302,17 +306,17 @@ function backlogFoldKey(ref: TrackerBoardRef, list: string): string {
 /** Whether a Backlog section of the board is open: as the person left it,
  * else `opens` (an active sprint opens folded). Reactive. */
 export function backlogSectionOpen(ref: TrackerBoardRef, list: string, opens: boolean): boolean {
-  return backlogFolds.get(backlogFoldKey(ref, list)) ?? opens;
+  return backlogFolds.current.get(backlogFoldKey(ref, list)) ?? opens;
 }
 
 export function setBacklogSectionOpen(ref: TrackerBoardRef, list: string, open: boolean): void {
   const key = backlogFoldKey(ref, list);
-  const next = new Map(backlogFolds);
+  const next = new Map(backlogFolds.current);
   // Re-inserted so the section changed last is kept longest.
   next.delete(key);
   next.set(key, open);
   while (next.size > MAX_SECTIONS_REMEMBERED) next.delete(next.keys().next().value!);
-  if (writeFrontendValue(BACKLOG_FOLDS_KEY, [...next])) backlogFolds = next;
+  if (writeFrontendValue(BACKLOG_FOLDS_KEY, [...next])) backlogFolds.current = next;
 }
 
 /** What a new ticket was last made with on a board this session: its
@@ -324,7 +328,7 @@ export interface CreateChoice {
   readonly type?: string;
 }
 
-const createChoices = new SvelteMap<string, CreateChoice>();
+const createChoices = store.collection(new SvelteMap<string, CreateChoice>());
 
 /** What the person last made a ticket with on the board this session;
  * reactive. */
@@ -337,16 +341,16 @@ export function setLastCreateChoice(ref: TrackerBoardRef, choice: CreateChoice):
   createChoices.set(key, { ...createChoices.get(key), ...choice });
 }
 
-let commentOrder = $state<CommentOrder>(readFrontendValue(COMMENT_ORDER_KEY) === 'newest' ? 'newest' : 'oldest');
+const commentOrder = store.state<CommentOrder>(() => (readFrontendValue(COMMENT_ORDER_KEY) === 'newest' ? 'newest' : 'oldest'));
 
 /** The order comments read in, oldest first until the person chose.
  * Reactive. */
 export function ticketCommentOrder(): CommentOrder {
-  return commentOrder;
+  return commentOrder.current;
 }
 
 export function setTicketCommentOrder(order: CommentOrder): void {
-  if (writeFrontendValue(COMMENT_ORDER_KEY, order)) commentOrder = order;
+  if (writeFrontendValue(COMMENT_ORDER_KEY, order)) commentOrder.current = order;
 }
 
 /** What the pane knew of a ticket when it opened, drawn until its view is
@@ -402,31 +406,31 @@ export type PaneOpenRequest = TicketOpenRequest | TimeOpenRequest;
 
 // The one open asked for and not yet taken by a pane, a ticket or a
 // week; a later ask replaces it.
-let openRequest = $state.raw<PaneOpenRequest | null>(null);
+const openRequest = store.raw<PaneOpenRequest | null>(() => null);
 
 /** Asks the Issues pane to open a ticket, which the pane takes when it
  * mounts or at once when it is open. */
 export function requestTicketOpen(request: TicketOpenRequest): void {
-  openRequest = request;
+  openRequest.current = request;
 }
 
 /** Asks the Issues pane to show a week on the Time screen, taken as a
  * ticket's ask is. */
 export function requestTimeOpen(request: TimeOpenRequest): void {
-  openRequest = request;
+  openRequest.current = request;
 }
 
 /** The open asked for, taken: the next call answers null. Reactive until
  * taken. */
 export function takePaneOpenRequest(): PaneOpenRequest | null {
-  const request = openRequest;
-  if (request) openRequest = null;
+  const request = openRequest.current;
+  if (request) openRequest.current = null;
   return request;
 }
 
 /** Whether an open is asked for and not yet taken; reactive. */
 export function paneOpenRequested(): boolean {
-  return openRequest !== null;
+  return openRequest.current !== null;
 }
 
 /**
@@ -1122,15 +1126,4 @@ export function createBoardSelection(opts: BoardSelectionOptions): BoardSelectio
 
 export function choiceRef({ backend, choice }: ListedBoardChoice): TrackerBoardRef {
   return { backend, projectId: choice.project, connection: choice.connection, board: choice.board };
-}
-
-export function resetIssuesPaneForTest(): void {
-  hiddenFields = new Map();
-  compactColumns.clear();
-  placements = {};
-  sections = new Map();
-  backlogFolds = new Map();
-  createChoices.clear();
-  commentOrder = 'oldest';
-  openRequest = null;
 }

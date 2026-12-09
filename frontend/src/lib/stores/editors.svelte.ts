@@ -20,6 +20,7 @@ import {
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { withBackendTarget, attachedBackends, onBackendsChanged } from '../transport/backends';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 import { errString } from '../utils/errors';
 import { ignoreRejection } from '../utils/ignoreFailure';
 import {
@@ -287,12 +288,20 @@ function createEditors(backend: BackendKey) {
 }
 
 type ComputerEditors = ReturnType<typeof createEditors>;
-const computers = new Map<BackendKey, ComputerEditors>();
+const store = createStore();
+const computers = store.collection(new Map<BackendKey, ComputerEditors>());
 const slots = createKeyedSignalRegistry<ComputerEditors | null>(null);
+// False after a reset, which no attach edge follows: the next edit syncs.
+const synced = store.value(() => false);
+store.onReset(() => {
+  for (const state of computers.values()) state.dispose();
+  slots.reset();
+});
 const EMPTY = createEditors(HOME_BACKEND);
 // Allocate reactive state at the transport's attach edge, never inside a
 // reader's $derived (Svelte cannot subscribe that reader to its own new state).
 function syncComputers(): void {
+  synced.current = true;
   const live = new Set(attachedBackends().map((entry) => entry.id));
   for (const backend of live) {
     if (computers.has(backend)) continue;
@@ -311,6 +320,7 @@ onBackendsChanged(syncComputers);
 syncComputers();
 function readComputer(backend: BackendKey): ComputerEditors { return slots.get(backend) ?? EMPTY; }
 function editComputer(backend: BackendKey): ComputerEditors {
+  if (!synced.current) syncComputers();
   const state = computers.get(backend);
   if (!state) throw new Error('This computer is no longer connected.');
   return state;
@@ -329,9 +339,3 @@ export function hasEditorsSnapshot(backend: BackendKey = HOME_BACKEND): ReturnTy
 export function getEditorsError(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["getEditorsError"]> { return readComputer(backend).getEditorsError(); }
 export function setEditorPreference(id: string, backend: BackendKey = HOME_BACKEND): Promise<void> { return editComputer(backend).setEditorPreference(id); }
 export function resyncEditorPreference(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["resyncEditorPreference"]> { return readComputer(backend).resyncEditorPreference(); }
-export function resetEditorsForTest(): void {
-  for (const state of computers.values()) state.dispose();
-  computers.clear();
-  slots.reset();
-  syncComputers();
-}

@@ -29,14 +29,9 @@ vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => {
 import ChatView from './ChatView.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest, resetPanesForTest } from '../../stores/panes.svelte';
-import { resetComposerDraftSnapshotStateForTest } from '../../stores/composerDraftSnapshots';
-import {
-  getComposerDraftForPane,
-  resetComposerDraftRegistryForTest,
-} from '../../stores/composerDraftRegistry.svelte';
+import { getComposerDraftForPane } from '../../stores/composerDraftRegistry.svelte';
 import {
   applyUserMessageReverted,
-  resetResendRevertMarkersForTest,
 } from '../../stores/eventsMessageRevert';
 import { getToasts } from '../../stores/toast.svelte';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
@@ -51,9 +46,7 @@ import {
   makeItem,
   stubScrollController,
 } from '../../../test/helpers/chat';
-import { resetLayoutMetricsForTest } from '../../stores/layoutMetrics.svelte';
 import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
-import { resetCompanionPanesForTest } from '../../stores/companionPanes.svelte';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 
 beforeAll(() => {
@@ -94,13 +87,8 @@ beforeEach(() => {
     writable: true,
     value: 1400,
   });
-  resetLayoutMetricsForTest();
   resetPaneLayoutForTest();
-  resetCompanionPanesForTest();
   resetPanesForTest();
-  resetComposerDraftSnapshotStateForTest();
-  resetComposerDraftRegistryForTest();
-  resetResendRevertMarkersForTest();
   resetEditResendExecutionForTest();
   transport.connected = null;
   setBindingMock('GetConversationMutationState', async () => ({ userItemExists: true, sendAccepted: false, historyRev: 0, itemEventSequence: 0 }));

@@ -4,12 +4,11 @@ import {
   type ComposerDraftStore,
   type DraftStoreOptions,
 } from './composerDraft.svelte';
-import { resetComposerDraftSnapshotStateForTest } from './composerDraftSnapshots';
 import type { Attachment } from '../types/attachment';
 import { getToasts } from './toast.svelte';
 import { flushFrontendErrors, resetFrontendErrorCaptureForTest, setFrontendErrorSink } from '../utils/frontendErrorCapture';
 import { frontendErrorLog } from './frontendErrorLog';
-import { DraftThreadDeletedError, getRememberedDraftSnapshot } from './composerDraftSnapshots';
+import { DraftThreadDeletedError, forgetDraftSnapshot, getRememberedDraftSnapshot } from './composerDraftSnapshots';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
 function installMocks(draft: {
@@ -193,7 +192,7 @@ describe('composerDraft store', () => {
 
     // The page dies before SendMessageWithOptions reaches the host. A new store loads
     // the saved draft rather than relying on the lost optimistic snapshot.
-    resetComposerDraftSnapshotStateForTest();
+    forgetDraftSnapshot('thread-1');
     const reopened = createStore({ debounceMs: 0 });
     await reopened.setThread('thread-1');
     expect(reopened.content).toBe('send [Image #1]');

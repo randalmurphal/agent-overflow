@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetBindingMocks } from '../../test/mocks/bindings-app';
 import { mockGitBlobImage } from '../../test/mocks/attachmentTransfer';
-import { __resetForgeFactsForTest, noteForgeFactsWorkspace } from './forgeFacts.svelte';
+import { dropForgeFacts, noteForgeFactsWorkspace } from './forgeFacts.svelte';
 import type { WorkspaceRef } from '../types/git';
 import { __resetMediaBlobCacheForTest, __setMediaBlobCacheLimitsForTest, mediaBlobCacheStats } from '../utils/mediaBlobCache';
 import { prKey, type PRRef } from '../utils/prReference';
@@ -45,7 +45,6 @@ describe('the repository image cache', () => {
 
   afterEach(() => {
     __resetMediaBlobCacheForTest();
-    __resetForgeFactsForTest();
     resetBindingMocks();
     vi.restoreAllMocks();
   });
@@ -150,7 +149,7 @@ describe('the repository image cache', () => {
 
   it('refuses without a checkout of the repository, holding nothing', async () => {
     const mint = mockGitBlobImage();
-    __resetForgeFactsForTest();
+    dropForgeFacts(composeWorkspaceKey('home', prKey(PR)));
     const handle = acquireRepositoryImage(claim(), 720);
     await expect(handle.value).rejects.toThrow('No checkout of this repository');
     handle.release();

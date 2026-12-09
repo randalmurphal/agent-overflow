@@ -12,8 +12,7 @@ import PaneHost from '../../lib/components/panes/PaneHost.svelte';
 import '../../lib/components/browser/BrowserPane.svelte';
 import { createPane, resetPanesForTest } from '../../lib/stores/panes.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
-import { installCompanionPanes, openCompanion, resetCompanionPanesForTest } from '../../lib/stores/companionPanes.svelte';
-import { resetBrowserCompanionForTest } from '../../lib/stores/browserCompanion.svelte';
+import { installCompanionPanes, openCompanion } from '../../lib/stores/companionPanes.svelte';
 import type { BrowserPaneRectReport } from '../../lib/stores/browserPaneRectSender';
 import { resetAirspaceForTest } from '../../lib/utils/paneAirspace.svelte';
 import { __setTransportStatusForTest, getTransportStatus } from '../../lib/stores/transportStatus.svelte';
@@ -39,7 +38,6 @@ export async function mountBrowserPaneStrip(options: BrowserPaneStripOptions): P
   await page.viewport(1400, 700);
   const transportBefore = getTransportStatus();
   __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
-  resetBrowserCompanionForTest();
   const reports: BrowserPaneStrip['reports'] = [];
   setBindingMock('BrowserCompanionPaneAttach', options.attach);
   setBindingMock('BrowserCompanionPaneDetach', async () => undefined);
@@ -62,8 +60,6 @@ export async function mountBrowserPaneStrip(options: BrowserPaneStripOptions): P
     async teardown() {
       await unmount(app);
       host.remove();
-      resetBrowserCompanionForTest();
-      resetCompanionPanesForTest();
       resetPaneLayoutForTest();
       resetPanesForTest();
       resetAirspaceForTest();

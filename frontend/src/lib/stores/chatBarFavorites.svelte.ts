@@ -7,6 +7,7 @@ import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from '.
 import { selectedBackend } from './selectedBackend.svelte';
 import { backendById, withBackendTarget } from '../transport/backends';
 import { hasScope } from '../transport/scopes';
+import { createStore } from '../utils/store.svelte';
 import { userFacingError } from '../utils/userFacingError';
 
 const KEY = 'chat-bar-favorites';
@@ -30,62 +31,59 @@ function read(): ChatBarFavorite[] | null {
   const saved = readFrontendValue(KEY);
   return saved === null ? null : validated(saved);
 }
-let favorites = $state.raw<ChatBarFavorite[] | null>(read());
-let error = $state<string | null>(null);
-let loading = false;
-let revision = 0;
+const store = createStore();
+const favorites = store.raw<ChatBarFavorite[] | null>(() => read());
+const error = store.state<string | null>(() => null);
+const loading = store.value(() => false);
+// Replaced by every local or other-window change, so a migration begun
+// before it lands nothing.
+const revision = store.value(() => ({}));
 
 /** Lazy, one-time migration. A failed seed can retry on the next menu open. */
 export function ensureChatBarFavorites(): void {
   untrack(() => {
-    if (favorites !== null || loading) return;
+    if (favorites.current !== null || loading.current) return;
     const backend = selectedBackend();
     const entry = backendById(backend);
     if (!entry || !hasScope('settings:read', backend)) return;
-    const version = revision;
-    loading = true;
-    error = null;
+    const version = revision.current;
+    loading.current = true;
+    error.current = null;
     void withBackendTarget(backend, () => ListChatBarFavorites()).then((rows) => {
-      if (version !== revision || backendById(backend) !== entry) return;
+      if (version !== revision.current || backendById(backend) !== entry) return;
       // Another window may have saved stars while this migration was in flight.
-      favorites = read() ?? validated(rows);
-      writeFrontendValue(KEY, favorites);
+      favorites.current = read() ?? validated(rows);
+      writeFrontendValue(KEY, favorites.current);
     }).catch((reason) => {
-      if (version === revision && backendById(backend) === entry) error = userFacingError(reason);
-    }).finally(() => { if (version === revision) loading = false; });
+      if (version === revision.current && backendById(backend) === entry) error.current = userFacingError(reason);
+    }).finally(() => { if (version === revision.current) loading.current = false; });
   });
 }
 
-export function peekChatBarFavorites(): ChatBarFavorite[] { return favorites ?? []; }
-export function peekChatBarFavoritesError(): string | null { return error; }
+export function peekChatBarFavorites(): ChatBarFavorite[] { return favorites.current ?? []; }
+export function peekChatBarFavoritesError(): string | null { return error.current; }
 
 export async function setChatBarFavorite(favorite: ChatBarFavorite, starred: boolean): Promise<void> {
   const row = validated([favorite])[0];
   if (!row) throw new Error('Invalid favorite.');
   const key = identity(row);
-  const previous = read() ?? favorites ?? [];
+  const previous = read() ?? favorites.current ?? [];
   const updated = previous.filter((entry) => identity(entry) !== key);
   if (starred) {
     if (updated.length >= LIMIT) throw new Error('Remove a favorite before adding another.');
     updated.unshift(row);
   }
   if (!writeFrontendValue(KEY, updated)) throw new Error('This device could not save its favorites.');
-  ++revision;
-  loading = false;
-  error = null;
-  favorites = updated;
+  revision.current = {};
+  loading.current = false;
+  error.current = null;
+  favorites.current = updated;
 }
 
+// Lasts the page: another window's change, never undone by a reset.
 onFrontendValueChanged(KEY, () => {
-  ++revision;
-  loading = false;
-  error = null;
-  favorites = read();
+  revision.current = {};
+  loading.current = false;
+  error.current = null;
+  favorites.current = read();
 });
-
-export function __resetChatBarFavoritesForTest(): void {
-  ++revision;
-  loading = false;
-  error = null;
-  favorites = read();
-}

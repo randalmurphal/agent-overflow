@@ -23,6 +23,7 @@ export interface ThreadWakeChange {
  */
 type ThreadWakesHandler = (change: ThreadWakeChange | null, backend: string) => void;
 
+// Not reset between tests: threadWakes.svelte.ts subscribes at its module load.
 const subscribers = new Set<ThreadWakesHandler>();
 
 export function onThreadWakesChanged(handler: ThreadWakesHandler): () => void {

@@ -57,14 +57,12 @@ import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 import {
   computerTransfers,
-  resetConversationTransfersForTest,
 } from './conversationTransfers.svelte';
 import {
   getDiffReviewComments,
   holdDiffReviewComments,
   refreshDiffReviewComments,
   replaceDiffReviewCommentsForTest,
-  resetDiffReviewCommentsForTest,
 } from './diffReviewComments.svelte';
 import {
   getPlanComments,
@@ -105,7 +103,6 @@ import {
 } from './usageRefresh.svelte';
 import {
   attachMcpServers,
-  __resetMcpServersStoreForTest,
 } from './mcpServers.svelte';
 import {
   attachRemoteJobs,
@@ -118,7 +115,6 @@ import {
 } from './subagentProgress.svelte';
 import {
   ensureEditorsLoaded,
-  resetEditorsForTest,
 } from './editors.svelte';
 import {
   refreshDictationSources,
@@ -789,12 +785,8 @@ describe('transport gap — targeted surface recovery', () => {
 
   afterEach(() => {
     resetPanesForTest();
-    resetConversationTransfersForTest();
-    resetDiffReviewCommentsForTest();
-    __resetMcpServersStoreForTest();
     __resetRemoteJobsForTest();
     resetSubagentProgressForTest();
-    resetEditorsForTest();
     resetReadAloudSourcesForTest();
     resetProviderStatusForTest();
     resetLiveUsageSnapshotsForTest();

@@ -53,6 +53,8 @@ import type { BackendKey } from '../transport/backendKey';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
 import { wailsEventOn } from './wailsEvents';
 import { addToast } from './toast.svelte';
+import { createStore } from '../utils/store.svelte';
+import type { Lifetime } from '../utils/lifetime';
 
 /** The computer-wide Codex configuration entity, before adding its owner. */
 const MCP_CODEX_KEY = 'codex';
@@ -119,7 +121,8 @@ export function mcpTargetFor(
 // in-flight state is tracked alongside the value. A count, not a flag: a
 // re-source started before a superseded one unwound must not have its
 // spinner cleared by the loser.
-const loadCounts = new SvelteMap<string, number>();
+const store = createStore();
+const loadCounts = store.collection(new SvelteMap<string, number>());
 
 function bumpLoad(key: string, delta: number): void {
   // untrack: this runs from source(), which may be reached from an $effect's
@@ -134,14 +137,14 @@ function bumpLoad(key: string, delta: number): void {
 // that spawns `claude mcp list` / a codex app-server, and the trigger's
 // badge priming (which runs for every mounted composer) must never do that.
 // Refcounted: two panes on one project can have their menus open at once.
-const statusFetchHolds = new Map<string, number>();
+const statusFetchHolds = store.collection(new Map<string, number>());
 
 // Which thread id produced the rows currently applied to a key, or '' when
 // they came from the workspace (config + status cache) variant. One key is
 // shared by every pane on the workspace, so "these rows came from a live
 // session" alone does not tell a pane that ITS session is the live one — a
 // session-only action (Reconnect) has to compare against this.
-const sourceThreadIds = new SvelteMap<string, string>();
+const sourceThreadIds = store.collection(new SvelteMap<string, string>());
 
 // MCPCtx's fields are GETTERS reading the holder's live pane, so any value
 // read out of one after an await may not be the value the RPC ran against.
@@ -157,7 +160,7 @@ async function listRows(ctx: MCPCtx): Promise<ThreadMCPServer[]> {
   return rows ?? [];
 }
 
-const store = createEntityStore<ThreadMCPServer[], MCPCtx>({
+const entities = createEntityStore<ThreadMCPServer[], MCPCtx>({
   name: 'mcpServers',
   backendForKey: workspaceKeyBackend,
   source: async ({ key, getCtx, apply, signal }) => {
@@ -198,6 +201,7 @@ const store = createEntityStore<ThreadMCPServer[], MCPCtx>({
     sourceThreadIds.delete(key);
   },
 });
+store.onReset(() => entities.resetForTest());
 
 /**
  * needsEphemeralRefresh decides whether a just-loaded config-sourced listing
@@ -229,11 +233,11 @@ export function needsEphemeralRefresh(rows: ThreadMCPServer[]): boolean {
 // run and re-lists; skipping left a held-but-still-loading workspace showing
 // the pre-toggle answer with nothing due to correct it.
 function invalidateKeysWithServer(provider: string, name: string, backend: BackendKey): void {
-  for (const key of store.keys()) {
+  for (const key of entities.keys()) {
     if (workspaceKeyBackend(key) !== backend) continue;
-    const rows = store.snapshot(key);
+    const rows = entities.snapshot(key);
     if (rows && !rows.some((row) => row.provider === provider && row.name === name)) continue;
-    store.invalidate(key);
+    entities.invalidate(key);
   }
 }
 
@@ -251,9 +255,9 @@ function patchStatus(status: MCPServerStatus, backend: BackendKey): void {
     invalidateKeysWithServer(status.provider, status.name, backend);
     return;
   }
-  for (const key of store.keys()) {
+  for (const key of entities.keys()) {
     if (workspaceKeyBackend(key) !== backend) continue;
-    const rows = store.snapshot(key);
+    const rows = entities.snapshot(key);
     if (!rows) continue;
     const idx = rows.findIndex(
       (r) => r.provider === status.provider && r.name === status.name,
@@ -269,7 +273,7 @@ function patchStatus(status: MCPServerStatus, backend: BackendKey): void {
     // Disabled transitions can change both preference and editability. Only
     // the authoritative listing can resolve those independently of status.
     if (status.status === 'disabled' || rows[idx].status === 'disabled') {
-      store.invalidate(key);
+      entities.invalidate(key);
       continue;
     }
     const next = rows.slice();
@@ -280,39 +284,39 @@ function patchStatus(status: MCPServerStatus, backend: BackendKey): void {
       tools: status.tools?.length ? [...status.tools] : undefined,
       stale: false,
     });
-    store.apply(key, next);
+    entities.apply(key, next);
   }
 }
 
 // ONE listener pair for the whole app. Installed lazily on first attach or
 // from App.svelte onMount so importing the app graph on the pairing screen
 // never triggers a premature backend connect.
-let mcpEventOffs: Array<() => void> = [];
+const mcpEvents = store.value<Lifetime | null>(() => null);
 
 function ensureMcpEventListeners(): void {
-  if (mcpEventOffs.length > 0) return;
-  mcpEventOffs = [
-    wailsEventOn('mcp:status', (payload, origin) => {
-      if (payload) patchStatus(payload, backendKeyForOrigin(origin.backendId));
-    }),
-    wailsEventOn('mcp:oauth-completed', (payload, origin) => {
-      if (!payload?.serverName || !payload?.provider) return;
-      // Signing in changes what the next listing reports for that server on
-      // every entity that carries it, not just the thread the popup ran in.
-      invalidateKeysWithServer(payload.provider, payload.serverName, backendKeyForOrigin(origin.backendId));
-      if (!payload.threadId && !payload.success && !payload.timedOut) {
-        const detail = payload.error ? `: ${payload.error}` : '';
-        addToast('error', `Sign-in failed for ${payload.serverName}${detail}`);
-      }
-    }),
-  ];
+  if (mcpEvents.current) return;
+  const life = store.lifetime.child();
+  mcpEvents.current = life;
+  life.add(wailsEventOn('mcp:status', (payload, origin) => {
+    if (payload) patchStatus(payload, backendKeyForOrigin(origin.backendId));
+  }));
+  life.add(wailsEventOn('mcp:oauth-completed', (payload, origin) => {
+    if (!payload?.serverName || !payload?.provider) return;
+    // Signing in changes what the next listing reports for that server on
+    // every entity that carries it, not just the thread the popup ran in.
+    invalidateKeysWithServer(payload.provider, payload.serverName, backendKeyForOrigin(origin.backendId));
+    if (!payload.threadId && !payload.success && !payload.timedOut) {
+      const detail = payload.error ? `: ${payload.error}` : '';
+      addToast('error', `Sign-in failed for ${payload.serverName}${detail}`);
+    }
+  }));
 }
 
 export function installMcpEventListeners(): () => void {
   ensureMcpEventListeners();
   return () => {
-    for (const off of mcpEventOffs) off();
-    mcpEventOffs = [];
+    mcpEvents.current?.dispose();
+    mcpEvents.current = null;
   };
 }
 
@@ -343,17 +347,17 @@ export function attachMcpServers(
 ): EntityAttachment<ThreadMCPServer[]> {
   if (!hasScope('settings:write', workspaceKeyBackend(key))) return NO_MCP_SERVERS;
   ensureMcpEventListeners();
-  return store.attach(key, ctx);
+  return entities.attach(key, ctx);
 }
 
 /** Read an entity's rows without attaching. Reactive; empty until loaded. */
 export function peekMcpServers(key: string | null): ThreadMCPServer[] {
-  return key === null ? [] : (store.peek(key) ?? []);
+  return key === null ? [] : (entities.peek(key) ?? []);
 }
 
 /** Read an entity's listing error without attaching. Reactive. */
 export function peekMcpServersError(key: string | null): string | null {
-  return key === null ? null : store.peekError(key);
+  return key === null ? null : entities.peekError(key);
 }
 
 /** Whether a listing is in flight for the entity. Reactive. */
@@ -374,7 +378,7 @@ export function mcpRowsSourceThreadId(key: string | null): string {
 
 /** Re-list an entity now. No-op when nobody is holding it. */
 export function refreshMcpServers(key: string): void {
-  store.invalidate(key);
+  entities.invalidate(key);
 }
 
 /**
@@ -446,7 +450,7 @@ export async function triggerMcpAuth(target: MCPTarget, name: string): Promise<M
 
 /** Tests: the entities currently held. */
 export function mcpServersKeys(): string[] {
-  return store.keys();
+  return entities.keys();
 }
 
 /**
@@ -462,26 +466,8 @@ export function mcpServersKeys(): string[] {
  * re-sourcing keeps each key's rows, so membership never blinks.
  */
 export function resyncMcpServersAfterGap(backend: BackendKey): void {
-  for (const key of store.keys()) {
-    if (workspaceKeyBackend(key) === backend) store.invalidate(key);
+  for (const key of entities.keys()) {
+    if (workspaceKeyBackend(key) === backend) entities.invalidate(key);
   }
 }
 
-// ---------------------------------------------------------------------------
-// Test seam
-// ---------------------------------------------------------------------------
-
-/**
- * Drop every entry and permit, as a fresh module load would, and re-arm the
- * event listeners (the shared wails-runtime mock clears every subscriber
- * between tests, and this module registers at load time — which happens once
- * per file). Calls no backend.
- */
-export function __resetMcpServersStoreForTest(): void {
-  store.resetForTest();
-  statusFetchHolds.clear();
-  loadCounts.clear();
-  sourceThreadIds.clear();
-  for (const off of mcpEventOffs) off();
-  mcpEventOffs = [];
-}

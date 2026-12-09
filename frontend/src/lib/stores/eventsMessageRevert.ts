@@ -14,6 +14,7 @@ import { getConnectionId } from '../transport/clientIdentity';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { invalidateProposedPlansLoaded } from './proposedPlans.svelte';
 import type { ThreadPaneIngest } from './threadPaneRoles';
+import { createStore } from '../utils/store.svelte';
 
 // The registry hands out whole ThreadPanes; this module narrows them to
 // the ingest surface at the one acquisition point, so a new pane member
@@ -51,19 +52,21 @@ function ingestPanes(): Iterable<ThreadPaneIngest> {
 // client's saga on the same anchor would otherwise answer it yes for a
 // call that never got that far. The CONNECTION and not the device: two
 // tabs of one browser run independent flows.
-const revertSubscribers = new Set<(cut: UserMessageRevertedEvent) => void>();
+const store = createStore();
+const revertSubscribers = store.collection(new Set<(cut: UserMessageRevertedEvent) => void>());
 export function onUserMessageReverted(handler: (cut: UserMessageRevertedEvent) => void): () => void {
   revertSubscribers.add(handler);
   return () => { revertSubscribers.delete(handler); };
 }
 
-const pendingResendReverts = new Map<string, string>();
+const pendingResendReverts = store.collection(new Map<string, string>());
 // The initiating RPC and the event bus both deliver the same committed cut.
 // Their order is intentionally unspecified. The post-cut history stamp is the
 // mutation identity, so applying one delivery makes the other a no-op instead
 // of letting it clear a newer send that reused the reverted turn number.
-const appliedRevertRevByThread = new Map<string, number>();
+const appliedRevertRevByThread = store.collection(new Map<string, number>());
 
+// Installed once at module load for the page's life, so it stays off the store.
 onThreadHistoryInvalidated((owns) => {
   for (const [key, id] of pendingResendReverts) if (owns(id)) pendingResendReverts.delete(key);
   for (const id of appliedRevertRevByThread.keys()) if (owns(id)) appliedRevertRevByThread.delete(id);
@@ -119,11 +122,6 @@ export function forgetMessageRevertForThread(threadId: string): void {
 /** A locked reconciliation has superseded earlier cut notifications. */
 export function acknowledgeConversationRevision(threadId: string, revision: number): void {
   if (Number.isFinite(revision)) appliedRevertRevByThread.set(threadId, Math.max(revision, appliedRevertRevByThread.get(threadId) ?? 0));
-}
-
-export function resetResendRevertMarkersForTest(): void {
-  pendingResendReverts.clear();
-  appliedRevertRevByThread.clear();
 }
 
 export function applyUserMessageReverted(payload: UserMessageRevertedEvent | null): void {

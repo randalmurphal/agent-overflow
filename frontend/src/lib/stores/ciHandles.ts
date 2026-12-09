@@ -12,6 +12,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import type { PRCILogWireState } from '../types/models';
+import { createStore } from '../utils/store.svelte';
 
 /** One CI action as the bound RunPRCIAction and RunPipelineAction take it. */
 export interface CIActionCall {
@@ -32,7 +33,8 @@ export interface CIHandle {
   appliedSeq(): number;
 }
 
-const handleByKey = new SvelteMap<string, CIHandle>();
+const store = createStore();
+const handleByKey = store.collection(new SvelteMap<string, CIHandle>());
 
 export function setCIHandle(key: string, handle: CIHandle): void {
   handleByKey.set(key, handle);
@@ -47,8 +49,4 @@ export function clearCIHandle(key: string, handle: CIHandle): void {
 /** Reactive. */
 export function ciHandle(key: string): CIHandle | null {
   return handleByKey.get(key) ?? null;
-}
-
-export function __resetCIHandlesForTest(): void {
-  handleByKey.clear();
 }

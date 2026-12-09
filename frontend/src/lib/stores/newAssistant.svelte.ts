@@ -18,6 +18,7 @@ import { assistantsOn, threadComputer } from './assistants.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { projectBackend } from '../transport/entityIndex';
 import type { ThreadPane } from './thread.svelte';
+import { createStore } from '../utils/store.svelte';
 
 export interface NewAssistantRequest {
   /** The project the action came from, preselected; none from the Assistants header. */
@@ -43,11 +44,12 @@ export interface AssistantProjectsOpening {
 }
 
 // Raw: an opening's identity is what a late write compares.
-let pending: NewAssistantOpening | null = $state.raw(null);
-let projectsOf: AssistantProjectsOpening | null = $state.raw(null);
+const store = createStore();
+const pending = store.raw<NewAssistantOpening | null>(() => null);
+const projectsOf = store.raw<AssistantProjectsOpening | null>(() => null);
 
 export function getNewAssistantRequest(): NewAssistantOpening | null {
-  return pending;
+  return pending.current;
 }
 
 /**
@@ -58,27 +60,27 @@ export function openNewAssistantDialog(request: NewAssistantRequest): void {
   const selected = request.projectId ? undefined : selectedBackend();
   const target = request.projectId ? projectBackend(request.projectId) : selected;
   if (!assistantsOn(target ?? HOME_BACKEND)) return;
-  pending = { ...request, selectedBackend: selected };
+  pending.current = { ...request, selectedBackend: selected };
 }
 
 /** Whether `opening` is the dialog's current opening, so a late answer may still act on it. */
 export function isNewAssistantOpening(opening: NewAssistantOpening): boolean {
-  return pending === opening;
+  return pending.current === opening;
 }
 
 /** Closes the dialog; given an opening, only while it is still the current one. */
 export function closeNewAssistantDialog(opening?: NewAssistantOpening): void {
-  if (opening === undefined || pending === opening) pending = null;
+  if (opening === undefined || pending.current === opening) pending.current = null;
 }
 
 /** The Projects dialog's current opening, or null. */
 export function getAssistantProjectsOpening(): AssistantProjectsOpening | null {
-  return projectsOf;
+  return projectsOf.current;
 }
 
 /** The id of the assistant whose Projects dialog is open, or null. */
 export function getAssistantProjectsAgentId(): string | null {
-  return projectsOf?.agentId ?? null;
+  return projectsOf.current?.agentId ?? null;
 }
 
 /**
@@ -87,15 +89,15 @@ export function getAssistantProjectsAgentId(): string | null {
  * assistants off.
  */
 export function openAssistantProjectsDialog(thread: Pick<Thread, 'id' | 'agentId'>): void {
-  if (thread.agentId && assistantsOn(threadComputer(thread.id))) projectsOf = { agentId: thread.agentId };
+  if (thread.agentId && assistantsOn(threadComputer(thread.id))) projectsOf.current = { agentId: thread.agentId };
 }
 
 /** Whether `opening` is the Projects dialog's current opening. */
 export function isAssistantProjectsOpening(opening: AssistantProjectsOpening): boolean {
-  return projectsOf === opening;
+  return projectsOf.current === opening;
 }
 
 /** Closes the Projects dialog; given an opening, only while it is still the current one. */
 export function closeAssistantProjectsDialog(opening?: AssistantProjectsOpening): void {
-  if (opening === undefined || projectsOf === opening) projectsOf = null;
+  if (opening === undefined || projectsOf.current === opening) projectsOf.current = null;
 }
