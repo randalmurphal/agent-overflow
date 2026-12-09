@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/transport"
@@ -259,7 +262,10 @@ func TestCallSaysWhetherItsFrameWasSent(t *testing.T) {
 
 // TestCloseJoinsTheReader: Close returns only once the reader has stopped,
 // whether it was blocked reading the connection or holding a reply nobody
-// claimed, so no reader outlives the client.
+// claimed, so no reader outlives the client. The connection is a net.Pipe
+// in a synctest bubble: a pipe write returns once the reader has read its
+// bytes, so synctest.Wait after the stray reply proves the reader holds it,
+// and a Close that never returns fails at once as a bubble deadlock.
 func TestCloseJoinsTheReader(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -271,50 +277,108 @@ func TestCloseJoinsTheReader(t *testing.T) {
 		{name: "holding an unclaimed reply", unclaimed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			sent := make(chan struct{})
-			hangUp := make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				conn, err := websocket.Accept(w, r, nil)
-				if err != nil {
-					t.Error(err)
-					return
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				hangUp := make(chan struct{})
+				conn := dialPipe(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					defer func() { _ = conn.CloseNow() }()
+					var request transport.ClientFrame
+					if err := wsjson.Read(ctx, conn, &request); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := wsjson.Write(ctx, conn, transport.ServerFrame{Type: "rpc", ID: request.ID, Result: json.RawMessage(`1`)}); err != nil {
+						t.Error(err)
+						return
+					}
+					if tc.unclaimed {
+						if err := wsjson.Write(ctx, conn, transport.ServerFrame{Type: "rpc", ID: "stray", Result: json.RawMessage(`2`)}); err != nil {
+							t.Error(err)
+							return
+						}
+					}
+					<-hangUp
+				}))
+				defer close(hangUp)
+				client := New(conn)
+				if err := client.Call(ctx, "One", nil); err != nil {
+					t.Fatal(err)
 				}
-				defer func() { _ = conn.CloseNow() }()
-				var request transport.ClientFrame
-				if err := wsjson.Read(ctx, conn, &request); err != nil {
-					t.Error(err)
-					return
+				// Every goroutine is durably blocked: the server on hangUp,
+				// and the reader on its next read or, holding the stray
+				// reply the pipe has handed it, on its send.
+				synctest.Wait()
+				client.Close()
+				select {
+				case <-client.Done():
+				default:
+					t.Fatal("Close returned before the reader stopped")
 				}
-				_ = wsjson.Write(ctx, conn, transport.ServerFrame{Type: "rpc", ID: request.ID, Result: json.RawMessage(`1`)})
-				if tc.unclaimed {
-					_ = wsjson.Write(ctx, conn, transport.ServerFrame{Type: "rpc", ID: "stray", Result: json.RawMessage(`2`)})
+				if tc.unclaimed && !errors.Is(client.err, net.ErrClosed) {
+					t.Fatalf("reader ended with %v, want it to leave its unclaimed reply on Close", client.err)
 				}
-				close(sent)
-				<-hangUp
-			}))
-			defer server.Close()
-			defer close(hangUp)
-			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			client := New(conn)
-			if err := client.Call(ctx, "One", nil); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-sent:
-			case <-ctx.Done():
-				t.Fatal("the server never answered")
-			}
-			client.Close()
-			select {
-			case <-client.Done():
-			default:
-				t.Fatal("Close returned before the reader stopped")
-			}
+			})
 		})
 	}
 }
+
+// dialPipe opens a websocket to handler over a net.Pipe, so every read and
+// write blocks durably in a synctest bubble. The server ends with the test.
+func dialPipe(t *testing.T, handler http.Handler) *websocket.Conn {
+	t.Helper()
+	clientEnd, serverEnd := net.Pipe()
+	listener := &pipeListener{conns: make(chan net.Conn, 1), closed: make(chan struct{})}
+	listener.conns <- serverEnd
+	server := &http.Server{Handler: handler}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Errorf("close the pipe server: %v", err)
+		}
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("pipe server: %v", err)
+		}
+	})
+	httpTransport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return clientEnd, nil }}
+	t.Cleanup(httpTransport.CloseIdleConnections)
+	conn, _, err := websocket.Dial(t.Context(), "ws://pipe", &websocket.DialOptions{HTTPClient: &http.Client{Transport: httpTransport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// pipeListener hands http.Server the one pipe end it holds, then blocks
+// until Close.
+type pipeListener struct {
+	conns     chan net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }

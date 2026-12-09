@@ -1043,7 +1043,43 @@ func TestShutdownJoinsTheDownloadWhoseContinuationShutsDown(t *testing.T) {
 		}
 	})
 
-	svc.Shutdown()
+	// The download's exit takes statusMu before it drops busy, and
+	// Shutdown never takes it: holding it keeps the download running
+	// after Shutdown cancels it, so Shutdown can only return early by not
+	// joining it.
+	svc.updater.statusMu.Lock()
+	held := true
+	defer func() {
+		if held {
+			svc.updater.statusMu.Unlock()
+		}
+	}()
+	shutDown := make(chan struct{})
+	go func() {
+		svc.Shutdown()
+		close(shutDown)
+	}()
+	returned := func() bool {
+		select {
+		case <-shutDown:
+			return true
+		default:
+			return false
+		}
+	}
+	waitfor.Until(t, "Shutdown to wait on the download or return", func() bool {
+		return svc.updater.downloads.Waiting() || returned()
+	})
+	if returned() {
+		t.Fatal("Shutdown returned while the download it joins still ran")
+	}
+	if !svc.busySnapshot() {
+		t.Fatal("the download dropped its fence while statusMu was held")
+	}
+	svc.updater.statusMu.Unlock()
+	held = false
+
+	waitfor.Until(t, "Shutdown to return once the download ends", returned)
 	if svc.busySnapshot() {
 		t.Fatal("Shutdown returned before the download it joins dropped its fence")
 	}
