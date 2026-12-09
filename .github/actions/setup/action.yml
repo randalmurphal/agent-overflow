@@ -22,6 +22,9 @@ inputs:
   frontend-dist:
     description: Provide frontend/dist, which the Go root package embeds, for a job that compiles the root package; restored when a push to main built the same frontend/ tree, built otherwise.
     default: "false"
+  vitest:
+    description: The Vitest project a job runs (scripts/ci-cache.mjs vitestSlots), whose module cache and results to restore. A job that sets it ends with .github/actions/cache-save. Empty restores none.
+    default: ""
   e2e-deps:
     description: Install e2e dependencies (e2e/).
     default: "false"
@@ -108,6 +111,7 @@ runs:
         GO_MOD: ${{ inputs.go == 'true' && steps.image.outputs.baked != 'true' }}
         PNPM: ${{ inputs.node == 'true' && steps.image.outputs.baked != 'true' }}
         FRONTEND_DIST: ${{ inputs.frontend-dist == 'true' }}
+        VITEST: ${{ inputs.vitest }}
       run: |
         set -euo pipefail
         flags=()
@@ -115,6 +119,7 @@ runs:
         if [[ "$GO_MOD" == true ]]; then flags+=(--go-mod); fi
         if [[ "$PNPM" == true ]]; then flags+=(--pnpm); fi
         if [[ "$FRONTEND_DIST" == true ]]; then flags+=(--frontend-dist); fi
+        if [[ -n "$VITEST" ]]; then flags+=(--vitest "$VITEST"); fi
         if [[ ${#flags[@]} -gt 0 ]]; then node scripts/ci-cache.mjs name "${flags[@]}"; fi
 
     - name: Restore the Go module cache
@@ -161,6 +166,19 @@ runs:
         path: ${{ env.AO_CACHE_FRONTEND_DIST_PATH }}
         key: ${{ env.AO_CACHE_FRONTEND_DIST_KEY }}
 
+    # Vitest's module cache holds the transform of every module a run
+    # fetched, keyed by its content and the config; its results file holds
+    # the file durations it orders files by. Like the Go build cache, a
+    # slot's key ends in the commit and a job restores the newest main
+    # entry of its slot; Vitest discards what no longer matches.
+    - name: Restore the Vitest caches
+      if: env.AO_CACHE_VITEST_KEY != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.AO_CACHE_VITEST_PATH }}
+        key: ${{ env.AO_CACHE_VITEST_KEY }}
+        restore-keys: ${{ env.AO_CACHE_VITEST_RESTORE }}
+
     # The save skips a cache whose exact key this job restored.
     - name: Record the exact cache hits
       shell: bash
@@ -184,6 +202,13 @@ runs:
       run: |
         mkdir -p "$AO_CACHE_GO_BUILD_PATH"
         node scripts/ci-go-cache.mjs backdate "$AO_CACHE_GO_BUILD_PATH" "$RUNNER_TEMP/go-cache-state.json"
+
+    # Likewise for the Vitest module cache (scripts/ci-vitest-cache.mjs),
+    # by access time: Vitest reads an entry it reuses and never rewrites it.
+    - name: Age the restored Vitest module cache
+      if: env.AO_CACHE_VITEST_KEY != '' && github.event_name == 'push'
+      shell: bash
+      run: node scripts/ci-vitest-cache.mjs backdate "$RUNNER_TEMP/vitest-cache-state.json"
 
     # pnpm switches itself to the packageManager pin, so a bumped pin still
     # installs in the image; the baked store answers what the lockfile

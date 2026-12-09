@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { sep } from 'node:path';
 import { CHROMIUM_LAUNCHER, E2E_SHARDS, e2eShards, harnessTestPackages, jobs, launchesChromium, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 import { PROJECT_INPUTS, READERS, TRIGGERS } from '../frontend/scripts/vitest-changed.check.mjs';
+import { vitestSlots } from './ci-cache.mjs';
 
 const harness = harnessTestPackages('# packages\nE2E_TEST_PACKAGES := ./internal/frontendclient ./internal/store\n');
 const run = paths => suites(paths, harness);
@@ -522,6 +523,43 @@ test('no job a pull request can run holds actions: write', () => {
   }
   assert.deepEqual(writers, ['ci.yml:cache-cleanup']);
   assert.equal(plan('pull_request', ['Makefile'], harness)['cache-cleanup'], false);
+});
+
+test('each Vitest project job restores its own Vitest caches, and a push cuts and saves them', () => {
+  const found = ciJobs();
+  const projects = [...found.vitest.strategy.matchAll(/^          - project: (\S+)$/gm)].map(match => match[1]);
+  assert.deepEqual(projects, vitestSlots);
+  const setups = Object.entries(found).flatMap(([id, job]) => job.steps.filter(step => step.includes('uses: ./.github/actions/setup')).map(step => [id, step]));
+  const passing = setups.filter(([, step]) => /^          vitest: /m.test(step));
+  assert.deepEqual(passing.map(([id]) => id), ['vitest']);
+  assert.match(passing[0][1], /^          vitest: \$\{\{ matrix\.project \}\}$/m);
+  assert.equal(found.vitest.steps.at(-1).trim(), '- uses: ./.github/actions/cache-save');
+  assert.ok(found['cache-cleanup'].needs.includes('vitest'), 'cache-cleanup runs after the jobs that save');
+
+  const action = name => readFileSync(new URL(`../.github/actions/${name}/action.yml`, import.meta.url), 'utf8').split(/\n(?=    - )/);
+  const step = (steps, name) => {
+    const i = steps.findIndex(text => text.includes(`name: ${name}\n`));
+    assert.ok(i >= 0, name);
+    return [i, steps[i]];
+  };
+  const setup = action('setup');
+  const [named, naming] = step(setup, 'Name the caches');
+  assert.match(naming, /flags\+=\(--vitest "\$VITEST"\)/);
+  const [restored, restore] = step(setup, 'Restore the Vitest caches');
+  for (const field of ['path: ${{ env.AO_CACHE_VITEST_PATH }}', 'key: ${{ env.AO_CACHE_VITEST_KEY }}', 'restore-keys: ${{ env.AO_CACHE_VITEST_RESTORE }}']) assert.ok(restore.includes(field), field);
+  const [aged, age] = step(setup, 'Age the restored Vitest module cache');
+  assert.match(age, /if: env\.AO_CACHE_VITEST_KEY != '' && github\.event_name == 'push'/);
+  assert.match(age, /node scripts\/ci-vitest-cache\.mjs backdate "\$RUNNER_TEMP\/vitest-cache-state\.json"/);
+  const [installed] = step(setup, 'Install frontend dependencies');
+  assert.ok(named < restored && restored < aged && aged < installed, 'named, restored, then aged before the install');
+
+  const save = action('cache-save');
+  const [cut, pruning] = step(save, 'Cut the Vitest module cache to what this job read');
+  const [saved, saving] = step(save, 'Save the Vitest caches');
+  assert.ok(cut < saved);
+  assert.match(pruning, /node scripts\/ci-vitest-cache\.mjs prune "\$RUNNER_TEMP\/vitest-cache-state\.json"/);
+  for (const text of [pruning, saving]) assert.match(text, /if: github\.event_name == 'push' && env\.AO_CACHE_VITEST_KEY != ''/);
+  for (const field of ['path: ${{ env.AO_CACHE_VITEST_PATH }}', 'key: ${{ env.AO_CACHE_VITEST_KEY }}']) assert.ok(saving.includes(field), field);
 });
 
 // The whole-tree gates run on every run of their job: a change selects the

@@ -1,7 +1,7 @@
 // The Actions caches this pipeline owns: the one list of its slots, their
 // keys and paths, and which entries of a slot are superseded.
 //
-//   node scripts/ci-cache.mjs name [--go-build SLOT] [--go-mod] [--pnpm] [--frontend-dist]
+//   node scripts/ci-cache.mjs name [--go-build SLOT] [--go-mod] [--pnpm] [--frontend-dist] [--vitest PROJECT]
 //       (.github/actions/setup) resolves each named cache's key and path
 //       once and writes them to $GITHUB_ENV, so the restore and the save
 //       pass the same strings: Actions hashes the path into a cache's
@@ -11,7 +11,7 @@
 // deletes entries. Every key starts with prefix, which nothing else in the
 // repository uses; no entry outside it is ever deleted but the legacy
 // shapes named below. A key is SLOT-VERSION: VERSION is its last dash-separated
-// part, the commit for a Go build cache and a git object id otherwise, so
+// part, the commit for a Go build or Vitest cache and a git object id otherwise, so
 // a key changes exactly when its content's source does.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -27,6 +27,22 @@ export const prefix = 'ao-ci-';
 export const goBuildSlots = [
   'checks', 'build-macos', 'lint', 'test-store', 'test-app-triage', 'test-rest', 'test-noremote', 'netns', 'harness', 'codeql',
 ];
+
+// vitestSlots are the Vitest cache slots, one per project the vitest job
+// runs (its matrix), named by make vitest-PROJECT.
+export const vitestSlots = ['unit', 'browser'];
+
+// vitestPaths are what a Vitest run reuses from the last one, relative to
+// the checkout: its module cache, the transforms of every module it
+// fetched (`fsModuleCache`, on by default), and the results file, whose
+// file durations it schedules the longest files first by
+// (`cacheDir/vitest/<project hash>/results.json`). Vitest validates both
+// itself: a module's entry is keyed by its content, the config files and
+// the resolved config, and the whole cache is cleared when the lockfile
+// changes; a result only orders files. So the slot is keyed by commit like
+// the Go build cache, and scripts/ci-vitest-cache.mjs cuts the module cache
+// to the entries a push's run read.
+export const vitestPaths = ['frontend/node_modules/.vitest-cache', 'frontend/node_modules/.vite/vitest/*/results.json'];
 
 // legacyShapes are the keys this pipeline saved before its caches moved
 // under prefix: Go build slots keyed by go.sum and commit, among them the
@@ -49,7 +65,7 @@ export const slotOf = key => key.slice(0, key.lastIndexOf('-'));
 // knownSlot is whether slot is one caches() can name, so an entry of a slot
 // dropped from the lists above is retired rather than kept forever.
 export const knownSlot = slot => new RegExp(
-  `^${prefix}(go-build-(${goBuildSlots.join('|')})|go-mod|pnpm-store|frontend-dist)-[A-Za-z]+$`).test(slot);
+  `^${prefix}(go-build-(${goBuildSlots.join('|')})|vitest-(${vitestSlots.join('|')})|go-mod|pnpm-store|frontend-dist)-[A-Za-z]+$`).test(slot);
 
 function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -75,17 +91,18 @@ export function bundleSource(tree) {
 }
 
 // caches names the caches a job asked for: each one's key, restore prefix
-// (absent for an exact-only cache) and path. objectId reads a git object
+// (absent for an exact-only cache) and path, one per line where a cache
+// has several. objectId reads a git object
 // id from the checkout, tree lists frontend/'s files, env is the job's
 // environment, and tool runs a toolchain command for a path.
-export function caches({ os, sha, goBuild, goMod, pnpm, frontendDist }, { objectId, tree, env, tool }) {
+export function caches({ os, sha, goBuild, goMod, pnpm, frontendDist, vitest }, { objectId, tree, env, tool }) {
   if (!/^[A-Za-z]+$/.test(os ?? '')) throw new Error(`runner OS is not a name: ${os}`);
   const named = {};
+  if ((goBuild ?? vitest) !== undefined && !/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error(`commit is not a commit id: ${sha}`);
   if (goBuild !== undefined) {
     if (!goBuildSlots.includes(goBuild)) {
       throw new Error(`Go build cache slot "${goBuild}" is not in goBuildSlots (scripts/ci-cache.mjs); add it there`);
     }
-    if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error(`commit is not a commit id: ${sha}`);
     const slot = `${prefix}go-build-${goBuild}-${os}`;
     named.GO_BUILD = { key: `${slot}-${sha}`, restore: `${slot}-`, path: tool('go', 'env', 'GOCACHE') };
   }
@@ -105,6 +122,13 @@ export function caches({ os, sha, goBuild, goMod, pnpm, frontendDist }, { object
     // one tree still differ: a build that is not a release stamps its
     // bundle's version with the build time (bundleId.ts).
     named.FRONTEND_DIST = { key: `${prefix}frontend-dist-${os}-${bundleSource(tree())}`, path: 'frontend/dist' };
+  }
+  if (vitest !== undefined) {
+    if (!vitestSlots.includes(vitest)) {
+      throw new Error(`Vitest cache slot "${vitest}" is not in vitestSlots (scripts/ci-cache.mjs); add it there`);
+    }
+    const slot = `${prefix}vitest-${vitest}-${os}`;
+    named.VITEST = { key: `${slot}-${sha}`, restore: `${slot}-`, path: vitestPaths.join('\n') };
   }
   return named;
 }
@@ -150,6 +174,13 @@ export function deleteCache(repository, cache) {
   }
 }
 
+// envLines writes a cache's names for $GITHUB_ENV; a path of several lines
+// takes the file's delimited form.
+export function envLines(cache, { key, restore, path }) {
+  const value = path.includes('\n') ? `<<AO_CACHE_PATH\n${path}\nAO_CACHE_PATH` : `=${path}`;
+  return `AO_CACHE_${cache}_KEY=${key}\nAO_CACHE_${cache}_RESTORE=${restore ?? ''}\nAO_CACHE_${cache}_PATH${value}\n`;
+}
+
 function name(flags) {
   const options = { os: process.env.RUNNER_OS, sha: process.env.GITHUB_SHA };
   for (let i = 0; i < flags.length; i++) {
@@ -158,6 +189,7 @@ function name(flags) {
       case '--go-mod': options.goMod = true; break;
       case '--pnpm': options.pnpm = true; break;
       case '--frontend-dist': options.frontendDist = true; break;
+      case '--vitest': options.vitest = flags[++i]; break;
       default: throw new Error(`unknown flag ${flags[i]}`);
     }
   }
@@ -171,8 +203,8 @@ function name(flags) {
   if (!env) throw new Error('needs GITHUB_ENV');
   for (const [cache, { key, restore, path }] of Object.entries(named)) {
     if (!path) throw new Error(`${cache} resolved no path`);
-    appendFileSync(env, `AO_CACHE_${cache}_KEY=${key}\nAO_CACHE_${cache}_RESTORE=${restore ?? ''}\nAO_CACHE_${cache}_PATH=${path}\n`);
-    console.log(`${cache}: ${key} at ${path}`);
+    appendFileSync(env, envLines(cache, { key, restore, path }));
+    console.log(`${cache}: ${key} at ${path.replaceAll('\n', ', ')}`);
   }
 }
 
@@ -180,7 +212,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     const [command, ...rest] = process.argv.slice(2);
     if (command === 'name') name(rest);
-    else throw new Error('usage: ci-cache.mjs name [--go-build SLOT] [--go-mod] [--pnpm] [--frontend-dist]');
+    else throw new Error('usage: ci-cache.mjs name [--go-build SLOT] [--go-mod] [--pnpm] [--frontend-dist] [--vitest PROJECT]');
   } catch (error) {
     console.error(`::error title=Actions caches::${error.message}`);
     process.exitCode = 1;

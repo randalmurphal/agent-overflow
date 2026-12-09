@@ -318,6 +318,7 @@ jobs:
           go: "true"
           node: "true"
           frontend-deps: "true"
+          vitest: ${{ matrix.project }}
           browsers: ${{ matrix.browsers }}
           netns: "true"
           cache-name: netns

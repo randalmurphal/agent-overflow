@@ -29,8 +29,11 @@ const pageVersionDefine = {
 // Svelte so `mount()` is available in tests (without this Vitest resolves
 // svelte's `default` export -> index-server.js -> lifecycle_function_unavailable).
 // Aliases `@wailsio/runtime` and the generated Wails bindings to deterministic
-// fakes in `src/test/mocks/`.
-const happyDomResolve = {
+// fakes in `src/test/mocks/`. Each project gets its own copy: the svelte
+// plugin appends to `conditions` in place, and a shared array would carry
+// another project's append in an order that varies by run, which changes
+// the key of every module in Vitest's module cache (`fsModuleCache`).
+const happyDomResolve = () => ({
   conditions: ['browser'],
   alias: [
     { find: '@wailsio/runtime', replacement: resolve(import.meta.dirname, 'src/test/mocks/wailsio-runtime.ts') },
@@ -44,7 +47,7 @@ const happyDomResolve = {
     // with "Unknown file extension '.css'". Stub it explicitly.
     { find: 'katex/dist/katex.min.css', replacement: resolve(import.meta.dirname, 'src/test/mocks/empty-css.ts') },
   ],
-};
+});
 
 // Tests import repository files outside frontend/ with `?raw` (Go sources,
 // shared test vectors, harness scenarios), which Vite refuses for a file
@@ -129,7 +132,7 @@ const unitTestOptions = {
 export const unitProject = defineProject({
   plugins: [svelte(svelteOptions), threadPaneTracker(import.meta.dirname), testResetsPlugin(import.meta.dirname), rawImportsPlugin(), importTrackerPlugin(import.meta.dirname)],
   server: repoServer,
-  resolve: happyDomResolve,
+  resolve: happyDomResolve(),
   define: pageVersionDefine,
   test: {
     ...unitTestOptions,
@@ -159,7 +162,7 @@ export function browserProject(name: string, include: string[], exclude: string[
     // post-processes the emitted CSS.
     plugins: [svelte(svelteOptions), tailwindcss(), testResetsPlugin(import.meta.dirname), rawImportsPlugin()],
     server: repoServer,
-    resolve: happyDomResolve,
+    resolve: happyDomResolve(),
     define: pageVersionDefine,
     // Scan the browser test files (and their component imports) up front
     // so Vite's dep optimizer pre-bundles everything they reach. Without
@@ -278,7 +281,7 @@ export default defineConfig({
       {
         plugins: [svelte(svelteOptions), threadPaneTracker(import.meta.dirname), testResetsPlugin(import.meta.dirname), rawImportsPlugin()],
         server: repoServer,
-        resolve: happyDomResolve,
+        resolve: happyDomResolve(),
         define: pageVersionDefine,
         test: {
           ...unitTestOptions,
@@ -300,7 +303,7 @@ export default defineConfig({
         // mid-corpus.
         plugins: [svelte(svelteOptions), threadPaneTracker(import.meta.dirname), testResetsPlugin(import.meta.dirname), rawImportsPlugin()],
         server: repoServer,
-        resolve: happyDomResolve,
+        resolve: happyDomResolve(),
         define: pageVersionDefine,
         test: {
           name: 'manual',
