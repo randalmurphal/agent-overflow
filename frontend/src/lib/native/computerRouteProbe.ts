@@ -2,7 +2,7 @@ import { isNativeShell } from './platform';
 import { networkPlugin } from './networkPlugin';
 import { pinnedFetch } from './networkHttp';
 import { ignoreRejection } from '../utils/ignoreFailure';
-import type { ComputerRoute } from '../transport/computerRoute';
+import { ComputerRouteCheckError, type ComputerRoute } from '../transport/computerRoute';
 
 let support: Promise<boolean> | undefined;
 
@@ -56,7 +56,7 @@ async function probe(route: ComputerRoute, backendId: string, signal: AbortSigna
   const reader = response.body?.getReader();
   if (!reader) throw new Error('Computer health response is empty.');
   try {
-    if (response.status !== 200) throw new Error(`Computer health answered HTTP ${response.status}.`);
+    if (response.status !== 200) throw new ComputerRouteCheckError('http-status', `Computer health answered HTTP ${response.status}.`, `HTTP ${response.status}`);
     const decoder = new TextDecoder();
     const chunks: string[] = [];
     let size = 0;
@@ -69,7 +69,9 @@ async function probe(route: ComputerRoute, backendId: string, signal: AbortSigna
       chunks.push(decoder.decode(value, { stream: true }));
     }
     chunks.push(decoder.decode());
-    const health = JSON.parse(chunks.join('')) as { backendId?: unknown };
-    if (health?.backendId !== backendId) throw new Error('This address belongs to a different computer.');
+    const health = JSON.parse(chunks.join('')) as { backendId?: unknown; version?: unknown };
+    // A computer that has not opened its store answers its version alone.
+    if (!health?.backendId && health?.version) throw new ComputerRouteCheckError('starting', 'This computer is starting.');
+    if (health?.backendId !== backendId) throw new ComputerRouteCheckError('different-computer', 'This address belongs to a different computer.');
   } finally { await ignoreRejection(reader.cancel(), 'best-effort'); }
 }

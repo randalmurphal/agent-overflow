@@ -41,7 +41,8 @@
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { backendById, attachedBackendCount } from '../../transport/backends';
   import { isNativeShell } from '../../native/platform';
-  import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
+  import { openComputerConnectionDetails, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
+  import { computerConnectionDetailsAvailable } from '../../stores/computerConnectionDetails';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
   let { backend }: { backend: BackendKey } = $props();
   import {
@@ -53,7 +54,7 @@
   import { hasHomeEndpoint } from '../../transport/homeEndpoint';
   import { errString } from '../../utils/errors';
   import { startupMetaText, startupStatusText } from '../../transport/startupProgress';
-  import { formatCalendarDate, formatTimeOfDay, relativeTime } from '../../utils/format';
+  import { formatTimeWithDate, relativeTime } from '../../utils/format';
   import {
     backendUnreachableSettled,
     getTransportStatus,
@@ -251,7 +252,7 @@
   let pairedOffline = $derived.by(() => {
     if (backend === HOME_BACKEND || snapshot.status !== 'reconnecting') return null;
     const at = snapshot.lastConnectedAt ?? null;
-    return at === null ? 'Offline.' : `Offline since ${offlineSince(at)}.`;
+    return at === null ? 'Offline.' : `Offline since ${formatTimeWithDate(at)}.`;
   });
 
   let message = $derived.by(() => {
@@ -281,12 +282,6 @@
     }
     return 'Disconnected from the agent backend.';
   });
-
-  // The clock time, with the date once it is not today's.
-  function offlineSince(at: number): string {
-    const time = formatTimeOfDay(at);
-    return new Date(at).toDateString() === new Date().toDateString() ? time : `${formatCalendarDate(at)}, ${time}`;
-  }
 
   function handleRetry(): void {
     if (backend === HOME_BACKEND) retryTransport();
@@ -319,6 +314,11 @@
   // new pairing link; a fixed-origin page has nothing to navigate to, so
   // it forgets home and boots into "scan a code" again.
   let pairAgainOffered = $derived(terminal && (isNativeShell() || hasHomeEndpoint()));
+  // An offline computer this page holds the pairing for: its addresses and
+  // their checks are one click away, in Settings on that computer's card.
+  let detailsOffered = $derived(
+    !terminal && !starting && snapshot.status !== 'connected' && computerConnectionDetailsAvailable(backend),
+  );
   let signingIn = $state(false);
   let signInError = $state('');
 
@@ -397,14 +397,14 @@
     aria-live="polite"
     data-testid="transport-status-banner"
     data-status={snapshot.status}
-    class="border-b {bannerClasses} px-4 py-1.5 flex items-center gap-2 text-xs"
+    class="border-b {bannerClasses} px-4 py-1.5 flex items-center gap-2 text-xs compact:flex-wrap"
   >
     <!-- Wraps as far as it needs to: on a phone there is no hover to
          reveal a title tooltip, so a clamped sentence is simply
          unreadable (the two-line clamp still cut the bundle notice on a
          real phone, 2026-09-04). A backend's hostname can be one
          unbreakable token, hence the wrap anywhere. -->
-    <p class="flex-1 min-w-0 [overflow-wrap:anywhere]">{computerName && (snapshot.status !== 'connected' || checking || syncing || showingBootFailure) ? `${computerName}: ` : ''}{signInError || message}</p>
+    <p class="flex-1 min-w-0 [overflow-wrap:anywhere] compact:basis-auto">{computerName && (snapshot.status !== 'connected' || checking || syncing || showingBootFailure) ? `${computerName}: ` : ''}{signInError || message}</p>
     {#if signInOffered}
       <button
         type="button"
@@ -414,6 +414,16 @@
         class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default disabled:opacity-60"
       >
         Sign in with a passkey
+      </button>
+    {/if}
+    {#if detailsOffered}
+      <button
+        type="button"
+        onclick={() => openComputerConnectionDetails(backend)}
+        data-testid="transport-status-connection-details"
+        class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+      >
+        Connection details
       </button>
     {/if}
     {#if pairAgainOffered}

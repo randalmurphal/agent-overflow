@@ -329,6 +329,7 @@ export {
   AddBackend,
   RemoveBackend,
   RepairBackendAddress,
+  CheckBackendRoutes,
   ProbeSSHHost,
   StartSSHConnection,
   GetSSHConnection,

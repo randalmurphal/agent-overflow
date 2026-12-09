@@ -69,3 +69,16 @@ it('caches explicit older-APK refusal rather than repeatedly invoking a missing 
   expect(await canVerifyComputerRoutes()).toBe(false);
   expect(mocks.capabilities).toHaveBeenCalledOnce();
 });
+
+it('names each health verdict about the route for its outcome', async () => {
+  const { verifyComputerRoute } = await import('./computerRouteProbe');
+  const { computerRouteCheckOutcome } = await import('../transport/computerRoute');
+  const signal = new AbortController().signal;
+  const outcome = async () => computerRouteCheckOutcome(await verifyComputerRoute({ endpoint: 'https://gpu' }, 'gpu', signal).then(() => undefined, (error: unknown) => error), { endpoint: 'https://gpu' });
+  mocks.fetch.mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+  expect(await outcome()).toEqual({ outcome: 'http-status', detail: 'HTTP 502' });
+  mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ version: '1.2.3', backendId: '' })));
+  expect(await outcome()).toEqual({ outcome: 'starting', detail: '' });
+  mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ backendId: 'another' })));
+  expect(await outcome()).toEqual({ outcome: 'different-computer', detail: '' });
+});

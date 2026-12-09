@@ -178,6 +178,19 @@ describe('<SystemsSection>', () => {
 
   });
 
+  // Each paired computer's card carries its connection details beside its
+  // other controls; this computer's own card has none (its addresses are
+  // its listeners, not a pairing).
+  it('mounts connection details in each paired computer card, not this computer\'s', async () => {
+    stageBackend({ id: HOME_BACKEND, name: 'Mac' });
+    stageBackend();
+    setBindingMock('ListBackends', async () => [LAPTOP]);
+    const view = render(SystemsSection);
+    const paired = within(await view.findByTestId('attached-system'));
+    expect(paired.getByTestId('computer-connection')).toHaveTextContent('Connection details');
+    expect(within(view.getByTestId('home-computer')).queryByTestId('computer-connection')).toBeNull();
+  });
+
   // A workflow's `computer:` names a computer by this ID, so each row offers
   // it to copy: this computer's and every paired one's.
   it('shows a copyable ID for this computer and each paired one', async () => {

@@ -5,6 +5,10 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as deviceclient$0 from "../deviceclient/models.js";
+
 /**
  * Attached is one attached machine as the desktop's own admin surface
  * sees it. Richer than the manifest row, which a page needs only to open
@@ -55,6 +59,13 @@ export class Attached {
     "deviceNameSyncError"?: string;
     "ownDeviceSyncError"?: string;
 
+    /**
+     * Routes is every address this device knows for the machine, the one
+     * in use marked, each with its last check by this process. Last-known
+     * like LastReachedMs: listing never checks; CheckRoutes does.
+     */
+    "routes": deviceclient$0.RouteStatus[];
+
     /** Creates a new Attached instance. */
     constructor($$source: Partial<Attached> = {}) {
         if (!("id" in $$source)) {
@@ -69,6 +80,9 @@ export class Attached {
         if (!("endpoint" in $$source)) {
             this["endpoint"] = "";
         }
+        if (!("routes" in $$source)) {
+            this["routes"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -77,7 +91,11 @@ export class Attached {
      * Creates a new Attached instance from a string or object.
      */
     static createFrom($$source: any = {}): Attached {
+        const $$createField8_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("routes" in $$parsedSource) {
+            $$parsedSource["routes"] = $$createField8_0($$parsedSource["routes"]);
+        }
         return new Attached($$parsedSource as Partial<Attached>);
     }
 }
@@ -152,3 +170,7 @@ export class DiscoveredComputer {
         return new DiscoveredComputer($$parsedSource as Partial<DiscoveredComputer>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = deviceclient$0.RouteStatus.createFrom;
+const $$createType1 = $Create.Array($$createType0);

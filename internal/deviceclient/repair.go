@@ -54,6 +54,7 @@ func (c *Client) RepairAddress(ctx context.Context, endpoint string) (computerro
 		return computerroute.Route{}, err
 	}
 	c.routes.update(routes)
+	c.routes.record(verified, nil)
 	c.routes.invalidate()
 	return verified, nil
 }

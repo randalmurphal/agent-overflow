@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/assetwatch"
 	"agent-overflow/internal/attachedbackends"
+	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/externalurl"
 	"agent-overflow/internal/forgeapi"
@@ -239,6 +240,10 @@ func (a sshAttacher) Abandon(ctx context.Context, attachment sshsetup.Attachment
 
 func (s *service) RepairBackendAddress(ctx context.Context, id, endpoint string) (string, error) {
 	return s.computers.RepairAddress(ctx, id, endpoint)
+}
+
+func (s *service) CheckBackendRoutes(ctx context.Context, id string) ([]deviceclient.RouteStatus, error) {
+	return s.computers.CheckRoutes(ctx, id)
 }
 
 // RemoveBackend takes the host's `abandon` parameter and ignores it: a

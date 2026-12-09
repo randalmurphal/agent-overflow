@@ -58,6 +58,16 @@ type routeTransport struct {
 	lastError    error
 	retryAt      time.Time
 	revision     uint64
+	// outcomes is each known route's last health check, in memory only
+	// and pruned with the route set, so a reopened client starts unchecked.
+	outcomes map[computerroute.Route]routeCheck
+}
+
+// routeCheck is one finished health check of one route.
+type routeCheck struct {
+	outcome RouteOutcome
+	detail  string
+	at      time.Time
 }
 
 func (c *Client) installRoutes() {
@@ -117,6 +127,11 @@ func (t *routeTransport) update(routes []computerroute.Route) {
 	for _, old := range previous {
 		if old != t.initial && old != t.current && !slices.Contains(next, old) {
 			closeIdleRoute(old)
+		}
+	}
+	for route := range t.outcomes {
+		if !t.knownLocked(route) {
+			delete(t.outcomes, route)
 		}
 	}
 	// Newly learned addresses can repair a previously exhausted route set.
@@ -272,7 +287,7 @@ func (t *routeTransport) probe(ctx context.Context) error {
 			// and empty backendId is this computer booting/migrating before its
 			// store opens; clear failed so Manifest can return startup progress
 			// without adopting an unverified alternative route.
-			if errors.Is(verifyComputerRoute(ctx, current, backendID), errPeerStarting) {
+			if errors.Is(t.verify(ctx, current, backendID), errPeerStarting) {
 				t.mu.Lock()
 				if t.current == current {
 					t.failed = false
@@ -283,7 +298,7 @@ func (t *routeTransport) probe(ctx context.Context) error {
 		}
 		return err
 	}
-	if err := verifyComputerRoute(ctx, current, backendID); err != nil {
+	if err := t.verify(ctx, current, backendID); err != nil {
 		if errors.Is(err, errPeerStarting) {
 			return nil
 		}
@@ -307,7 +322,9 @@ func (t *routeTransport) selectRoute(ctx context.Context, flight *routeSelection
 	t.owner.mu.Lock()
 	backendID, name := t.owner.session.BackendID, t.owner.session.DisplayName()
 	t.owner.mu.Unlock()
-	flight.route = firstVerifiedRoute(ctx, candidates, backendID, failed)
+	flight.route = firstVerifiedRoute(ctx, candidates, failed, func(ctx context.Context, route *dialRoute) error {
+		return t.verify(ctx, route, backendID)
+	})
 	if flight.route == nil {
 		if t.owner.lifetime != nil && t.owner.lifetime.Err() != nil {
 			flight.err = t.owner.lifetime.Err()
@@ -348,17 +365,17 @@ func (t *routeTransport) selectRoute(ctx context.Context, flight *routeSelection
 	t.mu.Unlock()
 }
 
-// firstVerifiedRoute probes every candidate at once and answers the first
-// verified alternative immediately. `avoid` is the route that just failed a
-// live request: verified, it becomes the fallback, answered once every other
-// candidate has settled or routeFallbackGrace passes — whichever is first —
-// so dead candidates hanging toward the deadline cannot starve the one
-// route that works. Nil when none verifies, or the context ends first.
-func firstVerifiedRoute(ctx context.Context, candidates []*dialRoute, backendID string, avoid *dialRoute) *dialRoute {
+// firstVerifiedRoute probes every candidate at once with verify and answers
+// the first verified alternative immediately. `avoid` is the route that just
+// failed a live request: verified, it becomes the fallback, answered once
+// every other candidate has settled or routeFallbackGrace passes — whichever
+// is first — so dead candidates hanging toward the deadline cannot starve
+// the one route that works. Nil when none verifies, or the context ends first.
+func firstVerifiedRoute(ctx context.Context, candidates []*dialRoute, avoid *dialRoute, verify func(context.Context, *dialRoute) error) *dialRoute {
 	results := make(chan *dialRoute, len(candidates))
 	for _, candidate := range candidates {
 		go func() {
-			if verifyComputerRoute(ctx, candidate, backendID) != nil {
+			if verify(ctx, candidate) != nil {
 				results <- nil
 			} else {
 				results <- candidate
@@ -400,7 +417,7 @@ func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("computer health answered HTTP %d", status)
+		return routeHTTPStatus(status)
 	}
 	return healthIdentity(body, backendID)
 }
@@ -431,7 +448,17 @@ func healthProbe(ctx context.Context, step string, client *http.Client, endpoint
 	return response.StatusCode, response.Header, body, nil
 }
 
-var errPeerStarting = errors.New("computer is starting")
+var (
+	errPeerStarting      = errors.New("computer is starting")
+	errDifferentComputer = errors.New("route belongs to a different computer")
+)
+
+// routeHTTPStatus is a health answer other than 200.
+type routeHTTPStatus int
+
+func (s routeHTTPStatus) Error() string {
+	return fmt.Sprintf("computer health answered HTTP %d", int(s))
+}
 
 // healthIdentity checks that a health body names the paired computer.
 func healthIdentity(body []byte, backendID string) error {
@@ -446,7 +473,7 @@ func healthIdentity(body []byte, backendID string) error {
 		return errPeerStarting
 	}
 	if health.BackendID != backendID {
-		return errors.New("route belongs to a different computer")
+		return errDifferentComputer
 	}
 	return nil
 }

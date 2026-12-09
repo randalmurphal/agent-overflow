@@ -4,7 +4,8 @@ import { isNativeShell } from '../native/platform';
 import { networkFetch } from './networkFetch';
 import { pinnedFetch } from '../native/networkHttp';
 import { devicePlatform } from '../utils/deviceLabel';
-import { computerSocketRoute, failComputerRoute, fetchComputerRoute, forgetComputerRoutes, learnComputerRoutes, repairComputerAddress, type ComputerRouteContext } from './computerRoutes';
+import { checkComputerRoutes, computerRoutesSnapshot, computerSocketRoute, failComputerRoute, fetchComputerRoute, forgetComputerRoutes, learnComputerRoutes, repairComputerAddress, type ComputerRouteContext } from './computerRoutes';
+import type { ComputerRouteStatus } from './computerRoute';
 // The paired-device session client: the browser half of pairing
 // (docs/specs/remote-access.md §4).
 //
@@ -602,6 +603,20 @@ export function repairPairedComputerAddress(backend: BackendKey, endpoint: strin
   const context = pairedRouteContext(backend);
   if (!context) return Promise.reject(new Error('This computer needs a new pairing link before its address can be changed.'));
   return repairComputerAddress(context, endpoint);
+}
+
+/** The paired computer's known routes and their last checks in this page. */
+export function pairedComputerRoutes(backend: BackendKey): ComputerRouteStatus[] {
+  const context = pairedRouteContext(backend);
+  if (!context) throw new Error('This computer needs a new pairing link before its addresses can be shown.');
+  return computerRoutesSnapshot(context);
+}
+
+/** Check now for a paired computer: every route, no credential. */
+export function checkPairedComputerRoutes(backend: BackendKey): Promise<ComputerRouteStatus[]> {
+  const context = pairedRouteContext(backend);
+  if (!context) return Promise.reject(new Error('This computer needs a new pairing link before its addresses can be checked.'));
+  return checkComputerRoutes(context);
 }
 
 /**

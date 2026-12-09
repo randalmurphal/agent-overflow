@@ -33,7 +33,9 @@ func SelectPairingRoute(ctx context.Context, backendID, name string, candidates 
 			closeIdleRoute(route)
 		}
 	}()
-	if route := firstVerifiedRoute(ctx, routes, backendID, nil); route != nil {
+	if route := firstVerifiedRoute(ctx, routes, nil, func(ctx context.Context, route *dialRoute) error {
+		return verifyComputerRoute(ctx, route, backendID)
+	}); route != nil {
 		return route.Route, nil
 	}
 	if err := ctx.Err(); err != nil {

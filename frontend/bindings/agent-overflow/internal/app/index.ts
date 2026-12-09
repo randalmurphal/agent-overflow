@@ -15,6 +15,7 @@ export {
     AttachedBackend,
     AttachmentThumbnail,
     BackendAttachment,
+    BackendRoute,
     BackgroundKillAgent,
     BackgroundTaskStop,
     BranchCommit,

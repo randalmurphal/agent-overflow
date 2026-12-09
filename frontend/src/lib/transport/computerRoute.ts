@@ -1,3 +1,4 @@
+import { errString } from '../utils/errors';
 /** Credential-free alternatives to one paired computer. Mirror
  * internal/computerroute; a valid origin still needs identity verification. */
 export interface ComputerRoute { endpoint: string; certFingerprint?: string }
@@ -66,4 +67,75 @@ export function repairComputerRouteCandidates(primary: ComputerRoute, known: rea
   }
   if (!candidates.length) throw new Error('This address cannot be verified with the saved computer trust. Use a new pairing link from that computer.');
   return candidates;
+}
+
+/** The network an endpoint is reached through, for display only: every kind
+ * is verified the same way. Mirrors internal/computerroute KindOf. */
+export type ComputerRouteKind = 'tailnet' | 'lan' | 'address';
+
+function ipv4(host: string): number[] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return null;
+  return parts.map(Number);
+}
+
+export function computerRouteKind(endpoint: string): ComputerRouteKind {
+  let host: string;
+  try { host = new URL(endpoint).hostname.toLowerCase().replace(/\.$/, ''); } catch { return 'address'; }
+  if (host.startsWith('[')) {
+    const ip = host.slice(1, -1);
+    if (ip.startsWith('fd7a:115c:a1e0:')) return 'tailnet';
+    if (/^f[cd][0-9a-f]{2}:/.test(ip) || /^fe[89ab][0-9a-f]:/.test(ip) || ip === '::1') return 'lan';
+    return 'address';
+  }
+  const v4 = ipv4(host);
+  if (v4) {
+    const [a, b] = v4;
+    if (a === 100 && b >= 64 && b <= 127) return 'tailnet';
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 127) return 'lan';
+    return 'address';
+  }
+  if (host.endsWith('.ts.net')) return 'tailnet';
+  if (host.endsWith('.local')) return 'lan';
+  return 'address';
+}
+
+/** The last credential-free health check of one route, in memory only.
+ * Mirrors internal/deviceclient RouteOutcome; absent is not checked yet. */
+export type ComputerRouteOutcome = 'ok' | 'timeout' | 'pin-mismatch' | 'different-computer' | 'http-status' | 'starting' | 'unreachable';
+
+/** One known route of a paired computer as Settings shows it: the wire shape
+ * of internal/deviceclient RouteStatus, which `ListBackends` and
+ * `CheckBackendRoutes` answer on the desktop. */
+export interface ComputerRouteStatus {
+  endpoint: string;
+  kind: ComputerRouteKind | string;
+  original?: boolean;
+  inUse?: boolean;
+  outcome?: ComputerRouteOutcome | string;
+  detail?: string;
+  checkedAtMs?: number;
+}
+
+/** A health check that reached a verdict about the route itself. */
+export class ComputerRouteCheckError extends Error {
+  constructor(readonly outcome: ComputerRouteOutcome, message: string, readonly detail = '') {
+    super(message);
+    this.name = 'ComputerRouteCheckError';
+  }
+}
+
+const MAX_ROUTE_DETAIL = 160;
+
+/** Names a failed check of `route`. The native bridge reports TLS and socket
+ * failures as fixed sentences (Android NetworkPlugin.failureMessage). A
+ * certificate refusal is a changed pin only on a pinned route; on a WebPKI
+ * route it is an ordinary TLS failure, as deviceclient classifies it. Any
+ * other failure keeps the network's own reason, bounded. */
+export function computerRouteCheckOutcome(error: unknown, route: ComputerRoute): { outcome: ComputerRouteOutcome; detail: string } {
+  if (error instanceof ComputerRouteCheckError) return { outcome: error.outcome, detail: error.detail };
+  const message = errString(error);
+  if (route.certFingerprint && /certificate/i.test(message)) return { outcome: 'pin-mismatch', detail: '' };
+  if (/did not respond in time/i.test(message)) return { outcome: 'timeout', detail: '' };
+  return { outcome: 'unreachable', detail: message.length > MAX_ROUTE_DETAIL ? `${message.slice(0, MAX_ROUTE_DETAIL)}…` : message };
 }

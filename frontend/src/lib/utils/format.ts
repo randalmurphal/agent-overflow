@@ -107,6 +107,12 @@ export function formatCalendarDate(timestampMs: number): string {
   return CALENDAR_DATE_FORMAT.format(timestampMs);
 }
 
+/** The clock time, with the date once it is not today's. */
+export function formatTimeWithDate(timestampMs: number): string {
+  const time = formatTimeOfDay(timestampMs);
+  return new Date(timestampMs).toDateString() === new Date().toDateString() ? time : `${formatCalendarDate(timestampMs)}, ${time}`;
+}
+
 /**
  * Format a token count for display (e.g., 1500 -> "1.5k", 2000000 -> "2.0M",
  * 11776335004 -> "11.8B").

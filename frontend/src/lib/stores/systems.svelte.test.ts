@@ -96,15 +96,17 @@ describe('systems store', () => {
     expect(backendById(LAPTOP.backendId)?.id).toBe('laptop');
   });
 
+  const ROUTE = { endpoint: 'https://192.168.1.4:7777', kind: 'lan', original: true, inUse: true, outcome: 'ok', checkedAtMs: 5 };
+
   // The descriptor has no field for reachability or sync errors; the side
   // map is where the section reads them, and a removal drops its entry.
   it('keeps the status fields the descriptor has no room for', async () => {
     setBindingMock('ListBackends', async () => [
-      { ...LAPTOP, lastReachedMs: 123, deviceNameSyncError: 'x', ownDeviceSyncError: 'y' },
+      { ...LAPTOP, lastReachedMs: 123, deviceNameSyncError: 'x', ownDeviceSyncError: 'y', routes: [ROUTE] },
     ]);
     await loadSystems();
     expect(systemStatus('laptop')).toEqual({
-      lastReachedMs: 123, deviceNameSyncError: 'x', ownDeviceSyncError: 'y',
+      lastReachedMs: 123, deviceNameSyncError: 'x', ownDeviceSyncError: 'y', routes: [ROUTE],
     });
     setBindingMock('RemoveBackend', async () => {});
     await removeSystem('laptop');
