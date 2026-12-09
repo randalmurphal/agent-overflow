@@ -11,7 +11,7 @@ import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { getSettings } from '../../stores/settings.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
-import { applyCompactingState, resetForTest as resetCompactingState } from '../../stores/compactingState.svelte';
+import { applyCompactingState } from '../../stores/compactingState.svelte';
 import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
 import { BUILTIN_SPRITES } from '../../workingIndicator/catalog';
 import { __resetCustomWorkingSpritesForTest } from '../../stores/workingSprites.svelte';
@@ -1106,7 +1106,6 @@ describe('<ActivityRail>', () => {
       const { findByTestId } = render(ActivityRailHost, { props: { pane } });
       await tick();
       expect((await findByTestId('activity-rail-working')).textContent).toContain('Compacting');
-      resetCompactingState();
     });
 
     it('replaces the LED cluster with a sprite when animations are on', async () => {
@@ -1154,7 +1153,6 @@ describe('<ActivityRail>', () => {
       await tick();
       const slot = await findByTestId('activity-rail-sprite');
       expect(slot.querySelector('.working-sprite')?.getAttribute('data-sprite-id')).toBe('crt-bot-compact');
-      resetCompactingState();
       __resetCustomWorkingSpritesForTest();
     });
   });

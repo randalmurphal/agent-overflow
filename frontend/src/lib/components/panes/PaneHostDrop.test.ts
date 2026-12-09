@@ -19,7 +19,6 @@ vi.mock('../review/ReviewPane.svelte', async () => ({
 
 import PaneHost from './PaneHost.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { resetLayoutMetricsForTest } from '../../stores/layoutMetrics.svelte';
 import { focusPane, getAllPanes, getFocusedPaneId, registerPaneForTest, resetPanesForTest } from '../../stores/panes.svelte';
 import {
   getPaneLayoutItems,
@@ -51,7 +50,6 @@ class QuietResizeObserver {
 }
 
 function resetAll(): void {
-  resetLayoutMetricsForTest();
   resetPanesForTest();
   resetPaneLayoutForTest();
   resetSettingsForTest();

@@ -9,6 +9,7 @@ import { browserPaneRectKey, createBrowserPaneRectSender, type BrowserPaneRectRe
 import { paneGeometryBridgeAvailable, postPaneGeometry } from '../native/paneGeometryBridge';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 
 // Where the thread's mounted browser pane sits, reported by mount: numbered
 // per mount, sent to the backend in order (browserPaneRectSender.ts) and
@@ -33,7 +34,12 @@ const rectSender = createBrowserPaneRectSender({
 
 // Per mount: the newest distinct report, its sequence, and the sequence last
 // posted to the launcher (native/paneGeometryBridge.ts).
-const paneReports = new Map<string, { key: string; seq: number; postedSeq: number }>();
+const store = createStore();
+const paneReports = store.collection(new Map<string, { key: string; seq: number; postedSeq: number }>());
+// The sender keeps its own per-mount queue; a reset ends each mount's.
+store.onReset(() => {
+  for (const mount of paneReports.keys()) forgetPaneMount(mount);
+});
 
 /**
  * Reports where the mounted pane's host rect sits, already coalesced to one
@@ -74,9 +80,4 @@ function forgetPaneMount(mount: string): void {
   paneReports.delete(mount);
 }
 
-observeBrowserCompanion({
-  mountEnded: forgetPaneMount,
-  resetForTest: () => {
-    for (const mount of paneReports.keys()) forgetPaneMount(mount);
-  },
-});
+observeBrowserCompanion({ mountEnded: forgetPaneMount });

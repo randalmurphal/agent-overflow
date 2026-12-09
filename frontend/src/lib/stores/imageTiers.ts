@@ -189,8 +189,3 @@ export function __reportImageBoxForTest(cssWidth: number, element?: Element): vo
     for (const callback of box.callbacks) callback(cssWidth);
   }
 }
-
-/** Drop every observation, the shared observer and the memo, mid-test. */
-export function __resetImageTiersForTest(): void {
-  store.reset();
-}

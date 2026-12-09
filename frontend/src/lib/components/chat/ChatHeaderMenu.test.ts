@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ChatHeaderMenu from './ChatHeaderMenu.svelte';
-import { ensureEditorsLoaded, getResolvedEditor, resetEditorsForTest, setEditorPreference } from '../../stores/editors.svelte';
+import { ensureEditorsLoaded, getResolvedEditor, setEditorPreference } from '../../stores/editors.svelte';
 import { resetKeybindingsStore, setKeybindingsForTest } from '../../stores/keybindings.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { isMessageSearchOpen } from '../../stores/messageSearch.svelte';
@@ -122,7 +122,6 @@ describe('<ChatHeaderMenu> on desktop', () => {
     resetBindingMocks();
     resetPanesForTest();
     resetProjectsForTest();
-    resetEditorsForTest();
     resetThreadTitleGenerationForTest();
     resetPaneFindForTest();
     setBindingMock('ListAvailableEditors', async () => []);

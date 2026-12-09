@@ -11,7 +11,7 @@ import { commitList } from '../../../test/helpers/commitList';
 import { applyPRReviewCILog, applyPRReviewCIUpdated, applyPRReviewUpdated } from '../../stores/eventsPRReview';
 import { formatTimeOfDay } from '../../utils/format';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
-import { adoptDiffSpanOwner, evictDiffSpansForThread, resetDiffSpanCacheForTest } from '../../stores/diffSpanCache.svelte';
+import { adoptDiffSpanOwner, evictDiffSpansForThread } from '../../stores/diffSpanCache.svelte';
 import { resetSyntaxClassNamesForTest } from '../../stores/syntaxSpans';
 import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
@@ -1385,7 +1385,6 @@ function expectColorsKept(container: HTMLElement, colored: ReadonlySet<string>):
 /** Installs the fake on every highlight RPC. The returned `hold` parks
  * every request made after it until its release is called. */
 function installFakeHighlighter(): () => () => void {
-  resetDiffSpanCacheForTest();
   resetSyntaxClassNamesForTest();
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
   setBindingMock('HighlightClassNames', async () => FAKE_CLASS_NAMES);

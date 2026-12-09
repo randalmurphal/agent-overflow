@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import {
-  CATALOG_WRITE_SPACING_MS, computerCatalogWriter, persistCatalogTree, resetCatalogWritesForTest,
-} from './computerCatalogWriter';
+import { CATALOG_WRITE_SPACING_MS, computerCatalogWriter, persistCatalogTree } from './computerCatalogWriter';
 import * as replicaSession from '../replica/session';
+import type { CatalogWriteOutcome } from '../replica/session';
 import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';
 import { invalidateCatalogStamp, observeCatalogStamp } from '../replica/catalogStamp';
@@ -353,21 +352,32 @@ it('hands every write of a values writer the same row cache', async () => {
   expect(replica.tree.mock.calls[0]![1].projects.cache).toBeUndefined();
 });
 
-it('cancels queued writes and spacings on reset and accepts new changes', async () => {
+// An ordered pair: the first test ends with a write running and a request
+// waiting behind it, the second checks what the reset after it leaves.
+let heldWrite: ((outcome: CatalogWriteOutcome) => void) | null = null;
+it('ends with a write running and a request waiting behind it', async () => {
+  attach('gpu');
+  const { groups } = stores();
+  answerTree('gpu');
+  replica.tree.mockImplementation(() => new Promise((resolve) => { heldWrite = resolve; }));
+  groups.changed('gpu');
+  await vi.waitFor(() => expect(replica.tree).toHaveBeenCalledTimes(1));
+  groups.changed('gpu');
+});
+
+it('drops the running write and its requests at the reset after a test, and writes the next change', async () => {
   vi.useFakeTimers();
   attach('gpu');
   const { groups } = stores();
   answerTree('gpu');
   groups.changed('gpu');
-  resetCatalogWritesForTest();
   await vi.advanceTimersByTimeAsync(0);
-  expect(replica.tree).not.toHaveBeenCalled();
-  groups.changed('gpu');
-  await vi.advanceTimersByTimeAsync(0);
-  resetCatalogWritesForTest();
-  groups.changed('gpu');
-  await vi.advanceTimersByTimeAsync(0);
-  expect(replica.tree).toHaveBeenCalledTimes(2);
+  expect(replica.tree).toHaveBeenCalledTimes(1);
+  // The write the last test left lands now, into nothing.
+  heldWrite?.('written');
+  heldWrite = null;
+  await vi.advanceTimersByTimeAsync(CATALOG_WRITE_SPACING_MS);
+  expect(replica.tree).toHaveBeenCalledTimes(1);
 });
 
 it('commits a mutation, writes its computer, and skips a commit that changes nothing', async () => {

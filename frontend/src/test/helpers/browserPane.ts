@@ -9,12 +9,11 @@ import {
   browserPaneAttachment,
   browserPaneMountId,
   browserThreadState,
-  resetBrowserCompanionForTest,
   type BrowserPaneAttachment,
   type BrowserPaneMount,
 } from '../../lib/stores/browserCompanion.svelte';
 import { pageIdOf, type PageId } from '../../lib/stores/browserActionWire';
-import { installCompanionPanes, resetCompanionPanesForTest } from '../../lib/stores/companionPanes.svelte';
+import { installCompanionPanes } from '../../lib/stores/companionPanes.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { createPane, resetPanesForTest } from '../../lib/stores/panes.svelte';
 import { makeThread } from './chat';
@@ -37,11 +36,9 @@ export async function attachBrowserPaneForTest(threadId: string, mount: string):
 
 /**
  * A thread pane `main` showing the thread, beside it the thread's browser
- * pane on one tab, attached as `mount`; the stores involved are reset first.
+ * pane on one tab, not attached yet; the stores involved are reset first.
  */
-export async function openBrowserPaneForTest(threadId: string, mount: string): Promise<void> {
-  resetBrowserCompanionForTest();
-  resetCompanionPanesForTest();
+export function showBrowserPaneForTest(threadId: string): void {
   resetPaneLayoutForTest();
   resetPanesForTest();
   installCompanionPanes();
@@ -54,6 +51,11 @@ export async function openBrowserPaneForTest(threadId: string, mount: string): P
     visible: true,
     pages: [{ id: 'page-1', url: 'https://example.com', title: 'Example', canGoBack: false, canGoForward: false }],
   });
+}
+
+/** showBrowserPaneForTest, with the browser pane attached as `mount`. */
+export async function openBrowserPaneForTest(threadId: string, mount: string): Promise<void> {
+  showBrowserPaneForTest(threadId);
   await attachBrowserPaneForTest(threadId, mount);
 }
 

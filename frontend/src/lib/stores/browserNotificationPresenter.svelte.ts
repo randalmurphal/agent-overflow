@@ -45,6 +45,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { currentScreenPresence } from './screenPresence';
 import { getSettings } from './settings.svelte';
 import { wailsEventOn } from './wailsEvents';
+import { createStore } from '../utils/store.svelte';
 
 /** The `notify.Send` shape, as the wire spells it. */
 interface NotificationSend {
@@ -62,8 +63,11 @@ interface NotificationSend {
 // notification with this tag" call — only the handle does — and a tag that
 // was never raised is simply absent, which is the no-op every other presenter
 // answers for the same case.
-const presented = new Map<string, Notification>();
-let cancel: (() => void) | null = null;
+const store = createStore();
+const presented = store.collection(new Map<string, Notification>());
+const cancel = store.value<(() => void) | null>(() => null);
+// A reset closes what this page raised, as a stop does.
+store.onReset(() => stopBrowserNotificationPresenter());
 
 // Stable diagnostic message; the variable part rides the detail argument.
 // A diagnostic rather than console.warn because a console line is invisible
@@ -108,8 +112,8 @@ export function browserNotificationPermission(): NotificationPermission | 'unava
  * nothing and answers a teardown that does nothing.
  */
 export function startBrowserNotificationPresenter(): () => void {
-  if (!pagePresentsNotificationsLocally() || cancel !== null) return stopBrowserNotificationPresenter;
-  cancel = wailsEventOn('notification:send', present);
+  if (!pagePresentsNotificationsLocally() || cancel.current !== null) return stopBrowserNotificationPresenter;
+  cancel.current = wailsEventOn('notification:send', present);
   return stopBrowserNotificationPresenter;
 }
 
@@ -122,8 +126,8 @@ export function startBrowserNotificationPresenter(): () => void {
  * has no live subscriber to withdraw it.
  */
 export function stopBrowserNotificationPresenter(): void {
-  cancel?.();
-  cancel = null;
+  cancel.current?.();
+  cancel.current = null;
   for (const notification of presented.values()) close(notification);
   presented.clear();
 }
@@ -278,9 +282,4 @@ function activate(send: NotificationSend, notification: Notification, tag: strin
   // presenter may act on, which is the same warning the host path makes.
   if (target !== null) applyNotificationActivated(target);
   else console.warn('notification:activated: invalid target', send.target);
-}
-
-/** Test-only: drop the subscription and every recorded handle. */
-export function __resetBrowserNotificationPresenterForTest(): void {
-  stopBrowserNotificationPresenter();
 }

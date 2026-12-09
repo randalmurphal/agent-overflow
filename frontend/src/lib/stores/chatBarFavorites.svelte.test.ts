@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import {
-  __resetChatBarFavoritesForTest, ensureChatBarFavorites, peekChatBarFavorites,
+  ensureChatBarFavorites, peekChatBarFavorites,
   peekChatBarFavoritesError, setChatBarFavorite,
 } from './chatBarFavorites.svelte';
 import type { ChatBarFavorite } from './bindings';
@@ -17,6 +17,11 @@ function favorite(value: string): ChatBarFavorite {
   return { kind: 'model', provider: 'claude', value, label: value, createdAt: 0 };
 }
 async function flush(): Promise<void> { for (let i = 0; i < 8; i++) await tick(); }
+// What a restarted frontend holds: the stars it reads from storage at load,
+// as the module re-reads them on another window's change.
+function rereadStorage(): void {
+  window.dispatchEvent(new StorageEvent('storage', { key: 'agent-overflow:frontend:chat-bar-favorites', storageArea: localStorage }));
+}
 
 describe('frontend favorites', () => {
   it('migrates once and retains the seed across a frontend restart', async () => {
@@ -26,7 +31,7 @@ describe('frontend favorites', () => {
     await flush();
     expect(list).toHaveBeenCalledTimes(1);
     expect(peekChatBarFavorites()).toEqual([favorite('opus')]);
-    __resetChatBarFavoritesForTest();
+    rereadStorage();
     ensureChatBarFavorites();
     await flush();
     expect(list).toHaveBeenCalledTimes(1);
@@ -40,7 +45,7 @@ describe('frontend favorites', () => {
     await setChatBarFavorite(favorite('haiku'), true);
     expect(peekChatBarFavorites().map((row) => row.value)).toEqual(['haiku', 'opus']);
     await setChatBarFavorite(favorite('opus'), false);
-    __resetChatBarFavoritesForTest();
+    rereadStorage();
     expect(peekChatBarFavorites()).toEqual([favorite('haiku')]);
     expect(write).not.toHaveBeenCalled();
   });

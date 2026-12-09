@@ -22,8 +22,7 @@ import { afterAll, beforeAll, beforeEach } from 'vitest';
 import '../fonts';
 import '../app.css';
 import './helpers/firstDivergence';
-import { resetFrontendPreferencesForTest } from '../lib/stores/frontendPreferences.svelte';
-import { resetClientDeviceNameForTest } from '../lib/stores/clientDeviceName.svelte';
+import { __setFrontendPreferencesForTest } from '../lib/stores/frontendPreferences.svelte';
 import { writeFrontendValue } from '../lib/stores/frontendStorage';
 import { installWaitForBackoff } from './waitForBackoff';
 import { configure } from '@testing-library/svelte';
@@ -61,7 +60,6 @@ beforeEach(() => {
   // Real browser storage survives between files; backend settings only seed
   // missing preferences and cannot undo a prior fixture's local UI choices.
   writeFrontendValue('preferences', {});
-  resetFrontendPreferencesForTest({});
+  __setFrontendPreferencesForTest({});
   writeFrontendValue('device-name', null);
-  resetClientDeviceNameForTest();
 });

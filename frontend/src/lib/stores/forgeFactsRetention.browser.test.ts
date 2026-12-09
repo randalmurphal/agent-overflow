@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { cdp } from 'vitest/browser';
-import { __forgeFactsHeldForTest, __resetForgeFactsForTest, __setResolveForgeFactsForTest, forgeFactReader, observePRFacts } from './forgeFacts.svelte';
+import { __forgeFactsHeldForTest, __setResolveForgeFactsForTest, dropForgeFacts, forgeFactReader, observePRFacts } from './forgeFacts.svelte';
 import { prKey, type PRRef } from '../utils/prReference';
 import { labelIndex, type ForgeFact } from '../utils/forgeFacts';
 import type { PRDetail, ReviewThread } from '../types/models';
@@ -38,19 +38,14 @@ async function liveHeap(): Promise<number> {
 }
 
 beforeEach(() => {
-  __resetForgeFactsForTest();
   __setResolveForgeFactsForTest(async (_backend, _workspace, _pr, _revision, keys) => ({ facts: keys.map((key) => ({ key, status: 'unavailable' as const })) }));
-});
-
-afterEach(() => {
-  __resetForgeFactsForTest();
 });
 
 describe('forge facts retention', () => {
   it('holds one copy of a PR\'s bodies across frames, the newest frame\'s', async () => {
     // Warm the code paths so the measured frames allocate only their text.
     observePRFacts(KEY, REF, frame());
-    __resetForgeFactsForTest();
+    dropForgeFacts(KEY);
     const before = await liveHeap();
     let held: Snapshot | null = null;
     for (let index = 0; index < 4; index++) {
@@ -75,7 +70,7 @@ describe('forge facts retention', () => {
         threads: Array.from({ length: 1000 }, (_, index) => ({ id: `t${index}`, comments: [{ id: `c${index}`, body: `${index} ${text}` }] })),
       })) as Snapshot;
     observePRFacts(KEY, REF, many());
-    __resetForgeFactsForTest();
+    dropForgeFacts(KEY);
     const before = await liveHeap();
     const held = many();
     observePRFacts(KEY, REF, held);
@@ -102,8 +97,7 @@ describe('forge facts retention', () => {
     };
     // Warm the code paths.
     await open(1);
-    __resetForgeFactsForTest();
-    __setResolveForgeFactsForTest(async (_backend, _workspace, _pr, _revision, keys) => ({ facts: keys.map((key) => (key === LABELS ? wire() : { key, status: 'unavailable' as const })) }));
+    dropForgeFacts(prKey(gitlab(1)));
     const before = await liveHeap();
     await open(1);
     const one = (await liveHeap()) - before;

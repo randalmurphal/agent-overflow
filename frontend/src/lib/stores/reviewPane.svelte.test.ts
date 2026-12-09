@@ -54,7 +54,6 @@ import { RANGE_LINE_NOT_IN_PR } from './reviewRangeComments';
 import { commentWriteKey } from './reviewCommentWrites.svelte';
 import {
   getSpansForReviewLine,
-  resetDiffSpanCacheForTest,
   type PaintedSpans,
 } from './diffSpanCache.svelte';
 import { getBindingMock, setBindingMock, setReviewDiffMock } from '../../test/mocks/bindings-app';
@@ -4170,7 +4169,6 @@ describe('reviewPane store — edits scope', () => {
   }
 
   it("seeds each joined payload's persisted spans in patch order", async () => {
-    resetDiffSpanCacheForTest();
     installEditMocks();
     const turn = [patchFor('src/a.ts', 2), patchFor('src/b.ts', 2)].join('\n');
     const sections = parseReviewFiles(turn);
@@ -4193,7 +4191,6 @@ describe('reviewPane store — edits scope', () => {
   });
 
   it('stops seeding spans when a newer load replaces the diff', async () => {
-    resetDiffSpanCacheForTest();
     installEditMocks();
     const turn = [patchFor('src/a.ts', 2), patchFor('src/b.ts', 2)].join('\n');
     setReviewDiffMock('OpenTurnEditsDiff', async () => turn, { payloadIds: ['pl-2a', 'pl-2b'] });

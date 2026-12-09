@@ -9,6 +9,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { randomId } from '../utils/randomId';
 import { readStorageValue } from '../utils/webStorage';
 import { saveReported } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
 
 export type { AsyncQuestion } from './bindings';
 export const questionKey = (q: Pick<AsyncQuestion, 'itemId' | 'index'>): string => JSON.stringify([q.itemId, q.index]);
@@ -49,7 +50,8 @@ interface Submission { sendId: string; answers: { itemId: string; index: number;
 interface SavedDraft { answers: Record<string, string>; active: string; pending: Submission | null }
 
 export type AsyncQuestionDraft = ReturnType<typeof createDraft>;
-const drafts = new Map<string, { draft: AsyncQuestionDraft; refs: number }>();
+const store = createStore();
+const drafts = store.collection(new Map<string, { draft: AsyncQuestionDraft; refs: number }>());
 
 // Mounted consumers and in-flight submissions share one draft; late replies from
 // a previous mount cannot overwrite edits made after returning to the thread.

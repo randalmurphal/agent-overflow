@@ -10,9 +10,11 @@ import { backendDisplayName } from './attachedBackends.svelte';
 import { ListOwnDevices, SyncOwnDevices, IntroduceOwnDevice, MintOwnDeviceIntroduction, AcceptOwnDeviceIntroduction } from './bindings';
 import { wailsEventOn } from './wailsEvents';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
-let waiting = $state.raw<readonly string[]>([]);
-export function ownDeviceConnectionsWaiting(): readonly string[] { return waiting; }
+const store = createStore();
+const waiting = store.raw<readonly string[]>(() => []);
+export function ownDeviceConnectionsWaiting(): readonly string[] { return waiting.current; }
 
 /**
  * Coordinate personal-device membership for the native frontend. Desktop and
@@ -160,7 +162,7 @@ export function installOwnDeviceSync(): () => void {
     } finally {
       running = false;
       if (!stopped) {
-        waiting = [...failed];
+        waiting.current = [...failed];
         if (failed.size) {
           // Sleeping computers should join when they return, without requiring
           // a settings screen or reconnection to an otherwise healthy sponsor.
@@ -193,7 +195,7 @@ export function installOwnDeviceSync(): () => void {
     stopped = true;
     for (const watch of watches.values()) watch.stop();
     watches.clear();
-    waiting = [];
+    waiting.current = [];
   });
   life.add(onBackendsChanged(watchBackends));
   life.add(wailsEventOn('own-devices:changed', schedule));

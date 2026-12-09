@@ -14,7 +14,6 @@ import {
   needsReviewFileSpanRetry,
   requestFileSpans,
   requestReviewFileSpans,
-  resetDiffSpanCacheForTest,
   retainReviewFileSpanPin,
   seedPayloadPatchSpans,
   PaintedSpans,
@@ -1083,27 +1082,32 @@ describe('seedPayloadPatchSpans', () => {
     expect(__diffSpanCacheStatsForTest().ownerKeys).toBe(0);
   });
 
-  it('a test reset mid-await invalidates the pre-reset ingest', async () => {
+  // The between-test store reset lands while an ingest awaits the class
+  // table: the first test leaves it parked, the second runs after the reset.
+  const parked: { ingest?: Promise<void>; release?: () => void } = {};
+  const fileA = makeFile('src/reset-stale.ts', ['const a = 1;']);
+  const fileB = makeFile('src/reset-fresh.ts', ['const b = 1;']);
+
+  it('parks an ingest on the class table across the test reset', () => {
     resetSyntaxClassNamesForTest();
-    const fileA = makeFile('src/reset-stale.ts', ['const a = 1;']);
-    const fileB = makeFile('src/reset-fresh.ts', ['const b = 1;']);
-    let releaseTable!: () => void;
-    const tableGate = new Promise<void>((resolve) => { releaseTable = resolve; });
-    setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
+    const tableGate = new Promise<void>((resolve) => { parked.release = resolve; });
     setBindingMock('HighlightClassNames', async () => {
       await tableGate;
       return ['none', 'keyword'];
     });
+    parked.ingest = seedPayloadPatchSpans('thread-1', [seedFor(fileA)]);
+    expect(__diffSpanCacheStatsForTest().pendingIngestThreads).toBe(1);
+  });
 
-    const stale = seedPayloadPatchSpans('thread-1', [seedFor(fileA)]);
-    resetDiffSpanCacheForTest();
+  it('a pre-reset ingest neither repopulates the cache nor consumes a later count', async () => {
+    const stale = parked.ingest!;
     // A post-reset ingest for the same thread: the stale continuation
     // must neither repopulate the reset cache nor consume this
     // ingest's pending count when it unwinds.
     const fresh = seedPayloadPatchSpans('thread-1', [seedFor(fileB)]);
     // The reset cleared the stale ingest's count; only fresh pends.
     expect(__diffSpanCacheStatsForTest().pendingIngestThreads).toBe(1);
-    releaseTable();
+    parked.release!();
     await Promise.all([stale, fresh]);
     expect(__diffSpanCacheStatsForTest().pendingIngestThreads).toBe(0);
     // Only the post-reset ingest landed entries.

@@ -13,6 +13,7 @@ import type { EventOrigin } from '../transport/handle';
 /** A frame and the computer it came from; undefined when the origin is unknown. */
 type BackgroundTaskOutputHandler = (evt: BackgroundTaskOutputEvent, origin: BackendKey | undefined) => void;
 
+// Not reset between tests: backgroundTaskOutput.svelte.ts subscribes at its module load.
 const subscribers = new Set<BackgroundTaskOutputHandler>();
 
 export function onBackgroundTaskOutputEvent(handler: BackgroundTaskOutputHandler): () => void {

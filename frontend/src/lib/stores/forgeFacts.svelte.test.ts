@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import {
   FACTS_PER_CALL,
@@ -9,7 +9,6 @@ import {
   MAX_READ_FACTS_PER_PR,
   __forgeFactsHeldForTest,
   __forgeFactsKeysForTest,
-  __resetForgeFactsForTest,
   __setResolveForgeFactsForTest,
   dropForgeFacts,
   forgeFactReader,
@@ -80,13 +79,8 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 4; i++) await tick();
 }
 
-beforeEach(() => {
-  __resetForgeFactsForTest();
-});
-
 afterEach(() => {
   vi.useRealTimers();
-  __resetForgeFactsForTest();
 });
 
 describe('forge facts per applied snapshot', () => {
@@ -104,7 +98,7 @@ describe('forge facts per applied snapshot', () => {
     const calls = heldResolver();
     for (let i = 0; i < 5; i++) observePRFacts(KEY, REF, snapshot('Fixes #1', [comment('c1', 'and #2')]));
     expect(calls).toHaveLength(1);
-    expect(forgeFactsCounters.scans).toBe(2);
+    expect(forgeFactsCounters.current.scans).toBe(2);
   });
 
   it('asks for exactly the one new key a new comment brings', () => {
@@ -112,7 +106,7 @@ describe('forge facts per applied snapshot', () => {
     observePRFacts(KEY, REF, snapshot('Fixes #1', [comment('c1', 'and #2')]));
     observePRFacts(KEY, REF, snapshot('Fixes #1', [comment('c1', 'and #2'), comment('c2', 'also #3 and #1')]));
     expect(calls.map((call) => call.keys)).toEqual([['ref:group/widget#1', 'ref:group/widget#2'], ['ref:group/widget#3']]);
-    expect(forgeFactsCounters.scans).toBe(3);
+    expect(forgeFactsCounters.current.scans).toBe(3);
   });
 
   it('makes no call and no request array for a frame without references', () => {
@@ -120,8 +114,8 @@ describe('forge facts per applied snapshot', () => {
     observePRFacts(KEY, REF, snapshot('plain words', [comment('c1', 'more words')]));
     observePRFacts(KEY, REF, snapshot('plain words, edited', [comment('c1', 'more words')]));
     expect(calls).toHaveLength(0);
-    expect(forgeFactsCounters.requestArrays).toBe(0);
-    expect(forgeFactsCounters.calls).toBe(0);
+    expect(forgeFactsCounters.current.requestArrays).toBe(0);
+    expect(forgeFactsCounters.current.calls).toBe(0);
   });
 
   it('chunks a frame of more keys than a call takes', () => {
@@ -159,28 +153,28 @@ describe('forge facts per applied snapshot', () => {
     expect(forgeFactReader(KEY)!.get('ref:group/widget#10000')).toBeUndefined();
     const asked = () => calls.reduce((sum, call) => sum + call.keys.length, 0);
     expect(asked()).toBe(MAX_FACTS_PER_PR);
-    const scans = forgeFactsCounters.scans;
+    const scans = forgeFactsCounters.current.scans;
 
     // The first forty comments go: the last ten, unchanged, get their keys.
     observePRFacts(KEY, REF, snapshot('', comments.slice(40)));
     expect(__forgeFactsHeldForTest(KEY)).toMatchObject({ facts: 2000, bodyKeys: 2000, bodies: 11 });
     expect(forgeFactReader(KEY)!.get('ref:group/widget#10000')).toBe('pending');
     expect(asked()).toBe(MAX_FACTS_PER_PR + 2000);
-    expect(forgeFactsCounters.scans).toBe(scans + 10);
+    expect(forgeFactsCounters.current.scans).toBe(scans + 10);
 
     // Whole now: later frames scan and ask nothing.
     observePRFacts(KEY, REF, snapshot('', comments.slice(40)));
     expect(asked()).toBe(MAX_FACTS_PER_PR + 2000);
-    expect(forgeFactsCounters.scans).toBe(scans + 10);
+    expect(forgeFactsCounters.current.scans).toBe(scans + 10);
   });
 
   it('scans nothing again for a body past the bound while there is no room', () => {
     heldResolver();
     const comments = Array.from({ length: 50 }, (_, c) => comment(`c${c}`, Array.from({ length: 200 }, (_, i) => `#${c * 200 + i + 1}`).join(' ')));
     observePRFacts(KEY, REF, snapshot('', comments));
-    const scans = forgeFactsCounters.scans;
+    const scans = forgeFactsCounters.current.scans;
     for (let i = 0; i < 3; i++) observePRFacts(KEY, REF, snapshot('', comments));
-    expect(forgeFactsCounters.scans).toBe(scans);
+    expect(forgeFactsCounters.current.scans).toBe(scans);
   });
 });
 
@@ -937,14 +931,14 @@ describe('a computer without ResolveForgeFacts', () => {
       expect(reader.get(key)).toBeUndefined();
       expect(reader.signature(key)).toBe('');
     }
-    const { scans, calls, requestArrays } = forgeFactsCounters;
+    const { scans, calls, requestArrays } = forgeFactsCounters.current;
     // New bodies, edited ones and another PR on the same computer.
     observePRFacts(KEY, REF, snapshot('#1, #2 and ~bug', [comment('c1', '@ana'), comment('c2', '%v1')]));
     observePRFacts(OTHER, OTHER_REF, snapshot('#7 ~other'));
     noteForgeFactsRevision(KEY, WS, { baseRef: 'main', baseSHA: 'b1', headSHA: 'h1' });
     await settle();
     expect(raw).toHaveBeenCalledTimes(1);
-    expect(forgeFactsCounters).toMatchObject({ scans, calls, requestArrays });
+    expect(forgeFactsCounters.current).toMatchObject({ scans, calls, requestArrays });
     expect(forgeFactReader(KEY)!.get('ref:group/widget#2')).toBeUndefined();
     expect(forgeFactReader(OTHER)!.get('labels:group/widget')).toBeUndefined();
   });
@@ -978,12 +972,12 @@ describe('scans that read the head commit', () => {
       const calls = heldResolver();
       const comments = [comment('c1', 'plain #1'), comment('c2', 'none at all')];
       observePRFacts(KEY, REF, at('h1', '![](a.png) and #2', comments));
-      expect(forgeFactsCounters.scans).toBe(3);
+      expect(forgeFactsCounters.current.scans).toBe(3);
       observePRFacts(KEY, REF, at('h1', '![](a.png) and #2', comments));
-      expect(forgeFactsCounters.scans).toBe(3);
+      expect(forgeFactsCounters.current.scans).toBe(3);
       observePRFacts(KEY, REF, at('h2', '![](a.png) and #2', comments));
       // The description alone: the comments found no head-keyed key.
-      expect(forgeFactsCounters.scans).toBe(4);
+      expect(forgeFactsCounters.current.scans).toBe(4);
       expect(calls.map((call) => call.keys)).toEqual([['ref:group/widget#2', 'image:h1:a.png', 'ref:group/widget#1'], ['image:h2:a.png']]);
       // The old head's key went with the scan that named it.
       expect(forgeFactReader(KEY)!.signature('image:h1:a.png')).toBe('');
@@ -997,9 +991,9 @@ describe('scans that read the head commit', () => {
     heldResolver();
     const comments = [comment('c1', '#1 and abc1234')];
     observePRFacts(KEY, REF, at('h1', '#2 @ana', comments));
-    const scans = forgeFactsCounters.scans;
+    const scans = forgeFactsCounters.current.scans;
     for (const head of ['h2', 'h3', 'h4']) observePRFacts(KEY, REF, at(head, '#2 @ana', comments));
-    expect(forgeFactsCounters.scans).toBe(scans);
+    expect(forgeFactsCounters.current.scans).toBe(scans);
   });
 });
 

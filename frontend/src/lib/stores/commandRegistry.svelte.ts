@@ -15,6 +15,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { WhenNode } from './keybindingParser';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
 import type { ThreadPane } from './thread.svelte';
+import { createStore } from '../utils/store.svelte';
 
 export interface CommandFlags {
   /** True while the command palette is open. */
@@ -221,7 +222,8 @@ interface RegisteredCommand extends Command {
   offeredAst: WhenNode | null;
 }
 
-const commands = new SvelteMap<string, RegisteredCommand>();
+const store = createStore();
+const commands = store.collection(new SvelteMap<string, RegisteredCommand>());
 
 export function registerCommand(cmd: Command): void {
   const whenAst = cmd.when ? tryParseWhen(cmd.when) : null;

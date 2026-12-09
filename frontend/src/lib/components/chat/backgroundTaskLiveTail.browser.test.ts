@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { render } from '@testing-library/svelte';
-import { __resetBackgroundTaskOutputForTest } from '../../stores/backgroundTaskOutput.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import BackgroundTaskLiveTail from './BackgroundTaskLiveTail.svelte';
 
 afterEach(() => {
-  __resetBackgroundTaskOutputForTest();
   resetBindingMocks();
 });
 

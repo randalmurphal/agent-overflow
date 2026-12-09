@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentScopeForPane, agentStateForPane, openAgentCompanion } from './agentPane.svelte';
-import { appStorageGet } from './appStorage';
+import { appStorageGet, appStorageSet } from './appStorage';
 import {
   closeCompanion,
   getCompanionPane,
@@ -16,7 +16,7 @@ import {
   isCompanionOpen,
   openCompanion,
 } from './companionPanes.svelte';
-import { installCompanionStash, resetCompanionStashForTest, stashCompanions } from './companionStash';
+import { installCompanionStash, stashCompanions } from './companionStash';
 import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 import { onPaneReveal } from './uiChannels';
 import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
@@ -184,8 +184,20 @@ describe('companion stash', () => {
     expect(appStorageGet(`companionStash:${placeholder.id}`)).toBeNull();
   });
 
+  const tui = makeThread({ id: 'thread-tui', provider: 'claude-tui' });
+  const persistedForTui = [
+    { kind: 'plan', widthPx: 600 },
+    {
+      kind: 'agent',
+      widthPx: 600,
+      agentScope: {
+        scopeItemId: 'launch-1',
+        breadcrumb: [{ itemId: '', label: 'main' }, { itemId: 'launch-1', label: 'reviewer' }],
+      },
+    },
+  ];
+
   it('persists plan, review and agent for the next session, and nothing session-bound', async () => {
-    const tui = makeThread({ id: 'thread-tui', provider: 'claude-tui' });
     replaceAllThreads([A, B, tui]);
     await mountMain(tui);
     openCompanion('main', 'take-control');
@@ -195,21 +207,14 @@ describe('companion stash', () => {
 
     await mountMain(B);
 
-    expect(JSON.parse(appStorageGet('companionStash:thread-tui') ?? 'null')).toEqual([
-      { kind: 'plan', widthPx: 600 },
-      {
-        kind: 'agent',
-        widthPx: 600,
-        agentScope: {
-          scopeItemId: 'launch-1',
-          breadcrumb: [{ itemId: '', label: 'main' }, { itemId: 'launch-1', label: 'reviewer' }],
-        },
-      },
-    ]);
+    expect(JSON.parse(appStorageGet('companionStash:thread-tui') ?? 'null')).toEqual(persistedForTui);
+  });
 
-    // A new session: the in-memory stash is gone, appStorage is not.
-    resetCompanionStashForTest();
-    installCompanionStash();
+  it('reopens what an earlier session persisted, and forgets it once reopened', async () => {
+    // A new session: no in-memory stash, only what appStorage kept.
+    replaceAllThreads([A, B, tui]);
+    appStorageSet('companionStash:thread-tui', JSON.stringify(persistedForTui));
+
     await mountMain(tui);
 
     expect(paneIds()).toEqual(['main', 'plan-main', 'agent-main']);

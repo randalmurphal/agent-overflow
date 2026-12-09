@@ -20,6 +20,7 @@ import type { Thread } from '../types/models';
 import { userFacingError } from '../utils/userFacingError';
 import { addErrorToast } from './toast.svelte';
 import { assistantsOn } from './assistants.svelte';
+import { createStore } from '../utils/store.svelte';
 
 /** Rows one page reads, and one "Show N more…" reveals. */
 export const PREVIOUS_THREADS_PAGE = 20;
@@ -47,10 +48,11 @@ export interface PreviousThreadsState {
 }
 
 // Raw: an opening's identity is what a late page compares.
-let state: PreviousThreadsState | null = $state.raw(null);
+const store = createStore();
+const dialog = store.raw<PreviousThreadsState | null>(() => null);
 
 export function getPreviousThreads(): PreviousThreadsState | null {
-  return state;
+  return dialog.current;
 }
 
 /**
@@ -70,18 +72,19 @@ export function openPreviousThreadsDialog(thread: Pick<Thread, 'id' | 'agentId'>
   }
   if (!assistantsOn(backend)) return;
   const opening: PreviousThreadsOpening = { agentId: thread.agentId, backend, targetPane };
-  state = { opening, threads: [], next: { supersededAt: 0, threadId: '' }, loading: false, loaded: false, error: null };
+  dialog.current = { opening, threads: [], next: { supersededAt: 0, threadId: '' }, loading: false, loaded: false, error: null };
   void readPage(opening);
 }
 
 /** Reads the next page of the open dialog; nothing while one is out or none is left. */
 export function showMorePreviousThreads(): void {
-  if (state && !state.loading && state.next !== null) void readPage(state.opening);
+  const open = dialog.current;
+  if (open && !open.loading && open.next !== null) void readPage(open.opening);
 }
 
 /** Closes the dialog; given an opening, only while it is still the current one. */
 export function closePreviousThreadsDialog(opening?: PreviousThreadsOpening): void {
-  if (opening === undefined || state?.opening === opening) state = null;
+  if (opening === undefined || dialog.current?.opening === opening) dialog.current = null;
 }
 
 /** Opens a listed thread where the menu was opened, and closes the dialog. */
@@ -96,25 +99,22 @@ export async function openPreviousThread(opening: PreviousThreadsOpening, thread
 }
 
 async function readPage(opening: PreviousThreadsOpening): Promise<void> {
-  const current = state;
+  const current = dialog.current;
   if (current?.opening !== opening || current.next === null) return;
   const after = current.next;
-  state = { ...current, loading: true, error: null };
+  dialog.current = { ...current, loading: true, error: null };
   try {
     const page = await withBackendTarget(opening.backend, () => ListAssistantPastThreads(opening.agentId, after, PREVIOUS_THREADS_PAGE));
-    if (state?.opening !== opening) return;
+    const landed = dialog.current;
+    if (landed?.opening !== opening) return;
     const rows = (page?.threads ?? []) as Thread[];
     // The pane a row opens in routes its calls by the thread's computer.
     for (const row of rows) noteThread(row.id, opening.backend, row.ownershipEpoch ?? 0);
-    state = { ...state, threads: [...state.threads, ...rows], next: page?.next ?? null, loading: false, loaded: true };
+    dialog.current = { ...landed, threads: [...landed.threads, ...rows], next: page?.next ?? null, loading: false, loaded: true };
   } catch (err) {
-    if (state?.opening !== opening) return;
+    const failed = dialog.current;
+    if (failed?.opening !== opening) return;
     console.error('Failed to load previous threads:', err);
-    state = { ...state, loading: false, error: userFacingError(err) };
+    dialog.current = { ...failed, loading: false, error: userFacingError(err) };
   }
-}
-
-/** Test helper. */
-export function resetPreviousThreadsForTest(): void {
-  state = null;
 }

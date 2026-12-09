@@ -69,15 +69,16 @@ export function isUnboundChord(key: string | null | undefined): boolean {
   return (key ?? '').trim().length === 0;
 }
 
-let rules: KeybindingRule[] = $state.raw([]);
-let resolved: ResolvedKeybinding[] = $state.raw([]);
-let issues: KeybindingIssue[] = $state.raw([]);
-let loaded = $state(false);
-let loadError: string | null = $state(null);
+const store = createStore();
+const rules = store.raw<KeybindingRule[]>(() => []);
+const resolved = store.raw<ResolvedKeybinding[]>(() => []);
+const issues = store.raw<KeybindingIssue[]>(() => []);
+const loaded = store.state(() => false);
+const loadError = store.state<string | null>(() => null);
 // Cached subsets of `resolved` filtered by a caller's ReadonlySet of command
 // ids, cleared whenever `resolved` is replaced. Keeps the editable-target
 // keydown fast path O(|subset|) with zero DOM queries or context allocation.
-let resolvedSubsetCache = new WeakMap<ReadonlySet<string>, ResolvedKeybinding[]>();
+const resolvedSubsetCache = store.value(() => new WeakMap<ReadonlySet<string>, ResolvedKeybinding[]>());
 
 /** The native shell has no local Go service. Its bootstrap installs
  * frontend-owned persistence before any loader or settings action runs. */
@@ -86,7 +87,6 @@ export interface KeybindingPersistence {
   write(rules: KeybindingRule[]): Promise<void>;
   reset(): Promise<void>;
 }
-const store = createStore();
 const localPersistence = store.value<KeybindingPersistence | null>(() => null);
 // Precomputed command-id -> effective chord key map (last-registered binding
 // wins, matching reverse scan), rebuilt whenever `resolved` is replaced.
@@ -97,10 +97,10 @@ export function setKeybindingPersistence(persistence: KeybindingPersistence | nu
 }
 
 function compileEffectiveRules(): void {
-  const compiled = compileAll(rules);
-  resolved = compiled.resolved;
-  issues = compiled.issues;
-  resolvedSubsetCache = new WeakMap();
+  const compiled = compileAll(rules.current);
+  resolved.current = compiled.resolved;
+  issues.current = compiled.issues;
+  resolvedSubsetCache.current = new WeakMap();
   const nextKeys = new Map<string, string>();
   for (const entry of compiled.resolved) {
     nextKeys.set(entry.rule.command, entry.rule.key);
@@ -171,7 +171,7 @@ export function findDuplicateChordRow(
  * dispatch reads `resolved`.
  */
 export function getKeybindingRules(): KeybindingRule[] {
-  return rules.slice();
+  return rules.current.slice();
 }
 
 /**
@@ -181,15 +181,15 @@ export function getKeybindingRules(): KeybindingRule[] {
  * than a check every consumer has to remember.
  */
 export function getResolvedKeybindings(): ResolvedKeybinding[] {
-  return resolved;
+  return resolved.current;
 }
 
 export function getKeybindingIssues(): KeybindingIssue[] {
-  return issues;
+  return issues.current;
 }
 
 export function isKeybindingsLoaded(): boolean {
-  return loaded;
+  return loaded.current;
 }
 
 /**
@@ -202,7 +202,7 @@ export function isKeybindingsLoaded(): boolean {
  * is the only chance the user gets to rescue their overrides first.
  */
 export function getKeybindingLoadError(): string | null {
-  return loadError;
+  return loadError.current;
 }
 
 /**
@@ -329,34 +329,34 @@ export async function resyncKeybindings(): Promise<void> {
 async function readKeybindings(announce: boolean): Promise<void> {
   try {
     const result = await (localPersistence.current ? localPersistence.current.read() : GetKeybindings());
-    rules = Array.isArray(result?.bindings) ? result.bindings : [];
+    rules.current = Array.isArray(result?.bindings) ? result.bindings : [];
     // `||`, not `??`: the field is `omitempty` on the wire, so an absent
     // field and an empty string both mean "nothing to report" — and one
     // reaching the banner as a falsy-but-set value would toast about a
     // failure the banner then refuses to render.
-    loadError = result?.loadError || null;
+    loadError.current = result?.loadError || null;
     compileEffectiveRules();
-    loaded = true;
-    if (announce && loadError !== null) {
+    loaded.current = true;
+    if (announce && loadError.current !== null) {
       addToast(
         'error',
-        `Could not read your keybindings file (${loadError}). Showing defaults — saving a shortcut replaces the file.`,
+        `Could not read your keybindings file (${loadError.current}). Showing defaults — saving a shortcut replaces the file.`,
       );
     }
   } catch (err) {
     if (isPassiveConnectionFailure(err)) return;
     console.error('Failed to load keybindings:', err);
     if (announce) addErrorToast('Failed to load keybindings', err);
-    rules = [];
-    resolved = [];
-    issues = [];
+    rules.current = [];
+    resolved.current = [];
+    issues.current = [];
     keyByCommandId.current = new Map();
-    resolvedSubsetCache = new WeakMap();
-    loaded = true;
+    resolvedSubsetCache.current = new WeakMap();
+    loaded.current = true;
     // The call never reached the file, so any earlier file-read failure is
     // no longer something we know to be true — leaving it set would keep a
     // banner up about a file this load never looked at.
-    loadError = null;
+    loadError.current = null;
   }
 }
 
@@ -407,21 +407,21 @@ export async function resetKeybindingsToDefaults(): Promise<void> {
 
 /** Test / SSR helper — seeds the store without a backend round-trip. */
 export function setKeybindingsForTest(input: KeybindingRule[]): void {
-  rules = input.slice();
+  rules.current = input.slice();
   compileEffectiveRules();
-  loaded = true;
+  loaded.current = true;
   // Seeded rules came from the caller, not from a file that failed to load.
-  loadError = null;
+  loadError.current = null;
 }
 
 export function resetKeybindingsStore(): void {
-  rules = [];
-  resolved = [];
-  issues = [];
+  rules.current = [];
+  resolved.current = [];
+  issues.current = [];
   keyByCommandId.current = new Map();
-  resolvedSubsetCache = new WeakMap();
-  loaded = false;
-  loadError = null;
+  resolvedSubsetCache.current = new WeakMap();
+  loaded.current = false;
+  loadError.current = null;
 }
 
 /**
@@ -465,8 +465,8 @@ export function dispatchKey(
   // matching default rules earlier in the list. First rule whose chord AND
   // `when` expression both match wins; command-level `when` (in the registry)
   // acts as a secondary gate.
-  for (let i = resolved.length - 1; i >= 0; i -= 1) {
-    const r = resolved[i];
+  for (let i = resolved.current.length - 1; i >= 0; i -= 1) {
+    const r = resolved.current[i];
     if (!chordMatches(r.chord, event, isMac)) continue;
     if (r.whenAst && !evaluateRuleWhen(r.whenAst, ctx)) continue;
     const handled = runCommand(r.rule.command, ctx);
@@ -488,8 +488,8 @@ export function keyWouldDispatch(
   options: { isMac?: boolean } = {},
 ): boolean {
   const isMac = options.isMac ?? isMacPlatform();
-  for (let i = resolved.length - 1; i >= 0; i -= 1) {
-    const r = resolved[i];
+  for (let i = resolved.current.length - 1; i >= 0; i -= 1) {
+    const r = resolved.current[i];
     if (!chordMatches(r.chord, event, isMac)) continue;
     if (r.whenAst && !evaluateRuleWhen(r.whenAst, ctx)) continue;
     if (isCommandEnabled(r.rule.command, ctx)) return true;
@@ -498,10 +498,10 @@ export function keyWouldDispatch(
 }
 
 function resolvedForCommands(commandIds: ReadonlySet<string>): ResolvedKeybinding[] {
-  let cached = resolvedSubsetCache.get(commandIds);
+  let cached = resolvedSubsetCache.current.get(commandIds);
   if (!cached) {
-    cached = resolved.filter((r) => commandIds.has(r.rule.command));
-    resolvedSubsetCache.set(commandIds, cached);
+    cached = resolved.current.filter((r) => commandIds.has(r.rule.command));
+    resolvedSubsetCache.current.set(commandIds, cached);
   }
   return cached;
 }

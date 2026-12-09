@@ -44,6 +44,7 @@ import type { PatchFile, PatchLine } from '../utils/patchFiles';
 import type { ReviewFile } from '../utils/patchParser';
 import { PatchTextLost } from '../utils/patchChunks';
 import { patchTextVersion } from '../utils/patchMemory.svelte';
+import { createStore } from '../utils/store.svelte';
 import {
   ensureHighlightSchemaVersion,
   ensureSyntaxClassNames,
@@ -116,22 +117,23 @@ export const HIGHLIGHT_MAX_PATCH_CHARS = 4 * 1024 * 1024;
 export const DIFF_SPAN_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 // LRU by Map insertion order: touch() re-inserts on file-level access.
-const entries = new Map<string, SpanEntry>();
-let totalBytes = 0;
+const store = createStore();
+const entries = store.collection(new Map<string, SpanEntry>());
+const totalBytes = store.value(() => 0);
 
 // key → threadIds that requested it. Ownership for thread eviction: a
 // key shared by two threads (identical content) survives until the
 // last owner is evicted. LRU eviction drops the ownership record with
 // the entry (a later request re-registers); in-flight requests whose
 // last owner departs are invalidated through their inFlight token.
-const keyThreads = new Map<string, Set<string>>();
+const keyThreads = store.collection(new Map<string, Set<string>>());
 
 // key → identity token for the request in flight. A thread eviction
 // deletes the key's token to invalidate the pending flight: its result
 // (primed by pre-eviction workspace state) must not insert, and a
 // remaining mounted consumer's re-run starts a fresh request instead
 // of deduping against the doomed one.
-const inFlight = new Map<string, object>();
+const inFlight = store.collection(new Map<string, object>());
 
 // lines-array identity → base cache key (avoids re-joining/hashing the
 // patch text on every effect re-run; parsed line arrays are immutable
@@ -145,7 +147,7 @@ const fileKeys = new WeakMap<PatchLine[], string>();
 const lineIndexes = new WeakMap<PatchLine[], Map<PatchLine, number>>();
 
 // Once-per-extension guard for the degraded-highlight toast.
-const warnedExtensions = new Set<string>();
+const warnedExtensions = store.collection(new Set<string>());
 
 // threadId → eviction count. seedPayloadPatchSpans captures the count
 // before its class-table await and aborts if it moved: a thread
@@ -155,14 +157,14 @@ const warnedExtensions = new Set<string>();
 // ingest, and a thread's last ingest deletes its entry on the way out
 // — both maps are bounded by the number of concurrently pending
 // ingests, not by threads ever visited.
-const threadEvictEpochs = new Map<string, number>();
+const threadEvictEpochs = store.collection(new Map<string, number>());
 // threadId → count of ingests currently awaiting the class table.
-const pendingIngestThreads = new Map<string, number>();
-// Bumped by resetDiffSpanCacheForTest: a pre-reset ingest continuation
-// must neither repopulate the reset cache (its captured epoch would
-// trivially match the cleared map) nor consume a post-reset ingest's
-// pending count.
-let ingestGeneration = 0;
+const pendingIngestThreads = store.collection(new Map<string, number>());
+// Replaced by a store reset: a pre-reset ingest continuation must neither
+// repopulate the reset cache (its captured epoch would trivially match the
+// cleared map) nor consume a post-reset ingest's pending count. A fresh
+// object per reset, so no restored value can equal a captured one.
+const ingestGeneration = store.value(() => ({}));
 
 function evictEpoch(threadId: string): number {
   return threadEvictEpochs.get(threadId) ?? 0;
@@ -173,18 +175,18 @@ function evictEpoch(threadId: string): number {
 // `diffSpanCacheEvictionGeneration()`, avoiding O(B * N) wakeups when unrelated
 // files land; per-line/block renderers subscribe to their file's base key via
 // `baseGenerations`.
-let generation = $state(0);
-let evictionGeneration = $state(0);
-let nextBaseVersion = 0;
-const baseGenerations = new SvelteMap<string, number>();
-const baseEntryCounts = new Map<string, number>();
+const generation = store.state(() => 0);
+const evictionGeneration = store.state(() => 0);
+const nextBaseVersion = store.value(() => 0);
+const baseGenerations = store.collection(new SvelteMap<string, number>());
+const baseEntryCounts = store.collection(new Map<string, number>());
 // Refcounted base-key pins held by mounted span consumers (review line
 // blocks, expanded chat diff blocks). Because they subscribe only to
 // `evictionGeneration` rather than every sibling completion `generation`,
 // `entry.gen >= generation` alone cannot protect over-budget mounted files
 // from evicting each other in a refetch loop; mountedBaseCounts keeps every
 // mounted file pinned against LRU eviction while it remains rendered.
-const mountedBaseCounts = new Map<string, number>();
+const mountedBaseCounts = store.collection(new Map<string, number>());
 
 /** Pin a mounted ReviewFile's base key against LRU eviction until unmount. */
 export function retainReviewFileSpanPin(file: ReviewFile): () => void {
@@ -222,7 +224,7 @@ function recordBaseInsert(key: string, hadPrior: boolean): void {
   if (!hadPrior) {
     baseEntryCounts.set(base, (baseEntryCounts.get(base) ?? 0) + 1);
   }
-  baseGenerations.set(base, ++nextBaseVersion);
+  baseGenerations.set(base, ++nextBaseVersion.current);
 }
 
 function recordBaseDelete(key: string): void {
@@ -233,21 +235,21 @@ function recordBaseDelete(key: string): void {
     baseGenerations.delete(base);
   } else {
     baseEntryCounts.set(base, nextCount);
-    baseGenerations.set(base, ++nextBaseVersion);
+    baseGenerations.set(base, ++nextBaseVersion.current);
   }
 }
 
 /** Reactive read for the request effects: an eviction bumps this, so
  * a mounted consumer re-runs and re-requests its file's spans. */
 export function diffSpanCacheGeneration(): number {
-  return generation;
+  return generation.current;
 }
 
 /** Reactive read bumped only when entries are evicted or the cache resets, so
  * mounted diff blocks don't wake O(B * N) times as sibling files finish
  * highlighting. */
 export function diffSpanCacheEvictionGeneration(): number {
-  return evictionGeneration;
+  return evictionGeneration.current;
 }
 
 function patchTextOf(file: PatchFile): string {
@@ -320,7 +322,7 @@ function scopedKey(base: string, subject: string, context: PatchScopeContext): s
 function touch(key: string): void {
   const entry = entries.get(key);
   if (!entry) return;
-  entry.gen = generation;
+  entry.gen = generation.current;
   entries.delete(key);
   entries.set(key, entry);
 }
@@ -335,39 +337,39 @@ function entryBytes(spans: EncodedLine[]): number {
 
 function insert(key: string, spans: EncodedLine[], incomplete: boolean, primed: boolean): void {
   const prior = entries.get(key);
-  if (prior) totalBytes -= prior.bytes;
+  if (prior) totalBytes.current -= prior.bytes;
   const bytes = entryBytes(spans);
   entries.delete(key);
   entries.set(key, {
     spans,
     bytes,
-    gen: generation,
+    gen: generation.current,
     primed,
     ...(incomplete ? { incompleteAt: Date.now() } : {}),
   });
-  totalBytes += bytes;
+  totalBytes.current += bytes;
   recordBaseInsert(key, prior !== undefined);
   let evictedAny = false;
-  if (totalBytes > DIFF_SPAN_CACHE_MAX_BYTES) {
+  if (totalBytes.current > DIFF_SPAN_CACHE_MAX_BYTES) {
     for (const [candidate, entry] of entries) {
-      if (totalBytes <= DIFF_SPAN_CACHE_MAX_BYTES) break;
+      if (totalBytes.current <= DIFF_SPAN_CACHE_MAX_BYTES) break;
       // Skip the fresh insert, hot entries (touched since the last bump —
       // see SpanEntry.gen), and mounted review files held by active blocks:
       // evicting any of them would trigger an immediate re-request and loop.
       if (
         candidate === key
-        || entry.gen >= generation
+        || entry.gen >= generation.current
         || (mountedBaseCounts.get(baseKeyOf(candidate)) ?? 0) > 0
       ) continue;
       entries.delete(candidate);
       keyThreads.delete(candidate);
-      totalBytes -= entry.bytes;
+      totalBytes.current -= entry.bytes;
       recordBaseDelete(candidate);
       evictedAny = true;
     }
   }
-  generation += 1;
-  if (evictedAny) evictionGeneration += 1;
+  generation.current += 1;
+  if (evictedAny) evictionGeneration.current += 1;
 }
 
 function registerThread(key: string, owner: string): void {
@@ -637,7 +639,7 @@ export async function seedPayloadPatchSpans(
   expectedVersion?: string,
 ): Promise<void> {
   if (!files || files.length === 0) return;
-  const gen = ingestGeneration;
+  const gen = ingestGeneration.current;
   pendingIngestThreads.set(threadId, (pendingIngestThreads.get(threadId) ?? 0) + 1);
   try {
     const epoch = evictEpoch(threadId);
@@ -657,7 +659,7 @@ export async function seedPayloadPatchSpans(
       console.warn('diff span seeding skipped (class table unavailable):', err);
       return;
     }
-    if (ingestGeneration !== gen) {
+    if (ingestGeneration.current !== gen) {
       // The cache was reset while the table loaded (test reset); the
       // cleared epoch map would trivially match the captured epoch, so
       // the generation is the abort signal here.
@@ -672,7 +674,7 @@ export async function seedPayloadPatchSpans(
   } finally {
     // A pre-reset continuation must not consume post-reset counts —
     // the reset already cleared both maps for its generation.
-    if (ingestGeneration === gen) {
+    if (ingestGeneration.current === gen) {
       const left = (pendingIngestThreads.get(threadId) ?? 1) - 1;
       if (left <= 0) {
         pendingIngestThreads.delete(threadId);
@@ -912,7 +914,7 @@ export function getSpansForReviewFile(
   // patchTextVersion (fires when text becomes resident again, even if spans
   // were already cached) and cache generation so the block repaints.
   void patchTextVersion();
-  void generation;
+  void generation.current;
   return null;
 }
 
@@ -1047,7 +1049,7 @@ export function evictDiffSpansForThread(threadId: string): void {
     const entry = entries.get(key);
     if (entry) {
       entries.delete(key);
-      totalBytes -= entry.bytes;
+      totalBytes.current -= entry.bytes;
       recordBaseDelete(key);
       removed = true;
     }
@@ -1061,8 +1063,8 @@ export function evictDiffSpansForThread(threadId: string): void {
     }
   }
   if (removed) {
-    generation += 1;
-    evictionGeneration += 1;
+    generation.current += 1;
+    evictionGeneration.current += 1;
   }
 }
 
@@ -1083,7 +1085,7 @@ export function evictPrimedDiffSpansForOwner(ownerId: string): void {
     const entry = entries.get(key);
     if (entry) {
       entries.delete(key);
-      totalBytes -= entry.bytes;
+      totalBytes.current -= entry.bytes;
       recordBaseDelete(key);
       removed = true;
     }
@@ -1092,8 +1094,8 @@ export function evictPrimedDiffSpansForOwner(ownerId: string): void {
     }
   }
   if (removed) {
-    generation += 1;
-    evictionGeneration += 1;
+    generation.current += 1;
+    evictionGeneration.current += 1;
   }
 }
 
@@ -1102,44 +1104,28 @@ export function evictPrimedDiffSpansForOwner(ownerId: string): void {
  *  evicted so visible surfaces never refetch. */
 export function trimColdDiffSpanCache(maxBytes = 1024 * 1024): void {
   const limit = Math.max(0, maxBytes);
-  if (totalBytes <= limit) return;
+  if (totalBytes.current <= limit) return;
   let evictedAny = false;
   for (const [candidate, entry] of entries) {
-    if (totalBytes <= limit) break;
+    if (totalBytes.current <= limit) break;
     if (
-      entry.gen >= generation
+      entry.gen >= generation.current
       || (mountedBaseCounts.get(baseKeyOf(candidate)) ?? 0) > 0
     ) continue;
     entries.delete(candidate);
     keyThreads.delete(candidate);
-    totalBytes -= entry.bytes;
+    totalBytes.current -= entry.bytes;
     recordBaseDelete(candidate);
     evictedAny = true;
   }
   if (evictedAny) {
-    generation += 1;
-    evictionGeneration += 1;
+    generation.current += 1;
+    evictionGeneration.current += 1;
   }
 }
 
 export function diffSpanCacheStats(): { entries: number; bytes: number } {
-  return { entries: entries.size, bytes: totalBytes };
-}
-
-export function resetDiffSpanCacheForTest(): void {
-  entries.clear();
-  keyThreads.clear();
-  inFlight.clear();
-  warnedExtensions.clear();
-  threadEvictEpochs.clear();
-  pendingIngestThreads.clear();
-  baseGenerations.clear();
-  baseEntryCounts.clear();
-  mountedBaseCounts.clear();
-  ingestGeneration += 1;
-  totalBytes = 0;
-  generation = 0;
-  evictionGeneration += 1;
+  return { entries: entries.size, bytes: totalBytes.current };
 }
 
 /** Test-only inspection. */
@@ -1152,7 +1138,7 @@ export function __diffSpanCacheStatsForTest(): {
 } {
   return {
     entries: entries.size,
-    bytes: totalBytes,
+    bytes: totalBytes.current,
     ownerKeys: keyThreads.size,
     evictEpochs: threadEvictEpochs.size,
     pendingIngestThreads: pendingIngestThreads.size,

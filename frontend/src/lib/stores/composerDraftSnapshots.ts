@@ -1,6 +1,7 @@
 import type { ComposerDraftSnapshot, DraftSnapshot } from '../types/draft';
 import type { SourceProposedPlan } from '../types/models';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 
 const MAX_CACHED_DRAFTS = 100;
 
@@ -11,9 +12,10 @@ const MAX_CACHED_DRAFTS = 100;
 // send/replacement operations can fence the writes admitted before them.
 // The empty-draft cleanup joins the same tail: once it deletes the thread,
 // no write for that id is sent again.
-const localDraftSnapshots = new Map<string, ComposerDraftSnapshot>();
+const store = createStore();
+const localDraftSnapshots = store.collection(new Map<string, ComposerDraftSnapshot>());
 const MAX_DELETED_THREADS = 100;
-const deletedDraftThreads = new Set<string>();
+const deletedDraftThreads = store.collection(new Set<string>());
 interface DraftWrite {
   write: () => Promise<unknown>;
   replaceable: boolean;
@@ -23,7 +25,7 @@ interface DraftWrite {
   reject: (error: unknown) => void;
 }
 interface DraftWriter { active?: DraftWrite; pending: DraftWrite[]; }
-const draftWriters = new Map<string, DraftWriter>();
+const draftWriters = store.collection(new Map<string, DraftWriter>());
 
 function cloneSourceProposedPlan(source: SourceProposedPlan | null): SourceProposedPlan | null {
   return source ? { ...source } : null;
@@ -264,10 +266,4 @@ export async function waitForActiveDraftSaves(threadId: string): Promise<void> {
   const through = owner?.pending.at(-1) ?? owner?.active;
   if (through) through.replaceable = false;
   await ignoreRejection(through?.promise, 'observed-elsewhere');
-}
-
-export function resetComposerDraftSnapshotStateForTest(): void {
-  localDraftSnapshots.clear();
-  draftWriters.clear();
-  deletedDraftThreads.clear();
 }

@@ -9,7 +9,6 @@ import { findTextRuns, findTextSegments } from '../../../utils/findHighlights';
 import { createMarkdownFindTextCache, markdownFindText, SHOWS } from './markdownFindText';
 import { createDocumentContextCache, createParseBlocksCache, documentContextOf, lex, parseBlocks, type ForgeFactReader } from '../../../markdown';
 import {
-  __resetForgeFactsForTest,
   __setResolveForgeFactsForTest,
   forgeFactReader,
   observePRFacts,
@@ -416,7 +415,6 @@ describe('markdownFindText under the PR\'s facts', () => {
   let answer: ((fact: (key: string) => ForgeFact) => Promise<void>) | null = null;
 
   beforeEach(() => {
-    __resetForgeFactsForTest();
     const held: { keys: readonly string[]; resolve: (facts: ForgeFact[]) => void }[] = [];
     __setResolveForgeFactsForTest((_b, _w, _p, _r, keys) => new Promise((resolve) => held.push({ keys, resolve: (facts) => resolve({ facts }) })));
     answer = async (fact) => {

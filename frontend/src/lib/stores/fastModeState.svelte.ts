@@ -13,6 +13,7 @@
 
 import type { FastModeReport } from '../utils/fastMode';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
 export interface FastModeStatePayload {
   threadId: string;
@@ -22,7 +23,9 @@ export interface FastModeStatePayload {
 
 const NO_REPORT: FastModeReport | undefined = undefined;
 
+const store = createStore();
 const reportByThread = createKeyedSignalRegistry<FastModeReport | undefined>(NO_REPORT);
+store.onReset(() => reportByThread.reset());
 
 /** Tracked read of a thread's latest report; undefined when unknown. */
 export function getFastModeReport(
@@ -51,9 +54,4 @@ export function applyFastModeState(evt: FastModeStatePayload | undefined): void 
 export function clearFastModeStateForThread(threadId: string): void {
   if (!threadId) return;
   reportByThread.drop(threadId);
-}
-
-/** Test-only fixture isolation, matching the sibling stores. */
-export function resetForTest(): void {
-  reportByThread.reset();
 }

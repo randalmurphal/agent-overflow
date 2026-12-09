@@ -49,13 +49,8 @@ import {
   resetPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../lib/stores/paneLayout.svelte';
-import { resetLayoutMetricsForTest } from '../../lib/stores/layoutMetrics.svelte';
-import { resetComposerDraftSnapshotStateForTest } from '../../lib/stores/composerDraftSnapshots';
 import { projectSendStarted } from '../../lib/stores/threadStatuses.svelte';
-import { resetDiffReviewCommentsForTest } from '../../lib/stores/diffReviewComments.svelte';
-import { resetAppStorageForTest } from '../../lib/stores/appStorage';
 import {
-  resetForTest as resetAccountInfoForTest,
   setProviderAccount,
 } from '../../lib/stores/accountInfo.svelte';
 import type { Thread } from '../../lib/types/models';
@@ -141,9 +136,6 @@ beforeEach(() => {
   resetBindingMocks();
   resetPanesForTest();
   resetPaneLayoutForTest();
-  resetLayoutMetricsForTest();
-  resetComposerDraftSnapshotStateForTest();
-  resetAccountInfoForTest();
 });
 
 describe('closed chat pane DOM is collectable', () => {
@@ -188,8 +180,6 @@ describe('closed review companion DOM is collectable', () => {
     // while the source thread pane stays open, so any per-thread review
     // store state keeps living. The rendered diff must still be
     // collectable.
-    resetAppStorageForTest();
-    resetDiffReviewCommentsForTest();
     const diff = [
       'diff --git a/src/app.ts b/src/app.ts',
       'index 1111111..2222222 100644',

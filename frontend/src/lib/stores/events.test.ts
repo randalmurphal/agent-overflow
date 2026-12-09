@@ -288,7 +288,6 @@ describe('setupEventListeners', () => {
   it('hydrates the selected provider account when connecting after the startup probe', async () => {
     const accountInfo = await import('./accountInfo.svelte');
     cleanup();
-    accountInfo.resetForTest();
     // The backend probed at boot and cached the result, so no
     // provider:account event will ever arrive on this connection. The
     // pull is the only hydration path.
@@ -3078,7 +3077,6 @@ describe('setupEventListeners', () => {
 
   it('hydrates accountInfo store from provider:account', async () => {
     const accountInfo = await import('./accountInfo.svelte');
-    accountInfo.resetForTest();
     // An account change reads the provider's model list again.
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
 
@@ -3099,12 +3097,10 @@ describe('setupEventListeners', () => {
     // Both providers populate independently — Claude entry survives the codex update.
     expect(accountInfo.getProviderAccount('claude')?.subscriptionType).toBe('Claude Max');
 
-    accountInfo.resetForTest();
   });
 
   it('clears selected account state from a provider:account removal event', async () => {
     const accountInfo = await import('./accountInfo.svelte');
-    accountInfo.resetForTest();
     // An account change reads the provider's model list again.
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     accountInfo.setProviderAccount('claude', { subscriptionType: 'Claude Max' }, 'account-one');
@@ -3116,7 +3112,6 @@ describe('setupEventListeners', () => {
     });
 
     expect(accountInfo.getProviderAccount('claude')).toBeNull();
-    accountInfo.resetForTest();
   });
 
   // A card's resets changing re-reads the listing and nothing that follows the
@@ -3142,7 +3137,6 @@ describe('setupEventListeners', () => {
   // which re-reads the listing and leaves that account as it was.
   it('keeps the account in use when another card changes', async () => {
     const accountInfo = await import('./accountInfo.svelte');
-    accountInfo.resetForTest();
     // An account change reads the provider's model list again.
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
     emitWailsEvent('provider:account', {
@@ -3160,7 +3154,6 @@ describe('setupEventListeners', () => {
       email: 'selected@example.com',
       generation: 4,
     });
-    accountInfo.resetForTest();
   });
 
   it('clears retired account limits from provider:usage', async () => {
@@ -3220,7 +3213,6 @@ describe('setupEventListeners', () => {
 
   it('drops malformed provider:account events before hitting the store', async () => {
     const accountInfo = await import('./accountInfo.svelte');
-    accountInfo.resetForTest();
     // An account change reads the provider's model list again.
     setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
 
@@ -3241,7 +3233,6 @@ describe('setupEventListeners', () => {
     expect(accountInfo.getProviderAccount('claude')).toBeNull();
     expect(accountInfo.getProviderAccount('codex')).toBeNull();
 
-    accountInfo.resetForTest();
   });
 
   it('updates and clears the context meter through provider:usage', async () => {

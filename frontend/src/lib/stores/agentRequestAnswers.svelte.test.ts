@@ -1,7 +1,7 @@
 import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { __resetAgentRequestAnswersForTest, requestAnswered, watchRequestAnswer } from './agentRequestAnswers.svelte';
+import { requestAnswered, watchRequestAnswer } from './agentRequestAnswers.svelte';
 import { applyThreadAgentRowsChanged } from './eventsThreadAgentRows';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -161,20 +161,6 @@ describe('agent request answers', () => {
     __setBackendStatusForTest(HOME_BACKEND, { status: 'disconnected', nextAttemptAt: null });
   });
 
-  it('applies nothing from a read that was out when the cache reset', async () => {
-    let reply!: () => void;
-    setBindingMock('GetThreadRequestStates', vi.fn((_thread: string, asked: string[]) => new Promise((resolve) => {
-      reply = () => resolve(asked.map((token) => ({ token, state: 'finished', wakeItemId: '', answered: true })));
-    })));
-    requestAnswered('lead', undefined, 'tok');
-    await settle();
-    __resetAgentRequestAnswersForTest();
-    setBindingMock('GetThreadRequestStates', vi.fn(() => new Promise(() => {})));
-    reply();
-    await settle();
-    expect(requestAnswered('lead', undefined, 'tok')).toBe(false);
-  });
-
   it('lets a released token go once the bound needs room', async () => {
     answeredLedger();
     const release = watchRequestAnswer('lead', 'gone');
@@ -184,5 +170,30 @@ describe('agent request answers', () => {
     for (let i = 0; i < 256; i++) requestAnswered('lead', undefined, `tok-${i}`);
     await settle();
     expect(requestAnswered('lead', undefined, 'gone')).toBe(false);
+  });
+});
+
+// The two tests below run in order: the first leaves a read out, the second
+// answers it after the between-test reset, with the same token asked again.
+describe('agent request answers across the reset after a test', () => {
+  let reply: (() => void) | null = null;
+
+  it('leaves a read out', async () => {
+    setBindingMock('GetThreadRequestStates', vi.fn((_thread: string, asked: string[]) => new Promise((resolve) => {
+      reply = () => resolve(asked.map((token) => ({ token, state: 'finished', wakeItemId: '', answered: true })));
+    })));
+    requestAnswered('lead', undefined, 'tok');
+    await settle();
+    expect(reply).not.toBeNull();
+  });
+
+  it('applies nothing from that read', async () => {
+    setBindingMock('GetThreadRequestStates', vi.fn(() => new Promise(() => {})));
+    expect(requestAnswered('lead', undefined, 'tok')).toBe(false);
+    await settle();
+    if (!reply) throw new Error('the first test left no read out');
+    reply();
+    await settle();
+    expect(requestAnswered('lead', undefined, 'tok')).toBe(false);
   });
 });

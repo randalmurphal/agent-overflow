@@ -12,6 +12,7 @@
 // to whichever pane is currently focused.
 
 import { SvelteMap } from 'svelte/reactivity';
+import { createStore } from '../utils/store.svelte';
 
 export type ComposerPickerId = 'model' | 'effort' | 'access' | 'mcp' | 'branch';
 
@@ -34,7 +35,8 @@ export interface ComposerPickerHandle {
 // to sit on. The roll-up registers its button per pane so a picker opened
 // while its trigger is hidden can hang from the one control that is on
 // screen, whichever path opened it (roll-up row, chord, slash command).
-const fallbackAnchors = new Map<string, HTMLElement>();
+const store = createStore();
+const fallbackAnchors = store.collection(new Map<string, HTMLElement>());
 
 export function registerComposerPickerFallbackAnchor(paneId: string, el: HTMLElement): () => void {
   fallbackAnchors.set(paneId, el);
@@ -62,7 +64,7 @@ export function resolvePickerAnchor(
 
 // SvelteMap tracks registration changes without proxying handles. Selection
 // getters read the picker's existing derived state, so summaries stay reactive.
-const entries = new SvelteMap<string, ComposerPickerHandle>();
+const entries = store.collection(new SvelteMap<string, ComposerPickerHandle>());
 
 function entryKey(paneId: string, pickerId: ComposerPickerId): string {
   return `${paneId}:${pickerId}`;
@@ -116,9 +118,4 @@ export function isAnyComposerPickerOpen(): boolean {
     if (handle.isOpen()) return true;
   }
   return false;
-}
-
-export function resetComposerPickerRegistryForTest(): void {
-  entries.clear();
-  fallbackAnchors.clear();
 }

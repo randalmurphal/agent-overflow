@@ -25,9 +25,11 @@ import {
   applyWorkflowRunMapPhaseState,
   applyWorkflowRunMapSoftStop,
 } from './workflowRunMap.svelte';
+import { createStore } from '../utils/store.svelte';
 
 const MAX_ERROR_DEDUPE_KEYS = 100;
-const shownErrors = new Set<string>();
+const store = createStore();
+const shownErrors = store.collection(new Set<string>());
 
 export function applyWorkflowErrorEvent(event: WorkflowErrorEvent, origin?: EventOrigin): void {
   if (!event || typeof event.error !== 'string' || event.error.trim() === '') return;
@@ -77,8 +79,4 @@ function noteEventOwner(event: { itemId?: string; projectId?: string; threadId?:
 
 export function applyWorkflowDefinitionsChangedEvent(): void {
   applyWorkflowDefinitionsChanged();
-}
-
-export function resetWorkflowEventStateForTest(): void {
-  shownErrors.clear();
 }

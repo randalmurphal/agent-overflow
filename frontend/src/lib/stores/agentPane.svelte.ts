@@ -21,6 +21,7 @@ import { addPaneDestroyedObserver } from './panes.svelte';
 import { addCompanionClosedObserver, openCompanion } from './companionPanes.svelte';
 import { requestPaneLayoutPersistence } from './paneLayout.svelte';
 import type { AgentPaneBreadcrumbEntry, AgentPaneScopeSnapshot } from '../types/settings';
+import { createStore } from '../utils/store.svelte';
 
 /** Label the root breadcrumb entry carries — the thread itself. */
 export const AGENT_SCOPE_ROOT_LABEL = 'main';
@@ -75,9 +76,9 @@ export interface AgentPaneState {
   reset(): void;
 }
 
-const statesBySourcePane = new Map<string, AgentPaneState>();
-let unsubscribePaneDestroyed: (() => void) | null = null;
-let unsubscribeCompanionClosed: (() => void) | null = null;
+const store = createStore();
+const statesBySourcePane = store.collection(new Map<string, AgentPaneState>());
+const observing = store.value(() => false);
 
 // Registered on first use rather than from an app-level install hook: the
 // only thing these observers do is drop a Map entry, and lazy registration
@@ -85,28 +86,26 @@ let unsubscribeCompanionClosed: (() => void) | null = null;
 // lazily-imported chunk). Idempotent — `installCompanionPanes`'s cascade
 // close and this run independently, in either order.
 function ensurePaneDestroyedObserver(): void {
-  if (!unsubscribePaneDestroyed) {
-    unsubscribePaneDestroyed = addPaneDestroyedObserver((destroyedPaneId) => {
-      statesBySourcePane.delete(destroyedPaneId);
-    });
-  }
-  if (!unsubscribeCompanionClosed) {
-    unsubscribeCompanionClosed = addCompanionClosedObserver((sourcePaneId, kind) => {
-      if (kind === 'agent') statesBySourcePane.delete(sourcePaneId);
-    });
-  }
+  if (observing.current) return;
+  observing.current = true;
+  store.lifetime.add(addPaneDestroyedObserver((destroyedPaneId) => {
+    statesBySourcePane.delete(destroyedPaneId);
+  }));
+  store.lifetime.add(addCompanionClosedObserver((sourcePaneId, kind) => {
+    if (kind === 'agent') statesBySourcePane.delete(sourcePaneId);
+  }));
 }
 
 // True only while layout RESTORE is seeding a state. A save requested then
 // would snapshot the half-built layout (thread panes restored, companions
 // not yet), writing a layout with no companions in it at all.
-let seeding = false;
+const seeding = store.value(() => false);
 
 // The scope lives here, not on the layout item, but the pane-layout SNAPSHOT
 // is what persists it — so every scope change has to ask for a save the way
 // a layout mutation does.
 function noteScopeChanged(): void {
-  if (seeding) return;
+  if (seeding.current) return;
   requestPaneLayoutPersistence();
 }
 
@@ -242,7 +241,7 @@ export function seedAgentStateForPane(
   snapshot: AgentPaneScopeSnapshot,
 ): AgentPaneState | null {
   if (!snapshot.scopeItemId) return null;
-  seeding = true;
+  seeding.current = true;
   try {
     const state = agentStateForPane(sourcePaneId, threadId);
     state.reset();
@@ -255,7 +254,7 @@ export function seedAgentStateForPane(
     }
     return state;
   } finally {
-    seeding = false;
+    seeding.current = false;
   }
 }
 
@@ -283,13 +282,4 @@ export function openAgentCompanion(
   const state = agentStateForPane(sourcePaneId, threadId);
   state.setScope(launchItemId, label);
   return state;
-}
-
-export function __resetAgentPaneStateForTest(): void {
-  seeding = false;
-  statesBySourcePane.clear();
-  unsubscribePaneDestroyed?.();
-  unsubscribePaneDestroyed = null;
-  unsubscribeCompanionClosed?.();
-  unsubscribeCompanionClosed = null;
 }

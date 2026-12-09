@@ -11,7 +11,7 @@ import {
 } from '../../../test/helpers/backends';
 import { emitWailsEvent, resetWailsMocks } from '../../../test/mocks/wailsio-runtime';
 import { forgetThread, noteThread } from '../../transport/entityIndex';
-import { initDevServers, resetDevServersForTest } from '../../stores/devServers.svelte';
+import { initDevServers } from '../../stores/devServers.svelte';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 import type { DevServerList } from '../../stores/devServers.svelte';
 
@@ -766,7 +766,6 @@ describe('<CommandOutput>', () => {
 
       beforeEach(() => {
         resetWailsMocks();
-        resetDevServersForTest();
         resetStagedBackends();
         noteThread(THREAD, 'laptop');
         stageBackend();

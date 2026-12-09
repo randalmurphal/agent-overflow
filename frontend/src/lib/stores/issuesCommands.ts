@@ -8,9 +8,12 @@ import { registerCommand } from './commandRegistry.svelte';
 import { paneLayoutKindOf } from './paneLayout.svelte';
 import { getFocusedPaneId } from './panes.svelte';
 import { focusedToolKind, toggleTool } from './toolPanes.svelte';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 // Each pane's step back, by layout pane id.
-const backHandlers = new Map<string, () => void>();
+const backHandlers = store.collection(new Map<string, () => void>());
 
 /**
  * The step back out of the ticket the pane `paneId` shows. The returned
@@ -59,8 +62,4 @@ export function registerIssuesCommands(): void {
       if (paneId) backHandlers.get(paneId)?.();
     },
   });
-}
-
-export function resetIssuesCommandsForTest(): void {
-  backHandlers.clear();
 }

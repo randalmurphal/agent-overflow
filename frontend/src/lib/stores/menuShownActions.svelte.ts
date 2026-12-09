@@ -9,6 +9,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
 
 const KEY = 'menu-shown-actions';
 
@@ -22,7 +23,8 @@ function read(): Map<string, readonly string[]> {
   return out;
 }
 
-const chosen = new SvelteMap<string, readonly string[]>(read());
+const store = createStore();
+const chosen = store.collection(new SvelteMap<string, readonly string[]>(read()));
 
 if (typeof window !== 'undefined') {
   onFrontendValueChanged(KEY, () => {
@@ -46,8 +48,4 @@ export function setActionShown(menu: string, defaults: readonly string[], id: st
   // A failed save says so (`writeFrontendValue`); the choice holds until
   // the app closes.
   writeFrontendValue(KEY, Object.fromEntries(chosen));
-}
-
-export function resetMenuShownActionsForTest(): void {
-  chosen.clear();
 }

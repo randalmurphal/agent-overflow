@@ -8,9 +8,11 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { BackendKey } from '../transport/backendKey';
 import { bootFailureText } from '../transport/bootFailures';
 import { getTransportHelloFor } from './transportStatus.svelte';
+import { createStore } from '../utils/store.svelte';
 
 // Per backend, the launch and sentence last dismissed.
-const dismissed = new SvelteMap<BackendKey, string>();
+const store = createStore();
+const dismissed = store.collection(new SvelteMap<BackendKey, string>());
 
 function currentNotice(backend: BackendKey): { key: string; text: string } {
   const hello = getTransportHelloFor(backend);
@@ -27,9 +29,4 @@ export function getBootFailureNotice(backend: BackendKey): string {
 
 export function dismissBootFailureNotice(backend: BackendKey): void {
   dismissed.set(backend, currentNotice(backend).key);
-}
-
-/** Test seam: forget every dismissal. */
-export function __resetBootFailureNoticeForTest(): void {
-  dismissed.clear();
 }

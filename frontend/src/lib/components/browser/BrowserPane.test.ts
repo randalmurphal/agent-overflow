@@ -5,12 +5,12 @@ import BrowserPane from './BrowserPane.svelte';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
-import { applyBrowserCompanionState, noteBrowserPaneError, resetBrowserCompanionForTest } from '../../stores/browserCompanion.svelte';
+import { applyBrowserCompanionState, noteBrowserPaneError } from '../../stores/browserCompanion.svelte';
 import { paneForTest } from '../../../test/helpers/browserPane';
 import { openBrowserTab } from '../../stores/browserActions';
-import { BROWSER_FIND_DEBOUNCE_MS, BROWSER_FIND_STOP_ATTEMPTS, BROWSER_FIND_STOP_RETRY_MS, resetBrowserFindForTest } from '../../stores/browserFind.svelte';
+import { BROWSER_FIND_DEBOUNCE_MS, BROWSER_FIND_STOP_ATTEMPTS, BROWSER_FIND_STOP_RETRY_MS } from '../../stores/browserFind.svelte';
 import { closePaneFind, hasPaneFindProvider, isPaneFindOpen, openPaneFind, resetPaneFindForTest } from '../../stores/paneFind.svelte';
-import { installCompanionPanes, openCompanion, resetCompanionPanesForTest } from '../../stores/companionPanes.svelte';
+import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createPane, resetPanesForTest } from '../../stores/panes.svelte';
 import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
@@ -37,7 +37,6 @@ function state(pages: ReturnType<typeof page>[]) {
 
 describe('<BrowserPane> suspended pages', () => {
   beforeEach(() => {
-    resetBrowserCompanionForTest();
     setBindingMock('BrowserCompanionPaneDetach', async () => undefined);
     setBindingMock('BrowserCompanionPaneRect', async () => undefined);
   });
@@ -183,10 +182,7 @@ describe('<BrowserPane> suspended pages', () => {
 
 describe('<BrowserPane> find', () => {
   function resetAll(): void {
-    resetBrowserCompanionForTest();
-    resetBrowserFindForTest();
     resetPaneFindForTest();
-    resetCompanionPanesForTest();
     resetPaneLayoutForTest();
     resetPanesForTest();
   }
@@ -382,9 +378,7 @@ describe('<BrowserPane> find', () => {
 
 describe('<BrowserPane> tab lifecycle', () => {
   function resetAll(): void {
-    resetBrowserCompanionForTest();
     resetToastsForTest();
-    resetCompanionPanesForTest();
     resetPaneLayoutForTest();
     resetPanesForTest();
   }

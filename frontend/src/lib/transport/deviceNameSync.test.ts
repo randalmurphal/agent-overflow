@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDeviceNameSync } from '../stores/deviceNames';
-import { clientDeviceName, clientDeviceNameStatus, resetClientDeviceNameForTest, saveClientDeviceName } from '../stores/clientDeviceName.svelte';
+import { clientDeviceName, clientDeviceNameStatus, saveClientDeviceName } from '../stores/clientDeviceName.svelte';
+import { readFrontendValue } from '../stores/frontendStorage';
 import { stageBackend } from '../../test/helpers/backends';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
@@ -31,8 +32,9 @@ describe('device name publication', () => {
     stop = installDeviceNameSync();
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
     expect(send.mock.calls[0][0]).toBe('Pixel 9');
-    resetClientDeviceNameForTest();
     expect(clientDeviceName()).toBe('Pixel 9');
+    // What the next launch reads at load.
+    expect(readFrontendValue('device-name')).toBe('Pixel 9');
   });
 
   it('keeps an offline rename and publishes it on reconnect without re-pairing', async () => {

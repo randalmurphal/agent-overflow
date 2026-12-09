@@ -40,6 +40,7 @@ export type CacheTrimMode = 'idle' | 'hidden';
 
 type CacheTrimmer = (mode: CacheTrimMode) => void;
 
+// Outlives a reset: most trimmers register at their module's load.
 const extraTrimmers = new Set<CacheTrimmer>();
 
 /** Register a lazily loaded module's cold-cache trimmer without pulling that

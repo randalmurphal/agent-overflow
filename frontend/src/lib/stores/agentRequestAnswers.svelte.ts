@@ -6,6 +6,7 @@ import { onThreadAgentRowsChanged, type ThreadAgentRowChange } from './eventsThr
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { threadBackend } from '../transport/entityIndex';
 import { answeredRequestTokens } from '../utils/answeredRequestTokens';
+import { createStore } from '../utils/store.svelte';
 
 // Whether the answer to each request a thread made has reached that thread,
 // as the request ledger says (GetThreadRequestStates: the confirmed wake row,
@@ -33,22 +34,24 @@ const MAX_TOKENS = 256;
 /** What the ledger said: answered or not, or null for a token it does not know. */
 type Ledger = boolean | null;
 
+// The frame and status listeners hang on the store's lifetime from the first
+// ask; a read from before a reset sees its lifetime's signal aborted and
+// applies nothing.
+const store = createStore();
 // A row reads its own token's key, which changes only when its answer does.
-const answered = new SvelteMap<string, SvelteMap<string, Ledger>>();
+const answered = store.collection(new SvelteMap<string, SvelteMap<string, Ledger>>());
 // Recency, kept apart so that reordering wakes no reader: threads in the
 // order they were last read, each with its tokens in the order last asked.
-const recency = new Map<string, Set<string>>();
+const recency = store.collection(new Map<string, Set<string>>());
 // The mounted rows watching each token, by thread.
-const watched = new Map<string, Map<string, number>>();
+const watched = store.collection(new Map<string, Map<string, number>>());
 // Tokens to read, by thread: until the next microtask, or until the
 // thread's read in flight settles.
-const due = new Map<string, Set<string>>();
+const due = store.collection(new Map<string, Set<string>>());
 // Threads with a read in flight. One read per thread at a time, so an older
 // answer never lands over a newer one; what is asked meanwhile reads after.
-const reading = new Set<string>();
-// Bumped by a reset, so a read from before it applies nothing.
-let epoch = 0;
-let unsubscribe: (() => void) | null = null;
+const reading = store.collection(new Set<string>());
+const listening = store.value(() => false);
 
 /**
  * Whether the answer to a request threadId made has landed in its timeline:
@@ -96,15 +99,12 @@ export function watchRequestAnswer(threadId: string | null | undefined, token: s
  * read starts, so a frame naming it during that read reads it again.
  */
 function ask(threadId: string, tokens: readonly string[]): void {
-  if (!unsubscribe) {
-    const stopFrames = onThreadAgentRowsChanged(readAgain);
-    const stopStatus = onBackendStatusChange((backend, status) => {
+  if (!listening.current) {
+    listening.current = true;
+    store.lifetime.add(onThreadAgentRowsChanged(readAgain));
+    store.lifetime.add(onBackendStatusChange((backend, status) => {
       if (status.status === 'connected') readComputerAgain(backend);
-    });
-    unsubscribe = () => {
-      stopFrames();
-      stopStatus();
-    };
+    }));
   }
   const order = recency.get(threadId) ?? new Set<string>();
   recency.delete(threadId);
@@ -133,12 +133,12 @@ function flush(): void {
 
 /** One read of a thread's tokens, in calls of at most MAX_TOKENS; then what was asked meanwhile. */
 async function read(threadId: string, tokens: string[]): Promise<void> {
-  const at = epoch;
+  const { signal } = store.lifetime;
   reading.add(threadId);
   const call = async (chunk: string[]) => {
     try {
       const states = await GetThreadRequestStates(threadId, chunk);
-      if (at === epoch) apply(threadId, chunk, states ?? []);
+      if (!signal.aborted) apply(threadId, chunk, states ?? []);
     } catch (err) {
       // The rows keep what they showed; the next frame, gap or reconnect reads again.
       console.warn('agent request answers: read', threadId, err);
@@ -147,7 +147,7 @@ async function read(threadId: string, tokens: string[]): Promise<void> {
   const calls: Promise<void>[] = [];
   for (let from = 0; from < tokens.length; from += MAX_TOKENS) calls.push(call(tokens.slice(from, from + MAX_TOKENS)));
   await Promise.all(calls);
-  if (at !== epoch) return;
+  if (signal.aborted) return;
   reading.delete(threadId);
   if (due.has(threadId)) flush();
 }
@@ -209,15 +209,4 @@ function readAgain(change: ThreadAgentRowChange | null, backend: string): void {
   if (!order) return;
   if (!change.id) ask(change.threadId, [...order]);
   else if (order.has(change.id)) ask(change.threadId, [change.id]);
-}
-
-export function __resetAgentRequestAnswersForTest(): void {
-  answered.clear();
-  recency.clear();
-  watched.clear();
-  due.clear();
-  reading.clear();
-  epoch++;
-  unsubscribe?.();
-  unsubscribe = null;
 }

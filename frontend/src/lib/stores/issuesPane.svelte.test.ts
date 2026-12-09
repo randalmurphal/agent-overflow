@@ -8,7 +8,6 @@ import {
   hiddenCardFields,
   openingBoard,
   pickedBoard,
-  resetIssuesPaneForTest,
   saveOnlyMine,
   savedOnlyMine,
   setCardFieldShown,
@@ -37,7 +36,6 @@ function ref(backend: string, projectId: string, board: string): TrackerBoardRef
 
 beforeEach(() => {
   localStorage.clear();
-  resetIssuesPaneForTest();
 });
 
 describe('the board the pane opens on when none was picked', () => {

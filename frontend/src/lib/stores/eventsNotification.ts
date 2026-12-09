@@ -19,6 +19,7 @@ import {
   createNotificationActivationQueue,
   type NotificationTarget,
 } from './notificationActivationQueue';
+import { createStore } from '../utils/store.svelte';
 
 
 /** A notification may name an archived thread or arrive before the catalog.
@@ -71,11 +72,13 @@ export async function resolveNotificationWorkflow(id: string, backendId?: string
 
 export type { NotificationTarget } from './notificationActivationQueue';
 
-let retryToast: string | undefined;
+const store = createStore();
+const retryToast = store.value<string | undefined>(() => undefined);
 function clearRetryToast(): void {
-  if (retryToast) removeToast(retryToast);
-  retryToast = undefined;
+  if (retryToast.current) removeToast(retryToast.current);
+  retryToast.current = undefined;
 }
+store.onReset(clearRetryToast);
 
 // The store bindings are referenced inside closures, not at module-eval
 // time: suites that partially vi.mock the pane/thread stores (e.g.
@@ -95,7 +98,7 @@ function createAppNotificationActivationQueue() {
       const reason = isTemporarilyUnavailableError(error) || (error instanceof DisconnectedError && !error.terminal)
         ? 'Its computer is unavailable. Reconnect, then try again.'
         : errString(error).slice(0, 500);
-      retryToast = addErrorToast(`Could not open notification. ${reason}`, error, 0, {
+      retryToast.current = addErrorToast(`Could not open notification. ${reason}`, error, 0, {
         label: 'Try again',
         run: () => applyNotificationActivated(target),
       });
@@ -103,18 +106,13 @@ function createAppNotificationActivationQueue() {
   });
 }
 
-let notificationActivationQueue = createAppNotificationActivationQueue();
+const notificationActivationQueue = store.value(createAppNotificationActivationQueue);
 
 export function applyNotificationActivated(target: NotificationTarget): void {
   clearRetryToast();
-  notificationActivationQueue.receive(target);
+  notificationActivationQueue.current.receive(target);
 }
 
 export async function markNotificationHydrated(): Promise<void> {
-  await notificationActivationQueue.markHydrated();
-}
-
-export function resetNotificationActivationForTest(): void {
-  clearRetryToast();
-  notificationActivationQueue = createAppNotificationActivationQueue();
+  await notificationActivationQueue.current.markHydrated();
 }

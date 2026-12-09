@@ -5,9 +5,8 @@ import ChatMarkdown from './ChatMarkdown.svelte';
 import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
 import { __resetForgeEmojiForTest, loadForgeEmoji } from '../../utils/forgeEmoji.svelte';
 import * as extensionModule from '../../utils/forgeEmojiExtension';
-import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
-import { __reportImageBoxForTest, __resetImageTiersForTest } from '../../stores/imageTiers';
-import { __resetMediaBlobCacheForTest } from '../../utils/mediaBlobCache';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { __reportImageBoxForTest } from '../../stores/imageTiers';
 import { parseForgeAttachmentHref, type ForgeAttachmentSource } from '../../utils/forgeAttachments';
 
 vi.mock('../../transport/deviceSession', async (importOriginal) => ({
@@ -230,9 +229,6 @@ describe('claimed media beside linked text', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   });
   afterEach(() => {
-    __resetMediaBlobCacheForTest();
-    __resetImageTiersForTest();
-    resetBindingMocks();
     vi.restoreAllMocks();
   });
 

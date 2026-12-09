@@ -14,7 +14,7 @@ import {
 } from './sidebarLayout.svelte';
 import { resetSidebarCursorStore, setSidebarCursorForTest } from './sidebarCursor.svelte';
 import { getCompactScreen, noteCompactPaneShown, setCompactLayoutForTest, showCompactList, showCompactThread } from './layoutMode.svelte';
-import { companionForSource, installCompanionPanes, isCompanionOpen, openCompanion, resetCompanionPanesForTest } from './companionPanes.svelte';import { stepBack } from './stepBack';
+import { companionForSource, installCompanionPanes, isCompanionOpen, openCompanion } from './companionPanes.svelte';import { stepBack } from './stepBack';
 import {
   getActiveTurn,
   projectSendStarted,
@@ -36,7 +36,7 @@ import { closePalette, openPalette } from './palette.svelte';
 import { focusPane, getFocusedPaneId, registerPaneForTest } from './panes.svelte';
 import { PANE_NAV_COMMAND_IDS, TERMINAL_ESCAPE_COMMAND_IDS } from './paneNavCommands';
 import { getPaneLayoutItems, getPromotedPaneId, promotePane, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
-import { applyBrowserCompanionState, resetBrowserCompanionForTest } from './browserCompanion.svelte';
+import { applyBrowserCompanionState } from './browserCompanion.svelte';
 import { closeMessageSearch, isMessageSearchOpen } from './messageSearch.svelte';
 import { getToasts, resetToastsForTest } from './toast.svelte';
 import {
@@ -1532,7 +1532,6 @@ describe('pane find under compact', () => {
 
   beforeEach(() => {
     clearCommandRegistry();
-    resetCompanionPanesForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'a', paneId: 'a', kind: 'thread', widthPx: 412 }]);
     setKeybindingsForTest([...KEYBINDING_DEFAULTS]);
@@ -1543,7 +1542,6 @@ describe('pane find under compact', () => {
     release = null;
     setCompactLayoutForTest(false);
     showCompactList();
-    resetCompanionPanesForTest();
     resetPaneLayoutForTest();
     resetKeybindingsStore();
     document.body.replaceChildren();
@@ -2036,10 +2034,7 @@ describe('composer.picker.* commands', () => {
     { picker: 'model', state: 'a closed', initiallyOpen: false, called: 'open' },
     { picker: 'effort', state: 'an open', initiallyOpen: true, called: 'close' },
   ] as const)('toggling the chord calls $called() on $state handle', async ({ picker, initiallyOpen, called }) => {
-    const { registerComposerPicker, resetComposerPickerRegistryForTest } = await import(
-      './composerPickerRegistry.svelte'
-    );
-    resetComposerPickerRegistryForTest();
+    const { registerComposerPicker } = await import('./composerPickerRegistry.svelte');
     const pane = readyPane();
     registerFixtureCommands(pane);
     let isOpen: boolean = initiallyOpen;
@@ -2051,7 +2046,6 @@ describe('composer.picker.* commands', () => {
     });
     runCommand(`composer.picker.${picker}`, makeCommandContext(pane, {}) as CommandContext);
     expect(calls).toEqual([called]);
-    resetComposerPickerRegistryForTest();
   });
 });
 
@@ -2358,7 +2352,6 @@ describe('pane navigation into a terminal pane', () => {
       } finally {
         leftComposer.cleanup();
         hostedComposer.cleanup();
-        resetCompanionPanesForTest();
       }
     });
   }
@@ -2773,7 +2766,6 @@ describe('compact-gated commands', () => {
     expect(runCommand('pane.close', makeCommandContext(pane, {}) as CommandContext)).toBe(true);
     expect(isCompanionOpen('a', 'plan')).toBe(false);
     expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['a']);
-    resetCompanionPanesForTest();
   });
 
   // Focus a browser on the desktop, then the compact list covers it: the
@@ -2808,8 +2800,6 @@ describe('compact-gated commands', () => {
     expect(close()).toBe(true);
     expect(act).toHaveBeenCalledWith('thread-1', expect.objectContaining({ kind: 'close', pageId: 'p1', mount: 'mount-1' }));
     attached.release();
-    resetBrowserCompanionForTest();
-    resetCompanionPanesForTest();
     resetKeybindingsStore();
   });
 
@@ -2859,8 +2849,6 @@ describe('compact-gated commands', () => {
     }
     expect(act).toHaveBeenLastCalledWith('thread-1', expect.objectContaining({ kind: 'close', pageId: 'p1', mount: 'mount-1' }));
     attached.release();
-    resetBrowserCompanionForTest();
-    resetCompanionPanesForTest();
     resetKeybindingsStore();
   });
 
@@ -2876,7 +2864,6 @@ describe('compact-gated commands', () => {
     expect(runCommand('pane.close', makeCommandContext(pane, {}) as CommandContext)).toBe(true);
     expect(isCompanionOpen('a', 'plan')).toBe(false);
     expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['a']);
-    resetCompanionPanesForTest();
   });
 });
 
@@ -2884,6 +2871,9 @@ describe('compact-gated commands', () => {
 // DISABLED without the grant — absent from the palette, chord falling
 // through — rather than running and reporting a refusal.
 describe('capability-gated commands', () => {
+  beforeEach(() => {
+    registerBuiltinCommands(makeBuiltinHooks());
+  });
   afterEach(() => {
     resetToLocalPage();
   });

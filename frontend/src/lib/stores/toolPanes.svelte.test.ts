@@ -48,10 +48,9 @@ import {
   installCompanionPanes,
   isCompanionOpen,
   openCompanion,
-  resetCompanionPanesForTest,
 } from './companionPanes.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactThread } from './layoutMode.svelte';
-import { appStorageGet, appStorageSet, resetAppStorageForTest } from './appStorage';
+import { appStorageGet, appStorageSet } from './appStorage';
 import { onPaneReveal } from './uiChannels';
 import { prependThread, replaceAllThreads } from './threads.svelte';
 import { openDraftThreadForProject } from './threadCreation.svelte';
@@ -112,11 +111,9 @@ function threadLayout(items: PaneLayoutItem[], focus: string): void {
 
 function resetAll(): void {
   resetToolPanesForTest();
-  resetCompanionPanesForTest();
   resetPanesForTest();
   resetPaneLayoutForTest();
   setPaneLayoutItemsForTest([]);
-  resetAppStorageForTest();
   replaceAllThreads([]);
   setCompactLayoutForTest(false);
 }

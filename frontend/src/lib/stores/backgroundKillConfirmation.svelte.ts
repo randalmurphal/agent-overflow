@@ -19,6 +19,7 @@
  */
 
 import type { BackgroundKillAgent } from '../transport/backgroundKillRefusal';
+import { createStore } from '../utils/store.svelte';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 
 export interface PendingBackgroundKill {
@@ -31,11 +32,14 @@ interface PendingAsk extends PendingBackgroundKill {
   resolve: (stop: boolean) => void;
 }
 
-let pending: PendingAsk | null = $state.raw(null);
+const store = createStore();
+const pending = store.raw<PendingAsk | null>(() => null);
+// A reset settles the open question as "keep them", so no asker hangs.
+store.onReset(() => resolveBackgroundKillConfirmation(false));
 
 /** The open question, or null. Tracked. */
 export function pendingBackgroundKillConfirmation(): PendingBackgroundKill | null {
-  return pending;
+  return pending.current;
 }
 
 /**
@@ -46,9 +50,9 @@ export function confirmBackgroundKill(
   threadId: string,
   agents: readonly BackgroundKillAgent[],
 ): Promise<boolean> {
-  const previous = pending;
+  const previous = pending.current;
   const promise = new Promise<boolean>((resolve) => {
-    pending = { threadId, agents, resolve };
+    pending.current = { threadId, agents, resolve };
   });
   previous?.resolve(false);
   return promise;
@@ -56,8 +60,8 @@ export function confirmBackgroundKill(
 
 /** Settle the open question. No-op when nothing is pending. */
 export function resolveBackgroundKillConfirmation(stop: boolean): void {
-  const current = pending;
-  pending = null;
+  const current = pending.current;
+  pending.current = null;
   current?.resolve(stop);
 }
 
@@ -67,14 +71,10 @@ export function resolveBackgroundKillConfirmation(stop: boolean): void {
  * is "keep them".
  */
 export function cancelBackgroundKillConfirmationForThread(threadId: string): void {
-  if (pending?.threadId !== threadId) return;
-  resolveBackgroundKillConfirmation(false);
-}
-
-export function resetForTest(): void {
+  if (pending.current?.threadId !== threadId) return;
   resolveBackgroundKillConfirmation(false);
 }
 
 onThreadHistoryInvalidated((owns) => {
-  if (pending && owns(pending.threadId)) resolveBackgroundKillConfirmation(false);
+  if (pending.current && owns(pending.current.threadId)) resolveBackgroundKillConfirmation(false);
 });

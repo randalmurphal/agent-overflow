@@ -45,6 +45,7 @@ import { errString } from '../utils/errors';
 import { createLifetime } from '../utils/lifetime';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { customSoundUrl, ensureCustomSounds, onCustomSoundsChanged } from './sounds.svelte';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * The built-in cues, keyed by the value `settings.NotifyCue*` carries.
@@ -91,9 +92,10 @@ const UNKNOWN_CUE = 'notification cue is not a built-in';
 const MISSING_CUSTOM_CUE = 'custom notification cue is missing, played the default';
 const NOT_UNLOCKED = 'notification cue suppressed before first user gesture';
 
-const elements = new Map<string, HTMLAudioElement>();
-let lastPlayedAt = Number.NEGATIVE_INFINITY;
-let unlocked = false;
+const store = createStore();
+const elements = store.collection(new Map<string, HTMLAudioElement>());
+const lastPlayedAt = store.value(() => Number.NEGATIVE_INFINITY);
+const unlocked = store.value(() => false);
 
 /** The wire payload of `notification:sound`. */
 export interface NotificationSoundEvent {
@@ -140,6 +142,8 @@ function dropCustomElements(): void {
     elements.delete(cue);
   }
 }
+// Releases the custom cues' audio before the cache is cleared.
+store.onReset(dropCustomElements);
 
 /**
  * Resolve what will actually be played, substituting the event's default for a
@@ -182,7 +186,7 @@ export function installNotificationSoundUnlock(): () => void {
   life.add(onCustomSoundsChanged(dropCustomElements));
   const gestures = life.child();
   const arm = (): void => {
-    unlocked = true;
+    unlocked.current = true;
     gestures.dispose();
   };
   for (const name of ['pointerdown', 'keydown', 'touchstart']) {
@@ -204,17 +208,17 @@ export function installNotificationSoundUnlock(): () => void {
  * than a notification nobody hears.
  */
 export function playNotificationCue(cue: string, event?: string): void {
-  if (!unlocked) {
+  if (!unlocked.current) {
     reportFrontendDiagnostic(NOT_UNLOCKED, cue);
     return;
   }
   const at = nowMs();
-  if (at - lastPlayedAt < NOTIFICATION_SOUND_COOLDOWN_MS) return;
+  if (at - lastPlayedAt.current < NOTIFICATION_SOUND_COOLDOWN_MS) return;
   const resolved = resolveCue(cue, event);
   if (!resolved) return;
   // Claim the window BEFORE play() resolves: two frames in the same tick must
   // not both get through while the first is still starting.
-  lastPlayedAt = at;
+  lastPlayedAt.current = at;
   const { element } = resolved;
   try {
     element.currentTime = 0;
@@ -238,15 +242,7 @@ export function applyNotificationSoundEvent(value: unknown): void {
   playNotificationCue(frame.cue, typeof frame.event === 'string' ? frame.event : undefined);
 }
 
-/** Test-only: drops the cooldown, the unlock and the cached elements. */
-export function __resetNotificationSoundForTest(): void {
-  dropCustomElements();
-  elements.clear();
-  lastPlayedAt = Number.NEGATIVE_INFINITY;
-  unlocked = false;
-}
-
 /** Test-only: arms playback without dispatching a real gesture. */
 export function __unlockNotificationSoundForTest(): void {
-  unlocked = true;
+  unlocked.current = true;
 }

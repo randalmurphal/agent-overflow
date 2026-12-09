@@ -4,9 +4,8 @@ import BrowserPane from './BrowserPane.svelte';
 import { makeStubPanelContext } from '../../../test/helpers/panelContext';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
-import { resetBrowserCompanionForTest } from '../../stores/browserCompanion.svelte';
 import { focusBrowserAddressBar } from '../../stores/browserAddressFocus.svelte';
-import { installCompanionPanes, openCompanion, resetCompanionPanesForTest } from '../../stores/companionPanes.svelte';
+import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
 import { getPromotedPaneId, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createPane, resetPanesForTest } from '../../stores/panes.svelte';
 import { resetToastsForTest } from '../../stores/toast.svelte';
@@ -37,9 +36,7 @@ function listing(path: string) {
 }
 
 function resetAll(): void {
-  resetBrowserCompanionForTest();
   resetToastsForTest();
-  resetCompanionPanesForTest();
   resetPaneLayoutForTest();
   resetPanesForTest();
 }

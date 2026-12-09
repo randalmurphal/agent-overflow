@@ -15,7 +15,7 @@ import type { PRRef } from '../../utils/prReference';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 import { commitList } from '../../../test/helpers/commitList';
 import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
-import { __diffSpanCacheStatsForTest, resetDiffSpanCacheForTest } from '../../stores/diffSpanCache.svelte';
+import { __diffSpanCacheStatsForTest } from '../../stores/diffSpanCache.svelte';
 import { resetSyntaxClassNamesForTest } from '../../stores/syntaxSpans';
 
 // The review pane on the Pull requests page: a PR with no thread pane.
@@ -141,7 +141,6 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
   });
 
   it('files its diff spans under the PR and drops them with the last state on that PR', async () => {
-    resetDiffSpanCacheForTest();
     resetSyntaxClassNamesForTest();
     setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
     setBindingMock('HighlightClassNames', async () => ['none', 'c1']);

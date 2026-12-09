@@ -13,7 +13,7 @@ import {
   syncSidebarLayoutFromAppStorage,
   toggleSidebarCollapsed,
 } from './sidebarLayout.svelte';
-import { appStorageGet, appStorageSet, resetAppStorageForTest } from './appStorage';
+import { appStorageGet, appStorageSet, reinitAppStorageForTest } from './appStorage';
 import { setAppShellWidth } from './layoutMetrics.svelte';
 
 const WIDTH_KEY = 'sidebar:width';
@@ -223,7 +223,8 @@ describe('sidebar layout store', () => {
 
     it('leaves state alone when the bucket holds neither key', () => {
       setSidebarWidth(330);
-      resetAppStorageForTest();
+      localStorage.clear();
+      reinitAppStorageForTest();
       syncSidebarLayoutFromAppStorage();
       expect(getSidebarWidth()).toBe(330);
       expect(isSidebarCollapsed()).toBe(false);

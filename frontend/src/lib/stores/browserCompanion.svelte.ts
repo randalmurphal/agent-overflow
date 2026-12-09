@@ -27,6 +27,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { userFacingError } from '../utils/userFacingError';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { addErrorToast } from './toast.svelte';
+import { createStore } from '../utils/store.svelte';
 
 // The browser pane's state store. The pane surface itself is an empty host
 // rect the platform positions a NATIVE browser view over (spec
@@ -91,10 +92,9 @@ export interface BrowserCompanionObserver {
   focusSettled?(event: BrowserCompanionEvent): void;
   /** The thread's pane mount ended with its attachment. */
   mountEnded?(mount: BrowserMountId): void;
-  /** resetBrowserCompanionForTest: drop all state, telling no one. */
-  resetForTest?(): void;
 }
 
+// Outlives a reset: the parts register at their module load, which never runs again.
 const observers: BrowserCompanionObserver[] = [];
 
 /** Registers a part's observer; parts register once, at module setup. */
@@ -107,7 +107,8 @@ export function observeBrowserCompanion(observer: BrowserCompanionObserver): voi
 // was away: an edge starts a new generation, a snapshot is known only in the
 // generation it was admitted in, and an answer to a call started in an older
 // one is not admitted.
-let connectionGeneration = 0;
+const store = createStore();
+const connectionGeneration = store.value(() => 0);
 
 // The brand only this module can write: a stamp is taken here, when a call
 // that admits state starts.
@@ -137,7 +138,7 @@ interface AcceptedState {
 // only when ITS thread's state changes. A known empty snapshot (no pages) is
 // data: the thread has no tab. The reads in flight, one per thread.
 const snapshots = createKeyedSignalRegistry<AcceptedState | null>(null);
-const stateReads = new Map<string, { readonly token: symbol; readonly promise: Promise<void> }>();
+const stateReads = store.collection(new Map<string, { readonly token: symbol; readonly promise: Promise<void> }>());
 
 // The transport can write a push published after a call returned ahead of
 // its reply. The backend numbers every snapshot, so the newest by that
@@ -151,16 +152,18 @@ const stateOrder = createSequenceGate();
 // set loses its snapshot, its place in the order and its read in flight; a
 // surface that shows it again reads it again. Null until the first
 // composition, keeping every thread.
-let keptThreads: ReadonlySet<string> | null = null;
+const keptThreads = store.value<ReadonlySet<string> | null>(() => null);
 
 // The window's observation of each kept thread: one identity from the
 // thread's entering the kept set to its leaving it. Taken on first use
 // while the thread is kept, and ended by its release, so a thread shown
-// again is observed afresh.
-const observations = new Map<string, symbol>();
+// again is observed afresh. A reset ends every observation, so no answer to
+// a call started before it is admitted after it.
+const observations = store.collection(new Map<string, symbol>());
 
 function observationOf(threadId: string): symbol | null {
-  if (keptThreads !== null && !keptThreads.has(threadId)) return null;
+  const kept = keptThreads.current;
+  if (kept !== null && !kept.has(threadId)) return null;
   let observation = observations.get(threadId);
   if (!observation) {
     observation = Symbol(threadId);
@@ -170,7 +173,7 @@ function observationOf(threadId: string): symbol | null {
 }
 
 onWatchedThreadsComposed((threadIds) => {
-  keptThreads = threadIds;
+  keptThreads.current = threadIds;
   const released = new Set<string>();
   for (const threadId of snapshots.keys()) if (!threadIds.has(threadId)) released.add(threadId);
   for (const threadId of stateReads.keys()) if (!threadIds.has(threadId)) released.add(threadId);
@@ -188,11 +191,11 @@ function releaseThreadState(threadId: string): void {
 
 /** Stamps a call that admits the thread's state, as it starts (BrowserStateStamp). */
 export function browserStateStamp(threadId: string): BrowserStateStamp {
-  return { [stampOf]: true, threadId, generation: connectionGeneration, observation: observationOf(threadId) };
+  return { [stampOf]: true, threadId, generation: connectionGeneration.current, observation: observationOf(threadId) };
 }
 
 function stampCurrent(stamp: BrowserStateStamp): boolean {
-  return stamp.generation === connectionGeneration && stamp.observation !== null && observations.get(stamp.threadId) === stamp.observation;
+  return stamp.generation === connectionGeneration.current && stamp.observation !== null && observations.get(stamp.threadId) === stamp.observation;
 }
 
 /**
@@ -209,7 +212,7 @@ export type BrowserThreadSnapshot =
  */
 export function browserThreadSnapshot(threadId: string): BrowserThreadSnapshot {
   const accepted = untrack(() => snapshots.get(threadId));
-  if (!accepted || accepted.generation !== connectionGeneration) return { status: 'unknown' };
+  if (!accepted || accepted.generation !== connectionGeneration.current) return { status: 'unknown' };
   return { status: 'known', snapshot: accepted.state };
 }
 
@@ -335,7 +338,7 @@ export function revealBrowserPane(threadId: string): void {
   if (companion && !untrack(() => isPaneOnScreen(companion.paneId))) revealPane(companion.paneId);
 }
 
-const store = createEntityStore<BrowserPaneMount, void>({
+const entities = createEntityStore<BrowserPaneMount, void>({
   name: 'browserCompanion',
   // Native views and their mounts belong to this window's local execution host.
   backendForKey: () => HOME_BACKEND,
@@ -358,7 +361,7 @@ const store = createEntityStore<BrowserPaneMount, void>({
     return async () => {
       // The entity store keeps the value through a re-acquire; a detached
       // mount is no longer one to address.
-      if (store.snapshot(key)?.pane === pane) store.apply(key, { pane: null }, { preserveError: true });
+      if (entities.snapshot(key)?.pane === pane) entities.apply(key, { pane: null }, { preserveError: true });
       actionErrors.drop(mount);
       for (const observer of observers) observer.mountEnded?.(mount);
       await BrowserCompanionPaneDetach(result.id);
@@ -367,7 +370,7 @@ const store = createEntityStore<BrowserPaneMount, void>({
 });
 
 export function attachBrowserCompanion(threadId: string): EntityAttachment<BrowserPaneMount> {
-  return store.attach(threadId, undefined);
+  return entities.attach(threadId, undefined);
 }
 
 /**
@@ -377,7 +380,7 @@ export function attachBrowserCompanion(threadId: string): EntityAttachment<Brows
  * this window may send from or show. Reactive.
  */
 export function browserPaneAttachment(threadId: string): BrowserPaneAttachment | null {
-  const pane = store.peek(threadId)?.pane ?? null;
+  const pane = entities.peek(threadId)?.pane ?? null;
   return pane && canUseNativeBrowser(threadId) ? pane : null;
 }
 
@@ -387,7 +390,7 @@ export function browserPaneAttachment(threadId: string): BrowserPaneAttachment |
  * sent or an answer is shown.
  */
 export function isCurrentBrowserPane(pane: BrowserPaneAttachment): boolean {
-  return store.snapshot(pane.threadId)?.pane === pane && canUseNativeBrowser(pane.threadId);
+  return entities.snapshot(pane.threadId)?.pane === pane && canUseNativeBrowser(pane.threadId);
 }
 
 /**
@@ -407,8 +410,8 @@ export function browserPaneMountId(threadId: string): BrowserMountId | null {
 
 /** The attached pane whose mount is `mount`, null when no thread has it attached. */
 export function browserPaneOfMount(mount: string): BrowserPaneAttachment | null {
-  for (const threadId of store.keys()) {
-    const pane = store.snapshot(threadId)?.pane;
+  for (const threadId of entities.keys()) {
+    const pane = entities.snapshot(threadId)?.pane;
     if (pane?.mount === mount) return pane;
   }
   return null;
@@ -435,7 +438,7 @@ export function browserSourcePaneShown(threadId: string): boolean {
 export function applyBrowserCompanionState(event: BrowserCompanionEvent): void {
   if (!event?.threadId) return;
   if (event.kind === 'error') {
-    store.applyError(event.threadId, new Error(event.error || 'Browser pane failed'));
+    entities.applyError(event.threadId, new Error(event.error || 'Browser pane failed'));
     return;
   }
   if (event.kind === 'accelerator') {
@@ -480,8 +483,8 @@ export function admitBrowserState(event: BrowserCompanionEvent, stamp: BrowserSt
   presentBrowserState(event.threadId, event);
   // A state is evidence the mounted pane works again: it replaces a failure
   // the backend reported for the pane.
-  const mounted = store.snapshot(event.threadId);
-  if (mounted && untrack(() => store.peekError(event.threadId))) store.apply(event.threadId, { ...mounted });
+  const mounted = entities.snapshot(event.threadId);
+  if (mounted && untrack(() => entities.peekError(event.threadId))) entities.apply(event.threadId, { ...mounted });
 }
 
 /**
@@ -527,7 +530,7 @@ export function browserPaneShown(threadId: string): boolean {
 
 /** Whether the thread's browser pane is open here, with its banner. */
 export function browserPaneOpen(threadId: string): boolean {
-  return browserPaneShown(threadId) && !!store.snapshot(threadId);
+  return browserPaneShown(threadId) && !!entities.snapshot(threadId);
 }
 
 // A find stop that could not be delivered, per thread (stores/browserFind):
@@ -550,6 +553,14 @@ export function browserFindCleanupError(threadId: string): string {
 // mount, so it lives as long as that mount and no other mount's pane shows
 // it.
 const actionErrors = createKeyedSignalRegistry<string>('');
+
+store.onReset(() => {
+  stateOrder.reset();
+  snapshots.reset();
+  findCleanupErrors.reset();
+  actionErrors.reset();
+  entities.resetForTest();
+});
 
 /**
  * Writes, or with '' clears, the banner of `pane`, the attachment the
@@ -603,7 +614,7 @@ export function readBrowserCompanionState(threadId: string): Promise<void> {
       // Not admitted when older than a state already admitted, which then
       // is the known one; or when an edge passed, and then read again.
       admitBrowserState(state, stamp);
-      if (stamp.generation === connectionGeneration && browserThreadSnapshot(threadId).status === 'unknown') {
+      if (stamp.generation === connectionGeneration.current && browserThreadSnapshot(threadId).status === 'unknown') {
         throw new Error('The browser answered with no state for this conversation.');
       }
     }
@@ -640,7 +651,7 @@ export function hydrateBrowserCompanionState(threadId: string): void {
  * any other is read when a pane shows it.
  */
 export function refreshBrowserCompanionStates(): void {
-  connectionGeneration += 1;
+  connectionGeneration.current += 1;
   for (const [, pane] of getAllPanes()) {
     if (pane.threadId) hydrateBrowserCompanionState(pane.threadId);
   }
@@ -672,18 +683,4 @@ addPaneThreadMountedObserver(reconcileBrowserCompanionForPane);
 /** Test hook: the threads this window keeps browser state or a read for. */
 export function browserStateThreadsForTest(): string[] {
   return [...new Set([...snapshots.keys(), ...stateReads.keys()])].sort();
-}
-
-export function resetBrowserCompanionForTest(): void {
-  // An answer to a call a test started before the reset is not admitted after it.
-  connectionGeneration += 1;
-  keptThreads = null;
-  observations.clear();
-  for (const observer of observers) observer.resetForTest?.();
-  stateOrder.reset();
-  snapshots.reset();
-  findCleanupErrors.reset();
-  actionErrors.reset();
-  stateReads.clear();
-  store.resetForTest();
 }

@@ -28,7 +28,7 @@ import { buildSidebarEntries } from '../components/sidebar/sidebarEntries';
 import { noteProject } from '../transport/entityIndex';
 import { stageBackend } from '../../test/helpers/backends';
 import { listCatalogTreesForTest, resetSidebarCatalogsForTest } from './sidebarCatalogs';
-import { appStorageGet, hydrateAppStorage, resetAppStorageForTest } from './appStorage';
+import { appStorageGet, hydrateAppStorage, reinitAppStorageForTest } from './appStorage';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { THREAD_PREVIEW_LIMIT } from '../utils/sidebarThreadLimits';
 import { getThreadListVisibleLimit } from './sidebar.svelte';
@@ -546,7 +546,8 @@ describe('the records it keeps', () => {
 
   it('drops a fold memory holds when the hydrated bucket has none', async () => {
     setEntryExpanded('proj-stale', false);
-    resetAppStorageForTest();
+    localStorage.clear();
+    reinitAppStorageForTest();
     setBindingMock('GetUIState', async () => ({}));
     await hydrateAppStorage();
     syncSidebarEntryDisclosureFromAppStorage();

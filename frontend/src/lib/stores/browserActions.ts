@@ -32,6 +32,7 @@ import { getCompanionPane } from './companionPanes.svelte';
 import { getPane, paneCommandTarget } from './panes.svelte';
 import { TransportError } from '../transport/wsClient';
 import { addErrorToast, getToasts } from './toast.svelte';
+import { createStore } from '../utils/store.svelte';
 
 // What the user's gestures on a thread's browser mean: the pane's chrome,
 // the chat header's button, the keyboard's commands on the shown tab. Each
@@ -45,7 +46,8 @@ import { addErrorToast, getToasts } from './toast.svelte';
 // write, so a focus refusal that arrives after a newer action knows it is
 // older than that action's banner. An action with no pane to show it in
 // counts nowhere, and a mount's count ends with the mount.
-const browserActionCounts = new Map<BrowserMountId, number>();
+const store = createStore();
+const browserActionCounts = store.collection(new Map<BrowserMountId, number>());
 
 /** How many chrome actions have started with `pane`'s banner. */
 export function browserActionsStarted(pane: BrowserPaneAttachment): number {
@@ -432,8 +434,5 @@ async function showBrowserFromHeader(threadId: string): Promise<void> {
 observeBrowserCompanion({
   mountEnded: (mount) => {
     browserActionCounts.delete(mount);
-  },
-  resetForTest: () => {
-    browserActionCounts.clear();
   },
 });

@@ -16,7 +16,7 @@ import {
   syncSidebarFromAppStorage,
   syncSidebarFromSettings,
 } from './sidebar.svelte';
-import { appStorageGet, hydrateAppStorage, resetAppStorageForTest } from './appStorage';
+import { appStorageGet, hydrateAppStorage, reinitAppStorageForTest } from './appStorage';
 import { loadSettings } from './settings.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { makeSettings } from '../../test/helpers/settings';
@@ -212,7 +212,8 @@ describe('sidebar store', () => {
       // Simulate a fresh client: memory holds stale state from a prior
       // identity, the new bucket is empty and holds no pending writes.
       toggleGroup('group-stale');
-      resetAppStorageForTest();
+      localStorage.clear();
+      reinitAppStorageForTest();
       setBindingMock('GetUIState', async () => ({}));
       await hydrateAppStorage();
 

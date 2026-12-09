@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import BrowserDownloadsControlHarness from './BrowserDownloadsControlHarness.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { applyBrowserCompanionState, resetBrowserCompanionForTest } from '../../stores/browserCompanion.svelte';
+import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
 import { airspaceSurfaces } from '../../utils/paneAirspace.svelte';
 import { attachBrowserPaneForTest } from '../../../test/helpers/browserPane';
 import { forgetBackendEntities, forgetThread, noteThread } from '../../transport/entityIndex';
@@ -31,7 +31,6 @@ function seed(downloads: ReturnType<typeof download>[]) {
 describe('<BrowserDownloadsControl>', () => {
   let act: ReturnType<typeof vi.fn>;
   beforeEach(() => {
-    resetBrowserCompanionForTest();
     seq = 0;
     // An action answers with the state the pane already has.
     act = setBindingMock('BrowserCompanionDo', vi.fn(async () => last));

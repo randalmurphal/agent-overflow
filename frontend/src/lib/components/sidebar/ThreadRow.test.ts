@@ -25,7 +25,6 @@ import {
 } from '../../stores/keybindings.svelte';
 import { relativeTime } from '../../utils/format';
 import {
-  resetKeyboardModifiersForTest,
   subscribeJumpHints,
   trackSidebarJumpRows,
 } from '../../stores/keyboardModifiers.svelte';
@@ -1365,7 +1364,6 @@ describe('<ThreadRow> live status dot', () => {
     } finally {
       release?.();
       tracking?.destroy();
-      resetKeyboardModifiersForTest();
       resetKeybindingsStore();
       vi.useRealTimers();
     }

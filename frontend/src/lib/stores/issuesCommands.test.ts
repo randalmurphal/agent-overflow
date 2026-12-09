@@ -3,7 +3,7 @@ import { applySettingsSnapshot } from './settings.svelte';
 import { makeSettings } from '../../test/helpers/settings';
 import { clearCommandRegistry, getCommand, isCommandEnabled, runCommand, type CommandContext } from './commandRegistry.svelte';
 import { makeCommandContext } from './builtinCommands.svelte';
-import { isIssuesPaneFocused, registerIssuesBackHandler, registerIssuesCommands, resetIssuesCommandsForTest } from './issuesCommands';
+import { isIssuesPaneFocused, registerIssuesBackHandler, registerIssuesCommands } from './issuesCommands';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
 import { focusPane } from './panes.svelte';
 import { openTool } from './toolPanes.svelte';
@@ -27,7 +27,6 @@ describe('issues commands', () => {
 
   afterEach(() => {
     resetToLocalPage();
-    resetIssuesCommandsForTest();
   });
 
   it('offers Issues: Open only while a computer lets this window read issue trackers', async () => {

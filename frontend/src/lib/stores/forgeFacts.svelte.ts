@@ -95,6 +95,7 @@ import { onBackendStatusChange } from './transportStatus.svelte';
 import { ResolveForgeFacts } from './bindings';
 import { withBackendTarget } from '../transport/backends';
 import { prReferenceWire } from '../utils/prReference';
+import { createStore } from '../utils/store.svelte';
 
 /** The facts one PR holds at most. */
 export const MAX_FACTS_PER_PR = 4096;
@@ -131,7 +132,8 @@ const bound: ResolveForgeFactsCall = async (backend, workspace, pr, revision, ke
   if (answer === null) return null;
   return { facts: (Array.isArray(answer.facts) ? answer.facts : []) as ForgeFact[] };
 };
-let resolver: ResolveForgeFactsCall = bound;
+const store = createStore();
+const resolver = store.value<ResolveForgeFactsCall>(() => bound);
 
 /**
  * Asks `backend` for the facts `keys` name, about `pr` at `revision` in
@@ -149,12 +151,12 @@ export function resolveForgeFacts(
   keys: readonly string[],
   fresh: boolean,
 ): Promise<ForgeFacts | null> {
-  return resolver(backend, workspace, pr, revision, keys, fresh);
+  return resolver.current(backend, workspace, pr, revision, keys, fresh);
 }
 
 /** Test seam: answer calls with `call`, or restore the default with null. */
 export function __setResolveForgeFactsForTest(call: ResolveForgeFactsCall | null): void {
-  resolver = call ?? bound;
+  resolver.current = call ?? bound;
 }
 
 /** One key's state. `state` and `sig` never change in place: a snapshot
@@ -225,23 +227,23 @@ interface PRFacts {
   revision: PRRevision | null;
 }
 
-const prs = new Map<string, PRFacts>();
+const prs = store.collection(new Map<string, PRFacts>());
 /** Each PR's facts version, the one thing a reader tracks. */
-const versions = new SvelteMap<string, number>();
+const versions = store.collection(new SvelteMap<string, number>());
 /** Computers without `ResolveForgeFacts`: not asked again until their
  * connection changes. */
-const lacking = new Set<BackendKey>();
-let signatures = 0;
+const lacking = store.collection(new Set<BackendKey>());
+const signatures = store.value(() => 0);
 
 const PENDING_SIG = 'p';
 const NO_KEYS: readonly string[] = Object.freeze([]);
 const UNAVAILABLE = (key: string): ForgeFact => ({ key, status: 'unavailable' });
 /** The checkout each held PR was attached from, until its revision loads. */
-const workspaces = new Map<string, WorkspaceRef>();
+const workspaces = store.collection(new Map<string, WorkspaceRef>());
 const EMPTY_READER: ForgeFactReader = Object.freeze({ get: () => undefined, signature: () => '' });
 
 /** Observability for tests: what the store holds and does. */
-export const forgeFactsCounters = { scans: 0, calls: 0, keysAsked: 0, requestArrays: 0 };
+export const forgeFactsCounters = store.value(() => ({ scans: 0, calls: 0, keysAsked: 0, requestArrays: 0 }));
 
 onBackendStatusChange((backend) => {
   lacking.delete(backend);
@@ -334,7 +336,7 @@ export function observePRFacts(
   // Scans `text` and holds, for the body `id`, the keys the PR has a fact
   // for or has room to ask about.
   const admit = (id: string, text: string) => {
-    forgeFactsCounters.scans++;
+    forgeFactsCounters.current.scans++;
     const { keys, readsHead } = pr.scan(text, pr.frameRevision);
     let kept: string[] | null = null;
     let past = false;
@@ -408,7 +410,7 @@ function revisionId(revision: FactRevision): string {
 }
 
 function newRequest(): string[] {
-  forgeFactsCounters.requestArrays++;
+  forgeFactsCounters.current.requestArrays++;
   return [];
 }
 
@@ -569,8 +571,8 @@ function send(pr: PRFacts, keys: string[], fresh: boolean): void {
   }
   for (let start = 0; start < keys.length; start += FACTS_PER_CALL) {
     const chunk = start === 0 && keys.length <= FACTS_PER_CALL ? keys : keys.slice(start, start + FACTS_PER_CALL);
-    forgeFactsCounters.calls++;
-    forgeFactsCounters.keysAsked += chunk.length;
+    forgeFactsCounters.current.calls++;
+    forgeFactsCounters.current.keysAsked += chunk.length;
     let call: Promise<ForgeFacts | null>;
     try {
       call = resolveForgeFacts(pr.backend, pr.workspace, pr.ref, pr.revision, chunk, fresh);
@@ -636,7 +638,7 @@ function settle(pr: PRFacts, request: number, keys: readonly string[], facts: re
     }
     pr.textChars += textChars(fact) - textChars(held);
     if (fact.labels) fact = sharedList(pr, key, fact);
-    writable(pr).set(key, { state: fact, sig: String(++signatures), at: now, request: 0, fresh: false, askedHead: entry.askedHead, ...(over ? { over: true as const } : {}) });
+    writable(pr).set(key, { state: fact, sig: String(++signatures.current), at: now, request: 0, fresh: false, askedHead: entry.askedHead, ...(over ? { over: true as const } : {}) });
     changed = true;
   }
   pr.dueAt = Math.min(pr.dueAt, nextDue(pr));
@@ -817,14 +819,4 @@ export function __forgeFactsHeldForTest(key: string): { facts: number; bodies: n
 /** Test seam: every PR key the store holds anything for. */
 export function __forgeFactsKeysForTest(): string[] {
   return [...new Set([...prs.keys(), ...versions.keys(), ...workspaces.keys()])];
-}
-
-/** Test seam: drop everything, as a fresh module load would. */
-export function __resetForgeFactsForTest(): void {
-  prs.clear();
-  versions.clear();
-  lacking.clear();
-  resolver = bound;
-  workspaces.clear();
-  for (const name of Object.keys(forgeFactsCounters) as (keyof typeof forgeFactsCounters)[]) forgeFactsCounters[name] = 0;
 }

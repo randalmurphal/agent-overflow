@@ -13,7 +13,6 @@ import { readStorageValue, removeStorageValue } from '../utils/webStorage';
 
 const BUCKET_KEY = 'agent-overflow:uistate:bucket';
 const MIGRATED_KEY = 'agent-overflow:uistate:frontend';
-const stores = new Map<BackendKey, ViewStore>();
 interface ViewStore {
   backend: BackendKey;
   bucket: Map<string, string>;
@@ -23,8 +22,10 @@ interface ViewStore {
   loading: Promise<boolean> | null;
   generation: number;
 }
-const reporting = createStore();
-const saveFailureShown = reporting.value(() => false);
+// What memory holds of each bucket; a reload starts it empty.
+const memory = createStore();
+const stores = memory.collection(new Map<BackendKey, ViewStore>());
+const saveFailureShown = memory.value(() => false);
 const keyFor = (key: string, backend: BackendKey) => backend ? `${key}:${backend}` : key;
 
 function readBucket(backend: BackendKey): Map<string, string> {
@@ -111,11 +112,8 @@ export async function flushAppStorage(_backend: BackendKey = HOME_BACKEND): Prom
 onPurgeClientState((scope) => {
   for (const store of stores.values()) if (scope === null || scope === store.backend) ++store.generation;
 });
-export function reinitAppStorageForTest(): void { stores.clear(); saveFailureShown.current = false; }
-export function resetAppStorageForTest(): void {
-  for (const backend of new Set([HOME_BACKEND, ...stores.keys()])) {
-    removeStorageValue(keyFor(BUCKET_KEY, backend));
-    removeStorageValue(keyFor(MIGRATED_KEY, backend));
-  }
-  reinitAppStorageForTest();
+/** Drops what memory holds and keeps storage, as a reload does: for a test
+ * that reloads mid-test. Between tests the store resets itself. */
+export function reinitAppStorageForTest(): void {
+  memory.reset();
 }

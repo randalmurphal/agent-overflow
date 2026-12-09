@@ -29,6 +29,7 @@ import { withBackendTarget } from '../transport/backends';
 import { threadBackend } from '../transport/entityIndex';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { nowMs } from '../utils/clock';
+import { createStore } from '../utils/store.svelte';
 
 /** The bound kept here, the backend's DefaultTailBytes. */
 export const TAIL_BYTES = 64 * 1024;
@@ -84,7 +85,8 @@ interface LiveWatch {
   backend: BackendKey;
   owner: symbol;
 }
-const liveWatches = new Map<string, LiveWatch>();
+const store = createStore();
+const liveWatches = store.collection(new Map<string, LiveWatch>());
 
 // Frames that arrived for a key whose watch reply is still in flight,
 // replayed over the reply in seq order. Each acquisition owns its buffer
@@ -98,7 +100,7 @@ interface PendingFrames {
   frames: Array<{ evt: BackgroundTaskOutputEvent; origin: BackendKey | undefined }>;
   overflowed: boolean;
 }
-const pendingFrames = new Map<string, PendingFrames>();
+const pendingFrames = store.collection(new Map<string, PendingFrames>());
 
 function tailFromSnapshot(snapshot: BackgroundTaskOutputSnapshot): BackgroundTaskOutputTail {
   const bounded = boundTail(snapshot.data ?? '', TAIL_BYTES);
@@ -113,7 +115,7 @@ function tailFromSnapshot(snapshot: BackgroundTaskOutputSnapshot): BackgroundTas
   };
 }
 
-const store = createEntityStore<BackgroundTaskOutputTail, void>({
+const entities = createEntityStore<BackgroundTaskOutputTail, void>({
   name: 'backgroundTaskOutput',
   backendForKey: (key) => threadBackend(splitBackgroundTaskOutputKey(key).threadId),
   source: async ({ key, apply, signal }) => {
@@ -156,17 +158,17 @@ const store = createEntityStore<BackgroundTaskOutputTail, void>({
     held.sort((a, b) => a.evt.seq - b.evt.seq);
     let missed = pending.overflowed;
     for (const { evt } of held) {
-      const current = store.snapshot(key);
+      const current = entities.snapshot(key);
       if (current === null || current.ended) break;
       if (evt.seq <= current.seq) continue;
       if (evt.seq !== current.seq + 1) {
         missed = true;
         break;
       }
-      store.apply(key, appendFrame(current, evt));
+      entities.apply(key, appendFrame(current, evt));
     }
-    if (missed && !store.snapshot(key)?.ended) queueMicrotask(() => {
-      if (liveWatches.get(key)?.owner === owner) store.invalidate(key);
+    if (missed && !entities.snapshot(key)?.ended) queueMicrotask(() => {
+      if (liveWatches.get(key)?.owner === owner) entities.invalidate(key);
     });
     return async () => {
       // Every watch the reply named is released, an ended one included:
@@ -181,6 +183,7 @@ const store = createEntityStore<BackgroundTaskOutputTail, void>({
     pendingFrames.delete(key);
   },
 });
+store.onReset(() => entities.resetForTest());
 
 async function releaseWatch(backend: BackendKey, threadId: string, watchId: string): Promise<void> {
   try {
@@ -228,13 +231,13 @@ export function applyBackgroundTaskOutputFrame(
     return;
   }
   if (origin !== undefined && origin !== live.backend) return;
-  const current = store.snapshot(key);
+  const current = entities.snapshot(key);
   if (current === null || current.ended) return;
   if (evt.seq !== current.seq + 1) {
-    if (evt.seq > current.seq + 1) store.invalidate(key);
+    if (evt.seq > current.seq + 1) entities.invalidate(key);
     return;
   }
-  store.apply(key, appendFrame(current, evt));
+  entities.apply(key, appendFrame(current, evt));
 }
 
 /**
@@ -245,12 +248,12 @@ export function applyBackgroundTaskOutputFrame(
  */
 export function resourceBackgroundTaskOutput(threads: readonly string[] | undefined, backend: BackendKey): void {
   const wanted = threads === undefined ? null : new Set(threads);
-  for (const key of store.keys()) {
+  for (const key of entities.keys()) {
     const { threadId } = splitBackgroundTaskOutputKey(key);
     if (wanted !== null && !wanted.has(threadId)) continue;
     const live = liveWatches.get(key);
     if (live !== undefined && live.backend !== backend) continue;
-    store.invalidate(key);
+    entities.invalidate(key);
   }
 }
 
@@ -266,17 +269,10 @@ export function attachBackgroundTaskOutput(
   threadId: string,
   launchId: string,
 ): EntityAttachment<BackgroundTaskOutputTail> {
-  return store.attach(backgroundTaskOutputKey(threadId, launchId), undefined);
+  return entities.attach(backgroundTaskOutputKey(threadId, launchId), undefined);
 }
 
 /** Tests: the launches currently held. */
 export function backgroundTaskOutputKeys(): string[] {
-  return store.keys();
-}
-
-/** Test seam: drop every entry and watch, as a fresh module load would. */
-export function __resetBackgroundTaskOutputForTest(): void {
-  store.resetForTest();
-  liveWatches.clear();
-  pendingFrames.clear();
+  return entities.keys();
 }

@@ -3,8 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BrowserAddressBarPaneHarness from './BrowserAddressBarPaneHarness.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { applyBrowserCompanionState, resetBrowserCompanionForTest } from '../../stores/browserCompanion.svelte';
-import { resetDevServersForTest } from '../../stores/devServers.svelte';
+import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
 import { airspaceSurfaces, resetAirspaceForTest } from '../../utils/paneAirspace.svelte';
 import { makeCommandContext } from '../../stores/builtinCommands.svelte';
 import { attachBrowserPaneForTest, paneForTest } from '../../../test/helpers/browserPane';
@@ -71,8 +70,6 @@ function rowText(): string[] {
 describe('<BrowserAddressSuggestions>', () => {
   let recent: ReturnType<typeof vi.fn>;
   beforeEach(async () => {
-    resetBrowserCompanionForTest();
-    resetDevServersForTest();
     resetAirspaceForTest();
     recent = setBindingMock('BrowserCompanionRecentAddresses', vi.fn(async () => [
       { url: 'https://example.test/a', title: 'Page a' },

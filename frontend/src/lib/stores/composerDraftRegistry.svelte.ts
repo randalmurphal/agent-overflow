@@ -1,6 +1,8 @@
 import type { ComposerDraftStore } from './composerDraft.svelte';
+import { createStore } from '../utils/store.svelte';
 
-const draftsByPane = new Map<string, ComposerDraftStore>();
+const store = createStore();
+const draftsByPane = store.collection(new Map<string, ComposerDraftStore>());
 
 /**
  * Register a pane's composer-draft store. First registration wins —
@@ -37,8 +39,4 @@ export function registerComposerDraft(
  */
 export function getComposerDraftForPane(paneId: string): ComposerDraftStore | undefined {
   return draftsByPane.get(paneId);
-}
-
-export function resetComposerDraftRegistryForTest(): void {
-  draftsByPane.clear();
 }

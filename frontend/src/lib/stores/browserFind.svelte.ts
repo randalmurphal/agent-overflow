@@ -83,6 +83,7 @@ import {
 import { isPaneFindOpen, type PaneFindProvider, type PaneFindResult } from './paneFind.svelte';
 import { errString } from '../utils/errors';
 import { addErrorToast } from './toast.svelte';
+import { createStore } from '../utils/store.svelte';
 
 export const BROWSER_FIND_DEBOUNCE_MS = 150;
 /** The wait before a failed stop is sent again. */
@@ -130,14 +131,15 @@ interface LiveFind {
   escaped(pageId: string, mount: string): void;
 }
 
-const live = new Map<string, Set<LiveFind>>();
+const store = createStore();
+const live = store.collection(new Map<string, Set<LiveFind>>());
 
 /**
  * The sequence of the newest start any provider made. One counter for the
  * frontend's lifetime, so a pane mount's starts increase across the
  * providers it has.
  */
-let lastSequence = 0;
+const lastSequence = store.value(() => 0);
 
 /** Routes a `find` or `escape` companion event to the thread's providers. */
 export function applyBrowserFindEvent(event: BrowserCompanionEvent): void {
@@ -360,8 +362,8 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
   function begin(query: string): void {
     bound.pageId = options.pageId();
     bound.mount = options.mount() ?? '';
-    lastSequence += 1;
-    issued = lastSequence;
+    lastSequence.current += 1;
+    issued = lastSequence.current;
     showing = issued;
     enqueue({ kind: 'start', pageId: bound.pageId, mount: bound.mount, seq: issued, query, attempt: 0 });
   }
@@ -427,9 +429,4 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
     };
   }
   return provider;
-}
-
-export function resetBrowserFindForTest(): void {
-  live.clear();
-  lastSequence = 0;
 }

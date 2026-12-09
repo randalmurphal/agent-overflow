@@ -1,33 +1,36 @@
+import { createStore } from '../utils/store.svelte';
+
 function initialViewportWidth(): number {
   return typeof window === 'undefined' ? 1200 : window.innerWidth;
 }
 
-let appShellWidth = $state(initialViewportWidth());
-let paneHostWidth = $state(Number.POSITIVE_INFINITY);
+const store = createStore();
+const appShellWidth = store.state(initialViewportWidth);
+const paneHostWidth = store.state(() => Number.POSITIVE_INFINITY);
 // Deliberately NOT reactive: every consumer reads it imperatively (a
 // divider's drag-start snapshot), and ResizeObserver writes
 // land every frame during a resize drag — a clone-on-write $state Map
 // here would be pure GC churn.
-const paneWidthById: Map<string, number> = new Map();
-let appShellMeasured = $state(false);
+const paneWidthById = store.collection(new Map<string, number>());
+const appShellMeasured = store.state(() => false);
 
 export function getAppShellWidth(): number {
-  return appShellMeasured ? appShellWidth : initialViewportWidth();
+  return appShellMeasured.current ? appShellWidth.current : initialViewportWidth();
 }
 
 export function setAppShellWidth(width: number): void {
   if (!Number.isFinite(width) || width <= 0) return;
-  appShellWidth = Math.round(width);
-  appShellMeasured = true;
+  appShellWidth.current = Math.round(width);
+  appShellMeasured.current = true;
 }
 
 export function getPaneHostWidth(): number {
-  return paneHostWidth;
+  return paneHostWidth.current;
 }
 
 export function setPaneHostWidth(width: number): void {
   if (!Number.isFinite(width) || width <= 0) return;
-  paneHostWidth = Math.round(width);
+  paneHostWidth.current = Math.round(width);
 }
 
 export function getPaneWidth(paneId: string): number {
@@ -43,11 +46,4 @@ export function setPaneWidth(paneId: string, width: number): void {
 
 export function clearPaneWidth(paneId: string): void {
   paneWidthById.delete(paneId);
-}
-
-export function resetLayoutMetricsForTest(): void {
-  appShellWidth = initialViewportWidth();
-  appShellMeasured = false;
-  paneHostWidth = Number.POSITIVE_INFINITY;
-  paneWidthById.clear();
 }

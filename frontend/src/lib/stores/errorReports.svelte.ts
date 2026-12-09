@@ -18,6 +18,7 @@ import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
 import type { ErrorDetail } from '../transport/errorDetail';
+import { createStore } from '../utils/store.svelte';
 
 export interface CapturedError {
   readonly report: ErrorReport;
@@ -29,20 +30,21 @@ export interface CapturedError {
 
 type BackendLog = NonNullable<ErrorReportEnvironment['backendLog']>;
 
-let appVersion = '';
-let versionRequested = false;
+const store = createStore();
+const appVersion = store.value(() => '');
+const versionRequested = store.value(() => false);
 
 async function requestAppVersion(): Promise<void> {
-  if (versionRequested) return;
-  versionRequested = true;
+  if (versionRequested.current) return;
+  versionRequested.current = true;
   try {
     await pageGrantsResolved();
     if (!hasScope('threads:read', HOME_BACKEND)) throw new Error('Version is not granted to this session');
-    appVersion = await Version();
+    appVersion.current = await Version();
   } catch {
     // A copy without the version is still a useful report, so a failed or
     // ungranted read leaves it out and lets the next capture check again.
-    versionRequested = false;
+    versionRequested.current = false;
   }
 }
 
@@ -96,14 +98,8 @@ export function capturedErrorText(captured: CapturedError): string {
   const backendLog = captured.backendLog
     ?? (captured.backendLogPending ? { unavailable: 'still being read when this was copied' } : undefined);
   return errorReportText(captured.report, {
-    appVersion: appVersion || undefined,
+    appVersion: appVersion.current || undefined,
     platform: devicePlatform() || undefined,
     backendLog,
   });
-}
-
-/** Test-only: forget the cached app version. */
-export function resetErrorReportsForTest(): void {
-  appVersion = '';
-  versionRequested = false;
 }

@@ -2,9 +2,9 @@
 // preferences and the computer's configuration. Production loadSettings only
 // migrates preferences once; later server reads must never replace local UI.
 import { loadSettings } from '../../lib/stores/settings.svelte';
-import { resetFrontendPreferencesForTest } from '../../lib/stores/frontendPreferences.svelte';
+import { __setFrontendPreferencesForTest } from '../../lib/stores/frontendPreferences.svelte';
 
 export function loadSettingsFixture(): Promise<boolean> {
-  resetFrontendPreferencesForTest({});
+  __setFrontendPreferencesForTest({});
   return loadSettings();
 }
