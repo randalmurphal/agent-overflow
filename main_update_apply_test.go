@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	appservice "agent-overflow/internal/app"
 	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/kerneltest"
 	"agent-overflow/internal/startuppage"
@@ -876,8 +877,32 @@ func TestDesktopBootShowsWhatBlocksIt(t *testing.T) {
 		if !plan.launch || plan.failedTo != "2.0.0" || plan.failedReason != "the previous version did not exit" {
 			t.Fatalf("plan = %+v", plan)
 		}
-		if plan := b.reconcile(t.Context()); !plan.launch || plan.failedTo != "" {
+		want := appservice.ServiceUpdateOutcome{
+			UpdateID: id, Outcome: string(supervise.UpdateFailed), Target: "2.0.0", Reason: "the previous version did not exit",
+		}
+		if plan.outcome != want {
+			t.Fatalf("outcome = %+v, want %+v for the remote client that asked", plan.outcome, want)
+		}
+		if plan := b.reconcile(t.Context()); !plan.launch || plan.failedTo != "" || plan.outcome != (appservice.ServiceUpdateOutcome{}) {
 			t.Fatalf("the second launch = %+v; want the failure reported once", plan)
+		}
+	})
+
+	t.Run("a committed update is reported once, by its target", func(t *testing.T) {
+		r := newDesktopApplyRig(t)
+		record, _ := r.desktopUpdateFixture(id, 0)
+		if err := supervise.SettleDesktopUpdate(r.dir, id, supervise.UpdateCommitted, "", false, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := r.boot()
+		b.update.Version = record.Update.To
+		plan := b.reconcile(t.Context())
+		want := appservice.ServiceUpdateOutcome{UpdateID: id, Outcome: string(supervise.UpdateCommitted), Target: "2.0.0"}
+		if !plan.launch || plan.updatingTo != "2.0.0" || plan.outcome != want {
+			t.Fatalf("plan = %+v, want the commit of %s reported", plan, id)
+		}
+		if plan := b.reconcile(t.Context()); !plan.launch || plan.outcome != (appservice.ServiceUpdateOutcome{}) {
+			t.Fatalf("the second launch = %+v; want the commit reported once", plan)
 		}
 	})
 }

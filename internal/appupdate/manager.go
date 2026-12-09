@@ -82,6 +82,15 @@ type appUpdaterState struct {
 	status     UpdaterStatus
 	phaseRank  int
 	attemptGen uint64
+	// latest is the version the last release check that ran found newer
+	// than this one, "" when it found none or none ran. A failed check
+	// keeps it. Guarded by statusMu, so it reads without waiting for a
+	// check that holds mu across the network (LatestVersion).
+	latest string
+	// dlParent is the context the download in flight was started under,
+	// nil when none runs. Guarded by statusMu. A caller that cancels it
+	// abandons the download: its error is not an outcome (callerCanceled).
+	dlParent context.Context
 }
 
 // UpdaterStatus is the process's current in-app updater lifecycle snapshot,
@@ -260,6 +269,11 @@ func (a *Service) applyStatusTransition(evt eventchan.Event, fromFramework bool,
 		a.updater.status.ErrorStage = ""
 		a.updater.status.ErrorMessage = ""
 	case eventchan.UpdaterError:
+		// The framework reports the abandoned transfer of a download its
+		// caller canceled as a failure; it is not one.
+		if fromFramework && a.callerCanceledLocked() {
+			return false
+		}
 		// Errors can arrive after Ready (for example, a restart-stage failure),
 		// so never suppress a framework error behind phaseRankTerminal.
 		if info, ok := evt.Data().(updater.ErrorInfo); ok {
@@ -270,6 +284,36 @@ func (a *Service) applyStatusTransition(evt eventchan.Event, fromFramework bool,
 		}
 	}
 	return true
+}
+
+// callerCanceledLocked reports whether the download in flight was abandoned
+// by its caller canceling the context it was started under, rather than by
+// shutdown. Caller holds a.updater.statusMu.
+func (a *Service) callerCanceledLocked() bool {
+	return a.updater.dlParent != nil && a.updater.dlParent.Err() != nil && !a.isShuttingDown()
+}
+
+// restAttempt returns the status of download attempt gen, which its caller
+// abandoned, to rest, unless a newer attempt replaced it. Nothing is
+// published: the caller that canceled it reports the cancellation.
+func (a *Service) restAttempt(gen uint64) {
+	a.updater.emitMu.Lock()
+	defer a.updater.emitMu.Unlock()
+	a.updater.statusMu.Lock()
+	defer a.updater.statusMu.Unlock()
+	if a.updater.attemptGen != gen {
+		return
+	}
+	a.updater.status = UpdaterStatus{}
+	a.updater.phaseRank = 0
+}
+
+// attemptReady reports whether download attempt gen is the latest and
+// published updater:ready.
+func (a *Service) attemptReady(gen uint64) bool {
+	a.updater.statusMu.Lock()
+	defer a.updater.statusMu.Unlock()
+	return a.updater.attemptGen == gen && a.updater.status.Phase == "ready"
 }
 
 // Status returns the last emitted in-app updater phase for gap recovery.
@@ -471,6 +515,12 @@ func (a *Service) CheckForUpdate() (UpdateAvailability, error) {
 	// of it can never be observed out of step. The WSL staging path is the only
 	// reader; on desktop this is one small snapshot per check and nothing more.
 	a.updater.pending = snapshotRelease(rel)
+	a.updater.statusMu.Lock()
+	a.updater.latest = ""
+	if rel != nil {
+		a.updater.latest = rel.Version
+	}
+	a.updater.statusMu.Unlock()
 
 	out := UpdateAvailability{
 		Supported:        true,
@@ -484,6 +534,22 @@ func (a *Service) CheckForUpdate() (UpdateAvailability, error) {
 		out.ReleaseNotes = rel.Notes
 	}
 	return out, nil
+}
+
+// LatestVersion is the newer version the last release check that ran
+// found, "" when it found none or none ran. A check that failed, or that a
+// download in flight answered from state, leaves it as it was. It never
+// waits for a check in flight.
+func (a *Service) LatestVersion() string {
+	a.updater.statusMu.Lock()
+	defer a.updater.statusMu.Unlock()
+	return a.updater.latest
+}
+
+// Supported reports whether Configure or ConfigureWSL configured this
+// service, so its RPCs can update this process.
+func (a *Service) Supported() bool {
+	return a.updater.handle != nil
 }
 
 // Availability is CheckForUpdate's answer from state alone, without a release
@@ -550,6 +616,23 @@ func snapshotRelease(rel *updater.Release) *updater.Release {
 // fences a concurrent CheckForUpdate out of re-targeting the provider while the
 // chosen release is being resolved and installed.
 func (a *Service) DownloadUpdate(tag string) error {
+	return a.downloadUpdate(a.context(), tag, nil)
+}
+
+// DownloadUpdateThen is DownloadUpdate for a flow that continues after the
+// download: the download runs under ctx, so canceling ctx abandons it, and
+// then runs once it has ended and its terminal event, if any, was
+// published, whether it succeeded, failed or was canceled. A download ctx
+// canceled (outside shutdown) publishes no updater:error and leaves the
+// status at rest; the caller reports the cancellation. ready is whether
+// this download published updater:ready, so its release is the one a
+// restart installs; a release an earlier download left does not count.
+// then is not called when the download is refused.
+func (a *Service) DownloadUpdateThen(ctx context.Context, tag string, then func(ready bool)) error {
+	return a.downloadUpdate(ctx, tag, then)
+}
+
+func (a *Service) downloadUpdate(parent context.Context, tag string, then func(ready bool)) error {
 	if a.updater.handle == nil {
 		return ErrUpdatesUnsupported
 	}
@@ -583,7 +666,7 @@ func (a *Service) DownloadUpdate(tag string) error {
 			return fmt.Errorf("%w (state=%s)", ErrNoUpdateToDownload, st)
 		}
 	}
-	dlCtx, dlCancel := a.beginOpContext(a.context(), 0)
+	dlCtx, dlCancel := a.beginOpContext(parent, 0)
 	dlDone := make(chan struct{})
 	a.updater.busy = true
 	a.updater.dlDone = dlDone
@@ -592,6 +675,7 @@ func (a *Service) DownloadUpdate(tag string) error {
 	myGen := a.updater.attemptGen
 	a.updater.status = UpdaterStatus{Phase: "downloading"}
 	a.updater.phaseRank = phaseRankDownloading
+	a.updater.dlParent = parent
 	a.updater.statusMu.Unlock()
 	// Copy the resolved identity out under the busy fence. From here on the
 	// goroutine works from this local, so a CheckForUpdate that lands after the
@@ -612,6 +696,16 @@ func (a *Service) DownloadUpdate(tag string) error {
 		var terminal func()
 		defer func() {
 			dlCancel()
+			a.updater.statusMu.Lock()
+			// A download its caller abandoned ends at rest rather than in
+			// its error: the caller reports the cancellation.
+			if a.callerCanceledLocked() {
+				terminal = func() { a.restAttempt(myGen) }
+			}
+			if a.updater.attemptGen == myGen {
+				a.updater.dlParent = nil
+			}
+			a.updater.statusMu.Unlock()
 			a.updater.mu.Lock()
 			a.updater.busy = false
 			if a.updater.dlDone == dlDone {
@@ -624,6 +718,9 @@ func (a *Service) DownloadUpdate(tag string) error {
 			close(dlDone)
 			if terminal != nil {
 				terminal()
+			}
+			if then != nil {
+				then(a.attemptReady(myGen))
 			}
 		}()
 

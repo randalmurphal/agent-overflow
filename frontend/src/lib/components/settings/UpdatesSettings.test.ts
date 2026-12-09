@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import UpdatesSettings from './UpdatesSettings.svelte';
 import { getUpdateState } from '../../stores/updates.svelte';
+import { initServiceUpdates } from '../../stores/serviceUpdate.svelte';
+import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 
 // The panel is a pure projection of the updates store — every RPC it can fire
 // is behind a button press or the Advanced disclosure — so these tests drive
@@ -31,6 +33,19 @@ describe('<UpdatesSettings>', () => {
       expect(container.textContent).toContain(
         'In-app updates aren’t available for this build. You’re running version 0.0.9.',
       );
+    });
+
+    it('leaves the sentence out where the computers below can be updated', async () => {
+      const s = getUpdateState();
+      s.supported = false;
+      s.currentVersion = '0.0.9';
+      initServiceUpdates();
+      const { container, findByTestId } = render(UpdatesSettings);
+      emitWailsEvent('service:update-status', {
+        supervised: false, remoteUpdatable: true, available: true, currentVersion: '0.0.9', phase: 'idle',
+      });
+      await findByTestId('machine-update');
+      expect(container.textContent).not.toContain('aren’t available');
     });
 
     it('renders the first sentence alone when no version is known', () => {

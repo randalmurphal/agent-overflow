@@ -145,6 +145,8 @@ for (const variant of variants) {
     describe('updates page', () => {
 
       it(variant.remote ? 'lists supervised computers' : 'lists no other computer', async () => {
+        // A browser of a serve host: no in-app updater shows the host.
+        getUpdateState().supported = false;
         initServiceUpdates();
         const view = render(UpdatesSettings);
         emitWailsEvent('service:update-status', {

@@ -485,3 +485,32 @@ func TestPreviewNotificationSoundHonoursTheMasterSwitch(t *testing.T) {
 		t.Fatalf("notifications off still presented %+v", got)
 	}
 }
+
+// An update that committed is a quiet report: neither the cue nor the
+// banner's own sound plays, whichever cue the screen chose. One that did
+// not apply asks for attention like any other.
+func TestACommittedUpdateIsReportedQuietly(t *testing.T) {
+	t.Parallel()
+	for _, cue := range []string{settings.NotifyCueHum, settings.NotifyCueSystem} {
+		app, recorder := soundApp(t)
+		sender := app.osNotifications.(*recordingNotificationSender)
+		updateSoundSettings(t, app, map[string]any{"notifySoundCueAttention": cue})
+		committed, _ := serviceUpdateOutcomeNotification(ServiceUpdateOutcome{
+			UpdateID: "u1", Outcome: "committed", Version: "2.0.0", Target: "2.0.0",
+		}, "Studio")
+		if err := app.notifyOS(committed.Send); err != nil {
+			t.Fatalf("notifyOS committed: %v", err)
+		}
+		wantNoCue(t, recorder, "a committed update, cue "+cue)
+		wantSilent(t, sender.snapshot(), true, "a committed update, cue "+cue)
+	}
+
+	app, recorder := soundApp(t)
+	rolledBack, _ := serviceUpdateOutcomeNotification(ServiceUpdateOutcome{
+		UpdateID: "u2", Outcome: "rolled-back", Version: "1.0.0", Target: "2.0.0",
+	}, "Studio")
+	if err := app.notifyOS(rolledBack.Send); err != nil {
+		t.Fatalf("notifyOS rolled back: %v", err)
+	}
+	wantOneCue(t, recorder, notify.SoundAttention, settings.NotifyCueHum)
+}

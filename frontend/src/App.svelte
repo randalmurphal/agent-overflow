@@ -460,13 +460,13 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     const cleanupReadAloud = watchReadAloudVoices();
     // A build without remote access reaches no other computer, so the
     // machinery that serves only other computers is not started:
-    // supervised-host updates, conversation transfers, preview ports,
+    // paired-computer updates, conversation transfers, preview ports,
     // personal-device introductions and paired route refresh.
     const remote = remoteAccessAvailable();
     const noop = () => {};
-    // The supervised machines this client can update over the wire: their
-    // status on every hello, and their flow frames. Silent where no backend
-    // reports a supervisor.
+    // The computers this client can update over the wire: their status on
+    // every hello, and their flow frames. Silent where no backend can be
+    // updated that way.
     const cleanupServiceUpdates = remote ? initServiceUpdates() : noop;
     const cleanupConversationTransfers = remote ? initConversationTransfers() : noop;
     // Which ports each attached machine will share a preview of, and the

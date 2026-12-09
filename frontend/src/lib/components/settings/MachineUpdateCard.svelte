@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One supervised machine on Settings → Updates: what it runs, what is
+  // One paired computer on Settings → Updates: what it runs, what is
   // waiting, the flow while it runs, and how the last one ended. Every
   // state-changing action is a button press; the backend owns the flow and
   // this card mirrors its status frames (`stores/serviceUpdate.svelte.ts`).

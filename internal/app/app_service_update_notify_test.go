@@ -202,13 +202,13 @@ func TestAnUnappliedUpdateNotifiesScreensAndPhones(t *testing.T) {
 	app, recorder, phone := updateNoticeApp(t)
 	app.updater = appupdate.New("1.4.0", appupdate.Deps{})
 
-	NotifyPendingUpdateApplyFailure(app)
+	NotifyBootUpdateOutcome(app)
 	if sends, pushes := updateNotices(app, recorder, phone); len(sends) != 0 || len(pushes) != 0 {
 		t.Fatalf("a boot with no failure notified: %+v, %d pushes", sends, len(pushes))
 	}
 
 	ReportUnsuccessfulUpdate(app, "1.5.0", "the new version did not start")
-	NotifyPendingUpdateApplyFailure(app)
+	NotifyBootUpdateOutcome(app)
 	sends, pushes := updateNotices(app, recorder, phone)
 	if len(sends) != 1 || len(pushes) != 1 {
 		t.Fatalf("the notice reached %d screens and %d phones, want one each", len(sends), len(pushes))

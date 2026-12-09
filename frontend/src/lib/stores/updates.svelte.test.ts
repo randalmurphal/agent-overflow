@@ -41,6 +41,7 @@ import {
   UPDATE_CHECK_INTERVAL_MS,
   type ReleaseSummary,
 } from './updates.svelte';
+import { initServiceUpdates } from './serviceUpdate.svelte';
 import { deferred } from '../../test/helpers/providerAccounts';
 import {
   emitWailsEvent,
@@ -366,6 +367,22 @@ describe('updates store', () => {
       await runUpdateCheck();
       expect(hasPendingUpdate()).toBe(false);
     });
+
+    it('leaves the page’s own computer to this store, and asks the remote status where this store cannot', async () => {
+      initServiceUpdates();
+      mockCheck.mockResolvedValue(availability({ available: false }));
+      await runUpdateCheck();
+      // The desktop's own remote status offers what its local check does
+      // not: the local answer stands for this computer.
+      emitWailsEvent('service:update-status', {
+        supervised: false, remoteUpdatable: true, available: true, currentVersion: '1.0.0',
+        phase: 'idle', latestVersion: '2.0.0', latestTag: 'v2.0.0',
+      });
+      expect(hasPendingUpdate()).toBe(false);
+      // A browser or a phone: no in-app updater, so the remote status is the answer.
+      getUpdateState().supported = false;
+      expect(hasPendingUpdate()).toBe(true);
+    });
   });
 
   describe('startUpdateDownload', () => {
@@ -618,6 +635,24 @@ describe('updates store', () => {
       // The backend's frame for the same cancel changes nothing further.
       emitWailsEvent('updater:restart', { phase: 'canceled' });
       expect(getUpdateState().phase).toBe('ready');
+    });
+
+    it('returns to rest and checks again when a remote request cancels its download', async () => {
+      mockCheck.mockClear();
+      mockCheck.mockResolvedValue(availability({ available: true, latestVersion: '2.0.0' }));
+      for (const step of ['updater:download-started', 'updater:verifying', 'updater:installing'] as const) {
+        emitWailsEvent('updater:download-started', null);
+        if (step !== 'updater:download-started') emitWailsEvent(step, null);
+        expect(isDownloadInFlight(getUpdateState().phase)).toBe(true);
+        // The backend abandons the download without an updater:error.
+        emitWailsEvent('updater:restart', { phase: 'canceled' });
+        await tick();
+        const s = getUpdateState();
+        expect(s.phase).toBe('available');
+        expect(s.latestVersion).toBe('2.0.0');
+        expect(s.error).toBe('');
+      }
+      expect(mockCheck).toHaveBeenCalledTimes(3);
     });
 
     it('a cancel from another window returns this one to "ready"', () => {

@@ -1887,6 +1887,11 @@ trial refusal in review):
   backend (`test/helpers/scopes.ts#grantBackendScopes`), the flow and
   the picker. Live-only: a real GitHub release feed and a real
   supervised restart.
+- *Paired desktops*: a desktop that applies its own updates answers
+  `remoteUpdatable` (with `supervised` false) and drives the same RPCs
+  with its in-app flow, so every paired computer gets a card; the
+  desktop's own window leaves its own computer to the in-app section
+  ([app update, Remote request](app-update.md#remote-request)).
 
 ### Provider accounts and remote login
 

@@ -7932,13 +7932,20 @@ export class ServiceUpdateOutcome {
  */
 export class ServiceUpdateStatus {
     /**
-     * Supervised is whether a supervisor is attached, so the trigger can work
-     * at all. False on a desktop install and on a `serve` started by hand.
+     * Supervised is whether a supervisor is attached. False on a desktop
+     * install and on a `serve` started by hand. A client that predates
+     * RemoteUpdatable renders a card only for this.
      */
     "supervised": boolean;
 
     /**
-     * Available is Supervised AND a release source exists for this host.
+     * RemoteUpdatable is whether these RPCs can update this host: a
+     * supervised serve host, or a desktop that applies its own updates.
+     */
+    "remoteUpdatable": boolean;
+
+    /**
+     * Available is RemoteUpdatable AND a release source exists for this host.
      */
     "available": boolean;
 
@@ -8025,6 +8032,9 @@ export class ServiceUpdateStatus {
         if (!("supervised" in $$source)) {
             this["supervised"] = false;
         }
+        if (!("remoteUpdatable" in $$source)) {
+            this["remoteUpdatable"] = false;
+        }
         if (!("available" in $$source)) {
             this["available"] = false;
         }
@@ -8042,10 +8052,10 @@ export class ServiceUpdateStatus {
      * Creates a new ServiceUpdateStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): ServiceUpdateStatus {
-        const $$createField15_0 = $$createType147;
+        const $$createField16_0 = $$createType147;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lastOutcome" in $$parsedSource) {
-            $$parsedSource["lastOutcome"] = $$createField15_0($$parsedSource["lastOutcome"]);
+            $$parsedSource["lastOutcome"] = $$createField16_0($$parsedSource["lastOutcome"]);
         }
         return new ServiceUpdateStatus($$parsedSource as Partial<ServiceUpdateStatus>);
     }

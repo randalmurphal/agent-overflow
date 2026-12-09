@@ -6,14 +6,18 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/buildvariant"
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/notify"
+	"agent-overflow/internal/selfupdate"
 	"agent-overflow/internal/wsldistro"
 )
 
@@ -121,5 +125,68 @@ func TestGitLabReleaseClientUsesTheAppsForgeAPI(t *testing.T) {
 	delay <- 750 * time.Millisecond
 	if err := client.Stream(t.Context(), "projects/grp%2Fapp/releases", io.Discard, 1<<20); err == nil {
 		t.Fatal("Stream without a deadline outlasted the read timeout")
+	}
+}
+
+// The WSL backend reports an update it handed the launcher on the first
+// boot after it, once. The launcher passes a settled failure on every
+// launch, so a later boot is handed the same failure; that boot finds no
+// install marker and announces nothing, on the channel or as a
+// notification. A commit the launcher names is reported as one.
+func TestAWSLFailureIsAnnouncedOnTheFirstBootOnly(t *testing.T) {
+	if !buildvariant.RemoteAccess && !appupdate.ReleaseProjectLinked() {
+		t.Skip("a build without remote access configures no WSL updater without a release project")
+	}
+	t.Setenv(wsldistro.AppDataEnv, t.TempDir())
+	markerDir := t.TempDir()
+	if err := selfupdate.SaveMarker(markerDir, selfupdate.Marker{
+		ExpectedVersion: "2.0.0", PriorVersion: "1.0.0", StagedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("SaveMarker: %v", err)
+	}
+	failure := appupdate.LauncherFailure{To: "2.0.0", Reason: "the new version reported no progress"}
+	boot := func() (outcomes []ServiceUpdateOutcome, sends []notify.Send) {
+		t.Helper()
+		app, recorder, phone := updateNoticeApp(t)
+		app.version = "1.0.0"
+		app.updater = appupdate.New("1.0.0", appupdate.Deps{})
+		var mu sync.Mutex
+		app.setTestEmitHook(func(name string, data any) {
+			if outcome, ok := data.(ServiceUpdateOutcome); ok && eventchan.Channel(name) == eventchan.ServiceUpdateOutcome {
+				mu.Lock()
+				outcomes = append(outcomes, outcome)
+				mu.Unlock()
+			}
+		})
+		initWSLUpdaterIn(app, "1.0.0", markerDir, failure)
+		RecordWSLBootUpdateOutcome(app, "", failure)
+		NotifyBootUpdateOutcome(app)
+		sends, pushes := updateNotices(app, recorder, phone)
+		if len(pushes) != len(sends) {
+			t.Fatalf("%d screens but %d phones were told", len(sends), len(pushes))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return outcomes, sends
+	}
+
+	outcomes, sends := boot()
+	if len(outcomes) != 1 || outcomes[0].Outcome != "failed" || outcomes[0].Target != "2.0.0" ||
+		outcomes[0].Reason != failure.Reason || outcomes[0].UpdateID == "" {
+		t.Fatalf("the first boot announced %+v, want the failure of 2.0.0 with its reason", outcomes)
+	}
+	if len(sends) != 1 || !strings.HasPrefix(sends[0].ID, "service-update:") {
+		t.Fatalf("the first boot notified %+v, want the outcome once", sends)
+	}
+
+	outcomes, sends = boot()
+	if len(outcomes) != 0 || len(sends) != 0 {
+		t.Fatalf("a later boot handed the same failure announced %+v and notified %+v", outcomes, sends)
+	}
+
+	app := &App{version: "2.0.0"}
+	RecordWSLBootUpdateOutcome(app, "2.0.0", appupdate.LauncherFailure{})
+	if status, _ := app.GetServiceUpdateStatus(); status.LastOutcome == nil || status.LastOutcome.Outcome != "committed" {
+		t.Fatalf("a commit the launcher named recorded %+v", status.LastOutcome)
 	}
 }

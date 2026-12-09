@@ -1,6 +1,6 @@
 <script lang="ts">
   // A release's notes as a disclosure, shared by the in-app updater, a
-  // supervised machine's offer and the version picker. The notes are the
+  // paired computer's offer and the version picker. The notes are the
   // feed's text, shown as published. `onOpen` lets a host load them the
   // first time the disclosure opens; `children` says why there are none yet
   // (loading, an error, none published) and renders only while `notes` is

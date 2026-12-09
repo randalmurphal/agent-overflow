@@ -1171,3 +1171,122 @@ func TestDownloadUpdateWaitsForInFlightReadyPublication(t *testing.T) {
 		t.Fatalf("timeline = %v, want [ready admitted2]", got)
 	}
 }
+
+// DownloadUpdateThen runs then once the download ended and its terminal
+// event was published, and not for a download it refused. A canceled
+// download still runs it, and leaves nothing to restart into.
+func TestDownloadUpdateThenRunsAfterTheTerminalEvent(t *testing.T) {
+	d := newDesktopTestApp(t)
+	ran := make(chan bool, 2)
+	then := func(ready bool) {
+		events := d.rec.channels()
+		ran <- ready && len(events) > 0 && events[len(events)-1] == "updater:ready"
+	}
+	if err := d.DownloadUpdateThen(t.Context(), "v0.8.1", then); err != nil {
+		t.Fatalf("DownloadUpdateThen: %v", err)
+	}
+	if err := d.DownloadUpdateThen(t.Context(), "v0.8.1", then); !errors.Is(err, ErrUpdateBusy) {
+		t.Fatalf("a second download = %v, want ErrUpdateBusy", err)
+	}
+	select {
+	case afterReady := <-ran:
+		if !afterReady {
+			t.Fatalf("then ran before updater:ready: %v", d.rec.channels())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("then never ran")
+	}
+	select {
+	case <-ran:
+		t.Fatal("then ran for the refused download")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := d.RestartReady(); err != nil {
+		t.Fatalf("RestartReady after the download = %v", err)
+	}
+
+	// A download that fails, or is canceled, is not ready, though the
+	// earlier one still is.
+	for _, tc := range []struct {
+		name string
+		tag  string
+		ctx  func() context.Context
+	}{
+		{"failed", "v9.9.9", t.Context},
+		{"canceled", "v0.8.1", func() context.Context {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx
+		}},
+	} {
+		result := make(chan bool, 1)
+		if err := d.DownloadUpdateThen(tc.ctx(), tc.tag, func(ready bool) { result <- ready }); err != nil {
+			t.Fatalf("%s: DownloadUpdateThen: %v", tc.name, err)
+		}
+		select {
+		case ready := <-result:
+			if ready {
+				t.Fatalf("a %s download reported ready", tc.name)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("then never ran for the %s download", tc.name)
+		}
+	}
+}
+
+// LatestVersion is the newer release the last check that ran found, and a
+// check that fails keeps it.
+func TestLatestVersionFollowsTheChecksThatRan(t *testing.T) {
+	d := newDesktopTestApp(t)
+	if got := d.LatestVersion(); got != "" {
+		t.Fatalf("LatestVersion before a check = %q", got)
+	}
+	if _, err := d.CheckForUpdate(); err != nil {
+		t.Fatalf("CheckForUpdate: %v", err)
+	}
+	if got := d.LatestVersion(); got != "0.8.1" {
+		t.Fatalf("LatestVersion = %q, want 0.8.1", got)
+	}
+	d.CancelActiveOps() // every later check fails at once
+	if availability, err := d.CheckForUpdate(); err != nil || availability.CheckError == "" {
+		t.Fatalf("CheckForUpdate after cancel = %+v, %v; want a failed check", availability, err)
+	}
+	if got := d.LatestVersion(); got != "0.8.1" {
+		t.Fatalf("a failed check changed LatestVersion to %q", got)
+	}
+}
+
+// A download its caller cancels is abandoned, not failed: no updater:error
+// reaches a client, whether the framework's transfer or the tag's resolve
+// was cut, and the status returns to rest for the caller to report.
+func TestACanceledDownloadPublishesNoError(t *testing.T) {
+	d := newDesktopTestApp(t)
+	if _, err := d.CheckForUpdate(); err != nil {
+		t.Fatalf("CheckForUpdate: %v", err)
+	}
+	for _, tag := range []string{"", "v0.8.1"} {
+		from := d.rec.mark()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		result := make(chan bool, 1)
+		if err := d.DownloadUpdateThen(ctx, tag, func(ready bool) { result <- ready }); err != nil {
+			t.Fatalf("tag %q: DownloadUpdateThen: %v", tag, err)
+		}
+		select {
+		case ready := <-result:
+			if ready {
+				t.Fatalf("tag %q: a canceled download reported ready", tag)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("tag %q: then never ran", tag)
+		}
+		for _, channel := range d.rec.channels()[from:] {
+			if channel == "updater:error" {
+				t.Fatalf("tag %q: a canceled download published updater:error: %v", tag, d.rec.channels()[from:])
+			}
+		}
+		if status := d.Status(); status.Phase != "" || status.ErrorMessage != "" {
+			t.Fatalf("tag %q: status after the cancel = %+v, want rest", tag, status)
+		}
+	}
+}

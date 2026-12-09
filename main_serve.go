@@ -165,7 +165,7 @@ func runServe(flags cliFlags) {
 	srv.MarkReady()
 	boot.end(nil)
 	// After Start, whose settings and store the notification queue reads.
-	appservice.NotifyPendingUpdateApplyFailure(appService.App)
+	appservice.NotifyBootUpdateOutcome(appService.App)
 
 	printServeEndpoints(os.Stdout, appservice.ServeEndpoints(appService.App, srv), srv.Addr())
 

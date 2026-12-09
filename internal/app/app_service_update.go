@@ -45,10 +45,43 @@ import (
 // what it calls itself, and the version directory has to be named for the
 // second or a rollback would return to a directory holding something else.
 //
-// Nothing here is configured on a desktop boot or an unsupervised `serve`:
+// The RPCs below are one surface over two ways a host applies an update
+// (serviceUpdateDriver). A supervised serve host runs the flow in this file:
 // ConfigureServiceUpdates runs only from a supervised serve host that can
-// fetch its own artifact, and every RPC below answers honestly when it did
-// not.
+// fetch its own artifact. A desktop that applies its own updates (macOS, the
+// Linux desktop, the Windows launcher's WSL backend) projects its in-app
+// update flow onto the same RPCs and events
+// (app_service_update_desktop.go). Every other host answers honestly that
+// nothing here can update it.
+
+// serviceUpdateDriver is how this host carries out the remote update RPCs.
+// status never touches the network; check and releases read the release
+// feed; request starts a flow after RequestServiceUpdate's common refusals
+// and returns once it is claimed; cancel stops one before its restart.
+type serviceUpdateDriver interface {
+	status() ServiceUpdateStatus
+	check(ctx context.Context) error
+	releases(ctx context.Context) ([]ReleaseSummary, error)
+	request(tag string) error
+	cancel() error
+}
+
+// serviceUpdateDriver picks the driver for this host now. A supervisor wins:
+// a supervised serve host's child may also carry the WSL updater, and its
+// supervisor is what applies its updates.
+func (a *App) serviceUpdateDriver() serviceUpdateDriver {
+	a.serviceUpdate.mu.Lock()
+	supervised := a.serviceUpdate.request != nil
+	a.serviceUpdate.mu.Unlock()
+	if !supervised && a.updater != nil && a.updater.Supported() {
+		return desktopServiceUpdates{a: a}
+	}
+	return supervisedServiceUpdates{a: a}
+}
+
+// supervisedServiceUpdates is the supervised serve host's driver, and the
+// answer of a host nothing here can update.
+type supervisedServiceUpdates struct{ a *App }
 
 // ServiceUpdateDeps is what package main hands this seam at boot. Narrow
 // functions and one value, so nothing here reaches for a supervisor channel,
@@ -102,6 +135,16 @@ type serviceUpdateState struct {
 	// lastOutcome is the boot verdict announced on service:update-outcome,
 	// retained so GetServiceUpdateStatus can recover it after a gap.
 	lastOutcome *ServiceUpdateOutcome
+	// bootOutcome is a desktop boot's verdict RecordBootUpdateOutcome holds
+	// until NotifyBootUpdateOutcome announces it. bootAnnounced is set by
+	// the first announcement of anything, so this boot announces once.
+	bootOutcome   *ServiceUpdateOutcome
+	bootAnnounced bool
+	// desktopFrame is the last status frame a desktop published and
+	// desktopFrameAt when, guarded by publish: a desktop publishes a frame
+	// that changed, and progress at most every serviceUpdateProgressInterval.
+	desktopFrame   *ServiceUpdateStatus
+	desktopFrameAt time.Time
 	// checks joins the release check loop. stopChecks ends its lifetime,
 	// which ConfigureServiceUpdates creates because it runs before Start
 	// assigns the app context. checksStopped refuses a loop once Shutdown
@@ -186,10 +229,14 @@ var ErrServiceUpdateTrial = errors.New(
 // surface for one supervised machine. Flat and additive like every other wire
 // shape here.
 type ServiceUpdateStatus struct {
-	// Supervised is whether a supervisor is attached, so the trigger can work
-	// at all. False on a desktop install and on a `serve` started by hand.
+	// Supervised is whether a supervisor is attached. False on a desktop
+	// install and on a `serve` started by hand. A client that predates
+	// RemoteUpdatable renders a card only for this.
 	Supervised bool `json:"supervised"`
-	// Available is Supervised AND a release source exists for this host.
+	// RemoteUpdatable is whether these RPCs can update this host: a
+	// supervised serve host, or a desktop that applies its own updates.
+	RemoteUpdatable bool `json:"remoteUpdatable"`
+	// Available is RemoteUpdatable AND a release source exists for this host.
 	Available bool `json:"available"`
 	// CurrentVersion is this build's version. Always answered, including on a
 	// host that can do nothing else here.
@@ -361,6 +408,7 @@ func (a *App) serviceUpdateStatusLocked() ServiceUpdateStatus {
 		status.Phase != serviceUpdatePhaseError && status.Phase != serviceUpdatePhaseCanceled
 	status.CurrentVersion = a.version
 	status.Supervised = a.serviceUpdate.request != nil
+	status.RemoteUpdatable = status.Supervised
 	status.Available = status.Supervised && a.serviceUpdate.deps.Source != nil
 	if status.Phase == "" {
 		status.Phase = serviceUpdatePhaseIdle
@@ -430,9 +478,13 @@ func (a *App) publishServiceUpdate(mutate func(status *ServiceUpdateStatus)) {
 //ao:scope access:admin
 //ao:route selected
 func (a *App) GetServiceUpdateStatus() (ServiceUpdateStatus, error) {
-	a.serviceUpdate.mu.Lock()
-	defer a.serviceUpdate.mu.Unlock()
-	return a.serviceUpdateStatusLocked(), nil
+	return a.serviceUpdateDriver().status(), nil
+}
+
+func (d supervisedServiceUpdates) status() ServiceUpdateStatus {
+	d.a.serviceUpdate.mu.Lock()
+	defer d.a.serviceUpdate.mu.Unlock()
+	return d.a.serviceUpdateStatusLocked()
 }
 
 // ListServiceReleases returns the releases this host could install, newest
@@ -446,15 +498,7 @@ func (a *App) GetServiceUpdateStatus() (ServiceUpdateStatus, error) {
 //ao:scope access:admin
 //ao:route selected
 func (a *App) ListServiceReleases() ([]ReleaseSummary, error) {
-	a.serviceUpdate.mu.Lock()
-	source := a.serviceUpdate.deps.Source
-	a.serviceUpdate.mu.Unlock()
-	if source == nil {
-		return nil, ErrServiceUpdateUnavailable
-	}
-	ctx, cancel := context.WithTimeout(a.lifeCtx(), serviceUpdateCheckTimeout)
-	defer cancel()
-	releases, err := source.List(ctx)
+	releases, err := a.serviceUpdateDriver().releases(a.lifeCtx())
 	if err != nil {
 		return nil, err
 	}
@@ -462,6 +506,18 @@ func (a *App) ListServiceReleases() ([]ReleaseSummary, error) {
 		releases = []ReleaseSummary{}
 	}
 	return releases, nil
+}
+
+func (d supervisedServiceUpdates) releases(ctx context.Context) ([]ReleaseSummary, error) {
+	d.a.serviceUpdate.mu.Lock()
+	source := d.a.serviceUpdate.deps.Source
+	d.a.serviceUpdate.mu.Unlock()
+	if source == nil {
+		return nil, ErrServiceUpdateUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, serviceUpdateCheckTimeout)
+	defer cancel()
+	return source.List(ctx)
 }
 
 // CheckServiceUpdate runs the passive release check now, for the person who
@@ -480,20 +536,29 @@ func (a *App) CheckServiceUpdate(ctx context.Context) (ServiceUpdateStatus, erro
 	if a.shuttingDown.Load() {
 		return ServiceUpdateStatus{}, ErrShuttingDown
 	}
-	a.serviceUpdate.mu.Lock()
-	deps := a.serviceUpdate.deps
-	a.serviceUpdate.mu.Unlock()
+	driver := a.serviceUpdateDriver()
+	if err := driver.check(ctx); err != nil {
+		return ServiceUpdateStatus{}, err
+	}
+	return driver.status(), nil
+}
+
+func (d supervisedServiceUpdates) check(ctx context.Context) error {
+	d.a.serviceUpdate.mu.Lock()
+	deps := d.a.serviceUpdate.deps
+	d.a.serviceUpdate.mu.Unlock()
 	if deps.Source == nil {
-		return ServiceUpdateStatus{}, ErrServiceUpdateUnavailable
+		return ErrServiceUpdateUnavailable
 	}
-	if err := a.checkServiceUpdate(ctx, deps); err != nil {
-		return ServiceUpdateStatus{}, fmt.Errorf("checking for a newer release: %w", err)
+	if err := d.a.checkServiceUpdate(ctx, deps); err != nil {
+		return fmt.Errorf("checking for a newer release: %w", err)
 	}
-	return a.GetServiceUpdateStatus()
+	return nil
 }
 
 // RequestServiceUpdate downloads a release, proves it runs here, stages it,
-// and asks this backend's supervisor to boot it.
+// and restarts into it: on a supervised host by asking the supervisor to
+// boot it, on a desktop through its in-app update (serviceUpdateDriver).
 //
 // It returns as soon as the flow is claimed. The work is a multi-minute
 // download and the process is about to be stopped by its own supervisor, so
@@ -539,7 +604,11 @@ func (a *App) RequestServiceUpdate(ctx context.Context, tag string) error {
 	if running := strings.TrimPrefix(tag, "v"); running != "" && running == a.version {
 		return ErrServiceUpdateAlreadyRunning
 	}
+	return a.serviceUpdateDriver().request(tag)
+}
 
+func (d supervisedServiceUpdates) request(tag string) error {
+	a := d.a
 	// The claim runs as a publication, so its frame is ordered with every
 	// other publisher's. A refusal publishes nothing.
 	var (
@@ -583,12 +652,18 @@ func (a *App) RequestServiceUpdate(ctx context.Context, tag string) error {
 	return nil
 }
 
-// CancelServiceUpdate stops preparation before the supervisor takes ownership.
-// Disconnecting the requesting frontend never calls this implicitly.
+// CancelServiceUpdate stops preparation before the restart takes ownership:
+// the supervisor's handoff on a supervised host, the in-app handoff on a
+// desktop. Disconnecting the requesting frontend never calls this implicitly.
 //
 //ao:scope access:admin
 //ao:route selected
 func (a *App) CancelServiceUpdate() error {
+	return a.serviceUpdateDriver().cancel()
+}
+
+func (d supervisedServiceUpdates) cancel() error {
+	a := d.a
 	a.serviceUpdate.mu.Lock()
 	defer a.serviceUpdate.mu.Unlock()
 	if a.serviceUpdate.status.Phase == serviceUpdatePhaseRequested || (a.serviceUpdate.busy && a.serviceUpdate.committing) {
@@ -832,8 +907,12 @@ func serviceUpdateOutcomeNotification(outcome ServiceUpdateOutcome, computer str
 		target = outcome.Version
 	}
 	var title, body string
+	// A commit is a quiet report; an update that did not apply asks for
+	// attention.
+	silent := false
 	switch outcome.Outcome {
 	case string(supervise.UpdateCommitted):
+		silent = true
 		title = computer + " updated to version " + outcome.Version
 	default:
 		verdict := "didn't apply"
@@ -856,5 +935,6 @@ func serviceUpdateOutcomeNotification(outcome ServiceUpdateOutcome, computer str
 		Title:  notify.SummaryLine(title, notify.MaxTitleRunes),
 		Body:   notify.SummaryLine(body, notify.MaxBodyRunes),
 		Target: notify.Target{Kind: notify.TargetNone},
+		Silent: silent,
 	}}, true
 }

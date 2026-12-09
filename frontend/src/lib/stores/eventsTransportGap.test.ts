@@ -1216,6 +1216,26 @@ describe('transport gap — targeted surface recovery', () => {
     expect(machineUpdate(HOME_BACKEND).outcome).toBeNull();
   });
 
+  it('updater:* gap after a remote request canceled its download returns to rest and checks again', async () => {
+    const check = setBindingMock('CheckForUpdate', async () => ({ supported: true, available: false, currentVersion: '1.0.0' }));
+    setBindingMock('GetUpdaterStatus', async () => ({ phase: '', restartPhase: 'canceled' }));
+    const stop = initUpdates();
+    try {
+      await vi.waitFor(() => expect(getUpdateState().phase).toBe('up-to-date'));
+      check.mockClear();
+      emitWailsEvent('updater:progress', { written: 512, total: 1024 });
+      expect(getUpdateState().phase).toBe('downloading');
+      // The canceled frame was dropped; the gap's read finds the download
+      // abandoned and the restart canceled.
+      applyTransportGap({ channel: 'updater:restart', seq: 1 });
+      await vi.waitFor(() => expect(getUpdateState().phase).toBe('up-to-date'));
+      expect(check).toHaveBeenCalledOnce();
+      expect(getUpdateState().written).toBe(0);
+    } finally {
+      stop();
+    }
+  });
+
   it('updater:* gap recovers authoritative terminal ready and error phases via GetUpdaterStatus', async () => {
     setBindingMock('CheckForUpdate', async () => ({ supported: true, available: true, currentVersion: '1.0.0', latestVersion: '1.1.0' }));
     let statusAnswer: Record<string, unknown> = { phase: 'ready' };

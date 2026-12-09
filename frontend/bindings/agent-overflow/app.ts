@@ -723,9 +723,10 @@ export function CancelProviderLogin(providerName: string): $CancellablePromise<p
 }
 
 /**
- * CancelRestartToUpdate ends a restart that is waiting for running work.
- * The update stays ready. It is a no-op when no restart waits, and refused
- * once the handoff began.
+ * CancelRestartToUpdate ends a restart that is waiting for running work,
+ * or a remote request's download before it. A restart's update stays
+ * ready. It is a no-op when no restart waits, and refused once the handoff
+ * began.
  */
 export function CancelRestartToUpdate(): $CancellablePromise<void> {
     return $Call.ByID(73679326);
@@ -740,8 +741,9 @@ export function CancelSSHConnection(id: string): $CancellablePromise<void> {
 }
 
 /**
- * CancelServiceUpdate stops preparation before the supervisor takes ownership.
- * Disconnecting the requesting frontend never calls this implicitly.
+ * CancelServiceUpdate stops preparation before the restart takes ownership:
+ * the supervisor's handoff on a supervised host, the in-app handoff on a
+ * desktop. Disconnecting the requesting frontend never calls this implicitly.
  */
 export function CancelServiceUpdate(): $CancellablePromise<void> {
     return $Call.ByID(3773103567);
@@ -1416,7 +1418,9 @@ export function DismissUnsavedThreadRows(threadID: string, rowIDs: string[]): $C
  * Only one download runs at a time: it claims a.updater.busy under a.updater.mu and
  * returns ErrUpdateBusy if another is already in flight. The busy flag also
  * fences a concurrent CheckForUpdate out of re-targeting the provider while the
- * chosen release is being resolved and installed.
+ * chosen release is being resolved and installed. A restart or a remote
+ * update request that holds this host's update flow refuses it the same way:
+ * a download now would replace the release that flow restarts into.
  */
 export function DownloadUpdate(tag: string): $CancellablePromise<void> {
     return $Call.ByID(115027584, tag);
@@ -5663,7 +5667,8 @@ export function ReportUpdateInstallStatus(stage: string, version: string, messag
 
 /**
  * RequestServiceUpdate downloads a release, proves it runs here, stages it,
- * and asks this backend's supervisor to boot it.
+ * and restarts into it: on a supervised host by asking the supervisor to
+ * boot it, on a desktop through its in-app update (serviceUpdateDriver).
  * 
  * It returns as soon as the flow is claimed. The work is a multi-minute
  * download and the process is about to be stopped by its own supervisor, so
