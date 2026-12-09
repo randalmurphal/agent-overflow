@@ -37,7 +37,7 @@ func testRelay(t *testing.T, target string) (string, context.CancelFunc, <-chan 
 	ctx, cancel := context.WithCancel(context.Background())
 	relay := &Relay{target: target, slots: make(chan struct{}, maxConnections)}
 	done := make(chan struct{})
-	go func() { relay.accept(ctx, listener); relay.wg.Wait(); close(done) }()
+	go func() { relay.accept(ctx, listener); relay.conns.Wait(); close(done) }()
 	stop := func() { cancel(); listener.Close() }
 	t.Cleanup(func() {
 		stop()

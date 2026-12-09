@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func (m *Manager) openCount() int {
@@ -178,13 +181,14 @@ func TestManagerLostCountsWriteFailures(t *testing.T) {
 
 func TestManagerReaperClosesIdleWriters(t *testing.T) {
 	dir := t.TempDir()
-	// Short idle timeout so the test runs fast; reaperInterval stays 30s
-	// but we trigger the reaper manually via evictIdle.
+	// reaperInterval stays 30s; the test triggers the reaper manually via
+	// evictIdle at chosen instants.
+	const idle = 100 * time.Second
 	m := NewManager(ManagerConfig{
 		RootDir:      dir,
 		QueueSize:    16,
 		WriterConfig: syncOnClose,
-		IdleTimeout:  5 * time.Millisecond,
+		IdleTimeout:  idle,
 		Enabled:      true,
 	})
 	defer m.Shutdown(context.Background())
@@ -199,10 +203,12 @@ func TestManagerReaperClosesIdleWriters(t *testing.T) {
 		t.Fatalf("openCount = %d, want 1 after first write", m.openCount())
 	}
 
-	// Wait past the idle timeout, then trigger reaper directly (the
-	// 30-second ticker would otherwise block the test).
-	time.Sleep(20 * time.Millisecond)
-	m.evictIdle()
+	// A reap within the idle timeout keeps the writer.
+	m.evictIdle(time.Now())
+	if m.openCount() != 1 {
+		t.Fatalf("openCount = %d, want 1 before the idle timeout", m.openCount())
+	}
+	m.evictIdle(time.Now().Add(idle + time.Millisecond))
 
 	if m.openCount() != 0 {
 		t.Errorf("openCount = %d, want 0 after idle eviction", m.openCount())
@@ -357,15 +363,12 @@ func TestManagerShutdownPastItsDeadlineAccountsForEveryRecord(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- m.Shutdown(ctx) }()
 	// Shutdown reaches the held writer only after it gave up on the drain.
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(goroutineStacks(), "(*Writer).Close") {
-		if time.Now().After(deadline) {
-			w.mu.Unlock()
-			t.Fatal("Shutdown never reached the writers")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	w.mu.Unlock()
+	release := sync.OnceFunc(w.mu.Unlock)
+	defer release()
+	waitfor.Until(t, "Shutdown to reach the writers", func() bool {
+		return strings.Contains(goroutineStacks(), "(*Writer).Close")
+	})
+	release()
 	// The Close it was waiting in syncs, so nothing bounds this but go
 	// test's own timeout.
 	err = <-result
@@ -373,7 +376,7 @@ func TestManagerShutdownPastItsDeadlineAccountsForEveryRecord(t *testing.T) {
 		t.Fatalf("Shutdown = %v, want the drain deadline reported", err)
 	}
 
-	m.loopWG.Wait()
+	m.loops.Wait()
 	if got := m.openCount(); got != 0 {
 		t.Errorf("openCount after the abandoned drain = %d, want 0", got)
 	}
@@ -604,18 +607,10 @@ func TestRemoveThreadLogNoFileNoError(t *testing.T) {
 // TestDisabledManagerNoGoroutines verifies the "zero runtime cost when
 // off" contract. A disabled manager must not own any background
 // goroutines; flipping to enabled should start exactly two (drain +
-// reap); flipping back to disabled should release them.
-//
-// We don't assert exact NumGoroutine() values because the test runtime
-// has its own goroutines (testing, coverage, GC). Instead we measure
-// deltas before/after construction and before/after each toggle.
+// reap); flipping back to disabled should join them before it returns.
+// Every goroutine the manager starts is a member of m.loops.
 func TestDisabledManagerNoGoroutines(t *testing.T) {
 	dir := t.TempDir()
-	// Warm up the runtime so the first Goroutine-spawning paths don't
-	// count as part of the manager cost.
-	waitForGoroutineStable(t)
-
-	before := runtime.NumGoroutine()
 	m := NewManager(ManagerConfig{
 		RootDir:      dir,
 		QueueSize:    16,
@@ -630,53 +625,36 @@ func TestDisabledManagerNoGoroutines(t *testing.T) {
 			t.Fatalf("Enqueue accepted at i=%d while disabled", i)
 		}
 	}
-	waitForGoroutineStable(t)
-	afterCreate := runtime.NumGoroutine()
-	if afterCreate > before {
-		t.Errorf("disabled construction and enqueues started %d extra goroutines, want 0",
-			afterCreate-before)
+	if got := m.loops.Members(); got != 0 {
+		t.Errorf("disabled construction and enqueues run %d goroutines, want 0", got)
 	}
 
-	// Enable -> exactly two goroutines should appear (drain + reap).
 	m.SetEnabled(true)
-	waitForGoroutineStable(t)
-	afterEnable := runtime.NumGoroutine()
-	delta := afterEnable - afterCreate
-	if delta != 2 {
-		t.Errorf("SetEnabled(true) spawned %d goroutines, want 2", delta)
+	if got := m.loops.Members(); got != 2 {
+		t.Errorf("SetEnabled(true) runs %d goroutines, want 2 (drain + reap)", got)
 	}
 
 	// Disable -> goroutines must have exited before SetEnabled returns.
 	m.SetEnabled(false)
-	waitForGoroutineStable(t)
-	afterDisable := runtime.NumGoroutine()
-	if afterDisable > afterCreate {
-		t.Errorf("SetEnabled(false) left %d extra goroutines, want 0",
-			afterDisable-afterCreate)
+	if got := m.loops.Members(); got != 0 {
+		t.Errorf("SetEnabled(false) left %d goroutines, want 0", got)
 	}
 
 	// Shutdown from the disabled state must be a clean no-op.
 	if err := m.Shutdown(context.Background()); err != nil {
 		t.Errorf("Shutdown after disable: %v", err)
 	}
-	waitForGoroutineStable(t)
-	afterShutdown := runtime.NumGoroutine()
-	if afterShutdown > before {
-		t.Errorf("Shutdown left %d extra goroutines above baseline, want 0",
-			afterShutdown-before)
+	if got := m.loops.Members(); got != 0 {
+		t.Errorf("Shutdown left %d goroutines, want 0", got)
 	}
 }
 
 // TestRapidEnableDisableCyclingDoesNotLeak spins SetEnabled back and
-// forth many times and verifies we end up back at the baseline
-// goroutine count. A naive implementation that spawned new goroutines
-// on every enable without cleaning them up on disable would leak two
-// per cycle.
+// forth many times and verifies every cycle's loops were joined. A naive
+// implementation that spawned new goroutines on every enable without
+// joining them on disable would leak two per cycle.
 func TestRapidEnableDisableCyclingDoesNotLeak(t *testing.T) {
 	dir := t.TempDir()
-	waitForGoroutineStable(t)
-	baseline := runtime.NumGoroutine()
-
 	m := NewManager(ManagerConfig{
 		RootDir:      dir,
 		QueueSize:    16,
@@ -690,15 +668,9 @@ func TestRapidEnableDisableCyclingDoesNotLeak(t *testing.T) {
 	for i := 0; i < cycles; i++ {
 		m.SetEnabled(true)
 		m.SetEnabled(false)
-	}
-	waitForGoroutineStable(t)
-	after := runtime.NumGoroutine()
-
-	// Allow a small tolerance for scheduling artefacts from the test
-	// framework; 50 cycles would leak 100 goroutines if the fix broke.
-	if after-baseline > 4 {
-		t.Errorf("after %d enable/disable cycles, goroutine delta = %d, want < 4",
-			cycles, after-baseline)
+		if got := m.loops.Members(); got != 0 {
+			t.Fatalf("cycle %d left %d goroutines, want 0", i, got)
+		}
 	}
 }
 
@@ -727,23 +699,5 @@ func TestShutdownAfterDisableIsNoOp(t *testing.T) {
 	rec, _ := NewRecord(time.Now(), "t", "k", nil)
 	if m.Enqueue(rec) {
 		t.Error("Enqueue accepted after Shutdown + SetEnabled(true)")
-	}
-}
-
-// waitForGoroutineStable waits a short time and then polls NumGoroutine
-// until the count stabilises. Without this, transitive goroutines from
-// ticker/timer channels may be in flight right after a cancel.
-func waitForGoroutineStable(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	var last int
-	for time.Now().Before(deadline) {
-		runtime.Gosched()
-		cur := runtime.NumGoroutine()
-		if cur == last {
-			return
-		}
-		last = cur
-		time.Sleep(5 * time.Millisecond)
 	}
 }

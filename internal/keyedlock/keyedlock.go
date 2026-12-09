@@ -46,15 +46,9 @@ func New() *Registry {
 // critical section completes. It waits as long as it takes; callers that
 // must be able to give up use LockCtx.
 func (r *Registry) Lock(key string) func() {
-	unlock, err := r.LockCtx(context.Background(), key)
-	if err != nil {
-		// Structurally unreachable: context.Background() is never done, so
-		// the acquisition arm is LockCtx's only exit. Loud rather than a
-		// nil unlock func the caller would defer straight into a panic
-		// with no explanation.
-		panic(fmt.Sprintf("keyedlock: uncancellable Lock(%q) failed: %v", key, err))
-	}
-	return unlock
+	lock := r.reference(key)
+	lock.sem <- struct{}{}
+	return r.releaser(key, lock)
 }
 
 // LockCtx is Lock with an escape hatch: it returns ctx.Err() instead of the

@@ -236,6 +236,8 @@ func getOverTailnet(t *testing.T, ctx context.Context, client *http.Client, url 
 		if time.Now().After(deadline) {
 			t.Fatalf("GET %s over the tailnet: %v", url, err)
 		}
+		// Retry pacing, not a wait on state: no event says the peer path
+		// is ready, and a failed dial returns at once.
 		time.Sleep(250 * time.Millisecond)
 	}
 }

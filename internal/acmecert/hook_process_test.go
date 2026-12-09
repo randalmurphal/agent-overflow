@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const hookTestName = "_acme-challenge.backend.example"
@@ -24,26 +25,22 @@ const hookTestName = "_acme-challenge.backend.example"
 // cleanup, so a failing test leaves nothing running.
 func hookPID(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		data, err := os.ReadFile(path)
-		if err == nil && strings.HasSuffix(string(data), "\n") {
-			pid, convErr := strconv.Atoi(strings.TrimSpace(string(data)))
-			if convErr != nil {
-				t.Fatalf("pid file contains %q", data)
-			}
-			t.Cleanup(func() {
-				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-					t.Errorf("kill process %d: %v", pid, err)
-				}
-			})
-			return pid
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the hook never wrote %s", path)
-		}
-		time.Sleep(5 * time.Millisecond)
+	var data []byte
+	waitfor.Within(t, 10*time.Second, "the hook to write "+path, func() bool {
+		var err error
+		data, err = os.ReadFile(path)
+		return err == nil && strings.HasSuffix(string(data), "\n")
+	})
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("pid file contains %q", data)
 	}
+	t.Cleanup(func() {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("kill process %d: %v", pid, err)
+		}
+	})
+	return pid
 }
 
 // hookProcessRunning reports a process that has not exited. An exited process

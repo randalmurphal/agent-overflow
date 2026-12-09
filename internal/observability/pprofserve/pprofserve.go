@@ -35,6 +35,7 @@ import (
 
 	"agent-overflow/internal/diagenv"
 	"agent-overflow/internal/loopback"
+	"agent-overflow/internal/workgroup"
 )
 
 // EnvVar names the opt-in environment variable.
@@ -45,7 +46,7 @@ const DefaultAddr = "[::1]:6363"
 
 // StartIfEnabled starts the pprof listener when EnvVar opts in.
 // Returns the bound address ("" when disabled) and a stop func that
-// closes the listener. Errors are returned, never swallowed: a bad
+// closes the listener and joins its serve loop. Errors are returned, never swallowed: a bad
 // value means the operator asked for profiling and isn't getting it,
 // so the caller must surface it.
 func StartIfEnabled() (addr string, stop func(), err error) {
@@ -111,12 +112,18 @@ func start(raw string, listen func(network, addr string) (net.Listener, error)) 
 		// /debug/pprof/trace stream for their full duration by design.
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	go func() {
+	var serving workgroup.Group
+	serving.Go(func() {
 		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			// The listener died out from under a running profiler
 			// session; say so rather than going silently dark.
 			fmt.Fprintf(os.Stderr, "pprofserve: serve: %v\n", serveErr)
 		}
-	}()
-	return ln.Addr().String(), func() { _ = srv.Close() }, nil
+	})
+	return ln.Addr().String(), func() {
+		if closeErr := srv.Close(); closeErr != nil {
+			fmt.Fprintf(os.Stderr, "pprofserve: close: %v\n", closeErr)
+		}
+		serving.Wait()
+	}, nil
 }

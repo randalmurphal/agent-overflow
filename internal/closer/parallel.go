@@ -30,6 +30,8 @@ func RunParallel(tasks []Task, timeout time.Duration) []error {
 		err   error
 	}
 	results := make(chan result, len(tasks))
+	// Unjoined by design: a Close takes no context, so one past the timeout
+	// is abandoned, and the buffered results channel lets it finish later.
 	for _, t := range tasks {
 		go func(t Task) {
 			results <- result{t.Label, t.Close()}

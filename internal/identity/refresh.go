@@ -187,6 +187,8 @@ func (s *Sessions) Refresh(req RefreshRequest) (TokenSet, Reason) {
 	}
 	policy := RenewablePolicyForDevice(device)
 	generation := s.generationNow()
+	// Refresh answers transport's ctx-free renewal endpoint, so the
+	// rotation has no caller context; it is one short store transaction.
 	rotated, err := s.store.RotateRefreshSecret(context.Background(), store.RefreshRotation{
 		SessionID: session.ID, DeviceID: session.DeviceID, OldHash: digest[:], NextHash: nextDigest[:],
 		Now: now, AccessUntil: now + policy.Access.Milliseconds(), RefreshUntil: now + policy.Refresh.Milliseconds(), Recoverable: recoverable,

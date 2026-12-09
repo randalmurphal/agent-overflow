@@ -187,6 +187,8 @@ func runPairingConsole(ctx context.Context, client pairingCaller, class string, 
 			if err := output("verification", fmt.Sprintf("%s is connecting. Compare %s on both devices, then enter those six digits here:", status.DeviceLabel, status.VerificationNumber), status); err != nil {
 				return err
 			}
+			// The read of stdin cannot be canceled, so it stays unjoined: a
+			// canceled pairing returns and the CLI process exits under it.
 			answer := make(chan string, 1)
 			go func() {
 				line, _ := bufio.NewReader(io.LimitReader(stdin, 256)).ReadString('\n')

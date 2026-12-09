@@ -60,6 +60,8 @@ func Serve(cfg Config) (*Server, error) {
 		computers.DisableLANDiscovery()
 	}
 	bus := transport.NewEventBus(64)
+	// The frontend's lifetime root: Serve is the process entry the desktop
+	// launcher calls, and Shutdown cancels it.
 	ctx, cancel := context.WithCancel(context.Background())
 	services, err := newService(ctx, cancel, cfg, computers, bus)
 	if err != nil {

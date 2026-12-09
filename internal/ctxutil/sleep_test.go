@@ -3,6 +3,7 @@ package ctxutil
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -45,16 +46,19 @@ func TestSleep_ZeroDurationReturnsImmediately(t *testing.T) {
 }
 
 func TestSleep_CancelMidSleep(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(10 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		slept := make(chan bool, 1)
+		start := time.Now()
+		go func() { slept <- Sleep(ctx, 5*time.Second) }()
+		// The sleeper is durably blocked in its select before the cancel.
+		synctest.Wait()
 		cancel()
-	}()
-	start := time.Now()
-	if Sleep(ctx, 5*time.Second) {
-		t.Fatal("Sleep returned true on mid-sleep cancel, want false")
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("Sleep took too long to respond to cancel: %v", d)
-	}
+		if <-slept {
+			t.Fatal("Sleep returned true on mid-sleep cancel, want false")
+		}
+		if d := time.Since(start); d != 0 {
+			t.Errorf("Sleep waited %v of fake time after its cancel, want none", d)
+		}
+	})
 }

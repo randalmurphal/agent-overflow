@@ -12,9 +12,9 @@
 // caller and this package stays about the wire: discovery, correlation,
 // events, and the read limit.
 //
-// It links nothing else in this repo, for the same reason
-// harnessclient does not link the transport server: an instrument must be
-// able to attach to a process it knows nothing about.
+// It links nothing else in this repo but the internal/workgroup primitive,
+// for the same reason harnessclient does not link the transport server: an
+// instrument must be able to attach to a process it knows nothing about.
 package cdpclient
 
 import (
@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/workgroup"
 	"github.com/coder/websocket"
 )
 
@@ -84,11 +85,16 @@ type Conn struct {
 	closed  bool
 	closeer error
 
+	// reader joins the read loop, which Close waits for after closing
+	// the socket it blocks on.
+	reader   workgroup.Group
 	readDone chan struct{}
 }
 
 // Dial opens a debugger WebSocket. The URL is a `webSocketDebuggerUrl`
-// from target discovery, or one a caller was handed directly.
+// from target discovery, or one a caller was handed directly. ctx bounds
+// the dial; the read loop keeps its values but lives until Close or the
+// browser ends the connection.
 func Dial(ctx context.Context, wsURL string) (*Conn, error) {
 	conn, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
@@ -101,7 +107,8 @@ func Dial(ctx context.Context, wsURL string) (*Conn, error) {
 		subs:     map[int]*Subscription{},
 		readDone: make(chan struct{}),
 	}
-	go c.readLoop()
+	readCtx := context.WithoutCancel(ctx)
+	c.reader.Go(func() { c.readLoop(readCtx) })
 	return c, nil
 }
 
@@ -115,7 +122,7 @@ func (c *Conn) Close() error {
 	c.closed = true
 	c.mu.Unlock()
 	err := c.conn.Close(websocket.StatusNormalClosure, "client closing")
-	<-c.readDone
+	c.reader.Wait()
 	return err
 }
 
@@ -285,10 +292,10 @@ type wireMessage struct {
 	} `json:"error"`
 }
 
-func (c *Conn) readLoop() {
+func (c *Conn) readLoop(ctx context.Context) {
 	defer close(c.readDone)
 	for {
-		_, data, err := c.conn.Read(context.Background())
+		_, data, err := c.conn.Read(ctx)
 		if err != nil {
 			c.failAll(err)
 			return

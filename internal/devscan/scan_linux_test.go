@@ -348,18 +348,25 @@ func TestAHandNamedPortStaysAllowedEvenWhenAThreadOwnsIt(t *testing.T) {
 // rather than a benchmark: a few loopback ports that accept and then take
 // their time are enough to spend a whole scan deadline serially, and
 // every candidate behind them is then reached with a context that is
-// already done. Eight deliberately slow candidates take one round trip
-// here, not eight.
+// already done. Eight candidates that each answer only once all eight
+// were asked are judged only by a scan that asks them at once: a serial
+// scan's first probe waits out its own timeout and is dropped.
 func TestScanProbesCandidatesInParallel(t *testing.T) {
-	const (
-		candidates = 8
-		serve      = 200 * time.Millisecond
-	)
+	const candidates = 8
 
+	var arrived atomic.Int32
+	all := make(chan struct{})
 	f := newProcFixture(t)
 	for i := range candidates {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			time.Sleep(serve)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if arrived.Add(1) == candidates {
+				close(all)
+			}
+			select {
+			case <-all:
+			case <-r.Context().Done():
+				return
+			}
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte("<!doctype html>"))
 		}))
@@ -373,21 +380,13 @@ func TestScanProbesCandidatesInParallel(t *testing.T) {
 	root := f.write(t)
 
 	scanner := newScanner(root, time.Now)
-	start := time.Now()
 	servers, err := scanner.Scan(context.Background(), nil, nil)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	elapsed := time.Since(start)
 
 	if len(servers) != candidates {
-		t.Fatalf("servers = %d, want %d: every slow candidate must still be judged", len(servers), candidates)
-	}
-	// Serial probing costs candidates*serve. Half of that is a bound only
-	// a parallel pass can meet, and is loose enough not to flake on a
-	// loaded machine.
-	if budget := candidates * serve / 2; elapsed > budget {
-		t.Fatalf("scan took %s, want under %s: the probes ran serially", elapsed, budget)
+		t.Fatalf("servers = %d, want %d (%d probes arrived): the probes did not run in parallel", len(servers), candidates, arrived.Load())
 	}
 }
 

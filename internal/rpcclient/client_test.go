@@ -256,3 +256,65 @@ func TestCallSaysWhetherItsFrameWasSent(t *testing.T) {
 	}
 	nothingReceived("before or after the abandoned call")
 }
+
+// TestCloseJoinsTheReader: Close returns only once the reader has stopped,
+// whether it was blocked reading the connection or holding a reply nobody
+// claimed, so no reader outlives the client.
+func TestCloseJoinsTheReader(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// unclaimed sends a reply after the call returns, which the reader
+		// takes and then holds with nobody waiting for it.
+		unclaimed bool
+	}{
+		{name: "blocked reading"},
+		{name: "holding an unclaimed reply", unclaimed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			sent := make(chan struct{})
+			hangUp := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer func() { _ = conn.CloseNow() }()
+				var request transport.ClientFrame
+				if err := wsjson.Read(ctx, conn, &request); err != nil {
+					t.Error(err)
+					return
+				}
+				_ = wsjson.Write(ctx, conn, transport.ServerFrame{Type: "rpc", ID: request.ID, Result: json.RawMessage(`1`)})
+				if tc.unclaimed {
+					_ = wsjson.Write(ctx, conn, transport.ServerFrame{Type: "rpc", ID: "stray", Result: json.RawMessage(`2`)})
+				}
+				close(sent)
+				<-hangUp
+			}))
+			defer server.Close()
+			defer close(hangUp)
+			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := New(conn)
+			if err := client.Call(ctx, "One", nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-sent:
+			case <-ctx.Done():
+				t.Fatal("the server never answered")
+			}
+			client.Close()
+			select {
+			case <-client.Done():
+			default:
+				t.Fatal("Close returned before the reader stopped")
+			}
+		})
+	}
+}

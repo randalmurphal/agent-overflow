@@ -151,6 +151,8 @@ func reserveRAMTemp(stderr io.Writer) (reservation *ownedtemp.Shared, reason str
 	if err := ensureMountPoint(dir); err != nil {
 		return unreserved(err)
 	}
+	// Command, which the launchers call with no context, is this run's
+	// root; admissionWait is the only bound the lock wait needs.
 	ctx, cancel := context.WithTimeout(context.Background(), admissionWait)
 	defer cancel()
 	lock, err := filelock.Acquire(ctx, filepath.Join(dir, admissionLockName))

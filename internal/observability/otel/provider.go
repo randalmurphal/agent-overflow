@@ -120,9 +120,9 @@ func newOTLPProvider(ctx context.Context, cfg Config) (*Provider, error) {
 
 	meterProvider, meterShutdown, err := buildMeterProvider(ctx, cfg.Endpoint, res)
 	if err != nil {
-		// Clean up the trace exporter we already created before bubbling up.
-		_ = traceExporter.Shutdown(context.Background())
-		return nil, err
+		// Clean up the trace exporter we already created before bubbling up,
+		// even when ctx is what ended the build.
+		return nil, errors.Join(err, traceExporter.Shutdown(context.WithoutCancel(ctx)))
 	}
 
 	p := &Provider{
@@ -137,10 +137,9 @@ func newOTLPProvider(ctx context.Context, cfg Config) (*Provider, error) {
 	if err := p.buildMetrics(); err != nil {
 		// We built exporters but failed instruments — shut the exporters
 		// down before returning so we don't leak goroutines.
-		shutCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1*time.Second)
 		defer cancel()
-		_ = p.Shutdown(shutCtx)
-		return nil, fmt.Errorf("otel: build metrics: %w", err)
+		return nil, errors.Join(fmt.Errorf("otel: build metrics: %w", err), p.Shutdown(shutCtx))
 	}
 	return p, nil
 }

@@ -322,19 +322,19 @@ func endingOf(t *testing.T, b *Book, windowID string) Ending {
 func TestAWindowKeepsWhyItEnded(t *testing.T) {
 	t.Run("deadline", func(t *testing.T) {
 		b := NewBook(newLedger().cancel, time.Hour)
-		w, err := b.open(mintOf("late"), admitted, 20*time.Millisecond)
+		w, err := b.open(mintOf("late"), admitted, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The expiry's own close is held back, as a slow timer would be, so
-		// another reason reaches the expired window first.
+		// The window reaches its expiry with the expiry's own close held
+		// back, as a slow timer would be, so another reason reaches the
+		// expired window first.
 		b.mu.Lock()
 		b.window.timer.Stop()
+		b.window.view.ExpiresAtMs = time.Now().UnixMilli()
 		b.mu.Unlock()
-		for deadline := time.Now().Add(5 * time.Second); b.Snapshot(w.WindowID).Open; time.Sleep(time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatal("the window never reached its expiry")
-			}
+		if b.Snapshot(w.WindowID).Open {
+			t.Fatal("a window past its expiry is still open")
 		}
 		if got := endingOf(t, b, w.WindowID); got != EndedDeadline {
 			t.Fatalf("a window past its expiry ended %q, want %q", got, EndedDeadline)

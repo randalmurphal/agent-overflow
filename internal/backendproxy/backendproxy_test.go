@@ -112,6 +112,8 @@ func TestCarryTransfer_ADownloadIsBoundedByItsProgress(t *testing.T) {
 					return
 				}
 				w.(http.Flusher).Flush()
+				// Real-clock pacing: the carry's progress window reads the
+				// wall clock, so only elapsed time shows it outliving it.
 				time.Sleep(100 * time.Millisecond)
 			}
 			return

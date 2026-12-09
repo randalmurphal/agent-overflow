@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 // A carried transfer's timing has one rule, owned by carriedTransfer: it
@@ -89,9 +90,10 @@ type carriedTransfer struct {
 	reached atomic.Bool
 	// stopLeave stops the callback that ends the page's read when the
 	// request's context ends; calls counts that callback and a fire while
-	// they touch rc, which finish waits for.
+	// they touch rc, which finish waits for. Admission happens under mu
+	// while phase is not phaseDone, so calls itself is never stopped.
 	stopLeave func() bool
-	calls     sync.WaitGroup
+	calls     workgroup.Group
 
 	mu    sync.Mutex
 	timer *time.Timer
@@ -149,23 +151,23 @@ func (c *Carrier) carry(w http.ResponseWriter, r *http.Request) (*carriedTransfe
 // leave ends a read of the page when the request's context ended, unless
 // the carry already finished.
 func (t *carriedTransfer) leave() {
-	if !t.begin() {
+	end, ok := t.begin()
+	if !ok {
 		return
 	}
-	defer t.calls.Done()
+	defer end()
 	t.abortRead()
 }
 
-// begin counts a call that touches rc, or reports false once the carry
-// finished.
-func (t *carriedTransfer) begin() bool {
+// begin counts a call that touches rc, returning the func that ends it, or
+// reports false once the carry finished.
+func (t *carriedTransfer) begin() (end func(), ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.phase == phaseDone {
-		return false
+		return nil, false
 	}
-	t.calls.Add(1)
-	return true
+	return t.calls.Enter()
 }
 
 // progress restarts the window of phase p for a byte that moved in its
@@ -226,9 +228,9 @@ func (t *carriedTransfer) fire() {
 		t.ended = endUnanswered
 	}
 	t.phase = phaseDone
-	t.calls.Add(1)
+	end, _ := t.calls.Enter() // calls is never stopped: phaseDone under mu refuses later calls
 	t.mu.Unlock()
-	defer t.calls.Done()
+	defer end()
 	t.cancel(errTimerEnded)
 	t.abortRead()
 }

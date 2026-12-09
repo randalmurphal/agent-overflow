@@ -10,7 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestInstallDumpsOnSignal(t *testing.T) {
@@ -31,34 +32,26 @@ func TestInstallDumpsOnSignal(t *testing.T) {
 		t.Fatalf("send %v: %v", Signal, err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "a dump after "+Signal.String(), func() bool {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatalf("read dump dir: %v", err)
 		}
-		if len(entries) == 1 && strings.HasPrefix(entries[0].Name(), FilePrefix) {
-			break
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("no dump written after %v; dir = %v", Signal, entries)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+		return len(entries) == 1 && strings.HasPrefix(entries[0].Name(), FilePrefix)
+	})
 
 	// The operator has to be able to find the file they just asked for.
-	deadline = time.Now().Add(2 * time.Second)
-	for {
+	// The line is logged after the file is written.
+	waitfor.Until(t, "a log line", func() bool {
 		mu.Lock()
-		got := append([]string(nil), lines...)
-		mu.Unlock()
-		if len(got) == 1 && strings.Contains(got[0], "wrote") {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("log lines = %v, want one naming the dump path", got)
-		}
-		time.Sleep(2 * time.Millisecond)
+		defer mu.Unlock()
+		return len(lines) > 0
+	})
+	mu.Lock()
+	got := append([]string(nil), lines...)
+	mu.Unlock()
+	if len(got) != 1 || !strings.Contains(got[0], "wrote") {
+		t.Fatalf("log lines = %v, want one naming the dump path", got)
 	}
 }
 
@@ -83,19 +76,14 @@ func TestInstallCoalescesSignalsInsideTheMinimumInterval(t *testing.T) {
 
 	logged := func(want int) []string {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		waitfor.Until(t, fmt.Sprintf("%d log lines", want), func() bool {
 			mu.Lock()
-			got := append([]string(nil), lines...)
-			mu.Unlock()
-			if len(got) >= want {
-				return got
-			}
-			if !time.Now().Before(deadline) {
-				t.Fatalf("log lines = %v, want at least %d", got, want)
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
+			defer mu.Unlock()
+			return len(lines) >= want
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), lines...)
 	}
 
 	// The signals are sent one at a time rather than as a burst: `signal.Notify`

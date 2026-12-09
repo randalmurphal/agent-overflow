@@ -56,6 +56,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 // Window is how long after input a minute still counts as active.
@@ -139,14 +140,15 @@ type Recorder struct {
 	stopped bool
 
 	stop chan struct{}
-	done chan struct{}
+	// flushes joins the flush loop Start runs.
+	flushes workgroup.Group
 }
 
 // New is a recorder of st that flushes once Start runs, and records once
 // Follow reads that a Jira connection is on.
 func New(st Store, cfg Config) *Recorder {
 	r := &Recorder{st: st, now: cfg.Now, readOn: cfg.On, window: int64(Window / time.Millisecond), flushEvery: cfg.FlushEvery, changed: cfg.Changed,
-		open: map[string]*span{}, ran: map[store.ThreadDay]int64{}, stop: make(chan struct{}), done: make(chan struct{})}
+		open: map[string]*span{}, ran: map[store.ThreadDay]int64{}, stop: make(chan struct{})}
 	if r.now == nil {
 		r.now = time.Now
 	}
@@ -159,14 +161,12 @@ func New(st Store, cfg Config) *Recorder {
 // Start runs the flush every FlushEvery until Close.
 func (r *Recorder) Start() {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.started || r.stopped {
-		r.mu.Unlock()
 		return
 	}
 	r.started = true
-	r.mu.Unlock()
-	go func() {
-		defer close(r.done)
+	r.flushes.Go(func() {
 		t := time.NewTicker(r.flushEvery)
 		defer t.Stop()
 		for {
@@ -177,7 +177,7 @@ func (r *Recorder) Start() {
 				r.Flush()
 			}
 		}
-	}()
+	})
 }
 
 // Close stops the flushes, ends every open span now and writes what is
@@ -190,16 +190,13 @@ func (r *Recorder) Close() error {
 		return nil
 	}
 	r.stopped = true
-	started := r.started
 	now := r.now().UnixMilli()
 	for conn := range r.open {
 		r.endLocked(conn, now)
 	}
 	r.mu.Unlock()
 	close(r.stop)
-	if started {
-		<-r.done
-	}
+	r.flushes.Close()
 	r.Flush()
 	if st := r.Status(); st.Since != 0 {
 		return fmt.Errorf("activity since %s is not recorded: %s", time.UnixMilli(st.Since).Format(time.DateTime), st.Error)

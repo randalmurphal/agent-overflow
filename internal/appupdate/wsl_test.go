@@ -98,7 +98,9 @@ func (r *eventRecorder) awaitAfter(t *testing.T, channel string, from int, timeo
 	}
 }
 
-// refute fails if an event on channel has arrived by the time window elapses.
+// refute fails if an event on channel has arrived by the time window
+// elapses: a real-clock negative window, since an absent event has nothing
+// to wait on.
 func (r *eventRecorder) refute(t *testing.T, channel string, window time.Duration) {
 	t.Helper()
 	time.Sleep(window)
@@ -699,7 +701,8 @@ func TestWSLInstallFailedReportAfterAckCancelsBackstop(t *testing.T) {
 		t.Fatalf("onAbandoned ran %d times, want 1", n)
 	}
 	// Well past the backstop: it was disarmed, so no second unwind and no
-	// second event.
+	// second event. A real-clock negative window: the backstop is a
+	// time.AfterFunc that only a passing clock can show never fires.
 	time.Sleep(150 * time.Millisecond)
 	if n := countEvents(rec, "updater:error"); n != 1 {
 		t.Fatalf("updater:error count = %d, want exactly 1 (the backstop must have been disarmed)", n)
@@ -728,8 +731,9 @@ func TestWSLInstallDuplicateProceedingDoesNotExtendTheBackstop(t *testing.T) {
 	first := a.updater.installTimer
 	a.updater.mu.Unlock()
 
+	// The timer's identity, not elapsed time, shows whether a duplicate
+	// re-armed the deadline.
 	for i := 0; i < 3; i++ {
-		time.Sleep(30 * time.Millisecond)
 		if err := a.ReportUpdateInstallStatus(selfupdate.StatusProceeding, "0.0.8", ""); err != nil {
 			t.Fatalf("duplicate proceeding %d: %v", i, err)
 		}

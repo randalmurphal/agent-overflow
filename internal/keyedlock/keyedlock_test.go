@@ -3,12 +3,15 @@ package keyedlock
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestThreadActionLocksSerializeOneThread(t *testing.T) {
@@ -203,33 +206,18 @@ func TestThreadActionLocksConcurrentStress(t *testing.T) {
 
 func waitForRegistryEmpty(t *testing.T, locks *Registry) {
 	t.Helper()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "the registry to reclaim every entry", func() bool {
 		locks.mu.Lock()
-		got := len(locks.locks)
-		locks.mu.Unlock()
-		if got == 0 {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("registry still holds %d entries after every key was forgotten", got)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer locks.mu.Unlock()
+		return len(locks.locks) == 0
+	})
 }
 
 func waitForThreadLockRefs(t *testing.T, locks *Registry, threadID string, want int) {
 	t.Helper()
-
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if locks.Refs(threadID) == want {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("lock refs for %s = %d, want %d", threadID, locks.Refs(threadID), want)
+	waitfor.Until(t, fmt.Sprintf("lock refs for %s to reach %d", threadID, want), func() bool {
+		return locks.Refs(threadID) == want
+	})
 }
 
 // cancelledDuringWaitContext is a context that becomes cancelled exactly once,

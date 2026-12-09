@@ -26,6 +26,7 @@ import (
 	"agent-overflow/internal/ownedtemp"
 	"agent-overflow/internal/testutil/waitfor"
 
+	"github.com/fsnotify/fsnotify"
 	"golang.org/x/sys/unix"
 )
 
@@ -324,19 +325,51 @@ func runLinger(out io.Writer) int {
 	if encodeProbe(out, report) != 0 {
 		return 1
 	}
-	deadline := time.After(2 * time.Minute)
+	return awaitExit(control, terms)
+}
+
+// probeLifetime bounds how long a probe waits for "exit", so a probe whose
+// test died does not outlive it for long.
+const probeLifetime = 2 * time.Minute
+
+// awaitExit returns 0 once the test creates "exit" in the control
+// directory, noting each SIGTERM from terms there as "term", and 4 when
+// probeLifetime passes first or the watch fails.
+func awaitExit(control string, terms <-chan os.Signal) int {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return 4
+	}
+	// The probe exits right after; a failed close changes nothing it reports.
+	defer func() { _ = watcher.Close() }()
+	if err := watcher.Add(control); err != nil {
+		return 4
+	}
+	exit := filepath.Join(control, "exit")
+	// The watch is in place before this check, so an "exit" created after
+	// it arrives as an event.
+	if _, err := os.Stat(exit); err == nil {
+		return 0
+	}
+	deadline := time.NewTimer(probeLifetime)
+	defer deadline.Stop()
 	for {
 		select {
 		case <-terms:
 			if err := os.WriteFile(filepath.Join(control, "term"), nil, 0o600); err != nil {
 				return 1
 			}
-		case <-time.After(20 * time.Millisecond):
-			if _, err := os.Stat(filepath.Join(control, "exit")); err == nil {
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return 4
+			}
+			if event.Name == exit && event.Has(fsnotify.Create) {
 				return 0
 			}
-		case <-deadline:
-			return 3
+		case <-watcher.Errors:
+			return 4
+		case <-deadline.C:
+			return 4
 		}
 	}
 }

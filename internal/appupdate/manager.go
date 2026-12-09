@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/selfupdate"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -44,7 +45,12 @@ type appUpdaterState struct {
 	mu           sync.Mutex
 	busy         bool
 	shuttingDown bool
-	dlDone       chan struct{}
+	// downloads joins the download goroutine up to the moment busy drops,
+	// so Shutdown waits for it before discarding staging. Its terminal
+	// event and its caller's continuation run after membership ends: a
+	// continuation may restart, which runs Shutdown. Admission and Stop
+	// both hold mu, ordered against shuttingDown.
+	downloads workgroup.Group
 	// cancelMu is a leaf mutex tracking cancel funcs for all active network
 	// and staging operations (passive checks, by-tag checks, downloads, WSL
 	// copies) so RestartQuitting/Shutdown can abort them before acquiring mu.
@@ -116,6 +122,8 @@ func New(version string, deps Deps) *Service {
 	return &Service{deps: deps, version: version}
 }
 
+// context is the host's lifetime context, or a context.Background root for
+// a Service built without one (hosts that wire no lifetime, as tests do).
 func (a *Service) context() context.Context {
 	if a.deps.Context != nil {
 		return a.deps.Context()
@@ -673,10 +681,14 @@ func (a *Service) downloadUpdate(parent context.Context, tag string, then func(r
 			return fmt.Errorf("%w (state=%s)", ErrNoUpdateToDownload, st)
 		}
 	}
+	leave, ok := a.updater.downloads.Enter()
+	if !ok {
+		a.updater.mu.Unlock()
+		a.updater.emitMu.Unlock()
+		return ErrShuttingDown
+	}
 	dlCtx, dlCancel := a.beginOpContext(parent, 0)
-	dlDone := make(chan struct{})
 	a.updater.busy = true
-	a.updater.dlDone = dlDone
 	a.updater.statusMu.Lock()
 	a.updater.attemptGen++
 	myGen := a.updater.attemptGen
@@ -693,7 +705,7 @@ func (a *Service) downloadUpdate(parent context.Context, tag string, then func(r
 	a.updater.mu.Unlock()
 	a.updater.emitMu.Unlock()
 
-	go func() {
+	a.updater.downloads.GoEntered(leave, func() {
 		// terminal, when set, is the event that ends this flow for the
 		// frontend. It fires from the deferred block AFTER a.updater.busy drops,
 		// because a client's very next action can test that same fence: the WSL
@@ -715,14 +727,11 @@ func (a *Service) downloadUpdate(parent context.Context, tag string, then func(r
 			a.updater.statusMu.Unlock()
 			a.updater.mu.Lock()
 			a.updater.busy = false
-			if a.updater.dlDone == dlDone {
-				a.updater.dlDone = nil
-			}
 			if a.updater.shuttingDown {
 				terminal = nil
 			}
 			a.updater.mu.Unlock()
-			close(dlDone)
+			leave()
 			if terminal != nil {
 				terminal()
 			}
@@ -805,7 +814,7 @@ func (a *Service) downloadUpdate(parent context.Context, tag string, then func(r
 		case a.desktopTrialConfigured():
 			terminal = a.desktopDownloaded(myGen, pending)
 		}
-	}()
+	})
 	return nil
 }
 
@@ -889,12 +898,9 @@ func (a *Service) Shutdown() {
 	a.cancelAllOps()
 	a.updater.mu.Lock()
 	a.updater.shuttingDown = true
-	done := a.updater.dlDone
+	a.updater.downloads.Stop()
 	a.updater.mu.Unlock()
-
-	if done != nil {
-		<-done
-	}
+	a.updater.downloads.Wait()
 
 	a.updater.mu.Lock()
 	swap := a.updater.swap

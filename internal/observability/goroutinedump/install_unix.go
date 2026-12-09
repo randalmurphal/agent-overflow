@@ -7,6 +7,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // Signal is the signal Install listens for. SIGUSR1 is unused by the Go
@@ -28,8 +30,8 @@ const MinInterval = 10 * time.Second
 
 // Install arms the dump handler for the life of the process: every
 // SIGUSR1 writes one dump into dir and reports the path through logf.
-// Returns a stop func that unregisters the handler and lets the
-// listener goroutine exit.
+// Returns a stop func that unregisters the handler and joins the
+// listener goroutine, waiting out a dump it is writing.
 //
 // Unlike the pprof listener this is NOT opt-in. A wedge is exactly the
 // situation where nobody set the env var beforehand, and an idle
@@ -47,7 +49,8 @@ func Install(dir string, logf func(format string, args ...any)) (stop func()) {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, Signal)
 	done := make(chan struct{})
-	go func() {
+	var listening workgroup.Group
+	listening.Go(func() {
 		var last time.Time
 		for {
 			select {
@@ -68,9 +71,10 @@ func Install(dir string, logf func(format string, args ...any)) (stop func()) {
 				return
 			}
 		}
-	}()
+	})
 	return func() {
 		signal.Stop(ch)
 		close(done)
+		listening.Wait()
 	}
 }

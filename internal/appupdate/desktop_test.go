@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -1006,6 +1007,56 @@ func TestRestartQuittingAbortsBlockedReleaseCheckPromptly(t *testing.T) {
 				t.Fatal("background check did not unwind after RestartQuitting")
 			}
 		})
+	}
+}
+
+// Shutdown joins a download in flight up to the moment its busy fence
+// drops, and refuses every later one. The download's continuation runs
+// after that moment, so a continuation that shuts the service down, as a
+// restart does, does not wait for itself.
+func TestShutdownJoinsTheDownloadWhoseContinuationShutsDown(t *testing.T) {
+	reqStarted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case reqStarted <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	svc := New("0.8.0", Deps{})
+	configureDesktopTestService(t, svc, &desktopTestHost{service: svc}, srv, false)
+
+	continued := make(chan struct{})
+	if err := svc.DownloadUpdateThen(t.Context(), "v0.8.1", func(bool) {
+		svc.Shutdown()
+		close(continued)
+	}); err != nil {
+		t.Fatalf("DownloadUpdateThen: %v", err)
+	}
+	waitfor.Until(t, "the download's release request", func() bool {
+		select {
+		case <-reqStarted:
+			return true
+		default:
+			return false
+		}
+	})
+
+	svc.Shutdown()
+	if svc.busySnapshot() {
+		t.Fatal("Shutdown returned before the download it joins dropped its fence")
+	}
+	waitfor.Until(t, "the continuation's own Shutdown to return", func() bool {
+		select {
+		case <-continued:
+			return true
+		default:
+			return false
+		}
+	})
+	if err := svc.DownloadUpdate("v0.8.1"); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("DownloadUpdate after Shutdown = %v, want ErrShuttingDown", err)
 	}
 }
 

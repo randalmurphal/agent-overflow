@@ -25,6 +25,7 @@ func stalledUpstream(t *testing.T, stall time.Duration, wsStatus int) *Carrier {
 			_, _ = w.Write([]byte(`{"backendId":"store-uuid"}`))
 			return
 		}
+		// Real-clock stall: the slow-step log measures wall time.
 		time.Sleep(stall)
 		if wsStatus != 0 {
 			http.Error(w, "refused", wsStatus)
@@ -77,6 +78,7 @@ func TestSlowStep_ManifestFetchPastThresholdLogsItsDuration(t *testing.T) {
 		t.Run(http.StatusText(tc.status), func(t *testing.T) {
 			testutil.LowerSlowStepThreshold(t, 20*time.Millisecond)
 			carrier := manifestUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+				// Real-clock stall: the slow-step log measures wall time.
 				time.Sleep(upstreamStall)
 				http.Error(w, "answer", tc.status)
 			})

@@ -158,15 +158,18 @@ func TestWriterLastAccessAdvancesOnWrite(t *testing.T) {
 	}
 	defer w.Close()
 
-	before := w.LastAccess()
-	time.Sleep(5 * time.Millisecond)
+	// Age the stamp instead of waiting for the clock to move.
+	stale := w.LastAccess().Add(-time.Hour)
+	w.mu.Lock()
+	w.lastAccess = stale
+	w.mu.Unlock()
+	beforeWrite := time.Now()
 	rec, _ := NewRecord(time.Now(), "thread-a", "k", nil)
 	if err := w.Write(rec); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	after := w.LastAccess()
-	if !after.After(before) {
-		t.Errorf("LastAccess did not advance: before=%v after=%v", before, after)
+	if after := w.LastAccess(); after.Before(beforeWrite) {
+		t.Errorf("LastAccess did not advance on write: stale=%v beforeWrite=%v after=%v", stale, beforeWrite, after)
 	}
 }
 
