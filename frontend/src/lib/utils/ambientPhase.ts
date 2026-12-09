@@ -21,13 +21,13 @@
 // animations of the elements whose ambient animation started (see
 // `readTargets`) before writing any `startTime`. A read after a write
 // flushes the style the write dirtied, so aligning each indicator as its
-// event arrived is quadratic in the number mounting together. The pass never reads the document's animation list: that
-// materializes a script wrapper for every animation on the page
-// (scroll-driven fades, transitions, FLIP), and the wrappers keep the
-// engine's animation objects alive until a full GC.
-// Aligning does not cost the compositing that makes these animations
-// free — measured 0 style recalcs and 0.0ms of main-thread work with 40
-// aligned dots running.
+// event arrived is quadratic in the number mounting together. The pass
+// never reads the document's animation list: that materializes a script
+// wrapper for every animation on the page (scroll-driven fades,
+// transitions, FLIP), and the wrappers keep the engine's animation
+// objects alive until a full GC. Aligning does not cost the compositing
+// that makes these animations free — measured 0 style recalcs and 0.0ms
+// of main-thread work with 40 aligned dots running.
 
 /** The CSS animations this module owns. Anything else on the page —
  * `animate-spin`, view transitions, svelte transition/FLIP effects — is
@@ -88,7 +88,7 @@ function alignedStart(animation: Animation, wallNow: number): number | null {
  * ~100 page animations, 0.85ms at 300), so per-target reads cost one scan
  * each. Six covers a turn starting (sidebar dot, three working LEDs, pane
  * dot) at a few scans; a larger burst takes the single read. */
-const PER_TARGET_READ_LIMIT = 6;
+export const PER_TARGET_READ_LIMIT = 6;
 
 /** The nearest element containing every target. */
 function commonAncestor(targets: readonly Element[]): Element | null {

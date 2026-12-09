@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // keyframes still render the waveforms the tables below specify.
 import '../../app.css';
 import { AMBIENT_SLOT_MS } from './ambientTicker';
-import { startAmbientPhase } from './ambientPhase';
+import { PER_TARGET_READ_LIMIT, startAmbientPhase } from './ambientPhase';
 import { BUILTIN_SPRITES } from '../workingIndicator/catalog';
 
 // The indicator animations moved from a JS ticker into CSS so the browser
@@ -357,10 +357,13 @@ describe('startAmbientPhase', () => {
   };
 
   const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
-  // Two spinners around the foreign element, so the one subtree read that
-  // aligns them also hands the aligner the foreign animation.
-  const besideSpinners = (inner: string): HTMLElement =>
-    mount(`<div><svg class="stepped-spin"></svg>${inner}<svg class="stepped-spin"></svg></div>`);
+  // More spinners than one pass reads per target, around the foreign element,
+  // so their pass takes the subtree read of their common ancestor and hands
+  // the aligner the foreign animation to refuse.
+  const besideSpinners = (inner: string): HTMLElement => {
+    const spinners = '<svg class="stepped-spin"></svg>'.repeat(PER_TARGET_READ_LIMIT + 1);
+    return mount(`<div>${spinners}${inner}${spinners}</div>`);
+  };
 
   it('leaves a foreign CSS animation alone', async () => {
     const style = document.createElement('style');
@@ -396,6 +399,24 @@ describe('startAmbientPhase', () => {
     // Installed AFTER it starts: the install sweep is the path that sees
     // animations no `animationstart` of ours ever fired for.
     stop = startAmbientPhase();
+    untouched(animation, startedAt);
+  });
+
+  it('leaves a script-driven animation on a spinner itself alone', async () => {
+    // A per-target read returns every animation on the target, so the name
+    // check is what keeps a FLIP or transition on an indicator untouched.
+    stop = startAmbientPhase();
+    const spinner = mount('<svg class="stepped-spin"></svg>');
+    const startedAt = document.timeline.currentTime as number;
+    const animation = spinner.animate([{ opacity: 1 }, { opacity: 0.5 }], {
+      duration: FOREIGN_MS,
+      iterations: Infinity,
+    });
+    cleanup.push(() => animation.cancel());
+    const ambient = animationOf(spinner, 'ambient-spin');
+    await Promise.all([animation.ready, ambient.ready]);
+    await nextFrame();
+    await nextFrame();
     untouched(animation, startedAt);
   });
 
