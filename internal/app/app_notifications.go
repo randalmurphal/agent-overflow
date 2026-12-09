@@ -141,9 +141,14 @@ func (a *App) notifyOS(send notify.Send) error {
 		// are resolved from ONE reading of the screen's settings so they
 		// cannot disagree: whichever the user chose plays, and the other
 		// stays quiet.
+		// A send that arrives Silent asks for no sound at all: a quiet
+		// report, such as an update that committed.
+		quiet := send.Silent
 		current := a.backendScreenSettings()
-		send.Silent = hostBannerSilentIn(current, send.Kind)
-		a.publishNotificationSound(current, send.Kind)
+		send.Silent = quiet || hostBannerSilentIn(current, send.Kind)
+		if !quiet {
+			a.publishNotificationSound(current, send.Kind)
+		}
 	}
 	return a.notifyOSUngated(send)
 }

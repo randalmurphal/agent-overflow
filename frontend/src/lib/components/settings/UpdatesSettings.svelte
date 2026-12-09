@@ -3,7 +3,7 @@
   // check / download / restart flow. Every state-changing action is an explicit
   // button press — nothing downloads or installs on its own. The "Advanced"
   // version picker (rollback included) lives in VersionPicker, and the
-  // supervised machines this client is attached to render below it in
+  // other computers this client can update render below it in
   // MachineUpdates, from their own store.
   import SettingsCallout from './SettingsCallout.svelte';
   import VersionPicker from './VersionPicker.svelte';
@@ -11,6 +11,7 @@
   import ReleaseNotes from './ReleaseNotes.svelte';
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { remoteAccessAvailable } from '../../transport/buildVariant';
+  import { updatableMachines } from '../../stores/serviceUpdate.svelte';
   import {
     getUpdateState,
     isDownloadInFlight,
@@ -25,6 +26,10 @@
   } from '../../stores/updates.svelte';
 
   const s = getUpdateState();
+  // A phone or a browser has no in-app updater, and the computers it can
+  // update are listed below; the unsupported sentence is for a page that
+  // can update nothing.
+  const remoteMachines = $derived(remoteAccessAvailable() && !s.supported ? updatableMachines(false) : []);
 
   const checking = $derived(s.phase === 'checking');
   const downloading = $derived(isDownloadInFlight(s.phase));
@@ -68,7 +73,9 @@
 
 <div class="flex flex-col gap-6">
   {#if !s.supported}
-    <p class="text-[0.75rem] text-fg-muted">{unsupportedMessage}</p>
+    {#if remoteMachines.length === 0}
+      <p class="text-[0.75rem] text-fg-muted">{unsupportedMessage}</p>
+    {/if}
   {:else}
     <!-- Sits above the current-version card because it describes the version
          that card is reporting: the previous session staged an update that

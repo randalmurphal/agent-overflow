@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	appservice "agent-overflow/internal/app"
 	"agent-overflow/internal/appimage"
 	"agent-overflow/internal/startuppage"
 	"agent-overflow/internal/startupprogress"
@@ -524,6 +525,10 @@ type desktopBootPlan struct {
 	// failedTo and failedReason are an update from this version that did
 	// not apply, for the updater's notice.
 	failedTo, failedReason string
+	// outcome is the verdict on the update this launch reports, for the
+	// remote client that asked for it (appservice.RecordBootUpdateOutcome);
+	// zero when it reports none.
+	outcome appservice.ServiceUpdateOutcome
 }
 
 // newDesktopBoot is the update's half of this desktop boot, under lock. Its
@@ -600,7 +605,34 @@ func (b desktopBoot) reconcile(ctx context.Context) desktopBootPlan {
 		}
 		return desktopBootPlan{}
 	}
-	return desktopBootPlan{launch: true, updatingTo: decision.UpdatingTo, failedTo: decision.FailedTo, failedReason: decision.FailedReason}
+	return desktopBootPlan{
+		launch: true, updatingTo: decision.UpdatingTo, failedTo: decision.FailedTo, failedReason: decision.FailedReason,
+		outcome: desktopUpdateOutcome(decision),
+	}
+}
+
+// desktopUpdateOutcome is the verdict a launch reports on the update its
+// record settled: the first launch of a committed target, or the version an
+// update from it did not leave. The record hands a settled update to one
+// launch only (DesktopUpdate.Reconcile marks it reported), so each verdict
+// is reported once. Zero when the launch reports none.
+func desktopUpdateOutcome(decision supervise.DesktopDecision) appservice.ServiceUpdateOutcome {
+	update := decision.Record.Update
+	if update == nil {
+		return appservice.ServiceUpdateOutcome{}
+	}
+	switch {
+	case decision.UpdatingTo != "":
+		return appservice.ServiceUpdateOutcome{
+			UpdateID: update.ID, Outcome: string(supervise.UpdateCommitted), Target: decision.UpdatingTo,
+		}
+	case decision.FailedTo != "":
+		return appservice.ServiceUpdateOutcome{
+			UpdateID: update.ID, Outcome: string(update.State), Target: decision.FailedTo,
+			Reason: decision.FailedReason,
+		}
+	}
+	return appservice.ServiceUpdateOutcome{}
 }
 
 // pendingMigrations reads the database's migration version under the boot's

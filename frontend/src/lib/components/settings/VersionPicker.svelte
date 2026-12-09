@@ -5,7 +5,7 @@
   //
   // Prop-driven, because two things install a picked version: the in-app
   // updater for the build this page runs inside (`UpdatesSettings`), and a
-  // supervised machine's update flow over the wire (`MachineUpdateCard`),
+  // paired computer's update flow over the wire (`MachineUpdateCard`),
   // one per attached machine. The list, the pick and the install go to
   // whichever store the host wired; the disclosure and the copy are shared.
   import SettingsCallout from './SettingsCallout.svelte';

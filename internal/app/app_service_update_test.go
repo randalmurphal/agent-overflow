@@ -615,8 +615,8 @@ func TestASupervisedHostWithNoReleaseSourceSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetServiceUpdateStatus: %v", err)
 	}
-	if !status.Supervised || status.Available {
-		t.Fatalf("status = %+v, want supervised and unavailable", status)
+	if !status.Supervised || !status.RemoteUpdatable || status.Available {
+		t.Fatalf("status = %+v, want supervised, remote-updatable and unavailable", status)
 	}
 	if status.Unavailable == "" {
 		t.Fatal("Available is false and Unavailable says nothing")
@@ -626,7 +626,8 @@ func TestASupervisedHostWithNoReleaseSourceSaysSo(t *testing.T) {
 	}
 }
 
-// The desktop and unsupervised-serve answer: no error, no surface.
+// The answer of a host nothing here can update (an unsupervised serve, a
+// desktop without an updater): no error, no surface.
 func TestGetServiceUpdateStatusOffASupervisedHostIsNotAnError(t *testing.T) {
 	t.Parallel()
 	app := &App{version: serviceUpdateRunningVer}
@@ -634,8 +635,8 @@ func TestGetServiceUpdateStatusOffASupervisedHostIsNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetServiceUpdateStatus: %v", err)
 	}
-	if status.Supervised || status.Available {
-		t.Errorf("status = %+v, want neither supervised nor available", status)
+	if status.Supervised || status.RemoteUpdatable || status.Available {
+		t.Errorf("status = %+v, want neither supervised, remote-updatable nor available", status)
 	}
 	if status.CurrentVersion != serviceUpdateRunningVer {
 		t.Errorf("CurrentVersion = %q, want %q", status.CurrentVersion, serviceUpdateRunningVer)
@@ -1261,7 +1262,7 @@ func TestServiceUpdateStatusWireNames(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	for _, name := range []string{
-		"supervised", "available", "currentVersion", "latestVersion", "latestTag",
+		"supervised", "remoteUpdatable", "available", "currentVersion", "latestVersion", "latestTag",
 		"phase", "targetTag", "targetVersion", "updateId", "written", "total",
 	} {
 		if _, ok := decoded[name]; !ok {

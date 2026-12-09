@@ -14,6 +14,7 @@ import {
   type ReleaseSummary,
   type ServiceUpdateStatus,
 } from '../../stores/serviceUpdate.svelte';
+import { getUpdateState } from '../../stores/updates.svelte';
 
 function release(tag: string, overrides: Partial<ReleaseSummary> = {}): ReleaseSummary {
   return {
@@ -47,7 +48,48 @@ function status(overrides: Partial<ServiceUpdateStatus> = {}): ServiceUpdateStat
 
 describe('<MachineUpdates>', () => {
   beforeEach(() => {
+    // A phone or a browser: no in-app updater shows the page's own
+    // computer, so its card is here. The desktop window's case sets it.
+    getUpdateState().supported = false;
     initServiceUpdates();
+  });
+
+  it('lists a paired desktop beside a supervised host, in words true of both', async () => {
+    stageBackend({ name: 'Studio Mac' });
+    const { findAllByTestId, getByTestId } = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status({ currentVersion: '1.2.0' }));
+    emitWailsEvent(
+      'service:update-status',
+      status({ supervised: false, remoteUpdatable: true, currentVersion: '1.1.0' }),
+      REMOTE_BACKEND_UUID,
+    );
+    const cards = await findAllByTestId('machine-update');
+    expect(cards).toHaveLength(2);
+    expect(cards[1].textContent).toContain('Studio Mac');
+    expect(cards[1].textContent).toContain('Running 1.1.0');
+    const intro = getByTestId('machine-updates').textContent ?? '';
+    expect(intro).toContain('Paired computers install the version you pick');
+    expect(intro).not.toContain('running as a service');
+  });
+
+  it('leaves the desktop’s own computer to the section above it, and lists the others', async () => {
+    getUpdateState().supported = true;
+    stageBackend({ name: 'Studio Mac' });
+    const { findAllByTestId } = render(MachineUpdates);
+    const desktop = status({ supervised: false, remoteUpdatable: true, latestVersion: '1.3.0', latestTag: 'v1.3.0' });
+    emitWailsEvent('service:update-status', desktop);
+    emitWailsEvent('service:update-status', desktop, REMOTE_BACKEND_UUID);
+    const cards = await findAllByTestId('machine-update');
+    expect(cards).toHaveLength(1);
+    expect(cards[0].getAttribute('data-backend')).toBe('laptop');
+  });
+
+  it('lists a serve host’s own computer in its browser, where no in-app updater shows it', async () => {
+    const { findAllByTestId } = render(MachineUpdates);
+    emitWailsEvent('service:update-status', status({ remoteUpdatable: true }));
+    const cards = await findAllByTestId('machine-update');
+    expect(cards).toHaveLength(1);
+    expect(cards[0].getAttribute('data-backend')).toBe('');
   });
 
   it('explains why a staged update is waiting and keeps cancellation available', async () => {

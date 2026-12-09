@@ -1,6 +1,8 @@
-// Updating a SUPERVISED serve host from wherever this page is
+// Updating a paired computer from wherever this page is: a SUPERVISED serve
+// host, or a desktop that applies its own updates
 // (docs/architecture/serve-mode.md § Updating over the wire;
-// docs/specs/remote-access.md, the W8h2 notes).
+// docs/specs/app-update.md § Remote request; docs/specs/remote-access.md,
+// the W8h2 notes).
 //
 // One entry PER BACKEND, because the question is per machine: a desktop
 // attached to two serve hosts can update either, and the page's own
@@ -8,11 +10,12 @@
 // registry id, the same key everything else per backend uses; a frame's
 // origin is translated once through `backendKeyForOrigin`.
 //
-// This is NOT the in-app updater (`updates.svelte.ts`). That one swaps the
-// binary the page is running inside and is `host`-scoped; this one asks a
-// machine's supervisor to stage and run a different version, over the
-// wire, and needs `access:admin`. A desktop install answers `supervised:
-// false` and renders nothing here.
+// This is NOT the in-app updater (`updates.svelte.ts`). That one is the
+// page's own computer, `host`-scoped; this one updates a computer over
+// the wire and needs `access:admin`. A desktop runs the same in-app flow
+// for both, so where the in-app updater already shows the page's own
+// computer, this one leaves it out (`updatableMachines`). A computer that
+// answers neither `supervised` nor `remoteUpdatable` renders nothing here.
 //
 // Three things about the flow, all decided by the backend and mirrored
 // here rather than re-decided:
@@ -57,7 +60,7 @@ import {
   withBackendTarget,
   onBackendDetached,
 } from '../transport/backends';
-import type { BackendKey } from '../transport/backendKey';
+import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { hasScope } from '../transport/scopes';
 import { isScopeRefusal } from '../transport/scopeRefusal';
 import { userFacingError } from '../utils/userFacingError';
@@ -141,23 +144,40 @@ export function machineUpdate(key: BackendKey): MachineUpdate {
 }
 
 /**
- * The attached machines whose backend reports a supervisor, home first.
- * What Settings → Updates renders a card for; empty on a desktop with no
- * serve host attached, which is the common case and renders nothing.
+ * Whether this surface can update the computer that answered `status`: a
+ * supervised host, or a desktop that applies its own updates. A backend
+ * older than `remoteUpdatable` answers only `supervised`.
  */
-export function supervisedMachines(): BackendKey[] {
+function remoteUpdatable(status: ServiceUpdateStatus | null): boolean {
+  return status !== null && (status.supervised || status.remoteUpdatable === true);
+}
+
+/**
+ * The attached computers this page can update over the wire, home first.
+ * What Settings → Updates renders a card for. `localShowsHome` is whether
+ * the in-app updater already shows the page's own computer
+ * (`updates.svelte.ts` `supported`); that computer is then left out, so a
+ * desktop never lists itself twice, while a phone or a browser lists every
+ * paired computer, its home included.
+ */
+export function updatableMachines(localShowsHome: boolean): BackendKey[] {
   const keys: BackendKey[] = [];
   for (const entry of getAttachedBackends()) {
-    if (machines.get(entry.id).status?.supervised) keys.push(entry.id);
+    if (localShowsHome && entry.id === HOME_BACKEND) continue;
+    if (remoteUpdatable(machines.get(entry.id).status)) keys.push(entry.id);
   }
   return keys;
 }
 
-/** Whether any supervised machine has a newer release waiting. Drives the badge. */
-export function hasPendingServiceUpdate(): boolean {
-  for (const entry of getAttachedBackends()) {
-    const status = machines.get(entry.id).status;
-    if (status?.supervised && status.available && (status.latestVersion ?? '') !== '') return true;
+/**
+ * Whether any computer `updatableMachines(localShowsHome)` lists has a
+ * newer release waiting. Drives the badge beside the in-app updater's own
+ * answer, which covers the page's own computer when `localShowsHome`.
+ */
+export function hasPendingServiceUpdate(localShowsHome: boolean): boolean {
+  for (const key of updatableMachines(localShowsHome)) {
+    const status = machines.get(key).status;
+    if (status?.available && (status.latestVersion ?? '') !== '') return true;
   }
   return false;
 }

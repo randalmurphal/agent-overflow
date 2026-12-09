@@ -222,6 +222,7 @@ func runDesktop(listenAddr string, helper supervise.ProcessRef) {
 			if plan.failedTo != "" {
 				appservice.ReportUnsuccessfulUpdate(appService.App, plan.failedTo, plan.failedReason)
 			}
+			appservice.RecordBootUpdateOutcome(appService.App, plan.outcome)
 			// An empty AppURL is refused by the shell
 			// (webviewShell.windowOptions), immediately after this returns
 			// and before the window options are built, on the path that
@@ -241,7 +242,7 @@ func runDesktop(listenAddr string, helper supervise.ProcessRef) {
 				if err == nil {
 					srv.MarkReady()
 					boot.end(nil)
-					appservice.NotifyPendingUpdateApplyFailure(appService.App)
+					appservice.NotifyBootUpdateOutcome(appService.App)
 					return
 				}
 				boot.end(err)

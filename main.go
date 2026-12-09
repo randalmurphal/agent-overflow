@@ -801,6 +801,7 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 	markerTo, markerApplied := appservice.UpdateBootFollows(appService.App)
 	followedTo, committed := followedUpdate(updatingTo, updateFailure, markerTo, markerApplied)
 	boot := beginUpdateBoot(log.Printf, followedTo, committed, processStarted)
+	appservice.RecordWSLBootUpdateOutcome(appService.App, updatingTo, updateFailure)
 	// The launcher closes its window by asking this backend to stop. This
 	// mode's shell is the signal wait below, so the door hands the request
 	// to that wait and the teardown a Ctrl-C would get runs unchanged.
@@ -888,7 +889,7 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 	// client that checks for updates the instant it connects already sees
 	// it. The notification waits for Start, whose settings and store its
 	// queue reads.
-	appservice.NotifyPendingUpdateApplyFailure(appService.App)
+	appservice.NotifyBootUpdateOutcome(appService.App)
 
 	waitForHeadlessShutdown(appService, srv, shutdownRequested)
 }

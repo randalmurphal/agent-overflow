@@ -1304,7 +1304,7 @@ func NewAppWithVersion(buildVersion string) *App {
 		IsShuttingDown: func() bool {
 			return app.shuttingDown.Load()
 		},
-		Emit:                 app.emit,
+		Emit:                 app.emitUpdaterEvent,
 		RestartWatchdogDelay: updateRestartWatchdogDelay,
 	})
 	return app

@@ -111,13 +111,14 @@ export function getUpdateState(): UpdateState {
  * Updates tab. A successful restart relaunches into the new version, whose
  * launch check returns up-to-date and clears latestVersion, so both go away.
  *
- * Both also show for a SUPERVISED machine this client is attached to with a
- * newer release waiting (`serviceUpdate.svelte.ts`): the two updaters are
- * different mechanisms, but "something on Settings → Updates wants you" is
- * one fact, and both sites ask it here once.
+ * Both also show for a paired computer this client is attached to with a
+ * newer release waiting (`serviceUpdate.svelte.ts`): "something on Settings
+ * → Updates wants you" is one fact, and both sites ask it here once. Where
+ * this store covers the page's own computer, that computer's remote status
+ * is not asked again.
  */
 export function hasPendingUpdate(): boolean {
-  return (state.supported && state.latestVersion !== '') || hasPendingServiceUpdate();
+  return (state.supported && state.latestVersion !== '') || hasPendingServiceUpdate(state.supported);
 }
 
 // errorFromCheck is whether the current 'error' phase came from a release
@@ -436,6 +437,20 @@ export async function cancelRestartForUpdate(): Promise<void> {
   }
 }
 
+/**
+ * returnToRestAfterCancel ends a download a remote request started and then
+ * canceled (updater:restart `canceled` while downloading): the backend
+ * abandoned it without an error and its status is at rest, so this page
+ * returns to rest and asks again what is on offer.
+ */
+function returnToRestAfterCancel(): void {
+  state.phase = 'idle';
+  state.written = 0;
+  state.total = 0;
+  state.waitingFor = '';
+  void runUpdateCheck();
+}
+
 let initialized = false;
 let liveEventSeq = 0;
 let resyncRequestSeq = 0;
@@ -470,6 +485,10 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
         if (status.phase === 'ready' || state.phase === 'waiting' || state.phase === 'restarting') {
           state.phase = 'ready';
           state.waitingFor = '';
+          return;
+        }
+        if (isDownloadInFlight(state.phase) && !isDownloadInFlight(status.phase as UpdaterPhase)) {
+          returnToRestAfterCancel();
           return;
         }
         break;
@@ -546,6 +565,10 @@ export function initUpdates(): () => void {
           state.phase = 'restarting';
           break;
         case 'canceled':
+          if (isDownloadInFlight(state.phase)) {
+            returnToRestAfterCancel();
+            return;
+          }
           if (state.phase === 'waiting' || state.phase === 'restarting') state.phase = 'ready';
           break;
         case 'failed':

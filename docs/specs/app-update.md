@@ -12,7 +12,9 @@ serve supervisor's update cycle
 ([Serve mode](../architecture/serve-mode.md#the-update-cycle)) to those
 platforms and changes the serve trial budget. Remote triggering and its trust
 model stay in
-[remote access §7](remote-access.md#headless-serve-mode-and-remote-update).
+[remote access §7](remote-access.md#headless-serve-mode-and-remote-update);
+a paired client starts this flow on a desktop through
+[Remote request](#remote-request).
 
 ## Scope
 
@@ -308,9 +310,10 @@ Existing checks:
 | `App.RestartToUpdate` | updater present (`ErrUpdatesUnsupported`) |
 | `appupdate.Service.RestartToUpdate`, desktop | downloaded update present (`ErrUpdateNotReady`); 25 s force-exit watchdog |
 | `restartToUpdateWSL` | `busy` (`ErrUpdateBusy`); staged release present (`ErrUpdateNotReady`); marker saved before the directive |
-| `App.DownloadUpdate` | not shutting down; `busy` |
+| `App.DownloadUpdate` | not shutting down; `busy`; no flow holds the restart claim |
 | Launcher `handleUpdateInstall` | `updateInstalling` compare-and-swap drops a second directive; `InstallDirective.Validate`; staged file is regular; `ClassifyInstallAck` refusal stops; digest re-verified by `CheckAndInstall` (2 min); 25 s exit watchdog |
 | Serve `RequestServiceUpdate` | step-up; not shutting down; not a parked trial; valid tag; not the running version; supervisor and release source present; one flow at a time; `waitForUpdateIdle` |
+| Desktop `RequestServiceUpdate` | step-up; not shutting down; valid tag; not the running version; the restart claim, then `busy` ([Remote request](#remote-request)) |
 
 Desktop and WSL have no work check today, so a restart to update stops running
 turns, transfers, terminals and workflows. Added:
@@ -338,6 +341,54 @@ turns, transfers, terminals and workflows. Added:
   and `UpdateSequence.Apply` refuses an update another running launcher
   applies.
 - **Recoverable at every step.** See the recovery table for each platform.
+
+### Remote request
+
+A paired client updates a desktop (macOS, the Linux desktop, the Windows
+launcher's WSL backend) through the RPCs and events it uses for a
+supervised serve host (`GetServiceUpdateStatus`, `CheckServiceUpdate`,
+`ListServiceReleases`, `RequestServiceUpdate`, `CancelServiceUpdate`,
+`service:update-status`, `service:update-outcome`). The desktop drives them
+with its in-app flow (`serviceUpdateDriver`,
+`internal/app/app_service_update_desktop.go`); there is no second flow.
+
+- **One claim.** `RequestServiceUpdate` takes the restart claim
+  (`restartUpdateState.active`) before it downloads, then downloads through
+  the updater (`DownloadUpdateThen`) and restarts as `RestartToUpdate` does:
+  the wait for running work, then the handoff. It restarts only into the
+  release its own download made ready. A local download (`busy`), restart
+  or request refuses a remote one with `ErrServiceUpdateBusy`, and a remote
+  one refuses a local `DownloadUpdate` and `RestartToUpdate` with
+  `ErrUpdateBusy` until it ends. `RestartToUpdate` takes the claim before
+  it asks whether a release is ready, and `DownloadUpdate` refuses while a
+  claim is held and holds off claims until the updater has taken its own
+  fence, so no download replaces the release a claimed flow installs. A
+  refused flow puts the status back as it found it.
+- **Projection.** The status is derived on every read from the updater's
+  status, the restart claim and the last release check, never from the
+  network. The updater's events, the restart's events and a check that
+  changes the offer publish it, a change at a time and progress at most
+  every 250 ms. The local page keeps following `updater:*`, so both see one
+  update. `supervised` stays false, so a client that predates
+  `remoteUpdatable` renders no card for a desktop.
+- **Cancel.** `CancelServiceUpdate` is `CancelRestartToUpdate`: it abandons
+  the download or ends the wait, and is refused once the handoff began. An
+  abandoned download publishes no `updater:error` and its status returns to
+  rest; `updater:restart` `canceled` returns the local page to rest and it
+  checks again. The download's end and a cancel decide under one lock, so a
+  cancel either ends the flow canceled or finds it already over.
+- **Outcome.** The boot after the update reads the verdict from the
+  update's record: the desktop's `DesktopDecision` (its id and state), or on
+  WSL `--updating-to` or the install marker the handoff wrote, which carry
+  no id, so the boot names one (`RecordWSLBootUpdateOutcome`). The launcher
+  passes a settled failure on every launch, so only the boot that finds the
+  marker reports it, with the launcher's reason.
+  `RecordBootUpdateOutcome` records it before the transport serves and
+  `NotifyBootUpdateOutcome` publishes `service:update-outcome` and one
+  notification after Start. A failure's own boot notice is not notified
+  beside it. A later boot reports nothing. A local update is reported the
+  same way; a commit's notification plays no sound on this computer's
+  screen (`Send.Silent`).
 
 ## Windows: launcher and WSL payload
 
@@ -389,7 +440,7 @@ result and is known to start.
 | 7 | L_new, B_new | `__update-trial-run`: takes the lock, requires the snapshot, and before every attempt compares the live database files' sizes and modification times with what the update last left: the snapshot before the first attempt, and after that what the previous attempt recorded when it ended. A mismatch reports `changed`. Runs the trial child with the stall rule and relays its progress. On `prepared` it stops the trial and exits 0. On failure it restores the snapshot marker-first and exits with the reason. If its stdout closes, it stops the trial and exits without restoring, leaving that to recovery. `changed`, or a refusal on the first attempt, settles `failed` without a restore, which would discard another backend's writes; any other end that is not `prepared` or `rolled-back` takes step 8b with a restore. |
 | 8a | L_new | Commit: `Settle(committed)` durably, then `__update-discard`. Invalidate `wsl.json`, rename the staged B_new over the stable path, and record its fingerprint; the trial was a successful boot of those bytes. Copy L_new to `S.new` beside S and replace S with it (`MoveFileEx`, `REPLACE_EXISTING` and `WRITE_THROUGH`). Start S, unless a launch joined the update, and exit. |
 | 8b | L_new | Rollback: `__update-restore` through the stable payload unless the trial command restored, `Settle(rolled-back, reason)` durably, `__update-discard`, delete the staged payload, start S (still L_old) unless a launch joined the update, and exit. A restore that fails leaves the record `pending` and shows an error page; the next launch retries it. |
-| 9 | Launcher at S | Reconciles the chosen distribution's record after it claims the single-instance identity and before that distribution's backend starts, then launches. Marks a settled record reported and removes staging residue. The first launch of a committed target passes `--updating-to <To>` to its backend, whose startup report names the update it finishes; the record is the only source of that version. After a rollback or failure, the launcher passes `--update-failed-to <To> --update-failed-reason <reason>` to a backend of the update's starting version (`ReconcileDecision.BackendArgs`). B_old's boot quotes the reason when its selfupdate marker expected that version, "Update to X didn't apply: <reason>. Still running Y.", through `ApplyFailure` and `NotifyPendingUpdateApplyFailure`. The backend never reads the record. A launch that joined the update and is not the target of a committed one started before the commit replaced S: it starts S and exits instead (`ReconcileRelaunch`), so its older payload never runs. |
+| 9 | Launcher at S | Reconciles the chosen distribution's record after it claims the single-instance identity and before that distribution's backend starts, then launches. Marks a settled record reported and removes staging residue. The first launch of a committed target passes `--updating-to <To>` to its backend, whose startup report names the update it finishes; the record is the only source of that version. After a rollback or failure, the launcher passes `--update-failed-to <To> --update-failed-reason <reason>` to a backend of the update's starting version (`ReconcileDecision.BackendArgs`). B_old's boot quotes the reason when its selfupdate marker expected that version, "Update to X didn't apply: <reason>. Still running Y.", through `ApplyFailure`, and `NotifyBootUpdateOutcome` notifies it as the update's outcome. The backend never reads the record. A launch that joined the update and is not the target of a committed one started before the commit replaced S: it starts S and exits instead (`ReconcileRelaunch`), so its older payload never runs. |
 
 Handing back to the previous launcher is step 8b: S still holds L_old because
 nothing is published before commit. After commit S holds L_new, and the
@@ -505,7 +556,7 @@ seeing one bundle at the install path.
 | 4 | Helper | Snapshot on the first attempt, `Retry` durably, trial child with the stall rule (`supervise.UpdateRun`, the steps the Windows update commands run). |
 | 5a | Helper | On `prepared`: stop the trial, `Settle(committed)`, discard the snapshot, publish, start the install path, exit. |
 | 5b | Helper | On failure: restore marker-first, `Settle(rolled-back, reason)`, discard, start the install path (still the old app), exit. The staged target runs the helper, so the next launch removes it. |
-| 6 | App at the install path | Waits for the helper to exit (30 s), then reconciles the record (`DesktopUpdate.Reconcile`) under `backend.lock` and before the store opens. A rolled-back or failed record from this version is shown once through `ReportUnsuccessfulUpdate` and `NotifyPendingUpdateApplyFailure`; every settled record is then marked reported, and what the update left beside the install path is removed. The first launch of a committed target names it in the startup report (`updatingTo`). |
+| 6 | App at the install path | Waits for the helper to exit (30 s), then reconciles the record (`DesktopUpdate.Reconcile`) under `backend.lock` and before the store opens. A rolled-back or failed record from this version is shown once through `ReportUnsuccessfulUpdate` and `NotifyBootUpdateOutcome`; every settled record is then marked reported, and what the update left beside the install path is removed. The first launch of a committed target names it in the startup report (`updatingTo`). |
 
 The helper starts the install path with `--wait-pid` and `--wait-start` naming
 itself, followed by the app's original arguments: `open -n <bundle> --args`

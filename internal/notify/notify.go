@@ -107,7 +107,8 @@ type Send struct {
 	// the app for this notification, or this screen muted sounds, so the
 	// platform must not add its own sound. Resolved by App.notifyOS from the
 	// backend screen's settings, so exactly one sound is heard per
-	// notification.
+	// notification. A sender that sets it asks for no sound at all: the
+	// host plays no cue and the banner none.
 	//
 	// A remote presenter reads its own screen's preferences and ignores this
 	// field; a phone push never sees it. Never set on a retraction;

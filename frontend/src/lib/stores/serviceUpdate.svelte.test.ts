@@ -37,7 +37,7 @@ import {
   requestServiceUpdate,
   cancelServiceUpdate,
   selectServiceRelease,
-  supervisedMachines,
+  updatableMachines,
   type ReleaseSummary,
   type ServiceUpdateStatus,
 } from './serviceUpdate.svelte';
@@ -220,20 +220,43 @@ describe('serviceUpdate store', () => {
     it('lists the attached machines whose backend reports a supervisor', () => {
       initServiceUpdates();
       stageBackend();
-      expect(supervisedMachines()).toEqual([]);
+      expect(updatableMachines(false)).toEqual([]);
       emitWailsEvent('service:update-status', status({ supervised: false }));
       emitWailsEvent('service:update-status', status(), REMOTE_BACKEND_UUID);
-      expect(supervisedMachines()).toEqual(['laptop']);
+      expect(updatableMachines(false)).toEqual(['laptop']);
     });
 
-    it('lights the badge only for a supervised machine with a newer release', () => {
+    it('lists a paired desktop beside a supervised host, and the page’s own computer only where the local updater does not show it', () => {
+      initServiceUpdates();
+      stageBackend();
+      const desktop = status({ supervised: false, remoteUpdatable: true });
+      emitWailsEvent('service:update-status', desktop);
+      emitWailsEvent('service:update-status', status({ remoteUpdatable: true }), REMOTE_BACKEND_UUID);
+      // A phone or a browser: every paired computer, its home included.
+      expect(updatableMachines(false)).toEqual([HOME_BACKEND, 'laptop']);
+      // The desktop's own window: its own computer is the section above.
+      expect(updatableMachines(true)).toEqual(['laptop']);
+    });
+
+    it('lights the badge only for a remote-updatable machine with a newer release', () => {
       initServiceUpdates();
       emitWailsEvent('service:update-status', status({ supervised: false, latestVersion: '9.0.0' }));
-      expect(hasPendingServiceUpdate()).toBe(false);
+      expect(hasPendingServiceUpdate(false)).toBe(false);
       emitWailsEvent('service:update-status', status({ latestVersion: '' }));
-      expect(hasPendingServiceUpdate()).toBe(false);
+      expect(hasPendingServiceUpdate(false)).toBe(false);
       emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
-      expect(hasPendingServiceUpdate()).toBe(true);
+      expect(hasPendingServiceUpdate(false)).toBe(true);
+    });
+
+    it('lights the badge for a paired desktop, and leaves the page’s own computer to the local updater', () => {
+      initServiceUpdates();
+      stageBackend();
+      const offer = { supervised: false, remoteUpdatable: true, latestVersion: '1.3.0', latestTag: 'v1.3.0' };
+      emitWailsEvent('service:update-status', status(offer));
+      expect(hasPendingServiceUpdate(false)).toBe(true);
+      expect(hasPendingServiceUpdate(true)).toBe(false);
+      emitWailsEvent('service:update-status', status(offer), REMOTE_BACKEND_UUID);
+      expect(hasPendingServiceUpdate(true)).toBe(true);
     });
 
     it('names the in-flight phases', () => {
@@ -293,7 +316,7 @@ describe('serviceUpdate store', () => {
       expect(check).toHaveBeenCalledOnce();
       expect(machineUpdate('laptop').status?.latestVersion).toBe('1.3.0');
       expect(machineUpdate('laptop').checking).toBe(false);
-      expect(hasPendingServiceUpdate()).toBe(true);
+      expect(hasPendingServiceUpdate(true)).toBe(true);
       expect(machineUpdate(HOME_BACKEND).status).toBeNull();
     });
 

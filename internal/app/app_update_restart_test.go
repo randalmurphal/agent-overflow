@@ -16,8 +16,11 @@ import (
 
 // fakeRestartHandoff stands in for the updater's half of a restart.
 type fakeRestartHandoff struct {
-	mu          sync.Mutex
-	readyErr    error
+	mu       sync.Mutex
+	readyErr error
+	// onReady runs inside RestartReady, as a download starting at that
+	// moment would.
+	onReady     func()
 	restartErr  error
 	restarts    int
 	onAbandoned func()
@@ -25,8 +28,12 @@ type fakeRestartHandoff struct {
 
 func (f *fakeRestartHandoff) RestartReady() error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.readyErr
+	hook, err := f.onReady, f.readyErr
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return err
 }
 
 func (f *fakeRestartHandoff) RestartToUpdate(onAbandoned func()) error {
@@ -469,5 +476,102 @@ func TestGetUpdaterStatusMirrorsEmittedPhasesAndRestartState(t *testing.T) {
 	}
 	if st.Phase != "error" || st.ErrorStage != string(updater.StageVerify) || st.ErrorMessage != "checksum mismatch" {
 		t.Fatalf("error status = %+v, want error verify/checksum mismatch", st)
+	}
+}
+
+// RestartToUpdate claims the flow before it asks whether a release is
+// ready, so a download starting while it asks is refused, and a download
+// that already started refuses the claim: no download replaces the release
+// a claimed restart installs. A refused restart leaves the claim, the
+// restart status and the target as it found them.
+func TestNoDownloadSlipsPastARestartClaim(t *testing.T) {
+	t.Parallel()
+	rig := newRestartRig(t)
+	var startErr error
+	rig.handoff.onReady = func() { startErr = rig.app.beginDownloadStart() }
+	release := rig.holdWork()
+	defer release()
+	if err := rig.app.RestartToUpdate(); err != nil {
+		t.Fatalf("RestartToUpdate: %v", err)
+	}
+	if !errors.Is(startErr, ErrUpdateBusy) {
+		t.Fatalf("a download starting while the restart asked for its release = %v, want ErrUpdateBusy", startErr)
+	}
+	rig.await(restartPhaseWaiting)
+	if err := rig.app.DownloadUpdate("v1.1.0"); !errors.Is(err, ErrUpdateBusy) {
+		t.Fatalf("DownloadUpdate while the restart waits = %v, want ErrUpdateBusy", err)
+	}
+	if err := rig.app.CancelRestartToUpdate(); err != nil {
+		t.Fatalf("CancelRestartToUpdate: %v", err)
+	}
+	rig.await(restartPhaseCanceled)
+
+	// A download that is starting refuses the claim.
+	rig.handoff.onReady = nil
+	if err := rig.app.beginDownloadStart(); err != nil {
+		t.Fatalf("beginDownloadStart: %v", err)
+	}
+	if err := rig.app.RestartToUpdate(); !errors.Is(err, ErrUpdateBusy) {
+		t.Fatalf("RestartToUpdate while a download starts = %v, want ErrUpdateBusy", err)
+	}
+	rig.app.endDownloadStart()
+
+	// A restart refused for want of a release puts back what it found.
+	rig.handoff.readyErr = ErrUpdateNotReady
+	rig.app.restartUpdate.mu.Lock()
+	rig.app.restartUpdate.target = "v1.1.0"
+	rig.app.restartUpdate.mu.Unlock()
+	if err := rig.app.RestartToUpdate(); !errors.Is(err, ErrUpdateNotReady) {
+		t.Fatalf("RestartToUpdate without a release = %v, want ErrUpdateNotReady", err)
+	}
+	if rig.app.updateFlowActive() {
+		t.Fatal("a refused restart kept the claim")
+	}
+	r := rig.app.restartSnapshot()
+	if r.target != "v1.1.0" || r.last.Phase != restartPhaseCanceled {
+		t.Fatalf("a refused restart left target %q and status %+v, want them as they were", r.target, r.last)
+	}
+}
+
+// A cancel and the end of a request's download decide in one locked
+// transition: a cancel that wins the lock ends the flow canceled even when
+// the download failed, and one that comes after finds no flow and changes
+// nothing.
+func TestACancelRacingTheDownloadsEndEndsCanceled(t *testing.T) {
+	t.Parallel()
+	rig := newRestartRig(t)
+	claim, err := rig.app.claimUpdateFlow("v1.1.0", true)
+	if err != nil {
+		t.Fatalf("claimUpdateFlow: %v", err)
+	}
+	// The download ends while the cancel holds the lock.
+	rig.app.restartUpdate.mu.Lock()
+	ended := make(chan struct{})
+	go func() {
+		rig.app.restartAfterDownload(claim.ctx, claim.cancel, claim.done, false)
+		close(ended)
+	}()
+	rig.app.restartUpdate.canceled = true
+	rig.app.restartUpdate.cancel()
+	rig.app.restartUpdate.mu.Unlock()
+	<-ended
+	if frames := rig.snapshot(); !equalPhases(frames, restartPhaseCanceled) {
+		t.Fatalf("frames = %v, want one canceled", phasesOf(frames))
+	}
+	if rig.app.updateFlowActive() {
+		t.Fatal("the canceled flow kept the claim")
+	}
+
+	// The download ends first: the flow is over before the cancel arrives.
+	claim, err = rig.app.claimUpdateFlow("v1.1.0", true)
+	if err != nil {
+		t.Fatalf("claimUpdateFlow: %v", err)
+	}
+	rig.app.restartAfterDownload(claim.ctx, claim.cancel, claim.done, false)
+	if err := rig.app.CancelRestartToUpdate(); err != nil {
+		t.Fatalf("CancelRestartToUpdate after the flow ended = %v", err)
+	}
+	if frames := rig.snapshot(); !equalPhases(frames, restartPhaseCanceled) {
+		t.Fatalf("a cancel after the flow ended published %v", phasesOf(frames))
 	}
 }

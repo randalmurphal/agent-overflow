@@ -851,6 +851,7 @@ export interface ServiceUpdateOutcome {
 
 export interface ServiceUpdateStatus {
   supervised: boolean;
+  remoteUpdatable: boolean;
   available: boolean;
   currentVersion: string;
   latestVersion?: string;

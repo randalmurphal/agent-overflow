@@ -422,10 +422,14 @@ that sentence, for exactly this reason.
 
 ### Updating over the wire
 
-Settings → Updates lists every attached machine that reports a supervisor,
-from wherever you are and on any session holding `access:admin` there, and
-installs the release you pick on it. The backend does the same work the
-local command does, in the same order, and adds the download:
+Settings → Updates lists every attached computer it can update, from
+wherever you are and on any session holding `access:admin` there, and
+installs the release you pick on it. That is every machine that reports a
+supervisor, and every paired desktop, which runs its own in-app update for
+the request ([app update, Remote request](../specs/app-update.md#remote-request)).
+A desktop's own window shows its own computer in the section above instead.
+On a supervised host the backend does the same work the local command does,
+in the same order, and adds the download:
 
 1. **Resolve.** The tag you picked, against the published release feed. Only
    releases that ship an artifact for THIS host and a `SHASUMS256` sidecar are

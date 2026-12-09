@@ -1,17 +1,20 @@
 <script lang="ts">
-  // Settings → Updates, the supervised machines: one card per attached
-  // backend that reports a supervisor (docs/architecture/serve-mode.md
-  // § Updating over the wire). Renders nothing on a desktop with no serve
-  // host attached, which is the common case, so the section above it reads
-  // exactly as before.
+  // Settings → Updates, the paired computers: one card per attached backend
+  // this page can update over the wire, a supervised serve host or a
+  // desktop that applies its own updates (docs/architecture/serve-mode.md
+  // § Updating over the wire; docs/specs/app-update.md § Remote request).
+  // The page's own computer is left out where the section above already
+  // shows it, so a desktop with nothing else paired renders nothing here.
   //
-  // The list is `supervisedMachines()`: a machine joins when its status
-  // read says `supervised`, which the store issues on every hello it holds
-  // `access:admin` for. Nothing here fires an RPC on mount.
+  // The list is `updatableMachines()`: a computer joins when its status
+  // read says it can be updated, which the store issues on every hello it
+  // holds `access:admin` for. Nothing here fires an RPC on mount.
   import MachineUpdateCard from './MachineUpdateCard.svelte';
-  import { supervisedMachines } from '../../stores/serviceUpdate.svelte';
+  import { updatableMachines } from '../../stores/serviceUpdate.svelte';
+  import { getUpdateState } from '../../stores/updates.svelte';
 
-  const machines = $derived(supervisedMachines());
+  const local = getUpdateState();
+  const machines = $derived(updatableMachines(local.supported));
 </script>
 
 {#if machines.length > 0}
@@ -19,8 +22,8 @@
     <div class="flex flex-col gap-0.5">
       <span class="text-[0.8125rem] font-semibold text-fg">Computers</span>
       <p class="text-[0.71875rem] text-fg-muted">
-        A computer running as a service installs the version you pick and restarts into it. One
-        that fails to come back up is rolled back.
+        Paired computers install the version you pick and restart into it. One that fails to come
+        back up is rolled back.
       </p>
     </div>
     {#each machines as key (key)}

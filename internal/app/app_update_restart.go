@@ -13,6 +13,13 @@ import (
 // admission closed. The wait is cancelable until the handoff begins. A
 // handoff that fails, or that the WSL launcher later abandons, reopens
 // admission.
+//
+// The restart claim (restartUpdateState.active) is this host's one update
+// flow. A remote RequestServiceUpdate on a desktop takes it before its
+// download (desktopServiceUpdates.request), and RestartToUpdate takes it
+// before it asks whether a download is ready, so a local restart or
+// download and a remote request each refuse while another holds it, and no
+// download replaces the release a claimed flow restarts into.
 
 // ErrRestartUnderway refuses CancelRestartToUpdate once the handoff began.
 var ErrRestartUnderway = errors.New("the update is already restarting")
@@ -48,10 +55,22 @@ type restartHandoff interface {
 
 type restartUpdateState struct {
 	mu sync.Mutex
-	// active runs from RestartToUpdate's claim until the restart is
-	// canceled, fails or is abandoned. A successful handoff keeps it: the
-	// process is quitting, or the launcher is about to stop it.
+	// active runs from RestartToUpdate's or desktopServiceUpdates.request's
+	// claim until the flow is canceled, fails or is abandoned. A successful
+	// handoff keeps it: the process is quitting, or the launcher is about
+	// to stop it.
 	active bool
+	// downloadsStarting counts DownloadUpdate calls between their check of
+	// the claim and the updater taking its own download fence. A claim
+	// waits for none: it refuses while one starts, and the download refuses
+	// once a claim is held.
+	downloadsStarting int
+	// downloading is set while a claimed flow downloads its release, before
+	// it waits for running work.
+	downloading bool
+	// target is the tag a remote request asked for, kept after the flow
+	// ends so its status names it. Cleared by the next flow.
+	target string
 	// cancel ends the wait. nil once the handoff has begun.
 	cancel context.CancelFunc
 	// canceled is set by CancelRestartToUpdate.
@@ -71,12 +90,90 @@ func (a *App) emitRestartStatus(status RestartUpdateStatus) {
 	a.restartUpdate.lastStatus = status
 	a.restartUpdate.mu.Unlock()
 	a.emit(updaterRestartChannel.With(status))
+	a.publishDesktopServiceUpdate()
 }
 
 func (a *App) clearRestartStatus() {
 	a.restartUpdate.mu.Lock()
 	a.restartUpdate.lastStatus = RestartUpdateStatus{}
+	a.restartUpdate.target = ""
 	a.restartUpdate.mu.Unlock()
+}
+
+// updateClaim is a flow's hold on the restart claim. done closes when the
+// flow stops waiting (stopRestartUpdate joins it). previous is what the
+// claim replaced, which a refused flow puts back.
+type updateClaim struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	previous struct {
+		target string
+		last   RestartUpdateStatus
+	}
+}
+
+// claimUpdateFlow takes the restart claim for a new flow, or refuses with
+// ErrUpdateBusy while another holds it or a download is starting. target is
+// a remote request's tag, "" for a local restart; downloading says the flow
+// downloads first.
+func (a *App) claimUpdateFlow(target string, downloading bool) (updateClaim, error) {
+	a.restartUpdate.mu.Lock()
+	defer a.restartUpdate.mu.Unlock()
+	if a.restartUpdate.active || a.restartUpdate.downloadsStarting > 0 {
+		return updateClaim{}, ErrUpdateBusy
+	}
+	claim := updateClaim{done: make(chan struct{})}
+	claim.ctx, claim.cancel = context.WithCancel(a.lifeCtx())
+	claim.previous.target, claim.previous.last = a.restartUpdate.target, a.restartUpdate.lastStatus
+	a.restartUpdate.active = true
+	a.restartUpdate.cancel = claim.cancel
+	a.restartUpdate.canceled = false
+	a.restartUpdate.waitingFor = ""
+	a.restartUpdate.waitDone = claim.done
+	a.restartUpdate.downloading = downloading
+	a.restartUpdate.target = target
+	a.restartUpdate.lastStatus = RestartUpdateStatus{}
+	return claim, nil
+}
+
+// abandonUpdateClaim releases a claim whose flow was refused before it
+// began, and puts back what the claim replaced, so the refusal leaves the
+// status as it found it.
+func (a *App) abandonUpdateClaim(claim updateClaim) {
+	claim.cancel()
+	close(claim.done)
+	a.restartUpdate.mu.Lock()
+	a.endRestartUpdateLocked()
+	a.restartUpdate.target, a.restartUpdate.lastStatus = claim.previous.target, claim.previous.last
+	a.restartUpdate.mu.Unlock()
+	a.publishDesktopServiceUpdate()
+}
+
+// beginDownloadStart admits a DownloadUpdate while no flow holds the
+// restart claim, or refuses with ErrUpdateBusy. The caller ends it with
+// endDownloadStart once the updater has taken or refused the download.
+func (a *App) beginDownloadStart() error {
+	a.restartUpdate.mu.Lock()
+	defer a.restartUpdate.mu.Unlock()
+	if a.restartUpdate.active {
+		return ErrUpdateBusy
+	}
+	a.restartUpdate.downloadsStarting++
+	return nil
+}
+
+func (a *App) endDownloadStart() {
+	a.restartUpdate.mu.Lock()
+	a.restartUpdate.downloadsStarting--
+	a.restartUpdate.mu.Unlock()
+}
+
+// updateFlowActive reports whether a flow holds the restart claim.
+func (a *App) updateFlowActive() bool {
+	a.restartUpdate.mu.Lock()
+	defer a.restartUpdate.mu.Unlock()
+	return a.restartUpdate.active
 }
 
 func (a *App) lastRestartStatus() RestartUpdateStatus {
@@ -118,25 +215,24 @@ func (a *App) RestartToUpdate() error {
 		return ErrShuttingDown
 	}
 	handoff := a.restartHandoff()
-	// Refuse before waiting: a restart with nothing to install, or one the
-	// updater is busy with, must not hold admission or show a wait.
-	if err := handoff.RestartReady(); err != nil {
+	claim, err := a.claimUpdateFlow("", false)
+	if err != nil {
 		return err
 	}
-	a.restartUpdate.mu.Lock()
-	if a.restartUpdate.active {
-		a.restartUpdate.mu.Unlock()
-		return ErrUpdateBusy
+	// Refuse before waiting: a restart with nothing to install, or one the
+	// updater is busy with, must not hold admission or show a wait. Asked
+	// under the claim, so no download replaces the release it answers for.
+	if err := handoff.RestartReady(); err != nil {
+		a.abandonUpdateClaim(claim)
+		return err
 	}
-	ctx, cancel := context.WithCancel(a.lifeCtx())
-	done := make(chan struct{})
-	a.restartUpdate.active = true
-	a.restartUpdate.cancel = cancel
-	a.restartUpdate.canceled = false
-	a.restartUpdate.waitingFor = ""
-	a.restartUpdate.waitDone = done
-	a.restartUpdate.mu.Unlock()
+	return a.restartWhenIdle(claim.ctx, claim.cancel, handoff, claim.done)
+}
 
+// restartWhenIdle runs a claimed flow's restart: the handoff in this call
+// when nothing runs, otherwise a wait on its own goroutine. Its error is a
+// handoff or quiescence failure in this call.
+func (a *App) restartWhenIdle(ctx context.Context, cancel context.CancelFunc, handoff restartHandoff, done chan struct{}) error {
 	reason, err := a.workAdmission.quiesce(a.updateWorkReason)
 	if err != nil {
 		close(done)
@@ -228,11 +324,18 @@ func (a *App) restartToUpdateAbandoned() {
 // endRestartUpdate releases the restart claim.
 func (a *App) endRestartUpdate() {
 	a.restartUpdate.mu.Lock()
+	a.endRestartUpdateLocked()
+	a.restartUpdate.mu.Unlock()
+}
+
+// endRestartUpdateLocked is endRestartUpdate. Caller holds
+// a.restartUpdate.mu.
+func (a *App) endRestartUpdateLocked() {
 	a.restartUpdate.active = false
+	a.restartUpdate.downloading = false
 	a.restartUpdate.cancel = nil
 	a.restartUpdate.waitingFor = ""
 	a.restartUpdate.waitDone = nil
-	a.restartUpdate.mu.Unlock()
 }
 
 func (a *App) publishRestartWaiting(reason string) {
@@ -241,6 +344,7 @@ func (a *App) publishRestartWaiting(reason string) {
 	a.restartUpdate.lastStatus = RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason}
 	a.restartUpdate.mu.Unlock()
 	a.emit(updaterRestartChannel.With(RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason}))
+	a.publishDesktopServiceUpdate()
 }
 
 // restartWaitingFor is what a waiting restart waits for, or "".
@@ -253,9 +357,10 @@ func (a *App) restartWaitingFor() string {
 	return a.restartUpdate.waitingFor
 }
 
-// CancelRestartToUpdate ends a restart that is waiting for running work.
-// The update stays ready. It is a no-op when no restart waits, and refused
-// once the handoff began.
+// CancelRestartToUpdate ends a restart that is waiting for running work,
+// or a remote request's download before it. A restart's update stays
+// ready. It is a no-op when no restart waits, and refused once the handoff
+// began.
 //
 //ao:scope host
 //ao:route home

@@ -69,7 +69,10 @@ func (a *App) CheckForUpdate() (UpdateAvailability, error) {
 		availability.RestartWaitingFor = waitingFor
 		return availability, nil
 	}
-	return a.updater.CheckForUpdate()
+	availability, err := a.updater.CheckForUpdate()
+	// A remote client's card shows the newest release this check found.
+	a.publishDesktopServiceUpdate()
+	return availability, err
 }
 
 // ListReleases returns the installable releases for this build's update target,
@@ -111,7 +114,9 @@ func (a *App) ListReleases() ([]ReleaseSummary, error) {
 // Only one download runs at a time: it claims a.updater.busy under a.updater.mu and
 // returns ErrUpdateBusy if another is already in flight. The busy flag also
 // fences a concurrent CheckForUpdate out of re-targeting the provider while the
-// chosen release is being resolved and installed.
+// chosen release is being resolved and installed. A restart or a remote
+// update request that holds this host's update flow refuses it the same way:
+// a download now would replace the release that flow restarts into.
 //
 //ao:scope host
 //ao:route home
@@ -122,10 +127,16 @@ func (a *App) DownloadUpdate(tag string) error {
 	if a.shuttingDown.Load() {
 		return ErrShuttingDown
 	}
-	if err := a.updater.DownloadUpdate(tag); err != nil {
+	if err := a.beginDownloadStart(); err != nil {
+		return err
+	}
+	err := a.updater.DownloadUpdate(tag)
+	a.endDownloadStart()
+	if err != nil {
 		return err
 	}
 	a.clearRestartStatus()
+	a.publishDesktopServiceUpdate()
 	return nil
 }
 
