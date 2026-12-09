@@ -150,18 +150,17 @@
     return [...slash.interceptedRanges(value), ...slashCommandMatches(value)];
   });
 
-  $effect(() => {
+  // Re-runs on `value` when the engine lacks native autosize.
+  function autosizeOnValue(node: HTMLTextAreaElement): void {
     if (nativeAutosize) return;
     const next = value;
-    const node = textarea;
-    if (!node) return;
     if (lastAutosizedTextarea === node && lastAutosizedValue === next) return;
     queueMicrotask(() => {
       if (textarea === node && value === next) {
         autosizeTextarea();
       }
     });
-  });
+  }
 
   function autosizeTextarea() {
     if (!textarea || nativeAutosize) return;
@@ -541,6 +540,7 @@
     {#key inputEpoch}
     <textarea
       bind:this={textarea}
+      {@attach autosizeOnValue}
       onbeforeinput={imagePlaceholders.handleBeforeInput}
       onkeydown={handleKeydown}
       oninput={handleInput}

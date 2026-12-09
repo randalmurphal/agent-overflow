@@ -173,6 +173,8 @@
   const getKey = (row: LogRow) => row.key;
 
   let scrollEl: HTMLElement | undefined = $state();
+  // The list mounts inside the scroller and goes with it, so it is bound
+  // before the scroller's attachments run.
   let listRef: LongListHandle | undefined = $state();
 
   const stick = createUseStickToBottomController({
@@ -182,20 +184,16 @@
 
   // The scroller exists only while there are rows, so unlike chat's it
   // comes and goes: each detaches the controller on its way out.
-  $effect(() => {
-    const scroll = scrollEl;
-    if (!scroll) return;
+  function attachStick(scroll: HTMLElement): () => void {
     stick.attach(scroll);
     return () => stick.detach();
-  });
-  // After the attach effect: the subscription replays the virtualizer's
+  }
+  // After attachStick: the subscription replays the virtualizer's
   // current sample, and a sample the controller gets before it has an
   // element is dropped and never offered again.
-  $effect(() => {
-    const list = listRef;
-    if (!list) return;
-    return list.subscribeContentGeometry(stick.deliverContentGeometry);
-  });
+  function subscribeGeometry(): (() => void) | undefined {
+    return listRef?.subscribeContentGeometry(stick.deliverContentGeometry);
+  }
 
   // A job's log is placed at its end the first time it has rows. The
   // placement is a jump, not a bottom write: a list past the held limit
@@ -204,7 +202,7 @@
   // measurement cascade pinned instead of gliding. The view object is
   // re-derived on every pipeline frame, so only the job id is read.
   let anchoredJobId: string | null = null;
-  $effect(() => {
+  function placeJobAtEnd(): void {
     const ref = listRef;
     const count = rows.length;
     const job = jobId;
@@ -215,7 +213,7 @@
       stick.armWarmup();
       placeAtEnd(ref, count);
     });
-  });
+  }
 
   function placeAtEnd(ref: LongListHandle, count: number): void {
     stick.requestBottom({
@@ -447,6 +445,9 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       bind:this={scrollEl}
+      {@attach attachStick}
+      {@attach subscribeGeometry}
+      {@attach placeJobAtEnd}
       class="min-h-0 flex-1 overflow-y-auto focus:outline-none"
       style:overflow-anchor="none"
       tabindex="0"

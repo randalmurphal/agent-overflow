@@ -26,9 +26,7 @@
   const saving = $derived(manage.titleSaving);
   const blocked = $derived(saving ? null : manage.blockedReason);
 
-  $effect(() => {
-    const field = input;
-    if (!field) return;
+  function focusOnOpen(field: HTMLInputElement): () => void {
     field.focus({ preventScroll: true });
     field.select();
     // Closed (cancelled, or saved and answered) with focus in it: focus
@@ -37,7 +35,7 @@
       const active = document.activeElement;
       if (active === field || active === null || active === document.body) onClosed();
     };
-  });
+  }
 
   function cancel(): void {
     if (saving) return;
@@ -64,6 +62,7 @@
 <div class="flex min-h-6 min-w-0 flex-1 items-center gap-1 compact:min-h-8" data-testid="review-title-editor">
   <input
     bind:this={input}
+    {@attach focusOnOpen}
     type="text"
     class="h-6 min-w-0 flex-1 rounded-[var(--radius-field)] border border-border bg-surface-0 px-1.5 text-sm font-semibold text-fg outline-none focus:border-accent/60 disabled:opacity-70 compact:h-8"
     aria-label="Pull request title"

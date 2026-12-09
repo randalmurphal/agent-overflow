@@ -164,6 +164,16 @@
   // <ScrollToBottomButton> outside the scroll content (see template
   // comment for why).
   let scrollEl: HTMLDivElement | undefined = $state(undefined);
+  // The same element for the controller and width effects below. Not
+  // reactive: the element is static for this component's life and is set
+  // before those effects first run, so they keep their declaration order.
+  let scrollSurface: HTMLDivElement | undefined;
+  function holdScrollSurface(node: HTMLDivElement): () => void {
+    scrollSurface = node;
+    return () => {
+      scrollSurface = undefined;
+    };
+  }
   // Wrapper around <TimelineVirtualizer>: the warm-up visibility gate's
   // hide target, and the controller's registered content element. The
   // controller does NOT observe it (`externalContentGeometry`) — content
@@ -645,8 +655,8 @@
   // attaching on `scrollEl` alone keeps listeners stable across switches
   // and avoids wiping `$effect.pre` setup (like placeholder `skipWarmup()`).
   $effect(() => {
-    if (!scrollEl) return;
-    const surface = scrollEl;
+    const surface = scrollSurface;
+    if (!surface) return;
     stick.attach(surface);
     const unregisterAmbientGlowExclusion = registerAmbientGlowExcludedRoot(surface);
     return () => {
@@ -702,7 +712,7 @@
   // ResizeObserver inside observeScrollSurfaceContentWidth. It feeds the
   // size-priors width dimension (timelineSizePriors.svelte.ts's capture
   // and its lazy-once validity check). This effect
-  // must depend on `scrollEl` alone: it never reads
+  // must not depend on the width it writes: it never reads
   // `scrollSurfaceContentWidth` and never seeds it from a synchronous layout
   // query. Either would re-subscribe the effect to the width state, so any
   // write — including the surface RO's own async delivery — re-triggers it;
@@ -720,7 +730,7 @@
   // entry's captured width (see buildRowEstimate in
   // timelineSizePriors.svelte.ts).
   $effect(() => {
-    const surface = scrollEl;
+    const surface = scrollSurface;
     if (!surface) {
       scrollSurfaceContentWidth = 0;
       return;
@@ -819,7 +829,6 @@
 
   $effect(() => {
     void listRef;
-    void scrollEl;
     quietWork.schedule();
   });
 
@@ -980,6 +989,7 @@
 <div class="relative flex h-full flex-col">
   <div
     bind:this={scrollEl}
+    {@attach holdScrollSurface}
     class="pane-scroll-surface flex-1 min-h-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/25"
     style:overscroll-behavior-y="contain"
     style:overflow-anchor="none"

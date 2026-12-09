@@ -50,20 +50,28 @@
     return offsets;
   });
 
-  let listEl = $state<HTMLElement | undefined>();
+  // Set while the list is mounted (it mounts with `open`). The effect below
+  // runs after the Popover's attachments have portaled and positioned it.
+  let listEl: HTMLElement | undefined;
+  function holdList(node: HTMLElement): () => void {
+    listEl = node;
+    return () => {
+      if (listEl === node) listEl = undefined;
+    };
+  }
   const reveal = createActiveOptionReveal();
   $effect(() => {
     // `sections` is a dependency on purpose: filtering can leave the index
     // unchanged while a different row becomes the active one.
     void sections;
-    reveal.sync(activeIndex, listEl);
+    reveal.sync(activeIndex, open ? listEl : undefined);
   });
 </script>
 
 <Popover {anchor} {open} {onClose} placement="top-start" role="listbox" ariaLabel="Composer Commands">
   {#snippet children()}
     <div
-      bind:this={listEl}
+      {@attach holdList}
       class="w-[26rem] max-h-80 overflow-y-auto rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 shadow-menu"
       data-testid="slash-popover"
     >

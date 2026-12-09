@@ -47,18 +47,28 @@
   const prompt = $derived(run && running ? shellTerminalPrompt(run.terminal, PROMPT_LINES) : '');
   const asking = $derived(prompt !== '');
 
-  let answerRow = $state<HTMLElement | null>(null);
   let answerInput = $state<HTMLInputElement | null>(null);
+  // Held for the pre-update effect below, which must see the row before the
+  // update removes it.
+  let answerRow: HTMLElement | null = null;
   let revealed = $state(false);
   // The run whose prompt this card is showing, so focus is offered once per
   // appearance of a prompt and not on every terminal frame.
   let promptRunId = '';
 
+  function holdAnswerRow(node: HTMLElement): () => void {
+    answerRow = node;
+    return () => {
+      if (answerRow === node) answerRow = null;
+    };
+  }
+
   // A prompt appears right after Enter in the composer, so the next
   // keystrokes, often a password, would land in the composer and be saved
   // with its draft. Take focus from the composer or from nowhere; never
-  // from another surface.
-  $effect(() => {
+  // from another surface. Runs when the field mounts and when the run it
+  // answers changes.
+  function offerFocus(input: HTMLInputElement): void {
     const runId = asking && run ? run.runId : '';
     if (runId === promptRunId) return;
     promptRunId = runId;
@@ -67,18 +77,19 @@
       const active = document.activeElement;
       const fromComposer = active !== null && active === findPaneComposer(pane.paneId);
       if (active === null || active === document.body || fromComposer) {
-        answerInput?.focus({ preventScroll: true });
+        input.focus({ preventScroll: true });
       }
     });
-  });
+  }
 
   // The answer row goes away when the prompt is answered or the run ends.
   // Before it leaves the DOM, focus inside it moves to the composer so it
-  // never falls to the document.
+  // never falls to the document. The next prompt offers focus again.
   $effect.pre(() => {
     if (asking) return;
     untrack(() => {
       revealed = false;
+      promptRunId = '';
       if (answerRow?.contains(document.activeElement)) focusPaneComposer(pane.paneId);
     });
   });
@@ -179,9 +190,10 @@
         <div class="flex max-h-[4.5rem] flex-col justify-end overflow-hidden" id={promptId}>
           <AnsiText source={prompt} class="whitespace-pre-wrap wrap-anywhere text-[0.6875rem] leading-[1.45] text-fg" />
         </div>
-        <div class="mt-1.5 flex items-center gap-1.5" bind:this={answerRow}>
+        <div class="mt-1.5 flex items-center gap-1.5" {@attach holdAnswerRow}>
           <input
             bind:this={answerInput}
+            {@attach offerFocus}
             type={revealed ? 'text' : 'password'}
             class="h-6 min-w-0 flex-1 rounded-[var(--radius-control)] border border-border-subtle bg-surface-0 px-2 font-mono text-[0.75rem] text-fg focus:border-accent focus:outline-none compact:h-9 compact:text-base"
             aria-label="Answer the command's prompt"

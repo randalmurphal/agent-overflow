@@ -32,19 +32,16 @@
 
   let { picker, anchor, noun }: Props = $props();
 
-  let input: HTMLInputElement | undefined = $state(undefined);
   let active = $state(0);
   const options = $derived(picker.options);
   const activeIndex = $derived(Math.min(active, Math.max(0, options.length - 1)));
 
   // The popover shows once it is placed, a frame after it mounts; a
   // hidden field cannot take focus.
-  $effect(() => {
-    const field = input;
-    if (!field) return;
+  function focusWhenPlaced(field: HTMLInputElement): () => void {
     const frame = requestAnimationFrame(() => field.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  });
+  }
 
   function close(reason?: PopoverCloseReason): void {
     const trigger = anchor;
@@ -92,7 +89,7 @@
     <div class="flex items-center gap-1.5 border-b border-border-subtle px-2.5">
       <Icon icon={Search} size={13} class="shrink-0 text-fg-subtle" />
       <input
-        bind:this={input}
+        {@attach focusWhenPlaced}
         type="text"
         class="h-8 min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg-subtle compact:h-10"
         placeholder="Search {noun}"

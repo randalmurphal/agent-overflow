@@ -23,6 +23,7 @@
   import { togglePanePromotion } from '../../stores/panes.svelte';
   import { getPromotedPaneId } from '../../stores/paneLayout.svelte';
   import { assistantDisplayName } from '../../stores/assistants.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     pane: ThreadPane;
@@ -164,22 +165,20 @@
     });
   }
 
-  $effect(() => {
-    const el = scrollerEl;
+  function observeFade(node: HTMLElement): (() => void) | undefined {
     lastFadeLeft = '';
     lastFadeRight = '';
-    if (!el) return;
     if (typeof ResizeObserver === 'undefined') return;
-    const sizes = new ResizeObserver(() => scheduleUpdateFade());
-    sizes.observe(el);
-    return () => {
-      sizes.disconnect();
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => scheduleUpdateFade()), node);
+    life.add(() => {
       if (fadeFrame) {
         cancelAnimationFrame(fadeFrame);
         fadeFrame = 0;
       }
-    };
-  });
+    });
+    return life.dispose;
+  }
 
   $effect(() => {
     void titleText;
@@ -253,6 +252,7 @@
       {#if fade}
         <span
           bind:this={scrollerEl}
+          {@attach observeFade}
           onscroll={updateFade}
           class="pane-title-fade block overflow-x-auto overflow-y-hidden whitespace-nowrap"
           data-testid="{titleTestId}-scroller"

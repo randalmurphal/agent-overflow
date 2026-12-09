@@ -31,6 +31,7 @@
   // of them can use.
 
   import type { Snippet } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { getContext, tick, untrack } from 'svelte';
   import type {
     PaneSession,
@@ -69,6 +70,7 @@
   } from '../../utils/scroll/index.svelte';
   import { navigationKeyScrollDelta } from '../../utils/scroll/intent';
   import type { ScrollWriteKind } from '../../utils/scroll/types';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     isLiveContentActive,
     LIVE_CONTENT_ACTIVE_HOLD_MS,
@@ -104,7 +106,6 @@
   } = $props();
 
   let clipEl = $state<HTMLElement | undefined>();
-  let contentEl = $state<HTMLElement | undefined>();
   const scrollbarGeometry = createContentGeometryNotifier();
 
   // The run's identity as a PRIMITIVE. Every projection pass hands this
@@ -384,18 +385,34 @@
     }
   }
 
+  // The clip's effects are attachments on it, in the order they run: they
+  // start and stop with the clip, which `{#if !collapsed}` mounts.
+  //
+  // The content wrapper is the clip's only child.
+  function clipContent(clip: HTMLElement): HTMLElement {
+    return clip.firstElementChild as HTMLElement;
+  }
+
+  // The `$effect.pre` below measures the clip before a DOM update, which an
+  // attachment cannot do, so it reads the clip from here.
+  let measuredClip: HTMLElement | undefined;
+  function trackMeasuredClip(clip: HTMLElement): () => void {
+    measuredClip = clip;
+    return () => {
+      measuredClip = undefined;
+    };
+  }
+
   // Expanded payloads lift the cap by their own height; the observer owns
   // the clip's `max-height` from here (see utils/activityRunClip.ts for why
-  // the write is imperative and same-flush). Reading `mountedWindowKey`
-  // re-targets the observers when the mounted set changes: a row can remount
-  // already expanded from its lease, which mutates no attribute for the
-  // observer inside to see.
-  $effect(() => {
-    const clip = clipEl;
-    if (!clip) return;
-    void mountedWindowKey;
-    return observeActivityRunExpansion(clip);
-  });
+  // the write is imperative and same-flush). The markup passes
+  // `mountedWindowKey`, so a change to the mounted set re-creates this
+  // attachment and re-targets the observers: a row can remount already
+  // expanded from its lease, which mutates no attribute for the observer
+  // inside to see.
+  function observeExpansion(_windowKey: string): Attachment<HTMLElement> {
+    return (clip) => observeActivityRunExpansion(clip);
+  }
 
   // Persisted per reader-owned scroll frame, not only at teardown: a thread
   // switch clears the registry synchronously with the data change, well
@@ -634,14 +651,14 @@
 
   // Retirement follows the actual chase, including selection pauses. A
   // deadline can expire while a reader is selecting and snap the remaining
-  // distance. Run this effect before the lifetime effect so tail loss keeps
-  // the existing controller until arrival or cancellation, without reattach.
+  // distance. Attached before the controller so tail loss keeps the
+  // existing controller until arrival or cancellation, without reattach.
   let holdForGlide = $state(false);
   let wantsController = $derived(isTail || holdForGlide);
 
   const glideHoldFrames = createAnimationFrameBatcher('activity-run-glide-hold', 'dom-update');
 
-  $effect(() => {
+  function holdTailGlide(): (() => void) | undefined {
     if (isTail) return;
     const controller = untrack(() => stick);
     if (!controller || controller.escapedFromLock || !controller.autoScrollInFlight()) return;
@@ -663,9 +680,9 @@
       if (frame !== 0) glideHoldFrames.cancel(frame);
       holdForGlide = false;
     };
-  });
+  }
 
-  // Controller lifetime and scroll-position persistence are ONE effect on
+  // Controller lifetime and scroll-position persistence are ONE attachment on
   // purpose. The saved snapshot carries the controller's escape flag, so
   // splitting them would make the saved value depend on which teardown
   // Svelte happened to run first.
@@ -673,14 +690,10 @@
   // Inner position has to survive the virtualizer evicting this row:
   // without it a run the user had scrolled up inside snaps back to its
   // tail every time it leaves the buffer.
-  $effect(() => {
-    const clip = clipEl;
-    const content = contentEl;
-    if (!clip) return;
-
-    const controller = wantsController && content ? createStick() : null;
+  function attachController(clip: HTMLElement): () => void {
+    const controller = wantsController ? createStick() : null;
     stick = controller;
-    if (controller && content) controller.attach(clip, content);
+    if (controller) controller.attach(clip, clipContent(clip));
 
     const snapshot = pane.activityRuns.scrollSnapshot(runId);
     // One escaped-at-mount fact, stated to BOTH halves of the run's follow.
@@ -742,7 +755,7 @@
       }
       if (stick === controller) stick = null;
     };
-  });
+  }
 
   /**
    * Process laid-out clip geometry once. Historical runs follow only while
@@ -800,18 +813,15 @@
   // watches only the clip. This replaces the two overlapping observers every
   // historical run previously mounted and avoids double deliveries without
   // changing who owns bottom-follow.
-  $effect(() => {
-    const clip = clipEl;
-    const content = contentEl;
+  function observeClipGeometry(clip: HTMLElement): () => void {
     const controller = stick;
-    if (!clip || !content) return;
-    const geometry = new ResizeObserver(() => {
+    const life = createLifetime();
+    const geometry = life.observe(new ResizeObserver(() => {
       processClipGeometry(controller === null);
-    });
-    geometry.observe(clip);
-    if (controller === null) geometry.observe(content);
-    return () => geometry.disconnect();
-  });
+    }), clip);
+    if (controller === null) life.observe(geometry, clipContent(clip));
+    return life.dispose;
+  }
 
   // Holds the reading position when the mount window's head ADVANCES, and
   // hands the follow back to the spring afterwards.
@@ -830,19 +840,19 @@
   //
   // Two halves of one flush. `$effect.pre` sees the new window against the DOM
   // that still holds the old one, which is the only moment the departing rows
-  // can be priced; the post-flush effect puts the anchor back and then states
-  // the growth the observer could not see.
+  // can be priced; the post-flush attachment puts the anchor back and then
+  // states the growth the observer could not see.
   //
   // ADVANCES only, decided by which row moved rather than by the index: the
   // new head is an advance exactly when the old window already mounted it,
   // below the old head. A head that retreats is a chunk the reader paged in
   // (`mountEarlier`, which compensates its own prepend) or a jump relocating the
-  // window (the focus effect, which places its own target) — compensating those
+  // window (the focus attachment, which places its own target); compensating those
   // here would be a second write for one change. A chunk fetched above the
   // loaded span moves no row at all, only the indexes.
   //
-  // Declared BEFORE the focus effect so a jump wins: this holds a position the
-  // reader did not ask to leave, and a jump is a position they did ask for.
+  // Attached BEFORE the focus attachment so a jump wins: this holds a position
+  // the reader did not ask to leave, and a jump is a position they did ask for.
   let headAdvance: { row: HTMLElement; viewportTop: number } | null = null;
   let headSeen: string | null = null;
 
@@ -851,7 +861,7 @@
     const previous = headSeen;
     headSeen = key;
     headAdvance = null;
-    const clip = clipEl;
+    const clip = measuredClip;
     if (!clip || previous === null || key === null || key === previous) return;
     // The keyed `{#each}` keeps this element through the flush, so the
     // post-flush half holds the same row this one priced.
@@ -863,14 +873,17 @@
     headAdvance = { row, viewportTop: activityRunRowViewportTop(clip, row) };
   });
 
-  $effect(() => {
-    // The head row, not the node: this must run on the same flush as the
-    // measurement above and on no other.
-    void mountedHeadKey;
-    const clip = clipEl;
+  // The markup passes the head row's key, not the node: a new key re-creates
+  // this attachment, so it runs on the same flush as the measurement above
+  // and on no other.
+  function holdHeadRow(_headKey: string | null): Attachment<HTMLElement> {
+    return (clip) => holdAdvancedHead(clip);
+  }
+
+  function holdAdvancedHead(clip: HTMLElement): void {
     const advance = headAdvance;
     headAdvance = null;
-    if (!clip || !advance) return;
+    if (!advance) return;
     const target = activityRunScrollTopHoldingRow(clip, advance.row, advance.viewportTop);
     if (target === null) return;
     if (stick) {
@@ -898,21 +911,25 @@
     // out by `activityRunScrollTopHoldingRow` above) rather than clamping
     // against stale pre-flush heights.
     positionWritten(clip, followingBottom);
-  });
+  }
 
   // Jump resolution, inner half: a search hit, review jump, or tray row
   // whose item lives in this run has already relocated the mount window and
   // expanded the run (`revealActivityRunItem`) — what is left
-  // is the scroll, which needs the mounted DOM this effect runs after.
+  // is the scroll, which needs the mounted DOM this attachment runs after.
   //
-  // Declared AFTER the snapshot effect so it wins: a run mounting with both
-  // a saved position and a pending jump has to land on the jump target.
-  $effect(() => {
-    const clip = clipEl;
-    if (!clip) return;
-    // The request is the dependency, not the node: a jump can target an item
-    // the current window already holds, which changes nothing on the node.
-    void pane.activityRuns.revision;
+  // Attached AFTER the snapshot attachment so it wins: a run mounting with
+  // both a saved position and a pending jump has to land on the jump target.
+  //
+  // The markup passes the registry revision, so a new request re-creates
+  // this attachment. The request is the dependency, not the node: a jump can
+  // target an item the current window already holds, which changes nothing
+  // on the node.
+  function focusRequestedRow(_revision: number): Attachment<HTMLElement> {
+    return (clip) => scrollToRequestedRow(clip);
+  }
+
+  function scrollToRequestedRow(clip: HTMLElement): void {
     const request = pane.activityRuns.takeFocus(runId);
     if (!request) return;
     const row = activityRunRowIndexOfItem(run, request.itemId);
@@ -941,7 +958,7 @@
     // The jump owns the position now, so the geometry processor must not read the
     // run's next growth as licence to pull the reader off the target.
     positionWritten(clip, false);
-  });
+  }
 
   // Whether the window follows the run's tail is a question about the READER,
   // so it is answered here, where the controller that tracks them lives.
@@ -956,8 +973,8 @@
   // Both directions are load-bearing. A pin left behind after the reader
   // returns to the bottom would strand a still-streaming run behind that
   // boundary, so returning releases it and the run resumes
-  // following. Declared AFTER the focus effect so a jump — which escapes
-  // deliberately — has stated its intent before this reads it.
+  // following. A component's effects run after its attachments, so a jump
+  // (which escapes deliberately) has stated its intent before this reads it.
   //
   // Historical runs have no controller and no tail to follow; they never
   // slide, so there is nothing here for them to do.
@@ -1069,11 +1086,18 @@
           style:max-height={ACTIVITY_RUN_CAP_CSS}
           use:nestedScroll
           use:readerGestures
+          {@attach trackMeasuredClip}
+          {@attach observeExpansion(mountedWindowKey)}
+          {@attach holdTailGlide}
+          {@attach attachController}
+          {@attach observeClipGeometry}
+          {@attach holdHeadRow(mountedHeadKey)}
+          {@attach focusRequestedRow(pane.activityRuns.revision)}
           onscroll={onClipScroll}
           data-testid="activity-run-clip"
           data-scroll-owner={stick ? 'controller' : 'settle'}
         >
-          <div bind:this={contentEl}>
+          <div>
             {#if hiddenEarlier > 0}
               <ActivityRunBoundary
                 count={hiddenEarlier}

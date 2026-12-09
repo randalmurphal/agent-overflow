@@ -763,7 +763,16 @@
   // Measurement: one lazy ResizeObserver for rows + the viewport owner
   // ------------------------------------------------------------------
   let resizeObserver: ResizeObserver | undefined;
-  let intrinsicViewportLimitEl = $state<HTMLDivElement | undefined>();
+  // Not reactive: the scroller effect re-runs on `intrinsicViewportLimitCss`,
+  // which mounts and unmounts this probe, and the attachment sets it before
+  // that effect runs in the same flush.
+  let intrinsicViewportLimitEl: HTMLDivElement | undefined;
+  function holdIntrinsicViewportLimit(node: HTMLDivElement): () => void {
+    intrinsicViewportLimitEl = node;
+    return () => {
+      intrinsicViewportLimitEl = undefined;
+    };
+  }
   let intrinsicViewportLimitPx: number | undefined;
   let deferNewRowObservations = false;
   let deferredRowObservationFrame: number | undefined;
@@ -1361,7 +1370,7 @@
          neither participate in the virtual content height nor expand the
          scroller's overflow area. -->
     <div
-      bind:this={intrinsicViewportLimitEl}
+      {@attach holdIntrinsicViewportLimit}
       data-virtual-intrinsic-viewport-limit
       aria-hidden="true"
       style="position: fixed; left: -10000px; top: 0px; width: 0px; visibility: hidden; pointer-events: none; contain: strict;"

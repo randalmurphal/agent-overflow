@@ -37,8 +37,17 @@
 
   let { review }: Props = $props();
 
-  let rootEl: HTMLElement | undefined = $state();
+  // The feed while it is mounted. Plain: effects read it as of their run;
+  // it is in place before the first of them.
+  let rootEl: HTMLElement | undefined;
   let listEl: HTMLElement | undefined = $state();
+
+  function holdRoot(node: HTMLElement): () => void {
+    rootEl = node;
+    return () => {
+      rootEl = undefined;
+    };
+  }
 
   // The section's scroll body (ReviewResizableBody) wraps this feed.
   function scrollerOf(): HTMLElement | null {
@@ -182,13 +191,11 @@
 
   // The whole section body, so growth above the list (the reactions
   // notice) is held against as well as growth inside it.
-  $effect(() => {
-    const root = rootEl;
-    if (!root) return;
-    const observer = new ResizeObserver(() => holdPlace());
-    observer.observe(root);
-    return () => observer.disconnect();
-  });
+  function holdPlaceOnResize(root: HTMLElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => holdPlace()), root);
+    return life.dispose;
+  }
 
   $effect(() => review.attachConversationFocusProbe(() => !!rootEl && rootEl.contains(document.activeElement)));
 
@@ -294,7 +301,7 @@
   $effect(() => () => clearTimeout(pulseTimer));
 </script>
 
-<div bind:this={rootEl} class="relative px-3 py-3.5 text-xs" data-testid="review-conversation">
+<div {@attach holdRoot} {@attach holdPlaceOnResize} class="relative px-3 py-3.5 text-xs" data-testid="review-conversation">
   {#if review.prThreadsTruncated}
     <p class="mb-3 text-[0.6875rem] text-fg-subtle" data-testid="review-threads-truncated">{review.prThreadsTruncated}</p>
   {/if}

@@ -94,24 +94,18 @@
   let panelEl: HTMLDivElement | undefined = $state(undefined);
 
   // Both the static blurred backdrop and the sibling dialog host are moved to
-  // `document.body` on mount (backdrop first, then panel host). Keeping them
-  // as separate body siblings isolates the full-viewport `backdrop-blur-md`
-  // layer from repaints, typing and scrolling inside the dialog panel, while
-  // preserving document-body stacking, pointer pass-through and backdrop clicks.
-  let backdropEl: HTMLDivElement | undefined = $state(undefined);
-  let panelHostEl: HTMLDivElement | undefined = $state(undefined);
-
-  $effect(() => {
-    const backdrop = backdropEl;
-    const host = panelHostEl;
-    if (!backdrop || !host) return;
-    document.body.appendChild(backdrop);
-    document.body.appendChild(host);
+  // `document.body` on mount (backdrop first, then panel host: the backdrop's
+  // attachment runs first). Keeping them as separate body siblings isolates the
+  // full-viewport `backdrop-blur-md` layer from repaints, typing and scrolling
+  // inside the dialog panel, while preserving document-body stacking, pointer
+  // pass-through and backdrop clicks. Removed explicitly because Svelte only
+  // knows their original parent.
+  function portalToBody(node: HTMLDivElement): () => void {
+    document.body.appendChild(node);
     return () => {
-      host.remove();
-      backdrop.remove();
+      node.remove();
     };
-  });
+  }
 
   // Stable id keeps aria-labelledby wired even if the title prop changes.
   // Through utils/randomId: crypto.randomUUID is secure-context only and
@@ -168,7 +162,7 @@
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
-    bind:this={backdropEl}
+    {@attach portalToBody}
     class={[
       'fixed inset-0 z-[60] flex justify-center bg-overlay backdrop-blur-md [contain:strict] [transform:translateZ(0)]',
       align === 'top' ? 'items-start pt-[10vh]' : 'items-center',
@@ -180,7 +174,7 @@
     transition:fade={{ duration: 140 }}
   ></div>
   <div
-    bind:this={panelHostEl}
+    {@attach portalToBody}
     class={[
       'pointer-events-none fixed inset-0 z-[60] flex justify-center',
       align === 'top' ? 'items-start pt-[10vh]' : 'items-center',

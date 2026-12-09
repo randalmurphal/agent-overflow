@@ -74,6 +74,7 @@
   } from './lib/theme/themeApply.svelte';
   import { applyDiscardedDim } from './lib/theme/discardedDim';
   import { applyFonts } from './lib/utils/fonts';
+  import { createLifetime } from './lib/utils/lifetime';
   import { startAmbientTicker } from './lib/utils/ambientTicker';
   import { installWorkingSpriteReadiness } from './lib/stores/workingSprites.svelte';
   import { installMcpEventListeners } from './lib/stores/mcpServers.svelte';
@@ -148,7 +149,6 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   import { initDevServers } from './lib/stores/devServers.svelte';
 
   let searchFocuser = $state<(() => void) | null>(null);
-  let appContentEl: HTMLDivElement | undefined = $state(undefined);
   let appReady = $state(false);
   let paneLayoutRestored = $state(false);
 
@@ -412,17 +412,15 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     applyFontScale(getSettings().fontSize);
   });
 
-  $effect(() => {
-    const el = appContentEl;
-    if (!el) return;
-    const obs = new ResizeObserver((entries) => {
+  function observeAppShellWidth(el: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) setAppShellWidth(entry.contentRect.width);
-    });
-    obs.observe(el);
+    }), el);
     setAppShellWidth(el.getBoundingClientRect().width);
-    return () => obs.disconnect();
-  });
+    return life.dispose;
+  }
 
   // Restate this screen's presence whenever the panes or the compact screen
   // change. The composer reads that state on every run, so the effect keeps
@@ -714,7 +712,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
 
 <main class="app-shell relative h-dvh w-screen overflow-hidden text-text-primary flex flex-col">
   <TransportStatusBanner />
-  <div bind:this={appContentEl} class="relative flex flex-1 min-h-0 w-full">
+  <div {@attach observeAppShellWidth} class="relative flex flex-1 min-h-0 w-full">
     <Sidebar
       pane={sidebarPane}
       onOpenSettings={() => openSettingsOverlay('theme')}

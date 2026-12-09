@@ -10,12 +10,12 @@
 
 	let { text, token }: { text: string; token: unknown } = $props();
 
-	let element: HTMLSpanElement;
 	let host: StreamdownLiteralHostHandle | undefined;
 
-	$effect(() => {
-		(host ??= attachStreamdownLiteralHost(element)).publish(token, text);
-	});
+	// Re-runs on each `token` or `text` change; the host is created once.
+	function publishLiteral(node: HTMLSpanElement): void {
+		(host ??= attachStreamdownLiteralHost(node)).publish(token, text);
+	}
 
 	// Dependency-free, so its teardown runs once, at unmount.
 	$effect(() => () => {
@@ -24,4 +24,4 @@
 	});
 </script>
 
-<span bind:this={element} data-streamdown-direct-append-safe style="display: contents"></span>
+<span {@attach publishLiteral} data-streamdown-direct-append-safe style="display: contents"></span>

@@ -57,19 +57,21 @@
   let listRef = $state<TimelineVirtualizerHandle | undefined>();
   let fadedTop = $state(false);
 
-  $effect(() => {
+  // Both attachments run on the scroller. The virtualizer inside it binds
+  // `listRef` before they first run, and they read it tracked, so a list that
+  // is not bound yet defers them to the flush that binds it.
+  function registerClipWindow(): (() => void) | undefined {
     const owner = windowOwner;
     const list = listRef;
     if (!owner || !list) return;
     const controller = createClipWindowController({ stick, list, nodes: () => nodes, itemIds: owner.itemIds });
     untrack(() => owner.attach(controller));
     return () => owner.detach(controller);
-  });
+  }
 
-  $effect(() => {
-    const scroll = scrollEl;
+  function followClip(scroll: HTMLElement): (() => void) | undefined {
     const list = listRef;
-    if (!scroll || !list) return;
+    if (!list) return;
     // Geometry is a subscription taken AFTER attach — never a
     // fire-and-forget wire — so a sample the virtualizer published
     // before this effect ran replays into an attached controller
@@ -90,7 +92,7 @@
       unsubscribe();
       stick.detach();
     };
-  });
+  }
 
   function handleScroll(offset: number): void {
     fadedTop = offset > 1;
@@ -102,6 +104,8 @@
     bind:this={scrollEl}
     class="activity-run-clip pane-scroll-surface overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
     use:nestedScroll
+    {@attach registerClipWindow}
+    {@attach followClip}
     data-testid="subagent-group-scroll"
     data-scroll-owner="controller"
     style:max-height={maxHeight}

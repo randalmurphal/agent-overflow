@@ -34,23 +34,18 @@
   // Focus goes to the text when the editor opens, not when preview ends
   // (the toggle puts it back with the caret).
   let focused = false;
-  let root: HTMLDivElement | undefined = $state(undefined);
-
-  $effect(() => {
-    const field = textarea;
-    if (!field || focused) return;
+  function focusOnOpen(field: HTMLTextAreaElement): void {
+    if (focused) return;
     focused = true;
     field.focus({ preventScroll: true });
-  });
+  }
 
-  $effect(() => {
-    const host = root;
-    if (!host) return;
+  function closeWithFocus(host: HTMLDivElement): () => void {
     return () => {
       const active = document.activeElement;
       if (active === null || active === document.body || host.contains(active)) onClosed();
     };
-  });
+  }
 
   function cancel(): void {
     if (saving) return;
@@ -78,12 +73,13 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div bind:this={root} class="flex flex-col gap-2 px-3 py-2.5" data-testid="review-description-editor" onkeydown={onKeydown}>
+<div {@attach closeWithFocus} class="flex flex-col gap-2 px-3 py-2.5" data-testid="review-description-editor" onkeydown={onKeydown}>
   {#if previewing}
     <ReviewEditorPreview body={manage.descriptionDraft ?? ''} height={previewing?.height ?? 0} parse={preview.parse} testid="review-description-preview-body" />
   {:else}
     <textarea
       bind:this={textarea}
+      {@attach focusOnOpen}
       class="block min-h-24 w-full resize-y rounded-[var(--radius-field)] border border-border bg-surface-0 px-2.5 py-2 font-mono text-xs leading-relaxed text-fg outline-none placeholder:text-fg-subtle focus:border-accent/60 read-only:opacity-70"
       rows="10"
       {placeholder}

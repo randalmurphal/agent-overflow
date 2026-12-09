@@ -104,6 +104,19 @@ describe('svelte 5 fundamentals scan', () => {
     expect(signatures(sites, 'noBindThisEffect')).toEqual(['bind:this el in $effect']);
   });
 
+  it('noBindThisEffect: skips component instances and reads in nested methods and functions', () => {
+    const sites = scanSource('lib/Sample.svelte', component(`
+      let list: Handle | undefined = $state();
+      let el: HTMLElement | undefined = $state();
+      $effect(() => list?.subscribe(f));
+      $effect(() => register({ act() { el?.focus(); } }));
+      $effect(() => { function later() { el?.focus(); } register(later); });
+    `, '<List bind:this={list} /><svelte:element this="div" bind:this={el}></svelte:element>'));
+    expect(signatures(sites, 'noBindThisEffect')).toEqual([]);
+    expect(signatures(scanSource('lib/Sample.svelte', component('let el = $state();\n$effect(() => el?.focus());', '<svelte:element this="div" bind:this={el}></svelte:element>')), 'noBindThisEffect'))
+      .toEqual(['bind:this el in $effect']);
+  });
+
   it('coarseReactivity: flags bare reads and increment-only counters, not layout reads or the registry', () => {
     const source = `
       let generation = $state(0);
@@ -171,7 +184,7 @@ describe('svelte 5 fundamentals ratchet', () => {
 
   // Fully drained rules stay at zero: a new site cannot enter with its own
   // baseline entry.
-  it.each(['noTickInEffect', 'deepStatePayload', 'noEffectStateSync', 'templateAlloc'] as const)('holds %s at zero sites and zero baseline entries', (rule) => {
+  it.each(['noTickInEffect', 'deepStatePayload', 'noEffectStateSync', 'noBindThisEffect', 'templateAlloc'] as const)('holds %s at zero sites and zero baseline entries', (rule) => {
     expect(sites.filter((site) => site.rule === rule).map(describeSite)).toEqual([]);
     expect(baseline.filter((key) => key.split('|')[2] === rule)).toEqual([]);
   });

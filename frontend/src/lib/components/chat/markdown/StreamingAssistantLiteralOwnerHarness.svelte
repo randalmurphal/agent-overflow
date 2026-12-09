@@ -11,7 +11,6 @@
   // `LiteralHost.svelte` mounts it. Driving the controller here
   // rather than mounting Streamdown keeps this a contract test for the owner.
   let root: HTMLElement;
-  let hostElement: HTMLSpanElement;
   let handle: StreamdownLiteralHostHandle | undefined;
   let published = $state<{ token: object; text: string }>({ token: {}, text: 'seed' });
   const owner = createStreamingAssistantLiteralOwner({
@@ -19,12 +18,12 @@
     canAppendSource: () => true,
   });
 
-  $effect(() => {
-    (handle ??= attachStreamdownLiteralHost(hostElement)).publish(
+  function publishLiteral(node: HTMLSpanElement): void {
+    (handle ??= attachStreamdownLiteralHost(node)).publish(
       published.token,
       published.text,
     );
-  });
+  }
 
   function checkpointFor(source: string): StreamingAssistantParserCheckpoint {
     let tailEnd = source.length;
@@ -60,7 +59,7 @@
 <div bind:this={root}>
   <div class="md-volatile">
     <span
-      bind:this={hostElement}
+      {@attach publishLiteral}
       data-streamdown-direct-append-safe
       style="display: contents"
     ></span>

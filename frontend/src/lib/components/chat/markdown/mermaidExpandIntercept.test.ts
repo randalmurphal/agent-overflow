@@ -16,6 +16,9 @@ import StreamdownHostSourceSwapHarness from '../StreamdownHostSourceSwapHarness.
 
 describe('mounted mermaid host', () => {
   it('renders exactly one diagram control and routes it to the expand event', async () => {
+    // Load Mermaid before mounting: a cold import can outlast waitFor's
+    // timeout, and the component shows its placeholder until it resolves.
+    await import('mermaid');
     const spy = vi.fn();
     document.addEventListener('diagram-expand', spy);
 

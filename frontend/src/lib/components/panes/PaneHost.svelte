@@ -41,6 +41,7 @@
   import { createPaneThreadDrag, PANE_DROP_SEAM_PX } from './usePaneThreadDrag.svelte';
   import { createPanePromotion } from './panePromotion.svelte';
   import { clampStripScrollLeft, createPaneStripReveal } from './paneStripReveal';
+  import { createLifetime } from '../../utils/lifetime';
 
   const PANE_SELECTOR = '[data-pane-id]';
   const SLOT_SELECTOR = '[data-pane-slot]';
@@ -226,18 +227,17 @@
     });
   }
 
-  $effect(() => {
-    const el = hostEl;
-    if (!el) return;
+  function trackStripGeometry(node: HTMLDivElement): () => void {
+    const life = createLifetime();
     const publishScrollPosition = (): void => {
-      promotion.holdStrip(el);
+      promotion.holdStrip(node);
       // A scroll no reveal made does not move a compact strip: a reveal
       // that ended recorded its pane in its own task (`heading`).
       restCompactStrip();
       measureCompactShownPane();
     };
     // A horizontal wheel/trackpad gesture over the strip is user scroll
-    // intent — it wins over an in-flight reveal glide. Vertical wheel
+    // intent: it wins over an in-flight reveal glide. Vertical wheel
     // (timeline scrolling inside a pane) bubbles here too and must NOT
     // cancel, or reveals would abort whenever content is scrolled mid-glide.
     // The compact strip does not scroll by wheel, so its glide lands.
@@ -245,30 +245,23 @@
       if (untrack(() => compact)) return;
       if (event.deltaX !== 0 || event.shiftKey) reveal.cancelGlide();
     };
-    const obs = new ResizeObserver((entries) => {
+    life.observe(new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) setPaneHostWidth(entry.contentRect.width);
       reconcilePaneHostGeometry();
-      if (promotion.shownId !== null) promotion.holdStrip(el, flowScrollMax(el));
+      if (promotion.shownId !== null) promotion.holdStrip(node, flowScrollMax(node));
       realignCompactStrip();
-    });
-    obs.observe(el);
-    setPaneHostWidth(el.getBoundingClientRect().width);
+    }), node);
+    setPaneHostWidth(node.getBoundingClientRect().width);
     reconcilePaneHostGeometry();
-    el.addEventListener('scroll', publishScrollPosition, { passive: true });
-    el.addEventListener('wheel', cancelGlideOnUserScroll, { passive: true });
-    return () => {
-      el.removeEventListener('scroll', publishScrollPosition);
-      el.removeEventListener('wheel', cancelGlideOnUserScroll);
-      obs.disconnect();
-    };
-  });
+    life.listen(node, 'scroll', publishScrollPosition, { passive: true });
+    life.listen(node, 'wheel', cancelGlideOnUserScroll, { passive: true });
+    return life.dispose;
+  }
 
-  $effect(() => {
-    const el = hostEl;
-    if (!el) return;
+  function followPaneReveals(): () => void {
     return onPaneReveal((paneId) => reveal.request(paneId));
-  });
+  }
 
   $effect(() => {
     return () => {
@@ -378,10 +371,9 @@
   // A horizontal wheel over a promoted pane would scroll the strip under
   // it; take it unless something inside the pane scrolls that way. Bound
   // only while a pane is shown so ordinary strip scrolling stays passive.
-  $effect(() => {
-    const el = hostEl;
+  function blockStripWheelWhileShown(node: HTMLDivElement): (() => void) | undefined {
     const shown = shownPromotedId;
-    if (!el || shown === null) return;
+    if (shown === null) return;
     const blockStripWheel = (event: WheelEvent): void => {
       // Shift turns a vertical wheel into a horizontal scroll.
       const dx = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
@@ -390,9 +382,10 @@
       if (scrollsHorizontallyWithin(event.target, paneElementById(shown), dx)) return;
       event.preventDefault();
     };
-    el.addEventListener('wheel', blockStripWheel, { passive: false });
-    return () => el.removeEventListener('wheel', blockStripWheel);
-  });
+    const life = createLifetime();
+    life.listen(node, 'wheel', blockStripWheel, { passive: false });
+    return life.dispose;
+  }
 
   function scrollsHorizontallyWithin(target: EventTarget | null, root: HTMLElement | null, dx: number): boolean {
     if (!root || !(target instanceof Element) || !root.contains(target)) return false;
@@ -574,6 +567,9 @@
 >
 <div
   bind:this={hostEl}
+  {@attach trackStripGeometry}
+  {@attach followPaneReveals}
+  {@attach blockStripWheelWhileShown}
   class={[
     'relative flex-1 flex min-w-0 min-h-0 overflow-x-auto overflow-y-hidden compact:overflow-x-hidden',
     shownPromotedId !== null ? 'pane-host-promoted' : '',

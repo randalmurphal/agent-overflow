@@ -30,15 +30,14 @@
 
   let { registerFocusSearch }: Props = $props();
 
-  let searchEl: HTMLInputElement | undefined = $state(undefined);
+  // Read by the clear button.
+  let searchEl: HTMLInputElement | undefined;
   let query = $derived(getThreadFilterQuery());
   let searchShortcut = $derived(chordHintForCommand('sidebar.focus-search'));
 
-  $effect(() => {
-    if (registerFocusSearch && searchEl) {
-      registerFocusSearch(() => searchEl?.focus());
-    }
-  });
+  function registerSearchFocus(node: HTMLInputElement): void {
+    registerFocusSearch?.(() => node.focus());
+  }
 
   function handleInput(e: Event): void {
     setThreadFilterQuery((e.target as HTMLInputElement).value);
@@ -63,6 +62,7 @@
     </span>
     <input
       bind:this={searchEl}
+      {@attach registerSearchFocus}
       type="search"
       value={query}
       oninput={handleInput}

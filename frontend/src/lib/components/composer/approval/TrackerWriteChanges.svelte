@@ -72,11 +72,11 @@
       (tickets.length > 0 || notes.length > 0 || comment !== ''),
   );
 
-  let root: HTMLDivElement | undefined = $state();
-  // An effect runs once the list above is in the page.
-  $effect(() => {
-    drawn = complete && root ? drawnKey(approval) : '';
-  });
+  // An attachment runs once the list is in the page, and again when
+  // `complete` or `approval` changes.
+  function markDrawn(): void {
+    drawn = complete ? drawnKey(approval) : '';
+  }
 
   // The lines whose whole value is open, by ticket and line.
   const open = new SvelteSet<string>();
@@ -85,7 +85,7 @@
   }
 </script>
 
-<div bind:this={root} class="mt-2 max-h-60 overflow-y-auto rounded border border-border bg-surface-1 px-2.5 py-1.5" data-testid="tracker-write-approval">
+<div {@attach markDrawn} class="mt-2 max-h-60 overflow-y-auto rounded border border-border bg-surface-1 px-2.5 py-1.5" data-testid="tracker-write-approval">
   <ul class="space-y-1">
     {#each tickets as ticket (`${ticket.key}\n${ticket.account}`)}
       <li class="min-w-0 text-xs" data-testid="tracker-write-approval-ticket">

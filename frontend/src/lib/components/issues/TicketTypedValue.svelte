@@ -36,13 +36,13 @@
 
   // svelte-ignore state_referenced_locally
   let draft = $state(typed ?? text);
-  let el: HTMLInputElement | undefined = $state();
+  let el: HTMLInputElement | undefined;
   // svelte-ignore state_referenced_locally
   const opened = !resumed;
-  $effect(() => {
+  function focusWhenOpened(node: HTMLInputElement): void {
     invalid = '';
-    if (opened) el?.focus();
-  });
+    if (opened) node.focus();
+  }
 
   const TAKES: Readonly<Record<'number' | 'date', string>> = {
     number: 'Type a number, or clear the field.',
@@ -82,6 +82,7 @@
 
 <input
   bind:this={el}
+  {@attach focusWhenOpened}
   value={draft}
   type={input}
   class="min-w-0 flex-1 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-1.5 py-0.5 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"

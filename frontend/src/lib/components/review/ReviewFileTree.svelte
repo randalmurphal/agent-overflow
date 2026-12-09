@@ -10,6 +10,7 @@
   import Menu from '../primitives/Menu.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
+  import { createLifetime } from '../../utils/lifetime';
   import type { CommentFileCounts } from '../../utils/reviewComments';
   import MenuDivider from '../primitives/MenuDivider.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
@@ -121,18 +122,16 @@
   // The windowed list needs a row's height in px. A row is `h-7`, a rem
   // length, so it is measured off a probe of that height: the px follow
   // the font size setting and the browser's own default.
-  let rowProbe: HTMLDivElement | undefined = $state();
   let rowHeight = $state(ROW_FALLBACK_PX);
-  $effect(() => {
-    if (!rowProbe) return;
-    const observer = new ResizeObserver((entries) => {
+  function measureRowHeight(probe: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver((entries) => {
       const height = entries[entries.length - 1]?.contentRect.height ?? 0;
       // A hidden rail measures 0; keep the last real height.
       if (height > 0) rowHeight = height;
-    });
-    observer.observe(rowProbe);
-    return () => observer.disconnect();
-  });
+    }), probe);
+    return life.dispose;
+  }
 
   function toggleDirectory(path: string): void {
     if (collapsedInEffect.has(path)) collapsedInEffect.delete(path);
@@ -276,7 +275,7 @@
 
   <nav class="relative flex min-h-0 flex-1 flex-col" aria-label="Changed files">
     <div
-      bind:this={rowProbe}
+      {@attach measureRowHeight}
       class="pointer-events-none invisible absolute h-7 w-0"
       aria-hidden="true"
       data-testid="review-tree-row-probe"

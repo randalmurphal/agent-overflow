@@ -41,7 +41,15 @@
 
   const scrollerOf = requireWorkflowsScroller();
 
-  let regionEl = $state<HTMLElement | null>(null);
+  // Not a signal: the pre-effect reads the region's rect at a toggle, and
+  // the region appearing is not one.
+  let regionEl: HTMLElement | null = null;
+  function holdRegion(node: HTMLElement): () => void {
+    regionEl = node;
+    return () => {
+      regionEl = null;
+    };
+  }
   // Plain `$state`, decided per toggle. A `$derived` cannot express it: the
   // answer depends on geometry read at a specific moment, not on any signal.
   let animated = $state(false);
@@ -66,7 +74,7 @@
 </script>
 
 <div
-  bind:this={regionEl}
+  {@attach holdRegion}
   class={animated ? 'grid transition-[grid-template-rows] duration-200 ease-out' : 'grid'}
   style:grid-template-rows={open ? '1fr' : '0fr'}
   data-testid={testId}

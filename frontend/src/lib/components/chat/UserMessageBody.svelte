@@ -49,6 +49,7 @@
     type UserMessageOverflowCoordinator,
     type UserMessageOverflowProbe,
   } from './userMessageOverflowMeasurement';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     /** The message text, attachment markers already stripped. */
@@ -118,28 +119,26 @@
   // is state-neutral because the pre-layout request below has already set the
   // answer; later deliveries cannot feed a virtual-row observer because this
   // branch only exists outside MessageTimeline.
-  $effect(() => {
-    const el = clipEl;
-    if (!el || overflowCoordinator) return;
-    const widths = new ResizeObserver(() => {
+  function observeStandaloneWidth(clip: HTMLParagraphElement): (() => void) | undefined {
+    if (overflowCoordinator) return;
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
       measureUserMessageOverflowNow(overflowProbe);
-    });
-    widths.observe(el);
-    return () => widths.disconnect();
-  });
+    }), clip);
+    return life.dispose;
+  }
 
-  $effect(() => {
-    const el = clipEl;
-    const shouldMeasure = collapsed;
-    // Re-measure same-branch text replacements as well as mount/collapse
-    // transitions. Reading the value is the dependency; the batch measures
-    // the post-flush DOM in the next microtask, before the browser's first
-    // ResizeObserver delivery and paint.
-    void text;
-    if (!el || !shouldMeasure) return;
-    if (overflowCoordinator) overflowCoordinator.request(overflowProbe);
-    else requestUserMessageOverflowMeasurement(overflowProbe);
-  });
+  // Re-measure same-branch text replacements as well as mount/collapse
+  // transitions: the markup passes `text`, so a replacement re-creates the
+  // attachment. The batch measures the post-flush DOM in the next
+  // microtask, before the browser's first ResizeObserver delivery and paint.
+  function requestOverflowMeasurement(_text: string): () => void {
+    return () => {
+      if (!collapsed) return;
+      if (overflowCoordinator) overflowCoordinator.request(overflowProbe);
+      else requestUserMessageOverflowMeasurement(overflowProbe);
+    };
+  }
 
   function toggle(): void {
     const next = !expanded;
@@ -177,6 +176,8 @@
       collapsed && overflows && 'user-message-clamp-fade',
     ]}
     style={collapsed ? `max-height: ${USER_MESSAGE_CLAMP_LINES}lh` : undefined}
+    {@attach observeStandaloneWidth}
+    {@attach requestOverflowMeasurement(text)}
   >{@render content()}</p>
   {#if showToggle}
     <button

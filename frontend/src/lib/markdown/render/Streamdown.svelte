@@ -341,6 +341,12 @@
 		return null;
 	}
 
+	// The root element, for the trim effect below and the static HTML
+	// placement. Not reactive: the attachment sets it before the trim effect
+	// first runs and places the initial static HTML itself, so neither effect
+	// re-runs because the root mounted.
+	let rootEl: HTMLDivElement | undefined;
+
 	// Structural :first-child/:last-child selectors schedule invalidation for
 	// every sibling mutation below the root, including syntax-span churn inside
 	// a code block. Publish the two actual edge blocks as classes instead. The
@@ -385,7 +391,7 @@
 		const state = blocksState;
 		const trimFirst = trimFirstBlockMargin;
 		const trimLast = trimLastBlockMargin;
-		const root = element;
+		const root = rootEl;
 		if (!root) {
 			++trimGeneration;
 			return;
@@ -405,7 +411,7 @@
 		// CompactBlocks and component renderers update in descendant effects.
 		// A microtask stays in this paint while running after that flush.
 		queueMicrotask(() => {
-			if (generation === trimGeneration && element === root) {
+			if (generation === trimGeneration && rootEl === root) {
 				reconcileTrimmedBlocks(root);
 			}
 		});
@@ -484,21 +490,38 @@
 			? renderStaticTokenHtml(lex(content, streamdown.extensions), streamdown, '', alignStart)
 			: null
 	);
-	$effect.pre(() => {
-		const html = staticCompactHtml;
-		const root = element;
+	let removeStaticHtml: (() => void) | undefined;
+	function placeStaticHtml(html: string | null): void {
+		removeStaticHtml?.();
+		removeStaticHtml = undefined;
+		const root = rootEl;
 		if (!root || html === null) return;
 		const fragment = acquireCachedHtmlFragment(root.ownerDocument, html);
 		const inserted = Array.from(fragment.childNodes);
 		root.append(fragment);
-		return () => {
+		removeStaticHtml = () => {
 			for (let i = 0; i < inserted.length; i++) inserted[i].remove();
 		};
+	}
+	// A changed html replaces the placed nodes before the DOM update.
+	$effect.pre(() => {
+		placeStaticHtml(staticCompactHtml);
 	});
+	// The pre effect's first run precedes the root, so the root places the
+	// initial html itself. Untracked: later changes belong to the pre effect.
+	function holdRoot(node: HTMLDivElement): () => void {
+		rootEl = node;
+		untrack(() => placeStaticHtml(staticCompactHtml));
+		return () => {
+			placeStaticHtml(null);
+			rootEl = undefined;
+		};
+	}
 </script>
 
 <div
 	bind:this={element}
+	{@attach holdRoot}
 	class={className}
 	data-streamdown-last-block={lastRenderedBlockType}
 	data-reading-anchor-unstable={parseIncompleteMarkdown ? '' : undefined}

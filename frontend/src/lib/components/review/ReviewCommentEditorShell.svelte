@@ -141,12 +141,11 @@
   const shownPlaceholder = $derived(`${placeholder}${placeholder ? ' ' : ''}(${chord}+Enter to ${primary.label.toLowerCase()})`);
 
   let cancelFocus: (() => void) | null = null;
-  $effect(() => {
-    const element = textarea;
-    if (!element || !(takeFocus?.() ?? false)) return;
+  function focusWhenAsked(element: HTMLTextAreaElement): void {
+    if (!(takeFocus?.() ?? false)) return;
     cancelFocus?.();
     cancelFocus = focusWhenShown(() => element);
-  });
+  }
   $effect(() => () => cancelFocus?.());
 
   function fire(action: EditorAction | null): void {
@@ -182,6 +181,7 @@
   {:else}
   <textarea
     bind:this={textarea}
+    {@attach focusWhenAsked}
     data-editor-control="text"
     value={body}
     {rows}

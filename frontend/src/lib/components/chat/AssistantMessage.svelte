@@ -32,6 +32,7 @@
   import { hasScope } from '../../transport/scopes';
   import { threadMachine, verifiedThreadMachine } from '../../stores/attachedBackends.svelte';
   import { isHarnessSession } from '../../transport/harnessMode';
+  import { createLifetime } from '../../utils/lifetime';
 
   type AssistantMarkdownDiagnostics = {
     readonly itemId: string;
@@ -270,9 +271,9 @@
   // one painted DOM frame with the exact canonical/parser sources without a
   // full-source data attribute or a second retained answer. Ordinary sessions
   // install no property and allocate no object.
-  $effect(() => {
-    if (!isHarnessSession() || !bodyRoot) return;
-    const root = bodyRoot as DiagnosticAssistantBody;
+  function exposeMarkdownDiagnostics(body: HTMLElement): (() => void) | undefined {
+    if (!isHarnessSession()) return;
+    const root = body as DiagnosticAssistantBody;
     const diagnostics: AssistantMarkdownDiagnostics = {
       get itemId() { return item.id; },
       get canonicalSource() { return item.summary; },
@@ -289,7 +290,7 @@
         delete root.__aoMarkdownDiagnostics;
       }
     };
-  });
+  }
 
   // The timeline replaces the item object on every authoritative reveal.
   // Cut that churn off at the primitive id so registration changes only when
@@ -361,19 +362,25 @@
   // gap below live text.
   const STREAMING_FLOOR_MAX_HOLD_PX = 48;
   const STREAMING_FLOOR_HOLD_MS = 350;
-  $effect(() => {
-    const el = bodyRoot;
-    const active = streaming;
-    void revealItemId;
-    if (!el || !active || typeof ResizeObserver !== 'function') {
-      if (el && el.style.minHeight) el.style.minHeight = '';
-      return;
-    }
+  // The markup passes the row's item id, so a different item re-creates the
+  // attachment and starts a fresh floor.
+  function holdStreamingFloor(_itemId: string): (el: HTMLElement) => (() => void) | undefined {
+    return (el) => {
+      if (!streaming || typeof ResizeObserver !== 'function') {
+        if (el.style.minHeight) el.style.minHeight = '';
+        return;
+      }
+      return holdFloor(el);
+    };
+  }
+
+  function holdFloor(el: HTMLElement): () => void {
     const contentEl = el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
+    const life = createLifetime();
     let highWaterPx = 0;
     let floorWidthPx = 0;
     let resetRafId = 0;
-    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    let releaseHoldTimer: (() => void) | null = null;
     const cancelDeferredReset = (): void => {
       if (resetRafId !== 0) {
         cancelAnimationFrame(resetRafId);
@@ -381,9 +388,9 @@
       }
     };
     const cancelHoldTimer = (): void => {
-      if (holdTimer !== null) {
-        clearTimeout(holdTimer);
-        holdTimer = null;
+      if (releaseHoldTimer !== null) {
+        releaseHoldTimer();
+        releaseHoldTimer = null;
       }
     };
     const resetFloor = (): void => {
@@ -418,7 +425,11 @@
         applyNaturalFloor();
       });
     };
-    const ro = new ResizeObserver((entries) => {
+    life.add(() => {
+      cancelDeferredReset();
+      if (el.style.minHeight) el.style.minHeight = '';
+    });
+    life.observe(new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
       if (!entry) return;
       const box = entry.borderBoxSize?.[0];
@@ -462,25 +473,17 @@
       }
       // Small transient dip (<= 2 lines): hold briefly in case the next chunk
       // re-wraps back, then release to natural height if it persists.
-      if (holdTimer === null) {
-        holdTimer = setTimeout(() => {
-          holdTimer = null;
+      if (releaseHoldTimer === null) {
+        releaseHoldTimer = life.timeout(() => {
+          releaseHoldTimer = null;
           applyNaturalFloor();
         }, STREAMING_FLOOR_HOLD_MS);
       }
-    });
-    ro.observe(contentEl);
-    el.addEventListener('toggle', resetFloor, true);
-    el.addEventListener(CODE_WRAP_TOGGLE_EVENT, resetFloor, true);
-    return () => {
-      cancelDeferredReset();
-      cancelHoldTimer();
-      ro.disconnect();
-      el.removeEventListener('toggle', resetFloor, true);
-      el.removeEventListener(CODE_WRAP_TOGGLE_EVENT, resetFloor, true);
-      if (el.style.minHeight) el.style.minHeight = '';
-    };
-  });
+    }), contentEl);
+    life.listen(el, 'toggle', resetFloor, true);
+    life.listen(el, CODE_WRAP_TOGGLE_EVENT, resetFloor, true);
+    return life.dispose;
+  }
 
   onDestroy(() => {
     const release = unregisterRevealSink;
@@ -499,6 +502,8 @@
     data-testid="assistant-message-body"
     data-render-mode="client-markdown"
     data-find-text
+    {@attach exposeMarkdownDiagnostics}
+    {@attach holdStreamingFloor(revealItemId)}
   >
     <ChatMarkdown
       source={markdownSource}

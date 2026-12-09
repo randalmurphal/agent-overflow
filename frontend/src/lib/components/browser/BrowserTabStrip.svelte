@@ -16,6 +16,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { chordHintSuffix } from '../../stores/keybindings.svelte';
   import BrowserTabMenu from './BrowserTabMenu.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   // The browser's tab strip, drawn the way a desktop browser draws one:
   // tabs share the strip evenly between TAB_MAX_WIDTH and TAB_MIN_WIDTH, and
@@ -114,29 +115,26 @@
 
   // The strip's width changing (a pane resize, a promote) can push the
   // active tab out of view.
-  $effect(() => {
-    const el = scroller;
-    if (!el) return;
-    const observer = new ResizeObserver(() => {
+  function revealActiveOnResize(el: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
       if (activePageId) revealTab(activePageId);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  });
+    }), el);
+    return life.dispose;
+  }
 
   // A vertical wheel over an overflowing strip scrolls it sideways, as a
   // browser's does. Not passive: the page under the pane must not scroll.
-  $effect(() => {
-    const el = scroller;
-    if (!el) return;
+  function wheelScrollsSideways(el: HTMLDivElement): () => void {
     const onWheel = (event: WheelEvent): void => {
       if (el.scrollWidth <= el.clientWidth || event.deltaX !== 0 || event.deltaY === 0) return;
       event.preventDefault();
       el.scrollLeft += event.deltaY;
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  });
+    const life = createLifetime();
+    life.listen(el, 'wheel', onWheel, { passive: false });
+    return life.dispose;
+  }
 
   // ─── Tab drag-reorder ──────────────────────────────────────────────────
   // Same HTML5 DnD protocol the pane host uses for pane reordering. The
@@ -230,6 +228,8 @@
   {/if}
   <div
     bind:this={scroller}
+    {@attach revealActiveOnResize}
+    {@attach wheelScrollsSideways}
     class="flex h-full min-w-0 flex-[0_1_auto] items-end overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     role="tablist"
     aria-label="Browser tabs"

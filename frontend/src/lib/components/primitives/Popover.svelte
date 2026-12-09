@@ -161,7 +161,6 @@
     children,
   }: Props = $props();
 
-  let floatingEl: HTMLDivElement | undefined = $state(undefined);
   let top = $state(0);
   let left = $state(0);
   let width: number | undefined = $state(undefined);
@@ -220,17 +219,22 @@
   //
   // Cleanup explicitly `.remove()`s the node so it goes away with the
   // component even if the caller's tree gets torn down externally
-  // (testing-library cleanup, manual unmount) — Svelte otherwise only
+  // (testing-library cleanup, manual unmount), since Svelte otherwise only
   // knows to remove the node from its ORIGINAL parent, which no longer
   // holds it after we portaled.
-  $effect(() => {
-    if (!floatingEl) return;
-    const node = floatingEl;
+  //
+  // The element exists only while open, so its removal is the close: the
+  // cleanup also clears the measured placement, so the next open starts
+  // hidden and measures without a stale max-height.
+  function portalToBody(node: HTMLDivElement): () => void {
     document.body.appendChild(node);
     return () => {
       node.remove();
+      resolvedPlacement = null;
+      maxHeight = undefined;
+      setClipRect(null);
     };
-  });
+  }
 
   // Keep the anchor reference attached to the floating element so
   // ancestor popovers (and a hosting Modal) can walk their way back
@@ -243,11 +247,10 @@
   // children after portaling, so the parent sees the click as
   // "outside"), then the click event would never fire on the now-
   // detached row — visible symptom: "menu opens but selections do
-  // nothing".
-  $effect(() => {
-    if (!floatingEl) return;
-    (floatingEl as PopoverFloatingEl).__popoverAnchor = anchor;
-  });
+  // nothing". Reads `anchor`, so a new anchor restamps.
+  function stampAnchor(node: HTMLDivElement): void {
+    (node as PopoverFloatingEl).__popoverAnchor = anchor;
+  }
 
   // "Is that popover my descendant?" — I spawned it directly, or I
   // spawned an intermediate popover that spawned it, etc. Used by both
@@ -255,15 +258,10 @@
   // and Escape (let the deepest popover handle the press). The walk
   // itself is shared with Modal, which asks the same question about the
   // pickers mounted inside its panel.
-  function isDescendantPopoverClick(target: Element): boolean {
+  function isDescendantPopoverClick(target: Element, floating: HTMLElement): boolean {
     const other = target.closest('[data-popover]') as PopoverFloatingEl | null;
-    if (!other || !floatingEl || other === floatingEl) return false;
-    return popoverAnchorChainReaches(other, floatingEl);
-  }
-
-  function hasOpenDescendantPopover(): boolean {
-    if (!floatingEl) return false;
-    return hasOpenPopoverOwnedBy(floatingEl);
+    if (!other || other === floating) return false;
+    return popoverAnchorChainReaches(other, floating);
   }
 
   // Where the floating element sits RELATIVE to the anchor, captured each
@@ -276,15 +274,15 @@
   // anchor resize, floating-content growth — never on mere anchor
   // movement. Returns the anchor rect it measured so callers can seed
   // movement tracking from the same read.
-  function fitPosition(): DOMRect | undefined {
-    if (!anchor || !floatingEl) return undefined;
+  function fitPosition(floating: HTMLElement): DOMRect | undefined {
+    if (!anchor) return undefined;
     // The visual viewport: with the soft keyboard up a caret menu near the
     // bottom would otherwise be clamped under it (utils/viewportSize.ts).
     const { width: vw, height: vh } = viewportSize();
     const rect = anchor.getBoundingClientRect();
     const floatRect = {
-      width: floatingEl.offsetWidth,
-      height: Math.max(floatingEl.offsetHeight, floatingEl.scrollHeight),
+      width: floating.offsetWidth,
+      height: Math.max(floating.offsetHeight, floating.scrollHeight),
     };
     if (matchAnchorWidth) {
       width = rect.width;
@@ -334,21 +332,16 @@
   }
 
   // Whether focus was last seen inside my floating element. Lives out here
-  // rather than inside the effect that maintains it, because the restore
-  // below has to read it AFTER that effect has torn down.
+  // rather than inside the attachment that maintains it, because the restore
+  // below has to read it AFTER that attachment has torn down.
   let focusInside = false;
 
-  // Attach positioning + lifecycle listeners when open. Everything
-  // unwinds cleanly when `open` flips to false (the {#if} below
-  // unmounts the floating div and this effect's cleanup runs).
-  $effect(() => {
-    if (!open) {
-      resolvedPlacement = null;
-      maxHeight = undefined;
-      setClipRect(null);
-      return;
-    }
-    if (!anchor || !floatingEl) {
+  // Attach positioning + lifecycle listeners while the floating element is
+  // mounted. Everything unwinds cleanly when `open` flips to false (the
+  // {#if} below unmounts the floating div and this cleanup runs). Re-runs
+  // on the props the fit reads: anchor, placement, offset, matchAnchorWidth.
+  function positionFloating(floating: HTMLDivElement): (() => void) | undefined {
+    if (!anchor) {
       // A re-run that lost its anchor mid-open must not leave the last
       // clip frozen on a floating element that no longer tracks anything.
       setClipRect(null);
@@ -358,9 +351,9 @@
     const updateClipRect = (): void => {
       // Re-resolved per call rather than once per open, deliberately: a
       // nested popover's chain link (`__popoverAnchor` on the hosting
-      // floating element) is stamped by the HOST's own effect, and a
-      // popover opening in the same tick as its host runs this effect
-      // BEFORE that stamp lands — a one-time resolution here saw an
+      // floating element) is stamped by the HOST's own attachment, and a
+      // popover opening in the same tick as its host runs this BEFORE
+      // that stamp lands: a one-time resolution here saw an
       // unstamped chain and froze "no boundary" for the popover's whole
       // lifetime. The walk is a couple of closest() calls on a shallow
       // chain, noise next to the per-frame rect reads around it.
@@ -395,7 +388,7 @@
     const handleOutside = (e: MouseEvent | PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
-      if (floatingEl?.contains(target)) return;
+      if (floating.contains(target)) return;
       if (!dismissOnAnchorClick && anchor?.contains(target)) return;
       // The click landed outside both my floating element and my
       // anchor — but it might be inside a DESCENDANT popover whose
@@ -406,7 +399,7 @@
       // reconstruct it: each popover we visit has an `__popoverAnchor`
       // pointer; if the anchor lives inside me, the clicked popover
       // is my descendant (maybe transitively).
-      if (target instanceof Element && isDescendantPopoverClick(target)) return;
+      if (target instanceof Element && isDescendantPopoverClick(target, floating)) return;
       onClose('outside-click');
     };
     const handleKeydown = (e: KeyboardEvent) => {
@@ -428,7 +421,7 @@
       // does any open popover have me as an ancestor? If yes, it's
       // deeper than me — let it handle this press; I'll handle the
       // next one after it closes.
-      if (hasOpenDescendantPopover()) return;
+      if (hasOpenPopoverOwnedBy(floating)) return;
       e.stopPropagation();
       // Claimed, not merely handled. `stopPropagation` keeps the press off
       // the surfaces behind this one, but it says nothing to the code that
@@ -451,7 +444,6 @@
     // observable the floating element is gone and focus has fallen back to
     // <body>, so whether it was ever mine is only answerable from what we
     // watched while open. Menu taking focus on mount is the first such event.
-    const floating = floatingEl;
     focusInside = floating.contains(document.activeElement);
     const handleFocusIn = (e: FocusEvent) => {
       focusInside = e.target instanceof Node && floating.contains(e.target);
@@ -472,7 +464,7 @@
     let anchorWasVisible = false;
     const refit = () => {
       updateClipRect();
-      const r = fitPosition();
+      const r = fitPosition(floating);
       if (r) {
         lastAnchorPos = `${r.top}:${r.left}`;
         lastAnchorSize = `${r.width}:${r.height}`;
@@ -482,7 +474,7 @@
     let rafId = 0;
     const trackAnchor = () => {
       if (life.disposed) return;
-      if (anchor && floatingEl) {
+      if (anchor) {
         if (!anchor.isConnected) {
           onClose('anchor-gone');
           return;
@@ -546,10 +538,10 @@
     life.observe(new ResizeObserver(() => refit()), anchor);
     // Observe the floating element too: its content may grow (e.g. async
     // menu items load) and shift the correct flip decision.
-    life.observe(new ResizeObserver(() => refit()), floatingEl);
+    life.observe(new ResizeObserver(() => refit()), floating);
 
     return life.dispose;
-  });
+  }
 
   // Put focus back where the caller asked when a close would otherwise
   // strand it. A separate effect rather than the teardown above: Svelte
@@ -574,9 +566,8 @@
   // after the first position, so the field is focused once the element is
   // positioned and holds one. Focus already inside (a Menu's first row)
   // stays where it is, and the first focus that lands ends the watch.
-  $effect(() => {
-    if (!open || !takesKeyboard || !floatingEl || resolvedPlacement === null) return;
-    const floating = floatingEl;
+  function autofocusField(floating: HTMLDivElement): (() => void) | undefined {
+    if (!takesKeyboard || resolvedPlacement === null) return;
     const take = (): boolean => {
       if (floating.contains(document.activeElement)) return true;
       const field = floating.querySelector<HTMLElement>('[data-autofocus]');
@@ -587,7 +578,7 @@
     // The placement may land in this flush before the style that shows the
     // element does, so a field that cannot take focus yet is tried again
     // when that style or the content changes. Untracked: a focus handler's
-    // reads are not this effect's.
+    // reads are not this attachment's.
     if (untrack(take)) return;
     const life = createLifetime();
     const retake = (): void => {
@@ -599,16 +590,7 @@
     }), floating, { attributes: true, attributeFilter: ['style'] });
     life.observe(new MutationObserver(retake), floating, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-autofocus', 'disabled'] });
     return life.dispose;
-  });
-
-  // If the `anchor` prop changes while open (e.g. parent re-creates the
-  // trigger), re-run the initial measurement. The outer $effect's
-  // ResizeObserver is bound to the old anchor, so it would miss this.
-  $effect(() => {
-    if (open && anchor && floatingEl) {
-      fitPosition();
-    }
-  });
+  }
 
   // Derived style string so the template stays declarative. Until we've
   // measured we paint the div with `visibility: hidden` so there's no
@@ -646,10 +628,11 @@
 {#if open}
   <!-- z-[80]: the transient-surface layer ContextMenu already sits on, above
        Modal's z-[60] backdrop. A popover is opened by the topmost surface the
-       user is interacting with, so it must paint above every persistent layer
-       — at z-50 a picker inside a modal rendered BEHIND the backdrop blur. -->
+       user is interacting with, so it must paint above every persistent layer.
+       At z-50 a picker inside a modal rendered BEHIND the backdrop blur.
+       Attachments run in attribute order: the portal lands before the fit
+       measures, and the fit sets the placement the autofocus watch reads. -->
   <div
-    bind:this={floatingEl}
     role={appliedRole}
     aria-label={ariaLabel}
     style={floatingStyle}
@@ -658,6 +641,10 @@
     class="z-[80] {panel ? 'rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 shadow-menu' : ''}"
     data-popover-panel={panel ? '' : undefined}
     use:airspaceSurface={{ overlay: takesKeyboard }}
+    {@attach portalToBody}
+    {@attach stampAnchor}
+    {@attach positionFloating}
+    {@attach autofocusField}
   >
     {@render children()}
   </div>

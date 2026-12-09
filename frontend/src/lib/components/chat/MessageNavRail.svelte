@@ -69,6 +69,7 @@
     type NavTickPreview,
   } from './messageNavRail';
   import { createNavRailViewportSync } from './messageNavRailSync';
+  import { createLifetime } from '../../utils/lifetime';
 
   let {
     pane,
@@ -178,18 +179,16 @@
   let containerEl: HTMLDivElement | undefined = $state(undefined);
   let markerEl: HTMLDivElement | undefined = $state(undefined);
   let stripEl: HTMLDivElement | undefined = $state(undefined);
-  let hitStripEl: HTMLButtonElement | undefined = $state(undefined);
   let firstArrowEl: HTMLButtonElement | undefined = $state(undefined);
   let latestArrowEl: HTMLButtonElement | undefined = $state(undefined);
 
   // Passive wheel listener so hovering over the left rail never blocks
   // compositor scrolling on the chat timeline.
-  $effect(() => {
-    const el = hitStripEl;
-    if (!el) return;
-    el.addEventListener('wheel', resetHover, { passive: true });
-    return () => el.removeEventListener('wheel', resetHover);
-  });
+  function resetHoverOnWheel(strip: HTMLButtonElement): () => void {
+    const life = createLifetime();
+    life.listen(strip, 'wheel', resetHover, { passive: true });
+    return life.dispose;
+  }
   let availableHeightPx = $state(0);
   // Raw container height for the visible-band center. Plain (not
   // $state) on purpose: only the sync module reads it, per frame,
@@ -209,22 +208,21 @@
 
   // Available height for the rail comes from the container's own RO —
   // async-only, no synchronous layout seed (the C20 width-oscillation
-  // lesson: never mix a sync gBCR read into an RO-fed value).
-  $effect(() => {
-    const el = containerEl;
-    if (!el) {
+  // lesson: never mix a sync gBCR read into an RO-fed value). Both heights
+  // return to 0 when the container unmounts.
+  function observeAvailableHeight(container: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.add(() => {
       availableHeightPx = 0;
       containerHeightPx = 0;
-      return;
-    }
-    const ro = new ResizeObserver((entries) => {
+    });
+    life.observe(new ResizeObserver((entries) => {
       const h = entries[entries.length - 1]?.contentRect.height ?? 0;
       containerHeightPx = h;
       availableHeightPx = Math.max(0, h - RAIL_VERTICAL_RESERVE_PX);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
+    }), container);
+    return life.dispose;
+  }
 
   // ============================================================
   // Hover: fisheye + preview card
@@ -501,6 +499,7 @@
     style:width={`${NAV_RAIL_HIT_WIDTH_PX}px`}
     style:bottom={`calc(var(--composer-height, 0px) + 1rem)`}
     data-testid="message-nav-rail"
+    {@attach observeAvailableHeight}
   >
     <!-- Hit strip: one pointer-only surface for hover + click, spanning
          the rail plus a small vertical grace pad. Cold acquisition is
@@ -511,7 +510,6 @@
          the activity-run rail precedent): the arrows are the accessible
          controls, and a focus ring on an invisible strip helps nobody. -->
     <button
-      bind:this={hitStripEl}
       type="button"
       class="pointer-events-auto absolute cursor-pointer bg-transparent"
       style:left={`${NAV_RAIL_TICK_LEFT_PX}px`}
@@ -525,6 +523,7 @@
       onmouseleave={handleHoverLeave}
       onclick={handleStripClick}
       onmousedown={(e) => e.preventDefault()}
+      {@attach resetHoverOnWheel}
     ></button>
 
     {#if overflowing}

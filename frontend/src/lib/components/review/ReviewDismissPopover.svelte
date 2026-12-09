@@ -22,7 +22,6 @@
 
   let { manage, anchor, reviewer }: Props = $props();
 
-  let input: HTMLInputElement | undefined = $state(undefined);
   const saving = $derived(manage.pending?.kind === 'dismiss');
   const blocked = $derived(saving ? null : manage.blockedReason);
   const text = $derived(manage.dismissDraft?.text ?? '');
@@ -30,12 +29,10 @@
 
   // The popover shows once it is placed, a frame after it mounts; a
   // hidden field cannot take focus.
-  $effect(() => {
-    const field = input;
-    if (!field) return;
+  function focusWhenPlaced(field: HTMLInputElement): () => void {
     const frame = requestAnimationFrame(() => field.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  });
+  }
 
   function close(reason?: PopoverCloseReason): void {
     if (saving) return;
@@ -56,7 +53,7 @@
     <label class="flex flex-col gap-1 text-[0.6875rem] text-fg-muted">
       <span>Why dismiss {reviewer}'s review?</span>
       <input
-        bind:this={input}
+        {@attach focusWhenPlaced}
         type="text"
         class="h-7 rounded-[var(--radius-field)] border border-border bg-surface-0 px-2 text-xs text-fg outline-none focus:border-accent/60 compact:h-9"
         placeholder="Reason, shown on the pull request"
