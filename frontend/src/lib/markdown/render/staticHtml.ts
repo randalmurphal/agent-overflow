@@ -198,7 +198,6 @@ export function renderStaticTokenHtml(
 					output.push(
 						`<div data-streamdown-table="${dataId}"` +
 						attribute('class', `${streamdown.theme.table.base} group`) +
-						attribute('style', 'overscroll-behavior-x: none;') +
 						'><table' +
 						attribute('class', streamdown.theme.table.table) +
 						'>',

@@ -19,7 +19,12 @@ const COLUMNS = 12;
 const header = `| ${Array.from({ length: COLUMNS }, (_, i) => `column heading ${i + 1}`).join(' | ')} |`;
 const divider = `| ${Array.from({ length: COLUMNS }, () => '---').join(' | ')} |`;
 const row = `| ${Array.from({ length: COLUMNS }, (_, i) => `cell value ${i + 1}`).join(' | ')} |`;
-const CHUNKS = ['A wide table:\n\n', `${header}\n${divider}\n`, `${row}\n`, `${row}\n\nAfter the table.\n`];
+const CHUNKS = [
+  'A narrow table:\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nA wide table:\n\n',
+  `${header}\n${divider}\n`,
+  `${row}\n`,
+  `${row}\n\nAfter the table.\n`,
+];
 
 function textLines(messageId: string, chunks: string[]): string[] {
   return [
@@ -47,25 +52,37 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
 
   const timeline = page.getByTestId('message-timeline-scroll');
   await expect(timeline.getByText('After the table.')).toBeVisible({ timeout: 30_000 });
-  const table = timeline.locator('[data-streamdown-table]').first();
+  const narrow = timeline.locator('[data-streamdown-table]').nth(0);
+  const table = timeline.locator('[data-streamdown-table]').nth(1);
   await expect(table.getByRole('cell', { name: `cell value ${COLUMNS}` }).first()).toBeAttached();
 
   const fade = () =>
     table.evaluate((el) => ({
       start: el.style.getPropertyValue('--pan-x-fade-start'),
       end: el.style.getPropertyValue('--pan-x-fade-end'),
+      attr: el.hasAttribute('data-pan-x-fade'),
     }));
-  const engine = await table.evaluate((el) => ({
+  const engineFades = await table.evaluate(() =>
     // The app.css @supports condition of the mask (utils/panXFade.ts).
-    fades: CSS.supports('animation-timeline: scroll(self x)'),
-    mask: getComputedStyle(el).maskImage || getComputedStyle(el).getPropertyValue('-webkit-mask-image'),
-  }));
-  const atRest = engine.fades ? { start: '', end: '1' } : { start: '', end: '' };
-  const atEnd = engine.fades ? { start: '1', end: '' } : { start: '', end: '' };
-  test.info().annotations.push({ type: 'pan-x fade', description: engine.fades ? 'engine fades' : 'engine has no fade' });
-  if (engine.fades) expect(engine.mask).toContain('linear-gradient');
-  else expect(engine.mask === '' || engine.mask === 'none').toBe(true);
+    CSS.supports('animation-timeline: scroll(self x)'),
+  );
+  const atRest = engineFades ? { start: '', end: '1', attr: true } : { start: '', end: '', attr: false };
+  const atEnd = engineFades ? { start: '1', end: '', attr: true } : { start: '', end: '', attr: false };
+  test.info().annotations.push({ type: 'pan-x fade', description: engineFades ? 'engine fades' : 'engine has no fade' });
   await expect.poll(fade).toEqual(atRest);
+
+  const maskOf = (loc: typeof table) =>
+    loc.evaluate((el) => ({
+      mask: getComputedStyle(el).maskImage || getComputedStyle(el).getPropertyValue('-webkit-mask-image'),
+      attr: el.hasAttribute('data-pan-x-fade'),
+    }));
+  const wideState = await maskOf(table);
+  if (engineFades) expect(wideState.mask).toContain('linear-gradient');
+  else expect(wideState.mask === '' || wideState.mask === 'none').toBe(true);
+
+  const narrowState = await maskOf(narrow);
+  expect(narrowState.attr).toBe(false);
+  expect(narrowState.mask === '' || narrowState.mask === 'none').toBe(true);
 
   await table.evaluate((el) => {
     el.scrollLeft = el.scrollWidth;

@@ -421,8 +421,8 @@ const TRANSIENT_SPIN_SITES: Record<string, { count: number; reason: string }> = 
 // cost a pane-sized surface. Keyed `path|kind`. Shrink-only.
 const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'app.css|filter': { count: 1, reason: 'the light-theme outline of the working sprite, shown while a turn runs' },
-  'app.css|mask image': { count: 1, reason: 'the pan-x edge fade (inert until a block overflows)' },
-  'app.css|scroll-driven animation': { count: 1, reason: 'the @supports gate that keeps the pan-x fade on the engines it shipped on' },
+  'app.css|mask image': { count: 1, reason: 'the pan-x edge fade (gated on [data-pan-x-fade], applied only while a block overflows)' },
+  'app.css|scroll-driven animation': { count: 2, reason: 'the @supports and @supports not feature queries gating the pan-x fade and overscroll containment on engines with scroll-driven animations' },
   'lib/components/chat/DiagramModal.svelte|backdrop filter': { count: 1, reason: 'the diagram viewer scrim, mounted only while open' },
   'lib/components/chat/ToolKindIcon.svelte|mask image': { count: 2, reason: 'the 13px sprite glyph mask, prefixed and unprefixed' },
   'lib/components/chat/UserMessageBody.svelte|mask image': { count: 2, reason: 'the collapsed long-message fade, prefixed and unprefixed' },
@@ -962,7 +962,7 @@ const COMPONENT_SET_INTERVAL_ALLOWLIST: Record<string, string> = {
 // Shrink-only: weighted LRU caches that deliberately survive idle trim.
 const WEIGHTED_LRU_IDLE_TRIM_ALLOWLIST: Record<string, string> = {
   'lib/components/chat/markdown/renderedHeightCache.ts':
-    'retains rendered-height entries (keyed by math/mermaid source up to 512 KiB / 2 MiB) across idle trim so remounted blocks keep their measured height without layout jumps',
+    'retains rendered-height entries (keyed by source length and 64-bit FNV-1a hash, capped at 200 math and 100 mermaid entries) across idle trim so remounted blocks keep their measured height without layout jumps',
 };
 
 // Shrink-only, and empty: every createDraftSourceCache caller wires idle trim.

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Streamdown from './Streamdown.svelte';
 import { chatMarkdownTheme } from '../../components/chat/markdown/streamdownTheme';
+import { EMBEDDED_HTML_EXTENSIONS } from '../parser/extensions/embeddedHtml';
+import { sanitizeEmbeddedHtmlToken } from './htmlSanitize';
 
 // A static Streamdown with compact HTML appends its serialized blocks to its
 // root itself: once when the root mounts, then in place of the previous
@@ -50,5 +52,49 @@ describe('<Streamdown> static compact HTML', () => {
 
     unmount(app);
     expect(root.textContent?.trim()).toBe('');
+  });
+
+  it('emits no inline overscroll-behavior on table wrappers in staticHtml, Block, or Element', () => {
+    const plainTable = ['| A | B |', '| --- | --- |', '| 1 | 2 |'].join('\n');
+    const detailsTable = [
+      '<div>',
+      '',
+      '| C | D |',
+      '| --- | --- |',
+      '| 3 | 4 |',
+      '',
+      '</div>',
+    ].join('\n');
+
+    const cases = [
+      // Plain static compact HTML -> staticHtml.ts
+      { content: plainTable, compactStaticHtml: true, static: true },
+      // Live Streamdown top-level table -> Block.svelte
+      { content: plainTable, compactStaticHtml: false, static: false },
+      // Embedded HTML region table island -> HtmlRegion.svelte -> Element.svelte
+      {
+        content: detailsTable,
+        compactStaticHtml: false,
+        static: false,
+        extensions: EMBEDDED_HTML_EXTENSIONS,
+        renderHtml: (token: { raw: string; block?: boolean }) => sanitizeEmbeddedHtmlToken(token),
+      },
+    ];
+
+    for (const props of cases) {
+      target = document.body.appendChild(document.createElement('div'));
+      const app = mount(Streamdown, {
+        target,
+        props: { ...props, theme: chatMarkdownTheme },
+      });
+      flushSync();
+      const tables = [...target.querySelectorAll<HTMLElement>('[data-streamdown-table]')];
+      expect(tables).toHaveLength(1);
+      expect(tables[0].getAttribute('style') ?? '').not.toMatch(/overscroll-behavior/i);
+      expect(tables[0].style.overscrollBehaviorX).toBe('');
+      unmount(app);
+      target.remove();
+      target = undefined;
+    }
   });
 });

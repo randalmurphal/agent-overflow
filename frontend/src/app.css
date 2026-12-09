@@ -621,12 +621,16 @@ pre, code, kbd, samp, .ansi-body {
  * The edge fade is the affordance on touch, where the bar is invisible
  * until it moves: a mask whose fade widths follow the box's horizontal
  * scroll position. utils/panXFade.ts writes the two factors (0 to 1 of
- * 1.5rem); a box that does not overflow keeps the registered initial
- * values (no fade). They are not a scroll-driven animation because WebKit
- * never frees a scroll timeline's source element, so every block that
- * carried one leaked with its subtree. The fade stays on the engines that
- * shipped it, those with scroll-driven animations; elsewhere the box keeps
- * the thin bar and no fade.
+ * 1.5rem) and toggles `data-pan-x-fade` only while at least one factor is
+ * non-zero. Gating both `mask-image` and `overscroll-behavior-x: contain` on
+ * `[data-pan-x-fade]` keeps non-overflowing blocks from promoting composited
+ * mask/scrolling backing stores in WebKit and Blink. They are not a
+ * scroll-driven animation because WebKit never frees a scroll timeline's
+ * source element, so every block that carried one leaked with its subtree.
+ * The fade stays on the engines that shipped it, those with scroll-driven
+ * animations; engines without it keep the thin bar, no fade, and
+ * unconditional `overscroll-behavior-x: contain` (since panXFade.ts does not
+ * stamp `data-pan-x-fade` there).
  */
 @property --pan-x-fade-start {
   syntax: "<number>";
@@ -642,13 +646,11 @@ pre, code, kbd, samp, .ansi-body {
 .markdown-body [data-streamdown-table],
 .markdown-body .streamdown-code-host[data-code-unwrapped] pre {
   overflow-x: auto;
-  overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
 @supports (animation-timeline: scroll(self x)) {
-  .pan-x,
-  .markdown-body [data-streamdown-table],
-  .markdown-body .streamdown-code-host[data-code-unwrapped] pre {
+  :is(.pan-x, .markdown-body [data-streamdown-table], .markdown-body .streamdown-code-host[data-code-unwrapped] pre)[data-pan-x-fade] {
+    overscroll-behavior-x: contain;
     mask-image: linear-gradient(
       to right,
       transparent 0,
@@ -656,6 +658,11 @@ pre, code, kbd, samp, .ansi-body {
       black calc(100% - var(--pan-x-fade-end) * 1.5rem),
       transparent 100%
     );
+  }
+}
+@supports not (animation-timeline: scroll(self x)) {
+  :is(.pan-x, .markdown-body [data-streamdown-table], .markdown-body .streamdown-code-host[data-code-unwrapped] pre) {
+    overscroll-behavior-x: contain;
   }
 }
 

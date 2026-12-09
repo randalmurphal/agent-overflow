@@ -5,6 +5,7 @@ import {
   observePanX,
   observePanXIn,
   panXFade,
+  PAN_X_FADE_ATTR,
   PAN_X_FADE_END,
   PAN_X_FADE_START,
   refreshPanX,
@@ -19,10 +20,11 @@ function frames(count = 2): Promise<void> {
   });
 }
 
-function fade(el: HTMLElement): { start: string; end: string } {
+function fade(el: HTMLElement): { start: string; end: string; attr: boolean } {
   return {
     start: el.style.getPropertyValue(PAN_X_FADE_START),
     end: el.style.getPropertyValue(PAN_X_FADE_END),
+    attr: el.hasAttribute(PAN_X_FADE_ATTR),
   };
 }
 
@@ -80,9 +82,9 @@ describe('pan-x fade under page zoom', () => {
   ])('clears the end fade at the end of the range at zoom %s (overflow %spx)', async (zoom, overflow) => {
     const box = zoomedBox(zoom, 150, overflow);
     observePanX(box);
-    await expect.poll(() => fade(box)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(box)).toEqual({ start: '', end: '1', attr: true });
     box.scrollLeft = box.scrollWidth;
-    await expect.poll(() => fade(box)).toEqual({ start: '1', end: '' });
+    await expect.poll(() => fade(box)).toEqual({ start: '1', end: '', attr: true });
   });
 
   it.each([
@@ -93,7 +95,8 @@ describe('pan-x fade under page zoom', () => {
     observePanX(box);
     expect(box.scrollWidth - box.clientWidth, 'the engine reports a 1px range').toBe(1);
     await frames();
-    expect(fade(box)).toEqual({ start: '', end: '' });
+    expect(fade(box)).toEqual({ start: '', end: '', attr: false });
+    expect(getComputedStyle(box).maskImage).toBe('none');
   });
 });
 
@@ -104,11 +107,13 @@ describe('pan-x fade', () => {
     host.appendChild(wrapper);
     observePanXIn([wrapper]);
 
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
+    expect(getComputedStyle(wrapper).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(wrapper).overscrollBehaviorX).toBe('contain');
     wrapper.scrollLeft = (wrapper.scrollWidth - wrapper.clientWidth) / 2;
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '1' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '1', attr: true });
     wrapper.scrollLeft = wrapper.scrollWidth;
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '', attr: true });
   });
 
   it('gives a block that fits no fade, and clears it when the block stops overflowing', async () => {
@@ -118,11 +123,17 @@ describe('pan-x fade', () => {
     host.append(narrow, wide);
     observePanXIn([host]);
 
-    await expect.poll(() => fade(wide)).toEqual({ start: '', end: '1' });
-    expect(fade(narrow)).toEqual({ start: '', end: '' });
+    await expect.poll(() => fade(wide)).toEqual({ start: '', end: '1', attr: true });
+    expect(getComputedStyle(wide).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(wide).overscrollBehaviorX).toBe('contain');
+    expect(fade(narrow)).toEqual({ start: '', end: '', attr: false });
+    expect(getComputedStyle(narrow).maskImage).toBe('none');
+    expect(getComputedStyle(narrow).overscrollBehaviorX).toBe('auto');
 
     host.style.width = `${COLUMN_PX * 3}px`;
-    await expect.poll(() => fade(wide)).toEqual({ start: '', end: '' });
+    await expect.poll(() => fade(wide)).toEqual({ start: '', end: '', attr: false });
+    expect(getComputedStyle(wide).maskImage).toBe('none');
+    expect(getComputedStyle(wide).overscrollBehaviorX).toBe('auto');
   });
 
   it('follows content that grows inside an unchanged box', async () => {
@@ -131,10 +142,12 @@ describe('pan-x fade', () => {
     host.appendChild(wrapper);
     observePanX(wrapper);
     await frames();
-    expect(fade(wrapper)).toEqual({ start: '', end: '' });
+    expect(fade(wrapper)).toEqual({ start: '', end: '', attr: false });
+    expect(getComputedStyle(wrapper).maskImage).toBe('none');
 
     wrapper.querySelector('table')!.style.width = `${COLUMN_PX * 2}px`;
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
+    expect(getComputedStyle(wrapper).maskImage).toContain('linear-gradient');
   });
 
   it('re-reads a block whose overflow changed without resizing any observed box', async () => {
@@ -143,16 +156,18 @@ describe('pan-x fade', () => {
     const pre = host.querySelector('pre')!;
     observePanXIn([host]);
     await frames();
-    expect(fade(pre)).toEqual({ start: '', end: '' });
+    expect(fade(pre)).toEqual({ start: '', end: '', attr: false });
+    expect(getComputedStyle(pre).maskImage).toBe('none');
 
     // A streamed line grows past the edge: one line before and after, so
     // neither the pre nor its inline code reports a resize.
     pre.querySelector('code')!.textContent = 'x'.repeat(400);
     await frames(3);
-    expect(fade(pre)).toEqual({ start: '', end: '' });
+    expect(fade(pre)).toEqual({ start: '', end: '', attr: false });
 
     refreshPanX(pre);
-    await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1', attr: true });
+    expect(getComputedStyle(pre).maskImage).toContain('linear-gradient');
   });
 
   it('leaves wrapped code alone when its streamed lines are refreshed', async () => {
@@ -174,7 +189,7 @@ describe('pan-x fade', () => {
     const wrapper = wideTable(COLUMN_PX * 3);
     host.appendChild(wrapper);
     observePanX(wrapper);
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
 
     wrapper.remove();
     await expect.poll(() => unobserve.mock.calls.some(([target]) => target === wrapper)).toBe(true);
@@ -199,14 +214,20 @@ describe('pan-x fade', () => {
     observePanX(wrapper);
     const max = () => wrapper.scrollWidth - wrapper.clientWidth;
     wrapper.scrollLeft = max() * 0.3;
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '1' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '1', attr: true });
 
     const writes = vi.spyOn(wrapper.style, 'setProperty');
+    const setAttr = vi.spyOn(wrapper, 'setAttribute');
+    const removeAttr = vi.spyOn(wrapper, 'removeAttribute');
+    const toggleAttr = vi.spyOn(wrapper, 'toggleAttribute');
     for (const share of [0.4, 0.5, 0.6]) {
       wrapper.scrollLeft = max() * share;
       await frames(1);
     }
     expect(writes).not.toHaveBeenCalled();
+    expect(setAttr).not.toHaveBeenCalled();
+    expect(removeAttr).not.toHaveBeenCalled();
+    expect(toggleAttr).not.toHaveBeenCalled();
   });
 
   it('clears what an attachment wrote when it is detached', async () => {
@@ -214,13 +235,14 @@ describe('pan-x fade', () => {
     const wrapper = wideTable(COLUMN_PX * 3);
     host.appendChild(wrapper);
     const detach = panXFade(wrapper);
-    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
 
     detach();
-    expect(fade(wrapper)).toEqual({ start: '', end: '' });
+    expect(fade(wrapper)).toEqual({ start: '', end: '', attr: false });
+    expect(getComputedStyle(wrapper).maskImage).toBe('none');
     wrapper.scrollLeft = wrapper.scrollWidth;
     await frames();
-    expect(fade(wrapper)).toEqual({ start: '', end: '' });
+    expect(fade(wrapper)).toEqual({ start: '', end: '', attr: false });
   });
 
   it('does nothing once the last install is released', async () => {
@@ -231,13 +253,13 @@ describe('pan-x fade', () => {
     const first = wideTable(COLUMN_PX * 3);
     host.appendChild(first);
     observePanX(first);
-    await expect.poll(() => fade(first)).toEqual({ start: '', end: '1' });
+    await expect.poll(() => fade(first)).toEqual({ start: '', end: '1', attr: true });
 
     release();
     const second = wideTable(COLUMN_PX * 3);
     host.appendChild(second);
     observePanX(second);
     await frames();
-    expect(fade(second)).toEqual({ start: '', end: '' });
+    expect(fade(second)).toEqual({ start: '', end: '', attr: false });
   });
 });
