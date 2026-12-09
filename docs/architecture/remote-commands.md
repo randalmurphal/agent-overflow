@@ -52,6 +52,19 @@ Workflow phases must declare `remote-commands` in their frozen definition.
 | `remote_read_log` / `remote_search_log` | Bounded byte ranges/tails or literal searches of saved output. |
 | `remote_fetch_artifact` | Copy one workspace file to a private local path, with size and SHA-256 verification; no inline file bytes in model context. |
 
+`computer_id` takes a paired computer's id or its name as `remote_computers`
+shows it, and `remote_run`'s `project_id` takes a destination project's id or
+its name. Both resolve on the originating computer with the rules of
+`threadtools.MatchRef` (exact id, exact name, then a name unique under case
+folding): a computer against the pairings held here, before anything is
+sent, and a project name against the destination's `RemoteCommandProjects`,
+so the start carries an id every destination version accepts and an id costs
+no extra call. A name two candidates share, a name nothing matches and an id
+no pairing or project holds are refused beside the computers or projects there
+are, at most 10 of them. Every paired computer is a candidate, so one named by
+name meets the same opt-in checks as one named by id. Project slugs are not
+accepted here: `RemoteCommandProjects` does not advertise them.
+
 Discovery never changes a checkout or enables a computer. Worktree paths are
 revalidated at execution. Executable discovery checks PATH without running
 binaries; it does not prove their versions or a working GPU. Agents explicitly

@@ -199,7 +199,7 @@ func searchSchema(shape Shape) map[string]any {
 			"type":        "array",
 			"items":       map[string]any{"type": "string"},
 			"minItems":    1,
-			"description": "[\"local\"] or computer ids; omit for all.",
+			"description": "[\"local\"], computer ids or names; omit for all.",
 		}
 		description += " and errors"
 	}

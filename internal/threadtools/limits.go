@@ -11,6 +11,9 @@ const (
 	MinPrefixLen = 6
 	// MaxResolutionCandidates bounds one computer's answer to a prefix.
 	MaxResolutionCandidates = 8
+	// MaxRefListed bounds the computers or projects a refusal of a
+	// computer or project reference lists beside it (RefList).
+	MaxRefListed = 10
 	// ResolutionTimeout bounds the concurrent fan-out. A computer that
 	// misses it makes the result incomplete, never a confident miss.
 	ResolutionTimeout = 10 * time.Second

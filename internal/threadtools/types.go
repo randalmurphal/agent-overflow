@@ -602,7 +602,11 @@ type ProjectOption struct {
 	ID string `json:"project_id"`
 	// Name and Path are that computer's own: a WSL path is not a caller
 	// path, and the result says so by naming the computer it came from.
-	Name       string            `json:"project"`
+	Name string `json:"project"`
+	// Slug is the project's unique short name there, which project_id
+	// accepts in place of the id. A computer that predates it leaves it
+	// out.
+	Slug       string            `json:"slug,omitempty"`
 	Path       string            `json:"path,omitempty"`
 	Workspaces []WorkspaceOption `json:"workspaces,omitempty"`
 	// WorktreesError says why the linked worktrees are missing when git

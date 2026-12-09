@@ -246,11 +246,11 @@ func (a *App) applyThreadOrganizePatchMutable(ctx context.Context, threadID stri
 }
 
 // UpdateGroup renames or deletes one group of this computer.
-func (t threadToolsApp) UpdateGroup(_ context.Context, caller threadtools.Caller, call threadtools.GroupCall) (threadtools.GroupReport, error) {
+func (t threadToolsApp) UpdateGroup(ctx context.Context, caller threadtools.Caller, call threadtools.GroupCall) (threadtools.GroupReport, error) {
 	if err := validateGroupCall(call); err != nil {
 		return threadtools.GroupReport{}, err
 	}
-	group, err := t.resolveToolGroup(caller, call)
+	group, err := t.resolveToolGroup(ctx, caller, call)
 	if err != nil {
 		return threadtools.GroupReport{}, err
 	}
@@ -301,7 +301,7 @@ func validateGroupCall(call threadtools.GroupCall) error {
 // name inside one project. A named group with no project_id resolves in the
 // CALLER's own project, which is the project the model is working in and
 // the only one it can mean without saying so.
-func (t threadToolsApp) resolveToolGroup(caller threadtools.Caller, call threadtools.GroupCall) (store.ThreadGroup, error) {
+func (t threadToolsApp) resolveToolGroup(ctx context.Context, caller threadtools.Caller, call threadtools.GroupCall) (store.ThreadGroup, error) {
 	if id := strings.TrimSpace(call.GroupID); id != "" {
 		group, err := t.app.store.GetThreadGroup(id)
 		if err != nil {
@@ -328,6 +328,13 @@ func (t threadToolsApp) resolveToolGroup(caller threadtools.Caller, call threadt
 	group, found, err := t.app.threadApplication().FindGroup(projectID, name)
 	if err != nil {
 		return store.ThreadGroup{}, threadToolsOrganizeError("", err)
+	}
+	if !found && strings.TrimSpace(call.ProjectID) != "" {
+		// A group the call's own project_id cannot hold may be a
+		// mistyped project id; that refusal lists the projects there are.
+		if err := t.requireToolProject(ctx, projectID); err != nil {
+			return store.ThreadGroup{}, err
+		}
 	}
 	if !found {
 		return store.ThreadGroup{}, errorsx.Public(threadtools.CodeNotFound,

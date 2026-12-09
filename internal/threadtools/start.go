@@ -95,7 +95,7 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	if err := c.checkComputerArg(args.ComputerID); err != nil {
+	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
 	call := SpawnCall{
@@ -215,6 +215,14 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 		// computer runs here however the row names this computer.
 		call.ComputerID = source.Destination()
 	}
+	if call.ProjectID != "" {
+		computer, local, _ := c.computerByID(call.ComputerID)
+		project, err := c.projectArg(ctx, computer, local, call.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		call.ProjectID = project
+	}
 	choice := CallChoice(call, profile, spawner)
 	call.Provider, call.Model, call.Effort = choice.Provider, choice.Model.String(), choice.Effort
 	if err := c.checkSpawnDestination(ctx, &call); err != nil {
@@ -300,7 +308,7 @@ func (c *session) send(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	if err := c.checkComputerArg(args.ComputerID); err != nil {
+	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
 	message := trim(args.Message)
@@ -334,7 +342,7 @@ func (c *session) ask(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	if err := c.checkComputerArg(args.ComputerID); err != nil {
+	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
 	question := trim(args.Question)

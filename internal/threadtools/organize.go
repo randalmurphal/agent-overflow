@@ -265,7 +265,7 @@ func (c *session) group(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	if err := c.checkComputerArg(args.ComputerID); err != nil {
+	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
 	call := GroupCall{
@@ -285,10 +285,15 @@ func (c *session) group(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, invalidf("rename must be at most %d characters.", MaxTitleRunes)
 	}
 
-	computer, local, ok := c.computerByID(trim(args.ComputerID))
-	if !ok {
-		return nil, publicf(CodeInvalidRequest, "There is no computer %q. thread_options lists the ones you can reach.", args.ComputerID)
+	computer, local, err := c.findComputer(args.ComputerID)
+	if err != nil {
+		return nil, err
 	}
+	project, err := c.projectArg(ctx, computer, local, call.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	call.ProjectID = project
 	report, err := c.applyGroup(ctx, computer, local, call)
 	if err != nil {
 		return nil, err

@@ -20,13 +20,13 @@ func spawnApp() *fakeApp {
 // and what to do with it.
 func TestSpawnPassesThePromptAndSettingsThrough(t *testing.T) {
 	app := spawnApp()
-	result := call(t, New(app), localCaller(), "thread_spawn", `{"prompt":"port the parser","title":"Port","project_id":"p1","provider":"codex","model":"gpt-5","effort":"high","mode":"plan","runtime_mode":"read-only","worktree":"port","base":"release/2.4","base_local":true,"group":"Port sweep","wait_seconds":120,"notify":true}`)
+	result := call(t, New(app), localCaller(), "thread_spawn", `{"prompt":"port the parser","title":"Port","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51","provider":"codex","model":"gpt-5","effort":"high","mode":"plan","runtime_mode":"read-only","worktree":"port","base":"release/2.4","base_local":true,"group":"Port sweep","wait_seconds":120,"notify":true}`)
 
 	if len(app.spawns) != 1 {
 		t.Fatalf("spawns = %v", app.spawns)
 	}
 	spawn := app.spawns[0]
-	if spawn.Prompt != "port the parser" || spawn.Title != "Port" || spawn.ProjectID != "p1" {
+	if spawn.Prompt != "port the parser" || spawn.Title != "Port" || spawn.ProjectID != "4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51" {
 		t.Fatalf("spawn = %+v", spawn)
 	}
 	if spawn.Provider != "codex" || spawn.Model != "gpt-5" || spawn.Effort != "high" || spawn.Mode != "plan" || spawn.RuntimeMode != "read-only" {
@@ -51,8 +51,8 @@ func TestSpawnPassesThePromptAndSettingsThrough(t *testing.T) {
 // what a tag name does.
 func TestSpawnPassesATagThrough(t *testing.T) {
 	app := spawnApp()
-	call(t, New(app), localCaller(), "thread_spawn", `{"prompt":"look","project_id":"p1","worktree":"refs/tags/v1.0"}`)
-	call(t, New(app), localCaller(), "thread_spawn", `{"prompt":"fix","project_id":"p1","worktree":"hotfix","base":"refs/tags/v1.0"}`)
+	call(t, New(app), localCaller(), "thread_spawn", `{"prompt":"look","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51","worktree":"refs/tags/v1.0"}`)
+	call(t, New(app), localCaller(), "thread_spawn", `{"prompt":"fix","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51","worktree":"hotfix","base":"refs/tags/v1.0"}`)
 	if len(app.spawns) != 2 {
 		t.Fatalf("spawns = %v", app.spawns)
 	}
@@ -118,7 +118,7 @@ func TestSpawnOnAnotherComputerNeedsAProjectAndTheRefusalListsThem(t *testing.T)
 	}
 
 	p.local.ack = RequestAck{RequestState: RequestState{Token: "tok-9", ComputerID: "studio", Computer: "Studio", State: StateRunning}, Outcome: OutcomeBackgrounded}
-	result := call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"go","computer_id":"studio","project_id":"p1"}`)
+	result := call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"go","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 	if p.local.spawns[0].ComputerID != "studio" {
 		t.Fatalf("the destination was lost: %+v", p.local.spawns[0])
 	}
@@ -602,7 +602,7 @@ func TestGroupNamesOneGroupAndDoesOneThingToIt(t *testing.T) {
 	}
 
 	app.groupRes = GroupReport{GroupID: "g1", Group: "Release", Action: "deleted", Ungrouped: 4}
-	deleted := call(t, server, localCaller(), "thread_group", `{"group":"Release","project_id":"p1","delete":true}`)
+	deleted := call(t, server, localCaller(), "thread_group", `{"group":"Release","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51","delete":true}`)
 	if note := deleted["note"].(string); !strings.Contains(note, "ungrouped, not deleted") {
 		t.Errorf("note = %q", note)
 	}

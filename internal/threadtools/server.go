@@ -1,6 +1,7 @@
 package threadtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"sync"
@@ -193,6 +194,58 @@ func (c *session) computerByID(id string) (computer Computer, local bool, ok boo
 		}
 	}
 	return Computer{}, false, false
+}
+
+// findComputer resolves a computer reference: "local" or this computer's
+// id, a paired computer's id, or else a computer name as thread_options
+// shows it, read by MatchRef. Only this computer's own list is read, so a
+// name resolves the same whatever version the computer it names runs. A
+// miss and an ambiguity are refusals listing the computers there are.
+func (c *session) findComputer(ref string) (Computer, bool, error) {
+	ref = trim(ref)
+	if computer, local, ok := c.computerByID(ref); ok {
+		return computer, local, nil
+	}
+	candidates := c.computerCandidates()
+	match, tied, ok := MatchRef(ref, candidates)
+	if ok {
+		computer, local, _ := c.computerByID(match.ID)
+		return computer, local, nil
+	}
+	if len(tied) > 0 {
+		return Computer{}, false, publicf(CodeAmbiguous, "computer_id %q matches %d computers: %s. Pass one of those ids as computer_id.", ref, len(tied), RefList(tied))
+	}
+	return Computer{}, false, publicf(CodeInvalidRequest, "There is no computer %q. The computers you can reach: %s. Pass one of those ids as computer_id, or a unique computer name.", ref, RefList(candidates))
+}
+
+// computerCandidates is this computer, as "local", and every paired one.
+func (c *session) computerCandidates() []RefCandidate {
+	out := make([]RefCandidate, 0, len(c.computers)+1)
+	out = append(out, RefCandidate{ID: "local", Name: NameOfComputer(Computer{Name: c.caller.ComputerName})})
+	for _, computer := range c.computers {
+		out = append(out, RefCandidate{ID: computer.ID, Name: computer.Name})
+	}
+	return out
+}
+
+// computerArg checks a computer parameter and rewrites it to the id the
+// rest of the call routes by: a paired computer's id, or this computer's
+// own id for any reference to this computer, which every destination check
+// reads as local.
+func (c *session) computerArg(id *string) error {
+	ref := trim(*id)
+	if ref == "" || !c.paired() {
+		*id = ref
+		return c.checkComputerArg(ref)
+	}
+	computer, _, err := c.findComputer(ref)
+	if err != nil {
+		return err
+	}
+	// This computer is computer.ID when it knows its own id, which a
+	// destination check reads as local where it would forward "local".
+	*id = cmp.Or(computer.ID, ref)
+	return nil
 }
 
 // stamp writes the owning computer onto a row, and only in the paired

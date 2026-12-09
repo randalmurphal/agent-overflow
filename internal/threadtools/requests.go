@@ -340,7 +340,7 @@ func (c *session) cancel(ctx context.Context, raw json.RawMessage) (any, error) 
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	if err := c.checkComputerArg(args.ComputerID); err != nil {
+	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
 	token, ref, label := trim(args.Token), trim(args.ThreadID), trim(args.Label)

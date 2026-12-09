@@ -313,6 +313,15 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 		}
 		return err == nil
 	}
+	// target records the job a call addresses and resolves its computer_id
+	// to the id of a paired computer before anything else reads it
+	// (remoteComputerArg).
+	target := func(computer *string, request string) bool {
+		requestID = request
+		*computer, err = a.remoteComputerArg(ctx, *computer)
+		computerID = *computer
+		return err == nil
+	}
 	// A reply carrying the settled receipt is the delivery. Once the reply
 	// has gone out, a delivered one dismisses the watch and an undelivered
 	// one leaves it pending for the watcher. The wait stays registered until
@@ -378,8 +387,7 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 			Script         string   `json:"script"`
 			Interpreter    []string `json:"interpreter"`
 		}
-		if decode(&args) {
-			computerID, requestID = args.ComputerID, args.RequestID
+		if decode(&args) && target(&args.ComputerID, args.RequestID) {
 			if args.WaitSeconds == nil {
 				wait := float64(min(defaultRemoteRunWaitSeconds, maxWait))
 				args.WaitSeconds = &wait
@@ -401,8 +409,7 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 			ComputerID string `json:"computer_id"`
 			RequestID  string `json:"request_id"`
 		}
-		if decode(&args) {
-			computerID, requestID = args.ComputerID, args.RequestID
+		if decode(&args) && target(&args.ComputerID, args.RequestID) {
 			var command RemoteCommand
 			command, err = a.agentRemoteResult(ctx, args.ComputerID, args.RequestID, call.Name == "remote_cancel")
 			if err == nil {
@@ -415,8 +422,7 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 			RequestID  string `json:"request_id"`
 			Path       string `json:"path"`
 		}
-		if decode(&args) {
-			computerID, requestID = args.ComputerID, args.RequestID
+		if decode(&args) && target(&args.ComputerID, args.RequestID) {
 			result, err = a.AgentRemoteFetchArtifact(ctx, args.ComputerID, args.RequestID, args.Path)
 		}
 	case "remote_fetch_log":
@@ -424,8 +430,7 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 			ComputerID string `json:"computer_id"`
 			RequestID  string `json:"request_id"`
 		}
-		if decode(&args) {
-			computerID, requestID = args.ComputerID, args.RequestID
+		if decode(&args) && target(&args.ComputerID, args.RequestID) {
 			result, err = a.AgentRemoteFetchLog(ctx, args.ComputerID, args.RequestID)
 		}
 	case "remote_jobs":
@@ -440,8 +445,7 @@ func (a *App) callRemoteMCP(w http.ResponseWriter, ctx context.Context, req thre
 			MaxBytes   int    `json:"max_bytes"`
 			Query      string `json:"query"`
 		}
-		if decode(&args) {
-			computerID, requestID = args.ComputerID, args.RequestID
+		if decode(&args) && target(&args.ComputerID, args.RequestID) {
 			if args.MaxBytes == 0 {
 				args.MaxBytes = 16384
 			}
@@ -502,7 +506,7 @@ var remoteToolDefinitions = buildRemoteToolDefinitions(maxRemoteWaitSeconds)
 
 func buildRemoteToolDefinitions(maxWait int) []map[string]any {
 	return []map[string]any{
-		remoteToolWithMaxWait("remote_computers", "List enabled computers, OS/arch (Windows vs WSL), executables and projects/worktrees. Never substitute offline destinations.", maxWait, map[string]any{}),
+		remoteToolWithMaxWait("remote_computers", "List enabled computers, OS/arch (Windows vs WSL), executables and projects/worktrees; computer_id and project_id take their ids or unique names. Never substitute offline destinations.", maxWait, map[string]any{}),
 		remoteToolWithMaxWait("remote_run", "Run exact argv or script in a remote workspace (sync checkout first; literal argv unless invoking a shell; foreground only, no &/nohup; 4 jobs/computer). Reuse request_id on retry. Backgrounded jobs message on finish; do not poll.", maxWait, map[string]any{
 			"computer_id":     map[string]any{"type": "string"},
 			"project_id":      map[string]any{"type": "string"},

@@ -247,7 +247,7 @@ func (c *session) searchTargets(ctx context.Context, args searchArgs, query *Sea
 
 // namedComputers turns the computers filter into a target list. An empty
 // filter covers this computer and every paired one; ["local"] covers this
-// one alone.
+// one alone. Each entry is an id or a computer name (findComputer).
 func (c *session) namedComputers(names []string) ([]Computer, error) {
 	if len(names) == 0 {
 		return append([]Computer{c.self()}, c.computers...), nil
@@ -255,9 +255,9 @@ func (c *session) namedComputers(names []string) ([]Computer, error) {
 	targets := make([]Computer, 0, len(names))
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
-		computer, _, ok := c.computerByID(trim(name))
-		if !ok {
-			return nil, publicf(CodeInvalidRequest, "There is no computer %q. Use \"local\" for this computer, or an id from thread_options: %s.", name, computerList(c.computers))
+		computer, _, err := c.findComputer(name)
+		if err != nil {
+			return nil, err
 		}
 		if _, duplicate := seen[computer.ID]; duplicate {
 			continue
@@ -311,6 +311,13 @@ func offsetKey(computer Computer, local bool) string {
 }
 
 func (c *session) searchOne(ctx context.Context, computer Computer, local bool, query SearchQuery, offset int) searchAnswer {
+	// A project named by name or slug is that computer's project of that
+	// name; one it does not have is its errors row, never "no threads".
+	project, err := c.projectArg(ctx, computer, local, query.ProjectID)
+	if err != nil {
+		return searchAnswer{computer: computer, local: local, err: err}
+	}
+	query.ProjectID = project
 	if local {
 		query.Offset = offset
 		page, err := c.app.SearchThreads(ctx, query)

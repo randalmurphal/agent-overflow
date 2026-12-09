@@ -84,7 +84,7 @@ func (c *session) options(ctx context.Context, raw json.RawMessage) (any, error)
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	if err := c.checkComputerArg(args.ComputerID); err != nil {
+	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
 	args.What = trim(args.What)
@@ -93,9 +93,9 @@ func (c *session) options(ctx context.Context, raw json.RawMessage) (any, error)
 	}
 	targets := append([]Computer{c.self()}, c.computers...)
 	if id := trim(args.ComputerID); id != "" {
-		computer, _, ok := c.computerByID(id)
-		if !ok {
-			return nil, publicf(CodeInvalidRequest, "There is no computer %q. thread_options with no computer_id lists the ones you can reach.", id)
+		computer, _, err := c.findComputer(id)
+		if err != nil {
+			return nil, err
 		}
 		targets = []Computer{computer}
 	}
@@ -167,6 +167,29 @@ func (c *session) runOptions(ctx context.Context, targets []Computer, args optio
 }
 
 func (c *session) optionsOne(ctx context.Context, computer Computer, local bool, args optionsArgs) (computerOptions, error) {
+	project, err := c.projectArg(ctx, computer, local, args.ProjectID)
+	if err != nil {
+		return computerOptions{}, err
+	}
+	args.ProjectID = project
+	row, err := c.optionsOf(ctx, computer, local, args)
+	if err != nil {
+		return computerOptions{}, err
+	}
+	if args.ProjectID != "" && args.What != OptionsModels && len(row.Projects) == 0 {
+		// project_id narrows the answer to a project that computer does
+		// not list: an empty answer would read as a project with nothing
+		// in it.
+		projects, err := c.projectsOn(ctx, computer, local)
+		if err != nil {
+			return computerOptions{}, err
+		}
+		return computerOptions{}, ProjectNotFound(args.ProjectID, projects, c.where(computer, local), nil)
+	}
+	return row, nil
+}
+
+func (c *session) optionsOf(ctx context.Context, computer Computer, local bool, args optionsArgs) (computerOptions, error) {
 	id, name := c.stamp(computer)
 	if !local {
 		peer, err := c.app.Peer(ctx, computer.ID)

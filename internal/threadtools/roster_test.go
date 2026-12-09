@@ -552,12 +552,12 @@ func TestSpawnByProfileRunsOnAPairedComputerThatOffersIt(t *testing.T) {
 	p.local.roster = testRoster()
 	p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "opus-5"})
 
-	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"review","profile":"Sol","computer_id":"studio","project_id":"p1"}`)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"review","profile":"Sol","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 	if got := p.local.spawns[0]; got.ComputerID != "studio" || got.Provider != "codex" || got.Model != "sol" || got.Instructions != "Look for bugs." {
 		t.Fatalf("spawn = %+v", got)
 	}
 	p.local.peers["studio"] = exactOnlyPeer{p.peer}
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"p1"}`, CodeInvalidRequest)
+	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
 	if !strings.Contains(message, `"Opus" cannot run: Claude Code does not run on Studio.`) {
 		t.Errorf("refusal = %q", message)
 	}
@@ -571,11 +571,11 @@ func TestSpawnInstructionsAreRefusedForAComputerThatPredatesThem(t *testing.T) {
 	p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "opus-5"})
 	p.local.peers["studio"] = olderPeer{p.peer}
 
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","instructions":"Be terse.","computer_id":"studio","project_id":"p1"}`, CodeInvalidRequest)
+	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","instructions":"Be terse.","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
 	if !strings.Contains(message, "older version") {
 		t.Errorf("refusal = %q", message)
 	}
-	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","computer_id":"studio","project_id":"p1"}`)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 	if len(p.local.spawns) != 1 {
 		t.Fatalf("a spawn without instructions did not go through: %v", p.local.spawns)
 	}
@@ -597,8 +597,8 @@ func TestAFamilySpawnCarriesTheFamilyOnlyToAComputerThatReadsOne(t *testing.T) {
 		p.remote.catalog = Catalog{Reachable: true, Providers: []ProviderOption{older}}
 		p.local.roster = familyRoster()
 		p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"})
-		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"p1"}`)
-		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-haiku","computer_id":"studio","project_id":"p1"}`)
+		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
+		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-haiku","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus"}`)
 		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-opus-5"}`)
 		got := []string{}
@@ -630,7 +630,7 @@ func TestAFamilySpawnTheTargetCannotRunIsRefused(t *testing.T) {
 	p.local.roster = familyRoster()
 	p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"})
 
-	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Fable","computer_id":"studio","project_id":"p1"}`)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Fable","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 	if got := p.local.spawns; len(got) != 1 || got[0].Profile != "Fable" || got[0].Model != "claude-fable" {
 		t.Fatalf("spawns = %+v, want Fable's family carried to the computer that reads one", got)
 	}
@@ -641,11 +641,11 @@ func TestAFamilySpawnTheTargetCannotRunIsRefused(t *testing.T) {
 	p.local.spawns = nil
 	p.local.peers["studio"] = exactOnlyPeer{p.peer}
 
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Fable","computer_id":"studio","project_id":"p1"}`, CodeInvalidRequest)
+	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Fable","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
 	if want := `Agent profile "Fable" cannot run: Claude Code offers no claude-fable model on Studio. It offers: claude-haiku-5-5.`; !strings.Contains(message, want) {
 		t.Errorf("profile refusal = %q, want %q", message, want)
 	}
-	message = callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-fable","computer_id":"studio","project_id":"p1"}`, CodeInvalidRequest)
+	message = callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-fable","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
 	if want := "Claude Code offers no claude-fable model on Studio."; !strings.Contains(message, want) {
 		t.Errorf("model refusal = %q, want %q", message, want)
 	}

@@ -203,9 +203,8 @@ func (t threadToolsApp) resolveSpawnOptions(ctx context.Context, origin threadRe
 	opts.Title, opts.ProjectID = call.Title, caller.ProjectID
 	opts.spawnInstructions, opts.spawnLevel = call.Instructions, call.Level
 	if call.ProjectID != "" {
-		if _, err := t.app.store.GetProject(call.ProjectID); err != nil {
-			return spawnOptions{}, errorsx.Public(threadtools.CodeNotFound,
-				fmt.Sprintf("There is no project %s on this computer. thread_options lists the projects it has.", call.ProjectID), err)
+		if err := t.requireToolProject(ctx, call.ProjectID); err != nil {
+			return spawnOptions{}, err
 		}
 		opts.ProjectID = call.ProjectID
 	}
