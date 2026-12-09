@@ -78,11 +78,11 @@ func TestRepositoryURLsAreAbsentFromStoreAndWire(t *testing.T) {
 	if strings.Contains(string(wire), "remoteURL") || strings.Contains(string(wire), "remoteUrl") || strings.Contains(string(wire), "rootCommit") || strings.Contains(string(wire), "identitySource") || strings.Contains(string(wire), "github.com/a/b") {
 		t.Fatalf("retired coordinates on wire: %s", wire)
 	}
-	var remote, root, origin string
-	if err := s.db.QueryRow(`SELECT p.remote_url,p.root_commit,t.created_remote_url FROM projects p JOIN threads t ON t.project_id=p.id WHERE p.id='p'`).Scan(&remote, &root, &origin); err != nil {
+	var origin string
+	if err := s.db.QueryRow(`SELECT created_remote_url FROM threads WHERE id='t'`).Scan(&origin); err != nil {
 		t.Fatal(err)
 	}
-	if remote != "" || root != "" || origin != "" {
+	if origin != "" {
 		t.Fatal("retired coordinates were persisted")
 	}
 	rows, err := s.ListProjectsWithThreadCounts()

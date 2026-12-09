@@ -770,7 +770,7 @@ func TestMainTimelineArmsWalkTopLevelIndexes(t *testing.T) {
 								t.Errorf("a main-timeline arm does not start its walk at the read's cursor: %q\n%s\n%s", r.detail, stmt.query, planText(plan))
 							}
 						case strings.Contains(r.detail, "idx_items_thread_turn_item_unique"),
-							strings.Contains(r.detail, "idx_import_history_items_timeline"),
+							strings.Contains(r.detail, "sqlite_autoindex_import_history_items_2"),
 							strings.HasPrefix(r.detail, "SCAN items"):
 							t.Errorf("a main-timeline arm reads items off the top-level index: %q\n%s\n%s", r.detail, stmt.query, planText(plan))
 						}
