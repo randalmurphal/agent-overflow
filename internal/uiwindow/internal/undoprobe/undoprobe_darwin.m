@@ -115,7 +115,12 @@ static const NSTimeInterval stallLimit = 15;
   [self typeNext];
 }
 
+// enterStage starts the stall clock for stage; re-entering the current
+// stage, as the textarea wait does on every retry, keeps it running.
 - (void)enterStage:(NSString *)stage {
+  if ([_stage isEqualToString:stage]) {
+    return;
+  }
   _stage = stage;
   _stageSince = [NSDate date];
 }
@@ -145,6 +150,9 @@ static const NSTimeInterval stallLimit = 15;
   // Inserting at the start of the field each time keeps WebKit from
   // coalescing the edits into one typing step. null means the page has not
   // parsed its textarea yet.
+  // Count from before the script runs: AppKit may close the edit's group
+  // before its reply arrives.
+  _closedTarget = _closed + 1;
   NSString *script = @"(() => { const t = document.querySelector('textarea'); if (!t) return null; t.focus(); "
                      @"t.setSelectionRange(0, 0); return document.execCommand('insertText', false, 'w '); })()";
   [_web evaluateJavaScript:script
@@ -163,7 +171,6 @@ static const NSTimeInterval stallLimit = 15;
              [self finish:error != nil ? [error description] : @"execCommand insertText was refused"];
              return;
            }
-           self->_closedTarget = self->_closed + 1;
            [self enterStage:@"waiting for the edit's undo group to close"];
            [self awaitGroupClose];
          }];
