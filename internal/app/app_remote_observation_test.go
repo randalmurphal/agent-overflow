@@ -104,6 +104,7 @@ func TestRemoteCommandRepliesImmediatelyUpdateSourceWatch(t *testing.T) {
 			if changes != 2 || trays != 2 {
 				t.Fatalf("want acceptance + completion invalidation on both channels, got %d nudges and %d tray frames", changes, trays)
 			}
+			source.threadRequestsWG.Wait()
 			emitted := len(rec.snapshot())
 			// Older in-flight status replies cannot move a completed source back
 			// to running or emit a second refresh for unchanged state.
@@ -113,6 +114,7 @@ func TestRemoteCommandRepliesImmediatelyUpdateSourceWatch(t *testing.T) {
 			if err := source.observeRemoteCommand(input.ComputerID, input.Request.ID, started.SourceThreadID, result); err != nil {
 				t.Fatal(err)
 			}
+			source.threadRequestsWG.Wait()
 			if len(rec.snapshot()) != emitted {
 				t.Fatal("unchanged or stale receipt emitted another refresh")
 			}

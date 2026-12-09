@@ -507,6 +507,12 @@ func (a *App) settleBoundReceiptOnTurnEnd(threadID, token string) (threadSettlem
 		// turn start) is not this turn's end.
 		return threadSettlementWork{}, "", receiptHold{turn: index}, nil
 	}
+	if receipt.MessageItemID != "" && a.triageRouter() != nil &&
+		a.triageRouter().IsPendingSendWaitingForReopen(threadID, receipt.MessageItemID) {
+		// An empty provider-initiated turn closed before reading this send and
+		// unclaimed it; wait for the real turn to reopen and complete.
+		return threadSettlementWork{}, "", receiptHold{turn: index}, nil
+	}
 	turn, found, err := a.store.GetTurnByThreadIndex(threadID, index)
 	if err != nil {
 		return threadSettlementWork{}, "", noHold, err

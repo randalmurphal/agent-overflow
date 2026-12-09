@@ -14,7 +14,6 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/triage"
 )
 
 // TestHeldSpawnDoesNotSettleInBackgroundCompletionWakeGap verifies Case A:
@@ -261,6 +260,18 @@ func TestIdleDirectSendSurvivesPhantomEmptyResumeTurn(t *testing.T) {
 	callerMidTurn(t, f)
 	h := newIdleClaudeRequestTarget(t, f)
 
+	// Seed a prior completed Turn 0 so the follow-up send runs as a resumed
+	// turn (TurnIndex 1), matching Claude --resume after an earlier session.
+	priorNow := time.Now().UnixMilli()
+	if err := f.app.store.InsertTurn(store.Turn{
+		TurnID: h.thread.ID + ":0", ThreadID: h.thread.ID, TurnIndex: 0, StartedAt: priorNow - 1000,
+	}); err != nil {
+		t.Fatalf("InsertTurn prior: %v", err)
+	}
+	if err := f.app.store.UpdateTurnCompleted(h.thread.ID+":0", priorNow-500, "end_turn", "", "", ""); err != nil {
+		t.Fatalf("UpdateTurnCompleted prior: %v", err)
+	}
+
 	ack, err := f.adapter().Send(t.Context(), f.callerIdentity(), threadtools.SendCall{
 		ThreadID: h.thread.ID, Message: "check the branch", WaitSeconds: 0, Notify: true,
 	})
@@ -363,61 +374,6 @@ func TestLateDeliveryBindingStillRespectsRestGate(t *testing.T) {
 	}
 	if !f.app.restHeld(h.thread.ID, token) {
 		t.Fatal("expected receipt gate to be held for rest after late binding")
-	}
-}
-
-// TestSettleDispatchedIfClaimedTurnEndedForEcholessFastTurn proves that when an
-// echo-less provider opens and finishes the send's turn before
-// markRequestDispatched installs the running gate, settleDispatchedIfClaimedTurnEnded
-// binds and settles the receipt cleanly.
-func TestSettleDispatchedIfClaimedTurnEndedForEcholessFastTurn(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	f.watchAgentRows()
-	callerMidTurn(t, f)
-	h := newIdleClaudeRequestTarget(t, f)
-
-	now := time.Now().UnixMilli()
-	token := "echoless-fast-send"
-	if _, err := f.app.store.AcceptLocalThreadRequest(
-		store.ThreadRequest{
-			Token: token, CallerThreadID: f.caller.ID,
-			Kind: store.ThreadRequestSend, TargetThreadID: h.thread.ID,
-			Notify: true, State: store.ThreadRequestAccepted,
-			CreatedAt: now, UpdatedAt: now,
-		},
-		store.ThreadRequestReceipt{
-			Token: token, OwnerDeviceID: threadReceiptLocalOwner,
-			SourceThreadID: f.caller.ID, Kind: store.ThreadRequestSend,
-			TargetThreadID: h.thread.ID, State: store.ThreadReceiptAccepted,
-			CreatedAt: now, UpdatedAt: now,
-		},
-	); err != nil {
-		t.Fatalf("AcceptLocalThreadRequest: %v", err)
-	}
-	if _, err := f.app.store.UpsertItem(store.Item{
-		ID: "user:0", ThreadID: h.thread.ID, TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "quick echo-less task", CreatedAt: now, UpdatedAt: now,
-	}, nil); err != nil {
-		t.Fatalf("insert user item: %v", err)
-	}
-	// Register an echo-less pending send (no ExpectedProviderItemID) and complete its
-	// turn BEFORE markRequestDispatched runs, mirroring a fast turn racing dispatchRequest.
-	f.app.triageRouter().RegisterPendingSendWithExpectation(h.thread.ID, "user:0", 0, triage.PendingSendExpectation{
-		Members: []string{threadRequestSendID(token)},
-	})
-	h.frame(t, provider.ProviderEvent{Kind: provider.EventInit})
-	h.text(t, "asst-fast", "Fast echo-less reply.")
-	h.turnComplete(t)
-
-	f.app.threadTools().markRequestDispatched(token, h.thread.ID, "idle-tok", "user:0")
-	f.app.settleDispatchedIfClaimedTurnEnded(token, h.thread.ID, "idle-tok", "user:0")
-	f.app.threadRequestsWG.Wait()
-
-	f.awaitRequestState(t, token, store.ThreadRequestFinished)
-	if got := string(f.request(t, token).Answer); got != "Fast echo-less reply." {
-		t.Fatalf("settled answer = %q, want %q", got, "Fast echo-less reply.")
 	}
 }
 

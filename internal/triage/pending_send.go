@@ -571,6 +571,29 @@ func (r *Router) unclaimEmptyTurnPendingSend(threadID string, turnIndex int, ses
 	return unclaimed
 }
 
+// IsPendingSendWaitingForReopen reports whether aoItemID was unclaimed from an
+// empty provider-initiated turn and is waiting for the real turn to reopen its
+// TurnIndex. Acquires only r.mu (never flushAnchor), so callers may check it
+// under a receipt settle lock alongside OpenTurnIndex.
+func (r *Router) IsPendingSendWaitingForReopen(threadID, aoItemID string) bool {
+	if r == nil || threadID == "" || aoItemID == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	for i := range st.pendingSends {
+		entry := &st.pendingSends[i]
+		if entry.AOItemID == aoItemID && !entry.EchoConsumed && !entry.OpenedTurn && entry.ReopenTurn {
+			return true
+		}
+	}
+	return false
+}
+
 // PendingSendState is what the registry holds about a send the provider
 // has not confirmed consuming.
 type PendingSendState int

@@ -716,11 +716,12 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	quiet = err == nil && persistErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta)
 	persistErr = errors.Join(persistErr, r.settleTurnRow(evt, turnIndex, now, meta, persistErr, quiet), scopeErr, stopErr)
 
-	// If this turn closed empty with no stop_reason, no error, no assistant
-	// message, and no provider output while a pending send expecting provider
-	// confirmation was neither started nor echoed, release the send's claim so
-	// it is neither settled on this empty turn nor stranded in the wrong turn.
-	if err == nil && !truncated && !softClose && meta.Error == "" && canonicalStopReason(meta) == "" && meta.AssistantMessageID == "" {
+	// If a resumed turn (turnIndex > 0) closed empty with no stop_reason, no
+	// error, no assistant message, and no persisted assistant/error output while
+	// a pending send expecting provider confirmation was neither started nor
+	// echoed, release the send's claim so it is neither settled on this empty
+	// turn nor stranded in the wrong turn.
+	if turnIndex > 0 && err == nil && !truncated && !softClose && meta.Error == "" && canonicalStopReason(meta) == "" && meta.AssistantMessageID == "" {
 		r.unclaimEmptyTurnPendingSend(evt.ThreadID, turnIndex, evt.SessionToken)
 	}
 

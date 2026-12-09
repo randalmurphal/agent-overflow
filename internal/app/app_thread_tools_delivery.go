@@ -21,14 +21,14 @@ import (
 //
 // The send is composer-shaped on purpose: a busy thread queues the message at
 // its turn boundary instead of interrupting it, and an idle one starts a turn
-// now. The receipt moves to `running` when the message reaches the provider
-// (markRequestDispatched) without optimistically binding to a predicted turn
-// index: a resumed session can run a provider-initiated empty turn ahead of
-// stdin, and on the queued path Claude can drain the message into the running
-// turn or hold it for a turn of its own. The receipt is bound only when triage
-// reports delivery (bindDeliveredRequests), or at turn end when an echo-less
-// provider finishes a turn that claimed the send; a message merged into
-// another queued send is bound to the turn they ran in together.
+// now. The receipt moves to `running` when the message reaches the provider.
+// On the idle path the message opens its own turn, which binds the receipt at
+// once (and holds if an empty provider-initiated turn closes before reading
+// the send and unclaims it for reopen). On the queued path the provider still
+// decides the turn: Claude can drain the message into the running turn or hold
+// it for a turn of its own, so the receipt is bound only when triage reports
+// the delivery (bindDeliveredRequests), and a message merged into another
+// queued send is bound to the turn they ran in together.
 func (t threadToolsApp) dispatchRequest(
 	ctx context.Context, origin threadRequestOrigin, token, kind, targetThreadID, text string, wantsAnswer bool,
 ) error {
@@ -64,12 +64,10 @@ func (t threadToolsApp) dispatchRequest(
 		return err
 	}
 	if item.ID != "" && writtenTo != "" {
-		// Move the receipt to running without assuming the next turn belongs to
-		// this send: a resumed session can run a provider-initiated empty turn
-		// ahead of stdin. Delivery confirmation binds the real turn, and an
-		// echo-less provider whose claimed turn already finished settles below.
-		t.markRequestDispatched(token, targetThreadID, writtenTo, item.ID)
-		t.app.settleDispatchedIfClaimedTurnEnded(token, targetThreadID, writtenTo, item.ID)
+		// Idle path: the message starts its own turn now. A repeated frame
+		// skips this because writtenTo stays empty; a queued send's turn is
+		// chosen by the provider and bound on delivery below.
+		t.app.bindRequestDelivery(token, targetThreadID, writtenTo, item.ID, item.TurnIndex, true)
 	}
 	return nil
 }
@@ -339,29 +337,6 @@ func (a *App) bindRequestDelivery(token, targetThreadID, session, messageItemID 
 	a.runThreadSettlementWorkDetached(work)
 }
 
-// settleDispatchedIfClaimedTurnEnded handles an echo-less provider whose
-// claimed turn already completed before markRequestDispatched installed the
-// running gate: delivery never fires for such a provider and the turn-end
-// observer already passed, so bind and settle here through the normal rest
-// gate.
-func (a *App) settleDispatchedIfClaimedTurnEnded(token, targetThreadID, session, messageItemID string) {
-	if a.triageRouter() == nil || messageItemID == "" {
-		return
-	}
-	turnIndex, state := a.triageRouter().PendingSendTurn(targetThreadID, messageItemID)
-	if state != triage.PendingSendClaimed {
-		return
-	}
-	if a.triageRouter().OpenTurnIndex(targetThreadID) == turnIndex {
-		return
-	}
-	turn, found, err := a.store.GetTurnByThreadIndex(targetThreadID, turnIndex)
-	if err != nil || !found || turn.CompletedAt == nil {
-		return
-	}
-	a.bindRequestDelivery(token, targetThreadID, session, messageItemID, turnIndex, true)
-}
-
 // settleIfTurnAlreadyEnded settles a receipt whose turn completed before the
 // receipt was observable as running. The observer's gate was unset when that
 // turn ended, so nothing else will ever look at it again.
@@ -378,6 +353,12 @@ func (t threadToolsApp) settleIfTurnAlreadyEnded(token, targetThreadID string, t
 		return threadSettlementWork{}
 	}
 	if !found || receipt.TargetThreadID != targetThreadID || receipt.State != store.ThreadReceiptRunning {
+		return threadSettlementWork{}
+	}
+	if receipt.MessageItemID != "" && t.app.triageRouter() != nil &&
+		t.app.triageRouter().IsPendingSendWaitingForReopen(targetThreadID, receipt.MessageItemID) {
+		// An empty provider-initiated turn closed before reading this send and
+		// unclaimed it; wait for the real turn to reopen and complete.
 		return threadSettlementWork{}
 	}
 	turn, found, err := t.app.store.GetTurnByThreadIndex(targetThreadID, turnIndex)
