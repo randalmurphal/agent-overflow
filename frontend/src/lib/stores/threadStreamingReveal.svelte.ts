@@ -18,8 +18,9 @@
 //   - threadRowPromotions.svelte.ts — rows held back while the row they
 //     replace finishes on screen (the HELD REPLACEMENTS).
 //
-// Also owns the pane-wide sweeps that cross them: visibility-resume snap,
-// thread-switch disposal, and the test flush.
+// Also owns the pane-wide sweeps that cross them: the snap to received text
+// (page hide and show, hidden-page event flushes, reconnect), thread-switch
+// disposal, and the test flush.
 
 import type { Item } from '../types/models';
 import type { ItemPatchEvent } from '../types/events';
@@ -206,7 +207,11 @@ export interface ThreadStreamingReveal {
   disposeSmootherFor(itemId: string): void;
   disposeSmoothersForItems(items: readonly { id: string }[]): void;
   disposeAll(): void;
-  /** Resume/reconnect catch-up (pane's snapSmoothersToReceived, incl. its recomputeReveal). */
+  /**
+   * Reveal all received text and settle what that completes: page hide and
+   * show, hidden-page event flushes and reconnect (pane's
+   * snapSmoothersToReceived, incl. its recomputeReveal).
+   */
   snapAllToReceived(): void;
   /**
    * Full revealed text for a reasoning-tail row, or null. Live while the

@@ -643,16 +643,19 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       void flushAppStorage();
     };
     const handleVisibilityChange = () => {
-      // Hiding stops requestAnimationFrame and with it every reveal: settle
-      // what is mid-reveal so completed rows release their text before the
-      // trim. Showing again catches up whatever arrived since the last
-      // event flush, so a turn that streamed (or completed) in the
-      // background doesn't crawl in at the smoother's per-tick cap.
-      snapAllTimelinesToReceived();
+      // Hiding stops requestAnimationFrame and with it every reveal, so
+      // reveal what each timeline received and settle the rows that
+      // completes; their smoothers release their text. Showing again
+      // catches up whatever arrived since the last event flush, so a turn
+      // that streamed (or completed) in the background doesn't crawl in at
+      // the smoother's per-tick cap.
       if (documentHidden()) {
         flushPaneLayout();
+        snapAllTimelinesToReceived();
         trimColdCaches();
+        return;
       }
+      snapAllTimelinesToReceived();
     };
     window.addEventListener('keydown', handleGlobalKeydown);
     window.addEventListener('pagehide', flushPaneLayout);

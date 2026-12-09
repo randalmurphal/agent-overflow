@@ -57,7 +57,7 @@ export function snapAllTimelinesToReceived(): void {
 
 const itemUpsertSubscribers: Set<(item: Item) => void> = new Set();
 const ITEM_EVENT_FLUSH_MAX_DELAY_MS = 50;
-const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
+export const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
 const ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS = 2_000;
 // Code-unit budgets supplement event counts: one event can contain far more
 // text than hundreds of ordinary deltas. A single oversized event progresses

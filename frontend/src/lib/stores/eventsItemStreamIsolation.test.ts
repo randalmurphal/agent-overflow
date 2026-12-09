@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import {
+  ITEM_EVENT_FLUSH_MAX_EVENTS,
   applyItemStreamEvent,
   flushItemEventQueue,
   onItemUpsert,
   resetItemEventQueue,
 } from './eventsItemStream';
+import { pendingItemEventsSettled } from './itemEventSettlement';
 import { registerTimelineSurface, type TimelineMutation } from './timelineSurfaces';
 import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 const reportFrontendDiagnostic = vi.fn();
@@ -117,6 +119,53 @@ describe('eventsItemStream error isolation', () => {
       expect(received.map((m) => m.kind)).toEqual(['upsert', 'delta']);
       expect(reported).toHaveBeenCalledWith('Timeline surface mutation failed', 'surface A boom');
     } finally {
+      unregisterA();
+      unregisterB();
+    }
+  });
+
+  it('isolates a throwing reveal snap on a hidden page from sibling timelines and the queue tail', async () => {
+    const paneA = await buildPane(makeThread({ id: 'thread-a' }), [], 'pane-a');
+    const paneB = await buildPane(makeThread({ id: 'thread-b' }), [
+      makeItem({ id: 'b-live', threadId: 'thread-b', turnIndex: 1, itemIndex: 0, kind: 'assistant_text', status: 'streaming', summary: '' }),
+    ], 'pane-b');
+    vi.spyOn(paneA, 'snapSmoothersToReceived').mockImplementation(() => { throw new Error('pane A snap boom'); });
+    const paneBSnap = vi.spyOn(paneB, 'snapSmoothersToReceived');
+    const surfaceBSnap = vi.fn();
+    const unregisterA = registerTimelineSurface({
+      snapToReceived: () => { throw new Error('surface A snap boom'); },
+      threadId: 'thread-s',
+      backend: () => undefined,
+      refresh: async () => {},
+      apply: () => {},
+    });
+    const unregisterB = registerTimelineSurface({
+      snapToReceived: surfaceBSnap,
+      threadId: 'thread-s',
+      backend: () => undefined,
+      refresh: async () => {},
+      apply: () => {},
+    });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+
+    try {
+      // One event more than a flush takes, so the first flush leaves a tail.
+      for (let i = 0; i <= ITEM_EVENT_FLUSH_MAX_EVENTS; i++) {
+        applyItemStreamEvent({ action: 'delta', threadId: 'thread-b', itemId: 'b-live', kind: 'assistant_text', delta: 'x', updatedAt: 10 + i });
+      }
+
+      expect(() => flushItemEventQueue()).not.toThrow();
+      expect(paneBSnap).toHaveBeenCalled();
+      expect(surfaceBSnap).toHaveBeenCalled();
+      expect(paneB.getItemById('b-live')?.summary).toHaveLength(ITEM_EVENT_FLUSH_MAX_EVENTS);
+      expect(reported).toHaveBeenCalledWith('Timeline reveal snap failed', 'pane A snap boom');
+      expect(reported).toHaveBeenCalledWith('Timeline surface reveal snap failed', 'surface A snap boom');
+
+      // The scheduled flush takes the tail, and every queued event settles.
+      await vi.waitFor(() => expect(paneB.getItemById('b-live')?.summary).toHaveLength(ITEM_EVENT_FLUSH_MAX_EVENTS + 1));
+      expect(pendingItemEventsSettled()).toBeUndefined();
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
       unregisterA();
       unregisterB();
     }
