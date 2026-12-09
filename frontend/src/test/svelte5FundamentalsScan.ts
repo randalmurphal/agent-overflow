@@ -248,11 +248,12 @@ function declarationOf(name: string, from: ts.Node): ts.Node | null {
 
 const SIGNAL_DECLARATIONS = new Set(['$state', '$state.raw', '$derived', '$derived.by', '$props', 'store.state', 'store.raw']);
 
-/** Whether a name is read anywhere in `scope` besides `except` and its own declaration. */
+/** Whether `declaration`'s name is read anywhere in `scope` besides `except` and the declaration itself. */
 function readElsewhere(name: string, scope: ts.Node, declaration: ts.VariableDeclaration, except: ts.Identifier): boolean {
   let found = false;
   walk(scope, (node) => {
     if (found || node === except || !ts.isIdentifier(node) || node.text !== name) return;
+    if (declarationOf(name, node) !== declaration) return;
     const parent = node.parent;
     if (ts.isPropertyAccessExpression(parent) && parent.name === node) return;
     if (ts.isPropertyAssignment(parent) && parent.name === node) return;

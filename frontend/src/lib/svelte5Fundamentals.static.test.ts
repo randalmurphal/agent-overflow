@@ -153,6 +153,14 @@ describe('svelte 5 fundamentals scan', () => {
     `));
     expect(signatures(props, 'coarseReactivity')).toEqual(['void open', 'void label']);
     expect(scanSource('lib/utils/plain.ts', 'export function enter(node: Element) { void node; return {}; }')).toEqual([]);
+    const shadowed = scanSource('lib/Sample.svelte', component(`
+      $effect(() => {
+        const revision = pane.timelineRevision;
+        void revision;
+        return () => { const revision = later(); use(revision); };
+      });
+    `));
+    expect(signatures(shadowed, 'coarseReactivity')).toEqual(['void revision']);
   });
 
   it('templateAlloc: flags markup allocations and literal props, not handlers, scripts or constants', () => {
