@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bundleSource, caches, deleteCache, goBuildSlots, knownSlot, owned, superseded } from './ci-cache.mjs';
+import { bundleSource, caches, deleteCache, envLines, goBuildSlots, knownSlot, owned, superseded, vitestPaths, vitestSlots } from './ci-cache.mjs';
 
 const sha = 'a'.repeat(40);
 const frontendTree = [
@@ -41,6 +41,23 @@ test('a job whose environment changes the bundle cannot take the cached one', ()
   }
 });
 
+test('a Vitest slot is keyed by commit and restores the newest entry of its project', () => {
+  const named = caches({ os: 'Linux', sha, vitest: 'browser' }, resolvers);
+  assert.deepEqual(named.VITEST, { key: `ao-ci-vitest-browser-Linux-${sha}`, restore: 'ao-ci-vitest-browser-Linux-', path: vitestPaths.join('\n') });
+  assert.ok(owned(named.VITEST.key));
+  assert.notEqual(caches({ os: 'Linux', sha: 'b'.repeat(40), vitest: 'browser' }, resolvers).VITEST.key, named.VITEST.key);
+  assert.notEqual(caches({ os: 'Linux', sha, vitest: 'unit' }, resolvers).VITEST.restore, named.VITEST.restore);
+  assert.throws(() => caches({ os: 'Linux', sha, vitest: 'manual' }, resolvers), /not in vitestSlots/);
+  assert.throws(() => caches({ os: 'Linux', sha: 'HEAD', vitest: 'unit' }, resolvers), /not a commit id/);
+  assert.deepEqual(vitestSlots, ['unit', 'browser']);
+});
+
+test('a path of several lines reaches $GITHUB_ENV in its delimited form', () => {
+  assert.equal(envLines('PNPM', { key: 'k', restore: 'r-', path: '/store' }), 'AO_CACHE_PNPM_KEY=k\nAO_CACHE_PNPM_RESTORE=r-\nAO_CACHE_PNPM_PATH=/store\n');
+  assert.equal(envLines('FRONTEND_DIST', { key: 'k', path: 'frontend/dist' }), 'AO_CACHE_FRONTEND_DIST_KEY=k\nAO_CACHE_FRONTEND_DIST_RESTORE=\nAO_CACHE_FRONTEND_DIST_PATH=frontend/dist\n');
+  assert.equal(envLines('VITEST', { key: 'k', restore: 'r-', path: 'a\nb/*/c' }), 'AO_CACHE_VITEST_KEY=k\nAO_CACHE_VITEST_RESTORE=r-\nAO_CACHE_VITEST_PATH<<AO_CACHE_PATH\na\nb/*/c\nAO_CACHE_PATH\n');
+});
+
 test('a Go build slot outside the list fails', () => {
   assert.throws(() => caches({ os: 'Linux', sha, goBuild: 'noremote-rest' }, resolvers), /not in goBuildSlots/);
   assert.ok(goBuildSlots.includes('codeql'));
@@ -57,10 +74,10 @@ test('superseded picks only the slot entries made before the run started', () =>
 });
 
 test('the known slots are exactly those caches() names', () => {
-  for (const slot of ['ao-ci-go-build-lint-Linux', 'ao-ci-go-build-test-store-macOS', 'ao-ci-go-mod-macOS', 'ao-ci-pnpm-store-Linux', 'ao-ci-frontend-dist-Linux']) {
+  for (const slot of ['ao-ci-go-build-lint-Linux', 'ao-ci-go-build-test-store-macOS', 'ao-ci-go-mod-macOS', 'ao-ci-pnpm-store-Linux', 'ao-ci-frontend-dist-Linux', 'ao-ci-vitest-unit-Linux', 'ao-ci-vitest-browser-Linux']) {
     assert.ok(knownSlot(slot), slot);
   }
-  for (const slot of ['ao-ci-go-build-noremote-rest-Linux', 'ao-ci-go-build-lint', 'ao-ci-playwright-Linux']) {
+  for (const slot of ['ao-ci-go-build-noremote-rest-Linux', 'ao-ci-go-build-lint', 'ao-ci-playwright-Linux', 'ao-ci-vitest-manual-Linux', 'ao-ci-vitest-Linux']) {
     assert.ok(!knownSlot(slot), slot);
   }
 });

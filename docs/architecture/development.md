@@ -246,7 +246,10 @@ through `.github/actions/cache-save` as the job's last step.
 `ao-ci-`, and the script resolves each key and path once for both the
 restore and the save. The Go build cache has one slot per job; a pull
 request restores the newest `main` entry of its slot, and a push saves the
-entries that job used (`scripts/ci-go-cache.mjs`). Off the image a job
+entries that job used (`scripts/ci-go-cache.mjs`). Each Vitest project
+job keeps a slot the same way for Vitest's module cache and its results
+file, whose file durations order the next run; a push saves the module
+entries the run read (`scripts/ci-vitest-cache.mjs`). Off the image a job
 also caches the Go module cache and the pnpm store. A save deletes
 nothing: `cache-cleanup`, the push's last job and the only one with
 `actions: write`, retires every slot's older entries. The jobs that

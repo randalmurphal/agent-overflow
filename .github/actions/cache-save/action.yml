@@ -3,8 +3,10 @@ description: >-
   The last step of a job that ran .github/actions/setup. On a push to main
   it saves the caches setup restored, under the keys and paths setup named
   (scripts/ci-cache.mjs): the Go build cache cut to the entries this job
-  used (scripts/ci-go-cache.mjs), and the frontend bundle, the Go module
-  cache and the pnpm store when their exact key was missed. It deletes
+  used (scripts/ci-go-cache.mjs), the Vitest caches with the module cache
+  cut to the entries this job read (scripts/ci-vitest-cache.mjs), and the
+  frontend bundle, the Go module cache and the pnpm store when their exact
+  key was missed. It deletes
   nothing: the push's cache-cleanup job retires superseded entries. Any
   other event saves nothing, so a pull request never writes a cache.
 
@@ -22,6 +24,18 @@ runs:
       with:
         path: ${{ env.AO_CACHE_GO_BUILD_PATH }}
         key: ${{ env.AO_CACHE_GO_BUILD_KEY }}
+
+    - name: Cut the Vitest module cache to what this job read
+      if: github.event_name == 'push' && env.AO_CACHE_VITEST_KEY != ''
+      shell: bash
+      run: node scripts/ci-vitest-cache.mjs prune "$RUNNER_TEMP/vitest-cache-state.json"
+
+    - name: Save the Vitest caches
+      if: github.event_name == 'push' && env.AO_CACHE_VITEST_KEY != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.AO_CACHE_VITEST_PATH }}
+        key: ${{ env.AO_CACHE_VITEST_KEY }}
 
     - name: Save the Go module cache
       if: github.event_name == 'push' && env.AO_CACHE_GO_MOD_KEY != '' && env.AO_CACHE_GO_MOD_HIT != 'true'
