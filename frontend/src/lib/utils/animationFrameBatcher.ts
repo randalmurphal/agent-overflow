@@ -2,6 +2,7 @@ import {
   observeDisplayFrameStepMs,
   __resetObservedDisplayFramePeriodForTest,
 } from './scroll/cadence';
+import { nowMs } from './clock';
 
 export interface AnimationFrameBatcher {
   request(callback: FrameRequestCallback): number;
@@ -116,7 +117,7 @@ function runFrame(timestamp: DOMHighResTimeStamp): void {
   // - a foreign timestamp clock (e.g. 60Hz timestamps on a 240Hz panel) still
   //   learns the delivered display rate and gives slides/springs nonzero steps
   //   on repeated timestamps.
-  const deliveredAt = typeof performance !== 'undefined' ? performance.now() : timestamp;
+  const deliveredAt = nowMs();
   const presentedAt = Number.isFinite(timestamp) ? timestamp : deliveredAt;
   if (previousDispatchedDeliveredAt !== null && previousDispatchedPresentedAt !== null) {
     currentDispatchedStepMs = observeDisplayFrameStepMs(

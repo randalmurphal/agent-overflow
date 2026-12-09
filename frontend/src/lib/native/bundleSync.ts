@@ -30,6 +30,7 @@ import {
 } from '../transport/wsClient';
 import { isNativeShell } from './platform';
 import { compareBundleVersions } from './bundleVersion';
+import { createLifetime } from '../utils/lifetime';
 import {
   bundlePlugin,
   type BundleManifest,
@@ -213,12 +214,13 @@ export function candidateFrom(
 const candidates = new Map<BackendKey, BundleCandidate>();
 
 let plugin: BundleSyncPlugin | null = null;
-let installed: (() => void)[] = [];
+// This launch's subscriptions and retry timer, disposed by stopBundleSync.
+let launchLife = createLifetime();
+let stopRetry: (() => void) | null = null;
 let nativeState: BundleState | null = null;
 let runningId = '';
 let inFlight = '';
 let attemptsById = new Map<string, number>();
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let toldTooOld = '';
 let toldExhausted = '';
 let readyReported = false;
@@ -255,27 +257,22 @@ export async function startBundleSync(): Promise<() => void> {
   if (launch !== generation) return () => {};
   runningId = id;
 
-  installed = [
-    onBackendHelloChange((backend, hello) => {
-      const candidate = candidateFrom(backend, hello);
-      if (candidate === null) candidates.delete(backend);
-      else candidates.set(backend, candidate);
-      evaluate();
-    }),
-    onClientLeaseChange(() => evaluate()),
-  ];
+  launchLife.add(onBackendHelloChange((backend, hello) => {
+    const candidate = candidateFrom(backend, hello);
+    if (candidate === null) candidates.delete(backend);
+    else candidates.set(backend, candidate);
+    evaluate();
+  }));
+  launchLife.add(onClientLeaseChange(() => evaluate()));
   return () => { if (launch === generation) stopBundleSync(); };
 }
 
 /** Drop every subscription and forget this launch's progress. */
 export function stopBundleSync(): void {
   generation++;
-  for (const cancel of installed) cancel();
-  installed = [];
-  if (retryTimer !== null) {
-    clearTimeout(retryTimer);
-    retryTimer = null;
-  }
+  launchLife.dispose();
+  launchLife = createLifetime();
+  stopRetry = null;
   candidates.clear();
   attemptsById = new Map();
   plugin = null;
@@ -393,8 +390,7 @@ async function run(id: string, version: string, backend: BackendKey): Promise<vo
   noteBundleDownloading(version);
   const attempt = (attemptsById.get(id) ?? 0) + 1;
   attemptsById.set(id, attempt);
-  // Named apart from the module-level `installed` listener list on purpose:
-  // one tail call reads it and it means "this attempt staged a bundle".
+  // One tail call reads it; it means "this attempt staged a bundle".
   let staged = false;
   try {
     const manifest = await fetchJSON<BundleManifest>(MANIFEST_PATH, backend);
@@ -473,11 +469,11 @@ async function discardPending(id: string): Promise<void> {
  * backend on a home connection should never have to absorb.
  */
 function scheduleRetry(attempt: number): void {
-  if (retryTimer !== null) clearTimeout(retryTimer);
+  stopRetry?.();
   const base = Math.min(RECONNECT_INITIAL_MS * 2 ** attempt, RECONNECT_MAX_REMOTE_MS);
   const delay = Math.max(50, Math.floor(Math.random() * base));
-  retryTimer = setTimeout(() => {
-    retryTimer = null;
+  stopRetry = launchLife.timeout(() => {
+    stopRetry = null;
     evaluate();
   }, delay);
 }

@@ -28,6 +28,7 @@ import { isTransportClassError } from './transportStatus.svelte';
 import { withBackendTarget } from '../transport/backends';
 import { threadBackend } from '../transport/entityIndex';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import { nowMs } from '../utils/clock';
 
 /** The bound kept here, the backend's DefaultTailBytes. */
 export const TAIL_BYTES = 64 * 1024;
@@ -44,7 +45,7 @@ export interface BackgroundTaskOutputTail {
   /** The task ended, or the file became unreadable (`error`): no more frames. */
   readonly ended: boolean;
   readonly error: string | null;
-  /** `performance.now()` of the last append, for the follow spring's live gate. */
+  /** `nowMs()` of the last append, for the follow spring's live gate. */
   readonly lastAppendAt: number;
 }
 
@@ -202,7 +203,7 @@ function appendFrame(current: BackgroundTaskOutputTail, evt: BackgroundTaskOutpu
     seq: evt.seq,
     ended: Boolean(evt.ended),
     error: evt.error ? evt.error : null,
-    lastAppendAt: append ? performance.now() : current.lastAppendAt,
+    lastAppendAt: append ? nowMs() : current.lastAppendAt,
   };
 }
 

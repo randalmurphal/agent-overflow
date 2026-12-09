@@ -94,6 +94,8 @@ import { withBackendTarget } from '../transport/backends';
 import { TransportError } from '../transport/wsClient';
 import { documentHidden } from '../utils/pageVisibility';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 /** A board one project lists, on the computer that listed it. */
 export interface TrackerBoardRef {
@@ -282,6 +284,7 @@ async function subscribe({ key, getCtx, apply, signal }: SourceArgs): Promise<()
     intern: createRowInterner(), running: null, voted: visibleOf(key), settled: [], reading: false, reconciled: false, pinsSeq: 0,
   };
   lives.set(key, live);
+  watchVisibility();
   signal.addEventListener('abort', () => {
     live.aborted = true;
     settleWaiters(live);
@@ -798,9 +801,8 @@ function handleVisibilityChange(): void {
   for (const live of lives.values()) vote(live);
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-}
+const visibility = createStore();
+const watchVisibility = lazyVisibilityWatch(visibility, handleVisibilityChange);
 
 /** A surface's hold on a board until its release. */
 export interface TrackerBoardAttachment {

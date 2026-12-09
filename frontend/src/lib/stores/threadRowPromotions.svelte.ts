@@ -22,6 +22,7 @@
 
 import type { Item } from '../types/models';
 import type { ItemPatchEvent } from '../types/events';
+import { createLifetime } from '../utils/lifetime';
 
 /**
  * Longest a presentation may hold the reveal queue. The promotion springs
@@ -54,8 +55,6 @@ export type RowPromotionPresenter = (itemId: string, row: Item) => boolean;
 export interface ThreadRowPromotionsOptions {
   /** Install the held row. Called exactly once per hold that is not dropped. */
   commit(row: Item): void;
-  setTimeout?: (handler: () => void, ms: number) => unknown;
-  clearTimeout?: (handle: unknown) => void;
 }
 
 export interface ThreadRowPromotions {
@@ -95,15 +94,15 @@ interface Hold {
   row: Item;
   phase: RowPromotionPhase;
   presenter: RowPromotionPresenter | null;
-  ceiling: unknown;
+  /** Releases the presentation ceiling's timer. */
+  ceiling: (() => void) | null;
 }
 
 export function createThreadRowPromotions(
   options: ThreadRowPromotionsOptions,
 ): ThreadRowPromotions {
-  const startTimer = options.setTimeout ?? ((handler, ms) => setTimeout(handler, ms));
-  const stopTimer = options.clearTimeout
-    ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  // The ceilings. Never disposed: each hold releases its own.
+  const timers = createLifetime();
   const holds = new Map<string, Hold>();
   const presenters = new Set<RowPromotionPresenter>();
   let presenting: readonly PresentingRowPromotion[] = $state.raw([]);
@@ -121,7 +120,7 @@ export function createThreadRowPromotions(
     const hold = holds.get(itemId);
     if (!hold) return undefined;
     holds.delete(itemId);
-    if (hold.ceiling !== null) stopTimer(hold.ceiling);
+    hold.ceiling?.();
     if (hold.phase === 'presenting') publishPresenting();
     return hold;
   }
@@ -183,7 +182,7 @@ export function createThreadRowPromotions(
       }
       existing.phase = 'presenting';
       existing.presenter = taker;
-      existing.ceiling = startTimer(() => {
+      existing.ceiling = timers.timeout(() => {
         existing.ceiling = null;
         if (holds.get(itemId) === existing) complete(itemId);
       }, PROMOTION_PRESENT_CEILING_MS);
@@ -197,7 +196,7 @@ export function createThreadRowPromotions(
 
   function clear(): void {
     for (const existing of holds.values()) {
-      if (existing.ceiling !== null) stopTimer(existing.ceiling);
+      existing.ceiling?.();
     }
     holds.clear();
     if (presenting.length > 0) presenting = [];

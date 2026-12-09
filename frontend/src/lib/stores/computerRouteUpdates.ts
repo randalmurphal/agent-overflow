@@ -5,6 +5,7 @@ import { isNativeShell } from '../native/platform';
 import { mergeComputerRoutes } from '../transport/computerRoute';
 import { GetComputerRoutes, RepairBackendAddress } from './bindings';
 import { wailsEventOn } from './wailsEvents';
+import { createLifetime } from '../utils/lifetime';
 
 const CHANNEL = 'computer-routes:changed';
 
@@ -14,13 +15,13 @@ async function refreshRoutes(entry: BackendEntry, backendId: string, current: ()
   const bootstrap = async (): Promise<void> => {
     signal.throwIfAborted();
     const request = new AbortController();
-    const abort = () => request.abort(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    const timeout = setTimeout(() => request.abort(), 20_000);
+    const life = createLifetime();
+    life.listen(signal, 'abort', () => request.abort(signal.reason));
+    life.timeout(() => request.abort(), 20_000);
     try {
       await refreshComputerRoutes(descriptor, backendId, () => current() && !request.signal.aborted, request.signal);
       request.signal.throwIfAborted();
-    } finally { clearTimeout(timeout); signal.removeEventListener('abort', abort); }
+    } finally { life.dispose(); }
   };
   try { await bootstrap(); return; }
   catch (error) {
@@ -62,7 +63,8 @@ async function refreshRoutes(entry: BackendEntry, backendId: string, current: ()
  */
 export function installComputerRouteUpdates(): () => void {
   type Watch = { entry: BackendEntry; stop(): void; dirty: boolean; busy: boolean; scheduled: boolean; epoch: number;
-    retry?: ReturnType<typeof setTimeout>; delay: number; abort?: AbortController };
+    retry?: () => void; delay: number; abort?: AbortController };
+  const life = createLifetime();
   const watches = new Map<string, Watch>();
   let stopped = false;
   const connected = (watch: Watch) => !stopped && backendById(watch.entry.id)?.client === watch.entry.client
@@ -72,7 +74,7 @@ export function installComputerRouteUpdates(): () => void {
   async function refresh(watch: Watch): Promise<void> {
     if (watch.busy || !watch.dirty || !connected(watch)) return;
     watch.busy = true; watch.dirty = false;
-    clearTimeout(watch.retry);
+    watch.retry?.();
     const epoch = watch.epoch;
     const session = pairedSessionId(watch.entry.id);
     const current = () => connected(watch) && watch.epoch === epoch && pairedSessionId(watch.entry.id) === session;
@@ -90,7 +92,7 @@ export function installComputerRouteUpdates(): () => void {
       if (current()) {
         if (watch.dirty) void refresh(watch);
         else if (failed) {
-          watch.retry = setTimeout(() => { watch.dirty = true; void refresh(watch); }, watch.delay);
+          watch.retry = life.timeout(() => { watch.dirty = true; void refresh(watch); }, watch.delay);
           watch.delay = Math.min(watch.delay * 2, 30_000);
         }
       } else if (connected(watch) && watch.dirty) void refresh(watch);
@@ -112,22 +114,24 @@ export function installComputerRouteUpdates(): () => void {
       const watch: Watch = { entry, stop: () => {}, dirty: true, busy: false, scheduled: false, epoch: 0, delay: 1_000 };
       watches.set(entry.id, watch);
       const status = entry.client.onStatusChange(() => {
-        if (!connected(watch)) { watch.epoch++; watch.abort?.abort(); clearTimeout(watch.retry); }
+        if (!connected(watch)) { watch.epoch++; watch.abort?.abort(); watch.retry?.(); }
         invalidate(watch);
       });
       const hello = entry.client.onHelloChange(() => invalidate(watch));
-      watch.stop = () => { watch.epoch++; watch.abort?.abort(); clearTimeout(watch.retry); status(); hello(); };
+      watch.stop = () => { watch.epoch++; watch.abort?.abort(); watch.retry?.(); status(); hello(); };
     }
   }
   const onOrigin = (id: string) => {
     if (!id) return;
     for (const watch of watches.values()) if (watch.entry.client.getHello()?.backendId === id) invalidate(watch);
   };
-  const stopEvents = wailsEventOn(CHANNEL, (_, origin) => onOrigin(origin.backendId));
-  const stopGaps = wailsEventOn('transport:gap', (gap, origin) => {
+  // Disposed newest first: the subscriptions end, then every watch stops.
+  life.add(() => { stopped = true; for (const watch of watches.values()) watch.stop(); watches.clear(); });
+  life.add(wailsEventOn(CHANNEL, (_, origin) => onOrigin(origin.backendId)));
+  life.add(wailsEventOn('transport:gap', (gap, origin) => {
     if (gap.channel === CHANNEL) onOrigin(origin.backendId);
-  });
-  const stopBackends = onBackendsChanged(reconcile);
+  }));
+  life.add(onBackendsChanged(reconcile));
   reconcile();
-  return () => { stopped = true; stopEvents(); stopGaps(); stopBackends(); for (const watch of watches.values()) watch.stop(); watches.clear(); };
+  return life.dispose;
 }

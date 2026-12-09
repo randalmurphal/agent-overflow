@@ -1,3 +1,5 @@
+import { createLifetime } from './lifetime';
+
 /**
  * Acquires the active pane's `pauseAutoScroll()` lease for a brief window
  * to absorb a layout-changing UI gesture (drawer toggle, sidebar
@@ -28,19 +30,15 @@ export function leaseDuringSettle(
   transitionMs?: number,
 ): () => void {
   if (!controller) return () => {};
-  const release = controller.pauseAutoScroll();
-  let released = false;
-  const dispose = (): void => {
-    if (released) return;
-    released = true;
-    release();
-  };
+  // Holds the lease and its settle timer; an early release clears the timer.
+  const lease = createLifetime();
+  lease.add(controller.pauseAutoScroll());
   if (transitionMs && transitionMs > 0) {
-    setTimeout(dispose, transitionMs);
+    lease.timeout(lease.dispose, transitionMs);
   } else if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => requestAnimationFrame(dispose));
+    requestAnimationFrame(() => requestAnimationFrame(lease.dispose));
   } else {
-    setTimeout(dispose, 32);
+    lease.timeout(lease.dispose, 32);
   }
-  return dispose;
+  return lease.dispose;
 }

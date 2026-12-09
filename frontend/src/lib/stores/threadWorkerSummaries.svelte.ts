@@ -48,6 +48,7 @@ import { getBackendIdentity } from '../transport/backendIdentity';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import type { BackendKey } from '../transport/backendKey';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
 
 /** A thread's open workers, active background tray items, and workers waiting on the user. */
 export interface ThreadWorkerCounts {
@@ -82,8 +83,10 @@ const bulkDue = new Set<BackendKey>();
  */
 const failedThreads = new Map<string, { backend: BackendKey; seq: number }>();
 const failedComputers = new Map<BackendKey, number>();
-let retryDelayMs: number = DEFAULT_RETRY.initialMs;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
+const store = createStore();
+const retryDelayMs = store.value<number>(() => DEFAULT_RETRY.initialMs);
+/** Releases the armed retry. */
+const cancelRetry = store.value<(() => void) | null>(() => null);
 
 /** The thread's counts; zero for a thread with no open worker. */
 export function getThreadWorkerCounts(threadId: string): ThreadWorkerCounts {
@@ -130,22 +133,22 @@ function failed(what: string, backend: BackendKey, err: unknown): void {
   reportFrontendDiagnostic('threadWorkerSummaries: read failed', detail);
   // A session that is not the host's cannot persist the report.
   console.warn(`threadWorkerSummaries: read failed: ${detail}`);
-  if (retryTimer !== null || (failedThreads.size === 0 && failedComputers.size === 0)) return;
-  retryTimer = setTimeout(() => {
-    retryTimer = null;
+  if (cancelRetry.current !== null || (failedThreads.size === 0 && failedComputers.size === 0)) return;
+  cancelRetry.current = store.lifetime.timeout(() => {
+    cancelRetry.current = null;
     for (const [threadId, read] of failedThreads) due.set(threadId, read.backend);
     for (const owner of failedComputers.keys()) bulkDue.add(owner);
     scheduler.request({ immediate: true });
-  }, retryDelayMs);
-  retryDelayMs = Math.min(retryDelayMs * 2, DEFAULT_RETRY.maxMs);
+  }, retryDelayMs.current);
+  retryDelayMs.current = Math.min(retryDelayMs.current * 2, DEFAULT_RETRY.maxMs);
 }
 
 /** Resets the backoff once no failed read is left to read again. */
 function recovered(): void {
   if (failedThreads.size > 0 || failedComputers.size > 0) return;
-  if (retryTimer !== null) clearTimeout(retryTimer);
-  retryTimer = null;
-  retryDelayMs = DEFAULT_RETRY.initialMs;
+  cancelRetry.current?.();
+  cancelRetry.current = null;
+  retryDelayMs.current = DEFAULT_RETRY.initialMs;
 }
 
 /** Clears the thread's failed read once a read of that computer that started no earlier answered for it. */

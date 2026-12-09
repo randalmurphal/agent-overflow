@@ -1,5 +1,6 @@
 import type { TodoStep } from '../types/events';
 import type { ThreadLiveState } from '../../../bindings/agent-overflow/internal/app/models';
+import { createLifetime } from '../utils/lifetime';
 
 /**
  * LiveTodo is the snapshot the activity rail's Todos segment renders.
@@ -169,16 +170,16 @@ export function createLiveTodoState(): LiveTodoState {
     });
   }
 
-  let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
+  // Owns the auto-hide timer.
+  const life = createLifetime();
+  let cancelAutoHideTimer: (() => void) | null = null;
   let clearedSteps = new Set<string>();
   let revision = 0;
   const clearedStepsCap = 1_000;
 
   function cancelAutoHide(): void {
-    if (autoHideTimer !== null) {
-      clearTimeout(autoHideTimer);
-      autoHideTimer = null;
-    }
+    cancelAutoHideTimer?.();
+    cancelAutoHideTimer = null;
   }
 
   function clearLiveTodoState(): void {
@@ -205,7 +206,7 @@ export function createLiveTodoState(): LiveTodoState {
     liveTodo = { steps: filtered };
     const allComplete = filtered.every((step) => step.status === 'completed');
     if (allComplete) {
-      autoHideTimer = setTimeout(() => {
+      cancelAutoHideTimer = life.timeout(() => {
         if (liveTodo) {
           for (const step of liveTodo.steps) {
             clearedSteps.add(step.step);
@@ -216,7 +217,7 @@ export function createLiveTodoState(): LiveTodoState {
           }
         }
         liveTodo = null;
-        autoHideTimer = null;
+        cancelAutoHideTimer = null;
       }, LIVE_TODO_AUTOHIDE_MS);
     }
   }

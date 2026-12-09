@@ -67,6 +67,7 @@ import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { isScopeRefusal } from '../transport/scopeRefusal';
 import { ReadDeadlineError } from '../utils/readBeforeDeadline';
 import { randomId } from '../utils/randomId';
+import { createStore } from '../utils/store.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { isTemporarilyUnavailableError } from './transportStatus.svelte';
@@ -126,10 +127,14 @@ interface RegisteredReader {
 }
 const readers: RegisteredReader[] = [];
 
+// Owns the retry timers.
+const store = createStore();
+
 interface CatalogRetry {
   /** Consecutive retries; picks the next delay. */
   attempt: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** Cancels the armed retry timer. */
+  timer: (() => void) | null;
 }
 // One per reader and computer.
 const retries = new Map<RegisteredReader, Map<BackendKey, CatalogRetry>>();
@@ -311,7 +316,7 @@ function updateReaderRetry(reader: RegisteredReader, backend: BackendKey): void 
   const delay = CATALOG_RETRY_DELAYS_MS[retry.attempt] ?? CATALOG_RETRY_MAX_MS;
   retry.attempt++;
   const scheduled = retry;
-  scheduled.timer = setTimeout(() => {
+  scheduled.timer = store.lifetime.timeout(() => {
     scheduled.timer = null;
     runReader(reader, backend);
   }, delay);
@@ -338,7 +343,7 @@ export function beginCatalogAttempt(kind: CatalogKind, backend: BackendKey): () 
   // A cancelled retry never ran, so it does not advance the schedule.
   const scheduled = retries.get(reader)?.get(backend);
   if (scheduled !== undefined && scheduled.timer !== null) {
-    clearTimeout(scheduled.timer);
+    scheduled.timer();
     scheduled.timer = null;
     scheduled.attempt--;
   }
@@ -370,7 +375,7 @@ function clearRetry(reader: RegisteredReader, backend: BackendKey): void {
   const byBackend = retries.get(reader);
   const retry = byBackend?.get(backend);
   if (retry === undefined) return;
-  if (retry.timer !== null) clearTimeout(retry.timer);
+  retry.timer?.();
   byBackend!.delete(backend);
 }
 

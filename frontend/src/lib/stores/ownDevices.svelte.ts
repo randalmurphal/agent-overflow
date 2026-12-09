@@ -9,6 +9,7 @@ import { ownDeviceConnectionExcluded, ownDeviceConnectionPolicy, rememberOwnDevi
 import { backendDisplayName } from './attachedBackends.svelte';
 import { ListOwnDevices, SyncOwnDevices, IntroduceOwnDevice, MintOwnDeviceIntroduction, AcceptOwnDeviceIntroduction } from './bindings';
 import { wailsEventOn } from './wailsEvents';
+import { createLifetime } from '../utils/lifetime';
 
 let waiting = $state.raw<readonly string[]>([]);
 export function ownDeviceConnectionsWaiting(): readonly string[] { return waiting; }
@@ -32,11 +33,12 @@ export function installOwnDeviceSync(): () => void {
   if (!isNativeShell()) return () => {};
   type Watch = { entry: BackendEntry; stop: () => void };
   const watches = new Map<string, Watch>();
+  const life = createLifetime();
   let stopped = false;
   let scheduled = false;
   let running = false;
   let again = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let cancelRetry = (): void => {};
   let retryDelay = 30_000;
 
   function current(watch: Watch): boolean {
@@ -59,7 +61,7 @@ export function installOwnDeviceSync(): () => void {
     if (running || stopped) return;
     running = true;
     again = false;
-    clearTimeout(retry);
+    cancelRetry();
     const failed = new Set<string>();
     const attempted = new Set<string>();
     try {
@@ -162,7 +164,7 @@ export function installOwnDeviceSync(): () => void {
         if (failed.size) {
           // Sleeping computers should join when they return, without requiring
           // a settings screen or reconnection to an otherwise healthy sponsor.
-          retry = setTimeout(schedule, retryDelay);
+          cancelRetry = life.timeout(schedule, retryDelay);
           retryDelay = Math.min(retryDelay * 2, 300_000);
         } else retryDelay = 30_000;
         if (again) schedule();
@@ -185,18 +187,19 @@ export function installOwnDeviceSync(): () => void {
     schedule();
   }
 
-  const stopBackends = onBackendsChanged(watchBackends);
-  const stopEvents = wailsEventOn('own-devices:changed', schedule);
-  const stopGaps = wailsEventOn('transport:gap', (gap) => {
-    if (gap.channel === 'own-devices:changed') schedule();
-  });
-  watchBackends();
-  return () => {
+  // Released newest first, so the subscriptions and the retry go before the
+  // watches they would feed.
+  life.add(() => {
     stopped = true;
-    clearTimeout(retry);
-    stopBackends(); stopEvents(); stopGaps();
     for (const watch of watches.values()) watch.stop();
     watches.clear();
     waiting = [];
-  };
+  });
+  life.add(onBackendsChanged(watchBackends));
+  life.add(wailsEventOn('own-devices:changed', schedule));
+  life.add(wailsEventOn('transport:gap', (gap) => {
+    if (gap.channel === 'own-devices:changed') schedule();
+  }));
+  watchBackends();
+  return life.dispose;
 }

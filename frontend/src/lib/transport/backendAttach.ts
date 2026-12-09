@@ -5,6 +5,7 @@ import { noVerifiedRouteFor } from './disconnectWording';
 import { isNativeShell } from '../native/platform';
 import { networkFetch } from './networkFetch';
 import { ownDeviceConnectionExcluded, setOwnDeviceConnectionExcluded } from './ownDeviceConnections';
+import { createLifetime } from '../utils/lifetime';
 // Attaching, listing and detaching a second machine from a client that IS
 // the client.
 //
@@ -135,7 +136,9 @@ export async function attachIntroducedBackend(
   if (!await canVerifyComputerRoutes()) throw new Error('Update the phone app to connect your devices automatically.');
   assertCurrent();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
+  const life = createLifetime();
+  life.timeout(() => controller.abort(), 20_000);
+  life.add(() => controller.abort());
   let selected: ComputerRoute;
   try {
     // Probe only authenticated catalog addresses, before spending the token.
@@ -149,8 +152,7 @@ export async function attachIntroducedBackend(
     assertCurrent();
     throw new Error(noVerifiedRouteFor(payload.backendName || endpointHost(payload.endpoint)));
   } finally {
-    clearTimeout(timer);
-    controller.abort();
+    life.dispose();
   }
   assertCurrent();
   // One redemption only. A lost POST reply is never replayed on another route.
@@ -203,24 +205,30 @@ export async function awaitAttachedActivation(
   const session = pairedSessionId(id);
   const current = () => !!attachment && pending.get(id) === attachment && pairedSessionId(id) === session;
   const deadline = Date.now() + deadlineMs;
-  for (;;) {
-    if (!current()) return 'withdrawn';
-    const active = await probeActivation(networkFetch, id);
-    if (!current()) return 'withdrawn';
-    if (active) {
-      forgetPendingAttachment(id);
-      // The descriptor is rebuilt from the stored endpoint map, so this
-      // is the same sync a shell boot performs — one code path for "these
-      // are the machines I am attached to".
-      syncAttachedBackends();
-      await backendById(id)?.client.redialAfterPairing();
-      return pairedSessionId(id) === session ? 'attached' : 'withdrawn';
+  // Owns the wait between probes; released however the loop ends.
+  const life = createLifetime();
+  try {
+    for (;;) {
+      if (!current()) return 'withdrawn';
+      const active = await probeActivation(networkFetch, id);
+      if (!current()) return 'withdrawn';
+      if (active) {
+        forgetPendingAttachment(id);
+        // The descriptor is rebuilt from the stored endpoint map, so this
+        // is the same sync a shell boot performs — one code path for "these
+        // are the machines I am attached to".
+        syncAttachedBackends();
+        await backendById(id)?.client.redialAfterPairing();
+        return pairedSessionId(id) === session ? 'attached' : 'withdrawn';
+      }
+      if (Date.now() >= deadline) {
+        forgetPendingAttachment(id);
+        return 'timed-out';
+      }
+      await new Promise<void>((resolve) => life.timeout(resolve, intervalMs));
     }
-    if (Date.now() >= deadline) {
-      forgetPendingAttachment(id);
-      return 'timed-out';
-    }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  } finally {
+    life.dispose();
   }
 }
 

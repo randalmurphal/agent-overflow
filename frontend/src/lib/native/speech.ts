@@ -16,6 +16,7 @@
 import { isNativeShell, nativePlatform } from './platform';
 import { speechPlugin, type SpeechPlugin } from './plugins';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createLifetime } from '../utils/lifetime';
 
 export interface SpeechVoice {
   id: string;
@@ -86,8 +87,9 @@ export function webSpeechEngine(synth: SpeechSynthesis): SpeechEngine {
       isDefault: voice.default,
     })),
     onVoicesChanged: (changed) => {
-      synth.addEventListener('voiceschanged', changed);
-      return () => synth.removeEventListener('voiceschanged', changed);
+      const life = createLifetime();
+      life.listen(synth, 'voiceschanged', changed);
+      return life.dispose;
     },
     speak: (pieces, from, options, onPiece) => {
       active?.stop();

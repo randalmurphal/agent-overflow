@@ -3,6 +3,7 @@
 // every host is offline. Never store credentials here.
 import { addErrorToast } from './toast.svelte';
 import { createStore, type Cell } from '../utils/store.svelte';
+import { createLifetime } from '../utils/lifetime';
 import { readStorageValue } from '../utils/webStorage';
 
 const PREFIX = 'agent-overflow:frontend:';
@@ -49,6 +50,7 @@ export function onFrontendValueChanged(key: string, changed: () => void): () => 
     if (event.storageArea !== localStorage) return;
     if (event.key === null || event.key === PREFIX + key) changed();
   };
-  window.addEventListener('storage', receive);
-  return () => window.removeEventListener('storage', receive);
+  const life = createLifetime();
+  life.listen(window, 'storage', receive);
+  return life.dispose;
 }

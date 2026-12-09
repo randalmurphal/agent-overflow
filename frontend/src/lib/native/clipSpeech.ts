@@ -20,12 +20,13 @@
 
 import type { SpeechEngine, SpeechOutcome, SpeechPlayback, SpeechVoice } from './speech';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createLifetime } from '../utils/lifetime';
 
 /** Fetches one piece's audio in `voice`. */
 export type FetchClip = (text: string, voice: string, signal: AbortSignal) => Promise<Blob>;
 
 /** The part of `HTMLAudioElement` a playback uses. */
-export interface ClipAudio {
+export interface ClipAudio extends EventTarget {
   src: string;
   currentTime: number;
   volume: number;
@@ -36,8 +37,6 @@ export interface ClipAudio {
   pause(): void;
   load(): void;
   removeAttribute(name: string): void;
-  addEventListener(type: 'ended' | 'error', listener: () => void): void;
-  removeEventListener(type: 'ended' | 'error', listener: () => void): void;
 }
 
 export interface ObjectUrls {
@@ -51,23 +50,11 @@ export interface ClipSpeechOptions {
   /** The element playbacks share; the page's own by default. */
   audio?: () => ClipAudio;
   urls?: ObjectUrls;
-  /** Schedules the pause between pieces; `setTimeout` by default. */
-  timers?: Timers;
-}
-
-export interface Timers {
-  set(fn: () => void, ms: number): unknown;
-  clear(handle: unknown): void;
 }
 
 /** The silence between two pieces at normal speed; it shortens as the
  * reading speeds up. */
 export const SECTION_PAUSE_MS = 850;
-
-const browserTimers: Timers = {
-  set: (fn, ms) => setTimeout(fn, ms),
-  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-};
 
 /** Why a clip did not sound, as a person reads it after "Read aloud stopped: ". */
 export const CLIP_PLAYBACK_FAILED = 'this device could not play the audio';
@@ -120,13 +107,14 @@ interface Clip {
 export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
   const audioOf = options.audio ?? sharedAudio;
   const urls = options.urls ?? browserUrls;
-  const timers = options.timers ?? browserTimers;
   return {
     voices: async () => options.voices(),
     onVoicesChanged: () => () => undefined,
     speak: (pieces, from, speech, onPiece) => {
       const audio = audioOf();
       active.get(audio)?.stop();
+      // The element's listeners and the pause between pieces.
+      const life = createLifetime();
 
       let settled = false;
       let settle!: (outcome: SpeechOutcome) => void;
@@ -153,7 +141,7 @@ export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
       // started, or the pause between pieces is running.
       let pending = from;
       let paused = false;
-      let timer: unknown = null;
+      let stopPause: (() => void) | null = null;
       // Bumped by everything that changes what should sound; an awaited
       // step that sees another value is stale and does nothing.
       let turn = 0;
@@ -186,9 +174,8 @@ export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
         unlockUrl = null;
       };
       const clearTimer = (): void => {
-        if (timer === null) return;
-        timers.clear(timer);
-        timer = null;
+        stopPause?.();
+        stopPause = null;
       };
 
       const onEnded = (): void => {
@@ -202,8 +189,8 @@ export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
         }
         pending = finished + 1;
         fetchClip(pending);
-        timer = timers.set(() => {
-          timer = null;
+        stopPause = life.timeout(() => {
+          stopPause = null;
           void playPending();
         }, SECTION_PAUSE_MS / (speech.rate > 0 ? speech.rate : 1));
       };
@@ -211,14 +198,13 @@ export function clipSpeechEngine(options: ClipSpeechOptions): SpeechEngine {
         if (settled || sounding < 0) return;
         fail(new Error(CLIP_PLAYBACK_FAILED));
       };
-      audio.addEventListener('ended', onEnded);
-      audio.addEventListener('error', onError);
+      life.listen(audio, 'ended', onEnded);
+      life.listen(audio, 'error', onError);
 
       function release(): void {
-        clearTimer();
+        life.dispose();
+        stopPause = null;
         turn += 1;
-        audio.removeEventListener('ended', onEnded);
-        audio.removeEventListener('error', onError);
         for (const index of Array.from(clips.keys())) dropClip(index);
         dropUnlock();
         sounding = -1;

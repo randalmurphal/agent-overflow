@@ -3,6 +3,7 @@ import { TOAST_MS } from '../pageTiming';
 import { refusalReason } from '../utils/errorReport';
 import { userFacingError } from '../utils/userFacingError';
 import type { ToastType } from '../types/toast';
+import { createStore } from '../utils/store.svelte';
 
 export interface ToastAction {
   label: string;
@@ -26,7 +27,9 @@ interface Toast {
 let nextId = 0;
 
 let toasts = $state.raw<Toast[]>([]);
-const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const store = createStore();
+/** Each toast's armed dismiss timer, by id, as its release. */
+const timers = store.collection(new Map<string, () => void>());
 
 export function getToasts(): Toast[] {
   return toasts;
@@ -127,14 +130,14 @@ export function withdrawToastAction(id: string): void {
 // An actionable failure may remain until retried or explicitly dismissed.
 function startTimer(id: string, duration: number): void {
   if (duration <= 0 || timers.has(id)) return;
-  timers.set(id, setTimeout(() => { removeToast(id); }, duration));
+  timers.set(id, store.lifetime.timeout(() => { removeToast(id); }, duration));
 }
 
 /** Keep a toast up while the person is reading or using it. */
 export function holdToast(id: string): void {
-  const timer = timers.get(id);
-  if (!timer) return;
-  clearTimeout(timer);
+  const release = timers.get(id);
+  if (!release) return;
+  release();
   timers.delete(id);
 }
 
@@ -151,7 +154,7 @@ export function removeToast(id: string): void {
 
 /** Test-only: no toasts, no dismiss timers, ids from the start. */
 export function resetToastsForTest(): void {
-  for (const timer of timers.values()) clearTimeout(timer);
+  for (const release of timers.values()) release();
   timers.clear();
   toasts = [];
   nextId = 0;

@@ -16,6 +16,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
 import type { BackendKey } from '../transport/backendKey';
 import type { NativeMemoryStatus } from '../types/models';
+import { createStore } from '../utils/store.svelte';
 
 /** A computer's answer: each provider's own memory, null from a release
  * that cannot say, or why the computer could not be read at all. */
@@ -24,11 +25,14 @@ export interface ProviderMemoryAnswer {
   error: string;
 }
 
-const answers = new SvelteMap<BackendKey, ProviderMemoryAnswer>();
-const watchers = new Map<BackendKey, number>();
+const store = createStore();
+const answers = store.collection(new SvelteMap<BackendKey, ProviderMemoryAnswer>());
+const watchers = store.collection(new Map<BackendKey, number>());
 // Each read's generation per computer; only the newest read applies, and
 // none after the last watcher leaves.
-const generations = new Map<BackendKey, number>();
+const generations = store.collection(new Map<BackendKey, number>());
+// Releases the return-to-view listeners, held while anything watches.
+const stopRefreshing = store.value<(() => void) | null>(() => null);
 
 /** `backend`'s latest answer while watched; undefined until it lands. */
 export function providerMemory(backend: BackendKey): ProviderMemoryAnswer | undefined {
@@ -62,8 +66,10 @@ function refreshVisible(): void {
  * answer current. A caller without `settings:read` there must not watch. */
 export function watchProviderMemory(backend: BackendKey): () => void {
   if (watchers.size === 0) {
-    window.addEventListener('focus', refreshVisible);
-    document.addEventListener('visibilitychange', refreshVisible);
+    const life = store.lifetime.child();
+    life.listen(window, 'focus', refreshVisible);
+    life.listen(document, 'visibilitychange', refreshVisible);
+    stopRefreshing.current = life.dispose;
   }
   watchers.set(backend, (watchers.get(backend) ?? 0) + 1);
   void read(backend);
@@ -80,8 +86,8 @@ export function watchProviderMemory(backend: BackendKey): () => void {
     nextGeneration(backend);
     answers.delete(backend);
     if (watchers.size === 0) {
-      window.removeEventListener('focus', refreshVisible);
-      document.removeEventListener('visibilitychange', refreshVisible);
+      stopRefreshing.current?.();
+      stopRefreshing.current = null;
     }
   };
 }

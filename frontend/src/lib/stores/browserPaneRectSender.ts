@@ -13,6 +13,8 @@
 // says the mount is gone ends the mount's reports (the pane is tearing down,
 // and a new attach reports afresh).
 
+import { createLifetime } from '../utils/lifetime';
+
 export interface BrowserPaneRectReport {
   x: number;
   y: number;
@@ -73,7 +75,8 @@ interface MountState {
    *  send failed after it. */
   acceptedKey: string;
   failures: number;
-  retryTimer: ReturnType<typeof setTimeout> | null;
+  /** Cancels the retry waiting to run. */
+  cancelRetry: (() => void) | null;
 }
 
 export function browserPaneRectKey(r: BrowserPaneRectReport): string {
@@ -85,6 +88,7 @@ export function browserPaneRectKey(r: BrowserPaneRectReport): string {
 
 export function createBrowserPaneRectSender(options: BrowserPaneRectSenderOptions): BrowserPaneRectSender {
   const mounts = new Map<string, MountState>();
+  const life = createLifetime();
 
   function start(mount: string, state: MountState, item: Pending): void {
     state.current = item;
@@ -127,9 +131,9 @@ export function createBrowserPaneRectSender(options: BrowserPaneRectSenderOption
     }
     // Retry with the newest report: an older one is only worth sending if
     // nothing replaced it.
-    state.retryTimer = setTimeout(
+    state.cancelRetry = life.timeout(
       () => {
-        state.retryTimer = null;
+        state.cancelRetry = null;
         if (mounts.get(mount) !== state) return;
         const retry = state.next ?? item;
         state.next = null;
@@ -150,7 +154,7 @@ export function createBrowserPaneRectSender(options: BrowserPaneRectSenderOption
       const item = { key: `${rect.seq}:${browserPaneRectKey(rect)}`, rect: { ...rect } };
       let state = mounts.get(mount);
       if (!state) {
-        state = { current: null, next: null, acceptedKey: '', failures: 0, retryTimer: null };
+        state = { current: null, next: null, acceptedKey: '', failures: 0, cancelRetry: null };
         mounts.set(mount, state);
       }
       if (state.current) {
@@ -163,7 +167,7 @@ export function createBrowserPaneRectSender(options: BrowserPaneRectSenderOption
     },
     forget(mount) {
       const state = mounts.get(mount);
-      if (state?.retryTimer) clearTimeout(state.retryTimer);
+      state?.cancelRetry?.();
       mounts.delete(mount);
     },
   };

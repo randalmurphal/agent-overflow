@@ -7,6 +7,7 @@ import { asProviderID, type ProviderID } from '../types/providers';
 import { getProviderAccount } from './accountInfo.svelte';
 import { onBackendDetached } from '../transport/backends';
 import { compositeKey } from '../utils/compositeKey';
+import { createStore } from '../utils/store.svelte';
 
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 
@@ -18,7 +19,9 @@ type LimitMap = ReadonlyMap<string, RateLimitEntry>;
 type AccountMap = ReadonlyMap<string, LimitMap>;
 
 let limitsByProvider = $state.raw<ReadonlyMap<string, AccountMap>>(new Map());
-let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+const store = createStore();
+// Releases the armed expiry timer.
+const cancelExpiry = store.value<(() => void) | null>(() => null);
 // Bumped when a stored reset boundary passes so getter-driven $deriveds
 // re-read. The stored entries themselves are never rewritten at expiry —
 // see entriesForAccount.
@@ -414,8 +417,8 @@ export function reconcileBackendRateLimits(
 // expiryGeneration — the read-time projection in entriesForAccount is what
 // flips the display to 0% — then re-arms for the next boundary.
 function scheduleExpiry(): void {
-  if (expiryTimer) clearTimeout(expiryTimer);
-  expiryTimer = undefined;
+  cancelExpiry.current?.();
+  cancelExpiry.current = null;
   let nextReset = Number.POSITIVE_INFINITY;
   const nowSeconds = Date.now() / 1000;
   for (const accounts of limitsByProvider.values()) {
@@ -429,8 +432,8 @@ function scheduleExpiry(): void {
   }
   if (!Number.isFinite(nextReset)) return;
   const delay = Math.min(MAX_TIMER_DELAY, Math.max(1, (nextReset - nowSeconds) * 1000));
-  expiryTimer = setTimeout(() => {
-    expiryTimer = undefined;
+  cancelExpiry.current = store.lifetime.timeout(() => {
+    cancelExpiry.current = null;
     expiryGeneration += 1;
     scheduleExpiry();
   }, delay);
@@ -441,8 +444,8 @@ export function getRateLimitsTrackedMutationCountForTest(): number {
 }
 
 export function resetForTest(): void {
-  if (expiryTimer) clearTimeout(expiryTimer);
-  expiryTimer = undefined;
+  cancelExpiry.current?.();
+  cancelExpiry.current = null;
   limitsByProvider = new Map();
   liveMutationRevByAccount.clear();
   inFlightHydrationsByBackend.clear();

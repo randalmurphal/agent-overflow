@@ -29,18 +29,16 @@
 import { getAppearanceMode } from './appearance.svelte';
 import type { ResolvedTheme } from '../utils/theme';
 import { ignoreThrow } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 
 // Defined in `utils/theme.ts` (a pure util must not import from `stores/`)
 // and re-exported here, which is where consumers already reach for it.
 export type { ResolvedTheme };
 
-type SystemSubscription = {
-  query: MediaQueryList;
-  handler: (e: MediaQueryListEvent) => void;
-} | null;
-
-let systemSubscription: SystemSubscription = null;
-let systemMode: ResolvedTheme = $state(detectSystemModeOnce());
+const store = createStore();
+// Written on the first read, which can be inside a $derived, so not reactive.
+const subscribed = store.value(() => false);
+const systemMode = store.state<ResolvedTheme>(() => detectSystemModeOnce());
 
 function detectSystemModeOnce(): ResolvedTheme {
   if (typeof window === 'undefined') return 'dark';
@@ -54,15 +52,14 @@ function detectSystemModeOnce(): ResolvedTheme {
 }
 
 function ensureSystemSubscription(): void {
-  if (systemSubscription) return;
+  if (subscribed.current) return;
   if (typeof window === 'undefined') return;
   ignoreThrow(() => {
     const query = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = (e: MediaQueryListEvent) => {
-      systemMode = e.matches ? 'dark' : 'light';
-    };
-    query.addEventListener('change', handler);
-    systemSubscription = { query, handler };
+    store.lifetime.listen(query, 'change', (e) => {
+      systemMode.current = e.matches ? 'dark' : 'light';
+    });
+    subscribed.current = true;
   }, 'best-effort');
 }
 
@@ -83,15 +80,10 @@ export function getResolvedTheme(): ResolvedTheme {
   if (setting === 'dark') return 'dark';
   // 'system' or unset
   ensureSystemSubscription();
-  return systemMode;
+  return systemMode.current;
 }
 
 /** Used in tests to verify the listener is removed cleanly. */
 export function teardownThemeModeForTest(): void {
-  if (systemSubscription) {
-    const sub = systemSubscription;
-    ignoreThrow(() => sub.query.removeEventListener('change', sub.handler), 'best-effort');
-    systemSubscription = null;
-  }
-  systemMode = detectSystemModeOnce();
+  store.reset();
 }

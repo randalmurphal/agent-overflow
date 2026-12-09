@@ -72,20 +72,6 @@ export class CancellablePromise<T> extends Promise<T> {
     // rejections in test runs.
     return CancellablePromise.resolve() as CancellablePromise<U>;
   }
-  static sleep<U = void>(milliseconds: number, value?: U): CancellablePromise<U> {
-    return wrap(
-      new Promise<U>((resolve) => {
-        setTimeout(() => resolve(value as U), milliseconds);
-      }),
-    ) as CancellablePromise<U>;
-  }
-  static timeout<U = never>(milliseconds: number, cause?: unknown): CancellablePromise<U> {
-    return wrap(
-      new Promise<U>((_, reject) => {
-        setTimeout(() => reject(cause ?? new Error('timeout')), milliseconds);
-      }),
-    ) as CancellablePromise<U>;
-  }
   static withResolvers<U>(): {
     promise: CancellablePromise<U>;
     resolve: (value: U | PromiseLike<U>) => void;

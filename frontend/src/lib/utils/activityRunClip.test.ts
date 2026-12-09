@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ACTIVITY_RUN_CAP_CSS,
   ACTIVITY_RUN_CAP_REM,
@@ -12,6 +12,7 @@ import {
   activityRunKeyedRow,
   activityRunScrollTopHoldingRow,
   activityRunShouldMountEarlier,
+  observeActivityRunExpansion,
 } from './activityRunClip';
 
 // Which bodies lift a run's cap, and by how much. happy-dom reports zero
@@ -257,5 +258,46 @@ describe('activityRunExpandedHeight', () => {
     stampHeight(body, 200);
 
     expect(activityRunExpandedHeight([body])).toBe(142);
+  });
+});
+
+describe('observeActivityRunExpansion', () => {
+  /** Records what each observer watches; delivery is driven by hand. */
+  class RecordingObserver {
+    static made: RecordingObserver[] = [];
+    readonly targets = new Set<Node>();
+    constructor(readonly callback: () => void) {
+      RecordingObserver.made.push(this);
+    }
+    observe(target: Node): void {
+      this.targets.add(target);
+    }
+    unobserve(target: Node): void {
+      this.targets.delete(target);
+    }
+    disconnect(): void {
+      this.targets.clear();
+    }
+  }
+  const watching = (node: Node) => RecordingObserver.made.filter((observer) => observer.targets.has(node)).length;
+
+  it('watches only the current bodies across a retarget, and nothing after stop', () => {
+    RecordingObserver.made = [];
+    vi.stubGlobal('ResizeObserver', RecordingObserver);
+    vi.stubGlobal('MutationObserver', RecordingObserver);
+    const clip = clipWith(`${disclosure('a', true)}<div id="a"></div>${disclosure('b', false)}<div id="b"></div>`);
+    const a = clip.querySelector<HTMLElement>('#a')!;
+    const b = clip.querySelector<HTMLElement>('#b')!;
+    const stop = observeActivityRunExpansion(clip);
+    // The expanded body: its size and its contents. The collapsed one: its size.
+    expect([watching(clip), watching(a), watching(b)]).toEqual([1, 2, 1]);
+
+    clip.querySelector('[aria-controls="a"]')!.setAttribute('aria-expanded', 'false');
+    clip.querySelector('[aria-controls="b"]')!.setAttribute('aria-expanded', 'true');
+    RecordingObserver.made.find((observer) => observer.targets.has(clip))!.callback();
+    expect([watching(clip), watching(a), watching(b)]).toEqual([1, 1, 2]);
+
+    stop();
+    expect(RecordingObserver.made.every((observer) => observer.targets.size === 0)).toBe(true);
   });
 });

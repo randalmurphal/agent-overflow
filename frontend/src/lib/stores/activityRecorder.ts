@@ -29,6 +29,8 @@ import { anyTrackersOn } from './trackers.svelte';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { userFacingError } from '../utils/userFacingError';
+import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 /** The least time between two reports of one thread. Under the
  * computer's window (activity.Window, 3 minutes), so a span never ends
@@ -37,13 +39,14 @@ export const REPORT_EVERY_MS = 60_000;
 
 const INPUTS = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
 
-let lastInput = Number.NEGATIVE_INFINITY;
-let lastReport = Number.NEGATIVE_INFINITY;
-let reportedThread: string | null = null;
-let reportedPhone = false;
-// The report about to go out: at once (after the input's own handlers) or
-// when the interval since the last is up.
-let pending: ReturnType<typeof setTimeout> | null = null;
+const store = createStore();
+const lastInput = store.value(() => Number.NEGATIVE_INFINITY);
+const lastReport = store.value(() => Number.NEGATIVE_INFINITY);
+const reportedThread = store.value<string | null>(() => null);
+const reportedPhone = store.value(() => false);
+// Cancels the report about to go out: at once (after the input's own
+// handlers) or when the interval since the last is up.
+const pending = store.value<(() => void) | null>(() => null);
 
 /** The thread the screen shows and whether it is in the compact layout,
  * read reactively, so an effect that calls it follows both. */
@@ -53,26 +56,31 @@ function shown(): { thread: string; phone: boolean } {
 
 function onInput(): void {
   const now = Date.now();
-  lastInput = now;
+  lastInput.current = now;
   if (!anyTrackersOn()) return;
-  if (pending === null) schedule(Math.max(0, lastReport + REPORT_EVERY_MS - now));
+  if (pending.current === null) schedule(Math.max(0, lastReport.current + REPORT_EVERY_MS - now));
 }
 
 // A report at once runs after the input's own handlers, so a press that
 // moves focus reports the thread it moved to.
 function schedule(delayMs: number): void {
-  pending = setTimeout(send, delayMs);
+  pending.current = store.lifetime.timeout(send, delayMs);
+}
+
+function cancelPending(): void {
+  pending.current?.();
+  pending.current = null;
 }
 
 function send(): void {
-  pending = null;
+  pending.current = null;
   if (!anyTrackersOn()) return;
   const { thread, phone } = shown();
   const now = Date.now();
-  lastReport = now;
-  reportedThread = thread;
-  reportedPhone = phone;
-  RecordActivity(thread, phone, now - lastInput).catch((err: unknown) => {
+  lastReport.current = now;
+  reportedThread.current = thread;
+  reportedPhone.current = phone;
+  RecordActivity(thread, phone, now - lastInput.current).catch((err: unknown) => {
     // A connection that dropped ended its span on the computer, and the
     // next input reports again once it is back. Anything else is a
     // diagnostic, recorded once per distinct failure; the computer's own
@@ -90,14 +98,11 @@ function send(): void {
 export function noteActivityFocus(): void {
   const { thread, phone } = shown();
   if (!anyTrackersOn()) {
-    if (pending !== null) {
-      clearTimeout(pending);
-      pending = null;
-    }
+    cancelPending();
     return;
   }
-  if (reportedThread === null || (thread === reportedThread && phone === reportedPhone)) return;
-  if (pending !== null) clearTimeout(pending);
+  if (reportedThread.current === null || (thread === reportedThread.current && phone === reportedPhone.current)) return;
+  cancelPending();
   schedule(0);
 }
 
@@ -105,25 +110,12 @@ export function noteActivityFocus(): void {
  * the disposer. */
 export function installActivityRecorder(): () => void {
   if (typeof window === 'undefined') return () => {};
-  const options: AddEventListenerOptions = { capture: true, passive: true };
-  for (const name of INPUTS) window.addEventListener(name, onInput, options);
-  return () => {
-    for (const name of INPUTS) window.removeEventListener(name, onInput, options);
-    forgetReports();
-  };
+  const life = createLifetime();
+  // Disposed newest first: the listeners come off, then every report is
+  // forgotten and the one about to go out dropped, as a page that just
+  // loaded has made none.
+  life.add(store.reset);
+  const options = { capture: true, passive: true };
+  for (const name of INPUTS) life.listen(window, name, onInput, options);
+  return life.dispose;
 }
-
-/** Forget every report and drop the one about to go out, as a page that
- * just loaded has made none. */
-function forgetReports(): void {
-  if (pending !== null) clearTimeout(pending);
-  pending = null;
-  lastInput = lastReport = Number.NEGATIVE_INFINITY;
-  reportedThread = null;
-  reportedPhone = false;
-}
-
-/** Run after every test of a file that loads this module
- * (src/test/config/testResets.ts), so no report or timer of one test
- * reaches the next. */
-export const resetActivityRecorderForTest = forgetReports;

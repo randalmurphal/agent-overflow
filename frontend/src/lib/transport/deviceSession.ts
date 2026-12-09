@@ -71,7 +71,7 @@ import {
   storeBackendEndpoint,
 } from './homeEndpoint';
 import { answerChallenge, type PasskeyChallenge } from './passkey';
-import { notifyPairedSessionChanged, onPairedSessionChanged } from './pairedSessionEvents';
+import { notifyPairedSessionChanged, onPairedSessionChanged, SESSION_STORE_KEY } from './pairedSessionEvents';
 import { renewalLeaseKey, withRenewalLease } from './renewalLease';
 import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
 
@@ -87,7 +87,6 @@ const AUTH_PASSKEY_FINISH_PATH = '/auth/passkey/finish';
 const SESSION_CREDENTIAL_HEADER = 'X-AO-Session';
 const DEVICE_KEY_HEADER = 'X-AO-Device-Key';
 
-const SESSION_STORE_KEY = 'agent-overflow:deviceSession';
 const DEVICE_KEY_STORE_KEY = 'agent-overflow:deviceKey';
 
 // One session SLOT per attached backend (phase 7, spec §10). A credential
@@ -343,28 +342,6 @@ function readStoredSession(backend: BackendKey = HOME_BACKEND): StoredSession | 
 }
 
 export { onPairedSessionChanged };
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('storage', (event: StorageEvent) => {
-    try {
-      if (event.storageArea !== null && event.storageArea !== window.localStorage) return;
-    } catch {
-      return;
-    }
-    if (event.key === null) {
-      notifyPairedSessionChanged(null);
-      return;
-    }
-    if (event.key === SESSION_STORE_KEY) {
-      notifyPairedSessionChanged(HOME_BACKEND);
-      return;
-    }
-    const prefix = `${SESSION_STORE_KEY}:`;
-    if (event.key.startsWith(prefix)) {
-      notifyPairedSessionChanged(event.key.slice(prefix.length));
-    }
-  });
-}
 
 function storeSession(session: StoredSession | null, backend: BackendKey = HOME_BACKEND): void {
   writeLocal(sessionStoreKey(backend), session === null ? null : JSON.stringify(session));

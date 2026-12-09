@@ -17,6 +17,7 @@
 import type { CommandContext } from '../stores/commandRegistry.svelte';
 import { browserPaneReservesChord } from '../stores/browserCommands.svelte';
 import { isMacPlatform } from '../utils/platform';
+import { createLifetime } from '../utils/lifetime';
 import { postToHostBridge } from './hostBridge';
 
 const MESSAGE_PREFIX = 'ao:shell:';
@@ -87,18 +88,17 @@ export function installShellChords(context: () => CommandContext): () => void {
     if (post((document) => routeMessage(document, ++reportSeq, route))) posted = route;
   };
   const wanted = () => browserPaneReservesChord(reloadChord(), context());
-  const stopEffect = $effect.root(() => {
+  const life = createLifetime();
+  life.add($effect.root(() => {
     $effect(() => {
       report(wanted(), false);
     });
-  });
+  }));
   // The shell advertises itself per document, possibly after the effect ran.
-  const onReady = () => report(wanted(), true);
-  window.addEventListener(READY_EVENT, onReady);
+  life.listen(window, READY_EVENT, () => report(wanted(), true));
 
   return () => {
-    stopEffect();
-    window.removeEventListener(READY_EVENT, onReady);
+    life.dispose();
     if (w[HANDLER_GLOBAL]) delete w[HANDLER_GLOBAL];
     report(false, false);
   };

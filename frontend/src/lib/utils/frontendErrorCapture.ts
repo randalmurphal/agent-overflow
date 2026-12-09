@@ -5,6 +5,7 @@ import { redactDiagnosticText } from './diagnosticRedaction';
 import { setClipboardDiagnosticsSink } from './clipboard';
 import { setDispatchRefusalDiagnosticsSink } from '../transport/dispatchRefusal';
 import { DisconnectedError } from '../transport/wsClient';
+import { createLifetime, type Lifetime } from './lifetime';
 
 /*
  * Always-on global error capture. Window `error` and `unhandledrejection`
@@ -74,8 +75,12 @@ const MAX_FLUSH_FAILURES = 3;
 const utf8 = new TextEncoder();
 const signatureCounts = new Map<string, number>();
 const pendingLines: string[] = [];
-let flushTimer: number | null = null;
-let listenerAbort: AbortController | null = null;
+// Owns the flush timer, which a capture can arm before the listeners are
+// installed. Lasts the page; the test reset releases the timer it holds.
+const flushTimers = createLifetime();
+let cancelFlush: (() => void) | null = null;
+// The installed error listeners.
+let capturing: Lifetime | null = null;
 let flushInFlight = false;
 let consecutiveFlushFailures = 0;
 // Set when the page is off the host or the backend refuses the method
@@ -96,9 +101,8 @@ export function setFrontendErrorSink(next: FrontendErrorSink | null): void {
 
 export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void {
   setFrontendErrorSink(persistTo);
-  if (listenerAbort !== null || typeof window === 'undefined') return;
-  listenerAbort = new AbortController();
-  const { signal } = listenerAbort;
+  if (capturing !== null || typeof window === 'undefined') return;
+  const life = (capturing = createLifetime());
 
   // Transport outage summaries (reconnect duration, close code, failed
   // attempts, watchdog force-closes) land in the same error log —
@@ -109,7 +113,7 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
   setClipboardDiagnosticsSink(reportFrontendDiagnostic);
   setDispatchRefusalDiagnosticsSink(reportFrontendDiagnostic);
 
-  window.addEventListener('error', (event: ErrorEvent) => {
+  life.listen(window, 'error', (event: ErrorEvent) => {
     // Synthetic or resource-flavored `error` events can arrive with no
     // payload at all; runtime exceptions always carry message or error.
     if (!event.message && !event.error) return;
@@ -128,9 +132,9 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
       // back into this listener).
       console.warn('[frontendErrorCapture] failed to record error event', err);
     }
-  }, { signal });
+  });
 
-  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+  life.listen(window, 'unhandledrejection', (event: PromiseRejectionEvent) => {
     try {
       capture({
         kind: 'unhandledrejection',
@@ -143,7 +147,7 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
     } catch (err) {
       console.warn('[frontendErrorCapture] failed to record rejection', err);
     }
-  }, { signal });
+  });
 
   // A Content-Security-Policy refusal is silent on every screen but the
   // devtools console: the image is missing, the script is inert. The e2e
@@ -151,7 +155,7 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
   // the phone shell and a --connect window this log is the one place a
   // refused load surfaces (spec §14). The event is document-level, unlike
   // the two above.
-  document.addEventListener('securitypolicyviolation', (event: SecurityPolicyViolationEvent) => {
+  life.listen(document, 'securitypolicyviolation', (event: SecurityPolicyViolationEvent) => {
     try {
       capture({
         kind: 'csp',
@@ -166,13 +170,13 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
     } catch (err) {
       console.warn('[frontendErrorCapture] failed to record CSP violation', err);
     }
-  }, { signal });
+  });
 
   // Best-effort final flush: errors captured within FLUSH_DELAY_MS of the
   // window going away are often the crash being diagnosed.
-  window.addEventListener('pagehide', () => {
+  life.listen(window, 'pagehide', () => {
     void flushFrontendErrors();
-  }, { signal });
+  });
 }
 
 /**
@@ -311,9 +315,9 @@ function serializeRecord(record: CapturedErrorRecord): string | null {
 }
 
 function scheduleFlush(): void {
-  if (flushTimer !== null || typeof window === 'undefined') return;
-  flushTimer = window.setTimeout(() => {
-    flushTimer = null;
+  if (cancelFlush !== null || typeof window === 'undefined') return;
+  cancelFlush = flushTimers.timeout(() => {
+    cancelFlush = null;
     void flushFrontendErrors();
   }, FLUSH_DELAY_MS);
 }
@@ -394,12 +398,10 @@ export function resetFrontendErrorCaptureForTest(): void {
   setDispatchRefusalDiagnosticsSink(null);
   signatureCounts.clear();
   pendingLines.length = 0;
-  if (flushTimer !== null && typeof window !== 'undefined') {
-    window.clearTimeout(flushTimer);
-  }
-  flushTimer = null;
-  listenerAbort?.abort();
-  listenerAbort = null;
+  cancelFlush?.();
+  cancelFlush = null;
+  capturing?.dispose();
+  capturing = null;
   flushInFlight = false;
   consecutiveFlushFailures = 0;
   reporterUnavailable = false;

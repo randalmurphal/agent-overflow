@@ -34,6 +34,7 @@
 
 import type { ScrollMetrics } from './scroll/overlayScrollbar';
 import { createAnimationFrameBatcher } from './animationFrameBatcher';
+import { createLifetime, type Lifetime } from './lifetime';
 
 const clipResizeFrames = createAnimationFrameBatcher('activity-run-clip', 'dom-update');
 
@@ -281,8 +282,10 @@ export function activityRunLastExpandedHeight(bodies: readonly HTMLElement[]): n
  * with no expanded body needs no geometry at all: its lift is zero.
  */
 export function observeActivityRunExpansion(clip: HTMLElement): () => void {
+  const life = createLifetime();
+  // The observers watching the current bodies, replaced on each retarget.
+  let watching: Lifetime | null = null;
   let applied: number | null = null;
-  let disposed = false;
   let cachedBodies: ActivityRunDisclosureBodies = { expanded: [], collapsed: [] };
   let observableCollapsed: HTMLElement[] = [];
 
@@ -299,7 +302,7 @@ export function observeActivityRunExpansion(clip: HTMLElement): () => void {
   // reads nothing at all; collapsed baselines come from the resize path,
   // whose read follows a layout the cap already reached.
   function measureAndApply(fromMutation: boolean, bodies: ActivityRunDisclosureBodies): void {
-    if (disposed) return;
+    if (life.disposed) return;
     if (fromMutation) {
       apply(activityRunLastExpandedHeight(bodies.expanded));
       if (bodies.expanded.length === 0) return;
@@ -308,59 +311,55 @@ export function observeActivityRunExpansion(clip: HTMLElement): () => void {
     apply(activityRunExpandedHeight(bodies.expanded));
   }
   let deferred: number | null = null;
+  life.add(() => {
+    if (deferred !== null) clipResizeFrames.cancel(deferred);
+    deferred = null;
+  });
   function measureNextFrame(): void {
-    if (disposed || deferred !== null) return;
+    if (life.disposed || deferred !== null) return;
     if (cachedBodies.expanded.length === 0 && observableCollapsed.length === 0) return;
     deferred = clipResizeFrames.request(() => {
       deferred = null;
-      if (disposed) return;
       measureAndApply(false, cachedBodies);
     });
   }
-  const sizes = new ResizeObserver(measureNextFrame);
   // A mutation inside an expanded body may reveal a nested disclosure; refresh
   // bodies once on that cold path rather than on every ResizeObserver tick.
-  const contents = new MutationObserver(() => {
-    if (disposed) return;
+  function onContentMutation(): void {
+    if (life.disposed) return;
     cachedBodies = activityRunDisclosureBodies(clip);
     observableCollapsed = cachedBodies.collapsed.filter((body) => declaredCollapsedLines(body) === 0);
     measureAndApply(true, cachedBodies);
-  });
+  }
+  // Not attributes: the reasoning tail's line-slide writes a transform on
+  // its inner wrapper every frame while draining, and that changes no height.
+  const CONTENT_MUTATIONS: MutationObserverInit = { childList: true, characterData: true, subtree: true };
   function retarget(fromMutation: boolean): void {
-    if (disposed) return;
+    if (life.disposed) return;
     const bodies = activityRunDisclosureBodies(clip);
     cachedBodies = bodies;
     observableCollapsed = bodies.collapsed.filter((body) => declaredCollapsedLines(body) === 0);
-    sizes.disconnect();
-    contents.disconnect();
-    for (const body of bodies.expanded) {
-      sizes.observe(body);
-      // Not attributes: the reasoning tail's line-slide writes a transform
-      // on its inner wrapper every frame while draining, and that changes no
-      // height.
-      contents.observe(body, { childList: true, characterData: true, subtree: true });
+    watching?.dispose();
+    watching = life.child();
+    const sized = [...bodies.expanded, ...observableCollapsed];
+    if (sized.length > 0) {
+      const sizes = watching.observe(new ResizeObserver(measureNextFrame), sized[0]);
+      for (const body of sized.slice(1)) sizes.observe(body);
     }
-    for (const body of observableCollapsed) sizes.observe(body);
+    if (bodies.expanded.length > 0) {
+      const contents = watching.observe(new MutationObserver(onContentMutation), bodies.expanded[0], CONTENT_MUTATIONS);
+      for (const body of bodies.expanded.slice(1)) contents.observe(body, CONTENT_MUTATIONS);
+    }
     if (fromMutation) measureAndApply(true, bodies);
     else if (bodies.expanded.length === 0) apply(0);
   }
-  const disclosures = new MutationObserver(() => retarget(true));
-  disclosures.observe(clip, {
+  life.observe(new MutationObserver(() => retarget(true)), clip, {
     subtree: true,
     attributes: true,
     attributeFilter: ['aria-expanded'],
   });
   retarget(false);
-  return () => {
-    disposed = true;
-    disclosures.disconnect();
-    contents.disconnect();
-    sizes.disconnect();
-    if (deferred !== null) {
-      clipResizeFrames.cancel(deferred);
-      deferred = null;
-    }
-  };
+  return life.dispose;
 }
 
 /**

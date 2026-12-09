@@ -2,6 +2,7 @@ import { BeginPasskeyStepUp, VerifyBrowserUnlock } from './bindings';
 import { HOME_BACKEND, backendById, withBackendTarget } from '../transport/backends';
 import { answerChallenge, PasskeyAbandonedError, passkeyOfferAnswered, passkeysSupported, passkeysUsable } from '../transport/passkey';
 import { createBrowserLock, BROWSER_LOCK_KEY, type BrowserLockState } from '../utils/browserLock';
+import { createLifetime } from '../utils/lifetime';
 
 export const browserLock = $state<BrowserLockState>({ enabled: false, locked: false, busy: false, error: '' });
 let controller: ReturnType<typeof createBrowserLock> | null = null;
@@ -47,21 +48,20 @@ export function installBrowserLock(changed: (locked: boolean) => void): () => vo
   const storage = (event: StorageEvent) => {
     if (event.key === BROWSER_LOCK_KEY || event.key === null) controller?.preferencesChanged();
   };
-  document.addEventListener('visibilitychange', visibility);
-  window.addEventListener('pagehide', pagehide);
-  window.addEventListener('pageshow', pageshow);
-  window.addEventListener('storage', storage);
-  visibility();
-  return () => {
-    document.removeEventListener('visibilitychange', visibility);
-    window.removeEventListener('pagehide', pagehide);
-    window.removeEventListener('pageshow', pageshow);
-    window.removeEventListener('storage', storage);
+  const life = createLifetime();
+  // Disposed newest first: the listeners come off before the controller goes.
+  life.add(() => {
     controller?.dispose();
     controller = null;
     Object.assign(browserLock, { enabled: false, locked: false, busy: false, error: '' });
     changed(false);
-  };
+  });
+  life.listen(document, 'visibilitychange', visibility);
+  life.listen(window, 'pagehide', pagehide);
+  life.listen(window, 'pageshow', pageshow);
+  life.listen(window, 'storage', storage);
+  visibility();
+  return life.dispose;
 }
 
 export function enableBrowserLock(): Promise<void> { return controller?.enable() ?? Promise.resolve(); }

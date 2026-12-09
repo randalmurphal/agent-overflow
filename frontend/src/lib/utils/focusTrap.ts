@@ -18,6 +18,7 @@
 
 import type { Action } from 'svelte/action';
 import { returnFocus } from './focusIntent';
+import { createLifetime, type Lifetime } from './lifetime';
 
 export interface FocusTrapOptions {
   /**
@@ -142,18 +143,17 @@ function handleKeydown(e: KeyboardEvent): void {
   }
 }
 
-let listenerInstalled = false;
+// The shared keydown listener, held while any trap is active.
+let listening: Lifetime | null = null;
 function ensureListener(): void {
-  if (listenerInstalled) return;
-  if (typeof document === 'undefined') return;
-  document.addEventListener('keydown', handleKeydown, true);
-  listenerInstalled = true;
+  if (listening || typeof document === 'undefined') return;
+  listening = createLifetime();
+  listening.listen(document, 'keydown', handleKeydown, true);
 }
 function removeListenerIfIdle(): void {
-  if (!listenerInstalled || trapStack.length > 0) return;
-  if (typeof document === 'undefined') return;
-  document.removeEventListener('keydown', handleKeydown, true);
-  listenerInstalled = false;
+  if (trapStack.length > 0) return;
+  listening?.dispose();
+  listening = null;
 }
 
 function focusContainer(node: HTMLElement): void {

@@ -37,6 +37,7 @@ import { onPairedSessionChanged } from '../transport/pairedSessionEvents';
 import { PasskeyAbandonedError } from '../transport/passkey';
 import { TransportError } from '../transport/wsClient';
 import { isNativeShell } from './platform';
+import { createLifetime } from '../utils/lifetime';
 import {
   biometricKeyPlugin,
   type BiometricKeyHasKeyResult,
@@ -64,14 +65,13 @@ const discardFailuresByCandidate = new Map<string, number>();
 
 // Per-backend follow-up timers scheduled while an unresolved candidate's
 // ceremony is still open on the server or a transient discard failure retries.
-const pendingRecheckTimers = new Map<BackendKey, ReturnType<typeof setTimeout>>();
+// `rechecks` owns them; the map holds each backend's release.
+let rechecks = createLifetime();
+const pendingRecheckTimers = new Map<BackendKey, () => void>();
 
 function clearPendingRecheck(backend: BackendKey): void {
-  const timer = pendingRecheckTimers.get(backend);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    pendingRecheckTimers.delete(backend);
-  }
+  pendingRecheckTimers.get(backend)?.();
+  pendingRecheckTimers.delete(backend);
 }
 
 function clearBackendPendingTracking(backend: BackendKey): void {
@@ -84,9 +84,8 @@ function clearBackendPendingTracking(backend: BackendKey): void {
 }
 
 function clearAllPendingRechecks(): void {
-  for (const timer of pendingRecheckTimers.values()) {
-    clearTimeout(timer);
-  }
+  rechecks.dispose();
+  rechecks = createLifetime();
   pendingRecheckTimers.clear();
   deferredReconciliations.clear();
   discardFailuresByCandidate.clear();
@@ -94,11 +93,10 @@ function clearAllPendingRechecks(): void {
 
 function schedulePendingRecheck(backend: BackendKey): void {
   if (pendingRecheckTimers.has(backend)) return;
-  const timer = setTimeout(() => {
+  pendingRecheckTimers.set(backend, rechecks.timeout(() => {
     pendingRecheckTimers.delete(backend);
     void syncBiometricStepUpStatus(backend);
-  }, PENDING_RECHECK_DELAY_MS);
-  pendingRecheckTimers.set(backend, timer);
+  }, PENDING_RECHECK_DELAY_MS));
 }
 
 function enterInFlightEnrollment(backend: BackendKey): void {

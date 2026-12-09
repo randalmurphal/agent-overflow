@@ -1,3 +1,5 @@
+import { createLifetime } from './lifetime';
+
 /**
  * Focuses the element `find` returns once it can take focus, trying again
  * each frame: a virtualized row stays hidden until it is measured, and a
@@ -12,20 +14,16 @@ export function focusWhenShown(
   frames = 10,
 ): () => void {
   const owner = document.activeElement;
-  let done = false;
+  const life = createLifetime();
+  const stop = life.dispose;
   let tries = 0;
   let handle = 0;
-  const stop = (): void => {
-    if (done) return;
-    done = true;
-    cancelAnimationFrame(handle);
-    document.removeEventListener('focusin', onFocusIn, true);
-  };
+  life.add(() => cancelAnimationFrame(handle));
   const onFocusIn = (event: FocusEvent): void => {
     if (event.target !== find()) stop();
   };
   const attempt = (): void => {
-    if (done) return;
+    if (life.disposed) return;
     // Focus is on another element than when this was asked: the reader's.
     const active = document.activeElement;
     if (active !== owner && active !== null && active !== document.body && active !== find()) {
@@ -48,7 +46,7 @@ export function focusWhenShown(
     tries += 1;
     handle = requestAnimationFrame(attempt);
   };
-  document.addEventListener('focusin', onFocusIn, true);
+  life.listen(document, 'focusin', onFocusIn, true);
   attempt();
   return stop;
 }

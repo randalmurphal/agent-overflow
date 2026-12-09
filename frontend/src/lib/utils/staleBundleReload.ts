@@ -26,6 +26,7 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { backendById } from '../transport/backends';
 import type { TransportHello } from '../transport/wsClient';
 import { ignoreRejection } from './ignoreFailure';
+import { createLifetime } from './lifetime';
 import { readStorageValue, writeStorageValue } from './webStorage';
 
 const RELOAD_GUARD_KEY = 'agent-overflow:staleBundleReload';
@@ -102,7 +103,8 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
   let reloading = false;
   let probing = false;
 
-  const stopHello = subscribeHello((hello) => {
+  const life = createLifetime();
+  life.add(subscribeHello((hello) => {
     const id = hello?.bundleId ?? '';
     if (!id) return;
     if (!initialBundleId) {
@@ -112,7 +114,7 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
     if (id !== initialBundleId) {
       updatedBundleId = id;
     }
-  });
+  }));
 
   const triggerReload = (target: string): boolean => {
     if (reloading) return true;
@@ -158,11 +160,10 @@ export function installStaleBundleReload(opts: StaleBundleReloadOptions = {}): (
     })();
   };
 
-  window.addEventListener('vite:preloadError', onPreloadError);
+  life.listen(window, 'vite:preloadError', onPreloadError);
 
   const uninstall = (): void => {
-    window.removeEventListener('vite:preloadError', onPreloadError);
-    stopHello();
+    life.dispose();
     if (installedUninstall === uninstall) installedUninstall = null;
   };
   installedUninstall = uninstall;

@@ -72,6 +72,8 @@ import { dropForgeFacts, noteForgeFactsWorkspace, observePRFacts } from './forge
 import type { WorkspaceRef } from '../types/git';
 import { prReferenceWire, type PRRef } from '../utils/prReference';
 import type { CIPipeline, PRDetail, ReviewComment, ReviewEvent, ReviewThread } from '../types/models';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 /** The polled half of a PR: what `SubscribePRUpdates` observes. */
 export interface PRSnapshot {
@@ -335,6 +337,7 @@ const store = createEntityStore<PRSnapshot, PRCtx>({
       if (signal.aborted) return cleanup;
       addAlias(wireKey, key, owner);
       setPRSubscriptionId(key, id);
+      watchVisibility();
       setCIHandle(key, ciHandle);
       signal.addEventListener('abort', () => {
         removeAlias(wireKey, key, owner);
@@ -570,9 +573,8 @@ export function handlePRVisibilityChange(): void {
   for (const [key, id] of prSubscriptions()) setPumpActive(workspaceKeyBackend(key), id, active);
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', handlePRVisibilityChange);
-}
+const visibility = createStore();
+const watchVisibility = lazyVisibilityWatch(visibility, handlePRVisibilityChange);
 
 // ---------------------------------------------------------------------------
 // Write chokepoints

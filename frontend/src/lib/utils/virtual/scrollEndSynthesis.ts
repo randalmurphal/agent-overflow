@@ -2,6 +2,9 @@
 // fires once scroll events have been idle for SCROLL_END_IDLE_MS and no
 // wheel gesture or touch is still holding the scroll open.
 
+import { nowMs } from '../clock';
+import { createLifetime } from '../lifetime';
+
 // Matches upstream virtua's scrollend timing, which the app's snapshot
 // persistence and the browser harness quiet-waits already assume.
 export const SCROLL_END_IDLE_MS = 150;
@@ -31,7 +34,9 @@ export interface ScrollEndSynthesis {
 }
 
 export function createScrollEndSynthesis(onScrollEnd: () => void): ScrollEndSynthesis {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Owns the idle timer; `cancel` releases it and a later scroll re-arms.
+  const life = createLifetime();
+  let timer: (() => void) | undefined;
   let wheeling = false;
   let touching = false;
   let lastScrollTime = 0;
@@ -44,14 +49,14 @@ export function createScrollEndSynthesis(onScrollEnd: () => void): ScrollEndSynt
   // remainder, so a glide costs one timer per idle window while the
   // callback still fires the same ~150ms after the last event.
   function fire(): void {
-    const remaining = SCROLL_END_IDLE_MS - (performance.now() - lastScrollTime);
+    const remaining = SCROLL_END_IDLE_MS - (nowMs() - lastScrollTime);
     if (remaining > 0) {
-      timer = setTimeout(fire, remaining);
+      timer = life.timeout(fire, remaining);
       return;
     }
     if (wheeling || touching) {
       wheeling = false;
-      timer = setTimeout(fire, SCROLL_END_IDLE_MS);
+      timer = life.timeout(fire, SCROLL_END_IDLE_MS);
       return;
     }
     timer = undefined;
@@ -60,15 +65,15 @@ export function createScrollEndSynthesis(onScrollEnd: () => void): ScrollEndSynt
 
   return {
     noteScroll() {
-      lastScrollTime = performance.now();
+      lastScrollTime = nowMs();
     },
     arm() {
-      timer ??= setTimeout(fire, SCROLL_END_IDLE_MS);
+      timer ??= life.timeout(fire, SCROLL_END_IDLE_MS);
     },
     noteWheel(event) {
       // ctrlKey wheel is pinch-to-zoom, not scrolling.
       if (wheeling || event.ctrlKey || !event.deltaY) return;
-      const sinceLastScroll = performance.now() - lastScrollTime;
+      const sinceLastScroll = nowMs() - lastScrollTime;
       if (
         sinceLastScroll > WHEEL_CONTINUATION_MIN_MS &&
         sinceLastScroll < WHEEL_CONTINUATION_MAX_MS
@@ -83,7 +88,7 @@ export function createScrollEndSynthesis(onScrollEnd: () => void): ScrollEndSynt
       touching = false;
     },
     cancel() {
-      clearTimeout(timer);
+      timer?.();
       timer = undefined;
       wheeling = false;
       touching = false;

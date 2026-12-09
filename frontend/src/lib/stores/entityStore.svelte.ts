@@ -35,6 +35,7 @@ import { getTransportStatusFor, onBackendStatusChange } from './transportStatus.
 import type { BackendKey } from '../transport/backendKey';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createLifetime } from '../utils/lifetime';
 
 export interface EntityAttachment<T> {
   /** Reactive current value; null before first observation. */
@@ -226,7 +227,8 @@ class EntityEntry<T, Ctx> {
   sourcing = false;
   abort: AbortController | null = null;
   cleanup: (() => void | Promise<void>) | null = null;
-  retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Cancels the pending retry. */
+  retryTimer: (() => void) | null = null;
   retryDelayMs: number;
 
   constructor(key: string) {
@@ -241,6 +243,8 @@ export function createEntityStore<T, Ctx = void>(
   // SvelteMap so peek() on an absent key re-runs when that key appears —
   // a plain Map read cannot register that dependency.
   const entries = new SvelteMap<string, EntityEntry<T, Ctx>>();
+  // Owns the entries' retry timers.
+  const life = createLifetime();
   let suspended = false;
   // Bumped by resetForTest: a source that resolves after it belongs to a
   // test backend that no longer exists, so its release is dropped too.
@@ -394,10 +398,8 @@ export function createEntityStore<T, Ctx = void>(
     entry.sourcing = false;
     entry.abort?.abort();
     entry.abort = null;
-    if (entry.retryTimer !== null) {
-      clearTimeout(entry.retryTimer);
-      entry.retryTimer = null;
-    }
+    entry.retryTimer?.();
+    entry.retryTimer = null;
     entry.retryDelayMs = DEFAULT_RETRY.initialMs;
     const cleanup = entry.cleanup;
     entry.cleanup = null;
@@ -413,10 +415,8 @@ export function createEntityStore<T, Ctx = void>(
 
   // Drop a pending retry and put the curve back at the bottom.
   function cancelRetry(entry: EntityEntry<T, Ctx>): void {
-    if (entry.retryTimer !== null) {
-      clearTimeout(entry.retryTimer);
-      entry.retryTimer = null;
-    }
+    entry.retryTimer?.();
+    entry.retryTimer = null;
     entry.retryDelayMs = DEFAULT_RETRY.initialMs;
   }
 
@@ -432,7 +432,7 @@ export function createEntityStore<T, Ctx = void>(
     const delayMs = entry.retryDelayMs;
     const nextDelayMs = Math.min(delayMs * 2, DEFAULT_RETRY.maxMs);
     entry.retryDelayMs = nextDelayMs;
-    entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = life.timeout(() => {
       entry.retryTimer = null;
       if (entry.generation !== generation) return;
       // fail() leaves the acquired resource in place (unlike a throw, which

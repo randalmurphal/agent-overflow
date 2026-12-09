@@ -114,6 +114,7 @@ import {
   type PaneErrorKind,
   type PaneScrollController,
 } from './threadPaneShared';
+import { createLifetime } from '../utils/lifetime';
 
 export interface ThreadSwitchLoadOptions {
   /** Pane id — companion-pane ownership and the cold-load trace key. */
@@ -336,7 +337,10 @@ export function createThreadSwitchLoad(
    */
   let pastSpinnerThreshold: boolean = $state(false);
   let historyWindowPending = $state(false);
-  let spinnerThresholdTimer: ReturnType<typeof setTimeout> | null = null;
+  // The spinner-threshold and replica write-back timers. Never disposed:
+  // resetPipeline releases the armed ones.
+  const timers = createLifetime();
+  let cancelSpinnerThreshold: (() => void) | null = null;
   /**
    * Ids the wire touched while a window sync was in flight. Non-null
    * only for the duration of the item-load leg, so the ordinary upsert
@@ -415,7 +419,7 @@ export function createThreadSwitchLoad(
    * crash (or a session that simply never switches away again) still
    * leaves the thread the user is reading in the replica.
    */
-  let replicaWriteBackTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelReplicaWriteBackTimer: (() => void) | null = null;
 
   /**
    * Run an async leg of `switchThread`'s parallel fan-out and apply its
@@ -466,9 +470,8 @@ export function createThreadSwitchLoad(
   }
 
   function cancelReplicaWriteBack(): void {
-    if (replicaWriteBackTimer === null) return;
-    clearTimeout(replicaWriteBackTimer);
-    replicaWriteBackTimer = null;
+    cancelReplicaWriteBackTimer?.();
+    cancelReplicaWriteBackTimer = null;
   }
 
   /**
@@ -563,8 +566,8 @@ export function createThreadSwitchLoad(
 
   function scheduleReplicaWriteBack(threadId: string): void {
     cancelReplicaWriteBack();
-    replicaWriteBackTimer = setTimeout(() => {
-      replicaWriteBackTimer = null;
+    cancelReplicaWriteBackTimer = timers.timeout(() => {
+      cancelReplicaWriteBackTimer = null;
       if (options.getThread()?.id !== threadId) return;
       persistReplicaWindow(threadId);
     }, REPLICA_WRITE_BACK_DELAY_MS);
@@ -890,14 +893,11 @@ export function createThreadSwitchLoad(
    * verification skips it, including on cache hits.
    */
   function armSpinnerThreshold(): void {
-    if (spinnerThresholdTimer !== null) {
-      clearTimeout(spinnerThresholdTimer);
-      spinnerThresholdTimer = null;
-    }
+    cancelSpinnerThreshold?.();
     pastSpinnerThreshold = false;
-    spinnerThresholdTimer = setTimeout(() => {
+    cancelSpinnerThreshold = timers.timeout(() => {
       pastSpinnerThreshold = true;
-      spinnerThresholdTimer = null;
+      cancelSpinnerThreshold = null;
     }, SPINNER_THRESHOLD_MS);
   }
 
@@ -1835,10 +1835,8 @@ export function createThreadSwitchLoad(
     // (showLoadingSpinner gates on items.length===0 + loading, both of
     // which clear() leaves false — so user-visible surface is
     // unaffected, but the leak is real).
-    if (spinnerThresholdTimer !== null) {
-      clearTimeout(spinnerThresholdTimer);
-      spinnerThresholdTimer = null;
-    }
+    cancelSpinnerThreshold?.();
+    cancelSpinnerThreshold = null;
     // Same shape for the replica write-back: it would fire against a
     // pane that no longer holds the thread it was scheduled for.
     cancelReplicaWriteBack();

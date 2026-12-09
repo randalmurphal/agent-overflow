@@ -53,6 +53,7 @@ import type {
   WorkflowRunMapView,
   WorkflowSoftStopEvent,
 } from '../types/workflow';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * How long an event that needs reconciling waits before the key it belongs to
@@ -142,8 +143,10 @@ function sameMembers(key: string, view: WorkflowRunMapView): boolean {
 // Debounced reconciliation
 // ---------------------------------------------------------------------------
 
-const pendingInvalidations = new Set<string>();
-let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
+const debounce = createStore();
+const pendingInvalidations = debounce.collection(new Set<string>());
+/** Releases the armed debounce timer. */
+const cancelInvalidate = debounce.value<(() => void) | null>(() => null);
 
 /**
  * Re-source a key because an event could not be placed in its view. Coalesced
@@ -153,9 +156,9 @@ let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
  */
 function invalidateSoon(key: string): void {
   pendingInvalidations.add(key);
-  if (invalidateTimer !== null) return;
-  invalidateTimer = setTimeout(() => {
-    invalidateTimer = null;
+  if (cancelInvalidate.current !== null) return;
+  cancelInvalidate.current = debounce.lifetime.timeout(() => {
+    cancelInvalidate.current = null;
     const keys = [...pendingInvalidations];
     pendingInvalidations.clear();
     // invalidate() is a no-op for a key nobody holds any more, so a run the
@@ -166,9 +169,8 @@ function invalidateSoon(key: string): void {
 
 function cancelPendingInvalidations(): void {
   pendingInvalidations.clear();
-  if (invalidateTimer === null) return;
-  clearTimeout(invalidateTimer);
-  invalidateTimer = null;
+  cancelInvalidate.current?.();
+  cancelInvalidate.current = null;
 }
 
 // ---------------------------------------------------------------------------

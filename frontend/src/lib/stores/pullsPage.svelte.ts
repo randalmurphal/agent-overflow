@@ -50,6 +50,8 @@ import { findNeedle } from '../utils/findMatch';
 import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import type { PRRef } from '../utils/prReference';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 /** A pane's selected PR, as listed when selected; `row` follows the list
  * while the PR stays listed. */
@@ -115,6 +117,7 @@ async function subscribeList(
   };
   if (signal.aborted) return cleanup;
   subscriptionByBackend.set(backend, id);
+  watchVisibility();
   signal.addEventListener('abort', () => {
     if (subscriptionByBackend.get(backend) === id) subscriptionByBackend.delete(backend);
   }, { once: true });
@@ -274,12 +277,11 @@ export function resyncPullsAfterGap(backend: BackendKey): Promise<void> | undefi
   return run === before ? undefined : run;
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    const active = !documentHidden();
-    for (const [backend, id] of subscriptionByBackend) votes.setActive(backend, id, active);
-  });
-}
+const visibility = createStore();
+const watchVisibility = lazyVisibilityWatch(visibility, () => {
+  const active = !documentHidden();
+  for (const [backend, id] of subscriptionByBackend) votes.setActive(backend, id, active);
+});
 
 // ---------------------------------------------------------------------------
 // Reads

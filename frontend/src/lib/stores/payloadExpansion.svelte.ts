@@ -1,4 +1,5 @@
 import { errString } from '../utils/errors';
+import { createLifetime } from '../utils/lifetime';
 import { GetPayloadChunk, GetPayloadData, GetPayloadPreview } from './bindings';
 import { seedPayloadPatchSpans } from './diffSpanCache.svelte';
 import { payloadVersionKey, readPayloadCache, writePayloadCache } from '../utils/payloadDataCache';
@@ -634,16 +635,16 @@ async function withTimeout<T>(
   message: string,
 ): Promise<T> {
   if (timeoutMs <= 0) return promise;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const life = createLifetime();
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        life.timeout(() => reject(new Error(message)), timeoutMs);
       }),
     ]);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    life.dispose();
   }
 }
 

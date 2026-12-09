@@ -15,6 +15,7 @@
 // wiring, in all three window hosts).
 
 import { postToHostBridge } from '../native/hostBridge';
+import { createLifetime } from '../utils/lifetime';
 
 // The page-URL marker, mirroring pagehost.Param / pagehost.Webview. Not
 // a credential: it says "your ticket is arriving by injection, wait for
@@ -158,52 +159,43 @@ export function awaitInjectedPageTicket(
   if (!w) return Promise.reject(new PageTicketUndeliveredError(timeoutMs));
 
   return new Promise<string>((resolve, reject) => {
-    let settled = false;
-    let awaitingBridge = false;
-    let retry: ReturnType<typeof setInterval> | undefined;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const stop = () => {
-      settled = true;
-      w.removeEventListener(TICKET_EVENT, onDelivered);
-      w.removeEventListener(HOST_BRIDGE_READY_EVENT, announce);
-      if (retry !== undefined) clearInterval(retry);
-      if (deadline !== undefined) clearTimeout(deadline);
-    };
+    // The ticket listener, bridge-ready listener, retries and deadline;
+    // every terminal outcome disposes them together.
+    const life = createLifetime();
+    let stopAwaitingBridge: (() => void) | null = null;
     const announce = (): void => {
-      if (settled) return;
+      if (life.disposed) return;
       try {
         if (announceToHost()) {
-          w.removeEventListener(HOST_BRIDGE_READY_EVENT, announce);
-          awaitingBridge = false;
-        } else if (!awaitingBridge) {
-          awaitingBridge = true;
-          w.addEventListener(HOST_BRIDGE_READY_EVENT, announce);
+          stopAwaitingBridge?.();
+          stopAwaitingBridge = null;
+        } else if (stopAwaitingBridge === null) {
+          stopAwaitingBridge = life.listen(w, HOST_BRIDGE_READY_EVENT, announce);
         }
       } catch (error) {
         // Exceptions from native bridges can happen on the first call, a
         // retry, or the ready event. All three settle the same bounded wait.
-        stop();
+        life.dispose();
         reject(error);
       }
     };
-    function onDelivered(): void {
+    life.listen(w, TICKET_EVENT, () => {
       const ticket = readInjectedPageTicket();
       // A dispatch with nothing behind it is not a delivery. Keep
       // waiting rather than resolving with '' and failing the exchange.
       if (ticket === '') return;
-      stop();
+      life.dispose();
       resolve(ticket);
-    }
-    w.addEventListener(TICKET_EVENT, onDelivered);
-    deadline = setTimeout(() => {
-      stop();
+    });
+    life.timeout(() => {
+      life.dispose();
       reject(new PageTicketUndeliveredError(timeoutMs));
     }, timeoutMs);
     // Re-announcing is the recovery for the one race injection cannot
     // cover on its own: a document that finished loading before its host
     // subscribed to the announcement. It costs one postMessage per lap
     // and only ever runs while a boot is already failing.
-    retry = setInterval(announce, TICKET_RETRY_MS);
+    life.interval(announce, TICKET_RETRY_MS);
     announce();
   });
 }

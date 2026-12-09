@@ -25,6 +25,8 @@ import { errString } from './errors';
 // is no per-frame observer cost in the steady state.
 
 import { isUiRenderTraceEnabled, recordUiTrace } from './uiRenderTrace';
+import { nowMs } from './clock';
+import { createLifetime } from './lifetime';
 
 // Attribution entries per frame record. LoAF reports every script over
 // 5ms; a pathological frame can carry dozens. The record keeps the top
@@ -67,7 +69,7 @@ const heapRing: HeapSample[] = [];
 function sampleHeap(): void {
   const usedMb = readHeapMb();
   if (usedMb === null) return;
-  heapRing.push({ t: performance.now(), usedMb });
+  heapRing.push({ t: nowMs(), usedMb });
   if (heapRing.length > HEAP_RING_SIZE) heapRing.shift();
 }
 
@@ -167,20 +169,23 @@ export function installLoafTrace(): () => void {
     recordUiTrace('frame.loaf.install', { supported: false });
     return () => {};
   }
-  let observer: PerformanceObserver | null = null;
+  const life = createLifetime();
+  life.add(() => {
+    heapRing.length = 0;
+  });
   try {
-    observer = new PerformanceObserver((list) => {
+    // buffered: frames from before install (startup hydrate/restore)
+    // are exactly the ones nothing else measures.
+    life.observe(new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
         recordUiTrace(
           'frame.loaf',
           buildLoafRecord(entry as PerformanceLongAnimationFrameTiming),
         );
       }
-    });
-    // buffered: frames from before install (startup hydrate/restore)
-    // are exactly the ones nothing else measures.
-    observer.observe({ type: LOAF_ENTRY_TYPE, buffered: true });
+    }), { type: LOAF_ENTRY_TYPE, buffered: true });
   } catch (error) {
+    life.dispose();
     // Engines can advertise an entry type and still throw on observe
     // (same degradation path as the spring's longtask observer). The
     // install record carries the failure so a capture without loaf
@@ -194,16 +199,9 @@ export function installLoafTrace(): () => void {
   recordUiTrace('frame.loaf.install', { supported: true });
   // Heap sampler armed only where the heap is readable at all — a
   // permanently-null reading buys nothing for its interval.
-  let heapTimer: ReturnType<typeof setInterval> | null = null;
   if (readHeapMb() !== null) {
     sampleHeap();
-    heapTimer = setInterval(sampleHeap, HEAP_SAMPLE_INTERVAL_MS);
+    life.interval(sampleHeap, HEAP_SAMPLE_INTERVAL_MS);
   }
-  return () => {
-    observer?.disconnect();
-    observer = null;
-    if (heapTimer !== null) clearInterval(heapTimer);
-    heapTimer = null;
-    heapRing.length = 0;
-  };
+  return life.dispose;
 }

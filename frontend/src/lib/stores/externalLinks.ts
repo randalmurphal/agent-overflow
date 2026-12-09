@@ -9,8 +9,7 @@ import { isModClick } from '../utils/modClick';
 import { PATH_LINK_HREF_PREFIX } from '../utils/pathLinkExtension';
 import { FORGE_ATTACHMENT_HREF_PREFIX } from '../utils/forgeAttachments';
 import { isOpenableScheme, urlScheme } from '../markdown';
-
-let delegateInstallCount = 0;
+import { createLifetime } from '../utils/lifetime';
 
 /**
  * What a preview anchor's click does, supplied by `stores/devServers`.
@@ -125,20 +124,13 @@ export function canUseHostOpenExternalURL(hostname = currentHostname()): boolean
   return isLoopbackHostname(hostname);
 }
 
+/** Installs the click delegate; App.svelte owns the returned disposer. */
 export function installExternalLinkDelegate(): () => void {
-  if (typeof document === 'undefined') return () => {};
-  if (delegateInstallCount === 0) {
-    document.addEventListener('click', handleExternalLinkClick);
-    document.addEventListener('auxclick', handleExternalLinkClick);
-  }
-  delegateInstallCount += 1;
-  return () => {
-    delegateInstallCount = Math.max(0, delegateInstallCount - 1);
-    if (delegateInstallCount === 0) {
-      document.removeEventListener('click', handleExternalLinkClick);
-      document.removeEventListener('auxclick', handleExternalLinkClick);
-    }
-  };
+  const life = createLifetime();
+  if (typeof document === 'undefined') return life.dispose;
+  life.listen(document, 'click', handleExternalLinkClick);
+  life.listen(document, 'auxclick', handleExternalLinkClick);
+  return life.dispose;
 }
 
 /**

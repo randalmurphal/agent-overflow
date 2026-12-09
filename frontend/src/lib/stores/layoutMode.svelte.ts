@@ -23,6 +23,7 @@
 // trip back to the list would reload the thread each time.
 
 import { createStore } from '../utils/store.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 const COMPACT_QUERY = '(max-width: 640px) and (pointer: coarse)';
 
@@ -113,12 +114,13 @@ export function installLayoutMode(): () => void {
     stamp();
   };
   apply();
-  mql.addEventListener('change', apply);
-  return () => {
-    mql.removeEventListener('change', apply);
+  const life = createLifetime();
+  life.add(() => {
     compact.current = false;
     stamp();
-  };
+  });
+  life.listen(mql, 'change', apply);
+  return life.dispose;
 }
 
 /** Tests set the mode directly; the media query is not theirs to drive. */

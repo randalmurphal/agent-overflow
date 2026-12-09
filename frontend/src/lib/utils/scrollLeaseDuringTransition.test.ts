@@ -59,9 +59,9 @@ describe('leaseDuringSettle', () => {
     release();
     // Second call is a no-op.
     expect(ctrl.release).toHaveBeenCalledTimes(1);
+    // The early release clears the settle timer with the lease.
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(300);
-    // The setTimeout callback also runs, but the dispose flag suppresses
-    // a second release.
     expect(ctrl.release).toHaveBeenCalledTimes(1);
   });
 });

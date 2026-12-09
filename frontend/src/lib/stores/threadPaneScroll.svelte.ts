@@ -14,6 +14,7 @@
 // stamp stays on the pane because it is read imperatively by the controller.
 
 import { tick, untrack } from 'svelte';
+import { createLifetime } from '../utils/lifetime';
 import type {
   PaneScrollController,
   ScrollToItemOptions,
@@ -103,7 +104,9 @@ export function createThreadPaneScroll(
   let nudgeGeneration = 0;
   let nudgeFlushPending = false;
   let nudgeFrame: number | null = null;
-  let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  // Holds the fallback timer; never disposed, cancelNudge releases it.
+  const timers = createLifetime();
+  let cancelNudgeTimer: (() => void) | null = null;
   const HIDDEN_FRAME_FALLBACK_MS = 32;
 
   function cancelNudge(): void {
@@ -111,9 +114,9 @@ export function createThreadPaneScroll(
     if (nudgeFrame !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(nudgeFrame);
     }
-    if (nudgeTimer !== null) clearTimeout(nudgeTimer);
+    cancelNudgeTimer?.();
     nudgeFrame = null;
-    nudgeTimer = null;
+    cancelNudgeTimer = null;
     nudgeController = null;
   }
 
@@ -139,9 +142,9 @@ export function createThreadPaneScroll(
       // Either boundary releases both handles; teardown cancels them too.
       if (typeof requestAnimationFrame === 'function') {
         nudgeFrame = requestAnimationFrame(settle);
-        nudgeTimer = setTimeout(settle, HIDDEN_FRAME_FALLBACK_MS);
+        cancelNudgeTimer = timers.timeout(settle, HIDDEN_FRAME_FALLBACK_MS);
       } else {
-        nudgeTimer = setTimeout(settle, 0);
+        cancelNudgeTimer = timers.timeout(settle, 0);
       }
     });
   }

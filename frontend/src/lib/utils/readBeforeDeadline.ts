@@ -1,3 +1,5 @@
+import { createLifetime } from './lifetime';
+
 export class ReadDeadlineError extends Error {
   constructor() { super('Computer did not answer in time.'); this.name = 'ReadDeadlineError'; }
 }
@@ -11,15 +13,16 @@ export function readBeforeDeadline<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let expired = false;
-    const timer = setTimeout(() => { expired = true; reject(new ReadDeadlineError()); }, milliseconds);
+    const deadline = createLifetime();
+    deadline.timeout(() => { expired = true; reject(new ReadDeadlineError()); }, milliseconds);
     Promise.resolve(read).then((value) => {
-      clearTimeout(timer);
+      deadline.dispose();
       if (expired) {
         try { onLate?.(value); } catch (error) { console.error('Failed to apply a late computer response:', error); }
       }
       else resolve(value);
     }, (error) => {
-      clearTimeout(timer);
+      deadline.dispose();
       if (expired) onLateFailure?.(error);
       else reject(error);
     });

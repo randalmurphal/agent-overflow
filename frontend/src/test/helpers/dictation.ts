@@ -168,10 +168,8 @@ export function dictationFixture(options: {
       close: () => { level.closed = true; },
     },
     now: () => clock.now,
-    setInterval: (fn) => { const h = nextHandle++; intervals.set(h, fn); return h; },
-    clearInterval: (h) => { intervals.delete(h as number); },
-    setTimeout: (fn) => { const h = nextHandle++; timeouts.set(h, fn); return h; },
-    clearTimeout: (h) => { timeouts.delete(h as number); },
+    interval: (fn) => { const h = nextHandle++; intervals.set(h, fn); return () => { intervals.delete(h); }; },
+    timeout: (fn) => { const h = nextHandle++; timeouts.set(h, fn); return () => { timeouts.delete(h); }; },
   };
   const remote = {
     source: vi.fn(() => options.source ?? 'recorded'),

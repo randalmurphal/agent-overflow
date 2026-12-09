@@ -30,6 +30,7 @@
 // `coldLoadSyncStatus` can still land after an abandoned or empty session
 // closes. It then emits a separate `timeline.coldload.sync` record.
 import { isUiRenderTraceEnabled, recordUiTrace } from './uiRenderTrace';
+import { nowMs } from './clock';
 
 export type ColdLoadSource = 'cache-restore' | 'fetch';
 
@@ -90,7 +91,7 @@ function emitSession(
   session: ColdLoadSession,
   close: { warmReason: string | null; abandoned: ColdLoadAbandonReason | null },
 ): void {
-  const now = performance.now();
+  const now = nowMs();
   const fetchMs =
     session.source === 'fetch' && session.itemsAppliedAt !== null
       ? Math.round(session.itemsAppliedAt - session.switchStartAt)
@@ -131,7 +132,7 @@ export function coldLoadSwitchStart(
   sessionsByPane.set(paneId, {
     threadId,
     source,
-    switchStartAt: performance.now(),
+    switchStartAt: nowMs(),
     itemsAppliedAt: null,
     itemCount: null,
     warmupRearmed: false,
@@ -189,7 +190,7 @@ export function coldLoadSyncStatus(paneId: string, status: string): void {
     paneId,
     threadId: closed.threadId,
     syncStatus: status,
-    afterCloseMs: Math.round(performance.now() - closed.closedAt),
+    afterCloseMs: Math.round(nowMs() - closed.closedAt),
   });
 }
 
@@ -206,7 +207,7 @@ export function coldLoadItemsApplied(
   if (!isUiRenderTraceEnabled()) return;
   const session = sessionsByPane.get(paneId);
   if (!session) return;
-  session.itemsAppliedAt = performance.now();
+  session.itemsAppliedAt = nowMs();
   session.itemCount = itemCount;
   session.warmupRearmed = warmupRearmed;
   // No re-arm and the gate is already open (an empty slice — nothing

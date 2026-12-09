@@ -24,6 +24,7 @@ import { utf8Length } from '../utils/utf8Offsets';
 import { compositeKey } from '../utils/compositeKey';
 import { isPendingFlushRow } from '../utils/userMessageMeta';
 import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';
+import { createStore } from '../utils/store.svelte';
 import type { ThreadPaneIngest } from './threadPaneRoles';
 import { itemEventQueued, itemEventsSettled, resetItemEventSettlement } from './itemEventSettlement';
 import { flushPendingHighlightLive } from './eventsHighlight';
@@ -162,61 +163,54 @@ function itemEventChars(evt: ItemStreamEvent): number {
   return chars;
 }
 let itemEventQueueStart = 0;
-let itemEventFlushFrame: number | null = null;
-let itemEventFlushTimeout: number | null = null;
+// Owns the flush timers and their handles.
+const store = createStore();
+// Cancels the requested flush frame.
+const itemEventFlushFrame = store.value<(() => void) | null>(() => null);
+// Cancels the fallback flush timer.
+const itemEventFlushTimeout = store.value<(() => void) | null>(() => null);
 // Standing deadline for the background-tab / stalled-rAF fallback timer. Keeping
-// one timer across consecutive 16ms streaming frames avoids a setTimeout+clearTimeout
-// pair on every rAF tick while preserving the exact 50ms fallback ceiling.
-let itemEventFallbackDueAt = 0;
+// one timer across consecutive 16ms streaming frames avoids a timer set and
+// clear pair on every rAF tick while preserving the exact 50ms fallback ceiling.
+const itemEventFallbackDueAt = store.value(() => 0);
 const itemEventFrameBatcher = createAnimationFrameBatcher('item-event-flush', 'dom-update');
 
-function requestFrame(callback: () => void): number {
-  if (typeof requestAnimationFrame === 'function') {
-    return itemEventFrameBatcher.request(() => callback());
-  }
-  return window.setTimeout(callback, 0);
-}
-
-function cancelFrame(handle: number): void {
-  if (typeof cancelAnimationFrame === 'function') {
-    itemEventFrameBatcher.cancel(handle);
-  } else {
-    window.clearTimeout(handle);
-  }
+function requestFrame(callback: () => void): () => void {
+  if (typeof requestAnimationFrame !== 'function') return store.lifetime.timeout(callback, 0);
+  const handle = itemEventFrameBatcher.request(() => callback());
+  return () => itemEventFrameBatcher.cancel(handle);
 }
 
 function onItemEventFallbackTimer(): void {
-  itemEventFlushTimeout = null;
-  if (itemEventFallbackDueAt === 0 || itemEventQueueStart >= itemEventQueue.length) {
-    itemEventFallbackDueAt = 0;
+  itemEventFlushTimeout.current = null;
+  if (itemEventFallbackDueAt.current === 0 || itemEventQueueStart >= itemEventQueue.length) {
+    itemEventFallbackDueAt.current = 0;
     return;
   }
-  const remaining = itemEventFallbackDueAt - Date.now();
+  const remaining = itemEventFallbackDueAt.current - Date.now();
   if (remaining > 0) {
-    itemEventFlushTimeout = window.setTimeout(onItemEventFallbackTimer, remaining);
+    itemEventFlushTimeout.current = store.lifetime.timeout(onItemEventFallbackTimer, remaining);
     return;
   }
   flushItemEventQueue();
 }
 
 function cancelItemEventFlushSchedule(clearFallbackTimer = false): void {
-  if (itemEventFlushFrame !== null) {
-    cancelFrame(itemEventFlushFrame);
-    itemEventFlushFrame = null;
-  }
-  itemEventFallbackDueAt = 0;
-  if (clearFallbackTimer && itemEventFlushTimeout !== null) {
-    window.clearTimeout(itemEventFlushTimeout);
-    itemEventFlushTimeout = null;
+  itemEventFlushFrame.current?.();
+  itemEventFlushFrame.current = null;
+  itemEventFallbackDueAt.current = 0;
+  if (clearFallbackTimer) {
+    itemEventFlushTimeout.current?.();
+    itemEventFlushTimeout.current = null;
   }
 }
 
 function scheduleItemEventFlush(): void {
-  if (itemEventFlushFrame !== null) return;
-  itemEventFlushFrame = requestFrame(flushItemEventQueue);
-  itemEventFallbackDueAt = Date.now() + ITEM_EVENT_FLUSH_MAX_DELAY_MS;
-  if (itemEventFlushTimeout === null) {
-    itemEventFlushTimeout = window.setTimeout(onItemEventFallbackTimer, ITEM_EVENT_FLUSH_MAX_DELAY_MS);
+  if (itemEventFlushFrame.current !== null) return;
+  itemEventFlushFrame.current = requestFrame(flushItemEventQueue);
+  itemEventFallbackDueAt.current = Date.now() + ITEM_EVENT_FLUSH_MAX_DELAY_MS;
+  if (itemEventFlushTimeout.current === null) {
+    itemEventFlushTimeout.current = store.lifetime.timeout(onItemEventFallbackTimer, ITEM_EVENT_FLUSH_MAX_DELAY_MS);
   }
 }
 

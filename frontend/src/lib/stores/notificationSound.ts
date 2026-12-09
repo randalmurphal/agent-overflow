@@ -42,6 +42,7 @@ import popCue from '../assets/sounds/pop.wav?url';
 import swooshCue from '../assets/sounds/swoosh.wav?url';
 import { nowMs } from '../utils/clock';
 import { errString } from '../utils/errors';
+import { createLifetime } from '../utils/lifetime';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { customSoundUrl, ensureCustomSounds, onCustomSoundsChanged } from './sounds.svelte';
 
@@ -164,30 +165,30 @@ function resolveCue(cue: string, event?: string): { cue: string; element: HTMLAu
 /**
  * Arms playback on the first user interaction with the page.
  *
- * `once` listeners on the capture phase so a handler that stops propagation
- * cannot starve the unlock. Returns the teardown so a test (or a remounting
- * app root) can drop the listeners; production installs it for the page's
- * lifetime.
+ * Capture-phase listeners so a handler that stops propagation cannot starve
+ * the unlock; the first interaction removes them all. Returns the teardown
+ * so a test (or a remounting app root) can drop the listeners; production
+ * installs it for the page's lifetime.
  */
 export function installNotificationSoundUnlock(): () => void {
   if (typeof window === 'undefined') return () => {};
+  const life = createLifetime();
   // The speaker also acquires the cue library here, for the page's lifetime.
   // It is NOT a preference read — the listing is the same for every screen
   // attached to this backend and says nothing about what the user chose — but
   // without it a `custom:<id>` frame would have no bytes to play the first
   // time it arrived, and a notification's whole value is being on time.
   ensureCustomSounds();
-  const cancelLibrary = onCustomSoundsChanged(dropCustomElements);
+  life.add(onCustomSoundsChanged(dropCustomElements));
+  const gestures = life.child();
   const arm = (): void => {
     unlocked = true;
+    gestures.dispose();
   };
-  const options: AddEventListenerOptions = { capture: true, once: true, passive: true };
-  const events: readonly string[] = ['pointerdown', 'keydown', 'touchstart'];
-  for (const name of events) window.addEventListener(name, arm, options);
-  return () => {
-    cancelLibrary();
-    for (const name of events) window.removeEventListener(name, arm, { capture: true });
-  };
+  for (const name of ['pointerdown', 'keydown', 'touchstart']) {
+    gestures.listen(window, name, arm, { capture: true, passive: true });
+  }
+  return life.dispose;
 }
 
 /**

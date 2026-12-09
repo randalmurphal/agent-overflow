@@ -23,6 +23,7 @@ import { hasScope } from '../transport/scopes';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { createStore } from '../utils/store.svelte';
+import { createLifetime } from '../utils/lifetime';
 import { TransportError } from '../transport/wsClient';
 import { bytesToBase64 } from '../utils/base64';
 import type { BackendKey } from '../transport/backendKey';
@@ -111,12 +112,10 @@ export function installDictationSourcesRefresh(): () => void {
     if (document.visibilityState !== 'visible') return;
     for (const backend of generations.keys()) void refreshDictationSources(backend);
   };
-  window.addEventListener('focus', refresh);
-  document.addEventListener('visibilitychange', refresh);
-  return () => {
-    window.removeEventListener('focus', refresh);
-    document.removeEventListener('visibilitychange', refresh);
-  };
+  const life = createLifetime();
+  life.listen(window, 'focus', refresh);
+  life.listen(document, 'visibilitychange', refresh);
+  return life.dispose;
 }
 
 onBackendDetached(({ backendId }) => {

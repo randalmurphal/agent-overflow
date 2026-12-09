@@ -1,4 +1,5 @@
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createLifetime, type Lifetime } from '../utils/lifetime';
 
 // The browser pane's address bar focus, per thread: the focus a user asked
 // for with a new tab (openBrowserTab and the chat header's show arm it, the
@@ -114,20 +115,19 @@ function withdrawAll(): void {
   }
 }
 
-let listening = false;
+// The moving-on listeners, held while any request is wanted.
+let listening: Lifetime | null = null;
 
 function listenForMovingOn(): void {
   if (listening || typeof window === 'undefined') return;
-  listening = true;
-  window.addEventListener('pointerdown', withdrawAll, true);
-  window.addEventListener('keydown', withdrawAll, true);
+  listening = createLifetime();
+  listening.listen(window, 'pointerdown', withdrawAll, true);
+  listening.listen(window, 'keydown', withdrawAll, true);
 }
 
 function stopListeningForMovingOn(): void {
-  if (!listening || typeof window === 'undefined') return;
-  listening = false;
-  window.removeEventListener('pointerdown', withdrawAll, true);
-  window.removeEventListener('keydown', withdrawAll, true);
+  listening?.dispose();
+  listening = null;
 }
 
 /**

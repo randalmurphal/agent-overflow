@@ -15,6 +15,7 @@
 // release, a new press begins, or the click has not come within the window
 // the engine is given to send it.
 
+import { createLifetime } from './lifetime';
 import { COMPAT_GRACE_MS } from './longPressContextMenu';
 
 interface Press {
@@ -30,12 +31,14 @@ interface Press {
  * and when it ends. Returns the disposer, which ends a hold in progress.
  */
 export function installTapHold(holds: (target: Element) => boolean, onChange: (held: boolean) => void): () => void {
+  const life = createLifetime();
   let press: Press | null = null;
-  let grace: ReturnType<typeof setTimeout> | null = null;
+  /** Cancels the wait for the click after a release. */
+  let grace: (() => void) | null = null;
 
   function end(): void {
     if (grace !== null) {
-      clearTimeout(grace);
+      grace();
       grace = null;
     }
     if (press === null) return;
@@ -59,7 +62,7 @@ export function installTapHold(holds: (target: Element) => boolean, onChange: (h
       end();
       return;
     }
-    grace = setTimeout(end, COMPAT_GRACE_MS);
+    grace = life.timeout(end, COMPAT_GRACE_MS);
   }
 
   function handlePointerCancel(e: PointerEvent): void {
@@ -78,19 +81,14 @@ export function installTapHold(holds: (target: Element) => boolean, onChange: (h
 
   const capture = { capture: true } as const;
   const passive = { capture: true, passive: true } as const;
-  window.addEventListener('pointerdown', handlePointerDown, capture);
-  window.addEventListener('pointerup', handlePointerUp, capture);
-  window.addEventListener('pointercancel', handlePointerCancel, capture);
-  window.addEventListener('contextmenu', handleContextMenu, capture);
-  window.addEventListener('scroll', handleScroll, passive);
-  window.addEventListener('click', end, capture);
+  life.listen(window, 'pointerdown', handlePointerDown, capture);
+  life.listen(window, 'pointerup', handlePointerUp, capture);
+  life.listen(window, 'pointercancel', handlePointerCancel, capture);
+  life.listen(window, 'contextmenu', handleContextMenu, capture);
+  life.listen(window, 'scroll', handleScroll, passive);
+  life.listen(window, 'click', end, capture);
   return () => {
-    window.removeEventListener('pointerdown', handlePointerDown, capture);
-    window.removeEventListener('pointerup', handlePointerUp, capture);
-    window.removeEventListener('pointercancel', handlePointerCancel, capture);
-    window.removeEventListener('contextmenu', handleContextMenu, capture);
-    window.removeEventListener('scroll', handleScroll, passive);
-    window.removeEventListener('click', end, capture);
+    life.dispose();
     end();
   };
 }

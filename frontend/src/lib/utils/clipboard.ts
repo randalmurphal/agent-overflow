@@ -1,3 +1,5 @@
+import { nowMs } from './clock';
+
 /**
  * Plain-text clipboard write. Resolves `false` when the clipboard refused
  * or is absent (no API outside a secure context — reachable from a remote
@@ -23,7 +25,7 @@ export async function copyToClipboard(text: string, event?: MouseEvent): Promise
   // Capture before the write: activation/focus may be lost while it rejects.
   const focused = document.hasFocus();
   const active = navigator.userActivation?.isActive;
-  const writeAt = performance.now();
+  const writeAt = nowMs();
   const eventAgeAtWrite = event ? writeAt - event.timeStamp : undefined;
   try {
     await navigator.clipboard.writeText(text);

@@ -29,6 +29,8 @@
 // that makes these animations free — measured 0 style recalcs and 0.0ms
 // of main-thread work with 40 aligned dots running.
 
+import { createLifetime } from './lifetime';
+
 /** The CSS animations this module owns. Anything else on the page —
  * `animate-spin`, view transitions, svelte transition/FLIP effects — is
  * left strictly alone. */
@@ -156,7 +158,6 @@ function onAnimationStart(event: AnimationEvent): void {
 // the one time invalidating the whole document for a root custom
 // property is already unavoidable.
 
-let dprQuery: MediaQueryList | null = null;
 let lastDpr = 0;
 
 function writeDpr(): void {
@@ -166,41 +167,36 @@ function writeDpr(): void {
   document.documentElement.style.setProperty('--dpr', String(dpr));
 }
 
-/** Re-arms on every change: a `(resolution: Xdppx)` query only reports
- * leaving the ratio it was built for. */
-function rearmDpr(): void {
-  writeDpr();
-  if (typeof window.matchMedia !== 'function') return;
-  dprQuery?.removeEventListener('change', rearmDpr);
-  dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
-  dprQuery.addEventListener('change', rearmDpr);
-}
-
 /**
  * Install the phase aligner and the `--dpr` watcher. Idempotent per
  * returned stop; the ambient ticker owns the single call site.
  */
 export function startAmbientPhase(): () => void {
+  const life = createLifetime();
+  life.add(() => {
+    if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
+    pendingFrame = null;
+    pendingTargets.clear();
+    lastDpr = 0;
+    document.documentElement.style.removeProperty('--dpr');
+  });
   // Capture phase: `animationstart` bubbles, but a handler in between
   // cannot stop it reaching a capturing listener.
-  document.addEventListener('animationstart', onAnimationStart, true);
+  life.listen(document, 'animationstart', onAnimationStart, true);
   // Anything already running when this installs (a fast first paint)
   // still needs pinning.
   if (typeof Element.prototype.getAnimations === 'function') {
     alignTargets(document.querySelectorAll(AMBIENT_SELECTOR));
   }
+  let releaseDprQuery = (): void => {};
+  /** Re-arms on every change: a `(resolution: Xdppx)` query only reports
+   * leaving the ratio it was built for. */
+  function rearmDpr(): void {
+    writeDpr();
+    if (typeof window.matchMedia !== 'function') return;
+    releaseDprQuery();
+    releaseDprQuery = life.listen(window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`), 'change', rearmDpr);
+  }
   rearmDpr();
-  let stopped = false;
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    document.removeEventListener('animationstart', onAnimationStart, true);
-    if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
-    pendingFrame = null;
-    pendingTargets.clear();
-    dprQuery?.removeEventListener('change', rearmDpr);
-    dprQuery = null;
-    lastDpr = 0;
-    document.documentElement.style.removeProperty('--dpr');
-  };
+  return life.dispose;
 }

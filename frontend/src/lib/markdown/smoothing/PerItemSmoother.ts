@@ -41,6 +41,7 @@ import {
   createAnimationFrameBatcher,
   getCurrentFrameId,
 } from '../../utils/animationFrameBatcher';
+import { nowMs } from '../../utils/clock';
 
 export interface SmoothingClock {
   now(): number;
@@ -52,9 +53,7 @@ export interface SmoothingClock {
 const revealFrameBatcher = createAnimationFrameBatcher('streaming-reveal');
 
 const defaultClock: SmoothingClock = {
-  now() {
-    return performance.now();
-  },
+  now: nowMs,
   schedule(cb) {
     return revealFrameBatcher.request(cb);
   },

@@ -54,6 +54,7 @@
 
 import { paneFindReads, type PaneFindProvider, type PaneFindResult } from './paneFind.svelte';
 import { errString } from '../utils/errors';
+import { createLifetime } from '../utils/lifetime';
 
 /** Matches one scan reports before it stops (`capped`), as thread find. */
 export const REVIEW_FIND_LIMIT = 1000;
@@ -162,7 +163,10 @@ export function createReviewFind<H extends ReviewFindMatch>(host: ReviewFindHost
   let capped = $state(false);
   let error = $state<string | null>(null);
   let seq = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  // The remote scan's debounce. Never disposed: `stop` releases the one
+  // armed timer, and the find is reused after `clear`.
+  const timers = createLifetime();
+  let cancelDebounce: (() => void) | null = null;
   let owedReveal: OwedReveal | null = null;
   // A new query that has not chosen its first match yet.
   let choosing = false;
@@ -240,8 +244,8 @@ export function createReviewFind<H extends ReviewFindMatch>(host: ReviewFindHost
 
   function stop(): void {
     seq += 1;
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    cancelDebounce?.();
+    cancelDebounce = null;
   }
 
   function start(mode: Mode): void {
@@ -274,8 +278,8 @@ export function createReviewFind<H extends ReviewFindMatch>(host: ReviewFindHost
       void go();
       return;
     }
-    timer = setTimeout(() => {
-      timer = null;
+    cancelDebounce = timers.timeout(() => {
+      cancelDebounce = null;
       paneFindReads(host.paneId()).request(go);
     }, mode === 'query' ? REVIEW_FIND_REMOTE_DEBOUNCE_MS : 0);
   }

@@ -1,7 +1,11 @@
 import { suppressNativeContextMenu } from './browserHistoryGuard';
+import { createLifetime, type Lifetime } from './lifetime';
 
 /** Cover app portals as well as the root, and stop global shortcuts while locked. */
 export function createLockSurface(overlay: HTMLElement) {
+  const life = createLifetime();
+  // Owns the body observer while locked.
+  let lockLife: Lifetime | null = null;
   let locked = false;
   const previous = new Map<HTMLElement, boolean>();
   const events = ['keydown', 'keyup', 'click', 'pointerdown', 'contextmenu', 'paste', 'drop'] as const;
@@ -16,7 +20,6 @@ export function createLockSurface(overlay: HTMLElement) {
     }
     for (const child of previous.keys()) if (!child.isConnected) previous.delete(child);
   };
-  const observer = new MutationObserver(cover);
   const blockOutside = (event: Event) => {
     if (locked && !event.composedPath().includes(overlay)) {
       // Inert content leaves only the cover in the tab order. Let a keyboard
@@ -33,8 +36,8 @@ export function createLockSurface(overlay: HTMLElement) {
     event.stopPropagation();
   };
   for (const event of events) {
-    window.addEventListener(event, blockOutside, true);
-    overlay.addEventListener(event, stopAtCover);
+    life.listen(window, event, blockOutside, true);
+    life.listen(overlay, event, stopAtCover);
   }
 
   function setLocked(value: boolean): void {
@@ -42,9 +45,11 @@ export function createLockSurface(overlay: HTMLElement) {
     locked = value;
     if (locked) {
       cover();
-      observer.observe(document.body, { childList: true });
+      lockLife = life.child();
+      lockLife.observe(new MutationObserver(cover), document.body, { childList: true });
     } else {
-      observer.disconnect();
+      lockLife?.dispose();
+      lockLife = null;
       for (const [child, inert] of previous) child.inert = inert;
       previous.clear();
     }
@@ -53,11 +58,7 @@ export function createLockSurface(overlay: HTMLElement) {
     setLocked,
     dispose(): void {
       setLocked(false);
-      observer.disconnect();
-      for (const event of events) {
-        window.removeEventListener(event, blockOutside, true);
-        overlay.removeEventListener(event, stopAtCover);
-      }
+      life.dispose();
     },
   };
 }
