@@ -44,7 +44,9 @@ type Dispatcher struct {
 // ambient window focus/visibility transitions (idle trim reports and passive
 // external-file capability checks). They are not user or backend activity:
 // counting them would keep app_memory_idle from firing while the window sits
-// behind other apps or reports idleness on a timer.
+// behind other apps or reports idleness on a timer. When triggered alongside
+// a real user action (such as opening settings or starting dictation), those
+// actions issue their own stamped RPCs.
 var idleReportMethods = map[string]bool{
 	"RequestWebviewMemoryTrim": true,
 	"DictationSources":         true,
@@ -53,11 +55,11 @@ var idleReportMethods = map[string]bool{
 }
 
 // LastCallUnixNano is when a method call last started or returned, in Unix
-// nanoseconds, 0 before the first; idle reports (idleReportMethods) do not
-// count. A backend with no client attached, or whose clients are idle, sees
-// it stop advancing; the App's idle memory release waits for that. A call
-// that runs for longer than the release's quiet period looks idle while it
-// runs, which costs at most one early release.
+// nanoseconds, 0 before the first; methods in idleReportMethods or declared in
+// RegisterOptions.NonActivity do not count. A backend with no client attached,
+// or whose clients are idle, sees it stop advancing; the App's idle memory
+// release waits for that. A call that runs for longer than the release's quiet
+// period looks idle while it runs, which costs at most one early release.
 func (d *Dispatcher) LastCallUnixNano() int64 { return d.lastCall.Load() }
 
 // Method is the descriptor for a single registered RPC method. The

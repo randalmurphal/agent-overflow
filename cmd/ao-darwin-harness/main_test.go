@@ -5,13 +5,16 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/harness/instanceinfo"
+	"agent-overflow/internal/harnessclient"
 )
 
 func TestSupervisedUpArgsUsesHarnessDriver(t *testing.T) {
@@ -148,4 +151,115 @@ func TestWaitSupervisedProcessTracksRealChildProcess(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("waitSupervisedProcess did not return after child exited")
 	}
+}
+
+func TestSuperviseRunningStopsBackendOnPostStartErrors(t *testing.T) {
+	root := t.TempDir()
+	canonicalRoot, err := instanceinfo.CanonicalPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(canonicalRoot, "agent-overflow")
+	validBootstrap := harnessclient.Bootstrap{
+		PID:              4242,
+		ProcessStartTime: "100.000001",
+		DataRoot:         canonicalRoot,
+		DataDir:          dataDir,
+	}
+
+	t.Run("read error stops backend", func(t *testing.T) {
+		var stopped atomic.Int32
+		err := superviseRunning(
+			t.Context(),
+			root,
+			time.Millisecond,
+			func(string) (harnessclient.Bootstrap, error) {
+				return harnessclient.Bootstrap{}, errors.New("corrupt json")
+			},
+			func(int) (string, bool, error) { return "", false, nil },
+			func() error { stopped.Add(1); return nil },
+		)
+		if err == nil {
+			t.Fatal("superviseRunning = nil, want read error")
+		}
+		if stopped.Load() != 1 {
+			t.Fatalf("stopFn calls = %d, want 1", stopped.Load())
+		}
+	})
+
+	t.Run("validation error stops backend", func(t *testing.T) {
+		var stopped atomic.Int32
+		bad := validBootstrap
+		bad.DataDir = filepath.Join(canonicalRoot, "other")
+		err := superviseRunning(
+			t.Context(),
+			root,
+			time.Millisecond,
+			func(string) (harnessclient.Bootstrap, error) { return bad, nil },
+			func(int) (string, bool, error) { return "", false, nil },
+			func() error { stopped.Add(1); return nil },
+		)
+		if err == nil {
+			t.Fatal("superviseRunning = nil, want validation error")
+		}
+		if stopped.Load() != 1 {
+			t.Fatalf("stopFn calls = %d, want 1", stopped.Load())
+		}
+	})
+
+	t.Run("missing process identity stops backend", func(t *testing.T) {
+		var stopped atomic.Int32
+		missing := validBootstrap
+		missing.ProcessStartTime = ""
+		err := superviseRunning(
+			t.Context(),
+			root,
+			time.Millisecond,
+			func(string) (harnessclient.Bootstrap, error) { return missing, nil },
+			func(int) (string, bool, error) { return "", false, nil },
+			func() error { stopped.Add(1); return nil },
+		)
+		if err == nil {
+			t.Fatal("superviseRunning = nil, want missing identity error")
+		}
+		if stopped.Load() != 1 {
+			t.Fatalf("stopFn calls = %d, want 1", stopped.Load())
+		}
+	})
+
+	t.Run("processStart error stops backend", func(t *testing.T) {
+		var stopped atomic.Int32
+		err := superviseRunning(
+			t.Context(),
+			root,
+			time.Millisecond,
+			func(string) (harnessclient.Bootstrap, error) { return validBootstrap, nil },
+			func(int) (string, bool, error) { return "", false, errors.New("sysctl failed") },
+			func() error { stopped.Add(1); return nil },
+		)
+		if err == nil {
+			t.Fatal("superviseRunning = nil, want processStart error")
+		}
+		if stopped.Load() != 1 {
+			t.Fatalf("stopFn calls = %d, want 1", stopped.Load())
+		}
+	})
+
+	t.Run("already exited instance file does not call stop", func(t *testing.T) {
+		var stopped atomic.Int32
+		err := superviseRunning(
+			t.Context(),
+			root,
+			time.Millisecond,
+			func(string) (harnessclient.Bootstrap, error) { return harnessclient.Bootstrap{}, os.ErrNotExist },
+			func(int) (string, bool, error) { return "", false, nil },
+			func() error { stopped.Add(1); return nil },
+		)
+		if err != nil {
+			t.Fatalf("superviseRunning = %v, want nil", err)
+		}
+		if stopped.Load() != 0 {
+			t.Fatalf("stopFn calls = %d, want 0", stopped.Load())
+		}
+	})
 }

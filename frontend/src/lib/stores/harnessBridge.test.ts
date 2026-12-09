@@ -61,7 +61,7 @@ interface Session {
  * the event registry the store subscribes to is a different object than
  * the one this file imported at the top.
  */
-async function session(opts: { harness: boolean; remote?: boolean; queryOnRegister?: string }): Promise<Session> {
+async function session(opts: { harness: boolean; remote?: boolean; queryOnRegister?: string; failFirstRegister?: boolean }): Promise<Session> {
   vi.resetModules();
   const runtime = await import('../../test/mocks/wailsio-runtime');
   const bindings = await import('../../test/mocks/bindings-app');
@@ -77,7 +77,12 @@ async function session(opts: { harness: boolean; remote?: boolean; queryOnRegist
   harnessMode.setHarnessSessionFromBootstrap(opts.harness);
 
   let pageId = store.__frontendPageIDForTest();
+  let failRegister = opts.failFirstRegister === true;
   const register = bindings.setBindingMock('HarnessRegisterPage', async (...args: unknown[]) => {
+    if (failRegister) {
+      failRegister = false;
+      throw new Error('temporary registration failure');
+    }
     // The backend can query a page the moment it registers, and the
     // transport delivers that event ahead of the registration reply, after
     // the call has returned its pending reply.
@@ -368,6 +373,24 @@ describe('installHarnessBridge', () => {
     await settle(() => s.registrations().length > 1);
     expect(s.registrations()).toHaveLength(2);
     teardown();
+  });
+
+  it('clears a failed page registration so a later query retries and succeeds', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const s = await session({ harness: true, failFirstRegister: true });
+      const teardown = s.install();
+      await settle(() => s.registrations().length === 1);
+
+      s.emitQuery('uq-retry', { v: 1, kind: 'viewport' });
+      await settle(() => s.replies().length > 0);
+      expect(s.registrations()).toHaveLength(2);
+      expect(s.replies()[0]![1]).toBe('uq-retry');
+      expect(s.replies()[0]![2]).toMatchObject({ v: 1 });
+      teardown();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('is safe to tear down a session that never armed', async () => {

@@ -93,12 +93,18 @@ function publishPageIdentity(): void {
 }
 
 function registerPage(): Promise<void> {
-  pageRegistration.current ??= Call.ByName('HarnessRegisterPage', FRONTEND_PAGE_ID, harnessPageMarker(),
-    typeof window !== 'undefined' ? window.location.origin : '').then((identity: unknown) => {
-      if (!identity || typeof identity !== 'object' || (identity as { pageId?: unknown }).pageId !== FRONTEND_PAGE_ID) {
-        throw new Error('harness page registration returned a different page identity');
-      }
-    });
+  if (pageRegistration.current === null) {
+    const tracked = Call.ByName('HarnessRegisterPage', FRONTEND_PAGE_ID, harnessPageMarker(),
+      typeof window !== 'undefined' ? window.location.origin : '').then((identity: unknown) => {
+        if (!identity || typeof identity !== 'object' || (identity as { pageId?: unknown }).pageId !== FRONTEND_PAGE_ID) {
+          throw new Error('harness page registration returned a different page identity');
+        }
+      }).catch((err) => {
+        if (pageRegistration.current === tracked) pageRegistration.current = null;
+        throw err;
+      });
+    pageRegistration.current = tracked;
+  }
   return pageRegistration.current;
 }
 

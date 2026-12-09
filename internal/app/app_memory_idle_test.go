@@ -380,8 +380,12 @@ func TestAppMemoryIdleReleaseTrimsTheStore(t *testing.T) {
 	if outcome := r.tick(); outcome != memoryIdleReleased {
 		t.Fatalf("tick = %q, want %q", outcome, memoryIdleReleased)
 	}
-	if got := a.store.PoolStats(); got.Writer.CachedStatements != 0 || got.Reader.CachedStatements != 0 {
-		t.Fatalf("a single idle release kept statements: %+v, want 0 on both pools", got)
+	// Check the deterministic writer pool here: the store's background WAL
+	// checkpointer can briefly borrow a reader connection after CreateProject,
+	// so reader-pool trimming is verified on an isolated store in
+	// internal/store (TestReleaseIdleMemoryTrimsEveryConnectionInPlace).
+	if got := a.store.PoolStats(); got.Writer.CachedStatements != 0 {
+		t.Fatalf("a single idle release kept writer statements: %+v, want 0", got)
 	}
 	// A subsequent tick without new activity does not re-run.
 	r.now = func() time.Time { return now.Add(time.Minute) }
