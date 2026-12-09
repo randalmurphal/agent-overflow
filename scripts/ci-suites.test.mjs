@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { sep } from 'node:path';
-import { CHROMIUM_LAUNCHER, E2E_SHARDS, e2eShards, harnessTestPackages, jobs, launchesChromium, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
+import { CHROMIUM_LAUNCHER, E2E_SHARDS, codeqlEvents, codeqlLanguages, codeqlSkips, e2eShards, harnessTestPackages, jobs, launchesChromium, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 import { PROJECT_INPUTS, READERS, TRIGGERS } from '../frontend/scripts/vitest-changed.check.mjs';
 import { vitestSlots } from './ci-cache.mjs';
 
@@ -144,15 +146,16 @@ test('the shard timings name the gate specs in seconds', () => {
 });
 
 test('the longest spec file goes to the shard with the least time, and an untimed one counts as the median', () => {
-  const specs = Array.from({ length: E2E_SHARDS + 2 }, (_, i) => `s${i}.spec.ts`);
-  const weights = { 's0.spec.ts': 100, 's1.spec.ts': 90, 's2.spec.ts': 80, 's3.spec.ts': 70, 's4.spec.ts': 60, 's5.spec.ts': 50,
-    's6.spec.ts': 40, 's7.spec.ts': 30, 's8.spec.ts': 5, 'gone.spec.ts': 1000 };
-  // s9 counts as 60, the median of s0 to s8, after s4 by name. The eight
-  // longest fill the shards; s7 joins the 40 seconds of s6, and s8 the 50
-  // of s5. A file the timings name that is gone takes no shard.
+  const specs = Array.from({ length: E2E_SHARDS + 2 }, (_, i) => `s${String(i).padStart(2, '0')}.spec.ts`);
+  const weights = { 's00.spec.ts': 100, 's01.spec.ts': 90, 's02.spec.ts': 80, 's03.spec.ts': 70, 's04.spec.ts': 60, 's05.spec.ts': 50,
+    's06.spec.ts': 40, 's07.spec.ts': 30, 's08.spec.ts': 20, 's09.spec.ts': 15, 's10.spec.ts': 5, 'gone.spec.ts': 1000 };
+  // s11 counts as 50, the median of s00 to s10, after s05 by name. The ten
+  // longest fill the shards; s09 joins the 20 seconds of s08, and s10 the
+  // 30 of s07. A file the timings name that is gone takes no shard.
   assert.deepEqual(e2eShards('push', undefined, harness, specs, weights),
-    [['s0.spec.ts'], ['s1.spec.ts'], ['s2.spec.ts'], ['s3.spec.ts'], ['s4.spec.ts'], ['s9.spec.ts'], ['s5.spec.ts', 's8.spec.ts'], ['s6.spec.ts', 's7.spec.ts']]);
-  assert.throws(() => e2eShards('push', undefined, harness, specs.slice(0, E2E_SHARDS - 1), weights), /shard 8 names no spec files/);
+    [['s00.spec.ts'], ['s01.spec.ts'], ['s02.spec.ts'], ['s03.spec.ts'], ['s04.spec.ts'], ['s05.spec.ts'], ['s11.spec.ts'],
+      ['s06.spec.ts'], ['s07.spec.ts', 's10.spec.ts'], ['s08.spec.ts', 's09.spec.ts']]);
+  assert.throws(() => e2eShards('push', undefined, harness, specs.slice(0, E2E_SHARDS - 1), weights), new RegExp(`shard ${E2E_SHARDS} names no spec files`));
   assert.throws(() => e2eShards('push', undefined, harness, [...specs, 'a b.spec.ts'], weights), /not a spec file under e2e\/tests/);
 });
 
@@ -160,8 +163,8 @@ test('a shard list is the shard count of non-empty lists of spec files, each in 
   const good = Array.from({ length: E2E_SHARDS }, (_, i) => [`dir/s${i}.spec.ts`]);
   validateShards(good);
   for (const [shards, error] of [
-    [good.slice(1), /not 8 lists/],
-    [{}, /not 8 lists/],
+    [good.slice(1), new RegExp(`not ${E2E_SHARDS} lists`)],
+    [{}, new RegExp(`not ${E2E_SHARDS} lists`)],
     [[[], ...good.slice(1)], /shard 1 names no spec files/],
     [[['dir/s1.spec.ts'], ...good.slice(1)], /dir\/s1.spec.ts is in more than one e2e shard/],
     [[['../x.spec.ts'], ...good.slice(1)], /not a spec file/],
@@ -178,8 +181,9 @@ test('the shard command prints the files of one shard from the plan, and refuses
   assert.equal(/^e2e-shards=(.*)$/m.exec(printed)[1], JSON.stringify(shards));
   const shard = (index, SHARDS) => execFileSync('node', ['scripts/ci-suites.mjs', 'shard', index], { cwd, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SHARDS } });
   for (let index = 1; index <= E2E_SHARDS; index++) assert.equal(shard(String(index), JSON.stringify(shards)), `${shards[index - 1].join('\n')}\n`);
-  for (const [index, SHARDS, error] of [['0', JSON.stringify(shards), /no e2e shard 0/], ['9', JSON.stringify(shards), /no e2e shard 9/],
-    ['1.5', JSON.stringify(shards), /no e2e shard 1.5/], ['1', '', /SHARDS holds no e2e shards/], ['1', JSON.stringify(shards.slice(1)), /not 8 lists/]]) {
+  const past = String(E2E_SHARDS + 1);
+  for (const [index, SHARDS, error] of [['0', JSON.stringify(shards), /no e2e shard 0/], [past, JSON.stringify(shards), new RegExp(`no e2e shard ${past}`)],
+    ['1.5', JSON.stringify(shards), /no e2e shard 1.5/], ['1', '', /SHARDS holds no e2e shards/], ['1', JSON.stringify(shards.slice(1)), new RegExp(`not ${E2E_SHARDS} lists`)]]) {
     assert.throws(() => shard(index, SHARDS), err => error.test(err.stderr), `${index} ${SHARDS.slice(0, 20)}`);
   }
 });
@@ -335,7 +339,7 @@ test('the chromium command prints whether one shard of the plan launches the reg
   const chromium = index => execFileSync('node', ['scripts/ci-suites.mjs', 'chromium', index], { cwd, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SHARDS: JSON.stringify(shards) } });
   const printed = shards.map((_, i) => chromium(String(i + 1)));
   assert.deepEqual(printed, shards.map(specs => `${specs.includes('compact-browser-lock.spec.ts')}\n`));
-  assert.throws(() => chromium('9'), err => /no e2e shard 9/.test(err.stderr));
+  assert.throws(() => chromium(String(E2E_SHARDS + 1)), err => new RegExp(`no e2e shard ${E2E_SHARDS + 1}`).test(err.stderr));
 });
 
 test('a pull request skips a Vitest tooling check when no path it changes can change the check', () => {
@@ -575,4 +579,74 @@ test('each whole-tree gate is a step of its job with no condition of its own', (
       assert.doesNotMatch(steps[0], /^\s*(- )?if:/m, `${id} runs ${target} on a condition`);
     }
   }
+});
+
+test('a pull request analyzes the CodeQL languages its paths can reach; a push and the schedule analyze every one', () => {
+  const both = ['go', 'javascript-typescript'];
+  assert.deepEqual(Object.keys(codeqlSkips), both);
+  for (const event of ['push', 'schedule']) assert.deepEqual(codeqlLanguages(event, undefined, harness), both, event);
+  const cases = [
+    [['docs/architecture/development.md', 'internal/app/AGENTS.md', 'README.md'], []],
+    [['e2e/tests/pane-find.spec.ts', 'e2e/src/harness.ts', 'e2e/package.json'], []],
+    [['frontend/src/lib/x.svelte', 'frontend/src/lib/x.test.ts', 'frontend/package.json', 'docs/x.md'], ['javascript-typescript']],
+    [['frontend/src/test/setup.ts', 'e2e/tests/x.spec.ts'], ['javascript-typescript']],
+    [['internal/app/app.go', 'internal/app/app_test.go', 'internal/store/store_test.go', 'go.mod', 'go.sum', 'docs/x.md'], ['go']],
+    [['main.go', 'e2e/tests/x.spec.ts'], ['go']],
+    [['internal/app/app.go', 'frontend/src/lib/x.ts'], both],
+    // A path no class decides reaches both: the workflow, the setup
+    // action, scripts, the Makefile, testdata, assets, a new kind of file.
+    ...['.github/workflows/codeql.yml', '.github/actions/setup/action.yml', 'scripts/ci-suites.mjs', 'Makefile',
+      'internal/harness/scenario/library/x.json', 'internal/theme/assets/x.css', 'mobile/src/x.ts', 'x.unknown'].map(path => [[path], both]),
+  ];
+  for (const [paths, want] of cases) assert.deepEqual(codeqlLanguages('pull_request', paths, harness), want, paths.join(' '));
+  assert.throws(() => codeqlLanguages('pull_request', undefined, harness), /needs its changed paths/);
+  assert.throws(() => codeqlLanguages('workflow_dispatch', undefined, harness), /no CodeQL plan for event workflow_dispatch/);
+});
+
+test('the codeql command prints the languages a run analyzes', () => {
+  const cwd = new URL('..', import.meta.url);
+  const codeql = (...args) => execFileSync('node', ['scripts/ci-suites.mjs', 'codeql', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
+  assert.equal(codeql('push'), 'languages=["go","javascript-typescript"]\n');
+  const dir = mkdtempSync(join(tmpdir(), 'ci-suites-'));
+  try {
+    const paths = join(dir, 'paths');
+    writeFileSync(paths, 'frontend/src/lib/x.ts\ndocs/x.md\n');
+    assert.equal(codeql('pull_request', paths), 'languages=["javascript-typescript"]\n');
+    writeFileSync(paths, 'docs/x.md\n');
+    assert.equal(codeql('pull_request', paths), 'languages=[]\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.throws(() => codeql('pull_request'), err => /needs its changed paths/.test(err.stderr));
+});
+
+test('codeql.yml analyzes the languages the plan names, and a skipped language runs no job', () => {
+  const text = readFileSync(new URL('../.github/workflows/codeql.yml', import.meta.url), 'utf8');
+  const on = /\non:\n((?:  .*\n)+)/.exec(text)[1];
+  assert.deepEqual([...on.matchAll(/^  ([a-z_]+):/gm)].map(match => match[1]).sort(), [...codeqlEvents].sort());
+  const found = workflowJobs('codeql.yml');
+  assert.deepEqual(Object.keys(found).sort(), ['analyze', 'languages']);
+  assert.match(found.languages.outputs, /^      languages: \$\{\{ steps\.plan\.outputs\.languages \}\}$/m);
+  const plans = found.languages.steps.filter(step => step.includes('scripts/ci-suites.mjs codeql'));
+  assert.equal(plans.length, 1);
+  assert.match(plans[0], /id: plan\n/);
+  assert.match(plans[0], /scripts\/ci-change\.sh "\$RUNNER_TEMP\/change"\n\s+paths=\("\$RUNNER_TEMP\/change\/paths"\)/);
+  assert.match(plans[0], /node scripts\/ci-suites\.mjs codeql "\$GITHUB_EVENT_NAME" "\$\{paths\[@\]\}" \| tee -a "\$GITHUB_OUTPUT"/);
+  // An empty list skips the job before its matrix expands.
+  assert.deepEqual(found.analyze.needs, ['languages']);
+  assert.equal(found.analyze.if, "needs.languages.outputs.languages != '[]'");
+  assert.match(found.analyze.strategy, /^      matrix:\n        language: \$\{\{ fromJSON\(needs\.languages\.outputs\.languages\) \}\}\n$/m);
+  assert.doesNotMatch(found.analyze.strategy, /include:/, 'the plan alone names the languages');
+  // javascript-typescript skips e2e paths because its config ignores them.
+  assert.match(text, /\n            paths-ignore:\n(?:              - .*\n)*              - e2e\n/);
+  // The Go build embeds a one-file stand-in for frontend/dist instead of
+  // building the bundle, written before the traced build.
+  const steps = found.analyze.steps;
+  const setup = steps.findIndex(step => step.includes('uses: ./.github/actions/setup'));
+  const stub = steps.findIndex(step => step.includes('frontend/dist/index.html'));
+  const build = steps.findIndex(step => step.includes('name: Build for the Go extractor'));
+  assert.ok(setup >= 0 && stub > setup && build > stub, `setup ${setup}, stand-in ${stub}, build ${build}`);
+  assert.doesNotMatch(steps[setup], /frontend-dist|frontend-deps/);
+  for (const index of [setup, stub, build]) assert.match(steps[index], /if: matrix\.language == 'go'\n/);
+  assert.match(text, /build-mode: \$\{\{ matrix\.language == 'go' && 'manual' \|\| 'none' \}\}/);
 });

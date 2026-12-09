@@ -1,7 +1,7 @@
-// Plans a CI run: which of ci.yml's jobs it runs, from the event and, for a
-// pull request, the paths it changes, and afterwards whether the run
-// passed. These rules live only here; docs/architecture/development.md
-// points at this file.
+// Plans a CI run: which of ci.yml's jobs it runs and which languages
+// codeql.yml analyzes, from the event and, for a pull request, the paths
+// it changes, and afterwards whether the run passed. These rules live only
+// here; docs/architecture/development.md points at this file.
 //
 //   node scripts/ci-suites.mjs plan EVENT [PATHS_FILE]
 //       (the toolchain job) prints plan=JSON for GITHUB_OUTPUT: every job
@@ -11,6 +11,9 @@
 //       e2e-shards=JSON: the spec files each runner of the e2e job runs,
 //       less the tooling specs the change cannot reach (e2eShards below). A pull request needs PATHS_FILE; a push or a
 //       manual run runs every suite, every spec and every check.
+//   node scripts/ci-suites.mjs codeql EVENT [PATHS_FILE]   (the languages
+//       job of codeql.yml) prints languages=JSON, the languages the run
+//       analyzes (codeqlLanguages below). A pull request needs PATHS_FILE.
 //   node scripts/ci-suites.mjs shard N   (each runner of the e2e job, with
 //       the plan's e2e-shards in SHARDS) prints the spec files of shard N,
 //       one per line, for AO_E2E_SHARD_FILE (e2e/src/shard-filter.ts).
@@ -158,8 +161,10 @@ export function skippedSpecs(paths, harnessPackages) {
 }
 
 // E2E_SHARDS is the number of runners the e2e job of ci.yml splits the
-// Playwright suite across, its matrix.
-export const E2E_SHARDS = 8;
+// Playwright suite across, its matrix. Ten brings the slowest shard level
+// with the longest Go test shard, which bounds a pull request's run, while
+// a run's peak stays under 20 concurrent Linux jobs.
+export const E2E_SHARDS = 10;
 const TIMINGS = 'e2e/shard-timings.json';
 // A spec file a shard names: a path under e2e/tests/, no `..` and no spaces.
 const SHARD_SPEC = /^[\w-]+(\.[\w-]+)*(\/[\w-]+(\.[\w-]+)*)*\.spec\.ts$/;
@@ -392,6 +397,28 @@ export function verdict(planText, needs) {
   return problems;
 }
 
+// codeqlSkips names, for each language codeql.yml analyzes, the classes of
+// path its analysis cannot read: Go analyzes the Go code its build
+// compiles; javascript-typescript extracts the source outside the config's
+// paths-ignore, which holds e2e. A pull request whose every path is in a
+// language's classes skips that language; any other path, a new kind of
+// file included, analyzes it. A push and the weekly schedule analyze every
+// language, so the default branch's alerts stay complete.
+export const codeqlSkips = {
+  go: ['docs', 'e2e', 'frontend', 'frontend-test'],
+  'javascript-typescript': ['docs', 'e2e', 'go', 'go-test'],
+};
+export const codeqlEvents = ['pull_request', 'push', 'schedule'];
+
+export function codeqlLanguages(event, paths, harnessPackages) {
+  if (!codeqlEvents.includes(event)) throw new Error(`no CodeQL plan for event ${event}; codeql.yml runs on ${codeqlEvents.join(', ')}`);
+  if (event !== 'pull_request') return Object.keys(codeqlSkips);
+  if (paths === undefined) throw new Error('a pull request plan needs its changed paths');
+  return Object.entries(codeqlSkips)
+    .filter(([, skips]) => paths.some(path => !skips.includes(classify(path, harnessPackages))))
+    .map(([language]) => language);
+}
+
 // shardSpecs is the spec files of shard N of the plan in SHARDS.
 function shardSpecs(arg) {
   const index = Number(arg);
@@ -416,6 +443,12 @@ function main([command, ...args]) {
     console.log(`e2e-shards=${JSON.stringify(e2eShards(event, paths, harness))}`);
     return;
   }
+  if (command === 'codeql' && (args.length === 1 || args.length === 2)) {
+    const [event, pathsFile] = args;
+    const paths = pathsFile === undefined ? undefined : readFileSync(pathsFile, 'utf8').split('\n').filter(Boolean);
+    console.log(`languages=${JSON.stringify(codeqlLanguages(event, paths, harnessTestPackages()))}`);
+    return;
+  }
   if (command === 'shard' && args.length === 1) {
     console.log(shardSpecs(args[0]).join('\n'));
     return;
@@ -437,7 +470,7 @@ function main([command, ...args]) {
     if (problems.length > 0) throw new Error(problems.join('; '));
     return;
   }
-  throw new Error('usage: ci-suites.mjs plan EVENT [PATHS_FILE] | shard N | chromium N | timings LISTING LOG... | verdict');
+  throw new Error('usage: ci-suites.mjs plan EVENT [PATHS_FILE] | codeql EVENT [PATHS_FILE] | shard N | chromium N | timings LISTING LOG... | verdict');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

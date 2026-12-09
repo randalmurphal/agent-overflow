@@ -184,7 +184,7 @@ frontend job (`check`, `build`, `frontend-deadcode`, `frontend-lint`),
 Vitest projects as `make vitest-unit` and `make vitest-browser` (on a
 pull request with `VITEST_BASE`, so only the test files its diff can
 affect run), and one
-`make harness-build` whose output eight Playwright shards run with
+`make harness-build` whose output ten Playwright shards run with
 `bin/ao-harness-e2e`, three workers each (`AO_E2E_WORKERS`), selecting each
 shard's time-balanced spec list via `AO_E2E_SHARD_FILE` (planned from
 `e2e/shard-timings.json` with skipped tooling specs omitted on pull requests).
@@ -282,7 +282,11 @@ longer names, never another key. It fails when the entries it keeps plus
 all others pass GitHub's 10 GB, and warns when two generations of this
 pipeline's caches would: a push's saves hold both until it runs
 (`scripts/ci-cache-cleanup.mjs`). `codeql.yml` scans Go and
-TypeScript; `dependabot.yml` opens only security updates for Go, npm,
+TypeScript: a push to `main` and the weekly schedule analyze both, and a
+pull request analyzes the languages its changed paths can reach
+(`scripts/ci-suites.mjs` `codeqlLanguages`). The Go analysis embeds a
+one-file stand-in for `frontend/dist` rather than building the bundle.
+`dependabot.yml` opens only security updates for Go, npm,
 Gradle and actions; `dependency-review-action` checks pull request
 dependency changes.
 
