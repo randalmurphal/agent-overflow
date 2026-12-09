@@ -21,7 +21,7 @@ describe('payloadDataCache', () => {
     expect(got).toBeDefined();
     expect(got?.chunks).toEqual(['hello world']);
     expect(got?.totalSize).toBe(11);
-    expect(got?.bytes).toBe(11);
+    expect(got?.bytes).toBe(22);
   });
 
   it('treats a different version as a cache miss without evicting the old entry', () => {
@@ -73,21 +73,23 @@ describe('payloadDataCache', () => {
     });
     const after1 = payloadCacheStats();
     expect(after1.entries).toBe(1);
-    expect(after1.bytes).toBe(3);
+    // Two bytes per UTF-16 code unit.
+    expect(after1.bytes).toBe(6);
 
     writePayloadCache('thread-1', 'payload-a', 1, {
       chunks: ['abcdef'], hasFullChunks: true, totalSize: 6, isComplete: true, loadedBytes: 6,
     });
     const after2 = payloadCacheStats();
     expect(after2.entries).toBe(1);
-    expect(after2.bytes).toBe(6);
+    expect(after2.bytes).toBe(12);
 
     expect(readPayloadCache('thread-1', 'payload-a', 1)?.chunks).toEqual(['abcdef']);
   });
 
   it('does not cache a single entry larger than the cache budget', () => {
+    // 9M chars is 18 MiB of UTF-16, past the 16 MiB budget.
     writePayloadCache('thread-1', 'payload-huge', 1, {
-      chunks: ['x'.repeat(17 * 1024 * 1024)],
+      chunks: ['x'.repeat(9 * 1024 * 1024)],
       hasFullChunks: true,
       totalSize: 17 * 1024 * 1024,
       isComplete: true,
@@ -115,7 +117,7 @@ describe('payloadDataCache', () => {
     expect(readPayloadCache('thread-1', 'payload-b', 1)).toBeUndefined();
     expect(readPayloadCache('thread-2', 'payload-a', 1)?.chunks).toEqual(['t2a']);
     expect(payloadCacheStats().entries).toBe(1);
-    expect(payloadCacheStats().bytes).toBe(3);
+    expect(payloadCacheStats().bytes).toBe(6);
   });
 
   // Each row's first entry is owned by 'thread'; its second only looks

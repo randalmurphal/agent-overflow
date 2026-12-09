@@ -169,6 +169,22 @@ describe('resolveWorkflowRun', () => {
       expect(getWorkflowsOverlayRunId()).toBe('run-2');
     });
 
+    it('stays on the receipt when its cleanup runs before the advance reads the run', async () => {
+      let removed = false;
+      setBindingMock('WorkflowGetItem', async () => answer(!removed));
+      await resolveWorkflowRun(landed, { kind: 'merge' }, 0, bindings());
+      // The person removes the worktree before the advance timer fires.
+      const cleanupItem = vi.fn(async () => {
+        removed = true;
+        return { removed: ['/wt/run-1'], retained: [] };
+      });
+      await resolveWorkflowRun(disposed, { kind: 'cleanup' }, 0, bindings({ cleanupItem }));
+      await vi.advanceTimersByTimeAsync(WORKFLOW_AUTO_ADVANCE_MS * 4);
+      expect(cleanupItem).toHaveBeenCalledWith('run-1');
+      expect(getWorkflowsOverlayRunId()).toBe('run-1');
+      expect(getWorkflowReceipt('run-1')?.kind).toBe('merged');
+    });
+
     it('drops the advance when the pane session ends while the run is read', async () => {
       let answerRead!: (value: ReturnType<typeof answer>) => void;
       setBindingMock('WorkflowGetItem', () => new Promise((resolve) => { answerRead = resolve; }));

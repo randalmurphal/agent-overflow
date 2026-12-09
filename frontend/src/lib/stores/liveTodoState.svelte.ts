@@ -153,7 +153,7 @@ function shouldHydrateLiveTodoSnapshot(snapshot: LiveTodoSnapshot): boolean {
 }
 
 export function createLiveTodoState(): LiveTodoState {
-  let liveTodo: LiveTodo | null = $state(null);
+  let liveTodo: LiveTodo | null = $state.raw(null);
   let liveTodoShowAll = $state(false);
   let activityRailTodosOpen = $state(false);
   let activityRailBackgroundOpen = $state(false);

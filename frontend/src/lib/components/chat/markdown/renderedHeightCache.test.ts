@@ -6,6 +6,7 @@ import {
   writeMermaidRenderedHeight,
   __renderedHeightCacheSizesForTest,
   __resetRenderedHeightCachesForTest,
+  __renderedHeightCacheKeysForTest,
 } from './renderedHeightCache';
 
 // Unit coverage for the read/write API used by both StreamdownMathHost
@@ -98,6 +99,50 @@ describe('renderedHeightCache (mermaid)', () => {
     expect(readMermaidRenderedHeight('d-0')).toBeUndefined();
     expect(readMermaidRenderedHeight('d-1')).toBeUndefined();
     expect(readMermaidRenderedHeight('d-101')).toBe(102);
+  });
+});
+
+describe('renderedHeightCache (keys)', () => {
+  it('keys by length and hash, never holding the source itself', () => {
+    const source = `graph TD\n${'A-->B\n'.repeat(2000)}`;
+    writeMermaidRenderedHeight(source, 300);
+    writeMathRenderedHeight(source, 40);
+    const keys = __renderedHeightCacheKeysForTest();
+    expect(keys).toHaveLength(2);
+    for (const key of keys) {
+      expect(key).toMatch(/^\d+:[0-9a-f]{16}$/);
+      expect(key.length).toBeLessThan(32);
+    }
+    expect(readMermaidRenderedHeight(source)).toBe(300);
+    expect(readMathRenderedHeight(source)).toBe(40);
+  });
+
+  it('tells apart sources of one length and of one prefix', () => {
+    writeMermaidRenderedHeight('graph TD; A-->B', 100);
+    writeMermaidRenderedHeight('graph TD; A-->C', 200);
+    writeMermaidRenderedHeight('graph TD; A-->B ', 300);
+    expect(readMermaidRenderedHeight('graph TD; A-->B')).toBe(100);
+    expect(readMermaidRenderedHeight('graph TD; A-->C')).toBe(200);
+    expect(readMermaidRenderedHeight('graph TD; A-->B ')).toBe(300);
+    // Every single-char edit of a short source keys apart.
+    const base = 'x^2 + y^2 = z^2';
+    const seen = new Set<string>();
+    for (let index = 0; index < base.length; index++) {
+      for (const ch of 'abcdefghijklmnopqrstuvwxyz0123456789') {
+        const edited = base.slice(0, index) + ch + base.slice(index + 1);
+        if (edited === base || seen.has(edited)) continue;
+        seen.add(edited);
+        writeMathRenderedHeight(edited, seen.size);
+      }
+    }
+    __resetRenderedHeightCachesForTest();
+    const keys = new Set<string>();
+    for (const edited of seen) {
+      writeMathRenderedHeight(edited, 1);
+      keys.add(__renderedHeightCacheKeysForTest().at(-1)!);
+      __resetRenderedHeightCachesForTest();
+    }
+    expect(keys.size).toBe(seen.size);
   });
 });
 

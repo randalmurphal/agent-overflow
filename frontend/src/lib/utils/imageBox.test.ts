@@ -27,7 +27,8 @@ describe('reservedImageBox', () => {
 describe('paintedSize', () => {
   it('marks a fluid answer fluid, and leaves every other answer as pixels', () => {
     expect(paintedSize({ width: 16, height: 9, originalWidth: 16, originalHeight: 9, fluid: true })).toEqual({ width: 16, height: 9, fluid: true });
-    expect(paintedSize({ width: 320, height: 240, originalWidth: 640, originalHeight: 480, fluid: false })).toEqual({ width: 640, height: 480 });
-    expect(paintedSize({ width: 320, height: 240, originalWidth: 640, originalHeight: 480 })).toEqual({ width: 640, height: 480 });
+    // The served variant's pixels ride along for the cache budget.
+    expect(paintedSize({ width: 320, height: 240, originalWidth: 640, originalHeight: 480, fluid: false })).toEqual({ width: 640, height: 480, pixels: 320 * 240 });
+    expect(paintedSize({ width: 320, height: 240, originalWidth: 640, originalHeight: 480 })).toEqual({ width: 640, height: 480, pixels: 320 * 240 });
   });
 });

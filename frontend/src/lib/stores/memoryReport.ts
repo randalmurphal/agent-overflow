@@ -42,7 +42,7 @@ export interface MemoryReport {
     htmlFragments: { entries: number; chars: number };
     mediaBlobs: ReturnType<typeof mediaBlobCacheStats>;
     payloads: { entries: number; bytes: number };
-    parseJson: { entries: number; chars: number };
+    parseJson: { entries: number; bytes: number };
     patchFiles: { entries: number; chars: number };
     diffSpans: { entries: number; bytes: number };
     liveCodeRows: number;

@@ -183,7 +183,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
       makeItem({ id: 'a', summary: 'first' }),
       makeItem({ id: 'b', itemIndex: 1, summary: 'second' }),
     ]);
-    pane.thread!.id = 'thread-snap-write';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-snap-write' });
 
     render(MessageTimeline, { props: { pane } });
     await tick();
@@ -222,7 +222,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
       makeItem({ id: 'a', summary: 'first' }),
       makeItem({ id: 'b', itemIndex: 1, summary: 'second' }),
     ]);
-    pane.thread!.id = 'thread-size-cache';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-size-cache' });
 
     render(MessageTimeline, { props: { pane } });
     await tick();
@@ -337,7 +337,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
       makeItem({ id: 'a', summary: 'first' }),
       makeItem({ id: 'b', itemIndex: 1, summary: 'second' }),
     ]);
-    pane.thread!.id = 'thread-escaped-near-bottom';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-escaped-near-bottom' });
 
     const { getByTestId } = render(MessageTimeline, { props: { pane } });
     await tick();
@@ -377,7 +377,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     const pane = await buildPane(undefined, [
       makeItem({ id: 'pinned-item', summary: 'pinned' }),
     ]);
-    pane.thread!.id = 'thread-restore-anchor';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-restore-anchor' });
     const loadUntilItem = vi.spyOn(pane, 'loadUntilItem').mockResolvedValue('loaded');
 
     render(MessageTimeline, { props: { pane } });
@@ -401,7 +401,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
       makeItem({ id: 'b', itemIndex: 1, summary: 'second' }),
       makeItem({ id: 'c', itemIndex: 2, summary: 'last' }),
     ]);
-    pane.thread!.id = 'thread-bottom-restore';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-bottom-restore' });
 
     let forceStickSpy: ReturnType<typeof vi.spyOn> | null = null;
     let observeSpy: ReturnType<typeof vi.spyOn> | null = null;
@@ -534,7 +534,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
       offsetTop: -120,
     });
     const pane = await buildPane(undefined, items);
-    pane.thread!.id = 'thread-anchor-fallback';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-anchor-fallback' });
     const loadUntilItem = vi.spyOn(pane, 'loadUntilItem').mockResolvedValue(result);
 
     render(MessageTimeline, { props: { pane } });
@@ -1503,7 +1503,7 @@ describe('scroll integration — mid-list inserts re-sort and re-index', () => {
     // Snapshot round-trips: save an anchor for t2 (which was index 1
     // before the insert and is still index 1 after), and verify it
     // restores to the same item.
-    pane.thread!.id = 'thread-midlist-insert';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-midlist-insert' });
     setThreadScrollSnapshot('thread-midlist-insert', {
       kind: 'anchor',
       itemId: 't2',
@@ -1583,7 +1583,7 @@ describe('scroll integration — a load under a following reader', () => {
       makeItem({ id: `m:${i}`, turnIndex: i, summary: `m${i}` }),
     );
     const pane = await buildPane(undefined, items);
-    pane.thread!.id = 'thread-load-older-following';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-load-older-following' });
     Object.defineProperty(pane, 'hasMoreHistory', { configurable: true, get: () => true });
     Object.defineProperty(pane, 'loadingOlder', { configurable: true, get: () => false });
     const loadOlder = vi.spyOn(pane, 'loadOlder').mockResolvedValue({
@@ -2878,7 +2878,7 @@ describe('row geometry containment — application point', () => {
       makeItem({ id: 'geo-a', summary: 'first' }),
       makeItem({ id: 'geo-b', itemIndex: 1, summary: 'second' }),
     ]);
-    pane.thread!.id = 'thread-geometry-anchor';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-geometry-anchor' });
 
     const { container } = render(MessageTimeline, { props: { pane } });
     await waitFor(() => {
@@ -2903,7 +2903,7 @@ describe('scroll integration — attributed reader input and nested compaction s
       makeItem({ id: `attr:${i}`, turnIndex: i, summary: `msg ${i}` }),
     );
     const pane = await buildPane(undefined, items);
-    pane.thread!.id = 'thread-attributed-input';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-attributed-input' });
     Object.defineProperty(pane, 'hasMoreHistory', { configurable: true, get: () => true });
     Object.defineProperty(pane, 'loadingOlder', { configurable: true, get: () => false });
     const loadOlder = vi.spyOn(pane, 'loadOlder').mockResolvedValue({
@@ -2984,7 +2984,7 @@ describe('scroll integration — attributed reader input and nested compaction s
       makeItem({ id: 'post', turnIndex: 2, itemIndex: 0, summary: 'after' }),
     ];
     const pane = await buildPane(undefined, items);
-    pane.thread!.id = 'thread-compaction-nested';
+    pane.replaceThread({ ...pane.thread!, id: 'thread-compaction-nested' });
 
     const { container, getByTestId } = render(MessageTimeline, { props: { pane } });
     await waitFor(() => {

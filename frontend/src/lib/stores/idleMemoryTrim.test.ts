@@ -7,7 +7,10 @@ import {
   IDLE_TRIM_REATTEMPT_MS,
   IDLE_TRIM_ACTIVE_TURN_RETRY_MS,
   IDLE_TRIM_CHECK_MS,
+  LOCAL_TRIM_COOLDOWN_MS,
+  LOCAL_TRIM_ACTIVITY_QUIET_MS,
 } from './idleMemoryTrim';
+import { noteCacheActivity } from '../utils/cacheActivity';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 import { __resetRunModeForTest } from '../transport/runMode';
 import { registerIdleCacheTrimmer } from './idleCacheTrim';
@@ -259,7 +262,7 @@ describe('idleMemoryTrim', () => {
     },
   );
 
-  it('holds the local trim to the reattempt floor when input keeps resuming', async () => {
+  it('holds the local trim to its cooldown when input keeps resuming', async () => {
     setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
     const cacheTrimmer = vi.fn();
     const unregister = registerIdleCacheTrimmer(cacheTrimmer);
@@ -267,15 +270,149 @@ describe('idleMemoryTrim', () => {
       stop = startIdleMemoryTrim();
       await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
       expect(cacheTrimmer).toHaveBeenCalledTimes(1);
-      // Short quiet windows inside the floor do not trim again.
+      expect(cacheTrimmer).toHaveBeenLastCalledWith('idle');
+      // Short quiet windows inside the cooldown do not trim again.
       window.dispatchEvent(new Event('keydown'));
       await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
       expect(cacheTrimmer).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS);
+      // The cooldown is a minute, not the GC request's five.
+      await vi.advanceTimersByTimeAsync(LOCAL_TRIM_COOLDOWN_MS);
       expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+      expect(LOCAL_TRIM_COOLDOWN_MS).toBeLessThan(IDLE_TRIM_REATTEMPT_MS);
     } finally {
       unregister();
     }
+  });
+
+  describe('an unattended turn (streamed frames, no input)', () => {
+    /** Streams a frame every check for `ms`, touching no input. */
+    async function stream(ms: number): Promise<void> {
+      for (let elapsed = 0; elapsed < ms; elapsed += IDLE_TRIM_CHECK_MS) {
+        noteCacheActivity();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_CHECK_MS);
+      }
+    }
+
+    it('releases caches once its frames go quiet, without any input', async () => {
+      setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
+      const cacheTrimmer = vi.fn();
+      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+        // A long turn streams with hands off: no release mid-stream.
+        await stream(3 * LOCAL_TRIM_COOLDOWN_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+        // Frames stop: the release lands after the quiet window.
+        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_ACTIVITY_QUIET_MS - 2 * IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(3 * IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+        expect(cacheTrimmer).toHaveBeenLastCalledWith('idle');
+
+        // Nothing new streamed: nothing more to release.
+        await vi.advanceTimersByTimeAsync(2 * IDLE_TRIM_REATTEMPT_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+
+        // The next unattended turn releases again once it settles.
+        await stream(2 * IDLE_TRIM_CHECK_MS);
+        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_ACTIVITY_QUIET_MS + IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(3);
+        expect(trimCalls()).toBe(1);
+      } finally {
+        unregister();
+      }
+    });
+
+    it('a short turn inside the cooldown releases when the cooldown ends', async () => {
+      setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
+      const cacheTrimmer = vi.fn();
+      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+        noteCacheActivity();
+        // Quiet comes before the cooldown ends; the release waits for it.
+        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_ACTIVITY_QUIET_MS + IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_COOLDOWN_MS - LOCAL_TRIM_ACTIVITY_QUIET_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+      } finally {
+        unregister();
+      }
+    });
+
+    it('a draining pane holds the release', async () => {
+      setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
+      const cacheTrimmer = vi.fn();
+      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        await stream(LOCAL_TRIM_COOLDOWN_MS);
+        drainingPanes = 1;
+        await vi.advanceTimersByTimeAsync(2 * LOCAL_TRIM_ACTIVITY_QUIET_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+        drainingPanes = 0;
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+      } finally {
+        unregister();
+      }
+    });
+
+    it('a hidden page does not release from the idle detector', async () => {
+      setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
+      const cacheTrimmer = vi.fn();
+      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+      const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      try {
+        stop = startIdleMemoryTrim();
+        await stream(LOCAL_TRIM_COOLDOWN_MS);
+        await vi.advanceTimersByTimeAsync(2 * LOCAL_TRIM_COOLDOWN_MS);
+        expect(cacheTrimmer).not.toHaveBeenCalled();
+      } finally {
+        visibility.mockRestore();
+        unregister();
+      }
+    });
+
+    it('with the GC leg on, holds the request for the quiet window and keeps the trim before it', async () => {
+      const order: string[] = [];
+      setBindingMock('RequestWebviewMemoryTrim', () => {
+        order.push('rpc');
+        return Promise.resolve('requested');
+      });
+      const unregister = registerIdleCacheTrimmer(() => {
+        order.push('trim');
+      });
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc']);
+
+        // A turn streams past the request floor: no request mid-stream.
+        await stream(IDLE_TRIM_REATTEMPT_MS + IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc']);
+
+        // Quiet: the release, then the request, in one check.
+        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_ACTIVITY_QUIET_MS + IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'rpc']);
+
+        // The request keeps its five-minute floor while the release, with
+        // nothing new to release, stays put.
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS - 2 * IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'rpc']);
+        await vi.advanceTimersByTimeAsync(2 * IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'rpc', 'rpc']);
+      } finally {
+        unregister();
+      }
+    });
   });
 
   describe('a page that does not own the desktop renderer', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { contentKey } from '../utils/fnv1a';
 import { getCachedBlockSpans } from './codeSpanCache';
+import { trimColdCaches } from './idleCacheTrim';
 import {
   LIVE_CODE_FINISHED_ROWS_MAX,
   TextLineChain,
@@ -180,6 +181,19 @@ describe('applyLiveCode', () => {
 });
 
 describe('row lifetime', () => {
+  it.each(['idle', 'hidden'] as const)('a %s trim drops the finished rows and keeps the open ones and the seeded spans', (mode) => {
+    const text = 'def f():\n    pass';
+    push(text, { itemId: 'done', final: true, contentKey: contentKey(text) });
+    push('a = 1\nb');
+    expect(__liveCodeSpanStatsForTest()).toEqual({ rows: 2, finished: 1 });
+    trimColdCaches(mode);
+    expect(__liveCodeSpanStatsForTest()).toEqual({ rows: 1, finished: 0 });
+    expect(liveCodeRow('t1', 'done')).toBeUndefined();
+    expect(liveCodeRow('t1', 'i1')).toBeDefined();
+    // The finished block still paints from the block cache.
+    expect(getCachedBlockSpans('python', text)).toEqual(linesOf(text));
+  });
+
   it('drops the rows of threads no longer watched', () => {
     push('a = 1');
     push('a = 1', { threadId: 't2' });

@@ -274,6 +274,27 @@ describe('workflowRuns store', () => {
     expect(getWorkflowAttentionCount()).toBe(1);
   });
 
+  it('drops resolved runs with their live phases, receipts and costs on idle trim once the overlay is closed, and keeps unresolved ones', async () => {
+    overlayBindings([item('run-open'), item('run-done', { state: 'cancelled' })]);
+    const release = retainWorkflowOverlay();
+    await loadWorkflowsOverlayData(['p1']);
+    applyWorkflowPhaseState({ itemId: 'run-done', phaseId: 'plan', attempt: 1, status: 'running', unitId: '', occurredAt: 1 });
+    recordWorkflowReceipt({ itemId: 'run-done', kind: 'approved', message: 'Approved', costUsd: 1 });
+    expect(getWorkflowRun('run-done')).toBeDefined();
+
+    // Open overlay: nothing goes.
+    trimColdCaches();
+    expect(getWorkflowRun('run-done')).toBeDefined();
+    expect(getWorkflowReceipt('run-done')).toBeDefined();
+
+    release();
+    trimColdCaches();
+    expect(getWorkflowRuns().map((run) => run.id)).toEqual(['run-open']);
+    expect(getWorkflowLivePhase('run-done')).toBeUndefined();
+    expect(getWorkflowReceipt('run-done')).toBeUndefined();
+    expect(getWorkflowAttentionCount()).toBe(1);
+  });
+
   it('invalidates in-flight workflow definition reloads when idle trim retires the overlay cache', async () => {
     overlayBindings([item('run-1')]);
     await loadWorkflowsOverlayData(['p1']);

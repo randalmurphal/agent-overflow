@@ -37,7 +37,7 @@ import {
 } from './bindings';
 import { addErrorToast } from './toast.svelte';
 import { userFacingError } from '../utils/userFacingError';
-import { patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } from './workflowData';
+import { isWorkflowResolved, patchWorkflowItems, patchWorkflowSoftStop, workflowAttentionCount } from './workflowData';
 import { readComputerRows, retainUnavailableComputerRows } from './computerRows';
 import { attachedBackends, backendById, onBackendDetached, onBackendsChanged, requireEntityBackend, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
@@ -632,11 +632,16 @@ store.onReset(() => {
   disposeAllDetailSchedulers();
 });
 
-// Release cached workflow catalogs, details, and costs once the overlay is
-// closed and idle; unresolved runs remain in `runs` for the footer badge, and
+// Release cached workflow catalogs, details, costs and resolved runs (with
+// their live phases and receipts) once the overlay is closed and idle;
+// unresolved runs remain in `runs` for the footer badge and the composer
+// tray, which is what a closed overlay's refresh lists anyway, and
 // reopening the overlay rehydrates full project data on demand.
 registerIdleCacheTrimmer(() => {
   if (overlayMountedCount.current > 0 || inFlight.current !== null) return;
+  const resolved = new Set<string>();
+  for (const item of runs.current) if (isWorkflowResolved(item)) resolved.add(item.id);
+  if (resolved.size > 0) dropWorkflowItems(resolved, []);
   projectRevision.current = {};
   disposeAllDetailSchedulers();
   detailLoads.clear();

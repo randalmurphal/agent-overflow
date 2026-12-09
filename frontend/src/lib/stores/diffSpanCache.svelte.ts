@@ -1102,7 +1102,7 @@ export function evictPrimedDiffSpansForOwner(ownerId: string): void {
 /** Trim unpinned, non-hot diff span entries down to `maxBytes` during
  *  idle/background trim. Mounted review blocks and hot entries are never
  *  evicted so visible surfaces never refetch. */
-export function trimColdDiffSpanCache(maxBytes = 2 * 1024 * 1024): void {
+export function trimColdDiffSpanCache(maxBytes = 1024 * 1024): void {
   const limit = Math.max(0, maxBytes);
   if (totalBytes <= limit) return;
   let evictedAny = false;

@@ -107,20 +107,34 @@ describe('terminalWarmPool', () => {
     expect(handle.isReleased()).toBe(true);
   });
 
-  it('preserves parked terminals inside their retention window across idle/hide trim', () => {
+  it('an idle trim keeps the most recently parked terminal, and a hidden trim disposes every one', () => {
     const handle = {};
-    const entry = fakeBuilt(true);
-    parkWarmTerminal({
-      terminalID: 'term-keep',
-      handle,
-      paneId: 'main',
-      backend: 'home',
-      built: entry.built,
+    const older = fakeBuilt(true);
+    const newer = fakeBuilt(true);
+    parkWarmTerminal({ terminalID: 'term-older', handle, paneId: 'main', backend: 'home', built: older.built });
+    parkWarmTerminal({ terminalID: 'term-newer', handle, paneId: 'main', backend: 'home', built: newer.built });
+
+    trimColdCaches('idle');
+    expect(older.dispose).toHaveBeenCalledOnce();
+    expect(newer.dispose).not.toHaveBeenCalled();
+    expect(takeWarmTerminal(handle, 'term-older')).toBeNull();
+    expect(takeWarmTerminal(handle, 'term-newer')).toBe(newer.built);
+
+    parkWarmTerminal({ terminalID: 'term-newer', handle, paneId: 'main', backend: 'home', built: newer.built });
+    trimColdCaches('hidden');
+    expect(newer.dispose).toHaveBeenCalledOnce();
+    expect(takeWarmTerminal(handle, 'term-newer')).toBeNull();
+  });
+
+  it('parks at most two terminals, disposing the least recently parked', () => {
+    const handle = {};
+    const entries = [fakeBuilt(true), fakeBuilt(true), fakeBuilt(true)];
+    entries.forEach((entry, index) => {
+      parkWarmTerminal({ terminalID: `term-${index}`, handle, paneId: 'main', backend: 'home', built: entry.built });
     });
-
-    trimColdCaches();
-
-    expect(entry.dispose).not.toHaveBeenCalled();
-    expect(takeWarmTerminal(handle, 'term-keep')).toBe(entry.built);
+    expect(entries[0].dispose).toHaveBeenCalledOnce();
+    expect(entries[1].dispose).not.toHaveBeenCalled();
+    expect(takeWarmTerminal(handle, 'term-1')).toBe(entries[1].built);
+    expect(takeWarmTerminal(handle, 'term-2')).toBe(entries[2].built);
   });
 });

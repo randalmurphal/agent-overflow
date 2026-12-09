@@ -34,6 +34,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { ResyncLiveCode } from './bindings';
 import { seedFinalBlockSpans } from './codeSpanCache';
 import { createStore } from '../utils/store.svelte';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 
 const store = createStore();
 
@@ -215,6 +216,15 @@ function changed(row: LiveCodeRow): void {
     rows.delete(oldest);
   }
 }
+
+// Finished rows serve hosts still revealing them, and their final spans are
+// already in the block cache (seedFinalBlockSpans). The idle trim runs only
+// once no pane is draining its reveal, and the hidden one after every
+// timeline snapped to what it received, so no host still reads them.
+registerIdleCacheTrimmer(() => {
+  for (const key of finished) rows.delete(key);
+  finished.clear();
+});
 
 export function liveCodeRowCount(): number {
   return rows.size;

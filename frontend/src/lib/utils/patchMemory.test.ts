@@ -5,6 +5,7 @@ import {
   patchTextHeldBytes,
   patchTextVersion,
   setPatchTextBudgetForTest,
+  trimPatchText,
 } from './patchMemory.svelte';
 import { parsePatchFiles } from './patchFiles';
 import { whenResident } from './patchBody';
@@ -56,6 +57,38 @@ function load(file: ReviewFile, lines = file.body.lineCount): Promise<void> {
 }
 
 describe('patch text past the memory budget', () => {
+  it('an idle trim gives up the text no row has shown, a hidden trim all of it, and both read back', async () => {
+    setPatchTextBudgetForTest(1600);
+    const { files } = stream(patchOf(20, 6), 160);
+    // A row shows the first file.
+    for (let line = 0; line < files[0].body.lineCount; line += 1) files[0].body.text(line);
+    expect(resident(files[0])).toBe(true);
+    expect(resident(files[1])).toBe(true);
+    const held = patchTextHeldBytes();
+    const shown = files[0].body.text(4);
+
+    trimPatchText('unread');
+    expect(resident(files[0])).toBe(true);
+    expect(resident(files[1])).toBe(false);
+    expect(patchTextHeldBytes()).toBeLessThan(held);
+
+    trimPatchText('all');
+    expect(resident(files[0])).toBe(false);
+    expect(patchTextEvictableChunks()).toBe(0);
+
+    await load(files[0]);
+    expect(resident(files[0])).toBe(true);
+    expect(files[0].body.text(4)).toBe(shown);
+  });
+
+  it('a trim leaves a diff that fit the budget whole: it has no handle to read it back', () => {
+    const { files, source } = stream(patchOf(2, 6), 160);
+    expect(source.release).toHaveBeenCalled();
+    trimPatchText('all');
+    expect(resident(files[0])).toBe(true);
+    expect(resident(files[1])).toBe(true);
+  });
+
   it('takes nothing off new counts for text counted before a reset', async () => {
     const earlier = stream(patchOf(2, 6), 160);
     expect(await resetRegistry.reset()).toEqual([]); // as between two tests

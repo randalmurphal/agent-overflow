@@ -645,7 +645,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       if (documentHidden()) {
         flushPaneLayout();
         snapAllTimelinesToReceived();
-        trimColdCaches();
+        trimColdCaches('hidden');
         return;
       }
       snapAllTimelinesToReceived();

@@ -1,5 +1,6 @@
 import { applyTimelineMutation, snapTimelineSurfacesToReceived } from './timelineSurfaces';
 import { documentHidden } from '../utils/pageVisibility';
+import { noteCacheActivity } from '../utils/cacheActivity';
 import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadBackend, HOME_BACKEND } from '../transport/entityIndex';
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
@@ -609,6 +610,7 @@ export function flushItemEventQueue(): void {
     itemEventQueue[itemEventQueueEnd++] = undefined;
   }
   itemEventQueueChars -= chars;
+  noteCacheActivity();
   if (itemEventQueueEnd >= itemEventQueue.length) {
     itemEventQueue = [];
     itemEventQueueStart = 0;

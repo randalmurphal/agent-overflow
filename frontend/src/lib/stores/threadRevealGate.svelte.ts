@@ -83,7 +83,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
   // `getActiveTurn`, so a between-rounds activeturn flicker can't drop the
   // gate. Subagent children (`parentId` set) never become the frontier, so
   // parallel subagent branches are never serialized behind one another.
-  let revealBoundary: RevealBoundary | null = $state(null);
+  let revealBoundary: RevealBoundary | null = $state.raw(null);
 
   // Replacement reconciliation encloses its required commit callback and
   // finalizes this gate even on failure. Field patches commit lifecycle and

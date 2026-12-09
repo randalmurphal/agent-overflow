@@ -5,8 +5,12 @@
 //
 // Instances are evicted immediately when their tab exits, their pane leaves
 // the layout, their pending output overflows while parked, the LRU cap is
-// reached, or they sit unused past the idle window.
+// reached, or they sit unused past the idle window. The idle cache trim
+// keeps only the most recently parked one, and the trim when the page
+// hides disposes them all: a parked instance holds its WebGL2 context,
+// glyph atlas and scrollback, and nothing shows it.
 
+import { registerIdleCacheTrimmer } from '../../stores/idleCacheTrim';
 import { onPaneLayoutItemsRemoved } from '../../stores/paneLayout.svelte';
 import { setWarmTerminalEvictor } from '../../stores/terminalStore.svelte';
 import type { BackendKey } from '../../transport/backendKey';
@@ -25,7 +29,9 @@ interface StoredWarmTerminal extends WarmTerminalEntry {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const MAX_WARM_TERMINALS = 4;
+const MAX_WARM_TERMINALS = 2;
+/** Parked terminals an idle trim keeps: the one a drawer toggle reattaches. */
+const IDLE_WARM_TERMINALS = 1;
 const IDLE_EVICT_MS = 120_000;
 
 const store = createStore();
@@ -122,4 +128,16 @@ function evictWhere(match: (entry: StoredWarmTerminal) => boolean): void {
   }
 }
 
+/** Disposes the least recently parked terminals past `keep`. */
+function evictOldest(keep: number): void {
+  let excess = pool.size - keep;
+  for (const [id, entry] of pool) {
+    if (excess <= 0) return;
+    pool.delete(id);
+    disposeEntry(entry);
+    excess -= 1;
+  }
+}
+
 setWarmTerminalEvictor(evictWhere);
+registerIdleCacheTrimmer((mode) => evictOldest(mode === 'hidden' ? 0 : IDLE_WARM_TERMINALS));

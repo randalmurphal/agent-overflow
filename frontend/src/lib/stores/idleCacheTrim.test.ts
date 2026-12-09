@@ -26,6 +26,12 @@ import {
   retainItemProjectionSource,
 } from './itemProjectionSource.svelte';
 import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
+import { parsePatchFilesCached, parsePatchCacheStats } from '../utils/patchFiles';
+import { setThreadSizePriors, sizePriorsStats } from '../utils/virtual/priors';
+import { threadItemCache } from './threadItemCache';
+import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
+import { patchTextEvictableChunks, setPatchTextBudgetForTest } from '../utils/patchMemory.svelte';
+import { streamPatch } from '../../test/helpers/streamedPatch';
 const reportFrontendDiagnostic = vi.fn();
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
@@ -158,6 +164,81 @@ describe('idleCacheTrim', () => {
 
     trimColdCaches();
     expect(payloadCacheStats().entries).toBeLessThanOrEqual(128);
+  });
+
+  it('a hidden trim empties the caches a remount rebuilds synchronously, and keeps the idle floor of the rest', () => {
+    function fill(): void {
+      for (let i = 0; i < 8; i++) {
+        writePayloadCache('t-h', `p${i}`, 1, {
+          chunks: ['a'.repeat(1024)],
+          hasFullChunks: true,
+          totalSize: 1024,
+          isComplete: true,
+          loadedBytes: 1024,
+        });
+        parseJsonObject(JSON.stringify({ hidden: i }));
+        seedFinalBlockSpans('ts', `hidden-${i}`, [{ r: [0, 4, 1] }]);
+        parsePatchFilesCached(`--- a/f${i}\n+++ b/f${i}\n@@ -1 +1 @@\n-a\n+b\n`);
+        setThreadSizePriors(`thread-${i}`, { width: 800, typography: 'f15' }, {
+          expansionSig: '',
+          rows: new Map([['row', 20]]),
+        });
+        threadItemCache.set(`thread-${i}`, {
+          items: [],
+          oldestLoadedTurnIndex: null,
+          newestLoadedTurnIndex: null,
+          hasMoreHistory: false,
+          hasMoreNewer: false,
+          latestSettledTurn: null,
+          activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+        });
+      }
+    }
+    const modes: string[] = [];
+    const unregister = registerIdleCacheTrimmer((mode) => {
+      modes.push(mode);
+    });
+    // A diff past the patch-text budget keeps its handle and evictable text.
+    setPatchTextBudgetForTest(1600);
+    const lines: string[] = [];
+    for (let file = 0; file < 20; file++) {
+      lines.push(`diff --git a/f${file}.ts b/f${file}.ts`, `--- a/f${file}.ts`, `+++ b/f${file}.ts`, '@@ -1,0 +1,6 @@');
+      for (let line = 0; line < 6; line++) lines.push(`+${file}:${line}`.padEnd(15, '.'));
+    }
+    const diff = streamPatch(lines.join('\n') + '\n', 160);
+    try {
+      expect(patchTextEvictableChunks()).toBeGreaterThan(0);
+      fill();
+      trimColdCaches('idle');
+      // Nothing was shown, so the idle trim gives all of it up too.
+      expect(patchTextEvictableChunks()).toBe(0);
+      expect(payloadCacheStats().entries).toBeGreaterThan(0);
+      expect(parseJsonObjectCacheStats().entries).toBeGreaterThan(0);
+      expect(codeSpanCacheStats().entries).toBeGreaterThan(0);
+      expect(parsePatchCacheStats().entries).toBeGreaterThan(0);
+      expect(sizePriorsStats().threads).toBe(2);
+      expect(threadItemCache.size).toBe(1);
+
+      const payloadIdle = payloadCacheStats();
+      const codeSpansIdle = codeSpanCacheStats().entries;
+
+      fill();
+      trimColdCaches('hidden');
+      expect(parseJsonObjectCacheStats()).toEqual({ entries: 0, bytes: 0 });
+      expect(parsePatchCacheStats().entries).toBe(0);
+      expect(sizePriorsStats().threads).toBe(1);
+      // A miss here paints a placeholder or plain text first: the same
+      // floor as idle.
+      expect(payloadCacheStats()).toEqual(payloadIdle);
+      expect(codeSpanCacheStats().entries).toBe(codeSpansIdle);
+      expect(threadItemCache.size).toBe(1);
+      expect(modes).toEqual(['idle', 'hidden']);
+    } finally {
+      unregister();
+      threadItemCache.clear();
+      diff.parser.store.dispose();
+      setPatchTextBudgetForTest(null);
+    }
   });
 
   it('reports failing trimmers via frontend diagnostics and still runs remaining trimmers', () => {

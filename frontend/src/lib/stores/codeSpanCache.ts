@@ -303,7 +303,7 @@ export function releaseBlockSpanOwner(owner: object): void {
 }
 
 /** Trim non-streaming entries down to bounded hot limits during idle/background trim. */
-export function trimCodeSpanCache(maxEntries = 64, maxBytes = 2 * 1024 * 1024): void {
+export function trimCodeSpanCache(maxEntries = 64, maxBytes = 1024 * 1024): void {
   cache.trimTo({
     maxEntries,
     maxWeight: maxBytes,

@@ -25,14 +25,16 @@
 import { createWeightedLruCache } from './weightedLruCache';
 
 const PARSE_CACHE_CAP = 1024;
-// Approximate retained-source budget. UTF-16 units ≈ bytes for the
-// ASCII-dominated JSON we cache; the parsed object roughly mirrors the
-// source size, so the real footprint is a small multiple of this.
-const PARSE_CACHE_BYTE_BUDGET = 8 << 20; // 8M chars
+// Retained heap per source char: the key string itself plus the parsed
+// graph. Measured on V8 at ~1.3 heap bytes per char for flat tool meta and
+// ~6 for highlight span arrays (numbers boxed in small objects), on top of
+// the key's 1-2 bytes per char; 4 sits between them.
+const PARSE_CACHE_BYTES_PER_CHAR = 4;
+const PARSE_CACHE_BYTE_BUDGET = 16 << 20;
 const cache = createWeightedLruCache<string, Record<string, unknown> | null>({
   maxEntries: PARSE_CACHE_CAP,
   maxWeight: PARSE_CACHE_BYTE_BUDGET,
-  weightOf: (raw) => raw.length,
+  weightOf: (raw) => raw.length * PARSE_CACHE_BYTES_PER_CHAR,
 });
 
 export function parseJsonObject(raw: string | undefined | null): Record<string, unknown> | null {
@@ -54,13 +56,14 @@ export function parseJsonObject(raw: string | undefined | null): Record<string, 
   return parsedResult;
 }
 
-/** Trim oldest entries down to bounded hot limits during idle/background trim. */
-export function trimParseJsonObjectCache(maxEntries = 128, maxChars = 1 << 20): void {
-  cache.trimTo({ maxEntries, maxWeight: maxChars });
+/** Trim oldest entries down to bounded hot limits during idle/background
+ *  trim. `maxBytes` is in estimated retained bytes. */
+export function trimParseJsonObjectCache(maxEntries = 128, maxBytes = 2 << 20): void {
+  cache.trimTo({ maxEntries, maxWeight: maxBytes });
 }
 
-export function parseJsonObjectCacheStats(): { entries: number; chars: number } {
-  return { entries: cache.size, chars: cache.weight };
+export function parseJsonObjectCacheStats(): { entries: number; bytes: number } {
+  return { entries: cache.size, bytes: cache.weight };
 }
 
 /**

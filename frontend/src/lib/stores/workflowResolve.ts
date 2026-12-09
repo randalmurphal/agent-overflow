@@ -76,6 +76,11 @@ export async function resolveWorkflowRun(
   costUsd: number,
   bindings?: WorkflowActionBindings,
 ): Promise<boolean> {
+  // An action on the run shown takes over from the advance an earlier
+  // resolution scheduled: that advance would decide from the run as it was
+  // before this action (a cleanup that empties the receipt would move the
+  // sweep on from under the person who just used it).
+  cancelWorkflowAutoAdvance();
   try {
     const result = await dispatchWorkflowAction(item, request, costUsd, bindings);
     setWorkflowArmedAction(null);

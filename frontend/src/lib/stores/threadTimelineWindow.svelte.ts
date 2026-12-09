@@ -351,8 +351,8 @@ export function createThreadTimelineWindow(
    * be pulled in the next time the user loads older history. See
    * `upsertItem` below.
    */
-  let oldestLoadedCursor: TimelineCursorLike | null = $state(null);
-  let newestLoadedCursor: TimelineCursorLike | null = $state(null);
+  let oldestLoadedCursor: TimelineCursorLike | null = $state.raw(null);
+  let newestLoadedCursor: TimelineCursorLike | null = $state.raw(null);
   let oldestLoadedTurnIndex: number | null = $state(null);
   let newestLoadedTurnIndex: number | null = $state(null);
   let hasMoreHistory: boolean = $state(false);

@@ -10,8 +10,13 @@ import {
   type MediaBytes,
 } from './mediaBlobCache';
 
+/** Bytes that weigh only their file: not a raster image, so no pixels. */
 function bytes(text: string, url = `blob:${text}`): MediaBytes {
-  return { url, mimeType: 'image/png', blob: new Blob([text]) };
+  return { url, mimeType: 'application/octet-stream', blob: new Blob([text]) };
+}
+
+function png(text: string): MediaBytes {
+  return { url: `blob:${text}`, mimeType: 'image/png', blob: new Blob([text]) };
 }
 
 /** A load whose settlement the test controls. */
@@ -80,6 +85,53 @@ describe('the media blob cache', () => {
     expect(acquireMediaBlob('held', reload).settled).toBeDefined();
     expect(reload).toHaveBeenCalledTimes(1);
     held.release();
+  });
+
+  it('counts a raster image\'s decoded pixels, and evicts by them', async () => {
+    // 10x10 RGBA is 400 bytes beside a 5-byte file: two such images pass
+    // a 600-byte budget their files alone would never reach.
+    __setMediaBlobCacheLimitsForTest({ maxBytes: 600 });
+    const first = acquireMediaBlob('first', async (sized) => {
+      sized({ width: 10, height: 10 });
+      return png('12345');
+    });
+    await first.value;
+    first.release();
+    expect(mediaBlobCacheStats().bytes).toBe(405);
+    const second = acquireMediaBlob('second', async (sized) => {
+      sized({ width: 10, height: 10 });
+      return png('abcde');
+    });
+    await second.value;
+    expect(__mediaBlobCacheKeysForTest()).toEqual(['second']);
+    expect(mediaBlobCacheStats().bytes).toBe(405);
+    second.release();
+  });
+
+  it('counts the served variant\'s pixels when a downscaled tier names them', async () => {
+    const tier = acquireMediaBlob('tier', async (sized) => {
+      sized({ width: 4000, height: 3000, pixels: 100 });
+      return png('12345');
+    });
+    // The host still reserves the original's box.
+    expect(await tier.sized).toEqual({ width: 4000, height: 3000 });
+    await tier.value;
+    expect(mediaBlobCacheStats().bytes).toBe(405);
+    tier.release();
+  });
+
+  it('estimates an image of unknown size at four times its file, and counts no pixels for a fluid svg or a non-image', async () => {
+    const unsized = acquireMediaBlob('unsized', async () => png('12345'));
+    await unsized.value;
+    expect(mediaBlobCacheStats().bytes).toBe(25);
+    const fluid = acquireMediaBlob('fluid', async (sized) => {
+      sized({ width: 4, height: 3, fluid: true });
+      return { url: 'data:image/svg+xml;base64,AA==', mimeType: 'image/svg+xml', blob: new Blob(['<svg/>']) };
+    });
+    await fluid.value;
+    expect(mediaBlobCacheStats().bytes).toBe(25 + 6 + 'data:image/svg+xml;base64,AA=='.length);
+    unsized.release();
+    fluid.release();
   });
 
   it('evicts on entry count whatever the entries weigh', async () => {

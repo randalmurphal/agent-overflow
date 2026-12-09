@@ -9,6 +9,7 @@ import { flush, installAnimateShim, installAppDefaults } from './_helpers';
 import { createThreadPane } from '../../lib/stores/thread.svelte';
 import { registerPaneForTest } from '../../lib/stores/panes.svelte';
 import { registerTimelineSurface } from '../../lib/stores/timelineSurfaces';
+import { registerIdleCacheTrimmer } from '../../lib/stores/idleCacheTrim';
 
 beforeAll(installAnimateShim);
 
@@ -50,5 +51,22 @@ describe('App visibilitychange', () => {
     setVisibility('visible');
     expect(paneSnap).toHaveBeenCalledTimes(2);
     expect(surfaceSnap).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs the hidden cache trim on hide, and none on show', async () => {
+    render(App);
+    await flush();
+    const modes: string[] = [];
+    const unregister = registerIdleCacheTrimmer((mode) => {
+      modes.push(mode);
+    });
+    try {
+      setVisibility('hidden');
+      expect(modes).toEqual(['hidden']);
+      setVisibility('visible');
+      expect(modes).toEqual(['hidden']);
+    } finally {
+      unregister();
+    }
   });
 });
