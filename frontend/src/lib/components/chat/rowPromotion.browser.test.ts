@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
-import { raf, wait, waitFor, withinFrames } from '../../../test/helpers/browserFrames';
+import { wait, waitFor, withinFrames } from '../../../test/helpers/browserFrames';
 import {
   distanceToBottom,
   mountTimeline,
@@ -184,7 +184,28 @@ function sampleFrame(scrollEl: HTMLElement, runSelector: string): Frame {
   };
 }
 
-/** Sample every frame until the prose row is installed (and `settled` holds). */
+/**
+ * Resolves once the next frame has rendered. A message posted from a frame
+ * callback runs after that frame's callbacks, resize observers and paint,
+ * so a sample taken then sees the painted frame whatever order the frame's
+ * callbacks ran in. A `raf()` sample can run after the promotion's own
+ * frame callback has landed it, before the virtualizer's resize observer
+ * has moved the rows under it.
+ */
+function paintedFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    });
+  });
+}
+
+/** Sample every painted frame until the prose row is installed (and `settled` holds). */
 async function recordUntilInstalled(
   scrollEl: HTMLElement,
   runSelector: string,
@@ -192,7 +213,7 @@ async function recordUntilInstalled(
 ): Promise<Frame[]> {
   const frames: Frame[] = [];
   for (let i = 0; i < 900; i += 1) {
-    await raf();
+    await paintedFrame();
     const frame = sampleFrame(scrollEl, runSelector);
     frames.push(frame);
     if (frame.phase === 'prose' && settled(frame)) return frames;
