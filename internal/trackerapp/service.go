@@ -3,7 +3,6 @@ package trackerapp
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -127,7 +126,7 @@ var (
 	// ErrStopped is a call after Stop, or one Stop overtook.
 	ErrStopped = errors.New("trackerapp: the tracker service has stopped")
 	// ErrNotFound is a connection that does not exist. It also matches
-	// sql.ErrNoRows.
+	// store.ErrNotFound.
 	ErrNotFound = errors.New("trackerapp: no such tracker connection")
 	// ErrDisabled is a connection that is turned off.
 	ErrDisabled = errors.New("trackerapp: the tracker connection is turned off")
@@ -490,7 +489,7 @@ func (s *Service) stopUsingAll() {
 // get reads connection id, refusing a missing one with ErrNotFound.
 func (s *Service) get(id string) (store.TrackerConnection, error) {
 	row, err := s.store.GetTrackerConnection(id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.TrackerConnection{}, fmt.Errorf("%w %s: %w", ErrNotFound, id, err)
 	}
 	if err != nil {

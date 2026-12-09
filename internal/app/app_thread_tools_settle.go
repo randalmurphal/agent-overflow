@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -1119,7 +1118,7 @@ func (a *App) replyArmsWake(row store.ThreadRequest) bool {
 		return true
 	}
 	thread, err := a.store.GetThread(row.CallerThreadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return false
 	}
 	if err != nil {

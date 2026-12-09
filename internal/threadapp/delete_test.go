@@ -1,7 +1,6 @@
 package threadapp
 
 import (
-	"database/sql"
 	"errors"
 	"slices"
 	"testing"
@@ -63,8 +62,8 @@ func TestDestroyPreservesResourceOrder(t *testing.T) {
 	if !slices.Equal(calls, want) {
 		t.Fatalf("cleanup order = %v, want %v", calls, want)
 	}
-	if _, err := database.GetThread(thread.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetThread error = %v, want sql.ErrNoRows", err)
+	if _, err := database.GetThread(thread.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetThread error = %v, want store.ErrNotFound", err)
 	}
 	// A row already gone is nothing to do: a destroy the boot resumes.
 	if err := service.drop(thread.ID, ports); err != nil {
@@ -168,8 +167,8 @@ func TestDropClosesBrowserPagesAgainAfterTheRowDrops(t *testing.T) {
 	if !forgotten || !dropped {
 		t.Fatalf("forgotten = %v, dropped = %v after the row dropped, want both", forgotten, dropped)
 	}
-	if _, err := database.GetThread(thread.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetThread error = %v, want sql.ErrNoRows", err)
+	if _, err := database.GetThread(thread.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetThread error = %v, want store.ErrNotFound", err)
 	}
 }
 
@@ -206,8 +205,8 @@ func TestDropClosesTerminalsAgainAfterTheRowDrops(t *testing.T) {
 	if !forgotten || !dropped {
 		t.Fatalf("forgotten = %v, dropped = %v after the row dropped, want both", forgotten, dropped)
 	}
-	if _, err := database.GetThread(thread.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetThread error = %v, want sql.ErrNoRows", err)
+	if _, err := database.GetThread(thread.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetThread error = %v, want store.ErrNotFound", err)
 	}
 }
 

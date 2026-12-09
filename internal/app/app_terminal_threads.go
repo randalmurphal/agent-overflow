@@ -2,13 +2,13 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"sync"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/workgroup"
 )
@@ -168,7 +168,7 @@ func (a *App) reportTerminalEndFailed(threadID, title string, err error) {
 		name = `The terminal "` + title + `"`
 	}
 	message := name + " ended and was removed, but part of its cleanup failed."
-	if !errors.Is(readErr, sql.ErrNoRows) {
+	if !errors.Is(readErr, store.ErrNotFound) {
 		message = name + " ended, but it could not be removed. Delete it from the sidebar to try again."
 	}
 	a.emit(terminalEndFailedChannel.With(TerminalEndFailedEvent{ThreadID: threadID, Message: message}))

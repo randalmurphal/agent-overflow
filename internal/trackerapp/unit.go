@@ -2,7 +2,6 @@ package trackerapp
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -193,7 +192,7 @@ func (s *Service) hold(id string) (*run, error) {
 	gen := s.gen(id)
 	root, err := s.mirrorRootLocked(id, gen)
 	switch {
-	case errors.Is(err, store.ErrTrackerCacheGone), errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrTrackerCacheGone), errors.Is(err, store.ErrNotFound):
 		return nil, fmt.Errorf("%w: %w", errEnded, err)
 	case err != nil:
 		return nil, fmt.Errorf("trackerapp: the mirror of connection %s: %w", id, err)
@@ -291,7 +290,7 @@ func (s *Service) rehold(id string, stale int64, gen uint64, gone error) (int64,
 	}
 	root, err := s.mirrorRootLocked(id, gen)
 	switch {
-	case errors.Is(err, store.ErrTrackerCacheGone), errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrTrackerCacheGone), errors.Is(err, store.ErrNotFound):
 		delete(s.holds, id)
 		return 0, fmt.Errorf("%w: %w", errEnded, err)
 	case err != nil:

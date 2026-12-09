@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -255,7 +254,7 @@ func (s *Sessions) EnsureSigningKey() (store.SigningKey, error) {
 	if err == nil {
 		return key, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, store.ErrNotFound) {
 		return store.SigningKey{}, err
 	}
 	raw := make([]byte, 32)
@@ -375,7 +374,7 @@ func (s *Sessions) Verify(credential string) (store.Session, Reason) {
 	}
 	keySecret, err := s.signingSecret(claims.KeyID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return store.Session{}, ReasonKeyMismatch
 		}
 		log.Printf("identity: read signing key %s: %v", claims.KeyID, err)
@@ -488,7 +487,7 @@ func (s *Sessions) Live(sessionID string) (store.Session, Reason) {
 // additionally check access expiry before admitting a request or caching a row.
 func (s *Sessions) confirmedSession(sessionID string, now int64) (store.Session, Reason) {
 	session, err := s.store.GetSession(sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.Session{}, ReasonUnknownSession
 	}
 	if err != nil {
@@ -720,7 +719,7 @@ func (s *Sessions) ForgetDevice(deviceID string) (bool, error) {
 		return false, nil
 	}
 	device, err := s.store.GetDevice(deviceID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -865,7 +864,7 @@ func (s *Sessions) sweepExpiredLocked(now int64) {
 
 // signingSecret resolves a key id to its bytes, caching the read. A
 // presentation naming a key this backend does not hold returns
-// sql.ErrNoRows and caches nothing, so an unknown id cannot grow the map.
+// store.ErrNotFound and caches nothing, so an unknown id cannot grow the map.
 func (s *Sessions) signingSecret(keyID string) (*secret.Bytes, error) {
 	s.mu.RLock()
 	cached, hit := s.keys[keyID]

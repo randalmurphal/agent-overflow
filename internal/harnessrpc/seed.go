@@ -810,7 +810,7 @@ func (h *Harness) HarnessReset() (err error) {
 	// Persisted UI view state names entity ids — the workflows overlay
 	// stack persists work-item ids — so left in place the next test's
 	// fresh page restores a selection onto rows this reset just deleted
-	// (observed as WorkflowGetItem sql.ErrNoRows toasts). The caller
+	// (observed as WorkflowGetItem store.ErrNotFound toasts). The caller
 	// reloads the page after a reset, so a cleared scope rebuilds from
 	// defaults.
 	if err := h.config.Host.ClearUIState(); err != nil {

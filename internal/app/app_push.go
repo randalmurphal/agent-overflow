@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -85,7 +84,7 @@ func (a *App) loadPushSender() {
 	}
 	cred, err := a.store.GetPushSender()
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("push: read the sender credential: %v", err)
 		}
 		return

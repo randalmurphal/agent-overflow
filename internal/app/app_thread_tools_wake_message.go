@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -172,7 +171,7 @@ func (a *App) deliverThreadWakeMessage(message threadWakeMessage) bool {
 		}
 	}
 	thread, err := a.store.GetThread(carrier.CallerThreadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		// The thread is gone. The request rows are cascading away with it;
 		// marking them keeps a concurrent reader from waiting on a wake that
 		// will never be written.

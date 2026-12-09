@@ -2,7 +2,6 @@ package projectapp
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -273,7 +272,7 @@ func (s *Service) InspectFolder(ctx context.Context, path string) (FolderIdentit
 	}
 	if identity.Repository && identity.RepositoryID == "" && identity.LookupError != "" && identity.IdentitySource != "" && s.deps.Store != nil {
 		stored, err := s.deps.Store.GetProjectByPath(abs)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return FolderIdentity{}, err
 		}
 		if err == nil && !stored.Archived && identity.IdentitySource == stored.IdentitySource {

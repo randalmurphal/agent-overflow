@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -75,7 +74,7 @@ func newDeleteFixture(t *testing.T) *organizeFixture {
 func gone(t *testing.T, app *App, threadID string) bool {
 	t.Helper()
 	_, err := app.store.GetThread(threadID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetThread(%s): %v", threadID, err)
 	}
 	return err != nil

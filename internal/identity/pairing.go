@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -360,7 +359,7 @@ func (s *Sessions) RedeemPairing(req RedemptionRequest) (Redemption, Reason) {
 	// it leaves it as it was: the device is told to present the same link
 	// again. A refusal of the link keeps its own answer.
 	checked, err := s.store.PairingLinkByTokenHash(digest[:])
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		s.auditPairingRefusal(ReasonUnknownCredential, req.Peer, "")
 		return Redemption{}, ReasonUnknownCredential
 	}
@@ -430,7 +429,7 @@ func (s *Sessions) redeemSpending(req RedemptionRequest, digest []byte, enrollme
 	// redemption would be one a second presentation gets another turn at,
 	// which is exactly what single-use forbids.
 	pending, err := s.store.RedeemPairingLink(digest, now, enrollment.thumbprint)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		s.auditPairingRefusal(ReasonUnknownCredential, req.Peer, "")
 		return Redemption{}, ReasonUnknownCredential
 	}
@@ -558,7 +557,7 @@ func (s *Sessions) resolveDevice(userID string, class DeviceClass, label, platfo
 		}
 		existing.Label, existing.Platform = label, platform
 		return existing, false, ReasonNone
-	case !errors.Is(err, sql.ErrNoRows):
+	case !errors.Is(err, store.ErrNotFound):
 		log.Printf("identity: read device by thumbprint: %v", err)
 		return store.Device{}, false, ReasonTemporarilyUnavailable
 	}
@@ -657,7 +656,7 @@ func (s *Sessions) cancelRedeemedLink(link store.PairingLink, deviceID string, r
 // a committed cancellation reaches the teardown.
 func (s *Sessions) cancelLink(linkID string) (store.PairingLink, error) {
 	canceled, err := s.store.CancelPairingLink(linkID, s.now().UnixMilli())
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.PairingLink{}, ErrPairingRefused
 	}
 	if err != nil {
@@ -712,7 +711,7 @@ func (s *Sessions) confirmPairing(linkID string, ownerPresent bool) (store.Pairi
 	// The mark is written at mint and never changes, so it is read here,
 	// before the gate.
 	marked, err := s.store.GetPairingLink(linkID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.PairingLink{}, ErrPairingRefused
 	}
 	if err != nil {
@@ -759,7 +758,7 @@ func (s *Sessions) confirmPairing(linkID string, ownerPresent bool) (store.Pairi
 		return store.PairingLink{}, ErrPairingAccessEnded
 	case errors.Is(err, store.ErrPairingDeviceRemoved):
 		return store.PairingLink{}, ErrPairingDeviceRemoved
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		return store.PairingLink{}, ErrPairingRefused
 	case errors.Is(err, store.ErrPairingIncomplete):
 		canceled := confirmation.Canceled
@@ -809,7 +808,7 @@ func (s *Sessions) CancelPairing(linkID string) (store.PairingLink, error) {
 // stored. ErrPairingRefused when no such link exists.
 func (s *Sessions) PairingLink(linkID string) (store.PairingLink, error) {
 	link, err := s.store.GetPairingLink(linkID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.PairingLink{}, ErrPairingRefused
 	}
 	return link, err

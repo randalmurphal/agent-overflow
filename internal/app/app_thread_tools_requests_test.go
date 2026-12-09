@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2844,7 +2843,7 @@ func TestDeletingTheCallerTakesItsRequests(t *testing.T) {
 		t.Errorf("the ask's scratch thread %s outlived its caller", ask.ThreadID)
 	}
 	// The spawn has no sidebar placement, so it is the caller's owned worker.
-	if _, err := f.app.store.GetThread(spawn.ThreadID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := f.app.store.GetThread(spawn.ThreadID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the caller's owned worker %s outlived it: %v", spawn.ThreadID, err)
 	}
 }

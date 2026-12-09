@@ -1,7 +1,6 @@
 package trackerapp
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -119,7 +118,7 @@ func (s *Service) ForgeCreditChanged(id string, keys []string, all bool) error {
 	defer s.leave()
 	row, err := s.store.GetTrackerConnection(id)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		return nil
 	case err != nil:
 		return fmt.Errorf("trackerapp: read connection %s: %w", id, err)

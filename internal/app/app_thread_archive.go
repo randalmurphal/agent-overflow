@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -125,7 +124,7 @@ func (a *App) walkArchive(work restingThreadWork, holds *ownerOpHolds) (archiveO
 	for _, worker := range work.workers {
 		child, err := a.archiveThreadLocked(worker.ThreadID, worker.OwnerID)
 		switch {
-		case errors.Is(err, sql.ErrNoRows), errors.Is(err, store.ErrThreadGone):
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrThreadGone):
 			// Deleted since: there is nothing left to archive.
 		case err != nil:
 			outcome.workers = append(outcome.workers, workerFailure{threadID: worker.ThreadID, err: err})

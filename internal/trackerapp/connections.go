@@ -1,7 +1,6 @@
 package trackerapp
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -198,7 +197,7 @@ func (s *Service) update(id string, write func() (store.TrackerConnection, bool,
 
 // writeError wraps a failed row write, a missing row as ErrNotFound.
 func (s *Service) writeError(id, what string, err error) error {
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("%w %s: %w", ErrNotFound, id, err)
 	}
 	return fmt.Errorf("trackerapp: %s connection %s: %w", what, id, err)

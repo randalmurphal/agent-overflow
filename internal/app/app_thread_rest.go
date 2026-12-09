@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -281,7 +280,7 @@ func (a *App) captureThreadRest(threadID string, cause restCause) (work restingT
 	unlock := a.threadLocks().Lock(threadID)
 	defer unlock()
 	unlockMutations, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrThreadGone) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrThreadGone) {
 		return restingThreadWork{}, true, nil
 	}
 	if err != nil {

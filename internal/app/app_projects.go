@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -348,7 +347,7 @@ func (a *App) DeleteProject(id string) (ProjectDeletionResult, error) {
 		return ProjectDeletionResult{}, err
 	}
 	project, getErr := a.store.GetProject(id)
-	if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
+	if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 		return ProjectDeletionResult{}, fmt.Errorf("delete project %s: load project: %w", id, getErr)
 	}
 	var extraWorktrees []string

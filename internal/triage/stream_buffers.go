@@ -1,7 +1,6 @@
 package triage
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -486,5 +485,5 @@ func (r *Router) flushStreamPersistence(flush pendingStreamFlush) error {
 }
 
 func isLateStreamPersistence(err error) bool {
-	return errors.Is(err, store.ErrItemSettled) || errors.Is(err, sql.ErrNoRows)
+	return errors.Is(err, store.ErrItemSettled) || errors.Is(err, store.ErrNotFound)
 }

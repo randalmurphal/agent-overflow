@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -79,7 +78,7 @@ func (a *App) RemoteCommandStart(ctx context.Context, workspace gitapp.Workspace
 		return RemoteCommand{}, errorsx.Public("remote_invalid_project", "project_id must be a destination project UUID from remote_computers.", nil)
 	}
 	_, cwd, err := a.gitApplication().ResolveWorkspace(workspace)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return RemoteCommand{}, errorsx.Public("remote_project_not_found", "The project no longer exists on the destination. Refresh remote_computers and choose one of its registered projects.", err)
 	}
 	if err != nil {
@@ -405,7 +404,7 @@ func (a *App) AgentRemoteStart(ctx context.Context, input AgentRemoteRequest) (R
 // refused before accepting it (store.RemoteWatch.Refused).
 func (a *App) heldRemoteStart(computerID, requestID, threadID string) (bool, error) {
 	w, err := a.store.GetRemoteWatch(computerID, requestID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {

@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -279,7 +278,7 @@ func (a *App) readTicketWork(ctx context.Context, connectionID, issueID string) 
 		return ticketWorkRead{}, err
 	}
 	conn, err := a.store.GetTrackerConnection(connectionID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return ticketWorkRead{}, errorsx.Public("tracker_connection_missing", "this computer has no such tracker connection; it may have been removed", err)
 	}
 	if err != nil {
@@ -351,7 +350,7 @@ func (a *App) readTicketWork(ctx context.Context, connectionID, issueID string) 
 			case err == nil:
 				read.projects = append(read.projects, pr.ProjectID)
 				continue
-			case !errors.Is(err, sql.ErrNoRows):
+			case !errors.Is(err, store.ErrNotFound):
 				return ticketWorkRead{}, err
 			}
 			removed[pr.ProjectID] = true

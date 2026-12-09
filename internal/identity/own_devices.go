@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
@@ -56,7 +55,7 @@ func (s *Sessions) mergeOwnDevices(sponsor *owndevices.Member, members []owndevi
 }
 func (s *Sessions) checkOwnSponsor(sponsor owndevices.Member) error {
 	current, err := s.store.OwnDevice(sponsor.KeyThumbprint)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return OwnDevicesUnread(err)
 	}
 	if err != nil || current.Removed || current.Generation != sponsor.Generation {
@@ -94,7 +93,7 @@ func (s *Sessions) RegisterOwnDeviceAs(sponsor, member owndevices.Member) (bool,
 // returned.
 func (s *Sessions) ownIntroductionLive(link store.PairingLink) (bool, error) {
 	m, e := s.store.OwnDevice(link.ExpectedKey)
-	if errors.Is(e, sql.ErrNoRows) {
+	if errors.Is(e, store.ErrNotFound) {
 		return false, nil
 	}
 	if e != nil {
@@ -104,7 +103,7 @@ func (s *Sessions) ownIntroductionLive(link store.PairingLink) (bool, error) {
 		return false, nil
 	}
 	sponsor, e := s.store.OwnDevice(link.SponsorKey)
-	if errors.Is(e, sql.ErrNoRows) {
+	if errors.Is(e, store.ErrNotFound) {
 		return false, nil
 	}
 	return e == nil && !sponsor.Removed, e

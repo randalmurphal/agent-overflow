@@ -4,7 +4,6 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/owndevices"
 	"agent-overflow/internal/store"
-	"database/sql"
 	"errors"
 	"testing"
 )
@@ -19,7 +18,7 @@ func personalPair(t *testing.T, s *Sessions, owner store.User, d *signingDevice)
 	if reason.Refused() {
 		t.Fatal(reason)
 	}
-	if _, e = s.store.OwnDeviceForSession(r.Tokens.SessionID); !errors.Is(e, sql.ErrNoRows) {
+	if _, e = s.store.OwnDeviceForSession(r.Tokens.SessionID); !errors.Is(e, store.ErrNotFound) {
 		t.Fatal("pending pairing became a group member", e)
 	}
 	if _, e = s.ConfirmPairing(link.Link.ID); e != nil {
@@ -154,7 +153,7 @@ func TestOwnDeviceAdmissionSeparatesLegacyAndBindsIntroductions(t *testing.T) {
 	member := newSigningDevice(t)
 	legacy := newSigningDevice(t)
 	_, tokens := keyPairedDevice(t, s, owner, legacy, s.now())
-	if _, e := st.OwnDeviceForSession(tokens.SessionID); !errors.Is(e, sql.ErrNoRows) {
+	if _, e := st.OwnDeviceForSession(tokens.SessionID); !errors.Is(e, store.ErrNotFound) {
 		t.Fatal("legacy pair entered own group", e)
 	}
 	own := personalPair(t, s, owner, member)
@@ -270,7 +269,7 @@ func TestOwnMutationsRejectSponsorReadBeforeRevocation(t *testing.T) {
 	if _, err := s.MergeOwnDevicesAs(stale, []owndevices.Member{target}); err == nil {
 		t.Fatal("removed sponsor committed an admission")
 	}
-	if _, err := st.OwnDevice(target.KeyThumbprint); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := st.OwnDevice(target.KeyThumbprint); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("refused admission mutated catalog", err)
 	}
 	// Rejoining never makes a stale request from the old generation valid.

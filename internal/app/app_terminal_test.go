@@ -377,7 +377,7 @@ func requireThreadRow(t *testing.T, app *App, threadID string, want bool) {
 	switch {
 	case want && err != nil:
 		t.Fatalf("GetThread(%s) = %v, want the thread kept", threadID, err)
-	case !want && !errors.Is(err, sql.ErrNoRows):
+	case !want && !errors.Is(err, store.ErrNotFound):
 		t.Fatalf("GetThread(%s) error = %v, want the thread deleted", threadID, err)
 	}
 }
@@ -563,8 +563,8 @@ func TestOpenTerminalRefusesAnEndedTerminalThread(t *testing.T) {
 	if list, _ := app.ListTerminals("thread-term"); len(list) != 0 {
 		t.Fatalf("ended terminal thread got terminals %+v", list)
 	}
-	if _, err := app.OpenTerminal("thread-missing", TerminalOpenOptions{Cwd: t.TempDir(), Shell: "/bin/sh"}); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("OpenTerminal(missing) error = %v, want sql.ErrNoRows", err)
+	if _, err := app.OpenTerminal("thread-missing", TerminalOpenOptions{Cwd: t.TempDir(), Shell: "/bin/sh"}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("OpenTerminal(missing) error = %v, want store.ErrNotFound", err)
 	}
 	openTestTerminal(t, app, "draft:terminal")
 }
@@ -712,7 +712,7 @@ func TestStartEndsTheTerminalThreadsTheLastRunLeft(t *testing.T) {
 		t.Fatalf("Shutdown: %v", err)
 	}
 
-	if !errors.Is(termErr, sql.ErrNoRows) {
+	if !errors.Is(termErr, store.ErrNotFound) {
 		t.Fatalf("terminal thread after boot: %v, want deleted", termErr)
 	}
 	if chatErr != nil {

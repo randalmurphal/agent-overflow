@@ -13,7 +13,6 @@ import (
 	"agent-overflow/internal/workflow/profile"
 	"agent-overflow/internal/workflowapp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1041,7 +1040,7 @@ func (a *App) WorkflowGetRunMap(ctx context.Context, itemID string) (WorkflowRun
 // failure keeps the retry a permanent one must not get.
 func workflowRunMapRefusalFor(itemID string, err error) (WorkflowRunMapView, error) {
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		return WorkflowRunMapView{Runs: []WorkflowRunMapRun{}, Refusal: &WorkflowRunMapRefusal{
 			Code:    WorkflowRunMapRefusalNotFound,
 			Message: fmt.Sprintf("Run %s no longer exists.", itemID),

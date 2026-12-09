@@ -1,7 +1,6 @@
 package triage
 
 import (
-	"database/sql"
 	"errors"
 
 	"agent-overflow/internal/store"
@@ -107,7 +106,7 @@ func unsavedTurnEndRow(threadID, turnID string) UnsavedRow {
 // reportShownHistoryRefusal) or err found no row, which leaves nothing
 // open.
 func (r *Router) reportUnsavedTurnEnd(threadID, turnID string, err error, told bool) {
-	if r.unsavedRows == nil || threadID == "" || told || errors.Is(err, sql.ErrNoRows) {
+	if r.unsavedRows == nil || threadID == "" || told || errors.Is(err, store.ErrNotFound) {
 		return
 	}
 	r.unsavedRows.RowRefused(unsavedTurnEndRow(threadID, turnID), err)

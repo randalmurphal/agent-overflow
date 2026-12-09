@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -92,7 +91,7 @@ func TestTransferredWorkspaceCleanupWaitsForConfirmationAndPreservesRetirement(t
 	if !slices.Equal(result.ThreadIDs, []string{sibling.ID}) {
 		t.Fatal("project cleanup would close a remote conversation", result.ThreadIDs)
 	}
-	if _, err := a.store.GetThread(retired.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := a.store.GetThread(retired.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("retained obsolete history cache", err)
 	}
 	if err := a.store.CheckThreadExecutionAccess(retired); err == nil {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"testing"
 
@@ -63,7 +62,7 @@ func TestEmptyDraftCleanupKeepsWhatArrivedAfterTheDecision(t *testing.T) {
 }
 
 // A save that reaches the backend after the cleanup deleted its thread is
-// refused as not_found (sql.ErrNoRows at the transport), not as constraint
+// refused as not_found (store.ErrNotFound at the transport), not as constraint
 // text, and leaves no row behind.
 func TestSaveDraftForADeletedEmptyDraftIsNotFound(t *testing.T) {
 	t.Parallel()
@@ -72,7 +71,7 @@ func TestSaveDraftForADeletedEmptyDraftIsNotFound(t *testing.T) {
 		t.Fatalf("DeleteEmptyDraftThread = %v, %v", deleted, err)
 	}
 	err := app.SaveDraft(t.Context(), "thr-a", "typed during the delete", nil, nil, nil)
-	if !errors.Is(err, store.ErrDraftThreadMissing) || !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, store.ErrDraftThreadMissing) || !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("SaveDraft after delete = %v, want ErrDraftThreadMissing", err)
 	}
 	if _, ok, err := app.store.GetThreadDraft("thr-a"); err != nil || ok {

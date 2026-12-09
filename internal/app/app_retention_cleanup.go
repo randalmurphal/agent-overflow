@@ -287,7 +287,7 @@ func (a *App) runRetentionThreadSweep(cutoffMs int64) (deleted, failed int) {
 		}
 		delErr := a.deleteThreadPaced(id, a.retentionPause)
 		if delErr != nil {
-			// errors.Is(delErr, sql.ErrNoRows) is normal (the user
+			// errors.Is(delErr, store.ErrNotFound) is normal (the user
 			// raced us and deleted the thread first), but the delete
 			// already swallows ErrNoRows at its own boundary, so any
 			// error here is genuinely worth logging.

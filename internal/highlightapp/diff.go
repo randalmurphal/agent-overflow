@@ -1,13 +1,13 @@
 package highlightapp
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
 	"unicode/utf8"
 
 	"agent-overflow/internal/highlight"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/workspacepath"
 )
 
@@ -147,7 +147,7 @@ func (s *Service) persistEditSnapshots(threadID, payloadID, patch string, prime 
 		}
 		captured++
 		if err := s.config.Store.PutEditFileSnapshot(threadID, payloadID, segment.Path, content, s.config.Now().UnixMilli()); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, store.ErrNotFound) {
 				return
 			}
 			log.Printf("highlightapp: persist edit snapshot %s %s: %v", payloadID, segment.Path, err)
@@ -164,7 +164,7 @@ func (s *Service) persistPayloadSpans(threadID, payloadID string, preview, full 
 		return true
 	}
 	if err := s.config.Store.UpdatePayloadSpans(threadID, payloadID, previewBlob, fullBlob); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return false
 		}
 		log.Printf("highlightapp: persist payload spans %s: %v", payloadID, err)

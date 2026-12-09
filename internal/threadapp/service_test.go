@@ -714,7 +714,7 @@ func TestCreateUndoesEverythingWhenTheCreatedRowCannotBeRead(t *testing.T) {
 	if err == nil {
 		t.Fatalf("CreateWithWorktree = %+v, want the read's failure", thread)
 	}
-	if _, getErr := database.GetThread("thread"); !errors.Is(getErr, sql.ErrNoRows) {
+	if _, getErr := database.GetThread("thread"); !errors.Is(getErr, store.ErrNotFound) {
 		t.Fatalf("GetThread after the failed create = %v, want no row", getErr)
 	}
 	want := CutWorktree{Path: "/repo-worktrees/new", Branch: "feature/new", Tip: "c0ffee"}
@@ -728,7 +728,7 @@ func TestCreateUndoesEverythingWhenTheCreatedRowCannotBeRead(t *testing.T) {
 	if _, err := service.StartTerminal(TerminalOptions{ProjectID: "project"}); err == nil {
 		t.Fatal("StartTerminal reported a terminal it could not read")
 	}
-	if _, getErr := database.GetThread("thread"); !errors.Is(getErr, sql.ErrNoRows) {
+	if _, getErr := database.GetThread("thread"); !errors.Is(getErr, store.ErrNotFound) {
 		t.Fatalf("GetThread after the failed terminal = %v, want no row", getErr)
 	}
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -903,7 +902,7 @@ func (a *App) markUserRowConfirmedUnrun(threadID, itemID string) error {
 	_, _, err := a.store.UpdateItemMetaMerge(threadID, itemID, func(raw string) (string, error) {
 		return itemmeta.SetConfirmedUnrun(raw, true)
 	}, time.Now().UnixMilli())
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("mark undelivered direct send %s/%s: %w", threadID, itemID, err)
 	}
 	return nil

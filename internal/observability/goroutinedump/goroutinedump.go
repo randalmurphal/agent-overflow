@@ -39,7 +39,7 @@ func Write(dir string) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("goroutinedump: no output directory")
 	}
-	if err := ensurePrivateDir(dir); err != nil {
+	if err := ensurePrivateNonSymlinkDir(dir); err != nil {
 		return "", fmt.Errorf("goroutinedump: create %s: %w", dir, err)
 	}
 	// Colons are illegal in Windows filenames and awkward everywhere else,
@@ -71,13 +71,13 @@ func WriteAggregated(w io.Writer) error {
 	return nil
 }
 
-// ensurePrivateDir creates the log directory and REPAIRS its mode, the
-// same heal internal/logging applies to the same directory. MkdirAll is
-// a no-op on a directory that already exists, so a dir created earlier
-// under a looser umask — or one this package's own MkdirAll created
-// before the mode was tightened — would keep those permissions forever,
-// and dumps name process internals.
-func ensurePrivateDir(dir string) error {
+// ensurePrivateNonSymlinkDir refuses a symlink at dir, then creates the log
+// directory and REPAIRS its mode, the same heal internal/logging applies
+// to the same directory. MkdirAll is a no-op on a directory that already
+// exists, so a dir created earlier under a looser umask, or one this
+// package's own MkdirAll created before the mode was tightened, would
+// keep those permissions forever, and dumps name process internals.
+func ensurePrivateNonSymlinkDir(dir string) error {
 	// Same-uid hygiene rather than a trust boundary, but the rule matches the
 	// app's own path repairs (`repairAppOwnedTreeIfExists`): never chmod through
 	// a symlink — a link planted at the logs path would redirect the mode change

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -395,7 +394,7 @@ func threadToolsOrganizeError(threadID string, err error) error {
 			"group and placement disagree: a group name means grouped, and group null cannot be grouped.", err)
 	case errors.Is(err, store.ErrInvalidPlacement):
 		return errorsx.Public(threadtools.CodeInvalidRequest, "placement must be owned, grouped or standalone.", err)
-	case errors.Is(err, store.ErrThreadGone), errors.Is(err, sql.ErrNoRows), errors.As(err, &moved):
+	case errors.Is(err, store.ErrThreadGone), errors.Is(err, store.ErrNotFound), errors.As(err, &moved):
 		return threadToolsNotFound(threadID)
 	}
 	log.Printf("thread tools: organize %s: %v", threadID, err)

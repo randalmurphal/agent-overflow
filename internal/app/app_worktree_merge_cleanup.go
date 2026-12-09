@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -464,7 +463,7 @@ func (a *App) linkedWorktreeThreadsAt(path string) ([]store.Thread, error) {
 	threads := make([]store.Thread, 0, len(ids))
 	for _, id := range ids {
 		t, err := a.store.GetThread(id)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -573,7 +572,7 @@ func (a *App) pruneNoneRead(pending []store.ThreadPullRequest) {
 			continue
 		}
 		t, err := a.store.GetThread(threadID)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			delete(c.noneRead, threadID)
 			continue
 		}
@@ -718,7 +717,7 @@ func (a *App) mergedPRPoll(ctx context.Context, now time.Time) {
 		}
 		group = slices.DeleteFunc(group, func(row store.ThreadPullRequest) bool {
 			t, err := a.store.GetThread(row.ThreadID)
-			if errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, store.ErrNotFound) {
 				return true
 			}
 			if err == nil {
@@ -849,7 +848,7 @@ func (a *App) actOnMergedPR(ctx context.Context, rows []store.ThreadPullRequest)
 	var sites []*mergedPRSite
 	for _, row := range rows {
 		t, err := a.store.GetThread(row.ThreadID)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			// Deleted: its row went with it.
 			continue
 		}

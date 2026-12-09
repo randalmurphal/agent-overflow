@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -54,7 +53,7 @@ func (a *App) rememberChatModelProfileFields(thread store.Thread, update func(*s
 	a.chatModelProfileMu.Lock()
 	defer a.chatModelProfileMu.Unlock()
 	profile, err := a.store.GetChatModelProfile(thread.Provider, thread.Model)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		profile = a.fallbackChatModelProfile(thread.Provider, thread.Model)
 	} else if err != nil {
 		return fmt.Errorf("remember chat defaults: load profile: %w", err)
@@ -67,7 +66,7 @@ func (a *App) rememberChatModelProfileFields(thread store.Thread, update func(*s
 		if chatmodel.SameProfile(latest, profile) {
 			return nil
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("remember chat defaults: load latest: %w", err)
 	}
 	profile.UpdatedAt = 0
@@ -106,7 +105,7 @@ func (a *App) seedChatModelProfile(ctx context.Context, providerName, model stri
 			if err == nil {
 				return a.visibleSeedProfile(chatmodel.SanitizeProfile(profile))
 			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				log.Printf("chat profile: load latest: %v", err)
 			}
 		}
@@ -117,7 +116,7 @@ func (a *App) seedChatModelProfile(ctx context.Context, providerName, model stri
 			if err == nil {
 				return a.visibleSeedProfile(chatmodel.SanitizeProfile(profile))
 			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				log.Printf("chat profile: load latest for provider %s: %v", providerName, err)
 			}
 		}
@@ -134,7 +133,7 @@ func (a *App) seedChatModelProfile(ctx context.Context, providerName, model stri
 		if err == nil {
 			return chatmodel.SanitizeProfile(profile)
 		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			log.Printf("chat profile: load %s/%s: %v", providerName, model, err)
 		}
 	}

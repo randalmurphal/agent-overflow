@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -267,7 +266,7 @@ func TestRemoteAdmissionRefusesConversationReservedForTransfer(t *testing.T) {
 	if receiver.calls.Load() != 0 {
 		t.Fatal("fenced conversation reached destination")
 	}
-	if _, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("fenced conversation registered a watch: %v", err)
 	}
 }
@@ -382,7 +381,7 @@ func TestConversationLifecycleCancelsItsRemoteCommands(t *testing.T) {
 			watch, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID)
 			if action == "delete" {
 				// The watch goes with its thread.
-				if !errors.Is(err, sql.ErrNoRows) {
+				if !errors.Is(err, store.ErrNotFound) {
 					t.Fatalf("watch after delete: %+v %v", watch, err)
 				}
 			} else if err != nil || watch.Notification != "dismissed" {

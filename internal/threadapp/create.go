@@ -2,7 +2,6 @@ package threadapp
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -153,7 +152,7 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 	groupID := strings.TrimSpace(opts.GroupID)
 	if groupID != "" {
 		group, err := database.GetThreadGroup(groupID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && group.ProjectID != project.ID) {
+		if errors.Is(err, store.ErrNotFound) || (err == nil && group.ProjectID != project.ID) {
 			return store.Thread{}, store.ErrThreadGroupGone
 		}
 		if err != nil {

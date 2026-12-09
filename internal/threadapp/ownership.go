@@ -2,7 +2,6 @@ package threadapp
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 
 	"agent-overflow/internal/store"
@@ -103,7 +102,7 @@ func (s *Service) checkCleanup(threadID string, cleanup, fenced bool) (retired b
 	if err == nil && cleanup && thread.Mode == threadmode.ModeHolder {
 		return true, nil
 	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
 	if err == nil && cleanup && fenced {
@@ -157,7 +156,7 @@ func (s *Service) checkMutable(threadID string, access func(*store.Store, store.
 		return err
 	}
 	thread, err := database.GetThread(threadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return database.CheckThreadTransferAccess(threadID)
 	}
 	if err != nil {

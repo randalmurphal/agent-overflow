@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log"
 	"slices"
@@ -119,7 +118,7 @@ func threadTicketError(ctx context.Context, err error) error {
 			"this conversation is moving, or moved, to another computer; link the ticket on the computer that has it. The link was not changed", err)
 	case errors.Is(err, store.ErrThreadDeleting):
 		return errorsx.Public("thread_ticket_thread_deleting", "this conversation is being deleted. The link was not changed", err)
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		return errorsx.Public("thread_ticket_thread_missing", "this conversation is not on this computer", err)
 	case errors.Is(err, store.ErrInvalidThreadTicket):
 		return errorsx.Public("thread_ticket_invalid",

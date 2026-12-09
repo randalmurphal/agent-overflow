@@ -914,7 +914,7 @@ func (r *Router) persistedTurnID(evt provider.ProviderEvent, turnIndex int) stri
 // granularity. Persists on best-effort: missing turn rows (e.g. a
 // turn_complete with no matching turn_start because the first event
 // arrived mid-crash-recovery) are tolerated: the UPDATE's
-// sql.ErrNoRows is logged and the function returns. The frontend-
+// store.ErrNotFound is logged and the function returns. The frontend-
 // facing `provider:turn_completed` emission follows this write (see
 // handleTurnComplete: takeOpenRound at the top, claimTurnSettlement
 // gate, this, then the deferred emit).

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -49,7 +48,7 @@ func (a *App) GetContextSettings(providerName, model string) (ContextSettingsPro
 
 	profile, err := a.store.GetChatModelProfile(providerName, model)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			return ContextSettingsProfile{}, fmt.Errorf("context settings: load profile: %w", err)
 		}
 		profile = a.fallbackChatModelProfile(providerName, model)

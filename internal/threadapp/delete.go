@@ -1,7 +1,6 @@
 package threadapp
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -92,7 +91,7 @@ func (s *Service) tearDown(threadID string, ports DeletePorts) error {
 		ports.Logf = log.Printf
 	}
 	thread, threadErr := database.GetThread(threadID)
-	if threadErr != nil && !errors.Is(threadErr, sql.ErrNoRows) {
+	if threadErr != nil && !errors.Is(threadErr, store.ErrNotFound) {
 		return fmt.Errorf("delete thread %s: lookup: %w", threadID, threadErr)
 	}
 	threadFound := threadErr == nil
@@ -198,7 +197,7 @@ func (s *Service) drop(threadID string, ports DeletePorts) error {
 		return err
 	}
 	thread, err := database.GetThread(threadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -215,7 +214,7 @@ func (s *Service) drop(threadID string, ports DeletePorts) error {
 		return database.DeleteThreadPaced(threadID, ports.ChunkPause)
 	}()
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
 		return fmt.Errorf("delete thread %s: drop row: %w", threadID, err)

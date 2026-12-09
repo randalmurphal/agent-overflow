@@ -3,10 +3,11 @@
 package trackerapp
 
 import (
-	"database/sql"
 	"errors"
 	"os"
 	"testing"
+
+	"agent-overflow/internal/store"
 )
 
 // A key file that cannot be removed stops the removal with both rows
@@ -52,7 +53,7 @@ func TestRemoveKeepsTheRowsWhenAKeyFileCannotBeRemoved(t *testing.T) {
 		t.Fatalf("removing again = %v", err)
 	}
 	for _, c := range []Connection{jira, tmp} {
-		if _, err := f.st.GetTrackerConnection(c.ID); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := f.st.GetTrackerConnection(c.ID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("the %s row after removing again: %v", c.Kind, err)
 		}
 	}

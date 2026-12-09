@@ -319,10 +319,10 @@ func TestAgentCreationDoesNotIntroduceAnUnrememberedProfile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.app.store.GetChatModelProfile(providerName, model); !errors.Is(err, sql.ErrNoRows) {
+			if _, err := f.app.store.GetChatModelProfile(providerName, model); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("agent introduced a model preference: %v", err)
 			}
-			if _, err := f.app.store.LatestChatModelProfile(); !errors.Is(err, sql.ErrNoRows) {
+			if _, err := f.app.store.LatestChatModelProfile(); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("agent introduced a last-selected model: %v", err)
 			}
 		})

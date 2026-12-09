@@ -32,19 +32,27 @@ func noDiscardedJSONOrSensitiveChmodCheck() goFileCheck {
 
 // discardedErrorSites returns each statement of file that discards the
 // error of encoding/json's Unmarshal, as a bare call or into a blank
-// identifier, or of chmodSensitiveFile into a blank identifier.
+// identifier, or of appdirs.ChmodSensitiveFile into a blank identifier.
 func discardedErrorSites(file *ast.File) []token.Pos {
 	jsonNames := map[string]bool{}
+	appdirsNames := map[string]bool{}
 	for _, imp := range file.Imports {
 		name, err := strconv.Unquote(imp.Path.Value)
-		if err != nil || name != "encoding/json" {
+		if err != nil {
 			continue
 		}
-		alias := "json"
+		names, alias := jsonNames, "json"
+		switch name {
+		case "encoding/json":
+		case "agent-overflow/internal/appdirs":
+			names, alias = appdirsNames, "appdirs"
+		default:
+			continue
+		}
 		if imp.Name != nil {
 			alias = imp.Name.Name
 		}
-		jsonNames[alias] = true
+		names[alias] = true
 	}
 	var sites []token.Pos
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -65,10 +73,8 @@ func discardedErrorSites(file *ast.File) []token.Pos {
 				sites = append(sites, a.Pos())
 				continue
 			}
-			if call, ok := ast.Unparen(a.Rhs[i]).(*ast.CallExpr); ok {
-				if fn, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && fn.Name == "chmodSensitiveFile" {
-					sites = append(sites, a.Pos())
-				}
+			if isPackageCall(a.Rhs[i], appdirsNames, "ChmodSensitiveFile") {
+				sites = append(sites, a.Pos())
 			}
 		}
 		return true
@@ -79,16 +85,22 @@ func discardedErrorSites(file *ast.File) []token.Pos {
 // isJSONUnmarshalCall reports whether expr calls encoding/json's Unmarshal
 // through one of the names the file imports it by.
 func isJSONUnmarshalCall(expr ast.Expr, jsonNames map[string]bool) bool {
+	return isPackageCall(expr, jsonNames, "Unmarshal")
+}
+
+// isPackageCall reports whether expr calls the package function fn through
+// one of names, the names the file imports that package by.
+func isPackageCall(expr ast.Expr, names map[string]bool, fn string) bool {
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
 	if !ok {
 		return false
 	}
-	switch fn := ast.Unparen(call.Fun).(type) {
+	switch f := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
-		return fn.Name == "Unmarshal" && jsonNames["."]
+		return f.Name == fn && names["."]
 	case *ast.SelectorExpr:
-		pkg, ok := fn.X.(*ast.Ident)
-		return ok && jsonNames[pkg.Name] && fn.Sel.Name == "Unmarshal"
+		pkg, ok := f.X.(*ast.Ident)
+		return ok && names[pkg.Name] && f.Sel.Name == fn
 	}
 	return false
 }
@@ -107,7 +119,10 @@ func TestDiscardedErrorSites(t *testing.T) {
 		{"checked unmarshal", `package p; import "encoding/json"; func f(b []byte, v any) error { if err := json.Unmarshal(b, v); err != nil { return err }; return nil }`, 0},
 		{"unmarshal in a condition", `package p; import "encoding/json"; func f(b []byte, v any) bool { return json.Unmarshal(b, v) == nil }`, 0},
 		{"another package's unmarshal", `package p; import "other/json"; func f(b []byte, v any) { json.Unmarshal(b, v) }`, 0},
-		{"blank sensitive chmod", `package p; func chmodSensitiveFile(string) error { return nil }; func f() { _ = chmodSensitiveFile("x") }`, 1},
+		{"blank sensitive chmod", `package p; import "agent-overflow/internal/appdirs"; func f() { _ = appdirs.ChmodSensitiveFile("x") }`, 1},
+		{"aliased blank sensitive chmod", `package p; import dirs "agent-overflow/internal/appdirs"; func f() { _ = dirs.ChmodSensitiveFile("x") }`, 1},
+		{"checked sensitive chmod", `package p; import "agent-overflow/internal/appdirs"; func f() error { return appdirs.ChmodSensitiveFile("x") }`, 0},
+		{"another package's chmod", `package p; import "other/appdirs"; func f() { _ = appdirs.ChmodSensitiveFile("x") }`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

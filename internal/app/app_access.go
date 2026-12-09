@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -468,7 +467,7 @@ func (a *App) ForgetAccessDevice(deviceID string) error {
 		return err
 	}
 	device, err := a.store.GetDevice(deviceID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		// Already gone. The overview a person clicked from is a snapshot,
 		// so a second click — or one from another screen — must answer
 		// what it asked for rather than a lookup failure.

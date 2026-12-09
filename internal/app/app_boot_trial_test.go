@@ -156,7 +156,7 @@ func TestAParkedTrialTouchesNothingOutsideTheDatabaseBeforeItsCommit(t *testing.
 		t.Fatalf("WaitForActivation after the commit: %v", err)
 	}
 	for _, id := range []string{run.terminalThread, run.preparingFork} {
-		if _, err := a.store.GetThread(id); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := a.store.GetThread(id); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("thread %s after the commit: %v, want it removed", id, err)
 		}
 	}
@@ -206,7 +206,7 @@ func TestAFailingBootStepFailsTheBootAfterTheOtherSteps(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "clean interrupted fork "+run.preparingFork) {
 		t.Fatalf("Start = %v, want the fork cleanup's failure", err)
 	}
-	if _, err := a.store.GetThread(run.terminalThread); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := a.store.GetThread(run.terminalThread); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("terminal thread after the failed boot: %v, want the step after the failure to have run", err)
 	}
 	if state, err := a.WorkflowGetEngineState(); err != nil || state.Paused {

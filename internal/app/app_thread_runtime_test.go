@@ -117,7 +117,7 @@ func TestDeleteThreadStopSessionFailureSurfacesErrorAndLeavesRowIntact(t *testin
 }
 
 // TestDeleteThreadAlreadyRemovedIsIdempotent covers the partial-failure
-// recovery path: GetThread returns sql.ErrNoRows, but runtime state still
+// recovery path: GetThread returns store.ErrNotFound, but runtime state still
 // needs cleanup. The delete must not error and must skip the (now-absent)
 // store delete.
 func TestDeleteThreadAlreadyRemovedIsIdempotent(t *testing.T) {
@@ -132,7 +132,7 @@ func TestDeleteThreadAlreadyRemovedIsIdempotent(t *testing.T) {
 }
 
 // TestDeleteThreadPropagatesStoreErrors ensures that unexpected store
-// errors (anything other than sql.ErrNoRows on GetThread) are surfaced
+// errors (anything other than store.ErrNotFound on GetThread) are surfaced
 // to the caller — the delete must fail loudly, not silently succeed.
 func TestDeleteThreadPropagatesStoreErrors(t *testing.T) {
 	t.Parallel()
@@ -144,7 +144,7 @@ func TestDeleteThreadPropagatesStoreErrors(t *testing.T) {
 	}
 
 	// Close the underlying database so any subsequent store call fails with
-	// a non-sql.ErrNoRows error. deleteThread should propagate the
+	// a non-store.ErrNotFound error. deleteThread should propagate the
 	// failure instead of swallowing it.
 	if err := app.store.Close(); err != nil {
 		t.Fatalf("store.Close() error = %v", err)

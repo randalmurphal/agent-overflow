@@ -457,7 +457,7 @@ func TestAThreadOutsideEveryProjectTransfersWithoutAWorkspace(t *testing.T) {
 	refused := uuid.NewString()
 	_, err := source.BeginThreadTransfer(ctx, thread.ID, refused, destinationID, "move", true)
 	requireDeclinedTransfer(t, err, "This conversation has no project workspace to include. Transfer it without workspace changes.")
-	if _, err := source.store.GetThreadTransfer(refused); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := source.store.GetThreadTransfer(refused); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the refused transfer left a row: %v", err)
 	}
 	if _, err := source.BeginThreadTransfer(ctx, thread.ID, uuid.NewString(), destinationID, "move", false); err != nil {
@@ -512,7 +512,7 @@ func TestAnAssistantsCurrentThreadDoesNotMove(t *testing.T) {
 		t.Fatalf("moving an assistant's current thread = %v, want %v", err, errAssistantStays)
 	}
 	requireDeclinedTransfer(t, err, "This conversation is an assistant, which stays on this computer with its home, memory, loops and watches. Copy it instead: the copy is an ordinary conversation.")
-	if _, err := source.store.GetThreadTransfer(refused); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := source.store.GetThreadTransfer(refused); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the refused move left a transfer: %v", err)
 	}
 	if _, found, err := source.store.GetStandingAgent("current"); err != nil || !found {

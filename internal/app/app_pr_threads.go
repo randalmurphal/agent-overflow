@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -74,7 +73,7 @@ func (a *App) ListThreadsOnPR(ctx context.Context, req PRThreadsRequest) ([]PRTh
 		thread, err := a.store.GetOwnedThread(row.ThreadID)
 		var moved *store.ThreadTransferError
 		switch {
-		case errors.As(err, &moved), errors.Is(err, sql.ErrNoRows):
+		case errors.As(err, &moved), errors.Is(err, store.ErrNotFound):
 			continue
 		case err != nil:
 			return nil, fmt.Errorf("list threads on PR: %w", err)

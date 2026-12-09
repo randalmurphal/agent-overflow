@@ -37,6 +37,7 @@ func TestEveryGoFile(t *testing.T) {
 		containerListCheck(),
 		boundedCacheBudgetCheck(),
 		sharedStringHelpersCheck(),
+		databaseSQLBoundaryCheck(),
 		sortedKeysCheck(),
 		localWaitForCheck(),
 		noDiscardedJSONOrSensitiveChmodCheck(),
@@ -94,7 +95,8 @@ func sortedKeysCheck() goFileCheck {
 	}
 }
 
-// sharedStringHelpersCheck keeps production copies of shared helpers out of the tree.
+// sharedStringHelpersCheck keeps production copies of shared helpers out of
+// the tree: the stringsx string helpers and the appdirs private-path helpers.
 func sharedStringHelpersCheck() goFileCheck {
 	var offenders []string
 	return goFileCheck{
@@ -109,7 +111,7 @@ func sharedStringHelpersCheck() goFileCheck {
 					continue
 				}
 				switch fn.Name.Name {
-				case "firstNonEmpty", "firstNonEmptyTrimmed", "shellQuote":
+				case "firstNonEmpty", "firstNonEmptyTrimmed", "firstNonBlank", "shellQuote", "ensurePrivateDir", "chmodSensitiveFile":
 					pos := fset.Position(fn.Pos())
 					offenders = append(offenders, fmt.Sprintf("%s:%d: %s", path, pos.Line, fn.Name.Name))
 				}
@@ -117,7 +119,7 @@ func sharedStringHelpersCheck() goFileCheck {
 		},
 		report: func(t *testing.T) {
 			if len(offenders) != 0 {
-				t.Fatalf("use internal/stringsx.FirstNonEmpty / FirstNonEmptyTrimmed / ShellQuote instead of local helpers:\n  %s", strings.Join(offenders, "\n  "))
+				t.Fatalf("use internal/stringsx.FirstNonEmpty / FirstNonEmptyTrimmed / FirstNonBlank / ShellQuote and internal/appdirs.EnsurePrivateDir / ChmodSensitiveFile instead of local helpers:\n  %s", strings.Join(offenders, "\n  "))
 			}
 		},
 	}

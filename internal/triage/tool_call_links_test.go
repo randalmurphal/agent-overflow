@@ -606,7 +606,7 @@ func subagentStampForTest(t *testing.T, dbPath, threadID, id string) (gen, state
 	defer rawDB.Close()
 	err = rawDB.QueryRow(`SELECT gen, state FROM subagent_aggregates WHERE thread_id = ? AND item_id = ?`,
 		threadID, id).Scan(&gen, &state)
-	if err == sql.ErrNoRows {
+	if err == store.ErrNotFound {
 		return 0, 0, false
 	}
 	if err != nil {

@@ -2,7 +2,6 @@ package workflowhost
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,7 +90,7 @@ func (r *Runner) prepareAgentTurnThread(ctx context.Context, plan workflowAgentT
 	r.noteStartThread(plan.request.Key, threadID)
 	prior, err := r.validatePriorThread(plan.thread, threadID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return preparedWorkflowAgentTurn{}, unavailableAgentTurn(threadID, err)
 		}
 		return preparedWorkflowAgentTurn{}, err
@@ -155,7 +154,7 @@ func (r *Runner) ensureReusableWorkflowSession(ctx context.Context, thread store
 	switch {
 	case beforeStartErr != nil:
 		return false, beforeStartErr
-	case claude.IsConversationUnproven(err) || codex.IsThreadNotFound(err) || errors.Is(err, sql.ErrNoRows):
+	case claude.IsConversationUnproven(err) || codex.IsThreadNotFound(err) || errors.Is(err, store.ErrNotFound):
 		return false, errors.Join(engine.ErrProviderContextUnavailable, err)
 	case ctx.Err() != nil:
 		return false, fmt.Errorf("workflow runner: startup cancelled: %w", err)
