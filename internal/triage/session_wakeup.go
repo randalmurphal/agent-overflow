@@ -40,13 +40,14 @@ func (r *Router) handleSessionWakeup(evt provider.ProviderEvent) error {
 	}
 	if meta.ScheduledForUnixMs <= 0 {
 		if st := r.threadStateIfPresent(evt.ThreadID); st != nil {
-			st.pendingWakeupAt, st.pendingWakeupSet = 0, false
+			st.pendingWakeupAt, st.pendingWakeupSet, st.pendingWakeupLabel = 0, false, ""
 		}
 		return nil
 	}
 	st := r.state(evt.ThreadID)
 	st.pendingWakeupAt = meta.ScheduledForUnixMs
 	st.pendingWakeupSet = true
+	st.pendingWakeupLabel = strings.TrimSpace(meta.Label)
 	return nil
 }
 
@@ -91,21 +92,26 @@ func (r *Router) handleScheduledJobs(evt provider.ProviderEvent) error {
 // for a replacement process, and CleanupThread with the rest of the thread
 // state. Without it a one-shot job's deadline, up to a week away, would
 // hold service updates and transfers for a process that is gone.
-func (r *Router) ClearProcessSchedule(threadID string) {
+func (r *Router) ClearProcessSchedule(threadID string) bool {
 	threadID = strings.TrimSpace(threadID)
 	if r == nil || threadID == "" {
-		return
+		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if st := r.threadStateIfPresent(threadID); st != nil {
-		st.clearProcessSchedule()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
 	}
+	hadTimers := st.pendingWakeupSet || len(st.scheduledJobs) > 0
+	st.clearProcessSchedule()
+	return hadTimers
 }
 
 func (st *threadState) clearProcessSchedule() {
-	st.pendingWakeupAt, st.pendingWakeupSet = 0, false
+	st.pendingWakeupAt, st.pendingWakeupSet, st.pendingWakeupLabel = 0, false, ""
 	st.scheduledJobs = nil
+	st.clearBackgroundWakeHandoffLocked()
 }
 
 // wakeDeadline is the latest time the session is known to resume itself:
@@ -189,4 +195,100 @@ func (r *Router) RecurringScheduledJobs(threadID string) []provider.ScheduledJob
 		}
 	}
 	return jobs
+}
+
+// LiveSessionTimer describes one active provider-native session timer
+// (Claude ScheduleWakeup / CronCreate, or AGY synchronous schedule) held in
+// memory by a live provider session.
+type LiveSessionTimer struct {
+	ID        string
+	Kind      string
+	Label     string
+	NextAt    int64
+	Recurring bool
+}
+
+// LiveSessionTimers returns the thread's active provider-native session timers
+// whose next fire time has not elapsed past grace. Nil-safe.
+func (r *Router) LiveSessionTimers(threadID string, now time.Time, grace time.Duration) []LiveSessionTimer {
+	threadID = strings.TrimSpace(threadID)
+	if r == nil || threadID == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return nil
+	}
+	return st.liveSessionTimersLocked(now, grace)
+}
+
+// ThreadsWithLiveSessionTimers returns every thread ID that currently holds at
+// least one active provider-native session timer within grace. Nil-safe.
+func (r *Router) ThreadsWithLiveSessionTimers(now time.Time, grace time.Duration) []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for threadID, st := range r.threads {
+		if st != nil && st.hasLiveSessionTimerLocked(now, grace) {
+			ids = append(ids, threadID)
+		}
+	}
+	return ids
+}
+
+func (st *threadState) hasLiveSessionTimerLocked(now time.Time, grace time.Duration) bool {
+	if st.pendingWakeupSet && now.Before(time.UnixMilli(st.pendingWakeupAt).Add(grace)) {
+		return true
+	}
+	for _, job := range st.scheduledJobs {
+		if now.Before(time.UnixMilli(job.FireByUnixMs).Add(grace)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *threadState) liveSessionTimersLocked(now time.Time, grace time.Duration) []LiveSessionTimer {
+	var out []LiveSessionTimer
+	if st.pendingWakeupSet && now.Before(time.UnixMilli(st.pendingWakeupAt).Add(grace)) {
+		label := strings.TrimSpace(st.pendingWakeupLabel)
+		if label == "" {
+			label = "Session wakeup"
+		}
+		out = append(out, LiveSessionTimer{
+			ID:     "session-wakeup",
+			Kind:   "reminder",
+			Label:  label,
+			NextAt: st.pendingWakeupAt,
+		})
+	}
+	for _, job := range st.scheduledJobs {
+		if !now.Before(time.UnixMilli(job.FireByUnixMs).Add(grace)) {
+			continue
+		}
+		kind := "reminder"
+		if job.Recurring {
+			kind = "loop"
+		}
+		label := strings.TrimSpace(job.Label)
+		if label == "" {
+			label = strings.TrimSpace(job.Cron)
+		}
+		if label == "" {
+			label = "Session timer"
+		}
+		out = append(out, LiveSessionTimer{
+			ID:        "session-job:" + job.ID,
+			Kind:      kind,
+			Label:     label,
+			NextAt:    job.FireByUnixMs,
+			Recurring: job.Recurring,
+		})
+	}
+	return out
 }

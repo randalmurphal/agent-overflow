@@ -1642,6 +1642,9 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 		end := newAgentEnd(root.ID, completion.Status, meta.Source)
 		queued.end = &end
 	}
+	if existing == nil && parentID == "" && (meta.Source == "task_notification" || meta.Source == "agy_command_complete") {
+		r.armBackgroundWakeHandoff(evt.ThreadID, evt.SessionToken, launchSummary)
+	}
 	if err := r.deferOrPersist(evt.ThreadID, queued); err != nil {
 		return err
 	}

@@ -92,6 +92,9 @@ func (r *Router) observeCodexSubagentNotification(evt provider.ProviderEvent) er
 			}
 			continue
 		}
+		if allTerminal {
+			r.armBackgroundWakeHandoff(threadID, evt.SessionToken, launch.item.Summary)
+		}
 		r.observeCodexSpawnChildTerminalInMemory(threadID, launch.item.ID, allTerminal, evt.SessionToken)
 		if !allTerminal {
 			continue

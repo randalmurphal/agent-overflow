@@ -387,7 +387,10 @@ func TestRemindTakesExactlyOneClockAndResolvesItAgainstNow(t *testing.T) {
 	if app.rem[0].DueAtUnixMs != fixed.Add(10*time.Minute).UnixMilli() || app.rem[0].Note != "check the deploy" {
 		t.Fatalf("remind = %+v", app.rem[0])
 	}
-	if note := result["note"].(string); !strings.Contains(note, "2026-09-19T12:10:00Z") || !strings.Contains(note, "thread_cancel token tok-r") {
+	if note := result["note"].(string); !strings.Contains(note, "2026-09-19T12:10:00Z") ||
+		!strings.Contains(note, "in 10m0s") ||
+		!strings.Contains(note, "server now 2026-09-19T12:00:00Z") ||
+		!strings.Contains(note, "thread_cancel token tok-r") {
 		t.Errorf("note = %q", note)
 	}
 	if next, _ := result["next_fire"].(string); next != "2026-09-19T12:10:00Z" {

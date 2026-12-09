@@ -49,13 +49,14 @@ import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import type { BackendKey } from '../transport/backendKey';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 
-/** A thread's open workers and those of them waiting on the user. */
+/** A thread's open workers, active background tray items, and workers waiting on the user. */
 export interface ThreadWorkerCounts {
   readonly open: number;
+  readonly background: number;
   readonly needYou: number;
 }
 
-const NO_WORKERS: ThreadWorkerCounts = Object.freeze({ open: 0, needYou: 0 });
+const NO_WORKERS: ThreadWorkerCounts = Object.freeze({ open: 0, background: 0, needYou: 0 });
 const REFRESH_DELAY_MS = 100;
 const REFRESH_MAX_WAIT_MS = 400;
 
@@ -154,19 +155,19 @@ function answeredFor(threadId: string, backend: BackendKey, seq: number): void {
 }
 
 /** Lands one thread's answer from the read that started at `seq`, unless a later read has. */
-function land(threadId: string, backend: BackendKey, seq: number, open: number, needYou: number): void {
+function land(threadId: string, backend: BackendKey, seq: number, open: number, background: number, needYou: number): void {
   if (covered(threadId, backend, seq)) return;
   landed.set(threadId, seq);
   answeredFor(threadId, backend, seq);
-  if (open <= 0) {
+  if (open <= 0 && background <= 0) {
     owners.delete(threadId);
     counts.drop(threadId);
     return;
   }
   owners.set(threadId, backend);
   const current = counts.get(threadId);
-  if (current.open === open && current.needYou === needYou) return;
-  counts.set(threadId, { open, needYou });
+  if (current.open === open && current.background === background && current.needYou === needYou) return;
+  counts.set(threadId, { open, background, needYou });
 }
 
 /**
@@ -200,11 +201,11 @@ async function readComputer(backend: BackendKey): Promise<void> {
       after = next;
     }
     if (seq < (snapshots.get(backend) ?? 0)) return;
-    for (const row of listed.values()) land(row.threadId, backend, seq, row.open, row.needYou);
-    // The computer listed every thread with an open worker: one it left
+    for (const row of listed.values()) land(row.threadId, backend, seq, row.open, row.background ?? 0, row.needYou);
+    // The computer listed every thread with an open worker or active background item: one it left
     // out has none.
     for (const [threadId, owner] of Array.from(owners)) {
-      if (owner === backend && !listed.has(threadId)) land(threadId, backend, seq, 0, 0);
+      if (owner === backend && !listed.has(threadId)) land(threadId, backend, seq, 0, 0, 0);
     }
     snapshots.set(backend, seq);
     // The computer's answer stands for every thread of it.
@@ -235,7 +236,7 @@ const scheduler = createRefreshScheduler({
       try {
         const summary = await withBackendTarget(backend, () => GetThreadWorkerSummary(threadId));
         if (!token.isCurrent() || !current()) return;
-        land(threadId, backend, seq, summary.open, summary.needYou);
+        land(threadId, backend, seq, summary.open, summary.background ?? 0, summary.needYou);
         recovered();
       } catch (err) {
         // A failed read says nothing about the workers: the row keeps

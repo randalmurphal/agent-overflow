@@ -621,7 +621,8 @@ func (*TruncatedTurnCompleteMeta) isTurnCompleteMeta() {}
 // `scheduledFor`; a value <= 0 clears the thread's pending-wakeup state
 // (the `{stop:true}` ack reports `scheduledFor: 0, stopped: true`).
 type SessionWakeupMeta struct {
-	ScheduledForUnixMs int64 `json:"scheduledForUnixMs"`
+	ScheduledForUnixMs int64  `json:"scheduledForUnixMs"`
+	Label              string `json:"label,omitempty"`
 }
 
 // ScheduledJobsMeta is the typed payload for EventScheduledJobs: every job
@@ -639,6 +640,7 @@ type ScheduledJob struct {
 	Cron         string `json:"cron"`
 	Recurring    bool   `json:"recurring"`
 	FireByUnixMs int64  `json:"fireByUnixMs"`
+	Label        string `json:"label,omitempty"`
 }
 
 // PermissionModeChangeMeta is the typed payload for

@@ -46,7 +46,7 @@
     reminder: { icon: AlarmClock, gutter: 'remind' },
   };
   let kind = $derived(KINDS[row.kind] ?? KINDS.loop);
-  let expandable = $derived(row.kind === 'watch');
+  let expandable = $derived(row.kind === 'watch' && !row.sessionScoped);
   let running = $derived(row.state === 'running');
   // Compact gives the label the header's whole width, up to two lines, and
   // puts when it fires and the actions on a line of their own: a phone
@@ -164,26 +164,34 @@
 {/snippet}
 
 {#snippet actionButtons()}
-  <span class="flex shrink-0 items-center gap-1">
-    <button
-      type="button"
-      class={actionClasses}
-      onclick={wakeNow}
-      disabled={waking || cancelling || wakeOff !== '' || grant !== 'granted'}
-      title={grantBlockedTitle(grant) ?? (wakeOff || undefined)}
-      aria-label={`Wake now: ${row.label}`}
-      data-testid="wake-tray-row-wake-now"
-    >{waking ? 'Waking…' : 'Wake now'}</button>
-    <button
-      type="button"
-      class={actionClasses}
-      onclick={cancel}
-      disabled={cancelling || grant !== 'granted'}
-      title={grantBlockedTitle(grant)}
-      aria-label={`Cancel: ${row.label}`}
-      data-testid="wake-tray-row-cancel"
-    >{cancelling ? 'Cancelling…' : 'Cancel'}</button>
-  </span>
+  {#if row.sessionScoped}
+    <span
+      class="shrink-0 rounded-[var(--radius-field)] border border-border-subtle px-1.5 py-0.5 text-[0.6875rem] text-fg-hint"
+      title="Managed by the active provider session; ends when the session closes"
+      data-testid="wake-tray-row-session"
+    >session</span>
+  {:else}
+    <span class="flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        class={actionClasses}
+        onclick={wakeNow}
+        disabled={waking || cancelling || wakeOff !== '' || grant !== 'granted'}
+        title={grantBlockedTitle(grant) ?? (wakeOff || undefined)}
+        aria-label={`Wake now: ${row.label}`}
+        data-testid="wake-tray-row-wake-now"
+      >{waking ? 'Waking…' : 'Wake now'}</button>
+      <button
+        type="button"
+        class={actionClasses}
+        onclick={cancel}
+        disabled={cancelling || grant !== 'granted'}
+        title={grantBlockedTitle(grant)}
+        aria-label={`Cancel: ${row.label}`}
+        data-testid="wake-tray-row-cancel"
+      >{cancelling ? 'Cancelling…' : 'Cancel'}</button>
+    </span>
+  {/if}
 {/snippet}
 
 <div

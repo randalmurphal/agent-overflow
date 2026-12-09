@@ -416,6 +416,7 @@ func (r *Router) writeNotificationTerminal(evt provider.ProviderEvent, meta back
 		ItemID:          stringsx.FirstNonEmptyTrimmed(evt.ItemID, terminalMeta.ToolUseID, launch.ID),
 		Content:         evt.Content,
 		ParentToolUseID: stringsx.FirstNonEmptyTrimmed(eventParentID(evt), meta.ParentToolUseID),
+		SessionToken:    evt.SessionToken,
 		Timestamp:       evt.Timestamp,
 	}
 	return r.writeBackgroundCompletionSibling(syntheticEvt, terminalMeta, true)

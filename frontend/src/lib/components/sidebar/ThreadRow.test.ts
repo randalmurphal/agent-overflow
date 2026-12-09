@@ -1816,7 +1816,7 @@ describe('<ThreadRow> worker counts', () => {
   });
   afterEach(() => setCompactLayoutForTest(false));
 
-  async function summaries(rows: { threadId: string; open: number; needYou: number }[]): Promise<void> {
+  async function summaries(rows: { threadId: string; open: number; background?: number; needYou: number }[]): Promise<void> {
     setBindingMock('ListThreadWorkerSummaries', async () => ({ summaries: rows, next: '' }));
     await refreshThreadWorkerSummaries();
     await tick();
@@ -1855,5 +1855,24 @@ describe('<ThreadRow> worker counts', () => {
     await summaries([{ threadId: 'thread-1', open: 2, needYou: 2 }]);
     expect(rendered.getByTestId('thread-row-workers').textContent?.trim()).toBe('2');
     expect(rendered.getByTestId('thread-row-workers-need-you').getAttribute('title')).toBe('2 workers waiting on you');
+  });
+
+  it('sums background tray items and open workers in the sidebar counter', async () => {
+    const rendered = render(ThreadRow, { props: { thread: makeFixtureThread(), pane: createThreadPane() } });
+
+    // Background-only (e.g. 2 native subagents or timers, 0 sub-threads).
+    await summaries([{ threadId: 'thread-1', open: 0, background: 2, needYou: 0 }]);
+    expect(rendered.getByTestId('thread-row-workers').textContent?.trim()).toBe('2');
+    expect(rendered.getByTestId('thread-row-workers').getAttribute('title')).toBe('2 background items');
+
+    // Combined: 2 open sub-thread agents + 2 native background items = 4.
+    await summaries([{ threadId: 'thread-1', open: 2, background: 2, needYou: 0 }]);
+    expect(rendered.getByTestId('thread-row-workers').textContent?.trim()).toBe('4');
+    expect(rendered.getByTestId('thread-row-workers').getAttribute('title')).toBe('2 open workers · 2 background items');
+
+    // Combined singular: 1 open worker + 2 background items = 3.
+    await summaries([{ threadId: 'thread-1', open: 1, background: 2, needYou: 0 }]);
+    expect(rendered.getByTestId('thread-row-workers').textContent?.trim()).toBe('3');
+    expect(rendered.getByTestId('thread-row-workers').getAttribute('title')).toBe('1 open worker · 2 background items');
   });
 });

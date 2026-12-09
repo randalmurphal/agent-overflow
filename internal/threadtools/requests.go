@@ -401,6 +401,7 @@ func (c *session) remind(ctx context.Context, raw json.RawMessage) (any, error) 
 	if count := countSet(args.AfterSeconds != 0, at != ""); count != 1 {
 		return nil, invalidf("Pass exactly one of after_seconds or at. This call passed %d.", count)
 	}
+	now := c.now()
 	var due int64
 	if at != "" {
 		parsed, err := parseTimestamp(at, "at")
@@ -412,7 +413,7 @@ func (c *session) remind(ctx context.Context, raw json.RawMessage) (any, error) 
 		if args.AfterSeconds < 0 {
 			return nil, invalidf("after_seconds must be a positive number of seconds from now.")
 		}
-		due = c.now().Add(time.Duration(args.AfterSeconds) * time.Second).UnixMilli()
+		due = now.Add(time.Duration(args.AfterSeconds) * time.Second).UnixMilli()
 	}
 	ack, err := c.app.Remind(ctx, c.caller, RemindCall{DueAtUnixMs: due, Note: note})
 	if err != nil {
@@ -420,7 +421,12 @@ func (c *session) remind(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	result := c.ack(ack, "remind")
 	result.NextFire = unixMsToRFC3339(due)
-	result.Note = "This thread will wake with that note at " + unixMsToRFC3339(due) + ". End your turn: the reminder starts a new one. Stop it with thread_cancel token " + ack.Token + "."
+	nowText := unixMsToRFC3339(now.UnixMilli())
+	timing := "server now " + nowText
+	if deltaSec := (due - now.UnixMilli()) / 1000; deltaSec > 0 {
+		timing = "in " + (time.Duration(deltaSec) * time.Second).String() + "; " + timing
+	}
+	result.Note = "This thread will wake with that note at " + result.NextFire + " (" + timing + "). End your turn: the reminder starts a new one. Stop it with thread_cancel token " + ack.Token + "."
 	return result, nil
 }
 

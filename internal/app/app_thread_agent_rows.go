@@ -280,6 +280,10 @@ type ThreadAgentRunEnd struct {
 type ThreadAgentRowChange struct {
 	ThreadID string `json:"threadId"`
 	ID       string `json:"id,omitempty"`
+	// SummaryOnly marks a sidebar counter update caused solely by a change to
+	// ThreadID's background tray items (tasks, wakes, reminders, session
+	// timers, bound workflow runs), with no change to its Agents listing.
+	SummaryOnly bool `json:"summaryOnly,omitempty"`
 }
 
 // Stop outcomes of one Agents row.

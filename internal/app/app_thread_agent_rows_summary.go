@@ -5,21 +5,27 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 )
 
 // A sidebar row's worker summary: the threads the open rows of its Agents
 // listing went to, and those of them waiting on the person.
 
-// ThreadWorkerSummary is what a thread's sidebar row says of its Agents
-// listing: Open counts the threads its open rows went to, nested rows
-// included, each once however many requests went to it, and NeedYou those
-// of them blocked on a prompt no agent was given.
+// ThreadWorkerSummary is what a thread's sidebar row says of its open Agents
+// listing and Background tray: Open counts the threads its open Agents rows
+// went to (nested rows included, each once), Background counts active items in
+// its Background tray (running background tasks, native subagents, remote
+// watches, loops, watches, reminders, provider-native session timers, and
+// bound active workflow runs), and NeedYou counts open workers blocked on a
+// prompt no agent was given.
 type ThreadWorkerSummary struct {
-	ThreadID string `json:"threadId"`
-	Open     int    `json:"open"`
-	NeedYou  int    `json:"needYou"`
+	ThreadID   string `json:"threadId"`
+	Open       int    `json:"open"`
+	Background int    `json:"background,omitempty"`
+	NeedYou    int    `json:"needYou"`
 }
 
 // threadWorkerSummaryPage bounds one page of ListThreadWorkerSummaries:
@@ -45,7 +51,12 @@ type ThreadWorkerSummaryPage struct {
 func (a *App) ListThreadWorkerSummaries(ctx context.Context, after string) (ThreadWorkerSummaryPage, error) {
 	view := newThreadAgentView(a)
 	view.counts = true
-	ids, more, err := a.store.ThreadsWithOpenAgentRows(view.waiting, view.live, after, threadWorkerSummaryPage)
+	var memoryBg []string
+	if a.triageRouter() != nil {
+		memoryBg = append(memoryBg, a.triageRouter().ThreadsWithLiveSessionTimers(time.Now(), a.wakeupReapGrace())...)
+		memoryBg = append(memoryBg, a.triageRouter().ThreadsWithLiveCodexBackground()...)
+	}
+	ids, more, err := a.store.ThreadsWithActiveSummary(view.waiting, view.live, memoryBg, after, threadWorkerSummaryPage)
 	if err != nil {
 		return ThreadWorkerSummaryPage{}, fmt.Errorf("list worker summaries: %w", err)
 	}
@@ -55,7 +66,7 @@ func (a *App) ListThreadWorkerSummaries(ctx context.Context, after string) (Thre
 		if err != nil {
 			return ThreadWorkerSummaryPage{}, fmt.Errorf("list worker summaries: %w", err)
 		}
-		if summary.Open > 0 {
+		if summary.Open > 0 || summary.Background > 0 {
 			page.Summaries = append(page.Summaries, summary)
 		}
 	}
@@ -101,7 +112,32 @@ func (a *App) threadWorkerSummary(ctx context.Context, view threadAgentView, thr
 		}
 	}
 	summary.Open, summary.NeedYou = len(open), len(needYou)
+	bgCount, err := a.threadBackgroundCount(threadID)
+	if err != nil {
+		return ThreadWorkerSummary{}, err
+	}
+	summary.Background = bgCount
 	return summary, nil
+}
+
+// threadBackgroundCount sums the active items in threadID's Background tray:
+// running background tasks (including native subagents, Codex exec/subagents,
+// and remote watches), active loops/watches, open reminders, bound active root
+// workflow runs, and live provider-native session timers.
+func (a *App) threadBackgroundCount(threadID string) (int, error) {
+	bgTasks, err := a.runningBackgroundTaskCount(threadID)
+	if err != nil && !errors.Is(err, store.ErrForkPreparing) {
+		return 0, err
+	}
+	extras, err := a.store.CountThreadBackgroundTrayExtras(threadID)
+	if err != nil {
+		return 0, err
+	}
+	sessionTimers := 0
+	if a.triageRouter() != nil {
+		sessionTimers = len(a.triageRouter().LiveSessionTimers(threadID, time.Now(), a.wakeupReapGrace()))
+	}
+	return bgTasks + extras + sessionTimers, nil
 }
 
 // worker names the thread the row went to, with its computer, so requests

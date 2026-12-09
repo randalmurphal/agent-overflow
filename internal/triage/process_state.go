@@ -1,6 +1,10 @@
 package triage
 
-import "agent-overflow/internal/provider"
+import (
+	"time"
+
+	"agent-overflow/internal/provider"
+)
 
 // processBound is the thread state that belongs to one provider process.
 // MarkThreadActive replaces it whole when it commits the thread to a new
@@ -78,13 +82,30 @@ type processBound struct {
 	// idle-session reaper
 	// reads it via PendingWakeupAt. A stale deadline would shield a
 	// replacement process from the reaper. See session_wakeup.go.
-	pendingWakeupAt  int64
-	pendingWakeupSet bool
+	pendingWakeupAt    int64
+	pendingWakeupSet   bool
+	pendingWakeupLabel string
 	// scheduledJobs is the provider's latest list of armed scheduled jobs
-	// (Claude CronCreate), each with the latest time it can next fire.
-	// Same in-process lifetime and same sweeps as pendingWakeupAt; the
+	// (Claude CronCreate, AGY schedule), each with the latest time it can next
+	// fire. Same in-process lifetime and same sweeps as pendingWakeupAt; the
 	// provider bounds the list. See session_wakeup.go.
 	scheduledJobs []provider.ScheduledJob
+
+	// bgWakeHandoffUntil holds a bounded lease between a top-level background
+	// task completing while no turn is open and the provider opening the wake
+	// turn that reports it. Stopped and cleared when a turn opens, the process
+	// ends, or the timer expires. See background_wake_handoff.go.
+	bgWakeHandoffUntil  int64
+	bgWakeHandoffDetail string
+	bgWakeHandoffTimer  *time.Timer
+	bgWakeHandoffGen    uint64
+
+	// openTurnHadOutput records whether the currently open top-level turn has
+	// produced any provider output (text, thinking, tool call, command output,
+	// error, etc.). Reset when a turn opens; used at empty turn completion to
+	// detect provider-initiated synthetic turns that stole a pending send's
+	// turn index without running it.
+	openTurnHadOutput bool
 
 	// subagentProgress is the latest live progress tick per launch
 	// tool_use, keyed by itemID. Live UI state only; the terminal path

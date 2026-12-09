@@ -242,4 +242,20 @@ describe('wake rows in the background tray', () => {
     answers[3].resolve({ command: 'gh pr checks', cwd: '/work/repo', stderr: '' });
     expect((await view.findByTestId('wake-tray-row-command')).textContent).toBe('gh pr checks');
   });
+
+  it('renders session-scoped native timers read-only with a session badge and no Wake/Cancel buttons', async () => {
+    const sessionTimer = row('session-job:agy-1', { kind: 'reminder', label: 'Check CI after build', sessionScoped: true });
+    const sessionCron = row('session-job:cron-1', { kind: 'loop', label: 'Poll status', sessionScoped: true });
+    const { view, toggle } = await openTray([sessionCron, sessionTimer]);
+    expect((await view.findByTestId('activity-rail-background-count')).textContent?.trim()).toBe('2');
+    await fireEvent.click(toggle);
+    const rows = await view.findAllByTestId('wake-tray-row');
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r.querySelector('[data-testid="wake-tray-row-session"]')?.textContent).toBe('session');
+      expect(r.querySelector('[data-testid="wake-tray-row-wake-now"]')).toBeNull();
+      expect(r.querySelector('[data-testid="wake-tray-row-cancel"]')).toBeNull();
+      expect(r.querySelector('[data-testid="wake-tray-row-when"]')?.textContent).toBe('next 12m');
+    }
+  });
 });

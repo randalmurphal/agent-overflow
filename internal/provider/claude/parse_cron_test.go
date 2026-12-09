@@ -68,6 +68,23 @@ func TestReplayCronCaptureTracksTheArmedJobs(t *testing.T) {
 	if !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("job snapshots = %v, want %v", got, want)
 	}
+	var sawLabel bool
+	for _, evt := range events {
+		if evt.Kind != provider.EventScheduledJobs {
+			continue
+		}
+		var meta provider.ScheduledJobsMeta
+		if err := json.Unmarshal(evt.Meta, &meta); err == nil {
+			for _, job := range meta.Jobs {
+				if job.ID == "6ae146b0" && job.Label == cronCapturePrompt {
+					sawLabel = true
+				}
+			}
+		}
+	}
+	if !sawLabel {
+		t.Fatalf("expected job 6ae146b0 to carry prompt label %q", cronCapturePrompt)
+	}
 
 	prompts := scheduledPrompts(t, events)
 	wantIDs := []string{
@@ -114,7 +131,7 @@ func TestReplayLoopCaptureReadsTheHeldFire(t *testing.T) {
 // is not the one documented must not release an armed job.
 func TestCronAcksThatProveNothingLeaveTheTableAlone(t *testing.T) {
 	p := NewParser()
-	if changed, problem := p.armCronJob("6ae146b0", "* * * * *", true, time.Now()); !changed || problem != "" {
+	if changed, problem := p.armCronJob("6ae146b0", "* * * * *", "", true, time.Now()); !changed || problem != "" {
 		t.Fatalf("arm: changed=%v problem=%q", changed, problem)
 	}
 	for name, tc := range map[string]struct {
@@ -159,10 +176,10 @@ func TestCronCreateWithAnUnreadableExpressionIsReported(t *testing.T) {
 func TestScheduledFireMovesDueJobsOnly(t *testing.T) {
 	created := time.Date(2026, 10, 7, 10, 0, 30, 0, time.UTC)
 	p := NewParser()
-	p.armCronJob("every0001", "* * * * *", true, created)
-	p.armCronJob("hourly002", "0 * * * *", true, created)
-	p.armCronJob("oneshot03", "1 10 * * *", false, created)
-	p.armCronJob("oneshot04", "0 12 * * *", false, created)
+	p.armCronJob("every0001", "* * * * *", "", true, created)
+	p.armCronJob("hourly002", "0 * * * *", "", true, created)
+	p.armCronJob("oneshot03", "1 10 * * *", "", false, created)
+	p.armCronJob("oneshot04", "0 12 * * *", "", false, created)
 	before := p.cronJobs["every0001"].fireBy
 
 	if events := p.noteScheduledFire(nil, testThread, created.Add(20*time.Second)); len(events) != 0 {
@@ -187,7 +204,7 @@ func TestScheduledFireMovesDueJobsOnly(t *testing.T) {
 func TestCronJobTableIsBounded(t *testing.T) {
 	p := NewParser()
 	for i := range maxTrackedCronJobs + 5 {
-		p.armCronJob(strings.Repeat("0", 4)+string(rune('a'+i%26))+string(rune('a'+i/26)), "* * * * *", true, time.Now())
+		p.armCronJob(strings.Repeat("0", 4)+string(rune('a'+i%26))+string(rune('a'+i/26)), "* * * * *", "", true, time.Now())
 	}
 	if len(p.cronJobs) != maxTrackedCronJobs {
 		t.Fatalf("table holds %d jobs, want the cap %d", len(p.cronJobs), maxTrackedCronJobs)

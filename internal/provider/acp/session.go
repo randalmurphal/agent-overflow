@@ -195,6 +195,8 @@ type Session struct {
 	pendingToolQuestions   map[string]pendingToolQuestion
 	suppressedTodoTools    map[string]bool
 	pendingBgCommands      map[string]pendingBackgroundCommand
+	scheduleToolInputs     map[string]json.RawMessage
+	scheduledJobs          map[string]acpScheduledJob
 	bgCmdWatcherRunning    bool
 	bgCmdWakeCh            chan struct{}
 	needsCancelOnClose     bool
@@ -2913,6 +2915,8 @@ func (s *Session) ensureSpontaneousTurnOpen() {
 	}
 	s.mu.Unlock()
 	if openTurnID != "" {
+		now := time.Now()
+		s.noteScheduledJobFire(now)
 		if sessionID != "" {
 			// Non-blockingly wake any active subagent watchers so a child that
 			// just reported back settles before the parent sends a follow-up.
@@ -2922,7 +2926,7 @@ func (s *Session) ensureSpontaneousTurnOpen() {
 			Kind:      provider.EventTurnStart,
 			ThreadID:  s.threadID,
 			TurnID:    openTurnID,
-			Timestamp: time.Now(),
+			Timestamp: now,
 		})
 	}
 }
@@ -3116,6 +3120,7 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 	var childToolUses int
 	if parentToolUseID == "" {
 		s.startedTools[tc.ToolCallID] = norm
+		s.recordScheduleToolInputLocked(tc.ToolCallID, norm.ToolName, tc.EffectiveInput())
 	} else {
 		s.childStartedTools[tc.ToolCallID] = norm
 		s.childToolUses[parentToolUseID]++
@@ -3627,12 +3632,14 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 
 	s.mu.Lock()
 	var started NormalizedToolStart
+	var scheduleRawInput json.RawMessage
 	var trackedLaunch SubagentLaunchContext
 	var wasTracked bool
 	var watchSubagent bool
 	if parentToolUseID == "" {
 		started = s.startedTools[tc.ToolCallID]
 		delete(s.startedTools, tc.ToolCallID)
+		scheduleRawInput = s.takeScheduleToolInputLocked(tc.ToolCallID)
 		// A completed parent tool means the model may produce another response
 		// step before the spontaneous wake ends.
 		s.spontaneousWakeUsageSeen = false
@@ -3803,6 +3810,9 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	for _, evt := range buildToolCompleteEvents(s.threadID, turnID, tc.ToolCallID, norm, now) {
 		evt.ParentToolUseID = parentToolUseID
 		s.emitEvent(evt)
+	}
+	if parentToolUseID == "" && !started.IsBackground && !norm.IsBackground {
+		s.observeScheduleToolComplete(tc, started, norm, scheduleRawInput, now)
 	}
 	if watchSubagent && !s.subagentWatchers.Go(func() {
 		defer func() {

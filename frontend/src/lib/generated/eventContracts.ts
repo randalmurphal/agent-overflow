@@ -964,6 +964,7 @@ export interface TerminalOutputEvent {
 export interface ThreadAgentRowChange {
   threadId: string;
   id?: string;
+  summaryOnly?: boolean;
 }
 
 export interface ThreadDefaults {
@@ -1059,6 +1060,7 @@ export interface ThreadWakeRow {
   lastOutcome?: string;
   undelivered?: string;
   missed?: number;
+  sessionScoped?: boolean;
 }
 
 export interface TrackerBoardEvent {

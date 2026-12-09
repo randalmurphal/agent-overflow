@@ -333,6 +333,120 @@ func threadsWithOpenAgentRowsSQL(limit int) string {
 		ORDER BY 1 LIMIT ` + strconv.Itoa(limit)
 }
 
+// boundActiveWorkflowRunSQL matches a root workflow run bound to a thread that
+// the thread's Background tray counts: running or parked on a human, not yet
+// resolved (matches boundWorkflowRunsForThread in workflowData.ts).
+func boundActiveWorkflowRunSQL(alias string) string {
+	return alias + `.origin_thread_id <> '' AND COALESCE(` + alias + `.parent_item_id, '') = ''
+		AND COALESCE(` + alias + `.disposition, '') = ''
+		AND ` + alias + `.state IN ('running', 'needs-human')`
+}
+
+// ThreadsWithActiveSummary lists, by id after `after`, the threads that may
+// have either an open Agents row or an active Background tray item (running
+// background tool call, running remote watch, active wake, open reminder,
+// bound active workflow run, or one of memoryBg), at most limit of them.
+func (s *Store) ThreadsWithActiveSummary(waiting, live, memoryBg []string, after string, limit int) (_ []string, more bool, err error) {
+	action := "store: list the threads with active summary counts"
+	if limit < 1 {
+		return nil, false, fmt.Errorf("%s: limit %d", action, limit)
+	}
+	held, err := agentHeldParam(waiting, live)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", action, err)
+	}
+	memParam, err := jsonStringArray(memoryBg)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", action, err)
+	}
+	rows, err := s.reader().Query(threadsWithActiveSummarySQL(limit+1), after, held, memParam)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", action, err)
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, fmt.Errorf("%s: scan: %w", action, err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("%s: iterate: %w", action, err)
+	}
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
+func threadsWithActiveSummarySQL(limit int) string {
+	return `WITH RECURSIVE ` + agentHeldSQL + `
+		SELECT a.caller_thread_id FROM thread_requests a INDEXED BY idx_thread_requests_open_created
+		 WHERE a.caller_thread_id > ?1 AND a.lineage_only = 0 AND a.settled_at IS NULL AND ` + agentRowKindSQL("a") + `
+		UNION
+		SELECT thread FROM held WHERE thread > ?1
+		UNION
+		SELECT a.caller_thread_id FROM thread_requests a INDEXED BY idx_thread_requests_open_below
+		 WHERE a.caller_thread_id > ?1 AND ` + agentSpawnLinkSQL("a") + ` AND ` + agentOpenBelowSQL("a") + `
+		UNION
+		SELECT a.caller_thread_id FROM thread_requests a INDEXED BY idx_thread_requests_nested_caller
+		 WHERE a.caller_thread_id > ?1 AND ` + nestedRemoteSpawnSQL("a") + `
+		UNION
+		SELECT items.thread_id FROM items INDEXED BY idx_items_running_bg_tool_calls
+		 WHERE items.thread_id > ?1 AND items.kind = 'tool_call' AND items.status = 'running' AND items.is_background = 1
+		   AND COALESCE(json_extract(items.meta, '$.live_background_active'), 1) != 0
+		   AND ` + noCompletionSiblingIndexedSQL + `
+		UNION
+		SELECT rw.thread_id FROM remote_watches rw INDEXED BY idx_remote_watches_thread
+		 WHERE rw.thread_id > ?1 AND ` + remoteCommandRunningSQL("rw") + `
+		UNION
+		SELECT aw.thread_id FROM agent_wakes aw INDEXED BY idx_agent_wakes_thread
+		 WHERE aw.thread_id > ?1 AND aw.state IN ('armed', 'running')
+		UNION
+		SELECT rem.caller_thread_id FROM thread_requests rem INDEXED BY idx_thread_requests_open_created
+		 WHERE rem.caller_thread_id > ?1 AND rem.lineage_only = 0 AND rem.settled_at IS NULL
+		   AND rem.kind = 'remind' AND rem.state = 'accepted'
+		UNION
+		SELECT w.origin_thread_id FROM work_items w INDEXED BY idx_work_items_origin_thread
+		 WHERE w.origin_thread_id > ?1 AND ` + boundActiveWorkflowRunSQL("w") + `
+		UNION
+		SELECT value FROM json_each(?3) WHERE value > ?1
+		ORDER BY 1 LIMIT ` + strconv.Itoa(limit)
+}
+
+var countThreadBackgroundTrayExtrasSQL = `SELECT
+	(SELECT COUNT(*) FROM agent_wakes aw INDEXED BY idx_agent_wakes_thread
+	  WHERE aw.thread_id = ?1 AND aw.state IN ('armed', 'running')),
+	(SELECT COUNT(*) FROM thread_requests rem INDEXED BY idx_thread_requests_open_created
+	  WHERE rem.caller_thread_id = ?1 AND rem.lineage_only = 0 AND rem.settled_at IS NULL
+	    AND rem.kind = 'remind' AND rem.state = 'accepted'),
+	(SELECT COUNT(*) FROM work_items w INDEXED BY idx_work_items_origin_thread
+	  WHERE w.origin_thread_id = ?1 AND ` + boundActiveWorkflowRunSQL("w") + `)`
+
+// CountThreadBackgroundTrayExtras counts a thread's active loops/watches, open
+// reminders, and bound active root workflow runs in one indexed query.
+func (s *Store) CountThreadBackgroundTrayExtras(threadID string) (int, error) {
+	var wakes, reminders, workflows int
+	err := s.reader().QueryRow(countThreadBackgroundTrayExtrasSQL, threadID).Scan(&wakes, &reminders, &workflows)
+	if err != nil {
+		return 0, fmt.Errorf("store: count background tray extras for %s: %w", threadID, err)
+	}
+	return wakes + reminders + workflows, nil
+}
+
+func jsonStringArray(values []string) (string, error) {
+	if values == nil {
+		values = []string{}
+	}
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return "", fmt.Errorf("encode string list: %w", err)
+	}
+	return string(encoded), nil
+}
+
 // threadAgentRequestColumns is threadRequestColumns for alias r, with the
 // first ?5 bytes of the newer answer in place of the answer, whether a late
 // reply arrived in place of it, and the wake row after them.

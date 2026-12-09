@@ -63,8 +63,12 @@ func (t threadToolsApp) dispatchRequest(
 		return err
 	}
 	if item.ID != "" && writtenTo != "" {
-		// Sent to an idle thread, the message opened its own turn.
-		t.app.bindRequestDelivery(token, targetThreadID, writtenTo, item.ID, item.TurnIndex, true)
+		// Move the receipt to running without assuming the next turn belongs to
+		// this send: a resumed session can run a provider-initiated empty turn
+		// ahead of stdin. Delivery confirmation binds the real turn, and an
+		// echo-less provider whose claimed turn already finished settles below.
+		t.markRequestDispatched(token, targetThreadID, writtenTo, item.ID)
+		t.app.settleDispatchedIfClaimedTurnEnded(token, targetThreadID, writtenTo, item.ID)
 	}
 	return nil
 }
@@ -334,6 +338,29 @@ func (a *App) bindRequestDelivery(token, targetThreadID, session, messageItemID 
 	a.runThreadSettlementWorkDetached(work)
 }
 
+// settleDispatchedIfClaimedTurnEnded handles an echo-less provider whose
+// claimed turn already completed before markRequestDispatched installed the
+// running gate: delivery never fires for such a provider and the turn-end
+// observer already passed, so bind and settle here through the normal rest
+// gate.
+func (a *App) settleDispatchedIfClaimedTurnEnded(token, targetThreadID, session, messageItemID string) {
+	if a.triageRouter() == nil || messageItemID == "" {
+		return
+	}
+	turnIndex, state := a.triageRouter().PendingSendTurn(targetThreadID, messageItemID)
+	if state != triage.PendingSendClaimed {
+		return
+	}
+	if a.triageRouter().OpenTurnIndex(targetThreadID) == turnIndex {
+		return
+	}
+	turn, found, err := a.store.GetTurnByThreadIndex(targetThreadID, turnIndex)
+	if err != nil || !found || turn.CompletedAt == nil {
+		return
+	}
+	a.bindRequestDelivery(token, targetThreadID, session, messageItemID, turnIndex, true)
+}
+
 // settleIfTurnAlreadyEnded settles a receipt whose turn completed before the
 // receipt was observable as running. The observer's gate was unset when that
 // turn ended, so nothing else will ever look at it again.
@@ -342,6 +369,14 @@ func (a *App) bindRequestDelivery(token, targetThreadID, session, messageItemID 
 func (t threadToolsApp) settleIfTurnAlreadyEnded(token, targetThreadID string, turnIndex int) threadSettlementWork {
 	if t.app.triageRouter() != nil && t.app.triageRouter().OpenTurnIndex(targetThreadID) == turnIndex {
 		// The turn is running, whatever completion its row still carries.
+		return threadSettlementWork{}
+	}
+	receipt, found, err := t.app.deliveredReceiptLocked(token)
+	if err != nil {
+		log.Printf("thread tools: read receipt %s for finished turn %d of %s: %v", token, turnIndex, targetThreadID, err)
+		return threadSettlementWork{}
+	}
+	if !found || receipt.TargetThreadID != targetThreadID || receipt.State != store.ThreadReceiptRunning {
 		return threadSettlementWork{}
 	}
 	turn, found, err := t.app.store.GetTurnByThreadIndex(targetThreadID, turnIndex)
@@ -357,7 +392,16 @@ func (t threadToolsApp) settleIfTurnAlreadyEnded(token, targetThreadID string, t
 		log.Printf("thread tools: read the answer of request %s: %v", token, err)
 		return threadSettlementWork{}
 	}
-	work, _, err := t.app.settleThreadReceiptLocked(token, []string{store.ThreadReceiptRunning}, settlement, dropScratchThread)
+	settlement, rest, held, err := t.app.restSettlement(receipt, settlement, turnIndex)
+	if err != nil {
+		log.Printf("thread tools: read rest of %s for request %s: %v", targetThreadID, token, err)
+		return threadSettlementWork{}
+	}
+	if held {
+		return threadSettlementWork{}
+	}
+	defer rest.done()
+	work, _, err := t.app.settleReadReceiptLocked(receipt, []string{store.ThreadReceiptRunning}, settlement, dropScratchThread, rest)
 	if err != nil {
 		log.Printf("thread tools: settle request %s on a finished turn: %v", token, err)
 		return threadSettlementWork{}

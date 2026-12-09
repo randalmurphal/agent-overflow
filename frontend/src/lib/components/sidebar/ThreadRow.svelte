@@ -579,13 +579,19 @@
       title={`${countNoun(workers.needYou, 'worker')} waiting on you`}
       testId="thread-row-workers-need-you"
     />
-    {#if workers.open > 0}
+    {#if workers.open + workers.background > 0}
+      {@const totalActivity = workers.open + workers.background}
+      {@const activityTitle = workers.open > 0 && workers.background > 0
+        ? `${countNoun(workers.open, 'open worker')} · ${countNoun(workers.background, 'background item')}`
+        : workers.open > 0
+          ? countNoun(workers.open, 'open worker')
+          : countNoun(workers.background, 'background item')}
       <span
         class="-ml-0.5 mr-1 shrink-0 min-w-5 text-right text-[0.625rem] tabular-nums text-fg-hint"
-        title={countNoun(workers.open, 'open worker')}
+        title={activityTitle}
         data-testid="thread-row-workers"
       >
-        {workers.open}
+        {totalActivity}
       </span>
     {/if}
 

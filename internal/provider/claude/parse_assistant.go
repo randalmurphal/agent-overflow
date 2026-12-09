@@ -518,6 +518,9 @@ func (p *Parser) appendToolUseEvent(
 	if isCronToolName(block.Name) {
 		p.markCronTool(block.ID, block.Name, block.Input)
 	}
+	if block.Name == "ScheduleWakeup" {
+		p.markWakeupTool(block.ID, block.Input)
+	}
 
 	isBackground := hasRunInBackground(block.Input)
 	if isBackground {

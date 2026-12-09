@@ -174,6 +174,9 @@ func (a *App) ownRest(threadID string, src store.ThreadRestSources) workerRest {
 	if waits.unrest != "" {
 		return waits
 	}
+	if handoff := a.workerPendingWakeUnrest(threadID); handoff.unrest != "" {
+		return handoff
+	}
 	return a.workerTimerUnrest(threadID)
 }
 
@@ -303,6 +306,19 @@ func workflowWaitingLine(goal string) string {
 	return "Workflow · " + goal
 }
 
+// workerPendingWakeUnrest reports whether a top-level background task on
+// threadID just completed while no turn was open and triage is holding a
+// bounded handoff lease for the provider's upcoming wake turn.
+func (a *App) workerPendingWakeUnrest(threadID string) workerRest {
+	if a.triageRouter() == nil {
+		return workerRest{}
+	}
+	if detail, ok := a.triageRouter().PendingBackgroundWake(threadID); ok {
+		return workerRest{unrest: workerWaiting, detail: detail}
+	}
+	return workerRest{}
+}
+
 // workerTimerUnrest is whether threadID's provider process will resume
 // itself: a scheduled wakeup or an armed cron job, read as the idle reaper
 // reads them (PendingWakeupAt within its grace), from memory.
@@ -368,7 +384,11 @@ func (a *App) reassessWorker(threadID string, durable bool) (bool, error) {
 	} else if next.waits.unrest != "" {
 		next.workerRest = next.waits
 	} else if next.link != "" {
-		next.workerRest = a.workerTimerUnrest(threadID)
+		if handoff := a.workerPendingWakeUnrest(threadID); handoff.unrest != "" {
+			next.workerRest = handoff
+		} else {
+			next.workerRest = a.workerTimerUnrest(threadID)
+		}
 	}
 	w.mu.Lock()
 	if next.unrest == "" {
@@ -418,6 +438,7 @@ func (a *App) waitsOnBackground(threadID string) bool {
 // (workerTimerUnrest). Triage records both before this runs.
 func (a *App) noteProviderWorkerLiveness(threadID string, evt provider.ProviderEvent) {
 	if evt.Kind == provider.EventSessionWakeup || evt.Kind == provider.EventScheduledJobs {
+		a.emitThreadWakeChange(ThreadWakeChange{ThreadID: threadID, ID: sessionTimerRefreshID})
 		a.noteWorkerLiveness(threadID)
 	}
 }

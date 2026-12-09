@@ -21,12 +21,13 @@ type threadAgentChanges struct {
 	liveness     map[string]bool
 	workflowRuns map[string]struct{}
 	projections  map[string]struct{}
+	bgSummary    map[string]struct{}
 }
 
 func newThreadAgentChanges() threadAgentChanges {
 	return threadAgentChanges{
 		tokens: map[string]struct{}{}, callers: map[string]struct{}{}, targets: map[string]struct{}{},
-		workflowRuns: map[string]struct{}{}, liveness: map[string]bool{},
+		workflowRuns: map[string]struct{}{}, liveness: map[string]bool{}, bgSummary: map[string]struct{}{},
 	}
 }
 
@@ -45,13 +46,14 @@ func (e *threadAgentChanges) retain(batch threadAgentChanges) {
 	} else {
 		maps.Copy(e.projections, batch.projections)
 	}
+	maps.Copy(e.bgSummary, batch.bgSummary)
 }
 
 // Publish owner activity after every liveness projection used by a peer read is current.
 // Peer receipts can follow a thread even when it has no local Agents row.
 func (a *App) publishThreadAgentChanges(batch threadAgentChanges) error {
 	tokens, callers, targets := batch.tokens, batch.callers, batch.targets
-	liveness, runs, projections := batch.liveness, batch.workflowRuns, batch.projections
+	liveness, runs, projections, bgSummary := batch.liveness, batch.workflowRuns, batch.projections, batch.bgSummary
 	var failed error
 	for item := range runs {
 		origin, err := a.store.WorkItemOriginThread(item)
@@ -59,6 +61,7 @@ func (a *App) publishThreadAgentChanges(batch threadAgentChanges) error {
 			failed = errors.Join(failed, err)
 		} else if origin != "" {
 			liveness[origin] = true
+			bgSummary[origin] = struct{}{}
 		}
 	}
 	for caller := range callers {
@@ -85,11 +88,13 @@ func (a *App) publishThreadAgentChanges(batch threadAgentChanges) error {
 	changedTokens := slices.Collect(maps.Keys(tokens))
 	frameCallers := slices.Collect(maps.Keys(callers))
 	frameCallers = append(frameCallers, slices.Collect(maps.Keys(projections))...)
+	emittedThreads := map[string]bool{}
 	if len(tokens)+len(frameCallers)+len(frameTargets) > 0 {
 		frames, rest, err := a.store.ThreadAgentRowFrames(changedTokens, slices.Collect(maps.Keys(frameTargets)), frameCallers, threadReceiptLocalOwner, threadAgentRowDepth)
 		if err != nil {
 			failed = errors.Join(failed, err)
 			for _, caller := range frameCallers {
+				emittedThreads[caller] = true
 				a.emit(threadAgentRowsChangedChannel.With(ThreadAgentRowChange{ThreadID: caller}))
 			}
 		} else {
@@ -101,8 +106,20 @@ func (a *App) publishThreadAgentChanges(batch threadAgentChanges) error {
 				liveness[thread] = true
 			}
 			for _, frame := range frames {
+				emittedThreads[frame.ThreadID] = true
 				a.emit(threadAgentRowsChangedChannel.With(ThreadAgentRowChange{ThreadID: frame.ThreadID, ID: frame.Token}))
 			}
+		}
+	}
+	for thread := range bgSummary {
+		count, err := a.threadBackgroundCount(thread)
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("background summary %s: %w", thread, err))
+			continue
+		}
+		changed := a.updateBackgroundSummaryCount(thread, count)
+		if changed && !emittedThreads[thread] {
+			a.emit(threadAgentRowsChangedChannel.With(ThreadAgentRowChange{ThreadID: thread, SummaryOnly: true}))
 		}
 	}
 	if len(liveness)+len(tokens)+len(callers) > 0 {

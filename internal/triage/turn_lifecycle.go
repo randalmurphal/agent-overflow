@@ -28,8 +28,11 @@ import (
 // (reopenSoftClosedTurn), keeping its id-allocating counters.
 // See docs/architecture/turn-lifecycle.md §Rounds and turns.
 func (r *Router) handleTurnStart(evt provider.ProviderEvent) error {
-	return r.startTurn(evt, func() (int, error) {
-		return r.resolveTurnIndexOnStart(evt), nil
+	var reopen bool
+	return r.startTurnWithReopen(evt, func() (int, bool, error) {
+		turnIndex, reopenTurn := r.resolveTurnIndexOnStart(evt)
+		reopen = reopenTurn
+		return turnIndex, reopen, nil
 	})
 }
 
@@ -39,6 +42,13 @@ func (r *Router) handleTurnStart(evt provider.ProviderEvent) error {
 // its deliveries name it (SendDelivery). A retired session's frame opens
 // nothing.
 func (r *Router) startTurn(evt provider.ProviderEvent, resolve func() (int, error)) error {
+	return r.startTurnWithReopen(evt, func() (int, bool, error) {
+		turnIndex, err := resolve()
+		return turnIndex, false, err
+	})
+}
+
+func (r *Router) startTurnWithReopen(evt provider.ProviderEvent, resolve func() (int, bool, error)) error {
 	started, published := r.beginTurnStart(evt)
 	if started == nil {
 		return nil
@@ -48,7 +58,7 @@ func (r *Router) startTurn(evt provider.ProviderEvent, resolve func() (int, erro
 	// for it (SampleInterrupt): the row written below is already the
 	// active turn GetActiveTurn-gated callers stop.
 	defer started()
-	turnIndex, err := resolve()
+	turnIndex, reopen, err := resolve()
 	if err != nil {
 		return err
 	}
@@ -76,6 +86,11 @@ func (r *Router) startTurn(evt provider.ProviderEvent, resolve func() (int, erro
 		// masquerade as a provider id there.
 		ProviderTurnID: strings.TrimSpace(evt.TurnID),
 	})
+	if reopen {
+		if err := r.store.ReopenTurn(r.persistedTurnID(evt, turnIndex)); err != nil {
+			log.Printf("triage: reopen reclaimed turn %s/%d: %v", evt.ThreadID, turnIndex, err)
+		}
+	}
 
 	r.mu.Lock()
 	gate := r.turnRowWrittenGate
@@ -142,9 +157,9 @@ func (r *Router) startTurn(evt provider.ProviderEvent, resolve func() (int, erro
 // re-wiping the previous turn's id-allocating counters and silently
 // overwriting its trailing text via UpsertItem. See
 // queue_dispatch_turn_test.go.
-func (r *Router) resolveTurnIndexOnStart(evt provider.ProviderEvent) int {
+func (r *Router) resolveTurnIndexOnStart(evt provider.ProviderEvent) (int, bool) {
 	if evt.TurnIndex != 0 {
-		return evt.TurnIndex
+		return evt.TurnIndex, false
 	}
 	// Source 2 is an ATTRIBUTION, not a counter, and it is only valid for
 	// a turn this app provoked. A turn start the provider stamped
@@ -156,17 +171,17 @@ func (r *Router) resolveTurnIndexOnStart(evt provider.ProviderEvent) int {
 	// was promised. A foreign dispatch gets a turn of its
 	// own, after everything known.
 	if r.turnStartIsForeign(evt) {
-		return r.nextTurnIndexAfterKnown(evt.ThreadID)
+		return r.nextTurnIndexAfterKnown(evt.ThreadID), false
 	}
-	if turnIndex, ok := r.claimTurnOpeningPendingSend(evt.ThreadID); ok {
-		return turnIndex
+	if turnIndex, reopen, ok := r.claimTurnOpeningPendingSend(evt.ThreadID); ok {
+		return turnIndex, reopen
 	}
 	turnIndex, err := r.store.LastTurnIndex(evt.ThreadID)
 	if err != nil {
 		log.Printf("triage: last turn index on turn start: %v", err)
-		return 0
+		return 0, false
 	}
-	return turnIndex
+	return turnIndex, false
 }
 
 // turnStartIsForeign reports whether the provider attributed this turn
@@ -701,6 +716,14 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) error {
 	quiet = err == nil && persistErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta)
 	persistErr = errors.Join(persistErr, r.settleTurnRow(evt, turnIndex, now, meta, persistErr, quiet), scopeErr, stopErr)
 
+	// If this turn closed empty with no stop_reason, no error, no assistant
+	// message, and no provider output while a pending send expecting provider
+	// confirmation was neither started nor echoed, release the send's claim so
+	// it is neither settled on this empty turn nor stranded in the wrong turn.
+	if err == nil && !truncated && !softClose && meta.Error == "" && canonicalStopReason(meta) == "" && meta.AssistantMessageID == "" {
+		r.unclaimEmptyTurnPendingSend(evt.ThreadID, turnIndex, evt.SessionToken)
+	}
+
 	r.clearOpenTurn(evt.ThreadID, agentScopes)
 	r.finishTurnSpan(evt.ThreadID, completedTurnOutcome(meta, persistErr))
 	r.FlushUsageEmitThrottle(evt.ThreadID)
@@ -751,6 +774,7 @@ func (r *Router) reopenSoftClosedTurn(evt provider.ProviderEvent) (bool, error) 
 	turnIndex := st.softClosedTurn
 	st.softClosedTurnSet = false
 	st.openTurn, st.openTurnSet = turnIndex, true
+	st.clearBackgroundWakeHandoffLocked()
 	delete(st.settledTurns, turnIndex)
 	opening := r.markTurnOpeningLocked(evt.ThreadID, st)
 	defer opening()
@@ -1384,7 +1408,9 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	st := r.state(threadID)
 	st.openTurn = turnIndex
 	st.openTurnSet = true
+	st.openTurnHadOutput = false
 	st.softClosedTurnSet = false
+	st.clearBackgroundWakeHandoffLocked()
 	st.seedStreamIndexes(turnIndex)
 	r.dropTurnStreamsLocked(threadID, st, turnIndex, true, agentScopes)
 	// Clear the settled marker so a re-init (Claude resend system.init
@@ -1449,6 +1475,10 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 // wire result from correcting the reason later, so it must be right
 // here.
 func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken string) {
+	r.openQueuedEchoTurnWithReopen(threadID, turnIndex, startedAt, interruptedTurnIndex, sessionToken, false)
+}
+
+func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken string, reopen bool) {
 	r.mu.Lock()
 	if r.frameRefusalLocked(provider.ProviderEvent{ThreadID: threadID, SessionToken: sessionToken}) != "" {
 		r.mu.Unlock()
@@ -1465,14 +1495,16 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 		log.Printf("triage: queued echo turn %s/%d ignored — open turn %d is already past it", threadID, turnIndex, open)
 		return
 	}
-	if st.settledTurns[turnIndex] {
+	if st.settledTurns[turnIndex] && !reopen {
 		r.mu.Unlock()
 		log.Printf("triage: queued echo turn %s/%d ignored — turn already settled", threadID, turnIndex)
 		return
 	}
 	st.openTurn = turnIndex
 	st.openTurnSet = true
+	st.openTurnHadOutput = false
 	st.softClosedTurnSet = false
+	st.clearBackgroundWakeHandoffLocked()
 	st.seedStreamIndexes(turnIndex)
 	delete(st.settledTurns, turnIndex)
 	// Its predecessor's round is settled below before this turn's is
@@ -1513,6 +1545,11 @@ func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt in
 		TurnIndex: turnIndex,
 		StartedAt: startedAt,
 	})
+	if reopen {
+		if err := r.store.ReopenTurn(fmt.Sprintf("%s:%d", threadID, placedIndex)); err != nil {
+			log.Printf("triage: reopen queued echo turn %s/%d: %v", threadID, placedIndex, err)
+		}
+	}
 	if placedIndex != turnIndex {
 		log.Printf("triage: queued echo turn %s/%d was placed at %d — open-turn state still names %d",
 			threadID, turnIndex, placedIndex, turnIndex)
@@ -2381,6 +2418,7 @@ func (r *Router) cleanupThread(threadID string, requireEpoch *uint64) bool {
 			heldCodexCompletions = takePendingCodexCompletionsLocked(st.codexBackground)
 		}
 		orphanSpan, st.turnSpan = st.turnSpan, nil
+		st.stopProcessTimers()
 		// Stop the in-flight flush timers before the buffers become
 		// unreachable: a live timer would otherwise fire against a
 		// buffer nothing can ever flush again.
@@ -2552,6 +2590,7 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	st := r.threadStateIfPresent(threadID)
 	hadEffectiveModel := st != nil && st.effectiveModelSet
 	if st != nil {
+		st.stopProcessTimers()
 		st.processBound = processBound{}
 		// A Stop held for a turn of the previous process names an index
 		// the replacement reuses. It is host state, so the reset above

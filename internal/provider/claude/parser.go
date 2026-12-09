@@ -82,8 +82,9 @@ type Parser struct {
 	// cronToolUses holds the in-flight CronCreate / CronList / CronDelete
 	// calls until their acks arrive, and cronJobs the jobs the CLI holds
 	// armed (parse_cron.go). cronJobs is bounded by maxTrackedCronJobs.
-	cronToolUses map[string]cronToolUse
-	cronJobs     map[string]cronJob
+	cronToolUses   map[string]cronToolUse
+	cronJobs       map[string]cronJob
+	wakeupToolUses map[string]string
 	// commandOrigins maps a CLI-minted command uuid to what positively
 	// started its turn (parse_turn_origin.go noteCommandOrigin), until the
 	// bracket's terminal frame. Bounded by parserTaskMapCap with
@@ -519,6 +520,7 @@ func (p *Parser) Close() {
 	p.worktreeToolUses = nil
 	p.cronToolUses = nil
 	p.cronJobs = nil
+	p.wakeupToolUses = nil
 	p.commandOrigins = nil
 	p.advisorToolUses = nil
 	p.advisorMessages = nil

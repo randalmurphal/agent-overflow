@@ -172,9 +172,10 @@ function replay(log: FrameLog, seq: number): void {
   for (const { change, backend } of log.changes.values()) applyChange(change, backend, seq);
 }
 
-/** The agent's live loops and watches; the shared empty array when none. */
+/** The agent's live durable loops and watches; the shared empty array when none. */
 export function getAgentWakeRows(threadId: string): readonly ThreadWakeRow[] {
-  return loops.get(threadId)?.rows ?? NO_ROWS;
+  const rows = loops.get(threadId)?.rows ?? NO_ROWS;
+  return rows.some((row) => row.sessionScoped) ? rows.filter((row) => !row.sessionScoped) : rows;
 }
 
 /**
