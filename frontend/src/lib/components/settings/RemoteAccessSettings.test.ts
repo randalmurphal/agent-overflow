@@ -13,6 +13,7 @@ import { resetStagedBackends, stageBackend } from '../../../test/helpers/backend
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { SCOPES } from '../../transport/scopes';
 import { GetNetworkSettings } from '../../stores/bindings';
+import { requestAddDeviceFlow } from '../../stores/addDevice.svelte';
 
 beforeEach(async () => {
   resetToLocalPage();
@@ -41,6 +42,30 @@ describe('<RemoteAccessSettings>', () => {
     await Promise.resolve();
     expect(network).not.toHaveBeenCalled();
     expect(overview).not.toHaveBeenCalled();
+  });
+
+  // Computers' Add device sent a phone here, but this connection cannot
+  // pair one: the request ends with this visit and opens nothing later.
+  it('drops a phone Computers sent here when the page cannot pair, and opens nothing on the next visit', async () => {
+    await pairViewOnly();
+    requestAddDeviceFlow('phone');
+    const refused = render(RemoteAccessSettings);
+    expect(refused.getByTestId('access-admin-gate')).toBeTruthy();
+    expect(refused.queryByRole('dialog')).toBeNull();
+    refused.unmount();
+
+    resetToLocalPage();
+    const granted = render(RemoteAccessSettings);
+    await waitFor(() => expect(granted.getByTestId('devices-with-access')).toBeTruthy());
+    expect(granted.queryByRole('dialog')).toBeNull();
+  });
+
+  it('opens pairing for the device Computers sent here', async () => {
+    requestAddDeviceFlow('computer');
+    const view = render(RemoteAccessSettings);
+    const dialog = within(await view.findByRole('dialog', { name: 'Allow a device to connect' }));
+    expect(dialog.getByRole('button', { name: /Another computer/ })).toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: /Phone or tablet/ })).toBeNull();
   });
 
   it('orders Networks, Devices with access, Security, then Advanced network', async () => {
@@ -82,7 +107,8 @@ describe('<RemoteAccessSettings>', () => {
     await waitFor(() => expect((lan as HTMLButtonElement).disabled).toBe(false));
     expect(lan.getAttribute('aria-checked')).toBe('false');
     await fireEvent.click(view.getByRole('button', { name: 'Allow a device to connect' }));
-    const dialog = await view.findByRole('dialog');
+    await fireEvent.click(within(await view.findByTestId('add-device-sheet')).getByRole('button', { name: /^Phone or tablet/ }));
+    const dialog = await view.findByRole('dialog', { name: 'Allow a device to connect' });
     await fireEvent.click(await within(dialog).findByRole('button', { name: 'Turn on local network' }));
     await waitFor(() => expect(write).toHaveBeenCalledOnce());
     expect((write.mock.calls[0]![0] as { bindAll: boolean }).bindAll).toBe(true);

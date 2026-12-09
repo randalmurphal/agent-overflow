@@ -22,7 +22,7 @@ import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backend
 import { grantBackendScopes } from '../../../test/helpers/scopes';
 import { SCOPES } from '../../transport/scopes';
 import { listenProviderUpdates } from '../../../test/helpers/providerUpdates';
-import { openSettingsOverlay, setSettingsComputer } from '../../stores/settingsOverlay.svelte';
+import { getSettingsSection, openSettingsOverlay, setSettingsComputer } from '../../stores/settingsOverlay.svelte';
 import { setSelectedBackend } from '../../stores/selectedBackend.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { applySettingsSnapshot, loadSettings as loadComputerSettings } from '../../stores/settings.svelte';
@@ -430,6 +430,22 @@ describe('<SettingsView> Access & network computer', () => {
     setBindingMock('ListPasskeys', async () => []);
     setBindingMock('ListPasskeyHosts', async () => []);
   }
+
+  // The rail's choice is the overlay's section, so a deep link from the
+  // page it chose to the page the overlay last opened on still moves.
+  it('follows a deep link to the section it was opened on after the rail moved', async () => {
+    await stageLaptop();
+    setBindingMock('ListBackends', async () => []);
+    openSettingsOverlay('remote');
+    const view = render(SettingsView, { onClose: vi.fn(), initialSection: getSettingsSection() });
+    await fireEvent.click(view.getByRole('tab', { name: 'Computers' }));
+    expect(getSettingsSection()).toBe('systems');
+    await view.rerender({ onClose: vi.fn(), initialSection: getSettingsSection() });
+    expect(await view.findByTestId('systems-section')).toBeInTheDocument();
+    openSettingsOverlay('remote', 'laptop');
+    await view.rerender({ onClose: vi.fn(), initialSection: getSettingsSection() });
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Access & network' })).toHaveAttribute('aria-selected', 'true'));
+  });
 
   it('opens on the computer a deep link names', async () => {
     await stageLaptop();

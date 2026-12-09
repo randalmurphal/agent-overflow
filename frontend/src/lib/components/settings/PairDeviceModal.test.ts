@@ -16,7 +16,7 @@ const LEGACY_HELLO = {
   serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 
-function renderModal(props: Partial<{ remoteReachable: boolean; canEnrollOwnDevice: boolean | null; onClose: () => void; onChanged: () => void; onTurnOnLocalNetwork: () => Promise<boolean> }> = {}) {
+function renderModal(props: Partial<{ remoteReachable: boolean; canEnrollOwnDevice: boolean | null; onClose: () => void; onChanged: () => void; onTurnOnLocalNetwork: () => Promise<boolean>; kind: 'phone' | 'computer' }> = {}) {
   return render(PairDeviceModal, {
     props: {
       open: true,
@@ -37,6 +37,18 @@ describe('<PairDeviceModal>', () => {
   afterEach(() => {
     __setTransportHelloForTest(null);
     vi.useRealTimers();
+  });
+
+  // The sheet already chose the kind of device: only that one is offered,
+  // with the access and network choices still ahead of the mint.
+  it.each([
+    ['phone', /Phone or tablet/, /Another computer/],
+    ['computer', /Another computer/, /Phone or tablet/],
+  ] as const)('offers only the %s the sheet chose', async (kind, shown, hidden) => {
+    const view = renderModal({ kind });
+    expect(await view.findByRole('button', { name: shown })).toBeInTheDocument();
+    expect(view.queryByRole('button', { name: hidden })).toBeNull();
+    expect(view.getByRole('radio', { name: 'Full access' })).toBeInTheDocument();
   });
 
   it('defaults capable hosts to personal-device pairing while view-only remains restricted', async () => {

@@ -3,6 +3,7 @@
 import { onBackendIdentity } from '../transport/backendIdentity';
 import type { BackendKey } from '../transport/backendKey';
 import type { Thread } from '../types/models';
+import { computerConnectionDetailsAvailable } from './computerConnectionDetails';
 import { backendDisplayName, backendOfflineLabel, getAttachedBackends, threadMachine } from './attachedBackends.svelte';
 import { computerCatalogPending } from './sidebarCatalogs';
 import { catalogReadServable } from './computerRows';
@@ -53,6 +54,8 @@ export interface SidebarDeviceStatus {
    * is the row's text, and Retry applies.
    */
   failed: boolean;
+  /** Not connected, and Settings → Computers can say why. */
+  details?: boolean;
 }
 
 /**
@@ -77,10 +80,10 @@ export function sidebarDeviceStatus(backend: BackendKey): SidebarDeviceStatus {
     case 'disconnected':
       return { text: 'Connecting…', failed: false };
     case 'reconnecting':
-      return { text: backendOfflineLabel(backend), failed: false };
+      return { text: backendOfflineLabel(backend), failed: false, details: computerConnectionDetailsAvailable(backend) };
     case 'unauthorized':
     case 'pairing-required':
-      return { text: 'Not connected', failed: false };
+      return { text: 'Not connected', failed: false, details: computerConnectionDetailsAvailable(backend) };
   }
   return status.status satisfies never;
 }

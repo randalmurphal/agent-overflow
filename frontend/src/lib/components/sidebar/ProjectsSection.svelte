@@ -286,7 +286,6 @@
         openInNewPane: options.openInNewPane ?? false,
       });
     } catch (err) {
-      console.error('Failed to create draft thread:', err);
       addErrorToast(userFacingError(err), err);
     }
   };
@@ -308,7 +307,6 @@
     try {
       await reorderProjects(newOrderedIds);
     } catch (err) {
-      console.error('Failed to persist project order:', err);
       addErrorToast(userFacingError(err), err);
       await ignoreRejection(() => loadSidebarCatalogs(), 'observed-elsewhere');
     }

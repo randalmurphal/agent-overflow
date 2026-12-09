@@ -45,6 +45,8 @@
   import { getTransportHello, getTransportHelloFor } from '../../stores/transportStatus.svelte';
   import { HOME_BACKEND } from '../../transport/backendKey';
   import PairDeviceModal from './PairDeviceModal.svelte';
+  import AddDeviceSheet from './AddDeviceSheet.svelte';
+  import { computersManagedHere, requestAddDeviceFlow } from '../../stores/addDevice.svelte';
   import PasskeysBlock from './PasskeysBlock.svelte';
   import BiometricConfirmationRow from './BiometricConfirmationRow.svelte';
   import BrowserLockSection from './BrowserLockSection.svelte';
@@ -52,11 +54,13 @@
   import { DISCLOSURE_SUMMARY_CLASS } from './styles';
   import type { NetworkActions } from './NetworkSection.svelte';
 
-  let { computerName = 'this computer', network }: {
+  let { computerName = 'this computer', network, pairOnOpen = null }: {
     /** How the page names the computer these devices use. */
     computerName?: string;
     /** The page's network owner, for turning a network on from pairing. */
     network?: NetworkActions;
+    /** The device Computers' Add device chose, paired as this section opens. */
+    pairOnOpen?: 'phone' | 'computer' | null;
   } = $props();
   import { pairingAlreadyAllowed } from '../../stores/pairingTurns';
 
@@ -84,6 +88,11 @@
   let overview = $state<AccessOverview | null>(null);
   let remoteReachable = $state(true);
   let pairOpen = $state(false);
+  let sheetOpen = $state(false);
+  // The device kind the sheet chose; the modal offers only it.
+  let pairKind = $state<'phone' | 'computer'>('phone');
+  // SSH and an address connect this window, on Computers.
+  let managedHere = $derived(computersManagedHere());
   let passkeysRefresh = $state(0);
   // A passkey whose counter stopped moving opens the passkeys disclosure:
   // a security warning is never folded away. It only opens it: a warning
@@ -159,9 +168,10 @@
     }
   }
 
-  function openPairing(): void {
+  function openPairing(kind: 'phone' | 'computer'): void {
     // Tailnet may have joined since this section mounted beside Network.
     // Open immediately and withhold a stale warning while refreshing.
+    pairKind = kind;
     remoteReachable = true;
     pairOpen = true;
     void loadReachability();
@@ -309,6 +319,11 @@
     return Math.max(0, Math.ceil((atMs - Date.now()) / 60_000));
   }
 
+  // Opened from Computers' Add device for a phone or another computer.
+  untrack(() => {
+    if (!unavailable && pairOnOpen !== null) openPairing(pairOnOpen);
+  });
+
   // The capability can land after mount; the verdict follows it.
   $effect(() => {
     if (!unavailable && ownDevicesCapable) untrack(() => void loadOwnEnrollment());
@@ -426,7 +441,7 @@
       title="Devices with access"
       description={`Devices allowed to use ${computerName}. Confirm matching numbers on both screens before granting access.`}
     />
-    <Button variant="primary" size="sm" class="shrink-0" onclick={openPairing}>
+    <Button variant="primary" size="sm" class="shrink-0" onclick={() => { sheetOpen = true; }}>
       Allow a device to connect
     </Button>
   </div>
@@ -606,8 +621,17 @@
   </div>
 </section>
 
+<AddDeviceSheet
+  open={sheetOpen}
+  onClose={() => (sheetOpen = false)}
+  onPhone={() => openPairing('phone')}
+  onComputer={() => openPairing('computer')}
+  onSSH={managedHere === 'host' ? () => requestAddDeviceFlow('ssh') : undefined}
+  onManual={managedHere !== null ? () => requestAddDeviceFlow('manual') : undefined}
+/>
 <PairDeviceModal
   open={pairOpen}
+  kind={pairKind}
   {remoteReachable}
   {canEnrollOwnDevice}
   onTurnOnLocalNetwork={network?.canTurnOnLocalNetwork ? network.turnOnLocalNetwork : undefined}

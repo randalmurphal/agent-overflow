@@ -28,10 +28,8 @@
   // socket's status from the transport registry, the same answer the
   // composer's machine picker dims on.
 
-  import ComputerActions from './ComputerActions.svelte';
-  import ComputerConnection from './ComputerConnection.svelte';
-  import ComputerNickname from './ComputerNickname.svelte';
-  import ComputerId from './ComputerId.svelte';
+  import ComputerRow from './ComputerRow.svelte';
+  import AddDeviceSheet from './AddDeviceSheet.svelte';
   import NearbyComputers from './NearbyComputers.svelte';
   import DeviceNameField from './DeviceNameField.svelte';
   import { ownDeviceConnectionsWaiting } from '../../stores/ownDevices.svelte';
@@ -47,21 +45,19 @@
     setupComputerName,
   } from '../../stores/computerSetup.svelte';
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
-  import { backendDisplayName } from '../../stores/attachedBackends.svelte';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { createLifetime } from '../../utils/lifetime';
   import AgentComputersSection from './AgentComputersSection.svelte';
   import ComputerSelect from '../primitives/ComputerSelect.svelte';
   import { settingsBreadcrumb } from '../../stores/settingsSections';
-  import MonitorIcon from '@lucide/svelte/icons/monitor';
   import Button from '../primitives/Button.svelte';
-  import Icon from '../primitives/Icon.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import { DISCLOSURE_SUMMARY_CLASS, INPUT_CLASS } from './styles';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
-  import { isClientMode, isFrontendOnly } from '../../transport/runMode';
-  import { hasScope } from '../../transport/scopes';
+  import { isClientMode } from '../../transport/runMode';
+  import { scopeGrant } from '../../transport/scopes';
+  import { computersManagedHere, requestAddDeviceFlow, takeAddDeviceFlow } from '../../stores/addDevice.svelte';
   import { backendHasCapability } from '../../stores/transportStatus.svelte';
   import { isNativeShell } from '../../native/platform';
   import {
@@ -79,7 +75,7 @@
   } from '../../transport/backendAttach';
   import { scanPairingQr } from '../../native/qr';
   import { clientDeviceName } from '../../stores/clientDeviceName.svelte';
-  import { backendOfflineLabel, backendReachable, getAttachedBackends } from '../../stores/attachedBackends.svelte';
+  import { getAttachedBackends } from '../../stores/attachedBackends.svelte';
   import {
     addSystem,
     getPendingAttachments,
@@ -98,17 +94,19 @@
   // A phone and a frontend-only desktop each manage their own connections.
   // The legacy token relay still has no local management service.
   const nativeShell = isNativeShell() && !clientMode;
-  let offHost = $derived(!hasScope('host'));
   // The desktop's own profile list, which is what `host` gates.
-  let hostList = $derived((!clientMode || isFrontendOnly()) && !offHost);
+  let hostList = $derived(computersManagedHere() === 'host');
   let unavailable = $derived(!hostList && !nativeShell);
   let canAdd = $derived(hostList || nativeShell);
   // Computers belongs to the local controller, which is not an execution
   // backend entry in frontend-only mode.
   let nearbyPairing = $derived(hostList && backendHasCapability('pairing.nearby.v1'));
   let ownDevices = $derived(hostList && backendHasCapability('own-devices.v1'));
-
   let home = $derived(getAttachedBackends().find((entry) => entry.home));
+  // A phone, or another computer finding this one, pairs on this
+  // computer's Access & network, which needs its admin grant. A window
+  // without this computer attached (frontend-only) has no such page.
+  let pairsHere = $derived(hostList && home !== undefined && scopeGrant('access:admin', HOME_BACKEND) === 'granted');
   let pending = $derived(getPendingAttachments());
   let loaded = $derived(systemsLoaded());
 
@@ -119,9 +117,12 @@
   // list has always rendered in `ListBackends` order, which is id-sorted
   // (deviceclient sorts sessions by BackendID), so the desktop branch
   // sorts a copy to keep the rows where they were.
+  // A phone has no computer of its own, so its home pairing is one more
+  // row in a flat list (home first, as the registry keeps it); a desktop
+  // shows the computer it runs on apart, above the others.
   let computers = $derived.by(() => {
-    const others = getAttachedBackends().filter((entry) => !entry.home);
-    return nativeShell ? others : [...others].sort((a, b) => (a.id < b.id ? -1 : 1));
+    if (nativeShell) return getAttachedBackends();
+    return getAttachedBackends().filter((entry) => !entry.home).sort((a, b) => (a.id < b.id ? -1 : 1));
   });
 
   // The pending map has no rune of its own and gets one here, fed by the
@@ -130,6 +131,10 @@
 
   let link = $state('');
   let sshOpen = $state(false);
+  let sheetOpen = $state(false);
+  let headlessOpen = $state(false);
+  let connectBlock: HTMLElement | undefined = $state();
+  let linkInput: HTMLInputElement | undefined = $state();
   let adding = $state(false);
   let connectionError = $state('');
   let acting = $state(false);
@@ -165,7 +170,22 @@
   let setupOffer = $derived(computerSetupOffer());
   let setupTarget = $derived(computerSetupTarget());
 
+  // Brings the connect form into view: the sheet's Another computer, and
+  // with the headless steps open, its Manual. A desktop focuses the field;
+  // a phone does not, so its keyboard leaves Scan in view.
+  async function showConnect(manual: boolean): Promise<void> {
+    if (manual) headlessOpen = true;
+    await tick();
+    connectBlock?.scrollIntoView({ block: 'nearest' });
+    if (!nativeShell) linkInput?.focus({ preventScroll: true });
+  }
+
   onMount(() => {
+    // Opened from Access & network's Add device. Taken whatever this page
+    // can do, so it never waits for a later visit.
+    const flow = takeAddDeviceFlow();
+    if (flow === 'ssh' && hostList) sshOpen = true;
+    else if (flow === 'manual' && canAdd) void showConnect(true);
     if (hostList) void loadSystems().catch((err) => addErrorToast(errString(err), err));
     if (!nativeShell) return;
     shellPending = pendingAttachments();
@@ -337,14 +357,10 @@
     }
   }
 
-  function statusText(id: string, lastReachedMs = 0): string {
-    return backendReachable(id) ? 'Connected' : backendOfflineLabel(id, lastReachedMs);
+  function removeLabel(id: string): string {
+    return armedAbandon === id ? 'Forget anyway' : armedRemove === id ? 'Confirm remove' : 'Remove';
   }
 
-  // One row shape for both realizations. The desktop's pending pairing
-  // comes off the host list and the shell's off the transport, but what a
-  // person has to see is the same number either way, so the markup is
-  // written once and the source is the branch.
   // The computer whose agents get remote tools. Every attached computer can
   // be one; the picker shows only when there is a choice to make.
   let agentSources = $derived(getAttachedBackends());
@@ -355,6 +371,10 @@
   });
   const accessPage = settingsBreadcrumb('remote');
 
+  // One row shape for both realizations. The desktop's pending pairing
+  // comes off the host list and the shell's off the transport, but what a
+  // person has to see is the same number either way, so the markup is
+  // written once and the source is the branch.
   let pendingRows = $derived(nativeShell ? shellPending : pending);
   let nothingAttached = $derived(
     nativeShell ? computers.length === 0 : loaded && computers.length === 0,
@@ -362,7 +382,41 @@
 </script>
 
 <section data-testid={unavailable ? 'systems-section-unavailable' : 'systems-section'}>
-  <div class="mb-4"><DeviceNameField /></div>
+  <!-- A number waiting to be compared comes first: the other computer
+       times out while this one scrolls. -->
+  {#if !unavailable && pendingRows.length > 0}
+    <div class="mb-4 flex flex-col gap-1.5" data-testid="systems-needs-you">
+      <p class="px-0.5 text-[0.6875rem] font-medium text-accent">Needs you</p>
+      {#each pendingRows as row (row.id)}
+        <div
+          class="flex flex-col gap-2 rounded-[var(--radius-field)] border border-accent/30 bg-accent/5 px-3 py-2.5"
+          data-testid="pending-attachment"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div class="flex min-w-0 flex-col gap-0.5">
+              <p class="text-[0.75rem] font-medium text-fg">
+                Waiting for {row.name || row.endpoint} to confirm
+              </p>
+              <p class="text-[0.71875rem] leading-snug text-fg-muted">
+                On that computer, allow this device only if it shows this exact number.
+              </p>
+            </div>
+            <div class="flex items-center gap-3">
+              <p
+                class="text-2xl font-semibold tracking-[0.2em] tabular-nums text-fg"
+                aria-label="Verification number"
+              >
+                {row.verificationNumber}
+              </p>
+              <Button variant="ghost" size="xs" disabled={acting} onclick={() => void cancelPending(row.id)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
   {#if nativeShell && biometricOffer}
     <div
       data-testid="systems-biometric-offer"
@@ -414,92 +468,29 @@
   {#if nativeShell && ownDeviceConnectionsWaiting().length}
     <p class="mb-4 text-xs text-fg-muted" role="status">Waiting to connect your devices: {ownDeviceConnectionsWaiting().join(', ')}. Retrying automatically.</p>
   {/if}
-  {#if home}
-    <div data-testid="home-computer" class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-3 mb-4">
-      <div class="flex min-w-0 items-center gap-3">
-        <p class="min-w-0 flex-1 truncate text-sm font-medium text-fg">{backendDisplayName(home)}</p>
-        {#if nativeShell}
-          <Button variant={armedRemove === HOME_BACKEND ? 'danger' : 'danger-ghost'} size="xs" onclick={() => detachMachine(HOME_BACKEND)}>
-            {armedRemove === HOME_BACKEND ? 'Confirm remove' : 'Remove'}
-          </Button>
-        {/if}
-      </div>
-      <p class="text-xs text-fg-muted">{statusText(HOME_BACKEND)}{hostList ? ' · This computer' : ''}</p>
-      <ComputerId backend={HOME_BACKEND} />
-      <ComputerNickname backend={HOME_BACKEND} />
-      <ComputerActions backend={HOME_BACKEND} />
-      <ComputerConnection backend={HOME_BACKEND} />
-    </div>
+  <div class="mb-4"><DeviceNameField /></div>
+  {#if home && !nativeShell}
+    <div class="mb-4"><ComputerRow entry={home} here={hostList} testId="home-computer" /></div>
   {/if}
   {#if !unavailable}
-    <div class="mt-3 flex flex-col gap-1.5">
-      {#each pendingRows as row (row.id)}
-        <div
-          class="flex flex-col gap-2 rounded-[var(--radius-field)] border border-accent/30 bg-accent/5 px-3 py-2.5"
-          data-testid="pending-attachment"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <div class="flex min-w-0 flex-col gap-0.5">
-              <p class="text-[0.75rem] font-medium text-fg">
-                Waiting for {row.name || row.endpoint} to confirm
-              </p>
-              <p class="text-[0.71875rem] leading-snug text-fg-muted">
-                On that computer, allow this device only if it shows this exact number.
-              </p>
-            </div>
-            <div class="flex items-center gap-3">
-              <p
-                class="text-2xl font-semibold tracking-[0.2em] tabular-nums text-fg"
-                aria-label="Verification number"
-              >
-                {row.verificationNumber}
-              </p>
-              <Button variant="ghost" size="xs" disabled={acting} onclick={() => void cancelPending(row.id)}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        </div>
-      {/each}
-
+    <div class="flex flex-col gap-1.5">
+      <div class="flex min-h-8 items-center justify-between gap-3">
+        <p class="px-0.5 text-[0.75rem] font-medium text-fg">{nativeShell ? 'Computers' : 'Other computers'}</p>
+        {#if canAdd}
+          <!-- A phone's only ways in are the form below: it goes there. -->
+          <Button variant="primary" size="sm" class="shrink-0" onclick={() => { if (nativeShell) void showConnect(false); else sheetOpen = true; }}>Add computer</Button>
+        {/if}
+      </div>
       {#each computers as computer (computer.id)}
-        {@const status = systemStatus(computer.id)}
-        <div
-          class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-2.5"
-          data-testid={nativeShell ? 'attached-machine' : 'attached-system'}
-        >
-          <div class="flex items-center gap-3">
-            <span class="text-fg-hint"><Icon icon={MonitorIcon} size={18} strokeWidth={1.75} /></span>
-            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <p class="truncate text-[0.75rem] font-medium text-fg">{backendDisplayName(computer)}</p>
-              <p class="truncate text-[0.6875rem] text-fg-hint">
-                {statusText(computer.id, status?.lastReachedMs ?? 0)}
-              </p>
-            </div>
-            <Button
-              variant={armedRemove === computer.id ? 'danger' : 'danger-ghost'}
-              size="xs"
-              disabled={!nativeShell && acting}
-              onclick={() => (nativeShell ? detachMachine(computer.id) : void remove(computer.id))}
-            >
-              {armedAbandon === computer.id
-                ? 'Forget anyway'
-                : armedRemove === computer.id
-                  ? 'Confirm remove'
-                  : 'Remove'}
-            </Button>
-          </div>
-          <ComputerId backend={computer.id} />
-          <ComputerNickname backend={computer.id} />
-          {#if status?.deviceNameSyncError}
-            <p class="mt-2 text-xs text-fg-muted">Device name update pending: {status?.deviceNameSyncError ?? ''}</p>
-          {/if}
-          {#if status?.ownDeviceSyncError}
-            <p class="mt-2 text-xs text-fg-muted" role="status">Device connections pending: {status?.ownDeviceSyncError ?? ''}</p>
-          {/if}
-          <ComputerActions backend={computer.id} />
-          <ComputerConnection backend={computer.id} />
-        </div>
+        <ComputerRow
+          entry={computer}
+          status={systemStatus(computer.id)}
+          testId={computer.home ? 'home-computer' : nativeShell ? 'attached-machine' : 'attached-system'}
+          removeLabel={removeLabel(computer.id)}
+          removeArmed={armedRemove === computer.id}
+          removeDisabled={!nativeShell && acting}
+          onRemove={() => (nativeShell ? detachMachine(computer.id) : void remove(computer.id))}
+        />
       {/each}
 
       {#if nothingAttached && pendingRows.length === 0}
@@ -509,7 +500,7 @@
       {/if}
     </div>
   {/if}
-  <div class="mt-5 rounded-xl border border-border-subtle bg-surface-0 p-4">
+  <div class="mt-5 rounded-xl border border-border-subtle bg-surface-0 p-4" bind:this={connectBlock}>
     <SettingsHeader title="Connect another computer" description={nativeShell
       ? `On that computer, open ${accessPage} and choose Allow a device to connect → Phone or tablet. Scan its QR code here.`
       : nearbyPairing
@@ -527,6 +518,7 @@
         }}
       >
         <input
+          bind:this={linkInput}
           type="text"
           class="{INPUT_CLASS} min-w-0 flex-1 compact:basis-full"
           placeholder={nearbyPairing ? 'Computer address or pairing link' : 'Pairing link'}
@@ -555,13 +547,13 @@
         <p class="mt-2 text-xs text-fg-muted">An address works while that computer has Allow a device to connect open. A pairing link works any time.</p>
       {/if}
       {#if connectionError}<p class="mt-2 text-xs text-error" role="alert">{connectionError}</p>{/if}
-      {#if hostList}
-        <Button variant="ghost" size="sm" class="mt-2" onclick={() => { sshOpen = true; }}>Connect over SSH…</Button>
+      {#if nearbyPairing && pairsHere}
+        <Button variant="ghost" size="sm" class="mt-2" onclick={() => requestAddDeviceFlow('computer')}>Let another computer find this one →</Button>
       {/if}
     {:else}
       <p class="text-xs text-fg-muted">Open the desktop app to add another computer to this window.</p>
     {/if}
-    <details class="mt-3 text-xs text-fg-muted">
+    <details class="mt-3 text-xs text-fg-muted" bind:open={headlessOpen} data-testid="headless-setup">
       <summary class="{DISCLOSURE_SUMMARY_CLASS} font-medium">Set up a headless computer</summary>
       <p class="mt-2">Install Agent Overflow on that computer (on Linux, <code>install.sh --headless</code>), then run:</p>
       <pre class="mt-2 overflow-x-auto rounded-lg bg-surface-1 p-3 text-xs"><code>agent-overflow service install
@@ -582,5 +574,13 @@ agent-overflow pair --lan</code></pre>
   {/if}
 </section>
 
+{#if !nativeShell}<AddDeviceSheet
+  open={sheetOpen}
+  onClose={() => { sheetOpen = false; }}
+  onPhone={pairsHere ? () => requestAddDeviceFlow('phone') : undefined}
+  onComputer={() => void showConnect(false)}
+  onSSH={hostList ? () => { sshOpen = true; } : undefined}
+  onManual={() => void showConnect(true)}
+/>{/if}
 {#if sshOpen}<SSHConnectModal onClose={() => { sshOpen = false; }} />{/if}
 {#if setupTarget !== null}{#key setupTarget}<ComputerSetupModal destination={setupTarget} />{/key}{/if}

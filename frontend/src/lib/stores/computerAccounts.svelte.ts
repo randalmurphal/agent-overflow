@@ -246,7 +246,6 @@ export class ComputerAccounts {
     } catch (error) {
       if (this.disposed || generation !== this.loadGeneration) return;
       if (isPassiveConnectionFailure(error)) return;
-      console.error('Failed to load provider accounts:', error);
       addErrorToast('Failed to load provider accounts.', error);
     } finally {
       if (generation === this.loadGeneration) this.loading = false;
@@ -308,7 +307,6 @@ export class ComputerAccounts {
       }
     } catch (error) {
       if (!this.disposed) {
-        console.error(`${label} account switch failed:`, error);
         addErrorToast(
           `${label} account did not switch. ${userFacingError(error, 'Try again.')}`,
           error,
@@ -345,7 +343,6 @@ export class ComputerAccounts {
         if (this.disposed) return;
         if (this.pendingOrders[provider] === order) delete this.pendingOrders[provider];
         const label = providerLabel(provider);
-        console.error(`${label} account reorder failed:`, error);
         addErrorToast(
           `${label} accounts were not reordered. ${userFacingError(error, 'Try again.')}`,
           error,
@@ -388,7 +385,6 @@ export class ComputerAccounts {
         if (this.disposed) return;
         if (this.pendingAutoSwitch.get(key) === wanted) this.pendingAutoSwitch.delete(key);
         const label = providerLabel(provider);
-        console.error(`${label} account auto-switch change failed:`, error);
         addErrorToast(
           `${label} account auto-switch was not ${enabled ? 'turned on' : 'turned off'}. ${userFacingError(error, 'Try again.')}`,
           error,
@@ -436,7 +432,6 @@ export class ComputerAccounts {
       await this.reloadProviderAccounts();
     } catch (error) {
       if (this.disposed) return;
-      console.error(`${label} usage refresh failed:`, error);
       addErrorToast(userFacingError(error, `Failed to refresh ${label} usage.`), error);
     } finally {
       action.refreshingID = '';
@@ -481,7 +476,6 @@ export class ComputerAccounts {
       addToast(result.spent ? 'success' : 'info', result.message);
     } catch (error) {
       if (this.disposed) return;
-      console.error(`${label} usage reset failed:`, error);
       addErrorToast(userFacingError(error, `Failed to use the ${label} reset.`), error);
     } finally {
       action.spendingResetID = '';
@@ -512,7 +506,6 @@ export class ComputerAccounts {
       return true;
     } catch (error) {
       if (this.disposed) return false;
-      console.error(`${label} account removal failed:`, error);
       addErrorToast(
         `${label} account was not removed. ${userFacingError(error, 'Try again.')}`,
         error,

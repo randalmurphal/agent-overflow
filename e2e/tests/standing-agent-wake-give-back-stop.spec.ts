@@ -733,6 +733,9 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByRole('tab', { name: 'Computers', exact: true }).click();
       const row = page.getByTestId('attached-system').filter({ hasText: 'Build box' });
+      // Remove is under the expanded row's More options.
+      await row.getByTestId('computer-row-toggle').click();
+      await row.getByText('More options', { exact: true }).click();
       await row.getByRole('button', { name: 'Remove', exact: true }).click();
       await row.getByRole('button', { name: 'Confirm remove', exact: true }).click();
       const toast = page

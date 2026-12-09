@@ -122,7 +122,7 @@
 
   function openSection(section: SettingsSection): void {
     activeSection = section;
-    hideSettingsRail();
+    hideSettingsRail(section);
   }
 
   let pageComputer = $derived(settingsPageComputer(activeSection, computer, getSettingsComputer(), {

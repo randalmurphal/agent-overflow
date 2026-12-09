@@ -1,6 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import { render, fireEvent, waitFor, within } from '@testing-library/svelte';
 import DevicesSection from './DevicesSection.svelte';
+import { getSettingsSection } from '../../stores/settingsOverlay.svelte';
+import { takeAddDeviceFlow } from '../../stores/addDevice.svelte';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { setRunMode, resetRunMode } from '../../../test/runMode';
 import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
@@ -88,6 +90,37 @@ describe('<DevicesSection>', () => {
     __setTransportHelloForTest(null);
   });
 
+  it('offers SSH and an address in its sheet only where this window keeps its own computers', async () => {
+    setBindingMock('GetAccessOverview', async () => overview());
+    const host = render(DevicesSection);
+    await fireEvent.click(await host.findByRole('button', { name: 'Allow a device to connect' }));
+    const sheet = within(await host.findByTestId('add-device-sheet'));
+    for (const name of [/^Phone or tablet/, /^Another computer/, /^Server over SSH/, /^Manual or headless/]) {
+      expect(sheet.getByRole('button', { name })).toBeInTheDocument();
+    }
+    // Those two connect this window, on Computers.
+    await fireEvent.click(sheet.getByRole('button', { name: /^Manual or headless/ }));
+    expect(getSettingsSection()).toBe('systems');
+    expect(takeAddDeviceFlow()).toBe('manual');
+    host.unmount();
+
+    setRunMode('client');
+    const connected = render(DevicesSection);
+    await fireEvent.click(await connected.findByRole('button', { name: 'Allow a device to connect' }));
+    const offered = within(await connected.findByTestId('add-device-sheet'));
+    expect(offered.queryByRole('button', { name: /^Server over SSH/ })).toBeNull();
+    expect(offered.queryByRole('button', { name: /^Manual or headless/ })).toBeNull();
+    expect(offered.getByRole('button', { name: /^Phone or tablet/ })).toBeInTheDocument();
+  });
+
+  it('opens pairing for the device it was opened for', async () => {
+    setBindingMock('GetAccessOverview', async () => overview());
+    const view = render(DevicesSection, { pairOnOpen: 'computer' });
+    const dialog = within(await view.findByRole('dialog', { name: 'Allow a device to connect' }));
+    expect(dialog.getByRole('button', { name: /Another computer/ })).toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: /Phone or tablet/ })).toBeNull();
+  });
+
   it('opens pairing with the backend’s verdict on whether this caller may add a personal device', async () => {
     // Read ahead of the modal, so it opens showing ordinary Full access
     // rather than a "My device" that swaps out a round trip later.
@@ -102,6 +135,7 @@ describe('<DevicesSection>', () => {
     const view = render(DevicesSection);
     await waitFor(() => expect(verdict).toHaveBeenCalled());
     await fireEvent.click(await view.findByRole('button', { name: 'Allow a device to connect' }));
+    await fireEvent.click(within(await view.findByTestId('add-device-sheet')).getByRole('button', { name: /^Phone or tablet/ }));
     expect(await view.findByRole('radio', { name: 'Full access' })).toBeChecked();
     expect(view.queryByRole('radio', { name: 'My device' })).toBeNull();
   });
@@ -495,10 +529,11 @@ describe('<DevicesSection>', () => {
     const network = setBindingMock('GetNetworkSettings', async () => ({
       bindAll: false, tailnet: { running, dnsName: 'ao.test.ts.net', https: true },
     }));
-    const { findByRole, queryByText } = render(DevicesSection);
+    const { findByRole, findByTestId, queryByText } = render(DevicesSection);
     await waitFor(() => expect(network).toHaveBeenCalled());
     running = true;
     await fireEvent.click(await findByRole('button', { name: /Allow a device to connect/i }));
+    await fireEvent.click(within(await findByTestId('add-device-sheet')).getByRole('button', { name: /^Phone or tablet/ }));
     await findByRole('button', { name: /Phone or tablet/ });
     await waitFor(() => expect(network).toHaveBeenCalledTimes(2));
     expect(queryByText(/currently reaches this computer only/)).toBeNull();

@@ -10,8 +10,11 @@
   } from '../../stores/sidebarDevices.svelte';
   import { retryCatalogLoad } from '../../stores/catalogLoad.svelte';
   import { remoteAccessAvailable } from '../../transport/buildVariant';
+  import { openComputerConnectionDetails } from '../../stores/settingsOverlay.svelte';
 
   // A build without remote access has one computer, so there is nothing to filter.
+  // An offline computer's Details opens its row on Computers with its
+  // connection details.
   const filterable = remoteAccessAvailable();
 
   let anchor: HTMLElement | undefined = $state();
@@ -48,9 +51,9 @@
           title={status.failed ? status.text : !device.id ? 'Connect to this computer once to filter it.' : undefined}
           testId="sidebar-device-{device.key}"
           onSelect={() => setSidebarDeviceVisible(device.id, !device.visible)}
-          actionText={status.failed ? 'Retry' : undefined}
-          actionLabel={status.failed ? `Retry loading ${device.name}` : undefined}
-          onAction={status.failed ? () => retryCatalogLoad(device.backend) : undefined}
+          actionText={status.failed ? 'Retry' : status.details ? 'Details' : undefined}
+          actionLabel={status.failed ? `Retry loading ${device.name}` : status.details ? `${device.name} details` : undefined}
+          onAction={status.failed ? () => retryCatalogLoad(device.backend) : status.details ? () => { open = false; openComputerConnectionDetails(device.backend); } : undefined}
         />
       {/each}
     </Menu>

@@ -16,6 +16,9 @@ import {
 } from '../../transport/homeEndpoint';
 import { getToasts } from '../../stores/toast.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';
+import { detachBackend } from '../../transport/backends';
+import { getSettingsSection } from '../../stores/settingsOverlay.svelte';
+import { requestAddDeviceFlow, takeAddDeviceFlow } from '../../stores/addDevice.svelte';
 
 const LAPTOP = {
   id: 'laptop',
@@ -25,6 +28,17 @@ const LAPTOP = {
   endpoint: 'https://laptop.example:8123',
   lastReachedMs: 0,
 };
+
+/** Expands a computer's row and opens its More options, where Remove, the ID and the nickname live. */
+async function openRow(row: HTMLElement): Promise<ReturnType<typeof within>> {
+  const scope = within(row);
+  const toggle = scope.getByTestId('computer-row-toggle');
+  if (toggle.getAttribute('aria-expanded') !== 'true') await fireEvent.click(toggle);
+  const details = scope.getByTestId('computer-row-details') as HTMLDetailsElement;
+  if (!details.open) await fireEvent.click(within(details).getByText('More options'));
+  await waitFor(() => expect(details.open).toBe(true));
+  return scope;
+}
 
 describe('<SystemsSection>', () => {
   beforeEach(() => {
@@ -114,12 +128,117 @@ describe('<SystemsSection>', () => {
     expect(input).toHaveValue('');
   });
 
+  // A number waiting to be compared is the first thing on the page: the
+  // other computer times out while this one scrolls.
+  it('pins a pairing waiting on a number above everything else', async () => {
+    stageBackend({ id: HOME_BACKEND, name: 'Mac' });
+    stageBackend();
+    setBindingMock('ListBackends', async () => [LAPTOP]);
+    setBindingMock('AddBackend', async () => ({
+      id: 'desk', name: 'Desk', endpoint: 'https://desk.example', verificationNumber: '481516',
+    }));
+    const view = render(SystemsSection);
+    await view.findByTestId('attached-system');
+    expect(view.queryByTestId('systems-needs-you')).toBeNull();
+    await fireEvent.input(view.getByLabelText('Pairing link'), { target: { value: 'https://desk.example/pair#t' } });
+    await fireEvent.click(view.getByText('Connect'));
+    const pinned = await view.findByTestId('systems-needs-you');
+    expect(pinned).toHaveTextContent('Needs you');
+    expect(within(pinned).getByTestId('pending-attachment')).toHaveTextContent('481516');
+    const section = view.getByTestId('systems-section');
+    expect(section.firstElementChild).toBe(pinned);
+    for (const later of [view.getByTestId('home-computer'), view.getByTestId('attached-system')]) {
+      expect(pinned.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('keeps this computer apart from the others on the desktop', async () => {
+    stageBackend({ id: HOME_BACKEND, name: 'Mac' });
+    stageBackend();
+    setBindingMock('ListBackends', async () => [LAPTOP]);
+    const view = render(SystemsSection);
+    const others = (await view.findByTestId('attached-system')).parentElement!;
+    const home = view.getByTestId('home-computer');
+    expect(others.contains(home)).toBe(false);
+    expect(home).toHaveTextContent('This computer');
+  });
+
+  describe('Add computer', () => {
+    async function openSheet(view: Pick<ReturnType<typeof within>, 'getByRole' | 'findByTestId'>): Promise<ReturnType<typeof within>> {
+      await fireEvent.click(view.getByRole('button', { name: 'Add computer' }));
+      return within(await view.findByTestId('add-device-sheet'));
+    }
+
+    it('offers every flow on a desktop that may pair here', async () => {
+      stageBackend({ id: HOME_BACKEND, name: 'Mac' });
+      setBindingMock('ListBackends', async () => []);
+      const view = render(SystemsSection);
+      const sheet = await openSheet(view);
+      for (const name of [/^Phone or tablet/, /^Another computer/, /^Server over SSH/, /^Manual or headless/]) {
+        expect(sheet.getByRole('button', { name })).toBeInTheDocument();
+      }
+    });
+
+    // A frontend-only window has no computer of its own attached, so there
+    // is no Access & network here to pair a phone on.
+    it('offers no phone without this computer attached', async () => {
+      setRunMode('frontend');
+      setBindingMock('ListBackends', async () => []);
+      const view = render(SystemsSection);
+      // The list's answer syncs the registry; then this computer is gone.
+      await view.findByTestId('systems-empty');
+      detachBackend(HOME_BACKEND);
+      const sheet = await openSheet(view);
+      expect(sheet.queryByRole('button', { name: /^Phone or tablet/ })).toBeNull();
+      expect(sheet.getByRole('button', { name: /^Another computer/ })).toBeInTheDocument();
+      expect(view.queryByRole('button', { name: 'Let another computer find this one →' })).toBeNull();
+    });
+
+    it('opens SSH setup from the sheet', async () => {
+      setBindingMock('ListBackends', async () => []);
+      const view = render(SystemsSection);
+      await fireEvent.click((await openSheet(view)).getByRole('button', { name: /^Server over SSH/ }));
+      expect(await view.findByRole('dialog', { name: 'Connect over SSH' })).toBeInTheDocument();
+    });
+
+    it('opens the headless steps and focuses the address for Manual', async () => {
+      setBindingMock('ListBackends', async () => []);
+      const view = render(SystemsSection);
+      const headless = view.getByTestId('headless-setup') as HTMLDetailsElement;
+      expect(headless.open).toBe(false);
+      await fireEvent.click((await openSheet(view)).getByRole('button', { name: /^Manual or headless/ }));
+      await waitFor(() => expect(headless.open).toBe(true));
+      await waitFor(() => expect(document.activeElement).toBe(view.getByLabelText('Pairing link')));
+    });
+
+    it('sends a phone to Access & network, where pairing and its network live', async () => {
+      stageBackend({ id: HOME_BACKEND, name: 'Mac' });
+      setBindingMock('ListBackends', async () => []);
+      const view = render(SystemsSection);
+      await fireEvent.click((await openSheet(view)).getByRole('button', { name: /^Phone or tablet/ }));
+      expect(getSettingsSection()).toBe('remote');
+      expect(takeAddDeviceFlow()).toBe('phone');
+    });
+
+    it('runs the flow Access & network sent here when the page opens', async () => {
+      setBindingMock('ListBackends', async () => []);
+      requestAddDeviceFlow('ssh');
+      const ssh = render(SystemsSection);
+      expect(await ssh.findByRole('dialog', { name: 'Connect over SSH' })).toBeInTheDocument();
+      // Taken once: the next visit opens on the page alone.
+      ssh.unmount();
+      const again = render(SystemsSection);
+      await again.findByTestId('agent-computers');
+      expect(again.queryByRole('dialog', { name: 'Connect over SSH' })).toBeNull();
+    });
+  });
+
   it('detaches only on the second press', async () => {
     stageBackend();
     setBindingMock('ListBackends', async () => [LAPTOP]);
     const remove = setBindingMock('RemoveBackend', async () => {});
     const { getByText, findByTestId, queryByTestId } = render(SystemsSection);
-    await fireEvent.click(within(await findByTestId('attached-system')).getByText('Remove'));
+    await fireEvent.click((await openRow(await findByTestId('attached-system'))).getByText('Remove'));
     expect(remove).not.toHaveBeenCalled();
     await fireEvent.click(getByText('Confirm remove'));
     await waitFor(() => expect(remove).toHaveBeenCalledWith('laptop', false));
@@ -141,7 +260,7 @@ describe('<SystemsSection>', () => {
       if (!abandon) throw Object.assign(new Error(message), { code });
     });
     const { getByText, findByTestId, queryByTestId } = render(SystemsSection);
-    await fireEvent.click(within(await findByTestId('attached-system')).getByText('Remove'));
+    await fireEvent.click((await openRow(await findByTestId('attached-system'))).getByText('Remove'));
     await fireEvent.click(getByText('Confirm remove'));
     await waitFor(() => expect(remove).toHaveBeenCalledWith('laptop', false));
     // The refusal is shown and the button asks for the confirmation the
@@ -160,7 +279,7 @@ describe('<SystemsSection>', () => {
       const remove = setBindingMock('RemoveBackend', async () => {});
       const { getByTestId, findByTestId } = render(SystemsSection);
       const row = await findByTestId('attached-system');
-      await fireEvent.click(within(row).getByText('Remove'));
+      await fireEvent.click((await openRow(row)).getByText('Remove'));
       expect(within(getByTestId('attached-system')).getByText('Confirm remove')).toBeTruthy();
       await vi.advanceTimersByTimeAsync(REMOVE_ARM_MS - 1);
       expect(within(getByTestId('attached-system')).queryByText('Confirm remove')).not.toBeNull();
@@ -186,6 +305,7 @@ describe('<SystemsSection>', () => {
       });
       const view = render(SystemsSection);
       const row = () => within(view.getByTestId('attached-system'));
+      await openRow(view.getByTestId('attached-system'));
       await fireEvent.click(row().getByText('Remove'));
       await fireEvent.click(row().getByText('Confirm remove'));
       await vi.waitFor(() => expect(row().queryByText('Forget anyway')).not.toBeNull());
@@ -203,7 +323,7 @@ describe('<SystemsSection>', () => {
       stageBackend();
       setBindingMock('ListBackends', async () => [LAPTOP]);
       const view = render(SystemsSection);
-      await fireEvent.click(within(await view.findByTestId('attached-system')).getByText('Remove'));
+      await fireEvent.click((await openRow(await view.findByTestId('attached-system'))).getByText('Remove'));
       expect(vi.getTimerCount()).toBe(1);
       view.unmount();
       expect(vi.getTimerCount()).toBe(0);
@@ -233,7 +353,7 @@ describe('<SystemsSection>', () => {
     setBindingMock('ListBackends', async () => [LAPTOP]);
     const rename = setBindingMock('RenameBackend', async () => {});
     const { findByTestId } = render(SystemsSection);
-    const row = within(await findByTestId('attached-system'));
+    const row = await openRow(await findByTestId('attached-system'));
     await fireEvent.click(row.getByText('Nickname'));
     await fireEvent.input(row.getByLabelText('Nickname'), { target: { value: 'Work laptop' } });
     await fireEvent.submit(row.getByLabelText('Nickname').closest('form')!);
@@ -262,9 +382,10 @@ describe('<SystemsSection>', () => {
     stageBackend();
     setBindingMock('ListBackends', async () => [LAPTOP]);
     const view = render(SystemsSection);
-    const paired = within(await view.findByTestId('attached-system'));
+    const paired = await openRow(await view.findByTestId('attached-system'));
     expect(paired.getByTestId('computer-connection')).toHaveTextContent('Connection details');
-    expect(within(view.getByTestId('home-computer')).queryByTestId('computer-connection')).toBeNull();
+    const home = await openRow(view.getByTestId('home-computer'));
+    expect(home.queryByTestId('computer-connection')).toBeNull();
   });
 
   // A workflow's `computer:` names a computer by this ID, so each row offers
@@ -278,9 +399,9 @@ describe('<SystemsSection>', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true, writable: true });
     try {
       const view = render(SystemsSection);
-      const home = within(view.getByTestId('home-computer'));
+      const home = await openRow(view.getByTestId('home-computer'));
       expect(home.getByTestId('computer-id')).toHaveTextContent(HOME_UUID);
-      const paired = within(await view.findByTestId('attached-system'));
+      const paired = await openRow(await view.findByTestId('attached-system'));
       expect(paired.getByTestId('computer-id')).toHaveTextContent(LAPTOP.backendId);
 
       await fireEvent.click(paired.getByRole('button', { name: 'Copy computer ID' }));
@@ -409,6 +530,36 @@ describe('<SystemsSection>', () => {
       expect((getByLabelText('Pairing link') as HTMLInputElement).value).toBe('not a pairing link');
     });
 
+    // A phone has no computer of its own: its home pairing is one more row
+    // in a flat list, removed like the others.
+    it('lists its home pairing in the same flat list as the others', async () => {
+      stageBackend({ id: HOME_BACKEND, name: 'Mac' });
+      stageBackend();
+      const view = render(SystemsSection);
+      const home = view.getByTestId('home-computer');
+      const laptop = view.getByTestId('attached-machine');
+      expect(home.parentElement).toBe(laptop.parentElement);
+      expect(home.compareDocumentPosition(laptop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(home).not.toHaveTextContent('This computer');
+      expect((await openRow(home)).getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+    });
+
+    // Its only ways in are the form: Add computer goes there, and leaves
+    // the keyboard down so Scan stays in view.
+    it('takes Add computer straight to the form, without a sheet or the keyboard', async () => {
+      const view = render(SystemsSection);
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+      try {
+        await fireEvent.click(view.getByRole('button', { name: 'Add computer' }));
+        await waitFor(() => expect(scroll).toHaveBeenCalled());
+        expect(view.queryByTestId('add-device-sheet')).toBeNull();
+        expect(document.activeElement).not.toBe(view.getByLabelText('Pairing link'));
+        expect(view.getByRole('button', { name: 'Scan' })).toBeInTheDocument();
+      } finally {
+        scroll.mockRestore();
+      }
+    });
+
     it('detaches on the second press, taking the socket, the credential and the address', async () => {
       storeBackendEndpoint('laptop', LAPTOP.endpoint);
       localStorage.setItem(
@@ -418,7 +569,7 @@ describe('<SystemsSection>', () => {
       stageBackend();
       const { getByText, getByTestId, queryByTestId } = render(SystemsSection);
 
-      await fireEvent.click(within(getByTestId('attached-machine')).getByText('Remove'));
+      await fireEvent.click((await openRow(getByTestId('attached-machine'))).getByText('Remove'));
       expect(queryByTestId('attached-machine')).not.toBeNull();
       await fireEvent.click(getByText('Confirm remove'));
 

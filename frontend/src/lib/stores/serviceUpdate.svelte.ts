@@ -180,16 +180,23 @@ export function updatableMachines(localShowsHome: boolean): BackendKey[] {
 }
 
 /**
+ * The newer version Settings → Updates offers for `key` over the wire, or
+ * '' when it offers none: the computer can be updated from here and has a
+ * release waiting. What a computer's row on Computers offers too, so the
+ * row never sends a person to an Updates page without its card.
+ */
+export function machineUpdateOffer(key: BackendKey): string {
+  const status = machines.get(key).status;
+  return remoteUpdatable(status) && status!.available ? status!.latestVersion ?? '' : '';
+}
+
+/**
  * Whether any computer `updatableMachines(localShowsHome)` lists has a
  * newer release waiting. Drives the badge beside the in-app updater's own
  * answer, which covers the page's own computer when `localShowsHome`.
  */
 export function hasPendingServiceUpdate(localShowsHome: boolean): boolean {
-  for (const key of updatableMachines(localShowsHome)) {
-    const status = machines.get(key).status;
-    if (status?.available && (status.latestVersion ?? '') !== '') return true;
-  }
-  return false;
+  return updatableMachines(localShowsHome).some((key) => machineUpdateOffer(key) !== '');
 }
 
 /** The phases between pressing Update and the supervisor's verdict. */

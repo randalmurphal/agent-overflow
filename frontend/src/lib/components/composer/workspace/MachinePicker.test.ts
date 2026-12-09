@@ -1,7 +1,7 @@
 import { readSidebarCatalogs } from '../../../../test/helpers/sidebarCatalogs';
 import { takePinnedBackend } from '../../../transport/backends';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 
 import MachinePicker from './MachinePicker.svelte';
 import { createThreadPane } from '../../../stores/thread.svelte';
@@ -13,7 +13,10 @@ import { selectedBackend } from '../../../stores/selectedBackend.svelte';
 import { noteProject, noteThread } from '../../../transport/entityIndex';
 import { setBackendIdentityFromBootstrap } from '../../../transport/backendIdentity';
 import { HOME_BACKEND } from '../../../transport/backendKey';
-import { grantBackendScopes, revokeBackendScopes } from '../../../../test/helpers/scopes';
+import { grantBackendScopes, pairWithScopes, resetToLocalPage, revokeBackendScopes } from '../../../../test/helpers/scopes';
+import { SCOPES } from '../../../transport/scopes';
+import { setCompactLayoutForTest } from '../../../stores/layoutMode.svelte';
+import { getSettingsComputer, getSettingsSection, isSettingsOpen, requestedComputerConnectionDetails } from '../../../stores/settingsOverlay.svelte';
 import {
   REMOTE_BACKEND_UUID,
   stageBackend,
@@ -106,11 +109,12 @@ describe('<MachinePicker>', () => {
     expect(trigger).toBeDisabled();
   });
 
-  it('lists every attached machine on a draft, home by its own name, and dims an unreachable one', async () => {
+  it('lists every attached machine on a draft, home by its own name, and dims an offline one with its Details', async () => {
     stageBackend({ status: 'reconnecting' });
     await seedProjects([makeProject()]);
     const pane = buildPlaceholderPane();
-    const { getByTestId, findByRole } = render(MachinePicker, { props: { pane } });
+    const { getByTestId, findByRole, queryByRole } = render(MachinePicker, { props: { pane } });
+    const queryRole = (role: string, name: string) => queryByRole(role, { name });
     const trigger = getByTestId('machine-picker-trigger');
     expect(trigger.textContent ?? '').toMatch(/Desk/);
     expect(trigger).not.toHaveAttribute('data-locked');
@@ -124,6 +128,52 @@ describe('<MachinePicker>', () => {
     expect(laptop.textContent ?? '').toMatch(/Offline/);
     expect(laptop.getAttribute('title')).toBe('This computer is offline right now.');
     expect(laptop.textContent ?? '').not.toMatch(/No browser/);
+    // Desktop has the Settings rail; Manage computers is the phone's way in.
+    expect(queryRole('menuitem', 'Manage computers')).toBeNull();
+
+    // The row itself does nothing: the picker stays open on the draft.
+    await fireEvent.click(laptop);
+    expect(isSettingsOpen()).toBe(false);
+    // Its Details open its row on Computers with the connection details.
+    await fireEvent.click(within(laptop).getByRole('button', { name: 'Laptop details' }));
+    expect(isSettingsOpen()).toBe(true);
+    expect(getSettingsSection()).toBe('systems');
+    expect(getSettingsComputer()).toBe('laptop');
+    expect(requestedComputerConnectionDetails()).toBe('laptop');
+    expect(selectedBackend()).toBe(HOME_BACKEND);
+  });
+
+  // A window that does not hold the pairing (a paired browser) has no
+  // connection details to show, so the offline computer stays dimmed.
+  it('offers no Details for an offline computer whose pairing this window does not hold', async () => {
+    await pairWithScopes(SCOPES);
+    try {
+      stageBackend({ status: 'reconnecting' });
+      await seedProjects([makeProject()]);
+      const { getByTestId, findByRole } = render(MachinePicker, { props: { pane: buildPlaceholderPane() } });
+      await fireEvent.click(getByTestId('machine-picker-trigger'));
+      const laptop = await findByRole('menuitem', { name: /Laptop/ });
+      expect(laptop).toHaveAttribute('aria-disabled', 'true');
+      expect(within(laptop).queryByRole('button')).toBeNull();
+    } finally {
+      resetToLocalPage();
+    }
+  });
+
+  it('ends the compact menu with Manage computers, which opens Computers', async () => {
+    setCompactLayoutForTest(true);
+    try {
+      stageBackend();
+      await seedProjects([makeProject()]);
+      const { getByTestId, findByRole } = render(MachinePicker, { props: { pane: buildPlaceholderPane() } });
+      await fireEvent.click(getByTestId('machine-picker-trigger'));
+      await fireEvent.click(await findByRole('menuitem', { name: 'Manage computers' }));
+      expect(isSettingsOpen()).toBe(true);
+      expect(getSettingsSection()).toBe('systems');
+      expect(getSettingsComputer()).toBeNull();
+    } finally {
+      setCompactLayoutForTest(false);
+    }
   });
 
   it('asks for the checkout rather than choosing an unrelated project', async () => {

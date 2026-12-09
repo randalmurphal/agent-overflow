@@ -637,6 +637,7 @@ test.describe.serial('passkey lifecycle', () => {
     remoteSurfaced.errorToasts.length = 0;
 
     await remotePage.getByRole('button', { name: 'Allow a device to connect' }).click();
+    await remotePage.getByTestId('add-device-sheet').getByRole('button', { name: /^Phone or tablet/ }).click();
     await expect(remotePage.getByRole('radio', { name: 'Full access' })).toBeVisible();
     await expect(
       remotePage.getByRole('radio', { name: 'My device' }),

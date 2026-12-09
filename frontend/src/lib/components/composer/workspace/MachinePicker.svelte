@@ -35,6 +35,11 @@
   import { canOfferConversationTransfer, openConversationTransfer, supportsConversationTransfer } from '../../../stores/conversationTransfers.svelte';
   import { scopeGrant } from '../../../transport/scopes';
   import { grantBlockedTitle } from '../../../transport/scopeRefusal';
+  import MenuDivider from '../../primitives/MenuDivider.svelte';
+  import { openComputerConnectionDetails, openSettingsOverlay } from '../../../stores/settingsOverlay.svelte';
+  import { settingsSectionAvailable } from '../../../stores/settingsSections';
+  import { isCompactLayout } from '../../../stores/layoutMode.svelte';
+  import { computerConnectionDetailsAvailable } from '../../../stores/computerConnectionDetails';
 
   interface Props {
     pane: ThreadPane;
@@ -116,13 +121,20 @@
       }
       await switchToProject(project, key);
     } catch (err) {
-      console.error('Failed to switch draft machine:', err);
       addErrorToast(userFacingError(err), err);
     } finally {
       switching = false;
       closeMenu();
     }
   }
+  // Settings → Devices → Computers: an offline computer cannot be picked,
+  // and its Details open its row with the connection details.
+  function manage(key?: BackendKey): void {
+    closeMenu();
+    if (key) openComputerConnectionDetails(key);
+    else openSettingsOverlay('systems');
+  }
+
   async function switchToProject(project: Project, key: BackendKey): Promise<void> {
     if (await switchDraftProject(pane, project)) {
       setPaneBackend(pane.paneId, key);
@@ -188,6 +200,7 @@
           {@const grant = scopeGrant('threads:operate', entry.id)}
           {@const viewOnly = grant === 'refused'}
           {@const transferUnavailable = isLocked && entry.id !== activeKey && !supportsConversationTransfer(entry.id)}
+          {@const details = !reachable && computerConnectionDetailsAvailable(entry.id)}
           <MenuItem
             label={backendDisplayName(entry)}
             description={!reachable ? backendOfflineLabel(entry.id) : viewOnly ? 'View only' : transferUnavailable ? 'Update required' : isLocked && entry.id !== activeKey ? 'Move or copy conversation…' : undefined}
@@ -199,8 +212,15 @@
                 ? 'This connection can view threads but cannot create or move them'
                 : grantBlockedTitle(grant)}
             onSelect={() => void selectMachine(entry.id)}
+            actionText={details ? 'Details' : undefined}
+            actionLabel={details ? `${backendDisplayName(entry)} details` : undefined}
+            onAction={details ? () => manage(entry.id) : undefined}
           />
         {/each}
+        {#if isCompactLayout() && settingsSectionAvailable('systems')}
+          <MenuDivider />
+          <MenuItem label="Manage computers" onSelect={() => manage()} />
+        {/if}
       </Menu>
     </Popover>
   {/if}

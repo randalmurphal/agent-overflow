@@ -3,7 +3,7 @@
   // for it, the one in use, and each one's last check. The list is read
   // when the disclosure opens, again while open whenever the computer
   // connects (a repaired address, a recovery: the address in use moves then),
-  // and answered by Check now; no store holds it. Self-contained (one
+  // and answered by Check now; no store holds it. Self-contained (a
   // `backend` prop) so another page can mount it as is.
   //
   // A phone checks with its own record (transport/computerRoutes.ts); a
@@ -27,7 +27,13 @@
   import CopyButton from '../primitives/CopyButton.svelte';
   import { DISCLOSURE_SUMMARY_CLASS } from './styles';
 
-  let { backend }: { backend: BackendKey } = $props();
+  let { backend, check = false, onChecked }: {
+    backend: BackendKey;
+    /** Open the details and run Check now, as the collapsed row's Check now asked. */
+    check?: boolean;
+    /** The check `check` asked for has started: the asker clears it. */
+    onChecked?: () => void;
+  } = $props();
   let expanded = $state(false);
   let routes = $state.raw<readonly ComputerRouteStatus[]>([]);
   let loaded = $state(false);
@@ -97,7 +103,7 @@
 
   function onToggle(event: Event & { currentTarget: EventTarget & HTMLDetailsElement }): void {
     expanded = event.currentTarget.open;
-    if (expanded) void load();
+    if (expanded && !checking) void load();
   }
 
   // A reconnect is when the address in use moves: reread an open list then.
@@ -106,15 +112,21 @@
   });
 
   // The offline strip's Connection details asks for this computer's: open
-  // them, load them and bring them into view, once. Only the request is
-  // tracked, so nothing the load reads runs this again.
+  // them, load them and bring them into view, once. Only the request and
+  // `check` are tracked, so nothing the load reads runs this again.
   function reveal(node: HTMLDetailsElement): void {
-    if (requestedComputerConnectionDetails() !== backend) return;
+    const requested = requestedComputerConnectionDetails() === backend;
+    if (!requested && !check) return;
     untrack(() => {
-      takeRequestedComputerConnectionDetails();
+      if (requested) takeRequestedComputerConnectionDetails();
       node.open = true;
       expanded = true;
-      void load();
+      if (check) {
+        void checkNow();
+        onChecked?.();
+      } else {
+        void load();
+      }
       node.scrollIntoView({ block: 'nearest' });
     });
   }
