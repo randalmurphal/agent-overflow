@@ -131,14 +131,43 @@ type HarnessPerfStatusResult struct {
 type harnessPerfBackendSample struct {
 	HeapBytes   uint64 `json:"heapBytes"`
 	HeapObjects uint64 `json:"heapObjects"`
-	Goroutines  int    `json:"goroutines"`
+	// HeapGoalBytes is the heap size the GC means to finish its current
+	// cycle at; live heap and goal together say whether a drop in HeapBytes
+	// can be given back.
+	HeapGoalBytes uint64 `json:"heapGoalBytes"`
+	Goroutines    int    `json:"goroutines"`
 	// RSSBytes / Processes are absent on unsupported platforms, and Processes
 	// is empty for a headless harness (there is no webview helper to find).
-	RSSBytes             uint64            `json:"rssBytes,omitempty"`
-	ChildrenRSSBytes     uint64            `json:"childrenRssBytes,omitempty"`
-	RSSAvailable         bool              `json:"rssAvailable"`
-	WebviewRSSMeasurable bool              `json:"webviewRssMeasurable"`
-	Processes            []procrss.Process `json:"processes,omitempty"`
+	RSSBytes         uint64 `json:"rssBytes,omitempty"`
+	ChildrenRSSBytes uint64 `json:"childrenRssBytes,omitempty"`
+	// FootprintBytes and ChildrenFootprintBytes are macOS phys_footprint
+	// (procrss.Process.FootprintBytes), absent elsewhere. On macOS they,
+	// not RSS, show memory the process has marked reusable as given back.
+	FootprintBytes         uint64            `json:"footprintBytes,omitempty"`
+	ChildrenFootprintBytes uint64            `json:"childrenFootprintBytes,omitempty"`
+	RSSAvailable           bool              `json:"rssAvailable"`
+	WebviewRSSMeasurable   bool              `json:"webviewRssMeasurable"`
+	Processes              []procrss.Process `json:"processes,omitempty"`
+	// Store is the store's connection pools, absent while no store is open.
+	Store *harnessPerfStoreSample `json:"store,omitempty"`
+	// HighlightCache is the App's highlight result cache.
+	HighlightCache *HighlightCacheStats `json:"highlightCache,omitempty"`
+}
+
+// harnessPerfStoreSample is store.PoolStats on the wire.
+type harnessPerfStoreSample struct {
+	Writer harnessPerfPoolSample `json:"writer"`
+	Reader harnessPerfPoolSample `json:"reader"`
+}
+
+// harnessPerfPoolSample is store.ConnPoolStats on the wire. The statement
+// counters are totals since the store opened.
+type harnessPerfPoolSample struct {
+	OpenConns        int    `json:"openConns"`
+	InUse            int    `json:"inUse"`
+	CachedStatements int64  `json:"cachedStatements"`
+	StatementHits    uint64 `json:"statementHits"`
+	StatementMisses  uint64 `json:"statementMisses"`
 }
 
 // harnessPerfEvent is the `harness:perf` wire shape: one folded sample.
@@ -181,9 +210,10 @@ func (s *harnessPerfSeries) add(value float64) {
 
 // harnessPerfBackendReport folds every backend sample of a run.
 type harnessPerfBackendReport struct {
-	HeapBytes   harnessPerfSeries `json:"heapBytes"`
-	HeapObjects harnessPerfSeries `json:"heapObjects"`
-	Goroutines  harnessPerfSeries `json:"goroutines"`
+	HeapBytes     harnessPerfSeries `json:"heapBytes"`
+	HeapObjects   harnessPerfSeries `json:"heapObjects"`
+	HeapGoalBytes harnessPerfSeries `json:"heapGoalBytes"`
+	Goroutines    harnessPerfSeries `json:"goroutines"`
 	// RSSBytes covers the backend process. Count 0 means no sample landed:
 	// the platform has no native sampler, or every read of it failed.
 	RSSBytes harnessPerfSeries `json:"rssBytes"`
@@ -194,6 +224,16 @@ type harnessPerfBackendReport struct {
 	// than to this process — and never "the renderer used no memory". A
 	// zero-valued sample would have been indistinguishable from the latter.
 	WebviewRSSBytes harnessPerfSeries `json:"webviewRssBytes"`
+	// FootprintBytes and WebviewFootprintBytes are the macOS phys_footprint
+	// counterparts of RSSBytes and WebviewRSSBytes, with the same sampling
+	// rules. Count 0 off macOS, where no footprint is measured.
+	FootprintBytes        harnessPerfSeries `json:"footprintBytes"`
+	WebviewFootprintBytes harnessPerfSeries `json:"webviewFootprintBytes"`
+	// HighlightCacheBytes is the highlight result cache's retained size.
+	HighlightCacheBytes harnessPerfSeries `json:"highlightCacheBytes"`
+	// Store is the LAST tick's pool reading; its statement counters are
+	// already totals.
+	Store *harnessPerfStoreSample `json:"store,omitempty"`
 	// Processes is the LAST tick's per-process breakdown, which is what a
 	// "what is holding it" question wants; the series above carry the shape
 	// over time.

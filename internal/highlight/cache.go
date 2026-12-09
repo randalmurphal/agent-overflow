@@ -54,6 +54,20 @@ func newCacheWithBudget(maxBytes int64) *Cache {
 	}
 }
 
+// CacheStats is a Cache's occupancy.
+type CacheStats struct {
+	Entries int
+	// Bytes is the retained size resultBytes charges the entries.
+	Bytes int64
+}
+
+// Stats reads the cache's occupancy.
+func (c *Cache) Stats() CacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return CacheStats{Entries: c.lru.Len(), Bytes: c.lru.Bytes()}
+}
+
 // Code returns spans for a raw source text (markdown code blocks, any
 // free-standing text).
 func (c *Cache) Code(lang Lang, source string) Result {

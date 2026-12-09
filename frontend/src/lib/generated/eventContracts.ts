@@ -383,12 +383,17 @@ export interface HarnessMockSessionStartRun {
 export interface HarnessPerfBackendSample {
   heapBytes: number;
   heapObjects: number;
+  heapGoalBytes: number;
   goroutines: number;
   rssBytes?: number;
   childrenRssBytes?: number;
+  footprintBytes?: number;
+  childrenFootprintBytes?: number;
   rssAvailable: boolean;
   webviewRssMeasurable: boolean;
   processes?: Process[];
+  store?: HarnessPerfStoreSample | null;
+  highlightCache?: HighlightCacheStats | null;
 }
 
 export interface HarnessPerfEvent {
@@ -398,6 +403,19 @@ export interface HarnessPerfEvent {
   backend: HarnessPerfBackendSample;
   frontend?: unknown;
   frontendError?: string;
+}
+
+export interface HarnessPerfPoolSample {
+  openConns: number;
+  inUse: number;
+  cachedStatements: number;
+  statementHits: number;
+  statementMisses: number;
+}
+
+export interface HarnessPerfStoreSample {
+  writer: HarnessPerfPoolSample;
+  reader: HarnessPerfPoolSample;
 }
 
 export interface HarnessReplayStatus {
@@ -412,6 +430,11 @@ export interface HarnessUIQueryEvent {
   id: string;
   spec: unknown;
   pageId: string;
+}
+
+export interface HighlightCacheStats {
+  entries: number;
+  bytes: number;
 }
 
 export interface HighlightDiffSeedEvent {
@@ -690,6 +713,7 @@ export interface Process {
   pid: number;
   name: string;
   rssBytes: number;
+  footprintBytes?: number;
 }
 
 export interface ProjectDashboards {

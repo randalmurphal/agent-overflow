@@ -5,8 +5,11 @@ package procrss
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"reflect"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 type fakeDarwinReader struct {
@@ -47,8 +50,8 @@ func TestSampleDarwinIncludesLaunchdParentedResponsibleWebKit(t *testing.T) {
 		details: map[int]Process{
 			100: {PID: 100, Name: "agent-overflow", RSSBytes: 10},
 			101: {PID: 101, Name: "provider", RSSBytes: 20},
-			200: {PID: 200, Name: "com.apple.WebKit.WebContent", RSSBytes: 30},
-			300: {PID: 300, Name: "com.apple.WebKit.WebContent", RSSBytes: 40},
+			200: {PID: 200, Name: "com.apple.WebKit.WebContent", RSSBytes: 30, FootprintBytes: 25},
+			300: {PID: 300, Name: "com.apple.WebKit.WebContent", RSSBytes: 40, FootprintBytes: 35},
 		},
 	}
 	tree, err := sampleDarwin(reader, 100, func(name string) bool {
@@ -57,11 +60,14 @@ func TestSampleDarwinIncludesLaunchdParentedResponsibleWebKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tree.Children; !reflect.DeepEqual(got, []Process{{PID: 200, Name: "com.apple.WebKit.WebContent", RSSBytes: 30}}) {
+	if got := tree.Children; !reflect.DeepEqual(got, []Process{{PID: 200, Name: "com.apple.WebKit.WebContent", RSSBytes: 30, FootprintBytes: 25}}) {
 		t.Fatalf("children = %#v", got)
 	}
 	if tree.TotalRSSBytes() != 40 {
 		t.Fatalf("total = %d, want 40", tree.TotalRSSBytes())
+	}
+	if tree.ChildrenFootprintBytes != 25 {
+		t.Fatalf("children footprint = %d, want 25", tree.ChildrenFootprintBytes)
 	}
 }
 
@@ -133,8 +139,87 @@ func TestDarwinNativeSamplerReadsCurrentProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tree.Self.PID != os.Getpid() || tree.Self.RSSBytes == 0 {
+	if tree.Self.PID != os.Getpid() || tree.Self.RSSBytes == 0 || tree.Self.FootprintBytes == 0 {
 		t.Fatalf("self = %#v", tree.Self)
+	}
+}
+
+// The native walk reads a child's footprint and sums it, as the reference
+// walk does.
+func TestDarwinNativeSamplerReadsChildFootprint(t *testing.T) {
+	child := exec.Command("/bin/sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := child.Process.Kill(); err != nil {
+			t.Errorf("kill child: %v", err)
+		}
+		_ = child.Wait() // reports the kill
+	})
+	tree, err := SampleAll(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *Process
+	var sum uint64
+	for i := range tree.Children {
+		sum += tree.Children[i].FootprintBytes
+		if tree.Children[i].PID == child.Process.Pid {
+			found = &tree.Children[i]
+		}
+	}
+	if found == nil || found.FootprintBytes == 0 {
+		t.Fatalf("child %d footprint not read: %#v", child.Process.Pid, tree.Children)
+	}
+	if tree.ChildrenFootprintBytes != sum {
+		t.Fatalf("children footprint = %d, want sum %d", tree.ChildrenFootprintBytes, sum)
+	}
+}
+
+// FootprintBytes must be phys_footprint, not resident size: pages marked
+// MADV_FREE_REUSABLE leave the footprint at once but stay resident until
+// the OS reclaims them under memory pressure.
+func TestDarwinFootprintDropsAfterReusableWhileRSSStays(t *testing.T) {
+	const size = 32 << 20
+	const moved = 24 << 20 // most of the mapping, tolerating other activity
+	mem, err := unix.Mmap(-1, 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Munmap(mem); err != nil {
+			t.Errorf("munmap: %v", err)
+		}
+	})
+	self := func() Process {
+		t.Helper()
+		tree, err := Sample(os.Getpid(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tree.Self
+	}
+
+	before := self()
+	for i := 0; i < size; i += os.Getpagesize() {
+		mem[i] = 1
+	}
+	touched := self()
+	if touched.FootprintBytes < before.FootprintBytes+moved {
+		t.Fatalf("footprint did not count the touched mapping: before=%d touched=%d", before.FootprintBytes, touched.FootprintBytes)
+	}
+	if err := unix.Madvise(mem, unix.MADV_FREE_REUSABLE); err != nil {
+		t.Fatal(err)
+	}
+	reusable := self()
+	if reusable.FootprintBytes+moved > touched.FootprintBytes {
+		t.Fatalf("footprint did not drop after MADV_FREE_REUSABLE: touched=%d reusable=%d", touched.FootprintBytes, reusable.FootprintBytes)
+	}
+	// Under memory pressure the OS may reclaim the reusable pages at once,
+	// and then RSS drops too and cannot tell the two readings apart.
+	if reusable.RSSBytes+(size-moved) < touched.RSSBytes {
+		t.Skipf("the OS reclaimed the reusable pages (RSS %d -> %d), so RSS and footprint cannot be told apart on this run", touched.RSSBytes, reusable.RSSBytes)
 	}
 }
 

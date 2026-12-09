@@ -23,7 +23,7 @@ var ErrUnsupported = errors.New("procrss: process RSS is not available on this p
 // bytes, so an exact-name match would silently miss helpers on both systems.
 var DefaultWebviewPrefixes = []string{"WebKit", "com.apple.WebKit"}
 
-// Process is one process's identity and resident size.
+// Process is one process's identity and memory size.
 type Process struct {
 	PID  int    `json:"pid"`
 	Name string `json:"name"`
@@ -31,6 +31,13 @@ type Process struct {
 	// On Linux it is VmRSS; zero can represent a kernel thread or a process
 	// whose status file carried no VmRSS line because it had already exited.
 	RSSBytes uint64 `json:"rssBytes"`
+	// FootprintBytes is macOS phys_footprint, the memory the kernel charges
+	// the process for (Activity Monitor's "Memory"). Unlike RSS it drops as
+	// soon as the process marks pages reusable (madvise MADV_FREE_REUSABLE,
+	// WebKit's purgeable memory), while RSS keeps counting those pages until
+	// the OS reclaims them under pressure. Zero means not measured: always on
+	// Linux, which has no equivalent, and on macOS when the read was refused.
+	FootprintBytes uint64 `json:"footprintBytes,omitempty"`
 }
 
 // Tree is one sample: the named process plus the matching processes it owns.
@@ -42,6 +49,9 @@ type Tree struct {
 	// ChildrenRSSBytes is the sum over Children, precomputed so a consumer
 	// folding a series does not re-walk the slice per sample.
 	ChildrenRSSBytes uint64 `json:"childrenRssBytes"`
+	// ChildrenFootprintBytes is the sum of Children's FootprintBytes. It
+	// omits a child whose footprint read was refused.
+	ChildrenFootprintBytes uint64 `json:"childrenFootprintBytes,omitempty"`
 }
 
 // TotalRSSBytes is self plus every matched owned process.

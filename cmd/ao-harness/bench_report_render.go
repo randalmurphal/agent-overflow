@@ -134,10 +134,37 @@ func renderPerfReport(report perfReport) string {
 			fmt.Fprintf(&b, "  meters unavailable in this engine: %s\n", strings.Join(f.UnavailableMeters, ", "))
 		}
 	}
+	backend := report.Backend
 	fmt.Fprintf(&b, "  backend go heap max %s; goroutines max %s; rss max %s; webview rss max %s\n",
-		backendSeriesCell(report.Backend.HeapBytes, "bytes"), backendSeriesCell(report.Backend.Goroutines, "count"),
-		backendSeriesCell(report.Backend.RSSBytes, "bytes"), backendSeriesCell(report.Backend.WebviewRSSBytes, "bytes"))
+		backendSeriesCell(backend.HeapBytes, "bytes"), backendSeriesCell(backend.Goroutines, "count"),
+		backendSeriesCell(backend.RSSBytes, "bytes"), backendSeriesCell(backend.WebviewRSSBytes, "bytes"))
+	// Only macOS measures a footprint; elsewhere the line would be all dashes.
+	if backend.FootprintBytes.Count > 0 || backend.WebviewFootprintBytes.Count > 0 {
+		fmt.Fprintf(&b, "  footprint max %s; webview footprint max %s\n",
+			backendSeriesCell(backend.FootprintBytes, "bytes"), backendSeriesCell(backend.WebviewFootprintBytes, "bytes"))
+	}
+	if backend.HeapGoalBytes.Count > 0 || backend.HighlightCacheBytes.Count > 0 || backend.Store != nil {
+		fmt.Fprintf(&b, "  caches  go heap goal max %s; highlight max %s; sqlite %s\n",
+			backendSeriesCell(backend.HeapGoalBytes, "bytes"), backendSeriesCell(backend.HighlightCacheBytes, "bytes"),
+			renderPerfStore(backend.Store))
+	}
 	return b.String()
+}
+
+// renderPerfStore is the last pool reading: connections and cached
+// statements per pool, with the statement hit share since the store opened.
+func renderPerfStore(store *perfStoreReport) string {
+	if store == nil {
+		return "-"
+	}
+	pool := func(p perfPoolReport) string {
+		hitShare := "-"
+		if runs := p.StatementHits + p.StatementMisses; runs > 0 {
+			hitShare = fmt.Sprintf("%.0f%%", 100*float64(p.StatementHits)/float64(runs))
+		}
+		return fmt.Sprintf("%d conns, %d stmts, %s hits", p.OpenConns, p.CachedStatements, hitShare)
+	}
+	return "writer " + pool(store.Writer) + "; reader " + pool(store.Reader)
 }
 
 func backendSeriesCell(series perfSeries, unit string) string {

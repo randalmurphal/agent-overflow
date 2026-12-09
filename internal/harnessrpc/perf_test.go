@@ -2,6 +2,8 @@ package harnessrpc
 
 import (
 	"encoding/json"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -9,6 +11,7 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/procrss"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/waitfor"
 )
 
@@ -78,8 +81,12 @@ func (b *perfBridge) silent(op string) bool {
 
 func newPerfHarness(t *testing.T) (*Harness, *perfBridge) {
 	t.Helper()
+	return newPerfHarnessOn(t, &testHost{})
+}
+
+func newPerfHarnessOn(t *testing.T, host *testHost) (*Harness, *perfBridge) {
+	t.Helper()
 	bridge := &perfBridge{}
-	host := &testHost{}
 	h := New(Config{Host: host})
 	host.emit = func(channel eventchan.Channel, data any) {
 		switch channel {
@@ -207,6 +214,66 @@ func TestHarnessPerfRunFoldsBothHalvesAndSummarises(t *testing.T) {
 		if spec["pageId"] != "page-1" {
 			t.Errorf("spec %v carries pageId %v, want page-1", spec["op"], spec["pageId"])
 		}
+	}
+}
+
+// The backend half carries the gauges a memory change is judged by: the GC
+// heap goal, the store's pools, the highlight cache and, on macOS,
+// phys_footprint beside RSS for the backend and its matched children.
+func TestHarnessPerfSamplesBackendMemoryGauges(t *testing.T) {
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := child.Process.Kill(); err != nil {
+			t.Errorf("kill child: %v", err)
+		}
+		_ = child.Wait() // reports the kill
+	})
+	host := &testHost{store: storetest.Clone(t), highlightCache: HighlightCacheStats{Entries: 3, Bytes: 4096}}
+	h, bridge := newPerfHarnessOn(t, host)
+	if _, err := h.HarnessPerfStart(HarnessPerfSpec{SampleMs: harnessPerfMinSampleMs, WebviewPrefixes: []string{"sleep"}}); err != nil {
+		t.Fatalf("HarnessPerfStart: %v", err)
+	}
+	waitfor.Until(t, "a first perf sample", func() bool { return len(bridge.samplesSeen()) > 0 })
+	report, err := h.HarnessPerfStop()
+	if err != nil {
+		t.Fatalf("HarnessPerfStop: %v", err)
+	}
+	first := bridge.samplesSeen()[0].Backend
+
+	if first.HeapGoalBytes == 0 || report.Backend.HeapGoalBytes.Count != report.Samples {
+		t.Errorf("heap goal = %d, series %+v over %d samples", first.HeapGoalBytes, report.Backend.HeapGoalBytes, report.Samples)
+	}
+	if first.Store == nil || first.Store.Writer.OpenConns != 1 || report.Backend.Store == nil {
+		t.Errorf("store sample = %+v, report %+v", first.Store, report.Backend.Store)
+	}
+	if first.HighlightCache == nil || *first.HighlightCache != host.highlightCache {
+		t.Errorf("highlight cache = %+v, want %+v", first.HighlightCache, host.highlightCache)
+	}
+	if series := report.Backend.HighlightCacheBytes; series.Count != report.Samples || series.Last != 4096 {
+		t.Errorf("highlight series = %+v over %d samples", series, report.Samples)
+	}
+
+	if !procrss.Supported() {
+		return
+	}
+	if report.Backend.WebviewRSSBytes.Count == 0 {
+		t.Fatalf("the sleep child never matched: last processes %+v", report.Backend.Processes)
+	}
+	footprint, webviewFootprint := report.Backend.FootprintBytes, report.Backend.WebviewFootprintBytes
+	if runtime.GOOS == "darwin" {
+		if first.FootprintBytes == 0 || first.ChildrenFootprintBytes == 0 {
+			t.Errorf("footprint self=%d children=%d, want both measured", first.FootprintBytes, first.ChildrenFootprintBytes)
+		}
+		if footprint.Count != report.Backend.RSSBytes.Count || webviewFootprint.Count != report.Backend.WebviewRSSBytes.Count {
+			t.Errorf("footprint series %+v / %+v, want one sample per RSS sample", footprint, webviewFootprint)
+		}
+		return
+	}
+	if first.FootprintBytes != 0 || footprint.Count != 0 || webviewFootprint.Count != 0 {
+		t.Errorf("no footprint is measured on %s: sample %d, series %+v / %+v", runtime.GOOS, first.FootprintBytes, footprint, webviewFootprint)
 	}
 }
 

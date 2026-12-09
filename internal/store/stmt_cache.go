@@ -96,6 +96,40 @@ type stmtCacheConn struct {
 	// writes, when set, counts the row writes the connection runs; see
 	// Store.WriteCount. Only the writer's connections set it.
 	writes *atomic.Uint64
+	// stats, when set, counts this connection's cache use into its pool's
+	// totals; see Store.PoolStats.
+	stats *stmtCacheStats
+}
+
+// stmtCacheStats totals the statement caches of one pool's connections.
+// The counters are atomic so a reader takes no connection's lock.
+type stmtCacheStats struct {
+	// entries is how many compiled statements the pool's caches hold.
+	entries atomic.Int64
+	// hits counts runs of a cached statement; misses counts runs of a
+	// cacheable statement the cache could not serve: first use, after an
+	// eviction, or because the cached copy was busy. A miss is counted
+	// before the compile, so one whose compile failed counts too.
+	hits   atomic.Uint64
+	misses atomic.Uint64
+}
+
+func (s *stmtCacheStats) hit() {
+	if s != nil {
+		s.hits.Add(1)
+	}
+}
+
+func (s *stmtCacheStats) miss() {
+	if s != nil {
+		s.misses.Add(1)
+	}
+}
+
+func (s *stmtCacheStats) held(delta int) {
+	if s != nil {
+		s.entries.Add(int64(delta))
+	}
 }
 
 type cachedStmt struct {
@@ -214,12 +248,15 @@ func (c *stmtCacheConn) acquireKeyword(ctx context.Context, query, kw string) (*
 	if el, ok := c.entries[query]; ok {
 		entry := el.Value.(*cachedStmt)
 		if entry.busy {
+			c.stats.miss()
 			return nil, nil
 		}
 		entry.busy = true
 		c.order.MoveToFront(el)
+		c.stats.hit()
 		return entry, nil
 	}
+	c.stats.miss()
 	prepared, err := c.sqliteConn.PrepareContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -231,6 +268,7 @@ func (c *stmtCacheConn) acquireKeyword(ctx context.Context, query, kw string) (*
 	c.evictLocked(stmtCacheSize - 1)
 	entry := &cachedStmt{query: query, stmt: stmt, busy: true}
 	c.entries[query] = c.order.PushFront(entry)
+	c.stats.held(1)
 	return entry, nil
 }
 
@@ -253,6 +291,7 @@ func (c *stmtCacheConn) evictLocked(keep int) {
 		if !entry.busy {
 			c.order.Remove(el)
 			delete(c.entries, entry.query)
+			c.stats.held(-1)
 			if err := entry.stmt.Close(); err != nil {
 				log.Printf("store: finalize evicted statement: %v", err)
 			}
@@ -272,6 +311,7 @@ func (c *stmtCacheConn) Close() error {
 			errs = append(errs, fmt.Errorf("store: finalize cached statement: %w", err))
 		}
 	}
+	c.stats.held(-c.order.Len())
 	c.entries = map[string]*list.Element{}
 	c.order.Init()
 	c.mu.Unlock()

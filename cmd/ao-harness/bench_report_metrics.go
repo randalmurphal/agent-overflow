@@ -237,6 +237,10 @@ func benchMetrics() []benchMetric {
 			read: backendMetric(func(b perfBackendReport) perfSeries { return b.Goroutines })},
 		{Name: "webviewRss.maxBytes", Unit: "bytes", LowerIsBetter: true,
 			read: backendMetric(func(b perfBackendReport) perfSeries { return b.WebviewRSSBytes })},
+		{Name: "footprint.maxBytes", Unit: "bytes", LowerIsBetter: true,
+			read: backendMetric(func(b perfBackendReport) perfSeries { return b.FootprintBytes })},
+		{Name: "webviewFootprint.maxBytes", Unit: "bytes", LowerIsBetter: true,
+			read: backendMetric(func(b perfBackendReport) perfSeries { return b.WebviewFootprintBytes })},
 	}
 }
 

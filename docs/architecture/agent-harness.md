@@ -1049,9 +1049,19 @@ list is a gate quietly not being enforced.)
 `internal/procrss` matches webview processes by name PREFIX because Linux
 truncates `/proc/<pid>/status`'s `Name:` at 15 characters. On macOS it joins
 ordinary descendants with their macOS responsible-process sets before reading
-libproc RSS; that join is what finds WebKit/Chrome helpers whose PPID is
-launchd. Unsupported platforms return `ErrUnsupported` and the RSS series is
-simply absent.
+libproc RSS and `phys_footprint`; that join is what finds WebKit/Chrome
+helpers whose PPID is launchd. `phys_footprint` is what macOS charges the
+process: memory marked reusable (`MADV_FREE_REUSABLE`, WebKit purgeable
+memory) leaves it at once but stays in RSS until the OS reclaims it, so on
+macOS the `footprintBytes` and `webviewFootprintBytes` series, not RSS, show
+such a release. Other platforms carry no footprint series. Unsupported
+platforms return `ErrUnsupported` and the RSS series is simply absent.
+
+Each sample also carries the Go heap goal, the store's per-pool connection
+and statement-cache counts (`Store.PoolStats`) and the highlight cache's
+retained bytes. All are reads of counters their owners keep anyway.
+SQLite's own `sqlite3_memory_used` is not among them: modernc.org/sqlite is
+built with `SQLITE_DEFAULT_MEMSTATUS=0`, so it reads zero.
 
 **The renderer series takes a sample only when a child actually
 matched.** `webviewRssBytes.count == 0` means "not measurable from this

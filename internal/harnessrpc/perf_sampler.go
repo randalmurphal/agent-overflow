@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procrss"
+	"agent-overflow/internal/store"
 )
 
 // runPerfSampler is the one clock. It sleeps a full interval BETWEEN cycles
@@ -56,7 +57,7 @@ func (h *Harness) runPerfSampler(run *harnessPerfRun) {
 }
 
 func (h *Harness) emitPerfSample(run *harnessPerfRun, collect json.RawMessage, timeout time.Duration) {
-	backend := sampleHarnessPerfBackend(run.prefixes)
+	backend := h.sampleHarnessPerfBackend(run.prefixes)
 	var frontend json.RawMessage
 	var frontendErr error
 	if run.frontendEnabled {
@@ -92,10 +93,20 @@ func (h *Harness) emitPerfSample(run *harnessPerfRun, collect json.RawMessage, t
 	}
 	run.report.HeapBytes.add(float64(backend.HeapBytes))
 	run.report.HeapObjects.add(float64(backend.HeapObjects))
+	run.report.HeapGoalBytes.add(float64(backend.HeapGoalBytes))
 	run.report.Goroutines.add(float64(backend.Goroutines))
 	if backend.RSSBytes > 0 {
 		run.report.RSSBytes.add(float64(backend.RSSBytes))
 		run.report.Processes = backend.Processes
+	}
+	if backend.FootprintBytes > 0 {
+		run.report.FootprintBytes.add(float64(backend.FootprintBytes))
+	}
+	if backend.Store != nil {
+		run.report.Store = backend.Store
+	}
+	if backend.HighlightCache != nil {
+		run.report.HighlightCacheBytes.add(float64(backend.HighlightCache.Bytes))
 	}
 	// Only a tick that actually MATCHED a webview child contributes to the
 	// renderer series. Recording a zero whenever the walk found none would
@@ -103,6 +114,9 @@ func (h *Harness) emitPerfSample(run *harnessPerfRun, collect json.RawMessage, t
 	// WebView2 is the launcher's child and never appears in our subtree.
 	if len(backend.Processes) > 0 {
 		run.report.WebviewRSSBytes.add(float64(backend.ChildrenRSSBytes))
+		if backend.ChildrenFootprintBytes > 0 {
+			run.report.WebviewFootprintBytes.add(float64(backend.ChildrenFootprintBytes))
+		}
 	}
 	h.perf.mu.Unlock()
 
@@ -117,10 +131,16 @@ func (h *Harness) emitPerfSample(run *harnessPerfRun, collect json.RawMessage, t
 var harnessPerfMetricNames = []string{
 	"/memory/classes/heap/objects:bytes",
 	"/gc/heap/objects:objects",
+	"/gc/heap/goal:bytes",
 	"/sched/goroutines:goroutines",
 }
 
-func sampleHarnessPerfBackend(prefixes []string) harnessPerfBackendSample {
+// sampleHarnessPerfBackend reads the Go runtime, the process tree and the
+// App's own caches. The caches' figures are counters their owners keep
+// anyway, so a perf run adds no work to the paths it measures. Reading the
+// highlight cache creates the App's lazy highlight service on a run that
+// has not highlighted anything yet, an empty cache.
+func (h *Harness) sampleHarnessPerfBackend(prefixes []string) harnessPerfBackendSample {
 	samples := make([]metrics.Sample, len(harnessPerfMetricNames))
 	for i, name := range harnessPerfMetricNames {
 		samples[i].Name = name
@@ -137,6 +157,8 @@ func sampleHarnessPerfBackend(prefixes []string) harnessPerfBackendSample {
 			sample.HeapBytes = value
 		case "/gc/heap/objects:objects":
 			sample.HeapObjects = value
+		case "/gc/heap/goal:bytes":
+			sample.HeapGoalBytes = value
 		case "/sched/goroutines:goroutines":
 			sample.Goroutines = int(value)
 		}
@@ -145,6 +167,14 @@ func sampleHarnessPerfBackend(prefixes []string) harnessPerfBackendSample {
 	// report zero goroutines — that reads as a dead process.
 	if sample.Goroutines == 0 {
 		sample.Goroutines = runtime.NumGoroutine()
+	}
+	if database := h.store(); database != nil {
+		pools := database.PoolStats()
+		sample.Store = &harnessPerfStoreSample{Writer: harnessPerfPool(pools.Writer), Reader: harnessPerfPool(pools.Reader)}
+	}
+	if h.config.Host != nil {
+		cache := h.config.Host.HighlightCacheStats()
+		sample.HighlightCache = &cache
 	}
 
 	if !procrss.Supported() {
@@ -159,8 +189,20 @@ func sampleHarnessPerfBackend(prefixes []string) harnessPerfBackendSample {
 	}
 	sample.RSSBytes = tree.Self.RSSBytes
 	sample.ChildrenRSSBytes = tree.ChildrenRSSBytes
+	sample.FootprintBytes = tree.Self.FootprintBytes
+	sample.ChildrenFootprintBytes = tree.ChildrenFootprintBytes
 	sample.Processes = tree.Children
 	sample.RSSAvailable = true
 	sample.WebviewRSSMeasurable = len(tree.Children) > 0
 	return sample
+}
+
+func harnessPerfPool(pool store.ConnPoolStats) harnessPerfPoolSample {
+	return harnessPerfPoolSample{
+		OpenConns:        pool.OpenConns,
+		InUse:            pool.InUse,
+		CachedStatements: pool.CachedStatements,
+		StatementHits:    pool.StatementHits,
+		StatementMisses:  pool.StatementMisses,
+	}
 }

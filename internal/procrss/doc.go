@@ -16,7 +16,9 @@
 //
 // On macOS the native sampler reads the kernel process table, joins ordinary
 // descendants with processes assigned to their macOS responsible process, and
-// asks libproc for RSS. The responsibility join is load-bearing: WebKit's XPC
-// renderer, networking, and GPU services are reparented to launchd even though
-// the OS still assigns them to the application.
+// asks libproc for RSS and phys_footprint. The responsibility join is
+// load-bearing: WebKit's XPC renderer, networking, and GPU services are
+// reparented to launchd even though the OS still assigns them to the
+// application. phys_footprint is the figure that moves when a process marks
+// memory reusable; RSS keeps counting those pages until the OS reclaims them.
 package procrss

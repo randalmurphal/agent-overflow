@@ -66,6 +66,9 @@ func New(config Config) *Service {
 	return s
 }
 
+// CacheStats reads the highlight result cache's occupancy.
+func (s *Service) CacheStats() highlight.CacheStats { return s.cache.Stats() }
+
 func (s *Service) Code(langName, source string) (Result, error) {
 	if s.config.IsShuttingDown() {
 		return Result{}, s.config.ShutdownError

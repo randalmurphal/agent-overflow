@@ -184,4 +184,13 @@ type Host interface {
 	// again and returns once the result is applied.
 	ProviderUpdateFeed() *updatefake.Feed
 	RecheckProviderUpdates()
+	// HighlightCacheStats reads the App's highlight result cache, for the
+	// perf sampler.
+	HighlightCacheStats() HighlightCacheStats
+}
+
+// HighlightCacheStats is the App's highlight result cache occupancy.
+type HighlightCacheStats struct {
+	Entries int   `json:"entries"`
+	Bytes   int64 `json:"bytes"`
 }

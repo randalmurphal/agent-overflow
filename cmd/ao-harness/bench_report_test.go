@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -806,5 +807,77 @@ func TestManagedBenchOutputPathIsAnExactFileAndCheckpointStaysBesideIt(t *testin
 	wantCheckpoint := filepath.Join(filepath.Dir(reportPath), "burst-stream-checkpoint.json")
 	if got := benchCheckpointPath(selected, "burst-stream", reportPath); got != wantCheckpoint {
 		t.Fatalf("checkpoint path = %q, want %q", got, wantCheckpoint)
+	}
+}
+
+// The footprint metrics read the backend report's macOS phys_footprint
+// series by their wire names, and stay absent where nothing measured them.
+func TestAggregateBenchMetricsReadsFootprint(t *testing.T) {
+	report, err := decodePerfReport(json.RawMessage(`{"runId":"run","samples":2,"backend":{
+		"footprintBytes":{"count":2,"min":100,"max":300,"mean":200,"last":300},
+		"webviewFootprintBytes":{"count":2,"min":50,"max":70,"mean":60,"last":70}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg := aggregateBenchMetrics([]perfReport{report})
+	if got := agg["footprint.maxBytes"]; got.Runs != 1 || got.P50 != 300 || got.Unit != "bytes" || !got.LowerIsBetter {
+		t.Errorf("footprint.maxBytes = %+v", got)
+	}
+	if got := agg["webviewFootprint.maxBytes"]; got.Runs != 1 || got.P50 != 70 {
+		t.Errorf("webviewFootprint.maxBytes = %+v", got)
+	}
+	agg = aggregateBenchMetrics([]perfReport{benchTestReport(1000, 60, 12, 8<<20)})
+	for _, name := range []string{"footprint.maxBytes", "webviewFootprint.maxBytes"} {
+		if _, ok := agg[name]; ok {
+			t.Errorf("%s should be absent: no sample carried it", name)
+		}
+	}
+}
+
+func TestRenderPerfReportShowsFootprintAndCachesOnlyWhenMeasured(t *testing.T) {
+	output := renderPerfReport(perfReport{Backend: perfBackendReport{
+		RSSBytes:       perfSeries{Count: 1, Max: 100 << 20},
+		FootprintBytes: perfSeries{Count: 1, Max: 60 << 20},
+		HeapGoalBytes:  perfSeries{Count: 1, Max: 8 << 20},
+		Store: &perfStoreReport{
+			Writer: perfPoolReport{OpenConns: 1, CachedStatements: 40, StatementHits: 3, StatementMisses: 1},
+			Reader: perfPoolReport{OpenConns: 2, CachedStatements: 12},
+		},
+	}})
+	for _, want := range []string{
+		"footprint max " + humanBytes(60<<20) + "; webview footprint max -",
+		"go heap goal max " + humanBytes(8<<20) + "; highlight max -",
+		"writer 1 conns, 40 stmts, 75% hits; reader 2 conns, 12 stmts, - hits",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in:\n%s", want, output)
+		}
+	}
+	bare := renderPerfReport(perfReport{Backend: perfBackendReport{RSSBytes: perfSeries{Count: 1, Max: 100 << 20}}})
+	if strings.Contains(bare, "footprint") || strings.Contains(bare, "caches") {
+		t.Errorf("unmeasured footprint or caches rendered:\n%s", bare)
+	}
+}
+
+func TestPerfWatchPrintsWebviewFootprintOnlyWhenMeasured(t *testing.T) {
+	line := func(backend string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		e := &env{stdout: &stdout, stderr: &stderr, format: "text"}
+		data := `{"seq":1,"atMs":1000,"backend":` + backend + `,"frontend":{"meters":[]}}`
+		if err := e.printPerfSample(harnessclient.Event{Channel: "harness:perf", Seq: 1, Data: json.RawMessage(data)}); err != nil {
+			t.Fatal(err)
+		}
+		fields := strings.Fields(stdout.String())
+		if want := len(strings.Fields(perfWatchHeader())); len(fields) != want {
+			t.Fatalf("line %q has %d cells, header has %d", stdout.String(), len(fields), want)
+		}
+		return fields[len(fields)-1]
+	}
+	if got := line(`{"heapBytes":1,"webviewRssMeasurable":true,"childrenRssBytes":2097152,"childrenFootprintBytes":1048576}`); got != humanBytes(1<<20) {
+		t.Errorf("webview footprint cell = %q, want %q", got, humanBytes(1<<20))
+	}
+	if got := line(`{"heapBytes":1,"webviewRssMeasurable":true,"childrenRssBytes":2097152}`); got != "-" {
+		t.Errorf("unmeasured webview footprint cell = %q, want -", got)
 	}
 }
