@@ -122,8 +122,12 @@ types a slash command to make the tools discoverable. There is no
   nothing matches, by name or by an id that computer does not have, is
   `thread_not_found`. Each lists the candidates beside the reference,
   at most 10, so a mistyped id shows next to the one meant. A search's
-  project name is read on each computer as its own project; a computer
-  without one is that computer's errors row.
+  project name is read on each computer as its own project. A computer
+  without the project a search names, by name or by an id no thread
+  there matched, answers with no rows when another computer searched has
+  it; when none has it, each one's errors row lists its projects (alone,
+  the call is refused). Only a first page with no rows costs that
+  computer a project listing, and the computer that asked makes it.
 - A computer with no paired computers is the common case, and nothing
   about other computers appears there: the tool list and the server
   instructions are computed from the current pairing set, so with no

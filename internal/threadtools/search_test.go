@@ -67,6 +67,9 @@ func TestSearchAppliesTheDocumentedDefaults(t *testing.T) {
 		t.Errorf("a query must include archived threads by default, got %v", *ranked.Archived)
 	}
 
+	// The project exists here: a filtered search that matches no thread
+	// asks whether it does.
+	app.catalog = projectsCatalog(ProjectOption{ID: "4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51", Name: "Parser"})
 	call(t, server, localCaller(), "thread_search", `{"spawned_by_me":true,"archived":true,"since":"2026-09-01T00:00:00Z","provider":"codex","state":"awaiting-input","kind":"tool","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 	filtered := app.searches[len(app.searches)-1]
 	if filtered.SpawnedBy != localCaller().ThreadID {

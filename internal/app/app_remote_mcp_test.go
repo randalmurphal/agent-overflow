@@ -318,7 +318,7 @@ func TestRemoteMCPToolErrorsNeverLeakPrivateCauses(t *testing.T) {
 	unknown := uuid.NewString()
 	status := map[string]any{"computer_id": unknown, "request_id": requestID}
 	text = string(remoteMCPCall(t, endpoint, "remote_status", status, true))
-	if strings.Count(text, "Remote status") != 1 || !strings.HasPrefix(text, "[remote_not_paired] Remote status on computer "+unknown) || !strings.Contains(text, "("+computerID+")") || strings.Contains(text, dir) {
+	if strings.Count(text, "Remote status") != 1 || !strings.HasPrefix(text, "[remote_not_paired] Remote status on computer "+unknown) || strings.Contains(text, computerID) || strings.Contains(text, dir) {
 		t.Fatalf("unknown computer: %s", text)
 	}
 	a.sessionManager().take(thread.ID)

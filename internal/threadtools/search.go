@@ -1,6 +1,7 @@
 package threadtools
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"agent-overflow/internal/errorsx"
 )
 
 // thread_search: one tool for finding threads and for listing them. Rows
@@ -273,6 +276,11 @@ type searchAnswer struct {
 	local    bool
 	group    searchGroup
 	err      error
+	// missing is the refusal of a project_id that names no project of
+	// this computer. runSearch decides what it means for the call: an
+	// errors row when no computer searched has the project, and an empty
+	// group beside one that has it.
+	missing error
 }
 
 // runSearch answers every target concurrently. The third result is the
@@ -284,14 +292,23 @@ func (c *session) runSearch(ctx context.Context, targets []Computer, query Searc
 		return c.searchOne(ctx, computer, local, query, offsets[offsetKey(computer, local)])
 	})
 
+	// A project is one computer's, so a project_id the other computers
+	// searched do not have is no failure of theirs, unless no computer has
+	// it: then it is a mistyped id or name, refused beside each computer's
+	// projects rather than answered with no threads.
+	found := slices.ContainsFunc(answers, func(answer searchAnswer) bool { return answer.err == nil && answer.missing == nil })
 	groups := make([]searchGroup, 0, len(answers))
 	var failures []errorRow
 	var failure error
 	for _, answer := range answers {
-		if answer.err != nil {
-			failures = append(failures, newErrorRow(answer.computer, answer.err))
+		if answer.missing != nil && found {
+			groups = append(groups, c.searchGroup(answer.computer, SearchPage{}))
+			continue
+		}
+		if err := cmp.Or(answer.err, answer.missing); err != nil {
+			failures = append(failures, newErrorRow(answer.computer, err))
 			if failure == nil {
-				failure = answer.err
+				failure = err
 			}
 			continue
 		}
@@ -310,14 +327,37 @@ func offsetKey(computer Computer, local bool) string {
 	return computer.ID
 }
 
+// searchOne searches one computer. A project named by name or slug is that
+// computer's project of that name. A project it does not have, by name or
+// by an id no thread there matched, is reported as missing (runSearch).
+// The check costs a project listing only on a first page with no rows, and
+// a forwarded search leaves it to the computer that asked, which knows
+// what the other computers answered.
 func (c *session) searchOne(ctx context.Context, computer Computer, local bool, query SearchQuery, offset int) searchAnswer {
-	// A project named by name or slug is that computer's project of that
-	// name; one it does not have is its errors row, never "no threads".
 	project, err := c.projectArg(ctx, computer, local, query.ProjectID)
+	if code, _, _ := errorsx.PublicDetails(err); code == CodeNotFound {
+		return searchAnswer{computer: computer, local: local, missing: err}
+	}
 	if err != nil {
 		return searchAnswer{computer: computer, local: local, err: err}
 	}
 	query.ProjectID = project
+	answer := c.searchOn(ctx, computer, local, query, offset)
+	if answer.err != nil || project == "" || offset > 0 || len(answer.group.Rows) > 0 || Forwarded(ctx) {
+		return answer
+	}
+	projects, err := c.projectsOn(ctx, computer, local)
+	if err != nil {
+		answer.err = err
+		return answer
+	}
+	if !slices.ContainsFunc(projects, func(candidate RefCandidate) bool { return candidate.ID == project }) {
+		answer.missing = ProjectNotFound(project, projects, c.where(computer, local), nil)
+	}
+	return answer
+}
+
+func (c *session) searchOn(ctx context.Context, computer Computer, local bool, query SearchQuery, offset int) searchAnswer {
 	if local {
 		query.Offset = offset
 		page, err := c.app.SearchThreads(ctx, query)

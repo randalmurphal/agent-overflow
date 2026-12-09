@@ -118,9 +118,10 @@ func (s *Server) call(ctx context.Context, caller Caller, name string, args json
 type forwardedKey struct{}
 
 // WithForwarded marks ctx as carrying a call from another computer. It is
-// what CallForwarded stamps, and an App test that exercises a forwarded read
-// directly; the app itself never calls it, so an ordinary call cannot claim
-// to be a peer's.
+// what CallForwarded stamps, and what the app's peer endpoints stamp on a
+// call they serve outside the Server (a resolution, a forwarded spawn, send
+// or ask); nothing on a local call's path stamps it, so an ordinary call
+// cannot claim to be a peer's.
 func WithForwarded(ctx context.Context) context.Context {
 	return context.WithValue(ctx, forwardedKey{}, true)
 }

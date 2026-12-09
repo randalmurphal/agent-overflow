@@ -492,7 +492,8 @@ func (p *serverPeer) FetchExport(_ context.Context, file ExportFile) (ExportFile
 }
 
 func (p *serverPeer) run(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-	result, err := p.server.Call(ctx, p.caller, name, args)
+	// A peer serves a forwarded call, as the app's peer endpoint does.
+	result, err := p.server.CallForwarded(ctx, p.caller, name, args)
 	if err != nil {
 		return nil, err
 	}

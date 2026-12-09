@@ -393,18 +393,69 @@ func TestAProjectNameIsResolvedOnTheCallersComputer(t *testing.T) {
 	}
 }
 
-// TestASearchProjectMissIsThatComputersErrorRow: a project name one
-// computer does not have is that computer's errors row; the others answer.
-func TestASearchProjectMissIsThatComputersErrorRow(t *testing.T) {
+// TestASearchProjectMissIsRefusedOnlyWhereNoComputerHasIt: a project is
+// one computer's, so a computer without the project a search names answers
+// with no rows beside one that has it; when no computer searched has it,
+// by name or by an id no thread matched, each computer's errors row lists
+// its projects.
+func TestASearchProjectMissIsRefusedOnlyWhereNoComputerHasIt(t *testing.T) {
 	p := newPair(t)
 	p.local.catalog = projectsCatalog(overflowProjects()...)
 	result := call(t, p.server, localCaller(), "thread_search", `{"project_id":"agent-overflow"}`)
 	if len(p.local.searches) != 1 || p.local.searches[0].ProjectID != projectOverflow || len(p.remote.searches) != 0 {
 		t.Fatalf("searches: local %+v, remote %+v", p.local.searches, p.remote.searches)
 	}
+	groups := rows(t, result["computers"])
+	if result["errors"] != nil || len(groups) != 2 || field(t, groups[1], "computer_id") != "studio" || len(rows(t, field(t, groups[1], "rows"))) != 0 {
+		t.Errorf("a name only this computer has = %v", result)
+	}
+
+	// An id one computer has and no thread matched is no miss there, and
+	// none on the computer that lacks it.
+	p.local.searches, p.remote.searches = nil, nil
+	result = call(t, p.server, localCaller(), "thread_search", fmt.Sprintf(`{"project_id":%q}`, projectOverflow))
+	if result["errors"] != nil || len(rows(t, result["computers"])) != 2 || len(p.remote.searches) != 1 {
+		t.Errorf("an id this computer has = %v", result)
+	}
+
+	// The 8384-for-b384 typo matches nothing anywhere: each computer says
+	// so beside its own projects.
+	typo := strings.Replace(projectOverflow, "b384", "8384", 1)
+	result = call(t, p.server, localCaller(), "thread_search", fmt.Sprintf(`{"project_id":%q}`, typo))
 	errs := rows(t, result["errors"])
-	if len(errs) != 1 || field(t, errs[0], "computer_id") != "studio" || field(t, errs[0], "error_code") != CodeNotFound ||
-		!strings.Contains(field(t, errs[0], "error").(string), `"agent-overflow" on Studio`) {
-		t.Errorf("errors = %v", errs)
+	if len(errs) != 2 || len(rows(t, result["computers"])) != 0 {
+		t.Fatalf("a mistyped id = %v", result)
+	}
+	for _, row := range errs {
+		message, _ := field(t, row, "error").(string)
+		if field(t, row, "error_code") != CodeNotFound || !strings.Contains(message, typo) {
+			t.Errorf("errors row = %v", row)
+		}
+	}
+	if message, _ := field(t, errs[0], "error").(string); !strings.Contains(message, "Agent Overflow [agent-overflow] ("+projectOverflow+")") {
+		t.Errorf("this computer's row does not list its projects: %s", message)
+	}
+	if message, _ := field(t, errs[1], "error").(string); !strings.Contains(message, "on Studio") || !strings.Contains(message, "Its projects: none") {
+		t.Errorf("the paired computer's row = %s", message)
+	}
+
+	// A name no computer has reads the same way.
+	result = call(t, p.server, localCaller(), "thread_search", `{"project_id":"nowhere"}`)
+	if errs := rows(t, result["errors"]); len(errs) != 2 {
+		t.Errorf("a name no computer has = %v", result)
+	}
+
+	// Alone, the miss is the call's refusal; rows found cost no listing.
+	solo := newFakeApp("Laptop")
+	solo.catalog = projectsCatalog(overflowProjects()...)
+	message := callErr(t, New(solo), localCaller(), "thread_search", fmt.Sprintf(`{"project_id":%q}`, typo), CodeNotFound)
+	if !strings.Contains(message, typo) || !strings.Contains(message, projectOverflow) {
+		t.Errorf("solo miss = %s", message)
+	}
+	solo.catalogs = nil
+	solo.hits = []Hit{hit(localThreadID, "Found", LiveState{})}
+	call(t, New(solo), localCaller(), "thread_search", fmt.Sprintf(`{"project_id":%q}`, projectOverflow))
+	if len(solo.catalogs) != 0 {
+		t.Errorf("a search with rows listed projects: %+v", solo.catalogs)
 	}
 }

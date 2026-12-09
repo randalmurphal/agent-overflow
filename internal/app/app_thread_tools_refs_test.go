@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -131,7 +132,11 @@ func TestThreadToolsNameAPairedComputerAndItsProjects(t *testing.T) {
 	typo := typoOf(t, p.project)
 	_, err = p.callRaw(t, "thread_spawn", fmt.Sprintf(`{"prompt":"go","computer_id":%q,"project_id":%q}`, name, typo))
 	code, message, _ := errorsx.PublicDetails(err)
-	if code != threadtools.CodeNotFound || !strings.Contains(message, typo) || !strings.Contains(message, "("+p.project+")") {
+	// The refusal comes back over the peer request path, which names the
+	// destination: "this computer" would read as the caller's own.
+	where := cmp.Or(p.dest.backendDisplayName(), "the computer it was sent to")
+	if code != threadtools.CodeNotFound || !strings.Contains(message, typo) || !strings.Contains(message, "("+p.project+")") ||
+		strings.Contains(message, "this computer") || !strings.Contains(message, "on "+where+".") {
 		t.Errorf("remote miss = %q %q", code, message)
 	}
 }

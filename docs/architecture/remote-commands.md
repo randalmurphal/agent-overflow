@@ -61,9 +61,18 @@ sent, and a project name against the destination's `RemoteCommandProjects`,
 so the start carries an id every destination version accepts and an id costs
 no extra call. A name two candidates share, a name nothing matches and an id
 no pairing or project holds are refused beside the computers or projects there
-are, at most 10 of them. Every paired computer is a candidate, so one named by
-name meets the same opt-in checks as one named by id. Project slugs are not
-accepted here: `RemoteCommandProjects` does not advertise them.
+are, at most 10 of them; a computer refusal lists only the computers whose
+agent commands are enabled, the ones `remote_computers` lists. Every paired
+computer is a candidate, so one named by name meets the same opt-in checks as
+one named by id. Project slugs are not accepted here: `RemoteCommandProjects`
+does not advertise them.
+
+A `request_id` names one command on one computer. A start under one that this
+conversation may already have started on another computer, any watch but one
+refused before acceptance, is refused (`remote_request_conflict`) naming that
+computer, so a retry whose computer name now resolves elsewhere never runs the
+command twice. The check reads the conversation's 256 most recent watches,
+the ones `remote_jobs` lists.
 
 Discovery never changes a checkout or enables a computer. Worktree paths are
 revalidated at execution. Executable discovery checks PATH without running

@@ -342,6 +342,13 @@ func (a *App) AgentRemoteStart(ctx context.Context, input AgentRemoteRequest) (R
 		ref.EarlierStart = true
 		return remoteOperationErrorFor("run", ref, rpcclient.NotSentError{Err: err})
 	}
+	// A request_id names one command on one computer. One this
+	// conversation may already have started elsewhere is never started
+	// here too: a computer named by name can name another one on the
+	// retry, after a lost reply and a renamed computer.
+	if err := a.refuseRequestStartedElsewhere(input.ComputerID, input.Request.ID, scope.ThreadID); err != nil {
+		return RemoteCommand{}, err
+	}
 	// The authenticated source session owns this provenance, not argv/JSON.
 	input.Request.SourceThreadID = scope.ThreadID
 	// Older destinations refuse a zero timeout without this flag; newer ones
@@ -420,7 +427,12 @@ func (a *App) remoteProjectArg(ctx context.Context, computerID, ref string) (str
 	defer cancel()
 	var projects []RemoteCommandProject
 	if err := a.backends.CallAgentPeer(call, computerID, "RemoteCommandProjects", &projects); err != nil {
-		return "", a.remoteOperationError("project lookup", computerID, "", err)
+		// Reviewed text with no operation context of its own: the run
+		// names its computer and request_id, and an earlier start under
+		// that id, around it (AgentRemoteStart's refuse). The listing is
+		// not the start, so it never reads as one that may have run.
+		code, message, _ := remoteErrorDetails("project lookup", err)
+		return "", errorsx.Public(code, "Listing the destination's projects to resolve project_id failed: "+message, err)
 	}
 	candidates := remoteProjectCandidates(projects)
 	match, tied, ok := threadtools.MatchRef(ref, candidates)
@@ -477,6 +489,10 @@ func (a *App) remoteComputerArg(ctx context.Context, ref string) (string, error)
 	if err != nil {
 		return ref, err
 	}
+	access, err := a.backends.AgentAccess()
+	if err != nil {
+		return ref, err
+	}
 	candidates := make([]threadtools.RefCandidate, 0, len(rows))
 	for _, row := range rows {
 		candidates = append(candidates, threadtools.RefCandidate{ID: row.ID, Name: remoteProfileName(row)})
@@ -486,12 +502,58 @@ func (a *App) remoteComputerArg(ctx context.Context, ref string) (string, error)
 	case ok:
 		return match.ID, nil
 	case len(tied) > 0:
-		return ref, errorsx.Public("remote_invalid_computer", fmt.Sprintf("computer_id %q matches %d paired computers: %s. Pass one of those ids as computer_id.", ref, len(tied), threadtools.RefList(tied)), nil)
+		listed := enabledRefs(tied, access)
+		return ref, errorsx.Public("remote_invalid_computer", fmt.Sprintf("computer_id %q matches %d paired computers%s. Pass a computer id from remote_computers as computer_id.", ref, len(tied), refListing(listed)), nil)
 	case entityid.Valid(ref):
 		// An id no pairing holds: mistyped, or a computer since unpaired.
-		return ref, errorsx.Public("remote_not_paired", fmt.Sprintf("No paired computer has computer_id %q. Paired computers: %s. If it was unpaired, reconnect it in Settings → Devices → Computers.", ref, threadtools.RefList(candidates)), nil)
+		return ref, errorsx.Public("remote_not_paired", fmt.Sprintf("No paired computer has computer_id %q. Computers with agent commands enabled: %s. If it was unpaired, reconnect it in Settings → Devices → Computers.", ref, threadtools.RefList(enabledRefs(candidates, access))), nil)
 	}
-	return ref, errorsx.Public("remote_invalid_computer", fmt.Sprintf("No paired computer matches computer_id %q. Paired computers: %s. Pass one of those ids, or a unique computer name.", ref, threadtools.RefList(candidates)), nil)
+	return ref, errorsx.Public("remote_invalid_computer", fmt.Sprintf("No paired computer matches computer_id %q. Computers with agent commands enabled: %s. Pass one of those ids, or a unique computer name.", ref, threadtools.RefList(enabledRefs(candidates, access))), nil)
+}
+
+// enabledRefs keeps the computers whose agent commands are enabled: the
+// ones remote_computers lists, and the only ones a refusal may name. A
+// computer that is off still resolves when the call names it, and is then
+// refused for being off.
+func enabledRefs(candidates []threadtools.RefCandidate, access map[string]bool) []threadtools.RefCandidate {
+	out := make([]threadtools.RefCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if access[candidate.ID] {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+func refListing(candidates []threadtools.RefCandidate) string {
+	if len(candidates) == 0 {
+		return ""
+	}
+	return "; those with agent commands enabled: " + threadtools.RefList(candidates)
+}
+
+// refuseRequestStartedElsewhere refuses requestID on computerID when threadID
+// holds the watch of a start under it on another computer that may have
+// run. The read is the conversation's most recent 256 watches, the ones
+// remote_jobs lists, which an identical retry's first attempt is among.
+func (a *App) refuseRequestStartedElsewhere(computerID, requestID, threadID string) error {
+	watches, err := a.store.ListRemoteWatches(threadID, 0, 256)
+	if err != nil {
+		return err
+	}
+	for _, w := range watches {
+		if w.RequestID != requestID || w.ComputerID == computerID || w.Refused() {
+			continue
+		}
+		name := remoteWatchComputerName(a.remoteComputers(), w)
+		if name == "" {
+			name = "computer " + w.ComputerID
+		} else {
+			name += " (computer " + w.ComputerID + ")"
+		}
+		return errorsx.Public("remote_request_conflict", fmt.Sprintf("request_id %s already names a command this conversation started on %s, which may have run there. Check it with remote_status on computer_id %s; to run on this computer, choose a new request_id.", requestID, name, w.ComputerID), nil)
+	}
+	return nil
 }
 
 // heldRemoteStart reports whether threadID already holds the watch of a
