@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/harness/instanceinfo"
+	"agent-overflow/internal/harnessrpc"
 )
 
 // Windowed-mode wave W1 (docs/specs/testing-harness.md §1-§2): the flag
@@ -300,4 +301,66 @@ func repoRootGoSources(t *testing.T) map[string]string {
 		out[name] = string(src)
 	}
 	return out
+}
+
+func TestParseFlagsForegroundRequiresWindow(t *testing.T) {
+	if _, err := parseFlags([]string{"--harness", "--data-dir", "/tmp/x", "--foreground"}); err == nil {
+		t.Fatal("parseFlags accepted --foreground without --window")
+	}
+	flags, err := parseFlags([]string{"--harness", "--window", "--foreground", "--data-dir", "/tmp/x"})
+	if err != nil {
+		t.Fatalf("parseFlags(--harness --window --foreground): %v", err)
+	}
+	if !flags.foreground {
+		t.Fatal("--foreground was not recorded")
+	}
+	background, err := parseFlags([]string{"--harness", "--window", "--data-dir", "/tmp/x"})
+	if err != nil {
+		t.Fatalf("parseFlags(--harness --window): %v", err)
+	}
+	if background.foreground {
+		t.Fatal("a --window boot defaulted to foreground")
+	}
+}
+
+// The background presentation is macOS-only; elsewhere a window opens on
+// screen whether or not --foreground was given.
+func TestBackgroundWindowIsTheMacOSDefault(t *testing.T) {
+	cases := []struct {
+		goos       string
+		foreground bool
+		want       bool
+	}{
+		{"darwin", false, true},
+		{"darwin", true, false},
+		{"linux", false, false},
+		{"linux", true, false},
+		{"windows", false, false},
+	}
+	for _, tc := range cases {
+		if got := backgroundWindow(tc.goos, tc.foreground); got != tc.want {
+			t.Errorf("backgroundWindow(%q, %v) = %v, want %v", tc.goos, tc.foreground, got, tc.want)
+		}
+	}
+}
+
+// A background window refuses the commands that would show it or take
+// focus, and still takes the ones that only size it.
+func TestBackgroundWindowCommandsThatWouldShowTheWindowAreRefused(t *testing.T) {
+	for _, action := range []string{"reveal", "minimize", "unminimize", "fullscreen", "unfullscreen"} {
+		err := backgroundWindowCommandError(harnessrpc.WindowCommand{Action: action})
+		if err == nil || !strings.Contains(err.Error(), "--foreground") {
+			t.Errorf("%s on a background window: err = %v, want a refusal naming --foreground", action, err)
+		}
+	}
+	allowed := []harnessrpc.WindowCommand{
+		{Action: "maximize"},
+		{Action: "unmaximize"},
+		{Bounds: &harnessrpc.WindowRect{Width: 900, Height: 700}},
+	}
+	for _, command := range allowed {
+		if err := backgroundWindowCommandError(command); err != nil {
+			t.Errorf("%+v on a background window: %v", command, err)
+		}
+	}
 }

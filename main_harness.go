@@ -230,7 +230,7 @@ func runHarness(flags cliFlags) {
 	defer instance.remove()
 
 	if flags.window {
-		if err := runWindowedShell(appService, srv, isolatedWindowTitle(instanceinfo.ModeHarness, instance.id), nativeWindow); err != nil {
+		if err := runWindowedShell(appService, srv, isolatedWindowTitle(instanceinfo.ModeHarness, instance.id), nativeWindow, flags.foreground); err != nil {
 			instance.remove()
 			controlServer.Shutdown()
 			forgeAPIServer.Shutdown()

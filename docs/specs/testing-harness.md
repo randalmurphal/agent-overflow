@@ -84,8 +84,20 @@ Windowed-harness specifics, versus `runDesktop`:
   bundle-id-scoped `~/Library/WebKit`, cache, HTTP storage, saved-state, and
   preference paths. Cleanup validates the harness prefix plus the agreement
   between app filename and Info.plist before touching user-Library state.
+- **Presentation (macOS)**: by default the window never takes the
+  developer's screen or focus. The app runs with the accessory activation
+  policy (no Dock icon, never activated by Wails), and the window, created
+  hidden, is ordered in transparent, click-through, above normal windows
+  and on every Space without becoming key
+  (`uiwindow.PresentInBackground`). WebKit throttles a hidden or covered
+  window's page (no `requestAnimationFrame`, timers near 1 Hz), and AppKit
+  keeps part of a titled window on a screen, so neither a hidden nor an
+  off-screen window would do. `--foreground` (`make harness-window
+  HARNESS_FOREGROUND=1`) shows an ordinary focused window instead. Linux
+  windows always open on screen.
 - **Window geometry** persists to the instance's own settings.json (the
-  data-dir override already routes this correctly).
+  data-dir override already routes this correctly). A background window
+  opens at the default 1280x800 and neither reads nor writes it.
 - Soak's autopilot (`armSoakSteadyState`) runs identically under
   `--soak --window`; `soakDefaultDataRoot()` stays the default only for
   the launcher-driven Windows path. A native `--soak --window` without
@@ -96,7 +108,9 @@ Windowed-harness specifics, versus `runDesktop`:
 launch with the per-worktree data dir through `ao-harness up --window`.
 The make target waits while the supervised instance is live and traps
 Ctrl-C or a closed window into `ao-harness down`, so it retains the old
-foreground workflow without bypassing containment. On macOS,
+blocking workflow without bypassing containment. Agents run these targets
+while the developer works, so on macOS they open the background window;
+`HARNESS_FOREGROUND=1` passes `--foreground` for a person who wants to look. On macOS,
 `ao-darwin-harness` creates the unique bundle required by WKWebView, then
 exec-disclaims the backend from the launching app's macOS responsibility chain
 and invokes the same supervised `up --window` path. The disclaimer lets memory
@@ -152,7 +166,7 @@ omits:
 
 | Command | Behavior |
 |---|---|
-| `up [--window] [--soak] [--data-dir D] [--binary B] [--mock-provider M] [--dev-assets URL] [--keep-home] [--memory-limit-bytes N]` | Spawn detached, capture stderr to `<dataDir>/logs/backend-stderr.log`, wait for bootstrap, print instance summary. The default memory ceiling is 2 GiB. Refuses a second instance on the same data root. |
+| `up [--window [--foreground]] [--soak] [--data-dir D] [--binary B] [--mock-provider M] [--dev-assets URL] [--keep-home] [--memory-limit-bytes N]` | Spawn detached, capture stderr to `<dataDir>/logs/backend-stderr.log`, wait for bootstrap, print instance summary. The default memory ceiling is 2 GiB. Refuses a second instance on the same data root. |
 | `down [--all]` / `list` / `info` | SIGTERM (escalate KILL after 5s) / registry listing with liveness / `HarnessInfo` + paths + URL. |
 | `rpc <Method> [json-arg…]` | Generic named RPC (App + Harness methods). Args are raw JSON values. |
 | `seed [-f spec.json\|-]` | `HarnessSeed`. |

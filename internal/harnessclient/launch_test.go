@@ -214,6 +214,40 @@ func TestLaunchSpellsSoakAndWindow(t *testing.T) {
 	if strings.Contains(string(raw), "--harness") {
 		t.Fatalf("a soak launch also spelled --harness: %s", raw)
 	}
+	if strings.Contains(string(raw), "--foreground") {
+		t.Fatalf("a background window launch spelled --foreground: %s", raw)
+	}
+}
+
+func TestLaunchSpellsForegroundWindow(t *testing.T) {
+	argvFile := filepath.Join(t.TempDir(), "argv.json")
+	opts := fakeBackendOpts(t, "linger", t.TempDir())
+	opts.Env = append(opts.Env, fakeBackendArgvEnv+"="+argvFile)
+	opts.Window = true
+	opts.Foreground = true
+
+	launched, err := Launch(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	t.Cleanup(func() { _ = launched.Terminate(context.Background()) })
+
+	raw, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatalf("read recorded argv: %v", err)
+	}
+	if !strings.Contains(string(raw), "--window") || !strings.Contains(string(raw), "--foreground") {
+		t.Fatalf("argv = %s", raw)
+	}
+}
+
+func TestLaunchRefusesForegroundWithoutWindow(t *testing.T) {
+	opts := fakeBackendOpts(t, "linger", t.TempDir())
+	opts.Foreground = true
+	if launched, err := Launch(context.Background(), opts); err == nil {
+		_ = launched.Terminate(context.Background())
+		t.Fatal("Launch accepted Foreground without Window")
+	}
 }
 
 func TestLaunchFailureQuotesTheBackendsStderr(t *testing.T) {

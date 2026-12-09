@@ -122,3 +122,34 @@ func TestWebviewShellChecksRawMessagesAgainstTheNavigatedOrigin(t *testing.T) {
 		t.Fatalf("the new origin: routing %v, %d reads", shell.chords.Routing(), reads)
 	}
 }
+
+// A background shell's app is an accessory, which Wails never activates and
+// which has no Dock icon, and its window is created hidden so that only
+// uiwindow.PresentInBackground orders it in. A foreground shell keeps the
+// ordinary regular app and a window Wails shows.
+func TestWebviewShellBackgroundOptions(t *testing.T) {
+	previousRoot := dataDirRoot
+	dataDirRoot = t.TempDir()
+	t.Cleanup(func() { dataDirRoot = previousRoot })
+	for _, background := range []bool{false, true} {
+		shell := webviewShell{
+			title:      "Agent Overflow (harness · 0f3a91cc)",
+			pageURL:    func() string { return "http://127.0.0.1:4100/" },
+			background: background,
+		}
+		wantPolicy := application.ActivationPolicyRegular
+		if background {
+			wantPolicy = application.ActivationPolicyAccessory
+		}
+		if got := shell.applicationOptions().Mac.ActivationPolicy; got != wantPolicy {
+			t.Errorf("background=%v: activation policy = %v, want %v", background, got, wantPolicy)
+		}
+		opts, err := shell.windowOptions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.Hidden != background {
+			t.Errorf("background=%v: window Hidden = %v", background, opts.Hidden)
+		}
+	}
+}

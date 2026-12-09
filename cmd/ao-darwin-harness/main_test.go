@@ -34,3 +34,14 @@ func TestSupervisedUpArgsPreservesSoakAutopilot(t *testing.T) {
 		t.Fatalf("supervised soak args = %v, want %v", got, want)
 	}
 }
+
+func TestSupervisedUpArgsPassesForeground(t *testing.T) {
+	got, err := supervisedUpArgs([]string{"--harness", "--window", "--foreground"}, "/tmp/app", "/tmp/run", "/tmp/mock", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"up", "--window", "--binary", "/tmp/app", "--data-dir", "/tmp/run", "--foreground", "--mock-provider", "/tmp/mock"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("supervised foreground args = %v, want %v", got, want)
+	}
+}

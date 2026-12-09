@@ -91,9 +91,10 @@ func fileExists(path string) bool {
 func supervisedUpArgs(backendArgs []string, executable, dataRoot, mockProvider, mockForge string) ([]string, error) {
 	soak := slices.Contains(backendArgs, "--soak")
 	autopilot := slices.Contains(backendArgs, "--autopilot")
+	foreground := slices.Contains(backendArgs, "--foreground")
 	for _, arg := range backendArgs {
 		switch arg {
-		case "--harness", "--soak", "--autopilot", "--window":
+		case "--harness", "--soak", "--autopilot", "--window", "--foreground":
 		default:
 			return nil, fmt.Errorf("unsupported window backend argument %q", arg)
 		}
@@ -105,6 +106,11 @@ func supervisedUpArgs(backendArgs []string, executable, dataRoot, mockProvider, 
 		return nil, errors.New("--autopilot requires --soak")
 	}
 	args := []string{"up", "--window", "--binary", executable, "--data-dir", dataRoot}
+	// Without --foreground the window opens invisible and never takes
+	// focus (docs/architecture/agent-harness.md, windowed mode).
+	if foreground {
+		args = append(args, "--foreground")
+	}
 	if strings.TrimSpace(mockProvider) != "" {
 		args = append(args, "--mock-provider", mockProvider)
 	}

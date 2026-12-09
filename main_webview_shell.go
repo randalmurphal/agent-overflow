@@ -86,6 +86,13 @@ type webviewShell struct {
 	// navigated is the page URL the window last navigated to, the origin
 	// its raw messages must come from; run sets it.
 	navigated *navigatedPage
+	// background presents an isolated macOS window without showing it or
+	// activating the app (uiwindow.PresentInBackground). The app takes the
+	// accessory activation policy, so it has no Dock icon and Wails never
+	// activates it, and the window opens at the default size without
+	// reading or writing the saved placement: an invisible window has no
+	// placement worth keeping.
+	background bool
 }
 
 // navigatedPage is the page URL a window last navigated to. It is taken
@@ -121,13 +128,14 @@ func (s webviewShell) run() error {
 		winMu         sync.Mutex
 		window        *application.WebviewWindow
 		flushGeometry func()
+		presentErr    error
 	)
 	getWindow := func() *application.WebviewWindow {
 		winMu.Lock()
 		defer winMu.Unlock()
 		return window
 	}
-	appOpts := desktopApplicationOptions(s.title)
+	appOpts := s.applicationOptions()
 	s.chords = uikeys.NewPageChords()
 	s.navigated = &navigatedPage{}
 	appOpts.RawMessageHandler = s.rawMessageHandler(getWindow)
@@ -161,7 +169,23 @@ func (s webviewShell) run() error {
 	// flashing at normal size or always landing on the primary. See
 	// uiwindow.RestoreAndTrack for why creation must happen here.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		w, flush := uiwindow.RestoreAndTrack(app, opts, s.loadGeometry(), s.persistGeometry)
+		saved, persist := windowgeom.Geometry{}, s.persistGeometry
+		if !s.background {
+			saved = s.loadGeometry()
+		} else {
+			persist = nil
+		}
+		w, flush := uiwindow.RestoreAndTrack(app, opts, saved, persist)
+		if s.background {
+			if err := uiwindow.PresentInBackground(w); err != nil {
+				// A window left hidden would throttle its page to a timer
+				// tick a second, so the boot fails instead.
+				winMu.Lock()
+				presentErr = err
+				winMu.Unlock()
+				app.Quit()
+			}
+		}
 		uiwindow.DeliverPageTicket(w, s.mintTicket)
 		w.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
 			s.chords.DocumentLoaded(w)
@@ -180,11 +204,23 @@ func (s webviewShell) run() error {
 	// tracker's in-memory latest (safe even though the window is now gone).
 	winMu.Lock()
 	flush := flushGeometry
+	presented := presentErr
 	winMu.Unlock()
 	if flush != nil {
 		flush()
 	}
-	return runErr
+	return errors.Join(runErr, presented)
+}
+
+// applicationOptions are the Wails application options for this shell. A
+// background shell's app is an accessory: no Dock icon, no menu bar, and
+// no activation at launch (Wails activates only a regular app).
+func (s webviewShell) applicationOptions() application.Options {
+	opts := desktopApplicationOptions(s.title)
+	if s.background {
+		opts.Mac.ActivationPolicy = application.ActivationPolicyAccessory
+	}
+	return opts
 }
 
 // windowOptions are the window's options: on the app's page, or on the
@@ -197,6 +233,9 @@ func (s webviewShell) windowOptions() (application.WebviewWindowOptions, error) 
 		MinWidth:         800,
 		MinHeight:        600,
 		BackgroundColour: bootWindowBackgroundColour(),
+		// A background window is ordered in by PresentInBackground, never
+		// by Wails' show, which would make it key.
+		Hidden: s.background,
 	}
 	if s.pages.showing() {
 		opts.URL = startuppage.FailurePath

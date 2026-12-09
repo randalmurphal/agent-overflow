@@ -859,16 +859,21 @@ harness: harness-build
 # §1): isolated data root, mock providers, no single-instance
 # registration, webview storage under the data root. Under WSLg the
 # window lands on the Windows desktop, so this is live-testable from the
-# dev environment. Both block; Ctrl-C or closing the window ends them.
+# dev environment. Both block; Ctrl-C (or closing a window on screen) ends
+# them. On macOS the window renders invisibly and never takes focus, so
+# agents can run these while the developer works; HARNESS_FOREGROUND=1
+# shows it as an ordinary focused window for a human to look at.
+HARNESS_FOREGROUND ?=
+HARNESS_WINDOW_ARGS := --window$(if $(filter 1,$(HARNESS_FOREGROUND)), --foreground)
 ifeq ($(shell uname -s),Darwin)
 harness-window: harness-build
 	go build -o bin/ao-darwin-harness ./cmd/ao-darwin-harness
-	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)" --plist "$(CURDIR)/build/darwin/Info.dev.plist" --driver "$(CURDIR)/bin/ao-harness" -- --harness --window
+	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)" --plist "$(CURDIR)/build/darwin/Info.dev.plist" --driver "$(CURDIR)/bin/ao-harness" -- --harness $(HARNESS_WINDOW_ARGS)
 else
 harness-window: harness-build
 	@set -e; \
 	trap 'bin/ao-harness down --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1 || true' EXIT INT TERM; \
-	bin/ao-harness up --window --data-dir "$(HARNESS_DATA_DIR)"; \
+	bin/ao-harness up $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)"; \
 	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1; do sleep 1; done
 endif
 
@@ -882,12 +887,12 @@ endif
 ifeq ($(shell uname -s),Darwin)
 soak-window: harness-build
 	go build -o bin/ao-darwin-harness ./cmd/ao-darwin-harness
-	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)-soak" --plist "$(CURDIR)/build/darwin/Info.plist" --driver "$(CURDIR)/bin/ao-harness" -- --soak --autopilot --window
+	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)-soak" --plist "$(CURDIR)/build/darwin/Info.plist" --driver "$(CURDIR)/bin/ao-harness" -- --soak --autopilot $(HARNESS_WINDOW_ARGS)
 else
 soak-window: harness-build
 	@set -e; \
 	trap 'bin/ao-harness down --instance "$(HARNESS_DATA_DIR)-soak" >/dev/null 2>&1 || true' EXIT INT TERM; \
-	bin/ao-harness up --soak --autopilot --window --data-dir "$(HARNESS_DATA_DIR)-soak"; \
+	bin/ao-harness up --soak --autopilot $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)-soak"; \
 	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)-soak" >/dev/null 2>&1; do sleep 1; done
 endif
 

@@ -143,12 +143,13 @@ jobs:
       # there.
       - name: Run the orphan reaper under macOS sh
         run: make go-test GO_TEST_PKGS=./internal/orphanreaper GO_TEST_FLAGS="-count=1 -run 'Sidecar|Identity|SweepReaps'"
-      # Hidden real Wails windows: New must cap each NSWindow's undo stack
-      # that WKWebView records edits on.
-      - name: Run the macOS window undo-bound tests
+      # Real Wails windows that stay hidden or transparent: New must cap each
+      # NSWindow's undo stack that WKWebView records edits on, and a
+      # background harness window must render without taking focus.
+      - name: Run the macOS native window tests
         env:
           AO_NATIVE_WINDOW_SMOKE: "1"
-        run: make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS="-count=1 -v -run TestNativeUndo"
+        run: make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS="-count=1 -v -run TestNative"
       # The vendored modernc.org/memory Darwin decommit patch and the
       # store-level physical-footprint tests (the burst decommit and
       # ReleaseIdleMemory) only compile and run on macOS.

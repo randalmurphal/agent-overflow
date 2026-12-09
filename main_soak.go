@@ -248,7 +248,7 @@ func runSoak(flags cliFlags) {
 		// Any autopilot goroutine above keeps running: --window changes
 		// only who hosts the window (this process instead of the Windows
 		// launcher), never what the instance drives.
-		if err := runWindowedShell(appService, srv, isolatedWindowTitle(mode, instance.id), nativeWindow); err != nil {
+		if err := runWindowedShell(appService, srv, isolatedWindowTitle(mode, instance.id), nativeWindow, flags.foreground); err != nil {
 			instance.remove()
 			controlServer.Shutdown()
 			forgeAPIServer.Shutdown()
