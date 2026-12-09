@@ -15,6 +15,8 @@ import { setBindingMock } from '../../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../../test/helpers/modelCatalog';
 import { ThreadMCPServer } from '../../../stores/bindings';
 import { refreshMcpServers } from '../../../stores/mcpServers.svelte';
+import { openComposerPicker } from '../../../stores/composerPickerRegistry.svelte';
+import type { PopoverFloatingEl } from '../../../utils/popoverOwnership';
 import type { Thread } from '../../../types/models';
 import type { SendButtonAction } from './sendButtonTypes';
 
@@ -204,6 +206,25 @@ describe('<ComposerToolbar>', () => {
     await fireEvent.click(getByRole('menuitem', { name: /^Effort…/ }));
     await waitFor(() => {
       expect(effortTrigger).toHaveAttribute('aria-expanded', 'true');
+    });
+  });
+
+  it('hangs a chord-opened picker from the roll-up while the rung hides its trigger', async () => {
+    restoreDimensions = installToolbarDimensions(800);
+    installAsyncAnimationFrame();
+    const pane = createThreadPane();
+    pane.replaceThread(makeFixtureThread());
+    const { getByTestId } = render(ComposerToolbar, { props: toolbarProps(pane) });
+    await waitFor(() => {
+      expect(getByTestId('composer-toolbar')).toHaveAttribute('data-density', 'minimal');
+    });
+    // happy-dom applies no CSS, so the hidden trigger is stubbed as unrendered.
+    vi.spyOn(getByTestId('composer-effort-trigger'), 'getClientRects').mockReturnValue([] as unknown as DOMRectList);
+    expect(openComposerPicker(pane.paneId, 'effort')).toBe(true);
+    const rollup = getByTestId('composer-pickers-rollup');
+    await waitFor(() => {
+      const anchors = [...document.querySelectorAll<PopoverFloatingEl>('[data-popover]')].map((el) => el.__popoverAnchor);
+      expect(anchors).toContain(rollup);
     });
   });
 

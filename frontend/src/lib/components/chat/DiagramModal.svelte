@@ -19,6 +19,7 @@
   import { focusTrap } from '../../utils/focusTrap';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
   import { PanZoom, ZOOM_STEP, type ContentSize } from '../../utils/panZoom.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     open: boolean;
@@ -118,15 +119,14 @@
 
   // Fit when the modal opens, and keep it fit while the window resizes
   // until the person zooms or pans by hand.
-  $effect(() => {
-    if (!open || !canvasEl) return;
+  function fitOnResize(canvas: HTMLDivElement): () => void {
     queueMicrotask(fit);
-    const observer = new ResizeObserver(() => {
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
       if (!view.userZoomed) fit();
-    });
-    observer.observe(canvasEl);
-    return () => observer.disconnect();
-  });
+    }), canvas);
+    return life.dispose;
+  }
 </script>
 
 {#if open}
@@ -153,6 +153,7 @@
           'flex-1 relative overflow-hidden select-none touch-none',
           view.panning ? 'cursor-grabbing' : 'cursor-grab',
         ].join(' ')}
+        {@attach fitOnResize}
         oncontextmenu={(e) => {
           // The transform host carries `pointer-events-none` so pans
           // reach the canvas, which means `e.target.closest('svg')`

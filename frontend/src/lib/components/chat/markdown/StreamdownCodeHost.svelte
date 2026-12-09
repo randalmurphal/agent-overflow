@@ -177,7 +177,6 @@
   let renderedLang = untrack(() => highlightLang);
   let sourceIdentity = createCodeSourceIdentity(initialText);
   const codeLines = new CodeDomRenderer(initialText);
-  let codeEl = $state<HTMLElement>();
   // The row this block streams in, and the line-hash chain of its text that
   // proves which pushed spans describe it.
   const liveRowRef = getLiveCodeRowContext();
@@ -478,20 +477,6 @@
     // the cover below.
     const ref = liveRowRef?.();
     const row = ref ? liveCodeRow(ref.threadId, ref.itemId) : undefined;
-    if (streamdown.diagnostics && codeRoot && !codeDiagnostics) {
-      const root = codeRoot as HTMLElement & { __aoCodeDiagnostics?: unknown };
-      codeDiagnostics = {
-        get tokenText() { return token.text; },
-        get renderedText() { return renderedText; },
-        get renderedLines() { return codeLines.texts().join('\n'); },
-        get spansFor() { return spansFor; },
-        get spansForLang() { return spansForLang; },
-      };
-      Object.defineProperty(root, '__aoCodeDiagnostics', {
-        configurable: true,
-        value: codeDiagnostics,
-      });
-    }
     untrack(() => {
       if (spansForLang === lang && spansFor === text && spans !== null) {
         // Already exact for the current token: any queued or in-flight
@@ -580,6 +565,23 @@
     staleUsable = text.startsWith(spansFor);
   }
 
+  // Re-runs when diagnostics turn on; installs once. onDestroy removes it.
+  function installCodeDiagnostics(node: HTMLElement): void {
+    if (!streamdown.diagnostics || codeDiagnostics) return;
+    const root = node as HTMLElement & { __aoCodeDiagnostics?: unknown };
+    codeDiagnostics = {
+      get tokenText() { return token.text; },
+      get renderedText() { return renderedText; },
+      get renderedLines() { return codeLines.texts().join('\n'); },
+      get spansFor() { return spansFor; },
+      get spansForLang() { return spansForLang; },
+    };
+    Object.defineProperty(root, '__aoCodeDiagnostics', {
+      configurable: true,
+      value: codeDiagnostics,
+    });
+  }
+
   onMount(() => {
     const ownerDocument = codeRoot?.ownerDocument ?? document;
     documentInteraction = acquireDocumentInteraction(ownerDocument, flushPendingAdoption);
@@ -629,9 +631,11 @@
     return spans[index] ?? null;
   }
 
-  $effect.pre(() => {
-    codeLines.mount(codeEl);
-  });
+  // The renderer attaches once the element mounts. Text and span changes
+  // patch it from the pre effects, before the DOM update.
+  function mountCodeLines(node: HTMLElement): void {
+    codeLines.mount(node);
+  }
 
   $effect.pre(() => {
     // Re-run whenever live cover, adopted spans, text, or language changes;
@@ -652,6 +656,7 @@
      descendant style invalidation across all syntax spans inside `<code>`. -->
 <div
   bind:this={codeRoot}
+  {@attach installCodeDiagnostics}
   class="streamdown-code-host relative"
   data-code-source=""
   data-code-lang={token.lang ?? ''}
@@ -671,7 +676,7 @@
       {#if token.firstLine}<span class="md-code-line-numbers" aria-hidden="true" data-find-skip
           >{codeLineNumbers(token.firstLine, token.text)}</span
         >{/if}
-      <pre class={streamdown.theme.code.pre}><code bind:this={codeEl}></code></pre>
+      <pre class={streamdown.theme.code.pre}><code {@attach mountCodeLines}></code></pre>
     </div>
   </div>
 

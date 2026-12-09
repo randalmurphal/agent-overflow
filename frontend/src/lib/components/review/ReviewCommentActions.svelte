@@ -33,6 +33,7 @@
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
+  import { createLifetime } from '../../utils/lifetime';
 
   // A comment's actions at the right end of its header. On desktop they
   // are icons revealed while the comment (header or body) is hovered, or
@@ -65,7 +66,6 @@
   let { actions, confirming, onConfirmingChange, pending = false, reveal = 'comment', popover }: Props = $props();
   const buttons = new SvelteMap<string, HTMLButtonElement>();
   const compact = $derived(isCompactLayout());
-  let root: HTMLSpanElement | undefined = $state(undefined);
   let trigger: HTMLButtonElement | undefined = $state(undefined);
   /** The compact menu is open. */
   let menuOpen = $state(false);
@@ -108,9 +108,8 @@
     return false;
   }
 
-  $effect(() => {
-    const host = root;
-    if (!compact || !host || actions.length === 0) return;
+  function longPressMenu(host: HTMLSpanElement): (() => void) | undefined {
+    if (!compact) return;
     const scope = host.closest(reveal === 'comment' ? '.group\\/comment' : '.group\\/thread');
     if (!(scope instanceof HTMLElement)) return;
     const onContextMenu = (event: MouseEvent): void => {
@@ -122,15 +121,16 @@
       event.stopPropagation();
       menuOpen = true;
     };
-    scope.addEventListener('contextmenu', onContextMenu);
-    return () => scope.removeEventListener('contextmenu', onContextMenu);
-  });
+    const life = createLifetime();
+    life.listen(scope, 'contextmenu', onContextMenu);
+    return life.dispose;
+  }
 
   const textButton = 'h-6 rounded-[var(--radius-control)] px-1.5 text-[0.6875rem] compact:h-8 compact:px-2.5 disabled:opacity-45';
 </script>
 
 {#if actions.length > 0}
-  <span bind:this={root} class="relative flex shrink-0 items-center" data-testid="review-comment-actions" data-find-skip>
+  <span {@attach longPressMenu} class="relative flex shrink-0 items-center" data-testid="review-comment-actions" data-find-skip>
     {#if compact}
       <span class="flex items-center {asking ? 'invisible' : ''}">
         <ReviewIconButton

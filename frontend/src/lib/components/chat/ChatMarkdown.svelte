@@ -476,7 +476,15 @@
   // Capture against the stable message root before Svelte replaces that
   // subtree and restore after the flush, so a reader selecting the completed
   // block does not lose the range when the next block starts.
-  let markdownRoot: HTMLElement;
+  // Not reactive: the effect below reads it at the boundary, and must not
+  // re-run because the root mounted.
+  let markdownRoot: HTMLElement | undefined;
+  function holdMarkdownRoot(node: HTMLElement): () => void {
+    markdownRoot = node;
+    return () => {
+      markdownRoot = undefined;
+    };
+  }
   let renderedPrefix = '';
   let boundarySelectionGeneration = 0;
   $effect.pre(() => {
@@ -623,7 +631,7 @@
 {/snippet}
 
 <div
-  bind:this={markdownRoot}
+  {@attach holdMarkdownRoot}
   data-computer={threadMachine(threadId, null)}
   {@attach publishFootnoteSource}
   class={['markdown-body', className]}

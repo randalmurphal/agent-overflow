@@ -54,6 +54,7 @@
     getObservedDisplayFramePeriodMs,
   } from '../../utils/scroll/cadence';
   import { slideDecision, stepSlide, type SlideObservation } from '../../utils/tailSlide';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     TAIL_CLAMP_LINES,
     TAIL_WINDOW_CAP_CHARS,
@@ -89,8 +90,20 @@
   // Keep paragraph separators in the source, but lay them out only once text follows.
   const displayText = $derived(text.trimEnd());
 
-  let el: HTMLSpanElement | undefined = $state();
-  let innerEl: HTMLSpanElement | undefined = $state();
+  // The clamp box and its inner wrapper (the box's only child). Plain, not
+  // state: `bindElements` sets them when the box mounts, the attachments after
+  // it on the box read them, and the pre-effect reads them before a DOM update.
+  let el: HTMLSpanElement | undefined;
+  let innerEl: HTMLSpanElement | undefined;
+
+  function bindElements(outer: HTMLSpanElement): () => void {
+    el = outer;
+    innerEl = outer.firstElementChild as HTMLSpanElement;
+    return () => {
+      el = undefined;
+      innerEl = undefined;
+    };
+  }
 
   /** Stream offset where the wrap-stable window starts while collapsed. */
   let cutOffset = $state(0);
@@ -260,12 +273,11 @@
 
   const isExpanded = $derived(Boolean(expanded));
 
-  $effect(() => {
+  function observeSlideGeometry(outer: HTMLSpanElement): (() => void) | undefined {
     const inner = innerEl;
-    const outer = el;
     // Expanded blocks render full height without the 3-line clamp, so there is
     // no line-slide to animate and no reason to keep a ResizeObserver mounted.
-    if (isExpanded || !inner || !outer || typeof ResizeObserver === 'undefined') {
+    if (isExpanded || !inner || typeof ResizeObserver === 'undefined') {
       slideMemory = null;
       clearSlide();
       return;
@@ -279,7 +291,12 @@
     // for numbers the observer had already measured — 68ms of gBCR at
     // this site over a 40s 3-pane storm (2026-08-26).
     const sizes = new Map<Element, { h: number; w: number }>();
-    const ro = new ResizeObserver((entries) => {
+    const life = createLifetime();
+    life.add(() => {
+      slideMemory = null;
+      clearSlide();
+    });
+    const ro = life.observe(new ResizeObserver((entries) => {
       for (const entry of entries) {
         const box = entry.borderBoxSize?.[0];
         sizes.set(
@@ -293,15 +310,10 @@
       const outerSize = sizes.get(outer);
       if (!innerSize || !outerSize) return;
       observeSlide(inner, { innerH: innerSize.h, innerW: innerSize.w, outerH: outerSize.h });
-    });
-    ro.observe(inner);
-    ro.observe(outer);
-    return () => {
-      ro.disconnect();
-      slideMemory = null;
-      clearSlide();
-    };
-  });
+    }), inner);
+    life.observe(ro, outer);
+    return life.dispose;
+  }
 
   // Seed the window before the first render: a windowing remount can
   // arrive with the full retained tail (tens of KB), and starting at
@@ -341,8 +353,10 @@
   });
 
   // Depends on `displayText`, `textStart` and `expanded`. `cutOffset` reads go
-  // through `untrack` so the effect's own cut writes can't re-trigger it.
-  $effect(() => {
+  // through `untrack` so its own cut writes can't re-trigger it. Attached to
+  // the box after `bindElements`, so its first run already measures the
+  // rendered text node.
+  function updateWindow(): void {
     const t = displayText;
     const start = textStart;
     const end = start + t.length;
@@ -405,7 +419,7 @@
       cutOffset = cut;
     }
     prevNodeStart = expanded ? start : Math.max(cut, start);
-  });
+  }
 
   // The cut write above renders on the next flush; this runs after that
   // render, before the observer's delivery and paint.
@@ -426,7 +440,6 @@
      child — with `whitespace-pre-wrap`, stray template whitespace inside
      the flex container would become a real anonymous flex item. -->
 <span
-  bind:this={el}
   {id}
   data-testid={testId}
   data-collapsed-lines={TAIL_CLAMP_LINES}
@@ -436,4 +449,7 @@
     expanded ? 'block' : 'flex flex-col justify-end max-h-[3lh] overflow-hidden',
     extraClass || null,
   ]}
-><span bind:this={innerEl} class="block">{rendered}</span></span>
+  {@attach bindElements}
+  {@attach observeSlideGeometry}
+  {@attach updateWindow}
+><span class="block">{rendered}</span></span>

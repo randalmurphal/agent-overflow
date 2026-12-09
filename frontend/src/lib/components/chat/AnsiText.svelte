@@ -27,20 +27,15 @@
 
   let { source, class: className = '' }: { source: string; class?: string } = $props();
 
-  let root: HTMLPreElement | undefined = $state();
-  let renderedRoot: HTMLPreElement | undefined;
   let renderedSource = '';
   let tailState: AnsiTailState = { openClass: '', incompleteTail: false, endsWithCR: false };
 
-  $effect(() => {
+  function renderSource(root: HTMLPreElement): void {
     const nextSource = source;
-    if (!root) return;
-    const sameRoot = root === renderedRoot;
-    if (sameRoot && nextSource === renderedSource) return;
+    if (nextSource === renderedSource) return;
 
     // Fast path 1: clean streaming append — mutates only the tail nodes in O(delta).
     if (
-      sameRoot &&
       renderedSource.length > 0 &&
       nextSource.length > renderedSource.length &&
       nextSource.startsWith(renderedSource)
@@ -59,9 +54,8 @@
 
     const { html, state } = ansiHtmlWithState(nextSource);
     // Fast path 2: initial mount into an empty <pre> needs no Idiomorph diff.
-    if (!sameRoot || root.firstChild === null) {
+    if (root.firstChild === null) {
       root.innerHTML = html;
-      renderedRoot = root;
       renderedSource = nextSource;
       tailState = state;
       return;
@@ -71,10 +65,9 @@
     const next = document.createElement('pre');
     next.innerHTML = html;
     Idiomorph.morph(root, Array.from(next.childNodes), { morphStyle: 'innerHTML' });
-    renderedRoot = root;
     renderedSource = nextSource;
     tailState = state;
-  });
+  }
 </script>
 
-<pre bind:this={root} class={['ansi-body', className]}></pre>
+<pre class={['ansi-body', className]} {@attach renderSource}></pre>

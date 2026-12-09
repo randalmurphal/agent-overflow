@@ -56,21 +56,18 @@
   let searching = $derived(query.trim().length > 0);
   let highlighted = $state(0);
   let searchEl = $state<HTMLInputElement | null>(null);
-  let tabsEl = $state<HTMLElement | null>(null);
 
   // The active page's entry is in view whenever the list shows it: a link
   // that opens Settings on a page far down the list does not leave the
-  // list at its top with nothing marked.
-  $effect(() => {
-    const list = tabsEl;
+  // list at its top with nothing marked. Re-runs on `activeSection`.
+  function revealActiveTab(list: HTMLElement): void {
     const id = activeSection;
-    if (!list) return;
     const tab = list.querySelector<HTMLElement>(`#settings-tab-${CSS.escape(id)}`);
     if (!tab) return;
     const top = tab.offsetTop;
     if (top < list.scrollTop) list.scrollTop = top - 8;
     else if (top + tab.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + tab.offsetHeight - list.clientHeight + 8;
-  });
+  }
 
   // Clamped from its own value so arrow-key state stays valid when the list
   // shrinks under it; a derived would jump back once the list grew again.
@@ -206,7 +203,7 @@
     </div>
   {:else}
     <div
-      bind:this={tabsEl}
+      {@attach revealActiveTab}
       class="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pt-1 pb-4"
       role="tablist"
       aria-label="Settings Sections"

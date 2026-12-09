@@ -11,6 +11,7 @@
   // (`aria-activedescendant`).
 
   import type { Snippet } from 'svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   let {
     items,
@@ -34,18 +35,12 @@
     key?: (item: T, index: number) => string | number;
     /** Index of an item that stays mounted outside the window. */
     keepIndex?: number;
+    /** The scroll viewport, so callers can scroll programmatically. */
     viewportRef?: HTMLDivElement | undefined;
   } = $props();
 
   let scrollTop = $state(0);
   let clientHeight = $state(0);
-  let internalRef: HTMLDivElement | undefined = $state(undefined);
-
-  // Keep the bindable viewportRef in sync with our internal one so
-  // callers can scroll programmatically.
-  $effect(() => {
-    viewportRef = internalRef;
-  });
 
   // Visible window: how many rows fit, plus overscan on each side.
   // The window never starts past the last full window: a list that
@@ -118,22 +113,22 @@
     scrollTop = target.scrollTop;
   }
 
-  $effect(() => {
-    if (!internalRef) return;
-    // Observe size changes of the viewport. ResizeObserver fires on
-    // mount too, so we don't need a manual initial measurement.
-    const observer = new ResizeObserver((entries) => {
+  // Observe size changes of the viewport. ResizeObserver fires on
+  // mount too, so we don't need a manual initial measurement.
+  function observeViewportHeight(node: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver((entries) => {
       for (const entry of entries) {
         clientHeight = entry.contentRect.height;
       }
-    });
-    observer.observe(internalRef);
-    return () => observer.disconnect();
-  });
+    }), node);
+    return life.dispose;
+  }
 </script>
 
 <div
-  bind:this={internalRef}
+  bind:this={viewportRef}
+  {@attach observeViewportHeight}
   onscroll={handleScroll}
   class={`relative overflow-y-auto ${extraClass}`}
   {role}

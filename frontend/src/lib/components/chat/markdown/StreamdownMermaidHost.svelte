@@ -107,13 +107,6 @@
   let { token, id }: { token: Tokens.Code; id: string } = $props();
   const paletteIdentity = $derived(mermaidPaletteIdentity());
 
-  // SVG-presence tracking. Mermaid renders into `<svg data-mermaid-svg>`
-  // via `svgTarget.innerHTML = svgString` — once the svg has children
-  // we know the diagram is on screen and the source fallback can drop.
-  // A diagram Mermaid rejects settles too: the renderer shows its source
-  // at that text's size (`watchIslandSettled`).
-  let wrapperEl: HTMLDivElement | undefined = $state();
-
   // Read the cached rendered height for this source. $derived so a
   // mid-stream token-text change re-evaluates; the cache is a plain
   // Map under the hood (non-reactive), so writes during this
@@ -136,8 +129,13 @@
     untrack(() => readMermaidRenderedHeight(token.text) !== undefined),
   );
 
-  $effect(() => {
-    if (!wrapperEl) return;
+  // SVG-presence tracking. Mermaid renders into `<svg data-mermaid-svg>`
+  // via `svgTarget.innerHTML = svgString`: once the svg has children
+  // we know the diagram is on screen and the source fallback can drop.
+  // A diagram Mermaid rejects settles too: the renderer shows its source
+  // at that text's size (`watchIslandSettled`). Re-runs when `token.text`
+  // changes.
+  function watchMermaidRendered(wrapper: HTMLDivElement): () => void {
     const sourceKey = token.text;
     // Measure the INNER mermaid wrapper (the one `Mermaid.svelte`
     // renders the SVG into), not the outer host. The outer host's
@@ -148,7 +146,7 @@
     // layout and leave the remount cache empty. Same regression shape
     // as bug-report-20260528T172207Z applied to mermaid.
     const heightRecorder = createRenderedHeightRecorder({
-      root: () => wrapperEl,
+      root: () => wrapper,
       innerSelector: '[data-streamdown-mermaid]',
       cacheKey: () => sourceKey,
       writeHeight: writeMermaidRenderedHeight,
@@ -159,16 +157,16 @@
     };
 
     // The diagram's SVG, or the source shown when Mermaid rejects it.
-    const stopWatching = watchIslandSettled(wrapperEl, '[data-mermaid-svg] *', markRendered);
+    const stopWatching = watchIslandSettled(wrapper, '[data-mermaid-svg] *', markRendered);
     return () => {
       stopWatching();
       heightRecorder.cancel();
     };
-  });
+  }
 </script>
 
 <div
-  bind:this={wrapperEl}
+  {@attach watchMermaidRendered}
   class={['mermaid', 'streamdown-mermaid-host', 'mermaid-host-with-fallback']}
   class:mermaid-rendered={mermaidRendered}
   data-mermaid-source={token.text}

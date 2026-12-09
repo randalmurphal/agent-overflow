@@ -37,10 +37,9 @@
   let triggerEl: HTMLButtonElement | undefined = $state(undefined);
   // A chord or slash command opens a picker with no anchor of its own;
   // while the rung hides the picker's trigger, its menu hangs from here.
-  $effect(() => {
-    if (!triggerEl) return;
-    return registerComposerPickerFallbackAnchor(pane.paneId, triggerEl);
-  });
+  function registerFallbackAnchor(node: HTMLButtonElement): () => void {
+    return registerComposerPickerFallbackAnchor(pane.paneId, node);
+  }
   let modeLabel = $derived(currentAgentMode(pane) === 'plan' ? 'Plan' : 'Build');
 
   function close(reason?: PopoverCloseReason): void {
@@ -56,6 +55,7 @@
 
 <button
   bind:this={triggerEl}
+  {@attach registerFallbackAnchor}
   type="button"
   onclick={() => (open = !open)}
   data-testid="composer-pickers-rollup"

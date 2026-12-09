@@ -91,7 +91,6 @@
   // pre-flip then dropped to KaTeX-only post-flip: that swing
   // produced a row.resize on every remount (the `text:4:0`
   // 960 → 565 cycle in the trace).
-  let wrapperEl: HTMLDivElement | undefined = $state();
   // Read the cached rendered height for this source. $derived so a
   // mid-stream token-text change re-evaluates the lookup; the cache
   // is a plain Map under the hood (non-reactive) so our own writes
@@ -106,8 +105,8 @@
     untrack(() => readMathRenderedHeight(token.text) !== undefined),
   );
 
-  $effect(() => {
-    if (!wrapperEl) return;
+  // Re-runs when `token.text` changes.
+  function watchMathRendered(wrapper: HTMLDivElement): () => void {
     const sourceKey = token.text;
     // Measure the INNER math wrapper (the one KaTeX renders into),
     // not the outer host. The outer host's offsetHeight is the
@@ -117,7 +116,7 @@
     // so a renderer mutation that beats layout cannot leave the
     // remount cache empty.
     const heightRecorder = createRenderedHeightRecorder({
-      root: () => wrapperEl,
+      root: () => wrapper,
       innerSelector: '[data-streamdown-block-math]',
       cacheKey: () => sourceKey,
       writeHeight: writeMathRenderedHeight,
@@ -128,12 +127,12 @@
     };
 
     // KaTeX's output, or the source it shows when it rejects the formula.
-    const stopWatching = watchIslandSettled(wrapperEl, '.katex', markRendered);
+    const stopWatching = watchIslandSettled(wrapper, '.katex', markRendered);
     return () => {
       stopWatching();
       heightRecorder.cancel();
     };
-  });
+  }
 </script>
 
 {#if token.isInline}
@@ -142,7 +141,7 @@
   </span>
 {:else}
   <div
-    bind:this={wrapperEl}
+    {@attach watchMathRendered}
     class={[hostClass, 'math-host-with-fallback']}
     class:math-rendered={mathRendered}
     data-math-source={token.text}

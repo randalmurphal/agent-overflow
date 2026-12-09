@@ -56,13 +56,11 @@
   });
 
   let scrollEl = $state<HTMLElement | undefined>();
-  let contentEl = $state<HTMLDivElement | undefined>();
   let fadedTop = $state(false);
 
-  $effect(() => {
-    const scroll = scrollEl;
-    const content = contentEl;
-    if (!scroll || !content) return;
+  // The scroller's only child is the content the controller observes.
+  function followTail(scroll: HTMLElement): () => void {
+    const content = scroll.firstElementChild as HTMLElement;
     untrack(() => {
       stick.attach(scroll, content);
       // A newly opened tail starts at its newest line: the content
@@ -72,7 +70,7 @@
       stick.forceStick();
     });
     return () => stick.detach();
-  });
+  }
 
   function handleScroll(): void {
     fadedTop = (scrollEl?.scrollTop ?? 0) > 1;
@@ -97,6 +95,7 @@
     bind:this={scrollEl}
     class="pane-scroll-surface max-h-[min(40vh,calc(10lh+1rem))] overflow-y-auto overflow-x-hidden [overflow-anchor:none] px-3 py-2 text-[0.6875rem] leading-relaxed"
     use:nestedScroll
+    {@attach followTail}
     onscroll={handleScroll}
     data-testid="background-task-live-tail-scroll"
     data-scroll-owner="controller"
@@ -104,7 +103,7 @@
     aria-live="off"
     aria-label="Live command output"
   >
-    <div bind:this={contentEl}>
+    <div>
       {#if error}
         <p class="text-[0.6875rem] text-error" role="alert" data-testid="background-task-live-tail-error">
           Failed to follow output: {error}

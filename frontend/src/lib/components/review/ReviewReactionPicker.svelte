@@ -28,15 +28,11 @@
 
   const open = $derived(reactions.pickerOpen(owner, thread, comment));
   const mine = $derived(new Set(reactions.reactionsOf(comment).filter((each) => each.viewerReacted).map((each) => each.name)));
-  let grid: HTMLDivElement | undefined = $state(undefined);
-
   // The popover shows once it is placed, a frame after it mounts.
-  $effect(() => {
-    const host = grid;
-    if (!host) return;
+  function focusWhenPlaced(host: HTMLDivElement): () => void {
     const frame = requestAnimationFrame(() => host.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  });
+  }
 
   function close(reason?: PopoverCloseReason): void {
     reactions.setPickerOpen(owner, thread, comment, false);
@@ -51,7 +47,7 @@
 </script>
 
 <Popover {anchor} {open} onClose={close} placement="bottom-end" role="dialog" ariaLabel="Add reaction">
-  <div bind:this={grid} class="grid grid-cols-8 gap-0.5 rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 p-1 shadow-menu" data-testid="review-reaction-picker">
+  <div {@attach focusWhenPlaced} class="grid grid-cols-8 gap-0.5 rounded-[var(--radius-control)] border border-border-subtle bg-surface-1 p-1 shadow-menu" data-testid="review-reaction-picker">
     {#each SHARED_REACTIONS as name (name)}
       <button
         type="button"

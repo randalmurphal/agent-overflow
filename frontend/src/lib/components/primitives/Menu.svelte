@@ -13,6 +13,7 @@
   // keystrokes route to vim-style nav (j/k) instead.
 
   import type { Snippet } from 'svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     ariaLabel: string;
@@ -51,14 +52,15 @@
     takeFocus = true,
   }: Props = $props();
 
-  let containerEl: HTMLDivElement | undefined = $state(undefined);
+  // Read by the keyboard handler and `focusFirst`.
+  let containerEl: HTMLDivElement | undefined;
 
   // Return only enabled menuitems. Disabled items are visible for
   // context but skipped during keyboard navigation.
-  function getItems(): HTMLElement[] {
-    if (!containerEl) return [];
+  function getItems(container: HTMLElement | undefined = containerEl): HTMLElement[] {
+    if (!container) return [];
     const all = Array.from(
-      containerEl.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]'),
+      container.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]'),
     );
     return all.filter((el) => el.getAttribute('aria-disabled') !== 'true');
   }
@@ -144,7 +146,7 @@
   //    cold-cache ProviderModelsSubmenu mounts with a loading placeholder
   //    first and swaps to the real items after a binding round-trip. A one-shot queueMicrotask
   //    would see 0 items and bail — leaving no item at tabindex=0
-  //    and breaking keyboard navigation. We watch `containerEl` with
+  //    and breaking keyboard navigation. We watch the container with
   //    a MutationObserver so the first batch of real items picks up
   //    initial focus whenever it lands.
   //
@@ -153,13 +155,10 @@
   //    render flushes through the same observer callback, so the
   //    roving 0 is re-asserted whenever items mount/change.
   let focusInitialized = false;
-  $effect(() => {
-    if (!containerEl) return;
-    const container = containerEl;
-
+  function focusFirstItem(container: HTMLDivElement): () => void {
     const tryFocus = () => {
       if (focusInitialized) return;
-      const items = getItems();
+      const items = getItems(container);
       if (items.length === 0) return;
       if (takeFocus) setFocus(0, items);
       else if (!container.contains(document.activeElement)) for (const [i, el] of items.entries()) el.tabIndex = i === 0 ? 0 : -1;
@@ -171,18 +170,18 @@
     // MutationObserver covers async-hydrated items. Once the first
     // focus lands, subsequent mutations don't re-steal focus because
     // `focusInitialized` is latched.
-    const observer = new MutationObserver(tryFocus);
-    observer.observe(container, { childList: true, subtree: true });
-
-    return () => {
-      observer.disconnect();
+    const life = createLifetime();
+    life.observe(new MutationObserver(tryFocus), container, { childList: true, subtree: true });
+    life.add(() => {
       focusInitialized = false;
-    };
-  });
+    });
+    return life.dispose;
+  }
 </script>
 
 <div
   bind:this={containerEl}
+  {@attach focusFirstItem}
   role="menu"
   tabindex={-1}
   aria-orientation="vertical"

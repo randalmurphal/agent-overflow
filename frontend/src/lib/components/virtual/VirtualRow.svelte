@@ -18,8 +18,8 @@
     /** False until the row's first ResizeObserver delivery. */
     measured: boolean;
     /** Observes the element for its lifetime; returns cleanup. MUST be a
-     * stable function reference — an inline closure would change identity
-     * every parent render and re-run the registration effect (the
+     * stable function reference: an inline closure would change identity
+     * every parent render and re-run the registration attachment (the
      * unobserve/observe churn the split below exists to avoid). */
     register: (element: HTMLElement) => () => void;
     /** Points measurement bookkeeping at the row's CURRENT index. Same
@@ -35,22 +35,19 @@
 
   let { children, item, index, offset, measured, register, setRowIndex, observe = true }: Props = $props();
 
-  let elementRef: HTMLElement | undefined = $state();
-
-  // Static-per-lifetime by contract (see Props doc) — and it MUST be read
+  // Static-per-lifetime by contract (see Props doc), and it MUST be read
   // untracked: the prop expression is `row.observe` off the parent's
-  // windowed `$derived`, so a tracked read would chain the effects below
+  // windowed `$derived`, so a tracked read would chain the attachments below
   // to every geometry update, re-running them for the whole window (the
-  // unobserve/observe churn the observe-once contract exists to prevent —
+  // unobserve/observe churn the observe-once contract exists to prevent,
   // caught by the head-splice registration browser test).
   const shouldObserve = untrack(() => observe);
 
   // Observe once per element lifetime; cleanup on unmount only.
-  $effect(() => {
-    const element = elementRef;
-    if (!element || !shouldObserve) return;
+  function registerRow(element: HTMLElement): (() => void) | undefined {
+    if (!shouldObserve) return;
     return register(element);
-  });
+  }
 
   // Head splices change a row's index without remounting it (keys are
   // item identity): update the index bookkeeping WITHOUT re-observing.
@@ -58,14 +55,14 @@
   // re-registering here would buy a spurious O(window) RO burst on every
   // load-older prepend / head-drop prune — exactly when the user is
   // paging at the window edge.
-  $effect(() => {
-    const element = elementRef;
-    if (element && shouldObserve) setRowIndex(element, index);
-  });
+  function trackRowIndex(element: HTMLElement): void {
+    if (shouldObserve) setRowIndex(element, index);
+  }
 </script>
 
 <div
-  bind:this={elementRef}
+  {@attach registerRow}
+  {@attach trackRowIndex}
   data-virtual-row
   style="contain: layout style; position: absolute; width: 100%; left: 0px;"
   style:top="{offset}px"

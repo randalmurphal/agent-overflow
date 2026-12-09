@@ -761,6 +761,21 @@ describe('TailClampedText wrap-stable window', () => {
     return para.trimEnd();
   }
 
+  it('measures a cut for a paragraph that mounts over the cap', async () => {
+    // The mount seed has no newline to cut at, so the window's first run
+    // measures the rendered text node; no later update arrives to retry.
+    const para = paragraphOver(TAIL_WINDOW_CAP_CHARS + 500);
+    const { body } = mountTail(para, 600);
+    await tick();
+    flushSync();
+    await raf();
+    const cut = appliedCut(body, para);
+    expect(cut).toBeGreaterThan(0);
+    expect(para[cut - 1]).toBe(' ');
+    const lh = parseFloat(getComputedStyle(body).lineHeight);
+    expect(contentSpanPx(body)).toBeLessThanOrEqual((TAIL_WINDOW_KEEP_LINES + 1) * lh);
+  });
+
   it('measures a cut on collapse when the source moved past the old cut to one paragraph', async () => {
     const lines = Array.from({ length: 120 }, (_, i) => `${i} ${'c'.repeat(100)}`).join('\n');
     const { body, rerender } = mountTail(lines, 600);

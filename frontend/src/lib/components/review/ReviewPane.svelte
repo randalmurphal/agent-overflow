@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { onDestroy, onMount, setContext, untrack } from 'svelte';
   import { companionForSource } from '../../stores/companionPanes.svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -239,17 +240,16 @@
   });
 
   // Escape anywhere in the pane cancels a Move waiting for its line.
-  $effect(() => {
-    const root = rootEl;
-    if (!root) return;
+  function cancelMoveOnEscape(root: HTMLElement): () => void {
     const onKeydown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented || review?.armedEditorId == null) return;
       event.preventDefault();
       review.cancelEditorMove();
     };
-    root.addEventListener('keydown', onKeydown);
-    return () => root.removeEventListener('keydown', onKeydown);
-  });
+    const life = createLifetime();
+    life.listen(root, 'keydown', onKeydown);
+    return life.dispose;
+  }
 
   function toggleTree(): void {
     treeVisible = !treeVisible;
@@ -321,7 +321,7 @@
   }
 </script>
 
-<section bind:this={rootEl} class="flex h-full min-h-0 flex-col bg-surface-1" data-testid="review-pane">
+<section bind:this={rootEl} {@attach cancelMoveOnEscape} class="flex h-full min-h-0 flex-col bg-surface-1" data-testid="review-pane">
   <ReviewToolbar
     {review}
     {workspace}

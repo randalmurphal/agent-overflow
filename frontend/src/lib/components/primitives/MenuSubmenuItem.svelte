@@ -10,6 +10,7 @@
   // the trigger and the open submenu don't flicker.
 
   import type { Snippet } from 'svelte';
+  import { createLifetime } from '../../utils/lifetime';
   import Popover from './Popover.svelte';
   import Menu from './Menu.svelte';
   import {
@@ -134,19 +135,12 @@
   // closes the submenu. The parent menu's own dismissal belongs to its
   // caller, which closes it from the item's onSelect.
   // The custom event isn't part of HTML's typed handler list, so we
-  // attach it via addEventListener once the wrapper mounts.
-  let submenuWrapperEl: HTMLDivElement | undefined = $state(undefined);
-
-  function handleInnerMenuSelect(): void {
-    closeImmediate();
+  // attach it via addEventListener on the wrapper.
+  function closeOnInnerSelect(node: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.listen(node, 'menuitem-select', () => closeImmediate());
+    return life.dispose;
   }
-
-  $effect(() => {
-    if (!submenuWrapperEl) return;
-    const listener = () => handleInnerMenuSelect();
-    submenuWrapperEl.addEventListener('menuitem-select', listener);
-    return () => submenuWrapperEl?.removeEventListener('menuitem-select', listener);
-  });
 
   // Ensure pending timers don't fire after unmount.
   $effect(() => {
@@ -196,7 +190,7 @@
 >
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    bind:this={submenuWrapperEl}
+    {@attach closeOnInnerSelect}
     onpointerenter={handleSubmenuPointerEnter}
     onpointerleave={handleSubmenuPointerLeave}
   >

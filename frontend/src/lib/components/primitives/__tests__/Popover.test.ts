@@ -14,7 +14,8 @@
 
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { createRawSnippet, tick } from 'svelte';
+import Popover from '../Popover.svelte';
 import Harness from './PopoverHarness.svelte';
 import NestedHarness from './NestedPopoverHarness.svelte';
 import { setCompactLayoutForTest } from '../../../stores/layoutMode.svelte';
@@ -535,6 +536,24 @@ describe('<Popover>', () => {
     await rerender({ open: false });
     await tick();
     expect(queryByTestId('popover-content')).toBeNull();
+  });
+
+  // A close clears the measured placement, so an open that cannot position
+  // (no anchor yet) stays hidden instead of showing where the last one was.
+  it('reopens hidden until it is positioned again', async () => {
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const children = createRawSnippet(() => ({ render: () => '<div data-testid="popover-content"></div>' }));
+    try {
+      const { getByTestId, rerender } = render(Popover, { props: { anchor, open: true, onClose: () => {}, children } });
+      await tick();
+      expect(getByTestId('popover-content').parentElement!.style.visibility).toBe('');
+      await rerender({ open: false });
+      await rerender({ anchor: undefined, open: true });
+      expect(getByTestId('popover-content').parentElement!.style.visibility).toBe('hidden');
+    } finally {
+      anchor.remove();
+    }
   });
 
   // The picker-in-dialog focus contract (constraint #2 in Popover.svelte).

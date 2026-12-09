@@ -129,7 +129,14 @@
   // section's header (the blocker answered and its row left). Only focus
   // the settle dropped is moved; a reader who went elsewhere keeps theirs.
   let headerToggle: HTMLButtonElement | undefined = $state(undefined);
-  let bypassAnchor: HTMLElement | undefined = $state(undefined);
+  // Plain: the settle reads it as of its run.
+  let bypassAnchor: HTMLElement | undefined;
+  function holdBypassAnchor(node: HTMLElement): () => void {
+    bypassAnchor = node;
+    return () => {
+      if (bypassAnchor === node) bypassAnchor = undefined;
+    };
+  }
   function focusAfterSettle(opener: HTMLElement | null | undefined): void {
     void tick().then(() => {
       const active = document.activeElement;
@@ -420,7 +427,7 @@
             <Button variant="ghost" size="xs" class={actionClass} testId={action.testid} disabled={action.merge ? busy : false} onclick={action.run}>{action.label}</Button>
           {/if}
           {#if canBypass(detail, blocker)}
-            <span bind:this={bypassAnchor} class="inline-flex shrink-0">
+            <span {@attach holdBypassAnchor} class="inline-flex shrink-0">
             <Button
               variant="ghost"
               size="xs"

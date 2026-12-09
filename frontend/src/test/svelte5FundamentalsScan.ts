@@ -59,6 +59,7 @@ const LAYOUT_READ = /^(?:offset|client|scroll)/;
 const MEASURE_READ = /^(?:offset|client|scroll|inner|outer)[A-Z]/;
 const MEASURE_CALLS = new Set(['getBoundingClientRect', 'getClientRects', 'getComputedStyle', 'matchMedia']);
 const COMPONENT_NODES = new Set(['Component', 'SvelteComponent', 'SvelteSelf']);
+const ELEMENT_NODES = new Set(['RegularElement', 'SvelteElement']);
 
 const text = (node: ts.Node): string => node.getText().replace(/\s+/g, ' ');
 const clip = (value: string, max = 48): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
@@ -91,8 +92,8 @@ function isUntrackCallback(fn: ts.Node): boolean {
 /** The effect callback `node` runs in synchronously (through `untrack` callbacks only), if any. */
 function syncEffect(node: ts.Node): ts.Node | null {
   for (let current = node.parent; current; current = current.parent) {
-    if (!isFunction(current)) continue;
-    if (effectRune(current)) return current;
+    if (!ts.isFunctionLike(current)) continue;
+    if (isFunction(current) && effectRune(current)) return current;
     if (!isUntrackCallback(current)) return null;
   }
   return null;
@@ -256,7 +257,7 @@ function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
-/** Names `bind:this={name}` binds, and the props given non-constant literals, from Svelte markup. */
+/** Names element `bind:this={name}` binds, and the props given non-constant literals, from Svelte markup. */
 function scanMarkup(source: string): { bound: Set<string>; literalProps: MarkupFound[] } {
   const ast = parse(source, { modern: true });
   const bound = new Set<string>();
@@ -277,9 +278,12 @@ function scanMarkup(source: string): { bound: Set<string>; literalProps: MarkupF
       return;
     }
     const record = node as Record<string, unknown>;
-    if (record.type === 'BindDirective' && record.name === 'this') {
-      const expression = record.expression as Record<string, unknown> | undefined;
-      if (expression?.type === 'Identifier') bound.add(expression.name as string);
+    // Elements only: `{@attach}` cannot replace a component instance binding.
+    if (ELEMENT_NODES.has(record.type as string)) {
+      for (const attribute of record.attributes as Array<Record<string, unknown>>) {
+        const expression = attribute.expression as Record<string, unknown> | undefined;
+        if (attribute.type === 'BindDirective' && attribute.name === 'this' && expression?.type === 'Identifier') bound.add(expression.name as string);
+      }
     }
     if (COMPONENT_NODES.has(record.type as string)) {
       for (const attribute of record.attributes as Array<Record<string, unknown>>) {

@@ -81,15 +81,13 @@
   // laid out, since the widgets above it take their height from it.
   // svelte-ignore state_referenced_locally
   let showWidget = source ? takeShownWidget(source.board) : '';
-  let gridEl: HTMLElement | undefined = $state();
-  $effect(() => {
+  function showOpenedWidget(grid: HTMLElement): void {
     const d = store.dashboard;
-    const grid = gridEl;
-    if (!showWidget || !d || !grid || (!store.answer && !store.error) || !d.widgets.some((w) => w.id === showWidget)) return;
+    if (!showWidget || !d || (!store.answer && !store.error) || !d.widgets.some((w) => w.id === showWidget)) return;
     const id = showWidget;
     showWidget = '';
     requestAnimationFrame(() => grid.querySelector<HTMLElement>(`[data-widget-cell="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' }));
-  });
+  }
 
   /** The screen's width that the grid lays out to. */
   let width = $state(0);
@@ -383,7 +381,7 @@
     <div class="min-h-0 flex-1 overflow-y-auto" bind:clientWidth={width}>
       <div
         class="grid grid-cols-12 gap-2 p-3"
-        bind:this={gridEl}
+        {@attach showOpenedWidget}
         aria-busy={store.counting}
         data-testid="dashboard-grid"
         data-stale={stale}

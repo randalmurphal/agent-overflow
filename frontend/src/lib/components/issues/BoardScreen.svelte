@@ -189,10 +189,9 @@
   // A filter that leaves every column in view empty brings the first
   // column with a match into view, so one match past the edge does not
   // read as none. A phone shows each column's count on its tab.
-  $effect(() => {
-    const el = columnsEl;
+  function revealFirstMatch(el: HTMLElement): void {
     const n = heads.map((h) => h.shown.counted);
-    if (!filtered || compact || !el) return;
+    if (!filtered || compact) return;
     untrack(() => {
       const cols = [...el.children] as HTMLElement[];
       const inView = (c: HTMLElement) => c.offsetLeft + c.offsetWidth > el.scrollLeft + el.offsetLeft && c.offsetLeft < el.scrollLeft + el.offsetLeft + el.clientWidth;
@@ -200,7 +199,7 @@
       const first = cols[n.findIndex((count) => count > 0)];
       if (first) el.scrollLeft = first.offsetLeft - el.offsetLeft - 12;
     });
-  });
+  }
 
   function moreOf(col: ScreenColumn): () => void {
     return () => {
@@ -519,7 +518,7 @@
     {/key}
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div bind:this={columnsEl} class="flex min-h-0 flex-1 gap-3 overflow-x-auto px-3 pt-3" data-testid="issues-columns" onpointerdown={press.down}>
+    <div bind:this={columnsEl} {@attach revealFirstMatch} class="flex min-h-0 flex-1 gap-3 overflow-x-auto px-3 pt-3" data-testid="issues-columns" onpointerdown={press.down}>
       {#each columns as col, i (i)}
         <BoardColumn
           bind:this={columnRefs[i]}

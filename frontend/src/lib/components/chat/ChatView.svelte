@@ -44,6 +44,7 @@
     snapshotChatDomForTrace,
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     pane: ThreadPane;
@@ -64,7 +65,6 @@
   });
   let chatRoot: HTMLDivElement | undefined = $state(undefined);
   let chatColumn: HTMLDivElement | undefined = $state(undefined);
-  let composerOverlay: HTMLDivElement | undefined = $state(undefined);
   // Initial value matches the typical resting composer height (textarea,
   // toolbar, ComposerWorkspaceStrip) so the first render does not place
   // the last timeline row beneath an unmeasured composer. The
@@ -135,10 +135,9 @@
   // approval panel, etc. Decoupled this way, composer growth never alters
   // the scroll surface's `clientHeight` — it only changes how much trailing
   // whitespace sits below the last message.
-  $effect(() => {
-    if (!composerOverlay) return;
-    const observed = composerOverlay;
-    const obs = new ResizeObserver((entries) => {
+  function publishComposerHeight(overlay: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       const next = Math.round(entry.contentRect.height);
@@ -184,10 +183,9 @@
         // working/todo rail height change.
         pane.scrollController?.observe('composer-geometry');
       }
-    });
-    obs.observe(observed);
-    return () => obs.disconnect();
-  });
+    }), overlay);
+    return life.dispose;
+  }
   let lastHydratedThreadId: string | null = null;
   let lastReadMarker: string | null = null;
   let lastReadPersistStartedAt = 0;
@@ -515,9 +513,9 @@
         pendingCutAfter={editResend.pendingCutAfter}
       />
       <div
-        bind:this={composerOverlay}
         class="absolute inset-x-0 bottom-0 z-20 pointer-events-none"
         data-testid="composer-overlay"
+        {@attach publishComposerHeight}
       >
         <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6">
           <SendQueuePreview {pane} />

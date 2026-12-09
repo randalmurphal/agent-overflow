@@ -33,6 +33,7 @@
   import { formatBytes } from '../../utils/formatBytes';
   import { fullSizeMaxWidth } from '../../stores/imageTiers';
   import { PanZoom, type ContentSize } from '../../utils/panZoom.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     preview: ExpandedImagePreview;
@@ -174,21 +175,20 @@
 
   // Fit the view whenever a different image, or the size of this one,
   // becomes known.
-  $effect(() => {
+  function fitToImage(): void {
     const id = image?.id;
     const size = content;
-    if (!id || !size || !canvasEl) return;
+    if (!id || !size) return;
     view.fit(size);
-  });
+  }
 
-  $effect(() => {
-    if (!canvasEl) return;
-    const observer = new ResizeObserver(() => {
+  function refitOnResize(canvas: HTMLDivElement): () => void {
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
       if (!view.userZoomed && content) view.fit(content);
-    });
-    observer.observe(canvasEl);
-    return () => observer.disconnect();
-  });
+    }), canvas);
+    return life.dispose;
+  }
 
   // Records what the painted bytes decoded to when the opener did not know
   // the original's size: the thumbnail's on open, then the original's when
@@ -283,6 +283,8 @@
     onpointercancel={(e) => view.onPointerUp(e)}
     onclick={handleClick}
     ondblclick={handleDoubleClick}
+    {@attach fitToImage}
+    {@attach refitOnResize}
   >
     {#if image && src}
       <div

@@ -59,7 +59,8 @@
   // RUN-MAP §9.9 — this frame owns the one scroller, so it says so rather than
   // leaving the run map to find it by walking the DOM. A getter, because the
   // binding lands after this runs.
-  setWorkflowsScroller(() => bodyEl);
+  const scroller = (): HTMLElement | null => bodyEl;
+  setWorkflowsScroller(scroller);
 
   // Find filters home's rows; a run detail or all-clear has no find.
   let homeListed = $derived(top.level === 'home' && (isWorkflowOverlayLoaded() || !isWorkflowLoading()) && !(getWorkflowLoadError() && !isWorkflowOverlayLoaded()));
@@ -81,12 +82,13 @@
   // A PRE effect, and only a pre effect: it runs before the new level's DOM
   // exists, so the reset is never a visible jump, and it is strictly earlier
   // than the map's mount-time placement (§9.5), which must have the last word
-  // about where a RUNNING run opens. `bodyEl` is read untracked because the
-  // reset is caused by NAVIGATION, never by the element binding.
+  // about where a RUNNING run opens. The scroller is read untracked because
+  // the reset is caused by NAVIGATION, never by the element binding.
   $effect.pre(() => {
     void levelKey;
     untrack(() => {
-      if (bodyEl !== null) bodyEl.scrollTop = 0;
+      const body = scroller();
+      if (body !== null) body.scrollTop = 0;
     });
   });
 

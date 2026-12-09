@@ -282,18 +282,19 @@
   // work): taken once the ticket is read, and the form opened when Start
   // work can run now. When it cannot, Work shows why: the run going on,
   // or the button whose title says it.
+  // Attached to Work's section, which holds both elements.
   let runBox: HTMLElement | undefined = $state();
-  $effect(() => {
+  function takeStartWorkAsk(): void {
     if (!startWorkAsked || !detail) return;
     untrack(() => {
       onStartWorkTaken();
       (run?.running ? runBox : startButton)?.scrollIntoView({ block: 'nearest' });
       if (!startBlocked) openForm(null);
     });
-  });
+  }
 </script>
 
-<section class="mt-4 flex flex-col gap-2 border-t border-border-subtle pt-3" data-testid="ticket-work">
+<section class="mt-4 flex flex-col gap-2 border-t border-border-subtle pt-3" data-testid="ticket-work" {@attach takeStartWorkAsk}>
   <div class="flex items-center gap-2">
     <span class="text-sm font-medium text-fg">Work</span>
     <span class="flex-1"></span>

@@ -163,6 +163,7 @@
   import { clipboardFiles, hasFilePayload } from '../../utils/filePayload';
   import { relativeTime } from '../../utils/format';
   import { trackerMediaReader, type TrackerAttachmentTicket } from '../../stores/trackerAttachments';
+  import { createLifetime } from '../../utils/lifetime';
 
   /** A person's own scroll or press in the content. */
   const TAKES_SCROLL = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
@@ -219,7 +220,7 @@
 
   let { attachment, seed, board, computerName, project, onProject, offline, compact, shown, trail, placement, pane, focusAsked, onFocusTaken, startWorkAsked, onStartWorkEnded, onBack, onClose, onOwnPane, onOpenIssue, onOpenPullRequest, scrollAt = 0 }: Props = $props();
 
-  let contentEl: HTMLElement | undefined = $state();
+  let contentEl: HTMLElement | undefined;
 
   /** How far the ticket's content is scrolled. */
   export function scrollPosition(): number {
@@ -230,35 +231,29 @@
   // over several frames (Markdown, images in place), so the place is
   // sought again as the content grows, until it is reached or the person
   // scrolls or presses.
-  $effect(() => {
-    const scroller = contentEl;
-    const inner = scroller?.firstElementChild;
+  function seekScrollAt(scroller: HTMLElement): (() => void) | undefined {
+    const inner = scroller.firstElementChild;
     const target = scrollAt;
-    if (!scroller || !inner || target <= 0) return;
+    if (!inner || target <= 0) return;
     const seek = (): boolean => {
       scroller.scrollTop = target;
       return scroller.scrollTop >= target - 1;
     };
     if (seek()) return;
-    const observer = new ResizeObserver(() => { if (seek()) end(); });
-    const end = (): void => {
-      observer.disconnect();
-      for (const type of TAKES_SCROLL) scroller.removeEventListener(type, end);
-    };
-    observer.observe(inner);
-    for (const type of TAKES_SCROLL) scroller.addEventListener(type, end, { passive: true });
-    return end;
-  });
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => { if (seek()) life.dispose(); }), inner);
+    for (const type of TAKES_SCROLL) life.listen(scroller, type, life.dispose, { passive: true });
+    return life.dispose;
+  }
   setTicketWriteSurface(() => shown);
 
   // The ticket a person opened takes the focus, so a key or a paste of
   // files goes to it; an open of the ticket shown asks again.
-  let root: HTMLElement | undefined = $state();
-  $effect(() => {
-    if (!root || !focusAsked) return;
+  function takeFocusWhenAsked(root: HTMLElement): void {
+    if (!focusAsked) return;
     untrack(onFocusTaken);
     root.focus({ preventScroll: true });
-  });
+  }
   const ownPaneOffered = $derived(!!onOwnPane && ticketPanesOffered());
 
   const NARROW_PX = 720;
@@ -1007,7 +1002,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="relative flex h-full min-h-0 min-w-0 flex-col bg-surface-0 focus:outline-none"
-  bind:this={root}
+  {@attach takeFocusWhenAsked}
   tabindex="-1"
   bind:clientWidth={width}
   data-testid="ticket-screen"
@@ -1186,7 +1181,7 @@
   {/if}
 
   <div class="relative flex min-h-0 flex-1">
-    <div bind:this={contentEl} class="pane-scroll-surface min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none" tabindex="-1" data-pane-scroller data-testid="ticket-content">
+    <div bind:this={contentEl} {@attach seekScrollAt} class="pane-scroll-surface min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none" tabindex="-1" data-pane-scroller data-testid="ticket-content">
       <RenderBoundary label="The ticket" testId="ticket-render-error">
         <div class="flex flex-col gap-4 px-3 py-3">
           {#if !detail && notFound}

@@ -40,3 +40,21 @@ it.each([
   // Its own rows scroll, not the page.
   expect(document.scrollingElement!.scrollTop).toBe(0);
 });
+
+// A menu that grows while open (a Show more) is clamped again at its new size.
+it('clamps the menu again when its rows grow while open', async () => {
+  await page.viewport(640, 320);
+  mounted.push(mount(Harness, { target: document.body, props: { x: 30, y: 250 } }));
+  await tick();
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const surface = document.querySelector<HTMLElement>('[data-context-menu]')!;
+  const height = window.visualViewport?.height ?? window.innerHeight;
+  const grown = document.createElement('div');
+  grown.style.height = '120px';
+  surface.querySelector('[data-menu]')!.appendChild(grown);
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const box = surface.getBoundingClientRect();
+  expect(box.height).toBeGreaterThan(120);
+  expect(box.bottom).toBeLessThanOrEqual(height);
+});

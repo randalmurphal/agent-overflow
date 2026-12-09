@@ -23,28 +23,28 @@
 
   let { message, merging, onClosed }: Props = $props();
 
-  let titleInput: HTMLInputElement | undefined = $state(undefined);
-  let root: HTMLDivElement | undefined = $state(undefined);
+  // The editor while it is mounted. Plain: the title's focus reads it as
+  // of its run.
+  let root: HTMLDivElement | undefined;
 
   // The title takes focus once it is enabled (the default has loaded),
   // unless the reader has put focus somewhere else meanwhile: it may
   // still be where the editor was opened from, or nowhere.
   const opener = document.activeElement;
-  $effect(() => {
-    const field = titleInput;
-    if (!field || message.loading) return;
+  function focusWhenEnabled(field: HTMLInputElement): void {
+    if (message.loading) return;
     const active = document.activeElement;
     if (active === null || active === document.body || active === opener || root?.contains(active)) field.focus({ preventScroll: true });
-  });
+  }
 
-  $effect(() => {
-    const host = root;
-    if (!host) return;
+  function closeWithFocus(host: HTMLDivElement): () => void {
+    root = host;
     return () => {
+      root = undefined;
       const active = document.activeElement;
       if (active === null || active === document.body || host.contains(active)) onClosed();
     };
-  });
+  }
 
   function close(): void {
     if (merging) return;
@@ -62,7 +62,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div bind:this={root} class="flex flex-col gap-1.5 border-t border-border-subtle px-3 py-2.5" data-testid="review-merge-message" onkeydown={onKeydown}>
+<div {@attach closeWithFocus} class="flex flex-col gap-1.5 border-t border-border-subtle px-3 py-2.5" data-testid="review-merge-message" onkeydown={onKeydown}>
   <div class="flex min-h-6 items-center gap-2 text-xs compact:min-h-8">
     <span class="shrink-0 font-medium text-fg">Commit message</span>
     <span class="min-w-0 flex-1 truncate text-fg-subtle">{mergeMethodLabel(message.method)}</span>
@@ -79,7 +79,7 @@
     <ReviewManageError error={message.error} testid="review-merge-message-error" />
   {/if}
   <input
-    bind:this={titleInput}
+    {@attach focusWhenEnabled}
     type="text"
     class="{fieldClass} h-7 font-medium compact:h-9"
     aria-label="Commit title"

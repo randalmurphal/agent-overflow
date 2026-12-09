@@ -26,6 +26,7 @@
   import { elementAtEdge } from '../../utils/findReadingEdge';
   import { reportReaderNavigation } from '../../utils/scroll/readerInput';
   import { focusWhenShown } from '../../utils/focusWhenShown';
+  import { createLifetime } from '../../utils/lifetime';
   import type { EditorAnchor } from '../../stores/reviewPane.svelte';
   import {
     BlockRowsCache,
@@ -217,6 +218,16 @@
 
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
+  // The scroller for the rebuild effects below, which read it as of their
+  // run and never re-run for it (`scrollEl` feeds the list its scrollRef).
+  // It is in place before the first of them runs.
+  let scroller: HTMLElement | undefined;
+  function holdScroller(node: HTMLElement): () => void {
+    scroller = node;
+    return () => {
+      scroller = undefined;
+    };
+  }
   const scroll = createReviewScrollOwner(() => scrollEl);
   const scrollHost = standaloneScrollHost(scroll.applyScrollTarget, {
     onCompensation: scroll.applyCompensation,
@@ -252,7 +263,7 @@
       // (chat's bottom-anchored mount seeding). This surface is
       // TOP-anchored, and neither a restore that lands on the current
       // scrollTop (reopen at offset 0) nor a fresh geometry key with no
-      // saved position fires a scroll event — the window would sit at the
+      // saved position fires a scroll event: the window would sit at the
       // diff's tail while the viewport shows the top (blank until the
       // user scrolls). Feed the engine its real offset explicitly.
       listRef?.revalidate();
@@ -273,18 +284,16 @@
   // synchronous layout mid-scroll.
   let scrollbarInset = $state(0);
 
-  $effect(() => {
-    const el = scrollEl;
-    if (!el) return;
+  function observeScrollbarInset(el: HTMLElement): (() => void) | undefined {
     const syncInset = (): void => {
       scrollbarInset = el.offsetWidth - el.clientWidth;
     };
     syncInset();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(syncInset);
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
+    const life = createLifetime();
+    life.observe(new ResizeObserver(syncInset), el);
+    return life.dispose;
+  }
 
   function setTopFileIndex(fileIndex: number): void {
     if (topFileIndex === fileIndex) return;
@@ -406,7 +415,7 @@
     void built;
     untrack(() => {
       focusedEditor = null;
-      const el = scrollEl;
+      const el = scroller;
       const active = typeof document === 'undefined' ? null : document.activeElement;
       const node = active instanceof Element && el?.contains(active) ? active.closest('[data-review-editor-id]') : null;
       const id = node?.getAttribute('data-review-editor-id');
@@ -459,7 +468,7 @@
       if (contentChanged && !keyChanged && keep && restoreFocusedEditor(keep)) {
         // The focused editor holds its place.
       } else if (contentChanged && !keyChanged && readingAnchor) restoreAnchor(readingAnchor);
-      const offset = scrollEl?.scrollTop ?? 0;
+      const offset = scroller?.scrollTop ?? 0;
       updateSticky(offset);
       captureAnchor(offset);
     });
@@ -627,6 +636,8 @@
   {/if}
   <div
     bind:this={scrollEl}
+    {@attach holdScroller}
+    {@attach observeScrollbarInset}
     class="h-full overflow-y-auto bg-surface-0 focus:outline-none"
     style:overflow-anchor="none"
     tabindex="0"

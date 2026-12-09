@@ -101,15 +101,16 @@
 
   // Every open asks for the input: focus it and select the query. A request
   // that predates this mount (a body remount while open) is not a new ask.
+  // Attached to the bar after `trackFocus`, so the bar reports this focus.
   let seenFocusRequest = untrack(() => getPaneFind(paneId)?.focusRequest ?? 0);
-  $effect(() => {
+  function focusInputOnRequest(): void {
     const request = find?.focusRequest ?? 0;
     const input = inputEl;
-    if (!open || !input || request === seenFocusRequest) return;
+    if (!input || request === seenFocusRequest) return;
     seenFocusRequest = request;
     input.focus({ preventScroll: true });
     input.select();
-  });
+  }
 
   // A close returns focus when it left focus nowhere (the bar's own input or
   // button was removed with it), never when the reader already moved on.
@@ -191,6 +192,7 @@
     class="flex h-8 compact:h-10 shrink-0 items-center gap-0.5 border-border-subtle bg-surface-1 pl-3 pr-1.5 {floating ? 'rounded-md border shadow-menu' : 'border-b'}"
     onkeydown={handleKeydown}
     {@attach trackFocus}
+    {@attach focusInputOnRequest}
   >
     <Icon icon={Search} size={13} class="shrink-0 text-fg-subtle" />
     <input

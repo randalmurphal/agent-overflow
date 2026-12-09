@@ -18,6 +18,7 @@
   import { onMount, type Snippet } from 'svelte';
   import Menu from './Menu.svelte';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
+  import { createLifetime } from '../../utils/lifetime';
   import { viewportSize } from '../../utils/viewportSize';
 
   interface Props {
@@ -34,12 +35,8 @@
 
   const MARGIN_PX = 4;
 
-  // Menu dimensions are only known once it is in the DOM, so the clamp runs
-  // in an effect rather than at init: effects flush after the insert and
-  // before paint, so the menu is never seen at the unclamped position — and,
-  // unlike a queued microtask, an effect cannot outlive the component and
-  // read an anchor its host has already torn down.
-  let menuEl: HTMLDivElement | undefined = $state(undefined);
+  // Read by the outside-click handler.
+  let menuEl: HTMLDivElement | undefined;
   let adjustedX = $state(0);
   let adjustedY = $state(0);
   let maxHeight = $state(viewportSize().height - 2 * MARGIN_PX);
@@ -51,37 +48,37 @@
   // painted over the part of the menu that reached it. Declared before the
   // clamp so the clamp measures the menu where it is shown. The node is
   // removed explicitly because Svelte only knows its original parent.
-  $effect(() => {
-    if (!menuEl) return;
-    const node = menuEl;
+  function portalToBody(node: HTMLDivElement): () => void {
     document.body.appendChild(node);
     return () => {
       node.remove();
     };
-  });
+  }
 
-  // A menu whose rows change while open (a Show more, a page of it) is
-  // clamped again at its new size.
-  let resized = $state(0);
-  $effect(() => {
-    if (!menuEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => { resized += 1; });
-    observer.observe(menuEl);
-    return () => observer.disconnect();
-  });
-
-  $effect(() => {
-    void resized;
-    const rect = menuEl?.getBoundingClientRect();
+  // Menu dimensions are only known once it is in the DOM, so the clamp runs
+  // in an attachment rather than at init: it runs after the insert and before
+  // paint, so the menu is never seen at the unclamped position, and it ends
+  // with the element. Re-runs when `x` or `y` change.
+  function clampToViewport(node: HTMLDivElement): void {
+    const rect = node.getBoundingClientRect();
     // The visual viewport, not the layout one: with the soft keyboard up a
     // long-press menu near the bottom would otherwise be clamped under it.
     const viewport = viewportSize();
     maxHeight = viewport.height - 2 * MARGIN_PX;
-    const maxX = viewport.width - (rect?.width ?? 0) - MARGIN_PX;
-    const maxY = viewport.height - (rect?.height ?? 0) - MARGIN_PX;
+    const maxX = viewport.width - rect.width - MARGIN_PX;
+    const maxY = viewport.height - rect.height - MARGIN_PX;
     adjustedX = Math.max(MARGIN_PX, Math.min(x, maxX));
     adjustedY = Math.max(MARGIN_PX, Math.min(y, maxY));
-  });
+  }
+
+  // A menu whose rows change while open (a Show more, a page of it) is
+  // clamped again at its new size.
+  function reclampOnResize(node: HTMLDivElement): (() => void) | undefined {
+    if (typeof ResizeObserver === 'undefined') return;
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => clampToViewport(node)), node);
+    return life.dispose;
+  }
 
   let style = $derived(`left: ${adjustedX}px; top: ${adjustedY}px;`);
 
@@ -140,6 +137,9 @@
   data-context-menu
   data-placement="point"
   use:airspaceSurface
+  {@attach portalToBody}
+  {@attach reclampOnResize}
+  {@attach clampToViewport}
 >
   <Menu {ariaLabel} onClose={onDismiss} {minWidthClass} {maxHeight}>
     {@render children()}
