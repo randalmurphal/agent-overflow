@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The snapshot is taken where the FIRST TRIAL IS SPAWNED, not where the update
@@ -168,15 +170,10 @@ func saveRecord(t *testing.T, r *rig, record *UpdateRecord) {
 // the frame, so the log alone does not say the write happened.
 func waitForReported(t *testing.T, r *rig) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 20*time.Second, "the outcome to be marked reported", func() bool {
 		state, found, err := LoadState(r.layout)
-		if err == nil && found && state.Update != nil && state.Update.Reported {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("the outcome was never marked reported")
+		return err == nil && found && state.Update != nil && state.Update.Reported
+	})
 }
 
 func logMentions(r *rig, want string) bool {

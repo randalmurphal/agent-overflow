@@ -13,6 +13,7 @@ import (
 	claudesessions "agent-overflow/internal/provider/claude/sessionimport"
 	"agent-overflow/internal/provider/codex/rollout"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 // The two providers whose on-disk sessions can be imported. `claude-tui` is
@@ -481,14 +482,12 @@ func codexSessionMetas(
 	workers := min(codexSessionMetaReaders, len(candidates))
 
 	var (
-		mu   sync.Mutex
-		wg   sync.WaitGroup
-		next atomic.Int64
+		mu      sync.Mutex
+		readers workgroup.Group
+		next    atomic.Int64
 	)
-	wg.Add(workers)
 	for range workers {
-		go func() {
-			defer wg.Done()
+		readers.Go(func() {
 			for {
 				i := int(next.Add(1)) - 1
 				if i >= len(candidates) {
@@ -509,9 +508,9 @@ func codexSessionMetas(
 				metas[session.ThreadID] = meta
 				mu.Unlock()
 			}
-		}()
+		})
 	}
-	wg.Wait()
+	readers.Wait()
 	if err := ctx.Err(); err != nil {
 		// A cancelled fan-out has incomplete origin and lineage metadata; do
 		// not publish a partially decorated scan as if it were complete.

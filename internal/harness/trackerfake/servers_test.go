@@ -20,7 +20,7 @@ func TestServersCloseWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv.Close()
-		if n := srv.live.Load(); n != 0 {
+		if n := srv.serving.Members(); n != 0 {
 			t.Fatalf("%d serve goroutines left after Close", n)
 		}
 	}
@@ -42,7 +42,7 @@ func TestServersCloseEndsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := srv.live.Load(); n != 3 {
+	if n := srv.serving.Members(); n != 3 {
 		t.Fatalf("%d serve goroutines, want 3", n)
 	}
 	if err := e.AddFault(Fault{Origin: jiraOrigin, Route: commentRoute, Kind: FaultHold}); err != nil {
@@ -58,7 +58,7 @@ func TestServersCloseEndsEverything(t *testing.T) {
 		t.Fatalf("first report %+v", r)
 	}
 	srv.Close()
-	if n := srv.live.Load(); n != 0 {
+	if n := srv.serving.Members(); n != 0 {
 		t.Fatalf("%d serve goroutines left after Close", n)
 	}
 	if err := <-answered; err == nil {

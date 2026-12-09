@@ -63,7 +63,15 @@ func TestSessionEmitsOutputAndExit(t *testing.T) {
 	}
 }
 
+// exitSignal is an exit emitter and the channel it closes once the session's
+// pump has drained the output and recorded the exit.
+func exitSignal() (exitEmitter, <-chan struct{}) {
+	exited := make(chan struct{})
+	return func(string, ExitStatus) { close(exited) }, exited
+}
+
 func TestSessionSummaryFields(t *testing.T) {
+	onExit, exited := exitSignal()
 	sess, err := newSession("t-sum", "thread-sum", SessionOptions{
 		Reaper: procutiltest.Reaper(),
 		Shell:  "/bin/sh",
@@ -71,7 +79,7 @@ func TestSessionSummaryFields(t *testing.T) {
 		Cwd:    t.TempDir(),
 		Rows:   30,
 		Cols:   100,
-	}, nil, nil)
+	}, nil, onExit)
 	if err != nil {
 		t.Fatalf("newSession: %v", err)
 	}
@@ -96,12 +104,10 @@ func TestSessionSummaryFields(t *testing.T) {
 
 	// After natural exit, Summary.Running must flip to false.
 	select {
-	case <-sess.Done():
+	case <-exited:
 	case <-time.After(2 * time.Second):
 		t.Fatal("session did not exit")
 	}
-	// Give pump goroutine a tick to update state.
-	time.Sleep(50 * time.Millisecond)
 	s2 := sess.Summary()
 	if s2.Running {
 		t.Error("expected Running false after exit")
@@ -136,24 +142,23 @@ func TestSessionResizeUpdatesSummary(t *testing.T) {
 func TestSessionReplayBounded(t *testing.T) {
 	// Produce ~512 KiB of output so we exceed maxReplayBytes (256 KiB).
 	script := fmt.Sprintf("for i in $(seq 1 %d); do printf '%%s\\n' AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; done", 8000)
+	onExit, exited := exitSignal()
 	sess, err := newSession("t-big", "thread-big", SessionOptions{
 		Reaper: procutiltest.Reaper(),
 		Shell:  "/bin/sh",
 		Args:   []string{"-c", script},
 		Cwd:    t.TempDir(),
-	}, nil, nil)
+	}, nil, onExit)
 	if err != nil {
 		t.Fatalf("newSession: %v", err)
 	}
 	t.Cleanup(func() { _ = sess.Kill() })
 
 	select {
-	case <-sess.Done():
+	case <-exited:
 	case <-time.After(5 * time.Second):
 		t.Fatal("session did not exit")
 	}
-	// Give pump goroutine a tick to drain final output.
-	time.Sleep(50 * time.Millisecond)
 
 	replay := sess.Replay()
 	if len(replay) > maxReplayBytes {

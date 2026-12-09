@@ -5,11 +5,14 @@ package procutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // startGroup starts script in a configured group and returns once no
@@ -25,20 +28,14 @@ func startGroup(t *testing.T, script string, running int) *exec.Cmd {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Wait()
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("group %d to run %d members", cmd.Process.Pid, running), func() bool {
 		members, err := RunningGroupMembers(cmd.Process.Pid)
 		if err != nil {
 			t.Fatalf("list the group: %v", err)
 		}
-		if len(members) == running && !RunningInGroup(cmd.Process.Pid, cmd.Process.Pid) {
-			return cmd
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("group %d still runs %v, want %d members", cmd.Process.Pid, members, running)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return len(members) == running && !RunningInGroup(cmd.Process.Pid, cmd.Process.Pid)
+	})
+	return cmd
 }
 
 // macOS refuses a signal to a group whose members have all exited but wait
@@ -79,11 +76,7 @@ func TestSignalGroupReachesAMemberThatOutlivedTheLeader(t *testing.T) {
 	if err := KillConfiguredGroup(cmd); err != nil {
 		t.Fatalf("KillConfiguredGroup = %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for RunningInGroup(members[0], cmd.Process.Pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("member %d outlived the group kill", members[0])
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("member %d to end on the group kill", members[0]), func() bool {
+		return !RunningInGroup(members[0], cmd.Process.Pid)
+	})
 }

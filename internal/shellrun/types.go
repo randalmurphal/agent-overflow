@@ -138,7 +138,8 @@ type Config struct {
 	// Finish receives a settled command once, off every service lock. An error
 	// settles the run as failed with that message.
 	Finish func(context.Context, Result) error
-	// Context is the host lifetime; its cancellation stops every run.
+	// Context is the host lifetime and is required; its cancellation stops
+	// every run.
 	Context func() context.Context
 	// ShutdownError is returned by Start once Stop has begun.
 	ShutdownError error

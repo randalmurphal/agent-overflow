@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/harness"
 	"agent-overflow/internal/observability/replay"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // logHarnessEvent pushes one record through the event-log manager, the
@@ -38,7 +39,7 @@ func TestHarnessRecordAndReplayBundleRoundTrip(t *testing.T) {
 	// Pre-recording noise must stay out of the bundle.
 	logHarnessEvent(t, host, base, threadID, "provider:item_event", map[string]any{"n": 0})
 
-	rec, err := h.HarnessRecordStart("flicker-repro", threadID)
+	rec, err := h.HarnessRecordStart(t.Context(), "flicker-repro", threadID)
 	if err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
@@ -47,14 +48,14 @@ func TestHarnessRecordAndReplayBundleRoundTrip(t *testing.T) {
 	}
 
 	// Concurrent second recording is refused.
-	if _, err := h.HarnessRecordStart("another", threadID); err == nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "another", threadID); err == nil {
 		t.Fatal("second HarnessRecordStart succeeded while one was active")
 	}
 
 	logHarnessEvent(t, host, base.Add(10*time.Millisecond), threadID, "provider:item_event", map[string]any{"n": 1})
 	logHarnessEvent(t, host, base.Add(20*time.Millisecond), threadID, "provider:turn_completed", map[string]any{"n": 2})
 
-	meta, err := h.HarnessRecordStop()
+	meta, err := h.HarnessRecordStop(t.Context())
 	if err != nil {
 		t.Fatalf("HarnessRecordStop: %v", err)
 	}
@@ -93,13 +94,7 @@ func TestHarnessRecordAndReplayBundleRoundTrip(t *testing.T) {
 	if host.published == nil {
 		t.Fatal("HarnessReplayBundle restored the store without publishing its new identity")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for h.HarnessReplayStatus().State != "done" {
-		if time.Now().After(deadline) {
-			t.Fatalf("replay never finished: %+v", h.HarnessReplayStatus())
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the replay to finish", func() bool { return h.HarnessReplayStatus().State == "done" })
 	mu.Lock()
 	defer mu.Unlock()
 	if len(replayed) != 2 {
@@ -115,11 +110,11 @@ func TestHarnessReplayBundlePublishesCommittedIdentityOnCleanupError(t *testing.
 	const threadID = "thread-cleanup-err"
 	base := time.Now()
 
-	if _, err := h.HarnessRecordStart("cleanup-err", threadID); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "cleanup-err", threadID); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
 	logHarnessEvent(t, host, base.Add(10*time.Millisecond), threadID, "provider:item_event", map[string]any{"n": 1})
-	if _, err := h.HarnessRecordStop(); err != nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err != nil {
 		t.Fatalf("HarnessRecordStop: %v", err)
 	}
 
@@ -148,17 +143,17 @@ func TestHarnessReplayBundlePublishesCommittedIdentityOnCleanupError(t *testing.
 
 func TestHarnessRecordStopWithoutStart(t *testing.T) {
 	h, _ := newHarnessTestHost(t)
-	if _, err := h.HarnessRecordStop(); err == nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err == nil {
 		t.Fatal("HarnessRecordStop succeeded with no active recording")
 	}
 }
 
 func TestHarnessRecordStopWithNoEvents(t *testing.T) {
 	h, _ := newHarnessTestHost(t)
-	if _, err := h.HarnessRecordStart("empty", "thread-x"); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "empty", "thread-x"); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
-	if _, err := h.HarnessRecordStop(); err == nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err == nil {
 		t.Fatal("HarnessRecordStop produced a bundle with zero events")
 	}
 	// The failed capture cleared the slot AND removed the half-built
@@ -166,7 +161,7 @@ func TestHarnessRecordStopWithNoEvents(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.config.DataDir, "bundles", "empty")); !os.IsNotExist(err) {
 		t.Fatalf("failed stop left the bundle dir behind (stat err %v)", err)
 	}
-	if _, err := h.HarnessRecordStart("empty", "thread-x"); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "empty", "thread-x"); err != nil {
 		t.Fatalf("HarnessRecordStart reusing the discarded name: %v", err)
 	}
 }
@@ -174,23 +169,23 @@ func TestHarnessRecordStopWithNoEvents(t *testing.T) {
 func TestHarnessRecordStartValidation(t *testing.T) {
 	h, host := newHarnessTestHost(t)
 	for _, name := range []string{"", "a/b", `a\b`, ".", ".."} {
-		if _, err := h.HarnessRecordStart(name, "t1"); err == nil {
+		if _, err := h.HarnessRecordStart(t.Context(), name, "t1"); err == nil {
 			t.Fatalf("HarnessRecordStart accepted bundle name %q", name)
 		}
 	}
-	if _, err := h.HarnessRecordStart("ok", ""); err == nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "ok", ""); err == nil {
 		t.Fatal("HarnessRecordStart accepted an empty threadId")
 	}
 	// Duplicate bundle names are refused (the dir already exists after
 	// a successful capture).
-	if _, err := h.HarnessRecordStart("dup", "t1"); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "dup", "t1"); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
 	logHarnessEvent(t, host, time.Now(), "t1", "provider:item_event", map[string]any{"n": 1})
-	if _, err := h.HarnessRecordStop(); err != nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err != nil {
 		t.Fatalf("HarnessRecordStop: %v", err)
 	}
-	if _, err := h.HarnessRecordStart("dup", "t1"); err == nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "dup", "t1"); err == nil {
 		t.Fatal("HarnessRecordStart reused an existing bundle name")
 	}
 }
@@ -208,14 +203,14 @@ func TestHarnessRecordStartRefusesActiveTurn(t *testing.T) {
 		t.Fatalf("InsertTurn: %v", err)
 	}
 
-	if _, err := h.HarnessRecordStart("mid-turn", "thread-live"); err == nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "mid-turn", "thread-live"); err == nil {
 		t.Fatal("HarnessRecordStart accepted a thread with a turn in flight")
 	}
 
 	if err := host.store.UpdateTurnCompleted("thread-live:1", time.Now().UnixMilli(), "end_turn", "", "", ""); err != nil {
 		t.Fatalf("UpdateTurnCompleted: %v", err)
 	}
-	if _, err := h.HarnessRecordStart("post-turn", "thread-live"); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "post-turn", "thread-live"); err != nil {
 		t.Fatalf("HarnessRecordStart on an idle thread: %v", err)
 	}
 }
@@ -227,7 +222,7 @@ func TestHarnessRecordStopDetectsRotation(t *testing.T) {
 	h, host := newHarnessTestHost(t)
 	const threadID = "thread-rotate"
 	logHarnessEvent(t, host, time.Now(), threadID, "provider:item_event", map[string]any{"n": 0})
-	if _, err := h.HarnessRecordStart("rotated", threadID); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "rotated", threadID); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
 	logHarnessEvent(t, host, time.Now(), threadID, "provider:item_event", map[string]any{"n": 1})
@@ -251,7 +246,7 @@ func TestHarnessRecordStopDetectsRotation(t *testing.T) {
 		t.Fatalf("write replacement log: %v", err)
 	}
 
-	if _, err := h.HarnessRecordStop(); err == nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err == nil {
 		t.Fatal("HarnessRecordStop sliced a rotated-and-regrown event log")
 	}
 }
@@ -265,7 +260,7 @@ func TestHarnessResetClearsHarnessState(t *testing.T) {
 	if _, err := h.HarnessSetScenario(HarnessScenarioSpec{Name: "streaming-text"}); err != nil {
 		t.Fatalf("HarnessSetScenario: %v", err)
 	}
-	if _, err := h.HarnessRecordStart("doomed", "thread-r"); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "doomed", "thread-r"); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
 	workspaces := filepath.Join(h.config.DataRoot, "workspaces", "proj")
@@ -305,7 +300,7 @@ func TestHarnessResetClearsHarnessState(t *testing.T) {
 		t.Fatalf("git fetches forgotten %d times, want once", host.gitFetchesForgotten)
 	}
 	// The aborted recording released its slot: a new one can start.
-	if _, err := h.HarnessRecordStart("fresh", "thread-r"); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "fresh", "thread-r"); err != nil {
 		t.Fatalf("HarnessRecordStart after reset: %v", err)
 	}
 }
@@ -319,11 +314,11 @@ func TestHarnessReplayBundleRefusesActiveReplay(t *testing.T) {
 	h, host := newHarnessTestHost(t)
 	const threadID = "thread-guard"
 
-	if _, err := h.HarnessRecordStart("guard", threadID); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "guard", threadID); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
 	logHarnessEvent(t, host, time.Now(), threadID, "provider:item_event", map[string]any{"n": 1})
-	if _, err := h.HarnessRecordStop(); err != nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err != nil {
 		t.Fatalf("HarnessRecordStop: %v", err)
 	}
 
@@ -352,11 +347,11 @@ func TestHarnessReplayBundleRefusesCorruptEvents(t *testing.T) {
 	h, host := newHarnessTestHost(t)
 	const threadID = "thread-corrupt"
 
-	if _, err := h.HarnessRecordStart("corrupt", threadID); err != nil {
+	if _, err := h.HarnessRecordStart(t.Context(), "corrupt", threadID); err != nil {
 		t.Fatalf("HarnessRecordStart: %v", err)
 	}
 	logHarnessEvent(t, host, time.Now(), threadID, "provider:item_event", map[string]any{"n": 1})
-	if _, err := h.HarnessRecordStop(); err != nil {
+	if _, err := h.HarnessRecordStop(t.Context()); err != nil {
 		t.Fatalf("HarnessRecordStop: %v", err)
 	}
 	events := filepath.Join(h.config.DataDir, "bundles", "corrupt", "events.jsonl")

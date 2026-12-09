@@ -1,7 +1,6 @@
 package supervise
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -96,14 +95,11 @@ func startChild(spec childSpec) (*child, error) {
 		return nil, fmt.Errorf("supervise: create backend->supervisor pipe: %w", err)
 	}
 
-	// CommandContext with a context that never cancels, deliberately. The
-	// supervisor's own ctx must NOT be the one here: exec would SIGKILL the
-	// group the instant it cancelled, and shutdown is precisely when the
-	// backend has to be allowed to close provider sessions and flush SQLite.
-	// A context is still required, because procutil.ConfigureGroup installs a
-	// Cancel func and exec refuses one on a command built without a context.
-	// WHEN the group dies stays stopChild's decision alone.
-	command := exec.CommandContext(context.Background(), spec.binary, spec.args...)
+	// No context, deliberately. The supervisor's own ctx must NOT reach exec:
+	// exec would SIGKILL the group the instant it cancelled, and shutdown is
+	// precisely when the backend has to be allowed to close provider sessions
+	// and flush SQLite. WHEN the group dies stays stopChild's decision alone.
+	command := exec.Command(spec.binary, spec.args...)
 	command.Env = append(append([]string(nil), spec.env...), EnvChannel+"="+ChannelEnvValue())
 	command.Stdin = nil
 	command.Stdout = spec.stdout
@@ -120,6 +116,9 @@ func startChild(spec childSpec) (*child, error) {
 	// The backend's own children (provider CLIs, terminals) belong to its
 	// group, and a stop that has to become a kill must take the whole tree.
 	procutil.ConfigureGroup(command)
+	// exec refuses a Cancel hook on a command built without a context, and
+	// nothing here cancels; stopChildProcess kills the group itself.
+	command.Cancel = nil
 
 	conn := NewConn(parentReads, parentWrites, parentReads)
 	if err := conn.Send(spec.activate); err != nil {
@@ -147,6 +146,10 @@ func startChild(spec childSpec) (*child, error) {
 		toChild:   parentWrites,
 		fromChild: parentReads,
 	}
+	// The reaper and the frame reader are the child's own: exited and the
+	// close of messages are their ends, which the loop and stopChildProcess
+	// wait on. The reader is not joined at the stop: it may sit on a full
+	// messages buffer nobody reads once the loop has moved on.
 	go func() {
 		// Written before the close and read only after a receive on it, which
 		// is the happens-before edge that makes exitErr safe without a lock.

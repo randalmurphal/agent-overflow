@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -85,44 +86,58 @@ func TestReplayerPlaysInOrderWithTiming(t *testing.T) {
 	}
 }
 
+// Runs in a bubble: synctest.Wait returns once the run goroutine blocks,
+// so a paused replay is shown to emit nothing without waiting out a window.
 func TestReplayerPauseResumeStep(t *testing.T) {
-	sink := &replaySink{}
-	r := NewReplayer(sink.emit, sink.progress)
-	var lines []string
-	for i := 1; i <= 5; i++ {
-		lines = append(lines, fmt.Sprintf(`{"ts":%d,"threadId":"t1","kind":"e","data":{"n":%d}}`, 1000+i, i))
-	}
-	path := writeRecording(t, lines)
+	synctest.Test(t, func(t *testing.T) {
+		sink := &replaySink{}
+		r := NewReplayer(sink.emit, sink.progress)
+		var lines []string
+		// One timestamp: no gap delays an emission, so an event a pause
+		// failed to hold would be emitted before synctest.Wait returns.
+		for i := 1; i <= 5; i++ {
+			lines = append(lines, fmt.Sprintf(`{"ts":1000,"threadId":"t1","kind":"e","data":{"n":%d}}`, i))
+		}
+		path := writeRecording(t, lines)
 
-	if _, err := r.Start(path, ReplayOptions{StartPaused: true}); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	// Paused start: nothing emits.
-	time.Sleep(50 * time.Millisecond)
-	if n := sink.eventCount(); n != 0 {
-		t.Fatalf("paused replay emitted %d events", n)
-	}
+		if _, err := r.Start(path, ReplayOptions{StartPaused: true}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		// Paused start: the run goroutine blocks on the pause, having
+		// emitted nothing.
+		synctest.Wait()
+		if n := sink.eventCount(); n != 0 {
+			t.Fatalf("paused replay emitted %d events", n)
+		}
 
-	// Two steps → exactly two events.
-	if _, err := r.Step(); err != nil {
-		t.Fatalf("Step: %v", err)
-	}
-	waitfor.Until(t, "first stepped event", func() bool { return sink.eventCount() == 1 })
-	if _, err := r.Step(); err != nil {
-		t.Fatalf("Step 2: %v", err)
-	}
-	waitfor.Until(t, "second stepped event", func() bool { return sink.eventCount() == 2 })
-	time.Sleep(50 * time.Millisecond)
-	if n := sink.eventCount(); n != 2 {
-		t.Fatalf("steps leaked: %d events after 2 steps", n)
-	}
+		// Two steps → exactly two events.
+		if _, err := r.Step(); err != nil {
+			t.Fatalf("Step: %v", err)
+		}
+		synctest.Wait()
+		if n := sink.eventCount(); n != 1 {
+			t.Fatalf("first step emitted %d events, want 1", n)
+		}
+		if _, err := r.Step(); err != nil {
+			t.Fatalf("Step 2: %v", err)
+		}
+		// The run goroutine blocks on the pause again, having emitted only
+		// the two stepped events.
+		synctest.Wait()
+		if n := sink.eventCount(); n != 2 {
+			t.Fatalf("steps leaked: %d events after 2 steps", n)
+		}
 
-	// Resume plays out the rest.
-	r.Resume()
-	waitfor.Until(t, "replay done", func() bool { return r.Status().State == "done" })
-	if n := sink.eventCount(); n != 5 {
-		t.Fatalf("events after resume = %d, want 5", n)
-	}
+		// Resume plays out the rest.
+		r.Resume()
+		r.worker.Wait()
+		if st := r.Status().State; st != "done" {
+			t.Fatalf("state after resume = %q, want done", st)
+		}
+		if n := sink.eventCount(); n != 5 {
+			t.Fatalf("events after resume = %d, want 5", n)
+		}
+	})
 }
 
 func TestReplayerStop(t *testing.T) {
@@ -173,6 +188,104 @@ func TestReplayerStopIsSynchronous(t *testing.T) {
 		t.Fatalf("restart immediately after Stop: %v", err)
 	}
 	r.Stop()
+}
+
+// TestReplayerStopDuringStartWaitsForTheRun: a Stop that lands after
+// Start published the run but before its goroutine started still waits
+// for that run and returns its terminal status.
+func TestReplayerStopDuringStartWaitsForTheRun(t *testing.T) {
+	sink := &replaySink{}
+	path := writeRecording(t, []string{
+		`{"ts":0,"threadId":"t1","kind":"e","data":{"n":1}}`,
+		`{"ts":60000,"threadId":"t1","kind":"e","data":{"n":2}}`,
+	})
+	stopped := make(chan ReplayStatus, 1)
+	var r *Replayer
+	var once sync.Once
+	r = NewReplayer(sink.emit, func(st ReplayStatus) {
+		sink.progress(st)
+		if st.State != "running" {
+			return
+		}
+		// Start reports the run between publishing it and starting it.
+		once.Do(func() {
+			r.mu.Lock()
+			worker := r.worker
+			r.mu.Unlock()
+			go func() { stopped <- r.Stop() }()
+			waitfor.Until(t, "Stop to wait for the run or return", func() bool {
+				return len(stopped) > 0 || worker.Waiting()
+			})
+		})
+	})
+	if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	var st ReplayStatus
+	waitfor.Until(t, "Stop to return", func() bool {
+		select {
+		case st = <-stopped:
+			return true
+		default:
+			return false
+		}
+	})
+	if st.State != "stopped" {
+		t.Fatalf("Stop returned state %q, want the terminal \"stopped\"", st.State)
+	}
+	if n := r.worker.Members(); n != 0 {
+		t.Fatalf("the run still runs after Stop returned (%d members)", n)
+	}
+}
+
+// TestReplayerStopDoesNotWaitOnALaterRun: a Stop issued while a run
+// reports its end waits for that run only, not for a paused run started
+// after it.
+func TestReplayerStopDoesNotWaitOnALaterRun(t *testing.T) {
+	sink := &replaySink{}
+	path := writeRecording(t, []string{`{"ts":0,"threadId":"t1","kind":"e","data":{"n":1}}`})
+	finishing, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r := NewReplayer(sink.emit, func(st ReplayStatus) {
+		sink.progress(st)
+		if st.State == "done" {
+			// The first run has published its end; its goroutine is
+			// still a member until this report returns.
+			once.Do(func() {
+				close(finishing)
+				<-proceed
+			})
+		}
+	})
+	t.Cleanup(func() { r.Stop() })
+	if _, err := r.Start(path, ReplayOptions{}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	<-finishing
+	r.mu.Lock()
+	first := r.worker
+	r.mu.Unlock()
+	stopped := make(chan struct{})
+	go func() {
+		r.Stop()
+		close(stopped)
+	}()
+	waitfor.Until(t, "Stop to wait for the first run", first.Waiting)
+	if _, err := r.Start(path, ReplayOptions{StartPaused: true}); err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	close(proceed)
+	waitfor.Until(t, "Stop to return once the first run ended", func() bool {
+		select {
+		case <-stopped:
+			return true
+		default:
+			return false
+		}
+	})
+	if st := r.Status(); st.State != "paused" {
+		t.Fatalf("second run state = %q, want it left paused", st.State)
+	}
 }
 
 func TestReplayerRefusesConcurrentRuns(t *testing.T) {
@@ -246,28 +359,40 @@ func TestReplayerThreadFilterAndBadInput(t *testing.T) {
 // resume/step, even when the pause lands inside a recorded inter-event
 // gap whose timer is already running.
 func TestReplayerPauseDuringGapHoldsEmission(t *testing.T) {
-	sink := &replaySink{}
-	r := NewReplayer(sink.emit, sink.progress)
-	path := writeRecording(t, []string{
-		`{"ts":0,"threadId":"t1","kind":"e","data":{"n":1}}`,
-		`{"ts":600,"threadId":"t1","kind":"e","data":{"n":2}}`,
+	synctest.Test(t, func(t *testing.T) {
+		sink := &replaySink{}
+		r := NewReplayer(sink.emit, sink.progress)
+		path := writeRecording(t, []string{
+			`{"ts":0,"threadId":"t1","kind":"e","data":{"n":1}}`,
+			`{"ts":600,"threadId":"t1","kind":"e","data":{"n":2}}`,
+		})
+		if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		// The run goroutine blocks in the 600ms gap before event 2.
+		synctest.Wait()
+		if n := sink.eventCount(); n != 1 {
+			t.Fatalf("events before the gap = %d, want 1", n)
+		}
+		r.Pause()
+
+		// Fake time in the bubble: the sleep returns at once with the gap
+		// timer due, so a timer that still emitted would have by now.
+		time.Sleep(800 * time.Millisecond)
+		synctest.Wait()
+		if n := sink.eventCount(); n != 1 {
+			t.Fatalf("paused replay emitted event 2 out of the gap timer (%d events)", n)
+		}
+
+		r.Resume()
+		r.worker.Wait()
+		if st := r.Status().State; st != "done" {
+			t.Fatalf("state after resume = %q, want done", st)
+		}
+		if n := sink.eventCount(); n != 2 {
+			t.Fatalf("events after resume = %d, want 2", n)
+		}
 	})
-	if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	waitfor.Until(t, "first event", func() bool { return sink.eventCount() == 1 })
-	r.Pause() // lands inside the 600ms gap before event 2
-
-	time.Sleep(800 * time.Millisecond) // well past the recorded gap
-	if n := sink.eventCount(); n != 1 {
-		t.Fatalf("paused replay emitted event 2 out of the gap timer (%d events)", n)
-	}
-
-	r.Resume()
-	waitfor.Until(t, "done after resume", func() bool { return r.Status().State == "done" })
-	if n := sink.eventCount(); n != 2 {
-		t.Fatalf("events after resume = %d, want 2", n)
-	}
 }
 
 // TestReplayerStepSkipsGapWhilePaused: a step during a mid-gap pause

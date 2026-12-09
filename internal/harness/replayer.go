@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/observability/replay"
+	"agent-overflow/internal/workgroup"
 )
 
 // Replayer re-emits a recorded event stream (the NDJSON files
@@ -43,11 +44,12 @@ type Replayer struct {
 	// signal (pause + resume before the gap wait sees it) is harmless —
 	// awaitRunnable just returns immediately.
 	pausing chan struct{}
-	// done is closed when the run goroutine exits; Stop waits on it so
-	// callers get a hard no-emissions-after-return guarantee (a reset
-	// that starts deleting state while a stale run emits one last event
-	// is exactly the bug this prevents).
-	done chan struct{}
+	// worker joins the current run's goroutine. Stop waits for the run
+	// it stopped so callers get a hard no-emissions-after-return
+	// guarantee (a reset that starts deleting state while a stale run
+	// emits one last event is exactly the bug this prevents). Each Start
+	// makes a new one, so a Stop never waits on a later run.
+	worker *workgroup.Group
 }
 
 // ReplayOptions tunes one replay run.
@@ -190,9 +192,12 @@ func (r *Replayer) Start(path string, opts ReplayOptions) (ReplayStatus, error) 
 		return st, fmt.Errorf("harness: replay already active (%s at %d/%d); stop it first", st.State, st.Position, st.Total)
 	}
 	stop := make(chan struct{})
-	done := make(chan struct{})
 	r.stop = stop
-	r.done = done
+	// The run is a member before it is published, so a Stop that sees
+	// it waits for it. A new Group always admits.
+	worker := new(workgroup.Group)
+	leave, _ := worker.Enter()
+	r.worker = worker
 	r.stepped = make(chan struct{}, 1)
 	r.pausing = make(chan struct{}, 1)
 	r.pause = nil
@@ -203,12 +208,9 @@ func (r *Replayer) Start(path string, opts ReplayOptions) (ReplayStatus, error) 
 	}
 	st := r.status
 	r.mu.Unlock()
+	// Reported before the run starts, so its own reports come after.
 	r.progress(st)
-
-	go func() {
-		defer close(done)
-		r.run(records, opts, stop)
-	}()
+	worker.GoEntered(leave, func() { r.run(records, opts, stop) })
 	return st, nil
 }
 
@@ -360,18 +362,18 @@ func (r *Replayer) Step() (ReplayStatus, error) {
 // Stop aborts the active replay and waits for the run goroutine to
 // exit — when Stop returns, no further event will be emitted and the
 // status is terminal. Idempotent: a Stop racing another Stop (or a
-// natural finish) waits on the same done channel and returns the same
-// terminal status.
+// natural finish) waits for the same run and returns the same terminal
+// status.
 func (r *Replayer) Stop() ReplayStatus {
 	r.mu.Lock()
 	if r.stop != nil && (r.status.State == "running" || r.status.State == "paused") {
 		close(r.stop)
 		r.stop = nil
 	}
-	done := r.done
+	worker := r.worker
 	r.mu.Unlock()
-	if done != nil {
-		<-done
+	if worker != nil {
+		worker.Wait()
 	}
 	return r.Status()
 }

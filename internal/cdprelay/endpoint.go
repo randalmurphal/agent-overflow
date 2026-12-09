@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/loopback"
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/coder/websocket"
 )
@@ -54,7 +55,10 @@ type Endpoint struct {
 	ready  chan struct{}
 	closed bool
 
-	wg sync.WaitGroup
+	// members joins the accept loop, each local connection's pump and each
+	// stream's writer. Close joins it after it closed the listener and the
+	// live session, which end every member.
+	members workgroup.Group
 }
 
 // Config configures an Endpoint. Every field is optional.
@@ -108,8 +112,7 @@ func New(config Config) (*Endpoint, error) {
 		streamBounds: webview2host.DefaultTunnelStreamBounds,
 		ready:        make(chan struct{}),
 	}
-	e.wg.Add(1)
-	go e.accept()
+	e.members.Go(e.accept)
 	return e, nil
 }
 
@@ -139,12 +142,11 @@ func (e *Endpoint) Close() error {
 	if live != nil {
 		live.shutdown()
 	}
-	e.wg.Wait()
+	e.members.Close()
 	return err
 }
 
 func (e *Endpoint) accept() {
-	defer e.wg.Done()
 	for {
 		local, err := e.listener.Accept()
 		if err != nil {
@@ -156,11 +158,11 @@ func (e *Endpoint) accept() {
 			}
 			return
 		}
-		e.wg.Add(1)
-		go func() {
-			defer e.wg.Done()
-			e.serveLocal(local)
-		}()
+		if !e.members.Go(func() { e.serveLocal(local) }) {
+			// Close has begun: the listener is closed and the next Accept
+			// fails.
+			_ = local.Close()
+		}
 	}
 }
 

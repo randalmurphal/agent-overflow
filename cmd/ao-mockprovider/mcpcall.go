@@ -129,7 +129,7 @@ func (e *engine) runMcpCall(vars scenario.Vars, turn int, step *scenario.McpCall
 	if step.TimeoutMs <= 0 {
 		timeout = time.Duration(scenario.DefaultMcpCallTimeoutMs) * time.Millisecond
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(e.ctx, timeout)
 	defer cancel()
 	// An interrupt aborts the in-flight HTTP call: a parked tool call
 	// must not outlive the turn that made it.
@@ -220,7 +220,7 @@ func (e *engine) runMcpList(vars scenario.Vars, turn int, step *scenario.McpList
 	if step.TimeoutMs <= 0 {
 		timeout = time.Duration(scenario.DefaultMcpCallTimeoutMs) * time.Millisecond
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(e.ctx, timeout)
 	defer cancel()
 	abort := e.turnAbortSignal(turn)
 	done := make(chan struct{})

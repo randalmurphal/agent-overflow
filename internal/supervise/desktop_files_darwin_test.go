@@ -29,7 +29,7 @@ func TestLsofInUseJudgesBundlesAndExecutables(t *testing.T) {
 		{"bundle", bundle, inBundle},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if inUse, err := lsofInUse(tc.path); err != nil || inUse {
+			if inUse, err := lsofInUse(t.Context(), tc.path); err != nil || inUse {
 				t.Fatalf("an unused %s: lsofInUse = %v, %v; want false", tc.name, inUse, err)
 			}
 			file, err := os.Open(tc.open)
@@ -37,13 +37,13 @@ func TestLsofInUseJudgesBundlesAndExecutables(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer file.Close()
-			if inUse, err := lsofInUse(tc.path); err != nil || !inUse {
+			if inUse, err := lsofInUse(t.Context(), tc.path); err != nil || !inUse {
 				t.Fatalf("an open %s: lsofInUse = %v, %v; want true", tc.name, inUse, err)
 			}
 		})
 	}
 
-	if _, err := lsofInUse(filepath.Join(dir, "missing")); err == nil {
+	if _, err := lsofInUse(t.Context(), filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("a missing path was judged without an error")
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"strconv"
@@ -86,6 +87,8 @@ type scenarioTurn struct {
 // execution; protocol adapters feed it turn triggers and the control
 // poller feeds it live commands.
 type engine struct {
+	// ctx is the process lifetime: MCP calls and hook runs derive from it.
+	ctx         context.Context
 	sc          *scenario.Scenario
 	fixtureRoot string
 	cwd         string
@@ -95,7 +98,7 @@ type engine struct {
 	// exitFn is os.Exit in production; tests substitute a recorder.
 	exitFn func(code int)
 	// hooks is the hook commands in flight, stopped before an exit.
-	hooks hookRuns
+	hooks *hookRuns
 
 	mu   sync.Mutex
 	base scenario.Vars // SESSION_ID / THREAD_ID / CWD
@@ -205,8 +208,10 @@ func (e *engine) providerVersion() string {
 	return mockVersionNumber
 }
 
-func newEngine(sc *scenario.Scenario, fixtureRoot, cwd string, w *lineWriter, rep *reporter, base scenario.Vars) *engine {
+func newEngine(ctx context.Context, sc *scenario.Scenario, fixtureRoot, cwd string, w *lineWriter, rep *reporter, base scenario.Vars) *engine {
 	return &engine{
+		ctx:         ctx,
+		hooks:       newHookRuns(ctx),
 		sc:          sc,
 		fixtureRoot: fixtureRoot,
 		cwd:         cwd,

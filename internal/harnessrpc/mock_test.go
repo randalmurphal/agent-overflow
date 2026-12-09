@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestHarnessScenarioRulesResolveAndFallBack(t *testing.T) {
@@ -409,13 +410,7 @@ func TestHarnessClearThreadProviderCursorRequiresAnIdleResumableThread(t *testin
 
 func waitForCond(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timeout waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, what, cond)
 }
 
 // TestStartControlAlwaysPinsTheMockTranscriptHome covers the keep-home half

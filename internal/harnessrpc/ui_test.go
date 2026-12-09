@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -369,7 +370,12 @@ func TestHarnessUIQueryNamingALoadingPageWaitsForItsRegistration(t *testing.T) {
 		_, err := h.HarnessUIQuery(json.RawMessage(`{"v":1,"kind":"viewport","pageId":"page-1"}`))
 		done <- err
 	}()
-	time.Sleep(harnessUIQueryNoClientGrace / 5)
+	// The query waits on pageChanged, which no page has made yet.
+	waitfor.Until(t, "the query to wait for its page", func() bool {
+		h.ui.mu.Lock()
+		defer h.ui.mu.Unlock()
+		return h.ui.pageChanged != nil
+	})
 	if _, err := h.HarnessRegisterPage(pageConnection(t), "page-1", h.pageMarker, "http://127.0.0.1:4321"); err != nil {
 		t.Fatalf("register page-1: %v", err)
 	}

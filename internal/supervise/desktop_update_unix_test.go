@@ -80,7 +80,7 @@ func (r *desktopRig) files() DesktopFiles {
 			}
 			return os.Rename(staged, install)
 		},
-		InUse: func(path string) (bool, error) {
+		InUse: func(_ context.Context, path string) (bool, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			return r.inUse[path], nil

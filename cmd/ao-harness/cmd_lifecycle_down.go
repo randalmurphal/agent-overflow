@@ -109,7 +109,7 @@ func runDown(e *env, args []string) error {
 			failures = append(failures, fmt.Errorf("instance %s (pid %d): %w", v.id, v.pid, err))
 		}
 		if v.launcher.valid() {
-			killed, note := stopLauncherWindowVerified(v.launcher)
+			killed, note := stopLauncherWindowVerified(context.Background(), v.launcher)
 			entry["launcherPid"] = v.launcher.PID
 			entry["launcherStopped"] = killed
 			if note != "" {

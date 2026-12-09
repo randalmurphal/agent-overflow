@@ -185,7 +185,7 @@ func executeBench(
 			if validityErr := finalizeBenchValidity(run); validityErr != nil {
 				err = errors.Join(err, validityErr)
 			}
-			if cleanupErr := cleanupBenchTurns(run); cleanupErr != nil {
+			if cleanupErr := cleanupBenchTurns(ctx, run); cleanupErr != nil {
 				err = errors.Join(err, cleanupErr)
 			}
 			// Keep the attempted repeat and its validity evidence in the
@@ -272,7 +272,7 @@ func classifyBenchFailure(err error) string {
 	return "action"
 }
 
-func cleanupBenchTurns(run *benchRun) error {
+func cleanupBenchTurns(ctx context.Context, run *benchRun) error {
 	if run == nil {
 		return nil
 	}
@@ -285,7 +285,7 @@ func cleanupBenchTurns(run *benchRun) error {
 	}
 	// Cleanup must outlive a cancelled action context. It still has a hard
 	// bound so a wedged provider cannot hold the CLI forever.
-	ctx, cancel := context.WithTimeout(context.Background(), benchInterruptTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), benchInterruptTimeout)
 	defer cancel()
 	if err := interruptBenchTurns(ctx, run.client, run.startedThreadIDs); err != nil {
 		return fmt.Errorf("clean up bench turns: %w", err)

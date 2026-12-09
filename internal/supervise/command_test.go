@@ -3,12 +3,14 @@ package supervise
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestUpdateEventsRoundTripAndOtherLinesAreIgnored(t *testing.T) {
@@ -212,5 +214,37 @@ func TestCommandRelayStampsOneClock(t *testing.T) {
 	defer mu.Unlock()
 	if last, _ := current(); len(delivered) == 0 || delivered[len(delivered)-1] != last {
 		t.Fatalf("close did not deliver the last report: %+v", delivered)
+	}
+}
+
+type refusingWriter struct{}
+
+var errOutputClosed = errors.New("output closed")
+
+func (refusingWriter) Write([]byte) (int, error) { return 0, errOutputClosed }
+
+// TestStartRelayCancelsTheCommandWhenItsOutputFails: an update command whose
+// report line cannot be written has lost its launcher, so the relay's
+// failed write cancels the command's context, and Close reports the write.
+func TestStartRelayCancelsTheCommandWhenItsOutputFails(t *testing.T) {
+	var logged sync.Mutex
+	var lines []string
+	c := UpdateCommand{Out: refusingWriter{}, Log: func(format string, args ...any) {
+		logged.Lock()
+		defer logged.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}}
+	relay, ctx, cancel := c.startRelay(t.Context())
+	defer cancel()
+	relay.step("snapshot", "copying")
+	waitfor.Within(t, 5*time.Second, "the failed report write to cancel the command", func() bool { return ctx.Err() != nil })
+	relay.close()
+	if err := relay.Close(); !errors.Is(err, errOutputClosed) {
+		t.Fatalf("Close = %v, want the write error", err)
+	}
+	logged.Lock()
+	defer logged.Unlock()
+	if len(lines) != 1 || !strings.Contains(lines[0], "output closed; stopping") {
+		t.Fatalf("log = %q, want one line naming the closed output", lines)
 	}
 }

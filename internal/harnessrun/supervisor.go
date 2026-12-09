@@ -273,9 +273,6 @@ func failureClassForPhase(phase Phase) FailureClass {
 // cleanup errors, and applies the ownership disposition. The callback must
 // stop children and close pages. It is run before a fresh root can be deleted.
 func (s *Supervisor) Finish(parent context.Context, primary error, class FailureClass, cleanup func(context.Context) error) error {
-	if parent == nil {
-		parent = context.Background()
-	}
 	if err := s.transitionToStopping(); err != nil && primary == nil {
 		primary = err
 	}

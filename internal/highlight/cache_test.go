@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -86,45 +87,43 @@ func TestCacheSkipsIncompleteResults(t *testing.T) {
 }
 
 // A memoizing caller that joins a transient-led flight must still warm
-// the cache — insertion is per caller, not the flight leader's choice.
-// (The old closure-owned insert keyed memoization to whoever LED the
-// flight; a Code call joining a CodeTransient flight returned without
-// warming, so a later RPC reparsed.)
+// the cache: insertion is per caller, not the flight leader's choice.
 func TestCacheMemoizingJoinerWarmsTransientFlight(t *testing.T) {
-	c := NewCache()
-	key := cacheKey("code", LangPython, "shared")
+	synctest.Test(t, func(t *testing.T) {
+		c := NewCache()
+		key := cacheKey("code", LangPython, "shared")
 
-	computeEntered := make(chan struct{})
-	releaseCompute := make(chan struct{})
-	transientDone := make(chan struct{})
-	go func() {
-		defer close(transientDone)
-		c.getWith(key, func() Result {
-			close(computeEntered)
-			<-releaseCompute
-			return Result{}
-		}, false)
-	}()
-	<-computeEntered
+		computeEntered := make(chan struct{})
+		releaseCompute := make(chan struct{})
+		transientDone := make(chan struct{})
+		go func() {
+			defer close(transientDone)
+			c.getWith(key, func() Result {
+				close(computeEntered)
+				<-releaseCompute
+				return Result{}
+			}, false)
+		}()
+		<-computeEntered
 
-	// The memoizing caller attaches to the in-flight computation.
-	// Joining is not observable from outside singleflight, so the
-	// joiner's own compute is a benign fallback (it would also insert
-	// under the per-caller rule) — the settle sleep makes the join path
-	// the exercised one in practice.
-	memoDone := make(chan struct{})
-	go func() {
-		defer close(memoDone)
-		c.get(key, func() Result { return Result{} })
-	}()
-	time.Sleep(50 * time.Millisecond)
-	close(releaseCompute)
-	<-transientDone
-	<-memoDone
+		memoDone := make(chan struct{})
+		go func() {
+			defer close(memoDone)
+			c.get(key, func() Result {
+				t.Error("the memoizing caller computed instead of joining the flight")
+				return Result{}
+			})
+		}()
+		// The joiner is durably blocked only once it waits on the flight.
+		synctest.Wait()
+		close(releaseCompute)
+		<-transientDone
+		<-memoDone
 
-	if _, ok := c.lookup(key); !ok {
-		t.Fatal("memoizing caller's result was not inserted")
-	}
+		if _, ok := c.lookup(key); !ok {
+			t.Fatal("memoizing caller's result was not inserted")
+		}
+	})
 }
 
 func TestCacheCachesPlainResults(t *testing.T) {

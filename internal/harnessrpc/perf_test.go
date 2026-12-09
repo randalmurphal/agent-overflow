@@ -25,6 +25,9 @@ type perfBridge struct {
 	// refuse answers a "<kind>/<op>" query with its error, as a page that
 	// refuses the query does.
 	refuse map[string]string
+	// onQuery runs before the bridge answers a query, on the goroutine
+	// that asked.
+	onQuery func(kind, op string)
 }
 
 // samplesSeen snapshots the harness:perf events captured so far.
@@ -94,8 +97,14 @@ func newPerfHarness(t *testing.T) (*Harness, *perfBridge) {
 			if bridge.silent(op) {
 				return
 			}
-			body := `{"ok":true}`
 			kind, _ := spec["kind"].(string)
+			bridge.mu.Lock()
+			onQuery := bridge.onQuery
+			bridge.mu.Unlock()
+			if onQuery != nil {
+				onQuery(kind, op)
+			}
+			body := `{"ok":true}`
 			if refusal := bridge.refusal(kind, op); refusal != "" {
 				encoded, _ := json.Marshal(map[string]string{"error": refusal})
 				body = string(encoded)
@@ -137,14 +146,8 @@ func TestHarnessPerfRunFoldsBothHalvesAndSummarises(t *testing.T) {
 		t.Fatalf("status = %+v, want an active run clamped to %dms", status, harnessPerfMinSampleMs)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for len(captured()) < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "two perf samples", func() bool { return len(captured()) >= 2 })
 	samples := captured()
-	if len(samples) < 2 {
-		t.Fatalf("only %d perf samples emitted", len(samples))
-	}
 	first := samples[0]
 	if first.Seq != 1 {
 		t.Errorf("first sample seq = %d, want 1", first.Seq)
@@ -349,6 +352,153 @@ func TestHarnessPerfRunSelfFinishesAtItsDurationCeiling(t *testing.T) {
 	}
 	if _, err := h.HarnessPerfStop(); err == nil {
 		t.Error("the parked report is handed over exactly once")
+	}
+}
+
+// A stop that lands while the ceiling's self-finish is still collecting the
+// page's summary has unarmed the run but not yet parked the report. The
+// stop waits for the report rather than finding no run.
+func TestHarnessPerfStopDuringTheCeilingSelfFinishCollectsItsReport(t *testing.T) {
+	h, bridge := newPerfHarness(t)
+	asked := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	bridge.mu.Lock()
+	bridge.onQuery = func(kind, op string) {
+		if kind == "perf" && op == "stop" {
+			close(asked)
+			<-release
+		}
+	}
+	bridge.mu.Unlock()
+
+	status, err := h.HarnessPerfStart(HarnessPerfSpec{SampleMs: harnessPerfMinSampleMs, MaxDurationMs: 1})
+	if err != nil {
+		t.Fatalf("HarnessPerfStart: %v", err)
+	}
+	receive(t, "the self-finish asking for the page's summary", asked)
+	type stopResult struct {
+		report HarnessPerfReport
+		err    error
+	}
+	stopped := make(chan stopResult, 1)
+	go func() {
+		report, err := h.HarnessPerfStop()
+		stopped <- stopResult{report, err}
+	}()
+	// A stop that does not wait answers at once, so it ends the wait too.
+	waitfor.Until(t, "the stop waiting for the self-finish", func() bool {
+		return h.perf.expiring.Waiting() || len(stopped) > 0
+	})
+	releaseOnce.Do(func() { close(release) })
+	got := receive(t, "the stop", stopped)
+	if got.err != nil || got.report.RunID != status.RunID {
+		t.Fatalf("HarnessPerfStop = %+v, %v, want the self-finished run %q", got.report, got.err, status.RunID)
+	}
+}
+
+// receive takes a value from ch within the test's wait budget, so a
+// regression fails instead of hanging until the package timeout.
+func receive[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	var v T
+	waitfor.Until(t, what, func() bool {
+		select {
+		case v = <-ch:
+			return true
+		default:
+			return false
+		}
+	})
+	return v
+}
+
+// A stop or reset that lands while Start is still arming the page waits for
+// the arm to settle, then disarms the page; the run never samples.
+func TestHarnessPerfStopOrResetDuringArmingWaitsAndNeverSamples(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(h *Harness) (HarnessPerfReport, error)
+	}{
+		{"stop", func(h *Harness) (HarnessPerfReport, error) { return h.HarnessPerfStop() }},
+		{"reset", func(h *Harness) (HarnessPerfReport, error) {
+			h.stopPerfRunForReset()
+			return HarnessPerfReport{}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, bridge := newPerfHarness(t)
+			arming, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+			bridge.mu.Lock()
+			bridge.onQuery = func(kind, op string) {
+				if kind == "perf" && op == "start" {
+					close(arming)
+					<-release
+				}
+			}
+			bridge.mu.Unlock()
+
+			type startResult struct {
+				status HarnessPerfStatusResult
+				err    error
+			}
+			started := make(chan startResult, 1)
+			go func() {
+				status, err := h.HarnessPerfStart(HarnessPerfSpec{SampleMs: harnessPerfMinSampleMs})
+				started <- startResult{status, err}
+			}()
+			receive(t, "Start to arm the page", arming)
+			h.perf.mu.Lock()
+			run := h.perf.run
+			h.perf.mu.Unlock()
+
+			type stopResult struct {
+				report HarnessPerfReport
+				err    error
+			}
+			stopped := make(chan stopResult, 1)
+			go func() {
+				report, err := tc.stop(h)
+				stopped <- stopResult{report, err}
+			}()
+			waitfor.Until(t, "the stop to wait for the arm", func() bool {
+				if len(stopped) > 0 {
+					t.Fatal("the stop returned while the page was still arming")
+				}
+				return run.lifecycle.Waiting()
+			})
+			releaseOnce.Do(func() { close(release) })
+
+			got := receive(t, "the stop", stopped)
+			if got.err != nil {
+				t.Fatalf("stop: %v", got.err)
+			}
+			if tc.name == "stop" && got.report.RunID != run.id {
+				t.Fatalf("stop report = %+v, want run %q", got.report, run.id)
+			}
+			start := receive(t, "Start", started)
+			if start.err != nil || start.status.Active {
+				t.Fatalf("Start = %+v, %v, want an inactive run", start.status, start.err)
+			}
+			if n := run.lifecycle.Members(); n != 0 {
+				t.Fatalf("%d run members after the stop", n)
+			}
+			if samples := bridge.samplesSeen(); len(samples) != 0 {
+				t.Fatalf("the run sampled after it was stopped while arming: %+v", samples)
+			}
+			var ops []string
+			for _, spec := range bridge.specsSeen() {
+				if spec["kind"] == "perf" {
+					ops = append(ops, spec["op"].(string))
+				}
+			}
+			if strings.Join(ops, ",") != "start,stop" {
+				t.Fatalf("perf queries = %v, want the arm then the stop", ops)
+			}
+		})
 	}
 }
 

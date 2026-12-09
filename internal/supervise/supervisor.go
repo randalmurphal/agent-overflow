@@ -532,7 +532,7 @@ func (s *Supervisor) runChild(ctx context.Context, c *child, state *State) outco
 					continue
 				}
 				accepting := s.config.Now()
-				next, err := s.acceptUpdate(*state, msg.TargetVersion)
+				next, err := s.acceptUpdate(ctx, *state, msg.TargetVersion)
 				if err != nil {
 					s.config.Log("supervise: refusing update to %q: %v", msg.TargetVersion, err)
 					s.refuse(c, err.Error())
@@ -565,7 +565,7 @@ func (s *Supervisor) runChild(ctx context.Context, c *child, state *State) outco
 // exist, and the binary must answer a preflight this supervisor can talk to,
 // BEFORE anything durable is written. A pending record naming a version that
 // cannot run is a rollback the operator did not need to pay for.
-func (s *Supervisor) acceptUpdate(state State, target string) (State, error) {
+func (s *Supervisor) acceptUpdate(ctx context.Context, state State, target string) (State, error) {
 	if err := ValidVersion(target); err != nil {
 		return State{}, err
 	}
@@ -580,7 +580,7 @@ func (s *Supervisor) acceptUpdate(state State, target string) (State, error) {
 	if !info.Mode().IsRegular() {
 		return State{}, fmt.Errorf("version %s is staged as something other than a file", target)
 	}
-	answer, err := s.preflight(binary)
+	answer, err := s.preflight(ctx, binary)
 	if err != nil {
 		return State{}, err
 	}
@@ -633,8 +633,8 @@ func preflightBinary(ctx context.Context, binary string, env []string) (Prefligh
 
 // preflight asks a staged binary what it is, with the environment this
 // supervisor gives its children.
-func (s *Supervisor) preflight(binary string) (Preflight, error) {
-	return preflightBinary(context.Background(), binary, s.childEnv())
+func (s *Supervisor) preflight(ctx context.Context, binary string) (Preflight, error) {
+	return preflightBinary(ctx, binary, s.childEnv())
 }
 
 // preflightTimeout bounds the preflight. It prints one line and exits, so a

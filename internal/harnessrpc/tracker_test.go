@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // trackerSeed is one fake Jira site of the given host, with User 1.
@@ -93,19 +93,13 @@ func TestHarnessTrackersServeTheirSeedAndResetWithTheHarness(t *testing.T) {
 		_ = held.Body.Close()
 		answered <- held.StatusCode
 	}()
-	for deadline := time.Now().Add(10 * time.Second); ; {
+	waitfor.Until(t, "a held request", func() bool {
 		log, err := h.HarnessTrackerRequests(1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(log.Requests) == 1 && log.Requests[0].Held {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no request held: %+v", log)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(log.Requests) == 1 && log.Requests[0].Held
+	})
 	select {
 	case got := <-answered:
 		t.Fatalf("the held request was answered %d before its release", got)

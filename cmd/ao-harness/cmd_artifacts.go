@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
 
 	"agent-overflow/internal/harnessrun"
@@ -17,21 +19,25 @@ func runArtifacts(e *env, args []string) error {
 	if len(args) == 0 {
 		return usagef("artifacts needs a subcommand: %s", strings.Join(artifactsSubcommands, ", "))
 	}
+	// An interrupt ends the wait for the registry lock and a clean between
+	// removals.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	switch args[0] {
 	case "list":
-		return artifactsList(e, args[1:])
+		return artifactsList(ctx, e, args[1:])
 	case "pin":
-		return artifactsPin(e, args[1:], true)
+		return artifactsPin(ctx, e, args[1:], true)
 	case "unpin":
-		return artifactsPin(e, args[1:], false)
+		return artifactsPin(ctx, e, args[1:], false)
 	case "clean":
-		return artifactsClean(e, args[1:])
+		return artifactsClean(ctx, e, args[1:])
 	default:
 		return usagef("unknown artifacts subcommand %q (want %s)", args[0], strings.Join(artifactsSubcommands, ", "))
 	}
 }
 
-func artifactsList(e *env, args []string) error {
+func artifactsList(ctx context.Context, e *env, args []string) error {
 	flags := e.newFlagSet("artifacts list")
 	dir := flags.String("artifact-registry-dir", os.Getenv("AO_HARNESS_ARTIFACT_REGISTRY_DIR"), "override the host-global artifact registry directory")
 	rest, err := e.parse(flags, args)
@@ -45,7 +51,7 @@ func artifactsList(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	entries, err := registry.List()
+	entries, err := registry.List(ctx)
 	if err != nil {
 		return err
 	}
@@ -70,7 +76,7 @@ func artifactsList(e *env, args []string) error {
 	return e.table([]string{"RUN", "BYTES", "PINNED", "STATE", "ROOT"}, rows)
 }
 
-func artifactsPin(e *env, args []string, pinned bool) error {
+func artifactsPin(ctx context.Context, e *env, args []string, pinned bool) error {
 	flags := e.newFlagSet("artifacts pin|unpin <run-id>")
 	dir := flags.String("artifact-registry-dir", os.Getenv("AO_HARNESS_ARTIFACT_REGISTRY_DIR"), "override the host-global artifact registry directory")
 	rest, err := e.parse(flags, args)
@@ -85,9 +91,9 @@ func artifactsPin(e *env, args []string, pinned bool) error {
 		return err
 	}
 	if pinned {
-		err = registry.Pin(rest[0])
+		err = registry.Pin(ctx, rest[0])
 	} else {
-		err = registry.Unpin(rest[0])
+		err = registry.Unpin(ctx, rest[0])
 	}
 	if err != nil {
 		return err
@@ -106,7 +112,7 @@ func artifactsPin(e *env, args []string, pinned bool) error {
 	return nil
 }
 
-func artifactsClean(e *env, args []string) error {
+func artifactsClean(ctx context.Context, e *env, args []string) error {
 	flags := e.newFlagSet("artifacts clean")
 	dir := flags.String("artifact-registry-dir", os.Getenv("AO_HARNESS_ARTIFACT_REGISTRY_DIR"), "override the host-global artifact registry directory")
 	dryRun := flags.Bool("dry-run", false, "report candidates without deleting roots or registry entries")
@@ -121,7 +127,7 @@ func artifactsClean(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	result, err := registry.Clean(harnessrun.CleanOptions{DryRun: *dryRun})
+	result, err := registry.Clean(ctx, harnessrun.CleanOptions{DryRun: *dryRun})
 	if err != nil {
 		return err
 	}

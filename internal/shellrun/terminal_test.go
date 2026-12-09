@@ -5,31 +5,33 @@ package shellrun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // terminalFrame waits for a terminal frame whose text holds marker.
 func (r *recorder) terminalFrame(t *testing.T, marker string) Event {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	var frame Event
+	waitfor.Until(t, fmt.Sprintf("a terminal frame holding %q", marker), func() bool {
 		events, _, _ := r.snapshot()
 		for i := len(events) - 1; i >= 0; i-- {
 			if events[i].Phase == PhaseTerminal && strings.Contains(events[i].Terminal, marker) {
-				return events[i]
+				frame = events[i]
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	events, _, _ := r.snapshot()
-	t.Fatalf("no terminal frame holds %q; frames: %+v", marker, events)
-	return Event{}
+		return false
+	})
+	return frame
 }
 
 // everywhere is every string a run put on the wire or handed to Finish.
@@ -247,74 +249,86 @@ func terminalFrames(rec *recorder) []Event {
 	return events
 }
 
+// The pacing tests run on synctest's clock: each wait past flushInterval is
+// exact, and a window in which no frame may be sent is not shortened by a
+// slow machine.
 func TestTheTerminalViewSendsTheFirstWriteAtOnceAndPacesTheRest(t *testing.T) {
 	t.Parallel()
-	rec := &recorder{}
-	view := newTestTerminalView(rec)
-	_, _ = view.Write([]byte("Password: "))
-	frames := terminalFrames(rec)
-	if len(frames) != 1 || frames[0].Phase != PhaseTerminal || frames[0].Terminal != "Password: " ||
-		frames[0].TerminalSeq != 1 || frames[0].ThreadID != "thread-1" || frames[0].RunID != "run-1" {
-		t.Fatalf("first write: %+v", frames)
-	}
-	for _, part := range []string{"\r\n", "Sorry, try again.\r\n", "Password: "} {
-		_, _ = view.Write([]byte(part))
-	}
-	if frames := terminalFrames(rec); len(frames) != 1 {
-		t.Fatalf("writes inside the interval were not held: %+v", frames)
-	}
-	// The snapshot is ahead of the last frame, under that frame's sequence.
-	if text, seq := view.snapshot(); text != "Password: \nSorry, try again.\nPassword: " || seq != 1 {
-		t.Fatalf("snapshot = %q, %d", text, seq)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(terminalFrames(rec)) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("the held writes were never sent")
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recorder{}
+		emitted := make(chan struct{}, 8)
+		view := newTerminalView(&run{request: Request{ThreadID: "thread-1", RunID: "run-1"}}, func(event Event) {
+			rec.emit(event)
+			emitted <- struct{}{}
+		})
+		_, _ = view.Write([]byte("Password: "))
+		<-emitted
+		frames := terminalFrames(rec)
+		if len(frames) != 1 || frames[0].Phase != PhaseTerminal || frames[0].Terminal != "Password: " ||
+			frames[0].TerminalSeq != 1 || frames[0].ThreadID != "thread-1" || frames[0].RunID != "run-1" {
+			t.Fatalf("first write: %+v", frames)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	frames = terminalFrames(rec)
-	if frames[1].Terminal != "Password: \nSorry, try again.\nPassword: " || frames[1].TerminalSeq != 2 {
-		t.Fatalf("second frame: %+v", frames[1])
-	}
-	// Nothing new: the timer that follows a frame sends nothing.
-	time.Sleep(3 * flushInterval)
-	if frames := terminalFrames(rec); len(frames) != 2 {
-		t.Fatalf("a frame with nothing new: %+v", frames)
-	}
-	// Quiet again, so the next write is sent at once.
-	_, _ = view.Write([]byte("x"))
-	if frames := terminalFrames(rec); len(frames) != 3 || frames[2].TerminalSeq != 3 {
-		t.Fatalf("a write after the interval: %+v", frames)
-	}
+		start := time.Now()
+		for _, part := range []string{"\r\n", "Sorry, try again.\r\n", "Password: "} {
+			_, _ = view.Write([]byte(part))
+		}
+		if frames := terminalFrames(rec); len(frames) != 1 {
+			t.Fatalf("writes inside the interval were not held: %+v", frames)
+		}
+		// The snapshot is ahead of the last frame, under that frame's sequence.
+		if text, seq := view.snapshot(); text != "Password: \nSorry, try again.\nPassword: " || seq != 1 {
+			t.Fatalf("snapshot = %q, %d", text, seq)
+		}
+		// The held writes go out when the interval's timer fires.
+		<-emitted
+		if held := time.Since(start); held != flushInterval {
+			t.Fatalf("the held writes were sent after %s, want %s", held, flushInterval)
+		}
+		frames = terminalFrames(rec)
+		if len(frames) != 2 || frames[1].Terminal != "Password: \nSorry, try again.\nPassword: " || frames[1].TerminalSeq != 2 {
+			t.Fatalf("second frame: %+v", frames)
+		}
+		// Nothing new: the timer that follows a frame sends nothing.
+		time.Sleep(3 * flushInterval)
+		if frames := terminalFrames(rec); len(frames) != 2 {
+			t.Fatalf("a frame with nothing new: %+v", frames)
+		}
+		// Quiet again, so the next write is sent at once.
+		_, _ = view.Write([]byte("x"))
+		if frames := terminalFrames(rec); len(frames) != 3 || frames[2].TerminalSeq != 3 {
+			t.Fatalf("a write after the interval: %+v", frames)
+		}
+		view.close()
+	})
 }
 
 func TestTheTerminalViewSendsNothingOnceClosed(t *testing.T) {
 	t.Parallel()
-	rec := &recorder{}
-	view := newTestTerminalView(rec)
-	_, _ = view.Write([]byte("a"))
-	_, _ = view.Write([]byte("held"))
-	view.close()
-	if n, err := view.Write([]byte("late")); n != 4 || err != nil {
-		t.Fatalf("a write to a closed view: %d %v", n, err)
-	}
-	time.Sleep(3 * flushInterval)
-	if frames := terminalFrames(rec); len(frames) != 1 || frames[0].Terminal != "a" {
-		t.Fatalf("frames after close: %+v", frames)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recorder{}
+		view := newTestTerminalView(rec)
+		_, _ = view.Write([]byte("a"))
+		_, _ = view.Write([]byte("held"))
+		view.close()
+		if n, err := view.Write([]byte("late")); n != 4 || err != nil {
+			t.Fatalf("a write to a closed view: %d %v", n, err)
+		}
+		time.Sleep(3 * flushInterval)
+		if frames := terminalFrames(rec); len(frames) != 1 || frames[0].Terminal != "a" {
+			t.Fatalf("frames after close: %+v", frames)
+		}
 
-	// A view that was quiet when it closed would send its next write at once.
-	quietRec := &recorder{}
-	quiet := newTestTerminalView(quietRec)
-	_, _ = quiet.Write([]byte("a"))
-	time.Sleep(3 * flushInterval)
-	quiet.close()
-	_, _ = quiet.Write([]byte("late"))
-	if frames := terminalFrames(quietRec); len(frames) != 1 {
-		t.Fatalf("a quiet view sent after close: %+v", frames)
-	}
+		// A view that was quiet when it closed would send its next write at once.
+		quietRec := &recorder{}
+		quiet := newTestTerminalView(quietRec)
+		_, _ = quiet.Write([]byte("a"))
+		time.Sleep(3 * flushInterval)
+		quiet.close()
+		_, _ = quiet.Write([]byte("late"))
+		if frames := terminalFrames(quietRec); len(frames) != 1 {
+			t.Fatalf("a quiet view sent after close: %+v", frames)
+		}
+	})
 }
 
 func TestTheTerminalViewKeepsABoundedEndOfWholeRunes(t *testing.T) {

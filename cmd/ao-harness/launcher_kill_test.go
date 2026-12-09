@@ -52,7 +52,7 @@ func TestStopLauncherWindowVerifiedRequiresImmutableIdentity(t *testing.T) {
 		return launcherProcessIdentity{Path: `C:\Agent\agent-overflow.exe`, StartTime: 123, Command: `agent-overflow.exe --profile perf --user-data-dir=C:\Agent\webview2-perf`}, nil
 	}
 	reg := launcherRegistration{PID: 4242, StartTime: "123", Executable: `C:\Agent\agent-overflow.exe`, Profile: "perf", DataRoot: `\\wsl.localhost\Ubuntu\tmp\perf`, WebviewProfile: `C:\Agent\webview2-perf`, Namespace: "windows", BootNonce: "nonce"}
-	killed, note := stopLauncherWindowVerified(reg)
+	killed, note := stopLauncherWindowVerified(t.Context(), reg)
 	if !killed || note != "" || !fake.killed() {
 		t.Fatalf("verified launcher stop = %v, %q, calls=%v", killed, note, fake.calls)
 	}
@@ -69,7 +69,7 @@ func TestStopLauncherWindowVerifiedRefusesPIDReuseAndProfileMismatch(t *testing.
 		{Path: `C:\Agent\agent-overflow.exe`, StartTime: 123, Command: `agent-overflow.exe --profile soak --user-data-dir=C:\Agent\webview2-soak`},
 	} {
 		queryLauncherProcess = func(context.Context, int) (launcherProcessIdentity, error) { return identity, nil }
-		killed, note := stopLauncherWindowVerified(reg)
+		killed, note := stopLauncherWindowVerified(t.Context(), reg)
 		if killed || note == "" || fake.killed() {
 			t.Fatalf("identity %+v stop = %v, %q, calls=%v", identity, killed, note, fake.calls)
 		}

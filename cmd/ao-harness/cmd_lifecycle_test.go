@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/harness/instanceinfo"
@@ -12,20 +13,29 @@ import (
 )
 
 func TestWaitForInstanceFileRemovalWaitsForBackendOwnedEvidence(t *testing.T) {
-	dataDir := t.TempDir()
-	path := harnessclient.InstanceFilePath(dataDir)
-	if err := os.WriteFile(path, []byte("present"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		_ = os.Remove(path)
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := waitForInstanceFileRemoval(ctx, dataDir); err != nil {
-		t.Fatalf("waitForInstanceFileRemoval: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		dataDir := t.TempDir()
+		path := harnessclient.InstanceFilePath(dataDir)
+		if err := os.WriteFile(path, []byte("present"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- waitForInstanceFileRemoval(ctx, dataDir) }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("waitForInstanceFileRemoval returned %v while the instance file exists", err)
+		default:
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("waitForInstanceFileRemoval: %v", err)
+		}
+	})
 }
 
 func TestBootstrapForTargetRejectsCopiedInstanceFile(t *testing.T) {

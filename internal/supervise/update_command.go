@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/workgroup"
 )
 
 // UpdateLockWait is how long a snapshot or trial command waits for the
@@ -403,9 +404,10 @@ type commandRelay struct {
 	current startupprogress.Progress
 	// child is the last forwarded trial report, nil after a step of the
 	// command's own.
-	child   *startupprogress.Progress
-	stop    chan struct{}
-	stopped chan struct{}
+	child *startupprogress.Progress
+	stop  chan struct{}
+	// beats joins the heartbeat.
+	beats workgroup.Group
 }
 
 func (c UpdateCommand) startRelay(ctx context.Context) (*commandRelay, context.Context, context.CancelFunc) {
@@ -415,7 +417,13 @@ func (c UpdateCommand) startRelay(ctx context.Context) (*commandRelay, context.C
 		out = io.Discard
 	}
 	deliver := func(p startupprogress.Progress) error {
-		return WriteUpdateEvent(out, UpdateEvent{Type: UpdateEventProgress, Progress: &p})
+		if err := WriteUpdateEvent(out, UpdateEvent{Type: UpdateEventProgress, Progress: &p}); err != nil {
+			// The relay delivers nothing after a failure, so this runs once.
+			c.log("supervise: the update command's output closed; stopping")
+			cancel()
+			return err
+		}
+		return nil
 	}
 	if c.Progress != nil {
 		deliver = func(p startupprogress.Progress) error {
@@ -426,14 +434,6 @@ func (c UpdateCommand) startRelay(ctx context.Context) (*commandRelay, context.C
 	relay := newCommandRelay(deliver, startupprogress.NewSampler(startupprogress.SamplerOptions{
 		Interval: commandHeartbeatInterval, Logf: c.log,
 	}), c.now, commandHeartbeatInterval)
-	go func() {
-		select {
-		case <-relay.Failed():
-			c.log("supervise: the update command's output closed; stopping")
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
 	return relay, ctx, cancel
 }
 
@@ -445,17 +445,16 @@ func newCommandRelay(deliver func(startupprogress.Progress) error, sampler *star
 		sampler:       sampler,
 		now:           now,
 		stop:          make(chan struct{}),
-		stopped:       make(chan struct{}),
 	}
 	r.current.StartedAt = now().UnixMilli()
-	go r.heartbeat(interval)
+	r.beats.Go(func() { r.heartbeat(interval) })
 	return r
 }
 
 // close stops the heartbeat and delivers what is queued.
 func (r *commandRelay) close() {
 	close(r.stop)
-	<-r.stopped
+	r.beats.Wait()
 	_ = r.Close()
 }
 
@@ -469,7 +468,6 @@ func advance(prev, now int64) int64 {
 }
 
 func (r *commandRelay) heartbeat(interval time.Duration) {
-	defer close(r.stopped)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {

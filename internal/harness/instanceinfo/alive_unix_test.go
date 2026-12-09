@@ -7,9 +7,9 @@ import (
 	"io/fs"
 	"os/exec"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestProcessAliveCallsAnUnreapedChildDead: signal 0 still succeeds for a
@@ -20,13 +20,7 @@ func TestProcessAliveCallsAnUnreapedChildDead(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := cmd.Process.Pid
-	deadline := time.Now().Add(5 * time.Second)
-	for !procutil.Exited(pid) {
-		if time.Now().After(deadline) {
-			t.Fatal("the child never exited")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the child to exit", func() bool { return procutil.Exited(pid) })
 	if ProcessAlive(pid) {
 		t.Error("ProcessAlive reports an exited, unreaped child as alive")
 	}

@@ -316,14 +316,19 @@ func (r *ArtifactRegistry) RegisterQuarantineContext(ctx context.Context, manife
 	})
 }
 
-func (r *ArtifactRegistry) Pin(runID string) error   { return r.setPinned(runID, true) }
-func (r *ArtifactRegistry) Unpin(runID string) error { return r.setPinned(runID, false) }
+func (r *ArtifactRegistry) Pin(ctx context.Context, runID string) error {
+	return r.setPinned(ctx, runID, true)
+}
 
-func (r *ArtifactRegistry) setPinned(runID string, pinned bool) error {
+func (r *ArtifactRegistry) Unpin(ctx context.Context, runID string) error {
+	return r.setPinned(ctx, runID, false)
+}
+
+func (r *ArtifactRegistry) setPinned(ctx context.Context, runID string, pinned bool) error {
 	if strings.TrimSpace(runID) == "" {
 		return errors.New("run id is required")
 	}
-	return r.withLock(context.Background(), func(doc *retentionFile) error {
+	return r.withLock(ctx, func(doc *retentionFile) error {
 		for i := range doc.Entries {
 			if doc.Entries[i].RunID == runID {
 				doc.Entries[i].Pinned = pinned
@@ -337,9 +342,9 @@ func (r *ArtifactRegistry) setPinned(runID string, pinned bool) error {
 
 // List returns entries oldest first. The returned slice is detached from the
 // registry and safe for callers to sort or annotate.
-func (r *ArtifactRegistry) List() ([]ArtifactEntry, error) {
+func (r *ArtifactRegistry) List(ctx context.Context) ([]ArtifactEntry, error) {
 	var entries []ArtifactEntry
-	err := r.withLock(context.Background(), func(doc *retentionFile) error {
+	err := r.withLock(ctx, func(doc *retentionFile) error {
 		entries = append([]ArtifactEntry(nil), doc.Entries...)
 		return nil
 	})
@@ -374,14 +379,9 @@ type CleanResult struct {
 // Clean removes the oldest unpinned, inactive, unleased entries until both
 // policy limits fit. Verification happens while the registry lock is held and
 // immediately before removal. A dry run performs all checks but removes no
-// root or registry row.
-func (r *ArtifactRegistry) Clean(opts CleanOptions) (result CleanResult, err error) {
-	return r.CleanContext(context.Background(), opts)
-}
-
-// CleanContext is Clean with a cancellation boundary for command shutdown or
-// a caller's shorter retention budget.
-func (r *ArtifactRegistry) CleanContext(ctx context.Context, opts CleanOptions) (result CleanResult, err error) {
+// root or registry row. ctx bounds the wait for the registry lock and the
+// removals.
+func (r *ArtifactRegistry) Clean(ctx context.Context, opts CleanOptions) (result CleanResult, err error) {
 	result.DryRun = opts.DryRun
 	lock, err := r.lock(ctx)
 	if err != nil {

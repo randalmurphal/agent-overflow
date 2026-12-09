@@ -230,7 +230,7 @@ func requireActiveHarnessBoundary(t target, bootstrap harnessclient.Bootstrap) e
 	return nil
 }
 
-func runDetachedWatchdog(args []string) (err error) {
+func runDetachedWatchdog(ctx context.Context, args []string) (err error) {
 	flags := flag.NewFlagSet("ao-harness --watchdog", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	dataRoot := flags.String("data-dir", "", "harness data root")
@@ -299,12 +299,13 @@ func runDetachedWatchdog(args []string) (err error) {
 		return fmt.Errorf("write watchdog readiness: %w", err)
 	}
 	readyWritten = true
-	ctx, cancel := context.WithCancel(context.Background())
+	// The first event cancels the monitor; its teardown runs on ctx.
+	monitorCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	events := make(chan governor.Event, 1)
 	monitorErr := make(chan error, 1)
 	go func() {
-		monitorErr <- mgr.Monitor(ctx, lease, detachedWatchdogInterval, nil, func(event governor.Event) {
+		monitorErr <- mgr.Monitor(monitorCtx, lease, detachedWatchdogInterval, nil, func(event governor.Event) {
 			select {
 			case events <- event:
 			default:
@@ -314,7 +315,7 @@ func runDetachedWatchdog(args []string) (err error) {
 	}()
 	select {
 	case event := <-events:
-		teardownErr := handleDetachedWatchdogEvent(bootstrap, identity, event)
+		teardownErr := handleDetachedWatchdogEvent(ctx, bootstrap, identity, event)
 		if typed, ok := teardownErr.(*watchdogTeardownError); ok && typed.treeGone {
 			treeGone = true
 		}
@@ -326,7 +327,7 @@ func runDetachedWatchdog(args []string) (err error) {
 	case err := <-monitorErr:
 		select {
 		case event := <-events:
-			teardownErr := handleDetachedWatchdogEvent(bootstrap, identity, event)
+			teardownErr := handleDetachedWatchdogEvent(ctx, bootstrap, identity, event)
 			if typed, ok := teardownErr.(*watchdogTeardownError); ok && typed.treeGone {
 				treeGone = true
 			}
@@ -341,7 +342,7 @@ func runDetachedWatchdog(args []string) (err error) {
 			err = errors.New("watchdog monitor stopped without a safety event")
 		}
 		event := governor.Event{RunID: lease.RunID, Worktree: lease.Worktree, DataRoot: lease.DataRoot, Reason: governor.ReasonMonitorError, Error: err.Error(), At: time.Now().UTC()}
-		teardownErr := handleDetachedWatchdogEvent(bootstrap, identity, event)
+		teardownErr := handleDetachedWatchdogEvent(ctx, bootstrap, identity, event)
 		if typed, ok := teardownErr.(*watchdogTeardownError); ok && typed.treeGone {
 			treeGone = true
 		}
@@ -408,7 +409,7 @@ func awaitDetachedWatchdogReady(cmd *os.Process, dataRoot string, lease governor
 	return fmt.Errorf("watchdog did not become armed within %s", detachedWatchdogReadyTimeout)
 }
 
-func handleDetachedWatchdogEvent(bootstrap harnessclient.Bootstrap, identity instanceinfo.ProcessIdentity, event governor.Event) error {
+func handleDetachedWatchdogEvent(ctx context.Context, bootstrap harnessclient.Bootstrap, identity instanceinfo.ProcessIdentity, event governor.Event) error {
 	evidence := map[string]any{
 		"version": 1, "reason": event.Reason, "pid": bootstrap.PID,
 		"dataRoot": bootstrap.DataRoot, "dataDir": bootstrap.DataDir,
@@ -424,7 +425,7 @@ func handleDetachedWatchdogEvent(bootstrap harnessclient.Bootstrap, identity ins
 	} else if err := atomicfile.Write(path, append(data, '\n')); err != nil {
 		evidenceErr = fmt.Errorf("write watchdog evidence: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var shutdownErr error
 	if instanceinfo.ProcessAlive(bootstrap.PID) {

@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/importir"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/semaphore"
@@ -27,7 +28,8 @@ const (
 
 // ManagerConfig supplies the app-owned boundaries around session import.
 // Provider homes remain caller-resolved: this package never falls through to
-// the process user's real home.
+// the process user's real home. Context is required: it returns the owner's
+// lifetime context, which every scan, refresh and import run derives from.
 type ManagerConfig struct {
 	Context       func() context.Context
 	BeginWork     func(context.Context) (func(), error)
@@ -51,10 +53,11 @@ type Manager struct {
 	cacheOnce sync.Once
 	cache     *ScanCache
 
-	mu      sync.Mutex
-	active  *managerRun
-	stopped bool
-	wg      sync.WaitGroup
+	mu     sync.Mutex
+	active *managerRun
+	// runs joins the import run goroutine. Stop stops it under mu, so a Start
+	// that holds mu either starts its run before Stop or is refused.
+	runs workgroup.Group
 
 	scan        func(context.Context, Deps, Filter) (ScanResult, error)
 	importOne   func(context.Context, Deps, Row) (ImportOutcome, error)
@@ -120,9 +123,6 @@ type managerJobResult struct {
 // NewManager constructs a session-import coordinator with no process-global
 // state. Config callbacks may be called from background import goroutines.
 func NewManager(config ManagerConfig) *Manager {
-	if config.Context == nil {
-		config.Context = context.Background
-	}
 	if config.BeginWork == nil {
 		config.BeginWork = func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() }
 	}
@@ -257,27 +257,24 @@ func (m *Manager) Start(ids []string) (RunHandle, error) {
 	ctx, cancel := context.WithCancel(m.config.Context())
 	run := &managerRun{id: uuid.NewString(), total: len(ids), cancel: cancel}
 	m.mu.Lock()
-	if m.stopped {
-		m.mu.Unlock()
-		cancel()
-		return RunHandle{}, m.config.ShutdownError
-	}
+	defer m.mu.Unlock()
 	if m.active != nil {
-		m.mu.Unlock()
 		cancel()
 		return RunHandle{}, fmt.Errorf("import sessions: an import is already running; wait for it to finish or cancel it first")
 	}
-	m.active = run
-	m.wg.Add(1)
-	m.mu.Unlock()
-	transferred = true
-	go func() {
-		defer m.wg.Done()
+	// The run's finish takes mu, so it cannot clear active before this
+	// Start publishes it.
+	if !m.runs.Go(func() {
 		defer endWork()
 		defer cancel()
 		defer m.finish(run)
 		m.run(ctx, run, ids)
-	}()
+	}) {
+		cancel()
+		return RunHandle{}, m.config.ShutdownError
+	}
+	m.active = run
+	transferred = true
 	return RunHandle{ImportID: run.id, Total: run.total}, nil
 }
 
@@ -304,14 +301,14 @@ func (m *Manager) Stop() {
 		return
 	}
 	m.mu.Lock()
-	m.stopped = true
+	m.runs.Stop()
 	run := m.active
 	m.active = nil
 	m.mu.Unlock()
 	if run != nil {
 		run.cancel()
 	}
-	m.wg.Wait()
+	m.runs.Wait()
 }
 
 func (m *Manager) run(ctx context.Context, run *managerRun, ids []string) {
@@ -378,11 +375,11 @@ func (m *Manager) run(ctx context.Context, run *managerRun, ids []string) {
 		jobs = append(jobs, job)
 	}
 	imported := 0
-	for result := range m.runBounded(ctx, deps, jobs) {
+	m.runBounded(ctx, deps, jobs, func(result managerJobResult) {
 		id := result.job.id
 		if !result.job.found {
 			report(ProgressEvent{ID: id, Status: ImportStatusSkipped, Error: "This session is no longer available to import — it has either been imported already or its session file is gone."})
-			continue
+			return
 		}
 		switch {
 		case result.err != nil && ctx.Err() != nil:
@@ -396,54 +393,59 @@ func (m *Manager) run(ctx context.Context, run *managerRun, ids []string) {
 			logImportWarnings(id, result.outcome.Warnings)
 			report(ProgressEvent{ID: id, Status: ImportStatusImported, ThreadIDs: result.outcome.ThreadIDs(), UpdatedThreadIDs: result.outcome.UpdatedThreadIDs})
 		}
-	}
+	})
 	if imported > 0 {
 		m.Reset()
 	}
 	m.emitDone(run, completed)
 }
 
-func (m *Manager) runBounded(ctx context.Context, deps Deps, jobs []managerJob) <-chan managerJobResult {
-	results := make(chan managerJobResult, managerWorkers)
+// runBounded runs jobs on managerWorkers workers and hands each result to
+// handle, one call at a time, until every worker has returned. It feeds jobs
+// from the calling goroutine and stops feeding once ctx ends; jobs a worker
+// already took still report.
+func (m *Manager) runBounded(ctx context.Context, deps Deps, jobs []managerJob, handle func(managerJobResult)) {
 	work := make(chan managerJob)
 	gate := semaphore.NewWeighted(managerWorkers)
-	var workers sync.WaitGroup
-	workers.Add(managerWorkers)
+	var handleMu sync.Mutex
+	deliver := func(result managerJobResult) {
+		handleMu.Lock()
+		defer handleMu.Unlock()
+		handle(result)
+	}
+	var workers workgroup.Group
 	for range managerWorkers {
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			for job := range work {
 				if !job.found {
-					results <- managerJobResult{job: job}
+					deliver(managerJobResult{job: job})
 					continue
 				}
 				if job.prepareErr != nil {
-					results <- managerJobResult{job: job, err: job.prepareErr}
+					deliver(managerJobResult{job: job, err: job.prepareErr})
 					continue
 				}
 				weight := managerWeight(job.row.SizeBytes)
 				if err := gate.Acquire(ctx, weight); err != nil {
-					results <- managerJobResult{job: job, err: err}
+					deliver(managerJobResult{job: job, err: err})
 					continue
 				}
 				outcome, err := m.importOne(ctx, deps, job.row)
 				gate.Release(weight)
-				results <- managerJobResult{job: job, outcome: outcome, err: err}
+				deliver(managerJobResult{job: job, outcome: outcome, err: err})
 			}
-		}()
+		})
 	}
-	go func() {
-		defer close(work)
-		for _, job := range jobs {
-			select {
-			case work <- job:
-			case <-ctx.Done():
-				return
-			}
+feed:
+	for _, job := range jobs {
+		select {
+		case work <- job:
+		case <-ctx.Done():
+			break feed
 		}
-	}()
-	go func() { workers.Wait(); close(results) }()
-	return results
+	}
+	close(work)
+	workers.Wait()
 }
 
 func managerWeight(sizeBytes int64) int64 {

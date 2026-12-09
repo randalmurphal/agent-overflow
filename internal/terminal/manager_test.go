@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"syscall"
@@ -11,6 +12,9 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestManagerOpenRequiresThreadAndCwd(t *testing.T) {
@@ -147,16 +151,10 @@ func TestManagerReplayReturnsBuffer(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Close(summary.TerminalID) })
 
-	// Wait a bit for output to accumulate.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the replay to hold the shell's output", func() bool {
 		replay, err := m.Replay(summary.TerminalID)
-		if err == nil && strings.Contains(string(replay), "hello") {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("replay did not contain expected content within timeout")
+		return err == nil && strings.Contains(string(replay), "hello")
+	})
 }
 
 func TestManagerCloseRemovesSession(t *testing.T) {
@@ -291,9 +289,8 @@ func TestManagerShutdownClosesEverything(t *testing.T) {
 // The shell reports `stty size` after each WINCH (winchSizeReporter). We start
 // a Refresh, hold it inside its pause, then Resize to 30x120. With resizeMu the
 // Resize blocks until Refresh's restore completes, so the PTY settles at the
-// resized 30x120. Without it, the Resize lands inside the pause, the restore
-// lands last and rolls the child back to 24x80, which fails the settle
-// assertion.
+// resized 30x120. Without it, the Resize lands inside the pause and the
+// restore lands last, leaving the PTY's winsize at 24x80 once both return.
 func TestManagerRefreshSerializesWithConcurrentResize(t *testing.T) {
 	var mu sync.Mutex
 	var buf strings.Builder
@@ -360,8 +357,11 @@ func TestManagerRefreshSerializesWithConcurrentResize(t *testing.T) {
 		t.Fatalf("Refresh: %v", err)
 	}
 
-	// The PTY must settle at the resized size, not roll back to the snapshot.
-	mustSettleAtSize(t, captured, "30 120", 2*time.Second)
+	// Both size operations have returned, so the PTY holds its final size:
+	// the resized one, not the snapshot the restore would roll back to.
+	if rows, cols := ptyWinsize(t, sess); rows != 30 || cols != 120 {
+		t.Fatalf("PTY winsize after Refresh and Resize = %dx%d, want 30x120", rows, cols)
+	}
 
 	list := m.List("thread-refresh-race")
 	if len(list) != 1 {
@@ -372,67 +372,30 @@ func TestManagerRefreshSerializesWithConcurrentResize(t *testing.T) {
 	}
 }
 
-// waitForOutput polls the captured PTY output until it contains needle.
+// waitForOutput waits until the captured PTY output contains needle.
 func waitForOutput(t *testing.T, captured func() string, needle string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if strings.Contains(captured(), needle) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("did not observe %q within %v; got %q", needle, timeout, captured())
+	waitfor.Within(t, timeout, fmt.Sprintf("%q in the PTY output", needle), func() bool { return strings.Contains(captured(), needle) })
 }
 
-// mustSettleAtSize waits until the last `stty size` line the child reported is
-// target and stays there. The confirm re-check guards against the lost-update
-// bug's transient: without serialization the resized size appears briefly before
-// Refresh's restore rolls it back, so a single check could pass spuriously.
-func mustSettleAtSize(t *testing.T, captured func() string, target string, timeout time.Duration) {
+// ptyWinsize reads the winsize the PTY master holds, through SyscallConn
+// rather than File.Fd, which would put the pollable master back in blocking
+// mode.
+func ptyWinsize(t *testing.T, sess *Session) (rows, cols uint16) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if lastSizeLine(captured()) == target {
-			time.Sleep(100 * time.Millisecond)
-			if lastSizeLine(captured()) == target {
-				return
-			}
-			continue
-		}
-		time.Sleep(20 * time.Millisecond)
+	raw, err := sess.proc.pty.SyscallConn()
+	if err != nil {
+		t.Fatalf("pty SyscallConn: %v", err)
 	}
-	t.Fatalf("PTY did not settle at %q; last size line = %q\nfull output: %q",
-		target, lastSizeLine(captured()), captured())
-}
-
-// lastSizeLine returns the last "<rows> <cols>" line in s (a child `stty size`
-// report), or "" if none. PTY output terminates lines with \r\n.
-func lastSizeLine(s string) string {
-	last := ""
-	for _, raw := range strings.Split(s, "\n") {
-		line := strings.TrimRight(raw, "\r")
-		if isSizeLine(line) {
-			last = line
-		}
+	var size *unix.Winsize
+	var ioctlErr error
+	if err := raw.Control(func(fd uintptr) { size, ioctlErr = unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ) }); err != nil {
+		t.Fatalf("pty Control: %v", err)
 	}
-	return last
-}
-
-// isSizeLine reports whether line is exactly two space-separated integer fields.
-func isSizeLine(line string) bool {
-	fields := strings.Fields(line)
-	if len(fields) != 2 {
-		return false
+	if ioctlErr != nil {
+		t.Fatalf("TIOCGWINSZ: %v", ioctlErr)
 	}
-	for _, f := range fields {
-		for _, r := range f {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-	}
-	return true
+	return size.Row, size.Col
 }
 
 // CloseMatching reaches every thread's sessions the predicate accepts, and

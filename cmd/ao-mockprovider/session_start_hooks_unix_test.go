@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // hookChild reads the pid a hook wrote of the child it started.
@@ -28,20 +31,17 @@ func hookChild(t *testing.T, path string) int {
 	return pid
 }
 
-// requireGone waits a bounded time for pid to stop existing.
+// requireGone waits a bounded time for pid to stop existing, and kills it
+// when the wait fails.
 func requireGone(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		if time.Now().After(deadline) {
+	gone := func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
+	t.Cleanup(func() {
+		if t.Failed() && !gone() {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("the hook's child %d is still running", pid)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	})
+	waitfor.Within(t, 3*time.Second, fmt.Sprintf("the hook's child %d to stop", pid), gone)
 }
 
 // A hook's timeout ends what it started too, and a child holding its output
@@ -63,7 +63,7 @@ func TestAHookRunEndsWhatItStarted(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			var runs hookRuns
+			runs := newHookRuns(t.Context())
 			dir := t.TempDir()
 			started := time.Now()
 			run := runs.run(sessionStartHook{command: test.script, timeout: test.timeout}, dir, map[string]string{"source": "startup"})
@@ -82,22 +82,17 @@ func TestAHookRunEndsWhatItStarted(t *testing.T) {
 // in flight and refuses the next.
 func TestStoppingHookRunsEndsThemBeforeTheExit(t *testing.T) {
 	t.Parallel()
-	var runs hookRuns
+	runs := newHookRuns(t.Context())
 	dir := t.TempDir()
 	ran := make(chan sessionStartRun, 1)
 	go func() {
 		ran <- runs.run(sessionStartHook{command: "sleep 300 & echo $! > child; wait", timeout: time.Minute}, dir, nil)
 	}()
 	childFile := filepath.Join(dir, "child")
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		if raw, err := os.ReadFile(childFile); err == nil && strings.HasSuffix(string(raw), "\n") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the hook did not start its child")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitfor.Within(t, 5*time.Second, "the hook to start its child", func() bool {
+		raw, err := os.ReadFile(childFile)
+		return err == nil && strings.HasSuffix(string(raw), "\n")
+	})
 	started := time.Now()
 	runs.stop()
 	if took := time.Since(started); took > 4*time.Second {

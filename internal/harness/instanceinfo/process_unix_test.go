@@ -7,9 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A binary replaced on disk after spawn (the harness-rebuild case) makes
@@ -100,22 +100,18 @@ func TestProcessStartIsTheIdentitysBirthMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Not reaped yet: the exited child is a zombie until Wait.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		start, alive, err := ProcessStart(cmd.Process.Pid)
+	var start string
+	waitfor.Until(t, "the exited child to read as not running", func() bool {
+		var alive bool
+		var err error
+		start, alive, err = ProcessStart(cmd.Process.Pid)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !alive {
-			if start != identity.StartTime {
-				t.Fatalf("the zombie's start = %q, want %q", start, identity.StartTime)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the exited child still reads as running")
-		}
-		time.Sleep(10 * time.Millisecond)
+		return !alive
+	})
+	if start != identity.StartTime {
+		t.Fatalf("the zombie's start = %q, want %q", start, identity.StartTime)
 	}
 	_ = cmd.Wait()
 	if start, alive, err := ProcessStart(cmd.Process.Pid); err != nil || alive || start != "" {

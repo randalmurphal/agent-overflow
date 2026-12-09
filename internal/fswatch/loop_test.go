@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/fswatch"
 	"agent-overflow/internal/fswatch/fswatchtest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The test handler's rule: an event whose name ends in changeSuffix is a
@@ -227,9 +228,11 @@ func TestLoopCloseDropsAPendingWait(t *testing.T) {
 	if n := d.emitted.Load(); n != 0 {
 		t.Fatalf("closing with a pending debounce wait emitted %d times", n)
 	}
-	if left := awaitNoLoopGoroutines(5 * time.Second); len(left) != 0 {
-		t.Fatalf("Close left %d loop goroutines:\n%s", len(left), strings.Join(left, "\n\n"))
-	}
+	// Close joins the loop on a signal sent as run returns, so a joined
+	// goroutine can still be unwinding when Close returns.
+	waitfor.Within(t, 5*time.Second, "Close to leave no loop goroutine", func() bool {
+		return len(loopGoroutines()) == 0
+	})
 	if err := closeWithin(t, d.loop); err != nil {
 		t.Fatalf("second close: %v", err)
 	}
@@ -438,21 +441,6 @@ func loopGoroutines() []string {
 	return found
 }
 
-// awaitNoLoopGoroutines retries until no loop goroutine is left or the
-// deadline passes, and returns what is left. Close joins the loop on a
-// signal sent from its deferred call, so a joined goroutine can still be
-// finishing when Close returns.
-func awaitNoLoopGoroutines(within time.Duration) []string {
-	deadline := time.Now().Add(within)
-	for {
-		left := loopGoroutines()
-		if len(left) == 0 || time.Now().After(deadline) {
-			return left
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 // awaitCloseWaitingForTheLoop returns once a Close running on another
 // goroutine has begun and is blocked on the loop's exit, found by its stack
 // rather than by waiting for some time to pass. closed receives that
@@ -473,7 +461,7 @@ func awaitCloseWaitingForTheLoop(t *testing.T, closed <-chan error) {
 
 func closeIsWaitingForTheLoop() bool {
 	for _, stack := range goroutineStacks() {
-		if strings.Contains(stack, "fswatch.(*Loop).Close") && strings.Contains(stack, "sync.(*WaitGroup).Wait") {
+		if strings.Contains(stack, "fswatch.(*Loop).Close") && strings.Contains(stack, "workgroup.(*Group).Wait") {
 			return true
 		}
 	}

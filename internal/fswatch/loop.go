@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // Config is how one loop debounces and what it calls.
@@ -86,7 +88,8 @@ type Loop struct {
 	// the stop channel every handler receives.
 	stop      chan struct{}
 	closeOnce sync.Once
-	exited    sync.WaitGroup
+	// exited joins the loop goroutine.
+	exited workgroup.Group
 	// beforeAdmit, when set by a test, runs just before each admission.
 	beforeAdmit func()
 }
@@ -117,8 +120,7 @@ func start(config Config, source Source, handle Handler, beforeAdmit func()) (*L
 		after = time.After
 	}
 	loop := &Loop{config: config, source: source, handle: handle, after: after, stop: make(chan struct{}), beforeAdmit: beforeAdmit}
-	loop.exited.Add(1)
-	go loop.run()
+	loop.exited.Go(loop.run)
 	return loop, nil
 }
 
@@ -131,14 +133,13 @@ func (l *Loop) Close() error {
 	var closeErr error
 	l.closeOnce.Do(func() {
 		close(l.stop)
-		l.exited.Wait()
+		l.exited.Close()
 		closeErr = l.source.Close()
 	})
 	return closeErr
 }
 
 func (l *Loop) run() {
-	defer l.exited.Done()
 	// wait is the pending debounce wait. Each change replaces it, so only
 	// the wait started by the last change of a burst can emit; an abandoned
 	// wait's channel is never read again.

@@ -120,7 +120,7 @@ func driveActiveMultiPaneStream(ctx context.Context, run *benchRun) (returnErr e
 	cleanupNeeded := true
 	defer func() {
 		if cleanupNeeded && len(run.startedThreadIDs) > 0 {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), benchInterruptTimeout)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), benchInterruptTimeout)
 			cleanupErr := interruptBenchTurns(cleanupCtx, run.client, run.startedThreadIDs)
 			cancel()
 			if cleanupErr != nil {

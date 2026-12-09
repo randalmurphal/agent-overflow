@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/highlight"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const testPatch = "diff --git a/demo.go b/demo.go\n--- a/demo.go\n+++ b/demo.go\n@@ -1 +1 @@\n-old\n+new\n"
@@ -54,5 +55,48 @@ func TestObserveDiffPayloadDropsPastWorkerCap(t *testing.T) {
 	service.ObserveDiffPayload("thread", "", "payload", nil, testPatch)
 	if got := service.diffWorkers.Load(); got != diffSeedMaxWorkers {
 		t.Fatalf("workers = %d", got)
+	}
+}
+
+// Close joins a diff seeder still running, since a seeder writes to the store
+// the App closes after it, and refuses seeders after it.
+func TestCloseJoinsDiffSeeders(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	reads := 0
+	service := New(Config{ReadWorkspaceFile: func(string, string, int64) (string, error) {
+		reads++
+		if reads == 1 {
+			close(entered)
+			<-release
+		}
+		return "", nil
+	}})
+	service.ObserveDiffPayload("thread", "/workspace", "payload", nil, testPatch)
+	waitfor.Until(t, "the seeder to read the workspace", func() bool { return isClosed(entered) })
+	closed := make(chan struct{})
+	go func() {
+		service.Close()
+		close(closed)
+	}()
+	waitfor.Until(t, "Close to wait on the seeder or return", func() bool {
+		if isClosed(closed) {
+			t.Fatal("Close returned while a diff seeder ran")
+		}
+		return service.workers.Waiting()
+	})
+	close(release)
+	waitfor.Until(t, "Close to return", func() bool { return isClosed(closed) })
+	service.ObserveDiffPayload("thread", "/workspace", "payload", nil, testPatch)
+	if reads != 1 || service.diffWorkers.Load() != 0 {
+		t.Fatalf("after Close: %d reads, %d workers, want 1 and 0", reads, service.diffWorkers.Load())
+	}
+}
+
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }

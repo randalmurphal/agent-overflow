@@ -137,6 +137,9 @@ func newSession(id, threadID string, opts SessionOptions, onOutput outputEmitter
 		onOutput: onOutput,
 		onExit:   onExit,
 	}
+	// The pump ends when the process's output closes and runs the exit
+	// callback, which may close this session; nothing joins it, so that
+	// callback never waits on itself.
 	go s.pump()
 	return s, nil
 }

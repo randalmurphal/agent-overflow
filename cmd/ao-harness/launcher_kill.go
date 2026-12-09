@@ -90,7 +90,7 @@ var queryLauncherProcess = func(ctx context.Context, pid int) (launcherProcessId
 	return identity, nil
 }
 
-func stopLauncherWindowVerified(reg launcherRegistration) (bool, string) {
+func stopLauncherWindowVerified(ctx context.Context, reg launcherRegistration) (bool, string) {
 	if !reg.valid() {
 		return false, "launcher identity is incomplete; refusing to kill a launcher by PID"
 	}
@@ -100,7 +100,7 @@ func stopLauncherWindowVerified(reg launcherRegistration) (bool, string) {
 	if reg.PID <= 0 {
 		return false, fmt.Sprintf("launcher pid %d is invalid; refusing to kill it", reg.PID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), interopTimeout)
+	ctx, cancel := context.WithTimeout(ctx, interopTimeout)
 	defer cancel()
 	identity, err := queryLauncherProcess(ctx, reg.PID)
 	if err != nil {

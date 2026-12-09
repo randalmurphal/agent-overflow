@@ -78,7 +78,7 @@ func TestArtifactsCleanDryRunKeepsRoot(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return registry.List()
+		return registry.List(t.Context())
 	}()
 	if err != nil {
 		t.Fatal(err)

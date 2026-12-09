@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The supervisor is a process that runs processes, so testing it any way other
@@ -336,27 +337,19 @@ func (r *rig) lines(name string) []string {
 // can arrive after that.
 func (r *rig) waitForLog(want string, count int) {
 	r.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(r.t, 20*time.Second, fmt.Sprintf("%d x %q in the child log", count, want), func() bool {
 		// Read before the log: a line the child wrote before the supervisor
 		// returned is then in the log this pass reads.
 		returned, runErr := r.supervisorReturned()
-		seen := 0
-		for _, line := range r.lines("log") {
-			if line == want {
-				seen++
-			}
-		}
-		if seen >= count {
-			return
+		if countLines(r.lines("log"), want) >= count {
+			return true
 		}
 		if returned {
 			r.t.Fatalf("the supervisor returned (%v) before the child log held %d x %q; saw %v",
 				runErr, count, want, r.lines("log"))
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	r.t.Fatalf("waited for %d x %q in the child log; saw %v", count, want, r.lines("log"))
+		return false
+	})
 }
 
 // supervisorReturned reports whether the latest run's Run has returned, and

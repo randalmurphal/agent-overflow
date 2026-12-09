@@ -2,7 +2,10 @@
 
 package supervise
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // The desktop helper runs on macOS and Linux. On Windows the launcher
 // applies updates (wsllauncher.UpdateSequence).
@@ -14,7 +17,7 @@ func crossDevice(error) bool { return false }
 func NativeDesktopFiles() DesktopFiles {
 	return DesktopFiles{
 		Replace: func(string, string, string) error { return errDesktopHelperWindows },
-		InUse:   func(string) (bool, error) { return false, errDesktopHelperWindows },
+		InUse:   func(context.Context, string) (bool, error) { return false, errDesktopHelperWindows },
 	}
 }
 

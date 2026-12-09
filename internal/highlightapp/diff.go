@@ -102,7 +102,7 @@ func (s *Service) ObserveDiffPayload(threadID, workspace, payloadID string, prev
 		s.diffWorkers.Add(-1)
 		return
 	}
-	go func() {
+	started := s.workers.Go(func() {
 		defer s.diffWorkers.Add(-1)
 		prime := s.workspacePrimer(workspace)
 		s.persistEditSnapshots(threadID, payloadID, patch, prime)
@@ -126,7 +126,10 @@ func (s *Service) ObserveDiffPayload(threadID, workspace, payloadID string, prev
 		if persisted && len(previewSeeds) > 0 {
 			s.config.EmitDiffSeed(DiffSeedEvent{ThreadID: threadID, Files: previewSeeds})
 		}
-	}()
+	})
+	if !started {
+		s.diffWorkers.Add(-1)
+	}
 }
 
 func (s *Service) persistEditSnapshots(threadID, payloadID, patch string, prime func(string) string) {

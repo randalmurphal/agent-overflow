@@ -29,8 +29,8 @@ type DesktopFiles struct {
 	// replaced by a rename).
 	Replace func(staged, install, previous string) error
 	// InUse reports whether a process runs from path. A bundle is retained
-	// while one does.
-	InUse func(path string) (bool, error)
+	// while one does, and while ctx ending leaves the answer unknown.
+	InUse func(ctx context.Context, path string) (bool, error)
 }
 
 // DesktopUpdate applies and recovers the desktop record of one data root.
@@ -228,7 +228,7 @@ func (d DesktopUpdate) Reconcile(ctx context.Context) (DesktopDecision, error) {
 	previous := d.Version == update.From
 	if update.Settled() && update.Reported {
 		// What an earlier launch kept because it was in use.
-		d.retire(record)
+		d.retire(ctx, record)
 		return DesktopDecision{Action: DesktopLaunch, Record: record}, nil
 	}
 	switch update.State {
@@ -244,14 +244,14 @@ func (d DesktopUpdate) Reconcile(ctx context.Context) (DesktopDecision, error) {
 			return DesktopDecision{Action: DesktopHandOff, Record: record, Helper: staged}, nil
 		}
 		run.Discard(ctx, record.State)
-		decision, err := d.markReported(run, record)
+		decision, err := d.markReported(ctx, run, record)
 		if err == nil && d.Version == update.To {
 			decision.UpdatingTo = update.To
 		}
 		return decision, err
 	case UpdateRolledBack, UpdateFailed:
 		run.Discard(ctx, record.State)
-		return d.markReported(run, record)
+		return d.markReported(ctx, run, record)
 	case UpdatePending:
 	}
 
@@ -276,14 +276,14 @@ func (d DesktopUpdate) Reconcile(ctx context.Context) (DesktopDecision, error) {
 	if err != nil {
 		return DesktopDecision{}, err
 	}
-	return d.markReported(d.run(layout, &record), record)
+	return d.markReported(ctx, d.run(layout, &record), record)
 }
 
 // markReported records that this launch acted on the settled record,
 // removes what the update left beside the install path, and names an
 // unsuccessful update from this version for its notice.
-func (d DesktopUpdate) markReported(run UpdateRun, record DesktopRecord) (DesktopDecision, error) {
-	d.retire(record)
+func (d DesktopUpdate) markReported(ctx context.Context, run UpdateRun, record DesktopRecord) (DesktopDecision, error) {
+	d.retire(ctx, record)
 	next, err := run.MarkReported(record.State)
 	if err != nil {
 		return DesktopDecision{}, err
@@ -384,13 +384,13 @@ func (s *desktopSteps) Discard(ctx context.Context, progress func(startupprogres
 // RemoveStaged deletes the staged target after a rollback. A helper runs
 // from it, so it is left for the next launch, which runs from the install
 // path.
-func (s *desktopSteps) RemoveStaged(context.Context) error {
+func (s *desktopSteps) RemoveStaged(ctx context.Context) error {
 	staged := s.record.StagedPath
 	if pathWithin(s.d.Executable, staged) {
 		s.d.logf("updater: update %s: %s runs this helper; the next launch removes it", s.record.Update.ID, staged)
 		return nil
 	}
-	return s.d.removeUnused(staged)
+	return s.d.removeUnused(ctx, staged)
 }
 
 // Publish installs the committed target at the install path and removes
@@ -410,7 +410,7 @@ func (s *desktopSteps) Publish(ctx context.Context) error {
 			return fmt.Errorf("install the new version: %w", err)
 		}
 	}
-	s.d.retire(record)
+	s.d.retire(ctx, record)
 	return nil
 }
 
@@ -418,23 +418,23 @@ func (s *desktopSteps) Publish(ctx context.Context) error {
 // staged path, which holds the previous version after a swap, and the
 // two-rename publish's set-aside. A path something runs from is kept for a
 // later launch.
-func (d DesktopUpdate) retire(record DesktopRecord) {
+func (d DesktopUpdate) retire(ctx context.Context, record DesktopRecord) {
 	if record.Migration() {
 		return
 	}
 	for _, path := range []string{record.StagedPath, desktopPreviousPath(record)} {
-		if err := d.removeUnused(path); err != nil {
+		if err := d.removeUnused(ctx, path); err != nil {
 			d.logf("updater: update %s: %v", record.Update.ID, err)
 		}
 	}
 }
 
 // removeUnused deletes path unless a process runs from it.
-func (d DesktopUpdate) removeUnused(path string) error {
+func (d DesktopUpdate) removeUnused(ctx context.Context, path string) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	inUse, err := d.Files.InUse(path)
+	inUse, err := d.Files.InUse(ctx, path)
 	if err != nil {
 		return fmt.Errorf("keep %s: cannot tell whether it is in use: %w", path, err)
 	}
