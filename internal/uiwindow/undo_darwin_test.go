@@ -191,17 +191,20 @@ func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 
 	// Every edit is one group, so a few past the bound show it.
 	const edits = undoLevels + 20
-	done := make(chan error, 1)
-	started := time.Now()
+	type typed struct {
+		timing string
+		err    error
+	}
+	done := make(chan typed, 1)
 	application.InvokeSync(func() {
-		undoprobe.TypeEdits(native, edits, func(err error) { done <- err })
+		undoprobe.TypeEdits(native, edits, func(timing string, err error) { done <- typed{timing, err} })
 	})
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("type edits: %v", err)
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("type edits: %v (%s)", got.err, got.timing)
 		}
-		t.Logf("typed %d edits in %s", edits, time.Since(started).Round(time.Millisecond))
+		t.Logf("typed %s", got.timing)
 	case <-time.After(waitfor.Budget(t)):
 		t.Fatal("timed out typing edits")
 	}

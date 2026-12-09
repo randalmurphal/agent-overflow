@@ -5,7 +5,7 @@
 
 #include "undoprobe_darwin.h"
 
-extern void aoUndoProbeEditsDone(uintptr_t handle, char *failure);
+extern void aoUndoProbeEditsDone(uintptr_t handle, char *failure, char *timing);
 
 static WKWebView *aoFindWebView(NSView *view) {
   if ([view isKindOfClass:[WKWebView class]]) {
@@ -83,6 +83,9 @@ static const NSTimeInterval stallLimit = 15;
   id _observer;
   dispatch_source_t _watchdog;
   BOOL _finished;
+  NSDate *_started;
+  NSTimeInterval _inScript;
+  NSTimeInterval _inGroupClose;
 }
 
 - (instancetype)initWithWebView:(WKWebView *)web undo:(NSUndoManager *)undo total:(int)total handle:(uintptr_t)handle {
@@ -112,6 +115,7 @@ static const NSTimeInterval stallLimit = 15;
     [self checkStall];
   });
   dispatch_resume(_watchdog);
+  _started = [NSDate date];
   [self typeNext];
 }
 
@@ -153,6 +157,7 @@ static const NSTimeInterval stallLimit = 15;
   // Count from before the script runs: AppKit may close the edit's group
   // before its reply arrives.
   _closedTarget = _closed + 1;
+  NSDate *sent = [NSDate date];
   NSString *script = @"(() => { const t = document.querySelector('textarea'); if (!t) return null; t.focus(); "
                      @"t.setSelectionRange(0, 0); return document.execCommand('insertText', false, 'w '); })()";
   [_web evaluateJavaScript:script
@@ -160,6 +165,7 @@ static const NSTimeInterval stallLimit = 15;
            if (self->_finished) {
              return;
            }
+           self->_inScript -= [sent timeIntervalSinceNow];
            if (error == nil && (result == nil || result == [NSNull null])) {
              [self enterStage:@"waiting for the page's textarea"];
              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -172,15 +178,16 @@ static const NSTimeInterval stallLimit = 15;
              return;
            }
            [self enterStage:@"waiting for the edit's undo group to close"];
-           [self awaitGroupClose];
+           [self awaitGroupCloseSince:[NSDate date]];
          }];
 }
 
-- (void)awaitGroupClose {
+- (void)awaitGroupCloseSince:(NSDate *)since {
   if (_finished) {
     return;
   }
   if (_closed >= _closedTarget) {
+    _inGroupClose -= [since timeIntervalSinceNow];
     _typed++;
     [self typeNext];
     return;
@@ -201,7 +208,7 @@ static const NSTimeInterval stallLimit = 15;
              atStart:NO];
   }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    [self awaitGroupClose];
+    [self awaitGroupCloseSince:since];
   });
 }
 
@@ -212,7 +219,9 @@ static const NSTimeInterval stallLimit = 15;
   _finished = YES;
   dispatch_source_cancel(_watchdog);
   [[NSNotificationCenter defaultCenter] removeObserver:_observer];
-  aoUndoProbeEditsDone(_handle, failure == nil ? NULL : strdup([failure UTF8String]));
+  NSString *timing = [NSString stringWithFormat:@"%d edits in %.3fs: %.3fs awaiting script replies, %.3fs awaiting group closes",
+                                               _typed, -[_started timeIntervalSinceNow], _inScript, _inGroupClose];
+  aoUndoProbeEditsDone(_handle, failure == nil ? NULL : strdup([failure UTF8String]), strdup([timing UTF8String]));
 }
 
 @end
@@ -221,7 +230,7 @@ void aoUndoProbeTypeEdits(void *window, int count, uintptr_t handle) {
   NSWindow *w = (__bridge NSWindow *)window;
   WKWebView *web = aoFindWebView([w contentView]);
   if (web == nil || [w undoManager] == nil) {
-    aoUndoProbeEditsDone(handle, strdup("window hosts no WKWebView or has no undo manager"));
+    aoUndoProbeEditsDone(handle, strdup("window hosts no WKWebView or has no undo manager"), NULL);
     return;
   }
   [[[AOEditRun alloc] initWithWebView:web undo:[w undoManager] total:count handle:handle] start];

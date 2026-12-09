@@ -53,20 +53,25 @@ func Drain(window unsafe.Pointer) int {
 // the window's page, waiting after each until its undo group has closed, so
 // every edit is one group. It waits for the page to parse its textarea, and
 // fails naming the stage when one edit makes no progress for 15s. done runs
-// on the main thread. Call it on the main thread.
-func TypeEdits(window unsafe.Pointer, count int, done func(error)) {
+// on the main thread with where the time went. Call it on the main thread.
+func TypeEdits(window unsafe.Pointer, count int, done func(timing string, err error)) {
 	C.aoUndoProbeTypeEdits(window, C.int(count), C.uintptr_t(cgo.NewHandle(done)))
 }
 
 //export aoUndoProbeEditsDone
-func aoUndoProbeEditsDone(handle C.uintptr_t, failure *C.char) {
+func aoUndoProbeEditsDone(handle C.uintptr_t, failure, timing *C.char) {
 	h := cgo.Handle(handle)
-	done := h.Value().(func(error))
+	done := h.Value().(func(string, error))
 	h.Delete()
 	var err error
 	if failure != nil {
 		err = errors.New(C.GoString(failure))
 		C.free(unsafe.Pointer(failure))
 	}
-	done(err)
+	var spent string
+	if timing != nil {
+		spent = C.GoString(timing)
+		C.free(unsafe.Pointer(timing))
+	}
+	done(spent, err)
 }
