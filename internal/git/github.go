@@ -59,8 +59,8 @@ func (f *githubForge) resetCaches() {
 	f.servers.clear()
 }
 
-// pruneExpiredFacts drops the facts past their expiry (Core.ReleaseIdleMemory).
-func (f *githubForge) pruneExpiredFacts(now time.Time) { f.facts.pruneExpired(now) }
+// releaseIdleFacts trims the facts to their idle floor (Core.ReleaseIdleMemory).
+func (f *githubForge) releaseIdleFacts(now time.Time) { f.facts.releaseIdle(now, forgeFactIdleBytes) }
 
 func (f *githubForge) ID() string         { return "github" }
 func (f *githubForge) BinaryName() string { return "gh" }

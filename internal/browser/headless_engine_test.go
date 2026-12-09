@@ -403,6 +403,11 @@ func TestSelectEngineTakesTheHeadlessEngineOnlyWhenAsked(t *testing.T) {
 func TestRetryUnavailableEngineFindsABrowserInstalledAfterBoot(t *testing.T) {
 	empty := t.TempDir()
 	t.Setenv("PATH", empty)
+	// A Mac's installed browser bundles would otherwise be found at boot.
+	// Serial (t.Setenv), so no other test reads the bundles meanwhile.
+	bundles := darwinChromiumBundles
+	darwinChromiumBundles = nil
+	t.Cleanup(func() { darwinChromiumBundles = bundles })
 	manager := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{
 		HeadlessChromium: &HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
 	})

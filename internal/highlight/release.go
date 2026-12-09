@@ -21,7 +21,14 @@ const (
 // one-shot entry points (Highlight, HighlightPatchTextPrimed) and a
 // Stream's appends and Close. One per process, because the release is
 // process-wide. Tests replace it with swapParseHeap.
-var parseHeap = &heapRelease{release: memtrim.ReleaseFreedMemory, maxDelay: releaseMaxDelay}
+var parseHeap = &heapRelease{release: releaseParseMemory, maxDelay: releaseMaxDelay}
+
+// releaseParseMemory closes the idle pooled parsers and query cursors, then
+// returns the C heap they and the closed trees freed to the OS.
+func releaseParseMemory() {
+	drainPools()
+	memtrim.ReleaseFreedMemory()
+}
 
 // heapRelease returns the C heap freed by tree-sitter work to the OS.
 // A parse allocates many times its source size in small C blocks. The C

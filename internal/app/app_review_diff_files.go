@@ -104,10 +104,11 @@ const (
 const reviewDiffImageMaxBytes = attachment.DisplayImageMaxBytes
 
 // The review diff image store's bounds: every byte it owns (held, loading
-// or being sent) fits in four images at the cap; an entry is servable for
-// ten minutes; a load waits at most thirty seconds for room.
+// or being sent) fits in two images at the cap, both sides of one file; an
+// entry is servable for ten minutes; a load waits at most thirty seconds
+// for room.
 const (
-	reviewDiffImageBudget  = 4 * reviewDiffImageMaxBytes
+	reviewDiffImageBudget  = 2 * reviewDiffImageMaxBytes
 	reviewDiffImageTTL     = 10 * time.Minute
 	reviewDiffImageMaxWait = 30 * time.Second
 )

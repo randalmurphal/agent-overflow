@@ -1,21 +1,34 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/forgeattach"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/sessionruntime"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
 
@@ -309,4 +322,184 @@ func TestStartRunsTheMemoryIdleRelease(t *testing.T) {
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
+}
+
+// The release trims the store: a second release with no store work since
+// the first finalizes every statement the writer had cached.
+func TestAppMemoryIdleReleaseTrimsTheStore(t *testing.T) {
+	t.Parallel()
+	a := newTestAppWithStore(t)
+	now := time.Now().UnixMilli()
+	if _, err := a.store.CreateProject(store.Project{ID: "p1", Path: t.TempDir(), Name: "Repo", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.store.PoolStats().Writer.CachedStatements; got == 0 {
+		t.Fatal("the store work cached no writer statement")
+	}
+	a.releaseOwnersIdleMemory()
+	a.releaseOwnersIdleMemory()
+	if got := a.store.PoolStats().Writer.CachedStatements; got != 0 {
+		t.Fatalf("the writer kept %d statements across two idle releases, want 0", got)
+	}
+}
+
+// The release sweeps the event rings, so a frame that has aged out but
+// that the bus's own sweep has not reached yet is not live through the
+// release's GC.
+func TestAppMemoryIdleReleaseSweepsAgedFrames(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		bus := transport.NewEventBus(0)
+		defer bus.Close()
+		srv, err := transport.New(transport.Config{Dispatcher: transport.NewDispatcher(), EventBus: bus, Token: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{}
+		a.SetTransportServer(srv)
+		channel := eventchan.ProviderItemEvent
+		if _, err := bus.EmitEntity(channel, "thread-A", "frame"); err != nil {
+			t.Fatal(err)
+		}
+		retained := func() bool {
+			for _, evt := range bus.Replay(map[string]uint64{string(channel): 0}) {
+				if !evt.Gap && evt.Seq == 1 {
+					return true
+				}
+			}
+			return false
+		}
+		// Aged, and between two of the bus's own sweeps.
+		<-time.After(transport.RingRetainFor + transport.RingSweepEvery/2) // the bubble's clock
+		synctest.Wait()
+		if !retained() {
+			t.Fatal("the bus's own sweep already released the frame; the test cannot tell the release's sweep from it")
+		}
+		a.releaseOwnersIdleMemory()
+		if retained() {
+			t.Fatal("the release kept a frame older than RingRetainFor")
+		}
+	})
+}
+
+// The release trims the attachment and image owners to their idle floors
+// and drops an expired import listing.
+func TestAppMemoryIdleReleaseTrimsTheImageAndImportOwners(t *testing.T) {
+	t.Parallel()
+	a := newTestAppWithStore(t)
+	a.credentialHomeOverride = t.TempDir()
+	const body = 3 << 20 // three bodies pass each 4 MiB floor
+
+	attachments := a.forgeAttachments()
+	for i := range 3 {
+		if _, err := attachments.Put(fmt.Sprint("a", i), forgeattach.Attachment{Data: make([]byte, body), Kind: forgeattach.KindImage}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	images := a.reviewDiffImages()
+	for i := range 3 {
+		if _, err := images.Load(t.Context(), fmt.Sprint("r", i), body, func([]byte) (string, error) { return "image/png", nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An import listing scanned once, then left past its TTL.
+	now := time.Now()
+	var scanned weak.Pointer[sessionimport.Row]
+	a.sessionImport.manager = a.newSessionImportManager(sessionimport.ManagerConfig{
+		Now: func() time.Time { return now },
+		Scan: func(context.Context, sessionimport.Deps, sessionimport.Filter) (sessionimport.ScanResult, error) {
+			rows := []sessionimport.Row{{ID: "row"}}
+			scanned = weak.Make(&rows[0])
+			return sessionimport.ScanResult{Rows: rows}, nil
+		},
+	})
+	if _, err := a.sessionImporter().List(false); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	if scanned.Value() == nil {
+		t.Fatal("the import listing is not held; the test cannot tell a release from it")
+	}
+	now = now.Add(sessionimport.ScanTTL + time.Second)
+
+	a.releaseOwnersIdleMemory()
+
+	if got := attachments.Bytes(); got > forgeattach.IdleCacheBytes {
+		t.Fatalf("the forge attachment cache holds %d bytes after the release, want at most %d", got, forgeattach.IdleCacheBytes)
+	}
+	if got := images.Held(); got > 4<<20 {
+		t.Fatalf("the review image store holds %d bytes after the release, want at most %d", got, 4<<20)
+	}
+	runtime.GC()
+	if scanned.Value() != nil {
+		t.Fatal("the release kept an expired import listing")
+	}
+}
+
+// The release trims the local image service's memory cache: with no cache
+// directory, derivatives are held in memory, and the coldest go first.
+func TestAppMemoryIdleReleaseTrimsLocalImages(t *testing.T) {
+	t.Parallel()
+	a := &App{} // no configDir: derivatives stay in memory
+	workspace := t.TempDir()
+	rng := rand.New(rand.NewPCG(1, 2))
+	ids := make([]string, 4)
+	var held int64
+	for i := range ids {
+		// Noise, so each derivative stays near its raw size.
+		img := image.NewNRGBA(image.Rect(0, 0, 1200, 1200))
+		for p := range img.Pix {
+			img.Pix[p] = byte(rng.Uint32())
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(workspace, fmt.Sprintf("noise-%d.png", i))
+		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := a.localImages().Resolve(path, workspace, 720)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !resolved.Derived {
+			t.Fatalf("image %d served undecorated; the test needs derivatives held in memory", i)
+		}
+		ids[i] = resolved.ContentID
+		held += localImageBytes(t, a, resolved.ContentID)
+	}
+	// Read last to first: the last image is the coldest, the first the hottest.
+	for i := len(ids) - 1; i >= 0; i-- {
+		localImageBytes(t, a, ids[i])
+	}
+	if held <= 4<<20+localImageBytes(t, a, ids[0]) {
+		t.Fatalf("the derivatives hold %d bytes; the test needs more than the floor plus one", held)
+	}
+
+	a.releaseOwnersIdleMemory()
+
+	if _, err := a.localImages().Open(ids[len(ids)-1]); err == nil {
+		t.Fatal("the release kept the coldest derivative past the idle floor")
+	}
+	localImageBytes(t, a, ids[0]) // the hottest stays servable
+}
+
+// localImageBytes reads a served local image's content, which also marks
+// it most recently used.
+func localImageBytes(t *testing.T, a *App, contentID string) int64 {
+	t.Helper()
+	content, err := a.localImages().Open(contentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := io.Copy(io.Discard, content.Content)
+	if closeErr := content.Content.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

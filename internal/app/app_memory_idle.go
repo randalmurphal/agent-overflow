@@ -1,7 +1,8 @@
 // app_memory_idle.go returns the backend's idle memory to the OS.
 //
 // Work leaves memory resident that nothing returns while the process idles:
-// the owners' caches stay at their budgets, Go's heap keeps the pages its
+// the owners' caches stay at their budgets, the store's SQLite connections
+// keep their compiled statements and page cache, Go's heap keeps the pages its
 // last busy period grew into (up to about twice the live heap at GOGC=100),
 // and the C allocator keeps what tree-sitter freed. Once the backend has
 // been quiet for memoryIdleQuiet, one release trims the owners' caches to
@@ -19,11 +20,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
 	"runtime/debug"
 	"runtime/metrics"
 	"time"
 
+	"agent-overflow/internal/forgeattach"
 	"agent-overflow/internal/memtrim"
 )
 
@@ -149,6 +152,39 @@ func (a *App) releaseOwnersIdleMemory() {
 	a.highlightService().ReleaseIdleMemory()
 	if a.git != nil {
 		a.git.ReleaseIdleMemory()
+	}
+	if c := a.forgeAttachCache.Load(); c != nil {
+		c.TrimToBytes(forgeattach.IdleCacheBytes)
+	}
+	if s := a.reviewDiffImageStore.Load(); s != nil {
+		s.ReleaseIdleMemory()
+	}
+	if s := a.localImageService.Load(); s != nil {
+		s.ReleaseIdleMemory()
+	}
+	a.sessionImporter().ReleaseIdleMemory()
+	// The bus's own sweep runs on its interval; an aged frame it has not
+	// reached yet would stay live through this release's GC.
+	if srv := a.transportServer.Load(); srv != nil {
+		srv.SweepAgedFrames()
+	}
+	if a.store != nil {
+		reportStoreIdleRelease(a.store.ReleaseIdleMemory(a.lifeCtx()))
+	}
+}
+
+// reportStoreIdleRelease logs a failed store trim. A trim that ran out of
+// time waiting for a connection in use, or whose App is shutting down, is
+// not a failure: the store was busy, and the next idle period trims it.
+// Shutdown joins the release loop before it closes the store, so a closed
+// store is not an outcome here.
+func reportStoreIdleRelease(err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		log.Printf("memory idle release: store busy, trim skipped: %v", err)
+	default:
+		log.Printf("memory idle release: store trim failed: %v", err)
 	}
 }
 

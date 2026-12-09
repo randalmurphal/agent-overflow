@@ -226,7 +226,7 @@ func (s *Stream) dropTree() {
 func (e *engine) parse(src []byte, old *tree_sitter.Tree) *tree_sitter.Tree {
 	p := acquireParser()
 	if err := p.SetLanguage(e.lang); err != nil {
-		releaseParser(p)
+		releaseParser(p, 0)
 		return nil
 	}
 	tree := p.Parse(src, old)
@@ -235,7 +235,7 @@ func (e *engine) parse(src []byte, old *tree_sitter.Tree) *tree_sitter.Tree {
 		p.Close()
 		return nil
 	}
-	releaseParser(p)
+	releaseParser(p, len(src))
 	return tree
 }
 

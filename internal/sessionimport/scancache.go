@@ -173,6 +173,17 @@ func (c *ScanCache) Reset() {
 	c.mu.Unlock()
 }
 
+// PruneExpired drops the cached scan once it is past its TTL. An expired
+// scan answers neither Get nor Lookup, but stays referenced until the next
+// scan replaces it; for a modal opened once, that is the process lifetime.
+func (c *ScanCache) PruneExpired() {
+	c.mu.Lock()
+	if !c.fresh() {
+		c.entry = nil
+	}
+	c.mu.Unlock()
+}
+
 func indexScanRows(rows []Row) map[string]Row {
 	byID := make(map[string]Row, len(rows))
 	for _, row := range rows {

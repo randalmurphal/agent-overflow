@@ -1647,6 +1647,11 @@ func (s *Server) PageMarker() string { return s.cfg.PageMarker }
 // last started or returned (Dispatcher.LastCallUnixNano).
 func (s *Server) LastCallUnixNano() int64 { return s.cfg.Dispatcher.LastCallUnixNano() }
 
+// SweepAgedFrames releases the frames older than RingRetainFor from the
+// server's event bus now (EventBus.SweepAged), for an idle release that
+// returns memory ahead of the bus's next sweep.
+func (s *Server) SweepAgedFrames() { s.cfg.EventBus.SweepAged() }
+
 // SessionConns is the live-session registry: the connections currently
 // carrying each durable session, and the teardown a revocation runs.
 //

@@ -78,6 +78,19 @@ func (m *workspaceMemo[T]) storeLocked(cwd, canonical string, value T, now time.
 		m.entries = make(map[string]workspaceMemoEntry[T])
 	}
 	m.entries[cwd] = workspaceMemoEntry[T]{canonical: canonical, lastUsed: now, value: value}
+	m.pruneExpiredLocked(now)
+}
+
+// pruneExpired drops workspaces whose last store is past workspaceMemoTTL
+// at now, which the next store would drop anyway, so an idle process does
+// not keep them until another scan.
+func (m *workspaceMemo[T]) pruneExpired(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pruneExpiredLocked(now)
+}
+
+func (m *workspaceMemo[T]) pruneExpiredLocked(now time.Time) {
 	for key, entry := range m.entries {
 		if now.Sub(entry.lastUsed) > workspaceMemoTTL {
 			delete(m.entries, key)

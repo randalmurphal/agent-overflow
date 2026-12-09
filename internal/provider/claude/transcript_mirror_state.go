@@ -296,6 +296,9 @@ func (p *mirrorProjection) remember(uuids []string) {
 		}
 		if len(p.seenSourceOrder) >= maxSeenMirrorSourceUUIDs {
 			oldest := p.seenSourceOrder[0]
+			// Clear the slot so the backing array does not pin the
+			// evicted id until the next append reallocates it.
+			p.seenSourceOrder[0] = ""
 			p.seenSourceOrder = p.seenSourceOrder[1:]
 			delete(p.seenSourceUUIDs, oldest)
 			if !p.seenEvicted {

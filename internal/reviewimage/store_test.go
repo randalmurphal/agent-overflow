@@ -521,3 +521,49 @@ func TestStoreCloseRejectsInFlightAndLateLoadsWithNoSweepTimer(t *testing.T) {
 		t.Fatalf("closed store retained state: used=%d timerNil=%v", store.used, store.sweepTimer == nil)
 	}
 }
+
+// An idle release keeps the most recently used entries within idleBytes,
+// drops the rest, and leaves an entry a response is reading.
+func TestReleaseIdleMemoryKeepsTheMostRecentWithinItsFloor(t *testing.T) {
+	t.Parallel()
+	const size = idleBytes / 2
+	store := newMetered(t, 8*size, time.Second)
+	load := func(key string) Entry {
+		t.Helper()
+		held, err := store.Load(context.Background(), key, size, fillWith(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	read := load("read")
+	reading, ok := store.Open(read.ID)
+	if !ok {
+		t.Fatal("the read entry does not open")
+	}
+	cold := load("cold")
+	load("warm")
+	hot := load("hot")
+	// Most recent first: hot, warm, cold, then read, which is being read.
+
+	store.ReleaseIdleMemory()
+
+	if _, ok := store.Open(cold.ID); ok {
+		t.Error("the release kept the least recently used unread entry")
+	}
+	if content, ok := store.Open(hot.ID); !ok {
+		t.Error("the release dropped the most recently used entry")
+	} else {
+		_ = content.Close()
+	}
+	// The read entry is skipped, not dropped; with hot it fills the floor.
+	if held := store.Held(); held != 2*size {
+		t.Errorf("held %d bytes after the release, want the read entry and the most recent (%d)", held, 2*size)
+	}
+	if err := reading.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if store.live != store.Held() {
+		t.Errorf("allocated %d bytes, the store says it holds %d", store.live, store.Held())
+	}
+}

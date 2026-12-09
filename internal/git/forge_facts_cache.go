@@ -145,15 +145,17 @@ func (f *factFlight[V]) await(ctx context.Context) (V, bool) {
 	}
 }
 
-// pruneExpired drops every entry past its expiry at now, which a later ask
-// would drop anyway; entries still valid stay however cold they are. It
-// visits every entry, and the caches it serves hold a few thousand.
-func (c *factCache[V]) pruneExpired(now time.Time) {
+// releaseIdle drops every entry past its expiry at now, which a later ask
+// would drop anyway, then the least recently used entries until at most
+// maxBytes remain. It visits every entry, and the caches it serves hold a
+// few thousand. Flights in progress are untouched and still settle.
+func (c *factCache[V]) releaseIdle(now time.Time, maxBytes int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lru.DeleteFunc(func(_ string, entry factEntry[V]) bool {
 		return !entry.expires.IsZero() && !now.Before(entry.expires)
 	})
+	c.lru.TrimToBytes(maxBytes)
 }
 
 // clear forgets every entry; flights in progress answer their waiters and

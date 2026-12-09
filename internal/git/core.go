@@ -403,19 +403,25 @@ func (c *Core) ResetForgeCaches() {
 	}
 }
 
-// ReleaseIdleMemory drops what an idle process need not hold: the fact
-// caches' expired entries and the forge transport's cold ETag bodies.
-// Valid facts stay, so a view opened after the idle period answers from
-// them as before.
+// ReleaseIdleMemory drops what an idle process need not hold: each fact
+// cache's expired entries, then its least recently used ones past its idle
+// floor (localFactIdleBytes, blobImageIdleBytes, forgeFactIdleBytes), the
+// status memos of workspaces no scan has touched for workspaceMemoTTL, and
+// the forge transport's cold ETag bodies. The most recently used facts
+// stay, so a view reopened after the idle period answers from them as
+// before; a trimmed fact is read again when next asked for. The open-PR
+// cache keeps its expired entries: each is its branch's last known PR.
 func (c *Core) ReleaseIdleMemory() {
 	now := c.nowFn()
-	c.localFacts.pruneExpired(now)
-	c.blobImages.pruneExpired(now)
+	c.localFacts.releaseIdle(now, localFactIdleBytes)
+	c.blobImages.releaseIdle(now, blobImageIdleBytes)
 	for _, forge := range c.forges {
-		if p, ok := forge.(interface{ pruneExpiredFacts(time.Time) }); ok {
-			p.pruneExpiredFacts(now)
+		if p, ok := forge.(interface{ releaseIdleFacts(time.Time) }); ok {
+			p.releaseIdleFacts(now)
 		}
 	}
+	c.untrackedLines.pruneExpired(now)
+	c.trackedChurnMemos.pruneExpired(now)
 	if c.forgeAPI != nil {
 		c.forgeAPI.ReleaseIdleMemory()
 	}

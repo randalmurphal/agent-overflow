@@ -282,7 +282,7 @@ func TestWatermarkKeepsReconnectFromGapping(t *testing.T) {
 	}
 
 	clock.advance(RingRetainFor + time.Nanosecond)
-	bus.sweepAged()
+	bus.SweepAged()
 	if out := bus.Replay(map[string]uint64{string(item): marks[0].Seq}); len(out) != 0 {
 		t.Fatalf("replay from the watermark = %s, want nothing", describeReplay(out))
 	}

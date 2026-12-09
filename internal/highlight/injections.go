@@ -144,7 +144,7 @@ func (iq *injectionQuery) collectInjectionsInRanges(root *tree_sitter.Node, src 
 
 func (iq *injectionQuery) collectInjectionsBounded(root *tree_sitter.Node, src []byte, lo, hi int) []injectionSite {
 	qc := acquireQueryCursor()
-	defer releaseQueryCursor(qc)
+	defer releaseQueryCursor(qc, hi-lo)
 	if lo > 0 || hi < len(src) {
 		qc.SetByteRange(uint(lo), uint(hi))
 	}

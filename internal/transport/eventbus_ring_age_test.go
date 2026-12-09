@@ -118,6 +118,8 @@ func TestRingRetainForCoversTheReconnectBudget(t *testing.T) {
 // older than RingRetainFor, and when that empties the ring it frees the
 // grown backing and starts over at the initial size.
 func TestRingAppendReleasesAgedFrames(t *testing.T) {
+	// u is a fifth of RingRetainFor.
+	u := RingRetainFor / 5
 	clock := newRingClock()
 	bus := newEventBus(0, clock.now)
 	defer bus.Close()
@@ -129,9 +131,9 @@ func TestRingAppendReleasesAgedFrames(t *testing.T) {
 	if v := viewRing(t, bus, item); v.count != 40 || v.slots != 64 {
 		t.Fatalf("after the burst: count %d in %d slots, want 40 in 64", v.count, v.slots)
 	}
-	clock.advance(3 * time.Minute)
+	clock.advance(3 * u)
 	young := []Event{emitOn(t, bus, item), emitOn(t, bus, item)}
-	clock.advance(2*time.Minute + time.Nanosecond)
+	clock.advance(2*u + time.Nanosecond)
 	young = append(young, emitOn(t, bus, item))
 
 	v := viewRing(t, bus, item)
@@ -154,25 +156,27 @@ func TestRingAppendReleasesAgedFrames(t *testing.T) {
 // TestRingGrowKeepsStampsInStep: grow moves each frame's stamp with it,
 // including from a wrapped ring, so aging releases exactly the old frames.
 func TestRingGrowKeepsStampsInStep(t *testing.T) {
+	// u is a fifth of RingRetainFor.
+	u := RingRetainFor / 5
 	clock := newRingClock()
 	bus := newEventBus(0, clock.now)
 	defer bus.Close()
 	item := fixtureChannel(t, eventchan.ProviderItemEvent, RetentionDefault)
 
-	clock.advance(time.Minute)
+	clock.advance(u)
 	for range 40 {
-		emitOn(t, bus, item) // seq 1-40 at 1m, across two grows
+		emitOn(t, bus, item) // seq 1-40 at 1u, across two grows
 	}
-	clock.advance(3 * time.Minute)
-	emitOn(t, bus, item) // seq 41-42 at 4m
+	clock.advance(3 * u)
+	emitOn(t, bus, item) // seq 41-42 at 4u
 	emitOn(t, bus, item)
-	clock.advance(time.Minute + time.Nanosecond)
-	emitOn(t, bus, item) // seq 43 at 5m+1ns, when the burst is 4m+1ns old
+	clock.advance(u + time.Nanosecond)
+	emitOn(t, bus, item) // seq 43 at 5u+1ns, when the burst is 4u+1ns old
 	if v := viewRing(t, bus, item); v.count != 43 {
 		t.Fatalf("ring holds %d frames before the burst aged, want 43", v.count)
 	}
-	clock.advance(time.Minute)
-	emitOn(t, bus, item) // seq 44 at 6m+1ns releases the burst
+	clock.advance(u)
+	emitOn(t, bus, item) // seq 44 at 6u+1ns releases the burst
 	if v := viewRing(t, bus, item); v.count != 4 || v.head != 40 || v.slots != 64 {
 		t.Fatalf("after the burst aged: %+v, want 4 frames from slot 40 of 64", v)
 	}
@@ -182,8 +186,8 @@ func TestRingGrowKeepsStampsInStep(t *testing.T) {
 	if v := viewRing(t, bus, item); v.count != 65 || v.slots != 128 {
 		t.Fatalf("after wrapping: %+v, want 65 frames in 128 slots", v)
 	}
-	clock.advance(3 * time.Minute)
-	emitOn(t, bus, item) // seq 106 at 9m+1ns releases seq 41-42 only
+	clock.advance(3 * u)
+	emitOn(t, bus, item) // seq 106 at 9u+1ns releases seq 41-42 only
 	if v := viewRing(t, bus, item); v.count != 64 {
 		t.Fatalf("ring holds %d frames, want seq 43-106", v.count)
 	}
@@ -199,6 +203,8 @@ func TestRingGrowKeepsStampsInStep(t *testing.T) {
 // the frames strictly older than RingRetainFor, frees the backing of a
 // ring it empties, and leaves ephemeral rings as they were.
 func TestRingSweepReleasesAgedFrames(t *testing.T) {
+	// u is a fifth of RingRetainFor.
+	u := RingRetainFor / 5
 	clock := newRingClock()
 	bus := newEventBus(0, clock.now)
 	defer bus.Close()
@@ -215,11 +221,11 @@ func TestRingSweepReleasesAgedFrames(t *testing.T) {
 	for range 3 {
 		emitOn(t, bus, ephemeral)
 	}
-	clock.advance(3 * time.Minute)
+	clock.advance(3 * u)
 	young := []Event{emitOn(t, bus, item), emitOn(t, bus, item)}
 
-	clock.advance(2 * time.Minute)
-	bus.sweepAged()
+	clock.advance(2 * u)
+	bus.SweepAged()
 	if v := viewRing(t, bus, item); v.count != 42 {
 		t.Fatalf("at exactly RingRetainFor: item ring holds %d frames, want all 42", v.count)
 	}
@@ -228,7 +234,7 @@ func TestRingSweepReleasesAgedFrames(t *testing.T) {
 	}
 
 	clock.advance(time.Nanosecond)
-	bus.sweepAged()
+	bus.SweepAged()
 	if v := viewRing(t, bus, item); v.count != 2 || v.bytes != wireBytes(young...) || v.seq != 42 || v.dropped != 0 {
 		t.Fatalf("item ring after the sweep = %+v, want the 2 young frames (%d bytes) at seq 42", v, wireBytes(young...))
 	}
@@ -244,7 +250,7 @@ func TestRingSweepReleasesAgedFrames(t *testing.T) {
 	}
 
 	clock.advance(RingRetainFor)
-	bus.sweepAged()
+	bus.SweepAged()
 	if v := viewRing(t, bus, item); v.count != 0 || v.bytes != 0 || !v.backingNil || !v.stampsNil {
 		t.Fatalf("item ring after its last frames aged = %+v, want empty with nil backing", v)
 	}
@@ -254,6 +260,8 @@ func TestRingSweepReleasesAgedFrames(t *testing.T) {
 // below a released frame gets the gap marker at the ring's seq, and one
 // above the head keeps its marker, whether aging left frames or none.
 func TestRingReplayAfterAging(t *testing.T) {
+	// u is a fifth of RingRetainFor.
+	u := RingRetainFor / 5
 	clock := newRingClock()
 	bus := newEventBus(0, clock.now)
 	defer bus.Close()
@@ -271,11 +279,11 @@ func TestRingReplayAfterAging(t *testing.T) {
 	for range 3 {
 		emitOn(t, bus, item)
 	}
-	clock.advance(3 * time.Minute)
+	clock.advance(3 * u)
 	emitOn(t, bus, item)
 	emitOn(t, bus, item)
-	clock.advance(2*time.Minute + time.Nanosecond)
-	bus.sweepAged()
+	clock.advance(2*u + time.Nanosecond)
+	bus.SweepAged()
 
 	if out := replay(5); len(out) != 0 {
 		t.Fatalf("cursor at the head: replay = %s, want nothing", describeReplay(out))
@@ -287,7 +295,7 @@ func TestRingReplayAfterAging(t *testing.T) {
 	wantGap("cursor above the head", replay(6), 5)
 
 	clock.advance(RingRetainFor)
-	bus.sweepAged()
+	bus.SweepAged()
 	if v := viewRing(t, bus, item); v.count != 0 {
 		t.Fatalf("ring holds %d frames, want every frame aged", v.count)
 	}
@@ -319,7 +327,7 @@ func TestRingLatestOnlyFrameDoesNotAge(t *testing.T) {
 	emitOn(t, bus, stats)
 	current := emitOn(t, bus, stats)
 	clock.advance(10 * RingRetainFor)
-	bus.sweepAged()
+	bus.SweepAged()
 
 	if v := viewRing(t, bus, stats); v.count != 1 || v.bytes != wireBytes(current) {
 		t.Fatalf("latest-only ring after the sweep = %+v, want its current frame", v)
@@ -374,10 +382,11 @@ func TestRingSweepInterleavesWithEmit(t *testing.T) {
 		}()
 		<-done
 		synctest.Wait()
-		// At 900 s the sweep releases frames stamped before 600 s and keeps
-		// the 30 emitted from 600 s to 890 s.
-		if v := viewRing(t, bus, item); v.count != 30 || v.seq != 90 {
-			t.Fatalf("ring after 15 minutes = %+v, want the last 30 of 90 frames", v)
+		// At 900 s the sweep releases frames stamped before 900 s less
+		// RingRetainFor and keeps the ones emitted since, one per 10 s.
+		want := int(RingRetainFor / (10 * time.Second))
+		if v := viewRing(t, bus, item); v.count != want || v.seq != 90 {
+			t.Fatalf("ring after 15 minutes = %+v, want the last %d of 90 frames", v, want)
 		}
 	})
 }

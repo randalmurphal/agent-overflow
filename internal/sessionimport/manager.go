@@ -294,6 +294,10 @@ func (m *Manager) Cancel(importID string) error {
 // Reset invalidates the provider-home listing cache.
 func (m *Manager) Reset() { m.scanCache().Reset() }
 
+// ReleaseIdleMemory drops the provider-home listing once it has expired,
+// for an idle process to return its rows.
+func (m *Manager) ReleaseIdleMemory() { m.scanCache().PruneExpired() }
+
 // Stop prevents new runs, cancels the active run, and joins it. It is
 // idempotent and must complete before the backing store is closed.
 func (m *Manager) Stop() {

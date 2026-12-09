@@ -10,10 +10,10 @@ import (
 
 // scannerBufInitial / scannerBufMax bound the JSONL line scanner. 16 MB
 // max is well above any realistic single-line transcript record (each
-// record is one turn / one tool result); the initial 1 MB keeps the
+// record is one turn / one tool result); the initial 64 KiB keeps the
 // allocation small for short sessions.
 const (
-	scannerBufInitial = 1 * 1024 * 1024
+	scannerBufInitial = 64 << 10
 	scannerBufMax     = 16 * 1024 * 1024
 )
 

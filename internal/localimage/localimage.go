@@ -99,6 +99,23 @@ func (s *Service) Clear() {
 	s.cache.Clear()
 }
 
+// idleCacheBytes is what ReleaseIdleMemory keeps of the memory cache.
+// Most entries are a file's identity, a few hundred bytes, so the floor
+// keeps thousands of them; what a trim frees is mostly derivatives held
+// as bytes.
+const idleCacheBytes = 4 << 20
+
+// ReleaseIdleMemory trims the memory cache to idleCacheBytes, least
+// recently used first, for an idle process to return the rest. A dropped
+// content id misses like an expired one, and its client resolves the image
+// again.
+func (s *Service) ReleaseIdleMemory() {
+	if s == nil || s.cache == nil {
+		return
+	}
+	s.cache.TrimToBytes(idleCacheBytes)
+}
+
 // Close permanently clears the memory cache, stops its sweep timer, and rejects
 // any late Resolve finishing after shutdown so it cannot retain an entry or
 // re-arm a sweep timer.

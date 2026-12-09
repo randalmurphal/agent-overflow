@@ -238,3 +238,17 @@ func TestSessionLeafScannerDedupsTailReplayBeyondLiveWindow(t *testing.T) {
 		t.Fatalf("canonicalLeaf = %q, want %q", got, want)
 	}
 }
+
+// A row longer than the scanner's initial buffer still scans.
+func TestSessionLeafScannerReadsARowPastTheInitialBuffer(t *testing.T) {
+	big := strings.Repeat("x", 1<<20)
+	transcript := `{"type":"user","uuid":"u-0","parentUuid":"","message":{"role":"user","content":"` + big + `"}}` + "\n" +
+		`{"type":"user","uuid":"u-1","parentUuid":"u-0","message":{"role":"user","content":"x"}}` + "\n"
+	tracker, _, err := scanSessionTrackerAndBranch(strings.NewReader(transcript))
+	if err != nil {
+		t.Fatalf("scanSessionTrackerAndBranch: %v", err)
+	}
+	if got := tracker.canonicalLeaf(); got != "u-1" {
+		t.Fatalf("canonicalLeaf = %q, want u-1", got)
+	}
+}

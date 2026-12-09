@@ -2,14 +2,23 @@ package terminal
 
 import "sync"
 
+// ringInitialBytes is the backing array a ring starts with. An idle shell
+// writes a prompt and little else, so the array grows to its capacity only
+// as output arrives.
+const ringInitialBytes = 8 << 10
+
 // ringBuffer is a byte-oriented circular buffer used for session replay.
 // Writes past the capacity drop the oldest bytes. All methods are safe for
 // concurrent use.
 type ringBuffer struct {
-	mu   sync.Mutex
-	data []byte // len == capacity; wraps at start+len >= capacity
+	mu sync.Mutex
+	// capacity is the most bytes the buffer keeps. data grows to it
+	// lazily; it wraps only once len(data) == capacity, so while it is
+	// smaller the contents are data[:length] with start 0.
+	capacity int
+	data     []byte
 	// start points at the oldest byte; length is how many bytes are currently
-	// stored. When length == len(data) the buffer is full and further writes
+	// stored. When length == capacity the buffer is full and further writes
 	// evict from start.
 	start  int
 	length int
@@ -19,19 +28,33 @@ func newRingBuffer(capacity int) *ringBuffer {
 	if capacity <= 0 {
 		capacity = 1
 	}
-	return &ringBuffer{data: make([]byte, capacity)}
+	return &ringBuffer{capacity: capacity, data: make([]byte, min(capacity, ringInitialBytes))}
 }
 
 // append writes p into the buffer, evicting older bytes as necessary.
 func (r *ringBuffer) append(p []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	capacity := len(r.data)
+	capacity := r.capacity
 	if len(p) >= capacity {
 		// Only the last `capacity` bytes will survive; keep the tail.
+		if len(r.data) < capacity {
+			r.data = make([]byte, capacity)
+		}
 		copy(r.data, p[len(p)-capacity:])
 		r.start = 0
 		r.length = capacity
+		return
+	}
+	if need := r.length + len(p); need > len(r.data) && len(r.data) < capacity {
+		// Not yet wrapped: start is 0 and the contents are data[:length].
+		grown := make([]byte, min(capacity, max(need, 2*len(r.data))))
+		copy(grown, r.data[:r.length])
+		r.data = grown
+	}
+	if len(r.data) < capacity {
+		copy(r.data[r.length:], p)
+		r.length += len(p)
 		return
 	}
 
@@ -62,8 +85,7 @@ func (r *ringBuffer) snapshot() []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]byte, r.length)
-	capacity := len(r.data)
-	firstLen := capacity - r.start
+	firstLen := len(r.data) - r.start
 	if firstLen > r.length {
 		firstLen = r.length
 	}

@@ -29,6 +29,11 @@ const (
 	// referenced alongside it.
 	DefaultCacheBytes int64 = 128 << 20
 
+	// IdleCacheBytes is what an idle process keeps of the cache
+	// (Cache.TrimToBytes): the most recently used attachments. A dropped
+	// id 404s like an expired one, and the client fetches it again.
+	IdleCacheBytes int64 = 4 << 20
+
 	// DefaultTTL is how long fetched bytes stay resolvable. Long enough
 	// to cover a reader scrolling back through a review, short enough
 	// that a closed pane does not pin a video for the session.

@@ -30,15 +30,28 @@ var eventPayloadBufPool = sync.Pool{
 // gap while a thread runs 100 agents at the rate the CLI writes them. The
 // harness measures that burst at about 150 frames/s on the busiest
 // channel, provider:item_event (e2e/tests/transport-replay-burst.spec.ts),
-// so the ring holds 55 s of it. One ring serves every thread, so threads
-// bursting at once share the window. Tests can configure smaller rings to
-// exercise overflow.
+// whose replayed frames that spec measures at 1,382 bytes on average:
+// about 6.2 MB over 30 s. RingByteBudget holds 40 s of it. One ring serves
+// every thread, so threads bursting at once share the window. Tests can
+// configure smaller rings to exercise overflow.
 const DefaultRingCapacity = 8192
 
 // RingByteBudget bounds the wire bytes one ring retains, so a channel of
-// large frames (terminal output) keeps what fits in it rather than
-// DefaultRingCapacity of them. The newest frame is always retained.
-const RingByteBudget = 16 << 20
+// large frames keeps what fits in it rather than DefaultRingCapacity of
+// them. The newest frame is always retained.
+const RingByteBudget = 8 << 20
+
+// BulkOutputRingBytes is the byte budget of a ChannelPolicy.BulkOutput
+// ring: output whose client recovers a gap from the output's own source
+// (the policy's membership rule), so its ring need not hold a large burst.
+const BulkOutputRingBytes = 2 << 20
+
+// RingBytesCeiling bounds the wire bytes every ring retains together. Each
+// ring stays within its own budget; the ceiling stops many channels that
+// burst at once from each keeping a full one. Past it, Emit evicts the
+// oldest frames of the ring retaining the most bytes, never a ring's
+// newest frame, so a latest-only ring keeps its value.
+const RingBytesCeiling = 24 << 20
 
 // RingRetainFor bounds how long a RetentionDefault ring retains a frame.
 // The ring serves reconnects, and the client's reconnect backoff caps at
@@ -91,6 +104,9 @@ const DefaultSubscriberBuffer = 1024
 //   - Replay holds an RLock for the duration of the per-channel walk.
 //   - The sweeper goroutine takes mu every RingSweepEvery to release
 //     aged frames from every ring. Close stops it and waits for it.
+//   - retainedBytes, the bytes every ring retains, changes with the rings
+//     under mu, so Emit enforces RingBytesCeiling in its critical section
+//     with one comparison, and scans the rings only past the ceiling.
 //   - subList is a maintained slice mirroring subs map membership so
 //     Emit doesn't allocate-and-copy a snapshot per call. Updated
 //     inside Subscribe / Subscriber.Close under the same mu. Slice
@@ -126,8 +142,12 @@ type EventBus struct {
 	capacity  int
 	// ringBytes is each ring's byte budget (RingByteBudget).
 	ringBytes int
-	subBuf    int
-	closed    atomic.Bool
+	// retainedBytes is the WireBytes every ring retains together;
+	// bytesCeiling (RingBytesCeiling) bounds it. Both are guarded by mu.
+	retainedBytes int
+	bytesCeiling  int
+	subBuf        int
+	closed        atomic.Bool
 	// now is the bus clock, time.Now outside tests. epoch is its reading
 	// at construction; ring stamps are durations since it (clock).
 	now   func() time.Time
@@ -158,6 +178,7 @@ type ringDeliveryPolicy struct {
 	scopeFiltered      bool
 	backgroundWithheld bool
 	retention          Retention
+	bulkOutput         bool
 }
 
 func deliveryPolicyForChannel(channel string) ringDeliveryPolicy {
@@ -173,6 +194,7 @@ func deliveryPolicyForChannel(channel string) ringDeliveryPolicy {
 		scopeFiltered:      policy.EntityFiltered && policy.TranscriptScopeFiltered,
 		backgroundWithheld: backgroundWithheldChannel(channel),
 		retention:          policy.Retention,
+		bulkOutput:         policy.BulkOutput,
 	}
 }
 
@@ -208,9 +230,14 @@ type ring struct {
 const ringInitialCapacity = 16
 
 // newRing sizes channel's ring from its retention (event_channels.go):
-// capacity is the depth of a RetentionDefault ring.
+// capacity is the depth of a RetentionDefault ring, and byteBudget the
+// bytes of any ring but a BulkOutput one, which keeps at most
+// BulkOutputRingBytes.
 func newRing(channel string, capacity, byteBudget int) *ring {
 	policy := deliveryPolicyForChannel(channel)
+	if policy.bulkOutput {
+		byteBudget = min(byteBudget, BulkOutputRingBytes)
+	}
 	r := &ring{capacity: capacity, byteBudget: byteBudget, policy: policy}
 	switch policy.retention {
 	case RetentionEphemeral:
@@ -467,15 +494,16 @@ func newEventBus(capacity int, now func() time.Time) *EventBus {
 		capacity = DefaultRingCapacity
 	}
 	b := &EventBus{
-		rings:     make(map[string]*ring),
-		subs:      make(map[*Subscriber]struct{}),
-		subList:   nil,
-		capacity:  capacity,
-		ringBytes: RingByteBudget,
-		subBuf:    DefaultSubscriberBuffer,
-		now:       now,
-		epoch:     now(),
-		stopSweep: make(chan struct{}),
+		rings:        make(map[string]*ring),
+		subs:         make(map[*Subscriber]struct{}),
+		subList:      nil,
+		capacity:     capacity,
+		ringBytes:    RingByteBudget,
+		bytesCeiling: RingBytesCeiling,
+		subBuf:       DefaultSubscriberBuffer,
+		now:          now,
+		epoch:        now(),
+		stopSweep:    make(chan struct{}),
 	}
 	b.sweeper.Go(b.runSweeper)
 	return b
@@ -497,19 +525,44 @@ func (b *EventBus) runSweeper() {
 		case <-b.stopSweep:
 			return
 		case <-tick.C:
-			b.sweepAged()
+			b.SweepAged()
 		}
 	}
 }
 
-// sweepAged releases every ring's frames older than RingRetainFor. Only
-// aging rings hold frames it can release.
-func (b *EventBus) sweepAged() {
+// SweepAged releases every ring's frames older than RingRetainFor now,
+// as the sweeper does every RingSweepEvery. Only aging rings hold frames
+// it can release. Safe at any time, including after Close.
+func (b *EventBus) SweepAged() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock()
 	for _, r := range b.rings {
+		before := r.bytes
 		r.releaseAged(now)
+		b.retainedBytes += r.bytes - before
+	}
+}
+
+// trimToCeiling evicts the oldest frames of the ring retaining the most
+// bytes until every ring together retains at most bytesCeiling, never a
+// ring's newest frame. Emit calls it with mu held, only past the ceiling.
+func (b *EventBus) trimToCeiling() {
+	for b.retainedBytes > b.bytesCeiling {
+		var largest *ring
+		for _, r := range b.rings {
+			if r.count > 1 && (largest == nil || r.bytes > largest.bytes) {
+				largest = r
+			}
+		}
+		if largest == nil {
+			return
+		}
+		for largest.count > 1 && b.retainedBytes > b.bytesCeiling {
+			before := largest.bytes
+			largest.evictOldest()
+			b.retainedBytes += largest.bytes - before
+		}
 	}
 }
 
@@ -649,7 +702,12 @@ func (b *EventBus) EmitScoped(typedChannel eventchan.Channel, entityKey, entityS
 	ringEvt.Data = nil
 	// Stamped under mu, so stamps rise in ring order and releaseAged can
 	// stop at the first young frame.
+	before := r.bytes
 	r.append(ringEvt, b.clock())
+	b.retainedBytes += r.bytes - before
+	if b.retainedBytes > b.bytesCeiling {
+		b.trimToCeiling()
+	}
 
 	// deliver is non-blocking. Keeping fanout under mu makes sequence
 	// assignment, ring append, and live delivery one ordered operation. A
@@ -911,6 +969,7 @@ func (b *EventBus) DropRetained() {
 		r.head, r.count, r.bytes = 0, 0, 0
 		r.dropped = r.seq
 	}
+	b.retainedBytes = 0
 }
 
 func (b *EventBus) Replay(lastSeqByChannel map[string]uint64) []Event {

@@ -9,8 +9,10 @@
 // overlaps it can wait on the lock; it never affects correctness. Call it
 // after work that freed a large C heap, not on a hot path.
 //
-// glibc keeps freed pages resident until malloc_trim, so on Linux the call
-// returns most of a burst. macOS's allocator already marks freed pages
-// reusable, which stops charging them to the process, so there the call
-// returns only what the allocator kept.
+// glibc keeps freed pages resident until malloc_trim, so on Linux
+// malloc_trim(0) returns most of a burst's RssAnon. macOS's libmalloc
+// already marks freed pages reusable as it frees them, which stops charging
+// them to the process; after a burst, malloc_zone_pressure_relief left
+// phys_footprint unchanged in measurements, so there the call is kept for
+// whatever a zone still holds but returns little or nothing.
 package memtrim

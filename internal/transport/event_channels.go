@@ -222,6 +222,19 @@ type ChannelPolicy struct {
 	// row instead. A frame this column cannot attribute is a root-scope
 	// frame, which is the delivering direction.
 	TranscriptScopeFiltered bool
+	// BulkOutput bounds the channel's ring to BulkOutputRingBytes rather
+	// than RingByteBudget.
+	//
+	// MEMBERSHIP RULE: the frames are raw output (PTY bytes, a background
+	// command's output, CI log text) whose client recovers from a gap by
+	// reading the output's own source again rather than from the ring: a
+	// terminal from its session's replay buffer (the newest 256 KiB), a
+	// take-control terminal from its provider terminal replay, a background
+	// command from its output file, a CI log by sending its follows again,
+	// which read on from the log's index. A gap past the ring costs that
+	// read; a terminal's output older than its replay buffer is lost to the
+	// client as on any terminal gap.
+	BulkOutput bool
 	// Why records the decision.
 	Why string
 }
@@ -546,10 +559,11 @@ var channelPolicies = []ChannelPolicy{
 			"the same pipeline.",
 	},
 	{
-		Channel:   eventchan.PRCILog,
-		Audience:  AudienceAny,
-		Retention: RetentionDefault,
-		Scope:     ScopeGitOperate,
+		Channel:    eventchan.PRCILog,
+		Audience:   AudienceAny,
+		Retention:  RetentionDefault,
+		BulkOutput: true,
+		Scope:      ScopeGitOperate,
 		Why: "Appended text of a CI job log somebody is following: build output " +
 			"of a private repository, which can echo secrets a job printed. " +
 			"Gated like pr:updated; only sessions that called SetPRCILogFollows " +
@@ -730,6 +744,7 @@ var channelPolicies = []ChannelPolicy{
 		Channel:        eventchan.ProviderBackgroundTaskOutput,
 		Audience:       AudienceAny,
 		Retention:      RetentionDefault,
+		BulkOutput:     true,
 		Scope:          ScopeThreadsRead,
 		EntityFiltered: true,
 		Why: "The live tail of a running background command's output file, " +
@@ -972,10 +987,11 @@ var channelPolicies = []ChannelPolicy{
 			"tray shows every agent's progress without naming a scope.",
 	},
 	{
-		Channel:   eventchan.ProviderTerminalOutput,
-		Audience:  AudienceAny,
-		Retention: RetentionDefault,
-		Scope:     ScopeTerminalOperate,
+		Channel:    eventchan.ProviderTerminalOutput,
+		Audience:   AudienceAny,
+		Retention:  RetentionDefault,
+		BulkOutput: true,
+		Scope:      ScopeTerminalOperate,
 		Why: "Raw PTY bytes of a claude-tui take-control session — command " +
 			"output, file contents, anything on the TUI's screen — the same " +
 			"data class as terminal:output. Scope is the gate: " +
@@ -1442,10 +1458,11 @@ var channelPolicies = []ChannelPolicy{
 			"terminal that stays invisible for its whole life.",
 	},
 	{
-		Channel:   eventchan.TerminalOutput,
-		Audience:  AudienceAny,
-		Retention: RetentionDefault,
-		Scope:     ScopeTerminalOperate,
+		Channel:    eventchan.TerminalOutput,
+		Audience:   AudienceAny,
+		Retention:  RetentionDefault,
+		BulkOutput: true,
+		Scope:      ScopeTerminalOperate,
 		Why: "Raw local PTY bytes — command output, file contents, anything " +
 			"on the terminal's screen. Scope is the gate: GetTerminalReplay " +
 			"returns the same bytes and OpenTerminal / WriteTerminal drive the " +
