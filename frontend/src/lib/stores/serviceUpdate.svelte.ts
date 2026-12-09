@@ -15,7 +15,9 @@
 // the wire and needs `access:admin`. A desktop runs the same in-app flow
 // for both, so where the in-app updater already shows the page's own
 // computer, this one leaves it out (`updatableMachines`). A computer that
-// answers neither `supervised` nor `remoteUpdatable` renders nothing here.
+// answers neither `supervised` nor `remoteUpdatable`, refuses this device, or
+// has been unreachable for the settle time is a muted row on that page
+// (`fleetUpdates.ts`).
 //
 // Three things about the flow, all decided by the backend and mirrored
 // here rather than re-decided:
@@ -52,7 +54,14 @@ import {
 import { wailsEventOn } from './wailsEvents';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { getAttachedBackends } from './attachedBackends.svelte';
-import { isMethodUnavailableError, onBackendHelloChange, onBackendStatusChange, getTransportHelloFor } from './transportStatus.svelte';
+import {
+  backendUnreachableSettled,
+  getTransportHelloFor,
+  getTransportStatusFor,
+  isMethodUnavailableError,
+  onBackendHelloChange,
+  onBackendStatusChange,
+} from './transportStatus.svelte';
 import {
   attachedBackends as registryBackends,
   backendKeyForOrigin,
@@ -62,6 +71,7 @@ import {
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { hasScope } from '../transport/scopes';
 import { isScopeRefusal } from '../transport/scopeRefusal';
+import { isTerminalConnectionStatus } from '../transport/connectionRefusal';
 import { userFacingError } from '../utils/userFacingError';
 
 export type { ReleaseSummary, ServiceUpdateStatus };
@@ -83,6 +93,8 @@ export interface MachineUpdate {
   status: ServiceUpdateStatus | null;
   /** A failed read that was not a refusal. Refusals leave `status` null and say nothing. */
   loadError: string;
+  /** The computer's version has no update status to read: it predates updates over the wire. */
+  unsupported: boolean;
   /** Request sent, first status frame not yet back. */
   requesting: boolean;
   canceling: boolean;
@@ -113,6 +125,7 @@ export interface MachineUpdate {
 const EMPTY: MachineUpdate = Object.freeze({
   status: null,
   loadError: '',
+  unsupported: false,
   requesting: false,
   canceling: false,
   closingTerminals: false,
@@ -163,8 +176,22 @@ function remoteUpdatable(status: ServiceUpdateStatus | null): boolean {
 }
 
 /**
+ * Whether this surface can update `key` now: it answered as updatable, does
+ * not refuse this device, and has not been unreachable for the settle time,
+ * so a brief drop moves nothing on the page. A computer mid-update keeps
+ * its card through the outage its own restart causes.
+ */
+function updatableNow(key: BackendKey): boolean {
+  const m = machines.get(key);
+  if (!remoteUpdatable(m.status)) return false;
+  if (m.requesting || isServiceUpdateInFlight(m.status!.phase)) return true;
+  return !backendUnreachableSettled(key) && !isTerminalConnectionStatus(getTransportStatusFor(key).status);
+}
+
+/**
  * The attached computers this page can update over the wire, home first.
- * What Settings → Updates renders a card for. `localShowsHome` is whether
+ * What Settings → Updates renders a card for; every other attached
+ * computer is a muted row there. `localShowsHome` is whether
  * the in-app updater already shows the page's own computer
  * (`updates.svelte.ts` `supported`); that computer is then left out, so a
  * desktop never lists itself twice, while a phone or a browser lists every
@@ -174,20 +201,20 @@ export function updatableMachines(localShowsHome: boolean): BackendKey[] {
   const keys: BackendKey[] = [];
   for (const entry of getAttachedBackends()) {
     if (localShowsHome && entry.id === HOME_BACKEND) continue;
-    if (remoteUpdatable(machines.get(entry.id).status)) keys.push(entry.id);
+    if (updatableNow(entry.id)) keys.push(entry.id);
   }
   return keys;
 }
 
 /**
  * The newer version Settings → Updates offers for `key` over the wire, or
- * '' when it offers none: the computer can be updated from here and has a
- * release waiting. What a computer's row on Computers offers too, so the
- * row never sends a person to an Updates page without its card.
+ * '' when it offers none: the computer can be updated from here now and
+ * has a release waiting. What a computer's row on Computers offers too, so
+ * the row never sends a person to an Updates page without its card.
  */
 export function machineUpdateOffer(key: BackendKey): string {
   const status = machines.get(key).status;
-  return remoteUpdatable(status) && status!.available ? status!.latestVersion ?? '' : '';
+  return updatableNow(key) && status!.available ? status!.latestVersion ?? '' : '';
 }
 
 /**
@@ -275,8 +302,9 @@ export async function loadMachineUpdate(key: BackendKey): Promise<void> {
     applyServiceUpdateStatus(key, status);
   } catch (err) {
     if (statusReads.get(key) !== request) return;
-    if (isScopeRefusal(err) || isMethodUnavailableError(err)) return;
-    patch(key, { loadError: userFacingError(err, 'Could not read the update status.') });
+    if (isScopeRefusal(err)) return;
+    if (isMethodUnavailableError(err)) patch(key, { unsupported: true });
+    else patch(key, { loadError: userFacingError(err, 'Could not read the update status.') });
   } finally {
     if (statusReads.get(key) === request) statusReads.delete(key);
   }

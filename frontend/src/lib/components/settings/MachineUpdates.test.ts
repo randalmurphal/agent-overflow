@@ -70,9 +70,10 @@ describe('<MachineUpdates>', () => {
     expect(cards).toHaveLength(2);
     expect(cards[1].textContent).toContain('Studio Mac');
     expect(cards[1].textContent).toContain('Running 1.1.0');
-    const intro = getByTestId('machine-updates').textContent ?? '';
-    expect(intro).toContain('Paired computers install the version you pick');
-    expect(intro).not.toContain('running as a service');
+    // The badge names what kind of computer it is; no copy says "service".
+    expect(cards[0].textContent).toContain('Server');
+    expect(cards[1].textContent).toContain('Desktop');
+    expect(getByTestId('machine-updates').textContent).not.toContain('running as a service');
   });
 
   it('leaves the desktop’s own computer to the section above it, and lists the others', async () => {
@@ -212,7 +213,7 @@ describe('<MachineUpdates>', () => {
     const { findByTestId, queryByText } = render(MachineUpdates);
     emitWailsEvent('service:update-status', status({ latestVersion: '1.3.0', latestTag: 'v1.3.0' }));
     const card = await findByTestId('machine-update');
-    expect(queryByText('Install a specific version')).not.toBeNull();
+    expect(queryByText('Other versions')).not.toBeNull();
 
     emitWailsEvent(
       'service:update-status',
@@ -220,7 +221,7 @@ describe('<MachineUpdates>', () => {
     );
     await waitFor(() => expect(card.textContent).toContain('Downloading…'));
     expect(card.textContent).toContain('5.0 / 10.0 MB');
-    expect(queryByText('Install a specific version')).toBeNull();
+    expect(queryByText('Other versions')).toBeNull();
     expect(queryByText('Update to 1.3.0')).toBeNull();
 
     emitWailsEvent(
@@ -284,7 +285,7 @@ describe('<MachineUpdates>', () => {
     const list = setBindingMock('ListServiceReleases', async () => []);
     const { findAllByText } = render(MachineUpdates);
     emitWailsEvent('service:update-status', status(), REMOTE_BACKEND_UUID);
-    const [summary] = await findAllByText('Install a specific version');
+    const [summary] = await findAllByText('Other versions');
     const details = summary.closest('details') as HTMLDetailsElement;
     details.open = true;
     await fireEvent(details, new Event('toggle'));
@@ -404,7 +405,7 @@ describe('<MachineUpdates>', () => {
     ]);
     const view = render(MachineUpdates);
     emitWailsEvent('service:update-status', status());
-    await openDisclosure(await view.findByText('Install a specific version'));
+    await openDisclosure(await view.findByText('Other versions'));
     const select = await view.findByRole('combobox') as HTMLSelectElement;
     expect(view.queryByTestId('version-picker-notes')).toBeNull();
     await fireEvent.change(select, { target: { value: 'v1.1.0' } });

@@ -1,10 +1,10 @@
 <script lang="ts">
-  // Settings → Updates → Advanced: pick and install a specific version,
-  // including an older one (rollback). The release list lazy-loads the first
-  // time the disclosure opens.
+  // Settings → Updates, a device card's Other versions footer: pick and
+  // install a specific version, including an older one (rollback). The
+  // release list lazy-loads the first time the disclosure opens.
   //
   // Prop-driven, because two things install a picked version: the in-app
-  // updater for the build this page runs inside (`UpdatesSettings`), and a
+  // updater for the build this page runs inside (`LocalUpdateCard`), and a
   // paired computer's update flow over the wire (`MachineUpdateCard`),
   // one per attached machine. The list, the pick and the install go to
   // whichever store the host wired; the disclosure and the copy are shared.
@@ -56,15 +56,10 @@
   }
 </script>
 
-<details
-  class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-0/40 px-4 py-3"
-  ontoggle={onToggle}
->
-  <summary class="{DISCLOSURE_SUMMARY_CLASS} text-[0.75rem] font-medium">
-    Install a specific version
-  </summary>
+<details class="text-[0.71875rem]" ontoggle={onToggle} data-testid="version-picker">
+  <summary class={DISCLOSURE_SUMMARY_CLASS}>Other versions</summary>
 
-  <div class="mt-3 flex flex-col gap-3">
+  <div class="mt-2 flex flex-col gap-3">
     {#if loading}
       <p class="text-[0.75rem] text-fg-muted">Loading available versions…</p>
     {:else if error}
@@ -74,8 +69,8 @@
         No installable versions were found for this platform.
       </p>
     {:else if loaded}
-      <div class="flex items-end justify-between gap-3">
-        <label class="flex flex-col gap-1">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <label class="flex min-w-0 max-w-full flex-col gap-1">
           <span class="text-[0.6875rem] uppercase tracking-wide text-fg-hint">Version</span>
           <select
             class={SELECT_CLASS}

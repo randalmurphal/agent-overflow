@@ -4,11 +4,13 @@
   // state-changing action is a button press; the backend owns the flow and
   // this card mirrors its status frames (`stores/serviceUpdate.svelte.ts`).
   // The header holds one action at a time: Update when a newer release is
-  // offered, Check for updates otherwise. Release notes load when opened.
+  // offered, Check for updates otherwise. Release notes load when opened;
+  // Other versions is the card's footer.
   import { formatMB } from '../../utils/format';
   import SettingsCallout from './SettingsCallout.svelte';
   import VersionPicker from './VersionPicker.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
+  import DeviceUpdateCard from './DeviceUpdateCard.svelte';
   import Button from '../primitives/Button.svelte';
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
@@ -31,9 +33,10 @@
 
   interface Props {
     key: BackendKey;
+    highlighted?: boolean;
   }
 
-  const { key }: Props = $props();
+  const { key, highlighted = false }: Props = $props();
 
   const m = $derived(machineUpdate(key));
   const entry = $derived(attachedBackendEntry(key));
@@ -114,18 +117,20 @@
   );
 </script>
 
-<section
-  class="flex flex-col gap-3 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0/40 px-4 py-3"
-  data-testid="machine-update"
-  data-backend={key}
+<DeviceUpdateCard
+  {name}
+  badge={m.status?.supervised ? 'Server' : 'Desktop'}
+  testId="machine-update"
+  backend={key}
+  {highlighted}
+  footer={inFlight || unavailable ? undefined : footer}
 >
-  <div class="flex items-center justify-between gap-4">
-    <div class="flex flex-col gap-0.5">
-      <span class="text-[0.8125rem] font-medium text-fg">{name}</span>
-      <span class="text-[0.75rem] tabular-nums text-fg-muted">
-        {currentVersion ? `Running ${currentVersion}` : 'Version unknown'}
-      </span>
-    </div>
+  {#snippet detail()}
+    <span class="text-[0.75rem] tabular-nums text-fg-muted">
+      {currentVersion ? `Running ${currentVersion}` : 'Version unknown'}
+    </span>
+  {/snippet}
+  {#snippet actions()}
     {#if offerShown}
       <button
         class={PRIMARY_BUTTON_CLASS}
@@ -142,7 +147,7 @@
         {m.checking ? 'Checking…' : 'Check for updates'}
       </button>
     {/if}
-  </div>
+  {/snippet}
 
   {#if offerShown}
     <ReleaseNotes
@@ -231,26 +236,26 @@
           {/if}
         </div>
       {/if}
-    {:else}
-      {#if !latestVersion && phase !== 'error' && phase !== 'canceled'}
-        <p class="text-[0.75rem] text-fg-muted">
-          {m.checkedUpToDate ? 'Up to date. Checked just now.' : 'Up to date.'}
-        </p>
-      {/if}
-
-      <!-- Hidden during a flow so a second, conflicting install can't be
-           started; canInstallSelectedRelease() is the guard otherwise. -->
-      <VersionPicker
-        versions={m.releases}
-        loaded={m.releasesLoaded}
-        loading={m.releasesLoading}
-        error={m.releasesError}
-        selectedTag={m.selectedTag}
-        {canInstall}
-        onOpen={() => void loadServiceReleases(key)}
-        onSelect={(tag) => selectServiceRelease(key, tag)}
-        onInstall={(tag) => void requestServiceUpdate(key, tag)}
-      />
+    {:else if !latestVersion && phase !== 'error' && phase !== 'canceled'}
+      <p class="text-[0.75rem] text-fg-muted">
+        {m.checkedUpToDate ? 'Up to date. Checked just now.' : 'Up to date.'}
+      </p>
     {/if}
   {/if}
-</section>
+</DeviceUpdateCard>
+
+<!-- Absent during a flow so a second, conflicting install can't be
+     started; canInstallSelectedRelease() is the guard otherwise. -->
+{#snippet footer()}
+  <VersionPicker
+    versions={m.releases}
+    loaded={m.releasesLoaded}
+    loading={m.releasesLoading}
+    error={m.releasesError}
+    selectedTag={m.selectedTag}
+    {canInstall}
+    onOpen={() => void loadServiceReleases(key)}
+    onSelect={(tag) => selectServiceRelease(key, tag)}
+    onInstall={(tag) => void requestServiceUpdate(key, tag)}
+  />
+{/snippet}

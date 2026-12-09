@@ -5,6 +5,7 @@
   // Each phase that has something to do shows its control, so a session
   // Android is waiting on can always be confirmed or cancelled.
   import SettingsCallout from './SettingsCallout.svelte';
+  import DeviceUpdateCard from './DeviceUpdateCard.svelte';
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { PAGE_VERSION } from '../../pageVersion';
   import { formatMB } from '../../utils/format';
@@ -35,47 +36,41 @@
     : 'App version unknown');
 </script>
 
-<section
-  data-testid="phone-update-card"
-  class="flex flex-col gap-3 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0/40 px-4 py-3"
->
-  <div class="flex items-center justify-between gap-4">
-    <div class="flex min-w-0 flex-col gap-0.5">
-      <span class="text-[0.8125rem] font-medium text-fg">This phone</span>
-      <span class="text-[0.75rem] tabular-nums text-fg-muted">{appLine}</span>
-      <span class="text-[0.75rem] tabular-nums text-fg-muted">Web bundle {PAGE_VERSION}</span>
-    </div>
-    <div class="flex shrink-0 flex-wrap justify-end gap-2">
-      {#if !installed}
-        <button
-          class={SECONDARY_BUTTON_CLASS}
-          data-testid="phone-update-releases"
-          onclick={() => void handleExternalURL(APK_RELEASES_URL)}
-        >
-          Open releases
-        </button>
-      {:else if offer && (phase === 'idle' || phase === 'error')}
-        <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-install" onclick={installApkUpdate}>
-          Update to v{offer.version}
-        </button>
-      {:else if phase === 'permission-needed'}
-        <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-allow" onclick={allowApkInstalls}>
-          Allow installs
-        </button>
-      {:else if phase === 'confirm'}
-        <button class={SECONDARY_BUTTON_CLASS} data-testid="phone-update-cancel" onclick={cancelApkUpdate}>
-          Cancel
-        </button>
-        <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-confirm" onclick={confirmApkUpdate}>
-          Confirm update
-        </button>
-      {:else if phase === 'downloading'}
-        <button class={SECONDARY_BUTTON_CLASS} data-testid="phone-update-cancel" onclick={cancelApkUpdate}>
-          Cancel
-        </button>
-      {/if}
-    </div>
-  </div>
+<DeviceUpdateCard name="This phone" testId="phone-update-card">
+  {#snippet detail()}
+    <span class="text-[0.75rem] tabular-nums text-fg-muted">{appLine}</span>
+    <span class="text-[0.75rem] tabular-nums text-fg-muted">Web bundle {PAGE_VERSION}</span>
+  {/snippet}
+  {#snippet actions()}
+    {#if !installed}
+      <button
+        class={SECONDARY_BUTTON_CLASS}
+        data-testid="phone-update-releases"
+        onclick={() => void handleExternalURL(APK_RELEASES_URL)}
+      >
+        Open releases
+      </button>
+    {:else if offer && (phase === 'idle' || phase === 'error')}
+      <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-install" onclick={installApkUpdate}>
+        Update to v{offer.version}
+      </button>
+    {:else if phase === 'permission-needed'}
+      <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-allow" onclick={allowApkInstalls}>
+        Allow installs
+      </button>
+    {:else if phase === 'confirm'}
+      <button class={SECONDARY_BUTTON_CLASS} data-testid="phone-update-cancel" onclick={cancelApkUpdate}>
+        Cancel
+      </button>
+      <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-confirm" onclick={confirmApkUpdate}>
+        Confirm update
+      </button>
+    {:else if phase === 'downloading'}
+      <button class={SECONDARY_BUTTON_CLASS} data-testid="phone-update-cancel" onclick={cancelApkUpdate}>
+        Cancel
+      </button>
+    {/if}
+  {/snippet}
 
   {#if !installed}
     <p class="text-[0.75rem] text-fg-muted">
@@ -127,4 +122,4 @@
   {#if phase === 'error'}
     <SettingsCallout tone="error">{apkUpdateError()}</SettingsCallout>
   {/if}
-</section>
+</DeviceUpdateCard>
