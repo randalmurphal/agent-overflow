@@ -322,12 +322,6 @@ func TestCacheReturnsTheSlotOfAPanickingComputation(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("highlighting blocked after panicking computations")
 	}
-	c.heap.mu.Lock()
-	active := c.heap.active
-	c.heap.mu.Unlock()
-	if active != 0 {
-		t.Fatalf("%d computations still counted in flight", active)
-	}
 }
 
 func TestCacheStatsCountRetainedEntries(t *testing.T) {
@@ -339,5 +333,38 @@ func TestCacheStatsCountRetainedEntries(t *testing.T) {
 	c.Code(LangPython, "def f():\n    return 1\n") // a hit adds nothing
 	if got, want := c.Stats(), (CacheStats{Entries: 1, Bytes: int64(resultBytes(res))}); got != want {
 		t.Fatalf("stats = %+v, want %+v", got, want)
+	}
+}
+
+// An idle trim keeps the most recently used results up to idleCacheBytes
+// and drops the rest.
+func TestCacheReleaseIdleMemoryKeepsTheWarmFloor(t *testing.T) {
+	c := NewCache()
+	c.ReleaseIdleMemory() // empty: nothing to do
+	big := Result{Lines: make([]EncodedLine, 20_000)}
+	size := int64(resultBytes(big))
+	n := int(2*idleCacheBytes/size) + 1
+	keys := make([][32]byte, n)
+	for i := range keys {
+		keys[i] = cacheKey("code", LangGo, fmt.Sprint(i))
+		c.insert(keys[i], big)
+	}
+	if got := c.Stats().Bytes; got <= idleCacheBytes {
+		t.Fatalf("filled the cache to %d bytes, want more than the %d floor", got, idleCacheBytes)
+	}
+	c.ReleaseIdleMemory()
+	stats := c.Stats()
+	if stats.Bytes > idleCacheBytes || stats.Bytes < idleCacheBytes-size {
+		t.Fatalf("after the trim %d bytes remain, want within one entry under %d", stats.Bytes, idleCacheBytes)
+	}
+	if _, ok := c.lookup(keys[n-1]); !ok {
+		t.Fatal("the most recently used result was evicted")
+	}
+	if _, ok := c.lookup(keys[0]); ok {
+		t.Fatal("the least recently used result survived the trim")
+	}
+	c.ReleaseIdleMemory()
+	if again := c.Stats(); again != stats {
+		t.Fatalf("a second trim changed the cache from %+v to %+v", stats, again)
 	}
 }

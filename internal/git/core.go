@@ -402,6 +402,24 @@ func (c *Core) ResetForgeCaches() {
 	}
 }
 
+// ReleaseIdleMemory drops what an idle process need not hold: the fact
+// caches' expired entries and the forge transport's cold ETag bodies.
+// Valid facts stay, so a view opened after the idle period answers from
+// them as before.
+func (c *Core) ReleaseIdleMemory() {
+	now := c.nowFn()
+	c.localFacts.pruneExpired(now)
+	c.blobImages.pruneExpired(now)
+	for _, forge := range c.forges {
+		if p, ok := forge.(interface{ pruneExpiredFacts(time.Time) }); ok {
+			p.pruneExpiredFacts(now)
+		}
+	}
+	if c.forgeAPI != nil {
+		c.forgeAPI.ReleaseIdleMemory()
+	}
+}
+
 // forgeFor returns the Forge for cwd's detected origin remote. Returns
 // nullForge when the origin is missing or the host is not a supported
 // forge — every nullForge operation returns ErrUnsupportedForge so

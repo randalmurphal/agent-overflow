@@ -37,6 +37,13 @@ type Result struct {
 // exact text whose lines the caller will render: run byte-lengths per
 // result line sum to that line's byte length.
 func Highlight(lang Lang, src []byte) Result {
+	parseHeap.begin()
+	defer parseHeap.end()
+	return highlight(lang, src)
+}
+
+// highlight is Highlight for a caller that already reports to parseHeap.
+func highlight(lang Lang, src []byte) Result {
 	if len(src) > MaxRequestBytes {
 		// The parse head is capped far below this; don't count or
 		// allocate proportional to the input. Nil lines = all plain.
@@ -100,6 +107,12 @@ func HighlightPatchText(lang Lang, patch string) Result {
 // hunks and for the suffix it is a best-effort approximation that the
 // unprimed path gets wrong anyway. Empty fileContent means no priming.
 func HighlightPatchTextPrimed(lang Lang, patch, fileContent string) Result {
+	parseHeap.begin()
+	defer parseHeap.end()
+	return highlightPatch(lang, patch, fileContent)
+}
+
+func highlightPatch(lang Lang, patch, fileContent string) Result {
 	if len(patch) > MaxRequestBytes {
 		return Result{Truncated: true}
 	}
@@ -576,7 +589,7 @@ var hunkDocParses atomic.Int64
 
 func highlightHunkParse(lang Lang, src []byte) Result {
 	hunkDocParses.Add(1)
-	return Highlight(lang, src)
+	return highlight(lang, src)
 }
 
 // highlightHunkDoc highlights one reconstructed hunk side, optionally

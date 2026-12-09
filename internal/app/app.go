@@ -535,6 +535,9 @@ type App struct {
 	// providerUpdateFeed is the isolated boot's fake release hosts
 	// (HarnessSetProviderUpdateFeed). Nil outside isolation.
 	providerUpdateFeed *updatefake.Feed
+	// memoryIdle is the idle memory release Start runs on bgLoops
+	// (app_memory_idle.go); nil before Start. Only its loop uses it after.
+	memoryIdle *memoryIdleRelease
 	// webviewTrimLastUnixNano stamps the last accepted webview:trim request,
 	// the backend-side floor between forced renderer GCs
 	// (app_webview_trim.go). Atomic: read-CAS on the RPC path, no lock.

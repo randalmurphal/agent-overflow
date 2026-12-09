@@ -77,7 +77,7 @@ func (s *Stream) Append(p []byte, keepTree bool) (from int, state StreamState) {
 	}
 	if len(s.src) > maxInputBytes || len(s.lineStarts) > maxResultLines {
 		s.over = true
-		s.dropTree()
+		s.Close()
 		return len(s.lines), StreamOverCap
 	}
 	if s.eng == nil {
@@ -87,6 +87,10 @@ func (s *Stream) Append(p []byte, keepTree bool) (from int, state StreamState) {
 		}
 		return from, StreamOK
 	}
+	// A parse allocates C memory and frees an earlier tree, so it reports
+	// to parseHeap like every other parse.
+	parseHeap.begin()
+	defer parseHeap.end()
 	if s.eng.inj != nil {
 		s.dropTree()
 		return s.repaintAll()
@@ -199,9 +203,15 @@ func (s *Stream) HoldsTree() bool {
 }
 
 // Close releases the syntax tree. The stream stays usable; its next append
-// parses the whole document.
+// parses the whole document. A released tree is freed C memory, so Close
+// reports to parseHeap.
 func (s *Stream) Close() {
+	if s.tree == nil {
+		return
+	}
+	parseHeap.begin()
 	s.dropTree()
+	parseHeap.end()
 }
 
 func (s *Stream) dropTree() {

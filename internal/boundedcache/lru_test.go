@@ -112,3 +112,41 @@ func TestLRUMaxEntryBytesClampsToMaxBytes(t *testing.T) {
 		t.Fatal("expected resident entry to survive rejected oversized insert")
 	}
 }
+
+func TestLRUTrimToBytesEvictsLeastRecentlyUsed(t *testing.T) {
+	t.Parallel()
+	c := New(Config[string, string]{MaxBytes: 100, Size: func(_ string, v string) int64 { return int64(len(v)) }})
+	if n := c.TrimToBytes(0); n != 0 {
+		t.Fatalf("trimming an empty cache evicted %d", n)
+	}
+	c.Put("a", "1234")
+	c.Put("b", "1234")
+	c.Put("c", "1234")
+	c.Get("a") // "b" is now the oldest, then "c"
+	if n := c.TrimToBytes(8); n != 1 {
+		t.Fatalf("TrimToBytes(8) evicted %d, want 1", n)
+	}
+	if _, ok := c.Peek("b"); ok {
+		t.Fatal("the least recently used entry survived the trim")
+	}
+	if c.Bytes() != 8 || c.Len() != 2 {
+		t.Fatalf("after the trim Bytes=%d Len=%d, want 8 and 2", c.Bytes(), c.Len())
+	}
+	// Under the floor already: nothing to evict.
+	if n := c.TrimToBytes(8); n != 0 {
+		t.Fatalf("a second TrimToBytes(8) evicted %d, want 0", n)
+	}
+	// The survivors are still found and evicted as before.
+	for _, key := range []string{"a", "c"} {
+		if _, ok := c.Get(key); !ok {
+			t.Fatalf("survivor %q is no longer found", key)
+		}
+	}
+	c.Put("d", "1234")
+	if !c.Delete("c") || c.Len() != 2 || c.Bytes() != 8 {
+		t.Fatalf("after Put and Delete Len=%d Bytes=%d, want 2 and 8", c.Len(), c.Bytes())
+	}
+	if n := c.TrimToBytes(-1); n != 2 || c.Len() != 0 || c.Bytes() != 0 {
+		t.Fatalf("TrimToBytes(-1) evicted %d leaving Len=%d Bytes=%d, want everything", n, c.Len(), c.Bytes())
+	}
+}

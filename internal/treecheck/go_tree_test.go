@@ -35,6 +35,7 @@ func TestEveryGoFile(t *testing.T) {
 		jiraDevDataCheck(),
 		libraryExitCheck(),
 		containerListCheck(),
+		boundedCacheBudgetCheck(),
 		sharedStringHelpersCheck(),
 		sortedKeysCheck(),
 		localWaitForCheck(),

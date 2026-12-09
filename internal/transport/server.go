@@ -1643,6 +1643,10 @@ func (s *Server) LaunchID() string { return s.launchID }
 // construction so page URLs and bootstrap manifests cannot drift.
 func (s *Server) PageMarker() string { return s.cfg.PageMarker }
 
+// LastCallUnixNano is when a method call through this server's dispatcher
+// last started or returned (Dispatcher.LastCallUnixNano).
+func (s *Server) LastCallUnixNano() int64 { return s.cfg.Dispatcher.LastCallUnixNano() }
+
 // SessionConns is the live-session registry: the connections currently
 // carrying each durable session, and the teardown a revocation runs.
 //

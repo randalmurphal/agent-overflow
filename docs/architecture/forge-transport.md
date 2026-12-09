@@ -1385,7 +1385,8 @@ entries and estimated bytes (an entry over 1/64 of the bytes is never
 held; a forge facts entry may also hold a label list's 256 KiB), and
 share one read among concurrent calls for a key, in one call or
 overlapping ones. A `fresh` call skips a held entry with an expiry
-(`factCache.claim`), never one without:
+(`factCache.claim`), never one without. The App's idle memory release
+(`Core.ReleaseIdleMemory`) drops expired entries and keeps valid ones:
 
 | Cache | Key | Bound | Held |
 |---|---|---|---|
@@ -1670,7 +1671,8 @@ method's rate-limited failure (`forge_rate_limited`) carries the same
 - ETag store per `Service`, keyed `(host, fingerprint, method, URL)`,
   holding the ETag and the body it validated, bounded by entry count (256)
   and bytes (32 MiB) with LRU eviction; a host's entries go when its token
-  changes. A GET whose key is held
+  changes. The App's idle memory release (`Service.ReleaseIdleMemory`)
+  keeps the most recently used 4 MiB. A GET whose key is held
   sends `If-None-Match`; a 304 returns the stored body with `NotModified`,
   or `ErrBodyTooLarge` when the body is past this request's bound. The key
   holds no request header, so a request with a header of its own
