@@ -48,10 +48,8 @@ func TestWriterPragmasSurviveConnectionRecycling(t *testing.T) {
 	// replacement. This is the real-world path (driver error handling,
 	// a Close during a failed transaction) that used to silently return
 	// foreign_keys=0 / busy_timeout=0 / synchronous=FULL.
-	s.db.SetConnMaxLifetime(time.Nanosecond)
-	time.Sleep(20 * time.Millisecond)
+	discardIdleConns(t, s.db, 1)
 	assertWriterPragmas("recycled connection")
-	s.db.SetConnMaxLifetime(0)
 
 	// The behavioural half: foreign keys are actually enforced on the
 	// replacement connection, not merely reported as on.
@@ -73,14 +71,25 @@ func TestReaderPragmasSurviveConnectionRecycling(t *testing.T) {
 	if s.read == nil {
 		t.Fatal("file-backed WAL store must open a read pool")
 	}
-	s.read.SetConnMaxLifetime(time.Nanosecond)
-	time.Sleep(20 * time.Millisecond)
+	discardIdleConns(t, s.read, readPoolConns)
 	for _, p := range readerConnPragmas {
 		if got := pragmaInt(t, s.read, p.name); got != p.want {
 			t.Fatalf("recycled read connection: PRAGMA %s = %d, want %d", p.name, got, p.want)
 		}
 	}
-	s.read.SetConnMaxLifetime(0)
+}
+
+// discardIdleConns closes every idle connection of db, so its next query
+// opens a replacement, and then lets db keep idle connections up to
+// maxIdle again. It fails the test when no connection was closed.
+func discardIdleConns(t *testing.T, db *sql.DB, maxIdle int) {
+	t.Helper()
+	closed := db.Stats().MaxIdleClosed
+	db.SetMaxIdleConns(0)
+	if db.Stats().MaxIdleClosed == closed {
+		t.Fatal("no idle connection was closed")
+	}
+	db.SetMaxIdleConns(maxIdle)
 }
 
 // TestPageCachesStayWithinTheirBudget reads a table larger than every page

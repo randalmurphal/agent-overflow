@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 )
 
@@ -238,12 +239,7 @@ func TestPointerForkAdmittedAsTheDeleteBeginsIsKept(t *testing.T) {
 			started = true
 			waits := s.db.Stats().WaitCount
 			go func() { deleted <- s.DeleteThreadPaced("S", nil) }()
-			for deadline := time.Now().Add(5 * time.Second); s.db.Stats().WaitCount == waits; {
-				if time.Now().After(deadline) {
-					t.Fatal("the delete never waited for the writer connection")
-				}
-				time.Sleep(time.Millisecond)
-			}
+			waitfor.Until(t, "the delete to wait for the writer connection", func() bool { return s.db.Stats().WaitCount != waits })
 		}
 		return testInterruptedSummary(summary)
 	}

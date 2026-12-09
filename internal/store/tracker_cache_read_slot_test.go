@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // mirrorPoolReads are the functions of the mirror's files that read on the
@@ -140,6 +142,9 @@ func TestMirrorReadsTakeAHistoryReadSlot(t *testing.T) {
 	s, _, root := newMirror(t)
 	ids := patchBoard(t, s, root, 30)
 	export := exportConn(t)
+	// Only the reads below wait for a slot: the seed's commits would wake a
+	// checkpoint that waits too.
+	s.stopCheckpointer()
 	releases := holdHistoryReadSlots(t, s, true)
 	type read struct {
 		name string
@@ -178,8 +183,9 @@ func TestMirrorReadsTakeAHistoryReadSlot(t *testing.T) {
 		done[i] = make(chan error, 1)
 		go func() { done[i] <- r.read() }()
 	}
-	// Let every read reach its wait.
-	time.Sleep(100 * time.Millisecond)
+	waitfor.Until(t, "every read waiting for a history read slot", func() bool {
+		return s.historyReads.waiting.Load() == int64(len(reads))
+	})
 	for i, r := range reads {
 		select {
 		case err := <-done[i]:

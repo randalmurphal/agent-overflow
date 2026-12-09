@@ -73,9 +73,6 @@ func newMigratedTemplate(build func(context.Context, string) ([]byte, error), re
 
 // prime builds the image when none is kept and does nothing else.
 func (t *migratedTemplate) prime(ctx context.Context, parent string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	_, err := t.load(ctx, parent)
 	return err
 }
@@ -94,9 +91,6 @@ func (t *migratedTemplate) open(ctx context.Context, path string) (*Store, error
 // write creates path with the image's bytes, building the image first
 // when no earlier call has.
 func (t *migratedTemplate) write(ctx context.Context, path string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := refuseSidecars(path); err != nil {
 		return err
 	}

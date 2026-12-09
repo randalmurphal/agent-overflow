@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	sqlite "modernc.org/sqlite"
 )
 
@@ -201,6 +203,9 @@ func requireReadRuns(t *testing.T, what string, read func() error) {
 func TestHistoryReadsLeaveAConnectionForOtherReads(t *testing.T) {
 	s := newTestStore(t)
 	seedSyncThread(t, s, "t", 3)
+	// Only the reads below wait for a slot: the seed's commits would wake a
+	// checkpoint that waits too.
+	s.stopCheckpointer()
 	holdHistoryReadSlots(t, s, true)
 
 	reads := []struct {
@@ -239,8 +244,9 @@ func TestHistoryReadsLeaveAConnectionForOtherReads(t *testing.T) {
 		errs[i] = make(chan error, 1)
 		go func() { errs[i] <- tc.read(ctx) }()
 	}
-	// Let every read reach its wait.
-	time.Sleep(100 * time.Millisecond)
+	waitfor.Until(t, "every read waiting for a history read slot", func() bool {
+		return s.historyReads.waiting.Load() == int64(len(reads))
+	})
 	requireReadRuns(t, "a single-statement read", func() error {
 		_, _, err := s.GetThreadItem("t", "t-i0")
 		return err

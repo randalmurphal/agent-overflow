@@ -65,8 +65,10 @@ type checkpointer struct {
 
 // startCheckpointer runs the checkpoint loop until stopCheckpointer. It
 // requires the read pool; a store without one has no WAL to checkpoint.
-func (s *Store) startCheckpointer(commits commitSignal, interval time.Duration) {
-	ctx, cancel := context.WithCancel(context.Background())
+// The loop lives as long as the store, so it keeps open's context values
+// but not its cancellation, which bounds only the open.
+func (s *Store) startCheckpointer(open context.Context, commits commitSignal, interval time.Duration) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(open))
 	s.checkpoints.cancel = cancel
 	s.checkpoints.done = make(chan struct{})
 	go func() {

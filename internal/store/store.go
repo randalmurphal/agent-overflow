@@ -254,7 +254,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 		if interval == 0 {
 			interval = checkpointInterval
 		}
-		s.startCheckpointer(commits, interval)
+		s.startCheckpointer(ctx, commits, interval)
 	}
 	return s, nil
 }
