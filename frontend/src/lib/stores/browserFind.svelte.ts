@@ -1,4 +1,5 @@
 import { debounce } from '../utils/debounce';
+import { createLifetime } from '../utils/lifetime';
 // Find in the browser pane (docs/architecture/browser-tools.md, "Find"). The
 // backend's engine searches the page the pane shows; the backend holds what
 // the engine holds (whether a search runs, and its owner) and decides when it
@@ -163,7 +164,9 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
   const debouncedQuery = debounce((query: string) => begin(query), BROWSER_FIND_DEBOUNCE_MS);
   const queue: Intent[] = [];
   let running = false;
-  const retries: Array<{ intent: Intent; timer: ReturnType<typeof setTimeout> }> = [];
+  // Owns the stop retry timers; dispose releases them.
+  const life = createLifetime();
+  const retries: Array<{ intent: Intent; cancel: () => void }> = [];
   const undelivered = new Map<string, number>();
   let disposed = false;
 
@@ -234,7 +237,7 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
     if (disposed || intent.attempt + 1 >= BROWSER_FIND_STOP_ATTEMPTS) return;
     const entry = {
       intent,
-      timer: setTimeout(() => {
+      cancel: life.timeout(() => {
         retries.splice(retries.indexOf(entry), 1);
         enqueue({ ...intent, attempt: intent.attempt + 1 });
       }, BROWSER_FIND_STOP_RETRY_MS),
@@ -259,9 +262,9 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
   /** An answered stop: retries it makes needless, through it or below, go. */
   function settleRetries(stop: Intent): void {
     for (let i = retries.length - 1; i >= 0; i--) {
-      const { intent, timer: waiting } = retries[i];
+      const { intent, cancel } = retries[i];
       if (intent.mount !== stop.mount || intent.seq > stop.seq) continue;
-      clearTimeout(waiting);
+      cancel();
       retries.splice(i, 1);
     }
   }
@@ -409,7 +412,7 @@ export function createBrowserFind(options: BrowserFindOptions): BrowserFind {
       // stop is retried. The stop close queued is sent once.
       if (undelivered.size > 0) options.onCleanupError(null);
       disposed = true;
-      for (const { timer: waiting } of retries) clearTimeout(waiting);
+      life.dispose();
       retries.length = 0;
       threadFinds?.delete(handle);
       if (threadFinds?.size === 0) live.delete(threadId);

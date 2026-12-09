@@ -1,5 +1,6 @@
 import { safeRepositoryMetadata } from '../utils/repositoryCoordinates';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createLifetime } from '../utils/lifetime';
 import { REPLICA_SCHEMA_VERSION } from './envelope';
 // Minimal promise-shaped IndexedDB adapter for the thread replica.
 // Deliberately not a general-purpose
@@ -102,24 +103,22 @@ function asError(err: unknown, fallback: string): Error {
 function withTimeout<T>(label: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abandon = new AbortController();
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
+    // The watchdog; the first outcome disposes it, and a later one finds it disposed.
+    const life = createLifetime();
+    life.timeout(() => {
+      life.dispose();
       abandon.abort();
       reject(new ReplicaTimeoutError(label));
     }, REPLICA_OP_TIMEOUT_MS);
     run(abandon.signal).then(
       (value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
+        if (life.disposed) return;
+        life.dispose();
         resolve(value);
       },
       (err: unknown) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
+        if (life.disposed) return;
+        life.dispose();
         abandon.abort();
         reject(asError(err, `replica: ${label} failed`));
       },

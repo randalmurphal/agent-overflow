@@ -18,6 +18,7 @@ import { threadMachine } from './attachedBackends.svelte';
 import { addToast } from './toast.svelte';
 import { catalogWithdrawals, describeWithdrawals } from '../utils/catalogWithdrawals';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 
 const models = createKeyedSignalRegistry<ModelInfo[] | null>(null);
 const inFlight = new Map<string, Promise<ModelInfo[]>>();
@@ -33,7 +34,9 @@ const EMPTY: ModelInfo[] = [];
 // attempt until one answers, so the picker shows Loading rather than an empty
 // list. `retrying` is the reactive half pickers read.
 const retrying = createKeyedSignalRegistry<boolean>(false);
-const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const store = createStore();
+// Each key's armed retry, released by cancelRetry or a reset.
+const retryTimers = store.collection(new Map<string, () => void>());
 const retryAttempts = new Map<string, number>();
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 
@@ -43,8 +46,7 @@ export function providerModelsPending(provider: ProviderID, backend: BackendKey 
 }
 
 function cancelRetry(key: string): void {
-  const timer = retryTimers.get(key);
-  if (timer !== undefined) clearTimeout(timer);
+  retryTimers.get(key)?.();
   retryTimers.delete(key);
   retryAttempts.delete(key);
   retrying.drop(key);
@@ -60,7 +62,7 @@ function scheduleRetry(provider: ProviderID, backend: BackendKey, key: string): 
   const attempt = retryAttempts.get(key) ?? 0;
   retryAttempts.set(key, attempt + 1);
   retrying.set(key, true);
-  retryTimers.set(key, setTimeout(() => {
+  retryTimers.set(key, store.lifetime.timeout(() => {
     retryTimers.delete(key);
     if (models.get(key)) return;
     void ignoreRejection(inFlight.get(key) ?? loadProviderModels(provider, backend), 'best-effort');

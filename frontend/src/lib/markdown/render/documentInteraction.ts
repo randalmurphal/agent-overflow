@@ -1,3 +1,5 @@
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
+
 type Listener = () => void;
 
 export type InteractionRange = {
@@ -12,11 +14,8 @@ type TrackerState = {
 	selectionPending: boolean;
 	listeners: Set<Listener>;
 	references: number;
-	onSelectionStart: () => void;
-	onSelectionChange: () => void;
-	onFocusIn: (event: FocusEvent) => void;
-	onFocusOut: (event: FocusEvent) => void;
-	onPointerDown: (event: PointerEvent) => void;
+	/** The document listeners, held while any interaction is acquired. */
+	life: Lifetime;
 };
 
 export type DocumentInteraction = {
@@ -74,44 +73,36 @@ function createTracker(document: Document): TrackerState {
 		selectionPending: false,
 		listeners: new Set<Listener>(),
 		references: 0,
-		onSelectionStart: () => {
-			state.selectionPending = true;
-			notify(state);
-		},
-		onSelectionChange: () => {
-			captureSelection(state);
-			notify(state);
-		},
-		onFocusIn: (event) => {
-			state.focusedAncestors = nodeAncestors(eventNode(event.target));
-			notify(state);
-		},
-		onFocusOut: (event) => {
-			const next = eventNode(event.relatedTarget) ?? document.activeElement;
-			state.focusedAncestors = nodeAncestors(next);
-			notify(state);
-		},
-		onPointerDown: (event) => {
-			state.focusedAncestors = nodeAncestors(eventNode(event.target));
-			notify(state);
-		},
+		life: createLifetime(),
 	};
 	captureSelection(state);
-	document.addEventListener('selectstart', state.onSelectionStart);
-	document.addEventListener('selectionchange', state.onSelectionChange);
-	document.addEventListener('focusin', state.onFocusIn);
-	document.addEventListener('focusout', state.onFocusOut);
-	document.addEventListener('pointerdown', state.onPointerDown);
+	state.life.listen(document, 'selectstart', () => {
+		state.selectionPending = true;
+		notify(state);
+	});
+	state.life.listen(document, 'selectionchange', () => {
+		captureSelection(state);
+		notify(state);
+	});
+	state.life.listen(document, 'focusin', (event) => {
+		state.focusedAncestors = nodeAncestors(eventNode(event.target));
+		notify(state);
+	});
+	state.life.listen(document, 'focusout', (event) => {
+		const next = eventNode(event.relatedTarget) ?? document.activeElement;
+		state.focusedAncestors = nodeAncestors(next);
+		notify(state);
+	});
+	state.life.listen(document, 'pointerdown', (event) => {
+		state.focusedAncestors = nodeAncestors(eventNode(event.target));
+		notify(state);
+	});
 	trackers.set(document, state);
 	return state;
 }
 
 function destroyTracker(state: TrackerState): void {
-	state.document.removeEventListener('selectstart', state.onSelectionStart);
-	state.document.removeEventListener('selectionchange', state.onSelectionChange);
-	state.document.removeEventListener('focusin', state.onFocusIn);
-	state.document.removeEventListener('focusout', state.onFocusOut);
-	state.document.removeEventListener('pointerdown', state.onPointerDown);
+	state.life.dispose();
 	trackers.delete(state.document);
 }
 

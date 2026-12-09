@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   airspaceIntersects,
   airspaceSurface,
@@ -26,6 +26,25 @@ function surfaceAt(left: number, top: number, width: number, height: number): HT
 
 const paneRect = { left: 100, top: 100, right: 500, bottom: 400 };
 
+const observers: FakeResizeObserver[] = [];
+class FakeResizeObserver {
+  readonly observed = new Set<Element>();
+  disconnects = 0;
+  constructor() {
+    observers.push(this);
+  }
+  observe(el: Element): void {
+    this.observed.add(el);
+  }
+  unobserve(el: Element): void {
+    this.observed.delete(el);
+  }
+  disconnect(): void {
+    this.disconnects += 1;
+    this.observed.clear();
+  }
+}
+
 describe('paneAirspace', () => {
 
   it('registers and releases surfaces, surviving a second engagement', () => {
@@ -39,6 +58,32 @@ describe('paneAirspace', () => {
     expect(airspaceSurfaces()).toEqual([el]);
     again();
     expect(airspaceSurfaces()).toEqual([]);
+  });
+
+  it('holds the size observer only while a surface is registered', () => {
+    observers.length = 0;
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    try {
+      const a = surfaceAt(0, 0, 10, 10);
+      const b = surfaceAt(20, 20, 10, 10);
+      const releaseA = registerAirspaceSurface(a);
+      const releaseB = registerAirspaceSurface(b, { overlay: false });
+      expect(observers).toHaveLength(1);
+      expect([...observers[0].observed]).toEqual([a, b]);
+      releaseA();
+      expect([...observers[0].observed]).toEqual([b]);
+      expect(observers[0].disconnects).toBe(0);
+      releaseB();
+      expect(observers[0].disconnects).toBe(1);
+      // A later surface gets a fresh observer.
+      const again = registerAirspaceSurface(a);
+      expect(observers).toHaveLength(2);
+      expect([...observers[1].observed]).toEqual([a]);
+      again();
+      expect(observers[1].disconnects).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('releasing one surface keeps the others registered', () => {

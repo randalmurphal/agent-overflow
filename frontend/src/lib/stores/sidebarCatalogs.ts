@@ -92,6 +92,7 @@ import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { projectCatalogPart } from './projects.svelte';
 import { groupCatalogPart } from './threadGroups.svelte';
 import { getThreads, threadCatalogPart, threadRowsWith } from './threads.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 // reading: the RPC is out, on time so far. out: past the deadline, still
 // out. answered / failed: in, not yet committed or settled. done:
@@ -540,9 +541,9 @@ async function readCatalog<K extends CatalogKind>(
 async function runRound(
   round: Round, begun: readonly ComputerRead[], parts: RoundParts, deadlineMs: number | null,
 ): Promise<{ rows: readonly Thread[]; known: ReadonlySet<BackendKey> }> {
-  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const life = createLifetime();
   const budget = deadlineMs === null ? null : new Promise<'budget'>((resolve) => {
-    budgetTimer = setTimeout(() => resolve('budget'), deadlineMs);
+    life.timeout(() => resolve('budget'), deadlineMs);
   });
   try {
     void readCatalog(begun, 'projects', parts.projects, (read) => read.projects, deadlineMs).catch((error: unknown) => {
@@ -598,7 +599,7 @@ async function runRound(
     }
     return { rows: threadRowsNow(round), known };
   } finally {
-    clearTimeout(budgetTimer);
+    life.dispose();
   }
 }
 

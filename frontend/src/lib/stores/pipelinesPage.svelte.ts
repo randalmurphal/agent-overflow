@@ -46,6 +46,8 @@ import { relativeTime } from '../utils/format';
 import { documentHidden } from '../utils/pageVisibility';
 import { repoKey, repoRefFromWire, repoReferenceWire, type RepoRef } from '../utils/prReference';
 import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 /** The backend's PR update interval (`defaultPRUpdateInterval` in
  * internal/app/app_forge_review.go): the frontend is not told it, so the
@@ -150,7 +152,7 @@ class PipelinesPageBackend {
   stagesDeferred = false;
   readonly list: RefreshScheduler;
   readonly stageReads: RefreshScheduler;
-  timer: ReturnType<typeof setTimeout> | null = null;
+  cancelTimer: (() => void) | null = null;
   lastRead = 0;
   /** The filters the last list read used; another status reads again. */
   readWith: PipelineFilters | null = null;
@@ -426,8 +428,8 @@ class PipelinesPageBackend {
     this.clearTimer();
     if (documentHidden() || this.panes.size === 0 || !this.live) return;
     const wait = Math.max(0, this.lastRead + PIPELINES_REFRESH_MS - Date.now());
-    this.timer = setTimeout(() => {
-      this.timer = null;
+    this.cancelTimer = store.lifetime.timeout(() => {
+      this.cancelTimer = null;
       this.requestList(false);
     }, wait);
   }
@@ -444,8 +446,8 @@ class PipelinesPageBackend {
   }
 
   clearTimer(): void {
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
+    this.cancelTimer?.();
+    this.cancelTimer = null;
   }
 
   dispose(): void {
@@ -511,6 +513,8 @@ class PaneEntry {
   constructor(readonly backend: BackendKey) {}
 }
 
+// The page timers and the visibility listener.
+const store = createStore();
 const pages = new SvelteMap<BackendKey, PipelinesPageBackend>();
 const paneEntries = new SvelteMap<string, PaneEntry>();
 
@@ -533,6 +537,7 @@ export function attachPipelinesPage(paneId: string, backend: BackendKey): void {
     if (!page) {
       page = new PipelinesPageBackend(backend);
       pages.set(backend, page);
+      watchVisibility();
     }
     paneEntries.set(paneId, new PaneEntry(backend));
     page.panes.add(paneId);
@@ -707,17 +712,15 @@ onBackendDetached(({ backendId }) => {
   });
 });
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    for (const page of pages.values()) {
-      if (documentHidden()) {
-        page.clearTimer();
-        continue;
-      }
-      page.shown();
+const watchVisibility = lazyVisibilityWatch(store, () => {
+  for (const page of pages.values()) {
+    if (documentHidden()) {
+      page.clearTimer();
+      continue;
     }
-  });
-}
+    page.shown();
+  }
+});
 
 /** Tests: the row keys whose stage reads the pane's page holds. */
 export function __pipelineStageKeysForTest(paneId: string): string[] {

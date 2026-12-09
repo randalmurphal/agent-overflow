@@ -26,6 +26,7 @@ import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { isMethodUnavailableError } from './transportStatus.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { hasPendingServiceUpdate } from './serviceUpdate.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 export type { ReleaseSummary };
 
@@ -553,13 +554,13 @@ export function initUpdates(): () => void {
 
   // Launch check — surfaces availability without installing anything.
   void runUpdateCheck();
-  const backgroundChecks = setInterval(() => void startCheck(true), UPDATE_CHECK_INTERVAL_MS);
-
-  return () => {
-    clearInterval(backgroundChecks);
+  const life = createLifetime();
+  life.add(() => {
     for (const cancel of cancels) cancel();
     initialized = false;
-  };
+  });
+  life.interval(() => void startCheck(true), UPDATE_CHECK_INTERVAL_MS);
+  return life.dispose;
 }
 
 /**

@@ -4,6 +4,8 @@
 import { isNativeShell } from '../native/platform';
 import { pauseReadAloud } from '../stores/readAloud.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createLifetime } from '../utils/lifetime';
+import { nowMs } from '../utils/clock';
 import { backgroundAction } from '../stores/reportedAction';
 import type { DictationEnvironment, LevelMeter, PcmStream, RecorderLike, RecordingFormat } from './dictationSession.svelte';
 import { PCM_CAPTURE_PROCESSOR } from './pcmDownsampler';
@@ -69,14 +71,14 @@ export function recordingMeasurer(
     const decoded = Promise.resolve().then(() => decode(recording));
     const settled = () => { decoding = false; };
     decoded.then(settled, settled);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const life = createLifetime();
     const late = new Promise<never>((_, reject) => {
-      timer = globalThis.setTimeout(() => reject(new Error('The recording took too long to measure.')), deadlineMs);
+      life.timeout(() => reject(new Error('The recording took too long to measure.')), deadlineMs);
     });
     try {
       return loudestStretch(await Promise.race([decoded, late]), stretchSeconds);
     } finally {
-      globalThis.clearTimeout(timer);
+      life.dispose();
     }
   };
 }
@@ -119,11 +121,19 @@ export const browserDictationEnvironment: DictationEnvironment = {
   silenceUnjudged: (err) => {
     reportFrontendDiagnostic('dictation: a recording the meter heard nothing in could not be measured', err instanceof Error ? err.message : '');
   },
-  now: () => globalThis.performance.now(),
-  setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
-  clearInterval: (handle) => globalThis.clearInterval(handle as ReturnType<typeof setInterval>),
-  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+  now: nowMs,
+  // Each timer on a lifetime of its own, whose dispose is the release the
+  // attempt holds (dictationSession.svelte.ts) and runs when it stops.
+  interval: (fn, ms) => {
+    const life = createLifetime();
+    life.interval(fn, ms);
+    return life.dispose;
+  },
+  timeout: (fn, ms) => {
+    const life = createLifetime();
+    life.timeout(fn, ms);
+    return life.dispose;
+  },
 };
 
 /** Releases the context's audio device; a refusal is recorded, not thrown. */
@@ -185,12 +195,13 @@ async function openPcm(stream: MediaStream): Promise<PcmStream> {
     const pcm: PcmStream = {
       onPiece: null,
       flush: () => new Promise<void>((resolve, reject) => {
-        const timer = globalThis.setTimeout(() => {
+        const deadline = createLifetime();
+        deadline.timeout(() => {
           flushed = null;
           reject(new Error('The microphone capture did not stop in time.'));
         }, FLUSH_TIMEOUT_MS);
         flushed = () => {
-          globalThis.clearTimeout(timer);
+          deadline.dispose();
           flushed = null;
           resolve();
         };

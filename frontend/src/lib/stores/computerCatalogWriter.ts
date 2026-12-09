@@ -39,6 +39,7 @@ import { observedCatalogStamp, onCatalogStampObserved } from '../replica/catalog
 import type { CatalogKind, CatalogRowCache, CatalogRows } from '../replica/catalog';
 import { catalogTreeOf, noteCatalogChange, onCatalogTree } from './catalogLoad.svelte';
 import { recordCatalogMutation, type CatalogMutation } from './computerCatalogReads';
+import { createStore } from '../utils/store.svelte';
 
 export const CATALOG_WRITE_SPACING_MS = 2000;
 
@@ -67,11 +68,15 @@ interface ComputerWrites {
   /** The request count the last landed write started with. */
   saved: number;
   running: boolean;
-  /** Set while the last write started less than the spacing ago. */
-  spacing: ReturnType<typeof setTimeout> | null;
+  /** Set while the last write started less than the spacing ago; cancels the spacing. */
+  spacing: (() => void) | null;
   /** The stamps this window held when a write met a stale one, until it holds another. */
   staleAt: number | null;
 }
+// Owns the spacing timers and the hidden-page listener.
+const store = createStore();
+// Whether the hidden-page listener is on, from the first request.
+const watchingHidden = store.value(() => false);
 const computers = new Map<BackendKey, ComputerWrites>();
 // How many stamps this window has come to hold, per computer.
 const stampsObserved = new Map<BackendKey, number>();
@@ -79,12 +84,13 @@ let queued = false;
 let epoch = 0;
 
 function clearSpacing(writes: ComputerWrites): void {
-  if (writes.spacing !== null) clearTimeout(writes.spacing);
+  writes.spacing?.();
   writes.spacing = null;
 }
 
 function request(backend: BackendKey): void {
   if (!backendById(backend)) return;
+  watchHidden();
   const token = replicaToken(backend);
   let writes = computers.get(backend);
   if (writes === undefined || writes.token !== token) {
@@ -135,7 +141,7 @@ function drain(backend: BackendKey, writes: ComputerWrites): void {
     groups: catalogOf(backend, 'groups'),
   };
   writes.running = true;
-  writes.spacing = setTimeout(() => {
+  writes.spacing = store.lifetime.timeout(() => {
     writes.spacing = null;
     schedule();
   }, CATALOG_WRITE_SPACING_MS);
@@ -177,8 +183,12 @@ onCatalogStampObserved((backend) => {
   if (computers.has(backend)) schedule();
 });
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
+// A page going hidden writes what is waiting. Nothing waits before the
+// first request, so the listener goes on then.
+function watchHidden(): void {
+  if (watchingHidden.current || typeof document === 'undefined') return;
+  watchingHidden.current = true;
+  store.lifetime.listen(document, 'visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
     for (const writes of computers.values()) clearSpacing(writes);
     if (computers.size > 0) schedule();

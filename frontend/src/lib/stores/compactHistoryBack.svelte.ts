@@ -29,6 +29,7 @@ import { stepBack } from './stepBack';
 import { isNativeShell } from '../native/platform';
 import { getCompactScreen, isCompactLayout } from './layoutMode.svelte';
 import { airspaceSurfaces } from '../utils/paneAirspace.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 const SENTINEL_KEY = 'aoBack';
 
@@ -76,9 +77,10 @@ export function installCompactHistoryBack(): () => void {
     // it stays down and the next Back leaves the page.
     stepBack();
   };
-  window.addEventListener('popstate', onPopState);
+  const life = createLifetime();
+  life.listen(window, 'popstate', onPopState);
 
-  const dispose = $effect.root(() => {
+  life.add($effect.root(() => {
     $effect(() => {
       const away = awayFromRoot();
       if (away && !armed) {
@@ -93,10 +95,7 @@ export function installCompactHistoryBack(): () => void {
         window.history.back();
       }
     });
-  });
+  }));
 
-  return () => {
-    window.removeEventListener('popstate', onPopState);
-    dispose();
-  };
+  return life.dispose;
 }

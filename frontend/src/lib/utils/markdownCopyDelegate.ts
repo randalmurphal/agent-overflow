@@ -35,14 +35,16 @@ import {
   markdownClipboardFlavors,
 } from './markdownClipboard';
 import { serializeRangeToMarkdown } from './markdownSerialize';
+import { createLifetime, type Lifetime } from './lifetime';
 
-let installed = false;
+// The page-lifetime `copy` listener, once installed.
+let delegate: Lifetime | null = null;
 
 export function ensureMarkdownCopyDelegate(): void {
-  if (installed) return;
+  if (delegate !== null) return;
   if (typeof document === 'undefined') return;
-  installed = true;
-  document.addEventListener('copy', handleMarkdownCopy);
+  delegate = createLifetime();
+  delegate.listen(document, 'copy', handleMarkdownCopy);
 }
 
 function handleMarkdownCopy(event: ClipboardEvent): void {
@@ -123,8 +125,6 @@ function endpointInMarkdownBody(node: Node): boolean {
 /** Test-only export: lets specs reset delegate state so installation
  * is observable across cases. Not part of the public API. */
 export function __resetMarkdownCopyDelegateForTest(): void {
-  if (installed && typeof document !== 'undefined') {
-    document.removeEventListener('copy', handleMarkdownCopy);
-  }
-  installed = false;
+  delegate?.dispose();
+  delegate = null;
 }

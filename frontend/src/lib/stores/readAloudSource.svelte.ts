@@ -17,6 +17,7 @@ import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import type { BackendKey } from '../transport/backendKey';
 import type { FetchClip } from '../native/clipSpeech';
+import { createLifetime } from '../utils/lifetime';
 
 /** The mint's refusal code when the computer's switch is off or was
  * written since: `internal/readaloud` `OffCode`. */
@@ -90,12 +91,10 @@ export function installReadAloudSourceRefresh(): () => void {
     if (document.visibilityState !== 'visible') return;
     for (const backend of generations.keys()) void refreshReadAloudSource(backend);
   };
-  window.addEventListener('focus', refresh);
-  document.addEventListener('visibilitychange', refresh);
-  return () => {
-    window.removeEventListener('focus', refresh);
-    document.removeEventListener('visibilitychange', refresh);
-  };
+  const life = createLifetime();
+  life.listen(window, 'focus', refresh);
+  life.listen(document, 'visibilitychange', refresh);
+  return life.dispose;
 }
 
 onBackendDetached(({ backendId }) => {

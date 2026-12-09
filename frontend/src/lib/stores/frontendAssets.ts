@@ -4,6 +4,8 @@ import type { File as ThemeFile } from '../../../bindings/agent-overflow/interna
 import type { Sprite } from '../../../bindings/agent-overflow/internal/workingsprite/models';
 import { ignoreThrow } from '../utils/ignoreFailure';
 import { randomId } from '../utils/randomId';
+import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 export type AssetKind = 'themes' | 'spinners';
 export interface AssetFiles {
@@ -16,20 +18,26 @@ const TIMEOUT_MS = 2_000;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const CHANGE_KEY = 'agent-overflow:frontend-assets-changed';
 const listeners = new Set<(kind: AssetKind) => void>();
+// Owns the other tabs' change listener, on from the first subscription.
+const store = createStore();
+const watchingTabs = store.value(() => false);
 
 function notify(kind: AssetKind): void {
   for (const listener of listeners) listener(kind);
 }
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key !== CHANGE_KEY) return;
-    const kind = event.newValue?.split(':', 1)[0];
-    if (kind === 'themes' || kind === 'spinners') notify(kind);
-  });
+
+function onStorage(event: StorageEvent): void {
+  if (event.key !== CHANGE_KEY) return;
+  const kind = event.newValue?.split(':', 1)[0];
+  if (kind === 'themes' || kind === 'spinners') notify(kind);
 }
 
 export function onFrontendAssetsChanged(listener: (kind: AssetKind) => void): () => void {
   listeners.add(listener);
+  if (!watchingTabs.current && typeof window !== 'undefined') {
+    watchingTabs.current = true;
+    store.lifetime.listen(window, 'storage', onStorage);
+  }
   return () => { listeners.delete(listener); };
 }
 
@@ -89,14 +97,16 @@ function access<K extends AssetKind>(kind: K, write?: AssetFiles[K], onlyIfMissi
     let db: IDBDatabase | undefined;
     let tx: IDBTransaction | undefined;
     let settled = false;
+    // Owns the response deadline.
+    const life = createLifetime();
     const finish = (error: unknown, value?: unknown): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      life.dispose();
       db?.close();
       if (error) reject(error); else resolve(value);
     };
-    const timer = setTimeout(() => {
+    life.timeout(() => {
       ignoreThrow(() => tx?.abort(), 'best-effort');
       finish(new Error('Device appearance storage did not respond. Try again.'));
     }, TIMEOUT_MS);

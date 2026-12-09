@@ -376,7 +376,7 @@ describe('read-aloud in OpenAI voices', () => {
         src: '', currentTime: 0, volume: 1, playbackRate: 1, defaultPlaybackRate: 1, preservesPitch: true,
         play: () => new Promise<void>(() => undefined),
         pause: () => undefined, load: () => undefined, removeAttribute: () => undefined,
-        addEventListener: () => undefined, removeEventListener: () => undefined,
+        addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => true,
       };
     }
 

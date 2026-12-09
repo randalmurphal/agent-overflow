@@ -49,6 +49,7 @@ import { onBackendStatusChange } from './transportStatus.svelte';
 import { readTrackerProjectBoardsOf } from './trackerProjectBoards.svelte';
 import { trackerBoardListsChanged } from './trackerBoardEvents';
 import { createTrackerHolds } from './trackerHolds.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 class HeldConnections {
   list = $state.raw<TrackerConnection[]>([]);
@@ -146,12 +147,10 @@ function readHeldOnReturn(): void {
 
 function listenForReturn(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
-  window.addEventListener('focus', readHeldOnReturn);
-  document.addEventListener('visibilitychange', readHeldOnReturn);
-  return () => {
-    window.removeEventListener('focus', readHeldOnReturn);
-    document.removeEventListener('visibilitychange', readHeldOnReturn);
-  };
+  const life = createLifetime();
+  life.listen(window, 'focus', readHeldOnReturn);
+  life.listen(document, 'visibilitychange', readHeldOnReturn);
+  return life.dispose;
 }
 
 // A computer's list goes when it is detached; the window's return is

@@ -17,6 +17,7 @@
 // (docs/architecture/frontend-scroll.md).
 
 import { isCompactLayout } from './layoutMode.svelte';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * The ladder, in device pixels. `internal/attachment/derive.go`
@@ -86,9 +87,12 @@ interface ObservedBox {
   width: number | null;
 }
 
-const boxes = new Map<Element, ObservedBox>();
-let observer: ResizeObserver | null = null;
-let ratioQuery: MediaQueryList | null = null;
+// Owns the shared observer and the ratio listener.
+const store = createStore();
+const boxes = store.collection(new Map<Element, ObservedBox>());
+const observer = store.value<ResizeObserver | null>(() => null);
+// Removes the ratio query's listener; set while any element is observed.
+const stopRatioWatch = store.value<(() => void) | null>(() => null);
 
 /**
  * Calls `callback` with `element`'s content-box width in CSS pixels each
@@ -105,9 +109,9 @@ export function observeImageBox(element: Element, callback: BoxCallback): () => 
   if (!box) {
     box = { callbacks: new Set(), width: null };
     boxes.set(element, box);
-    observer ??= new ResizeObserver(dispatchResize);
-    observer.observe(element);
-    if (!ratioQuery) watchDevicePixelRatio();
+    if (observer.current) store.lifetime.observe(observer.current, element);
+    else observer.current = store.lifetime.observe(new ResizeObserver(dispatchResize), element);
+    if (!stopRatioWatch.current) watchDevicePixelRatio();
   }
   box.callbacks.add(callback);
   if (box.width !== null) callback(box.width);
@@ -115,7 +119,7 @@ export function observeImageBox(element: Element, callback: BoxCallback): () => 
   return () => {
     if (!held.callbacks.delete(callback) || held.callbacks.size > 0) return;
     boxes.delete(element);
-    observer?.unobserve(element);
+    observer.current?.unobserve(element);
     if (boxes.size === 0) unwatchDevicePixelRatio();
   };
 }
@@ -133,13 +137,13 @@ function dispatchResize(entries: ResizeObserverEntry[]): void {
 // leaves it; the listener re-arms at the new ratio.
 function watchDevicePixelRatio(): void {
   if (typeof matchMedia !== 'function') return;
-  ratioQuery = matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
-  ratioQuery.addEventListener('change', handleRatioChange);
+  const query = matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+  stopRatioWatch.current = store.lifetime.listen(query, 'change', handleRatioChange);
 }
 
 function unwatchDevicePixelRatio(): void {
-  ratioQuery?.removeEventListener('change', handleRatioChange);
-  ratioQuery = null;
+  stopRatioWatch.current?.();
+  stopRatioWatch.current = null;
 }
 
 function handleRatioChange(): void {
@@ -158,7 +162,7 @@ function handleRatioChange(): void {
  * it mounts, before anything is measured. Bounded like the media cache it
  * indexes; least recently remembered first.
  */
-const lastTiers = new Map<string, number>();
+const lastTiers = store.collection(new Map<string, number>());
 export const IMAGE_TIER_MEMO_MAX_ENTRIES = 512;
 
 export function rememberImageTier(key: string, tier: number): void {
@@ -186,11 +190,7 @@ export function __reportImageBoxForTest(cssWidth: number, element?: Element): vo
   }
 }
 
-/** Drop every observation, the shared observer and the memo. */
+/** Drop every observation, the shared observer and the memo, mid-test. */
 export function __resetImageTiersForTest(): void {
-  observer?.disconnect();
-  observer = null;
-  boxes.clear();
-  unwatchDevicePixelRatio();
-  lastTiers.clear();
+  store.reset();
 }

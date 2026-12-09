@@ -56,3 +56,24 @@ it('keeps the native-menu policy for a right-click it stops on the lock screen',
     surface.dispose();
   }
 });
+
+it('covers new portals again after an unlock and a second lock', async () => {
+  const overlay = document.createElement('div');
+  document.body.append(overlay);
+  const surface = createLockSurface(overlay);
+  surface.setLocked(true);
+  surface.setLocked(false);
+  const whileOpen = document.createElement('div');
+  document.body.append(whileOpen);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(whileOpen.inert).toBeFalsy();
+  surface.setLocked(true);
+  expect(whileOpen.inert).toBe(true);
+  const portal = document.createElement('div');
+  document.body.append(portal);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(portal.inert).toBe(true);
+  surface.dispose();
+  expect(whileOpen.inert).toBeFalsy();
+  expect(portal.inert).toBeFalsy();
+});

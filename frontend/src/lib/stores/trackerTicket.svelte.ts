@@ -86,6 +86,8 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 /** An issue's ticket on the computer that holds its connection. */
 export interface TrackerTicketRef {
@@ -278,6 +280,7 @@ async function subscribe({ key, getCtx, apply, signal }: SourceArgs): Promise<()
     following: false, followSent: false, followOut: false, pokerDirty: false, pokerRunning: null, pokerAsked: 0, pokerApplied: 0,
   };
   lives.set(key, live);
+  watchVisibility();
   signal.addEventListener('abort', () => {
     live.aborted = true;
     if (lives.get(key) === live) lives.delete(key);
@@ -721,14 +724,13 @@ async function runPoker(live: Live): Promise<void> {
   }
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    for (const live of lives.values()) {
-      vote(live);
-      follow(live);
-    }
-  });
-}
+const visibility = createStore();
+const watchVisibility = lazyVisibilityWatch(visibility, () => {
+  for (const live of lives.values()) {
+    vote(live);
+    follow(live);
+  }
+});
 
 // Poker support must keep true:
 // - "The site has no poker" ({available: false}) and "could not find out"

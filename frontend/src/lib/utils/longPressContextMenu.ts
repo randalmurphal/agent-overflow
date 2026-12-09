@@ -31,6 +31,9 @@
 // Editable targets are left alone entirely: a long press in the composer is
 // the engine's paste menu, and nothing here has a better one.
 
+import { nowMs } from './clock';
+import { createLifetime } from './lifetime';
+
 /** How long a touch holds still before it is a long press. Android's own
  *  long-press timeout is 400ms, so an engine that raises `contextmenu`
  *  itself gets there first. */
@@ -49,7 +52,8 @@ interface Press {
   target: Element;
   x: number;
   y: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** Cancels the pending hold timer; null once it fired or was dropped. */
+  cancelHold: (() => void) | null;
   /** The `contextmenu` this press produced, ours or the engine's. */
   fired: MouseEvent | null;
 }
@@ -66,19 +70,20 @@ interface Options {
 export function installLongPressContextMenu(options: Options): () => void {
   if (typeof window === 'undefined') return () => {};
   const { isActive } = options;
+  const life = createLifetime();
 
   let press: Press | null = null;
   let swallowUntil = 0;
 
   function dropPress(): void {
-    if (press?.timer !== null && press?.timer !== undefined) clearTimeout(press.timer);
+    press?.cancelHold?.();
     press = null;
   }
 
   function fire(): void {
     const current = press;
     if (!current) return;
-    current.timer = null;
+    current.cancelHold = null;
     if (!current.target.isConnected) {
       press = null;
       return;
@@ -115,7 +120,7 @@ export function installLongPressContextMenu(options: Options): () => void {
       target,
       x: e.clientX,
       y: e.clientY,
-      timer: setTimeout(fire, LONG_PRESS_HOLD_MS),
+      cancelHold: life.timeout(fire, LONG_PRESS_HOLD_MS),
       fired: null,
     };
   }
@@ -129,7 +134,7 @@ export function installLongPressContextMenu(options: Options): () => void {
     if (!press || press.pointerId !== e.pointerId) return;
     const handled = press.fired?.defaultPrevented ?? false;
     dropPress();
-    if (handled) swallowUntil = performance.now() + COMPAT_GRACE_MS;
+    if (handled) swallowUntil = nowMs() + COMPAT_GRACE_MS;
   }
 
   function handleContextMenu(e: MouseEvent): void {
@@ -141,14 +146,14 @@ export function installLongPressContextMenu(options: Options): () => void {
       return;
     }
     // The engine got there first: it owns this press.
-    if (press.timer !== null) clearTimeout(press.timer);
-    press.timer = null;
+    press.cancelHold?.();
+    press.cancelHold = null;
     press.fired = e;
   }
 
   function handleCompatMouse(e: MouseEvent): void {
     if (swallowUntil === 0) return;
-    if (performance.now() > swallowUntil) {
+    if (nowMs() > swallowUntil) {
       swallowUntil = 0;
       return;
     }
@@ -158,24 +163,17 @@ export function installLongPressContextMenu(options: Options): () => void {
   }
 
   const capture = { capture: true } as const;
-  window.addEventListener('pointerdown', handlePointerDown, capture);
-  window.addEventListener('pointermove', handlePointerMove, capture);
-  window.addEventListener('pointerup', handlePointerEnd, capture);
-  window.addEventListener('pointercancel', handlePointerEnd, capture);
-  window.addEventListener('contextmenu', handleContextMenu, capture);
-  window.addEventListener('mousedown', handleCompatMouse, capture);
-  window.addEventListener('mouseup', handleCompatMouse, capture);
-  window.addEventListener('click', handleCompatMouse, capture);
+  life.listen(window, 'pointerdown', handlePointerDown, capture);
+  life.listen(window, 'pointermove', handlePointerMove, capture);
+  life.listen(window, 'pointerup', handlePointerEnd, capture);
+  life.listen(window, 'pointercancel', handlePointerEnd, capture);
+  life.listen(window, 'contextmenu', handleContextMenu, capture);
+  life.listen(window, 'mousedown', handleCompatMouse, capture);
+  life.listen(window, 'mouseup', handleCompatMouse, capture);
+  life.listen(window, 'click', handleCompatMouse, capture);
   return () => {
-    dropPress();
+    press = null;
     swallowUntil = 0;
-    window.removeEventListener('pointerdown', handlePointerDown, capture);
-    window.removeEventListener('pointermove', handlePointerMove, capture);
-    window.removeEventListener('pointerup', handlePointerEnd, capture);
-    window.removeEventListener('pointercancel', handlePointerEnd, capture);
-    window.removeEventListener('contextmenu', handleContextMenu, capture);
-    window.removeEventListener('mousedown', handleCompatMouse, capture);
-    window.removeEventListener('mouseup', handleCompatMouse, capture);
-    window.removeEventListener('click', handleCompatMouse, capture);
+    life.dispose();
   };
 }

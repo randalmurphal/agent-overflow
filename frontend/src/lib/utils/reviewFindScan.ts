@@ -42,6 +42,7 @@
 // next range is pinned before the last is released, so a chunk the two
 // share is read once.
 
+import { nowMs } from './clock';
 import { patchTextReadAheadBytes } from './patchMemory.svelte';
 import { findFilterPattern, findMatchChunk, findNeedle, flagFilterLines, LONG_TEXT } from './findMatch';
 import type { FindRun } from './findHighlights';
@@ -134,7 +135,7 @@ function lineSpot(path: string, lineIndex: number): ReviewFindFileSpot {
 export async function scanReviewFind(content: ReviewFindContent, query: string, options: ReviewFindScanOptions): Promise<boolean> {
   const needle = findNeedle(query);
   if (!needle) return false;
-  const now = options.now ?? (() => performance.now());
+  const now = options.now ?? nowMs;
   const sliceMs = options.sliceMs ?? DEFAULT_SLICE_MS;
   let emitted = 0;
   let rows = 0;

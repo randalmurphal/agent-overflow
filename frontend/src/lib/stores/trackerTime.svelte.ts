@@ -67,6 +67,8 @@ import { documentHidden } from '../utils/pageVisibility';
 import { addDays } from './trackerTimeModel';
 import { takeTrackerTimeEntriesChannel } from './trackerBoardEvents';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 /** One person's week on one connection. */
 export interface TrackerWeekRef {
@@ -309,6 +311,7 @@ function hold(ref: TrackerWeekRef): Week {
     week = newWeek(ref);
   }
   weeks.set(key, week);
+  watchVisibility();
   states.set(key, week.state);
   for (const [k, w] of weeks) {
     if (weeks.size <= WEEKS_HELD) break;
@@ -443,9 +446,8 @@ function handleVisibilityChange(): void {
   for (const week of weeks.values()) settle(week);
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-}
+const visibility = createStore();
+const watchVisibility = lazyVisibilityWatch(visibility, handleVisibilityChange);
 
 // The computer connected again: what it holds may have changed meanwhile.
 onBackendStatusChange((backend, status) => {

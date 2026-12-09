@@ -11,6 +11,7 @@
 
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
+import { createLifetime } from '../utils/lifetime';
 
 function reportCancelFailure(err: unknown): void {
   const detail = errString(err);
@@ -79,10 +80,10 @@ export interface DictationEnvironment {
   silenceUnjudged(err: unknown): void;
   /** Milliseconds on a clock that never runs backwards. */
   now(): number;
-  setInterval(fn: () => void, ms: number): unknown;
-  clearInterval(handle: unknown): void;
-  setTimeout(fn: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
+  /** Runs `fn` every `ms` until the returned release runs. */
+  interval(fn: () => void, ms: number): () => void;
+  /** Runs `fn` once after `ms` unless the returned release runs first. */
+  timeout(fn: () => void, ms: number): () => void;
 }
 
 /** How the next recording is transcribed: recorded and uploaded, then
@@ -398,18 +399,15 @@ interface Recording {
  * caller is recording. Returns the unwatch. */
 function watchMicrophone(stream: MediaStream, onEnded: () => void): () => void {
   const tracks = stream.getTracks();
-  let done = false;
+  const life = createLifetime();
   const fire = (): void => {
-    if (done) return;
-    done = true;
+    if (life.disposed) return;
+    life.dispose();
     onEnded();
   };
-  for (const track of tracks) track.addEventListener('ended', fire);
+  for (const track of tracks) life.listen(track, 'ended', fire);
   if (tracks.some((track) => track.readyState === 'ended')) queueMicrotask(fire);
-  return () => {
-    done = true;
-    for (const track of tracks) track.removeEventListener('ended', fire);
-  };
+  return life.dispose;
 }
 
 /** One recorded attempt and everything it holds. */
@@ -425,8 +423,8 @@ class Attempt implements Recording {
   private unwatch: (() => void) | null = null;
   private recorder: RecorderLike | null = null;
   private meter: LevelMeter | null = null;
-  private levelTimer: unknown = null;
-  private capTimer: unknown = null;
+  /** The level and cap timers, from record or capture until the recording stops. */
+  private readonly timers = createLifetime();
   private stopped: Promise<void> = Promise.resolve();
   private peak = 0;
   private metered = false;
@@ -490,8 +488,8 @@ class Attempt implements Recording {
     this.container = format.container;
     this.unheard = this.metered ? [] : null;
     this.startedAt = this.env.now();
-    this.levelTimer = this.env.setInterval(onLevel, LEVEL_INTERVAL_MS);
-    this.capTimer = this.env.setTimeout(onEnd, MAX_RECORDING_MS);
+    this.timers.add(this.env.interval(onLevel, LEVEL_INTERVAL_MS));
+    this.timers.add(this.env.timeout(onEnd, MAX_RECORDING_MS));
     recorder.start(format.timeslice);
   }
 
@@ -527,7 +525,7 @@ class Attempt implements Recording {
    * itself, so one short enough to measure is called silent only when it
    * holds no sound. */
   async stopRecording(): Promise<void> {
-    this.stopTimers();
+    this.timers.dispose();
     this.stoppedAt ??= this.env.now();
     const recorder = this.recorder;
     if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -575,7 +573,7 @@ class Attempt implements Recording {
   abandon(): void {
     this.abandoned = true;
     this.unheard = null;
-    this.stopTimers();
+    this.timers.dispose();
     const recorder = this.recorder;
     if (recorder && recorder.state !== 'inactive') recorder.stop();
     this.releaseDevices();
@@ -586,12 +584,6 @@ class Attempt implements Recording {
     }
   }
 
-  private stopTimers(): void {
-    if (this.levelTimer !== null) this.env.clearInterval(this.levelTimer);
-    if (this.capTimer !== null) this.env.clearTimeout(this.capTimer);
-    this.levelTimer = null;
-    this.capTimer = null;
-  }
 
   private releaseDevices(): void {
     this.meter?.close();
@@ -623,8 +615,8 @@ class LiveAttempt implements Recording {
   private connecting: Promise<void> = Promise.resolve();
   private pcm: PcmStream | null = null;
   private meter: LevelMeter | null = null;
-  private levelTimer: unknown = null;
-  private capTimer: unknown = null;
+  /** The level and cap timers, from record or capture until the recording stops. */
+  private readonly timers = createLifetime();
   /** The loudest sample sent so far, 0 to 1. */
   private peak = 0;
   private queue: Uint8Array[] = [];
@@ -668,8 +660,8 @@ class LiveAttempt implements Recording {
       this.micEnded = true;
       onEnd();
     });
-    this.levelTimer = this.env.setInterval(onLevel, LEVEL_INTERVAL_MS);
-    this.capTimer = this.env.setTimeout(onEnd, MAX_RECORDING_MS);
+    this.timers.add(this.env.interval(onLevel, LEVEL_INTERVAL_MS));
+    this.timers.add(this.env.timeout(onEnd, MAX_RECORDING_MS));
   }
 
   /** The computer is connecting; once it has, what was queued meanwhile
@@ -747,7 +739,7 @@ class LiveAttempt implements Recording {
   }
 
   async stopRecording(): Promise<void> {
-    this.stopTimers();
+    this.timers.dispose();
     const pcm = this.pcm;
     if (pcm !== null) {
       try {
@@ -791,7 +783,7 @@ class LiveAttempt implements Recording {
   abandon(): void {
     this.abandoned = true;
     this.queue = [];
-    this.stopTimers();
+    this.timers.dispose();
     this.releaseDevices();
     const recordingId = this.recordingId;
     if (recordingId !== null && !this.released) {
@@ -800,12 +792,6 @@ class LiveAttempt implements Recording {
     }
   }
 
-  private stopTimers(): void {
-    if (this.levelTimer !== null) this.env.clearInterval(this.levelTimer);
-    if (this.capTimer !== null) this.env.clearTimeout(this.capTimer);
-    this.levelTimer = null;
-    this.capTimer = null;
-  }
 
   private releaseDevices(): void {
     this.meter?.close();

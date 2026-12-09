@@ -9,28 +9,34 @@
 // platform modifier signal for the thread-jump commands.
 
 import { isMacPlatform } from '../utils/platform';
+import type { Lifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 import { getSidebarJumpThreadIds } from './sidebarThreadOrder';
 
 const HINT_SHOW_DELAY_MS = 100;
+const ROW_OBSERVE_OPTIONS: MutationObserverInit = {
+  subtree: true,
+  childList: true,
+  attributes: true,
+  attributeFilter: ['data-sidebar-thread-id', 'data-sidebar-jump-target'],
+};
 
-let jumpHintsVisible: boolean = $state(false);
-let jumpLabelsByThreadId = $state.raw<ReadonlyMap<string, string>>(new Map());
-let listenerCount = 0;
-let installed = false;
-let pendingTimer: ReturnType<typeof setTimeout> | null = null;
-let platformIsMacForTest: boolean | null = null;
-const rowObservers = new Map<HTMLElement, MutationObserver>();
+const store = createStore();
+const jumpHintsVisible = store.state(() => false);
+const jumpLabelsByThreadId = store.raw<ReadonlyMap<string, string>>(() => new Map());
+const subscribers = store.value(() => 0);
+// The window listeners, while anyone subscribes.
+const listeners = store.value<Lifetime | null>(() => null);
+// From the modifier's press until the hold ends: owns the show delay and,
+// once hints show, the row observers.
+const hold = store.value<Lifetime | null>(() => null);
+// Each mounted sidebar root, with the observer watching it during a hold.
+const rows = store.collection(new Map<HTMLElement, MutationObserver | null>());
+const platformIsMacForTest = store.value<boolean | null>(() => null);
 
 function isJumpModifier(event: KeyboardEvent): boolean {
-  const isMac = platformIsMacForTest ?? isMacPlatform();
+  const isMac = platformIsMacForTest.current ?? isMacPlatform();
   return isMac ? event.key === 'Meta' : event.key === 'Control';
-}
-
-function clearPendingTimer(): void {
-  if (pendingTimer) {
-    clearTimeout(pendingTimer);
-    pendingTimer = null;
-  }
 }
 
 function rebuildJumpLabels(): void {
@@ -38,9 +44,9 @@ function rebuildJumpLabels(): void {
   for (const [index, id] of getSidebarJumpThreadIds().entries()) {
     next.set(id, String(index + 1));
   }
-  if (next.size === jumpLabelsByThreadId.size
-    && [...next].every(([id, label]) => jumpLabelsByThreadId.get(id) === label)) return;
-  jumpLabelsByThreadId = next;
+  const current = jumpLabelsByThreadId.current;
+  if (next.size === current.size && [...next].every(([id, label]) => current.get(id) === label)) return;
+  jumpLabelsByThreadId.current = next;
 }
 
 function containsThreadRow(node: Node): boolean {
@@ -50,58 +56,58 @@ function containsThreadRow(node: Node): boolean {
     || element.querySelector('[data-sidebar-thread-id]') !== null;
 }
 
-function observeRows(root: HTMLElement, observer: MutationObserver): void {
-  observer.observe(root, {
-    subtree: true,
-    childList: true,
-    attributes: true,
-    attributeFilter: ['data-sidebar-thread-id', 'data-sidebar-jump-target'],
-  });
+function onRowMutations(records: MutationRecord[]): void {
+  if (!jumpHintsVisible.current) return;
+  if (records.some((record) => record.type === 'attributes'
+    || [...record.addedNodes, ...record.removedNodes].some(containsThreadRow))) {
+    rebuildJumpLabels();
+  }
+}
+
+/** Observes `root` until the hold ends. */
+function observeRows(life: Lifetime, root: HTMLElement): void {
+  rows.set(root, life.observe(new MutationObserver(onRowMutations), root, ROW_OBSERVE_OPTIONS));
 }
 
 /** Svelte action: observe only mounted sidebar trees, and only during a hold. */
 export function trackSidebarJumpRows(root: HTMLElement): { destroy: () => void } {
-  const observer = new MutationObserver((records) => {
-    if (!jumpHintsVisible) return;
-    if (records.some((record) => record.type === 'attributes'
-      || [...record.addedNodes, ...record.removedNodes].some(containsThreadRow))) {
-      rebuildJumpLabels();
-    }
-  });
-  rowObservers.set(root, observer);
-  if (jumpHintsVisible) {
-    observeRows(root, observer);
+  rows.set(root, null);
+  const life = hold.current;
+  if (life && jumpHintsVisible.current) {
+    observeRows(life, root);
     rebuildJumpLabels();
   }
   return {
     destroy: () => {
-      observer.disconnect();
-      rowObservers.delete(root);
+      rows.get(root)?.disconnect();
+      rows.delete(root);
       // An action can be destroyed before its DOM subtree is removed.
       // Clear hints now; surviving roots are rescanned after removal.
-      if (jumpHintsVisible) {
-        jumpLabelsByThreadId = new Map();
-        queueMicrotask(() => { if (jumpHintsVisible) rebuildJumpLabels(); });
+      if (jumpHintsVisible.current) {
+        jumpLabelsByThreadId.current = new Map();
+        queueMicrotask(() => { if (jumpHintsVisible.current) rebuildJumpLabels(); });
       }
     },
   };
 }
 
 function hideJumpHints(): void {
-  clearPendingTimer();
-  for (const observer of rowObservers.values()) observer.disconnect();
-  jumpHintsVisible = false;
-  jumpLabelsByThreadId = new Map();
+  hold.current?.dispose();
+  hold.current = null;
+  for (const root of rows.keys()) rows.set(root, null);
+  jumpHintsVisible.current = false;
+  jumpLabelsByThreadId.current = new Map();
 }
 
 function handleKeyDown(event: KeyboardEvent): void {
   if (!isJumpModifier(event)) return;
-  if (jumpHintsVisible || pendingTimer) return;
-  pendingTimer = setTimeout(() => {
-    pendingTimer = null;
+  if (jumpHintsVisible.current || hold.current) return;
+  const life = store.lifetime.child();
+  hold.current = life;
+  life.timeout(() => {
     rebuildJumpLabels();
-    jumpHintsVisible = true;
-    for (const [root, observer] of rowObservers) observeRows(root, observer);
+    jumpHintsVisible.current = true;
+    for (const root of rows.keys()) observeRows(life, root);
   }, HINT_SHOW_DELAY_MS);
 }
 
@@ -111,29 +117,25 @@ function handleKeyUp(event: KeyboardEvent): void {
 }
 
 function handleBlur(): void {
-  // Window loses focus mid-hold (cmd-tab to another app) — clear so
-  // the hints don't persist when the user comes back without the
-  // modifier still down.
+  // Window loses focus mid-hold (cmd-tab to another app): clear so the
+  // hints don't persist when the user comes back without the modifier
+  // still down.
   hideJumpHints();
 }
 
 function ensureInstalled(): void {
-  if (installed) return;
-  if (typeof window === 'undefined') return;
-  window.addEventListener('keydown', handleKeyDown);
-  window.addEventListener('keyup', handleKeyUp);
-  window.addEventListener('blur', handleBlur);
-  installed = true;
+  if (listeners.current || typeof window === 'undefined') return;
+  const life = store.lifetime.child();
+  life.listen(window, 'keydown', handleKeyDown);
+  life.listen(window, 'keyup', handleKeyUp);
+  life.listen(window, 'blur', handleBlur);
+  listeners.current = life;
 }
 
 function teardown(): void {
   hideJumpHints();
-  if (!installed) return;
-  if (typeof window === 'undefined') return;
-  window.removeEventListener('keydown', handleKeyDown);
-  window.removeEventListener('keyup', handleKeyUp);
-  window.removeEventListener('blur', handleBlur);
-  installed = false;
+  listeners.current?.dispose();
+  listeners.current = null;
 }
 
 /**
@@ -144,21 +146,21 @@ function teardown(): void {
  */
 export function subscribeJumpHints(): () => void {
   ensureInstalled();
-  listenerCount += 1;
+  subscribers.current += 1;
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    listenerCount -= 1;
-    if (listenerCount <= 0) {
-      listenerCount = 0;
+    subscribers.current -= 1;
+    if (subscribers.current <= 0) {
+      subscribers.current = 0;
       teardown();
     }
   };
 }
 
 export function getJumpHintsVisible(): boolean {
-  return jumpHintsVisible;
+  return jumpHintsVisible.current;
 }
 
 /**
@@ -166,17 +168,14 @@ export function getJumpHintsVisible(): boolean {
  * one of the first 9 rendered front-burner pin targets.
  */
 export function jumpLabelForThread(threadId: string): string | undefined {
-  return jumpLabelsByThreadId.get(threadId);
+  return jumpLabelsByThreadId.current.get(threadId);
 }
 
-/** Test helper. */
+/** Test helper: a reset mid-test. */
 export function resetKeyboardModifiersForTest(): void {
-  teardown();
-  rowObservers.clear();
-  platformIsMacForTest = null;
-  listenerCount = 0;
+  store.reset();
 }
 
 export function setKeyboardModifierPlatformForTest(isMac: boolean | null): void {
-  platformIsMacForTest = isMac;
+  platformIsMacForTest.current = isMac;
 }

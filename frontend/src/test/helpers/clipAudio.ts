@@ -2,8 +2,8 @@
 // whose plays the test starts, object URLs it can count, a fetcher whose
 // clips the test delivers, and timers it fires by hand.
 
-import { expect } from 'vitest';
-import { clipSpeechEngine, type ClipAudio, type FetchClip, type Timers } from '../../lib/native/clipSpeech';
+import { expect, vi } from 'vitest';
+import { clipSpeechEngine, type ClipAudio, type FetchClip } from '../../lib/native/clipSpeech';
 import type { SpeechOptions } from '../../lib/native/speech';
 
 type AudioEvent = 'ended' | 'error';
@@ -45,6 +45,7 @@ export function fakeAudio() {
     removeEventListener(type: AudioEvent, listener: () => void): void {
       listeners[type].delete(listener);
     },
+    dispatchEvent: () => true,
   };
   return {
     audio: audio as typeof audio & ClipAudio,
@@ -120,21 +121,20 @@ export function fakeFetcher() {
   return { fetches, fetchClip, of, open };
 }
 
+/** The page's `setTimeout` and `clearTimeout`, stubbed for the test, so the
+ * engine's pause between pieces is one the test can read and fire. */
 export function fakeTimers() {
   const scheduled: Array<{ fn: () => void; ms: number; cleared: boolean; fired: boolean }> = [];
-  const timers: Timers = {
-    set: (fn, ms) => {
-      const entry = { fn, ms, cleared: false, fired: false };
-      scheduled.push(entry);
-      return entry;
-    },
-    clear: (handle) => {
-      (handle as { cleared: boolean }).cleared = true;
-    },
-  };
+  vi.stubGlobal('setTimeout', (fn: () => void, ms: number) => {
+    const entry = { fn, ms, cleared: false, fired: false };
+    scheduled.push(entry);
+    return entry;
+  });
+  vi.stubGlobal('clearTimeout', (handle: { cleared: boolean } | undefined) => {
+    if (handle) handle.cleared = true;
+  });
   const live = () => scheduled.filter((t) => !t.cleared && !t.fired);
   return {
-    timers,
     scheduled,
     live,
     /** Fire the one live timer. */
@@ -156,7 +156,7 @@ export function setupClipEngine(options: SpeechOptions = OPTIONS) {
   const fetcher = fakeFetcher();
   const clock = fakeTimers();
   const engine = clipSpeechEngine({
-    voices: () => [], fetchClip: fetcher.fetchClip, audio: () => element.audio, urls: urls.urls, timers: clock.timers,
+    voices: () => [], fetchClip: fetcher.fetchClip, audio: () => element.audio, urls: urls.urls,
   });
   const pieces: number[] = [];
   const speak = (sections: string[], from = 0) => engine.speak(sections, from, options, (index) => pieces.push(index));

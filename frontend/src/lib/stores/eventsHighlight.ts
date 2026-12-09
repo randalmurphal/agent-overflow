@@ -29,6 +29,7 @@ import { onBackendRecovery } from './transportRecovery';
 import { onWatchedThreadsComposed } from './watchedThreads';
 import { wailsEventOn } from './wailsEvents';
 import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';
+import { createStore } from '../utils/store.svelte';
 
 export type { HighlightLiveCodeEvent };
 
@@ -40,38 +41,41 @@ interface QueuedHighlightLive {
   readonly origin: EventOrigin | undefined;
 }
 
-let pendingHighlightLive: QueuedHighlightLive[] = [];
-let highlightLiveFrame: number | null = null;
-let highlightLiveTimer: ReturnType<typeof setTimeout> | null = null;
-let highlightLiveDueAt = 0;
+const store = createStore();
+const pendingHighlightLive = store.value<QueuedHighlightLive[]>(() => []);
+// Cancels the flush frame requested for the queue.
+const highlightLiveFrame = store.value<(() => void) | null>(() => null);
+// Cancels the fallback timer that flushes the queue if frames stall.
+const highlightLiveTimer = store.value<(() => void) | null>(() => null);
+const highlightLiveDueAt = store.value(() => 0);
 
 function onHighlightLiveFallbackTimer(): void {
-  highlightLiveTimer = null;
-  if (highlightLiveDueAt === 0 || pendingHighlightLive.length === 0) {
-    highlightLiveDueAt = 0;
+  highlightLiveTimer.current = null;
+  if (highlightLiveDueAt.current === 0 || pendingHighlightLive.current.length === 0) {
+    highlightLiveDueAt.current = 0;
     return;
   }
-  const remaining = highlightLiveDueAt - Date.now();
+  const remaining = highlightLiveDueAt.current - Date.now();
   if (remaining > 0) {
-    highlightLiveTimer = setTimeout(onHighlightLiveFallbackTimer, remaining);
+    highlightLiveTimer.current = store.lifetime.timeout(onHighlightLiveFallbackTimer, remaining);
     return;
   }
   flushPendingHighlightLive();
 }
 
+function requestHighlightLiveFrame(): () => void {
+  if (typeof requestAnimationFrame !== 'function') return store.lifetime.timeout(flushPendingHighlightLive, 0);
+  const handle = highlightLiveBatcher.request(flushPendingHighlightLive);
+  return () => highlightLiveBatcher.cancel(handle);
+}
+
 function cancelHighlightLiveSchedule(clearTimer = false): void {
-  if (highlightLiveFrame !== null) {
-    if (typeof cancelAnimationFrame === 'function') {
-      highlightLiveBatcher.cancel(highlightLiveFrame);
-    } else {
-      clearTimeout(highlightLiveFrame);
-    }
-    highlightLiveFrame = null;
-  }
-  highlightLiveDueAt = 0;
-  if (clearTimer && highlightLiveTimer !== null) {
-    clearTimeout(highlightLiveTimer);
-    highlightLiveTimer = null;
+  highlightLiveFrame.current?.();
+  highlightLiveFrame.current = null;
+  highlightLiveDueAt.current = 0;
+  if (clearTimer) {
+    highlightLiveTimer.current?.();
+    highlightLiveTimer.current = null;
   }
 }
 
@@ -82,23 +86,21 @@ function cancelHighlightLiveSchedule(clearTimer = false): void {
  */
 export function flushPendingHighlightLive(): void {
   cancelHighlightLiveSchedule();
-  if (pendingHighlightLive.length === 0) return;
-  const batch = pendingHighlightLive;
-  pendingHighlightLive = [];
+  if (pendingHighlightLive.current.length === 0) return;
+  const batch = pendingHighlightLive.current;
+  pendingHighlightLive.current = [];
   for (let i = 0; i < batch.length; i++) {
     applyHighlightLive(batch[i].evt, batch[i].origin);
   }
 }
 
 function enqueueHighlightLive(evt: HighlightLiveCodeEvent, origin?: EventOrigin): void {
-  pendingHighlightLive.push({ evt, origin });
-  if (highlightLiveFrame !== null) return;
-  highlightLiveFrame = typeof requestAnimationFrame === 'function'
-    ? highlightLiveBatcher.request(flushPendingHighlightLive)
-    : (setTimeout(flushPendingHighlightLive, 0) as unknown as number);
-  highlightLiveDueAt = Date.now() + HIGHLIGHT_LIVE_FLUSH_MAX_DELAY_MS;
-  if (highlightLiveTimer === null) {
-    highlightLiveTimer = setTimeout(onHighlightLiveFallbackTimer, HIGHLIGHT_LIVE_FLUSH_MAX_DELAY_MS);
+  pendingHighlightLive.current.push({ evt, origin });
+  if (highlightLiveFrame.current !== null) return;
+  highlightLiveFrame.current = requestHighlightLiveFrame();
+  highlightLiveDueAt.current = Date.now() + HIGHLIGHT_LIVE_FLUSH_MAX_DELAY_MS;
+  if (highlightLiveTimer.current === null) {
+    highlightLiveTimer.current = store.lifetime.timeout(onHighlightLiveFallbackTimer, HIGHLIGHT_LIVE_FLUSH_MAX_DELAY_MS);
   }
 }
 
@@ -174,9 +176,9 @@ export function setupHighlightLiveEvents(): () => void {
     }
   });
   const offWatched = onWatchedThreadsComposed((watched) => {
-    if (pendingHighlightLive.length > 0) {
-      pendingHighlightLive = pendingHighlightLive.filter((q) => watched.has(q.evt.threadId));
-      if (pendingHighlightLive.length === 0) cancelHighlightLiveSchedule();
+    if (pendingHighlightLive.current.length > 0) {
+      pendingHighlightLive.current = pendingHighlightLive.current.filter((q) => watched.has(q.evt.threadId));
+      if (pendingHighlightLive.current.length === 0) cancelHighlightLiveSchedule();
     }
     retainLiveCodeThreads(watched);
   });
@@ -186,7 +188,7 @@ export function setupHighlightLiveEvents(): () => void {
     offLease();
     offWatched();
     cancelHighlightLiveSchedule(true);
-    pendingHighlightLive = [];
+    pendingHighlightLive.current = [];
   };
 }
 

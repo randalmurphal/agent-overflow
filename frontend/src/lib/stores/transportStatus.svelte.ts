@@ -40,6 +40,7 @@ import {
   type TransportHello,
   type TransportStatusSnapshot,
 } from '../transport/wsClient';
+import { createStore } from '../utils/store.svelte';
 
 const DISCONNECTED: TransportStatusSnapshot = { status: 'disconnected', nextAttemptAt: null };
 
@@ -99,7 +100,9 @@ const backendStatusListeners = new Set<BackendStatusListener>();
 // measure (transport/wsClient.ts UNREACHABLE_SETTLE_MS).
 export { UNREACHABLE_SETTLE_MS };
 const unreachableSettled = createKeyedSignalRegistry<boolean>(false);
-const settleTimers = new Map<BackendKey, ReturnType<typeof setTimeout>>();
+const store = createStore();
+/** Each computer's armed settle timer, as its release. */
+const settleTimers = store.collection(new Map<BackendKey, () => void>());
 
 function trackReachability(id: BackendKey, next: TransportStatusSnapshot): void {
   if (!isTransportOutage(next.status)) {
@@ -107,15 +110,14 @@ function trackReachability(id: BackendKey, next: TransportStatusSnapshot): void 
     return;
   }
   if (settleTimers.has(id) || unreachableSettled.get(id)) return;
-  settleTimers.set(id, setTimeout(() => {
+  settleTimers.set(id, store.lifetime.timeout(() => {
     settleTimers.delete(id);
     unreachableSettled.set(id, true);
   }, harnessInterval('unreachable-settle', UNREACHABLE_SETTLE_MS)));
 }
 
 function forgetReachability(id: BackendKey): void {
-  const timer = settleTimers.get(id);
-  if (timer !== undefined) clearTimeout(timer);
+  settleTimers.get(id)?.();
   settleTimers.delete(id);
   unreachableSettled.set(id, false);
 }
@@ -490,7 +492,7 @@ export function redialAfterSignIn(): Promise<void> {
 export function resetTransportStatusForTest(): void {
   for (const cancel of backendStatusSubscriptions.values()) cancel();
   backendStatusSubscriptions.clear();
-  for (const timer of settleTimers.values()) clearTimeout(timer);
+  for (const release of settleTimers.values()) release();
   settleTimers.clear();
   unreachableSettled.reset();
   statusByBackend.reset();

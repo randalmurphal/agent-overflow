@@ -26,6 +26,7 @@
 // saves its successor before send and compares the generation after fetch.
 // This protects a suspended tab whose lease expires during the exchange.
 
+import { createLifetime } from '../utils/lifetime';
 import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
 
 /** What the guarded work is told about its own standing. */
@@ -103,8 +104,13 @@ function heldByAnother(key: string, ours: string): boolean {
 /** Resolve once no other context holds a live lease, bounded by the TTL. */
 async function waitForFree(key: string): Promise<void> {
   const deadline = Date.now() + LEASE_TTL_MS;
-  while (heldByAnother(key, '') && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, LEASE_POLL_MS));
+  const life = createLifetime();
+  try {
+    while (heldByAnother(key, '') && Date.now() < deadline) {
+      await new Promise<void>((resolve) => life.timeout(resolve, LEASE_POLL_MS));
+    }
+  } finally {
+    life.dispose();
   }
 }
 
@@ -128,12 +134,17 @@ function mintLeaseID(): string {
  */
 async function claim(key: string): Promise<{ id: string; ours: boolean }> {
   let id = mintLeaseID();
-  for (let attempt = 0; attempt < LEASE_CLAIM_ATTEMPTS; attempt++) {
-    await waitForFree(key);
-    id = mintLeaseID();
-    writeEntry(key, { id, at: Date.now() });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (readEntry(key)?.id === id) return { id, ours: true };
+  const life = createLifetime();
+  try {
+    for (let attempt = 0; attempt < LEASE_CLAIM_ATTEMPTS; attempt++) {
+      await waitForFree(key);
+      id = mintLeaseID();
+      writeEntry(key, { id, at: Date.now() });
+      await new Promise<void>((resolve) => life.timeout(resolve, 0));
+      if (readEntry(key)?.id === id) return { id, ours: true };
+    }
+  } finally {
+    life.dispose();
   }
   // Lost every claim. The caller runs anyway, unheld: by now the winner
   // has finished and the caller's first act is to re-read the state it

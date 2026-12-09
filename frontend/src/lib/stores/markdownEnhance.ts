@@ -30,11 +30,15 @@ import { openForgeAttachment } from './forgeAttachmentActions';
 import { hasScope } from '../transport/scopes';
 import { canPreviewFiles, openFilePreview } from './filePreviews';
 import { isHTMLFile } from '../utils/htmlFile';
+import { createStore } from '../utils/store.svelte';
 
 export { ensureMarkdownCopyDelegate } from '../utils/markdownCopyDelegate';
 
-let pathLinkDelegateInstalled = false;
-let forgeAttachmentDelegateInstalled = false;
+// The delegates live on the store's lifetime, so a reset removes them and
+// the next ensure call installs them again.
+const store = createStore();
+const pathLinkDelegateInstalled = store.value(() => false);
+const forgeAttachmentDelegateInstalled = store.value(() => false);
 
 /**
  * Install the document-level click delegate that intercepts clicks on
@@ -42,11 +46,11 @@ let forgeAttachmentDelegateInstalled = false;
  * Idempotent: subsequent calls are no-ops.
  */
 export function ensurePathLinkClickDelegate(): void {
-  if (pathLinkDelegateInstalled) return;
+  if (pathLinkDelegateInstalled.current) return;
   if (typeof document === 'undefined') return;
-  pathLinkDelegateInstalled = true;
-  document.addEventListener('click', handlePathLinkClick);
-  document.addEventListener('auxclick', suppressPathLinkAuxClick);
+  pathLinkDelegateInstalled.current = true;
+  store.lifetime.listen(document, 'click', handlePathLinkClick);
+  store.lifetime.listen(document, 'auxclick', suppressPathLinkAuxClick);
 }
 
 /**
@@ -54,11 +58,11 @@ export function ensurePathLinkClickDelegate(): void {
  * Idempotent: subsequent calls are no-ops.
  */
 export function ensureForgeAttachmentClickDelegate(): void {
-  if (forgeAttachmentDelegateInstalled) return;
+  if (forgeAttachmentDelegateInstalled.current) return;
   if (typeof document === 'undefined') return;
-  forgeAttachmentDelegateInstalled = true;
-  document.addEventListener('click', handleForgeAttachmentClick);
-  document.addEventListener('auxclick', suppressForgeAttachmentAuxClick);
+  forgeAttachmentDelegateInstalled.current = true;
+  store.lifetime.listen(document, 'click', handleForgeAttachmentClick);
+  store.lifetime.listen(document, 'auxclick', suppressForgeAttachmentAuxClick);
 }
 
 function forgeAttachmentAnchor(target: EventTarget | null): HTMLAnchorElement | null {
@@ -141,22 +145,4 @@ async function invokePathLink(
   } catch (err) {
     addErrorToast(errString(err), err);
   }
-}
-
-// Test-only — let specs assert install behavior across cases without
-// leaking listeners across test files.
-export function __resetPathLinkDelegateForTest(): void {
-  if (pathLinkDelegateInstalled && typeof document !== 'undefined') {
-    document.removeEventListener('click', handlePathLinkClick);
-    document.removeEventListener('auxclick', suppressPathLinkAuxClick);
-  }
-  pathLinkDelegateInstalled = false;
-}
-
-export function __resetForgeAttachmentDelegateForTest(): void {
-  if (forgeAttachmentDelegateInstalled && typeof document !== 'undefined') {
-    document.removeEventListener('click', handleForgeAttachmentClick);
-    document.removeEventListener('auxclick', suppressForgeAttachmentAuxClick);
-  }
-  forgeAttachmentDelegateInstalled = false;
 }

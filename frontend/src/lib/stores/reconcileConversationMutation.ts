@@ -9,6 +9,7 @@ import { whenTransportConnected } from './transportStatus.svelte';
 import { fenceConversationSnapshot } from './eventsItemStream';
 import { acknowledgeConversationRevision } from './eventsMessageRevert';
 import type { ThreadPaneIngest } from './threadPaneRoles';
+import { createLifetime } from '../utils/lifetime';
 
 /** Capture the owner before the operation, and reconcile on that same owner. */
 export function conversationMutationReconciler(pane: ThreadPaneIngest, threadId: string, userItemId: string, sendId = '') {
@@ -46,10 +47,11 @@ export function conversationMutationReconciler(pane: ThreadPaneIngest, threadId:
             label: 'Retry now', run: () => retryNow?.(),
           });
           await new Promise<void>((resolve, reject) => {
-            const clear = () => { clearTimeout(timer); retryNow = undefined; lifetime.signal.removeEventListener('abort', abort); };
-            const abort = () => { clear(); reject(lifetime.signal.reason); };
-            retryNow = () => { clear(); resolve(); };
-            const timer = setTimeout(() => retryNow?.(), 5000);
+            const wait = createLifetime();
+            const abort = () => { wait.dispose(); reject(lifetime.signal.reason); };
+            wait.add(() => { retryNow = undefined; lifetime.signal.removeEventListener('abort', abort); });
+            retryNow = () => { wait.dispose(); resolve(); };
+            wait.timeout(() => retryNow?.(), 5000);
             lifetime.signal.addEventListener('abort', abort, { once: true });
           });
         }

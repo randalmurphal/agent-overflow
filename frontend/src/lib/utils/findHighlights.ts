@@ -22,7 +22,8 @@
 // nothing paints. An empty query or `dispose` releases every range, the
 // observer and the names.
 
-import { createRefreshScheduler, type RefreshScheduler } from './refreshScheduler';
+import { createRefreshScheduler } from './refreshScheduler';
+import { createLifetime, type Lifetime } from './lifetime';
 import { findNeedle, foldFindText } from './findMatch';
 
 /** A run of text find matches within, and whether it shows now (a run
@@ -530,9 +531,8 @@ export function createFindHighlighter(options: FindHighlighterOptions): FindHigh
   let needle = '';
   let current: FindCurrentSource = null;
   let matches: FindMatch[] = [];
-  let observer: MutationObserver | null = null;
-  let onToggle: (() => void) | null = null;
-  let scheduler: RefreshScheduler | null = null;
+  // The observer, listener and scheduler that follow `root` while a query is set.
+  let following: Lifetime | null = null;
   let rulesHeld = false;
   let disposed = false;
 
@@ -582,28 +582,23 @@ export function createFindHighlighter(options: FindHighlighterOptions): FindHigh
   }
 
   function follow(): void {
-    if (observer) return;
-    scheduler = createRefreshScheduler({
+    if (following) return;
+    const life = (following = createLifetime());
+    const pending = createRefreshScheduler({
       name: 'find highlights',
       delayMs: RECOMPUTE_DELAY_MS,
       maxWaitMs: RECOMPUTE_MAX_WAIT_MS,
       run: recompute,
     });
-    const pending = scheduler;
-    observer = new MutationObserver(() => pending.request());
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    life.add(() => pending.dispose());
+    life.observe(new MutationObserver(() => pending.request()), root, { childList: true, subtree: true, characterData: true });
     // `toggle` does not bubble; a capture listener sees every <details>.
-    onToggle = () => pending.request();
-    root.addEventListener('toggle', onToggle, true);
+    life.listen(root, 'toggle', () => pending.request(), true);
   }
 
   function unfollow(): void {
-    observer?.disconnect();
-    observer = null;
-    if (onToggle) root.removeEventListener('toggle', onToggle, true);
-    onToggle = null;
-    scheduler?.dispose();
-    scheduler = null;
+    following?.dispose();
+    following = null;
   }
 
   return {

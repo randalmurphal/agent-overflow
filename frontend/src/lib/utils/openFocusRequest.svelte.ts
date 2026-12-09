@@ -15,6 +15,7 @@
 // - Taking it ends it: it is taken once.
 
 import { untrack } from 'svelte';
+import { createLifetime } from './lifetime';
 
 /** One surface's request, for the opens it shows. */
 export interface OpenFocusRequest<T extends object> {
@@ -38,18 +39,15 @@ export function createOpenFocusRequest<T extends object>(focusedPaneId: () => st
   return {
     ask(open) {
       end();
+      const life = createLifetime();
       const options = { capture: true } as const;
-      document.addEventListener('focusin', end, options);
-      document.addEventListener('pointerdown', end, options);
+      life.listen(document, 'focusin', end, options);
+      life.listen(document, 'pointerdown', end, options);
       const pane = focusedPaneId();
-      const stopWatching = $effect.root(() => {
+      life.add($effect.root(() => {
         $effect(() => { if (focusedPaneId() !== pane) untrack(end); });
-      });
-      stopListening = () => {
-        document.removeEventListener('focusin', end, options);
-        document.removeEventListener('pointerdown', end, options);
-        stopWatching();
-      };
+      }));
+      stopListening = life.dispose;
       asked = open;
     },
     askedFor(open) {

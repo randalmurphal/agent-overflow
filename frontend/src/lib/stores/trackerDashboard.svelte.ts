@@ -93,6 +93,7 @@ import { openTicketThread } from './ticketWork.svelte';
 import { prependThreadReply } from './threads.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
 import type { TrackerBoardRef } from './trackerBoard.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 const RANGE_KEY = 'issues-dashboard-range';
 const MINE_KEY = 'issues-dashboard-mine';
@@ -276,8 +277,9 @@ export function recountOnChanges(scheduler: { request(): void }, changes: () => 
   });
   $effect(() => {
     if (!shown()) return;
-    const timer = setInterval(() => scheduler.request(), DASHBOARD_REFRESH_MS);
-    return () => clearInterval(timer);
+    const life = createLifetime();
+    life.interval(() => scheduler.request(), DASHBOARD_REFRESH_MS);
+    return life.dispose;
   });
 }
 

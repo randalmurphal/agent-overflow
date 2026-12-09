@@ -74,7 +74,8 @@ interface PendingDomTrace {
   label: string;
   build: () => unknown;
   frame: number | null;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** Cancels the throttle timer; null once it fired. */
+  cancelTimer: (() => void) | null;
 }
 
 let enabled = initialEnabled();
@@ -83,7 +84,8 @@ const records: UiTraceRecord[] = [];
 const pendingFileLines: string[] = [];
 const pendingDomTraces = new Map<string, PendingDomTrace>();
 const lastDomTraceAtByKey = new Map<string, number>();
-let fileFlushTimer: number | null = null;
+/** Cancels the scheduled file flush; claimed until a flush runs. */
+let cancelFileFlush: (() => void) | null = null;
 let lastTraceFilePath: string | null = null;
 
 // A test ends by cancelling its frames and timers, which strands a pending
@@ -151,14 +153,12 @@ export function clearUiRenderTrace(): void {
   pendingFileLines.length = 0;
   for (const pending of pendingDomTraces.values()) {
     if (pending.frame !== null) cancelAnimationFrame(pending.frame);
-    if (pending.timer !== null) clearTimeout(pending.timer);
+    pending.cancelTimer?.();
   }
   pendingDomTraces.clear();
   lastDomTraceAtByKey.clear();
-  if (fileFlushTimer !== null) {
-    clearTimeout(fileFlushTimer);
-    fileFlushTimer = null;
-  }
+  cancelFileFlush?.();
+  cancelFileFlush = null;
 }
 
 export function getUiRenderTraceRecords(): UiTraceRecord[] {
@@ -199,13 +199,13 @@ export function scheduleDomUiTrace(
     label,
     build,
     frame: null,
-    timer: null,
+    cancelTimer: null,
   };
   pendingDomTraces.set(key, pending);
 
   const scheduleFrame = () => {
-    pending.timer = null;
-    // The throttle timer (setTimeout below) can fire after the document is
+    pending.cancelTimer = null;
+    // The throttle timer (below) can fire after the document is
     // gone — between test files in the unit suite, or during shutdown — when
     // `requestAnimationFrame` is no longer defined. This is a best-effort
     // diagnostic frame, so drop it rather than throw an unhandled ReferenceError
@@ -224,7 +224,7 @@ export function scheduleDomUiTrace(
   const lastAt = lastDomTraceAtByKey.get(key) ?? Number.NEGATIVE_INFINITY;
   const delay = Math.max(0, DOM_TRACE_MIN_INTERVAL_MS - (Date.now() - lastAt));
   if (delay > 0) {
-    pending.timer = setTimeout(scheduleFrame, delay);
+    pending.cancelTimer = store.lifetime.timeout(scheduleFrame, delay);
   } else {
     scheduleFrame();
   }
@@ -383,10 +383,8 @@ async function captureBugReport(): Promise<void> {
 
 export async function flushUiRenderTrace(): Promise<string | null> {
   await pageGrantsResolved();
-  if (fileFlushTimer !== null) {
-    clearTimeout(fileFlushTimer);
-    fileFlushTimer = null;
-  }
+  cancelFileFlush?.();
+  cancelFileFlush = null;
   if (!hasScope('host', HOME_BACKEND)) {
     pendingFileLines.length = 0;
     lastTraceFilePath = null;
@@ -448,8 +446,8 @@ function stubLineForOversizeRecord(
 }
 
 function scheduleFileFlush(): void {
-  if (!UI_TRACE_BUILD_GATE || fileFlushTimer !== null || typeof window === 'undefined') return;
-  fileFlushTimer = window.setTimeout(() => {
+  if (!UI_TRACE_BUILD_GATE || cancelFileFlush !== null || typeof window === 'undefined') return;
+  cancelFileFlush = store.lifetime.timeout(() => {
     // Keep the scheduled flush claimed while bootstrap is unresolved.
     void flushUiRenderTrace();
   }, FILE_FLUSH_DELAY_MS);

@@ -3,6 +3,8 @@
 // in, past which it scrolls inside. It only grows, so a height the person
 // dragged it to is kept.
 
+import { createLifetime } from './lifetime';
+
 /** The share of the scroller's height a fitted textarea may stand. */
 export const FIT_MAX_SHARE = 0.7;
 
@@ -17,8 +19,8 @@ function fit(node: HTMLTextAreaElement): void {
 
 /** Svelte action: fits `node` to its text on mount and on input. */
 export function fitTextarea(node: HTMLTextAreaElement): { destroy(): void } {
-  const onInput = (): void => fit(node);
+  const life = createLifetime();
   fit(node);
-  node.addEventListener('input', onInput);
-  return { destroy: () => node.removeEventListener('input', onInput) };
+  life.listen(node, 'input', () => fit(node));
+  return { destroy: life.dispose };
 }

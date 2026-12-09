@@ -49,6 +49,7 @@
 // Mirrors timelineMemoryDiagnostics.ts: per-pane registry, dev-only build gate.
 
 import { nowMs } from './clock';
+import { createLifetime, type Lifetime } from './lifetime';
 import { setBugReportPaneGeometry, type BugReportPaneGeometry } from './uiRenderTrace';
 
 const PANE_GEOMETRY_BUILD_GATE =
@@ -169,7 +170,8 @@ const RECORDING_SAMPLE_INTERVAL_MS = 100;
 // follows, bounded so an armed-and-forgotten recorder can't grow without limit.
 export const RECORDING_MAX_SAMPLES = 80;
 
-let recordingTimer: ReturnType<typeof setInterval> | null = null;
+// Owns the sampling interval while recording.
+let recording: Lifetime | null = null;
 let recordingStartedAt = 0;
 const recordingRing: PaneGeometryRecordingSample[] = [];
 
@@ -185,7 +187,7 @@ function sampleRecordingRing(): void {
 // takes an immediate t≈0 frame; disarming clears the interval but keeps the buffer
 // so a Ctrl+Shift+B right after disarm still dumps it. Returns the new state.
 export function setPaneGeometryRecording(on?: boolean): boolean {
-  const isRecording = recordingTimer !== null;
+  const isRecording = recording !== null;
   const next = on ?? !isRecording;
   if (next === isRecording) return isRecording;
 
@@ -193,10 +195,11 @@ export function setPaneGeometryRecording(on?: boolean): boolean {
     recordingRing.length = 0;
     recordingStartedAt = nowMs();
     sampleRecordingRing();
-    recordingTimer = setInterval(sampleRecordingRing, RECORDING_SAMPLE_INTERVAL_MS);
-  } else if (recordingTimer !== null) {
-    clearInterval(recordingTimer);
-    recordingTimer = null;
+    recording = createLifetime();
+    recording.interval(sampleRecordingRing, RECORDING_SAMPLE_INTERVAL_MS);
+  } else if (recording !== null) {
+    recording.dispose();
+    recording = null;
   }
   return next;
 }
@@ -211,9 +214,9 @@ export function getPaneGeometryRecording(): PaneGeometryRecordingSample[] {
 // as a manual full-stop; ordinary disarm (setPaneGeometryRecording(false)) keeps
 // the ring so a trailing Ctrl+Shift+B can still dump it.
 export function stopPaneGeometryRecording(): void {
-  if (recordingTimer !== null) {
-    clearInterval(recordingTimer);
-    recordingTimer = null;
+  if (recording !== null) {
+    recording.dispose();
+    recording = null;
   }
   recordingRing.length = 0;
 }

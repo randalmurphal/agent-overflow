@@ -10,6 +10,8 @@
 // A modal giving focus back to what held it before it opened
 // (returnFocus) is no new choice.
 
+import { createLifetime, type Lifetime } from './lifetime';
+
 /** Where focus and presses belong to the intent rather than to another choice. */
 export interface FocusScope {
   /** A focus landing here is on the intent's own path (its pane's mount focus). */
@@ -35,6 +37,8 @@ interface Entry {
 }
 
 let latest: Entry | null = null;
+/** The latest intent's focus and press listeners. */
+let listening: Lifetime | null = null;
 let returning = 0;
 
 /**
@@ -132,14 +136,14 @@ function onPointerDown(event: Event): void {
 
 function listen(): void {
   if (typeof document === 'undefined') return;
-  document.addEventListener('focusin', onFocusIn, true);
-  window.addEventListener('pointerdown', onPointerDown, true);
+  listening = createLifetime();
+  listening.listen(document, 'focusin', onFocusIn, true);
+  listening.listen(window, 'pointerdown', onPointerDown, true);
 }
 
 function unlisten(): void {
-  if (typeof document === 'undefined') return;
-  document.removeEventListener('focusin', onFocusIn, true);
-  window.removeEventListener('pointerdown', onPointerDown, true);
+  listening?.dispose();
+  listening = null;
 }
 
 /** Test hook: ends the latest intent without its callback. */

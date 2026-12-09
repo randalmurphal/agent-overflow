@@ -32,6 +32,7 @@ import {
   type ProvenAppend,
 } from './index';
 import { StreamingBoundarySplitter } from './boundary';
+import { nowMs } from '../utils/clock';
 
 /** Default ceiling for a single replay step. Anything near it is the bug. */
 export const DEFAULT_STEP_BUDGET_MS = 2_000;
@@ -202,11 +203,11 @@ export class ReplayRecorder {
     const step = driver();
     let maxStepMs = 0;
     let maxStepAt = -1;
-    const t0 = performance.now();
+    const t0 = nowMs();
     for (const off of offsets) {
-      const s0 = performance.now();
+      const s0 = nowMs();
       step(text.slice(0, off));
-      const dt = performance.now() - s0;
+      const dt = nowMs() - s0;
       if (dt > maxStepMs) {
         maxStepMs = dt;
         maxStepAt = off;
@@ -222,7 +223,7 @@ export class ReplayRecorder {
       label,
       maxStepMs,
       maxStepAt,
-      totalMs: performance.now() - t0,
+      totalMs: nowMs() - t0,
       steps: offsets.length,
       chars: text.length,
     };
@@ -232,9 +233,9 @@ export class ReplayRecorder {
 
   /** Time one arbitrary probe into the same table. Returns its duration. */
   record(label: string, fn: () => void): number {
-    const t0 = performance.now();
+    const t0 = nowMs();
     fn();
-    const dt = performance.now() - t0;
+    const dt = nowMs() - t0;
     this.stats.push({ label, maxStepMs: dt, maxStepAt: -1, totalMs: dt, steps: 1, chars: -1 });
     return dt;
   }

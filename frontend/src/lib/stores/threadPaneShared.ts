@@ -9,6 +9,7 @@ import { getSettings } from './settings.svelte';
 import { activityRunWindowRows } from './activityRunPrefs.svelte';
 import type { DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import type { PageShape } from '../../../bindings/agent-overflow/internal/app/models';
+import { nowMs } from '../utils/clock';
 
 // Test-only injection: when set, every PerItemSmoother created by
 // `getOrCreateSmoothing` uses this clock instead of the default rAF +
@@ -29,7 +30,7 @@ export function getSmoothingClockForTest(): SmoothingClock | undefined {
 // Live-content stamp timebase. Reuses the smoother's clock so a stamp
 // written from inside `onReveal` shares that callback's time source.
 export function nowForLiveContent(): number {
-  return smoothingClockForTest?.now() ?? performance.now();
+  return smoothingClockForTest?.now() ?? nowMs();
 }
 
 // Reasoning-tail kinds share the live 3-line tail UX — a smoother-driven

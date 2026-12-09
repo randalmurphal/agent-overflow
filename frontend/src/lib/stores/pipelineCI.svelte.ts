@@ -45,6 +45,8 @@ import { ignoreRejection } from '../utils/ignoreFailure';
 import { documentHidden } from '../utils/pageVisibility';
 import { repoKey, repoReferenceWire, type RepoRef } from '../utils/prReference';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
+import { createStore } from '../utils/store.svelte';
+import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
 interface PipelineCtx {
   backend: BackendKey;
@@ -207,6 +209,7 @@ async function subscribePipeline({ key, getCtx, apply, signal }: PipelineSourceA
     }
     setCIHandle(key, handle);
     subscriptionByKey.set(key, { backend, id });
+    watchVisibility();
     if (documentHidden()) votes.setActive(backend, id, false);
     const seq = Number(result.seq ?? 0);
     // The answer is the key's state as of its sequence; a frame the join
@@ -288,9 +291,8 @@ export function handlePipelineVisibilityChange(): void {
   for (const { backend, id } of subscriptionByKey.values()) votes.setActive(backend, id, active);
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', handlePipelineVisibilityChange);
-}
+const visibility = createStore();
+const watchVisibility = lazyVisibilityWatch(visibility, handlePipelineVisibilityChange);
 
 /** Tests: the pipelines held. */
 export function pipelineCIKeys(): string[] {

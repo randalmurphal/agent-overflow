@@ -5,6 +5,7 @@
 // `converge()` from its post-flush effect, after the DOM reflects the
 // engine, and `noteCompensation()` for each compensation it delivered.
 
+import { createLifetime } from '../lifetime';
 import type { VirtualEngine } from './engine';
 import type { ScrollToIndexAlign } from './types';
 
@@ -96,7 +97,8 @@ interface PendingIndexScroll {
   tailExtentBaseline: number;
   passesLeft: number;
   inputRevision: number;
-  settleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Cancels the settle window's timer. */
+  settleTimer: (() => void) | undefined;
   settleFrame: number | undefined;
 }
 
@@ -104,10 +106,12 @@ export function createIndexScrollConvergence(
   deps: IndexScrollConvergenceDeps,
 ): IndexScrollConvergence {
   const { engine } = deps;
+  // Owns the settle timers; `clear` releases the pending one.
+  const life = createLifetime();
   let pending: PendingIndexScroll | undefined;
 
   function cancelSettle(navigation: PendingIndexScroll): void {
-    if (navigation.settleTimer !== undefined) clearTimeout(navigation.settleTimer);
+    navigation.settleTimer?.();
     if (navigation.settleFrame !== undefined) cancelAnimationFrame(navigation.settleFrame);
     navigation.settleTimer = undefined;
     navigation.settleFrame = undefined;
@@ -124,7 +128,7 @@ export function createIndexScrollConvergence(
   // not this window, keep a pending navigation from fighting other motion.
   function armSettle(navigation: PendingIndexScroll): void {
     cancelSettle(navigation);
-    navigation.settleTimer = setTimeout(() => {
+    navigation.settleTimer = life.timeout(() => {
       navigation.settleTimer = undefined;
       if (pending !== navigation) return;
       let frames = 0;

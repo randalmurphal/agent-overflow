@@ -5,6 +5,7 @@
 
 import { getSettings, updateSetting } from './settings.svelte';
 import { createStore } from '../utils/store.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 // Must match internal/settings.DefaultSettings.FontSize and
 // internal/settings.{Min,Max}FontSize.
@@ -56,6 +57,7 @@ function handleZoomKeydown(e: KeyboardEvent): void {
 }
 
 export function installZoomKeybindings(): () => void {
-  window.addEventListener('keydown', handleZoomKeydown);
-  return () => window.removeEventListener('keydown', handleZoomKeydown);
+  const life = createLifetime();
+  life.listen(window, 'keydown', handleZoomKeydown);
+  return life.dispose;
 }

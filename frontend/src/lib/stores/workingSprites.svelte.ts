@@ -24,6 +24,7 @@ import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
 import { getSettings } from './settings.svelte';
 import { showableSprites } from '../workingIndicator/select';
 import { retainSpriteImages } from '../workingIndicator/retain';
+import { createLifetime } from '../utils/lifetime';
 
 const KEY = 'app';
 
@@ -57,17 +58,18 @@ function imageSize(src: string, signal: AbortSignal): Promise<{ width: number; h
   return new Promise((resolve) => {
     if (signal.aborted) { resolve({ width: 0, height: 0 }); return; }
     const image = new Image();
+    const life = createLifetime();
     const finish = (width = 0, height = 0): void => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', aborted);
+      life.dispose();
       image.onload = null;
       image.onerror = null;
       image.src = '';
       resolve({ width, height });
     };
     const aborted = (): void => finish();
-    const timer = setTimeout(() => finish(), 5_000);
+    life.timeout(() => finish(), 5_000);
     signal.addEventListener('abort', aborted, { once: true });
+    life.add(() => signal.removeEventListener('abort', aborted));
     image.onload = () => finish(image.naturalWidth, image.naturalHeight);
     image.onerror = () => finish();
     image.src = src;

@@ -39,25 +39,12 @@ class FakeSmoothingClock implements SmoothingClock {
   }
 }
 
-/** One fake-timer registry the hold store can be driven from. */
+/** Fakes the timers the hold store's ceilings run on. */
 function fakeTimers() {
-  let nextHandle = 1;
-  const pending = new Map<number, { handler: () => void; ms: number }>();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   return {
-    setTimeout: (handler: () => void, ms: number) => {
-      const handle = nextHandle++;
-      pending.set(handle, { handler, ms });
-      return handle;
-    },
-    clearTimeout: (handle: unknown) => {
-      pending.delete(handle as number);
-    },
-    pendingDelays: () => [...pending.values()].map((entry) => entry.ms),
-    fire: () => {
-      const entries = [...pending.values()];
-      pending.clear();
-      for (const entry of entries) entry.handler();
-    },
+    pending: () => vi.getTimerCount(),
+    fire: () => vi.runOnlyPendingTimers(),
   };
 }
 
@@ -200,7 +187,7 @@ describe('row promotion holds', () => {
   it('asks a presenter once, then installs when it completes', () => {
     const timers = fakeTimers();
     const commits: Item[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row), ...timers });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row) });
     const asked: string[] = [];
     promotions.registerPresenter((itemId) => {
       asked.push(itemId);
@@ -218,7 +205,7 @@ describe('row promotion holds', () => {
     expect(asked).toEqual(['think']);
     expect(promotions.phase('think')).toBe('presenting');
     expect(promotions.presenting).toEqual([{ itemId: 'think', row: proseRow() }]);
-    expect(timers.pendingDelays()).toEqual([PROMOTION_PRESENT_CEILING_MS]);
+    expect(timers.pending()).toBe(1);
     expect(commits).toEqual([]);
 
     promotions.complete('think');
@@ -226,12 +213,12 @@ describe('row promotion holds', () => {
     expect(commits).toEqual([proseRow()]);
     expect(promotions.presenting).toEqual([]);
     expect(promotions.size).toBe(0);
-    expect(timers.pendingDelays()).toEqual([]);
+    expect(timers.pending()).toBe(0);
   });
 
   it('installs at once when no presenter takes the hold', () => {
     const commits: Item[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row), ...fakeTimers() });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row) });
     promotions.registerPresenter(() => false);
     promotions.hold(proseRow());
     promotions.markDrained('think');
@@ -241,22 +228,23 @@ describe('row promotion holds', () => {
   });
 
   it('installs at the ceiling when the presenter never reports', () => {
-    const timers = fakeTimers();
+    fakeTimers();
     const commits: Item[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row), ...timers });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row) });
     promotions.registerPresenter(() => true);
     promotions.hold(proseRow());
     promotions.markDrained('think');
     promotions.presentDrained();
+    vi.advanceTimersByTime(PROMOTION_PRESENT_CEILING_MS - 1);
     expect(commits).toEqual([]);
-    timers.fire();
+    vi.advanceTimersByTime(1);
     expect(commits).toEqual([proseRow()]);
     expect(promotions.size).toBe(0);
   });
 
   it('installs the holds of a presenter that unregisters, and no others', () => {
     const commits: string[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row.id), ...fakeTimers() });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row.id) });
     const unregister = promotions.registerPresenter((itemId) => itemId === 'think');
     promotions.registerPresenter((itemId) => itemId === 'other');
     promotions.hold(proseRow());
@@ -272,7 +260,7 @@ describe('row promotion holds', () => {
 
   it('folds later reads and patches into the held row', () => {
     const commits: Item[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row), ...fakeTimers() });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row) });
     promotions.registerPresenter(() => true);
     promotions.hold(proseRow());
     expect(promotions.patch('absent', { meta: '{}' })).toBe(false);
@@ -295,7 +283,7 @@ describe('row promotion holds', () => {
   it('forgets dropped and cleared holds without installing them', () => {
     const timers = fakeTimers();
     const commits: Item[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row), ...timers });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row) });
     promotions.registerPresenter(() => true);
     promotions.hold(proseRow());
     promotions.hold(proseRow({ id: 'other' }));
@@ -306,14 +294,14 @@ describe('row promotion holds', () => {
     expect(promotions.presenting.map((entry) => entry.itemId)).toEqual(['other']);
     promotions.clear();
     expect(promotions.presenting).toEqual([]);
-    expect(timers.pendingDelays()).toEqual([]);
+    expect(timers.pending()).toBe(0);
     timers.fire();
     expect(commits).toEqual([]);
   });
 
   it('installs every hold, in any phase, on completeAll', () => {
     const commits: string[] = [];
-    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row.id), ...fakeTimers() });
+    const promotions = createThreadRowPromotions({ commit: (row) => commits.push(row.id) });
     promotions.registerPresenter(() => true);
     promotions.hold(proseRow());
     promotions.hold(proseRow({ id: 'other' }));

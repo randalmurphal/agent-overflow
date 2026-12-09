@@ -133,7 +133,10 @@ async function choose(state: State): Promise<ComputerRoute> {
   const controller = new AbortController();
   state.cancel = controller;
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, ROUTE_PROBE_TIMEOUT_MS);
+  // The selection's deadline, fallback grace and abort, released together when it settles.
+  const life = createLifetime();
+  life.timeout(() => { timedOut = true; controller.abort(); }, ROUTE_PROBE_TIMEOUT_MS);
+  life.add(() => controller.abort());
   const revision = state.revision;
   const routes = [...state.profile.routes];
   if (!routes.some((route) => route.endpoint === state.context.primary.endpoint)) routes.push(state.context.primary);
@@ -157,7 +160,7 @@ async function choose(state: State): Promise<ComputerRoute> {
       recordCheck(state, route, undefined, timedOut, controller.signal);
       return route;
     };
-    let grace: ReturnType<typeof setTimeout> | undefined;
+    let grace: (() => void) | undefined;
     const selected = await new Promise<ComputerRoute | undefined>((resolve) => {
       let fallback: ComputerRoute | undefined;
       let pending = routes.length;
@@ -165,14 +168,14 @@ async function choose(state: State): Promise<ComputerRoute> {
         const probed = check(route).then((verified) => {
           if (sameRoute(verified, previous) && routes.length > 1) {
             fallback = verified;
-            grace ??= setTimeout(() => resolve(fallback), ROUTE_FALLBACK_GRACE_MS);
+            grace ??= life.timeout(() => resolve(fallback), ROUTE_FALLBACK_GRACE_MS);
           } else {
             resolve(verified);
           }
         });
         void ignoreRejection(probed, 'best-effort').then(() => { if (--pending === 0) resolve(fallback); });
       }
-    }).finally(() => clearTimeout(grace));
+    }).finally(() => grace?.());
     assertCurrent(state);
     if (state.revision !== revision) throw new Error('Computer addresses changed while checking the connection. Retry.');
     if (!selected) throw new Error(noVerifiedRouteSentence(state.context.backend));
@@ -184,8 +187,7 @@ async function choose(state: State): Promise<ComputerRoute> {
     ignoreThrow(() => save(state), 'best-effort');
     return selected;
   })().catch((error) => { state.retryAt = Date.now() + 250; throw error; }).finally(() => {
-    clearTimeout(timer);
-    controller.abort();
+    life.dispose();
     state.selection = undefined;
     state.cancel = undefined;
   });
@@ -344,7 +346,9 @@ export async function repairComputerAddress(context: ComputerRouteContext, endpo
   assertCurrent(state);
   const candidates = repairComputerRouteCandidates(context.primary, state.profile.routes, endpoint);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ROUTE_PROBE_TIMEOUT_MS);
+  const life = createLifetime();
+  life.timeout(() => controller.abort(), ROUTE_PROBE_TIMEOUT_MS);
+  life.add(() => controller.abort());
   let verified: ComputerRoute | undefined;
   try {
     for (const candidate of candidates) {
@@ -356,7 +360,7 @@ export async function repairComputerAddress(context: ComputerRouteContext, endpo
         if (controller.signal.aborted) break;
       }
     }
-  } finally { clearTimeout(timer); controller.abort(); }
+  } finally { life.dispose(); }
   if (!verified) throw new Error('Could not verify this computer at that address. Check that it is running and reachable.');
   assertCurrent(state);
   const allowed = repairComputerRouteCandidates(context.primary, state.profile.routes, endpoint);

@@ -24,6 +24,8 @@
 // whenever either kind registers, releases or changes size, which is when a
 // view must be judged again.
 
+import { createLifetime, type Lifetime } from './lifetime';
+
 export interface AirspaceRect {
   left: number;
   top: number;
@@ -55,16 +57,32 @@ function changed(): void {
 
 // One observer for every registered surface: a surface that grows or
 // shrinks in place (a toast added to the stack, a list that refilters) can
-// start or stop covering a view without registering anew.
+// start or stop covering a view without registering anew. It lives while
+// any surface is registered.
+let sizeLife: Lifetime | null = null;
 let sizes: ResizeObserver | null = null;
 
 function observeSize(el: HTMLElement): void {
   if (typeof ResizeObserver === 'undefined') return;
-  sizes ??= new ResizeObserver(changed);
-  sizes.observe(el);
+  if (sizes) {
+    sizes.observe(el);
+    return;
+  }
+  sizeLife = createLifetime();
+  sizes = sizeLife.observe(new ResizeObserver(changed), el);
+}
+
+function stopObservingSizes(): void {
+  sizeLife?.dispose();
+  sizeLife = null;
+  sizes = null;
 }
 
 function unobserveSize(el: HTMLElement): void {
+  if (entries.length === 0 && layers.length === 0) {
+    stopObservingSizes();
+    return;
+  }
   if (entries.some((entry) => entry.el === el) || layers.some((entry) => entry.el === el)) return;
   sizes?.unobserve(el);
 }
@@ -166,8 +184,7 @@ export function airspaceIntersects(rect: AirspaceRect, subject?: Node | null): b
 }
 
 export function resetAirspaceForTest(): void {
-  sizes?.disconnect();
-  sizes = null;
+  stopObservingSizes();
   surfaces = [];
   entries = [];
   layers = [];

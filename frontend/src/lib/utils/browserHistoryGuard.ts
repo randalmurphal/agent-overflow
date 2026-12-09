@@ -23,6 +23,7 @@
 // first; `architecture.test.ts` enforces that. Only a trusted event can
 // open the native menu, so a synthetic one is left alone.
 
+import { createLifetime } from './lifetime';
 import { isMacPlatform } from './platform';
 
 let installCount = 0;
@@ -44,19 +45,14 @@ export function installBrowserHistoryGuard(): () => void {
 }
 
 function install(): () => void {
+  const life = createLifetime();
   const options = { capture: true };
-  document.addEventListener('keydown', preventHistoryKey, options);
-  document.addEventListener('mousedown', preventHistoryMouseButton, options);
-  document.addEventListener('mouseup', preventHistoryMouseButton, options);
-  document.addEventListener('auxclick', preventHistoryMouseButton, options);
-  window.addEventListener('contextmenu', suppressNativeContextMenu);
-  return () => {
-    document.removeEventListener('keydown', preventHistoryKey, options);
-    document.removeEventListener('mousedown', preventHistoryMouseButton, options);
-    document.removeEventListener('mouseup', preventHistoryMouseButton, options);
-    document.removeEventListener('auxclick', preventHistoryMouseButton, options);
-    window.removeEventListener('contextmenu', suppressNativeContextMenu);
-  };
+  life.listen(document, 'keydown', preventHistoryKey, options);
+  life.listen(document, 'mousedown', preventHistoryMouseButton, options);
+  life.listen(document, 'mouseup', preventHistoryMouseButton, options);
+  life.listen(document, 'auxclick', preventHistoryMouseButton, options);
+  life.listen(window, 'contextmenu', suppressNativeContextMenu);
+  return life.dispose;
 }
 
 function preventHistoryKey(event: KeyboardEvent): void {

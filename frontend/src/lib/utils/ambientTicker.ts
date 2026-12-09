@@ -46,6 +46,7 @@
 // against them; this module's suite pins the glow write to glowTAt.
 import { prefersReducedMotion, reducedMotionQuery } from './reducedMotion';
 import { startAmbientPhase } from './ambientPhase';
+import { createLifetime, type Lifetime } from './lifetime';
 
 /** One step slot: the grid every ambient waveform lands its value
  * changes on (pulse 125ms, LEDs/glow 250ms, spin 125ms). The CSS
@@ -102,11 +103,6 @@ function isInsideExcludedRoot(node: Node): boolean {
  * and on. */
 const IDLE_TICKS_BEFORE_SUSPEND = 8;
 
-let refs = 0;
-let timer: ReturnType<typeof setTimeout> | null = null;
-let wake: MutationObserver | null = null;
-let idleTicks = 0;
-let stopPhase: (() => void) | null = null;
 /** Elements carrying the ticker-written `--ambient-glow-t`, for
  * mark-and-sweep clearing when they lose the glow class or leave the
  * document. */
@@ -149,105 +145,103 @@ function writeStyles(tMs: number): boolean {
   return seen.size > 0;
 }
 
-function arm(): void {
-  const now = Date.now();
-  timer = setTimeout(tick, AMBIENT_SLOT_MS - (now % AMBIENT_SLOT_MS) || AMBIENT_SLOT_MS);
-}
+/** Starts the timer, its wake observer and listeners. Returns the stop
+ * that halts them and clears every inline style the ticker wrote. */
+function install(): () => void {
+  const life = createLifetime();
+  let cancelTick: (() => void) | null = null;
+  // The suspended timer's wake observer, a child so each suspension's
+  // observer is released when the timer resumes.
+  let wake: Lifetime | null = null;
+  let idleTicks = 0;
 
-/**
- * Suspend the timer until the DOM changes. An indicator cannot appear
- * without either being inserted or having its class list rewritten, so
- * those two mutations are the complete wake set — the timer resumes in
- * the same microtask checkpoint as the change that needs it, with no
- * visible delay before the first write. Only inspect changed classes and
- * inserted subtrees: unrelated streaming must not restart eight full-document
- * scans a second. Disconnect once an actual consumer wakes the timer.
- */
-function armWake(): void {
-  if (typeof MutationObserver !== 'function' || document.body === null) {
-    arm();
-    return;
+  function arm(): void {
+    const now = Date.now();
+    cancelTick = life.timeout(tick, AMBIENT_SLOT_MS - (now % AMBIENT_SLOT_MS) || AMBIENT_SLOT_MS);
   }
-  wake = new MutationObserver((records) => {
-    for (const record of records) {
-      const target = record.target;
-      if (excludedWakeRoots.size > 0 && isInsideExcludedRoot(target)) continue;
-      if (record.type === 'attributes') {
-        if (target instanceof Element && target.isConnected && hasGlowClass(target)) {
-          syncNow();
-          return;
-        }
-      } else {
-        for (const node of record.addedNodes) {
-          if (
-            node instanceof Element
-            && node.isConnected
-            && (hasGlowClass(node) || (node.childElementCount > 0 && node.querySelector(GLOW_SELECTOR) !== null))
-          ) {
+
+  /**
+   * Suspend the timer until the DOM changes. An indicator cannot appear
+   * without either being inserted or having its class list rewritten, so
+   * those two mutations are the complete wake set — the timer resumes in
+   * the same microtask checkpoint as the change that needs it, with no
+   * visible delay before the first write. Only inspect changed classes and
+   * inserted subtrees: unrelated streaming must not restart eight full-document
+   * scans a second. Disconnect once an actual consumer wakes the timer.
+   */
+  function armWake(): void {
+    if (typeof MutationObserver !== 'function' || document.body === null) {
+      arm();
+      return;
+    }
+    wake = life.child();
+    wake.observe(new MutationObserver((records) => {
+      for (const record of records) {
+        const target = record.target;
+        if (excludedWakeRoots.size > 0 && isInsideExcludedRoot(target)) continue;
+        if (record.type === 'attributes') {
+          if (target instanceof Element && target.isConnected && hasGlowClass(target)) {
             syncNow();
             return;
           }
+        } else {
+          for (const node of record.addedNodes) {
+            if (
+              node instanceof Element
+              && node.isConnected
+              && (hasGlowClass(node) || (node.childElementCount > 0 && node.querySelector(GLOW_SELECTOR) !== null))
+            ) {
+              syncNow();
+              return;
+            }
+          }
         }
       }
+    }), document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
+
+  function tick(): void {
+    cancelTick = null;
+    if (prefersReducedMotion()) {
+      // Static indicators. The reduced-motion change listener is the wake
+      // signal, so no timer and no observer while the preference holds.
+      clearAllStyles();
+      return;
     }
-  });
-  wake.observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['class'],
-  });
-}
-
-function disarmWake(): void {
-  wake?.disconnect();
-  wake = null;
-}
-
-function tick(): void {
-  timer = null;
-  if (prefersReducedMotion()) {
-    // Static indicators. The reduced-motion change listener is the wake
-    // signal, so no timer and no observer while the preference holds.
-    clearAllStyles();
-    return;
+    if (document.hidden) {
+      // Nothing renders. Leave stale values and stop entirely; the
+      // visibilitychange listener re-syncs the instant the page is back.
+      return;
+    }
+    idleTicks = writeStyles(Date.now()) ? 0 : idleTicks + 1;
+    if (idleTicks >= IDLE_TICKS_BEFORE_SUSPEND) armWake();
+    else arm();
   }
-  if (document.hidden) {
-    // Nothing renders. Leave stale values and stop entirely; the
-    // visibilitychange listener re-syncs the instant the page is back.
-    return;
+
+  function syncNow(): void {
+    cancelTick?.();
+    cancelTick = null;
+    wake?.dispose();
+    wake = null;
+    idleTicks = 0;
+    tick();
   }
-  idleTicks = writeStyles(Date.now()) ? 0 : idleTicks + 1;
-  if (idleTicks >= IDLE_TICKS_BEFORE_SUSPEND) armWake();
-  else arm();
-}
 
-function syncNow(): void {
-  if (timer !== null) clearTimeout(timer);
-  timer = null;
-  disarmWake();
-  idleTicks = 0;
+  life.add(clearAllStyles);
+  life.add(startAmbientPhase());
+  life.listen(reducedMotionQuery(), 'change', syncNow);
+  life.listen(document, 'visibilitychange', syncNow);
   tick();
+  return life.dispose;
 }
 
-function install(): void {
-  stopPhase = startAmbientPhase();
-  reducedMotionQuery()?.addEventListener('change', syncNow);
-  document.addEventListener('visibilitychange', syncNow);
-  tick();
-}
-
-function uninstall(): void {
-  if (timer !== null) clearTimeout(timer);
-  timer = null;
-  disarmWake();
-  idleTicks = 0;
-  reducedMotionQuery()?.removeEventListener('change', syncNow);
-  document.removeEventListener('visibilitychange', syncNow);
-  stopPhase?.();
-  stopPhase = null;
-  clearAllStyles();
-}
+let refs = 0;
+let uninstall: (() => void) | null = null;
 
 /**
  * Start the ambient indicator machinery (refcounted — concurrent starts
@@ -257,12 +251,15 @@ function uninstall(): void {
  */
 export function startAmbientTicker(): () => void {
   refs += 1;
-  if (refs === 1) install();
+  if (refs === 1) uninstall = install();
   let stopped = false;
   return () => {
     if (stopped) return;
     stopped = true;
     refs -= 1;
-    if (refs === 0) uninstall();
+    if (refs === 0) {
+      uninstall?.();
+      uninstall = null;
+    }
   };
 }

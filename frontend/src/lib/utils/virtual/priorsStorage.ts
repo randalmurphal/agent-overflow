@@ -28,6 +28,7 @@
 // degrades to "priors just don't persist this session" rather than
 // throwing — a crash here would take the whole timeline down with it.
 
+import { createLifetime, type Lifetime } from '../lifetime';
 import type {
   SizePriorsBucket,
   SizePriorsEntry,
@@ -77,7 +78,11 @@ let indexDirty = false;
 // re-persist before the flush fires simply replaces the pending value —
 // only the latest capture per thread is ever written).
 const pendingEntries = new Map<string, SizePriorsEntry>();
-let flushTimer: ReturnType<typeof setTimeout> | undefined;
+const flushTimers = createLifetime();
+/** Cancels the debounce timer. */
+let flushTimer: (() => void) | undefined;
+// The pagehide and visibility flush listeners of the latest install.
+let persistence: Lifetime | null = null;
 let flushIdleHandle: number | undefined;
 let flushDeadlineAt = 0;
 const FLUSH_IDLE_TIMEOUT_MS = 2000;
@@ -130,7 +135,7 @@ function runFlushTimer(): void {
   flushTimer = undefined;
   const remaining = flushDeadlineAt - Date.now();
   if (remaining > 0) {
-    flushTimer = setTimeout(runFlushTimer, remaining);
+    flushTimer = flushTimers.timeout(runFlushTimer, remaining);
     return;
   }
   // Defer synchronous JSON.stringify + localStorage.setItem into an idle
@@ -151,7 +156,7 @@ function scheduleFlush(): void {
   cancelIdleFlush();
   flushDeadlineAt = Date.now() + FLUSH_DEBOUNCE_MS;
   if (flushTimer === undefined) {
-    flushTimer = setTimeout(runFlushTimer, FLUSH_DEBOUNCE_MS);
+    flushTimer = flushTimers.timeout(runFlushTimer, FLUSH_DEBOUNCE_MS);
   }
 }
 
@@ -262,7 +267,7 @@ function flush(): void {
 }
 
 function flushNow(): void {
-  clearTimeout(flushTimer);
+  flushTimer?.();
   flushTimer = undefined;
   cancelIdleFlush();
   flush();
@@ -379,8 +384,8 @@ const adapter: SizePriorsStorageAdapter = { load, persist, remove };
 /**
  * Wires the localStorage adapter into priors.ts and sweeps stale-version
  * keys. Naturally idempotent (re-running the sweep is a no-op once
- * stale keys are gone, re-registering the same listener references is a
- * no-op per DOM semantics, and re-installing the same adapter object is
+ * stale keys are gone, a re-install replaces the flush listeners of the
+ * last one, and re-installing the same adapter object is
  * harmless) — call it eagerly and as often as needed rather than guard
  * it with an install flag. Called at MODULE SCOPE of
  * `components/chat/timelineSizePriors.svelte.ts` so persistence is
@@ -390,16 +395,19 @@ const adapter: SizePriorsStorageAdapter = { load, persist, remove };
 export function installSizePriorsPersistence(): void {
   sweepStaleVersions();
   setSizePriorsStorageAdapter(adapter);
+  persistence?.dispose();
+  persistence = null;
   if (!storageAvailable()) return;
-  window.addEventListener('pagehide', flushNow);
-  document.addEventListener('visibilitychange', handleVisibilityChange);
+  persistence = createLifetime();
+  persistence.listen(window, 'pagehide', flushNow);
+  persistence.listen(document, 'visibilitychange', handleVisibilityChange);
 }
 
 /** Test-only: resets every module-level flush/dirty/disabled state and
  * clears storage back to empty, so suites don't leak a pending debounce
  * timer or a disabled-persistence flag into the next test. */
 export function __resetSizePriorsStorageForTest(): void {
-  clearTimeout(flushTimer);
+  flushTimer?.();
   flushTimer = undefined;
   cancelIdleFlush();
   flushDeadlineAt = 0;

@@ -32,6 +32,7 @@ import {
 } from './bindings';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { createSnapshotStream } from './snapshotStream';
+import { createStore } from '../utils/store.svelte';
 
 export type WorktreeSetupState = 'idle' | 'running' | 'failed' | 'succeeded' | 'cancelled';
 export type WorktreeSetupStepStatus = 'pending' | 'running' | 'succeeded' | 'failed';
@@ -72,7 +73,9 @@ const views = createKeyedSignalRegistry<WorktreeSetupView | null>(null);
 // Pending success auto-dismissals. The store owns them rather than the panel:
 // a run that succeeds while its thread is not on screen has no panel to start
 // a timer, and its view would otherwise survive until the thread is opened.
-const successExpiry = new Map<string, ReturnType<typeof setTimeout>>();
+const store = createStore();
+/** Each key's armed success expiry, as its release. */
+const successExpiry = store.collection(new Map<string, () => void>());
 
 const stream = createSnapshotStream<WorktreeSetupEvent, unknown>({
   name: 'worktreeSetup',
@@ -128,7 +131,7 @@ export async function dismissWorktreeSetup(key: string): Promise<void> {
  */
 function scheduleSuccessExpiry(key: string, runId: string): void {
   cancelSuccessExpiry(key);
-  successExpiry.set(key, setTimeout(() => {
+  successExpiry.set(key, store.lifetime.timeout(() => {
     successExpiry.delete(key);
     const view = views.get(key);
     if (!view || view.runId !== runId || view.state !== 'succeeded') return;
@@ -137,9 +140,7 @@ function scheduleSuccessExpiry(key: string, runId: string): void {
 }
 
 function cancelSuccessExpiry(key: string): void {
-  const timer = successExpiry.get(key);
-  if (timer === undefined) return;
-  clearTimeout(timer);
+  successExpiry.get(key)?.();
   successExpiry.delete(key);
 }
 
@@ -357,7 +358,7 @@ function normalizeStepStatus(status: string): WorktreeSetupStepStatus {
 
 /** Test isolation only. */
 export function resetWorktreeSetupForTest(): void {
-  for (const timer of successExpiry.values()) clearTimeout(timer);
+  for (const release of successExpiry.values()) release();
   successExpiry.clear();
   stream.reset();
   views.reset();

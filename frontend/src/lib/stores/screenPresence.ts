@@ -33,6 +33,7 @@
 import { setPresenceEverywhere } from '../transport/backends';
 import { getCompactScreen, isCompactLayout } from './layoutMode.svelte';
 import { getFocusedPaneOrNull, openThreadIds } from './panes.svelte';
+import { createLifetime } from '../utils/lifetime';
 
 export interface ScreenPresence {
   focused: boolean;
@@ -115,14 +116,11 @@ export function installScreenPresence(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
   }
+  const life = createLifetime();
   const onChange = (): void => refreshScreenPresence();
-  window.addEventListener('focus', onChange);
-  window.addEventListener('blur', onChange);
-  document.addEventListener('visibilitychange', onChange);
+  life.listen(window, 'focus', onChange);
+  life.listen(window, 'blur', onChange);
+  life.listen(document, 'visibilitychange', onChange);
   refreshScreenPresence();
-  return () => {
-    window.removeEventListener('focus', onChange);
-    window.removeEventListener('blur', onChange);
-    document.removeEventListener('visibilitychange', onChange);
-  };
+  return life.dispose;
 }
