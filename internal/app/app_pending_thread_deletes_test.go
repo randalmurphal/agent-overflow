@@ -59,7 +59,7 @@ func requirePendingDelete(t *testing.T, app *App, id string, pending bool) {
 	if listed == pending {
 		t.Fatalf("ListThreads lists %s: %v, pending %v", id, listed, pending)
 	}
-	if _, err := app.GetThread(id); errors.Is(err, sql.ErrNoRows) != pending {
+	if _, err := app.GetThread(id); errors.Is(err, store.ErrNotFound) != pending {
 		t.Fatalf("GetThread(%s) = %v, pending %v", id, err, pending)
 	}
 	hits, err := app.SearchThreadMessages("bilby", 10)
@@ -145,7 +145,7 @@ func requireBootCompletesDelete(t *testing.T, path, id string) {
 	unlock()
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		_, err := app.store.GetThread(id)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			break
 		}
 		if err != nil {
@@ -285,7 +285,7 @@ func TestPendingThreadDeletesJoin(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the join did not return after the delete")
 		}
-		if _, err := app.store.GetThread(id); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := app.store.GetThread(id); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("the walk the join waited for left %s: %v", id, err)
 		}
 	})

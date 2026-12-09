@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -200,7 +199,7 @@ func (a *App) suspendThreadBrowserPages(threadID string) error {
 // delete or archive could not close (the app stopped mid-way) go here.
 func (a *App) browserThreadKeepsPages(threadID appbrowser.ThreadID) (bool, error) {
 	thread, err := a.browserThread(string(threadID))
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {

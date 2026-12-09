@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,7 +144,7 @@ func (a *App) cleanupMovedDraftAttachments(ctx context.Context, moved store.Thre
 	}
 	defer unlockMutations()
 	if err := a.store.CheckUnsentDraft(moved.ThreadID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrNotUnsentDraft) {
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrNotUnsentDraft) {
 			return nil
 		}
 		return err

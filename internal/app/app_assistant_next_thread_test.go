@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -455,7 +454,7 @@ func TestTheNextThreadGoesWithItsAssistant(t *testing.T) {
 	if _, err := f.app.DeleteThread(f.caller.ID); err != nil {
 		t.Fatalf("delete the assistant: %v", err)
 	}
-	if _, err := f.app.store.GetThread(second.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := f.app.store.GetThread(second.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the next thread after the assistant's delete = %v", err)
 	}
 }

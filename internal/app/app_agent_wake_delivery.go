@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -377,7 +376,7 @@ func (a *App) SendExternalThreadMessage(ctx context.Context, threadID, text stri
 		return "", err
 	}
 	thread, err := a.store.GetThread(threadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return "", fmt.Errorf("thread %s is not on this computer", threadID)
 	}
 	if err != nil {

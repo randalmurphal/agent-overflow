@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -120,7 +119,7 @@ func TestAParkedTrialSettlesTheLastRunsRequestsButActsOnlyAfterItsCommit(t *test
 	waitUntil(t, 30*time.Second, func() bool {
 		_, err := a.store.GetThread(scratch)
 		row, _, _ := a.store.GetThreadRequest(token)
-		return errors.Is(err, sql.ErrNoRows) && row.DeliveredHow == store.ThreadWakeQueued
+		return errors.Is(err, store.ErrNotFound) && row.DeliveredHow == store.ThreadWakeQueued
 	})
 	// The wake renders the restart cause (threadtools.CauseRestart) as
 	// the computer that restarted.

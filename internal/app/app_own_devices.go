@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 
 	"agent-overflow/internal/computerroute"
@@ -11,6 +10,7 @@ import (
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/owndevices"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
 
@@ -31,7 +31,7 @@ func OwnDeviceSnapshot(a *App) (OwnDeviceList, error) {
 	}
 	out.SelfKeyThumbprint = key
 	self, e := a.store.OwnDevice(key)
-	if errors.Is(e, sql.ErrNoRows) {
+	if errors.Is(e, store.ErrNotFound) {
 		return out, nil
 	}
 	if e != nil {
@@ -96,7 +96,7 @@ func (a *App) enableOwnDevices() error {
 		if old.Removed {
 			self.Generation++
 		}
-	} else if !errors.Is(e, sql.ErrNoRows) {
+	} else if !errors.Is(e, store.ErrNotFound) {
 		return e
 	}
 	_, e = MergeOwnDevices(a, []OwnDeviceMember{self})
@@ -138,7 +138,7 @@ func MergeOwnDeviceSource(a *App, source OwnDeviceList) (bool, error) {
 	if !found {
 		return false, errors.New("source did not admit this device")
 	}
-	if _, existing := a.store.OwnDevice(self.KeyThumbprint); errors.Is(existing, sql.ErrNoRows) {
+	if _, existing := a.store.OwnDevice(self.KeyThumbprint); errors.Is(existing, store.ErrNotFound) {
 		if e := a.ensureOwnDeviceHosting(); e != nil {
 			return false, e
 		}
@@ -238,7 +238,7 @@ func (a *App) ownScreen(ctx context.Context) (bool, error) {
 		return local, err
 	}
 	switch _, err := a.ownMemberSession(session); {
-	case errors.Is(err, sql.ErrNoRows), errors.Is(err, errNotOwnMember):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, errNotOwnMember):
 		return false, nil
 	case err != nil:
 		return false, err
@@ -254,7 +254,7 @@ func (a *App) ListOwnDevices(ctx context.Context) (OwnDeviceList, error) {
 	// all, and that is exactly when the modal needs to offer it.
 	canEnroll := a.ownPairingAdmin(ctx) == nil
 	caller, e := a.ownCaller(ctx)
-	if errors.Is(e, sql.ErrNoRows) || errors.Is(e, deviceclient.ErrNoDeviceKey) || e == errNoBackendProfiles {
+	if errors.Is(e, store.ErrNotFound) || errors.Is(e, deviceclient.ErrNoDeviceKey) || e == errNoBackendProfiles {
 		return OwnDeviceList{Members: []OwnDeviceMember{}, CanEnroll: canEnroll}, nil
 	}
 	if e != nil {
@@ -356,7 +356,7 @@ func (a *App) MintOwnDeviceIntroduction(ctx context.Context, keyThumbprint strin
 }
 func (a *App) mintOwnIntroduction(caller OwnDeviceMember, key string) (PairingInvite, error) {
 	target, e := a.store.OwnDevice(key)
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+	if e != nil && !errors.Is(e, store.ErrNotFound) {
 		return PairingInvite{}, identity.OwnDevicesUnread(e)
 	}
 	if e != nil || target.Removed {

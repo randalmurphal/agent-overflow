@@ -4,7 +4,6 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -302,7 +301,7 @@ func TestRemoteWatchPairedCompletionStartsIdleAgentAndRespectsThreadOwnership(t 
 				if err := source.store.DeleteThread(thread.ID); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := source.store.GetRemoteWatch(peer.ID, id); !errors.Is(err, sql.ErrNoRows) {
+				if _, err := source.store.GetRemoteWatch(peer.ID, id); !errors.Is(err, store.ErrNotFound) {
 					t.Fatalf("the watch outlived its thread: %v", err)
 				}
 				due, err := source.store.ListRemoteWatches("", time.Now().Add(time.Hour).UnixMilli(), 256)
@@ -451,7 +450,7 @@ func TestRemoteOnlyWorkRemainsVisibleUntilLifecycleCancelsIt(t *testing.T) {
 	if _, err := a.store.GetThread(deleted.ID); err == nil {
 		t.Fatalf("thread %s survived deletion", deleted.ID)
 	}
-	if saved, err := a.store.GetRemoteWatch(deletedWatch.ComputerID, deletedWatch.RequestID); !errors.Is(err, sql.ErrNoRows) {
+	if saved, err := a.store.GetRemoteWatch(deletedWatch.ComputerID, deletedWatch.RequestID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("delete left the watch: %+v %v", saved, err)
 	}
 	// A finished job whose completion has not reached the conversation still

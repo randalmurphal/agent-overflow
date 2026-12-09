@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -81,7 +80,7 @@ func (a *App) ListThreadWorkerSummaries(ctx context.Context, after string) (Thre
 //
 //ao:scope threads:read
 func (a *App) GetThreadWorkerSummary(ctx context.Context, threadID string) (ThreadWorkerSummary, error) {
-	if _, err := a.store.GetThread(threadID); errors.Is(err, sql.ErrNoRows) {
+	if _, err := a.store.GetThread(threadID); errors.Is(err, store.ErrNotFound) {
 		// Deleted since the frame that asked: it has no open worker.
 		return ThreadWorkerSummary{ThreadID: threadID}, nil
 	} else if err != nil {

@@ -2,7 +2,6 @@ package sessionimport
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -110,7 +109,7 @@ func resolveProject(d Deps, row Row) (store.Project, error) {
 		if err == nil {
 			return proj, nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			return store.Project{}, err
 		}
 	}

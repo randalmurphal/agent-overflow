@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -251,7 +250,7 @@ func (op *familyDelete) check(member store.DeleteMember) error {
 
 // threadGone is a thread deleted since it was read.
 func threadGone(err error) bool {
-	return errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrThreadGone)
+	return errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrThreadGone)
 }
 
 // familyRefusal says which thread under the named one refused the delete.

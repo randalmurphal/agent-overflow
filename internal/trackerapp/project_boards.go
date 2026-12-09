@@ -1,7 +1,6 @@
 package trackerapp
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -156,7 +155,7 @@ func (s *Service) SetProjectBoards(projectID string, held []BoardRef, boards []P
 	}
 	_, listing, err := s.store.ReplaceProjectTrackerBoards(projectID, heldRows, rows)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		return nil, fmt.Errorf("%w: %s: %w", ErrProjectNotFound, projectID, err)
 	case errors.Is(err, store.ErrTrackerBoardsChanged):
 		return nil, fmt.Errorf("%w: %w", ErrBoardsChanged, err)

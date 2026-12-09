@@ -5,7 +5,6 @@ import (
 	"agent-overflow/internal/repoidentity"
 	"agent-overflow/internal/store"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -57,7 +56,7 @@ func (s *Service) CreateCheckout(ctx context.Context, path string, expected stor
 		return Write{}, err
 	}
 	existing, readErr := database.GetProjectByPath(abs)
-	if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
+	if readErr != nil && !errors.Is(readErr, store.ErrNotFound) {
 		return Write{}, readErr
 	}
 	if readErr == nil && existing.Archived {

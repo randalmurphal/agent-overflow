@@ -2,7 +2,6 @@ package worktreesetupapp
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -763,7 +762,7 @@ func (s *Service) setThreadWorktreeSetupState(threadID, state string) store.Thre
 	}
 	current, err := s.store.GetThread(threadID)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("thread %s: read worktree setup state: %v", threadID, err)
 		}
 		return store.Thread{}

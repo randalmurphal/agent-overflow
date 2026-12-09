@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"sync"
 
@@ -96,7 +95,7 @@ func (a *App) threadAgentLineageDepth(threadID, caller string) (int, bool, error
 		}
 		thread, err := a.store.GetThread(current)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, store.ErrNotFound) {
 				return 0, false, nil
 			}
 			return 0, false, err

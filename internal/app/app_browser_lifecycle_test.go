@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -272,7 +271,7 @@ func TestCompanionPageOpenedAfterADeleteClosesItself(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := app.BrowserCompanionDo(context.Background(), threadID, BrowserCompanionAction{Kind: "new"}); !errors.Is(err, sql.ErrNoRows) {
+			if _, err := app.BrowserCompanionDo(context.Background(), threadID, BrowserCompanionAction{Kind: "new"}); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("a companion action on the deleted thread returned %v, want its missing row", err)
 			}
 			if held {

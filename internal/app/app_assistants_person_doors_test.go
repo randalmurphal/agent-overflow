@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"testing"
@@ -194,7 +193,7 @@ func TestAPausedAssistantsThreadIsNotTransferred(t *testing.T) {
 		operation := uuid.NewString()
 		_, err := source.BeginThreadTransfer(context.Background(), door.thread, operation, destinationID, door.kind, false)
 		requireAssistantsOff(t, door.kind+" of "+door.thread, err)
-		if _, err := source.store.GetThreadTransfer(operation); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := source.store.GetThreadTransfer(operation); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("the refused %s of %s left a transfer: %v", door.kind, door.thread, err)
 		}
 	}

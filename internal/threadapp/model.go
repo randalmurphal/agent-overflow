@@ -1,7 +1,6 @@
 package threadapp
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -80,7 +79,7 @@ func (s *Service) profileForSelection(providerName, model string) (store.ChatMod
 		if err == nil {
 			return models.Sanitize(profile), nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			return store.ChatModelProfile{}, fmt.Errorf("load chat model profile: %w", err)
 		}
 	}

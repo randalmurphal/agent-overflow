@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -389,7 +388,7 @@ func (a *App) BrowserCompanionFind(ctx context.Context, threadID string, action 
 func (a *App) browserThread(threadID string) (store.Thread, error) {
 	thread, err := a.store.GetThread(threadID)
 	if err == nil && thread.Mode == threadmode.ModeHolder {
-		return store.Thread{}, fmt.Errorf("browser: thread %s was deleted: %w", threadID, sql.ErrNoRows)
+		return store.Thread{}, fmt.Errorf("browser: thread %s was deleted: %w", threadID, store.ErrNotFound)
 	}
 	return thread, err
 }

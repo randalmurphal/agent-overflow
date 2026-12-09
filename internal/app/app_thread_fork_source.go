@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -16,7 +15,7 @@ import (
 // same fork for a caller that holds no lock.
 func (a *App) forkSource(op, sourceThreadID string) (store.Thread, error) {
 	source, err := a.store.GetOwnedThread(sourceThreadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return store.Thread{}, forkRefusal(fmt.Errorf("%s %s: %w", op, sourceThreadID, store.ErrForkSourceDeleted))
 	}
 	if err != nil {

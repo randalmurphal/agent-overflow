@@ -2,13 +2,13 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log"
 	"sync"
 
 	"agent-overflow/internal/harnessrpc"
 	"agent-overflow/internal/push"
+	"agent-overflow/internal/store"
 )
 
 // app_push_harness.go is the ONE substitution the push path takes for a
@@ -91,7 +91,7 @@ func InstallHarnessPushSender(a *App) {
 	if _, err := a.store.GetPushSender(); err == nil {
 		log.Printf("harness: push sender left as configured; the recorder is not installed")
 		return
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if !errors.Is(err, store.ErrNotFound) {
 		log.Printf("harness: read the push sender: %v", err)
 		return
 	}

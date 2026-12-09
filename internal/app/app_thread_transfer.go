@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -236,7 +235,7 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 
 func (a *App) checkExistingTransfer(operationID, threadID, destinationBackendID, kind string, includeWorkspace bool, draft *store.ThreadDraft) (ThreadTransferIntent, bool, error) {
 	previous, err := a.store.GetThreadTransfer(operationID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return ThreadTransferIntent{}, false, nil
 	}
 	if err != nil {
@@ -346,7 +345,7 @@ func (a *App) CreateThreadTransferOffer(ctx context.Context, intent ThreadTransf
 			return transferclient.Offer{}, errors.New("This transfer already names a different destination.")
 		}
 		return a.makeTransferOffer(row, details.Grant)
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return transferclient.Offer{}, err
 	}
 	grant, hash, err := newTransferSecret()

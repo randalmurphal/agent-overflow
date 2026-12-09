@@ -14,7 +14,6 @@ import (
 	"agent-overflow/internal/workflow/profile"
 	"agent-overflow/internal/workflowhost"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1801,7 +1800,7 @@ func TestWorkflowRunMapRefusalClassification(t *testing.T) {
 		err  error
 		code string
 	}{
-		{"absent", fmt.Errorf("workflow run map: %w", sql.ErrNoRows), WorkflowRunMapRefusalNotFound},
+		{"absent", fmt.Errorf("workflow run map: %w", store.ErrNotFound), WorkflowRunMapRefusalNotFound},
 		{"too large", fmt.Errorf("wrapped: %w", store.ErrWorkItemTreeTooLarge), WorkflowRunMapRefusalTooLarge},
 		{"too deep", fmt.Errorf("wrapped: %w", store.ErrWorkItemTreeTooDeep), WorkflowRunMapRefusalCorruptLinkage},
 		{"cyclic", fmt.Errorf("wrapped: %w", store.ErrWorkItemTreeCyclicLinkage), WorkflowRunMapRefusalCorruptLinkage},

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -382,7 +381,7 @@ func (a *App) peerReachesThread(owner, sourceThreadID, threadID string) (bool, e
 			return spawned, err
 		}
 		thread, err := a.store.GetThread(current)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
 		if err != nil {

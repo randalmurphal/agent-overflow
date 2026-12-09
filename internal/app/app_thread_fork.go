@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -535,7 +534,7 @@ func (a *App) cleanupForkThread(threadID string) error {
 		}
 	}
 	if err := a.store.DeleteThread(threadID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			return errors.Join(errs...)
 		}
 		errs = append(errs, fmt.Errorf("fork thread cleanup: delete fork %s: %w", threadID, err))

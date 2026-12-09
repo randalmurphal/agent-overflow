@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -135,7 +134,7 @@ func (a *App) checkAssistantProjects(choice assistantProjects) (assistantProject
 			continue
 		}
 		if _, err := a.store.GetProject(id); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, store.ErrNotFound) {
 				return assistantProjects{}, errorsx.Public(transport.ErrCodeBadParams, fmt.Sprintf("There is no project %s on this computer.", id), err)
 			}
 			return assistantProjects{}, fmt.Errorf("read project %s: %w", id, err)

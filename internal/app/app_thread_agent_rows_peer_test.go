@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -640,7 +639,7 @@ func TestThreadAgentPeerReachReturnsAFailedRead(t *testing.T) {
 	pair := newReachPair(t)
 	unreadable := reachThread(t, pair.source, uuid.NewString(), "Unreadable")
 	execOnStore(t, pair.dbPath, fmt.Sprintf(`UPDATE threads SET created_at = 'unreadable' WHERE id = '%s'`, unreadable.ID))
-	if _, err := pair.source.store.GetThread(unreadable.ID); err == nil || errors.Is(err, sql.ErrNoRows) {
+	if _, err := pair.source.store.GetThread(unreadable.ID); err == nil || errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the thread's read = %v, want a failure other than no row", err)
 	}
 	reached, err := pair.source.peerReachesThread("device", pair.caller.ID, unreadable.ID)

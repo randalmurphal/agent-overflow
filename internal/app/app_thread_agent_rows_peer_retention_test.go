@@ -127,7 +127,7 @@ func readRemoteSpawnRow(t *testing.T, pair *reachPair, token string) remoteSpawn
 	var row remoteSpawnRow
 	err = raw.QueryRow(`SELECT lineage_only, answer IS NOT NULL, nested_open, target_thread_id
 		FROM thread_requests WHERE token = ?`, token).Scan(&row.lineage, &row.answer, &row.nested, &row.target)
-	if err == sql.ErrNoRows {
+	if err == store.ErrNotFound {
 		return row
 	}
 	if err != nil {

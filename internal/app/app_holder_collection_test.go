@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -51,7 +50,7 @@ func requireHolderGone(t *testing.T, app *App, holder string) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		_, err := app.store.GetThread(holder)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			break
 		}
 		if err != nil {

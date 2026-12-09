@@ -1,7 +1,6 @@
 package project
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -61,13 +60,13 @@ func EnsureForWorkspace(s *store.Store, workspacePath string) (store.Project, bo
 
 	if existing, err := s.GetProjectByPath(candidatePath); err == nil {
 		return existing, false, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return store.Project{}, false, err
 	}
 	if candidatePath != trimmed {
 		if existing, err := s.GetProjectByPath(trimmed); err == nil {
 			return existing, false, nil
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return store.Project{}, false, err
 		}
 	}

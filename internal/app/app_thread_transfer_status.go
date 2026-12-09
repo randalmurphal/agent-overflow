@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -68,7 +67,7 @@ func (a *App) GetThreadTransfers() ([]store.ThreadTransfer, error) {
 //ao:route selected
 func (a *App) GetThreadTransferDestinationProject(operationID string) (string, error) {
 	row, err := a.store.GetThreadTransfer(operationID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {

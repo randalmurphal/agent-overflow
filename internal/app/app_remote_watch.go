@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -64,7 +63,7 @@ func (a *App) observeRemoteCommand(computerID, requestID, threadID string, recei
 func (a *App) remoteReceiptOwnedBy(computerID, requestID, threadID string, receipt RemoteCommand) (store.RemoteWatch, bool, error) {
 	w, err := a.store.GetRemoteWatch(computerID, requestID)
 	watched := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return w, false, err
 	}
 	if watched && w.ThreadID != threadID {
@@ -228,7 +227,7 @@ func (a *App) checkRemoteWatch(w store.RemoteWatch) {
 	}
 	thread, err := a.store.GetThread(w.ThreadID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			_ = a.store.DismissRemoteWatch(w.ComputerID, w.RequestID)
 		}
 		return

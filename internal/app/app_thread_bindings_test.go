@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"strings"
@@ -440,7 +439,7 @@ func TestUpdateNewThreadDefaultsRefusesAClaudeAlias(t *testing.T) {
 	if !errors.Is(err, provider.ErrModelAlias) {
 		t.Fatalf("UpdateNewThreadDefaults(sonnet) error = %v, want ErrModelAlias", err)
 	}
-	if _, err := app.store.GetChatModelProfile("claude", "sonnet"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := app.store.GetChatModelProfile("claude", "sonnet"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetChatModelProfile(claude, sonnet) error = %v, want no row", err)
 	}
 }
@@ -783,14 +782,14 @@ func TestMarkThreadReadUnreadLifecycle(t *testing.T) {
 		t.Fatalf("LastReadAt = %d after MarkThreadUnread, want 0", *got.LastReadAt)
 	}
 
-	// Missing thread should surface sql.ErrNoRows — the store wraps
+	// Missing thread should surface store.ErrNotFound; the store wraps
 	// but unwraps cleanly through errors.Is so callers can branch on
 	// the sentinel without string-matching.
-	if err := app.MarkThreadRead("missing"); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("MarkThreadRead(missing) error = %v, want sql.ErrNoRows", err)
+	if err := app.MarkThreadRead("missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("MarkThreadRead(missing) error = %v, want store.ErrNotFound", err)
 	}
-	if err := app.MarkThreadUnread("missing"); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("MarkThreadUnread(missing) error = %v, want sql.ErrNoRows", err)
+	if err := app.MarkThreadUnread("missing"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("MarkThreadUnread(missing) error = %v, want store.ErrNotFound", err)
 	}
 }
 

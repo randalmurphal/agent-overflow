@@ -3,7 +3,6 @@ package trackerapp
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -898,7 +897,7 @@ func (s *Service) projectSlug(projectID string) (string, error) {
 	}
 	p, err := s.store.GetProject(projectID)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		return "", fmt.Errorf("%w: %s: %w", ErrProjectNotFound, projectID, err)
 	case err != nil:
 		return "", fmt.Errorf("trackerapp: read project %s: %w", projectID, err)

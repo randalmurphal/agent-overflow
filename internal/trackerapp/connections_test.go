@@ -1,7 +1,6 @@
 package trackerapp
 
 import (
-	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -137,8 +136,8 @@ func TestRenameAndTokenExpiry(t *testing.T) {
 		"TokenPage":      func() error { _, err := f.svc.TokenPage("missing"); return err },
 		"Provider":       func() error { _, err := f.svc.Provider(t.Context(), "missing"); return err },
 	} {
-		if err := call(); !isNotFound(err) || !errors.Is(err, sql.ErrNoRows) {
-			t.Errorf("%s of a missing connection = %v, want ErrNotFound matching sql.ErrNoRows", name, err)
+		if err := call(); !isNotFound(err) || !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s of a missing connection = %v, want ErrNotFound matching store.ErrNotFound", name, err)
 		}
 	}
 }
@@ -213,7 +212,7 @@ func TestRemoveTwice(t *testing.T) {
 	if _, err := os.Stat(conn.KeyFilePath); !os.IsNotExist(err) {
 		t.Fatalf("key file after Remove: %v", err)
 	}
-	if _, err := f.st.GetTrackerConnection(conn.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := f.st.GetTrackerConnection(conn.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("row after Remove: %v", err)
 	}
 	if f.inUse(conn.ID) {
@@ -241,7 +240,7 @@ func TestRemovingJiraRemovesItsTempo(t *testing.T) {
 		if _, err := os.Stat(c.KeyFilePath); !os.IsNotExist(err) {
 			t.Errorf("key file of %s after Remove: %v", c.Kind, err)
 		}
-		if _, err := f.st.GetTrackerConnection(c.ID); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := f.st.GetTrackerConnection(c.ID); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("row of %s after Remove: %v", c.Kind, err)
 		}
 	}

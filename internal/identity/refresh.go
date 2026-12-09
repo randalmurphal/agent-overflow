@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -133,7 +132,7 @@ func (s *Sessions) Refresh(req RefreshRequest) (TokenSet, Reason) {
 	// long as its successor is unspent precisely so this lookup can stay
 	// honest (store.DeleteRefreshSecretsExpiredBefore).
 	held, err := s.store.GetRefreshSecretByHash(digest[:])
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		s.audit(store.AuthAuditEntry{Event: string(AuditRefreshRefused), Outcome: store.AuthAuditOutcomeRefused, Reason: ReasonUnknownCredential.Code(), Peer: req.Peer})
 		return TokenSet{}, ReasonUnknownCredential
 	}
@@ -211,7 +210,7 @@ func (s *Sessions) Refresh(req RefreshRequest) (TokenSet, Reason) {
 		// retry the same persisted pair forever.
 		s.RecordRefusal(ReasonMalformedProof, req.Peer, session.ID)
 		return TokenSet{}, ReasonMalformedProof
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNotFound):
 		if _, reason := s.confirmedSession(session.ID, now); reason.Refused() {
 			return TokenSet{}, reason
 		}
@@ -282,7 +281,7 @@ func (s *Sessions) CheckDeviceProof(session store.Session, proof DeviceProof) Re
 		return ReasonMissingProof
 	}
 	device, err := s.store.GetDevice(session.DeviceID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return ReasonKeyMismatch
 	}
 	if err != nil {

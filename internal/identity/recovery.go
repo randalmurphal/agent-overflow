@@ -3,7 +3,6 @@ package identity
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -84,7 +83,7 @@ func (s *Sessions) ConsumeRecoveryCode(code, byDevice, peer string) (string, err
 	}
 	hash := hashRecoveryCode(normalized)
 	userID, err := s.store.ConsumeRecoveryCode(hash[:], s.now().UnixMilli(), byDevice)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		s.auditRecoveryRefusal(byDevice, peer)
 		return "", ErrRecoveryCodeRefused
 	}

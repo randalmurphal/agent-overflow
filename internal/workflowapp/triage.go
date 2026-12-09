@@ -1,7 +1,6 @@
 package workflowapp
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,7 +58,7 @@ func (s *Service) OpenTriageThread(itemID string) (store.Thread, error) {
 				return thread, nil
 			}
 		}
-		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+		if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
 			return store.Thread{}, lookupErr
 		}
 	}

@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -282,7 +281,7 @@ func (a *App) ownerOpReachesThread(threadID, op string) (bool, error) {
 		return true, nil
 	case errors.As(err, &transfer) && transfer.Moved:
 		return false, nil
-	case !errors.Is(err, sql.ErrNoRows):
+	case !errors.Is(err, store.ErrNotFound):
 		return false, err
 	}
 	if op != store.OwnerOpDelete {

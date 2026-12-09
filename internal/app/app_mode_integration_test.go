@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -148,7 +147,7 @@ func TestMode_SetInteractionModeRejectsInvalidMode(t *testing.T) {
 }
 
 // TestMode_SetInteractionModeUnknownThreadErrors: calling UpdateThreadMode
-// with a non-existent thread id must error out, and the error surfaces sql.ErrNoRows
+// with a non-existent thread id must error out, and the error surfaces store.ErrNotFound
 // via the GetThread pre-check (so callers can distinguish "not found" from validation
 // errors).
 func TestMode_SetInteractionModeUnknownThreadErrors(t *testing.T) {
@@ -159,8 +158,8 @@ func TestMode_SetInteractionModeUnknownThreadErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("UpdateThreadMode(nonexistent) error = nil, want not-found")
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("err = %v, want wrapped sql.ErrNoRows", err)
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("err = %v, want wrapped store.ErrNotFound", err)
 	}
 }
 

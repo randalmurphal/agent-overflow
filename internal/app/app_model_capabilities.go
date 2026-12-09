@@ -1,7 +1,6 @@
 package app
 
 import (
-	"database/sql"
 	"errors"
 	"log"
 	"strings"
@@ -242,7 +241,7 @@ func findModelInCatalog(models []provider.ModelInfo, model string) (provider.Mod
 
 func (a *App) rememberedModelProfile(providerName, model string) (store.ChatModelProfile, bool) {
 	profile, err := a.store.GetChatModelProfile(providerName, model)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Printf("model capabilities: read remembered %s/%s profile: %v", providerName, model, err)
 	}
 	return profile, err == nil

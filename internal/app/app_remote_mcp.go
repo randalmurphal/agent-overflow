@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -681,7 +680,7 @@ func (a *App) reconcileRemoteToolsOnWake(threadID string, live session) {
 	}
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("remote tools: thread %s: read thread: %v", threadID, err)
 		}
 		return
