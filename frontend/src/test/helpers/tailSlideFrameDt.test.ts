@@ -31,14 +31,14 @@ describe('paintedSlideDt', () => {
     expect(pendingTy).toBeGreaterThan(legit);
   });
 
-  it('credits rAF ordering when a slow frame lands on either i-1 or i', () => {
+  it('bounds each painted interval by its own frames, not the interval before it', () => {
     const frames = buildFrames([
       [16.67, 16.67],
       [33.34, 33.34],
       [16.67, 16.67],
     ]);
     expect(paintedSlideDt(frames, 2)).toBeCloseTo(33.34, 2);
-    expect(paintedSlideDt(frames, 3)).toBeCloseTo(33.34, 2);
+    expect(paintedSlideDt(frames, 3)).toBeCloseTo(16.67, 2);
   });
 
   it('matches createFrameStep foreign-clock warmup hold without reading batcher state', () => {

@@ -44,7 +44,7 @@ type Case = {
   /** The deltas after the seed; by default the next 800 characters, 12 at a time every 12ms. */
   feed?: Feed[];
   /** Frames to sample before the first delta, when the first delta recuts. */
-  leadMs?: number;
+  leadFrames?: number;
   /** The clamp renders from one start throughout (no measured cut moves it). */
   sameStart: boolean;
 };
@@ -109,7 +109,8 @@ CASES.push({
   name: 'window start overtaking the clamp cut',
   stream: `${OVERTAKE_SEED}${'word '.repeat(160)}`,
   seed: OVERTAKE_SEED,
-  leadMs: 300,
+  // More than the frames the recut assertion needs before the recut.
+  leadFrames: 12,
   sameStart: false,
 });
 
@@ -209,7 +210,7 @@ type Frame = {
   rows: number;
 };
 
-describe.each(CASES)('streaming thinking tail through a live window recut ($name)', ({ stream, seed: givenSeed, feed, leadMs, sameStart }) => {
+describe.each(CASES)('streaming thinking tail through a live window recut ($name)', ({ stream, seed: givenSeed, feed, leadFrames, sameStart }) => {
   it('keeps the rendered text, its retained rows and the line slide continuous', async () => {
     const seed = givenSeed ?? seedOf(stream);
     const feeds = feed ?? feedOf(stream, seed);
@@ -250,7 +251,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
       }
     })();
 
-    if (leadMs) await wait(leadMs);
+    if (leadFrames) await waitFor(() => frames.length >= leadFrames, 'the lead frames sampled');
     let end = seed.length;
     for (const { text, chunk, everyMs } of feeds) {
       for (const delta of text.match(new RegExp(`[^]{1,${chunk}}`, 'g'))!) {
