@@ -98,7 +98,7 @@ func openTestStore(t testing.TB, path string) *Store {
 // newTestStorePath clones the migrated template into a temp directory
 // and returns its path without opening it, for tests that open the file
 // themselves.
-func newTestStorePath(t *testing.T) string {
+func newTestStorePath(t testing.TB) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "store.sqlite")
 	if err := copyTestStoreTemplate(t, path); err != nil {

@@ -293,7 +293,10 @@ func forkHiddenClosureTx(tx *sql.Tx, sourceID string, roots []string) ([]string,
 		}
 		frontier = nil
 		for start := 0; start < len(added); start += forkCopyBatch {
-			clause, args := inClause("items.completion_of", added[start:min(start+forkCopyBatch, len(added))])
+			clause, args, err := inClause("items.completion_of", added[start:min(start+forkCopyBatch, len(added))])
+			if err != nil {
+				return nil, err
+			}
 			query, binds, err := timelineArms(tx, sourceID, timelineSelection{
 				Columns:   timelineIDColumns,
 				KeyFirst:  true,

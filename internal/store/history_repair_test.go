@@ -77,8 +77,11 @@ func sealItemsForTest(t *testing.T, s *Store, threadID string, ids ...string) st
 		},
 		func() error { return setHistoryBulkLoadTx(tx, threadID, true, "seal") },
 		func() error {
-			clause, args := inClause("id", ids)
-			_, err := tx.Exec(`DELETE FROM items WHERE thread_id=? AND `+clause, append([]any{threadID}, args...)...)
+			clause, args, err := inClause("id", ids)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`DELETE FROM items WHERE thread_id=? AND `+clause, append([]any{threadID}, args...)...)
 			return err
 		},
 		func() error {
@@ -87,8 +90,11 @@ func sealItemsForTest(t *testing.T, s *Store, threadID string, ids ...string) st
 			return err
 		},
 		func() error {
-			clause, args := inClause("item_id", ids)
-			_, err := tx.Exec(`UPDATE thread_search_rows SET source='import' WHERE thread_id=? AND source='item' AND `+clause, append([]any{threadID}, args...)...)
+			clause, args, err := inClause("item_id", ids)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`UPDATE thread_search_rows SET source='import' WHERE thread_id=? AND source='item' AND `+clause, append([]any{threadID}, args...)...)
 			return err
 		},
 		func() error { return setHistoryBulkLoadTx(tx, threadID, false, "seal") },
@@ -207,7 +213,7 @@ func legacyCopyForkForTest(t *testing.T, s *Store, src, fork string, throughTurn
 // ten per turn. Every row has its own payload; every third payload has an
 // append chunk, every fourth has highlight spans and every fifth row has an
 // input payload.
-func localHistoryFixture(t *testing.T, s *Store, thread string, count int) []string {
+func localHistoryFixture(t testing.TB, s *Store, thread string, count int) []string {
 	t.Helper()
 	if err := s.CreateThread(makeThread(thread, "claude")); err != nil {
 		t.Fatal(err)

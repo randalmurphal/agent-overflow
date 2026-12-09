@@ -48,6 +48,20 @@ never runs against an old schema. A statement whose rows are still open is
 busy, and the same text run meanwhile on that connection compiles for the call.
 `Conn.Raw` callbacks receive the cache, not the modernc connection.
 
+`ReleaseIdleMemory` (`idle_memory.go`) is for an idle moment. It trims the
+writer and the idle read connections in place: each connection finalizes the
+cached statements that have not run since the previous call, so a call keeps
+the statements of the activity since the previous one and a second call with
+no activity between finalizes them too. `PRAGMA shrink_memory` on the writer
+then frees the unpinned pages of the shared page cache. No connection closes.
+The writer's state must persist, and a new read connection costs about 5 ms
+(its DSN pragmas and the schema parse) while the pool opens waiting connections
+one at a time, so a client's first reads after the read pool closed idle
+connections took about 45 ms, against about 1 ms on open connections and 3 ms
+after a trim (`BenchmarkReadFanOutAfterIdleTrim`). A turn's first writes after
+every statement was finalized take about 3 ms against 0.4 ms
+(`BenchmarkFirstWriteAfterIdleTrim`).
+
 Live item writes (`groupWriteItems` and the streaming appends) share commits
 with the writes queued behind them; the `groupCommit` comment in
 `group_commit.go` describes the grouping and how a failure in a group is
@@ -57,8 +71,11 @@ keep their own transactions.
 A statement repeated with a different number of placeholders is a different
 cache entry. Where a hot or bulk path repeats one with lists of varying
 length, bind the list as one JSON array and read it with `json_each`, as the
-history repair's unseal statements and the timeline page hydration do
-(`TestPagesOfAnyLengthShareStatements`). A LIMIT is a literal in the SQL text,
+history repair's unseal statements, the timeline page hydration, the search
+index's settled-row batches and `inClause` do
+(`TestPagesOfAnyLengthShareStatements`,
+`TestSearchBatchesOfAnyLengthShareStatements`,
+`TestIDListsOfAnyLengthShareStatements`). A LIMIT is a literal in the SQL text,
 rendered with `strconv.Itoa`, because the planner reads a bound LIMIT when it
 compiles the statement, so each new value bound would expire the cached
 statement and its next run would compile it again; OFFSET may bind. The planner also reads

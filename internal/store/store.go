@@ -88,6 +88,8 @@ type Store struct {
 	checkpoints checkpointer
 	// convertHooks are test-only seams inside the conversion swap.
 	convertHooks convertHooks
+	// idleTrimWait overrides releaseIdleMemoryWait in tests.
+	idleTrimWait time.Duration
 	// quiesceHooks are test-only seams in quiesceReadsAfter's drain.
 	quiesceHooks quiesceHooks
 	// reclaimUnavailableOnce keeps ReclaimFreeSpace's "this database
@@ -156,6 +158,9 @@ type Options struct {
 	scratch bool
 	// readConns bounds the read pool. Zero means readPoolConns.
 	readConns int
+	// idleTrimWait overrides releaseIdleMemoryWait in tests. Zero means
+	// the constant.
+	idleTrimWait time.Duration
 }
 
 // New opens (or creates) the SQLite database at the given path and runs
@@ -223,7 +228,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if readConns <= 0 {
 		readConns = readPoolConns
 	}
-	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run, writerStmts: writerStmts, readerStmts: readerStmts}
+	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run, writerStmts: writerStmts, readerStmts: readerStmts, idleTrimWait: opts.idleTrimWait}
 
 	// Reclaim the WAL file before anything can read from it. Every other
 	// checkpoint the app runs is PASSIVE, which recycles WAL pages for

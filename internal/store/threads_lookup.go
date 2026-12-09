@@ -98,9 +98,15 @@ func prefixUpperBound(prefix string) (string, bool) {
 // Ties break on id so LIMIT/OFFSET paging is stable across calls. Kinds and
 // SnippetBudget are ignored; every other filter field applies.
 func (s *Store) ListThreadsByActivity(filter ThreadSearchFilter) ([]Thread, error) {
-	conditions, args := filter.threadRowConditions("threads.")
+	conditions, args, err := filter.threadRowConditions("threads.")
+	if err != nil {
+		return nil, fmt.Errorf("store: list threads by activity: %w", err)
+	}
 	if len(filter.ThreadIDs) > 0 {
-		clause, clauseArgs := inClause("threads.id", filter.ThreadIDs)
+		clause, clauseArgs, err := inClause("threads.id", filter.ThreadIDs)
+		if err != nil {
+			return nil, fmt.Errorf("store: list threads by activity: %w", err)
+		}
 		conditions = append(conditions, clause)
 		args = append(args, clauseArgs...)
 	}
@@ -148,7 +154,10 @@ func (s *Store) ListOwnedThreadsByID(ids []string) ([]Thread, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	clause, args := inClause("threads.id", ids)
+	clause, args, err := inClause("threads.id", ids)
+	if err != nil {
+		return nil, fmt.Errorf("store: list threads by id: %w", err)
+	}
 	rows, err := s.reader().Query(
 		`SELECT `+threadColumns+` FROM owned_threads AS threads WHERE `+clause, args...)
 	if err != nil {

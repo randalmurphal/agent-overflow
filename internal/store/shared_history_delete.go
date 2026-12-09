@@ -90,7 +90,10 @@ func deleteSharedHistoryTx(tx *sql.Tx, w *cardWrite, threadID, source, predicate
 	// Those rows have no item DELETE to run the ordinary payload collector.
 	payloadIDs := slices.Collect(maps.Keys(payloads))
 	for start := 0; start < len(payloadIDs); start += 256 {
-		clause, values := inClause("id", payloadIDs[start:min(start+256, len(payloadIDs))])
+		clause, values, err := inClause("id", payloadIDs[start:min(start+256, len(payloadIDs))])
+		if err != nil {
+			return 0, err
+		}
 		if _, err := tx.Exec(`DELETE FROM payloads WHERE thread_id=? AND `+clause+`
    AND NOT `+logicalPayloadReferenceSQL("payloads.thread_id", "payloads.id"), append([]any{threadID}, values...)...); err != nil {
 			return 0, fmt.Errorf("store: collect deleted shared payload overrides: %w", err)
@@ -130,7 +133,10 @@ func importedRowsLeftTx(tx *sql.Tx, w *cardWrite, threadID string, parents []str
 // because the last reference's detach garbage-collects the chunk.
 func detachOverriddenChunksTx(tx *sql.Tx, threadID string, chunkIDs []string) error {
 	for start := 0; start < len(chunkIDs); start += 256 {
-		clause, values := inClause("chunk_id", chunkIDs[start:min(start+256, len(chunkIDs))])
+		clause, values, err := inClause("chunk_id", chunkIDs[start:min(start+256, len(chunkIDs))])
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(`SELECT chunk_id FROM thread_import_chunks WHERE thread_id=? AND `+clause+` AND NOT EXISTS (
  SELECT 1 FROM import_history_items i WHERE i.chunk_id=thread_import_chunks.chunk_id
  AND NOT EXISTS (SELECT 1 FROM thread_import_item_overrides o WHERE o.thread_id=thread_import_chunks.thread_id AND o.item_id=i.id))`,
@@ -210,7 +216,10 @@ func detachOverriddenChunkTx(tx *sql.Tx, threadID, chunkID string) error {
 		return fmt.Errorf("store: detach deleted history chunk %s: %w", chunkID, err)
 	}
 	for start := 0; start < len(ids); start += 256 {
-		clause, values := inClause("item_id", ids[start:min(start+256, len(ids))])
+		clause, values, err := inClause("item_id", ids[start:min(start+256, len(ids))])
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM thread_import_item_overrides WHERE thread_id=? AND `+clause+` AND NOT EXISTS (
  SELECT 1 FROM import_history_items i CROSS JOIN thread_import_chunks refs ON refs.chunk_id=i.chunk_id
  WHERE i.id=thread_import_item_overrides.item_id AND refs.thread_id=thread_import_item_overrides.thread_id)`,
