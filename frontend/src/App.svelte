@@ -8,7 +8,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { documentHidden } from './lib/utils/pageVisibility';
   import { isSurfaceDismissalEvent } from './lib/utils/surfaceDismissal';
-  import { getFocusedPaneOrNull, getPane, iterPanes, openThreadFromNavigation, resetPaneRegistry } from './lib/stores/panes.svelte';
+  import { getFocusedPaneOrNull, getPane, openThreadFromNavigation, resetPaneRegistry } from './lib/stores/panes.svelte';
   import { setupEventListeners } from './lib/stores/events';
   import { OPEN_GIT_DIALOG_EVENT, type OpenGitDialogDetail } from './lib/stores/eventNames';
   import { getThreadById } from './lib/stores/threads.svelte';
@@ -80,6 +80,7 @@
   import { installGitStatusEventListener } from './lib/stores/gitStatusStore.svelte';
   import { installShellChords } from './lib/native/shellChords.svelte';
   import { startIdleMemoryTrim } from './lib/stores/idleMemoryTrim';
+  import { snapAllTimelinesToReceived } from './lib/stores/eventsItemStream';
   import { trimColdCaches } from './lib/stores/idleCacheTrim';
   import { applyFontScale, installZoomKeybindings } from './lib/stores/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
@@ -642,16 +643,19 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       void flushAppStorage();
     };
     const handleVisibilityChange = () => {
+      // Hiding stops requestAnimationFrame and with it every reveal, so
+      // reveal what each timeline received and settle the rows that
+      // completes; their smoothers release their text. Showing again
+      // catches up whatever arrived since the last event flush, so a turn
+      // that streamed (or completed) in the background doesn't crawl in at
+      // the smoother's per-tick cap.
       if (documentHidden()) {
         flushPaneLayout();
+        snapAllTimelinesToReceived();
         trimColdCaches();
         return;
       }
-      // Tab regained focus: requestAnimationFrame resumed. Catch any per-item
-      // smoother that fell behind while hidden up to the wire so a turn that
-      // streamed (or completed) in the background doesn't crawl in at the
-      // smoother's per-tick cap. See ThreadPane.snapSmoothersToReceived.
-      for (const pane of iterPanes()) pane.snapSmoothersToReceived();
+      snapAllTimelinesToReceived();
     };
     window.addEventListener('keydown', handleGlobalKeydown);
     window.addEventListener('pagehide', flushPaneLayout);

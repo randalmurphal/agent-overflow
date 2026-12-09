@@ -1,4 +1,5 @@
-import { applyTimelineMutation } from './timelineSurfaces';
+import { applyTimelineMutation, snapTimelineSurfacesToReceived } from './timelineSurfaces';
+import { documentHidden } from '../utils/pageVisibility';
 import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadBackend, HOME_BACKEND } from '../transport/entityIndex';
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
@@ -35,9 +36,28 @@ function ingestPanes(): Iterable<ThreadPaneIngest> {
   return iterPanes();
 }
 
+/**
+ * Reveal every timeline's received streaming text at once: the root panes
+ * and the registered scoped surfaces (agent panes, tray digests). For where
+ * no animation frame will reveal it. While the page is hidden
+ * `requestAnimationFrame` does not run, so each received chunk would
+ * otherwise park in its smoother until the page shows again, and every
+ * completed row's full text with it. One failure does not skip the others.
+ */
+export function snapAllTimelinesToReceived(): void {
+  for (const pane of ingestPanes()) {
+    try {
+      pane.snapSmoothersToReceived();
+    } catch (error) {
+      reportFrontendDiagnostic('Timeline reveal snap failed', errString(error));
+    }
+  }
+  snapTimelineSurfacesToReceived();
+}
+
 const itemUpsertSubscribers: Set<(item: Item) => void> = new Set();
 const ITEM_EVENT_FLUSH_MAX_DELAY_MS = 50;
-const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
+export const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
 const ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS = 2_000;
 // Code-unit budgets supplement event counts: one event can contain far more
 // text than hundreds of ordinary deltas. A single oversized event progresses
@@ -771,6 +791,9 @@ export function flushItemEventQueue(): void {
     // sidebar reshuffle every chunk — so this channel now bumps nothing.
     notifyItemUpserts(notifiedUpserts);
   } finally {
+    // A hidden page runs no animation frame, so nothing would reveal what
+    // this flush delivered: present it now, and settle the rows it ended.
+    if (documentHidden()) snapAllTimelinesToReceived();
     // One failed mutation/subscriber must not strand the untouched queue tail
     // after this flush cancelled both of its wakeups. The error still surfaces.
     if (itemEventQueueStart < itemEventQueue.length) scheduleItemEventFlush();

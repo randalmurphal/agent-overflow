@@ -197,6 +197,7 @@ describe('item event flush', () => {
   it('coalesces each of a row\'s delta kinds on its own, in the order it arrived', () => {
     const deltas: Array<[string, string, string]> = [];
     const surface = (id: string) => registerTimelineSurface({
+      snapToReceived: () => {},
       threadId: id, backend: () => undefined, refresh: async () => {},
       apply: (mutation: TimelineMutation) => {
         if (mutation.kind === 'delta') deltas.push([mutation.event.itemId, mutation.event.kind, mutation.event.delta]);
@@ -228,6 +229,7 @@ describe('item event flush', () => {
   it('coalesces positioned deltas only while they continue each other', async () => {
     const applied: Array<[string, number | undefined]> = [];
     const release = registerTimelineSurface({
+      snapToReceived: () => {},
       threadId, backend: () => undefined, refresh: async () => {},
       apply: (mutation: TimelineMutation) => {
         if (mutation.kind === 'delta') applied.push([mutation.event.delta, mutation.event.offset]);
@@ -247,6 +249,7 @@ describe('item event flush', () => {
   it('coalesces positioned deltas behind a pending upsert the same way', async () => {
     const applied: Array<[string, number | undefined]> = [];
     const release = registerTimelineSurface({
+      snapToReceived: () => {},
       threadId, backend: () => undefined, refresh: async () => {},
       apply: (mutation: TimelineMutation) => {
         if (mutation.kind === 'delta') applied.push([mutation.event.delta, mutation.event.offset]);

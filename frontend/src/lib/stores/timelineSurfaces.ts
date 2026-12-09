@@ -28,6 +28,8 @@ export interface TimelineSurface {
   backend(): BackendKey | undefined;
   apply(mutation: TimelineMutation): void;
   refresh(): Promise<void>;
+  /** Reveal all received text now and settle what that completes. */
+  snapToReceived(): void;
 }
 
 const surfaces = new Set<TimelineSurface>();
@@ -52,6 +54,17 @@ export function applyTimelineMutation(threadId: string, mutation: TimelineMutati
       surface.apply(mutation);
     } catch (error) {
       reportFrontendDiagnostic('Timeline surface mutation failed', errString(error));
+    }
+  }
+}
+
+/** Snap every registered surface; one failure does not skip the others. */
+export function snapTimelineSurfacesToReceived(): void {
+  for (const surface of surfaces) {
+    try {
+      surface.snapToReceived();
+    } catch (error) {
+      reportFrontendDiagnostic('Timeline surface reveal snap failed', errString(error));
     }
   }
 }

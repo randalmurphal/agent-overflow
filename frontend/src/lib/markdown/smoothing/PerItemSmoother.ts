@@ -371,8 +371,9 @@ export class PerItemSmoother {
   }
 
   /**
-   * Pending unrevealed characters (received − revealed). Visibility-resume
-   * uses `snap()` directly (which no-ops when caught up) rather than gating
+   * Pending unrevealed characters (received − revealed). The snap to
+   * received text (page hide and show, hidden-page event flushes, reconnect)
+   * calls `snap()` directly, which no-ops when caught up, rather than gating
    * on this; exposed as an accessor for tests and lag-based decisions.
    */
   getLag(): number {

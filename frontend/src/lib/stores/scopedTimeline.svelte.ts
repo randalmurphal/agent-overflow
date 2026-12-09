@@ -354,7 +354,8 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     releaseSurface = registerTimelineSurface({ threadId: thread.id, backend: () => threadBackend(thread.id),
       // Untracked: the composition runs inside whatever reaction changed
       // some other source, which must not come to depend on this scope.
-      scopeRootIds: () => untrack(watchedScopeRoots), apply: mutation => attachment?.apply(mutation), refresh });
+      scopeRootIds: () => untrack(watchedScopeRoots), apply: mutation => attachment?.apply(mutation), refresh,
+      snapToReceived: reveal.snapAllToReceived });
     attachment = attachTimelineWindow(key, {
       backend: () => threadBackend(thread.id), read, apply,
       endRead: (signal, completed) => {
