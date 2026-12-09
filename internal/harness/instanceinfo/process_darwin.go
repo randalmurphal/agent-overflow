@@ -35,21 +35,26 @@ func CaptureProcessIdentity(pid int) (ProcessIdentity, error) {
 	}
 	out, err := runProcessCommand("/bin/ps", "-o", "comm=", "-p", strconv.Itoa(pid))
 	fields := strings.Fields(string(bytes.TrimSpace(out)))
-	if err != nil || len(fields) == 0 {
-		// ps fails or prints nothing for a pid that exited before it ran.
-		// Callers skip a vanished process by fs.ErrNotExist, as procfs
-		// reports it on Linux.
-		if _, kernelErr := kernelProcess(pid); errors.Is(kernelErr, errNoProcess) {
-			return ProcessIdentity{}, fmt.Errorf("query process %d: %w", pid, kernelErr)
-		}
-		if err != nil {
-			return ProcessIdentity{}, fmt.Errorf("query process %d: %w", pid, err)
-		}
+	// The kernel record is read after ps: an exit that began before or
+	// while ps ran shows here. ps prints a substitute name, or nothing, for
+	// an exiting process, so its answer is used only for a running one.
+	// Callers skip an exited or vanished process by fs.ErrNotExist, as
+	// procfs reports it on Linux.
+	proc, kernelErr := kernelProcess(pid)
+	if errors.Is(kernelErr, errNoProcess) {
+		return ProcessIdentity{}, fmt.Errorf("query process %d: %w", pid, kernelErr)
+	}
+	if kernelErr == nil && proc.Exited {
+		return ProcessIdentity{}, exitedError(pid)
+	}
+	if err != nil {
+		return ProcessIdentity{}, fmt.Errorf("query process %d: %w", pid, err)
+	}
+	if len(fields) == 0 {
 		return ProcessIdentity{}, fmt.Errorf("query process %d returned incomplete identity", pid)
 	}
-	proc, err := kernelProcess(pid)
-	if err != nil {
-		return ProcessIdentity{}, fmt.Errorf("query process %d kernel identity: %w", pid, err)
+	if kernelErr != nil {
+		return ProcessIdentity{}, fmt.Errorf("query process %d kernel identity: %w", pid, kernelErr)
 	}
 	// ps comm is retained only as a stable human-readable executable marker.
 	// The kernel start time is the lifecycle discriminator and has microsecond
@@ -65,8 +70,8 @@ func CaptureProcessIdentity(pid int) (ProcessIdentity, error) {
 var errNoProcess = fmt.Errorf("no such process: %w", fs.ErrNotExist)
 
 // ProcessStart reads pid's birth marker, as ProcessIdentity.StartTime holds
-// it, and whether the process has not exited. A zombie has exited. A pid
-// that names no process is not alive, with a nil error.
+// it, and whether the process has not exited (Process.Exited). A pid that
+// names no process is not alive, with a nil error.
 func ProcessStart(pid int) (start string, alive bool, err error) {
 	proc, found, err := ReadProcess(pid)
 	if err != nil || !found {
@@ -91,8 +96,22 @@ func ReadProcess(pid int) (proc Process, found bool, err error) {
 	return proc, true, nil
 }
 
+// Process states and flags from <sys/proc.h>. A process that has begun to
+// exit carries P_WEXIT in the flags the kernel reports, from its exit call
+// until it is reaped. Its state becomes SZOMB only once the exit completes.
+const (
+	darwinSZOMB  = 5
+	darwinPWEXIT = 0x00002000
+)
+
+// darwinExited reports a kernel process record of a process that has
+// exited: one exiting or a zombie.
+func darwinExited(stat int8, flag int32) bool {
+	return stat == darwinSZOMB || flag&darwinPWEXIT != 0
+}
+
 // kernelProcess reads the start time, as seconds.microseconds, the parent
-// and the zombie state from the kernel's process record.
+// and whether the process has exited from the kernel's process record.
 func kernelProcess(pid int) (Process, error) {
 	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
@@ -108,10 +127,9 @@ func kernelProcess(pid int) (Process, error) {
 		return Process{}, fmt.Errorf("process %d has an invalid start time", pid)
 	}
 	return Process{
-		Start: strconv.FormatInt(t.Sec, 10) + "." + fmt.Sprintf("%06d", t.Usec),
-		PPID:  int(proc.Eproc.Ppid),
-		// SZOMB is 5 in <sys/proc.h>.
-		Exited: proc.Proc.P_stat == 5,
+		Start:  strconv.FormatInt(t.Sec, 10) + "." + fmt.Sprintf("%06d", t.Usec),
+		PPID:   int(proc.Eproc.Ppid),
+		Exited: darwinExited(proc.Proc.P_stat, proc.Proc.P_flag),
 	}, nil
 }
 

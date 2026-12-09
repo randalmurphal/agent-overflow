@@ -6,8 +6,6 @@ import (
 	"errors"
 	"os"
 	"syscall"
-
-	"agent-overflow/internal/procutil"
 )
 
 // ProcessAlive reports whether pid names a live process, using signal 0
@@ -30,11 +28,12 @@ func ProcessAlive(pid int) bool {
 	if err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
 	}
-	// Signal 0 also succeeds for a zombie until its parent reaps it. A
-	// zombie cannot execute shutdown or own live work, so treating it as
-	// alive makes group teardown mistake an exited leader for a PID-reuse
-	// hazard and strand its surviving descendants.
-	if procutil.Exited(pid) {
+	// Signal 0 also succeeds for a process that is exiting or a zombie
+	// until its parent reaps it. Such a process cannot execute shutdown or
+	// own live work, and its identity can no longer be captured, so treating
+	// it as alive makes group teardown mistake an exited leader for a
+	// PID-reuse hazard and strand its surviving descendants.
+	if proc, found, readErr := ReadProcess(pid); readErr == nil && found && proc.Exited {
 		return false
 	}
 	return err == nil || errors.Is(err, syscall.EPERM)

@@ -7,8 +7,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/harness/instanceinfo"
 )
 
+// processGroupHasLiveMember reports whether group pgid has a member that has
+// not exited, as instanceinfo.ProcessAlive reads a process: a member that is
+// exiting or a zombie runs no work and cannot be identified.
 func processGroupHasLiveMember(pgid int) bool {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -37,10 +42,11 @@ func processGroupHasLiveMember(pgid int) bool {
 			continue
 		}
 		seen = true
-		switch fields[0] {
-		case "Z", "X", "x":
-			continue
-		default:
+		proc, found, err := instanceinfo.ReadProcess(pid)
+		if err != nil {
+			return true
+		}
+		if found && !proc.Exited {
 			return true
 		}
 	}
