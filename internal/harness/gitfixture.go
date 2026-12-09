@@ -6,11 +6,16 @@
 package harness
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"agent-overflow/internal/workspacepath"
 )
@@ -45,6 +50,11 @@ type CommitSpec struct {
 // CreateRepo materialises spec at dir (created; must not already
 // contain a .git). Identity comes from repo-local config so the result
 // is independent of the harness HOME's .gitconfig.
+//
+// The .git directory is a copy of a template git builds once per process
+// (repoTemplates): the default spec, an empty history on main, starts no
+// git process; any other history starts one per commit step, plus one to
+// point HEAD at a branch other than main.
 func CreateRepo(dir string, spec RepoSpec) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("harness: create repo dir: %w", err)
@@ -52,48 +62,21 @@ func CreateRepo(dir string, spec RepoSpec) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		return fmt.Errorf("harness: %s is already a git repository", dir)
 	}
+	template, err := repoTemplates.load()
+	if err != nil {
+		return err
+	}
 
 	branch := spec.DefaultBranch
 	if branch == "" {
 		branch = "main"
 	}
-	if err := runGit(dir, "init", "-b", branch); err != nil {
-		// Older git without -b: init then create the branch explicitly.
-		if err := runGit(dir, "init"); err != nil {
+	if len(spec.Commits) == 0 && branch == "main" {
+		if err := template.committed.writeTo(dir); err != nil {
 			return err
 		}
-		if err := runGit(dir, "checkout", "-b", branch); err != nil {
-			return err
-		}
-	}
-	for _, kv := range [][2]string{
-		{"user.name", "Agent Overflow Harness"},
-		{"user.email", "harness@agent-overflow.invalid"},
-		{"commit.gpgsign", "false"},
-	} {
-		if err := runGit(dir, "config", kv[0], kv[1]); err != nil {
-			return err
-		}
-	}
-
-	commits := spec.Commits
-	if len(commits) == 0 {
-		commits = []CommitSpec{{Message: "initial commit"}}
-	}
-	for i, commit := range commits {
-		if err := writeWorkspaceFiles(dir, commit.Files); err != nil {
-			return fmt.Errorf("harness: commit %d: %w", i+1, err)
-		}
-		if err := runGit(dir, "add", "-A"); err != nil {
-			return err
-		}
-		msg := commit.Message
-		if msg == "" {
-			msg = fmt.Sprintf("commit %d", i+1)
-		}
-		if err := runGit(dir, "commit", "--allow-empty", "-m", msg); err != nil {
-			return err
-		}
+	} else if err := createHistory(dir, template.initialized, branch, spec.Commits); err != nil {
+		return err
 	}
 
 	// After the history exists, so every extra branch points at a real
@@ -111,6 +94,200 @@ func CreateRepo(dir string, spec RepoSpec) error {
 		return fmt.Errorf("harness: dirty files: %w", err)
 	}
 	return nil
+}
+
+// createHistory writes the uncommitted template at dir, points HEAD at
+// branch, and commits each of commits in order, or one empty initial
+// commit when there are none. symbolic-ref refuses an invalid branch name
+// as `git init -b` does.
+func createHistory(dir string, initialized gitDirTemplate, branch string, commits []CommitSpec) error {
+	if err := initialized.writeTo(dir); err != nil {
+		return err
+	}
+	if branch != "main" {
+		if err := runGit(dir, "symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
+			return err
+		}
+	}
+	if len(commits) == 0 {
+		commits = []CommitSpec{{Message: initialCommitMessage}}
+	}
+	for i, commit := range commits {
+		if err := writeWorkspaceFiles(dir, commit.Files); err != nil {
+			return fmt.Errorf("harness: commit %d: %w", i+1, err)
+		}
+		if err := runGit(dir, "add", "-A"); err != nil {
+			return err
+		}
+		msg := commit.Message
+		if msg == "" {
+			msg = fmt.Sprintf("commit %d", i+1)
+		}
+		if err := runGit(dir, "commit", "--allow-empty", "-m", msg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const initialCommitMessage = "initial commit"
+
+// repoTemplates holds the .git directories CreateRepo copies: initialized
+// is a new repository on main with the harness identity, and committed is
+// the same repository after its empty initial commit, the whole history
+// of the default spec. Every copy of committed holds the same commit,
+// dated when the template was built.
+var repoTemplates = &repoTemplateCache{}
+
+type repoTemplate struct {
+	initialized, committed gitDirTemplate
+}
+
+// repoTemplateCache builds the template on the first load and returns the
+// same one after. A failed build is returned and the next load builds
+// again.
+type repoTemplateCache struct {
+	mu       sync.Mutex
+	template *repoTemplate
+}
+
+func (c *repoTemplateCache) load() (*repoTemplate, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.template != nil {
+		return c.template, nil
+	}
+	template, err := buildRepoTemplate()
+	if err != nil {
+		return nil, err
+	}
+	c.template = template
+	return template, nil
+}
+
+// buildRepoTemplate builds the template with git in a temporary directory,
+// which it removes. Plain init and symbolic-ref name the branch on every
+// git version, which `init -b` does not.
+func buildRepoTemplate() (_ *repoTemplate, err error) {
+	dir, err := os.MkdirTemp("", "ao-harness-repo-template-")
+	if err != nil {
+		return nil, fmt.Errorf("harness: create repo template dir: %w", err)
+	}
+	defer func() {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("harness: remove repo template dir: %w", removeErr))
+		}
+	}()
+	for _, args := range [][]string{
+		{"init"},
+		{"symbolic-ref", "HEAD", "refs/heads/main"},
+		{"config", "user.name", "Agent Overflow Harness"},
+		{"config", "user.email", "harness@agent-overflow.invalid"},
+		{"config", "commit.gpgsign", "false"},
+	} {
+		if err := runGit(dir, args...); err != nil {
+			return nil, err
+		}
+	}
+	initialized, err := readGitDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := runGit(dir, "commit", "--allow-empty", "-m", initialCommitMessage); err != nil {
+		return nil, err
+	}
+	committed, err := readGitDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &repoTemplate{initialized: initialized, committed: committed}, nil
+}
+
+// gitDirTemplate is a .git directory held in memory, parents before
+// children.
+type gitDirTemplate []gitDirEntry
+
+type gitDirEntry struct {
+	// name is slash-separated and relative to the work tree: .git/...
+	name string
+	dir  bool
+	perm fs.FileMode
+	data []byte
+}
+
+// readGitDir reads root/.git, leaving out the sample hooks git init
+// writes. It fails when a file names root, which would leave every copy
+// pointing at the removed build directory.
+func readGitDir(root string) (gitDirTemplate, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("harness: read repo template: %w", err)
+	}
+	var entries gitDirTemplate
+	err = filepath.WalkDir(filepath.Join(root, ".git"), func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, file)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(rel)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			entries = append(entries, gitDirEntry{name: name, dir: true, perm: info.Mode().Perm()})
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", name)
+		}
+		if strings.HasSuffix(name, ".sample") && path.Base(path.Dir(name)) == "hooks" {
+			return nil
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(root)) || bytes.Contains(data, []byte(resolved)) {
+			return fmt.Errorf("%s names the build directory %s", name, root)
+		}
+		entries = append(entries, gitDirEntry{name: name, perm: info.Mode().Perm(), data: data})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("harness: read repo template: %w", err)
+	}
+	return entries, nil
+}
+
+// writeTo writes the template under root. Every directory and file must
+// be new, so a copy never merges into an existing .git.
+func (t gitDirTemplate) writeTo(root string) error {
+	for _, entry := range t {
+		full := filepath.Join(root, filepath.FromSlash(entry.name))
+		if entry.dir {
+			if err := os.Mkdir(full, entry.perm); err != nil {
+				return fmt.Errorf("harness: write repo template: %w", err)
+			}
+			continue
+		}
+		if err := writeNewFile(full, entry.data, entry.perm); err != nil {
+			return fmt.Errorf("harness: write repo template: %w", err)
+		}
+	}
+	return nil
+}
+
+func writeNewFile(name string, data []byte, perm fs.FileMode) error {
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	return errors.Join(err, file.Close())
 }
 
 // writeWorkspaceFiles writes each rel→content pair under root,
