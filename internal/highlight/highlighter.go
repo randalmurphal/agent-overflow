@@ -832,6 +832,8 @@ func (e *engine) paintTargetRanges(
 	}()
 
 	qc := acquireQueryCursor()
+	root := tree.RootNode()
+	rootStart, rootEnd := int(root.StartByte()), int(root.EndByte())
 	queried := 0
 	spansPtr := paintSpanPool.Get().(*[]paintSpan)
 	spans := (*spansPtr)[:0]
@@ -843,7 +845,7 @@ func (e *engine) paintTargetRanges(
 			continue
 		}
 		spans = e.paintCapturesWith(qc, spans[:0], tree, src, r.lo, r.hi, classSlices[i])
-		queried += r.hi - r.lo
+		queried += max(0, min(r.hi, rootEnd)-max(r.lo, rootStart))
 	}
 	if cap(spans) <= maxRetainedPaintSpanCap {
 		*spansPtr = spans[:0]

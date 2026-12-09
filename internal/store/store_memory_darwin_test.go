@@ -182,10 +182,9 @@ func TestStoreSQLiteBurstReleasesDarwinPhysFootprint(t *testing.T) {
 // held without it. The writer's cache_size is raised so the page cache
 // holds the whole burst: at the production size it holds fewer pages, not
 // different ones. The rows fit in their pages because SQLite reads
-// overflow pages from the file around the page cache. The first burst in a
-// process grows modernc.org/memory's per-size-class pools, which it keeps
-// by design, so the test measures from the state one burst and release
-// leave.
+// overflow pages from the file around the page cache. One warm-up burst and
+// release establishes steady-state process baseline (SQLite schema/template
+// structures) before measuring the repeated-burst cycle.
 //
 // Do not mark t.Parallel: phys_footprint measures the whole test process.
 func TestReleaseIdleMemoryReturnsDarwinPhysFootprint(t *testing.T) {
@@ -253,5 +252,69 @@ INSERT INTO `+table+` (data) SELECT randomblob(3000) FROM n`)
 	if retained > heldGain/8 {
 		t.Fatalf("phys_footprint kept %d MiB of the %d MiB burst after ReleaseIdleMemory, want at most %d MiB",
 			retained>>20, heldGain>>20, heldGain/8>>20)
+	}
+}
+
+// TestReleaseIdleMemoryTrimsSQLiteAllocatorPoolOnDarwin verifies that
+// ReleaseIdleMemory trims modernc.org/memory's retained SQLite allocator
+// pools (both hot windows and cold header pages) even on the first burst
+// without needing a warm-up cycle.
+//
+// Do not mark t.Parallel: phys_footprint measures the whole test process.
+func TestReleaseIdleMemoryTrimsSQLiteAllocatorPoolOnDarwin(t *testing.T) {
+	stabilize := func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+		runtime.GC()
+		debug.FreeOSMemory()
+	}
+	s, err := seededTestTemplate.open(t.Context(), filepath.Join(t.TempDir(), "alloc-trim.sqlite"))
+	if err != nil {
+		t.Fatalf("open scratch store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close scratch store: %v", err)
+		}
+	})
+	mustExec(t, s.db, `PRAGMA cache_size = -131072`)
+
+	// Trim any pools left by earlier tests in the process so base reflects a
+	// clean idle baseline before the burst.
+	for range 2 {
+		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stabilize()
+	base := procstate.ReadDarwinVMInfo(t)
+
+	mustExec(t, s.db, `CREATE TABLE first_burst (data BLOB NOT NULL)`)
+	mustExec(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 16384)
+INSERT INTO first_burst (data) SELECT randomblob(3000) FROM n`)
+	stabilize()
+	held := procstate.ReadDarwinVMInfo(t)
+
+	for range 2 {
+		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stabilize()
+	after := procstate.ReadDarwinVMInfo(t)
+
+	heldGain := int64(held.PhysFootprint) - int64(base.PhysFootprint)
+	retained := int64(after.PhysFootprint) - int64(base.PhysFootprint)
+	t.Logf("first-burst allocator trim: base=%d MiB, held=%d MiB (+%d MiB), after=%d MiB (retained=%+d MiB)",
+		base.PhysFootprint>>20, held.PhysFootprint>>20, heldGain>>20, after.PhysFootprint>>20, retained>>20)
+	if heldGain < 48<<20 {
+		t.Fatalf("burst held only %d MiB; cannot verify release", heldGain>>20)
+	}
+	// Without trimSQLiteAllocator(), the first burst retains ~25-35 MiB in
+	// modernc.org/memory's hot windows + cold 64 KiB header pages on arm64.
+	const maxRetained = 12 << 20
+	if retained > maxRetained {
+		t.Fatalf("phys_footprint retained %d MiB after ReleaseIdleMemory, want <= %d MiB",
+			retained>>20, maxRetained>>20)
 	}
 }

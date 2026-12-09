@@ -1126,3 +1126,150 @@ func TestSlabBatchFreedPoolBound(t *testing.T) {
 		t.Fatalf("%+v", alloc)
 	}
 }
+
+func TestGlobalHotBudgetMultiSizeClass(t *testing.T) {
+	if !canDecommit {
+		t.Skip("decommit not supported on this platform")
+	}
+
+	var alloc Allocator
+	defer alloc.Close()
+
+	// Allocate and free across 9 size classes spanning 64 KiB through 16 MiB
+	// (52 MiB total). Per-class 4 MiB + hot>=1 would keep all 52 MiB hot;
+	// the global budget must cap hotSize <= hotBytes and immediately decommit
+	// classes larger than hotBytes.
+	classes := []struct {
+		size  int
+		count int
+	}{
+		{64 << 10, 64},
+		{128 << 10, 32},
+		{256 << 10, 16},
+		{512 << 10, 8},
+		{1 << 20, 4},
+		{2 << 20, 2},
+		{4 << 20, 1},
+		{8 << 20, 1},
+		{16 << 20, 1},
+	}
+
+	var ptrs []uintptr
+	for _, c := range classes {
+		req := c.size - int(headerSize)
+		if c.size == pageSize {
+			req = maxSlotSize + 1
+		}
+		for range c.count {
+			p, err := alloc.UintptrMalloc(req)
+			if err != nil {
+				t.Fatalf("UintptrMalloc(%d): %v", req, err)
+			}
+			ptrs = append(ptrs, p)
+		}
+	}
+	for _, p := range ptrs {
+		if err := alloc.UintptrFree(p); err != nil {
+			t.Fatalf("UintptrFree(%#x): %v", p, err)
+		}
+	}
+
+	if alloc.hotSize > hotBytes {
+		t.Fatalf("global hotSize = %d MiB, want <= %d MiB", alloc.hotSize>>20, hotBytes>>20)
+	}
+	// Verify hotSize matches the exact sum of non-cold regions across all classes.
+	sumHot := 0
+	for sz, stack := range alloc.freed {
+		c := alloc.cold[sz]
+		if c < 0 || c > len(stack) {
+			t.Fatalf("class %d: invalid cold=%d for len=%d", sz, c, len(stack))
+		}
+		if sz > hotBytes && c != len(stack) {
+			t.Fatalf("oversized class %d MiB kept %d hot regions, want 0", sz>>20, len(stack)-c)
+		}
+		sumHot += (len(stack) - c) * sz
+	}
+	if sumHot != alloc.hotSize {
+		t.Fatalf("hotSize drift: tracked=%d, actual=%d", alloc.hotSize, sumHot)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+	if alloc.hotSize != 0 || alloc.freedSize != 0 || alloc.hiLive != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("post-Trim state not zeroed: hotSize=%d freedSize=%d hiLive=%d regs=%d",
+			alloc.hotSize, alloc.freedSize, alloc.hiLive, len(alloc.regs))
+	}
+}
+
+func TestRequestIdleTrim(t *testing.T) {
+	var alloc Allocator
+	defer alloc.Close()
+
+	// Keep one live allocation to verify idle trim preserves live regions and
+	// resets hiLive to live (not zero).
+	livePtr, err := alloc.UintptrMalloc(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*(*byte)(unsafe.Pointer(livePtr)) = 0xAB
+
+	// Burst and free 16 MiB so freed pool and hiLive are populated.
+	var burst []uintptr
+	for range 16 {
+		p, err := alloc.UintptrMalloc(1 << 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		burst = append(burst, p)
+	}
+	for _, p := range burst {
+		if err := alloc.UintptrFree(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if alloc.freedSize == 0 || alloc.hiLive <= alloc.live {
+		t.Fatalf("expected retained pool and elevated hiLive before idle trim: freedSize=%d live=%d hiLive=%d",
+			alloc.freedSize, alloc.live, alloc.hiLive)
+	}
+
+	// Trigger idle trim via a dedicated-page free.
+	probe, err := alloc.UintptrMalloc(maxSlotSize + 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	RequestIdleTrim()
+	if err := alloc.UintptrFree(probe); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.freedSize != 0 || alloc.hotSize != 0 || len(alloc.regs) != 1 || alloc.hiLive != alloc.live {
+		t.Fatalf("after RequestIdleTrim: freedSize=%d hotSize=%d regs=%d live=%d hiLive=%d",
+			alloc.freedSize, alloc.hotSize, len(alloc.regs), alloc.live, alloc.hiLive)
+	}
+	if got := *(*byte)(unsafe.Pointer(livePtr)); got != 0xAB {
+		t.Fatalf("live allocation corrupted after RequestIdleTrim: got %#x, want 0xab", got)
+	}
+	if err := alloc.UintptrFree(livePtr); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fresh Allocator created after a past RequestIdleTrim must initialize
+	// its trimEpoch to the current epoch and retain normally on its first free.
+	var fresh Allocator
+	defer fresh.Close()
+	p, err := fresh.UintptrMalloc(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.freedSize == 0 || len(fresh.regs) == 0 {
+		t.Fatalf("fresh Allocator prematurely trimmed on stale idleTrimEpoch: freedSize=%d regs=%d",
+			fresh.freedSize, len(fresh.regs))
+	}
+	if err := fresh.Trim(); err != nil {
+		t.Fatal(err)
+	}
+}

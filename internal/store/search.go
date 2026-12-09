@@ -382,44 +382,220 @@ func mergeTitleFirst(titleHits, itemHits []ThreadMessageHit, limit int) []Thread
 	return merged
 }
 
+// globalItemCandidatesSQL selects the ranked (thread, source, rowid) candidates
+// for searchGlobalItemHits without carrying items.summary into any temporary
+// index or ORDER BY sorter. Querying the four logical timeline arms directly
+// from eligible_threads avoids SQLite building an automatic covering index over
+// timeline_items and skips scanning items / import_history_items for fork or
+// import arms when no forks or import chunks exist.
+func globalItemCandidatesSQL(paused string, limit int) string {
+	pat := textParam("?1")
+	return `
+		WITH eligible_threads AS MATERIALIZED (
+			SELECT t.id, t.title, t.provider, t.ownership_epoch
+			FROM owned_threads t
+			WHERE t.fork_preparing = 0 AND ` + hiddenThreadModesSQL("t.mode") + ` AND ` + paused + `
+		)
+		SELECT thread_id, title, provider, ownership_epoch, src, src_rowid
+		FROM (
+			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
+				0 AS src, items.rowid AS src_rowid, items.created_at AS created_at
+			FROM eligible_threads t
+			CROSS JOIN items ON items.thread_id = t.id
+			WHERE LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
+			UNION ALL
+			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
+				1 AS src, items.rowid AS src_rowid, items.created_at AS created_at
+			FROM eligible_threads t
+			CROSS JOIN thread_import_chunks refs ON refs.thread_id = t.id
+			CROSS JOIN import_history_items items ON items.chunk_id = refs.chunk_id
+			WHERE LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
+				AND ` + importedNotOverridden + `
+			UNION ALL
+			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
+				0 AS src, items.rowid AS src_rowid, items.created_at AS created_at
+			FROM eligible_threads t
+			CROSS JOIN thread_fork_lineage l ON l.thread_id = t.id
+			CROSS JOIN items ON items.thread_id = l.ancestor_id
+			WHERE ` + inheritedItemVisibleSQL + `
+				AND LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
+			UNION ALL
+			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
+				1 AS src, items.rowid AS src_rowid, items.created_at AS created_at
+			FROM eligible_threads t
+			CROSS JOIN thread_fork_lineage l ON l.thread_id = t.id
+			CROSS JOIN thread_import_chunks refs ON refs.thread_id = l.ancestor_id
+			CROSS JOIN import_history_items items ON items.chunk_id = refs.chunk_id
+			WHERE ` + importedNotOverridden + `
+				AND ` + inheritedItemVisibleSQL + `
+				AND LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
+		)
+		ORDER BY created_at DESC
+		` + limitSuffix(limit)
+}
+
+type globalItemCandidate struct {
+	threadID       string
+	threadTitle    string
+	provider       string
+	ownershipEpoch int64
+	src            int
+	rowID          int64
+}
+
+type globalItemFields struct {
+	id        string
+	turnIndex int
+	itemIndex int
+	kind      string
+	role      string
+	summary   string
+}
+
 // searchGlobalItemHits returns one hit per item (any thread) whose summary
 // matches, newest-first. Item summaries only — title matches come from
 // searchTitleHits and are merged in by SearchThreadMessages. paused is as
 // searchTitleHits takes it.
+//
+// Two phases keep multi-100 KB summaries out of SQLite's ORDER BY sorter:
+// phase 1 ranks only tiny (thread, source, rowid) candidates up to limit, and
+// phase 2 fetches item columns + summary by INTEGER PRIMARY KEY rowid for the
+// winning rows only.
 func searchGlobalItemHits(q sqlQueryer, pattern, paused string, limit int) ([]ThreadMessageHit, error) {
-	rows, err := q.Query(`
-		SELECT t.id, t.title, t.provider, t.ownership_epoch,
-			i.id, i.turn_index, i.item_index, i.kind, i.role, i.summary
-		FROM timeline_items i
-		JOIN owned_threads t ON t.id = i.thread_id
-		WHERE t.fork_preparing = 0 AND LOWER(i.summary) LIKE `+boundText+` ESCAPE '\' AND `+hiddenThreadModesSQL("t.mode")+` AND `+paused+`
-		ORDER BY i.created_at DESC
-		`+limitSuffix(limit),
-		pattern,
-	)
+	rows, err := q.Query(globalItemCandidatesSQL(paused, limit), pattern)
 	if err != nil {
 		return nil, fmt.Errorf("store: search item summaries: %w", err)
 	}
-	defer rows.Close()
-	return scanItemHits(rows)
+	var (
+		candidates   []globalItemCandidate
+		localRowIDs  []int64
+		importRowIDs []int64
+		seenLocal    map[int64]struct{}
+		seenImport   map[int64]struct{}
+	)
+	for rows.Next() {
+		var c globalItemCandidate
+		if err := rows.Scan(&c.threadID, &c.threadTitle, &c.provider, &c.ownershipEpoch, &c.src, &c.rowID); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("store: scan item hit candidate: %w", err)
+		}
+		candidates = append(candidates, c)
+		if c.src == 0 {
+			if seenLocal == nil {
+				seenLocal = make(map[int64]struct{})
+			}
+			if _, ok := seenLocal[c.rowID]; !ok {
+				seenLocal[c.rowID] = struct{}{}
+				localRowIDs = append(localRowIDs, c.rowID)
+			}
+		} else {
+			if seenImport == nil {
+				seenImport = make(map[int64]struct{})
+			}
+			if _, ok := seenImport[c.rowID]; !ok {
+				seenImport[c.rowID] = struct{}{}
+				importRowIDs = append(importRowIDs, c.rowID)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("store: search item summaries: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("store: search item summaries: %w", err)
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	var localByRowID, importByRowID map[int64]globalItemFields
+	if len(localRowIDs) > 0 {
+		localByRowID, err = hydrateGlobalItemRows(q, hydrateLocalItemsByRowIDSQL, localRowIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(importRowIDs) > 0 {
+		importByRowID, err = hydrateGlobalItemRows(q, hydrateImportItemsByRowIDSQL, importRowIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	hits := make([]ThreadMessageHit, 0, len(candidates))
+	for _, c := range candidates {
+		var f globalItemFields
+		var ok bool
+		if c.src == 0 {
+			f, ok = localByRowID[c.rowID]
+		} else {
+			f, ok = importByRowID[c.rowID]
+		}
+		if !ok {
+			continue
+		}
+		hits = append(hits, ThreadMessageHit{
+			OwnershipEpoch: c.ownershipEpoch,
+			ThreadID:       c.threadID,
+			ThreadTitle:    c.threadTitle,
+			Provider:       c.provider,
+			ItemID:         f.id,
+			TurnIndex:      f.turnIndex,
+			ItemIndex:      f.itemIndex,
+			ItemKind:       f.kind,
+			ItemRole:       f.role,
+			Summary:        f.summary,
+			MatchType:      "item",
+		})
+	}
+	return hits, nil
 }
 
-// scanItemHits scans the shared item-hit column tuple (both the global and the
-// thread-scoped item queries project these ten columns in this order).
-func scanItemHits(rows *sql.Rows) ([]ThreadMessageHit, error) {
-	var hits []ThreadMessageHit
-	for rows.Next() {
-		var h ThreadMessageHit
-		if err := rows.Scan(
-			&h.ThreadID, &h.ThreadTitle, &h.Provider, &h.OwnershipEpoch,
-			&h.ItemID, &h.TurnIndex, &h.ItemIndex, &h.ItemKind, &h.ItemRole, &h.Summary,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan item hit: %w", err)
-		}
-		h.MatchType = "item"
-		hits = append(hits, h)
+const (
+	hydrateLocalItemsByRowIDSQL = `
+		SELECT i.rowid, i.id, i.turn_index, i.item_index, i.kind, i.role, i.summary
+		FROM json_each(?1) keys
+		CROSS JOIN items i ON i.rowid = CAST(keys.value AS INTEGER)`
+	hydrateImportItemsByRowIDSQL = `
+		SELECT i.rowid, i.id, i.turn_index, i.item_index, i.kind, i.role, i.summary
+		FROM json_each(?1) keys
+		CROSS JOIN import_history_items i ON i.rowid = CAST(keys.value AS INTEGER)`
+)
+
+func hydrateGlobalItemRows(q sqlQueryer, query string, rowIDs []int64) (map[int64]globalItemFields, error) {
+	rows, err := q.Query(query, jsonInt64List(rowIDs))
+	if err != nil {
+		return nil, fmt.Errorf("store: hydrate item hits: %w", err)
 	}
-	return hits, rows.Err()
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[int64]globalItemFields, len(rowIDs))
+	for rows.Next() {
+		var rid int64
+		var f globalItemFields
+		if err := rows.Scan(&rid, &f.id, &f.turnIndex, &f.itemIndex, &f.kind, &f.role, &f.summary); err != nil {
+			return nil, fmt.Errorf("store: scan hydrated item hit: %w", err)
+		}
+		out[rid] = f
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: hydrate item hits: %w", err)
+	}
+	return out, nil
+}
+
+func jsonInt64List(ids []int64) string {
+	var b []byte
+	b = append(b, '[')
+	for i, id := range ids {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = strconv.AppendInt(b, id, 10)
+	}
+	b = append(b, ']')
+	return string(b)
 }
 
 // likePattern folds the query as SQLite LOWER folds the text and wraps it

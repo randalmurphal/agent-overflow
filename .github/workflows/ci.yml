@@ -158,7 +158,7 @@ jobs:
       # store-level physical-footprint tests (the burst decommit and
       # ReleaseIdleMemory) only compile and run on macOS.
       - name: Run Darwin SQLite physical-footprint tests
-        run: make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS="-count=1 -run 'TestStoreSQLiteBurstReleasesDarwinPhysFootprint|TestReleaseIdleMemoryReturnsDarwinPhysFootprint'"
+        run: make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS="-count=1 -run 'TestStoreSQLiteBurstReleasesDarwinPhysFootprint|TestReleaseIdleMemoryReturnsDarwinPhysFootprint|TestReleaseIdleMemoryTrimsSQLiteAllocatorPoolOnDarwin'"
       # procrss reads phys_footprint through libproc, and the perf sampler
       # carries it, only on macOS. -v shows whether the reusable-memory test
       # ran or skipped because the runner reclaimed its pages.
@@ -172,7 +172,7 @@ jobs:
           cd third_party/modernc-memory
           go list -deps -test ./... > /dev/null
           ../../bin/ao-netns go test -count=1 ./...
-          ../../bin/ao-netns go test -count=1 -tags=memory.counters -run 'TestDarwin|TestTrim|TestFreedPool|TestSlabBatch' ./...
+          ../../bin/ao-netns go test -count=1 -tags=memory.counters -run 'TestDarwin|TestTrim|TestFreedPool|TestSlabBatch|TestGlobalHotBudget|TestRequestIdleTrim' ./...
       - uses: ./.github/actions/cache-save
 
   go-lint:
@@ -305,6 +305,13 @@ jobs:
       - name: Go tests
         if: matrix.shard != 'noremote'
         run: make go-test GO_TEST_PKGS="${{ matrix.packages }}" GO_TEST_EXCLUDE="${{ matrix.exclude }}"
+      - name: Run vendored modernc.org/memory tests on Linux
+        if: matrix.shard == 'store'
+        run: |
+          cd third_party/modernc-memory
+          go list -deps -test ./... > /dev/null
+          ../../bin/ao-netns go test -count=1 -run 'TestTrim|TestFreedPool|TestSlabBatch|TestGlobalHotBudget|TestRequestIdleTrim' ./...
+          ../../bin/ao-netns go test -count=1 -tags=memory.counters -run 'TestTrim|TestFreedPool|TestSlabBatch|TestGlobalHotBudget|TestRequestIdleTrim' ./...
       - name: Go tests without remote access
         if: matrix.shard == 'noremote'
         run: make go-test-noremote

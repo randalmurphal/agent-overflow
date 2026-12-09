@@ -2,6 +2,7 @@ package highlight
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -105,6 +106,39 @@ func TestOversizedParsesAreNotPooled(t *testing.T) {
 	}
 	if parserPool.len() == 0 || queryCursorPool.len() == 0 {
 		t.Fatalf("a small injection in a large document pooled %d parsers and %d query cursors, want both pooled", parserPool.len(), queryCursorPool.len())
+	}
+
+	// Same for paintTargetRanges (whole-doc diff highlighting): a small
+	// injected fence inside an oversized hunk clamps its queried bytes to the
+	// injected tree's root span and pools its query cursor.
+	drainPools()
+	var patchBody strings.Builder
+	lines := maxPooledSourceBytes/64 + 8
+	for range lines {
+		patchBody.WriteString("+" + strings.Repeat("x", 63) + "\n")
+	}
+	patchBody.WriteString("+```python\n+def f():\n+    return 1\n+```\n")
+	totalLines := lines + 4
+	patch := "diff --git a/doc.md b/doc.md\n--- a/doc.md\n+++ b/doc.md\n@@ -0,0 +1," + strconv.Itoa(totalLines) + " @@\n" + patchBody.String()
+	newFile := strings.ReplaceAll(strings.TrimPrefix(patchBody.String(), "+"), "\n+", "\n")
+	if res := HighlightPatchTextPrimed(LangMarkdown, patch, newFile); res.Incomplete {
+		t.Fatal("the markdown patch parse did not complete")
+	}
+	if parserPool.len() == 0 || queryCursorPool.len() == 0 {
+		t.Fatalf("a small injection in an oversized patch hunk pooled %d parsers and %d query cursors, want both pooled", parserPool.len(), queryCursorPool.len())
+	}
+
+	// Same for collectInjectionsBounded on a small injected tree that itself
+	// has an injection query (HTML inside an oversized Markdown document):
+	// querying injections on the small HTML tree must clamp to root's span
+	// instead of retiring its cursor on len(src).
+	drainPools()
+	htmlDoc := strings.Repeat("\n", maxPooledSourceBytes+1) + "```html\n<p>hi</p>\n```\n"
+	if res := Highlight(LangMarkdown, []byte(htmlDoc)); res.Incomplete {
+		t.Fatal("the nested markdown/html parse did not complete")
+	}
+	if parserPool.len() == 0 || queryCursorPool.len() == 0 {
+		t.Fatalf("a small nested injection in a large document pooled %d parsers and %d query cursors, want both pooled", parserPool.len(), queryCursorPool.len())
 	}
 }
 

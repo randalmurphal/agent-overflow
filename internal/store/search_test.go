@@ -1,11 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -708,5 +710,241 @@ func TestSearchThreadMessagesMatchesTheSharedSearchVectors(t *testing.T) {
 				t.Errorf("search of %q in %q matches outside ranges %v (%q)", v.Query, v.Text, v.Ranges, rest)
 			}
 		}
+	}
+}
+
+func TestSearchGlobalItemHitsQueryPlan(t *testing.T) {
+	s := newTestStore(t)
+	pattern := likePattern("needle")
+	paused := s.assistantHiddenSQL("t.id")
+
+	// Phase 1 must probe the physical arms by thread_id/chunk_id without
+	// building an automatic covering index over timeline_items or carrying
+	// summary into any temp B-tree.
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+globalItemCandidatesSQL(paused, 50), pattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phase1Plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			_ = rows.Close()
+			t.Fatal(err)
+		}
+		phase1Plan = append(phase1Plan, detail)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	joined1 := strings.Join(phase1Plan, "\n")
+	if strings.Contains(joined1, "AUTOMATIC") {
+		t.Fatalf("phase 1 built an automatic index:\n%s", joined1)
+	}
+	// Only the outer thread driver (threads, materialized CTE t) and the
+	// compound subquery wrapper may use SCAN; every item, chunk-ref, and
+	// lineage access must be an indexed SEARCH regardless of table alias.
+	var threadItemSearches, chunkItemSearches int
+	for _, detail := range phase1Plan {
+		if strings.HasPrefix(detail, "SCAN ") {
+			allowed := detail == "SCAN threads" || detail == "SCAN t" || strings.HasPrefix(detail, "SCAN (subquery-")
+			if !allowed {
+				t.Fatalf("phase 1 performed an unexpected table scan %q:\n%s", detail, joined1)
+			}
+		}
+		if strings.HasPrefix(detail, "SEARCH items USING INDEX ") {
+			switch {
+			case strings.Contains(detail, "(thread_id=?"):
+				threadItemSearches++
+			case strings.Contains(detail, "(chunk_id=?"):
+				chunkItemSearches++
+			}
+		}
+	}
+	if threadItemSearches != 2 || chunkItemSearches != 2 {
+		t.Fatalf("phase 1 indexed item searches = (%d thread_id, %d chunk_id), want (2, 2):\n%s",
+			threadItemSearches, chunkItemSearches, joined1)
+	}
+
+	// Phase 2 must fetch winning rows directly by INTEGER PRIMARY KEY rowid.
+	for name, q := range map[string]string{
+		"local":  hydrateLocalItemsByRowIDSQL,
+		"import": hydrateImportItemsByRowIDSQL,
+	} {
+		hRows, err := s.db.Query("EXPLAIN QUERY PLAN "+q, "[1,2]")
+		if err != nil {
+			t.Fatalf("%s EQP: %v", name, err)
+		}
+		var details []string
+		for hRows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := hRows.Scan(&id, &parent, &notused, &detail); err != nil {
+				_ = hRows.Close()
+				t.Fatal(err)
+			}
+			details = append(details, detail)
+		}
+		if err := hRows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		joined2 := strings.Join(details, "\n")
+		if !strings.Contains(joined2, "INTEGER PRIMARY KEY (rowid=?)") {
+			t.Fatalf("phase 2 (%s) did not seek by INTEGER PRIMARY KEY rowid:\n%s", name, joined2)
+		}
+	}
+}
+
+// TestSearchGlobalItemHitsParityAcrossAllArms verifies that the two-phase
+// searchGlobalItemHits produces the exact same rows, ordering, and summaries
+// as querying timeline_items JOIN owned_threads directly across all four arms:
+// local items, imported history (with an overridden item), pointer forks of
+// local history (including nested forks and cuts), and pointer forks of
+// imported history.
+func TestSearchGlobalItemHitsParityAcrossAllArms(t *testing.T) {
+	src := newTestStore(t)
+	mustCreateThreadForSearch(t, src, "imp-origin", "origin thread")
+	mustInsertItemForSearch(t, src, "imp-origin", "imp-1", 0, "needle imported one", 100)
+	mustInsertItemForSearch(t, src, "imp-origin", "imp-2", 1, "needle imported two", 200)
+	mustInsertItemForSearch(t, src, "imp-origin", "imp-3", 2, "needle imported past cut", 300)
+
+	var exported bytes.Buffer
+	if err := src.ExportThreadHistory(t.Context(), "imp-origin", &exported); err != nil {
+		t.Fatalf("export history: %v", err)
+	}
+
+	s := newTestStore(t)
+	// Arm 1: local thread with items across turns.
+	mustCreateThreadForSearch(t, s, "local", "local thread")
+	mustInsertItemForSearch(t, s, "local", "loc-1", 0, "needle local one", 150)
+	mustInsertItemForSearch(t, s, "local", "loc-2", 1, "needle local two", 250)
+	mustInsertItemForSearch(t, s, "local", "loc-3", 2, "needle local past cut", 350)
+
+	// Arm 3: pointer fork of local thread cut before turn 2, plus a nested fork
+	// that deletes loc-1 so nearer-ancestor hiding is exercised too.
+	if err := s.CreatePointerFork(makeThread("local-fork-1", "claude"), "local", ForkCut{ThroughTurn: new(1)}, testInterruptedSummary, 400); err != nil {
+		t.Fatalf("create local-fork-1: %v", err)
+	}
+	if err := s.DeleteThreadItem("local-fork-1", "loc-1"); err != nil {
+		t.Fatalf("delete loc-1 in local-fork-1: %v", err)
+	}
+	if err := s.CreatePointerFork(makeThread("local-fork-2", "claude"), "local-fork-1", ForkCut{}, testInterruptedSummary, 450); err != nil {
+		t.Fatalf("create local-fork-2: %v", err)
+	}
+
+	// Arm 2: imported thread, plus localizing/overriding imp-1 so it moves out
+	// of the imported arm into local items via thread_import_item_overrides.
+	impThread := makeThread("imported", "codex")
+	impThread.Title = "imported thread"
+	if err := s.ImportThreadHistory(t.Context(), impThread, bytes.NewReader(exported.Bytes())); err != nil {
+		t.Fatalf("import history: %v", err)
+	}
+	updatedSummary := "needle imported one edited locally"
+	if _, err := s.UpdateItemFields("imported", "imp-1", ItemPartialUpdate{Summary: &updatedSummary}); err != nil {
+		t.Fatalf("override imp-1: %v", err)
+	}
+
+	// Arm 4: pointer fork of the imported thread cut before turn 2.
+	if err := s.CreatePointerFork(makeThread("imported-fork", "claude"), "imported", ForkCut{ThroughTurn: new(1)}, testInterruptedSummary, 500); err != nil {
+		t.Fatalf("create imported-fork: %v", err)
+	}
+
+	// Reference query directly over timeline_items JOIN owned_threads.
+	refQuery := func(limit int) []ThreadMessageHit {
+		t.Helper()
+		pattern := likePattern("needle")
+		paused := s.assistantHiddenSQL("t.id")
+		rows, err := s.db.Query(`
+			SELECT t.id, t.title, t.provider, t.ownership_epoch,
+				i.id, i.turn_index, i.item_index, i.kind, i.role, i.summary
+			FROM timeline_items i
+			JOIN owned_threads t ON t.id = i.thread_id
+			WHERE t.fork_preparing = 0 AND LOWER(i.summary) LIKE `+boundText+` ESCAPE '\' AND `+hiddenThreadModesSQL("t.mode")+` AND `+paused+`
+			ORDER BY i.created_at DESC, t.id ASC, i.id ASC
+			`+limitSuffix(limit),
+			pattern,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []ThreadMessageHit
+		for rows.Next() {
+			var h ThreadMessageHit
+			if err := rows.Scan(
+				&h.ThreadID, &h.ThreadTitle, &h.Provider, &h.OwnershipEpoch,
+				&h.ItemID, &h.TurnIndex, &h.ItemIndex, &h.ItemKind, &h.ItemRole, &h.Summary,
+			); err != nil {
+				t.Fatal(err)
+			}
+			h.MatchType = "item"
+			out = append(out, h)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Compare unbounded (limit=0) exact set + every created_at DESC bucket.
+	gotAll, err := s.SearchThreadMessages("needle", 0)
+	if err != nil {
+		t.Fatalf("SearchThreadMessages(0): %v", err)
+	}
+	wantAll := refQuery(0)
+	if len(gotAll) != len(wantAll) {
+		t.Fatalf("unbounded count = %d, want %d\ngot:  %+v\nwant: %+v", len(gotAll), len(wantAll), gotAll, wantAll)
+	}
+	// Group by key (threadID, itemID) to verify exact content equality without
+	// depending on arbitrary tie-breaking among identical created_at rows
+	// (inherited fork rows share their ancestor's created_at).
+	toMap := func(hits []ThreadMessageHit) map[string]ThreadMessageHit {
+		m := make(map[string]ThreadMessageHit, len(hits))
+		for _, h := range hits {
+			key := h.ThreadID + ":" + h.ItemID
+			if _, dup := m[key]; dup {
+				t.Fatalf("duplicate hit %s in %+v", key, hits)
+			}
+			m[key] = h
+		}
+		return m
+	}
+	if !reflect.DeepEqual(toMap(gotAll), toMap(wantAll)) {
+		t.Fatalf("unbounded hits mismatch:\ngot:  %+v\nwant: %+v", gotAll, wantAll)
+	}
+	// Verify all four arms actually contributed hits.
+	wantPresent := []string{
+		"local:loc-1",
+		"imported:imp-1",
+		"imported:imp-2",
+		"local-fork-1:loc-2",
+		"local-fork-2:loc-2",
+		"imported-fork:imp-2",
+	}
+	gotMap := toMap(gotAll)
+	for _, key := range wantPresent {
+		if _, ok := gotMap[key]; !ok {
+			t.Errorf("expected hit %s missing from results", key)
+		}
+	}
+	// Verify hidden/cut rows did NOT leak into forks.
+	for _, absent := range []string{"local-fork-1:loc-1", "local-fork-2:loc-1", "local-fork-1:loc-3", "imported-fork:imp-3"} {
+		if _, ok := gotMap[absent]; ok {
+			t.Errorf("unexpected hidden/cut hit %s leaked into results", absent)
+		}
+	}
+
+	// Verify bounded limit returns exact count and top created_at rows.
+	gotLim, err := s.SearchThreadMessages("needle", 4)
+	if err != nil {
+		t.Fatalf("SearchThreadMessages(4): %v", err)
+	}
+	if len(gotLim) != 4 {
+		t.Fatalf("limited count = %d, want 4", len(gotLim))
+	}
+	// First two must be loc-3 (created_at=350) and imp-3 (created_at=300).
+	if gotLim[0].ItemID != "loc-3" || gotLim[1].ItemID != "imp-3" {
+		t.Fatalf("top 2 limited hits = [%s, %s], want [loc-3, imp-3]", gotLim[0].ItemID, gotLim[1].ItemID)
 	}
 }
