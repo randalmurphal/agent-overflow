@@ -12,7 +12,7 @@ it.each([360, 1280])('keeps computer verification readable and approval reachabl
   await page.viewport(width, 800);
   __setTransportHelloForTest({
     backendId: 'mac', backendName: 'Development workstation', capabilities: ['pairing.networks.v1', 'pairing.nearby.v1'], protocolVersion: 1,
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: false, tailnet: { running: true, dnsName: 'workstation.ts.net' } }));
   setBindingMock('OpenComputerPairing', async () => ({ id: 'window', address: 'https://workstation.ts.net', expiresAtMs: Date.now() + 300_000 }));

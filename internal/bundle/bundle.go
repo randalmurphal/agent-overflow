@@ -46,6 +46,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -66,6 +67,19 @@ import (
 // every phone below it its updates until the person installs a new APK.
 // Build 10 makes the system camera visible to WebView image capture.
 const MinShellBuild = 10
+
+// ParseShellBuild reads `mobile/shell-build.txt`: the Android `versionCode`
+// of the APK released alongside this backend's release. The root package
+// embeds that file, and the hello frame advertises the parsed value so a
+// phone can offer the matching published APK (frontend/src/lib/native/apkUpdate.ts).
+// A build below MinShellBuild could not run the bundle released with it.
+func ParseShellBuild(text string) (int, error) {
+	build, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil || build < MinShellBuild {
+		return 0, fmt.Errorf("bundle: Android shell build %q must be a whole number >= the bundle floor %d", strings.TrimSpace(text), MinShellBuild)
+	}
+	return build, nil
+}
 
 // ReleaseFileName binds release ordering to the exact files being installed.
 // Unlike IDFileName it is included in the manifest, content hash and archive.

@@ -1022,6 +1022,9 @@ export interface TransportHello {
   /** The lowest Android `versionCode` the bundle's native seams can run
    *  on, or 0 for "no floor stated". */
   minShellBuild: number;
+  /** The Android `versionCode` published with this backend's release, or 0
+   *  when it names none (lib/native/apkUpdate.ts). */
+  shellBuild: number;
   /** Each boot phase of this backend process that failed without
    *  stopping the boot, in order. Absent or empty when none did. */
   bootFailures?: readonly BootFailure[];
@@ -3589,6 +3592,7 @@ export class WSClient {
       // this build cannot read, and 0 — "no floor" — is the neutral
       // value that lets the shell decide on the id alone.
       minShellBuild: Number.isSafeInteger(frame.minShellBuild) ? Number(frame.minShellBuild) : 0,
+      shellBuild: Number.isSafeInteger(frame.shellBuild) ? Number(frame.shellBuild) : 0,
       bootFailures: parseBootFailures(frame.bootFailures),
     };
     const previous = this.helloSnapshot;
@@ -3917,6 +3921,7 @@ function sameHello(a: TransportHello, b: TransportHello): boolean {
     && a.bundleId === b.bundleId
     && a.bundleVersion === b.bundleVersion
     && a.minShellBuild === b.minShellBuild
+    && a.shellBuild === b.shellBuild
     // A restart whose sweeps fail differently, or no longer fail, is news
     // the transport strip shows.
     && sameBootFailures(a.bootFailures ?? [], b.bootFailures ?? [])

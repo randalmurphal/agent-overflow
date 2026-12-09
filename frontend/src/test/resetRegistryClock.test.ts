@@ -9,7 +9,7 @@ import type { TransportHello } from '../lib/transport/wsClient';
 // clock once, when its entry is made, and that entry outlives the steps.
 const hello: TransportHello = {
   protocolVersion: 1, capabilities: [], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 4321,
-  bundleId: '', bundleVersion: '', minShellBuild: 0,
+  bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 
 describe('the home clock across tests', () => {

@@ -362,11 +362,12 @@ var newDownloadContext = func(parent context.Context) (context.Context, context.
 	return context.WithTimeout(parent, updaterDownloadTimeout)
 }
 
-// updaterRepository is the GitHub "owner/repo" the updater polls for releases.
+// ReleaseRepository is the GitHub "owner/repo" the updater polls for releases.
 // Releases are matched by asset filename (agent-overflow-<platform>-<arch>[.ext],
 // where platform is the running GOOS on desktop and "wsl" on the WSL backend)
-// and verified against the SHASUMS256 sidecar.
-const updaterRepository = "randalmurphal/agent-overflow"
+// and verified against the SHASUMS256 sidecar. The Android shell downloads
+// its APK from the same repository (ApkRelease.java; a root test pins the two).
+const ReleaseRepository = "randalmurphal/agent-overflow"
 
 // updaterChecksumAsset is the exact release-asset name the GitHub provider
 // fetches and parses for SHA-256 digests. Must match the file written by

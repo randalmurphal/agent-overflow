@@ -413,3 +413,79 @@ export async function biometricKeyPlugin(): Promise<BiometricKeyPlugin | null> {
     return null;
   }
 }
+
+/**
+ * One reading of the plugin's process-scoped update flow (`ApkUpdateFlow`),
+ * as `state()` answers it and as every `state` event carries it.
+ */
+export interface ApkFlowState {
+  /** `confirm`: Android waits on the person (`confirmInstall`, `cancel`). */
+  phase: 'idle' | 'downloading' | 'installing' | 'confirm';
+  /** The release in flight; on an `idle` event, the one that just ended. */
+  version: string;
+  written: number;
+  /** -1 or 0 when the server named no size. */
+  total: number;
+  /** How a flow just ended, on its terminal `idle` event; '' otherwise. */
+  outcome: '' | 'failed' | 'canceled';
+  /** For `failed`: the download's sentence or Android's own, verbatim. */
+  message: string;
+}
+
+/** What `ApkUpdatePlugin.state()` answers. */
+export interface ApkUpdateState extends ApkFlowState {
+  /** The installed APK's `versionCode`; 0 when Android could not say. */
+  versionCode: number;
+  versionName: string;
+  /** Whether "Install unknown apps" is allowed for this app. */
+  canRequestInstalls: boolean;
+}
+
+/**
+ * In-app APK updates (`ApkUpdatePlugin.java`). The page names a release
+ * version only; the plugin builds the GitHub URL, streams the APK into a
+ * `PackageInstaller` session and commits it, and publishes every change as
+ * a `state` event. `install` and `confirmInstall` run only while the app is
+ * in the foreground. `install` rejects with code `permission-needed`,
+ * `busy`, `cancelled`, `not-foreground` or `invalid-version`, else with the
+ * download's own sentence (also sent as the terminal `state` event).
+ */
+export interface ApkUpdatePlugin {
+  state(): Promise<ApkUpdateState>;
+  openInstallSettings(): Promise<{ canRequestInstalls: boolean }>;
+  install(options: { version: string }): Promise<void>;
+  /** Show Android's confirmation again while the phase is `confirm`. */
+  confirmInstall(): Promise<void>;
+  /** Cancel a download, or abandon a session waiting on confirmation. */
+  cancel(): Promise<{ cancelled: boolean }>;
+  addListener(
+    event: 'state',
+    handler: (event: ApkFlowState) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+}
+
+/**
+ * The APK update plugin, or null off the shell or on an APK built before
+ * `ApkUpdate` existed, which therefore cannot update itself.
+ */
+export async function apkUpdatePlugin(): Promise<ApkUpdatePlugin | null> {
+  const mod = await loadModule(() => import('@capacitor/core'));
+  const cap = mod?.Capacitor as
+    | { isPluginAvailable?: (name: string) => boolean }
+    | null
+    | undefined;
+  if (typeof cap?.isPluginAvailable === 'function' && !cap.isPluginAvailable('ApkUpdate')) {
+    return null;
+  }
+  const register = mod?.registerPlugin as
+    | ((name: string) => ApkUpdatePlugin)
+    | null
+    | undefined;
+  if (typeof register !== 'function') return null;
+  try {
+    return registerCachedPlugin('ApkUpdate', register);
+  } catch (err) {
+    console.warn('native: the APK update plugin did not register', err);
+    return null;
+  }
+}

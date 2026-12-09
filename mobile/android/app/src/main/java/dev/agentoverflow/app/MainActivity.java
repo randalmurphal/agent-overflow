@@ -58,6 +58,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(dev.agentoverflow.app.push.PushPlugin.class);
         registerPlugin(dev.agentoverflow.app.speech.SpeechPlugin.class);
         registerPlugin(dev.agentoverflow.app.biometric.BiometricKeyPlugin.class);
+        registerPlugin(dev.agentoverflow.app.update.ApkUpdatePlugin.class);
 
         bundles = new BundleStore(BundlePlugin.rootFor(getFilesDir()), BundlePlugin.packagedVersion(this));
         File serving = bundles.onBoot(BundlePlugin.versionCode(this));

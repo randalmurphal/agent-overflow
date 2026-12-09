@@ -232,7 +232,7 @@ describe('cold-open window sync', () => {
 
     __setTransportHelloForTest({ protocolVersion: 1, capabilities: [RUN_MEMBERS_ON_SIGHT_CAPABILITY],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-      bundleId: '', bundleVersion: '', minShellBuild: 0 });
+      bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     try {
       const staged: string[][] = [];
       const requests = installSync(() => {

@@ -226,7 +226,8 @@ never commit signing keys or passwords. Back up the keystore and its passwords
 securely: losing them prevents updates to existing installations. The build
 refuses missing signing configuration and verifies the resulting signature.
 `mobile/shell-build.txt` is the APK version code: increase it for each APK
-release, including native compatibility changes. The displayed version comes
+release, including native compatibility changes. Backends advertise it, and a
+paired phone whose build is lower offers to install that release's APK. The displayed version comes
 from `frontend/package.json`; web-bundle-only updates do not require a new APK.
 
 The manual GitHub workflow builds Android alongside the desktop artifacts,

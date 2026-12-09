@@ -115,6 +115,7 @@ export async function installNativeShell(
     push,
     presenter,
     biometricStepUp,
+    apkUpdate,
   ] = await Promise.all([
     import('./lifecycle'),
     import('./lock'),
@@ -122,6 +123,7 @@ export async function installNativeShell(
     import('./push'),
     import('../stores/pushPresenter.svelte'),
     import('./biometricStepUp'),
+    import('./apkUpdate'),
   ]);
   await installNativeLifecycle();
   // None of these is awaited, and none may be. The update channel is
@@ -134,6 +136,9 @@ export async function installNativeShell(
   // (./bundleSync.ts, `reportBundleHealthy`).
   void bundles.startBundleSync();
   void bundles.confirmLaunchHealthy();
+  // The APK update offer: read from hellos the transport already has, and
+  // acted on only from a tap (./apkUpdate.ts).
+  void apkUpdate.startApkUpdate();
   // Push, in three pieces that are deliberately independent: telling the
   // backends where to reach this phone, presenting what arrives over the
   // socket while the app is in the background, and following a tap. Each

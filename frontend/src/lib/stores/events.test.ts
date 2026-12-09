@@ -1200,7 +1200,7 @@ describe('setupEventListeners', () => {
   it('projects provider:sends_pending onto a thread this client has no pane for', () => {
     __setTransportHelloForTest({
       protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     try {
       emitWailsEvent('provider:sends_pending', { threadId: 'thread-unmounted', pending: true }, undefined, { sequence: 1 });
@@ -1215,7 +1215,7 @@ describe('setupEventListeners', () => {
   it("keeps this client's queued message running across the frames batched before its reply", async () => {
     __setTransportHelloForTest({
       protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const frame = (pending: boolean, sequence: number) => emitWailsEvent(
       'provider:sends_pending', { threadId: 'thread-queued', pending }, undefined, { sequence });

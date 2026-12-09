@@ -68,7 +68,12 @@
   // has a newer app than your phone" is one of those
   // (stores/bundleNotice.svelte.ts). Empty on every other client, which
   // is every client that cannot install a bundle.
-  import { dismissBundleNotice, getBundleNotice } from '../../stores/bundleNotice.svelte';
+  import { dismissBundleNotice, getBundleNotice, isBundleNoticeTooOld } from '../../stores/bundleNotice.svelte';
+  // Beside "this app is too old", the APK a paired computer's release
+  // published, when there is one: the remedy the sentence names, one tap
+  // away (stores/apkUpdate.svelte.ts). The tap starts it and opens the
+  // Updates page, where its progress and any confirmation show.
+  import { apkOffer, apkUpdatePhase, installApkUpdate } from '../../stores/apkUpdate.svelte';
   // A backend whose boot went on past a failed phase, such as a sweep of
   // the previous instance's residue, says so in every hello. It outranks
   // the bundle notice: it is about the data this backend serves now.
@@ -152,6 +157,18 @@
   let checking = $derived(reason === 'checking');
   let syncing = $derived(reason === 'syncing');
   let showingBootFailure = $derived(reason === 'notice' && bootFailure !== '');
+  // Every action button on the strip, spelled once.
+  const STRIP_BUTTON =
+    'text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50';
+  let apkUpdateOffered = $derived(
+    reason === 'notice' && !showingBootFailure && isBundleNoticeTooOld() && apkOffer() !== null
+      && (apkUpdatePhase() === 'idle' || apkUpdatePhase() === 'error'),
+  );
+
+  function handleUpdateApp(): void {
+    installApkUpdate();
+    openSettingsOverlay('updates');
+  }
 
   // A page that mounted while the transport was TERMINAL loaded nothing.
   // Every store's first fetch was refused by the latched client, and only
@@ -411,7 +428,7 @@
         onclick={() => void handleSignIn()}
         disabled={signingIn}
         data-testid="transport-status-passkey"
-        class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default disabled:opacity-60"
+        class="{STRIP_BUTTON} disabled:cursor-default disabled:opacity-60"
       >
         Sign in with a passkey
       </button>
@@ -421,7 +438,7 @@
         type="button"
         onclick={() => openComputerConnectionDetails(backend)}
         data-testid="transport-status-connection-details"
-        class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+        class={STRIP_BUTTON}
       >
         Connection details
       </button>
@@ -431,7 +448,7 @@
         type="button"
         onclick={handlePairAgain}
         data-testid="transport-status-pair-again"
-        class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+        class={STRIP_BUTTON}
       >
         Pair again
       </button>
@@ -442,9 +459,19 @@
         type="button"
         onclick={handleRetry}
         data-testid="transport-status-retry"
-        class="text-xs px-2 py-0.5 compact:px-3 compact:py-2 rounded border border-current/30 hover:bg-fg/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+        class={STRIP_BUTTON}
       >
         Retry
+      </button>
+    {/if}
+    {#if apkUpdateOffered}
+      <button
+        type="button"
+        onclick={handleUpdateApp}
+        data-testid="transport-status-update-app"
+        class={STRIP_BUTTON}
+      >
+        Update app
       </button>
     {/if}
     {#if dismissable}

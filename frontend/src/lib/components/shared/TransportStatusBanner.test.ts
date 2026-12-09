@@ -37,6 +37,7 @@ vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => ({
 }));
 
 import TransportStatusBanner from './TransportStatusBanner.svelte';
+import { setApkOffer, setApkUpdateDriver, setApkUpdatePhase } from '../../stores/apkUpdate.svelte';
 import ComputerTransportStatus from './ComputerTransportStatus.svelte';
 import { __setBackendStatusForTest, UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
@@ -606,6 +607,36 @@ describe('<TransportStatusBanner> and the bundle notice', () => {
     expect(getByTestId('transport-status-banner').textContent).toContain(
       'This app is too old for desk. Install a newer Agent Overflow on this phone.',
     );
+  });
+
+  it('offers the advertised APK beside the too-old sentence, and opens Updates on the tap', async () => {
+    const install = vi.fn(async () => {});
+    setApkUpdateDriver({ install, cancel: async () => {}, allowInstalls: async () => {}, confirm: async () => {} }, { versionCode: 18, versionName: '1.4.0' });
+    noteBundleTooOld('desk');
+    const { getByTestId, queryByTestId } = render(TransportStatusBanner);
+    await tick();
+    // No APK advertised: the sentence alone.
+    expect(queryByTestId('transport-status-update-app')).toBeNull();
+    setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'desk' }, true);
+    await tick();
+    await fireEvent.click(getByTestId('transport-status-update-app'));
+    expect(install).toHaveBeenCalledExactlyOnceWith('1.5.0');
+    expect(isSettingsOpen()).toBe(true);
+    expect(getSettingsSection()).toBe('updates');
+    // While it downloads the strip offers nothing more to press.
+    setApkUpdatePhase('downloading');
+    await tick();
+    expect(queryByTestId('transport-status-update-app')).toBeNull();
+    closeSettingsOverlay();
+  });
+
+  it('offers no APK beside a staged-bundle notice', async () => {
+    setApkUpdateDriver({ install: async () => {}, cancel: async () => {}, allowInstalls: async () => {}, confirm: async () => {} }, { versionCode: 18, versionName: '1.4.0' });
+    setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'desk' }, true);
+    noteBundleReady('0.0.21');
+    const { queryByTestId } = render(TransportStatusBanner);
+    await tick();
+    expect(queryByTestId('transport-status-update-app')).toBeNull();
   });
 
   it('lets a staged bundle outrank a floor this phone is under', async () => {

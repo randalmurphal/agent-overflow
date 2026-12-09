@@ -288,6 +288,11 @@ export function formatGiB(bytes: number): string {
   return (bytes / 1024 ** 3).toFixed(1);
 }
 
+/** A byte count in MiB with one decimal, the unit download progress reads in. */
+export function formatMB(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
 /**
  * `3 threads` / `1 thread` — a count with its noun, pluralized by adding an
  * `s`. Only for nouns whose plural is regular; anything else (`entry`,

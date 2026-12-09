@@ -20,12 +20,12 @@ import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { __resetPageHostForTest, setHostWindowFromBootstrap } from '../transport/pageHost';
 import { installVersionMismatchWording, versionMismatchSentence, type VersionMismatchFacts } from './versionMismatch';
 import {
-  __resetBundleNoticeForTest,
   clearBundleNotice,
   noteBundleDownloading,
   noteBundleDownloadStopped,
   noteBundleReady,
 } from './bundleNotice.svelte';
+import { setApkOffer } from './apkUpdate.svelte';
 import { stageBackend, resetStagedBackends } from '../../test/helpers/backends';
 import { errorReport, errorReportText } from '../utils/errorReport';
 import { userFacingError } from '../utils/userFacingError';
@@ -54,7 +54,7 @@ function served(version: string): Pick<VersionMismatchFacts, 'server'> {
 function hello(bundleVersion: string, backendName = ''): TransportHello {
   return {
     protocolVersion: 1, capabilities: [], backendId: '', backendName, serverTimeMs: 0, clockSkewMs: 0,
-    bundleId: bundleVersion === '' ? '' : 'id', bundleVersion, minShellBuild: 0,
+    bundleId: bundleVersion === '' ? '' : 'id', bundleVersion, minShellBuild: 0, shellBuild: 0,
   };
 }
 
@@ -123,7 +123,6 @@ describe('a refused call as every surface reads it', () => {
     __setTransportHelloForTest(null);
     __resetHomeEndpointForTest();
     __resetRunModeForTest();
-    __resetBundleNoticeForTest();
     window.history.replaceState(null, '', '/');
     __resetPageHostForTest();
     setHostWindowFromBootstrap(true);
@@ -276,6 +275,12 @@ describe('a refused call as every surface reads it', () => {
     expect(read()).toBe(`${what} Close and reopen the app to load 999.0.0.`);
     clearBundleNotice();
     expect(read()).toBe(`${what} Install a newer version of the Agent Overflow app on this device.`);
+    // An APK a paired computer's release published is the remedy to name,
+    // unless the bundle updater already has one in hand.
+    setApkOffer({ version: '999.0.0', shellBuild: 99, backendName: 'Desk' }, true);
+    expect(read()).toBe(`${what} Update the app to 999.0.0 in Settings → Updates.`);
+    noteBundleReady('999.0.0');
+    expect(read()).toBe(`${what} Close and reopen the app to load 999.0.0.`);
   });
 
   it('keeps the code and the wire text for Details and a copied report', () => {

@@ -19,7 +19,7 @@ import type { TransportHello } from '../transport/wsClient';
 
 const hello = (capabilities: string[], launchId = 'launch-1', backendId = 'gpu'): TransportHello => ({
   protocolVersion: 1, capabilities, backendId, backendName: backendId, serverTimeMs: 0,
-  clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId,
+  clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
 });
 
 // A provider:sends_pending frame for 'remote' from gpu at `sequence`.

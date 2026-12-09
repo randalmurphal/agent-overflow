@@ -10,7 +10,7 @@ import type { TransportHello } from '../../transport/wsClient';
 import { refreshComputerTransfers, type ConversationTransfer } from '../../stores/conversationTransfers.svelte';
 
 const SOURCE = '11111111-2222-4333-8444-555555555555';
-const hello = (id: string) => ({ protocolVersion: 1, backendId: id, capabilities: ['conversation.transfer.v1'], backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0 }) as TransportHello;
+const hello = (id: string) => ({ protocolVersion: 1, backendId: id, capabilities: ['conversation.transfer.v1'], backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }) as TransportHello;
 const row = (patch: Partial<ConversationTransfer> = {}): ConversationTransfer => ({ id: 'op-1', threadId: 'conversation', targetThreadId: 'copy-id', peerBackendId: REMOTE_BACKEND_UUID, kind: 'move', direction: 'outgoing', phase: 'preparing', needsDestination: false, ownershipEpoch: 0, createdAt: 1, updatedAt: 1, ...patch });
 
 beforeEach(async () => {

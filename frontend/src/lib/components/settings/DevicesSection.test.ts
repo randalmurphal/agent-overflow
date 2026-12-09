@@ -93,7 +93,7 @@ describe('<DevicesSection>', () => {
     // rather than a "My device" that swaps out a round trip later.
     __setTransportHelloForTest({
       backendId: 'mac', backendName: 'Mac', capabilities: ['own-devices.v1', 'pairing.networks.v1'], protocolVersion: 1,
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     setBindingMock('GetAccessOverview', async () => overview({ devices: [LOCAL_DEVICE] }));
     const verdict = setBindingMock('ListOwnDevices', async () => ({

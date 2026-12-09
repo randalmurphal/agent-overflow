@@ -266,6 +266,7 @@ describe('candidateFrom', () => {
       bundleId: OFFERED,
       bundleVersion: '1.2.3',
       minShellBuild: 2,
+      shellBuild: 0,
       ...overrides,
     };
   }

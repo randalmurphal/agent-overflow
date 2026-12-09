@@ -1079,6 +1079,7 @@ describe('WSClient', () => {
     expect(hello.bundleId).toBe('');
     expect(hello.bundleVersion).toBe('');
     expect(hello.minShellBuild).toBe(0);
+    expect(hello.shellBuild).toBe(0);
     expect(client.hasCapability('demo.feature')).toBe(true);
 
     client.close();
@@ -1101,10 +1102,12 @@ describe('WSClient', () => {
       bundleId: 'a'.repeat(64),
       bundleVersion: '0.0.14',
       minShellBuild: 2,
+      shellBuild: 19,
     });
     expect(client.getHello()?.bundleId).toBe('a'.repeat(64));
     expect(client.getHello()?.bundleVersion).toBe('0.0.14');
     expect(client.getHello()?.minShellBuild).toBe(2);
+    expect(client.getHello()?.shellBuild).toBe(19);
 
     // A floor is a whole number of builds. Anything else is unreadable,
     // and 0 — "no floor" — lets the shell decide on the id alone rather
@@ -1118,9 +1121,12 @@ describe('WSClient', () => {
       bundleId: 'a'.repeat(64),
       bundleVersion: 7,
       minShellBuild: '2',
+      shellBuild: 19.5,
     });
     expect(client.getHello()?.bundleVersion).toBe('');
     expect(client.getHello()?.minShellBuild).toBe(0);
+    // An unreadable APK build offers nothing (lib/native/apkUpdate.ts).
+    expect(client.getHello()?.shellBuild).toBe(0);
 
     client.close();
   });
@@ -1154,6 +1160,9 @@ describe('WSClient', () => {
     ws.pushFrame({ ...hello, serverTimeMs: 2_000 });
     ws.pushFrame({ ...hello, bundleId: 'b'.repeat(64), bundleVersion: '0.0.15' });
     expect(seen).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+    // A newly advertised APK build is a change the phone's APK offer reads.
+    ws.pushFrame({ ...hello, bundleId: 'b'.repeat(64), bundleVersion: '0.0.15', shellBuild: 20 });
+    expect(seen).toEqual(['a'.repeat(64), 'b'.repeat(64), 'b'.repeat(64)]);
 
     client.close();
   });

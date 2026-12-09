@@ -14,7 +14,7 @@ const sourceID = '11111111-2222-4333-8444-555555555555';
 const hello = (backendId: string): TransportHello => ({
   backendId, capabilities: ['draft.project-transfer.v1', 'draft.project-transfer.v2'], protocolVersion: 1,
   backendName: 'Test', serverTimeMs: 0, clockSkewMs: 0,
-  bundleId: '', bundleVersion: '', minShellBuild: 0,
+  bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 });
 const source = makeThread({ id: 'draft', projectId: 'source' });
 const project = { id: 'target', path: '/target', name: 'Target', sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false };

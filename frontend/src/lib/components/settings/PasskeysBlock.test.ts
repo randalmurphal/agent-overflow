@@ -249,7 +249,7 @@ describe('<PasskeysBlock>', () => {
     setPageGrantsFromBootstrap(false);
     __setTransportHelloForTest({
       backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     setBindingMock('ListPasskeys', async () => []);
     setBindingMock('ListPasskeyHosts', async () => [
@@ -342,7 +342,7 @@ describe('<PasskeysBlock>', () => {
     setPageGrantsFromBootstrap(false);
     __setTransportHelloForTest({
       backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const listPasskeys = setBindingMock('ListPasskeys', async () => []);
     setBindingMock('ListPasskeyHosts', async () => [

@@ -9,13 +9,18 @@
 // phone reads it (stores/versionMismatch.ts).
 
 import { clampString } from '../transport/frames';
+import { createStore } from '../utils/store.svelte';
 
 // A backend's display name is its hostname, which nothing here controls.
 // Clamped so a long one cannot push the banner's own sentence out of a
 // one-line strip.
 const MACHINE_NAME_MAX = 60;
 
-let notice = $state('');
+const store = createStore();
+const notice = store.state(() => '');
+// Whether `notice` is the too-old sentence, beside which the strip offers an
+// APK update when a paired computer advertises one (stores/apkUpdate.svelte.ts).
+const tooOld = store.state(() => false);
 
 /** What the bundle updater has confirmed about the next release. */
 export type BundleUpdate =
@@ -26,36 +31,46 @@ const NO_UPDATE: BundleUpdate = { kind: 'none' };
 
 // A release staged for the next start keeps dismissal stable until the
 // pending update is cancelled.
-let update: BundleUpdate = NO_UPDATE;
+const update = store.value<BundleUpdate>(() => NO_UPDATE);
 
 /**
  * The native pending selection was cancelled, or is being: no restart
  * loads it, so neither the notice nor a remedy may promise one.
  */
 export function clearBundleNotice(): void {
-  update = NO_UPDATE;
-  notice = '';
+  update.current = NO_UPDATE;
+  setNotice('', false);
+}
+
+function setNotice(sentence: string, isTooOld: boolean): void {
+  notice.current = sentence;
+  tooOld.current = isTooOld;
 }
 
 /** Not reactive: read when wording a refusal (stores/versionMismatch.ts). */
 export function bundleUpdate(): BundleUpdate {
-  return update;
+  return update.current;
 }
 
 /** The updater started fetching release `version`. */
 export function noteBundleDownloading(version: string): void {
-  if (update.kind === 'ready') return;
-  update = { kind: 'downloading', version };
+  if (update.current.kind === 'ready') return;
+  update.current = { kind: 'downloading', version };
 }
 
 /** The fetch ended without staging anything. */
 export function noteBundleDownloadStopped(): void {
-  if (update.kind === 'downloading') update = NO_UPDATE;
+  if (update.current.kind === 'downloading') update.current = NO_UPDATE;
 }
 
 /** The sentence to show, or '' when there is nothing to say. Reactive. */
 export function getBundleNotice(): string {
-  return notice;
+  return notice.current;
+}
+
+/** Whether the notice shown says this APK is too old. Reactive. */
+export function isBundleNoticeTooOld(): boolean {
+  return tooOld.current;
 }
 
 /**
@@ -64,10 +79,10 @@ export function getBundleNotice(): string {
  * interrupted.
  */
 export function noteBundleReady(version: string): void {
-  const told = update.kind === 'ready';
-  update = { kind: 'ready', version };
+  const told = update.current.kind === 'ready';
+  update.current = { kind: 'ready', version };
   if (told) return;
-  notice = 'A newer Agent Overflow is ready. It loads the next time the app starts.';
+  setNotice('A newer Agent Overflow is ready. It loads the next time the app starts.', false);
 }
 
 /**
@@ -77,17 +92,11 @@ export function noteBundleReady(version: string): void {
  * a later floor refusal still cannot replace what dismissal cleared.
  */
 export function dismissBundleNotice(): void {
-  notice = '';
+  setNotice('', false);
 }
 
 export function noteBundleTooOld(machineName: string): void {
-  if (update.kind === 'ready') return;
+  if (update.current.kind === 'ready') return;
   const machine = clampString(machineName.trim() || 'this backend', MACHINE_NAME_MAX);
-  notice = `This app is too old for ${machine}. Install a newer Agent Overflow on this phone.`;
-}
-
-/** Test seam: forget what was published. */
-export function __resetBundleNoticeForTest(): void {
-  notice = '';
-  update = NO_UPDATE;
+  setNotice(`This app is too old for ${machine}. Install a newer Agent Overflow on this phone.`, true);
 }

@@ -291,7 +291,7 @@ describe('App integration — windowed thread history', () => {
     const { __setTransportHelloForTest } = await import('../../lib/stores/transportStatus.svelte');
     __setTransportHelloForTest({
       protocolVersion: 1, capabilities: ['timeline.scopes.v1', 'thread-find.v1'], backendId: '', backendName: '',
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const { findByTestId, queryByTestId } = await mountAndActivateThread(
       makeIntegrationThread({ title: 'Windowed Thread' }),

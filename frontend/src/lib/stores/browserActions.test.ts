@@ -42,7 +42,7 @@ import { makeSettings } from '../../test/helpers/settings';
 function enableBrowser(): void {
   __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['browser'],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-    bundleId: '', bundleVersion: '', minShellBuild: 0 });
+    bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
   applySettingsSnapshot(makeSettings({ browserEnabled: true }));
 }
 

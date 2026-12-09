@@ -1003,7 +1003,7 @@ describe('<EnvPicker>', () => {
         clockSkewMs: 0,
         bundleId: '',
         bundleVersion: '',
-        minShellBuild: 0,
+        minShellBuild: 0, shellBuild: 0,
         launchId: 'laptop-envpicker-1',
       },
     });

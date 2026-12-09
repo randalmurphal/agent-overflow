@@ -73,7 +73,7 @@ type Resolved struct {
 // different repository or sidecar than the other.
 func (c *Config) applyDefaults() {
 	if c.Repository == "" {
-		c.Repository = updaterRepository
+		c.Repository = ReleaseRepository
 	}
 	if c.ChecksumAsset == "" {
 		c.ChecksumAsset = updaterChecksumAsset

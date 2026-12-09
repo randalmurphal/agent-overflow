@@ -30,7 +30,7 @@ describe('computer pairing window', () => {
     ['ordinary full-access pairing where the backend refuses this caller a personal join', false, 'ordinary', 'own', ['lan', 'full']],
   ] as const)('opens %s', async (_name, ownEnroll, opened, untouched, args) => {
     __setTransportHelloForTest({ backendId: '', backendName: 'My computers', capabilities: ['own-devices.v1'], protocolVersion: 1,
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0 });
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     const opens = {
       own: setBindingMock('OpenOwnComputerPairing', async () => WINDOW),
       ordinary: setBindingMock('OpenComputerPairing', async () => WINDOW),
@@ -601,7 +601,7 @@ describe('computer pairing window naming', () => {
     const instruction = () => view.getByText(/and choose/).textContent ?? '';
     expect(instruction()).toContain('this computer');
     __setTransportHelloForTest({ backendId: '', backendName: 'Workstation', capabilities: [], protocolVersion: 1,
-      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0 });
+      serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     await tick();
     expect(instruction()).toContain('Workstation');
   });

@@ -53,7 +53,7 @@ const INITIAL = Array.from({ length: 12 }, (_, index) => note(`n${index + 1}`, i
 let threads: ReviewThread[] = INITIAL;
 let seq = 1;
 
-const HELLO = { launchId: 'l', protocolVersion: 1, capabilities: ['pr-review-drafts.v1', 'pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0 };
+const HELLO = { launchId: 'l', protocolVersion: 1, capabilities: ['pr-review-drafts.v1', 'pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
 
 let app: ReturnType<typeof mount> | undefined;
 let target: HTMLDivElement;
