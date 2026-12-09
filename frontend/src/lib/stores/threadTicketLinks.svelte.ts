@@ -16,7 +16,7 @@
 // whose owner is unknown while several are attached, is said in a toast.
 
 import { ClearThreadTicket, SetThreadTicket } from './bindings';
-import { trackerKindName } from '../components/settings/trackerConnectionStatus';
+import { trackerKindName } from '../utils/trackerKind';
 import { verifiedThreadMachine } from './attachedBackends.svelte';
 import { syncThreadReply } from './panes.svelte';
 import { threadRowFrameMark } from './threadRowFrames';

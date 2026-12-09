@@ -113,6 +113,9 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   } from './lib/stores/keybindings.svelte';
   import { clearCommandRegistry, listCommands, type CommandContext } from './lib/stores/commandRegistry.svelte';
   import { registerBuiltinCommands, makeCommandContext, overlayBesidePalette } from './lib/stores/builtinCommands.svelte';
+  import { carryCaretIntoPane, isEditingFocusedIn } from './lib/components/panes/paneComposerFocus';
+  import { navigateToAdjacentPane } from './lib/components/panes/paneNavigation';
+  import { runTerminalToggle } from './lib/components/terminal/terminalToggle';
   import { installUiRenderTraceApi } from './lib/utils/uiRenderTrace';
   import { installLoafTrace } from './lib/utils/loafTrace';
   import { installHarnessBridge } from './lib/stores/harnessBridge';
@@ -619,6 +622,10 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       },
       focusThreadSearch: () => searchFocuser?.(),
       requestThreadJump,
+      isEditingFocusedIn,
+      carryCaretIntoPane,
+      navigateToAdjacentPane,
+      toggleTerminal: runTerminalToggle,
     });
 
     void loadKeybindings();

@@ -92,6 +92,9 @@ import {
 import type { Project, Thread } from '../types/models';
 import type { TerminalSessionSummary } from '../types/terminal';
 import { applyTerminalExit } from './eventsTerminal';
+import { carryCaretIntoPane, isEditingFocusedIn } from '../components/panes/paneComposerFocus';
+import { navigateToAdjacentPane } from '../components/panes/paneNavigation';
+import { runTerminalToggle } from '../components/terminal/terminalToggle';
 
 // builtinCommands imports openTerminalThread directly (like runTerminalToggle);
 // stub it so terminal.newPane's wiring can be asserted without standing up the
@@ -566,6 +569,12 @@ function makeBuiltinHooks(overrides: Partial<BuiltinHooks> = {}): BuiltinHooks {
     openGitDialog: () => {},
     focusThreadSearch: () => {},
     requestThreadJump: () => {},
+    // The DOM capabilities App.svelte passes, real: the commands' tests
+    // drive focus and the terminal drawer through them.
+    isEditingFocusedIn,
+    carryCaretIntoPane,
+    navigateToAdjacentPane,
+    toggleTerminal: runTerminalToggle,
     ...overrides,
   };
 }

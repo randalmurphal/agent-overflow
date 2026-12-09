@@ -42,8 +42,6 @@ import { openPaneFindForReader } from '../utils/paneFindSeed';
 import { closePaneById } from './companionPanes.svelte';
 import { closeFocusedBrowserTab, isBrowserAddressUnavailable, isBrowserClosedTabMissing, isBrowserPaneUnattached } from './browserActions';
 import { isReplayingBrowserPageChord } from './browserPageChords';
-import { carryCaretIntoPane, isEditingFocusedIn } from '../components/panes/paneComposerFocus';
-import { navigateToAdjacentPane } from '../components/panes/paneNavigation';
 import { getThreadById } from './threads.svelte';
 import { threadMachineCallable } from './attachedBackends.svelte';
 import { openTerminalThread } from './threadCreation.svelte';
@@ -59,7 +57,6 @@ import {
   getExistingThreadTerminalState,
   terminalStateKeyForPane,
 } from './terminalStore.svelte';
-import { runTerminalToggle } from '../components/terminal/terminalToggle';
 import { gitAttemptFailure, pullWorkspace, pushWorkspace } from './gitActions';
 import {
   ApprovalResponse,
@@ -124,6 +121,16 @@ export interface BuiltinCommandHooks {
   openGitDialog: (paneId: string, dialog: GitDialogKind) => void;
   focusThreadSearch: () => void;
   requestThreadJump: (index: number) => void;
+  // Focus and the terminal drawer are DOM work, which lives in components/:
+  // the app hands those capabilities in.
+  /** Whether a text caret is inside pane `paneId`. */
+  isEditingFocusedIn: (paneId: string) => boolean;
+  /** Moves the caret into pane `paneId`'s composer. */
+  carryCaretIntoPane: (paneId: string) => void;
+  /** Focuses the pane left (-1) or right (1) of the focused one. */
+  navigateToAdjacentPane: (direction: -1 | 1) => boolean;
+  /** Opens or closes `pane`'s terminal drawer, moving focus with it. */
+  toggleTerminal: (pane: ThreadPane) => void;
 }
 
 function withActiveThread(
@@ -231,6 +238,10 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     openGitDialog,
     focusThreadSearch,
     requestThreadJump,
+    isEditingFocusedIn,
+    carryCaretIntoPane,
+    navigateToAdjacentPane,
+    toggleTerminal,
   } = hooks;
 
   registerCommand({
@@ -875,7 +886,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     // xterm <textarea> holds focus — that's the press that closes it.
     editableReachable: true,
     run: (ctx) =>
-      withActiveThread(ctx, (_thread, pane) => runTerminalToggle(pane)),
+      withActiveThread(ctx, (_thread, pane) => toggleTerminal(pane)),
   });
 
   registerCommand({
