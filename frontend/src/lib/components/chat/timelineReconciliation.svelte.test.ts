@@ -3,7 +3,7 @@ import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import type { UseStickToBottomController } from '../../utils/scroll/types';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
-import TimelineReconciliationHarness from './TimelineReconciliationHarness.svelte';
+import TimelineReconciliationHarness from '../../../test/helpers/TimelineReconciliationHarness.svelte';
 
 function setup() {
   const holds = new Set<symbol>();

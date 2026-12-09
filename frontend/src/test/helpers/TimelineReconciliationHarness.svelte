@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { UseStickToBottomController } from '../../utils/scroll/types';
-  import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
-  import { installTimelineReconciliation } from './timelineReconciliation.svelte';
+  import type { UseStickToBottomController } from '../../lib/utils/scroll/types';
+  import type { TimelineVirtualizerHandle } from '../../lib/utils/virtual/types';
+  import { installTimelineReconciliation } from '../../lib/components/chat/timelineReconciliation.svelte';
 
   // Rows a history install renders, with a list and controller that record
   // what the reconciliation sees.

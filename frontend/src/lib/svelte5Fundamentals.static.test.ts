@@ -169,7 +169,14 @@ describe('svelte 5 fundamentals ratchet', () => {
     expect(stale, 'Delete these keys from src/test/svelte5FundamentalsBaseline.json; the baseline only shrinks.').toEqual([]);
   });
 
-  it('keeps the baseline sorted and unique', () => {
+  // Fully drained rules stay at zero: a new site cannot enter with its own
+  // baseline entry.
+  it.each(['noTickInEffect', 'deepStatePayload'] as const)('holds %s at zero sites and zero baseline entries', (rule) => {
+    expect(sites.filter((site) => site.rule === rule).map(describeSite)).toEqual([]);
+    expect(baseline.filter((key) => key.split('|')[2] === rule)).toEqual([]);
+  });
+
+    it('keeps the baseline sorted and unique', () => {
     expect(baseline).toEqual([...new Set(baseline)].sort());
   });
 });

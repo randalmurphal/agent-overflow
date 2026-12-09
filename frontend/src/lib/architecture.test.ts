@@ -580,9 +580,16 @@ const RANDOM_UUID_CALL = /\brandomUUID\s*\(/;
 const GET_ANIMATIONS_OWNER = 'lib/utils/ambientPhase.ts';
 const GET_ANIMATIONS_MENTION = /\bgetAnimations\b/;
 // An app-wide request between modules is a typed channel
-// (stores/uiChannels.ts), not a CustomEvent on the window: the window bus has
-// no type, no owner and no reset between tests.
-const WINDOW_CUSTOM_EVENT = /\bwindow\s*\.\s*dispatchEvent\s*\(\s*new\s+CustomEvent\s*\(/;
+// (stores/uiChannels.ts), not an event on the window: the window bus has no
+// type, no owner and no reset between tests. Every dispatch on the window
+// counts, whatever builds the event, so one held in a variable is refused too.
+const WINDOW_DISPATCH_CALL = /\b(?:window|globalThis|self)\s*\.\s*dispatchEvent\s*\(/g;
+const WINDOW_DISPATCH_SITES: Record<string, { count: number; reason: string }> = {
+  'lib/stores/browserPageChords.ts': {
+    count: 1,
+    reason: 'replays a native browser page\'s keyboard chord as a KeyboardEvent to the window\'s own key handlers',
+  },
+};
 // The wire text of a dispatcher refusal from a release before the frame's
 // "dispatch" field: a call it does not have, or one whose arguments did not
 // fit. Only the legacy table in its owner matches it; everything else reads
@@ -1283,7 +1290,7 @@ describe('architecture', () => {
       callsEventsOn: EVENTS_ON_CALL.test(text),
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
       mentionsGetAnimations: GET_ANIMATIONS_MENTION.test(text),
-      dispatchesWindowCustomEvent: WINDOW_CUSTOM_EVENT.test(text),
+      windowDispatches: text.match(WINDOW_DISPATCH_CALL)?.length ?? 0,
       callsSetInterval: SET_INTERVAL_CALL.test(text),
       namesSendOptionsType: SEND_OPTIONS_TYPE.test(text),
       reactiveCollectionFindings: sourceAst.reactiveCollectionFindings,
@@ -2081,15 +2088,17 @@ describe('architecture', () => {
     );
   });
 
-  it('sends no app-wide request as a CustomEvent on the window', () => {
+  it('sends no app-wide request as an event on the window', () => {
     const offenders = new Map<string, string[]>();
     for (const source of sources) {
-      if (source.dispatchesWindowCustomEvent) offenders.set(source.path, ['dispatches a CustomEvent on the window']);
+      if (source.windowDispatches > 0) {
+        offenders.set(source.path, Array.from({ length: source.windowDispatches }, () => 'dispatches an event on the window'));
+      }
     }
-    expectAllowlistExact(
+    expectSiteAllowlistExact(
       offenders,
-      {},
-      'New violations.',
+      WINDOW_DISPATCH_SITES,
+      'New window dispatches.',
       'Add a typed request and listener to stores/uiChannels.ts; a component registers in an effect'
       + ' and returns the unsubscribe. An event local to a component subtree dispatches on its element.',
     );
