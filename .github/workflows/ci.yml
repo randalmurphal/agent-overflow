@@ -83,7 +83,9 @@ jobs:
           { echo '```'; grep -v '^e2e-shards=' "$RUNNER_TEMP/plan"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # The Linux Go checks share one job: each needs the same toolchain and
-  # frontend bundle, which cost more than the checks themselves.
+  # frontend bundle, which cost more than the checks themselves. The bundle
+  # is the one frontend-build-prod-deps builds, so the steps that compile
+  # the root package follow it.
   go-checks:
     name: gofmt, go mod tidy, go vet, go build and bindings
     needs: toolchain
@@ -103,18 +105,17 @@ jobs:
           go: "true"
           gtk: "true"
           node: "true"
-          frontend-dist: "true"
           cache-name: checks
       - run: make fmt-check
       - run: make tidy-check
+      - name: Install the Wails CLI
+        run: go install tool
+      - run: make frontend-build-prod-deps
       - run: make go-vet
       - run: make go-build
       - name: Compile the provider smoke tests
         run: make provider-smoke-compile
-      - name: Install the Wails CLI
-        run: go install tool
       - run: make bindings-check
-      - run: make frontend-build-prod-deps
       - uses: ./.github/actions/cache-save
 
   build-macos:
@@ -402,7 +403,8 @@ jobs:
   # A shard runs bin/ao-harness-e2e from the harness build, Playwright from
   # e2e/node_modules, and the suite's browsers (E2E_BROWSERS in
   # build/test-inputs.mk): the image carries all but the regular Chromium
-  # build, which make e2e-browsers installs after the unpack.
+  # build, which make e2e-browsers installs on a shard whose spec files
+  # launch it (scripts/ci-suites.mjs launchesChromium).
   e2e:
     name: Playwright harness suite (shard ${{ matrix.shard }} of 8)
     needs: [toolchain, harness-build]
@@ -442,7 +444,12 @@ jobs:
           netns: "true"
       - name: Unpack the harness build
         run: tar --zstd -xf "$RUNNER_TEMP/harness-bin.tar.zst"
-      - run: make e2e-browsers
+      - name: Install the regular Chromium build when the shard launches it
+        run: |
+          launches=$(node scripts/ci-suites.mjs chromium ${{ matrix.shard }})
+          if [[ "$launches" == true ]]; then make e2e-browsers; fi
+        env:
+          SHARDS: ${{ needs.toolchain.outputs.e2e-shards }}
       # The plan gives each shard whole spec files, balanced by their
       # recorded time, less the tooling specs the change cannot reach
       # (scripts/ci-suites.mjs); the shard file narrows the run to them
