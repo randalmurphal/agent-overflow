@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/webview2host"
 
 	"github.com/coder/websocket"
@@ -128,19 +129,11 @@ func (f *fixture) connect() *peer {
 	// install() runs in the server handler goroutine, and a local dial that
 	// races ahead of it is (correctly) refused as ErrTunnelDown. Wait until
 	// this connection's session is the installed one before returning.
-	deadline := time.Now().Add(testDeadline)
-	for {
+	waitfor.Within(f.t, testDeadline, "the tunnel session to install", func() bool {
 		f.endpoint.mu.Lock()
-		installed := f.endpoint.session
-		f.endpoint.mu.Unlock()
-		if installed != nil && installed != before {
-			break
-		}
-		if time.Now().After(deadline) {
-			f.t.Fatal("timed out waiting for the tunnel session to install")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer f.endpoint.mu.Unlock()
+		return f.endpoint.session != nil && f.endpoint.session != before
+	})
 	conn.SetReadLimit(webview2host.MaxTunnelFrameBytes)
 	p := &peer{
 		t: f.t, conn: conn, ctx: ctx,

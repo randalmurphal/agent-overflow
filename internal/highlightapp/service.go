@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/highlight"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 // ContextRequest identifies the review source used to prime a patch parse.
@@ -39,6 +40,9 @@ type Service struct {
 	cache       *highlight.Cache
 	live        liveHighlighter
 	diffWorkers atomic.Int32
+	// workers joins the live rows' goroutines and the diff seeders, which
+	// write to the store, so Close returns before the App closes it.
+	workers workgroup.Group
 }
 
 func New(config Config) *Service {

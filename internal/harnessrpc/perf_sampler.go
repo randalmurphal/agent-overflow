@@ -21,7 +21,6 @@ import (
 // rather than firing on a ticker, so a slow collect delays the next sample
 // instead of queueing a backlog of them.
 func (h *Harness) runPerfSampler(run *harnessPerfRun) {
-	defer close(run.done)
 	interval := time.Duration(run.sampleMs) * time.Millisecond
 	collectTimeout := interval
 	if collectTimeout > harnessPerfMaxCollectTimeout {

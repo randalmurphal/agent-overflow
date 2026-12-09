@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/workgroup"
 )
 
 // The in-app update's steps on a host whose supervisor cannot hold a child
@@ -165,7 +166,8 @@ type ProgressRelay struct {
 
 	wake   chan struct{}
 	failed chan struct{}
-	done   chan struct{}
+	// delivery joins the delivery goroutine.
+	delivery workgroup.Group
 }
 
 // NewProgressRelay starts the delivery goroutine. Close stops it.
@@ -174,9 +176,8 @@ func NewProgressRelay(deliver func(p startupprogress.Progress) error) *ProgressR
 		deliver: deliver,
 		wake:    make(chan struct{}, 1),
 		failed:  make(chan struct{}),
-		done:    make(chan struct{}),
 	}
-	go r.run()
+	r.delivery.Go(r.run)
 	return r
 }
 
@@ -208,14 +209,13 @@ func (r *ProgressRelay) Close() error {
 	case r.wake <- struct{}{}:
 	default:
 	}
-	<-r.done
+	r.delivery.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.err
 }
 
 func (r *ProgressRelay) run() {
-	defer close(r.done)
 	for {
 		r.mu.Lock()
 		next := r.pending

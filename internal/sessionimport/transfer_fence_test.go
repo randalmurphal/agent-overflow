@@ -46,11 +46,12 @@ func TestTransferReservationRejectsStaleImportAndScan(t *testing.T) {
 			// A stale cached scan must hit the same fence at that earlier seam.
 			var progress []ProgressEvent
 			manager := NewManager(ManagerConfig{
+				Context:      t.Context,
 				ResolveDeps:  func() (Deps, error) { return d, nil },
 				Scan:         func(context.Context, Deps, Filter) (ScanResult, error) { return ScanResult{Rows: []Row{row}}, nil },
 				EmitProgress: func(frame ProgressEvent) { progress = append(progress, frame) },
 			})
-			manager.run(context.Background(), &managerRun{id: "stale-scan", total: 1}, []string{row.ID})
+			manager.run(t.Context(), &managerRun{id: "stale-scan", total: 1}, []string{row.ID})
 			if len(progress) != 2 || progress[0].Status != ImportStatusFailed || !progress[1].Done {
 				t.Fatalf("bulk import did not surface retirement: %+v", progress)
 			}

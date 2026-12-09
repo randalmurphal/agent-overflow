@@ -25,6 +25,9 @@ type perfBridge struct {
 	// refuse answers a "<kind>/<op>" query with its error, as a page that
 	// refuses the query does.
 	refuse map[string]string
+	// onPerfStop runs before the bridge answers a perf stop query, on the
+	// goroutine that asked.
+	onPerfStop func()
 }
 
 // samplesSeen snapshots the harness:perf events captured so far.
@@ -94,8 +97,14 @@ func newPerfHarness(t *testing.T) (*Harness, *perfBridge) {
 			if bridge.silent(op) {
 				return
 			}
-			body := `{"ok":true}`
 			kind, _ := spec["kind"].(string)
+			bridge.mu.Lock()
+			onPerfStop := bridge.onPerfStop
+			bridge.mu.Unlock()
+			if kind == "perf" && op == "stop" && onPerfStop != nil {
+				onPerfStop()
+			}
+			body := `{"ok":true}`
 			if refusal := bridge.refusal(kind, op); refusal != "" {
 				encoded, _ := json.Marshal(map[string]string{"error": refusal})
 				body = string(encoded)
@@ -137,14 +146,8 @@ func TestHarnessPerfRunFoldsBothHalvesAndSummarises(t *testing.T) {
 		t.Fatalf("status = %+v, want an active run clamped to %dms", status, harnessPerfMinSampleMs)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for len(captured()) < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "two perf samples", func() bool { return len(captured()) >= 2 })
 	samples := captured()
-	if len(samples) < 2 {
-		t.Fatalf("only %d perf samples emitted", len(samples))
-	}
 	first := samples[0]
 	if first.Seq != 1 {
 		t.Errorf("first sample seq = %d, want 1", first.Seq)
@@ -349,6 +352,47 @@ func TestHarnessPerfRunSelfFinishesAtItsDurationCeiling(t *testing.T) {
 	}
 	if _, err := h.HarnessPerfStop(); err == nil {
 		t.Error("the parked report is handed over exactly once")
+	}
+}
+
+// A stop that lands while the ceiling's self-finish is still collecting the
+// page's summary has unarmed the run but not yet parked the report. The
+// stop waits for the report rather than finding no run.
+func TestHarnessPerfStopDuringTheCeilingSelfFinishCollectsItsReport(t *testing.T) {
+	h, bridge := newPerfHarness(t)
+	asked := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	bridge.mu.Lock()
+	bridge.onPerfStop = func() {
+		close(asked)
+		<-release
+	}
+	bridge.mu.Unlock()
+
+	status, err := h.HarnessPerfStart(HarnessPerfSpec{SampleMs: harnessPerfMinSampleMs, MaxDurationMs: 1})
+	if err != nil {
+		t.Fatalf("HarnessPerfStart: %v", err)
+	}
+	<-asked
+	type stopResult struct {
+		report HarnessPerfReport
+		err    error
+	}
+	stopped := make(chan stopResult, 1)
+	go func() {
+		report, err := h.HarnessPerfStop()
+		stopped <- stopResult{report, err}
+	}()
+	// A stop that does not wait answers at once, so it ends the wait too.
+	waitfor.Until(t, "the stop waiting for the self-finish", func() bool {
+		return h.perf.expiring.Waiting() || len(stopped) > 0
+	})
+	releaseOnce.Do(func() { close(release) })
+	got := <-stopped
+	if got.err != nil || got.report.RunID != status.RunID {
+		t.Fatalf("HarnessPerfStop = %+v, %v, want the self-finished run %q", got.report, got.err, status.RunID)
 	}
 }
 

@@ -27,9 +27,6 @@ func (r *ArtifactRegistry) lock(ctx context.Context) (*retentionLock, error) {
 	if r == nil {
 		return nil, errors.New("artifact registry is nil")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)

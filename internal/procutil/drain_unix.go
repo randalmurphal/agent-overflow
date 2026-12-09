@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 var drainPipeBufPool = sync.Pool{
@@ -72,8 +74,11 @@ func RunDrained(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.Writer, li
 	exited := make(chan struct{})
 	stop := make(chan struct{})
 	copied := make(chan error, 2)
-	go func() { copied <- drainPipe(outR, stdout, exited, stop, linger) }()
-	go func() { copied <- drainPipe(errR, stderr, exited, stop, linger) }()
+	// The loop below receives both results and joins the copies before
+	// RunDrained closes the pipes.
+	var copies workgroup.Group
+	copies.Go(func() { copied <- drainPipe(outR, stdout, exited, stop, linger) })
+	copies.Go(func() { copied <- drainPipe(errR, stderr, exited, stop, linger) })
 
 	waitErr := cmd.Wait()
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
@@ -112,6 +117,7 @@ func RunDrained(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.Writer, li
 			}
 		}
 	}
+	copies.Wait()
 	if ctxErr == nil && interrupted.Load() {
 		ctxErr = ctx.Err()
 	}

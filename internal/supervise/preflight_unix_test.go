@@ -107,7 +107,7 @@ func TestTheSupervisorAsksThroughTheSameImplementation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreflightBinary: %v", err)
 	}
-	theirs, err := supervisor.preflight(binary)
+	theirs, err := supervisor.preflight(t.Context(), binary)
 	if err != nil {
 		t.Fatalf("supervisor.preflight: %v", err)
 	}

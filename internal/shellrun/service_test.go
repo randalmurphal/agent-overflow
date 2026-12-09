@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 type recorder struct {
@@ -57,24 +58,24 @@ func (r *recorder) snapshot() ([]Event, []Result, []string) {
 
 func (r *recorder) terminal(t *testing.T) Event {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	var final Event
+	waitfor.Until(t, "the terminal frame", func() bool {
 		events, _, _ := r.snapshot()
-		for _, event := range events {
-			if event.Phase == PhaseFinished {
-				return event
-			}
+		index := slices.IndexFunc(events, func(event Event) bool { return event.Phase == PhaseFinished })
+		if index < 0 {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for the terminal frame")
-	return Event{}
+		final = events[index]
+		return true
+	})
+	return final
 }
 
 func newService(t *testing.T, rec *recorder, mutate func(*Config)) *Service {
 	t.Helper()
 	config := Config{
 		Dir: filepath.Join(t.TempDir(), "captures"), Emit: rec.emit, Finish: rec.finished, Reaper: &groupWatch{},
+		Context: t.Context,
 	}
 	if mutate != nil {
 		mutate(&config)
@@ -174,15 +175,16 @@ func TestStopDiscardsTheRun(t *testing.T) {
 
 func waitActiveOutput(t *testing.T, service *Service, marker string) RunState {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if active := service.Active("thread-1"); len(active) == 1 && strings.Contains(active[0].Output, marker) {
-			return active[0]
+	var state RunState
+	waitfor.Until(t, fmt.Sprintf("output %q", marker), func() bool {
+		active := service.Active("thread-1")
+		if len(active) != 1 || !strings.Contains(active[0].Output, marker) {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %q", marker)
-	return RunState{}
+		state = active[0]
+		return true
+	})
+	return state
 }
 
 func TestOneRunPerThreadAndRepeatedStartIsIdempotent(t *testing.T) {
@@ -359,7 +361,7 @@ func TestNewClearsStaleCaptures(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	service, err := New(Config{Dir: dir, Finish: func(context.Context, Result) error { return nil }, Reaper: &groupWatch{}})
+	service, err := New(Config{Dir: dir, Finish: func(context.Context, Result) error { return nil }, Reaper: &groupWatch{}, Context: t.Context})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,13 +395,7 @@ func TestARepeatedStartOfASettledRunIsAnsweredNotRun(t *testing.T) {
 	if err := service.StopRun("thread-1", "run-stopped"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for service.HasActive() {
-		if time.Now().After(deadline) {
-			t.Fatal("the stopped run never settled")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the stopped run to settle", func() bool { return !service.HasActive() })
 	if again, err := service.Start(stopped); err != nil || again.State != StateStopped {
 		t.Fatalf("repeat of a stopped run: %+v %v", again, err)
 	}
@@ -588,9 +584,18 @@ func TestARunsGroupIsWatchedWhileItRuns(t *testing.T) {
 // A service is not built without a reaper to end its commands with the host.
 func TestANewServiceRequiresAReaper(t *testing.T) {
 	t.Parallel()
-	_, err := New(Config{Dir: t.TempDir(), Finish: func(context.Context, Result) error { return nil }})
+	_, err := New(Config{Dir: t.TempDir(), Finish: func(context.Context, Result) error { return nil }, Context: t.Context})
 	if err == nil || !strings.Contains(err.Error(), "reaper") {
 		t.Fatalf("New without a reaper: %v", err)
+	}
+}
+
+// A service is not built without the host lifetime that stops its commands.
+func TestANewServiceRequiresALifetimeContext(t *testing.T) {
+	t.Parallel()
+	_, err := New(Config{Dir: t.TempDir(), Finish: func(context.Context, Result) error { return nil }, Reaper: &groupWatch{}})
+	if err == nil || !strings.Contains(err.Error(), "lifetime context") {
+		t.Fatalf("New without a lifetime context: %v", err)
 	}
 }
 
@@ -614,33 +619,25 @@ func TestAFailedRunDoesNotRemoveAnotherRunsCapture(t *testing.T) {
 	if _, err := service.Start(second); err != nil {
 		t.Fatal(err)
 	}
-	secondEnded := time.Now().Add(15 * time.Second)
-	for {
+	var secondEnd Event
+	waitfor.Until(t, "the second run to end", func() bool {
 		events, _, _ := rec.snapshot()
 		index := slices.IndexFunc(events, func(event Event) bool {
 			return event.ThreadID == "thread-2" && event.Phase == PhaseFinished
 		})
-		if index >= 0 {
-			if events[index].State != StateFailed {
-				t.Fatalf("the second run ended %s, want failed: %+v", events[index].State, events[index])
-			}
-			break
+		if index < 0 {
+			return false
 		}
-		if time.Now().After(secondEnded) {
-			t.Fatal("the second run never ended")
-		}
-		time.Sleep(10 * time.Millisecond)
+		secondEnd = events[index]
+		return true
+	})
+	if secondEnd.State != StateFailed {
+		t.Fatalf("the second run ended %s, want failed: %+v", secondEnd.State, secondEnd)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for service.HasActive() {
-		if time.Now().After(deadline) {
-			t.Fatal("the runs never settled")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the runs to settle", func() bool { return !service.HasActive() })
 	_, results, outputs := rec.snapshot()
 	if len(results) != 1 || results[0].ThreadID != "thread-1" || outputs[0] != "first\ndone\n" {
 		t.Fatalf("delivered: %+v %q", results, outputs)

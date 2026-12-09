@@ -61,9 +61,36 @@ func TestManagerImportAdmissionLastsThroughCancellationAndPublication(t *testing
 	}
 }
 
+// A Start after Stop is refused with the shutdown error, returns the work
+// lease it took and runs nothing.
+func TestManagerRefusesAStartAfterStop(t *testing.T) {
+	shutdown := errors.New("shutting down")
+	var active atomic.Int32
+	manager := NewManager(ManagerConfig{
+		Context: t.Context,
+		BeginWork: func(context.Context) (func(), error) {
+			active.Add(1)
+			return func() { active.Add(-1) }, nil
+		},
+		ResolveDeps:   func() (Deps, error) { return Deps{}, nil },
+		ShutdownError: shutdown,
+		EmitProgress:  func(frame ProgressEvent) { t.Errorf("a refused run emitted %+v", frame) },
+	})
+	manager.Stop()
+	if _, err := manager.Start([]string{"one"}); !errors.Is(err, shutdown) {
+		t.Fatalf("Start after Stop = %v, want the shutdown error", err)
+	}
+	if active.Load() != 0 {
+		t.Fatalf("a refused Start kept its work lease: %d", active.Load())
+	}
+	if err := manager.Cancel(""); err == nil {
+		t.Fatal("a refused Start left an active run to cancel")
+	}
+}
+
 func TestManagerWritesRefuseRestartFenceBeforeResolvingDependencies(t *testing.T) {
 	blocked := errors.New("restart in progress")
-	manager := NewManager(ManagerConfig{BeginWork: func(context.Context) (func(), error) { return nil, blocked }})
+	manager := NewManager(ManagerConfig{Context: t.Context, BeginWork: func(context.Context) (func(), error) { return nil, blocked }})
 	if _, err := manager.Start([]string{"one"}); !errors.Is(err, blocked) {
 		t.Fatalf("start: %v", err)
 	}
@@ -93,7 +120,7 @@ func TestManagerBoundedImportsOverlapSmallSessionsAndRunLargeOnesAlone(t *testin
 	running := 0
 	largeRunning := false
 	overlapped := ""
-	manager := NewManager(ManagerConfig{})
+	manager := NewManager(ManagerConfig{Context: t.Context})
 	manager.importOne = func(_ context.Context, _ Deps, row Row) (ImportOutcome, error) {
 		mu.Lock()
 		running++
@@ -122,7 +149,11 @@ func TestManagerBoundedImportsOverlapSmallSessionsAndRunLargeOnesAlone(t *testin
 		return ImportOutcome{}, nil
 	}
 
-	results := manager.runBounded(context.Background(), Deps{}, jobs)
+	results := make(chan managerJobResult, len(jobs))
+	go func() {
+		manager.runBounded(t.Context(), Deps{}, jobs, func(result managerJobResult) { results <- result })
+		close(results)
+	}()
 	for range managerWorkers {
 		select {
 		case <-initialStarted:

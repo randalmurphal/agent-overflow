@@ -27,6 +27,7 @@ import (
 	"agent-overflow/internal/supervise"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 
 	_ "modernc.org/sqlite"
@@ -178,10 +179,10 @@ func TestProductionServiceArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	updatedIdentity, stop := start(newVersion)
-	productionArtifactEventually(t, func() bool {
+	waitfor.Within(t, productionArtifactWait, "durable trial commit", func() bool {
 		state, found, err := supervise.LoadState(layout)
 		return err == nil && found && state.Update != nil && state.Update.State == supervise.UpdateCommitted
-	}, "durable trial commit")
+	})
 	stop()
 	restartedIdentity, stop := start(newVersion)
 	stop()
@@ -237,24 +238,15 @@ const (
 	productionArtifactPoll = 50 * time.Millisecond
 )
 
-func productionArtifactEventually(t *testing.T, predicate func() bool, description string) {
-	t.Helper()
-	deadline := time.Now().Add(productionArtifactWait)
-	for time.Now().Before(deadline) {
-		if predicate() {
-			return
-		}
-		time.Sleep(productionArtifactPoll)
-	}
-	t.Fatal("timed out waiting for " + description)
-}
-
 // awaitProductionBackend waits until the backend at address runs
 // wantVersion and is ready, and returns its identity. /healthz is liveness:
 // it answers, with the identity, while the backend migrates. Readiness is
 // /bootstrap.json answering 200, which it does once its start finishes and
 // answers 503 with the startup progress before. The request presents the
-// launch credential the backend publishes in its control file.
+// launch credential the backend publishes in its control file. It spaces
+// its probes by productionArtifactPoll: each is an HTTP round trip to a
+// backend process that pushes nothing, and its own test drives it from a
+// goroutine, where waitfor cannot fail the test.
 func awaitProductionBackend(address, data, wantVersion string, deadline time.Time) (string, error) {
 	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
 	defer client.CloseIdleConnections()

@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // bareServer builds an unstarted server with a hand-placed registration,
@@ -87,10 +89,7 @@ func TestDeadMocksAreReapedAfterGrace(t *testing.T) {
 		if got := srv.Mocks(); len(got) != 1 || !got[0].Exited {
 			t.Fatalf("inside the grace, Mocks() = %+v, want one exited row", got)
 		}
-		time.Sleep(80 * time.Millisecond)
-		if got := srv.Mocks(); len(got) != 0 {
-			t.Fatalf("past the grace, Mocks() = %+v, want the row reaped", got)
-		}
+		waitfor.Until(t, "the row reaped past the grace", func() bool { return len(srv.Mocks()) == 0 })
 	})
 
 	t.Run("killed", func(t *testing.T) {
@@ -102,10 +101,7 @@ func TestDeadMocksAreReapedAfterGrace(t *testing.T) {
 		if got := srv.Mocks(); len(got) != 1 || !got[0].Exited {
 			t.Fatalf("first sight of a dead pid = %+v, want one row marked exited", got)
 		}
-		time.Sleep(80 * time.Millisecond)
-		if got := srv.Mocks(); len(got) != 0 {
-			t.Fatalf("past the grace, Mocks() = %+v, want the row reaped", got)
-		}
+		waitfor.Until(t, "the row reaped past the grace", func() bool { return len(srv.Mocks()) == 0 })
 	})
 }
 

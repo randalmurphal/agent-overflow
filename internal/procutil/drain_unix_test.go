@@ -14,6 +14,8 @@ import (
 )
 
 // slowWriter stalls every write, the shape of a stream to a slow consumer.
+// The stall is wall time on purpose: the drain under test is bounded by
+// linger on the real clock, and the writer must outlast it.
 type slowWriter struct {
 	buf   bytes.Buffer
 	delay time.Duration

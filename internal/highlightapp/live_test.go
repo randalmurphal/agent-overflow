@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/highlight"
@@ -139,7 +140,7 @@ func TestLiveStreamsAFenceAsTheStatelessPathsHighlightIt(t *testing.T) {
 		{"text", "plain words\ngrow one\nby one\n"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
-			testLiveStream(t, tc.lang, tc.body)
+			synctest.Test(t, func(t *testing.T) { testLiveStream(t, tc.lang, tc.body) })
 		})
 	}
 }
@@ -184,10 +185,13 @@ func testLiveStream(t *testing.T, langName, body string) {
 		streamed = text[:end]
 		checkMu.Unlock()
 		service.ObserveAssistantTextDelta("t", "i", "", text[i:end])
+		// Fake time in the bubble: the row's goroutine handles each delta,
+		// and pushes once its pace allows, before the next arrives.
 		time.Sleep(5 * time.Millisecond)
 	}
 	service.EndAssistantText("t", "i", text)
-	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
+	// Fake time: waitfor.Until's test deadline is unavailable in the bubble.
+	waitfor.Within(t, time.Second, "the row to end", func() bool { return service.LiveItemCount() == 0 })
 
 	checkMu.Lock()
 	defer checkMu.Unlock()
@@ -222,25 +226,32 @@ func testLiveStream(t *testing.T, langName, body string) {
 // TestLivePushesArePaced floods a row with deltas and checks one row pushes
 // no more often than livePushInterval.
 func TestLivePushesArePaced(t *testing.T) {
-	service, rec := newLiveService(t)
-	service.ObserveAssistantTextDelta("t", "i", "", "```go\n")
-	start := time.Now()
-	for time.Since(start) < 300*time.Millisecond {
-		service.ObserveAssistantTextDelta("t", "i", "", "x := 1\n")
-		time.Sleep(200 * time.Microsecond)
-	}
-	elapsed := time.Since(start)
-	service.EndAssistantText("t", "i", "")
-	waitfor.Until(t, "condition", func() bool { return service.LiveItemCount() == 0 })
-	pushes := 0
-	for _, event := range rec.snapshot() {
-		if !event.Final && event.Seq > 1 {
-			pushes++
+	synctest.Test(t, func(t *testing.T) {
+		service, rec := newLiveService(t)
+		service.ObserveAssistantTextDelta("t", "i", "", "```go\n")
+		start := time.Now()
+		for time.Since(start) < 300*time.Millisecond {
+			service.ObserveAssistantTextDelta("t", "i", "", "x := 1\n")
+			// Fake time in the bubble: a delta every 200µs.
+			time.Sleep(200 * time.Microsecond)
 		}
-	}
-	if limit := int(elapsed/livePushInterval) + 2; pushes > limit {
-		t.Fatalf("%d pushes in %v, want at most %d", pushes, elapsed, limit)
-	}
+		elapsed := time.Since(start)
+		service.EndAssistantText("t", "i", "")
+		waitfor.Within(t, time.Second, "the row to end", func() bool { return service.LiveItemCount() == 0 })
+		pushes := 0
+		for _, event := range rec.snapshot() {
+			if !event.Final && event.Seq > 1 {
+				pushes++
+			}
+		}
+		if limit := int(elapsed/livePushInterval) + 2; pushes > limit {
+			t.Fatalf("%d pushes in %v, want at most %d", pushes, elapsed, limit)
+		}
+		// Pushes kept pace with the stream rather than coalescing to the end.
+		if pushes < int(elapsed/livePushInterval)/2 {
+			t.Fatalf("%d pushes in %v, want about one per %v", pushes, elapsed, livePushInterval)
+		}
+	})
 }
 
 func TestLiveResyncPushesTheOpenFenceWhole(t *testing.T) {
@@ -358,7 +369,11 @@ func TestLivePurgeAndCloseRelease(t *testing.T) {
 	before := len(rec.snapshot())
 	service.ObserveAssistantTextDelta("t2", "i", "", "y := 2\n")
 	service.EndAssistantText("t2", "i", "")
-	time.Sleep(50 * time.Millisecond)
+	// Only a row's goroutine pushes after Observe returns, and Close refuses
+	// new ones, so none can push later.
+	if n := service.workers.Members(); n != 0 {
+		t.Fatalf("%d workers run after Close", n)
+	}
 	if after := len(rec.snapshot()); after != before {
 		t.Fatalf("pushes after Close: %d, want %d", after, before)
 	}

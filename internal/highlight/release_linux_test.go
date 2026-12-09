@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // rssAnon is the process's resident anonymous memory in bytes.
@@ -63,6 +65,14 @@ func TestCacheReturnsFreedParseMemoryOnceIdle(t *testing.T) {
 	defer func() { parseTimeout = prevTimeout }()
 	cache := NewCache()
 	cache.heap.maxDelay = time.Hour
+	released := make(chan struct{}, 1)
+	cache.heap.release = func() {
+		releaseFreedMemory()
+		select {
+		case released <- struct{}{}:
+		default:
+		}
+	}
 	var wg sync.WaitGroup
 	incomplete := make([]bool, len(sources))
 	for i, source := range sources {
@@ -82,17 +92,18 @@ func TestCacheReturnsFreedParseMemoryOnceIdle(t *testing.T) {
 		t.Fatalf("the burst grew resident memory by %d MiB, want at least %d MiB for its release to be measurable", retained>>20, limit>>20)
 	}
 
-	deadline := time.Now().Add(releaseIdle + 5*time.Second)
-	for {
-		time.Sleep(100 * time.Millisecond)
-		debug.FreeOSMemory()
-		after := rssAnon(t) - base
-		if after < limit {
-			t.Logf("resident growth %d MiB after the burst, %d MiB once idle", retained>>20, after>>20)
-			return
+	waitfor.Within(t, releaseIdle+5*time.Second, "the idle release", func() bool {
+		select {
+		case <-released:
+			return true
+		default:
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("resident growth %d MiB after the burst, still %d MiB once idle, want under %d MiB", retained>>20, after>>20, limit>>20)
-		}
+	})
+	debug.FreeOSMemory()
+	after := rssAnon(t) - base
+	if after >= limit {
+		t.Fatalf("resident growth %d MiB after the burst, still %d MiB once idle, want under %d MiB", retained>>20, after>>20, limit>>20)
 	}
+	t.Logf("resident growth %d MiB after the burst, %d MiB once idle", retained>>20, after>>20)
 }

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func startTestServer(t *testing.T, onReport func(MockInfo, Report)) *Server {
@@ -98,19 +100,11 @@ func TestRegisterCommandReportRoundTrip(t *testing.T) {
 
 	// Progress report lands in OnReport.
 	c.Report(Report{Kind: ReportTurnStarted, Turn: 1})
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "the report", func() bool {
 		mu.Lock()
-		n := len(reports)
-		mu.Unlock()
-		if n == 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("report did not arrive")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		defer mu.Unlock()
+		return len(reports) == 2
+	})
 
 	mocks := srv.Mocks()
 	if len(mocks) != 1 || mocks[0].Scenario != "test-scenario" || mocks[0].Registration.Cwd != "/ws" {
@@ -157,13 +151,12 @@ func TestShutdownReleasesLongPoll(t *testing.T) {
 
 	pollCtx, cancelPoll := context.WithCancel(context.Background())
 	defer cancelPoll()
-	polling := make(chan struct{})
-	go func() {
-		close(polling)
-		c.Poll(pollCtx, func(Command) {})
-	}()
-	<-polling
-	time.Sleep(50 * time.Millisecond) // let the poll request connect
+	go c.Poll(pollCtx, func(Command) {})
+	waitfor.Until(t, "the poll to wait for a command", func() bool {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		return srv.longPolls > 0
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -191,17 +184,10 @@ func TestCommandRefusedAfterExit(t *testing.T) {
 	}
 
 	c.Report(Report{Kind: ReportExiting, Detail: "0"})
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "the mock marked exited", func() bool {
 		mocks := srv.Mocks()
-		if len(mocks) == 1 && mocks[0].Exited {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("mock never marked exited: %+v", mocks)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return len(mocks) == 1 && mocks[0].Exited
+	})
 
 	if err := srv.Command(resp.MockID, Command{Type: CommandAdvance, Name: "g"}); err == nil {
 		t.Fatal("Command accepted for an exited mock")

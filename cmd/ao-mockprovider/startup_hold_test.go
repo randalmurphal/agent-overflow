@@ -45,7 +45,7 @@ func newStartupRig(t *testing.T, provider, stepGate string) *startupRig {
 		t.Fatal(err)
 	}
 	reports := make(chan control.Report, 64)
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(out), &reporter{observe: func(r control.Report) { reports <- r }},
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(out), &reporter{observe: func(r control.Report) { reports <- r }},
 		scenario.Vars{"SESSION_ID": "s1", "THREAD_ID": "th-1", "CWD": "/ws"})
 	e.exitFn = func(code int) { t.Errorf("unexpected exit(%d)", code) }
 	r := &startupRig{t: t, e: e, out: out, reports: reports, announced: make(chan struct{}), ran: make(chan struct{})}

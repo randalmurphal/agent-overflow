@@ -88,7 +88,6 @@ type liveHighlighter struct {
 	items     map[string]*liveItem
 	closed    bool
 	stop      chan struct{}
-	wg        sync.WaitGroup
 	slots     chan struct{}
 	treeBytes atomic.Int64
 }
@@ -183,8 +182,7 @@ func (s *Service) ObserveAssistantTextDelta(threadID, itemID, parentID, delta st
 		if item.open >= 0 || len(announcements) > 0 {
 			item.started = true
 			item.wake = make(chan struct{}, 1)
-			l.wg.Add(1)
-			go s.runLiveItem(item)
+			s.workers.Go(func() { s.runLiveItem(item) })
 		} else {
 			// Pure prose (or un-languaged fence) so far: fold digest/streamed
 			// inline and discard pending bytes/steps without spawning a worker.
@@ -304,8 +302,7 @@ func (s *Service) EndAssistantText(threadID, itemID, text string) {
 		item.wake = make(chan struct{}, 1)
 		item.endText = text
 		item.ended = true
-		l.wg.Add(1)
-		go s.runLiveItem(item)
+		s.workers.Go(func() { s.runLiveItem(item) })
 		l.mu.Unlock()
 		item.signal()
 		return
@@ -370,13 +367,16 @@ func (s *Service) LiveItemCount() int {
 }
 
 // Close stops live highlighting and waits for every row's goroutine to
-// release its trees. Later deltas are ignored.
+// release its trees and for every diff seeder to finish. Later deltas and
+// diff payloads are ignored.
 func (s *Service) Close() {
 	l := &s.live
 	l.mu.Lock()
 	if !l.closed {
 		l.closed = true
 		close(l.stop)
+		// Under l.mu, so a row admitted while the service was open starts.
+		s.workers.Stop()
 		for key, item := range l.items {
 			if !item.started {
 				delete(l.items, key)
@@ -384,7 +384,7 @@ func (s *Service) Close() {
 		}
 	}
 	l.mu.Unlock()
-	l.wg.Wait()
+	s.workers.Wait()
 }
 
 func (item *liveItem) signal() {
@@ -398,7 +398,6 @@ func (item *liveItem) signal() {
 // releases the row when it ends, is purged, or the service closes.
 func (s *Service) runLiveItem(item *liveItem) {
 	l := &s.live
-	defer l.wg.Done()
 	defer s.releaseLiveFence(item)
 	pace := time.NewTimer(0)
 	defer pace.Stop()

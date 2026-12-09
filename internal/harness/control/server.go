@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/loopback"
+	"agent-overflow/internal/workgroup"
 )
 
 // longPollWindow bounds a /commands request. Mocks immediately re-poll,
@@ -158,6 +159,9 @@ type Server struct {
 	reapGrace time.Duration
 	alive     func(pid int) bool
 
+	// longPolls is how many /commands polls wait for a command, under mu.
+	longPolls int
+
 	// done releases active long-polls on Shutdown. http.Server.Shutdown
 	// waits for handlers but does not cancel their request contexts, so
 	// without this a connected /commands poll would pin shutdown for
@@ -166,6 +170,8 @@ type Server struct {
 
 	listener net.Listener
 	httpSrv  *http.Server
+	// serving joins the serve goroutine; Shutdown waits for it.
+	serving workgroup.Group
 }
 
 type mockConn struct {
@@ -223,11 +229,11 @@ func (s *Server) Start() error {
 	mux.HandleFunc("POST /forge", s.auth(s.handleForge))
 	s.httpSrv = &http.Server{Handler: mux}
 
-	go func() {
+	s.serving.Go(func() {
 		if err := s.httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("harness control: serve: %v", err)
 		}
-	}()
+	})
 	return nil
 }
 
@@ -255,7 +261,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		close(s.done)
 	}
 	s.mu.Unlock()
-	return s.httpSrv.Shutdown(ctx)
+	err := s.httpSrv.Shutdown(ctx)
+	// Shutdown closed the listener first, so Serve has returned or is
+	// returning.
+	s.serving.Close()
+	return err
 }
 
 // Command queues a live command for a mock. Errors when the mock is
@@ -428,6 +438,14 @@ func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
 
 	// Long-poll: wait for the first command, then drain whatever else
 	// is immediately available so a burst arrives as one response.
+	s.mu.Lock()
+	s.longPolls++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.longPolls--
+		s.mu.Unlock()
+	}()
 	select {
 	case cmd := <-conn.commands:
 		s.deliver(w, conn, append(out, cmd))

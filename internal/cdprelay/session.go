@@ -93,12 +93,15 @@ func (s *session) openStream(local net.Conn) (*stream, error) {
 		st.finish("local write failed")
 	})
 	s.streams[st.id] = st
-	s.endpoint.wg.Add(1)
+	if !s.endpoint.members.Go(st.writer.Run) {
+		// Close shuts the live session down before it stops members, so a
+		// session still open here was never installed or is being replaced.
+		delete(s.streams, st.id)
+		s.mu.Unlock()
+		st.finish(ErrRelayClosed.Error())
+		return nil, ErrRelayClosed
+	}
 	s.mu.Unlock()
-	go func() {
-		defer s.endpoint.wg.Done()
-		st.writer.Run()
-	}()
 
 	fail := func(err error) (*stream, error) {
 		st.finish(err.Error())

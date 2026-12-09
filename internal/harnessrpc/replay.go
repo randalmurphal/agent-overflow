@@ -119,7 +119,7 @@ func (h *Harness) HarnessReplayStatus() harness.ReplayStatus { return h.replayer
 // in both the snapshot (its DB write) and the event slice (its log
 // append) — or in neither — depending on where it straddles the two
 // capture points. Refusing an active turn makes the boundary exact.
-func (h *Harness) HarnessRecordStart(name, threadID string) (harnessRecording, error) {
+func (h *Harness) HarnessRecordStart(ctx context.Context, name, threadID string) (harnessRecording, error) {
 	if err := validateBundleName(name); err != nil {
 		return harnessRecording{}, err
 	}
@@ -178,7 +178,7 @@ func (h *Harness) HarnessRecordStart(name, threadID string) (harnessRecording, e
 		return harnessRecording{}, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), recordDrainTimeout)
+	ctx, cancel := context.WithTimeout(ctx, recordDrainTimeout)
 	defer cancel()
 	if err := replayLog.WaitForDrain(ctx); err != nil {
 		return fail(fmt.Errorf("event log did not drain before capture: %w", err))
@@ -224,7 +224,7 @@ func (h *Harness) HarnessRecordStart(name, threadID string) (harnessRecording, e
 // half-built bundle dir is removed so the name is reusable, and the
 // error says what was lost. (Discard-on-failure beats a retryable slot:
 // every failure here means the window is already unreliable.)
-func (h *Harness) HarnessRecordStop() (HarnessBundleMeta, error) {
+func (h *Harness) HarnessRecordStop(ctx context.Context) (HarnessBundleMeta, error) {
 	h.mu.Lock()
 	rec := h.recording
 	h.recording = nil
@@ -243,7 +243,7 @@ func (h *Harness) HarnessRecordStop() (HarnessBundleMeta, error) {
 	if replayLog == nil || !replayLog.Enabled() {
 		return fail(fmt.Errorf("event log was disabled during the recording window"))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), recordDrainTimeout)
+	ctx, cancel := context.WithTimeout(ctx, recordDrainTimeout)
 	defer cancel()
 	if err := replayLog.WaitForDrain(ctx); err != nil {
 		return fail(fmt.Errorf("event log did not drain before capture: %w", err))

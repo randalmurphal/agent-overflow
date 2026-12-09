@@ -3,6 +3,7 @@ package worktreewatch
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recorder counts OnChange calls per project, keeps the removals each call
@@ -64,6 +66,9 @@ func (r *recorder) waitCount(t *testing.T, project string, n int, within time.Du
 }
 
 // assertNoMore proves nothing further is reported for project during quiet.
+// It is a negative window: it checks that timed reads of an unchanged
+// registry (liveness, polling) report nothing, and those reads leave no
+// state a test can wait on.
 func (r *recorder) assertNoMore(t *testing.T, project string, quiet time.Duration) {
 	t.Helper()
 	before := r.count(project)
@@ -71,6 +76,34 @@ func (r *recorder) assertNoMore(t *testing.T, project string, quiet time.Duratio
 	if after := r.count(project); after != before {
 		t.Fatalf("project %s reported %d more times during a quiet window", project, after-before)
 	}
+}
+
+// assertSettled waits until the manager's last read of project matches the
+// registry on disk and no OnChange call for it runs or is owed, then
+// requires the report count to be want. With the disk unchanged from then
+// on, no later read can report again.
+func assertSettled(t *testing.T, m *Manager, rec *recorder, project string, want int) {
+	t.Helper()
+	waitfor.Within(t, 5*time.Second, "the manager to settle on "+project, func() bool {
+		current, err := snapshot(project)
+		if err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		pw := m.projects[project]
+		return pw != nil && pw.initialized && !pw.running && !pw.rerun && slices.Equal(pw.last, current)
+	})
+	if got := rec.count(project); got != want {
+		t.Fatalf("project %s reported %d times once settled, want %d", project, got, want)
+	}
+}
+
+// projectState runs read under m.mu with project's watch state.
+func projectState[T any](m *Manager, project string, read func(*projectWatch) T) T {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return read(m.projects[project])
 }
 
 func newTestManager(t *testing.T, rec *recorder, cfg Config) *Manager {
@@ -117,7 +150,7 @@ func TestRegistryChangesAreReported(t *testing.T) {
 
 	// The first watch reports the project once.
 	rec.waitCount(t, repo, 1, 5*time.Second)
-	rec.assertNoMore(t, repo, 150*time.Millisecond)
+	assertSettled(t, m, rec, repo, 1)
 	if got := m.Projects(); len(got) != 1 || got[0] != repo {
 		t.Fatalf("Projects() = %v, want [%s]", got, repo)
 	}
@@ -126,12 +159,12 @@ func TestRegistryChangesAreReported(t *testing.T) {
 	// common-dir watch is what sees it appear.
 	worktree := addWorktree(t, repo, "feature-add")
 	rec.waitCount(t, repo, 2, 5*time.Second)
-	rec.assertNoMore(t, repo, 150*time.Millisecond)
+	assertSettled(t, m, rec, repo, 2)
 
 	// A removal in a terminal: the registration and the directory both go.
 	testutil.RunGit(t, repo, "worktree", "remove", "--force", worktree)
 	rec.waitCount(t, repo, 3, 5*time.Second)
-	rec.assertNoMore(t, repo, 150*time.Millisecond)
+	assertSettled(t, m, rec, repo, 3)
 	if m.Polling() {
 		t.Fatal("manager fell back to polling on a filesystem where watches install")
 	}
@@ -211,12 +244,15 @@ func TestRemovedProjectStopsReporting(t *testing.T) {
 	if got := m.Projects(); len(got) != 1 || got[0] != other {
 		t.Fatalf("Projects() = %v, want [%s]", got, other)
 	}
+	// The dropped project's change comes first, so any read it could cause
+	// is no later than the one that reports the kept project's change.
 	addWorktree(t, repo, "feature-gone")
-	rec.assertNoMore(t, repo, 300*time.Millisecond)
-
-	// The kept project is still live.
 	addWorktree(t, other, "feature-kept")
 	rec.waitCount(t, other, 2, 5*time.Second)
+	assertSettled(t, m, rec, other, 2)
+	if n := rec.count(repo); n != 1 {
+		t.Fatalf("project %s reported %d times after it was dropped, want 1", repo, n)
+	}
 }
 
 // A change observed while OnChange runs yields exactly one more call, not
@@ -256,9 +292,17 @@ func TestChangesDuringACallCoalesceIntoOneMoreCall(t *testing.T) {
 	first := addWorktree(t, repo, "feature-one")
 	addWorktree(t, repo, "feature-two")
 	testutil.RunGit(t, repo, "worktree", "remove", "--force", first)
-	// Give the loop time to read the registry (several times) while the
-	// first call is still running.
-	time.Sleep(200 * time.Millisecond)
+	final, err := snapshot(repo)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	// The loop has read the final registry while the first call still runs,
+	// so the follow-up it owes is the only one: no later read differs.
+	waitfor.Within(t, 5*time.Second, "the final registry read during the blocked call", func() bool {
+		return projectState(m, repo, func(pw *projectWatch) bool {
+			return pw.running && pw.rerun && slices.Equal(pw.last, final)
+		})
+	})
 	close(release)
 
 	select {
@@ -266,7 +310,9 @@ func TestChangesDuringACallCoalesceIntoOneMoreCall(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no follow-up call after the blocked call returned")
 	}
-	time.Sleep(200 * time.Millisecond)
+	waitfor.Within(t, 5*time.Second, "the follow-up call to return", func() bool {
+		return projectState(m, repo, func(pw *projectWatch) bool { return !pw.running })
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if calls != 2 {
@@ -284,8 +330,11 @@ func TestProjectThatIsNotACheckoutIsWatchedOnceItBecomesOne(t *testing.T) {
 	testutil.RunGit(t, dir, "init", "-b", "main")
 	// Nothing registered yet, so the snapshot is unchanged and nothing is
 	// reported; the liveness read re-derives the registry dir and arms the
-	// watches so the first worktree is then seen through them.
-	time.Sleep(200 * time.Millisecond)
+	// watches, under the same lock, so the first worktree is then seen
+	// through them.
+	waitfor.Within(t, 5*time.Second, "a liveness read to find the new registry", func() bool {
+		return projectState(m, dir, func(pw *projectWatch) bool { return pw.registryDir != "" })
+	})
 	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -316,10 +365,11 @@ func TestCloseWaitsForCallsInFlight(t *testing.T) {
 		m.Close()
 		close(closed)
 	}()
+	waitfor.Within(t, 5*time.Second, "Close to wait on the manager's goroutines", m.workers.Waiting)
 	select {
 	case <-closed:
 		t.Fatal("Close returned while OnChange was still running")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	close(release)
 	select {
@@ -410,10 +460,20 @@ func TestRemovalsDuringACallReachTheNextCall(t *testing.T) {
 	m.SetProjects([]string{repo})
 	<-started
 
+	// Each removal is read on its own while the first call runs.
+	pendingRemovals := func(want ...string) func() bool {
+		return func() bool {
+			return projectState(m, repo, func(pw *projectWatch) bool {
+				return slices.Equal(slices.Sorted(maps.Keys(pw.removed)), want)
+			})
+		}
+	}
 	testutil.RunGit(t, repo, "worktree", "remove", "--force", first)
-	time.Sleep(150 * time.Millisecond)
+	waitfor.Within(t, 5*time.Second, "the first removal's read", pendingRemovals(first))
 	testutil.RunGit(t, repo, "worktree", "remove", "--force", second)
-	time.Sleep(150 * time.Millisecond)
+	both := []string{first, second}
+	slices.Sort(both)
+	waitfor.Within(t, 5*time.Second, "the second removal's read", pendingRemovals(both...))
 	close(release)
 	select {
 	case <-started:

@@ -6,7 +6,8 @@ import (
 	"net"
 	"net/http"
 	"sync"
-	"sync/atomic"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // Servers are an engine's origins on loopback listeners: one per Jira
@@ -18,17 +19,12 @@ type Servers struct {
 	tempo  *server
 	linear *server
 
-	closeOnce sync.Once
-	// serving counts the serve goroutines; live is how many have not
-	// returned.
-	serving sync.WaitGroup
-	live    atomic.Int32
+	// serving joins the serve goroutines; answering joins the requests
+	// being answered and refuses new ones once Close begins.
+	serving   workgroup.Group
+	answering workgroup.Group
 
-	// mu guards closed and the Add of answering, so no request starts
-	// counting once Close waits.
-	mu        sync.Mutex
-	closed    bool
-	answering sync.WaitGroup
+	mu sync.Mutex
 	// err is the first error a server stopped with other than Close.
 	err error
 }
@@ -101,37 +97,25 @@ func (s *Servers) start(e *Engine, listen func(network, addr string) (net.Listen
 	srv := &server{origin: o, url: "http://" + ln.Addr().String(), conns: map[net.Conn]struct{}{}}
 	srv.srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !s.begin() {
+			leave, ok := s.answering.Enter()
+			if !ok {
 				panic(http.ErrAbortHandler)
 			}
-			defer s.answering.Done()
+			defer leave()
 			h.ServeHTTP(w, r)
 		}),
 		ConnState: srv.track,
 	}
-	s.serving.Add(1)
-	s.live.Add(1)
-	go func() {
-		defer s.serving.Done()
-		defer s.live.Add(-1)
+	// serve does not hand s out until every origin started, so no Close
+	// has stopped serving yet and Go admits this one.
+	s.serving.Go(func() {
 		// Serve returns http.ErrServerClosed once Close shuts the server;
 		// any other end is kept for Err.
 		if err := srv.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			s.fail(fmt.Errorf("trackerfake: serve %s: %w", o, err))
 		}
-	}()
+	})
 	return srv, nil
-}
-
-// begin counts a request being answered; false once Close has begun.
-func (s *Servers) begin() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return false
-	}
-	s.answering.Add(1)
-	return true
 }
 
 func (s *Servers) fail(err error) {
@@ -199,18 +183,14 @@ func (s *Servers) CloseClientConnections() {
 // being answered has ended (a held one ends with its closed connection).
 // Close may be called more than once; requests after it fail to connect.
 func (s *Servers) Close() {
-	s.closeOnce.Do(func() {
-		s.mu.Lock()
-		s.closed = true
-		s.mu.Unlock()
-		for _, srv := range s.all() {
-			// Close reports only the listener's own close error, which
-			// leaves nothing to do: the server is shut either way.
-			_ = srv.srv.Close()
-		}
-		s.serving.Wait()
-		s.answering.Wait()
-	})
+	s.answering.Stop()
+	for _, srv := range s.all() {
+		// Close reports only the listener's own close error, which
+		// leaves nothing to do: the server is shut either way.
+		_ = srv.srv.Close()
+	}
+	s.serving.Close()
+	s.answering.Wait()
 }
 
 func (s *Servers) all() []*server {

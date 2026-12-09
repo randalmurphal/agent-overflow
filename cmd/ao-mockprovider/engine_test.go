@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/scenario"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordingWriter captures each Write call separately so chunked
@@ -85,7 +86,7 @@ func (r *recordingReporter) snapshot() []control.Report {
 func newUnitEngine(t *testing.T, buf *bytes.Buffer) *engine {
 	t.Helper()
 	sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderClaude}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(buf), &reporter{}, scenario.Vars{
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(buf), &reporter{}, scenario.Vars{
 		"SESSION_ID": "s1",
 		"CWD":        "/ws",
 	})
@@ -223,7 +224,7 @@ func TestWriteFileRefusesCwdOutsideTheWorkspaceRoot(t *testing.T) {
 	var buf bytes.Buffer
 	rec := newRecordingReporter()
 	sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderClaude}
-	e := newEngine(sc, t.TempDir(), outside, newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
+	e := newEngine(t.Context(), sc, t.TempDir(), outside, newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
 
 	e.runStep(e.varsForTurn(1), 1, scenario.Step{WriteFile: &scenario.WriteFileStep{Path: "src/settings.ts", Content: "x"}})
 	if _, err := os.Stat(filepath.Join(outside, "src", "settings.ts")); !os.IsNotExist(err) {
@@ -251,7 +252,7 @@ func TestWriteFileRefusesCwdOutsideTheWorkspaceRoot(t *testing.T) {
 	if err := os.MkdirAll(inside, 0o755); err != nil {
 		t.Fatalf("mkdir workspace: %v", err)
 	}
-	e = newEngine(sc, t.TempDir(), inside, newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
+	e = newEngine(t.Context(), sc, t.TempDir(), inside, newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
 	e.runStep(e.varsForTurn(1), 1, scenario.Step{WriteFile: &scenario.WriteFileStep{Path: "src/settings.ts", Content: "ok"}})
 	data, err := os.ReadFile(filepath.Join(root, "ws", "src", "settings.ts"))
 	if err != nil {
@@ -330,19 +331,7 @@ func TestWaitSignalGateAdvance(t *testing.T) {
 	}()
 
 	// Wait for the gate to open, then release it.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		e.mu.Lock()
-		open := e.gate != nil
-		e.mu.Unlock()
-		if open {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("gate never opened")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForGate(t, e)
 
 	e.advance("other") // wrong name buffers, must not release
 	select {
@@ -514,19 +503,11 @@ func TestAdvanceBufferIsCapped(t *testing.T) {
 // waitForGate blocks until the engine has a gate open.
 func waitForGate(t *testing.T, e *engine) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "the gate to open", func() bool {
 		e.mu.Lock()
-		open := e.gate != nil
-		e.mu.Unlock()
-		if open {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("gate never opened")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer e.mu.Unlock()
+		return e.gate != nil
+	})
 }
 
 // TestWaitSignalConsumesBufferedAdvance is the race tolerance the buffer
@@ -633,19 +614,11 @@ func TestAfterTurnsPolicies(t *testing.T) {
 			e.runTurn(2)
 			close(done)
 		}()
-		deadline := time.Now().Add(2 * time.Second)
-		for {
+		waitfor.Until(t, "the silent turn to become active", func() bool {
 			e.mu.Lock()
-			active := e.activeTurn == 2
-			e.mu.Unlock()
-			if active {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("silent turn never became active")
-			}
-			time.Sleep(time.Millisecond)
-		}
+			defer e.mu.Unlock()
+			return e.activeTurn == 2
+		})
 		if !e.interruptTurn("") {
 			t.Fatal("silent turn was not interruptible")
 		}
@@ -740,6 +713,15 @@ func TestRepeatStepUnboundedStopsOnInterrupt(t *testing.T) {
 	e.adapter = &stubAdapter{}
 	e.startTurn(1)
 	defer e.finishTurn(1)
+	// Each emitted line lands here, so the interrupt can wait for a few
+	// iterations and land mid-loop rather than before it starts.
+	emitted := make(chan struct{}, 3)
+	e.w.onLine(func(string) {
+		select {
+		case emitted <- struct{}{}:
+		default:
+		}
+	})
 
 	done := make(chan struct{})
 	go func() {
@@ -752,9 +734,9 @@ func TestRepeatStepUnboundedStopsOnInterrupt(t *testing.T) {
 		})
 		close(done)
 	}()
-	// Let a few iterations land so the interrupt lands mid-loop rather
-	// than before it starts.
-	time.Sleep(30 * time.Millisecond)
+	for range cap(emitted) {
+		<-emitted
+	}
 	if !e.interruptTurn("") {
 		t.Fatal("active turn was not interrupted")
 	}
@@ -787,7 +769,7 @@ func TestScenarioDoneFiresOncePerTurn(t *testing.T) {
 		// One scripted turn, so turns 2 and 3 both land on repeatLast.
 		Turns: []scenario.Turn{{Label: "only", Steps: []scenario.Step{{Emit: &scenario.EmitStep{Lines: []string{`{"t":${TURN}}`}}}}}},
 	}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
 	e.exitFn = func(code int) { t.Fatalf("unexpected exit(%d)", code) }
 	e.adapter = &stubAdapter{}
 
@@ -818,7 +800,7 @@ func TestScenarioDoneDedupesWithinOneTurn(t *testing.T) {
 	var buf bytes.Buffer
 	rec := newRecordingReporter()
 	sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderClaude}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
 
 	e.reportScenarioDone(2)
 	e.reportScenarioDone(2)
@@ -875,7 +857,7 @@ func TestCoalescedEmitIsOneWrite(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &recordingWriter{}
 			sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderClaude}
-			e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(rec), &reporter{}, scenario.Vars{"SESSION_ID": "s1"})
+			e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(rec), &reporter{}, scenario.Vars{"SESSION_ID": "s1"})
 
 			e.runEmit(e.varsForTurn(0), &scenario.EmitStep{Lines: tc.lines, Coalesce: tc.coalesce})
 
@@ -900,7 +882,7 @@ func TestExitDelayHoldsTheExit(t *testing.T) {
 		Provider:    scenario.ProviderClaude,
 		ExitDelayMs: 40,
 	}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), &reporter{}, scenario.Vars{"SESSION_ID": "s1"})
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), &reporter{}, scenario.Vars{"SESSION_ID": "s1"})
 
 	start := time.Now()
 	e.awaitExitDelay()
@@ -916,7 +898,7 @@ func TestCaptureBindsAVarForLaterTurns(t *testing.T) {
 	var buf bytes.Buffer
 	rec := newRecordingReporter()
 	sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderClaude}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{
 		"SESSION_ID": "s1",
 		"CWD":        "/ws",
 	})
@@ -956,7 +938,7 @@ func TestCaptureThatMatchesNothingBindsNothingAndReportsIt(t *testing.T) {
 	var buf bytes.Buffer
 	rec := newRecordingReporter()
 	sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderClaude}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), rec.reporter, scenario.Vars{"SESSION_ID": "s1"})
 	e.exitFn = func(code int) { t.Fatalf("unexpected exit(%d)", code) }
 
 	vars := e.varsForTurn(1)

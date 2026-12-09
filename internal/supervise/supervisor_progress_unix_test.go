@@ -3,10 +3,14 @@
 package supervise
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A serve trial whose hello says it reports progress is judged by the stall
@@ -108,7 +112,8 @@ func TestATrialThatKeepsProgressingCommitsPastTheLegacyBudget(t *testing.T) {
 	err := rig.runUntilCondition(config, func() {
 		rig.waitForLog("committed 2.0.0", 1)
 		// Longer than the window, with the committed backend reporting
-		// nothing: a judge still armed would roll the commit back here.
+		// nothing: a judge still armed would roll the commit back here. A
+		// negative window on the real clock the judge runs on.
 		time.Sleep(stallTestWindow + stallTestWindow/5)
 	})
 	if err != nil {
@@ -225,14 +230,7 @@ func TestAFailedFrameOutsideATrialChangesNothing(t *testing.T) {
 // waitForSupervisorLog blocks until a supervisor log line contains want.
 func (r *rig) waitForSupervisorLog(want string) {
 	r.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		for _, line := range r.supervisorLog() {
-			if strings.Contains(line, want) {
-				return
-			}
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	r.t.Fatalf("waited for a supervisor log line containing %q; saw %v", want, r.supervisorLog())
+	waitfor.Within(r.t, 20*time.Second, fmt.Sprintf("a supervisor log line containing %q", want), func() bool {
+		return slices.ContainsFunc(r.supervisorLog(), func(line string) bool { return strings.Contains(line, want) })
+	})
 }

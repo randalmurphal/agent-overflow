@@ -8,6 +8,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"agent-overflow/internal/fswatch"
+	"agent-overflow/internal/workgroup"
 )
 
 // Feed is the event source of a loop under test: the loop reads only the
@@ -20,7 +21,7 @@ type Feed struct {
 	watcher *fsnotify.Watcher
 	events  chan fsnotify.Event
 	errors  chan error
-	drained sync.WaitGroup
+	drained workgroup.Group
 
 	closeOnce sync.Once
 	closeErr  error
@@ -32,17 +33,14 @@ type Feed struct {
 // test's through Source.
 func NewFeed(watcher *fsnotify.Watcher) *Feed {
 	f := &Feed{watcher: watcher, events: make(chan fsnotify.Event), errors: make(chan error)}
-	f.drained.Add(2)
-	go func() {
-		defer f.drained.Done()
+	f.drained.Go(func() {
 		for range watcher.Events {
 		}
-	}()
-	go func() {
-		defer f.drained.Done()
+	})
+	f.drained.Go(func() {
 		for range watcher.Errors {
 		}
-	}()
+	})
 	return f
 }
 
@@ -56,7 +54,7 @@ func (f *Feed) Source() fswatch.Source {
 func (f *Feed) Close() error {
 	f.closeOnce.Do(func() {
 		f.closeErr = f.watcher.Close()
-		f.drained.Wait()
+		f.drained.Close()
 		f.mu.Lock()
 		f.closed = true
 		f.mu.Unlock()

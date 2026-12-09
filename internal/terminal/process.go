@@ -178,6 +178,8 @@ func startWithRead(cfg ProcessConfig, readMaster func(fd int, buf []byte) (int, 
 		pauseNudge: time.Sleep,
 	}
 
+	// The pump and the waiter end with the pty and the shell, and publish
+	// their end on output and done, which Session and shutdown join.
 	go p.pumpOutput()
 	go p.awaitExit()
 

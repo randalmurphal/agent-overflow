@@ -15,6 +15,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -92,7 +93,7 @@ func newEnv(stdout, stderr io.Writer) *env {
 func Run(args []string, stdout, stderr io.Writer) int {
 	e := newEnv(stdout, stderr)
 	if len(args) > 0 && args[0] == "--watchdog" {
-		if err := runDetachedWatchdog(args[1:]); err != nil {
+		if err := runDetachedWatchdog(context.Background(), args[1:]); err != nil {
 			fmt.Fprintf(stderr, "ao-harness watchdog: %v\n", err)
 			return exitError
 		}

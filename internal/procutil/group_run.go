@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // DefaultTerminateGrace is how long a group gets to exit after SIGTERM before
@@ -126,9 +128,9 @@ type Group struct {
 	// Stderr's when the command has one.
 	readers []*os.File
 	pipeErr error
-	// drained closes when every copy into Output and Stderr has ended;
-	// copyErr is set before that.
-	drained chan struct{}
+	// copies are the copies into Output and Stderr, all started by
+	// StartGroup; copyErr is set before each ends.
+	copies  workgroup.Group
 	copyMu  sync.Mutex
 	copyErr error
 
@@ -157,7 +159,7 @@ func StartGroup(ctx context.Context, reaper Reaper, command GroupCommand) (*Grou
 	}
 	group := &Group{
 		ctx: ctx, reaper: reaper, grace: command.TerminateGrace, keepLeftovers: command.KeepLeftovers,
-		kill: command.kill, drained: make(chan struct{}),
+		kill: command.kill,
 	}
 	if group.grace <= 0 {
 		group.grace = DefaultTerminateGrace
@@ -199,18 +201,9 @@ func StartGroup(ctx context.Context, reaper Reaper, command GroupCommand) (*Grou
 	// The children hold the write ends now. These copies would keep the
 	// drain open until the grace in Wait.
 	group.pipeErr = closeFiles(writers)
-	var copies sync.WaitGroup
 	for i, reader := range readers {
-		copies.Add(1)
-		go func() {
-			defer copies.Done()
-			group.copyOutput(sinks[i], reader)
-		}()
+		group.copies.Go(func() { group.copyOutput(sinks[i], reader) })
 	}
-	go func() {
-		copies.Wait()
-		close(group.drained)
-	}()
 	reaper.Watch(cmd.Process.Pid)
 	return group, nil
 }
@@ -260,6 +253,8 @@ func (g *Group) Wait() (GroupOutcome, error) {
 
 func (g *Group) supervise() (GroupOutcome, error) {
 	waited := make(chan error, 1)
+	// Not joined: a leader that outlives SIGKILL is abandoned below, and
+	// this Wait returns only when it exits.
 	go func() { waited <- g.cmd.Wait() }()
 	var waitErr error
 	stopped := false
@@ -282,12 +277,11 @@ func (g *Group) supervise() (GroupOutcome, error) {
 	} else {
 		waitErr = errors.Join(waitErr, g.releaseWhenEmpty(leftovers))
 	}
-	held := false
-	select {
-	case <-g.drained:
-	case <-time.After(groupDrainGrace):
-		held = true
-	}
+	// The grace runs whether or not ctx ended: a stopped command's output
+	// still gets its moment to arrive.
+	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(g.ctx), groupDrainGrace)
+	held := g.copies.WaitContext(drainCtx) != nil
+	cancelDrain()
 	code := -1
 	if g.cmd.ProcessState != nil {
 		code = g.cmd.ProcessState.ExitCode()
@@ -324,7 +318,7 @@ func (g *Group) handOffKeptLeftovers() {
 // the sweep still feeds, and reports the output path's failures.
 func (g *Group) settle() error {
 	err := errors.Join(g.pipeErr, closeFiles(g.readers))
-	<-g.drained
+	g.copies.Wait()
 	return errors.Join(err, g.copyErr)
 }
 

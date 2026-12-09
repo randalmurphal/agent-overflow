@@ -125,7 +125,9 @@ func main() {
 		base["SESSION_ID"] = sessionID
 	}
 
-	e := newEngine(src.sc, src.fixtureRoot, cwd, w, rep, base)
+	// The process lifetime: it ends only when the process exits.
+	ctx := context.Background()
+	e := newEngine(ctx, src.sc, src.fixtureRoot, cwd, w, rep, base)
 	installSignalHandler(e)
 
 	// Claude's permission configuration is entirely argv, so it is
@@ -156,7 +158,7 @@ func main() {
 	// on the very first poll, and login_complete is dispatched THROUGH the
 	// adapter.
 	if src.client != nil {
-		go src.client.Poll(context.Background(), e.handleCommand)
+		go src.client.Poll(ctx, e.handleCommand)
 	}
 
 	go e.run()

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/procutil"
@@ -96,19 +97,23 @@ func TestSnapshotMatchesItsFramesWhileOutputArrives(t *testing.T) {
 }
 
 // Output that never ends a line is shown within the flush interval of its
-// first byte, however steadily more of it arrives.
+// first byte, however steadily more of it arrives. It runs on synctest's
+// clock, so the bound is exact on a slow machine.
 func TestSteadyOutputWithoutNewlinesIsFlushedOnTime(t *testing.T) {
 	t.Parallel()
-	rec := &recorder{}
-	_, sink := newTestCapture(t, rec)
-	deadline := time.Now().Add(6 * flushInterval)
-	for time.Now().Before(deadline) {
-		if _, err := sink.Write([]byte(".")); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recorder{}
+		_, sink := newTestCapture(t, rec)
+		const step = flushInterval / 5
+		start := time.Now()
+		for time.Since(start) <= flushInterval+step {
+			if _, err := sink.Write([]byte(".")); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(step)
 		}
-		time.Sleep(flushInterval / 5)
-	}
-	if frames := framesThrough(rec, ^uint64(0)); frames == "" {
-		t.Fatal("no frame was emitted while output kept arriving")
-	}
+		if frames := framesThrough(rec, ^uint64(0)); frames == "" {
+			t.Fatalf("no frame was emitted within %s of the first byte while output kept arriving", flushInterval+step)
+		}
+	})
 }

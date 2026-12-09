@@ -17,6 +17,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"agent-overflow/internal/gitroot"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -98,10 +99,10 @@ type Manager struct {
 	closing   atomic.Bool
 	setGen    atomic.Uint64
 	closeOnce sync.Once
-	closeDone chan struct{}
 	done      chan struct{}
-	loopDone  chan struct{}
-	dispatch  sync.WaitGroup
+	// workers joins the read loop, SetProjectsAsyncIfGen's reads and the
+	// OnChange calls. The loop closes the filesystem watcher as it exits.
+	workers workgroup.Group
 	// pending is the set of project keys whose watches delivered an event
 	// since the last read; the loop owns it.
 	pending map[string]struct{}
@@ -136,13 +137,11 @@ func NewManager(cfg Config) *Manager {
 		cfg.LivenessInterval = DefaultLivenessInterval
 	}
 	m := &Manager{
-		cfg:       cfg,
-		projects:  make(map[string]*projectWatch),
-		byDir:     make(map[string]map[string]struct{}),
-		closeDone: make(chan struct{}),
-		done:      make(chan struct{}),
-		loopDone:  make(chan struct{}),
-		pending:   make(map[string]struct{}),
+		cfg:      cfg,
+		projects: make(map[string]*projectWatch),
+		byDir:    make(map[string]map[string]struct{}),
+		done:     make(chan struct{}),
+		pending:  make(map[string]struct{}),
 	}
 	if !cfg.disableFSWatch {
 		fs, err := fsnotify.NewWatcher()
@@ -155,7 +154,7 @@ func NewManager(cfg Config) *Manager {
 	if m.fs == nil {
 		m.polling = true
 	}
-	go m.loop()
+	m.workers.Go(m.loop)
 	return m
 }
 
@@ -173,10 +172,10 @@ func (m *Manager) SetProjects(projects []string) {
 	m.setProjects(projects, false, 0)
 }
 
-// SetProjectsAsyncIfGen runs SetProjects on a goroutine outside the caller's
-// shutdown wait group (such as App.unattendedLoops) so a stalled initial
-// filesystem snapshot or ExtraDir callback does not block Shutdown from
-// reaching CloseContext's bounded deadline. If close has already started or a
+// SetProjectsAsyncIfGen runs SetProjects on a goroutine the manager joins,
+// outside the caller's shutdown wait group (such as App.unattendedLoops), so
+// a stalled initial filesystem snapshot or ExtraDir callback does not block
+// Shutdown from reaching CloseContext's bounded deadline. If close has already started or a
 // newer SetProjects call has already advanced Generation past expectedGen, the
 // stale snapshot is dropped without overwriting the newer watched set.
 func (m *Manager) SetProjectsAsyncIfGen(projects []string, expectedGen uint64) {
@@ -184,7 +183,7 @@ func (m *Manager) SetProjectsAsyncIfGen(projects []string, expectedGen uint64) {
 		return
 	}
 	copied := slices.Clone(projects)
-	go m.setProjects(copied, true, expectedGen)
+	m.workers.Go(func() { m.setProjects(copied, true, expectedGen) })
 }
 
 func (m *Manager) setProjects(projects []string, checkGen bool, expectedGen uint64) {
@@ -247,47 +246,30 @@ func (m *Manager) Polling() bool {
 // Close stops the loop, drops every watch and waits for OnChange calls in
 // flight to return. Idempotent.
 func (m *Manager) Close() {
-	_ = m.CloseContext(context.Background())
+	m.beginClose()
+	m.workers.Wait()
 }
 
 // CloseContext stops the loop, drops every watch and waits for OnChange calls
-// in flight until they finish or ctx ends. A single shared close goroutine and
-// completion signal cover the entire close operation (including acquiring m.mu,
-// draining loopDone, closing fs, and waiting on in-flight callbacks), so
-// repeated timed-out calls never spawn extra waiters and a stalled filesystem
-// call or hung callback cannot block Shutdown past ctx.
+// in flight until they finish or ctx ends. The close itself runs on the
+// manager's own goroutines (the loop takes m.mu and closes the watcher as it
+// exits), so a stalled filesystem call or hung callback cannot block Shutdown
+// past ctx, and a repeated call waits for the same members again.
 func (m *Manager) CloseContext(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
+	m.beginClose()
+	if err := m.workers.WaitContext(ctx); err != nil {
+		return fmt.Errorf("worktree watcher did not finish closing: %w", err)
 	}
+	return nil
+}
+
+// beginClose stops the loop and refuses new reads and calls, once.
+func (m *Manager) beginClose() {
 	m.closeOnce.Do(func() {
 		m.closing.Store(true)
 		close(m.done)
-		go func() {
-			defer close(m.closeDone)
-			m.mu.Lock()
-			m.closed = true
-			m.mu.Unlock()
-			<-m.loopDone
-			if m.fs != nil {
-				if err := m.fs.Close(); err != nil {
-					log.Printf("worktreewatch: close fs watcher: %v", err)
-				}
-			}
-			m.dispatch.Wait()
-		}()
+		m.workers.Stop()
 	})
-	select {
-	case <-m.closeDone:
-		return nil
-	default:
-	}
-	select {
-	case <-m.closeDone:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("worktree watcher did not finish closing: %w", ctx.Err())
-	}
 }
 
 func (m *Manager) forgetLocked(pw *projectWatch) {
@@ -396,8 +378,10 @@ func (m *Manager) dispatchLocked(pw *projectWatch) {
 		return
 	}
 	pw.running = true
-	m.dispatch.Add(1)
-	go m.run(pw)
+	if !m.workers.Go(func() { m.run(pw) }) {
+		// Close began after the check above.
+		pw.running = false
+	}
 }
 
 // noteRemovedLocked adds to the pending removals every path that was
@@ -437,7 +421,6 @@ func (pw *projectWatch) takeRemovedLocked() []string {
 }
 
 func (m *Manager) run(pw *projectWatch) {
-	defer m.dispatch.Done()
 	m.mu.Lock()
 	removed := pw.takeRemovedLocked()
 	m.mu.Unlock()
@@ -517,7 +500,7 @@ func (m *Manager) evaluatePending() {
 }
 
 func (m *Manager) loop() {
-	defer close(m.loopDone)
+	defer m.closeWatcher()
 
 	debounce := time.NewTimer(m.cfg.Debounce)
 	if !debounce.Stop() {
@@ -572,5 +555,20 @@ func (m *Manager) loop() {
 				m.evaluateAll()
 			}
 		}
+	}
+}
+
+// closeWatcher runs as the loop exits. Taking m.mu waits out a SetProjects
+// that is arming watches, and marks the manager closed so no later one
+// arms any, before the watcher closes.
+func (m *Manager) closeWatcher() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	if m.fs == nil {
+		return
+	}
+	if err := m.fs.Close(); err != nil {
+		log.Printf("worktreewatch: close fs watcher: %v", err)
 	}
 }

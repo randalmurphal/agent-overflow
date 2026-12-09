@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 type syncBuffer struct {
@@ -51,29 +53,22 @@ func shellCommand(t *testing.T, script string, output *syncBuffer) GroupCommand 
 
 func waitForOutput(t *testing.T, output *syncBuffer, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if strings.Contains(output.String(), marker) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %q in %q", marker, output.String())
+	waitfor.Within(t, 10*time.Second, fmt.Sprintf("%q in the output", marker), func() bool {
+		return strings.Contains(output.String(), marker)
+	})
 }
 
 // recordedPID reads the process id a script wrote with `echo $! > file`.
 func recordedPID(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var pid int
+	waitfor.Within(t, 10*time.Second, "a process id recorded at "+path, func() bool {
 		data, err := os.ReadFile(path)
-		if pid, convErr := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && convErr == nil {
-			return pid
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no process id was recorded at %s", path)
-	return 0
+		recorded, convErr := strconv.Atoi(strings.TrimSpace(string(data)))
+		pid = recorded
+		return err == nil && convErr == nil
+	})
+	return pid
 }
 
 // running reports a process that has not exited. An exited process nobody
@@ -84,13 +79,7 @@ func running(pid int) bool {
 
 func waitForExit(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for running(pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("process %d is still running", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, fmt.Sprintf("process %d to exit", pid), func() bool { return !running(pid) })
 }
 
 // killAtCleanup ends a process a test left running on purpose.
@@ -262,6 +251,8 @@ func TestStartGroupRefusesACommandNoReaperWatches(t *testing.T) {
 	if !errors.Is(err, ErrNoReaper) {
 		t.Fatalf("StartGroup without a reaper: %v, want ErrNoReaper", err)
 	}
+	// A negative window: a command started by mistake would write the
+	// marker after StartGroup returned, and nothing else marks its absence.
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the command ran without a reaper: %v", err)
@@ -664,14 +655,10 @@ func startStoppable(t *testing.T, script string) (*exec.Cmd, string) {
 // waitForFile waits for a script to write path.
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("%s was not written", path)
+	waitfor.Within(t, 10*time.Second, path+" to be written", func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
 }
 
 // A leader that exits on SIGTERM leaves a child that ignores it; the child is

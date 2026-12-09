@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness/control"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const testFixture = `{
@@ -2555,16 +2556,20 @@ func TestHeldRefusalAnswersOnRelease(t *testing.T) {
 	}
 	answered := make(chan httpAnswer, 1)
 	go func() { answered <- glabSend(t, srv, "POST", approve, body) }()
-	recorded := func() bool {
-		log := e.Invocations(0).Invocations
-		return len(log) > 0 && log[len(log)-1].Route == "glab api approve"
-	}
-	for deadline := time.Now().Add(5 * time.Second); !recorded(); {
-		if time.Now().After(deadline) {
-			t.Fatal("the held request was not recorded")
+	// A held request is recorded when it arrives, under the lock that
+	// takes its hold.
+	recorded := func(n int) func() bool {
+		return func() bool {
+			held := 0
+			for _, inv := range e.Invocations(0).Invocations {
+				if inv.Route == "glab api approve" {
+					held++
+				}
+			}
+			return held == n
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	waitfor.Until(t, "the held request recorded", recorded(1))
 	select {
 	case got := <-answered:
 		t.Fatalf("a held refusal answered before its release: %+v", got)
@@ -2580,7 +2585,7 @@ func TestHeldRefusalAnswersOnRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { answered <- glabSend(t, srv, "POST", approve, body) }()
-	time.Sleep(100 * time.Millisecond)
+	waitfor.Until(t, "the second held request recorded", recorded(2))
 	e.Reset()
 	if got := <-answered; got.status != http.StatusConflict {
 		t.Fatalf("held across Reset = %+v", got)
@@ -2612,12 +2617,7 @@ func TestHeldRefusalDroppedLosesTheAnswer(t *testing.T) {
 		}
 		lost <- nil
 	}()
-	for deadline := time.Now().Add(5 * time.Second); len(e.Invocations(0).Invocations) == 0; {
-		if time.Now().After(deadline) {
-			t.Fatal("the held request was not recorded")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the held request recorded", func() bool { return len(e.Invocations(0).Invocations) > 0 })
 	if err := e.ReleaseRefusal(Release{Route: "glab api approve", Drop: true}); err != nil {
 		t.Fatal(err)
 	}

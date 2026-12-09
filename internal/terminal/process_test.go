@@ -19,6 +19,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestProcessStartNormalizesTerminalCapabilities(t *testing.T) {
@@ -216,15 +217,8 @@ func TestProcessKillsGroup(t *testing.T) {
 		t.Fatalf("Kill: %v", err)
 	}
 
-	// Give the kernel a brief moment to reap.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if !processAlive(childPID) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("child pid %d is still alive after Kill", childPID)
+	// The killed child is gone once PID 1 reaps it.
+	waitfor.Until(t, fmt.Sprintf("child pid %d to be gone after Kill", childPID), func() bool { return !processAlive(childPID) })
 }
 
 // A job the shell leaves in the background keeps the pty open, and the
@@ -354,18 +348,18 @@ func startShellWithBackgroundJob(t *testing.T, script string) (*Process, int) {
 // process when the test ends.
 func backgroundJobPID(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var pid int
+	waitfor.Until(t, "the background job's pid in "+path, func() bool {
 		raw, err := os.ReadFile(path)
-		if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && convErr == nil && pid > 0 {
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-			return pid
+		parsed, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || convErr != nil || parsed <= 0 {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("background job pid never written to %s", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		pid = parsed
+		return true
+	})
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	return pid
 }
 
 // collectOutput reads ch until it closes or timeout passes, reporting
@@ -492,6 +486,8 @@ func TestAProcessWithoutAReaperStartsNothing(t *testing.T) {
 	if !errors.Is(err, ErrNoReaper) {
 		t.Fatalf("Start = %v, want ErrNoReaper", err)
 	}
+	// A negative window: a refused process that ran anyway would have
+	// touched the marker by now.
 	time.Sleep(50 * time.Millisecond)
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Fatal("the refused process ran")

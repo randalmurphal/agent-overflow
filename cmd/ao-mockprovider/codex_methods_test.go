@@ -27,7 +27,7 @@ type codexRPCFrame struct {
 func newCodexUnitAdapter(t *testing.T, buf *bytes.Buffer, opts *scenario.CodexOptions) *codexAdapter {
 	t.Helper()
 	sc := &scenario.Scenario{Version: scenario.CurrentVersion, Name: "unit", Provider: scenario.ProviderCodex, Codex: opts}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(buf), &reporter{}, scenario.Vars{
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(buf), &reporter{}, scenario.Vars{
 		"THREAD_ID":  "th-unit",
 		"SESSION_ID": "th-unit",
 		"CWD":        "/ws",
@@ -308,7 +308,7 @@ func TestCodexInitializeCarriesTheScenarioProviderVersion(t *testing.T) {
 	if err := sc.Validate(); err != nil {
 		t.Fatalf("a pinned providerVersion must validate: %v", err)
 	}
-	e := newEngine(sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), &reporter{}, scenario.Vars{"THREAD_ID": "th"})
+	e := newEngine(t.Context(), sc, t.TempDir(), t.TempDir(), newLineWriter(&buf), &reporter{}, scenario.Vars{"THREAD_ID": "th"})
 	a := newCodexAdapter(e, newLineWriter(&buf), nil)
 	e.adapter = a
 

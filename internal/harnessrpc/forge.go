@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/loopback"
+	"agent-overflow/internal/workgroup"
 )
 
 func (h *Harness) onForgeInvocation(inv forgefake.Invocation) {
@@ -167,6 +168,8 @@ type ForgeAPIServer struct {
 	mu     sync.Mutex
 	server *http.Server
 	done   bool
+	// serving joins the serve goroutine; Shutdown waits for it.
+	serving workgroup.Group
 }
 
 // StartForgeAPI starts the fake forge's HTTP listener for h and returns
@@ -181,12 +184,12 @@ func StartForgeAPI(h *Harness) (*ForgeAPIServer, ForgeAPIEndpoint, error) {
 		return nil, ForgeAPIEndpoint{}, fmt.Errorf("forge API: listen on loopback: %w", err)
 	}
 	server := &http.Server{Handler: h.forge, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
+	s := &ForgeAPIServer{server: server}
+	s.serving.Go(func() {
 		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("harness forge API: serve: %v", err)
 		}
-	}()
-	s := &ForgeAPIServer{server: server}
+	})
 	h.mu.Lock()
 	h.forgeAPI = s
 	h.mu.Unlock()
@@ -214,14 +217,15 @@ func (s *ForgeAPIServer) Shutdown() {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.done {
-		return
+	if !s.done {
+		s.done = true
+		if err := s.server.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "harness: forge API shutdown: %v\n", err)
+		}
 	}
-	s.done = true
-	if err := s.server.Close(); err != nil {
-		fmt.Fprintf(os.Stderr, "harness: forge API shutdown: %v\n", err)
-	}
+	s.mu.Unlock()
+	// Close closed the listener, so Serve has returned or is returning.
+	s.serving.Close()
 }
 
 // forgeAPIServer returns the started listener, nil before StartForgeAPI.

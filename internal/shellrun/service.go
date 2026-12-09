@@ -18,10 +18,11 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/workgroup"
 )
 
-// Service owns every run, the registry lock, the stopped gate and the
-// WaitGroup that joins execution before the host's stores close.
+// Service owns every run, the registry lock and the group that joins
+// execution before the host's stores close.
 type Service struct {
 	config Config
 
@@ -33,8 +34,9 @@ type Service struct {
 	mu      sync.Mutex
 	runs    map[string]*run // by thread id
 	settled settledRuns
-	stopped bool
-	wg      sync.WaitGroup
+	// executions joins each run's goroutine. Stop stops it under mu, so a
+	// Start that holds mu either starts its run before Stop or is refused.
+	executions workgroup.Group
 }
 
 // settledRunsKept bounds the memory of settled runs. A repeated start arrives
@@ -94,11 +96,11 @@ func New(config Config) (*Service, error) {
 	if config.Reaper == nil {
 		return nil, errors.New("shellrun: reaper is required")
 	}
+	if config.Context == nil {
+		return nil, errors.New("shellrun: lifetime context is required")
+	}
 	if config.Emit == nil {
 		config.Emit = func(Event) {}
-	}
-	if config.Context == nil {
-		config.Context = context.Background
 	}
 	if config.ShutdownError == nil {
 		config.ShutdownError = errors.New("shell command service stopped")
@@ -163,20 +165,14 @@ func (s *Service) Start(request Request) (RunState, error) {
 	}
 
 	s.mu.Lock()
-	if s.stopped {
-		s.mu.Unlock()
-		return RunState{}, s.config.ShutdownError
-	}
+	defer s.mu.Unlock()
 	if s.earlier[request.RunID] {
-		s.mu.Unlock()
 		return RunState{}, ErrStartedBeforeRestart
 	}
 	if state, settled := s.settled.states[request.RunID]; settled {
-		s.mu.Unlock()
 		return RunState{ThreadID: request.ThreadID, RunID: request.RunID, Command: request.Command, State: state}, nil
 	}
 	if existing := s.runs[request.ThreadID]; existing != nil {
-		s.mu.Unlock()
 		if existing.request.RunID == request.RunID {
 			return existing.snapshot(), nil
 		}
@@ -187,16 +183,17 @@ func (s *Service) Start(request Request) (RunState, error) {
 		request: request, startedAt: s.config.Now(), cancel: cancel,
 		tail: procutil.NewTailBuffer(tailBytes), exited: make(chan struct{}),
 	}
-	s.runs[request.ThreadID] = current
-	s.wg.Add(1)
 	state := current.snapshot()
-	s.mu.Unlock()
-
-	go func() {
-		defer s.wg.Done()
+	// The run settles under mu, so it cannot leave the registry before this
+	// Start registers it.
+	if !s.executions.Go(func() {
 		defer cancel()
 		s.execute(ctx, current)
-	}()
+	}) {
+		cancel()
+		return RunState{}, s.config.ShutdownError
+	}
+	s.runs[request.ThreadID] = current
 	return state, nil
 }
 
@@ -305,7 +302,7 @@ func (s *Service) CancelDir(dir string) {
 // a Finish hook writes to are closed. Idempotent.
 func (s *Service) Stop() {
 	s.mu.Lock()
-	s.stopped = true
+	s.executions.Stop()
 	cancels := make([]context.CancelFunc, 0, len(s.runs))
 	for _, current := range s.runs {
 		current.stopped = true
@@ -315,7 +312,7 @@ func (s *Service) Stop() {
 	for _, cancel := range cancels {
 		cancel()
 	}
-	s.wg.Wait()
+	s.executions.Wait()
 }
 
 // snapshot is the run as its emitted frames describe it: the output they

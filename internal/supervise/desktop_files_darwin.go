@@ -38,7 +38,7 @@ const lsofInUseTimeout = 30 * time.Second
 // prints, a process or an error, keeps the path. +D takes only a
 // directory: given a file, lsof prints its usage, so a file is named
 // directly.
-func lsofInUse(path string) (bool, error) {
+func lsofInUse(ctx context.Context, path string) (bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false, err
@@ -47,7 +47,7 @@ func lsofInUse(path string) (bool, error) {
 	if info.IsDir() {
 		args = []string{"-nP", "-t", "+D", path}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), lsofInUseTimeout)
+	ctx, cancel := context.WithTimeout(ctx, lsofInUseTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", args...).CombinedOutput()
 	if len(bytes.TrimSpace(out)) > 0 {

@@ -206,13 +206,19 @@ const (
 // hookRuns owns the hook commands in flight. Each leads its own process
 // group (procutil.ConfigureGroup), so its timeout stops everything the hook
 // started, and the stop the app sends this process does not reach it:
-// terminate stops them before the process exits. Zero value ready.
+// terminate stops them before the process exits.
 type hookRuns struct {
 	mu     sync.Mutex
 	ctx    context.Context
 	cancel context.CancelFunc
 	closed bool
 	wg     sync.WaitGroup
+}
+
+// newHookRuns returns runs whose contexts end at stop or with life.
+func newHookRuns(life context.Context) *hookRuns {
+	ctx, cancel := context.WithCancel(life)
+	return &hookRuns{ctx: ctx, cancel: cancel}
 }
 
 // begin admits one run: its context ends at stop. ok is false once stop has
@@ -223,9 +229,6 @@ func (h *hookRuns) begin() (ctx context.Context, done func(), ok bool) {
 	if h.closed {
 		return nil, nil, false
 	}
-	if h.ctx == nil {
-		h.ctx, h.cancel = context.WithCancel(context.Background())
-	}
 	h.wg.Add(1)
 	return h.ctx, h.wg.Done, true
 }
@@ -235,9 +238,7 @@ func (h *hookRuns) begin() (ctx context.Context, done func(), ok bool) {
 func (h *hookRuns) stop() {
 	h.mu.Lock()
 	h.closed = true
-	if h.cancel != nil {
-		h.cancel()
-	}
+	h.cancel()
 	h.mu.Unlock()
 	ended := make(chan struct{})
 	go func() {

@@ -30,7 +30,7 @@ func retainedRun(t *testing.T, registry *ArtifactRegistry, base, id string, size
 	if err := s.Finish(context.Background(), errors.New("failed"), FailureAction, nil); err == nil {
 		t.Fatal("failed run returned nil")
 	}
-	entries, err := registry.List()
+	entries, err := registry.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestRetentionDryRunDoesNotMutateRootsOrAccounting(t *testing.T) {
 	base := t.TempDir()
 	old := retainedRun(t, registry, base, "old", 20)
 	retainedRun(t, registry, base, "new", 20)
-	result, err := registry.Clean(CleanOptions{DryRun: true})
+	result, err := registry.Clean(t.Context(), CleanOptions{DryRun: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,14 +61,14 @@ func TestRetentionDryRunDoesNotMutateRootsOrAccounting(t *testing.T) {
 	if _, err := os.Stat(old.Root); err != nil {
 		t.Fatalf("dry-run removed root: %v", err)
 	}
-	entries, err := registry.List()
+	entries, err := registry.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 2 {
 		t.Fatalf("dry-run changed registry: %+v", entries)
 	}
-	result, err = registry.Clean(CleanOptions{})
+	result, err = registry.Clean(t.Context(), CleanOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,20 +88,20 @@ func TestRetentionPinUnpinProtectsOldestSelection(t *testing.T) {
 	base := t.TempDir()
 	old := retainedRun(t, registry, base, "old", 10)
 	newer := retainedRun(t, registry, base, "new", 10)
-	if err := registry.Pin(old.RunID); err != nil {
+	if err := registry.Pin(t.Context(), old.RunID); err != nil {
 		t.Fatal(err)
 	}
-	result, err := registry.Clean(CleanOptions{})
+	result, err := registry.Clean(t.Context(), CleanOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Pruned) != 1 || result.Pruned[0].RunID != newer.RunID {
 		t.Fatalf("pinned clean pruned = %+v", result.Pruned)
 	}
-	if err := registry.Unpin(old.RunID); err != nil {
+	if err := registry.Unpin(t.Context(), old.RunID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := registry.Clean(CleanOptions{}); err != nil {
+	if _, err := registry.Clean(t.Context(), CleanOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(old.Root); !os.IsNotExist(err) {
@@ -124,7 +124,7 @@ func TestRetentionRejectsManifestIdentityChange(t *testing.T) {
 	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := registry.Clean(CleanOptions{}); err == nil {
+	if _, err := registry.Clean(t.Context(), CleanOptions{}); err == nil {
 		t.Fatal("tampered retained root was deleted")
 	}
 	if _, err := os.Stat(entry.Root); err != nil {
@@ -143,7 +143,7 @@ func TestRetentionNeverPrunesLeasedOriginalRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = lease.Release() }()
-	result, err := registry.Clean(CleanOptions{})
+	result, err := registry.Clean(t.Context(), CleanOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

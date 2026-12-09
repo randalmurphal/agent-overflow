@@ -5,6 +5,7 @@ package supervise
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"golang.org/x/sys/unix"
 )
@@ -425,13 +427,9 @@ serve_until_stopped`))
 	<-done
 	// The trial's last fork can hold the descriptor between its fork and
 	// its exec, after the trial itself is reaped, so the lock is polled.
-	deadline := time.Now().Add(time.Second)
-	for !lockable(t, lockPath) {
-		if !time.Now().Before(deadline) {
-			t.Fatal("the data root stayed locked after the trial exited")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Within(t, time.Second, "the data root to unlock after the trial exited", func() bool {
+		return lockable(t, lockPath)
+	})
 }
 
 func lockable(t *testing.T, path string) bool {
@@ -470,15 +468,10 @@ func unlockAndClose(t *testing.T, file *os.File) {
 
 func waitForFile(t *testing.T, path, want string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 10*time.Second, fmt.Sprintf("%s to contain %q", path, want), func() bool {
 		data, _ := os.ReadFile(path)
-		if strings.Contains(string(data), want) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("%s never contained %q", path, want)
+		return strings.Contains(string(data), want)
+	})
 }
 
 func TestAdoptInheritedLockMakesTheDescriptorCloseOnExec(t *testing.T) {
@@ -542,6 +535,9 @@ func TestRefusedInheritedDescriptorsStayWithTheirOwner(t *testing.T) {
 	if _, err := AdoptInheritedLock(func(string) (string, bool) { return pipeFD, true }, nil); err == nil {
 		t.Fatal("a pipe was adopted as the lock")
 	}
+	// A dropped *os.File closes from a finalizer, and the finalizer
+	// goroutine signals nothing, so the collections are spaced in wall
+	// time for any to run before the descriptors are checked.
 	for range 3 {
 		runtime.GC()
 		time.Sleep(10 * time.Millisecond)

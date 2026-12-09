@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procrss"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -231,6 +232,11 @@ type harnessPerfState struct {
 	// in production; a test installs one to synchronise on the ceiling
 	// rather than poll for it.
 	expiredHook func(HarnessPerfReport)
+	// expiring joins the self-finish of a run past its ceiling, which
+	// unarms the run before it parks the report. Start, stop and reset
+	// wait for it, so none of them sees the run gone with its report not
+	// yet parked.
+	expiring workgroup.Group
 }
 
 type harnessPerfRun struct {
@@ -241,7 +247,9 @@ type harnessPerfRun struct {
 	prefixes    []string
 	startedAt   time.Time
 	stop        chan struct{}
-	done        chan struct{}
+	// sampler joins the sampling goroutine; nothing stops it, so Go
+	// always admits it.
+	sampler workgroup.Group
 
 	seq              int
 	frontendSamples  int
@@ -287,6 +295,7 @@ func (h *Harness) HarnessPerfStart(spec HarnessPerfSpec) (HarnessPerfStatusResul
 		maxDuration = 0
 	}
 
+	h.perf.expiring.Wait()
 	h.perf.mu.Lock()
 	if h.perf.run != nil {
 		active := h.perf.run.id
@@ -302,7 +311,6 @@ func (h *Harness) HarnessPerfStart(spec HarnessPerfSpec) (HarnessPerfStatusResul
 		prefixes:        prefixes,
 		startedAt:       time.Now(),
 		stop:            make(chan struct{}),
-		done:            make(chan struct{}),
 		frontendEnabled: spec.Meters == nil || len(spec.Meters) > 0,
 	}
 	if len(spec.Monitors) > 0 {
@@ -366,7 +374,7 @@ func (h *Harness) HarnessPerfStart(spec HarnessPerfSpec) (HarnessPerfStatusResul
 	h.perf.mu.Lock()
 	h.perf.expired = nil
 	h.perf.mu.Unlock()
-	go h.runPerfSampler(run)
+	run.sampler.Go(func() { h.runPerfSampler(run) })
 	return h.HarnessPerfStatus()
 }
 
@@ -384,6 +392,7 @@ func maxInt(left, right int) int {
 // self-finished, so `perf start` / walk away / `perf stop` still returns
 // numbers rather than an error about a run that sampled for half an hour.
 func (h *Harness) HarnessPerfStop() (HarnessPerfReport, error) {
+	h.perf.expiring.Wait()
 	h.perf.mu.Lock()
 	run := h.perf.run
 	if run == nil {
@@ -432,6 +441,7 @@ func (h *Harness) HarnessPerfStatus() (HarnessPerfStatusResult, error) {
 // basis: the page is about to be reloaded anyway, and a reset must not fail
 // because no frontend was attached.
 func (h *Harness) stopPerfRunForReset() {
+	h.perf.expiring.Wait()
 	h.perf.mu.Lock()
 	run := h.perf.run
 	h.perf.mu.Unlock()
@@ -463,7 +473,7 @@ func (h *Harness) finishPerfRunOwned(run *harnessPerfRun) (HarnessPerfReport, bo
 		close(run.stop)
 	}
 	h.perf.mu.Unlock()
-	<-run.done
+	run.sampler.Wait()
 
 	report := HarnessPerfReport{
 		RunID:      run.id,
@@ -517,11 +527,10 @@ func (h *Harness) finishPerfRunOwned(run *harnessPerfRun) (HarnessPerfReport, bo
 // expirePerfRun self-finishes a run that outlived its ceiling and parks
 // the report for a later HarnessPerfStop.
 //
-// It runs on its OWN goroutine because finishPerfRun waits on run.done,
-// and run.done is closed by the sampler goroutine calling this — waiting
-// for yourself never returns.
+// It runs on its own goroutine because finishPerfRun waits for the
+// sampler goroutine, which is the one calling this.
 func (h *Harness) expirePerfRun(run *harnessPerfRun) {
-	go func() {
+	h.perf.expiring.Go(func() {
 		report, owned := h.finishPerfRunOwned(run)
 		if !owned {
 			// A concurrent HarnessPerfStop got there first and holds the
@@ -539,7 +548,7 @@ func (h *Harness) expirePerfRun(run *harnessPerfRun) {
 		if hook != nil {
 			hook(report)
 		}
-	}()
+	})
 }
 
 // clearPerfRun unwinds a run that never started its sampler.
@@ -549,5 +558,4 @@ func (h *Harness) clearPerfRun(run *harnessPerfRun) {
 		h.perf.run = nil
 	}
 	h.perf.mu.Unlock()
-	close(run.done)
 }
