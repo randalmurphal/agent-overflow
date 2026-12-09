@@ -3,9 +3,12 @@ package uiwindow
 import "github.com/wailsapp/wails/v3/pkg/application"
 
 // New creates an app-shell window. All frontend events use our HTTP/WS
-// transport; Wails' automatic window-event JavaScript has no consumer.
+// transport; Wails' automatic window-event JavaScript has no consumer. On
+// macOS it also bounds the window's undo history (boundUndo).
 func New(app *application.App, options application.WebviewWindowOptions) *application.WebviewWindow {
-	return app.Window.NewWithOptions(shellOptions(options))
+	window := app.Window.NewWithOptions(shellOptions(options))
+	boundUndo(window)
+	return window
 }
 
 func shellOptions(options application.WebviewWindowOptions) application.WebviewWindowOptions {
