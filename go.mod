@@ -360,4 +360,4 @@ replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0
 // Local patch on top of modernc.org/memory v1.12.1: Darwin uses
 // MADV_FREE_REUSABLE / MADV_FREE_REUSE instead of MADV_DONTNEED so pooled
 // regions past the 4 MiB hot window drop out of macOS phys_footprint.
-replace modernc.org/memory => ./third_party/modernc-memory
+replace modernc.org/memory v1.12.1 => ./third_party/modernc-memory

@@ -10,7 +10,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"agent-overflow/internal/procrss"
+	"agent-overflow/internal/testutil/procstate"
 )
 
 // TestStoreSQLiteBurstReleasesDarwinPhysFootprint exercises a real SQLite
@@ -27,13 +27,9 @@ func TestStoreSQLiteBurstReleasesDarwinPhysFootprint(t *testing.T) {
 		runtime.GC()
 		debug.FreeOSMemory()
 	}
-	readVM := func() procrss.DarwinVMInfo {
+	readVM := func() procstate.DarwinVMInfo {
 		t.Helper()
-		info, err := procrss.SelfVMInfo()
-		if err != nil {
-			t.Fatalf("SelfVMInfo: %v", err)
-		}
-		return info
+		return procstate.ReadDarwinVMInfo(t)
 	}
 
 	// Warm the migrated template and baseline SQLite state before measuring.
@@ -110,7 +106,7 @@ func TestStoreSQLiteBurstReleasesDarwinPhysFootprint(t *testing.T) {
 		t.Fatalf("burst query: %v", err)
 	}
 	seen := 0
-	var peak procrss.DarwinVMInfo
+	var peak procstate.DarwinVMInfo
 	for rows.Next() {
 		var id string
 		var data []byte

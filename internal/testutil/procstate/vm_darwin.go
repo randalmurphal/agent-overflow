@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package procrss
+package procstate
 
 /*
 #include <mach/mach.h>
@@ -21,24 +21,25 @@ static kern_return_t ao_self_task_vm_info(uint64_t *phys_footprint, uint64_t *re
 */
 import "C"
 
-import "fmt"
+import "testing"
 
-// DarwinVMInfo holds the current process's Darwin TASK_VM_INFO memory counters.
+// DarwinVMInfo holds the current test process's Darwin TASK_VM_INFO counters.
 type DarwinVMInfo struct {
 	PhysFootprint uint64
 	Reusable      uint64
 	Internal      uint64
 }
 
-// SelfVMInfo reads task_info(TASK_VM_INFO) for the current process.
-func SelfVMInfo() (DarwinVMInfo, error) {
+// ReadDarwinVMInfo reads task_info(TASK_VM_INFO) for the current test process.
+func ReadDarwinVMInfo(tb testing.TB) DarwinVMInfo {
+	tb.Helper()
 	var phys, reusable, internal C.uint64_t
 	if kr := C.ao_self_task_vm_info(&phys, &reusable, &internal); kr != C.KERN_SUCCESS {
-		return DarwinVMInfo{}, fmt.Errorf("procrss: task_info(TASK_VM_INFO): kern_return_t=%d", int(kr))
+		tb.Fatalf("procstate: task_info(TASK_VM_INFO): kern_return_t=%d", int(kr))
 	}
 	return DarwinVMInfo{
 		PhysFootprint: uint64(phys),
 		Reusable:      uint64(reusable),
 		Internal:      uint64(internal),
-	}, nil
+	}
 }
