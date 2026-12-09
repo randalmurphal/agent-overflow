@@ -32,14 +32,15 @@ const windowSmokeEnv = "AO_NATIVE_HARNESS_WINDOW_SMOKE"
 // smokeMemoryLimit is the run's memory limit: 768 MiB.
 const smokeMemoryLimit = 768 << 20
 
-// savedMaximized is a saved placement that a foreground window restores
-// maximized at 900x700. The background window must ignore it.
-const savedMaximized = `{"window":{"x":40,"y":40,"width":900,"height":700,"maximized":true,"display":{"x":0,"y":0,"width":1440,"height":900},"valid":true}}`
+// savedPlacement is a saved placement a foreground window restores at
+// 720x480, which fits every screen a run meets, CI's 1024x768 included. The
+// background window must ignore it and open at the default size.
+const savedPlacement = `{"window":{"x":90,"y":90,"width":720,"height":480,"display":{"x":0,"y":0,"width":1024,"height":768},"valid":true}}`
 
 // TestBackgroundWindowHarnessRendersUnseen runs `ao-darwin-harness -- --harness
 // --window` and checks the whole background path: the app never becomes
 // frontmost and is an accessory; the page is visible, unfocused and renders
-// at full rate; the window ignores the saved maximized placement and does
+// at full rate; the window ignores the saved placement and does
 // not persist its own; reveal is refused; and `down` ends the run.
 func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	if os.Getenv(windowSmokeEnv) != "1" {
@@ -66,7 +67,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settingsPath, []byte(savedMaximized), 0o600); err != nil {
+	if err := os.WriteFile(settingsPath, []byte(savedPlacement), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,14 +180,22 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 			Width  int `json:"width"`
 			Height int `json:"height"`
 		} `json:"bounds"`
-		Maximized  bool `json:"maximized"`
 		Fullscreen bool `json:"fullscreen"`
+		Screen     struct {
+			WorkArea struct {
+				Width  int `json:"width"`
+				Height int `json:"height"`
+			} `json:"workArea"`
+		} `json:"screen"`
 	}
 	if err := json.Unmarshal(out, &state); err != nil {
 		t.Fatalf("decode window state: %v: %s", err, out)
 	}
-	if state.Maximized || state.Fullscreen || state.Bounds.Width != 1280 || state.Bounds.Height != 800 {
-		t.Fatalf("window state = %s, want the default 1280x800 and not the saved maximized placement", out)
+	// AppKit fits the default 1280x800 into a smaller work area, as on a
+	// 1024x768 CI display, where the window then also reads as maximized.
+	wantWidth, wantHeight := min(1280, state.Screen.WorkArea.Width), min(800, state.Screen.WorkArea.Height)
+	if state.Fullscreen || state.Bounds.Width != wantWidth || state.Bounds.Height != wantHeight {
+		t.Fatalf("window state = %s, want the default size %dx%d, not the saved 720x480 placement", out, wantWidth, wantHeight)
 	}
 
 	out, err = harness(bin, dataRoot, "rpc", "HarnessWindowCommand", `{"action":"reveal"}`)
@@ -221,7 +230,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(json.Unmarshal(raw, &saved), json.Unmarshal([]byte(savedMaximized), &want)); err != nil {
+	if err := errors.Join(json.Unmarshal(raw, &saved), json.Unmarshal([]byte(savedPlacement), &want)); err != nil {
 		t.Fatal(err)
 	}
 	if saved.Window != want.Window {
