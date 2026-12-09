@@ -223,6 +223,22 @@ describe('<TrackerBoardsSettings>', () => {
     expect(names()).toEqual(['A']);
   });
 
+  it('keeps a save error with the project it was made for', async () => {
+    stored.p1 = [trackerBoardChoice({ board: '1', name: 'A', opens_first: true })];
+    setBindingMock('SetProjectTrackerBoards', async () => { throw new Error('disk full'); });
+    await renderOnP1();
+    await fireEvent.click(await screen.findByTestId('tracker-board-remove'));
+    await screen.findByTestId('settings-tracker-boards-save-error');
+
+    const select = screen.getByTestId('settings-tracker-boards-project') as HTMLSelectElement;
+    await fireEvent.change(select, { target: { value: 'p2' } });
+    await screen.findByTestId('settings-tracker-boards-empty');
+    expect(screen.queryByTestId('settings-tracker-boards-save-error')).toBeNull();
+    await fireEvent.change(select, { target: { value: 'p1' } });
+    await waitFor(() => expect(names()).toEqual(['A']));
+    expect(screen.queryByTestId('settings-tracker-boards-save-error')).toBeNull();
+  });
+
   it('says the boards could not be read, offers Retry and no edit, and shows the list once a read answers', async () => {
     stored.p1 = [trackerBoardChoice({ board: '1', name: 'A', opens_first: true })];
     let fail = true;

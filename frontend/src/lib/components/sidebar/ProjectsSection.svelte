@@ -255,13 +255,20 @@
     }
     return matched;
   });
+  /** `toggled` less the rows `matched` lacks; the same set when it keeps them all. */
+  function keepMatched(toggled: ReadonlySet<string>, matched: ReadonlySet<string>): ReadonlySet<string> {
+    if (toggled.size === 0) return toggled;
+    const kept = new Set([...toggled].filter((rowKey) => matched.has(rowKey)));
+    if (kept.size === toggled.size) return toggled;
+    return kept.size === 0 ? NO_ROWS : kept;
+  }
+  // Pruned from its own value: a row that stops matching drops its toggle,
+  // which a derived would bring back when the row matched again.
   let searchToggled: ReadonlySet<string> = $state.raw(NO_ROWS);
   $effect.pre(() => {
     const matched = searchMatched;
     untrack(() => {
-      if (searchToggled.size === 0) return;
-      const kept = new Set([...searchToggled].filter((rowKey) => matched.has(rowKey)));
-      if (kept.size !== searchToggled.size) searchToggled = kept.size === 0 ? NO_ROWS : kept;
+      searchToggled = keepMatched(searchToggled, matched);
     });
   });
   let searchOpened = $derived.by(() => {

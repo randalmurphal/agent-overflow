@@ -264,14 +264,9 @@
   }
 
   // Captured once per error, so Details and copy describe the one shown.
-  let readFailure: CapturedError | null = $state(null);
-  let readFailureOf: unknown = null;
-  $effect(() => {
-    const err = weekState?.readError ?? null;
-    if (err === readFailureOf) return;
-    readFailureOf = err;
-    readFailure = err ? captureError(err, { context: 'Could not read your logged time' }) : null;
-  });
+  // Dismissing hides it until the next error.
+  const readError = $derived(weekState?.readError ?? null);
+  let readFailure: CapturedError | null = $derived(readError ? untrack(() => captureError(readError, { context: 'Could not read your logged time' })) : null);
 
   // The compact day: the one picked, else today in this week, else Monday.
   const shownDay = $derived.by(() => {

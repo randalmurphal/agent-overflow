@@ -48,13 +48,13 @@
 
   let bodyEl: { focus: () => void; focusTarget: () => HTMLElement | null } | undefined = $state(undefined);
   // Latch a "focus the terminal body once it exists" intent, drained (and
-  // cleared) by the rAF effect below. Every create/switch/close changes
+  // cleared) by the focus effect below. Every create/switch/close changes
   // activeTerminalID, and TerminalBody is keyed on it, so each remounts the body
   // and drops xterm focus — re-latching keeps the cursor on the active tab
   // instead of stranding the user on the tab strip. Two entry points feed this
   // one latch, split by whether the caller can reach this component's $state:
   //   • Out-of-component callers go through pane.requestTerminalFocus(), which
-  //     the consume effect below drains: the surface creator on a cold open
+  //     the focus effect below consumes: the surface creator on a cold open
   //     (⌘` chord / drawer header button / new-pane helper — set before mount,
   //     before OpenTerminal (async, ~50–200 ms) resolves, so bodyEl is undefined
   //     when we consume and the latch holds until TerminalBody binds), and the
@@ -72,9 +72,20 @@
     return intendFocus(paneFocusScope(surface.paneId, TERMINAL_FOCUS_REGION));
   }
 
+  // Consume the pane's focus intent reactively, then land the latest intent.
+  // The read-and-clear runs on mount (cold drawer open: intent set before
+  // mount) AND re-runs whenever the intent flips on a live surface (warm
+  // nav-into via pane.focusLeft/Right), because consumeFocusRequest reads the
+  // pane's `pendingTerminalFocus` $state. It returns the intent at most once
+  // per requestTerminalFocus(), so a remount can't re-grab focus. A newer
+  // request replaces a latched intent; the latch holds until TerminalBody binds.
   $effect(() => {
-    const intent = pendingFocus;
-    if (!intent || !bodyEl) return;
+    const intent = surface.consumeFocusRequest() ?? pendingFocus;
+    if (!intent) return;
+    if (!bodyEl) {
+      pendingFocus = intent;
+      return;
+    }
     const el = bodyEl;
     pendingFocus = null;
     // Defer one frame past the mount flush so the terminal claims focus after
@@ -85,17 +96,6 @@
     requestAnimationFrame(() => {
       intent.land(() => el.focus());
     });
-  });
-
-  // Consume the pane's focus intent reactively. The read-and-clear runs on
-  // mount (cold drawer open: intent set before mount) AND re-runs whenever the
-  // intent flips on a live surface (warm nav-into via pane.focusLeft/Right),
-  // because consumeFocusRequest reads the pane's `pendingTerminalFocus` $state.
-  // It returns the intent at most once per requestTerminalFocus(), so a remount can't
-  // re-grab focus; the rAF effect above lands it once TerminalBody binds.
-  $effect(() => {
-    const requested = surface.consumeFocusRequest();
-    if (requested) pendingFocus = requested;
   });
 
   // Read the key once at init (non-reactive on purpose — the parent keys this

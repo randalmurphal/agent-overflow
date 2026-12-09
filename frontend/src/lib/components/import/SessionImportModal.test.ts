@@ -523,6 +523,20 @@ describe('keyboard', () => {
     expect(activeId(view)).toBe(first);
   });
 
+  it('a filter change puts the cursor back on the first row', async () => {
+    const view = await mountWith([row('claude:a'), row('claude:b'), row('claude:c')]);
+    const search = view.getByTestId('session-import-search');
+    await fireEvent.keyDown(search, { key: 'ArrowDown' });
+    await fireEvent.keyDown(search, { key: 'ArrowDown' });
+    await settle();
+    expect(activeId(view)).toMatch(/claude:c$/);
+
+    // Every row still matches; the cursor starts over anyway.
+    await fireEvent.input(search, { target: { value: 'Session' } });
+    await settle();
+    expect(activeId(view)).toMatch(/claude:a$/);
+  });
+
   it('Space toggles the active row, but only outside a text field', async () => {
     const view = await mountWith([row('claude:a'), row('claude:b')]);
 

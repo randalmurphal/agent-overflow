@@ -44,8 +44,6 @@
     };
   }
 
-  // Field by field rather than a joined signature: three of these four
-  // values are user text that could contain any separator worth picking.
   function sameDraft(a: DomainDraft, b: DomainDraft): boolean {
     return (
       a.canonicalDomain === b.canonicalDomain &&
@@ -55,24 +53,18 @@
     );
   }
 
-  // Seeded once from the loaded settings and re-seeded by the effect
-  // below when the STORED values move; capturing the initial value here is
-  // the point.
-  // svelte-ignore state_referenced_locally
-  let draft = $state<DomainDraft>(draftOf(settings));
-  // What the backend last told us it stored. Re-seeding on THAT rather
-  // than on every settings object keeps the status poll from wiping a
-  // half-typed domain: a poll returns the same stored values, so nothing
-  // moves.
-  // svelte-ignore state_referenced_locally
-  let seeded = $state<DomainDraft>(draftOf(settings));
+  // What the backend last told us it stored, keyed by value: a status poll
+  // returns the same stored values in a new object, so the key does not
+  // move and a half-typed domain survives. JSON keeps the four user
+  // strings apart whatever separators they contain.
+  let seededKey = $derived(JSON.stringify(draftOf(settings)));
+  let seeded: DomainDraft = $derived(JSON.parse(seededKey));
+  // Re-seeded only when the stored values move; edits replace it whole.
+  let draft: DomainDraft = $derived(seeded);
 
-  $effect(() => {
-    const next = draftOf(settings);
-    if (sameDraft(next, seeded)) return;
-    seeded = next;
-    draft = next;
-  });
+  function edit(field: keyof DomainDraft, e: Event): void {
+    draft = { ...draft, [field]: (e.target as HTMLInputElement).value };
+  }
 
   let hookError = $derived.by(() => {
     if (draft.dnsHook.trim() === '') return null;
@@ -137,7 +129,7 @@
         autocomplete="off"
         spellcheck="false"
         disabled={busy}
-        oninput={(e) => (draft.canonicalDomain = (e.target as HTMLInputElement).value)}
+        oninput={(e) => edit('canonicalDomain', e)}
         class="{INPUT_CLASS} max-w-[22rem] font-mono"
       />
     </SettingsField>
@@ -159,7 +151,7 @@
         spellcheck="false"
         disabled={busy}
         aria-invalid={hookError !== null}
-        oninput={(e) => (draft.dnsHook = (e.target as HTMLInputElement).value)}
+        oninput={(e) => edit('dnsHook', e)}
         class="{INPUT_CLASS} font-mono"
       />
       {#if hookError}
@@ -185,7 +177,7 @@
         autocomplete="off"
         spellcheck="false"
         disabled={busy}
-        oninput={(e) => (draft.externalCertFile = (e.target as HTMLInputElement).value)}
+        oninput={(e) => edit('externalCertFile', e)}
         class="{INPUT_CLASS} font-mono"
       />
     </SettingsField>
@@ -206,7 +198,7 @@
         autocomplete="off"
         spellcheck="false"
         disabled={busy}
-        oninput={(e) => (draft.externalKeyFile = (e.target as HTMLInputElement).value)}
+        oninput={(e) => edit('externalKeyFile', e)}
         class="{INPUT_CLASS} font-mono"
       />
     </SettingsField>

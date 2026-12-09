@@ -45,20 +45,15 @@
   let detail = $derived(getWorkflowDetail(itemId));
   // The only gated affordance is opening a run artifact in an editor.
   let noHost = $derived(!hasScope('host', workflowItemBackend(itemId) ?? HOME_BACKEND));
-  let expandFirstDiff = $state(false);
+  // Enter's expansion is per-run: stepping the sweep to the next run must not
+  // silently expand a file the human never asked about.
+  let expandFirstDiff = $derived.by(() => (void itemId, false));
 
   $effect(() => {
     const id = itemId;
     untrack(() => {
       void loadWorkflowDetail(id);
     });
-  });
-
-  // Enter's expansion is per-run: stepping the sweep to the next run must not
-  // silently expand a file the human never asked about.
-  $effect(() => {
-    void itemId;
-    expandFirstDiff = false;
   });
 
   let kind = $derived(item ? workflowResolutionKind(item) : 'running');

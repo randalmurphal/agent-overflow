@@ -127,18 +127,14 @@
   });
 
   let trigger: HTMLButtonElement | undefined = $state(undefined);
-  let open = $state(false);
+  // The button goes away with the last thing it showed, and the menu with it.
+  let open = $derived.by(() => (void shown, false));
   let confirming = $state<Confirming | null>(null);
 
   function close(reason?: PopoverCloseReason): void {
     open = false;
     restorePickerFocus(reason, { triggerEl: trigger });
   }
-
-  // The button goes away with the last thing it showed, and the menu with it.
-  $effect(() => {
-    if (open && !shown) open = false;
-  });
 
   function detail(row: ResetRow): string {
     const parts = [`${row.left} left`];

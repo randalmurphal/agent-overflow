@@ -30,9 +30,18 @@ const store = createStore();
 // The computer whose connection details a deep link (an offline computer's
 // status strip) asked to open, until its card takes it.
 const connectionDetails = store.state<BackendKey | null>(() => null);
+// The last computer named during this open session. A later open that names
+// none (`computer` back to null) keeps it, so computer-scoped pages stay on
+// the user's pick.
+const chosenComputer = store.state<BackendKey | null>(() => null);
 
 export function getSettingsComputer(): BackendKey | null { return computer; }
-export function setSettingsComputer(backend: BackendKey): void { computer = backend; }
+export function setSettingsComputer(backend: BackendKey): void {
+  computer = backend;
+  chosenComputer.current = backend;
+}
+/** The last computer named since Settings opened, or null when none was. Reactive. */
+export function getChosenSettingsComputer(): BackendKey | null { return chosenComputer.current; }
 // Compact renders Settings as stacked screens (docs/specs/remote-access.md
 // § The phone client): the rail is one screen, a section's page is the
 // next, and "back" from the page is the rail. Which of the two is showing
@@ -76,6 +85,7 @@ export function openSettingsOverlay(nextSection: SettingsSection = section, back
   const target = settingsSectionAvailable(nextSection) ? nextSection : DEFAULT_SETTINGS_SECTION;
   section = target;
   computer = backend ?? null;
+  if (backend !== undefined || !open) chosenComputer.current = backend ?? null;
   // A deep link to a specific section lands on that page directly.
   railOpen = target === DEFAULT_SETTINGS_SECTION;
   boardsProject = null;

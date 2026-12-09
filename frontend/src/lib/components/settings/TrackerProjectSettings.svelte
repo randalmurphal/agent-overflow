@@ -132,13 +132,10 @@
         : (grantBlockedTitle(operateGrant) ?? ''),
   );
 
+  type SaveNote = { kind: 'refused'; text: string } | { kind: 'failed'; error: unknown };
   // What the last save said, for the project it was made for: the
   // computer's refusal or failure.
-  let saveNote = $state<{ kind: 'refused'; text: string } | { kind: 'failed'; error: unknown } | null>(null);
-  $effect(() => {
-    void selectedId;
-    saveNote = null;
-  });
+  let saveNote = $derived.by<SaveNote | null>(() => (void selectedId, null));
 
   /** Saves `edit` of the selected project's setup, saying under the page
    * a refusal or a failure of the save made for the project shown;

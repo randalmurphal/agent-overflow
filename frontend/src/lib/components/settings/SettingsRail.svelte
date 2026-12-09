@@ -72,10 +72,10 @@
     else if (top + tab.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + tab.offsetHeight - list.clientHeight + 8;
   });
 
+  // Clamped from its own value so arrow-key state stays valid when the list
+  // shrinks under it; a derived would jump back once the list grew again.
   $effect(() => {
-    // A new result list starts at the top; clamping keeps arrow-key state
-    // valid when the list shrinks under it.
-    if (highlighted >= hits.length) highlighted = 0;
+    highlighted = highlighted < hits.length ? highlighted : 0;
   });
 
   function clearQuery(): void {

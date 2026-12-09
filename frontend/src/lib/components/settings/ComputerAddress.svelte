@@ -11,14 +11,11 @@
   let address = $state('');
   let checking = $state(false);
   let error = $state('');
-  let verified = $state('');
-  let form: HTMLFormElement | undefined = $state();
-  let input: HTMLInputElement | undefined = $state();
   // "Reconnecting…" is a promise the socket keeps: once the computer is
   // back, the sentence has nothing left to say.
-  $effect(() => {
-    if (verified && backendReachable(backend)) verified = '';
-  });
+  let verified = $derived.by(() => (void backendReachable(backend), ''));
+  let form: HTMLFormElement | undefined = $state();
+  let input: HTMLInputElement | undefined = $state();
   async function show(): Promise<void> {
     open = true;
     error = '';

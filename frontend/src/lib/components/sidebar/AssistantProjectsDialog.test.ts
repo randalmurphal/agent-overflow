@@ -80,6 +80,22 @@ describe('<AssistantProjectsDialog>', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith('next', false, ['p2', 'p3', 'p1']));
   });
 
+  it('opens again on the served projects, dropping the last opening\'s choice and refusal', async () => {
+    setBindingMock('SetAssistantProjects', async () => {
+      throw new TransportError('invalid_argument', 'Refused.');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = await open();
+    await fireEvent.click(item(view, 'p1'));
+    await fireEvent.click(view.getByTestId('assistant-projects-save'));
+    await waitFor(() => expect(view.getByTestId('assistant-projects-error')).toBeInTheDocument());
+    await fireEvent.click(view.getByTestId('assistant-projects-cancel'));
+    openAssistantProjectsDialog(agent);
+    await tick();
+    expect(items(view).map((el) => el.checked)).toEqual([false, true]);
+    expect(view.queryByTestId('assistant-projects-error')).toBeNull();
+  });
+
   it('closes when the assistant leaves the list', async () => {
     const view = await open();
     expect(view.getByTestId('assistant-projects-dialog')).toBeInTheDocument();

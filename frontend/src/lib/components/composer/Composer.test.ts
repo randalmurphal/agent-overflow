@@ -3644,6 +3644,44 @@ describe('<Composer>', () => {
     ]);
   });
 
+  it('keeps a typed user-input answer across a refreshed copy of the prompt and clears it for a new one', async () => {
+    const pane = await buildPane();
+    const request = {
+      requestId: 'req-input',
+      occurrence: '1',
+      threadId: 'thread-1',
+      toolName: 'AskUserQuestion',
+      title: 'Input requested',
+      questions: [{ id: 'name', header: 'Name', question: 'Name?' }],
+    };
+    pane.addUserInput({ ...request });
+    const draft = await buildDraft();
+    draft.setContent('normal prompt stays here');
+
+    const { getByLabelText } = render(Composer, { props: { pane, draft } });
+    const textarea = getByLabelText('Message Input') as HTMLTextAreaElement;
+    await fireEvent.input(textarea, { target: { value: 'Alex' } });
+    await tick();
+    expect(textarea.value).toBe('Alex');
+
+    // A snapshot merge hands the pane a fresh object for the same prompt.
+    pane.addUserInput({ ...request });
+    await tick();
+    expect(textarea.value).toBe('Alex');
+
+    // Asked again under the same id: another prompt, another answer.
+    pane.addUserInput({ ...request, occurrence: '2' });
+    await tick();
+    expect(textarea.value).toBe('');
+
+    await fireEvent.input(textarea, { target: { value: 'Sam' } });
+    pane.removeUserInput('req-input');
+    pane.addUserInput({ ...request, requestId: 'req-next' });
+    await tick();
+    expect(textarea.value).toBe('');
+    expect(draft.content).toBe('normal prompt stays here');
+  });
+
   // A prompt the provider asks again under the same request id is another
   // prompt: the answer names the one the panel shows, so a late click on the
   // earlier one is not taken for the later one.

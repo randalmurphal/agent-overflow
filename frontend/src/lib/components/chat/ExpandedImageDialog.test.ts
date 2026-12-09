@@ -160,6 +160,17 @@ describe('ExpandedImageDialog', () => {
     expect(picture()!.getAttribute('src')).toBe(created[0]);
   });
 
+  it('opens at the requested image and starts there again when another preview opens', async () => {
+    const images = ['a', 'b', 'c'].map((id) => item(id));
+    const { dialog, picture, rerender, onClose } = open(images, 1);
+    expect(picture()!.getAttribute('alt')).toBe('b.png');
+    await fireEvent.keyDown(dialog, { key: 'ArrowRight' });
+    expect(picture()!.getAttribute('alt')).toBe('c.png');
+
+    await rerender({ preview: { images, index: 0 }, onClose });
+    expect(picture()!.getAttribute('alt')).toBe('a.png');
+  });
+
   it('holds only the originals around the image on screen, revoking the rest as it moves', async () => {
     const images = ['a', 'b', 'c', 'd', 'e'].map((id) =>
       item(id, { original: () => Promise.resolve(new Blob([new Uint8Array(id.charCodeAt(0))])) }),

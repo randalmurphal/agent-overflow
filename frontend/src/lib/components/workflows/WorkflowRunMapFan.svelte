@@ -37,7 +37,7 @@
     RUN_MAP_LANE_MIN,
     RUN_MAP_NODE_BOX,
   } from '../../utils/workflowRunMapStyle';
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { TransitionConfig } from 'svelte/transition';
 
   interface Props {
@@ -65,24 +65,28 @@
   // the reader navigated away and back, and a group node is one click to
   // reopen. Inline groups (≤8) never fold, so this only ever gates the big
   // ones.
-  let doneOpen = $state(false);
-
-  // A group that outgrows the inline bound mid-watch folds — but the chips the
+  //
+  // A group that outgrows the inline bound mid-watch folds, but the chips the
   // reader was just looking at must not vanish behind a closed count, so the
-  // flip seeds the fold open. Closing it again is theirs. `null` = first look:
-  // a fan that MOUNTS oversized folds closed, which is the resting default.
-  let wasInline: boolean | null = null;
-  $effect(() => {
-    const inline = fan.done.inline;
-    if (wasInline === true && !inline) doneOpen = true;
-    wasInline = inline;
-  });
+  // flip seeds the fold open. Closing it again is theirs. A fan that MOUNTS
+  // oversized folds closed, which is the resting default.
+  const mountedFolded = untrack(() => !fan.done.inline);
+  const doneInline = $derived(fan.done.inline);
+  let doneOpen = $derived(!doneInline && !mountedFolded);
 
   // §10: every structural motion gates on the full `motionReduced()` — the
   // app.css reset silences the OS half, and the app's low-power setting is the
   // half only a JS read can see. The enter animation is a CSS class, so the
   // gate drops the class; the leave is imperative and returns a zero duration.
   let animated = $derived(!motionReduced());
+
+  // A COLLAPSED lane is a summary node, not a column: `flex: none`, exactly
+  // its header's content. An OPEN lane gets a READABLE floor and grows to
+  // share the row, and the ROW wraps when the card runs out rather than
+  // scrolling lanes out of sight. Only an open lane plays the enter slide.
+  const LANE_COLLAPSED = 'run-map-lane flex-none';
+  const LANE_OPEN = 'run-map-lane min-w-[var(--run-map-lane-min)] max-w-[var(--run-map-lane-max)] flex-[1_1_var(--run-map-lane-min)]';
+  const LANE_OPEN_ENTERING = `${LANE_OPEN} run-map-column`;
 
   // The queued group's pending styling — the one vocabulary the fan draws
   // with that belongs to no chip.
@@ -235,17 +239,7 @@
     <div class="run-map-lane-row flex items-start gap-x-3 gap-y-1 pb-1">
       {#each fan.columns as column (column.key)}
         <div
-          class={[
-            'run-map-lane',
-            // A COLLAPSED lane is a summary node, not a column: `flex: none`,
-            // exactly its header's content. An OPEN lane gets a READABLE
-            // floor and grows to share the row — and the ROW wraps when the
-            // card runs out, rather than scrolling lanes out of sight.
-            column.collapsed
-              ? 'flex-none'
-              : 'min-w-[var(--run-map-lane-min)] max-w-[var(--run-map-lane-max)] flex-[1_1_var(--run-map-lane-min)]',
-            animated && !column.collapsed ? 'run-map-column' : '',
-          ].filter(Boolean).join(' ')}
+          class={column.collapsed ? LANE_COLLAPSED : animated ? LANE_OPEN_ENTERING : LANE_OPEN}
           out:foldIntoChip
           data-testid="workflow-map-branch"
           data-unit-id={column.unit.unitId}

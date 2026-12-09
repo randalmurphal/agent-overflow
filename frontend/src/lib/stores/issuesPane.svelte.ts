@@ -891,7 +891,6 @@ export function createBoardSelection(opts: BoardSelectionOptions): BoardSelectio
   const picked = pickedBoard();
   let board = $state.raw<TrackerBoardRef | null>(picked);
   let attachment = $state.raw<TrackerBoardAttachment | null>(null);
-  let choosing = $state(picked === null);
   // The board shown is the one picked last and none of its cards showed
   // yet: a refusal lets it go.
   let unconfirmed = picked !== null;
@@ -926,12 +925,17 @@ export function createBoardSelection(opts: BoardSelectionOptions): BoardSelectio
   // The board on its computer: the ticket and its trail go when it changes,
   // and stay when only the project listing it does.
   const boardOnComputer = $derived(board ? trackerBoardOnComputer(board) : null);
+  // The opening rule, asked while the pane has no board.
+  const opening = $derived(board ? null : openingBoard(trackerBoardChoiceComputers(), opts.openedFromProject));
+  const choosing = $derived(opening?.waiting ?? false);
 
   const stop = $effect.root(() => {
+    // A board whose computer is gone is let go for good: a derived would
+    // bring it back with its computer.
     $effect(() => {
-      if (computer !== 'gone') return;
-      unconfirmed = false;
-      board = null;
+      const gone = computer === 'gone';
+      if (gone) unconfirmed = false;
+      board = gone ? null : board;
     });
 
     $effect(() => {
@@ -983,11 +987,10 @@ export function createBoardSelection(opts: BoardSelectionOptions): BoardSelectio
       if (!held || !ref || !state) return;
       if (state.held) unconfirmed = false;
       if (unconfirmed) {
-        // The subscribe answers for the board picked last.
-        if (state.ended) {
-          unconfirmed = false;
-          board = null;
-        }
+        // The subscribe answers for the board picked last: an end lets it
+        // go for good.
+        unconfirmed = !state.ended;
+        board = state.ended ? null : board;
         return;
       }
       const answeredBy = trackerBoardChoicesAnsweredBy(ref.backend);
@@ -1056,14 +1059,10 @@ export function createBoardSelection(opts: BoardSelectionOptions): BoardSelectio
       });
     });
 
+    // No board takes the opening rule's, which then holds whatever the
+    // rule answers later.
     $effect(() => {
-      if (board) {
-        choosing = false;
-        return;
-      }
-      const decision = openingBoard(trackerBoardChoiceComputers(), opts.openedFromProject);
-      choosing = decision.waiting;
-      if (decision.board) board = decision.board;
+      board = board ?? opening?.board ?? null;
     });
   });
 

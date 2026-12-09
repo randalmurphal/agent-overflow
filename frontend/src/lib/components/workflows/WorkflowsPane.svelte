@@ -46,12 +46,12 @@
   let runId = $derived(top.level === 'run' ? top.itemId : '');
   let run = $derived(runId ? getWorkflowRun(runId) : undefined);
   let dialog = $derived(getWorkflowsOverlayDialog());
-  let intakeMounted = $state(false);
-  let discardMounted = $state(false);
-  $effect(() => {
-    if (dialog === 'intake') intakeMounted = true;
-    else if (dialog === 'discard') discardMounted = true;
-  });
+  // Each dialog mounts on its first open and stays, so a close plays the exit
+  // transition. Once latched, a derived reads nothing and never recomputes.
+  let intakeOpened = false;
+  let discardOpened = false;
+  const intakeMounted = $derived((intakeOpened ||= dialog === 'intake'));
+  const discardMounted = $derived((discardOpened ||= dialog === 'discard'));
 
   let bodyEl = $state<HTMLElement | null>(null);
   let levelKey = $derived(`${top.level}:${runId}`);

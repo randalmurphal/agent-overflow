@@ -9,6 +9,7 @@ import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { pendingAttention } from '../../utils/threadStatusPill';
+import { applyWorktreeSetupEvent } from '../../stores/worktreeSetup.svelte';
 import ChatView from './ChatView.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -196,6 +197,29 @@ describe('<ChatView>', () => {
     expect(queryByTestId('runtime-mode-trigger')).toBeNull();
     expect(queryByTestId('chat-header-compact')).toBeNull();
     expect(queryByTestId('compact-header-menu-trigger')).toBeNull();
+  });
+
+  it('loads the worktree setup panel when a run starts and keeps the same card as it streams', async () => {
+    const pane = await buildPane();
+    const { findByTestId, getByTestId, queryByTestId } = render(ChatView, { props: { pane } });
+    await tick();
+    expect(queryByTestId('worktree-setup-panel')).toBeNull();
+
+    applyWorktreeSetupEvent({
+      phase: 'started',
+      threadId: 'thread-1',
+      runId: 'run-1',
+      worktreePath: '/wt',
+      startedAt: 1_000,
+      steps: [{ index: 0, kind: 'command', label: 'pnpm install', argv: ['pnpm', 'install'] }],
+    });
+    const card = await findByTestId('worktree-setup-panel');
+
+    applyWorktreeSetupEvent({ phase: 'step-started', threadId: 'thread-1', runId: 'run-1', stepIndex: 0 });
+    applyWorktreeSetupEvent({ phase: 'output', threadId: 'thread-1', runId: 'run-1', stepIndex: 0, seq: 1, chunk: 'ok\n' });
+    await tick();
+    await tick();
+    expect(getByTestId('worktree-setup-panel')).toBe(card);
   });
 
   it('hides the fork message action for a claude-tui thread', async () => {

@@ -228,6 +228,10 @@
     const error = commandErrorForItem(meta, itemMeta, statusMeta ?? payloadMeta);
     return { tone: 'error' as const, ...error };
   });
+  let duration = $derived({
+    testId: 'command-output-duration',
+    label: durationLabel || (completedDurationMs !== null ? formatDurationMs(completedDurationMs) : ticker.label),
+  });
   let indicatorState = $derived(
     indicatorStateForItem(effectiveStatusItem, {
       payloadMeta: statusMeta ?? (meta as unknown as Record<string, unknown> | undefined),
@@ -241,7 +245,7 @@
   // startup banner is only present in the window that carried it, and the
   // chip would blink out the moment the server logged its first request.
   // The completion rebuild recomputes the field over the cumulative output
-  // and persists it; between those two points the row keeps the first
+  // and persists it; between those two points the row keeps the last
   // detection. This is last-known-value smoothing of a jittering SERVER
   // field, not remembered reader intent, which is why it lives here rather
   // than in a pane registry: a windowing remount re-reads meta and the
@@ -251,19 +255,16 @@
   // there and this session can act there. Anywhere else, a thread on an
   // attached machine or this page read from a browser, the chip comes from
   // that machine's dev-server list instead (previewChipFor).
-  let detectedDevServerURL = $state<string | null>(null);
+  let liveDevServerURL = $derived(
+    loopbackDevServerURL(meta?.devServerUrl ?? (payloadMeta?.devServerUrl as string | undefined)),
+  );
+  let lastDevServerURL: string | null = null;
+  let detectedDevServerURL = $derived.by(() => (lastDevServerURL = liveDevServerURL ?? lastDevServerURL));
   let threadId = $derived(pane?.threadId ?? '');
   let previewChip = $derived(previewChipFor(threadId, detectedDevServerURL ?? ''));
   let localDevServerURL = $derived(
     detectedDevServerURL && !previewRouted(threadId) ? detectedDevServerURL : null,
   );
-  let liveDevServerURL = $derived(
-    loopbackDevServerURL(meta?.devServerUrl ?? (payloadMeta?.devServerUrl as string | undefined)),
-  );
-  $effect(() => {
-    const next = liveDevServerURL;
-    if (next && next !== untrack(() => detectedDevServerURL)) detectedDevServerURL = next;
-  });
 
   let compactCollapsedPreview = $derived.by(() => {
     const normalized = collapsedPreview.replace(/\s+/g, ' ').trim();
@@ -320,10 +321,7 @@
     <ToolDecisionChip decision={effectiveDisplayItem.decision} />
     <ToolHeaderMeta
       statusSlotTestId="command-output-status-slot"
-      duration={{
-        testId: 'command-output-duration',
-        label: durationLabel || (completedDurationMs !== null ? formatDurationMs(completedDurationMs) : ticker.label),
-      }}
+      {duration}
       timestamp={showTimestamp
         ? { testId: 'command-output-time', value: effectiveStatusItem.createdAt, label: time }
         : undefined}

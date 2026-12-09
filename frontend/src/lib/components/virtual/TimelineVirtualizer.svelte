@@ -252,6 +252,9 @@
   let deliveredGeometryVersion = -1;
   let deliveredContentGeometryTrigger = -1;
   let deliveredDataSnapshot: object | null = null;
+  // The footer sits below the engine's rows, so its size moves no row:
+  // only the content geometry and reading anchor delivered below read it.
+  let deliveredFooterSize = untrack(() => renderFooterSize);
   let appliedIntrinsicViewportLimitCss: string | undefined;
 
   function queueCompensation(next: EngineCompensation): void {
@@ -350,7 +353,6 @@
   // the reader is below the old header. At the top, scrollTop stays zero so
   // the header itself remains the reading anchor.
   let priorHeaderSize = untrack(() => validatedEdgeSize('header', header, headerSize));
-  let priorFooterSize = untrack(() => validatedEdgeSize('footer', footer, footerSize));
   $effect.pre(() => {
     const next = renderHeaderSize;
     const prior = priorHeaderSize;
@@ -366,12 +368,6 @@
         target: Math.max(0, actualScrollOffset + delta),
       });
     }
-  });
-  $effect.pre(() => {
-    const next = renderFooterSize;
-    if (next === priorFooterSize) return;
-    priorFooterSize = next;
-    geometryVersion++;
   });
 
   $effect(() => {
@@ -389,11 +385,14 @@
     const currentGeometryVersion = geometryVersion;
     const currentData = reconciledData;
     const currentContentGeometryTrigger = contentGeometryTrigger;
-    const geometryChanged = currentGeometryVersion !== deliveredGeometryVersion;
+    const currentFooterSize = renderFooterSize;
+    const geometryChanged =
+      currentGeometryVersion !== deliveredGeometryVersion || currentFooterSize !== deliveredFooterSize;
     const dataChanged = currentData !== deliveredDataSnapshot;
     const contentGeometryTriggerChanged =
       currentContentGeometryTrigger !== deliveredContentGeometryTrigger;
     deliveredGeometryVersion = currentGeometryVersion;
+    deliveredFooterSize = currentFooterSize;
     deliveredDataSnapshot = currentData;
     deliveredContentGeometryTrigger = currentContentGeometryTrigger;
     const compensation = pendingCompensation;

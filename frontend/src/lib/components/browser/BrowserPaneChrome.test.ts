@@ -117,6 +117,34 @@ describe('<BrowserPane> chrome', () => {
     expect((await view.findByRole('alert')).textContent).toContain('outside the workspace');
   });
 
+  it('puts the search highlight back on the first result when the results change', async () => {
+    setBindingMock('SearchWorkspaceFiles', vi.fn(async () => ({
+      root: '/repo',
+      truncated: false,
+      files: [
+        { path: 'docs/guide.html', kind: 'file' },
+        { path: 'site/index.html', kind: 'file' },
+      ],
+    })));
+    const act = setBindingMock('BrowserCompanionDo', vi.fn(async () => state([page('a')])));
+    const view = mount([page('a')]);
+    await ready(view);
+    await fireEvent.click(view.getByRole('button', { name: 'Open file' }));
+    const field = await view.findByTestId('browser-file-search');
+    await fireEvent.input(field, { target: { value: 'html' } });
+    await vi.advanceTimersByTimeAsync(BROWSER_FILE_SEARCH_DEBOUNCE_MS);
+    await waitFor(() => expect(view.getAllByTestId('browser-file-result')).toHaveLength(2));
+    await fireEvent.keyDown(field, { key: 'ArrowDown' });
+    expect(view.getAllByTestId('browser-file-result')[1].getAttribute('aria-selected')).toBe('true');
+
+    await fireEvent.input(field, { target: { value: 'htm' } });
+    await vi.advanceTimersByTimeAsync(BROWSER_FILE_SEARCH_DEBOUNCE_MS);
+    await waitFor(() => expect(view.getAllByTestId('browser-file-result')).toHaveLength(2));
+    expect(view.getAllByTestId('browser-file-result')[0].getAttribute('aria-selected')).toBe('true');
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(act).toHaveBeenCalledWith(THREAD, expect.objectContaining({ kind: 'navigate', address: '/repo/docs/guide.html' })));
+  });
+
   it('offers only the results of the query on screen while a new one is pending', async () => {
     let releaseCss: (() => void) | null = null;
     setBindingMock('SearchWorkspaceFiles', vi.fn(async (_ws: unknown, text: string) => {

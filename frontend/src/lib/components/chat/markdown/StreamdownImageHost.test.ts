@@ -210,6 +210,25 @@ describe('<StreamdownImageHost>', () => {
     expect(container.querySelector('[data-streamdown-image-error]')?.getAttribute('title')).toContain('decode');
   });
 
+  it('paints a new src again after a decode failure', async () => {
+    const src = 'https://example.test/not-really.png';
+    const { container, rerender } = render(StreamdownImageHost, { props: { token: imageToken(src), src, backend: 'gpu' } });
+    await waitFor(() => {
+      expect(container.querySelector('img')).not.toBeNull();
+    });
+    container.querySelector('img')!.dispatchEvent(new Event('error'));
+    await waitFor(() => {
+      expect(container.textContent).toContain('(cannot decode)');
+    });
+
+    const next = 'https://example.test/real.png';
+    await rerender({ token: imageToken(next), src: next, backend: 'gpu' });
+    await waitFor(() => {
+      expect(container.querySelector('img')?.getAttribute('src')).toBe(next);
+    });
+    expect(container.querySelector('[data-streamdown-image-error]')).toBeNull();
+  });
+
   it('hands a forge attachment to its own host rather than treating it as a scheme it cannot paint', async () => {
     // The forge host resolves through the RPC + ticket path; with no mock
     // installed it stays in its loading state, which is all this dispatch

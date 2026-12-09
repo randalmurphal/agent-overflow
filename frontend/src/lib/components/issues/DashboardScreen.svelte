@@ -19,7 +19,7 @@
   // is counted the last stays, its numbers dimmed and taking no click, and
   // says so. Opened from a tile of the board's summary row, it shows that
   // tile's widget.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
   import type { ProposalView, TicketRow, WidgetView } from '../../../../bindings/agent-overflow/internal/trackerdash/models';
@@ -115,22 +115,10 @@
   }
 
   // Captured once per failure, so Details and copy describe the one shown.
-  let evalFailure: CapturedError | null = $state(null);
-  let evalFailureOf: unknown = null;
-  $effect(() => {
-    const err = store.error;
-    if (err === evalFailureOf) return;
-    evalFailureOf = err;
-    evalFailure = err ? captureError(err, { context: 'Could not count the dashboard' }) : null;
-  });
-  let listFailure: CapturedError | null = $state(null);
-  let listFailureOf: unknown = null;
-  $effect(() => {
-    const err = store.dashboardsError;
-    if (err === listFailureOf) return;
-    listFailureOf = err;
-    listFailure = err ? captureError(err, { context: "Could not list this board's dashboards" }) : null;
-  });
+  const evalError = $derived(store.error);
+  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureError(evalError, { context: 'Could not count the dashboard' })) : null);
+  const listError = $derived(store.dashboardsError);
+  const listFailure: CapturedError | null = $derived(listError ? untrack(() => captureError(listError, { context: "Could not list this board's dashboards" })) : null);
 
   function periodsText(): string {
     const ps = answer?.range.periods ?? [];
@@ -168,14 +156,10 @@
     restorePickerFocus(reason, { triggerEl: pickerAnchor?.querySelector('button') ?? undefined });
   }
 
-  let editing = $state(false);
   // Edit mode is a dashboard's: another dashboard shows out of it. The
   // list is read again after every edit, so this follows the ID shown.
   const shownId = $derived(store.dashboard?.id);
-  $effect(() => {
-    void shownId;
-    editing = false;
-  });
+  let editing = $derived.by(() => (void shownId, false));
 
   // The limits and the row's size as the list has them; null from a
   // computer whose release keeps none.

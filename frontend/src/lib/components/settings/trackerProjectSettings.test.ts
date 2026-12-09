@@ -155,6 +155,25 @@ describe.each(CASES)('the $name page', (c) => {
     await waitFor(() => expect(c.showing(), 'what the file holds after it').not.toBe(before));
   });
 
+  it('keeps a save note with the project it was made for', async () => {
+    noteProject('p2', '');
+    addProjectLocal({ id: 'p2', name: 'ops', path: '/repos/ops', createdAt: 1, updatedAt: 1, sortPosition: 1, archived: false });
+    render(c.Page);
+    const select = (await screen.findByTestId(`settings-tracker-${c.page}-project`)) as HTMLSelectElement;
+    await fireEvent.change(select, { target: { value: 'p1' } });
+    await waitFor(() => expect(c.control()).toBeTruthy());
+    stored = view({}, 'other');
+    await fireEvent.click(c.control());
+    await screen.findByTestId(`settings-tracker-${c.page}-save-note`);
+
+    await fireEvent.change(select, { target: { value: 'p2' } });
+    await waitFor(() => expect(c.control()).toBeTruthy());
+    expect(screen.queryByTestId(`settings-tracker-${c.page}-save-note`)).toBeNull();
+    await fireEvent.change(select, { target: { value: 'p1' } });
+    await waitFor(() => expect(c.control()).toBeTruthy());
+    expect(screen.queryByTestId(`settings-tracker-${c.page}-save-note`)).toBeNull();
+  });
+
   it('says a setup file that cannot be read, offers Try again and no control', async () => {
     const unreadable = new TransportError('tracker_setup_unreadable', "this project's tracker setup cannot be read from /x/tracker.json on the computer that holds the project (unexpected end of JSON input); fix the file or remove it, and it is read again at its next use");
     setBindingMock('ProjectTrackerSetup', async () => { throw unreadable; });

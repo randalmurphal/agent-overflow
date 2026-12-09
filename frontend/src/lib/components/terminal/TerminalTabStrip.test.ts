@@ -212,6 +212,11 @@ describe('TerminalTabStrip close affordances', () => {
     await tick();
 
     expect((baseElement as HTMLElement).querySelector('[role="menu"]')).toBeNull();
+
+    // The same id listed again (a reattach) does not bring the menu back.
+    handle.addTab(makeSummary('t2'));
+    await tick();
+    expect((baseElement as HTMLElement).querySelector('[role="menu"]')).toBeNull();
   });
 
   it('dismisses the menu on Escape', async () => {

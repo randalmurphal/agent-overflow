@@ -331,6 +331,26 @@ describe('<UnifiedThreadPicker> — keyboard', () => {
     expect(document.querySelector('[data-modal-backdrop]')).not.toBeNull();
   });
 
+  it('clamps the active index when a query narrows the hits, and keeps it when they grow back', async () => {
+    await seedThreads([
+      makeFixtureThread({ id: 'a', title: 'Alpha' }),
+      makeFixtureThread({ id: 'b', title: 'Bravo' }),
+      makeFixtureThread({ id: 'c', title: 'Charlie' }),
+    ]);
+    const pane = makePane();
+    const { getByTestId } = render(UnifiedThreadPicker, { open: true, pane, onClose: vi.fn() });
+    const body = getByTestId('thread-picker');
+    await fireEvent.keyDown(body, { key: 'ArrowUp' });
+    expect(getByTestId('thread-picker-hit-c').getAttribute('aria-current')).toBe('true');
+
+    const input = getByTestId('thread-picker-input');
+    await fireEvent.input(input, { target: { value: 'br' } });
+    expect(getByTestId('thread-picker-hit-b').getAttribute('aria-current')).toBe('true');
+
+    await fireEvent.input(input, { target: { value: '' } });
+    expect(getByTestId('thread-picker-hit-a').getAttribute('aria-current')).toBe('true');
+  });
+
   it('does not open a thread while an IME composition is active', async () => {
     // Thread ids are unique to this test: `openThreadFromNavigation` reveals
     // an already-open pane instead of loading into ours, and panes opened by

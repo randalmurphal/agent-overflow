@@ -68,9 +68,11 @@
     return wanted === undefined ? -1 : items.findIndex((item, index) => rowKey(item, index) === wanted);
   });
 
-  // A focused row that left the list was removed without a focusout.
+  // A focused row that left the list was removed without a focusout. A
+  // prune from the key's own value: a derived would bring the key back if
+  // the item returned, though its row no longer has focus.
   $effect(() => {
-    if (focusedKey !== undefined && focusedIndex < 0) focusedKey = undefined;
+    focusedKey = focusedIndex < 0 ? undefined : focusedKey;
   });
 
   // Every mounted row in index order, so the document's tab order is the

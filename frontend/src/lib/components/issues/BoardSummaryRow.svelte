@@ -13,7 +13,7 @@
   // the pane holds, takes a tile off, adds one from the board's
   // dashboards, or asks the agent for a new one, whose proposal Keep puts
   // on the row while the row has room.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import ChartColumn from '@lucide/svelte/icons/chart-column';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
@@ -221,14 +221,9 @@
     }
   }
 
-  let evalFailure: CapturedError | null = $state(null);
-  let evalFailureOf: unknown = null;
-  $effect(() => {
-    const err = store.error ?? store.dashboardsError;
-    if (err === evalFailureOf) return;
-    evalFailureOf = err;
-    evalFailure = err ? captureError(err, { context: "Could not count the board's summary row" }) : null;
-  });
+  // Captured once per failure, so Details and copy describe the one shown.
+  const evalError = $derived(store.error ?? store.dashboardsError);
+  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureError(evalError, { context: "Could not count the board's summary row" })) : null);
 </script>
 
 <!-- A row edited with no tile yet is as tall as the pane's Add a tile

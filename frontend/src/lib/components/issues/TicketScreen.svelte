@@ -288,21 +288,23 @@
   let width = $state<number | undefined>();
   const measured = $derived(width !== undefined);
   const narrow = $derived(measured && width! > 0 && width! < NARROW_PX);
-  let railOpen = $state(false);
-  $effect(() => {
-    if (!narrow) railOpen = false;
-  });
+  // The Details rail over a narrow ticket, opened by the person; a change
+  // of layout closes it.
+  let railOpened = $derived.by(() => (void narrow, false));
   // A Start work asked for goes to the Work of the layout the screen
   // settles on, so not before it measured itself: the rail's, or over a
   // narrow ticket the Details rail's, which opens for it (the narrow
-  // content holds no Work). Closing those Details ends the ask
+  // content holds no Work) and stays open once Work takes the ask
+  // (`startWorkTaken`). Closing those Details ends the ask
   // (`closeDetails`).
-  $effect(() => {
-    if (narrow && startWorkAsked) railOpen = true;
-  });
+  const railOpen = $derived(narrow && (railOpened || startWorkAsked));
   const workAsked = $derived(startWorkAsked && measured);
+  function startWorkTaken(): void {
+    if (narrow) railOpened = true;
+    onStartWorkEnded();
+  }
   function closeDetails(): void {
-    railOpen = false;
+    railOpened = false;
     if (startWorkAsked) onStartWorkEnded();
   }
 
@@ -404,6 +406,7 @@
   // Linear's labels are its own list to pick from. Jira's are typed
   // values, several to a field, which no editor in place takes.
   const labelEditor: FieldEditor | null = $derived(detail && tracker?.kind === 'linear' ? labelsEditor(ctx, detail.card) : null);
+  const labelsText = $derived((card?.labels ?? []).map((l) => l.name || l.id).join(', '));
   // The header's type mark opens the same picker as the rail's Type row.
   let typeMarkButton: HTMLButtonElement | undefined = $state();
   let typeMarkPicking = $state(false);
@@ -539,7 +542,6 @@
   // as the person's account on the connection. While a re-subscribe has
   // not confirmed that account, the form stays with what was typed and
   // sends nothing; an answer with no account closes it for good.
-  let logging = $state(false);
   function closeLogTime(reason?: PopoverCloseReason): void {
     logging = false;
     restorePickerFocus(reason, { triggerEl: menuButton?.querySelector('button') ?? undefined });
@@ -547,9 +549,9 @@
   const account = $derived(tracker?.account ?? null);
   const timeCtx = $derived(account ? { backend: attachment.ref.backend, connection: attachment.ref.connection, author: account, computer: computerName } : null);
   const timeWaiting = $derived(tracker && !tracker.confirmed ? `Waiting for ${computerName} to confirm your account.` : undefined);
-  $effect(() => {
-    if (logging && !timeCtx) logging = false;
-  });
+  const loggable = $derived(timeCtx !== null);
+  let logging = $derived.by(() => (void loggable, false));
+  const logTicket = $derived({ issue: attachment.ref.issue, key: ticketKey, title: card?.title || seed.title });
 
   // A field of the ticket's own, changed in place.
   const editorOf = (f: FieldView): FieldEditor | null => fieldEditor(f, targetOf(f.id, f.value));
@@ -617,6 +619,7 @@
     if (id === 'attachments') return 'Attachments';
     return detail?.fields.find((f) => f.id === id)?.name ?? id;
   }
+  const foldedNames = $derived(layout ? layout.folded.map(sectionName).join(', ') : '');
   const moreOpen = $derived(ticketSectionOpen(section('more-sections'), false));
   /** Opens the line of unpinned sections when section `id` is in it, so
    * a menu row or a drop reaches the section. */
@@ -667,7 +670,7 @@
       return;
     }
     if (narrow) {
-      railOpen = true;
+      railOpened = true;
       await tick();
     }
     ({ status: statusField, assignee: assigneeField, priority: priorityField, points: pointsField, type: typeField })[which]?.edit();
@@ -710,19 +713,12 @@
   }
 
   // Captured once per failure, so Details and copy describe the one shown.
-  let refreshFailure: CapturedError | null = $state(null);
-  $effect(() => {
-    const notice = ticketState?.refreshNotice;
-    refreshFailure = notice?.kind === 'failed' ? captureError(notice.error, { context: 'Could not refresh the ticket' }) : null;
-  });
-  let readFailure: CapturedError | null = $state(null);
-  let readFailureOf: unknown = null;
-  $effect(() => {
-    const err = ticketState?.readError ?? null;
-    if (err === readFailureOf) return;
-    readFailureOf = err;
-    readFailure = err ? captureError(err, { context: "Could not read the ticket from this computer's copy" }) : null;
-  });
+  const refreshNotice = $derived(ticketState?.refreshNotice ?? null);
+  const refreshError = $derived(refreshNotice?.kind === 'failed' ? refreshNotice.error : null);
+  const refreshFailure: CapturedError | null = $derived(refreshError ? untrack(() => captureError(refreshError, { context: 'Could not refresh the ticket' })) : null);
+  // Dismissing hides it until the next failure.
+  const readError = $derived(ticketState?.readError ?? null);
+  let readFailure: CapturedError | null = $derived(readError ? untrack(() => captureError(readError, { context: "Could not read the ticket from this computer's copy" })) : null);
 
   const notFound = $derived(ticketState?.failure?.kind === 'not_found');
 
@@ -856,7 +852,7 @@
       <TicketField label="Parent" field="parent" value={card.parent.key ? `${card.parent.key} ${card.parent.title ?? ''}` : card.parent.title ?? ''} editor={null} ticketKey={ctx.key} target="parent" {fieldName} />
     {/if}
     {#if card?.labels?.length || labelEditor}
-      <TicketField label="Labels" field="labels" value={(card?.labels ?? []).map((l) => l.name || l.id).join(', ')} editor={labelEditor} ticketKey={ctx.key} target={fieldTarget('labels')} {fieldName} />
+      <TicketField label="Labels" field="labels" value={labelsText} editor={labelEditor} ticketKey={ctx.key} target={fieldTarget('labels')} {fieldName} />
     {/if}
     {#each rail?.pinned ?? [] as f (f.id)}
       {@render otherField(f, true)}
@@ -894,7 +890,7 @@
     {/if}
   </div>
   {#if measured}
-    <TicketWork {attachment} {project} {onProject} me={account} startWorkAsked={workAsked} onStartWorkTaken={onStartWorkEnded} {onOpenPullRequest} />
+    <TicketWork {attachment} {project} {onProject} me={account} startWorkAsked={workAsked} onStartWorkTaken={startWorkTaken} {onOpenPullRequest} />
   {/if}
 {/snippet}
 
@@ -927,7 +923,7 @@
         >
           <Icon icon={moreOpen ? ChevronDown : ChevronRight} size={13} strokeWidth={2} />
           {#if layout.folded.length > 0}
-            <span class="truncate">{layout.folded.length} more {layout.folded.length === 1 ? 'section' : 'sections'}: {layout.folded.map(sectionName).join(', ')}</span>
+            <span class="truncate">{layout.folded.length} more {layout.folded.length === 1 ? 'section' : 'sections'}: {foldedNames}</span>
           {:else}
             <span class="truncate">{missingSections.length} pinned, not on this ticket</span>
           {/if}
@@ -1145,7 +1141,7 @@
     {#if narrow && (detail || card?.parent)}
       <div class="flex min-w-0 items-center gap-2">
         {#if detail}
-          <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-control)] px-1.5 text-xs text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none" aria-expanded={railOpen} data-testid="ticket-details" onclick={() => { if (railOpen) closeDetails(); else railOpen = true; }}>
+          <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-control)] px-1.5 text-xs text-fg-muted hover:bg-surface-1 hover:text-fg compact:min-h-9 compact:select-none" aria-expanded={railOpen} data-testid="ticket-details" onclick={() => { if (railOpen) closeDetails(); else railOpened = true; }}>
             <Icon icon={PanelRight} size={12} strokeWidth={2} />Details
           </button>
         {/if}
@@ -1323,7 +1319,7 @@
     {:then mod}
       <mod.default
         ctx={timeCtx}
-        ticket={{ issue: attachment.ref.issue, key: ticketKey, title: card?.title || seed.title }}
+        ticket={logTicket}
         day={localDay(new Date())}
         waiting={timeWaiting}
         onDone={() => closeLogTime()}

@@ -22,6 +22,7 @@ import {
   maxScrollTop,
   pickAnchor,
   restingScrollTop,
+  scrollView,
   targetOffset,
 } from './runMapGeometry';
 
@@ -119,27 +120,21 @@ describe('the band', () => {
 describe('foldAnimates', () => {
   it('animates a region on screen and applies an off-screen one instantly', () => {
     const el = makeScroller();
-    expect(foldAnimates(el, box(SCROLLER_TOP + 200, 40), false)).toBe(true);
+    expect(foldAnimates(scrollView(el), rect(SCROLLER_TOP + 200, 40))).toBe(true);
     // Above the viewport — the auto-fold-above-a-reader case exactly.
-    expect(foldAnimates(el, box(SCROLLER_TOP - 400, 40), false)).toBe(false);
+    expect(foldAnimates(scrollView(el), rect(SCROLLER_TOP - 400, 40))).toBe(false);
     // Below it.
-    expect(foldAnimates(el, box(SCROLLER_TOP + CLIENT_HEIGHT + 10, 40), false)).toBe(false);
+    expect(foldAnimates(scrollView(el), rect(SCROLLER_TOP + CLIENT_HEIGHT + 10, 40))).toBe(false);
     // Straddling either edge is on screen, so the reader would see the snap.
-    expect(foldAnimates(el, box(SCROLLER_TOP - 20, 40), false)).toBe(true);
-    expect(foldAnimates(el, box(SCROLLER_TOP + CLIENT_HEIGHT - 1, 40), false)).toBe(true);
-  });
-
-  it('reduced motion wins over position — instant either way', () => {
-    const el = makeScroller();
-    expect(foldAnimates(el, box(SCROLLER_TOP + 200, 40), true)).toBe(false);
-    expect(foldAnimates(null, null, true)).toBe(false);
+    expect(foldAnimates(scrollView(el), rect(SCROLLER_TOP - 20, 40))).toBe(true);
+    expect(foldAnimates(scrollView(el), rect(SCROLLER_TOP + CLIENT_HEIGHT - 1, 40))).toBe(true);
   });
 
   it('answers "animate" when it cannot measure — the harmless side of the miss', () => {
     // A visible fold that should have been instant is cosmetic; an off-screen
     // fold treated as visible is the viewport drift this rule exists to stop.
-    expect(foldAnimates(null, box(0, 40), false)).toBe(true);
-    expect(foldAnimates(makeScroller(), null, false)).toBe(true);
+    expect(foldAnimates(null, rect(0, 40))).toBe(true);
+    expect(foldAnimates(scrollView(makeScroller()), null)).toBe(true);
   });
 });
 

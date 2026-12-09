@@ -344,6 +344,35 @@ describe('the Issues pane', () => {
     view.unmount();
   });
 
+  it('keeps a dismissed read failure dismissed while the board reads on', async () => {
+    const view0 = kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] });
+    const done = { kind: 'column', column: 2 } as Section;
+    install({
+      view: {
+        ...view0,
+        columns: [...view0.columns, { name: 'Done', statuses: [{ id: 's3', group: 'done' }], total: { rows: 0, estimate: 0 } }],
+        screen: [...view0.screen, done],
+        sections: view0.sections.slice(0, 1),
+      } as BoardView,
+    });
+    const reads: Array<(err: unknown) => void> = [];
+    setBindingMock('TrackerSectionRows', () => new Promise((_resolve, reject) => { reads.push(reject); }));
+    const view = mount();
+    const col = (i: number) => within(view.getAllByTestId('issues-column')[i]);
+    await waitFor(() => expect(reads).toHaveLength(1));
+    reads[0](new TransportError('timeout', 'the computer did not answer in time'));
+    await view.findByTestId('issues-read-error');
+    await fireEvent.click(view.getByTestId('issues-read-error-dismiss'));
+    expect(view.queryByTestId('issues-read-error')).toBeNull();
+    // The next column's read fails too: the board's failure is still the
+    // first column's, the one dismissed.
+    await waitFor(() => expect(reads).toHaveLength(2));
+    reads[1](new TransportError('timeout', 'the computer did not answer in time'));
+    await waitFor(() => expect(col(2).getByTestId('issues-column-failed')).toHaveTextContent('Could not read this column.'));
+    expect(view.queryByTestId('issues-read-error')).toBeNull();
+    view.unmount();
+  });
+
   it('stops saying a filtered column is loading once its read failed', async () => {
     const todo = Array.from({ length: 100 }, (_, i) => row(String(i + 10), `k${String(i).padStart(3, '0')}`, 's1'));
     const view0 = kanban({ rows: todo, total: 150, next: true }, { rows: [] });
@@ -1097,6 +1126,20 @@ describe('which board the pane holds', () => {
     await fireEvent.click(within(menu()).getAllByTestId('issues-board-choice')[0]);
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(view.queryByTestId('issues-board-ended')).toBeNull());
+    view.unmount();
+  });
+
+  it('keeps the board the opening rule chose when a later answer would choose another', async () => {
+    const mocks = install({ choices: [choice('1', { opens_first: true }), choice('2')] });
+    const view = mount();
+    await view.findAllByTestId('issues-card');
+    expect(mocks.subscribe.mock.calls.map((c) => c[2])).toEqual(['1']);
+    setBindingMock('TrackerBoardChoices', async () => [choice('1'), choice('2', { opens_first: true })]);
+    applyTrackerConnectionsChanged(HOME_BACKEND);
+    await waitFor(() => expect(getBindingMock('TrackerBoardChoices')!.mock.calls.length).toBeGreaterThan(0));
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.subscribe.mock.calls.map((c) => c[2])).toEqual(['1']);
     view.unmount();
   });
 
@@ -5270,6 +5313,22 @@ describe("the board's summary row", () => {
     } finally {
       scrolled.mockRestore();
     }
+  });
+
+  it('says a failed count of its widgets until a count answers', async () => {
+    install({ view: kanban({ rows: [row('1', 'a', 's1')] }, { rows: [] }, { pins: ['stuck'] } as Partial<BoardView>) });
+    setBindingMock('TrackerDashboards', async () => listing());
+    let fail = true;
+    setBindingMock('EvaluateTrackerDashboard', async () => {
+      if (fail) throw new Error('database is locked');
+      return answer();
+    });
+    const view = mount();
+    expect(await view.findByTestId('board-row-error')).toHaveTextContent('Could not count the summary row: Database is locked.');
+    fail = false;
+    tellPins(['stuck', 'finished']);
+    await waitFor(() => expect(view.queryByTestId('board-row-error')).toBeNull());
+    view.unmount();
   });
 
   it('opens a chart\'s dashboard at its widget when the first count fails', async () => {

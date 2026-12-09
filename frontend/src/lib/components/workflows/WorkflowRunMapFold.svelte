@@ -29,7 +29,7 @@
 
   import type { Snippet } from 'svelte';
   import { motionReduced } from '../../utils/reducedMotion';
-  import { foldAnimates } from './runMapGeometry';
+  import { foldAnimates, scrollView } from './runMapGeometry';
   import { requireWorkflowsScroller } from './workflowsScroller';
 
   interface Props {
@@ -56,13 +56,18 @@
     // `open` is the trigger and `reduced` keeps the gate live; both are read
     // tracked, on purpose.
     void open;
-    animated = foldAnimates(scrollerOf(), regionEl, reduced);
+    if (reduced) {
+      animated = false;
+      return;
+    }
+    const scroller = scrollerOf();
+    animated = foldAnimates(scroller && scrollView(scroller), regionEl?.getBoundingClientRect() ?? null);
   });
 </script>
 
 <div
   bind:this={regionEl}
-  class={['grid', animated ? 'transition-[grid-template-rows] duration-200 ease-out' : ''].filter(Boolean).join(' ')}
+  class={animated ? 'grid transition-[grid-template-rows] duration-200 ease-out' : 'grid'}
   style:grid-template-rows={open ? '1fr' : '0fr'}
   data-testid={testId}
   data-open={open}

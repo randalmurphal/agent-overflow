@@ -26,20 +26,10 @@
     return value.listenPort > 0 ? String(value.listenPort) : '';
   }
 
-  // Seeded once and re-seeded when the STORED value moves, the same shape
-  // NetworkDomainEditor uses: a certificate poll returns the same stored
-  // port, so nothing moves and a half-typed number survives.
-  // svelte-ignore state_referenced_locally
-  let draft = $state(draftOf(settings));
-  // svelte-ignore state_referenced_locally
-  let seeded = $state(draftOf(settings));
-
-  $effect(() => {
-    const next = draftOf(settings);
-    if (next === seeded) return;
-    seeded = next;
-    draft = next;
-  });
+  // A string, so a certificate poll that returns the same stored port does
+  // not move it, and the draft keyed on it keeps a half-typed number.
+  let seeded = $derived(draftOf(settings));
+  let draft = $derived(seeded);
 
   let trimmed = $derived(draft.trim());
   let parsed = $derived(trimmed === '' ? 0 : Number(trimmed));

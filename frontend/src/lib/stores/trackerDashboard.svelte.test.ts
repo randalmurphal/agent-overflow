@@ -862,3 +862,48 @@ describe("a widget's limit", () => {
     expect(write.calls.map((c) => c[2])).toEqual([{ step: 1, value: 4, estimates: 'points' }]);
   });
 });
+
+describe('the list of dashboards read again', () => {
+  it('takes only the latest read\'s answer or failure', async () => {
+    const list = held<TrackerDashboardsView | null>('TrackerDashboards');
+    held<Answer>('EvaluateTrackerDashboard');
+    const s = open();
+    s.refresh();
+    flushSync();
+    expect(list.calls).toHaveLength(2);
+    list.answer(listed([VIEW], [], 'An answer Refresh replaced.'));
+    await flush();
+    expect(s.dashboards).toBeNull();
+    expect(s.ask).toBe('');
+    list.answer(listed([VIEW, MINE_VIEW]));
+    await flush();
+    expect(s.dashboards).toEqual([VIEW, MINE_VIEW]);
+    s.refresh();
+    flushSync();
+    s.refresh();
+    flushSync();
+    list.fail(new Error('offline'));
+    await flush();
+    expect(s.dashboardsError).toBeNull();
+    list.answer(listed([VIEW]));
+    await flush();
+    expect(s.dashboards).toEqual([VIEW]);
+    expect(s.dashboardsError).toBeNull();
+  });
+
+  it('on a Refresh while hidden, once it shows', async () => {
+    const list = held<TrackerDashboardsView | null>('TrackerDashboards');
+    held<Answer>('EvaluateTrackerDashboard');
+    const s = open();
+    list.answer(listed([VIEW]));
+    await flush();
+    shown = false;
+    flushSync();
+    s.refresh();
+    flushSync();
+    expect(list.calls).toHaveLength(1);
+    shown = true;
+    flushSync();
+    expect(list.calls).toHaveLength(2);
+  });
+});

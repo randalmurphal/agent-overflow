@@ -83,6 +83,19 @@ describe('where the week would be', () => {
     expect(await view.findByTestId('time-read-error')).toHaveTextContent(`Could not read your logged time: ${refused.message}`);
   });
 
+  it('keeps a failed read dismissed, and says the next one', async () => {
+    const first = new Error('database is locked');
+    setBindingMock('TrackerWorklogs', async () => { throw first; });
+    setBindingMock('RefreshTrackerWorklogs', async () => { throw first; });
+    const view = render(TimeScreen, BASE);
+    expect(await view.findByTestId('time-read-error')).toHaveTextContent('Database is locked.');
+    await fireEvent.click(view.getByTestId('time-read-error-dismiss'));
+    expect(view.queryByTestId('time-read-error')).toBeNull();
+    setBindingMock('RefreshTrackerWorklogs', async () => { throw new Error('disk is full'); });
+    (view.component as unknown as { refresh: () => void }).refresh();
+    expect(await view.findByTestId('time-read-error')).toHaveTextContent('Disk is full.');
+  });
+
   it('reads nothing while the pane does not show it', async () => {
     answerWeek(WEEK);
     const view = render(TimeScreen, { ...BASE, shown: false });
@@ -675,6 +688,12 @@ describe('the agent\'s draft', () => {
     await fireEvent.click(view.getByTestId('time-draft-entry-hours'));
     await fireEvent.click(within(await body().findByTestId('time-draft-form')).getByTestId('time-draft-form-remove'));
     expect(remove).toHaveBeenCalledWith('c1', [{ id: 11, revision: 2 }]);
+  });
+
+  it('names the days that hold the questions left', async () => {
+    answerDraft([], [asked(13, '2026-11-11', 25), asked(16, '2026-11-12', 25)]);
+    const view = render(TimeScreen, BASE);
+    expect((await view.findByTestId('time-draft-banner-title')).textContent).toBe('2 questions left for Wed Nov 11, Thu Nov 12');
   });
 
   it('answers a question with an offered ticket or leaves it out, with one press', async () => {

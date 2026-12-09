@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { isLocalEnter } from '../../utils/localEnter';
   import Modal from '../primitives/Modal.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
@@ -111,11 +112,14 @@
     });
   });
 
-  // Clamp the active index whenever the hit list shrinks.
+  // Clamp the active index whenever the hit list shrinks. The clamp holds
+  // when the list grows back (a deleted query character), so only the hit
+  // count re-runs it.
   $effect(() => {
-    if (hits.length === 0) activeIndex = 0;
-    else if (activeIndex >= hits.length) activeIndex = hits.length - 1;
-    else if (activeIndex < 0) activeIndex = 0;
+    const last = Math.max(hits.length - 1, 0);
+    untrack(() => {
+      activeIndex = Math.min(Math.max(activeIndex, 0), last);
+    });
   });
 
   async function openHit(thread: Thread): Promise<void> {

@@ -256,7 +256,10 @@
   let releaseActivityRail: (() => void) | null = null;
   let railVisible = $derived(activityRail.railVisible);
   let userInputSubmitSignal = $state(0);
-  let userInputCustomAnswer = $state('');
+  // The answer typed into the open prompt. A new prompt (the panel's
+  // `{#key}`) starts empty; a refreshed copy of the same prompt keeps it.
+  let userInputKey = $derived(activeUserInput ? promptKey(activeUserInput) : '');
+  let userInputCustomAnswer = $derived.by(() => (void userInputKey, ''));
   // Collapse state for the pending-user-input popup lives on the pane (via
   // liveTodoState), per-thread sticky exactly like the todos/background
   // toggles: it survives thread switches and is inherited by the next input
@@ -359,11 +362,6 @@
   let inputDisabled = $derived(inputState.disabled);
   let inputValue = $derived(inputState.value);
   let placeholder = $derived(inputState.placeholder);
-
-  $effect(() => {
-    void activeUserInput?.requestId;
-    userInputCustomAnswer = '';
-  });
 
   $effect(() => {
     void pane.threadId;
@@ -1226,7 +1224,7 @@
         />
       {/key}
     {:else if activeUserInput && pane.threadId}
-      {#key promptKey(activeUserInput)}
+      {#key userInputKey}
         <ComposerPendingUserInputPanel
           request={activeUserInput}
           access={access.respond}

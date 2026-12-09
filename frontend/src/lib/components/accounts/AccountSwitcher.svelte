@@ -3,7 +3,6 @@
   import ComputerSelect from '../primitives/ComputerSelect.svelte';
   import { hasMultipleBackends } from '../../stores/attachedBackends.svelte';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
-  let backend = $state(untrack(selectedBackend));
   // Account switcher: the quick surface for the one recurring Settings trip —
   // "which account am I on, how much is left on it, switch me to the other
   // one". Top-aligned picker over every saved Claude and Codex account.
@@ -66,11 +65,11 @@
     rows: PickerRow[];
   }
 
-  $effect(() => {
-    if (open) backend = untrack(selectedBackend);
-  });
+  // The computer the picker shows: the selected one, seeded again on each
+  // open. The computer select edits it. The re-seed on close is not visible:
+  // Modal's closing branch is inert while it plays its exit transition.
+  let backend = $derived((void open, untrack(selectedBackend)));
 
-  let activeIndex = $state(0);
   let listEl: HTMLDivElement | undefined = $state(undefined);
 
   let loading = $derived(isProviderAccountsLoading(backend));
@@ -97,6 +96,11 @@
 
   let rows: PickerRow[] = $derived(groups.flatMap((group) => group.rows));
 
+  // The arrow-key cursor, clamped at read so a list that shrinks under it (a
+  // removal in Settings) never leaves the highlight past the last row.
+  let cursor = $state(0);
+  let activeIndex = $derived(rows.length === 0 ? 0 : Math.min(Math.max(cursor, 0), rows.length - 1));
+
   // A sign-in started from a card in Settings shows here too, and vice versa:
   // one flow, two windows onto it. Failed flows are included, because the
   // reason is what the user needs before trying again.
@@ -118,21 +122,9 @@
   // answer, and a refused RPC would surface as a raw failure toast.
   $effect(() => {
     if (!open || scopeGrant('access:admin', backend) !== 'granted') return;
-    activeIndex = 0;
+    cursor = 0;
     void loadProviderAccounts(backend);
     requestAnimationFrame(() => listEl?.focus());
-  });
-
-  // Clamp when the list shrinks under the cursor (a removal in Settings). Only
-  // the row COUNT may re-run this: reading activeIndex tracked would re-run it
-  // on every arrow press and every hover, for a clamp that is already satisfied.
-  $effect(() => {
-    const count = rows.length;
-    untrack(() => {
-      if (count === 0) activeIndex = 0;
-      else if (activeIndex >= count) activeIndex = count - 1;
-      else if (activeIndex < 0) activeIndex = 0;
-    });
   });
 
   async function select(row: PickerRow): Promise<void> {
@@ -178,10 +170,10 @@
       !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     if (key === 'ArrowDown' || (plain && key === 'j')) {
       event.preventDefault();
-      activeIndex = (activeIndex + 1) % rows.length;
+      cursor = (activeIndex + 1) % rows.length;
     } else if (key === 'ArrowUp' || (plain && key === 'k')) {
       event.preventDefault();
-      activeIndex = (activeIndex - 1 + rows.length) % rows.length;
+      cursor = (activeIndex - 1 + rows.length) % rows.length;
     } else if (isLocalEnter(event)) {
       if (isImeComposingEvent(event)) return;
       event.preventDefault();
@@ -261,7 +253,7 @@
                       aria-current={activeIndex === row.index}
                       aria-label={providerAccountActionLabel(account, providerHasFeature(group.provider, 'multiAccount'))}
                       onclick={() => void select(row)}
-                      onmouseenter={() => (activeIndex = row.index)}
+                      onmouseenter={() => (cursor = row.index)}
                     >
                       <span class="flex min-w-0 items-center gap-2">
                         <span

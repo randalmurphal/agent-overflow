@@ -1184,12 +1184,6 @@ export function createReviewPaneState(
   let patchKey = $state('');
   let loading = $state(false);
   let error: string | null = $state(null);
-  // The PR threads read's failure (the Conversation refresh, a reload's
-  // re-read, a write's re-read), kept with the PR it read: shown beside
-  // the load's only while the pane shows that PR in PR scope, cleared by
-  // the read's own success and dropped when the scope or PR changes (a
-  // return reads again and decides for itself).
-  let threadsError: { key: string; message: string } | null = $state(null);
   // Hunk-gap expansions, per file path. The map itself is plain state:
   // merges mutate entries in place and bump the version counter, which
   // is the sole reactive signal the `files` derived reads.
@@ -1257,6 +1251,12 @@ export function createReviewPaneState(
   // the PR data survives a scope switch (another pane may still be on it),
   // but a pane that left is not reporting a PR's state as its own.
   const prEntityKey = $derived(scope === 'pr' && prRef ? computerPRKey(prRef) : null);
+  // The PR threads read's failure (the Conversation refresh, a reload's
+  // re-read, a write's re-read), kept with the PR it read: shown beside
+  // the load's only while the pane shows that PR in PR scope, cleared by
+  // the read's own success and dropped when the scope or PR changes (a
+  // return reads again and decides for itself).
+  let threadsError = $derived.by((): { key: string; message: string } | null => (void prEntityKey, null));
   const prSnapshot = $derived<PRSnapshot | null>(peekPRSnapshot(prEntityKey));
   // A failed poll/refresh is user-facing state, not a log line — and it is
   // deliberately NOT `error` (which owns the diff): the rendered diff is
@@ -1725,10 +1725,6 @@ export function createReviewPaneState(
       if (!source) return;
       if (pinnedDraftKey !== null) return holdPRDiffReviewComments(pinnedDraftKey, scope, source);
       if (threadId !== null) return holdDiffReviewComments(threadId, scope, source);
-    });
-    $effect(() => {
-      // A threads read's failure belongs to the PR it read, in PR scope.
-      if (threadsError !== null && threadsError.key !== prEntityKey) threadsError = null;
     });
     $effect(() => {
       const key = shownHeadRangeKey;

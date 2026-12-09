@@ -295,6 +295,26 @@ describe('<KeybindingsSettings> unbound bindings', () => {
     expect(getToasts().every((t) => t.type === 'info')).toBe(true);
   });
 
+  it('ends a capture whose row is hidden, so the row comes back showing its chord', async () => {
+    const rows = [
+      { key: 'escape', command: 'issues.escape', when: 'issuesPaneFocused && toolDetailOpen', defaultId: 'issues.escape', defaultKey: 'escape' },
+      ...THREAD_NEW_ROWS,
+    ];
+    mockBackend(rows);
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+
+    const { findByTestId, getByTestId, queryByTestId, queryByRole } = render(KeybindingsSettings);
+    const row = await findByTestId('keybinding-row-issues.escape');
+    await click(() => row.querySelector<HTMLElement>('button[data-chord-state]')!);
+    expect(queryByRole('button', { name: 'Press keys... (Esc to cancel)' })).not.toBeNull();
+
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
+    await waitFor(() => expect(queryByTestId('keybinding-row-issues.escape')).toBeNull());
+    applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
+    await waitFor(() => expect(getByTestId('keybinding-row-issues.escape')).toBeInTheDocument());
+    expect(queryByRole('button', { name: 'Press keys... (Esc to cancel)' })).toBeNull();
+  });
+
   it('hides issues.* rows and configuration issues while issueTrackersEnabled is off without breaking rebinding of visible rows', async () => {
     const rows = [
       { key: 'not-a-real-key', command: 'issues.escape', when: 'issuesPaneFocused && toolDetailOpen', defaultId: 'issues.escape', defaultKey: 'escape' },

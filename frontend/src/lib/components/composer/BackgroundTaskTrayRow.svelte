@@ -176,12 +176,11 @@
   // One object per launch: the task is rebuilt on every tray delta and
   // elapsed tick, and a fresh but equal object would re-key the tail and
   // its watch each time.
-  let liveTail = $state.raw<{ threadId: string; launchId: string } | null>(null);
-  $effect(() => {
+  let keptTail: { threadId: string; launchId: string } | null = null;
+  let liveTail = $derived.by(() => {
     const next = liveTailWhileRunning;
-    if (next === null) return;
-    if (liveTail?.threadId === next.threadId && liveTail.launchId === next.launchId) return;
-    liveTail = next;
+    if (next !== null && (keptTail?.threadId !== next.threadId || keptTail.launchId !== next.launchId)) keptTail = next;
+    return keptTail;
   });
   // A command row's body is the command output's own; the host only learns
   // whether it is open, so the list grows around an open tail as it does

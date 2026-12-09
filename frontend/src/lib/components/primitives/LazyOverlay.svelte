@@ -25,29 +25,34 @@
 
   // Latch, not a derived: once loading starts it must never restart or
   // remount the overlay, regardless of later `active`/`load` changes.
-  let promise = $state<Promise<{ default: Component<TProps> }> | null>(null);
+  let loading = false;
+  let Overlay = $state.raw<Component<TProps> | null>(null);
+  let loadError = $state.raw<{ err: unknown } | null>(null);
   $effect(() => {
-    if (active && !promise) promise = load();
+    if (!active || loading) return;
+    loading = true;
+    load().then(
+      (mod) => { Overlay = mod.default; },
+      (err: unknown) => { loadError = { err }; },
+    );
   });
 </script>
 
-{#if promise}
-  {#await promise then { default: Overlay }}
-    <Overlay {...props} />
-  {:catch err}
-    <!-- The overlay never loaded, so nothing renders its frame. This branch
-         mounts wherever the LazyOverlay sits — beside PaneHost, as a flex
-         sibling of the pane strip — so it has to place itself: a fixed,
-         centred panel rather than an inline div that would squeeze the
-         panes sideways. -->
-    <div class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6">
-      <div
-        class="pointer-events-auto max-w-md rounded-[var(--radius-card)] border border-error/40 bg-surface-1 px-4 py-3 text-xs text-error shadow-menu"
-        role="alert"
-        data-testid="lazy-overlay-load-error"
-      >
-        Failed to load: {errString(err)}
-      </div>
+{#if Overlay}
+  <Overlay {...props} />
+{:else if loadError}
+  <!-- The overlay never loaded, so nothing renders its frame. This branch
+       mounts wherever the LazyOverlay sits (beside PaneHost, as a flex
+       sibling of the pane strip), so it has to place itself: a fixed,
+       centred panel rather than an inline div that would squeeze the
+       panes sideways. -->
+  <div class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6">
+    <div
+      class="pointer-events-auto max-w-md rounded-[var(--radius-card)] border border-error/40 bg-surface-1 px-4 py-3 text-xs text-error shadow-menu"
+      role="alert"
+      data-testid="lazy-overlay-load-error"
+    >
+      Failed to load: {errString(loadError.err)}
     </div>
-  {/await}
+  </div>
 {/if}

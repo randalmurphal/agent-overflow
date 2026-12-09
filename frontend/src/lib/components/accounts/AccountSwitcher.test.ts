@@ -10,6 +10,8 @@ import {
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { account } from '../../../test/helpers/providerAccounts';
 import type { ManagedProviderAccount } from '../../stores/bindings';
+import { loadProviderAccounts } from '../../stores/providerAccounts.svelte';
+import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 
 const LISTING: ManagedProviderAccount[] = [
   account({ id: 'claude-a', displayName: 'Work', active: true }),
@@ -364,5 +366,62 @@ describe('<AccountSwitcher> — keyboard', () => {
         .querySelector('button')
         ?.getAttribute('aria-current'),
     ).toBe('true');
+  });
+
+  it('clamps the highlight to the last row when the list shrinks under it', async () => {
+    const switchMock = setBindingMock('SwitchProviderAccount', async () => undefined);
+    const { findByTestId, getByTestId, queryByTestId } = render(AccountSwitcher, {
+      open: true,
+      onClose: () => {},
+    });
+
+    await findByTestId('account-switcher-row-codex-a');
+    const list = getByTestId('account-switcher');
+    await fireEvent.keyDown(list, { key: 'ArrowUp' });
+    setBindingMock('ListProviderAccounts', async () => LISTING.slice(0, 2));
+    await loadProviderAccounts();
+    await waitFor(() => expect(queryByTestId('account-switcher-row-codex-a')).toBeNull());
+
+    expect(
+      getByTestId('account-switcher-row-claude-b')
+        .querySelector('button')
+        ?.getAttribute('aria-current'),
+    ).toBe('true');
+    await fireEvent.keyDown(list, { key: 'Enter' });
+    await waitFor(() => expect(switchMock).toHaveBeenCalledWith('claude', 'claude-b'));
+  });
+
+  it('puts the highlight back on the first row when it opens again', async () => {
+    const view = render(AccountSwitcher, { open: true, onClose: () => {} });
+
+    await view.findByTestId('account-switcher-row-codex-a');
+    await fireEvent.keyDown(view.getByTestId('account-switcher'), { key: 'ArrowDown' });
+    await view.rerender({ open: false, onClose: () => {} });
+    await view.rerender({ open: true, onClose: () => {} });
+
+    await view.findByTestId('account-switcher-row-codex-a');
+    expect(
+      view.getByTestId('account-switcher-row-claude-a')
+        .querySelector('button')
+        ?.getAttribute('aria-current'),
+    ).toBe('true');
+  });
+});
+
+describe('<AccountSwitcher> computer', () => {
+  afterEach(() => resetStagedBackends());
+
+  it('shows the selected computer again each time it opens', async () => {
+    stageBackend({ id: 'laptop', name: 'Laptop' });
+    const view = render(AccountSwitcher, { open: true, onClose: () => {} });
+    const select = (await view.findByLabelText('Computer')) as HTMLSelectElement;
+    expect(select.value).toBe('');
+
+    await fireEvent.change(select, { target: { value: 'laptop' } });
+    expect((view.getByLabelText('Computer') as HTMLSelectElement).value).toBe('laptop');
+    await view.rerender({ open: false, onClose: () => {} });
+    await view.rerender({ open: true, onClose: () => {} });
+
+    expect(((await view.findByLabelText('Computer')) as HTMLSelectElement).value).toBe('');
   });
 });

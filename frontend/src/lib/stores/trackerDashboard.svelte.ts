@@ -299,10 +299,12 @@ export function createTrackerDashboard(opts: {
   let proposals = $state.raw<readonly ProposalView[]>([]);
   let ask = $state('');
   let dashboardsError = $state.raw<unknown>(null);
+  // What the list was last read for; empty after a failure, or when a
+  // change the list must follow (a change of the computer's settings, a
+  // Refresh) asks a hidden screen to list again when it shows.
   let listedFor = '';
-  // Moves with each change here that the list must follow: a Keep, a
-  // change of the computer's settings, a Refresh.
-  let listGen = $state(0);
+  // Numbers each read of the list: only the latest one's answer lands.
+  let listSeq = 0;
   let dashboardPick = $state<string>('');
   const busy = new SvelteSet<string>();
   // The range picked on each dashboard, by its ID: the saved picks, and
@@ -411,11 +413,9 @@ export function createTrackerDashboard(opts: {
     // after each change of them.
     $effect(() => {
       const s = opts.source();
-      const gen = listGen;
       if (!s?.subscription || !opts.shown()) return;
-      const key = `${s.backend}\n${s.subscription}\n${s.dashboards}\n${gen}`;
-      if (key === untrack(() => listedFor)) return;
-      untrack(() => void list(s, key));
+      if (listKey(s) === listedFor) return;
+      untrack(() => void list(s));
     });
 
     // Whether Ask can start a thread is the board's computer's settings'
@@ -425,7 +425,7 @@ export function createTrackerDashboard(opts: {
       const s = opts.source();
       if (!s) return;
       const current = getSettings(s.backend);
-      if (settingsSeen !== null && current !== settingsSeen) untrack(() => { listGen += 1; });
+      if (settingsSeen !== null && current !== settingsSeen) untrack(listAgain);
       settingsSeen = current;
     });
 
@@ -478,23 +478,35 @@ export function createTrackerDashboard(opts: {
     },
   };
 
-  function list(s: DashboardSource, key: string): Promise<void> {
-    listedFor = key;
+  function listKey(s: DashboardSource): string {
+    return `${s.backend}\n${s.subscription}\n${s.dashboards}`;
+  }
+
+  function list(s: DashboardSource): Promise<void> {
+    const seq = ++listSeq;
+    listedFor = listKey(s);
     return (async () => {
       try {
         const answer = await withBackendTarget(s.backend, () => TrackerDashboards(s.subscription));
-        if (listedFor !== key) return;
+        if (seq !== listSeq) return;
         dashboards = answer?.dashboards ?? 'older';
         proposals = answer?.proposals ?? [];
         tiles = answer?.tiles ?? null;
         ask = answer?.ask ?? '';
         dashboardsError = null;
       } catch (err) {
-        if (listedFor !== key) return;
+        if (seq !== listSeq) return;
         listedFor = '';
         dashboardsError = err;
       }
     })();
+  }
+
+  // Lists again now on a shown screen; a hidden one lists when it shows.
+  function listAgain(): void {
+    listedFor = '';
+    const s = opts.source();
+    if (s?.subscription && opts.shown()) void list(s);
   }
 
   // Runs one change of the board's dashboards under id, which reads busy
@@ -562,8 +574,7 @@ export function createTrackerDashboard(opts: {
       const s = opts.source();
       if (!kept || !s) return;
       // The new dashboard shows once a list read after the Keep holds it.
-      listGen += 1;
-      await list(s, `${s.backend}\n${s.subscription}\n${s.dashboards}\n${listGen}`);
+      await list(s);
       pick(kept);
     },
     async dismiss(proposal) {
@@ -613,7 +624,7 @@ export function createTrackerDashboard(opts: {
       closeDrill();
     },
     refresh() {
-      listGen += 1;
+      listAgain();
       scheduler.reset();
       scheduler.request({ immediate: true });
       refreshLogged();

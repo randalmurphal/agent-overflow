@@ -82,12 +82,8 @@
         : (grantBlockedTitle(operateGrant) ?? ''),
   );
 
-  let saveError = $state<unknown>(null);
   // A save error belongs to the project it was made for.
-  $effect(() => {
-    void selectedId;
-    saveError = null;
-  });
+  let saveError = $derived.by<unknown>(() => (void selectedId, null));
 
   // An edit is built only from the stored list: not while a save runs, nor
   // after a read or a save failed until a read answers.

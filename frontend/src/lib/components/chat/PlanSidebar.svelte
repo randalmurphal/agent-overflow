@@ -94,10 +94,12 @@
   const pathRefs = $derived(getPathRefsFromMeta(currentPlan?.meta) ?? EMPTY_PATH_REFS);
 
   const planExport = createPlanSaveDialog(ensurePlanMarkdown, () => ctx.workspace);
+  // Mounted on the first open and kept, so a close plays the exit transition.
   let saveDialogMounted = $state(false);
-  $effect(() => {
+  async function openSaveDialog(): Promise<void> {
+    await planExport.openSaveDialog();
     if (planExport.saveDialogOpen) saveDialogMounted = true;
-  });
+  }
 
   // Find over the rendered plan. ctx.paneId is the source pane; the find
   // belongs to this companion's own layout pane.
@@ -271,7 +273,7 @@
         {#if currentPlan}
           <ProposedPlanActions
             getCopyText={planExport.getCopyableMarkdown}
-            onSave={planExport.openSaveDialog}
+            onSave={openSaveDialog}
           />
         {/if}
         {#if planPaneId}

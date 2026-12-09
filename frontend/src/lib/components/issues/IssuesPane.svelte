@@ -307,14 +307,8 @@
     ticketSet?.destroy();
   });
   const filter: CardFilter = $derived({ mine: onlyMine ? me : null, words: searchWords(query), only: ticketSet?.tile ? ticketSet.ids : null });
-  let ticketSetFailure: CapturedError | null = $state(null);
-  let ticketSetFailureOf: unknown = null;
-  $effect(() => {
-    const err = ticketSet?.error ?? null;
-    if (err === ticketSetFailureOf) return;
-    ticketSetFailureOf = err;
-    ticketSetFailure = err ? captureError(err, { context: 'Could not read the tickets the board is filtered to' }) : null;
-  });
+  const ticketSetError = $derived(ticketSet?.error ?? null);
+  const ticketSetFailure: CapturedError | null = $derived(ticketSetError ? untrack(() => captureError(ticketSetError, { context: 'Could not read the tickets the board is filtered to' })) : null);
 
   const matchCount = $derived.by(() => {
     if (!showsBoard(screen) || !held || !filtering(filter)) return 0;
@@ -350,20 +344,13 @@
   }
 
   // Captured once per failure, so Details and copy describe the one shown.
-  let refreshFailure: CapturedError | null = $state(null);
-  let readFailure: CapturedError | null = $state(null);
-  let readFailureOf: unknown = null;
-  $effect(() => {
-    const notice = boardState?.refreshNotice;
-    refreshFailure = notice?.kind === 'failed' ? captureError(notice.error, { context: 'Could not refresh the board' }) : null;
-  });
-  $effect(() => {
-    // A full or patch read's failure, else the first column's that failed.
-    const err = boardState?.readError ?? boardState?.sectionErrors.values().next().value ?? null;
-    if (err === readFailureOf) return;
-    readFailureOf = err;
-    readFailure = err ? captureError(err, { context: "Could not read the board from this computer's copy" }) : null;
-  });
+  const refreshNotice = $derived(boardState?.refreshNotice ?? null);
+  const refreshError = $derived(refreshNotice?.kind === 'failed' ? refreshNotice.error : null);
+  const refreshFailure: CapturedError | null = $derived(refreshError ? untrack(() => captureError(refreshError, { context: 'Could not refresh the board' })) : null);
+  // A full or patch read's failure, else the first column's that failed.
+  // Dismissing hides it until the next failure.
+  const readError = $derived(boardState?.readError ?? boardState?.sectionErrors.values().next().value ?? null);
+  let readFailure: CapturedError | null = $derived(readError ? untrack(() => captureError(readError, { context: "Could not read the board from this computer's copy" })) : null);
   const choiceFailures = $derived(computers.flatMap((c) => (c.state.kind === 'failed' ? [{ backend: c.backend, error: c.state.error }] : [])));
   const offlineComputers = $derived(computers.flatMap((c) => (c.state.kind === 'offline' ? [c.backend] : [])));
   // Every computer answered: only then can the pane say what the boards are.

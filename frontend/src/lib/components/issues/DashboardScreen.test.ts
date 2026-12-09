@@ -520,3 +520,33 @@ describe("a widget's limit and pin", () => {
     expect(within(cell(screen, 'w_8')).queryByTestId('dashboard-pin')).toBeNull();
   });
 });
+
+describe('edit mode', () => {
+  const LAPTOP = { ...SOURCE, backend: 'laptop', board: { ...SOURCE.board, backend: 'laptop' } };
+  const OTHER = { ...VIEW, id: 'd_2', title: 'Bugs', widgets: [widget('w_2', 'Open bugs')] } as unknown as DashboardView;
+  beforeEach(() => setCarriedSessionScopes('laptop', ['tracker:read', 'tracker:operate', 'threads:read', 'threads:operate']));
+
+  it('holds over a list read again, and ends when another dashboard shows', async () => {
+    setBindingMock('TrackerDashboards', async () => listed([VIEW, KEPT, OTHER]));
+    setBindingMock('EvaluateTrackerDashboard', () => new Promise<Answer>(() => {}));
+    const screen = render(DashboardScreen, { props: { source: LAPTOP, boardName: 'WEB board', shown: true, compact: false, computerName: 'Laptop', onOpenTicket: () => {}, pins: [] } });
+    unmount = screen.unmount;
+    await flush();
+    const pick = async (id: string) => {
+      await fireEvent.click(screen.getByTestId('dashboard-picker'));
+      await flush();
+      await fireEvent.click(screen.getByTestId(`dashboard-pick-${id}`));
+      await flush();
+    };
+    await pick('d_1');
+    await fireEvent.click(screen.getByTestId('dashboard-edit'));
+    await flush();
+    expect(screen.getByTestId('dashboard-edit').textContent?.trim()).toBe('Done');
+    await screen.rerender({ source: { ...LAPTOP, dashboards: 1 } });
+    await flush();
+    expect(screen.getByTestId('dashboard-edit').textContent?.trim()).toBe('Done');
+    await pick('d_2');
+    expect(screen.getByTestId('dashboard-title').textContent).toBe('Bugs');
+    expect(screen.getByTestId('dashboard-edit').textContent?.trim()).toBe('Edit');
+  });
+});

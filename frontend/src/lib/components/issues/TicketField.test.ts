@@ -2,7 +2,9 @@
 // value itself when the field takes no edit and beside the value when it
 // does, and a warning is said after a value.
 
-import { render } from '@testing-library/svelte';
+import { render, waitFor } from '@testing-library/svelte';
+import { flushSync, mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { describe, expect, it } from 'vitest';
 import TicketField, { type FieldEditor } from './TicketField.svelte';
 import { ticketWriteSurfaceContext } from './ticketWriteSurface';
@@ -67,5 +69,41 @@ describe('a field of a form', () => {
     const { value } = field({ value: 'x', editor: typed, form: true });
     expect(value.className).toContain('border');
     expect(value.querySelector('.lucide-chevron-down')).toBeNull();
+  });
+});
+
+describe('a field\'s pick list', () => {
+  it('closes when a write disables the field, and stays open over a new value', async () => {
+    const pick: FieldEditor = { kind: 'pick', checked: new Set<string>(), load: async () => ({ items: [], more: false }), onPick: () => {} };
+    // Each prop is its own signal, as a parent's props are.
+    const live = new SvelteMap<string, unknown>([['value', 'To Do'], ['disabled', false]]);
+    const host = document.body.appendChild(document.createElement('div'));
+    const app = mount(TicketField, {
+      target: host,
+      context: ticketWriteSurfaceContext(() => true),
+      props: {
+        label: 'Status', field: 'status', editor: pick, ticketKey: 'ticket', target: 'status', fieldName: (id: string) => id,
+        get value() { return live.get('value') as string; },
+        get disabled() { return live.get('disabled') as boolean; },
+      },
+    });
+    try {
+      const list = () => document.querySelector('[data-testid="ticket-picker-find"]');
+      host.querySelector<HTMLElement>('[data-testid="ticket-field-value"]')!.click();
+      flushSync();
+      await waitFor(() => expect(list()).not.toBeNull());
+      live.set('value', 'In Progress');
+      flushSync();
+      expect(list()).not.toBeNull();
+      live.set('disabled', true);
+      flushSync();
+      expect(list()).toBeNull();
+      live.set('disabled', false);
+      flushSync();
+      expect(list()).toBeNull();
+    } finally {
+      unmount(app);
+      host.remove();
+    }
   });
 });
