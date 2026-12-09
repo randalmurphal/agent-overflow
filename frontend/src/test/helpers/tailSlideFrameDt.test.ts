@@ -101,6 +101,24 @@ describe('paintedSlideDt', () => {
     expect(19.5).toBeGreaterThan(legit);
   });
 
+  it('holds fallback stepping after the medians agree again while the mismatch hold lasts', () => {
+    // A foreign clock (21ms delivered against 16.67ms timestamps) builds the
+    // hold; then delivery settles within the rate tolerance. Once every window
+    // of the last refresh epoch agrees, production still steps by the
+    // delivered median until the hold drains.
+    const gaps: Array<readonly [number, number]> = [
+      ...Array.from({ length: 16 }, () => [16.67, 21] as const),
+      ...Array.from({ length: 40 }, () => [16.67, 17.8] as const),
+    ];
+    const cadence = createFrameStep();
+    const resolved = gaps.map(([presented, wall]) => cadence.step(wall, presented));
+    const frames = buildFrames(gaps);
+    for (let i = 16 + 25; i <= gaps.length; i += 1) {
+      expect(resolved[i - 1]).toBeCloseTo(17.8, 2);
+      expect(paintedSlideDt(frames, i)).toBeGreaterThanOrEqual(resolved[i - 1]! - 0.01);
+    }
+  });
+
   it('holds fallback stepping after a repeated timestamp even when medians agree', () => {
     const gaps: Array<readonly [number, number]> = [
       ...Array.from({ length: 32 }, () => [20, 20] as const),

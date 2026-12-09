@@ -31,8 +31,8 @@ const CADENCE_WINDOW = 32;
 const CADENCE_WARMUP = 8;
 const CADENCE_REFRESH_TICKS = 8;
 const CLOCK_RATE_TOLERANCE = 0.08;
-const REPEAT_EVIDENCE_TICKS = 8;
-const REPEAT_HOLD_TICKS = 64;
+const MISMATCH_EVIDENCE_TICKS = 8;
+const MISMATCH_HOLD_TICKS = 64;
 
 /** Wait for the next animation frame and record both presentation and delivery times. */
 export function sampleAnimationFrame(): Promise<{ frameTime: number; wall: number }> {
@@ -51,6 +51,21 @@ function windowMedian(values: readonly number[], endExclusive: number): number {
   return sorted[count >> 1]!;
 }
 
+/**
+ * Whether the window medians disagree at any end within one refresh epoch of
+ * `end`: the batcher's medians refresh every 8 samples at a phase the sampler
+ * cannot see.
+ */
+function mediansDisagree(unitSamples: readonly number[], wallSamples: readonly number[], end: number): boolean {
+  const minEnd = Math.max(CADENCE_WARMUP, end - CADENCE_REFRESH_TICKS);
+  for (let at = end; at >= minEnd; at -= 1) {
+    const wallMed = windowMedian(wallSamples, at);
+    const unitMed = windowMedian(unitSamples, Math.min(unitSamples.length, at));
+    if (wallMed > 0 && unitMed > 0 && Math.abs(unitMed - wallMed) > wallMed * CLOCK_RATE_TOLERANCE) return true;
+  }
+  return false;
+}
+
 function frameStepBound(frames: readonly TimedFrame[], index: number): number {
   if (index < 1 || index >= frames.length) return 0;
   const presented = Math.max(0, frames[index]!.t - frames[index - 1]!.t);
@@ -62,7 +77,7 @@ function frameStepBound(frames: readonly TimedFrame[], index: number): number {
 
   const unitSamples: number[] = [];
   const wallSamples: number[] = [];
-  let repeatHold = 0;
+  let mismatchHold = 0;
   for (let k = 1; k <= index; k += 1) {
     const dt = frames[k]!.t - frames[k - 1]!.t;
     const dw = frames[k]!.wall - frames[k - 1]!.wall;
@@ -72,10 +87,17 @@ function frameStepBound(frames: readonly TimedFrame[], index: number): number {
     if (Number.isFinite(dw) && dw >= MIN_CADENCE_GAP_MS && dw <= MAX_CADENCE_GAP_MS) {
       wallSamples.push(dw);
     }
-    if (dt <= 0 && dw >= MIN_CADENCE_GAP_MS) {
-      repeatHold = Math.min(REPEAT_HOLD_TICKS, repeatHold + REPEAT_EVIDENCE_TICKS);
-    } else if (repeatHold > 0) {
-      repeatHold -= 1;
+    // `cadence.ts` evidence: a repeated timestamp, or medians that disagree
+    // while this sample's two clocks disagree too. Its hold keeps
+    // delivered-median stepping after the medians agree again.
+    const sampleAgrees = dt >= MIN_CADENCE_GAP_MS && dw >= MIN_CADENCE_GAP_MS
+      && Math.abs(dt - dw) <= dw * CLOCK_RATE_TOLERANCE;
+    const evidence = (dt <= 0 && dw >= MIN_CADENCE_GAP_MS)
+      || (!sampleAgrees && mediansDisagree(unitSamples, wallSamples, wallSamples.length));
+    if (evidence) {
+      mismatchHold = Math.min(MISMATCH_HOLD_TICKS, mismatchHold + MISMATCH_EVIDENCE_TICKS);
+    } else if (mismatchHold > 0) {
+      mismatchHold -= 1;
     }
   }
   if (wallSamples.length < CADENCE_WARMUP) return bound;
@@ -90,7 +112,7 @@ function frameStepBound(frames: readonly TimedFrame[], index: number): number {
     const unitMed = windowMedian(unitSamples, unitEnd);
     const clockDiverged =
       presented <= 0 ||
-      repeatHold > 0 ||
+      mismatchHold > 0 ||
       (unitMed > 0 && Math.abs(unitMed - wallMed) > wallMed * CLOCK_RATE_TOLERANCE);
     if (!clockDiverged) continue;
 

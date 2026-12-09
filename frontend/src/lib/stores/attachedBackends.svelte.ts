@@ -53,8 +53,9 @@ function syncIdentity(key: BackendKey): void {
 }
 onBackendIdentity((_identity, key) => { syncIdentity(key); });
 
-let list = $state.raw<readonly BackendEntry[]>(registryBackends().slice());
-for (const entry of list) syncIdentity(entry.id);
+const initialList = registryBackends().slice();
+let list = $state.raw<readonly BackendEntry[]>(initialList);
+for (const entry of initialList) syncIdentity(entry.id);
 let displayNames = $derived(new Map(list.map((entry) => [entry.id, resolveDisplayName(entry)])));
 
 onBackendsChanged(() => {
