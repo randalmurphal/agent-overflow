@@ -312,7 +312,18 @@ func (c *Core) WorkingTreeDiff(cwd string) (string, error) {
 // currentBranch reads HEAD's branch. The full ref is read and trimmed:
 // --short spells a branch that shares its name with a tag "heads/<name>".
 func (c *Core) currentBranch(cwd string) (string, error) {
-	result, err := c.run(cwd, "symbolic-ref", "--quiet", "HEAD")
+	return parseCurrentBranch(c.run(cwd, currentBranchArgs...))
+}
+
+// currentBranchContext is currentBranch with ctx as the command's owner, so
+// cancelling ctx kills the git child.
+func (c *Core) currentBranchContext(ctx context.Context, cwd string) (string, error) {
+	return parseCurrentBranch(c.runSpec(commandSpec{ctx: ctx, binary: "git", cwd: cwd, args: currentBranchArgs}))
+}
+
+var currentBranchArgs = []string{"symbolic-ref", "--quiet", "HEAD"}
+
+func parseCurrentBranch(result commandResult, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
