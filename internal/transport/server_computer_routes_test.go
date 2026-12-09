@@ -23,7 +23,7 @@ func TestBootstrapAdvertisesCurrentComputerRoutesOnlyAfterAdmission(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	closeT(t, response.Body, "response.Body")
 	if response.StatusCode != http.StatusNotFound || calls.Load() != 0 {
 		t.Fatal("an unadmitted page caused route discovery")
 	}
@@ -31,7 +31,7 @@ func TestBootstrapAdvertisesCurrentComputerRoutesOnlyAfterAdmission(t *testing.T
 		response := getBootstrap(t, f.srv.Addr())
 		var manifest Bootstrap
 		err := json.NewDecoder(response.Body).Decode(&manifest)
-		response.Body.Close()
+		closeT(t, response.Body, "response.Body")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,7 +56,7 @@ func TestHelloResnapshotsComputerRoutesForEveryAuthenticatedConnection(t *testin
 		if err := json.Unmarshal(readFirstFrame(t, conn), &hello); err != nil {
 			t.Fatal(err)
 		}
-		conn.CloseNow()
+		closeNowT(t, conn)
 		if !reflect.DeepEqual(hello.Routes, routes) {
 			t.Fatalf("hello reused stale route snapshot: %v want %v", hello.Routes, routes)
 		}

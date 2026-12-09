@@ -94,7 +94,7 @@ func preSettlementLiveBackgroundTasks(t *testing.T, s *Store, threadID string, c
 	if err != nil {
 		t.Fatalf("pre-settlement tray query: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	out := []Item{}
 	for rows.Next() {
 		item, err := scanItemRow(rows)
@@ -329,7 +329,7 @@ func trayPlan(t *testing.T, s *Store, query string, args ...any) []trayPlanNode 
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var nodes []trayPlanNode
 	for rows.Next() {
 		var node trayPlanNode

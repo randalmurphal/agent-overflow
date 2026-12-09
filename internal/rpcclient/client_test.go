@@ -33,7 +33,7 @@ func TestCallReplacesSnapshotAndPreservesItOnDecodeFailure(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer conn.CloseNow()
+		defer closeNowT(t, conn)
 		for _, reply := range replies {
 			var request transport.ClientFrame
 			if err := wsjson.Read(ctx, conn, &request); err != nil {
@@ -91,7 +91,7 @@ func TestDoneReportsAConnectionEndedWhileIdle(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer conn.CloseNow()
+		defer closeNowT(t, conn)
 		for range 2 {
 			var request transport.ClientFrame
 			if err := wsjson.Read(ctx, conn, &request); err != nil {
@@ -140,7 +140,7 @@ func TestACancelledCallEndsTheConnection(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer conn.CloseNow()
+		defer closeNowT(t, conn)
 		var request transport.ClientFrame
 		_ = wsjson.Read(ctx, conn, &request)
 		close(received)
@@ -382,3 +382,12 @@ type pipeAddr struct{}
 
 func (pipeAddr) Network() string { return "pipe" }
 func (pipeAddr) String() string  { return "pipe" }
+
+// closeNowT ends a stub server's socket. A peer's close frame already
+// closed it, which CloseNow reports as net.ErrClosed.
+func closeNowT(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close stub socket: %v", err)
+	}
+}

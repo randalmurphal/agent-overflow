@@ -40,7 +40,7 @@ func (s *Store) SessionStartFailures() (_ map[string]int64, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	marks := make(map[string]int64)
 	for rows.Next() {
 		var threadID string

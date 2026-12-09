@@ -184,13 +184,23 @@ func Discover(ctx context.Context) ([]Host, error) {
 	return result, nil
 }
 
-func browseInterface(ctx context.Context, iface net.Interface) ([]Host, error) {
+func browseInterface(ctx context.Context, iface net.Interface) (_ []Host, err error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	// Cancellation closes the socket early, so the deferred close may find
+	// it already closed.
+	defer func() {
+		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+			err = errors.Join(err, fmt.Errorf("close browse socket: %w", cerr))
+		}
+	}()
+	stop := context.AfterFunc(ctx, func() {
+		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+			log.Printf("nearby: close browse socket: %v", cerr)
+		}
+	})
 	defer stop()
 	if err := ipv4.NewPacketConn(conn).SetMulticastInterface(&iface); err != nil {
 		return nil, err

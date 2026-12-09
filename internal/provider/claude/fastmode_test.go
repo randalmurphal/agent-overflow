@@ -103,7 +103,11 @@ func TestParseResult_RealOutputFixtureCarriesStateWithoutReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open fixture: %v", err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close fixture: %v", err)
+		}
+	}()
 
 	parser := NewParser()
 	scanner := bufio.NewScanner(file)

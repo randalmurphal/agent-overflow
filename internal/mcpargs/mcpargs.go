@@ -34,26 +34,26 @@ func Decode(raw json.RawMessage, target any) error {
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '{' {
-		return fmt.Errorf("Tool arguments must be a JSON object with the fields listed in the tool schema.")
+		return fmt.Errorf("Tool arguments must be a JSON object with the fields listed in the tool schema.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		var mismatch *json.UnmarshalTypeError
 		if errors.As(err, &mismatch) {
-			return fmt.Errorf("Argument %q must be %s. Check the tool schema.", mismatch.Field, expectedKind(mismatch.Type.Kind()))
+			return fmt.Errorf("Argument %q must be %s. Check the tool schema.", mismatch.Field, expectedKind(mismatch.Type.Kind())) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 			if len(field) > maxFieldNameBytes {
 				field = field[:maxFieldNameBytes] + "…"
 			}
-			return fmt.Errorf("Unknown argument %s. Use only fields listed in the tool schema.", field)
+			return fmt.Errorf("Unknown argument %s. Use only fields listed in the tool schema.", field) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
-		return fmt.Errorf("Invalid argument JSON. Supply one object matching the tool schema.")
+		return fmt.Errorf("Invalid argument JSON. Supply one object matching the tool schema.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("Tool arguments contain extra JSON. Supply exactly one object.")
+		return fmt.Errorf("Tool arguments contain extra JSON. Supply exactly one object.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return nil
 }

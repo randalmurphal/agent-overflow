@@ -200,7 +200,7 @@ func wireItemsSelection(q sqlQueryer, threadID, ids string) (idSelection, error)
 // that change without being written (§3.1): the trigger moves the
 // anchor's `rev`, and this read is what lets the emitter push the anchor
 // at that revision so a client's held window can still verify.
-func (s *Store) ListWireItemsBehind(threadID string, emitted map[string]int64) ([]Item, error) {
+func (s *Store) ListWireItemsBehind(threadID string, emitted map[string]int64) (_ []Item, err error) {
 	if len(emitted) == 0 {
 		return []Item{}, nil
 	}
@@ -209,7 +209,7 @@ func (s *Store) ListWireItemsBehind(threadID string, emitted map[string]int64) (
 	if err != nil {
 		return nil, fmt.Errorf("store: begin behind wire item read for %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: behind wire item read", &err)
 	q := &contextReadTx{Tx: tx, ctx: ctx}
 
 	emittedIDs := make([]string, 0, len(emitted))
@@ -361,12 +361,12 @@ func (s *Store) ListWireItemsBehind(threadID string, emitted map[string]int64) (
 // its plan).
 var stampedRowIDsByParamsSQL = stampedRowIDsFor("?1", "?2", "?3")
 
-func collectStampedRowIDs(q sqlQueryer, threadID, itemID, parentID string, into map[string]struct{}) error {
+func collectStampedRowIDs(q sqlQueryer, threadID, itemID, parentID string, into map[string]struct{}) (err error) {
 	rows, err := q.Query(stampedRowIDsByParamsSQL, threadID, itemID, parentID)
 	if err != nil {
 		return fmt.Errorf("store: select rows stamped by %s/%s: %w", threadID, itemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: select rows stamped", &err)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {

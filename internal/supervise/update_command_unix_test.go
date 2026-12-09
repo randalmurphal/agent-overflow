@@ -94,12 +94,16 @@ func flockAcquire(t *testing.T, dataDir string) func(context.Context, time.Durat
 				return file, func() { unlockAndClose(t, file) }, nil
 			}
 			if !time.Now().Before(deadline) {
-				file.Close()
+				if err := file.Close(); err != nil {
+					t.Errorf("close file: %v", err)
+				}
 				return nil, nil, err
 			}
 			select {
 			case <-ctx.Done():
-				file.Close()
+				if err := file.Close(); err != nil {
+					t.Errorf("close file: %v", err)
+				}
 				return nil, nil, ctx.Err()
 			case <-time.After(10 * time.Millisecond):
 			}

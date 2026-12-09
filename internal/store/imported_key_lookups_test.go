@@ -134,7 +134,7 @@ func chunkRefViewSQL(t *testing.T, s *Store) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var views strings.Builder
 	for rows.Next() {
 		var view string
@@ -411,7 +411,7 @@ func keyedLookups(th string) []keyedLookup {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tx.Rollback()
+			defer rollbackT(t, tx)
 			ids, err := forkHiddenClosureTx(tx, th, []string{"launch-1"})
 			slices.Sort(ids)
 			if want := []string{"child-1", "done-1", "launch-1"}; err != nil || !slices.Equal(ids, want) {
@@ -452,7 +452,7 @@ func keyedLookups(th string) []keyedLookup {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tx.Rollback()
+			defer rollbackT(t, tx)
 			if err := sweepThreadSearchOrphansTx(tx); err != nil {
 				t.Error(err)
 			}
@@ -721,7 +721,7 @@ func TestImportTriggersProbeKnownChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	triggers := map[string]string{}
 	for rows.Next() {
 		var name, text string
@@ -733,7 +733,7 @@ func TestImportTriggersProbeKnownChunks(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	rows.Close()
+	closeT(t, rows, "rows")
 	for _, name := range chunkTriggerChecked {
 		if triggers[name] == "" {
 			t.Fatalf("trigger %s is missing", name)
@@ -937,7 +937,7 @@ func TestRestoreKeepsImportChunkTurnRanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		var out strings.Builder
 		for rows.Next() {
 			var order int

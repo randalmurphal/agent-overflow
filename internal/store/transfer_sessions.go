@@ -65,7 +65,7 @@ func (s *Store) LockNativeSessions(ctx context.Context, refs []TransferSession) 
 // before preparation can be acknowledged. The caller holds native/thread action
 // locks while proving every source session idle or destination session absent.
 // Outgoing copy refs name the NEW snapshot sessions, never the original ones.
-func (s *Store) BindThreadTransferSessions(id string, refs []TransferSession) error {
+func (s *Store) BindThreadTransferSessions(id string, refs []TransferSession) (err error) {
 	if len(refs) == 0 || len(refs) > 16_384 {
 		return errors.New("transfer: invalid native session count")
 	}
@@ -87,7 +87,7 @@ func (s *Store) BindThreadTransferSessions(id string, refs []TransferSession) er
 		return err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: bind thread transfer sessions", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ AND session_ref = ? AND COALESCE(pending_fork_session_ref,'') = '' AND id <> ?)`
 			return err
 		}
 		if aliases {
-			return errors.New("This native session is shared by another conversation on this computer. Create an independent copy before moving it.")
+			return errors.New("This native session is shared by another conversation on this computer. Create an independent copy before moving it.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		owner, found, err := nativeTransferOwner(tx, ref)
 		if err != nil {
@@ -143,12 +143,12 @@ AND session_ref = ? AND COALESCE(pending_fork_session_ref,'') = '' AND id <> ?)`
 	return tx.Commit()
 }
 
-func transferSessionsTx(tx *sql.Tx, id string) ([]TransferSession, error) {
+func transferSessionsTx(tx *sql.Tx, id string) (_ []TransferSession, err error) {
 	rows, err := tx.Query(`SELECT provider,session_ref FROM thread_transfer_sessions WHERE transfer_id = ? ORDER BY provider,session_ref`, id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list transfer sessions", &err)
 	var refs []TransferSession
 	for rows.Next() {
 		var ref TransferSession
@@ -216,7 +216,7 @@ AND COALESCE(pending_fork_session_ref,'') = '' AND id <> ?)`, ref.Provider, ref.
 			return err
 		}
 		if exists {
-			return errors.New("Another conversation on this computer uses the same native session. Close or separate that conversation before transferring it.")
+			return errors.New("Another conversation on this computer uses the same native session. Close or separate that conversation before transferring it.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	return nil
@@ -226,7 +226,7 @@ AND COALESCE(pending_fork_session_ref,'') = '' AND id <> ?)`, ref.Provider, ref.
 // this computer for the same AO conversation. Their recorded files may accept
 // an incoming newer snapshot after baseline validation. Unrelated native files
 // remain conflicts, including files the user has never imported into AO.
-func (s *Store) ReturningTransferSessions(id string) ([]TransferSession, error) {
+func (s *Store) ReturningTransferSessions(id string) (_ []TransferSession, err error) {
 	rows, err := s.reader().Query(`SELECT current.provider,current.session_ref FROM thread_transfer_sessions current
 JOIN thread_transfers incoming ON incoming.id=current.transfer_id
 JOIN thread_transfers previous ON previous.rowid=(
@@ -237,7 +237,7 @@ AND previous.direction='outgoing' AND previous.phase IN ('committed','complete')
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: returning transfer sessions", &err)
 	var refs []TransferSession
 	for rows.Next() {
 		var ref TransferSession

@@ -812,7 +812,7 @@ func (d *subagentWalkDecider) card(id string) (subagentAnchorAggregate, bool) {
 // index instead of probing the parent index (measured on the arms parity
 // fixture). One agent has a handful of rounds, so the sort is free.
 // TestSubagentResumeRoundProbeProbesTheParentIndexes is the tripwire.
-func subagentResumeRounds(q sqlQueryer, threadID string, rootIDs []string) ([]subagentRound, error) {
+func subagentResumeRounds(q sqlQueryer, threadID string, rootIDs []string) (_ []subagentRound, err error) {
 	roots, err := jsonList(rootIDs)
 	if err != nil {
 		return nil, err
@@ -825,7 +825,7 @@ func subagentResumeRounds(q sqlQueryer, threadID string, rootIDs []string) ([]su
 	if err != nil {
 		return nil, fmt.Errorf("store: query subagent resume rounds for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: query subagent resume rounds", &err)
 
 	var out []subagentRound
 	for rows.Next() {
@@ -1013,7 +1013,7 @@ func subagentRoundBoundsFor(
 // siblings whose launch fell outside the window: one read over the
 // logical timeline (local and imported arms), projecting only what the
 // decorator needs. Ids that do not resolve are simply absent.
-func (s *Store) subagentLaunchRowsByID(q sqlQueryer, threadID string, ids []string) (map[string]Item, error) {
+func (s *Store) subagentLaunchRowsByID(q sqlQueryer, threadID string, ids []string) (_ map[string]Item, err error) {
 	list, err := jsonList(ids)
 	if err != nil {
 		return nil, err
@@ -1026,7 +1026,7 @@ func (s *Store) subagentLaunchRowsByID(q sqlQueryer, threadID string, ids []stri
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve subagent launches for completions in %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: resolve subagent launches", &err)
 	out := make(map[string]Item, len(ids))
 	for rows.Next() {
 		var item Item

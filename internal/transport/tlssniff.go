@@ -145,7 +145,7 @@ func (l *tlsSniffListener) acceptLoop() {
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
-			if temporary, ok := err.(net.Error); ok && temporary.Temporary() {
+			if retriedByServe(err) {
 				select {
 				case l.ready <- sniffAcceptResult{err: err}:
 					continue
@@ -162,6 +162,19 @@ func (l *tlsSniffListener) acceptLoop() {
 			_ = conn.Close()
 		}
 	}
+}
+
+// retriedByServe reports whether net/http.Server.Serve retries an Accept
+// error instead of returning it. Serve still decides with the deprecated
+// net.Error.Temporary, so this loop asks the same question: forwarding an
+// error Serve treats as permanent would stop serving while this loop kept
+// accepting, and ending on one Serve would retry would stop accepting.
+func retriedByServe(err error) bool {
+	if _, ok := err.(net.Error); !ok {
+		return false
+	}
+	temporary, ok := err.(interface{ Temporary() bool })
+	return ok && temporary.Temporary()
 }
 
 func (l *tlsSniffListener) Accept() (net.Conn, error) {

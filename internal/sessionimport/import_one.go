@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -148,7 +149,7 @@ type branchPlan struct {
 // merged into the active timeline without corrupting its causal order.
 func importClaude(
 	ctx context.Context, s *store.Store, row Row, proj store.Project,
-) (ImportOutcome, error) {
+) (_ ImportOutcome, err error) {
 	loaded, err := claudesessions.LoadSession(row.SourcePath)
 	if err != nil {
 		if errors.Is(err, claudesessions.ErrTranscriptTooLarge) {
@@ -158,7 +159,7 @@ func importClaude(
 		}
 		return ImportOutcome{}, fmt.Errorf("sessionimport: read %s: %w", row.SourcePath, err)
 	}
-	defer loaded.Close()
+	defer closeInto(loaded, row.SourcePath, &err)
 
 	im := newSessionImporter(s, row, proj)
 	im.warn(loaded.Warnings...)
@@ -190,6 +191,14 @@ func importClaude(
 	return im.outcome(), nil
 }
 
+// closeInto closes a source opened for reading and joins a failure, naming
+// path, into *err.
+func closeInto(c io.Closer, path string, err *error) {
+	if cerr := c.Close(); cerr != nil {
+		*err = errors.Join(*err, fmt.Errorf("sessionimport: close %s: %w", path, cerr))
+	}
+}
+
 // importCodex imports one rollout. A rollout is one linear conversation, so
 // it is always exactly one thread and it always carries the resume ref.
 //
@@ -200,7 +209,7 @@ func importClaude(
 // file off the user's disk into a thread. See rollout.PathInHome.
 func importCodex(
 	ctx context.Context, d Deps, row Row, proj store.Project,
-) (ImportOutcome, error) {
+) (_ ImportOutcome, err error) {
 	sourcePath, err := rollout.PathInHome(d.CodexHome, row.SourcePath)
 	if err != nil {
 		return ImportOutcome{}, fmt.Errorf("sessionimport: %s: %w", row.ID, err)
@@ -218,7 +227,7 @@ func importCodex(
 	if err != nil {
 		return ImportOutcome{}, fmt.Errorf("sessionimport: read %s: %w", sourcePath, err)
 	}
-	defer file.Close()
+	defer closeInto(file, sourcePath, &err)
 	parsed, identity, err := codexImportSource(ctx, file, sourcePath, row.SessionID)
 	if err != nil {
 		return ImportOutcome{}, err

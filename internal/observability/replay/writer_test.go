@@ -20,7 +20,11 @@ func TestNewWriterCreatesParentDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
 	}
-	defer w.Close()
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close w: %v", err)
+		}
+	}()
 
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("parent dir not created: %v", err)
@@ -47,7 +51,11 @@ func TestNewWriterUsesPrivatePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
 	}
-	defer w.Close()
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close w: %v", err)
+		}
+	}()
 
 	assertMode(t, dir, 0o700)
 	assertMode(t, path, 0o600)
@@ -59,7 +67,11 @@ func TestWriterWriteAppendsNDJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
 	}
-	defer w.Close()
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close w: %v", err)
+		}
+	}()
 
 	rec1, _ := NewRecord(time.Unix(0, 1_000_000), "thread-a", "turn:start", map[string]any{"index": 0})
 	rec2, _ := NewRecord(time.Unix(0, 2_000_000), "thread-a", "item:persisted", map[string]any{"id": "abc"})
@@ -120,7 +132,11 @@ func TestWriterReopenAppends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWriter 2: %v", err)
 	}
-	defer w2.Close()
+	defer func() {
+		if err := w2.Close(); err != nil {
+			t.Errorf("close w2: %v", err)
+		}
+	}()
 	rec2, _ := NewRecord(time.Unix(0, 2_000_000), "thread-a", "b", nil)
 	if err := w2.Write(rec2); err != nil {
 		t.Fatalf("Write rec2: %v", err)
@@ -158,7 +174,11 @@ func TestWriterLastAccessAdvancesOnWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
 	}
-	defer w.Close()
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close w: %v", err)
+		}
+	}()
 
 	// Age the stamp instead of waiting for the clock to move.
 	stale := w.LastAccess().Add(-time.Hour)

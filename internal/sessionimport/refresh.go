@@ -347,7 +347,7 @@ func ApplyUpdate(d Deps, update Update) (ApplyResult, error) {
 // property of the skeleton chains alone, and a check that converted every
 // branch would pay a whole import to answer "did anything change" — on a
 // file that is routinely hundreds of megabytes, on every context-menu open.
-func claudeTail(state store.ThreadImportState) (tailResult, error) {
+func claudeTail(state store.ThreadImportState) (_ tailResult, err error) {
 	// A deleted transcript is a STATUS the user can act on, not the raw open
 	// error LoadSession would return, so it is asked about first.
 	if _, err := os.Stat(state.SourcePath); err != nil {
@@ -357,7 +357,7 @@ func claudeTail(state store.ThreadImportState) (tailResult, error) {
 	if err != nil {
 		return tailResult{}, fmt.Errorf("sessionimport: re-read %s: %w", state.SourcePath, err)
 	}
-	defer loaded.Close()
+	defer closeInto(loaded, state.SourcePath, &err)
 
 	anchor := strings.TrimSpace(state.LeafUUID)
 	index, ok := claudeBranchFor(loaded.Branches, anchor)
@@ -456,7 +456,7 @@ func claudeBranchFor(branches []claudesessions.Branch, anchorUUID string) (int, 
 // imported from is not one this app can see.
 func codexTail(
 	ctx context.Context, d Deps, state store.ThreadImportState, repairProfile bool,
-) (tailResult, error) {
+) (_ tailResult, err error) {
 	sourcePath, err := rollout.PathInHome(d.CodexHome, state.SourcePath)
 	if err != nil {
 		return tailResult{}, divergedf(
@@ -478,7 +478,7 @@ func codexTail(
 	if err != nil {
 		return tailResult{}, missingf(state.SourcePath)
 	}
-	defer file.Close()
+	defer closeInto(file, sourcePath, &err)
 	stat, err := file.Stat()
 	if err != nil {
 		return tailResult{}, missingf(state.SourcePath)

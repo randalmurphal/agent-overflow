@@ -70,7 +70,11 @@ func StageCopyContext(ctx context.Context, src, dstDir, filename string, digest 
 	if err != nil {
 		return "", fmt.Errorf("selfupdate: open %s: %w", src, err)
 	}
-	defer in.Close()
+	defer func() {
+		if cerr := in.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("selfupdate: close %s: %w", src, cerr))
+		}
+	}()
 
 	if err := os.MkdirAll(dstDir, stagingDirMode); err != nil {
 		return "", fmt.Errorf("selfupdate: mkdir %s: %w", dstDir, err)

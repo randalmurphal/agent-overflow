@@ -160,7 +160,7 @@ func (d *Dispatcher) Register(receiver any, opts RegisterOptions) ([]*Method, er
 	}
 	rv := reflect.ValueOf(receiver)
 	rt := rv.Type()
-	if rt.Kind() != reflect.Ptr {
+	if rt.Kind() != reflect.Pointer {
 		return nil, fmt.Errorf("transport: receiver must be a pointer, got %s", rt.Kind())
 	}
 

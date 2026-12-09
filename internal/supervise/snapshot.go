@@ -594,7 +594,11 @@ func copyFile(source, destination string, clone func(*os.File, string) (bool, er
 	if err != nil {
 		return false, 0, fmt.Errorf("supervise: open %s: %w", source, err)
 	}
-	defer in.Close()
+	defer func() {
+		if cerr := in.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("supervise: close %s: %w", source, cerr))
+		}
+	}()
 	info, err := in.Stat()
 	if err != nil {
 		return false, 0, fmt.Errorf("supervise: stat %s: %w", source, err)
@@ -625,16 +629,14 @@ func copyFile(source, destination string, clone func(*os.File, string) (bool, er
 			break
 		}
 		if err != nil {
-			out.Close()
-			return false, 0, fmt.Errorf("supervise: copy %s -> %s: %w", source, destination, err)
+			return false, 0, errors.Join(fmt.Errorf("supervise: copy %s -> %s: %w", source, destination, err), out.Close())
 		}
 	}
 	syncStarted := time.Now()
 	err = out.Sync()
 	synced = time.Since(syncStarted)
 	if err != nil {
-		out.Close()
-		return false, synced, fmt.Errorf("supervise: sync %s: %w", destination, err)
+		return false, synced, errors.Join(fmt.Errorf("supervise: sync %s: %w", destination, err), out.Close())
 	}
 	if err := out.Close(); err != nil {
 		return false, synced, fmt.Errorf("supervise: close %s: %w", destination, err)

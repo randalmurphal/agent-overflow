@@ -16,7 +16,7 @@ func TestTransferCancellationIntentSurvivesRestartAndPreventsRetirement(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { source.Close() })
+	t.Cleanup(func() { closeT(t, source, "store") })
 	destination := newTestStore(t)
 	request := transferRequest("thread", "move", "outgoing")
 	if _, err := source.CreateThreadTransfer(request); err != nil {

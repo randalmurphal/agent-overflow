@@ -151,7 +151,7 @@ func TestSessionEmitsTurnThroughParser(t *testing.T) {
 	idxInit := indexOfKind(events, provider.EventInit)
 	idxText := indexOfKind(events, provider.EventTextDelta)
 	idxDone := indexOfKind(events, provider.EventTurnComplete)
-	if !(idxInit >= 0 && idxText > idxInit && idxDone > idxText) {
+	if idxInit < 0 || idxText <= idxInit || idxDone <= idxText {
 		t.Errorf("events out of order: init=%d text=%d complete=%d (kinds %v)", idxInit, idxText, idxDone, kindsOf(events))
 	}
 }

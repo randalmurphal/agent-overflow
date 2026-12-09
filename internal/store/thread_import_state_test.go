@@ -258,7 +258,7 @@ func TestHasItemsAfterCursorMatchesTheView(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		positions := []TimelineCursor{{TurnIndex: -1, ItemIndex: -1}}
 		last := 0
 		for rows.Next() {

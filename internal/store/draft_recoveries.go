@@ -29,12 +29,12 @@ func (s *Store) StageThreadDraftRecovery(r ThreadDraftRecovery) error {
 	return err
 }
 
-func (s *Store) ListThreadDraftRecoveries() ([]ThreadDraftRecovery, error) {
+func (s *Store) ListThreadDraftRecoveries() (_ []ThreadDraftRecovery, err error) {
 	rows, err := s.reader().Query(`SELECT thread_id, send_id, content, attachments FROM thread_draft_recoveries`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list thread draft recoveries", &err)
 	var out []ThreadDraftRecovery
 	for rows.Next() {
 		var r ThreadDraftRecovery
@@ -61,7 +61,7 @@ func (s *Store) CommitThreadDraftRecovery(r ThreadDraftRecovery, expected, merge
 	if err != nil {
 		return false, DraftWrite{}, err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: commit thread draft recovery", &err)
 	current, _, err := getThreadDraft(tx, r.ThreadID)
 	if err != nil {
 		return false, DraftWrite{}, err

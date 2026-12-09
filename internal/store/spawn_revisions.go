@@ -55,7 +55,7 @@ func (s *Store) pendingSpawnRevisions(device, query string, after any, limit int
 	if err != nil {
 		return nil, fmt.Errorf("store: read pending spawn revisions: %w", err)
 	}
-	defer closeAgentWakeRows(rows, "read pending spawn revisions", &err)
+	defer closeRows(rows, "read pending spawn revisions", &err)
 	var revisions []SpawnRevision
 	for rows.Next() {
 		var change SpawnRevision

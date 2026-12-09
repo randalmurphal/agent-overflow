@@ -107,7 +107,7 @@ func TestTransferRetirementSurvivesRestartDeletionAndHistoryRestore(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 	if _, err := s.RestoreFrom(snapshot); err != nil {
 		t.Fatal(err)
 	}

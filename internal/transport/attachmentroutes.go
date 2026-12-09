@@ -401,7 +401,11 @@ func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
-	defer content.Content.Close()
+	defer func() {
+		if err := content.Content.Close(); err != nil {
+			log.Printf("transport: close attachment %s: %v", attachmentID, err)
+		}
+	}()
 
 	extendTransferDeadline(w, AttachmentTransferWindow)
 	h := w.Header()

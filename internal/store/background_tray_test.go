@@ -305,7 +305,7 @@ func TestListBackgroundTrayRowsMatchesTheWholeRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var launches []string
 	for rows.Next() {
 		var id string
@@ -325,7 +325,7 @@ func TestListBackgroundTrayRowsMatchesTheWholeRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		var ids []string
 		for rows.Next() {
 			var id string

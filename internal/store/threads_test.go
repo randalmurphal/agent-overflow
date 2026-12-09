@@ -246,7 +246,7 @@ func TestListBlockedThreadWorkspaceRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
 	}
-	defer planRows.Close()
+	defer closeT(t, planRows, "planRows")
 	var usedBackgroundIndex, usedSubagentIndex, usedCompletionIndex bool
 	for planRows.Next() {
 		var id, parent, unused int
@@ -2867,7 +2867,7 @@ func TestUpdateThreadColumnGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read threads columns: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var columns []string
 	for rows.Next() {
 		var name string

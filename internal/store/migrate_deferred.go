@@ -260,12 +260,12 @@ func nextDeferredMigration(chain []Migration, watermark int) *Migration {
 // that did not records its failures and leaves the watermark. The check and
 // the write share one writer transaction, so a restore commits entirely
 // before or after it.
-func (s *Store) recordDeferredRun(generation string, version int, run *deferredRun) (bool, error) {
+func (s *Store) recordDeferredRun(generation string, version int, run *deferredRun) (_ bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin deferred migration record: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: deferred migration record", &err)
 	current, err := identityFrom(tx)
 	if err != nil {
 		return false, err

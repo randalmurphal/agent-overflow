@@ -184,7 +184,7 @@ func TestMigrationV100ViewProjectsImportedRowsUnstamped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the view: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var id string
 		var rev int64

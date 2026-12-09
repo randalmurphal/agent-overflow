@@ -11,7 +11,7 @@ import (
 // upload identity accepted by a provisional destination offer. It never means
 // the destination has validated the content: that requires phase=prepared.
 // Keeping the receipt in SQLite lets file cleanup preserve status and recovery.
-func (s *Store) BindThreadTransferArchive(id string, archive transferwire.Upload) (ThreadTransfer, error) {
+func (s *Store) BindThreadTransferArchive(id string, archive transferwire.Upload) (_ ThreadTransfer, err error) {
 	if !archive.Valid() {
 		return ThreadTransfer{}, errors.New("transfer: invalid archive identity")
 	}
@@ -20,7 +20,7 @@ func (s *Store) BindThreadTransferArchive(id string, archive transferwire.Upload
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: bind thread transfer archive", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return row, err

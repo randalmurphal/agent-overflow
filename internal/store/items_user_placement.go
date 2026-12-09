@@ -51,7 +51,7 @@ func (s *Store) CaptureUserPlacementBoundary(threadID string, turnIndex int, mov
 // review-comment claims it carries settle in the same transaction
 // (settleDiffReviewClaimsTx). The rest of the group moves with it
 // unconfirmed.
-func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boundaryID string, items []Item, transformFirstMeta func(string, int) (string, error), updatedAt int64) ([]Item, error) {
+func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boundaryID string, items []Item, transformFirstMeta func(string, int) (string, error), updatedAt int64) (_ []Item, err error) {
 	if threadID == "" || len(items) == 0 {
 		return nil, fmt.Errorf("store: user placement requires a thread and rows")
 	}
@@ -69,7 +69,7 @@ func (s *Store) PlaceUserItemsAfterBoundary(threadID string, turnIndex int, boun
 	if err != nil {
 		return nil, fmt.Errorf("store: begin user placement: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: invalid user placement item", &err)
 	// Shifting a turn's suffix moves agent rows too; the anchors above
 	// them are recomputed before the rows are read back.
 	w := s.bulkItemWrites(tx, threadID, false)
@@ -283,15 +283,13 @@ func userPlacementSuffixTx(tx *sql.Tx, threadID string, turnIndex int, boundaryI
 	for rows.Next() {
 		var row userPlacementPosition
 		if err := rows.Scan(&row.id, &row.index); err != nil {
-			rows.Close()
-			return nil, err
+			return nil, errors.Join(err, rows.Close())
 		}
 		if _, skip := moving[row.id]; !skip {
 			suffix = append(suffix, row)
 		}
 	}
-	err = rows.Err()
-	rows.Close()
+	err = errors.Join(rows.Err(), rows.Close())
 	if err != nil {
 		return nil, err
 	}
@@ -341,25 +339,21 @@ func shiftUserPlacementSuffixTx(tx *sql.Tx, w *cardWrite, turnIndex int, suffix 
 	for metas.Next() {
 		var id, meta string
 		if err := metas.Scan(&id, &meta); err != nil {
-			metas.Close()
-			return err
+			return errors.Join(err, metas.Close())
 		}
 		state, err := itemmeta.DecodePromotionState(meta)
 		if err != nil {
-			metas.Close()
-			return err
+			return errors.Join(err, metas.Close())
 		}
 		if state.HasEchoBoundary && state.EchoBoundary >= suffix[0].index {
 			meta, err = itemmeta.MarkPromotedEchoBoundary(meta, state.EchoBoundary+delta)
 			if err != nil {
-				metas.Close()
-				return err
+				return errors.Join(err, metas.Close())
 			}
 			updates = append(updates, metaUpdate{id, meta})
 		}
 	}
-	err = metas.Err()
-	metas.Close()
+	err = errors.Join(metas.Err(), metas.Close())
 	if err != nil {
 		return err
 	}

@@ -2,15 +2,15 @@ package transport
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 // The correspondence gate between the two halves of one table: the
@@ -30,26 +30,34 @@ import (
 // list to forget. The technique mirrors
 // internal/store/migrate_freeze_test.go.
 
-// eventChannelConstants parses ../eventchan and returns every
+// eventChannelConstants parses internal/eventchan and returns every
 // Channel-typed constant as name → value. Failing the test on a parse
 // error is deliberate: silently returning nothing would make both
 // directions pass vacuously.
 func eventChannelConstants(t *testing.T) map[string]eventchan.Channel {
 	t.Helper()
 
+	// The package's own sources: eventchan has no build-constrained files,
+	// and its tests declare no channels.
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, filepath.Join("..", "eventchan"), nil, 0)
-	if err != nil {
-		t.Fatalf("parse internal/eventchan: %v", err)
-	}
-	pkg, ok := pkgs["eventchan"]
-	if !ok {
-		t.Fatalf("internal/eventchan holds no package named eventchan (found %d packages)", len(pkgs))
+	var files []*ast.File
+	for _, rel := range reporoot.Files(t, "internal/eventchan", "*.go") {
+		if strings.HasSuffix(rel, "_test.go") {
+			continue
+		}
+		file, err := reporoot.ParseGoFile(t, fset, rel, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", rel, err)
+		}
+		if file.Name.Name != "eventchan" {
+			t.Fatalf("%s declares package %s, want eventchan", rel, file.Name.Name)
+		}
+		files = append(files, file)
 	}
 
 	constants := make(map[string]eventchan.Channel)
 	byValue := make(map[eventchan.Channel]string)
-	for _, file := range pkg.Files {
+	for _, file := range files {
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || gen.Tok != token.CONST {

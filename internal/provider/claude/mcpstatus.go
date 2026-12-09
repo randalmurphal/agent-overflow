@@ -190,12 +190,12 @@ func MCPStatusFromRaw(raw string) mcpstatus.Status {
 // debuggable.
 func MCPStatusFromListLine(raw string) mcpstatus.Status {
 	s := strings.TrimSpace(raw)
-	switch {
-	case s == "✓ Connected":
+	switch s {
+	case "✓ Connected":
 		return mcpstatus.StatusConnected
-	case s == "! Needs authentication":
+	case "! Needs authentication":
 		return mcpstatus.StatusNeedsAuth
-	case s == "✗ Failed to connect", s == "✗ Connection error":
+	case "✗ Failed to connect", "✗ Connection error":
 		return mcpstatus.StatusFailed
 	default:
 		// Tolerate emoji-free fallbacks if the CLI ever switches to

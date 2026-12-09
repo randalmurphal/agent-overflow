@@ -16,7 +16,7 @@ import (
 // ListAttachments(threadID) would silently leave their bytes behind. A pointer
 // fork's inherited messages reference attachments a thread it reads owns
 // (OwnsAttachment), which travel with the fork.
-func (s *Store) ThreadTransferAttachments(ctx context.Context, threadID string) ([]Attachment, error) {
+func (s *Store) ThreadTransferAttachments(ctx context.Context, threadID string) (_ []Attachment, err error) {
 	rows, err := s.reader().QueryContext(ctx, `WITH refs(thread_id, id) AS (
  SELECT CASE WHEN ref.type = 'object' THEN COALESCE(NULLIF(json_extract(ref.value,'$.threadId'),''),?1) ELSE ?1 END,
         CASE WHEN ref.type = 'object' THEN json_extract(ref.value,'$.id') WHEN ref.type = 'text' THEN ref.value END
@@ -33,7 +33,7 @@ ORDER BY id`, threadID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: thread transfer attachments", &err)
 	var attachments []Attachment
 	for rows.Next() {
 		if len(attachments) >= transferfiles.MaxFiles {

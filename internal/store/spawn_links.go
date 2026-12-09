@@ -115,7 +115,7 @@ func releaseSpawnLinksTx(tx *sql.Tx, where string, args ...any) (released []stri
 	if err != nil {
 		return nil, fmt.Errorf("store: release spawn links: %w", err)
 	}
-	defer closeAgentWakeRows(rows, "store: release spawn links", &err)
+	defer closeRows(rows, "store: release spawn links", &err)
 	type link struct{ token, target, owner, source string }
 	var links []link
 	for rows.Next() {

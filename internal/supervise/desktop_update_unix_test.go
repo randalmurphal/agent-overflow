@@ -56,7 +56,12 @@ func newDesktopRig(t *testing.T) *desktopRig {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { lock.Close() })
+	// The update run may release the lock before the test ends.
+	t.Cleanup(func() {
+		if err := lock.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close lock: %v", err)
+		}
+	})
 	r.lock = lock
 	t.Cleanup(func() {
 		if t.Failed() {

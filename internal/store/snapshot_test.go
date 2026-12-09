@@ -16,7 +16,7 @@ func snapshotTestStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeT(t, st, "store") })
 	mustExec(t, st.db, `DELETE FROM store_meta`)
 	if err := ensureStoreIdentity(st.db); err != nil {
 		t.Fatal(err)

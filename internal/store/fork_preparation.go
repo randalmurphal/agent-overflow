@@ -5,14 +5,14 @@ import (
 	"fmt"
 )
 
-var ErrForkPreparing = errors.New("This fork is still being prepared.")
+var ErrForkPreparing = errors.New("This fork is still being prepared.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
-func (s *Store) FinishForkPreparation(threadID string) (Thread, error) {
+func (s *Store) FinishForkPreparation(threadID string) (_ Thread, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Thread{}, fmt.Errorf("store: begin fork publication: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: fork publication", &err)
 	result, err := tx.Exec(`UPDATE threads SET fork_preparing = 0 WHERE id = ? AND fork_preparing = 1`, threadID)
 	if err != nil {
 		return Thread{}, fmt.Errorf("store: finish fork preparation: %w", err)
@@ -44,12 +44,12 @@ func (s *Store) CheckForkReady(threadID string) error {
 	return nil
 }
 
-func (s *Store) ListPreparingForks() ([]string, error) {
+func (s *Store) ListPreparingForks() (_ []string, err error) {
 	rows, err := s.reader().Query(`SELECT id FROM threads WHERE fork_preparing = 1`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list preparing forks: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list preparing forks", &err)
 	var ids []string
 	for rows.Next() {
 		var id string

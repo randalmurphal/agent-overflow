@@ -153,12 +153,12 @@ func (s *Store) ReopenTurn(turnID string) error {
 // writeTurn runs write on the turn row turnID in one transaction, after
 // the forks that show the row got their copy (requireMutableTurnTx). With
 // no turn of that id it returns missing's result instead.
-func (s *Store) writeTurn(turnID, label string, write func(*sql.Tx) error, missing func() error) error {
+func (s *Store) writeTurn(turnID, label string, write func(*sql.Tx) error, missing func() error) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("%s: begin: %w", label, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: write turn", &err)
 	found, err := requireMutableTurnTx(tx, turnID, label)
 	if err != nil {
 		return err
@@ -350,13 +350,13 @@ func (s *Store) GetTurnByThreadIndex(threadID string, turnIndex int) (Turn, bool
 // fail the transaction after a check RPC has already promised the user it
 // would succeed. The import writer loads this set up front and refuses the
 // batch instead — see internal/sessionimport/AGENTS.md §Writer contract.
-func (s *Store) TurnIDsForThread(threadID string) (map[string]struct{}, error) {
+func (s *Store) TurnIDsForThread(threadID string) (_ map[string]struct{}, err error) {
 	rows, err := s.reader().Query(
 		`SELECT turn_id FROM turns WHERE thread_id = ?`, threadID)
 	if err != nil {
 		return nil, fmt.Errorf("store: turn ids for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: turn ids", &err)
 
 	out := map[string]struct{}{}
 	for rows.Next() {
@@ -376,7 +376,7 @@ func (s *Store) TurnIDsForThread(threadID string) (map[string]struct{}, error) {
 // first (turn_index DESC). Used by the frontend on thread-switch to
 // hydrate latestSettledTurn. A non-positive limit returns an empty
 // slice without hitting the database.
-func (s *Store) ListRecentTurns(threadID string, limit int) ([]Turn, error) {
+func (s *Store) ListRecentTurns(threadID string, limit int) (_ []Turn, err error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -399,7 +399,7 @@ func (s *Store) ListRecentTurns(threadID string, limit int) ([]Turn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list recent turns for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list recent turns", &err)
 
 	var out []Turn
 	for rows.Next() {

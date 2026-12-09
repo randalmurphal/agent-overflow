@@ -95,7 +95,7 @@ func TestMigrationVersionTrackingPostSquash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query migration_versions: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 
 	type row struct {
 		version int
@@ -466,7 +466,7 @@ func TestMigrationV19PreservesRowsAndWidensCodexReasoningEfforts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v19 rebuild")
 	}
@@ -704,7 +704,7 @@ func TestV23CarriesCheckpointRowsIntoMessageAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query comments: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var scopes []string
 	for rows.Next() {
 		var scope string
@@ -1178,7 +1178,7 @@ func TestThreadsV5RebuildPreservesChildren(t *testing.T) {
 	if rows.Next() {
 		t.Error("foreign_key_check reported a violation after rebuild")
 	}
-	rows.Close()
+	closeT(t, rows, "rows")
 
 	var fk int
 	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil {
@@ -1302,7 +1302,7 @@ func TestV10ClaudeTUIProviderWidening(t *testing.T) {
 	if rows.Next() {
 		t.Error("foreign_key_check reported a violation after v10 rebuild")
 	}
-	rows.Close()
+	closeT(t, rows, "rows")
 
 	var fk int
 	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil {
@@ -1402,7 +1402,7 @@ func TestV11CompactionReasoningKindWidening(t *testing.T) {
 	if rows.Next() {
 		t.Error("foreign_key_check reported a violation after v11 rebuild")
 	}
-	rows.Close()
+	closeT(t, rows, "rows")
 
 	var fk int
 	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil {
@@ -1940,7 +1940,7 @@ func queryPlanText(t *testing.T, db *sql.DB, query string, args ...any) string {
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var plan strings.Builder
 	for rows.Next() {
 		var id, parent, notused sql.NullInt64
@@ -1987,7 +1987,7 @@ func TestMigrationV20BackfillsProviderTurnID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query turns: %v", err)
 	}
-	defer res.Close()
+	defer closeT(t, res, "res")
 	for res.Next() {
 		var turnID, providerTurnID string
 		if err := res.Scan(&turnID, &providerTurnID); err != nil {
@@ -2037,7 +2037,7 @@ func TestMigrationV25BackfillsDeterministicProjectSlugs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query project slugs: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var id, slug string
 		if err := rows.Scan(&id, &slug); err != nil {
@@ -2511,7 +2511,7 @@ func TestMigrationV34WidensRuntimeModeCheckOnBothTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v34 rebuild")
 	}
@@ -2773,7 +2773,7 @@ func TestMigrationV36AddsUnitFailedReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v36 rebuild")
 	}
@@ -2864,7 +2864,7 @@ func TestMigrationV38AddsCallLinkage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v38 rebuild")
 	}
@@ -2952,7 +2952,7 @@ func TestMigrationV39AddsOriginThreadAndPausedReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v39 rebuild")
 	}
@@ -3186,7 +3186,7 @@ func TestMigrationV43AddsUnitCallLinkage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v43 rebuild")
 	}
@@ -3318,7 +3318,7 @@ func TestMigrationV45WidensRuntimeModeCheckWithAuto(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v45 rebuild")
 	}
@@ -3947,7 +3947,7 @@ func TestMigrationV58DuplicatesSharedPayloadGraphPerOwningThread(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		var table string
 		var rowID int64
@@ -4165,7 +4165,7 @@ func TestMigrationV61AddsSharedHistoryWithGuardedLogicalViewsAndGC(t *testing.T)
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign key violation after v61")
 	}
@@ -4229,7 +4229,7 @@ func TestMigrationV62ScopesLegacyTurnIDsAndTheirUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read migrated usage: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var threadID string
 		if err := rows.Scan(&threadID, &turnID); err != nil {
@@ -4620,7 +4620,7 @@ func TestMigrationV44AddsSoftStopAndCheckpointReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v44 rebuild")
 	}
@@ -4825,7 +4825,7 @@ func TestMigrationV48AddsCommandResultItemKind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	if rows.Next() {
 		t.Fatal("foreign_key_check reported a violation after v48 rebuild")
 	}

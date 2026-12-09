@@ -200,7 +200,7 @@ func (s *Store) QueryWorkItemTreeUsageDetail(rootItemID string) ([]UsageDetailRo
 	return queryWorkItemTreeUsageDetail(s.reader(), rootItemID)
 }
 
-func queryWorkItemTreeUsageDetail(q sqlQueryer, rootItemID string) ([]UsageDetailRow, error) {
+func queryWorkItemTreeUsageDetail(q sqlQueryer, rootItemID string) (_ []UsageDetailRow, err error) {
 	if rootItemID == "" {
 		return nil, fmt.Errorf("store: query work item tree usage detail: empty work item id")
 	}
@@ -215,7 +215,7 @@ func queryWorkItemTreeUsageDetail(q sqlQueryer, rootItemID string) ([]UsageDetai
 	if err != nil {
 		return nil, fmt.Errorf("store: query work item tree usage detail %s: %w", rootItemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: query work item tree usage detail", &err)
 	result := make([]UsageDetailRow, 0)
 	for rows.Next() {
 		var detail UsageDetailRow
@@ -256,7 +256,7 @@ const queryWorkItemCostsSQL = `SELECT work_item_id, model, cost_source, ` + usag
 	 WHERE project_id = ? AND work_item_id <> ''
 	 GROUP BY work_item_id, model, cost_source, ` + usageDayExpr
 
-func (s *Store) QueryWorkItemCosts(projectID string) ([]WorkItemCostGroup, error) {
+func (s *Store) QueryWorkItemCosts(projectID string) (_ []WorkItemCostGroup, err error) {
 	if projectID == "" {
 		return nil, fmt.Errorf("store: query work item costs: empty project id")
 	}
@@ -264,7 +264,7 @@ func (s *Store) QueryWorkItemCosts(projectID string) ([]WorkItemCostGroup, error
 	if err != nil {
 		return nil, fmt.Errorf("store: query work item costs for project %s: %w", projectID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: query work item costs", &err)
 
 	groups := make([]WorkItemCostGroup, 0, 16)
 	for rows.Next() {
@@ -289,7 +289,7 @@ func (s *Store) QueryWorkItemCosts(projectID string) ([]WorkItemCostGroup, error
 // cost source. Callers use the cost_source='none' groups for query-time USD
 // estimation while QueryWorkItemUsage remains the authoritative token and
 // wire-cost aggregate.
-func (s *Store) QueryWorkItemUsageDetail(workItemID string) ([]UsageDetailRow, error) {
+func (s *Store) QueryWorkItemUsageDetail(workItemID string) (_ []UsageDetailRow, err error) {
 	if workItemID == "" {
 		return nil, fmt.Errorf("store: query work item usage detail: empty work item id")
 	}
@@ -304,7 +304,7 @@ func (s *Store) QueryWorkItemUsageDetail(workItemID string) ([]UsageDetailRow, e
 	if err != nil {
 		return nil, fmt.Errorf("store: query work item usage detail %s: %w", workItemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: query work item usage detail", &err)
 
 	result := make([]UsageDetailRow, 0)
 	for rows.Next() {
@@ -512,7 +512,7 @@ func (s *Store) QueryUsage(q UsageQuery) ([]UsageBucket, error) {
 	return queryUsage(s.reader(), q)
 }
 
-func queryUsage(db sqlQueryer, q UsageQuery) ([]UsageBucket, error) {
+func queryUsage(db sqlQueryer, q UsageQuery) (_ []UsageBucket, err error) {
 	bucketExpr, err := usageBucketExpr(q.GroupBy, q.TZOffsetMinutes)
 	if err != nil {
 		return nil, err
@@ -535,7 +535,7 @@ func queryUsage(db sqlQueryer, q UsageQuery) ([]UsageBucket, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: usage query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: usage query", &err)
 
 	buckets := make([]UsageBucket, 0, 16)
 	for rows.Next() {
@@ -568,7 +568,7 @@ func (s *Store) QueryUsageDetail(q UsageQuery) ([]UsageDetailRow, error) {
 	return queryUsageDetail(s.reader(), q)
 }
 
-func queryUsageDetail(db sqlQueryer, q UsageQuery) ([]UsageDetailRow, error) {
+func queryUsageDetail(db sqlQueryer, q UsageQuery) (_ []UsageDetailRow, err error) {
 	bucketExpr, err := usageBucketExpr(q.GroupBy, q.TZOffsetMinutes)
 	if err != nil {
 		return nil, err
@@ -589,7 +589,7 @@ func queryUsageDetail(db sqlQueryer, q UsageQuery) ([]UsageDetailRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: usage detail query: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: usage detail query", &err)
 
 	details := make([]UsageDetailRow, 0, 16)
 	for rows.Next() {

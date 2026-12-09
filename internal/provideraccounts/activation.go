@@ -180,7 +180,7 @@ func (c *Credentials) RemoveAccount(providerName, accountID string) (retErr erro
 }
 
 // removeAccountLocked is RemoveAccount for a caller holding the slot lock.
-func (c *Credentials) removeAccountLocked(providerName, accountID string) error {
+func (c *Credentials) removeAccountLocked(providerName, accountID string) (retErr error) {
 	paths, err := c.Paths(providerName)
 	if err != nil {
 		return err
@@ -201,7 +201,11 @@ func (c *Credentials) removeAccountLocked(providerName, accountID string) error 
 	if err != nil {
 		return fmt.Errorf("provideraccounts: open %s home for account removal: %w", providerName, err)
 	}
-	defer root.Close()
+	defer func() {
+		if err := root.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("provideraccounts: close %s home after account removal: %w", providerName, err))
+		}
+	}()
 	if err := root.RemoveAll(filepath.Join(accountDirectoryName, accountID)); err != nil {
 		return fmt.Errorf("provideraccounts: remove saved account credentials: %w", err)
 	}

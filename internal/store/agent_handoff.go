@@ -91,7 +91,7 @@ func (s *Store) HandOffAssistant(oldThreadID, newThreadID string, now int64) (ha
 	if err != nil {
 		return AssistantHandOff{}, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	agent, err := scanStandingAgent(tx.QueryRow(`SELECT `+standingAgentColumns+` FROM agents WHERE thread_id = ?`, oldThreadID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantHandOff{}, ErrNotAssistantCurrentThread
@@ -196,7 +196,7 @@ func (s *Store) RetargetThreadReceipt(token, fromThreadID, toThreadID string) (m
 	if err != nil {
 		return false, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	result, err := tx.Exec(`UPDATE thread_request_receipts SET target_thread_id = ?
 		WHERE token = ? AND target_thread_id = ? AND state = '`+ThreadReceiptAccepted+`'`, toThreadID, token, fromThreadID)
 	if err != nil {

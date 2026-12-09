@@ -174,12 +174,12 @@ type AgentStream struct {
 // AgentStreams lists the streaming rows agent rootID owns, in timeline
 // order. Triage settles the streams it still holds before the agent's end
 // settles the rest (UpsertAgentEnd).
-func (s *Store) AgentStreams(threadID, rootID string) ([]AgentStream, error) {
+func (s *Store) AgentStreams(threadID, rootID string) (_ []AgentStream, err error) {
 	rows, err := s.reader().Query(agentSubtreeStreamingSQL, threadID, rootID)
 	if err != nil {
 		return nil, fmt.Errorf("store: select streaming rows of agent %s/%s: %w", threadID, rootID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: select streaming rows", &err)
 	var streams []AgentStream
 	for rows.Next() {
 		var st AgentStream
@@ -206,16 +206,16 @@ func settleAgentSubtreeTx(tx *sql.Tx, w *cardWrite, rootID string, rule AgentEnd
 	for rows.Next() {
 		row, err := scanSubagentRow(rows)
 		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("store: scan open row of agent %s/%s: %w", threadID, rootID, err)
+			return nil, errors.Join(fmt.Errorf("store: scan open row of agent %s/%s: %w", threadID, rootID, err), rows.Close())
 		}
 		open = append(open, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("store: iterate open rows of agent %s/%s: %w", threadID, rootID, err)
+		return nil, errors.Join(fmt.Errorf("store: iterate open rows of agent %s/%s: %w", threadID, rootID, err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("store: close open rows of agent %s/%s: %w", threadID, rootID, err)
+	}
 	if len(open) == 0 {
 		return nil, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"slices"
 	"strconv"
@@ -35,7 +36,7 @@ func runWithDeps(ctx context.Context, bridge Bridge, interval time.Duration, lan
 		return
 	}
 	host := hostNetwork{lanAddresses: lanAddresses}
-	defer host.close()
+	defer host.closeLogged()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	var reported bool
@@ -43,13 +44,13 @@ func runWithDeps(ctx context.Context, bridge Bridge, interval time.Duration, lan
 	for {
 		config, err := bridge.GetNativeNetworkConfig(ctx)
 		if err != nil {
-			host.close()
+			host.closeLogged()
 			reported = false
 		} else {
 			state := host.reconcile(ctx, config)
 			if !reported || !statesEqual(state, lastReported) {
 				if err := bridge.ReportNativeNetworkState(ctx, state); err != nil {
-					host.close()
+					host.closeLogged()
 					reported = false
 				} else {
 					reported = true
@@ -88,18 +89,29 @@ type hostNetwork struct {
 	state        State
 }
 
-func (h *hostNetwork) close() {
+// close releases the listener set and returns its close failures.
+func (h *hostNetwork) close() error {
+	var failures []error
 	if h.advertiser != nil {
-		h.advertiser.Close()
+		failures = append(failures, h.advertiser.Close())
 		h.advertiser = nil
 	}
 	if h.relay != nil {
-		h.relay.Close()
+		failures = append(failures, h.relay.Close())
 		h.relay = nil
 	}
 	h.interfaces = nil
 	h.config = Config{}
 	h.state = State{}
+	return errors.Join(failures...)
+}
+
+// closeLogged closes the listener set when no report follows to carry a
+// close failure: the bridge is gone or the loop is ending.
+func (h *hostNetwork) closeLogged() {
+	if err := h.close(); err != nil {
+		log.Printf("nativenetwork: close listeners: %v", err)
+	}
 }
 func (h *hostNetwork) reconcile(ctx context.Context, config Config) State {
 	var interfaces []string
@@ -111,16 +123,18 @@ func (h *hostNetwork) reconcile(ctx context.Context, config Config) State {
 		}
 		interfaces, err = readAddrs()
 		if err != nil {
-			h.close()
+			err = errors.Join(err, h.close())
 			return State{Error: err.Error(), ScanID: config.ScanID, Generation: config.Generation}
 		}
 	}
 	changed := config.Generation != h.config.Generation || config.Enabled != h.config.Enabled || config.Target != h.config.Target || !slices.Equal(interfaces, h.interfaces)
+	var failures []error
 	if changed {
-		h.close()
+		if err := h.close(); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	h.interfaces = interfaces
-	var failures []error
 	if config.Enabled {
 		target, err := url.Parse(config.Target)
 		if err != nil {
@@ -147,7 +161,9 @@ func (h *hostNetwork) reconcile(ctx context.Context, config Config) State {
 	}
 	advertisementChanged := changed || config.PairingOpen != h.config.PairingOpen || config.Name != h.config.Name || config.BackendID != h.config.BackendID
 	if advertisementChanged && h.advertiser != nil {
-		h.advertiser.Close()
+		if err := h.advertiser.Close(); err != nil {
+			failures = append(failures, fmt.Errorf("close nearby discovery: %w", err))
+		}
 		h.advertiser = nil
 	}
 	if config.Enabled && config.PairingOpen && len(h.state.Addresses) > 0 && h.advertiser == nil {

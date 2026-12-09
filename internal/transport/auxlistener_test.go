@@ -63,7 +63,7 @@ func getWithHost(t *testing.T, addr, path, host string, header http.Header) (int
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	body, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(body)
 }
@@ -223,7 +223,7 @@ func TestClosingAnAuxiliaryListenerLeavesTheMainOneServing(t *testing.T) {
 		t.Fatalf("build request: %v", err)
 	}
 	if resp, err := http.DefaultClient.Do(req); err == nil {
-		resp.Body.Close()
+		closeT(t, resp.Body, "resp.Body")
 		t.Errorf("the auxiliary listener answered %d after being detached", resp.StatusCode)
 	}
 
@@ -253,7 +253,7 @@ func TestServeAuxiliaryRefusesAServerThatCannotServe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer listener.Close()
+	defer closeT(t, listener, "listener")
 	if _, err := srv.ServeAuxiliary(listener, nil); err == nil {
 		t.Error("a server that has not started accepted an auxiliary listener")
 	}
@@ -297,7 +297,7 @@ func TestShutdownDetachesEveryAuxiliaryListener(t *testing.T) {
 		t.Fatalf("build request: %v", err)
 	}
 	if resp, err := http.DefaultClient.Do(req); err == nil {
-		resp.Body.Close()
+		closeT(t, resp.Body, "resp.Body")
 		t.Errorf("the auxiliary listener answered %d after the server shut down", resp.StatusCode)
 	}
 }

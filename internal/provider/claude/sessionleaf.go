@@ -3,6 +3,7 @@ package claude
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -292,7 +293,7 @@ func ScanSessionLeaf(projectsDir, sessionID, workspacePath string) (SessionLeafS
 	return scanSessionLeafFile(path)
 }
 
-func scanSessionLeafFile(path string) (SessionLeafState, error) {
+func scanSessionLeafFile(path string) (_ SessionLeafState, err error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		return SessionLeafState{}, fmt.Errorf("claude: stat session leaf file: %w", err)
@@ -304,7 +305,11 @@ func scanSessionLeafFile(path string) (SessionLeafState, error) {
 	if err != nil {
 		return SessionLeafState{}, fmt.Errorf("claude: open session leaf file: %w", err)
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("claude: close session leaf file: %w", cerr))
+		}
+	}()
 
 	return scanSessionLeafReader(f)
 }

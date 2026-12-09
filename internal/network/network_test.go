@@ -308,7 +308,11 @@ func ticketOutstanding(t *testing.T, srv *transport.Server, ticket string) bool 
 	if err != nil {
 		t.Fatalf("bootstrap exchange: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
+	}()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode != http.StatusNotFound
 }

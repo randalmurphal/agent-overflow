@@ -13,7 +13,7 @@ import (
 // It runs before any provider session starts, and stops agents in threads
 // whose cards it does not lock (sweepItemWrites): any card left is
 // flushed first.
-func (s *Store) RecoverCodexBackgroundRuntime(summarise func(string) string, updatedAt int64) ([]Item, error) {
+func (s *Store) RecoverCodexBackgroundRuntime(summarise func(string) string, updatedAt int64) (_ []Item, err error) {
 	if summarise == nil {
 		return nil, errors.New("store: retire Codex background runtime: summariser required")
 	}
@@ -22,7 +22,7 @@ func (s *Store) RecoverCodexBackgroundRuntime(summarise func(string) string, upd
 	if err != nil {
 		return nil, errors.Join(flushErr, fmt.Errorf("store: begin Codex background runtime retirement: %w", err))
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: Codex background runtime retirement", &err)
 	retired, err := retireCodexBackgroundRuntimeTx(tx, "", summarise, updatedAt, func(threadID string) *cardWrite {
 		return s.sweepItemWrites(tx, threadID)
 	})
@@ -61,12 +61,12 @@ func (s *Store) RetireCodexBackgroundRuntime(threadID string, summarise func(str
 // thread's writes in writes(threadID).
 func retireCodexBackgroundRuntimeTx(tx *sql.Tx, threadID string, summarise func(string) string, updatedAt int64, writes func(threadID string) *cardWrite) ([]Item, error) {
 	var retired []Item
-	collect := func(query string, args ...any) error {
+	collect := func(query string, args ...any) (err error) {
 		rows, err := tx.Query(query, args...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer closeRows(rows, "store: select running Codex background runtime", &err)
 		for rows.Next() {
 			item, scanErr := scanItemRowSansPayload(rows)
 			if scanErr != nil {

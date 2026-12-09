@@ -229,7 +229,7 @@ func (m *Manager) ApplyThreadUpdates(threadID string) (AppliedUpdate, error) {
 		return AppliedUpdate{}, err
 	}
 	logImportWarnings(threadID, update.Warnings)
-	return AppliedUpdate{Items: result.Items, Turns: result.Turns, RestoredModelProfile: result.RestoredModelProfile}, nil
+	return AppliedUpdate(result), nil
 }
 
 // Start begins one import run. Duplicate and blank ids are removed while

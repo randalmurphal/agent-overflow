@@ -32,7 +32,7 @@ func usageRows(
 	}
 	rows := make([]store.UsageLedgerRow, 0, len(modelUsage))
 	for _, usage := range modelUsage {
-		if usage.Model == "" && usage.TokenUsage.IsZero() {
+		if usage.Model == "" && usage.IsZero() {
 			continue
 		}
 		rows = append(rows, store.UsageLedgerRow{

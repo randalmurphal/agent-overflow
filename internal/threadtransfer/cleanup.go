@@ -3,6 +3,7 @@ package threadtransfer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,11 +31,14 @@ func cleanupTransfer(ctx context.Context, st *store.Store, directory string, row
 	if err != nil {
 		return err
 	}
-	defer root.Close()
-	if err := root.RemoveAll(row.ID); err != nil {
-		return err
+	err = root.RemoveAll(row.ID)
+	if err == nil {
+		err = atomicfile.SyncRootDir(root, ".")
 	}
-	if err := atomicfile.SyncRootDir(root, "."); err != nil {
+	if cerr := root.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("transfer: close transfer directory: %w", cerr))
+	}
+	if err != nil {
 		return err
 	}
 	return st.FinishThreadTransferCleanup(row.ID)

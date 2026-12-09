@@ -211,7 +211,7 @@ func TestRenamePeerSessionRefusedWhenCrossSessionIsOff(t *testing.T) {
 // that would surface here as a success. Refuse before the write.
 func TestRenamePeerSessionRefusesAnEmptySanitizedName(t *testing.T) {
 	s := &Session{crossSessionEnabled: true}
-	if err := s.RenamePeerSession(context.Background(), "​ \t "); err == nil {
+	if err := s.RenamePeerSession(context.Background(), "\u200b \t "); err == nil {
 		t.Fatal("RenamePeerSession(invisible-only) = nil, want refusal")
 	}
 }
@@ -304,7 +304,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeSession(t, s)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -508,7 +508,7 @@ func TestSendReleasesTheIssuedUUIDWhenTheWriteFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeSession(t, s)
 
 	// Kill the process so every subsequent WriteLine fails at the `done`
 	// gate, which is what a wedged or exited CLI looks like to Send.
@@ -822,7 +822,7 @@ func TestPeerRenameReadBackIsSanitized(t *testing.T) {
 			"rename-1": {name: "AO Thread One", seq: 1},
 		},
 	}
-	s.notePeerRenameOutput("rename-1", "Session renamed to: AO​Thread One")
+	s.notePeerRenameOutput("rename-1", "Session renamed to: AO\u200bThread One")
 	s.settlePeerRename("rename-1", provider.CommandCompleted)
 	got := s.PeerSessionName()
 	if got != SanitizePeerSessionName(got) {
@@ -846,7 +846,7 @@ func TestRenamePeerSessionMarksItsOutputRowSuppressed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeSession(t, s)
 
 	if err := s.RenamePeerSession(context.Background(), "AO Thread One"); err != nil {
 		t.Fatalf("RenamePeerSession: %v", err)

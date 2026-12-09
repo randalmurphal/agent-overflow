@@ -309,7 +309,7 @@ func (s *Store) GetWorkItemNode(id string) (WorkItemNode, error) {
 
 // ListWorkItemChildNodes is ListWorkItemChildren through the node projection,
 // and shares its ordering exactly — the two must describe the same tree.
-func (s *Store) ListWorkItemChildNodes(parentItemID string) ([]WorkItemNode, error) {
+func (s *Store) ListWorkItemChildNodes(parentItemID string) (_ []WorkItemNode, err error) {
 	if parentItemID == "" {
 		return nil, fmt.Errorf("store: list work item child nodes: empty parent id")
 	}
@@ -324,7 +324,7 @@ func (s *Store) ListWorkItemChildNodes(parentItemID string) ([]WorkItemNode, err
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item child nodes: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item child nodes", &err)
 	nodes := make([]WorkItemNode, 0)
 	for rows.Next() {
 		var node WorkItemNode
@@ -344,7 +344,7 @@ func (s *Store) ListWorkItemChildNodes(parentItemID string) ([]WorkItemNode, err
 // It exists for the overview's cost rollup (WorkflowListItemCosts), which has
 // to resolve each ledger group's run to its ancestors and would otherwise walk
 // the tree one GetWorkItemNode round trip per edge.
-func (s *Store) ListProjectWorkItemNodes(projectID string) ([]WorkItemNode, error) {
+func (s *Store) ListProjectWorkItemNodes(projectID string) (_ []WorkItemNode, err error) {
 	if projectID == "" {
 		return nil, fmt.Errorf("store: list project work item nodes: empty project id")
 	}
@@ -355,7 +355,7 @@ func (s *Store) ListProjectWorkItemNodes(projectID string) ([]WorkItemNode, erro
 	if err != nil {
 		return nil, fmt.Errorf("store: list project work item nodes: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list project work item nodes", &err)
 	nodes := make([]WorkItemNode, 0)
 	for rows.Next() {
 		var node WorkItemNode
@@ -431,12 +431,12 @@ func (s *Store) ListWorkItemUnitCallChildren(parentItemID, parentPhaseID string,
 	)
 }
 
-func (s *Store) queryWorkItems(query, label string, args ...any) ([]WorkItem, error) {
+func (s *Store) queryWorkItems(query, label string, args ...any) (_ []WorkItem, err error) {
 	rows, err := s.reader().Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: %s: %w", label, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: query work items", &err)
 	items := make([]WorkItem, 0)
 	for rows.Next() {
 		item, err := scanWorkItem(rows, false)
@@ -478,7 +478,7 @@ func (s *Store) GetWorkItemSummary(id string) (WorkItem, error) {
 	return item, nil
 }
 
-func (s *Store) listWorkItems(filter WorkItemListFilter, columns string, includeProgress bool) ([]WorkItem, error) {
+func (s *Store) listWorkItems(filter WorkItemListFilter, columns string, includeProgress bool) (_ []WorkItem, err error) {
 	table := `work_items`
 	prefix := ``
 	progressColumns := ``
@@ -518,7 +518,7 @@ func (s *Store) listWorkItems(filter WorkItemListFilter, columns string, include
 	if err != nil {
 		return nil, fmt.Errorf("store: list work items: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work items", &err)
 
 	items := make([]WorkItem, 0)
 	for rows.Next() {
@@ -868,14 +868,14 @@ func (s *Store) SetWorkItemAutoResumeAt(id string, at int64) error {
 // the caller re-checks each run's state before firing, so this deliberately
 // filters on the column alone rather than joining a state it would have to
 // re-read anyway.
-func (s *Store) ListWorkItemAutoResumes() ([]WorkItemAutoResume, error) {
+func (s *Store) ListWorkItemAutoResumes() (_ []WorkItemAutoResume, err error) {
 	rows, err := s.reader().Query(
 		`SELECT id, auto_resume_at FROM work_items WHERE auto_resume_at > 0 ORDER BY auto_resume_at ASC`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item auto resumes: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item auto resumes", &err)
 	var resumes []WorkItemAutoResume
 	for rows.Next() {
 		var resume WorkItemAutoResume
@@ -934,7 +934,7 @@ func (s *Store) ClearWorkItemOriginThreads(threadID string) (int64, error) {
 // association visible in one transaction. The project-level triage singleton
 // is identified by the absence of this link, so a partially linked hand-off
 // thread must never be observable after a crash.
-func (s *Store) CreateWorkItemTriageThread(itemID string, thread Thread) error {
+func (s *Store) CreateWorkItemTriageThread(itemID string, thread Thread) (err error) {
 	if thread.Mode != threadmode.ModeWorkflowTriage {
 		return fmt.Errorf("store: create work item triage thread: mode is %q", thread.Mode)
 	}
@@ -946,7 +946,7 @@ func (s *Store) CreateWorkItemTriageThread(itemID string, thread Thread) error {
 	if err != nil {
 		return fmt.Errorf("store: create work item triage thread: begin: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: create work item triage thread", &err)
 	if err := insertThread(tx, prepared, lastReadAtArg); err != nil {
 		return fmt.Errorf("store: create work item triage thread: insert thread: %w", err)
 	}

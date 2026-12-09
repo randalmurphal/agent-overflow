@@ -2,6 +2,7 @@ package sessionimport
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,15 +80,18 @@ func (s *LoadedSession) ConvertActiveBranch() (branch LoadedBranch, found bool, 
 //
 // A file past maxTranscriptBytes is refused with user-facing prose rather
 // than read: the refusal is per session, so an "Import All" carries on.
-func LoadSession(path string) (*LoadedSession, error) {
+func LoadSession(path string) (_ *LoadedSession, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open claude transcript: %w", err)
 	}
 	closeOnError := true
 	defer func() {
-		if closeOnError {
-			f.Close()
+		if !closeOnError {
+			return
+		}
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close claude transcript: %w", cerr))
 		}
 	}()
 

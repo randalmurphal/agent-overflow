@@ -133,8 +133,8 @@ func scanThreadReceipt(row rowScanner) (ThreadRequestReceipt, error) {
 	return r, err
 }
 
-func collectThreadReceipts(rows *sql.Rows, action string) ([]ThreadRequestReceipt, error) {
-	defer rows.Close()
+func collectThreadReceipts(rows *sql.Rows, action string) (_ []ThreadRequestReceipt, err error) {
+	defer closeRows(rows, "store: collect thread receipts", &err)
 	out := []ThreadRequestReceipt{}
 	for rows.Next() {
 		row, err := scanThreadReceipt(rows)
@@ -153,9 +153,9 @@ func collectThreadReceipts(rows *sql.Rows, action string) ([]ThreadRequestReceip
 // that now owns the token, plus whether this call created it. A retry with the
 // same token returns the existing acceptance and creates nothing: that is what
 // makes a lost reply safe to retry, with no second spawn, fork or message.
-func (s *Store) AcceptThreadRequestReceipt(r ThreadRequestReceipt) (ThreadRequestReceipt, bool, error) {
+func (s *Store) AcceptThreadRequestReceipt(r ThreadRequestReceipt) (_ ThreadRequestReceipt, _ bool, err error) {
 	action := fmt.Sprintf("store: accept thread request receipt %s", r.Token)
-	r, err := r.validated(action)
+	r, err = r.validated(action)
 	if err != nil {
 		return ThreadRequestReceipt{}, false, err
 	}
@@ -163,7 +163,7 @@ func (s *Store) AcceptThreadRequestReceipt(r ThreadRequestReceipt) (ThreadReques
 	if err != nil {
 		return ThreadRequestReceipt{}, false, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, action, &err)
 
 	result, err := tx.Exec(insertThreadReceiptSQL+` ON CONFLICT(token) DO NOTHING`, r.insertArgs()...)
 	if err != nil {

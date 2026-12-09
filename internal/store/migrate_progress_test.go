@@ -30,7 +30,7 @@ func recordedVersion(t *testing.T, path string) int {
 	if err != nil {
 		t.Fatalf("open reader: %v", err)
 	}
-	defer db.Close()
+	defer closeT(t, db, "db")
 	version, err := currentMigrationVersion(db)
 	if err != nil {
 		t.Fatalf("read version: %v", err)

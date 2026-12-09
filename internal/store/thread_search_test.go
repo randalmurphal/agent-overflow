@@ -18,7 +18,7 @@ func searchIndexRows(t *testing.T, s *Store, threadID string) map[string]string 
 	if err != nil {
 		t.Fatalf("read index rows: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	out := map[string]string{}
 	for rows.Next() {
 		var itemID, describe string
@@ -42,7 +42,7 @@ func timelineIndexable(t *testing.T, s *Store, threadID string) map[string]strin
 	if err != nil {
 		t.Fatalf("read timeline items: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	out := map[string]string{}
 	for rows.Next() {
 		var id, kind, status string

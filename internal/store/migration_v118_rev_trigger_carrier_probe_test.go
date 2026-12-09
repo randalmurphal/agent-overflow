@@ -33,7 +33,7 @@ func revTriggerCarrierProbes(t *testing.T, db *sql.DB) []string {
 			if err != nil {
 				t.Fatalf("explain %s: %v\n%s", name, err, statement)
 			}
-			defer rows.Close()
+			defer closeT(t, rows, "rows")
 			for rows.Next() {
 				var id, parent, notUsed int
 				var detail string
@@ -48,7 +48,7 @@ func revTriggerCarrierProbes(t *testing.T, db *sql.DB) []string {
 			if err := rows.Err(); err != nil {
 				t.Fatal(err)
 			}
-			rows.Close()
+			closeT(t, rows, "rows")
 		}
 		if !found {
 			t.Fatalf("%s does not read idx_items_transcript_root", name)

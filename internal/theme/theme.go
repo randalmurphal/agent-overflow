@@ -366,8 +366,10 @@ func readThemeFile(path, name string) (data []byte, warning string) {
 	if err != nil {
 		return nil, fmt.Sprintf("%s: skipped, %v", name, err)
 	}
-	defer file.Close()
 	data, err = io.ReadAll(io.LimitReader(file, MaxThemeFileBytes+1))
+	if cerr := file.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
 	if err != nil {
 		return nil, fmt.Sprintf("%s: skipped, %v", name, err)
 	}

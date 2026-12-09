@@ -172,7 +172,7 @@ func TestReadSchemaVersionReadsWithoutChangingTheDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer closeT(t, writer, "writer")
 	writer.SetMaxOpenConns(1)
 	if _, err := writer.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		t.Fatal(err)

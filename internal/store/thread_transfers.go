@@ -60,7 +60,7 @@ func validTransferDigest(value string) bool {
 // CreateThreadTransfer is idempotent only for the SAME immutable request. A
 // reused operation ID must not authorize another host, conversation or secret.
 // The caller holds the thread action lock while proving it is quiescent.
-func (s *Store) CreateThreadTransfer(request ThreadTransfer) (ThreadTransfer, error) {
+func (s *Store) CreateThreadTransfer(request ThreadTransfer) (_ ThreadTransfer, err error) {
 	if !entityid.Valid(request.ID) || !entityid.Valid(request.PeerBackendID) || request.ThreadID == "" || len(request.ThreadID) > 128 ||
 		len(request.ProjectID) > 128 || (request.Direction != "incoming" && request.ProjectID != "") ||
 		(request.Kind != "move" && request.Kind != "copy") || (request.Direction != "incoming" && request.Direction != "outgoing") ||
@@ -83,7 +83,7 @@ func (s *Store) CreateThreadTransfer(request ThreadTransfer) (ThreadTransfer, er
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: create thread transfer", &err)
 	previous, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, request.ID))
 	if err == nil {
 		if previous.ThreadID != request.ThreadID || previous.TargetThreadID != request.TargetThreadID || previous.PeerBackendID != request.PeerBackendID || previous.ProjectID != request.ProjectID || previous.Kind != request.Kind || previous.Direction != request.Direction || previous.ActivationHash != request.ActivationHash || !bytes.Equal(previous.PrivateState, request.PrivateState) {
@@ -103,7 +103,7 @@ func (s *Store) CreateThreadTransfer(request ThreadTransfer) (ThreadTransfer, er
 			return ThreadTransfer{}, err
 		}
 		if !exists {
-			return ThreadTransfer{}, errors.New("The destination project is no longer available. Add it again before transferring.")
+			return ThreadTransfer{}, errors.New("The destination project is no longer available. Add it again before transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	accessErr := checkThreadTransferAccess(tx, request.ThreadID)
@@ -198,12 +198,12 @@ func nextTransferStamp(previous int64) int64 {
 
 // ListRecentThreadTransfers contains no private state and bounds both row count
 // and query payload. Pending operations sort first so failures remain visible.
-func (s *Store) ListRecentThreadTransfers() ([]ThreadTransfer, error) {
+func (s *Store) ListRecentThreadTransfers() (_ []ThreadTransfer, err error) {
 	rows, err := s.reader().Query(`SELECT ` + transferStatusColumns + ` FROM thread_transfers ORDER BY phase NOT IN ('complete','canceled') DESC,updated_at DESC,id LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list recent thread transfers", &err)
 	result := make([]ThreadTransfer, 0)
 	for rows.Next() {
 		row, err := scanThreadTransfer(rows)
@@ -220,7 +220,7 @@ func (s *Store) ListRecentThreadTransfers() ([]ThreadTransfer, error) {
 // the frontend has authorized both ends. The source's immutable request and
 // activation secret are already durable. Binding is once-only and idempotent,
 // so a lost Begin reply cannot redirect an accepted move to another recipient.
-func (s *Store) BindThreadTransferPeer(id string, peer json.RawMessage) (ThreadTransfer, error) {
+func (s *Store) BindThreadTransferPeer(id string, peer json.RawMessage) (_ ThreadTransfer, err error) {
 	if !json.Valid(peer) || len(peer) > 1<<20 {
 		return ThreadTransfer{}, errors.New("transfer: invalid peer offer")
 	}
@@ -229,7 +229,7 @@ func (s *Store) BindThreadTransferPeer(id string, peer json.RawMessage) (ThreadT
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: bind thread transfer peer", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return ThreadTransfer{}, err
@@ -258,13 +258,13 @@ func (s *Store) BindThreadTransferPeer(id string, peer json.RawMessage) (ThreadT
 // AdvanceThreadTransfer commits a monotonic phase transition. Retries may
 // restate the current phase and digest; they cannot erase a commit or change
 // the prepared content. Only pre-commit work can be canceled unilaterally.
-func (s *Store) AdvanceThreadTransfer(id, phase, manifestHash string) (ThreadTransfer, error) {
+func (s *Store) AdvanceThreadTransfer(id, phase, manifestHash string) (_ ThreadTransfer, err error) {
 	tx, release, err := s.beginDurableTx(context.Background())
 	if err != nil {
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: advance thread transfer", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return ThreadTransfer{}, err

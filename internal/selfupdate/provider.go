@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -73,12 +74,16 @@ func (p *StagedFileProvider) Check(_ context.Context, req updater.CheckRequest) 
 // Updater hashes the same bytes as they pass and compares them against the
 // Verification block above, so a file that was tampered with between staging and
 // install fails verification exactly like a corrupted download would.
-func (p *StagedFileProvider) Download(ctx context.Context, _ *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {
+func (p *StagedFileProvider) Download(ctx context.Context, _ *updater.Release, dst io.Writer, onProgress func(written, total int64)) (err error) {
 	f, err := os.Open(p.path)
 	if err != nil {
 		return fmt.Errorf("selfupdate: open staged artifact: %w", err)
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("selfupdate: close staged artifact: %w", cerr))
+		}
+	}()
 
 	info, err := f.Stat()
 	if err != nil {

@@ -160,11 +160,11 @@ func (s *Store) listAttachmentsContext(ctx context.Context, threadID string) ([]
 	return scanThreadAttachments(threadID, rows, err)
 }
 
-func scanThreadAttachments(threadID string, rows *sql.Rows, err error) ([]Attachment, error) {
-	if err != nil {
-		return nil, fmt.Errorf("store: list attachments for %s: %w", threadID, err)
+func scanThreadAttachments(threadID string, rows *sql.Rows, queryErr error) (_ []Attachment, err error) {
+	if queryErr != nil {
+		return nil, fmt.Errorf("store: list attachments for %s: %w", threadID, queryErr)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list attachments", &err)
 
 	var attachments []Attachment
 	for rows.Next() {

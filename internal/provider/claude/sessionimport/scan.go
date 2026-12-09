@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -42,12 +43,16 @@ type liteFile struct {
 // readLite opens path once and reads its first and last liteReadBufSize
 // bytes into the caller-supplied buffer (one buffer per worker, no
 // per-file allocation). buf must be at least liteBufSize long.
-func readLite(path string, buf []byte) (liteFile, error) {
+func readLite(path string, buf []byte) (_ liteFile, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return liteFile{}, err
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close claude transcript: %w", cerr))
+		}
+	}()
 
 	st, err := f.Stat()
 	if err != nil {

@@ -157,7 +157,7 @@ var (
 	errLoginCodeBusy = errors.New(
 		"that code is already being checked",
 	)
-	errLoginCodeUnsupported = errors.New(
+	errLoginCodeUnsupported = errors.New( //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		"Codex sign-in finishes on the ChatGPT page, not with a pasted code",
 	)
 )

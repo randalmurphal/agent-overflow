@@ -494,12 +494,17 @@ func errString(err error) string {
 // process claiming the same port between release and Chromium's bind is
 // possible and shows up as a dead debug endpoint, which the tunnel
 // reports as a failed dial rather than hiding.
-func freeLoopbackPort() (int, error) {
+func freeLoopbackPort() (_ int, err error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
-	defer listener.Close()
+	// The port is free only once the listener is closed.
+	defer func() {
+		if cerr := listener.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("release loopback port: %w", cerr))
+		}
+	}()
 	addr, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {
 		return 0, errors.New("loopback listener returned a non-TCP address")

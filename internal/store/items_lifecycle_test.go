@@ -931,7 +931,7 @@ func newBenchStore(b *testing.B) *Store {
 	if err != nil {
 		b.Fatalf("new store: %v", err)
 	}
-	b.Cleanup(func() { s.Close() })
+	b.Cleanup(func() { closeT(b, s, "store") })
 	now := time.Now().UnixMilli()
 	if _, err := s.CreateProject(Project{
 		ID:        defaultTestProjectID,

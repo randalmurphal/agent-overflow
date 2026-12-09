@@ -154,7 +154,9 @@ func runIsolationProbe(out io.Writer) int {
 func dialOutcome(conn net.Conn, err error) string {
 	switch {
 	case err == nil:
-		conn.Close()
+		if err := conn.Close(); err != nil {
+			return "close: " + err.Error()
+		}
 		return "connected"
 	case errors.Is(err, syscall.ENETUNREACH):
 		return "ENETUNREACH"
@@ -163,15 +165,21 @@ func dialOutcome(conn net.Conn, err error) string {
 	}
 }
 
-func selfDial(network, address string) string {
+func selfDial(network, address string) (outcome string) {
 	ln, err := net.Listen(network, address)
 	if err != nil {
 		return "listen: " + err.Error()
 	}
-	defer ln.Close()
+	defer func() {
+		if err := ln.Close(); err != nil {
+			outcome += "; close listener: " + err.Error()
+		}
+	}()
 	go func() {
 		if conn, err := ln.Accept(); err == nil {
-			conn.Close()
+			if err := conn.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "probe close accepted connection:", err)
+			}
 		}
 	}()
 	conn, err := net.DialTimeout(network, ln.Addr().String(), 3*time.Second)
@@ -193,13 +201,16 @@ func procStatusField(name string) string {
 
 // ipv4Routes lists main-table destinations as hex/mask pairs from
 // /proc/net/route; a default route shows as 00000000/00000000.
-func ipv4Routes() []string {
+func ipv4Routes() (routes []string) {
 	file, err := os.Open("/proc/net/route")
 	if err != nil {
 		return []string{"unreadable: " + err.Error()}
 	}
-	defer file.Close()
-	var routes []string
+	defer func() {
+		if err := file.Close(); err != nil {
+			routes = append(routes, "close: "+err.Error())
+		}
+	}()
 	scanner := bufio.NewScanner(file)
 	scanner.Scan() // header
 	for scanner.Scan() {

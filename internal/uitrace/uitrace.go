@@ -102,15 +102,16 @@ func (t *Tracer) Append(lines []string) (string, error) {
 		return "", fmt.Errorf("open ui trace file: %w", err)
 	}
 	if err := appdirs.ChmodSensitiveFile(t.path); err != nil {
-		_ = file.Close()
-		return "", fmt.Errorf("repair ui trace file permissions: %w", err)
+		return "", errors.Join(fmt.Errorf("repair ui trace file permissions: %w", err), file.Close())
 	}
-	defer file.Close()
 
 	for _, line := range cleaned {
 		if _, err := file.WriteString(line + "\n"); err != nil {
-			return "", fmt.Errorf("write ui trace line: %w", err)
+			return "", errors.Join(fmt.Errorf("write ui trace line: %w", err), file.Close())
 		}
+	}
+	if err := file.Close(); err != nil {
+		return "", fmt.Errorf("close ui trace file: %w", err)
 	}
 	return t.path, nil
 }
@@ -254,7 +255,7 @@ func PruneBookmarksOlderThan(configDir string, cutoff time.Time) (int, error) {
 	return removed, errors.Join(errs...)
 }
 
-func appendFile(dst io.Writer, srcPath string) (bool, error) {
+func appendFile(dst io.Writer, srcPath string) (_ bool, err error) {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -262,7 +263,11 @@ func appendFile(dst io.Writer, srcPath string) (bool, error) {
 		}
 		return false, fmt.Errorf("open ui trace source %s: %w", srcPath, err)
 	}
-	defer src.Close()
+	defer func() {
+		if cerr := src.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close ui trace source %s: %w", srcPath, cerr))
+		}
+	}()
 	if _, err := io.Copy(dst, src); err != nil {
 		return false, fmt.Errorf("copy ui trace source %s: %w", srcPath, err)
 	}

@@ -88,7 +88,7 @@ func TestMigrationV120PointerForks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
@@ -150,7 +150,7 @@ func v120PayloadState(t *testing.T, db *sql.DB, payloads, chunks, edits string) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		var out []string
 		for rows.Next() {
 			var value string

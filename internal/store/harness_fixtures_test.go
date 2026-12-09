@@ -339,7 +339,7 @@ func writeHistoryRepairFixture(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	defer db.Close()
+	defer closeT(t, db, "db")
 	downgradeSchema(t, db, migrateThrough(t, 118), 118)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -357,7 +357,7 @@ func schemaObjects(t *testing.T, db *sql.DB) []schemaObject {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var objects []schemaObject
 	for rows.Next() {
 		var o schemaObject
@@ -503,7 +503,7 @@ func orderedColumnsForTest(t *testing.T, db *sql.DB, table string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var names []string
 	for rows.Next() {
 		var name string

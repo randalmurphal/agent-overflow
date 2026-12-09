@@ -907,7 +907,7 @@ func retireUndeliveredUserRowTx(tx *sql.Tx, w *cardWrite, threadID, itemID strin
 	return sources, nil
 }
 
-func (s *Store) diffReviewCommentsAlreadySent(owner DiffReviewOwner, scope, sourceKey string, ids []string, sentTurnID string) (bool, error) {
+func (s *Store) diffReviewCommentsAlreadySent(owner DiffReviewOwner, scope, sourceKey string, ids []string, sentTurnID string) (_ bool, err error) {
 	column, value := owner.column()
 	query := `SELECT id
 	            FROM diff_review_comments
@@ -926,7 +926,7 @@ func (s *Store) diffReviewCommentsAlreadySent(owner DiffReviewOwner, scope, sour
 	if err != nil {
 		return false, fmt.Errorf("store: check sent diff review comments for %s/%s: %w", owner, scope, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: check sent diff review comments", &err)
 	found := make(map[string]bool, len(ids))
 	for rows.Next() {
 		var id string
@@ -968,11 +968,11 @@ func (s *Store) GetDiffReviewComment(owner DiffReviewOwner, commentID string) (D
 	return comment, nil
 }
 
-func (s *Store) ListDiffReviewComments(owner DiffReviewOwner, scope, sourceKey string) ([]DiffReviewComment, error) {
+func (s *Store) ListDiffReviewComments(owner DiffReviewOwner, scope, sourceKey string) (_ []DiffReviewComment, err error) {
 	if err := owner.validate(); err != nil {
 		return nil, err
 	}
-	scope, err := NormalizeDiffReviewScope(scope)
+	scope, err = NormalizeDiffReviewScope(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -991,7 +991,7 @@ func (s *Store) ListDiffReviewComments(owner DiffReviewOwner, scope, sourceKey s
 	if err != nil {
 		return nil, fmt.Errorf("store: list diff review comments %s/%s: %w", owner, scope, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list diff review comments", &err)
 
 	out := []DiffReviewComment{}
 	for rows.Next() {
@@ -1019,11 +1019,11 @@ type DiffReviewMessageRows struct {
 // claim of one of heldBy's rows holds counts as a draft: it is the same
 // message's, sent again, and the retire of that row returns it before the
 // new claim takes it (RetireUndeliveredUserRow).
-func (s *Store) ListDraftDiffReviewCommentsByID(owner DiffReviewOwner, scope, sourceKey string, ids []string, heldBy DiffReviewMessageRows) ([]DiffReviewComment, error) {
+func (s *Store) ListDraftDiffReviewCommentsByID(owner DiffReviewOwner, scope, sourceKey string, ids []string, heldBy DiffReviewMessageRows) (_ []DiffReviewComment, err error) {
 	if err := owner.validate(); err != nil {
 		return nil, err
 	}
-	scope, err := NormalizeDiffReviewScope(scope)
+	scope, err = NormalizeDiffReviewScope(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -1062,7 +1062,7 @@ func (s *Store) ListDraftDiffReviewCommentsByID(owner DiffReviewOwner, scope, so
 	if err != nil {
 		return nil, fmt.Errorf("store: list selected draft diff review comments %s/%s: %w", owner, scope, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: encode the rows holding diff review comments", &err)
 
 	out := make([]DiffReviewComment, 0, len(wanted))
 	found := make(map[string]bool, len(wanted))

@@ -47,7 +47,7 @@ func discoveryCandidates(status *ipnstate.Status) []Candidate {
 		}
 		name := strings.TrimSuffix(peer.DNSName, ".")
 		if name == "" || len(name) > 253 || strings.ContainsFunc(name, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-')
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-'
 		}) {
 			continue
 		}

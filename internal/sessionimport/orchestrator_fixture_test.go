@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -291,7 +292,7 @@ func (h providerHomes) writeCodexIndex(t *testing.T, threadIDs ...string) {
 	if err != nil {
 		t.Fatalf("open fixture codex index: %v", err)
 	}
-	defer db.Close()
+	defer closeT(t, db, "fixture codex index")
 	if _, err := db.Exec(codexFixtureSchema); err != nil {
 		t.Fatalf("create fixture codex schema: %v", err)
 	}
@@ -335,13 +336,21 @@ func (h providerHomes) writeCodexRollout(t *testing.T, threadID string, lines ..
 
 // appendRolloutLines appends lines to a rollout the way a live Codex does,
 // so a refresh sees the same file grown rather than a rewritten one.
+// closeT closes c and reports a failed close.
+func closeT(t testing.TB, c io.Closer, what string) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close %s: %v", what, err)
+	}
+}
+
 func appendRolloutLines(t *testing.T, path string, lines ...string) {
 	t.Helper()
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		t.Fatalf("open rollout for append: %v", err)
 	}
-	defer f.Close()
+	defer closeT(t, f, "rollout")
 	for _, line := range lines {
 		if _, err := f.WriteString(line + "\n"); err != nil {
 			t.Fatalf("append rollout line: %v", err)

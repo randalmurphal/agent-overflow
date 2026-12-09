@@ -158,7 +158,11 @@ func TestReadBootstrapLine_KeepsDrainingAfterBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	defer pr.Close()
+	defer func() {
+		if err := pr.Close(); err != nil {
+			t.Errorf("close pr: %v", err)
+		}
+	}()
 
 	// One write: the bootstrap line AND the line after it land in the
 	// scanner's buffer together, so a drain that restarted from the raw
@@ -201,8 +205,16 @@ func TestReadBootstrapLine_PostBootstrapStdoutNeverBlocksChild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	defer pr.Close()
-	defer pw.Close()
+	defer func() {
+		if err := pr.Close(); err != nil {
+			t.Errorf("close pr: %v", err)
+		}
+	}()
+	defer func() {
+		if err := pw.Close(); err != nil {
+			t.Errorf("close pw: %v", err)
+		}
+	}()
 
 	if _, err := pw.WriteString("__AO_BOOTSTRAP__: {\"port\":1,\"token\":\"t\",\"pageUrl\":\"http://127.0.0.1:1/?t=tk\"}\n"); err != nil {
 		t.Fatalf("write bootstrap: %v", err)
@@ -237,8 +249,18 @@ func TestDrainStream_FallsBackToDiscardOnOversizedLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	defer pr.Close()
-	defer pw.Close()
+	defer func() {
+		if err := pr.Close(); err != nil {
+			t.Errorf("close pr: %v", err)
+		}
+	}()
+	// The test closes the write half to end the stream; this covers an
+	// earlier failure.
+	defer func() {
+		if err := pw.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close pw: %v", err)
+		}
+	}()
 
 	var logBuf bytes.Buffer
 	previous := log.Writer()
@@ -290,7 +312,11 @@ func TestDrainStream_ClosedStreamStopsQuietly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	defer pw.Close()
+	defer func() {
+		if err := pw.Close(); err != nil {
+			t.Errorf("close pw: %v", err)
+		}
+	}()
 
 	var logBuf bytes.Buffer
 	previous := log.Writer()
@@ -397,7 +423,11 @@ func TestReadBootstrapLine_TimeoutWithClose_GoroutineExits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	defer pw.Close()
+	defer func() {
+		if err := pw.Close(); err != nil {
+			t.Errorf("close pw: %v", err)
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

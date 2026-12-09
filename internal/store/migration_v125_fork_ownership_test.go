@@ -43,7 +43,7 @@ func TestMigrationV125ForkOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		out := map[string]stamp{}
 		for rows.Next() {
 			var id string

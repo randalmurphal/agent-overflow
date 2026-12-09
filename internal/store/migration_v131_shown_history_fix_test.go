@@ -34,7 +34,7 @@ func TestMigrationV131ShownHistoryFix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if _, err := tx.Exec(`INSERT INTO shown_history_fix(id) VALUES (1)`); err != nil {
 		t.Fatal(err)
 	}

@@ -123,7 +123,7 @@ func walkedSubagentCardsForTest(t *testing.T, s *Store, threadID string) map[str
 	if err != nil {
 		t.Fatalf("begin walked read: %v", err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	stripReadStampsForTest(t, tx, threadID)
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO subagent_aggregate_backfill(thread_id) VALUES (?)`, threadID); err != nil {
 		t.Fatalf("list thread: %v", err)
@@ -288,7 +288,7 @@ func subagentStampRowsInForTest(t *testing.T, q sqlQueryer, threadID string) map
 	if err != nil {
 		t.Fatalf("read stamp rows: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	out := make(map[string]subagentStampValues)
 	for rows.Next() {
 		var id string
@@ -1110,7 +1110,7 @@ func TestSubagentAggregateChainedCarrierJoinsItsRootsFamily(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tx.Rollback()
+		defer rollbackT(t, tx)
 		if _, err := tx.Exec(`DELETE FROM subagent_aggregates WHERE thread_id = ?`, thread); err != nil {
 			t.Fatal(err)
 		}
@@ -1359,7 +1359,7 @@ func assertWalkIsTheWholeThreads(t *testing.T, s *Store, thread, stage string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if _, err := tx.Exec(`DELETE FROM subagent_aggregates WHERE thread_id = ?`, thread); err != nil {
 		t.Fatal(err)
 	}
@@ -1996,7 +1996,7 @@ func TestSubagentCardIsRequired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	w := s.bulkItemWrites(tx, thread, true)
 	bulk := stampFixtureRow{id: "L-b3", kind: "tool_call", tool: "Bash", summary: "Bash: bulk", parent: "L", turn: 1, index: 3}.item(thread)
 	applyItemDefaults(&bulk)
@@ -2102,7 +2102,7 @@ func TestSubagentCardLivenessIsTheBootPass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer query.Close()
+	defer closeT(t, query, "query")
 	for query.Next() {
 		var threadID, id, root string
 		if err := query.Scan(&threadID, &id, &root); err != nil {
@@ -2575,7 +2575,7 @@ func TestSubagentCardStopWithoutTheCardLock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tx.Rollback()
+		defer rollbackT(t, tx)
 		w := s.bulkItemWrites(tx, thread, false)
 		item := stampFixtureRow{id: id, kind: "tool_completion", tool: "Agent", summary: "done", background: true, completionOf: "L", turn: 2}.item(thread)
 		applyItemDefaults(&item)

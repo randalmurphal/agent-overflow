@@ -61,7 +61,7 @@ func forEachCodexExecutionRow(q sqlQueryer, threadID, rootID, executionTurnID st
 func walkSubagentAggregateRows(
 	q sqlQueryer, threadID string, rootIDs []string, columns, where string, whereArgs []any,
 	scan func(*sql.Rows, *subagentAggregateRow) error, visit func(subagentAggregateRow),
-) error {
+) (err error) {
 	if len(rootIDs) == 0 {
 		return nil
 	}
@@ -82,7 +82,7 @@ func walkSubagentAggregateRows(
 	if err != nil {
 		return fmt.Errorf("store: query subagent aggregates for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: query subagent aggregates", &err)
 	for rows.Next() {
 		var row subagentAggregateRow
 		if err := scan(rows, &row); err != nil {

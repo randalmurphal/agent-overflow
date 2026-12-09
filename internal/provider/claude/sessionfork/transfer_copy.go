@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -59,14 +60,16 @@ func CopyTransferFilesAt(ctx context.Context, cut TransferCopyCut, sources []tra
 	}
 	defer func() {
 		if err != nil {
-			_ = os.RemoveAll(destination)
+			if rerr := os.RemoveAll(destination); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("claude transfer: remove incomplete copy: %w", rerr))
+			}
 		}
 	}()
 	root, err := os.OpenRoot(destination)
 	if err != nil {
 		return result, err
 	}
-	defer root.Close()
+	defer closeInto(root, "transfer destination", &err)
 	var total int64
 	buffer := make([]byte, 128<<10)
 	seen := make(map[string]bool, len(sources))
@@ -120,17 +123,17 @@ func CopyTransferFilesAt(ctx context.Context, cut TransferCopyCut, sources []tra
 	return result, err
 }
 
-func copyTransferNative(ctx context.Context, source transferfiles.Source, fromID, toID, throughUUID string, output io.Writer, buffer []byte, size *int64) error {
+func copyTransferNative(ctx context.Context, source transferfiles.Source, fromID, toID, throughUUID string, output io.Writer, buffer []byte, size *int64) (err error) {
 	root, err := os.OpenRoot(source.Root)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer closeInto(root, "transfer source root", &err)
 	file, err := root.Open(filepath.FromSlash(source.Path))
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer closeInto(file, source.Path, &err)
 	info, err := file.Stat()
 	if err != nil {
 		return err

@@ -74,7 +74,7 @@ func scanWorkItemUnit(scanner interface{ Scan(...any) error }) (WorkItemUnit, er
 // transaction. An attempt's unit set is decided at once, so it is persisted at
 // once: a partially written expansion would make the attempt's width ambiguous
 // after a crash.
-func (s *Store) CreateWorkItemUnits(units []WorkItemUnit) error {
+func (s *Store) CreateWorkItemUnits(units []WorkItemUnit) (err error) {
 	if len(units) == 0 {
 		return nil
 	}
@@ -82,7 +82,7 @@ func (s *Store) CreateWorkItemUnits(units []WorkItemUnit) error {
 	if err != nil {
 		return fmt.Errorf("store: create work item units: begin: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer rollbackTx(tx, "store: create work item units", &err)
 	statement, err := tx.Prepare(
 		`INSERT INTO work_item_units (` + workItemUnitColumns + `)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -90,7 +90,7 @@ func (s *Store) CreateWorkItemUnits(units []WorkItemUnit) error {
 	if err != nil {
 		return fmt.Errorf("store: create work item units: prepare: %w", err)
 	}
-	defer statement.Close()
+	defer closeStmt(statement, "store: create work item units", &err)
 	for _, unit := range units {
 		if unit.UnitAttempt < 1 {
 			unit.UnitAttempt = 1
@@ -348,8 +348,8 @@ func (s *Store) GetWorkItemUnit(itemID, phaseID string, attempt int, unitID stri
 	return unit, true, nil
 }
 
-func collectWorkItemUnits(rows *sql.Rows, context string) ([]WorkItemUnit, error) {
-	defer rows.Close()
+func collectWorkItemUnits(rows *sql.Rows, context string) (_ []WorkItemUnit, err error) {
+	defer closeRows(rows, "store: collect work item units", &err)
 	units := make([]WorkItemUnit, 0)
 	for rows.Next() {
 		unit, err := scanWorkItemUnit(rows)

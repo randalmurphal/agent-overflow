@@ -65,12 +65,12 @@ func (s *Store) recoverCrashedTurns(summarise func(string) string, now int64) ([
 	return crashed, errors.Join(flushErr, err)
 }
 
-func (s *Store) sweepCrashedTurns(summarise func(string) string, now int64) ([]CrashedTurn, error) {
+func (s *Store) sweepCrashedTurns(summarise func(string) string, now int64) (_ []CrashedTurn, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("store: begin crashed-turn recovery tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: crashed-turn recovery", &err)
 
 	rows, err := tx.Query(
 		`SELECT thread_id, turn_index, turn_id FROM turns
@@ -86,17 +86,17 @@ func (s *Store) sweepCrashedTurns(summarise func(string) string, now int64) ([]C
 		var c CrashedTurn
 		var turnID string
 		if err := rows.Scan(&c.ThreadID, &c.TurnIndex, &turnID); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("store: crashed-turn scan: %w", err)
+			return nil, errors.Join(fmt.Errorf("store: crashed-turn scan: %w", err), rows.Close())
 		}
 		crashed = append(crashed, c)
 		turnIDs = append(turnIDs, turnID)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("store: crashed-turn rows err: %w", err)
+		return nil, errors.Join(fmt.Errorf("store: crashed-turn rows err: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("store: crashed-turn rows close: %w", err)
+	}
 
 	if len(crashed) == 0 {
 		if err := tx.Commit(); err != nil {
@@ -167,16 +167,16 @@ func (s *Store) flipCrashedTurnItemsTx(tx *sql.Tx, c CrashedTurn, summarise func
 	for rows.Next() {
 		f, err := scanSubagentRow(rows)
 		if err != nil {
-			rows.Close()
-			return fmt.Errorf("store: stranded item scan: %w", err)
+			return errors.Join(fmt.Errorf("store: stranded item scan: %w", err), rows.Close())
 		}
 		flips = append(flips, f)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("store: stranded item rows err: %w", err)
+		return errors.Join(fmt.Errorf("store: stranded item rows err: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: stranded item rows close: %w", err)
+	}
 	// An agent's rows are settled with its session_died completion
 	// (Router.RecoverOrphanedBackgroundTasks), whichever turn wrote them.
 	flips, err = withoutAgentOwned(tx, threadID, flips, func(f subagentRow) string { return f.parentID })

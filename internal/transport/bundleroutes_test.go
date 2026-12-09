@@ -79,7 +79,7 @@ func (f *bundleFixture) do(
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	t.Cleanup(func() { closeT(t, resp.Body, "response body") })
 	return resp
 }
 
@@ -193,7 +193,7 @@ func TestBundleArchiveServesARange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("range request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusPartialContent {
 		t.Fatalf("status = %d, want 206", resp.StatusCode)
 	}

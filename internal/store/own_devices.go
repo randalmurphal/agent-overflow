@@ -13,12 +13,12 @@ type ownQuery interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
-func readOwnDevices(q ownQuery) ([]owndevices.Member, error) {
+func readOwnDevices(q ownQuery) (_ []owndevices.Member, err error) {
 	rows, e := q.Query(`SELECT member FROM own_devices ORDER BY key_thumbprint`)
 	if e != nil {
 		return nil, e
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: read own devices", &err)
 	out := []owndevices.Member{}
 	for rows.Next() {
 		var raw string
@@ -75,7 +75,7 @@ func (s *Store) MergeOwnDevices(in []owndevices.Member, at int64, backendID stri
 	if e != nil {
 		return false, nil, nil, e
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: merge own devices", &e)
 	changed, ids, released, e = mergeOwnDevicesTx(tx, in, at, backendID)
 	if e != nil || !changed {
 		return false, nil, nil, e
@@ -224,7 +224,7 @@ func mergeUniqueStrings(a, b []string) []string {
 }
 
 // RegisterOwnDevice changes metadata only, never membership or removal state.
-func (s *Store) RegisterOwnDevice(m owndevices.Member) error {
+func (s *Store) RegisterOwnDevice(m owndevices.Member) (err error) {
 	if e := owndevices.Validate(m); e != nil {
 		return e
 	}
@@ -232,7 +232,7 @@ func (s *Store) RegisterOwnDevice(m owndevices.Member) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: register own device", &err)
 	var raw string
 	e = tx.QueryRow(`SELECT member FROM own_devices WHERE key_thumbprint=? AND removed=0`, m.KeyThumbprint).Scan(&raw)
 	if e != nil {
@@ -270,7 +270,7 @@ func (s *Store) RegisterOwnDevice(m owndevices.Member) error {
 
 // AdmitOwnPairing is restart-safe: the personal invitation is durable evidence
 // of human approval; introductions may only use a still-active generation.
-func (s *Store) AdmitOwnPairing(link PairingLink) error {
+func (s *Store) AdmitOwnPairing(link PairingLink) (err error) {
 	if link.Purpose == "" {
 		return nil
 	}
@@ -278,7 +278,7 @@ func (s *Store) AdmitOwnPairing(link PairingLink) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: admit own pairing", &err)
 	if e = admitOwnPairingTx(tx, link); e != nil {
 		return e
 	}
@@ -367,7 +367,7 @@ func (s *Store) RetireOwnIntroductions(key string, at int64) (ids, released []st
 	if e != nil {
 		return nil, nil, e
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: retire own introductions", &e)
 	canceled, e := cancelPairingLinksTx(tx, at, `purpose='own-introduction' AND expected_key=? AND NOT EXISTS(SELECT 1 FROM refresh_secrets r WHERE r.session_id=pairing_links.session_id AND r.consumed_at IS NOT NULL)`, key)
 	if e != nil {
 		return nil, nil, e
@@ -388,12 +388,12 @@ func prepareOwnPairing(db sqlExecutor, id string) error {
 	_, e := db.Exec(`UPDATE pairing_links SET member_generation=COALESCE((SELECT generation+removed FROM own_devices WHERE key_thumbprint=pairing_links.key_thumbprint),1) WHERE id=? AND purpose='own-device' AND confirmed_at IS NULL AND canceled_at IS NULL`, id)
 	return e
 }
-func (s *Store) IncompleteOwnAdmissions() ([]PairingLink, error) {
+func (s *Store) IncompleteOwnAdmissions() (_ []PairingLink, err error) {
 	rows, e := s.reader().Query(`SELECT ` + pairingLinkColumns + ` FROM pairing_links WHERE purpose<>'' AND confirmed_at IS NOT NULL AND canceled_at IS NULL AND session_id NOT IN(SELECT session_id FROM own_device_sessions) AND session_id IN(SELECT id FROM sessions WHERE revoked_at IS NULL)`)
 	if e != nil {
 		return nil, e
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: incomplete own admissions", &err)
 	out := []PairingLink{}
 	for rows.Next() {
 		link, e := scanPairingLink(rows)

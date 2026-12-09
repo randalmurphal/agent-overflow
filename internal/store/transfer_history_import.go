@@ -18,12 +18,12 @@ import (
 // one transaction, as a copy. The caller supplies destination workspace/provider settings;
 // the archive cannot name another project's execution target. No credentials,
 // host settings, usage ledger rows or derived rendering caches are imported.
-func (s *Store) ImportThreadHistory(ctx context.Context, target Thread, input io.Reader) error {
+func (s *Store) ImportThreadHistory(ctx context.Context, target Thread, input io.Reader) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: import thread history", &err)
 	if err := s.importThreadHistoryTx(ctx, tx, target, input, false); err != nil {
 		return err
 	}

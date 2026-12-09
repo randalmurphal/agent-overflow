@@ -67,7 +67,7 @@ func TestNoremoteRefusesAListenerTheKernelDidNotBindToLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer loop.Close()
+	defer closeT(t, loop, "loop")
 	if err := requireLoopbackBound("127.0.0.1:0", loop); err != nil {
 		t.Fatalf("a loopback listener was refused: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestNoremoteServesAuxiliaryListenersOnlyOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer inner.Close()
+	defer closeT(t, inner, "inner")
 	wildcard := rebound{inner, &net.TCPAddr{IP: net.IPv4zero, Port: 40561}}
 	if _, err := f.srv.ServeAuxiliary(wildcard, nil); !errors.Is(err, buildvariant.ErrRemoteAccessUnavailable) {
 		t.Fatalf("ServeAuxiliary(%s) = %v, want the remote-access refusal", wildcard.Addr(), err)

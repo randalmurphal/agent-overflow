@@ -119,7 +119,7 @@ func TestAttachedRoutesAreAbsentWithoutAnAttachedSet(t *testing.T) {
 func TestAttachedBootstrapCarriesTheFarSidesIdentity(t *testing.T) {
 	f, _ := newAttachedFixture(t)
 	resp := do(t, attachedRequest(t, http.MethodGet, "http://"+f.srv.Addr()+"/bootstrap/mini.json"))
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
@@ -248,7 +248,7 @@ func TestAttachedUpgradeReachesTheCarrier(t *testing.T) {
 func TestBootstrapNamesTheAttachedBackends(t *testing.T) {
 	f, _ := newAttachedFixture(t)
 	resp := getBootstrap(t, f.srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read bootstrap: %v", err)
@@ -281,7 +281,7 @@ func TestBootstrapNamesTheAttachedBackends(t *testing.T) {
 func TestBootstrapOmitsTheAttachedBackendsWithoutAny(t *testing.T) {
 	f := newServerFixture(t)
 	resp := getBootstrap(t, f.srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read bootstrap: %v", err)

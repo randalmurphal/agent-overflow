@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -242,7 +243,7 @@ func (s *Source) Run(ctx context.Context, id string) (result store.ThreadTransfe
 
 func pendingDestination(state transferwire.State) error {
 	if state.NeedsAttention {
-		return errors.New("The destination could not finish this transfer. Check its transfer details, then retry.")
+		return errors.New("The destination could not finish this transfer. Check its transfer details, then retry.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return ErrPending
 }
@@ -274,8 +275,7 @@ func (s *Source) cancel(ctx context.Context, row store.ThreadTransfer, data Sour
 	return s.store.AdvanceThreadTransfer(row.ID, "canceled", row.ManifestHash)
 }
 
-func (s *Source) upload(ctx context.Context, row store.ThreadTransfer, archive transferwire.Upload, peer sourcePeer, state transferwire.State) (transferwire.State, error) {
-	var err error
+func (s *Source) upload(ctx context.Context, row store.ThreadTransfer, archive transferwire.Upload, peer sourcePeer, state transferwire.State) (_ transferwire.State, err error) {
 	if state.SHA256 == "" {
 		state, err = peer.BeginUpload(ctx, archive)
 		if err != nil {
@@ -292,12 +292,20 @@ func (s *Source) upload(ctx context.Context, row store.ThreadTransfer, archive t
 	if err != nil {
 		return state, err
 	}
-	defer root.Close()
+	defer func() {
+		if cerr := root.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("transfer: close transfer root: %w", cerr))
+		}
+	}()
 	file, err := root.Open(filepath.Join(row.ID, "archive.tar"))
 	if err != nil {
 		return state, err
 	}
-	defer file.Close()
+	defer func() {
+		if cerr := file.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("transfer: close source archive: %w", cerr))
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil {
 		return state, err

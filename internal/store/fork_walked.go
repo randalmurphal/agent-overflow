@@ -155,7 +155,7 @@ func markWalkedAncestorsTx(tx *sql.Tx, marker, viewer string, rows []rowParent) 
 			if err := found.Scan(&id, &parent, &kind, &tool, &visible, &local); err != nil {
 				return errors.Join(fmt.Errorf("store: scan an ancestor in %s: %w", viewer, err), found.Close())
 			}
-			if SubagentAnchorable(kind, tool) && !(local && viewer == marker) {
+			if SubagentAnchorable(kind, tool) && (!local || viewer != marker) {
 				anchors = append(anchors, id)
 			}
 			if visible && parent != "" && !seen[parent] {

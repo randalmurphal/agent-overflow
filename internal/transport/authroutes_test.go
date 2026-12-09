@@ -839,7 +839,7 @@ func TestRecoverableTokenRouteRequiresCapabilityAndSuccessor(t *testing.T) {
 				}
 			})
 			resp := postJSON(t, f.srv.Addr(), AuthTokenRecoverPath, map[string]string{"refreshSecret": "old"}, nil)
-			defer resp.Body.Close()
+			defer closeT(t, resp.Body, "resp.Body")
 			want := http.StatusNotFound
 			if capable {
 				want = http.StatusBadRequest
@@ -857,7 +857,7 @@ func TestRecoverableTokenRouteRequiresCapabilityAndSuccessor(t *testing.T) {
 				return
 			}
 			resp2 := postJSON(t, f.srv.Addr(), AuthTokenRecoverPath, map[string]string{"refreshSecret": "old", "nextRefreshSecret": "next"}, nil)
-			defer resp2.Body.Close()
+			defer closeT(t, resp2.Body, "resp2.Body")
 			if resp2.StatusCode != 200 || resp2.Header.Get(RefreshRecoveryHeader) != "1" {
 				t.Fatal("recoverable route did not advertise support")
 			}

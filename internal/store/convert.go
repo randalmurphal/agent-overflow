@@ -561,8 +561,7 @@ func (s *Store) NewCommitWatcher(ctx context.Context) (*CommitWatcher, error) {
 	db.SetMaxOpenConns(1)
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("store: commit watcher connection: %w", err)
+		return nil, errors.Join(fmt.Errorf("store: commit watcher connection: %w", err), db.Close())
 	}
 	return &CommitWatcher{db: db, conn: conn}, nil
 }

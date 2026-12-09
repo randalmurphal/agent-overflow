@@ -172,7 +172,7 @@ func createIndexName(stmt string) (string, bool) {
 	if !take("index") {
 		return "", false
 	}
-	if take("if") && !(take("not") && take("exists")) {
+	if take("if") && (!take("not") || !take("exists")) {
 		return "", false
 	}
 	if k >= len(words) {

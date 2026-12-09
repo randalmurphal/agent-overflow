@@ -80,7 +80,7 @@ func assistantNameHolder(q rowQuerier, name, exceptAgentID string) (_ *Assistant
 	if err != nil {
 		return nil, fmt.Errorf("read the assistants' names: %w", err)
 	}
-	defer closeAgentWakeRows(rows, "read the assistants' names", &err)
+	defer closeRows(rows, "read the assistants' names", &err)
 	for rows.Next() {
 		var holder AssistantNameTakenError
 		if err := rows.Scan(&holder.AgentID, &holder.ThreadID, &holder.Name); err != nil {
@@ -190,7 +190,7 @@ func (s *Store) CreateStandingAgent(agent StandingAgent, projectIDs ...string) (
 	if err != nil {
 		return fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	var title string
 	if err := tx.QueryRow(`SELECT title FROM threads WHERE id = ?`, agent.ThreadID).Scan(&title); err != nil {
 		return fmt.Errorf("%s: read the thread: %w", action, err)
@@ -293,7 +293,7 @@ func (s *Store) ListAssistants() (_ []AssistantListing, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	out := []AssistantListing{}
 	for rows.Next() {
 		var listing AssistantListing

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -436,7 +437,7 @@ func startBridgeStub(t *testing.T, script func(ctx context.Context, conn *websoc
 			scriptErrors <- err
 			return
 		}
-		defer conn.Close(websocket.StatusNormalClosure, "")
+		defer closeStubConn(t, conn)
 		if err := script(r.Context(), conn, int(connections.Add(1))); err != nil {
 			scriptErrors <- err
 		}
@@ -453,6 +454,15 @@ func startBridgeStub(t *testing.T, script func(ctx context.Context, conn *websoc
 		}
 	})
 	return "ws" + strings.TrimPrefix(server.URL, "http")
+}
+
+// closeStubConn ends a stub's side of the socket. The client under test may
+// hang up first, which fails the close handshake; that timing is not what
+// these tests check, so the failure is logged rather than judged.
+func closeStubConn(t *testing.T, conn *websocket.Conn) {
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Logf("stub close: %v", err)
+	}
 }
 
 func newTestBridgeClient(t *testing.T, wsURL string, handleInstall func(selfupdate.InstallDirective)) (*NotificationClient, *bridgeLog) {

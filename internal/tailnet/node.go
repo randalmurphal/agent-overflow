@@ -4,6 +4,7 @@ package tailnet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -330,12 +331,16 @@ func (n *Node) watch(ctx context.Context, lc *local.Client) {
 }
 
 // watchOnce holds one IPN bus subscription until it ends.
-func (n *Node) watchOnce(ctx context.Context, lc *local.Client) error {
+func (n *Node) watchOnce(ctx context.Context, lc *local.Client) (err error) {
 	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
 	if err != nil {
 		return err
 	}
-	defer watcher.Close()
+	defer func() {
+		if cerr := watcher.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the status feed: %w", cerr))
+		}
+	}()
 
 	// The subscription is live, so whatever ended the last one is over.
 	n.clearError()

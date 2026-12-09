@@ -50,7 +50,7 @@ func TestTLSSniffRecoversAfterTemporaryAcceptError(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request: %v (underlying accepts: %d)", err, fault.calls.Load())
 		}
-		defer response.Body.Close()
+		defer closeT(t, response.Body, "response.Body")
 		body, err := io.ReadAll(response.Body)
 		if err != nil || string(body) != "ok" {
 			t.Fatalf("body = %q, error = %v", body, err)
@@ -65,7 +65,7 @@ func TestTLSSniffRecoversAfterTemporaryAcceptError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request after a temporary accept error: %v (underlying accepts: %d)", err, fault.calls.Load())
 	}
-	defer response.Body.Close()
+	defer closeT(t, response.Body, "response.Body")
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", response.StatusCode)
 	}

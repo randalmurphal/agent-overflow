@@ -307,12 +307,16 @@ func copyTree(src, dst string) error {
 // copyRegular copies src to dst with perm. The staged tree is preflighted
 // right after the move, so an executable is written with forks held off
 // (writeArtifactFileWith).
-func copyRegular(src, dst string, perm fs.FileMode) error {
+func copyRegular(src, dst string, perm fs.FileMode) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() {
+		if cerr := in.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", src, cerr))
+		}
+	}()
 	return writeArtifactFileWith(dst, perm, func(out *os.File) error {
 		_, err := out.ReadFrom(in)
 		return err

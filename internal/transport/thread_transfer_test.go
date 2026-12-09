@@ -64,7 +64,7 @@ func (h *handoffReceiver) ReceiveChunk(ctx context.Context, _ string, offset, si
 	_, err := transferfiles.ReceiveChunk(ctx, h.directory, offset, size, digest, input)
 	return err
 }
-func (h *handoffReceiver) Prepare(ctx context.Context, _ string) error {
+func (h *handoffReceiver) Prepare(ctx context.Context, _ string) (err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.phase == "prepared" {
@@ -78,7 +78,7 @@ func (h *handoffReceiver) Prepare(ctx context.Context, _ string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	if _, err := transferfiles.Extract(ctx, f, progress.SHA256, filepath.Join(h.directory, "verified")); err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func TestThreadTransferWireStreamsAndRecoversLostAcknowledgments(t *testing.T) {
 		}
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err == nil {
-			conn.Close()
+			closeT(t, conn, "conn")
 		}
 	}))
 	defer httpServer.Close()

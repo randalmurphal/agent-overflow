@@ -30,7 +30,7 @@ func mustSeedLegacyDatabase(t *testing.T, path string) {
 	if err != nil {
 		t.Fatalf("seed legacy database: %v", err)
 	}
-	defer db.Close()
+	defer closeT(t, db, "db")
 	var journalMode string
 	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil {
 		t.Fatalf("seed legacy database journal mode: %v", err)
@@ -258,7 +258,7 @@ func TestConvertToIncrementalVacuumSwapsFileWithoutFailingCallers(t *testing.T) 
 	if err != nil {
 		t.Fatalf("reopen after swap: %v", err)
 	}
-	defer reopened.Close()
+	defer closeT(t, reopened, "reopened")
 	state, err := reopened.GetUIState("client:test")
 	if err != nil {
 		t.Fatalf("read after reopen: %v", err)
@@ -311,7 +311,7 @@ func TestConvertToIncrementalVacuumRefusesWhileAnotherConnectionHoldsTheFile(t *
 	if err != nil {
 		t.Fatalf("commit watcher: %v", err)
 	}
-	defer watcher.Close()
+	defer closeT(t, watcher, "watcher")
 	if _, err := watcher.DataVersion(context.Background()); err != nil {
 		t.Fatalf("data_version: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestConvertToIncrementalVacuumIsUnsupportedInMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 	result, err := s.ConvertToIncrementalVacuum(context.Background())
 	if err != nil {
 		t.Fatalf("convert: %v", err)
@@ -391,7 +391,7 @@ func TestNewRemovesLeftoverConversionSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 	if _, err := os.Stat(leftover); err == nil {
 		t.Fatal("a leftover snapshot must be removed at open: it is older than the live database")
 	}
@@ -412,7 +412,7 @@ func TestNewRestoresDatabaseInterruptedBetweenRenames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 	if _, err := os.Stat(path + asideSuffix); err == nil {
 		t.Fatal("the outgoing database must be moved back, not left aside")
 	}

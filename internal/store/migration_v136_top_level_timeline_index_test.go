@@ -36,7 +36,7 @@ func TestTopLevelTimelineIndexMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var ids []string
 	for rows.Next() {
 		var id string

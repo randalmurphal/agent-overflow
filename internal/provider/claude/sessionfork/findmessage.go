@@ -115,7 +115,7 @@ func FindUUIDBeforeUserTurn(r io.Reader, userTurnIndex int) (string, error) {
 // the same slice semantics: keep through the END of lastKeptTurn so the
 // previous turn's full assistant response (and any tool results) are
 // preserved.
-func SliceUUIDForLastKeptTurn(srcPath string, lastKeptTurn int) (string, error) {
+func SliceUUIDForLastKeptTurn(srcPath string, lastKeptTurn int) (_ string, err error) {
 	if lastKeptTurn < 0 {
 		return "", nil
 	}
@@ -123,7 +123,7 @@ func SliceUUIDForLastKeptTurn(srcPath string, lastKeptTurn int) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("sessionfork: open claude session: %w", err)
 	}
-	defer f.Close()
+	defer closeInto(f, "claude session", &err)
 	// FindUUIDBeforeUserTurn(N) returns the parent of the Nth user
 	// prompt — i.e. the last entry of turn (N-1). With N = lastKeptTurn+1,
 	// that's the end of turn lastKeptTurn. Inclusive slice keeps

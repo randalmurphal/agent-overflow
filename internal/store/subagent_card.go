@@ -258,12 +258,12 @@ func (s *Store) SubagentCardPending(threadID, anchorID string) bool {
 
 // cardTxLocked runs one card transaction: drain, fn, commit, and fn's
 // apply once committed. The caller holds t.mu.
-func (s *Store) cardTxLocked(t *cardThread, label string, fn func(tx *sql.Tx) (func(), error)) error {
+func (s *Store) cardTxLocked(t *cardThread, label string, fn func(tx *sql.Tx) (func(), error)) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin %s in %s: %w", label, t.id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: "+label+" in "+t.id, &err)
 	s.cards.drain(t)
 	apply, err := fn(tx)
 	if err != nil {

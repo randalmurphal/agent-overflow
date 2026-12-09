@@ -36,7 +36,7 @@ func checkClaudeTransferCredential(info provider.AccountInfo, credential *provid
 	if credential != nil && !CredentialSignedOut(string(provider.Claude), credential.Bytes()) {
 		return nil
 	}
-	return errors.New("Sign in to Claude on this computer before receiving the conversation.")
+	return errors.New("Sign in to Claude on this computer before receiving the conversation.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 }
 
 // Codex exposes its auth requirement directly. Keep its response-only probe

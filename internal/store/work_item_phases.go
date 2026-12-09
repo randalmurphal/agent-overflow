@@ -236,7 +236,7 @@ func (s *Store) MarkWorkItemPhaseFeedbackDelivered(itemID, phaseID string, attem
 // had any input (`parkOnNewAttempt`) carries no feedback to owe, and shipping it
 // to the caller only to be dropped there would put the heaviest column on the
 // table on a read that runs at every phase entry.
-func (s *Store) ListUndeliveredWorkItemPhaseFeedback(itemID, phaseID string, belowAttempt int) ([]WorkItemPhaseFeedback, error) {
+func (s *Store) ListUndeliveredWorkItemPhaseFeedback(itemID, phaseID string, belowAttempt int) (_ []WorkItemPhaseFeedback, err error) {
 	rows, err := s.reader().Query(
 		`SELECT attempt, input_envelope FROM work_item_phases
 		 WHERE item_id = ? AND phase_id = ? AND attempt < ?
@@ -247,7 +247,7 @@ func (s *Store) ListUndeliveredWorkItemPhaseFeedback(itemID, phaseID string, bel
 	if err != nil {
 		return nil, fmt.Errorf("store: list undelivered work item phase feedback %s/%s: %w", itemID, phaseID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list undelivered work item phase feedback", &err)
 	owed := make([]WorkItemPhaseFeedback, 0)
 	for rows.Next() {
 		var row WorkItemPhaseFeedback
@@ -264,7 +264,7 @@ func (s *Store) ListUndeliveredWorkItemPhaseFeedback(itemID, phaseID string, bel
 	return owed, nil
 }
 
-func (s *Store) ListWorkItemPhases(itemID string) ([]WorkItemPhase, error) {
+func (s *Store) ListWorkItemPhases(itemID string) (_ []WorkItemPhase, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+workItemPhaseColumns+` FROM work_item_phases
 		 WHERE item_id = ? ORDER BY started_at ASC, phase_id ASC, attempt ASC`, itemID,
@@ -272,7 +272,7 @@ func (s *Store) ListWorkItemPhases(itemID string) ([]WorkItemPhase, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item phases %s: %w", itemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item phases", &err)
 	phases := make([]WorkItemPhase, 0)
 	for rows.Next() {
 		phase, err := scanWorkItemPhase(rows)
@@ -287,7 +287,7 @@ func (s *Store) ListWorkItemPhases(itemID string) ([]WorkItemPhase, error) {
 	return phases, nil
 }
 
-func (s *Store) ListWorkItemPhaseTimeline(itemID string) ([]WorkItemPhaseTimeline, error) {
+func (s *Store) ListWorkItemPhaseTimeline(itemID string) (_ []WorkItemPhaseTimeline, err error) {
 	rows, err := s.reader().Query(
 		`SELECT item_id, phase_id, attempt, thread_id, output_envelope,
 		 park_cause, provider_usage_scope_id, status, started_at, ended_at
@@ -297,7 +297,7 @@ func (s *Store) ListWorkItemPhaseTimeline(itemID string) ([]WorkItemPhaseTimelin
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item phase timeline %s: %w", itemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item phase timeline", &err)
 	timeline := make([]WorkItemPhaseTimeline, 0)
 	for rows.Next() {
 		var phase WorkItemPhaseTimeline
@@ -325,7 +325,7 @@ func (s *Store) ListWorkItemPhaseTimeline(itemID string) ([]WorkItemPhaseTimelin
 // was asked for rather than what ran. A LEFT JOIN because an attempt need not
 // have a thread: a tool-driver phase runs a command, and an attempt that has
 // not started yet has none.
-func (s *Store) ListWorkItemPhaseProvenance(itemID string) ([]WorkItemPhaseProvenance, error) {
+func (s *Store) ListWorkItemPhaseProvenance(itemID string) (_ []WorkItemPhaseProvenance, err error) {
 	rows, err := s.reader().Query(
 		`SELECT p.phase_id, p.attempt, p.status, p.thread_id, p.gate_trace, p.park_cause,
 		 COALESCE(t.provider, ''), COALESCE(t.model, ''), COALESCE(t.reasoning_effort, '')
@@ -337,7 +337,7 @@ func (s *Store) ListWorkItemPhaseProvenance(itemID string) ([]WorkItemPhaseProve
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item phase provenance %s: %w", itemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item phase provenance", &err)
 	provenance := make([]WorkItemPhaseProvenance, 0)
 	for rows.Next() {
 		var phase WorkItemPhaseProvenance
@@ -357,7 +357,7 @@ func (s *Store) ListWorkItemPhaseProvenance(itemID string) ([]WorkItemPhaseProve
 	return provenance, nil
 }
 
-func (s *Store) ListWorkItemPhaseContexts(itemID string) ([]WorkItemPhaseContext, error) {
+func (s *Store) ListWorkItemPhaseContexts(itemID string) (_ []WorkItemPhaseContext, err error) {
 	rows, err := s.reader().Query(
 		`SELECT phase_id, attempt, status, output_envelope, gate_trace, intervention
 		 FROM work_item_phases
@@ -366,7 +366,7 @@ func (s *Store) ListWorkItemPhaseContexts(itemID string) ([]WorkItemPhaseContext
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item phase contexts %s: %w", itemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item phase contexts", &err)
 	contexts := make([]WorkItemPhaseContext, 0)
 	for rows.Next() {
 		var context WorkItemPhaseContext

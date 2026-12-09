@@ -20,7 +20,7 @@ func crossDevice(err error) bool { return errors.Is(err, syscall.EXDEV) }
 // empty until a repeat finishes them.
 func replaceBundle(staged, install, previous string, swap func(from, to string) error) error {
 	err := swap(staged, install)
-	if err == nil || !(errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL)) {
+	if err == nil || !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.EINVAL) {
 		return err
 	}
 	return replaceByRenames(staged, install, previous)
@@ -43,12 +43,13 @@ func replaceByRenames(staged, install, previous string) error {
 // StartDesktopHelper starts the helper detached, in its own session, with
 // its output appended to logPath (OpenDesktopUpdateLog). env is its
 // environment; nil inherits this process's.
-func StartDesktopHelper(executable string, args []string, logPath string, env []string) error {
+func StartDesktopHelper(executable string, args []string, logPath string, env []string) (err error) {
 	out, err := OpenDesktopUpdateLog(logPath)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	// The helper holds its own descriptors; this closes the parent's copy.
+	defer func() { err = errors.Join(err, out.Close()) }()
 	cmd := exec.Command(executable, args...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Env = env

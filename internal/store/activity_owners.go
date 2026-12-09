@@ -30,7 +30,7 @@ func (s *Store) ActivityOwners(tokens, threads []string) (_ []ActivityOwner, err
 	if err != nil {
 		return nil, fmt.Errorf("store: find owners of changed activity: %w", err)
 	}
-	defer closeAgentWakeRows(rows, "find owners of changed activity", &err)
+	defer closeRows(rows, "find owners of changed activity", &err)
 	var out []ActivityOwner
 	for rows.Next() {
 		var owner ActivityOwner

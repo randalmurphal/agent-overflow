@@ -297,7 +297,7 @@ func seedAgentSubtreeCostThread(t *testing.T, s *Store, thread string, others in
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if err := setHistoryBulkLoadTx(tx, thread, true, "test seed"); err != nil {
 		t.Fatal(err)
 	}

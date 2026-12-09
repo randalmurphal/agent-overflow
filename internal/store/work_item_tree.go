@@ -203,7 +203,7 @@ func (s *Store) WorkItemTreeRoot(itemID string, maxDepth int) (WorkItemNode, err
 // omits, or mis-links, the part they were looking for.
 func scanWorkItemTreeRuns(
 	q sqlQueryer, rootID string, maxDepth, maxMembers int, visit func(WorkItemTreeRun) error,
-) error {
+) (err error) {
 	if rootID == "" {
 		return fmt.Errorf("store: scan work item tree runs: empty root id")
 	}
@@ -231,7 +231,7 @@ func scanWorkItemTreeRuns(
 	if err != nil {
 		return fmt.Errorf("store: scan work item tree runs %s: %w", rootID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: scan work item tree runs", &err)
 	// The ordering promise is CHECKED, not assumed: `seen` is every id already
 	// handed over, and `awaited` remembers the first member whose parent had not
 	// arrived yet. In an acyclic tree a parent's minimum depth is always one less

@@ -35,7 +35,7 @@ func TestNotificationClientReconnectsReplaysAndPostsActivation(t *testing.T) {
 			serverErrors <- err
 			return
 		}
-		defer conn.Close(websocket.StatusNormalClosure, "")
+		defer closeStubConn(t, conn)
 		connection := connections.Add(1)
 
 		_, raw, err := conn.Read(r.Context())

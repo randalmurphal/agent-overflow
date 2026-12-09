@@ -31,7 +31,7 @@ func (s *Store) ListEditDiffItems(threadID string) ([]EditDiffItem, error) {
 	})
 }
 
-func listEditDiffItems(q sqlQueryer, threadID string) ([]EditDiffItem, error) {
+func listEditDiffItems(q sqlQueryer, threadID string) (_ []EditDiffItem, err error) {
 	rows, err := q.Query(`
 		WITH edit_items AS (
 			SELECT items.id, items.payload_id, items.turn_index, items.item_index,
@@ -91,7 +91,7 @@ func listEditDiffItems(q sqlQueryer, threadID string) ([]EditDiffItem, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list edit diff items for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list edit diff items", &err)
 
 	var entries []EditDiffItem
 	for rows.Next() {
@@ -114,7 +114,7 @@ func listEditDiffItems(q sqlQueryer, threadID string) ([]EditDiffItem, error) {
 // edit-diff tool calls in item order: the sequential story of what the
 // turn changed. Callers read and join the payloads; nothing here is merged
 // or deduplicated (the same file edited twice yields two patch sections).
-func (s *Store) ListTurnEditDiffPayloads(threadID string, turnIndex int) ([]string, error) {
+func (s *Store) ListTurnEditDiffPayloads(threadID string, turnIndex int) (_ []string, err error) {
 	rows, err := s.reader().Query(`
 		WITH edit_items AS (
 			SELECT items.payload_id, items.item_index, payloads.kind, length(payloads.data) AS data_length
@@ -172,7 +172,7 @@ func (s *Store) ListTurnEditDiffPayloads(threadID string, turnIndex int) ([]stri
 	if err != nil {
 		return nil, fmt.Errorf("store: list turn edit diff payloads for %s/%d: %w", threadID, turnIndex, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list turn edit diff payloads", &err)
 
 	var payloadIDs []string
 	for rows.Next() {
@@ -212,7 +212,7 @@ func (s *Store) ListTurnUserSummaries(threadID string) ([]TurnUserSummary, error
 	})
 }
 
-func listTurnUserSummaries(q sqlQueryer, threadID string) ([]TurnUserSummary, error) {
+func listTurnUserSummaries(q sqlQueryer, threadID string) (_ []TurnUserSummary, err error) {
 	// SQLite resolves the bare summary column against the row that
 	// carries MIN(item_index) — the first prompt of the turn (a steer
 	// or queued flush lands later in the same turn).
@@ -228,7 +228,7 @@ func listTurnUserSummaries(q sqlQueryer, threadID string) ([]TurnUserSummary, er
 	if err != nil {
 		return nil, fmt.Errorf("store: list turn user summaries for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list turn user summaries", &err)
 
 	var summaries []TurnUserSummary
 	for rows.Next() {

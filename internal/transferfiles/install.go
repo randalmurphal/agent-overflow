@@ -40,12 +40,12 @@ type Installation struct {
 // The caller fences affected native sessions/workspaces until activation and
 // holds their operation locks while preparing or installing. External writers
 // are not coordinated by filesystem renames; observed changes are conflicts.
-func PrepareInstallation(ctx context.Context, roots map[string]string, targets []InstallTarget) ([]Installation, error) {
+func PrepareInstallation(ctx context.Context, roots map[string]string, targets []InstallTarget) (_ []Installation, err error) {
 	opened, err := openInstallRoots(roots, targets)
 	if err != nil {
 		return nil, err
 	}
-	defer closeInstallRoots(opened)
+	defer func() { err = errors.Join(err, closeInstallRoots(opened)) }()
 	prepared := make([]Installation, 0, len(targets))
 	var previousBytes int64
 	for _, target := range targets {
@@ -74,7 +74,7 @@ func PrepareInstallation(ctx context.Context, roots map[string]string, targets [
 // bit. Unknown bytes are never treated as a partially completed installation.
 // The caller authorizes activation before entering; success does not itself
 // publish a conversation or change execution ownership.
-func InstallPreparedFiles(ctx context.Context, staging string, roots map[string]string, prepared []Installation) error {
+func InstallPreparedFiles(ctx context.Context, staging string, roots map[string]string, prepared []Installation) (err error) {
 	targets := make([]InstallTarget, len(prepared))
 	for i, entry := range prepared {
 		targets[i] = entry.InstallTarget
@@ -89,12 +89,12 @@ func InstallPreparedFiles(ctx context.Context, staging string, roots map[string]
 	if err != nil {
 		return err
 	}
-	defer closeInstallRoots(opened)
+	defer func() { err = errors.Join(err, closeInstallRoots(opened)) }()
 	input, err := os.OpenRoot(staging)
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { err = errors.Join(err, input.Close()) }()
 	// Catch a conflict before installing any member, then recheck each file
 	// immediately before replacing it to catch changes during the copy.
 	for _, entry := range prepared {
@@ -122,7 +122,7 @@ func openInstallRoots(roots map[string]string, targets []InstallTarget) (opened 
 	opened = make(map[string]*os.Root)
 	defer func(handles map[string]*os.Root) {
 		if err != nil {
-			closeInstallRoots(handles)
+			err = errors.Join(err, closeInstallRoots(handles))
 		}
 	}(opened)
 	canonical := make(map[string]string)
@@ -164,13 +164,15 @@ func openInstallRoots(roots map[string]string, targets []InstallTarget) (opened 
 	return opened, nil
 }
 
-func closeInstallRoots(roots map[string]*os.Root) {
+func closeInstallRoots(roots map[string]*os.Root) error {
+	var err error
 	for _, root := range roots {
-		root.Close()
+		err = errors.Join(err, root.Close())
 	}
+	return err
 }
 
-func inspectInstallFile(ctx context.Context, root *os.Root, name string) (File, bool, error) {
+func inspectInstallFile(ctx context.Context, root *os.Root, name string) (_ File, _ bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return File{}, false, err
 	}
@@ -184,7 +186,7 @@ func inspectInstallFile(ctx context.Context, root *os.Root, name string) (File, 
 	if err != nil {
 		return File{}, false, err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	before, err := f.Stat()
 	if err != nil {
 		return File{}, false, err
@@ -225,7 +227,7 @@ func checkInstallBaseline(ctx context.Context, root *os.Root, entry Installation
 	return false, fmt.Errorf("transfer: destination changed since preparation: %s", entry.Path)
 }
 
-func installPreparedFile(ctx context.Context, input, output *os.Root, entry Installation) error {
+func installPreparedFile(ctx context.Context, input, output *os.Root, entry Installation) (err error) {
 	done, err := checkInstallBaseline(ctx, output, entry)
 	if err != nil {
 		return err
@@ -240,7 +242,7 @@ func installPreparedFile(ctx context.Context, input, output *os.Root, entry Inst
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer func() { err = errors.Join(err, source.Close()) }()
 	dir := path.Dir(entry.Path)
 	if err := makeInstallDirs(output, dir); err != nil {
 		return err
@@ -265,7 +267,15 @@ func installPreparedFile(ctx context.Context, input, output *os.Root, entry Inst
 	if err != nil {
 		return err
 	}
-	defer func() { temp.Close(); output.Remove(tempName) }()
+	tempOpen := true
+	defer func() {
+		if tempOpen {
+			err = errors.Join(err, temp.Close())
+		}
+		if rerr := output.Remove(tempName); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}()
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(temp, hash), io.LimitReader(&contextReader{ctx: ctx, reader: source}, entry.File.Size+1))
 	if err != nil {
@@ -277,6 +287,7 @@ func installPreparedFile(ctx context.Context, input, output *os.Root, entry Inst
 	if err := temp.Sync(); err != nil {
 		return err
 	}
+	tempOpen = false
 	if err := temp.Close(); err != nil {
 		return err
 	}

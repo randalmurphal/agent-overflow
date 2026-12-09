@@ -24,12 +24,12 @@ func writeDestinationJSON(path string, value any) error {
 	return atomicfile.Write(path, data)
 }
 
-func readDestinationJSON(path string, limit int64, value any) error {
+func readDestinationJSON(path string, limit int64, value any) (err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return err

@@ -38,18 +38,22 @@ func (f *fakeWSL) runner(ctx context.Context, name string, args ...string) *exec
 		f.t.Errorf("unexpected wsl.exe argv %q %q", name, args)
 		return exec.CommandContext(ctx, "false")
 	}
-	if isScript(args[3]) {
+	if isScript(f.t, args[3]) {
 		return exec.CommandContext(ctx, "/bin/sh", args[3:]...)
 	}
 	return exec.CommandContext(ctx, args[3], args[4:]...)
 }
 
-func isScript(path string) bool {
+func isScript(t *testing.T, path string) bool {
 	file, err := os.Open(path)
 	if err != nil {
 		return false
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close %s: %v", path, err)
+		}
+	}()
 	head := make([]byte, 2)
 	n, _ := file.Read(head)
 	return string(head[:n]) == "#!"

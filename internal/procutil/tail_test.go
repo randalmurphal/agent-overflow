@@ -107,6 +107,8 @@ func BenchmarkTailBufferWrite(b *testing.B) {
 	buffer := NewTailBuffer(128 << 10)
 	line := []byte(strings.Repeat("x", 80) + "\n")
 	for b.Loop() {
-		buffer.Write(line)
+		if _, err := buffer.Write(line); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

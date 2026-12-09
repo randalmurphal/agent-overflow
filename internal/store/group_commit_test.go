@@ -86,7 +86,7 @@ func groupProbeIDs(t *testing.T, s *Store) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var ids []string
 	for rows.Next() {
 		var id string

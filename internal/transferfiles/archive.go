@@ -112,12 +112,12 @@ func Create(ctx context.Context, destination string, sources []Source) (digest s
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func addFile(ctx context.Context, tw *tar.Writer, source Source, remaining int64) (int64, error) {
+func addFile(ctx context.Context, tw *tar.Writer, source Source, remaining int64) (_ int64, err error) {
 	root, err := os.OpenRoot(source.Root)
 	if err != nil {
 		return 0, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	// OpenRoot confines even a concurrently replaced path. Refuse links instead
 	// of silently omitting part of a conversation or copying unrelated data.
 	if err := regularPath(root, source.Path); err != nil {
@@ -127,7 +127,7 @@ func addFile(ctx context.Context, tw *tar.Writer, source Source, remaining int64
 	if err != nil {
 		return 0, err
 	}
-	defer in.Close()
+	defer func() { err = errors.Join(err, in.Close()) }()
 	info, err := in.Stat()
 	if err != nil {
 		return 0, err
@@ -186,14 +186,14 @@ func Extract(ctx context.Context, input io.Reader, digest, destination string) (
 	}
 	defer func() {
 		if err != nil {
-			_ = os.RemoveAll(destination)
+			err = errors.Join(err, os.RemoveAll(destination))
 		}
 	}()
 	root, err := os.OpenRoot(destination)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	hash := sha256.New()
 	limited := &io.LimitedReader{R: &contextReader{ctx, input}, N: MaxArchiveBytes + 1}
 	stream := io.TeeReader(limited, hash)
@@ -213,7 +213,8 @@ func Extract(ctx context.Context, input io.Reader, digest, destination string) (
 			return nil, err
 		}
 		key := strings.ToLower(h.Name)
-		if (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA) || !ValidName(h.Name) || seen[key] || len(files) >= MaxFiles || h.Size < 0 || h.Size > MaxFileBytes || h.Size > MaxTotalBytes-total || h.Linkname != "" || len(h.PAXRecords) > 1 || h.PAXRecords["path"] != "" && h.PAXRecords["path"] != h.Name {
+		// tar.Reader reports a legacy TypeRegA member as TypeReg.
+		if h.Typeflag != tar.TypeReg || !ValidName(h.Name) || seen[key] || len(files) >= MaxFiles || h.Size < 0 || h.Size > MaxFileBytes || h.Size > MaxTotalBytes-total || h.Linkname != "" || len(h.PAXRecords) > 1 || h.PAXRecords["path"] != "" && h.PAXRecords["path"] != h.Name {
 			return nil, fmt.Errorf("transfer: unsupported, duplicate or oversized archive member %q", h.Name)
 		}
 		for key := range h.PAXRecords {
@@ -274,15 +275,12 @@ func extractFile(root *os.Root, input io.Reader, h *tar.Header) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	defer out.Close()
 	hash := sha256.New()
-	if _, err := io.CopyN(io.MultiWriter(out, hash), input, h.Size); err != nil {
-		return File{}, err
+	_, err = io.CopyN(io.MultiWriter(out, hash), input, h.Size)
+	if err == nil {
+		err = out.Sync()
 	}
-	if err := out.Sync(); err != nil {
-		return File{}, err
-	}
-	if err := out.Close(); err != nil {
+	if err = errors.Join(err, out.Close()); err != nil {
 		return File{}, err
 	}
 	return File{Name: h.Name, Size: h.Size, SHA256: hex.EncodeToString(hash.Sum(nil)), Executable: mode == 0o700}, nil

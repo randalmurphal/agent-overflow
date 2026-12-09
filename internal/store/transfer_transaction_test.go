@@ -17,7 +17,7 @@ func TestTransferTransactionDurabilityIsExclusiveAndRestoresStreamPolicy(t *test
 		}
 		func() {
 			defer release()
-			defer tx.Rollback()
+			defer rollbackT(t, tx)
 			var synchronous, fullfsync int
 			if err := tx.QueryRow("PRAGMA synchronous").Scan(&synchronous); err != nil {
 				t.Fatal(err)

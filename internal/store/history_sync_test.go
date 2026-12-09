@@ -194,7 +194,7 @@ func TestSyncThreadWindowSameTxAttestation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin read tx: %v", err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 
 	// Statement 1 of SyncThreadWindow: the stamps. This is what pins the
 	// WAL snapshot for the rest of the transaction.
@@ -505,7 +505,7 @@ func TestIdentityIsStableAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	t.Cleanup(func() { second.Close() })
+	t.Cleanup(func() { closeT(t, second, "store") })
 	after, err := second.Identity()
 	if err != nil {
 		t.Fatalf("identity after reopen: %v", err)
@@ -600,7 +600,7 @@ func TestEnsureStoreIdentityHealsAMissingRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen after losing store_meta: %v", err)
 	}
-	defer s2.Close()
+	defer closeT(t, s2, "store")
 	healed, err := s2.Identity()
 	if err != nil {
 		t.Fatalf("identity after heal: %v", err)

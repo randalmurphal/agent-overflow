@@ -433,7 +433,7 @@ func seedWideSyncThread(t *testing.T, s *Store, threadID string, items int) {
 	if err != nil {
 		t.Fatalf("begin seed: %v", err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	stmt, err := tx.Prepare(`INSERT INTO items
 		(id, thread_id, turn_index, item_index, kind, role, status, summary,
 		 parent_id, is_background, completion_of, tool_name, decision, meta,
@@ -443,7 +443,7 @@ func seedWideSyncThread(t *testing.T, s *Store, threadID string, items int) {
 	if err != nil {
 		t.Fatalf("prepare seed insert: %v", err)
 	}
-	defer stmt.Close()
+	defer closeT(t, stmt, "stmt")
 	for i := 0; i < items; i++ {
 		if _, err := stmt.Exec(threadID+"-i"+itoa(i), threadID, i); err != nil {
 			t.Fatalf("seed item %d: %v", i, err)
@@ -764,7 +764,7 @@ func TestHeldWindowRowsMatchTheView(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		var view []WindowDigestRow
 		var at []TimelineCursor
 		for rows.Next() {

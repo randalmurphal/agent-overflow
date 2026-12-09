@@ -223,13 +223,11 @@ func (s *Store) exportTransferPayloads(ctx context.Context, threadID string, out
 		for rows.Next() {
 			var p PayloadMeta
 			if err := rows.Scan(&p.ID, &p.Kind, &p.Meta, &p.CreatedAt); err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close())
 			}
 			page = append(page, p)
 		}
-		err = rows.Err()
-		rows.Close()
+		err = errors.Join(rows.Err(), rows.Close())
 		if err != nil {
 			return err
 		}
@@ -280,12 +278,12 @@ func (s *Store) exportTransferPayloads(ctx context.Context, threadID string, out
 var transferPayloadRenderedSQL = `(` + payloadHeldBySQL("?1", "p.id") + `
 	OR EXISTS (` + inheritedPayloadRowArms("1", allLevels, "?1", "p.id") + `))`
 
-func exportTransferRows[T any](ctx context.Context, q sqlQueryer, output io.Writer, kind, query, threadID string, scan func(interface{ Scan(...any) error }) (T, error)) error {
+func exportTransferRows[T any](ctx context.Context, q sqlQueryer, output io.Writer, kind, query, threadID string, scan func(interface{ Scan(...any) error }) (T, error)) (err error) {
 	rows, err := q.Query(query, threadID)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: export transfer rows", &err)
 	count := 0
 	for rows.Next() {
 		if err := ctx.Err(); err != nil {

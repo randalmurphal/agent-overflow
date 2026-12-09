@@ -193,7 +193,7 @@ func writeForkFileFromTranscript(
 	if err != nil {
 		return "", "", fmt.Errorf("sessionfork: open source: %w", err)
 	}
-	defer f.Close()
+	defer closeInto(f, "source", &err)
 
 	transcript, contentReplacements, err := ParseTranscript(f, srcSessionID)
 	if err != nil {
@@ -234,27 +234,25 @@ func writeForkOutput(srcPath, destDir, newID string, lines []string) (string, st
 	if err != nil {
 		return "", "", fmt.Errorf("sessionfork: create %s: %w", out, err)
 	}
+	// discard closes and removes the partial output after a write failure.
+	discard := func(cause error) error {
+		closeInto(fd, out, &cause)
+		return removePartial(out, cause)
+	}
 	w := bufio.NewWriter(fd)
 	for _, line := range lines {
 		if _, err := w.WriteString(line); err != nil {
-			fd.Close()
-			_ = os.Remove(out)
-			return "", "", fmt.Errorf("sessionfork: write line: %w", err)
+			return "", "", discard(fmt.Errorf("sessionfork: write line: %w", err))
 		}
 		if err := w.WriteByte('\n'); err != nil {
-			fd.Close()
-			_ = os.Remove(out)
-			return "", "", fmt.Errorf("sessionfork: write newline: %w", err)
+			return "", "", discard(fmt.Errorf("sessionfork: write newline: %w", err))
 		}
 	}
 	if err := w.Flush(); err != nil {
-		fd.Close()
-		_ = os.Remove(out)
-		return "", "", fmt.Errorf("sessionfork: flush: %w", err)
+		return "", "", discard(fmt.Errorf("sessionfork: flush: %w", err))
 	}
 	if err := fd.Close(); err != nil {
-		_ = os.Remove(out)
-		return "", "", fmt.Errorf("sessionfork: close: %w", err)
+		return "", "", removePartial(out, fmt.Errorf("sessionfork: close: %w", err))
 	}
 	return newID, out, nil
 }

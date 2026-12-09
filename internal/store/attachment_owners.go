@@ -88,7 +88,7 @@ const attachmentReferencedSQL = `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_
 // ReleaseAttachment removes an ownership edge and, for the last owner, its
 // backing file. Failed file removal rolls back metadata so cleanup can retry.
 // removeBytes must not call back into the store while the writer is held.
-func (s *Store) ReleaseAttachment(threadID, id string, removeBytes func() error) error {
+func (s *Store) ReleaseAttachment(threadID, id string, removeBytes func() error) (err error) {
 	if removeBytes == nil {
 		return fmt.Errorf("store: attachment removal requires file cleanup")
 	}
@@ -96,7 +96,7 @@ func (s *Store) ReleaseAttachment(threadID, id string, removeBytes func() error)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: release attachment", &err)
 	result, err := tx.Exec(`DELETE FROM attachment_owners WHERE thread_id=? AND attachment_id=?`, threadID, id)
 	if err != nil {
 		return fmt.Errorf("store: release attachment: %w", err)
@@ -207,13 +207,13 @@ func (s *Store) ReleasableAttachments(threadID string) ([]Attachment, error) {
 // that a thread still owns: another branch, or the thread itself as the
 // holder of messages its forks show (ReleasableAttachments). Paths retain
 // their native-provider meaning.
-func (s *Store) RetainedAttachmentPaths(threadID string) ([]string, error) {
+func (s *Store) RetainedAttachmentPaths(threadID string) (_ []string, err error) {
 	rows, err := s.reader().Query(`SELECT relative_path FROM attachments a WHERE a.thread_id=? AND EXISTS(
  SELECT 1 FROM attachment_owners o WHERE o.attachment_id=a.id)`, threadID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: retained attachment paths", &err)
 	var paths []string
 	for rows.Next() {
 		var path string

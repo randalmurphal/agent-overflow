@@ -157,7 +157,7 @@ func TestThreadToolsMigrationsPreservePopulatedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreign key check: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var violations []string
 	for rows.Next() {
 		var table, parent string

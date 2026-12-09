@@ -169,13 +169,13 @@ func repairStoredHistory(ctx context.Context, s *Store, run *deferredRun) error 
 }
 
 // SealedHistoryThreads lists the threads that still reference a sealed chunk.
-func (s *Store) SealedHistoryThreads(ctx context.Context) ([]string, error) {
+func (s *Store) SealedHistoryThreads(ctx context.Context) (_ []string, err error) {
 	rows, err := s.reader().QueryContext(ctx, `SELECT DISTINCT thread_id FROM thread_import_chunks
  WHERE chunk_id >= ? AND chunk_id < ? ORDER BY thread_id`, sealedChunkLow, sealedChunkHigh)
 	if err != nil {
 		return nil, fmt.Errorf("store: list sealed history threads: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list sealed history threads", &err)
 	var ids []string
 	for rows.Next() {
 		var id string
@@ -267,7 +267,7 @@ type sealedRow struct {
 // piece, until the next piece would pass the row or byte budget or the
 // transaction has run for the time budget, always at least one piece. It
 // reports whether the thread may still reference a sealed chunk.
-func (s *Store) unsealThreadHistoryBatch(threadID string, budget historyRepairBudget) (UnsealStats, bool, error) {
+func (s *Store) unsealThreadHistoryBatch(threadID string, budget historyRepairBudget) (_ UnsealStats, _ bool, err error) {
 	limit := budget.rows + 1
 	if limit <= 0 {
 		return UnsealStats{}, false, fmt.Errorf("store: sealed history batch limit %d is not positive", limit)
@@ -277,7 +277,7 @@ func (s *Store) unsealThreadHistoryBatch(threadID string, budget historyRepairBu
 	if err != nil {
 		return UnsealStats{}, false, fmt.Errorf("store: begin history repair: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: sealed history batch limit", &err)
 
 	rows, err := tx.Query(sealedHistoryBatchSQL(limit), threadID, sealedChunkLow, sealedChunkHigh)
 	if err != nil {
@@ -616,13 +616,13 @@ func (s *Store) pruneOrphanPayloads(ctx context.Context, pause ChunkPause, skip 
 // cascade with it. Every payload write is coupled to the item write that
 // references it in one transaction, so a payload unreferenced inside this
 // transaction has no pending referrer.
-func (s *Store) pruneOrphanPayloadBatch(batch []orphanPayload) (orphanPayloadStats, error) {
+func (s *Store) pruneOrphanPayloadBatch(batch []orphanPayload) (_ orphanPayloadStats, err error) {
 	var stats orphanPayloadStats
 	tx, err := s.db.Begin()
 	if err != nil {
 		return stats, fmt.Errorf("store: begin orphan payload prune: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: orphan payload prune", &err)
 	for _, row := range batch {
 		result, err := tx.Exec(`DELETE FROM payloads WHERE thread_id = ? AND id = ?
  AND NOT `+logicalPayloadReferenceSQL("payloads.thread_id", "payloads.id"), row.threadID, row.id)

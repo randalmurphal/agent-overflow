@@ -183,11 +183,14 @@ func (c *Client) Close() error {
 	cmd := c.cmd
 	c.mu.Unlock()
 
+	var closeErr error
 	if w != nil {
-		w.Close()
+		if err := w.Close(); err != nil {
+			closeErr = fmt.Errorf("orphanreaper: close control pipe: %w", err)
+		}
 	}
 	if cmd != nil {
-		return cmd.Wait()
+		return errors.Join(closeErr, cmd.Wait())
 	}
-	return nil
+	return closeErr
 }

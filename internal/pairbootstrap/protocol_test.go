@@ -218,14 +218,18 @@ func TestHTTPSExchangeAndNoRedirect(t *testing.T) {
 				http.Error(w, "bad", 400)
 				return
 			}
-			json.NewEncoder(w).Encode(v)
+			if err := json.NewEncoder(w).Encode(v); err != nil {
+				t.Errorf("encode %s response: %v", req.Op, err)
+			}
 		case "reveal":
 			v, err := b.Reveal(req.ID, req.Reveal, "lan")
 			if err != nil {
 				http.Error(w, "bad", 400)
 				return
 			}
-			json.NewEncoder(w).Encode(v)
+			if err := json.NewEncoder(w).Encode(v); err != nil {
+				t.Errorf("encode %s response: %v", req.Op, err)
+			}
 		}
 	}))
 	defer server.Close()
@@ -238,7 +242,10 @@ func TestHTTPSExchangeAndNoRedirect(t *testing.T) {
 		t.Fatal("real TLS exchange failed", err)
 	}
 	var hits atomic.Int32
-	redirect := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); http.Redirect(w, r, server.URL, 302) }))
+	redirect := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, server.URL, http.StatusFound)
+	}))
 	defer redirect.Close()
 	_, _, err = Exchange(context.Background(), hc, redirect.URL, "Laptop", "darwin")
 	if err == nil || hits.Load() != 1 {

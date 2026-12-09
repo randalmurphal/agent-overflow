@@ -1064,7 +1064,7 @@ func TestImportedClaudeActiveHistoryMatchesIndependentFullActiveBranchBuild(t *t
 	if err != nil {
 		t.Fatalf("load baseline session: %v", err)
 	}
-	defer loaded.Close()
+	defer closeT(t, loaded, "baseline session")
 	if len(loaded.Branches) != 2 {
 		t.Fatalf("baseline branches = %d, want the two source alternatives", len(loaded.Branches))
 	}

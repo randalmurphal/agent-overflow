@@ -282,8 +282,8 @@ func (s *Server[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
+	// The server closes the request body after the handler returns.
 	r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBytes)
-	defer r.Body.Close()
 	var req Request
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&req); err != nil {

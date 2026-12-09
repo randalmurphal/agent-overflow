@@ -82,7 +82,7 @@ type ThreadOrganizeResult struct {
 // the pin and a pin in the same write lands inside the new place. Any refusal (a group
 // that is gone, a thread handed to another computer) rolls back
 // everything, including a group this call created.
-func (s *Store) ApplyThreadOrganize(threadID string, write ThreadOrganizeWrite) (ThreadOrganizeResult, error) {
+func (s *Store) ApplyThreadOrganize(threadID string, write ThreadOrganizeWrite) (_ ThreadOrganizeResult, err error) {
 	if threadID == "" {
 		return ThreadOrganizeResult{}, fmt.Errorf("store: organize thread: thread id is required")
 	}
@@ -90,7 +90,7 @@ func (s *Store) ApplyThreadOrganize(threadID string, write ThreadOrganizeWrite) 
 	if err != nil {
 		return ThreadOrganizeResult{}, fmt.Errorf("store: begin organize thread %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: organize thread", &err)
 
 	before, err := getThreadTx(tx, threadID)
 	if err != nil {

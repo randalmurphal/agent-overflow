@@ -41,7 +41,7 @@ func (s *Store) IsEmptyDraftThread(threadID string) (bool, error) {
 // A thread whose history was reverted away can still be read by its forks,
 // through the rows it hides from its own ancestors; it becomes a holder
 // (retireToHolderTx) rather than going.
-func (s *Store) DeleteEmptyDraftThread(threadID string) (bool, error) {
+func (s *Store) DeleteEmptyDraftThread(threadID string) (_ bool, err error) {
 	if threadID == "" {
 		return false, fmt.Errorf("store: delete empty draft thread: thread id is required")
 	}
@@ -51,7 +51,7 @@ func (s *Store) DeleteEmptyDraftThread(threadID string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("store: begin delete empty draft thread %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: delete empty draft thread", &err)
 	var empty bool
 	if err := tx.QueryRow(emptyDraftThreadSQL, threadID).Scan(&empty); err != nil {
 		return false, fmt.Errorf("store: check empty draft thread %s: %w", threadID, err)

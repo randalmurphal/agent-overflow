@@ -54,7 +54,7 @@ func newGatedServer(t *testing.T) *Server {
 
 func readStartupBody(t *testing.T, resp *http.Response) map[string]any {
 	t.Helper()
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	var body map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode starting body: %v", err)
@@ -119,7 +119,7 @@ func TestServer_BootstrapReportsStartupProgress(t *testing.T) {
 		t.Fatal("server did not report ready after MarkReady")
 	}
 	resp = getBootstrap(t, srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status after MarkReady = %d, want 200", resp.StatusCode)
 	}
@@ -737,7 +737,7 @@ func TestHelloBeforeReadyReadsNoAppState(t *testing.T) {
 	})
 	readHello := func() helloFrame {
 		conn := f.dial(t)
-		defer conn.CloseNow()
+		defer closeNowT(t, conn)
 		var hello helloFrame
 		if err := json.Unmarshal(readFirstFrame(t, conn), &hello); err != nil {
 			t.Fatal(err)

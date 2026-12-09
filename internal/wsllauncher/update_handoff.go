@@ -195,7 +195,7 @@ func SettleLauncherUpdate(recordPath, id string, state supervise.UpdateState, re
 	if !found || record.Update.ID != id || record.Update.Settled() {
 		return nil
 	}
-	next, err := record.State.Settle(state, reason, now)
+	next, err := record.Settle(state, reason, now)
 	if err != nil {
 		return err
 	}
@@ -264,7 +264,11 @@ func copyFileSynced(src, dst string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() {
+		if closeErr := in.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", src, closeErr))
+		}
+	}()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
 	if err != nil {
 		return err

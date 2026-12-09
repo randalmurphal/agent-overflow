@@ -2,6 +2,7 @@ package nativenetwork
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -38,7 +39,13 @@ func testRelay(t *testing.T, target string) (string, context.CancelFunc, <-chan 
 	relay := &Relay{target: target, slots: make(chan struct{}, maxConnections)}
 	done := make(chan struct{})
 	go func() { relay.accept(ctx, listener); relay.conns.Wait(); close(done) }()
-	stop := func() { cancel(); listener.Close() }
+	// The test may stop the relay before the cleanup stops it again.
+	stop := func() {
+		cancel()
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("close relay listener: %v", err)
+		}
+	}
 	t.Cleanup(func() {
 		stop()
 		select {
@@ -59,7 +66,9 @@ func TestRelayPreservesHostTLSAndDoesNotInjectCredentials(t *testing.T) {
 		if r.Host != "chosen-host.invalid" {
 			t.Errorf("changed authority to %s", r.Host)
 		}
-		io.Copy(w, r.Body)
+		if _, err := io.Copy(w, r.Body); err != nil {
+			t.Errorf("echo request body: %v", err)
+		}
 	}))
 	defer server.Close()
 	address, _, _ := testRelay(t, server.Listener.Addr().String())
@@ -75,7 +84,7 @@ func TestRelayPreservesHostTLSAndDoesNotInjectCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeT(t, response.Body, "response body")
 	body, err := io.ReadAll(response.Body)
 	if err != nil || string(body) != "original payload" {
 		t.Fatalf("body=%q error=%v", body, err)
@@ -87,7 +96,7 @@ func TestRelayHalfCloseLetsHostFinishAndCancellationClosesActiveStreams(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upstream.Close()
+	defer closeT(t, upstream, "upstream listener")
 	accepted := make(chan net.Conn, 1)
 	go func() {
 		conn, err := upstream.Accept()
@@ -100,18 +109,26 @@ func TestRelayHalfCloseLetsHostFinishAndCancellationClosesActiveStreams(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
-	client.SetDeadline(time.Now().Add(3 * time.Second))
-	io.WriteString(client, "request")
-	client.(*net.TCPConn).CloseWrite()
+	defer closeT(t, client, "client")
+	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(client, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
 	var host net.Conn
 	select {
 	case host = <-accepted:
 	case <-time.After(3 * time.Second):
 		t.Fatal("upstream was not reached")
 	}
-	defer host.Close()
-	host.SetDeadline(time.Now().Add(3 * time.Second))
+	defer closeT(t, host, "host")
+	if err := host.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	request, err := io.ReadAll(host)
 	if err != nil || string(request) != "request" {
 		t.Fatalf("request=%q error=%v", request, err)
@@ -119,7 +136,9 @@ func TestRelayHalfCloseLetsHostFinishAndCancellationClosesActiveStreams(t *testi
 	if _, err := io.WriteString(host, "response after request EOF"); err != nil {
 		t.Fatal(err)
 	}
-	host.(*net.TCPConn).CloseWrite()
+	if err := host.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
 	response, err := io.ReadAll(client)
 	if err != nil || string(response) != "response after request EOF" {
 		t.Fatalf("response=%q error=%v", response, err)
@@ -129,7 +148,7 @@ func TestRelayHalfCloseLetsHostFinishAndCancellationClosesActiveStreams(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer idle.Close()
+	defer closeT(t, idle, "idle client")
 	stop()
 	select {
 	case <-done:
@@ -146,13 +165,17 @@ func TestRelayReportsUpstreamFailureAndClearsItAfterRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := listener.Addr().String()
-	listener.Close()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	relay := &Relay{target: target}
 	carry := func() {
 		client, server := net.Pipe()
 		done := make(chan struct{})
 		go func() { relay.carry(context.Background(), server); close(done) }()
-		client.Close()
+		if err := client.Close(); err != nil {
+			t.Fatal(err)
+		}
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
@@ -167,15 +190,24 @@ func TestRelayReportsUpstreamFailureAndClearsItAfterRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer closeT(t, listener, "upstream listener")
 	go func() {
 		conn, err := listener.Accept()
 		if err == nil {
-			conn.Close()
+			if err := conn.Close(); err != nil {
+				t.Errorf("close upstream connection: %v", err)
+			}
 		}
 	}()
 	carry()
 	if err := relay.Err(); err != nil {
 		t.Fatalf("recovery retained stale error: %v", err)
+	}
+}
+
+func closeT(t testing.TB, c io.Closer, what string) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close %s: %v", what, err)
 	}
 }

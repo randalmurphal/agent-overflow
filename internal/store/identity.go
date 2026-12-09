@@ -335,13 +335,13 @@ func (s *Store) GetUser(id string) (User, error) {
 }
 
 // ListUsers returns every account, oldest first.
-func (s *Store) ListUsers() ([]User, error) {
+func (s *Store) ListUsers() (_ []User, err error) {
 	rows, err := s.reader().Query(
 		`SELECT ` + userColumns + ` FROM users ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list users: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list users", &err)
 	var out []User
 	for rows.Next() {
 		user, err := scanUser(rows)
@@ -546,13 +546,13 @@ func (s *Store) GetDevice(id string) (Device, error) {
 // ListDevicesForUser returns one account's devices, oldest first,
 // including revoked ones — the device list is also the revocation history
 // a person reads to check that a lost laptop really is off.
-func (s *Store) ListDevicesForUser(userID string) ([]Device, error) {
+func (s *Store) ListDevicesForUser(userID string) (_ []Device, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+deviceColumns+` FROM devices WHERE user_id = ? ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list devices: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list devices", &err)
 	var out []Device
 	for rows.Next() {
 		device, err := scanDevice(rows)
@@ -1167,8 +1167,8 @@ func (s *Store) ListAuthAuditForDevice(deviceID string, limit int) ([]AuthAuditE
 
 // collectAuthAudit drains one audit query. Both list paths share it so
 // the column order in authAuditColumns has exactly one Scan to agree with.
-func collectAuthAudit(rows *sql.Rows, limit int) ([]AuthAuditEntry, error) {
-	defer rows.Close()
+func collectAuthAudit(rows *sql.Rows, limit int) (_ []AuthAuditEntry, err error) {
+	defer closeRows(rows, "store: scan auth audit", &err)
 	out := make([]AuthAuditEntry, 0, limit)
 	for rows.Next() {
 		var entry AuthAuditEntry

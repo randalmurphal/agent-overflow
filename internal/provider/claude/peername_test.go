@@ -22,11 +22,11 @@ func TestSanitizePeerSessionNameMirrorsTheCLI(t *testing.T) {
 		{"outer whitespace trimmed", "  AO Thread One\t", "AO Thread One"},
 		{"tab becomes one space", "AO\tThread", "AO Thread"},
 		{"a RUN of controls collapses to ONE space", "AO\t\t\nThread", "AO Thread"},
-		{"zero-width space is Cf, so it collapses too", "AO​Thread", "AO Thread"},
-		{"bidi marks are Cf", "AO‮Thread", "AO Thread"},
+		{"zero-width space is Cf, so it collapses too", "AO\u200bThread", "AO Thread"},
+		{"bidi marks are Cf", "AO\u202eThread", "AO Thread"},
 		{"line separator U+2028", "AO Thread", "AO Thread"},
 		{"paragraph separator U+2029", "AO Thread", "AO Thread"},
-		{"a name of only invisibles is empty", "​\t\n", ""},
+		{"a name of only invisibles is empty", "\u200b\t\n", ""},
 		{"empty stays empty", "", ""},
 		{"inner runs collapse but real spaces do not", "AO  Thread", "AO  Thread"},
 		{"non-ASCII survives", "проект/ветка", "проект/ветка"},
@@ -69,7 +69,7 @@ func TestSanitizePeerSessionNameTruncatesInCodePoints(t *testing.T) {
 func TestSanitizePeerSessionNameIsIdempotent(t *testing.T) {
 	for _, in := range []string{
 		"AO Thread One",
-		"  AO​Thread\t\t",
+		"  AO\u200bThread\t\t",
 		strings.Repeat("🚀", MaxPeerSessionNameRunes+10),
 		strings.Repeat("a", MaxPeerSessionNameRunes-1) + " tail",
 	} {

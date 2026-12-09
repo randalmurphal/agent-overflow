@@ -50,7 +50,7 @@ var errClaudeCredentialSignedOut = errors.New("the Claude CLI signed this login 
 // the only thing on this path that asks the server about the bytes we actually
 // hold. Deriving it from what the probe REPORTED instead is what made a
 // perfectly good account read as dead every time it was switched to.
-var errClaudeCredentialsExpired = errors.New("Claude credentials expired; log in again")
+var errClaudeCredentialsExpired = errors.New("Claude credentials expired; log in again") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
 // errClaudeLoginExpired reports a login whose OAuth SESSION is over: the
 // refresh token is past the ~30-day life it was issued with, so the next

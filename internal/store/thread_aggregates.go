@@ -23,7 +23,7 @@ import (
 // payload_kind happens to collide with 'proposed_plan' (possible via
 // forks / imports) out of plan UI — only plans the agent actually
 // proposed should appear.
-func (s *Store) ListThreadProposedPlans(threadID string) ([]Item, error) {
+func (s *Store) ListThreadProposedPlans(threadID string) (_ []Item, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+itemColumns+`
 		   FROM proposed_plans
@@ -41,7 +41,7 @@ func (s *Store) ListThreadProposedPlans(threadID string) ([]Item, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list thread proposed plans for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list thread proposed plans", &err)
 
 	out := []Item{}
 	for rows.Next() {

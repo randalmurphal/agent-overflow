@@ -443,7 +443,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeSession(t, s)
 	s.controlRequestTimeout = 2 * time.Second
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -528,7 +528,7 @@ done
 			if err != nil {
 				t.Fatalf("NewSession: %v", err)
 			}
-			defer s.Close()
+			defer closeSession(t, s)
 			s.controlRequestTimeout = 2 * time.Second
 
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

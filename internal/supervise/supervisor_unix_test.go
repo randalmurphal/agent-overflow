@@ -872,14 +872,30 @@ func TestOpenChildChannelOpensThePipesAndClearsTheMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	defer read.Close()
-	defer writeToChild.Close()
+	defer func() {
+		if err := read.Close(); err != nil {
+			t.Errorf("close read: %v", err)
+		}
+	}()
+	defer func() {
+		if err := writeToChild.Close(); err != nil {
+			t.Errorf("close writeToChild: %v", err)
+		}
+	}()
 	readFromChild, write, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	defer write.Close()
-	defer readFromChild.Close()
+	defer func() {
+		if err := write.Close(); err != nil {
+			t.Errorf("close write: %v", err)
+		}
+	}()
+	defer func() {
+		if err := readFromChild.Close(); err != nil {
+			t.Errorf("close readFromChild: %v", err)
+		}
+	}()
 
 	// The channel owns what it opens, so it is handed copies: two owners of
 	// one descriptor would each close it.
@@ -896,7 +912,11 @@ func TestOpenChildChannelOpensThePipesAndClearsTheMarker(t *testing.T) {
 	if conn == nil {
 		t.Fatal("OpenChildChannel returned no channel for a present marker")
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close conn: %v", err)
+		}
+	}()
 	if !cleared {
 		t.Error("the marker was not cleared")
 	}
@@ -924,7 +944,11 @@ func TestOpenChildChannelRefusesDescriptorsThatAreNotPipes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		defer file.Close()
+		defer func() {
+			if err := file.Close(); err != nil {
+				t.Errorf("close file: %v", err)
+			}
+		}()
 		fds = append(fds, strconv.Itoa(int(file.Fd())))
 	}
 	if _, err := OpenChildChannel(

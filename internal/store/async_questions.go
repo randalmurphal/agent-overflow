@@ -146,7 +146,7 @@ func scanAsyncQuestion(row rowScanner) (AsyncQuestion, error) {
 }
 
 // ListAsyncQuestions returns pending questions, or one historical prompt on demand.
-func (s *Store) ListAsyncQuestions(threadID, itemID string) ([]AsyncQuestion, error) {
+func (s *Store) ListAsyncQuestions(threadID, itemID string) (_ []AsyncQuestion, err error) {
 	query := `SELECT ` + asyncQuestionColumns + ` FROM async_questions WHERE thread_id=?`
 	args := []any{threadID}
 	if itemID == "" {
@@ -160,7 +160,7 @@ func (s *Store) ListAsyncQuestions(threadID, itemID string) ([]AsyncQuestion, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list async questions", &err)
 	out := []AsyncQuestion{}
 	for rows.Next() {
 		q, err := scanAsyncQuestion(rows)
@@ -415,7 +415,7 @@ func asyncAnswerMessage(db sqlQueryer, threadID, sendID string, answers []AsyncQ
 // answered, dismissed or reopened meanwhile, and the submission is
 // ErrAsyncQuestionHandled. The person's answers name none: they answer what
 // is unanswered when they land.
-func (s *Store) QueueAsyncAnswers(item FlushQueueItem, answers []AsyncQuestionAnswer, asked map[string]int64) error {
+func (s *Store) QueueAsyncAnswers(item FlushQueueItem, answers []AsyncQuestionAnswer, asked map[string]int64) (err error) {
 	if item.SendID == "" || len(answers) == 0 {
 		return fmt.Errorf("question submission requires an identity and answers")
 	}
@@ -423,7 +423,7 @@ func (s *Store) QueueAsyncAnswers(item FlushQueueItem, answers []AsyncQuestionAn
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: queue async answers", &err)
 	for itemID, want := range asked {
 		revision, err := asyncQuestionRevision(tx, item.ThreadID, itemID)
 		if err != nil {
@@ -468,12 +468,12 @@ func (s *Store) QueueAsyncAnswers(item FlushQueueItem, answers []AsyncQuestionAn
 // SetAsyncQuestionDismissed can expose imported questions on explicit request, but
 // never infers that historic questions are still awaiting an answer. The rows
 // it writes for such a question carry no run: it was not asked in this run.
-func (s *Store) SetAsyncQuestionDismissed(threadID, itemID string, index int, dismissed bool) error {
+func (s *Store) SetAsyncQuestionDismissed(threadID, itemID string, index int, dismissed bool) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: set async question dismissed", &err)
 	item, found, err := s.getThreadItem(tx, threadID, itemID)
 	if err != nil {
 		return err

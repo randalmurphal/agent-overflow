@@ -54,7 +54,7 @@ type importedForkSource struct {
 // returned.
 func (s *Store) ReconcileImportedForkLineage(
 	providerName, sessionID string,
-) (ImportedForkLineageResult, error) {
+) (_ ImportedForkLineageResult, err error) {
 	if providerName != "claude" && providerName != "codex" && providerName != "agy" {
 		return ImportedForkLineageResult{}, fmt.Errorf("%w: %q", ErrInvalidImportProvider, providerName)
 	}
@@ -89,7 +89,7 @@ func (s *Store) ReconcileImportedForkLineage(
 	if err != nil {
 		return ImportedForkLineageResult{}, fmt.Errorf("store: begin imported fork lineage reconciliation: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: reconcile imported fork lineage", &err)
 
 	sources, err := loadImportedForkSources(tx)
 	if err != nil {
@@ -206,7 +206,7 @@ func (s *Store) ReconcileImportedForkLineage(
 	return ImportedForkLineageResult{Threads: changed, Warnings: warnings}, nil
 }
 
-func loadImportedForkSources(tx *sql.Tx) ([]importedForkSource, error) {
+func loadImportedForkSources(tx *sql.Tx) (_ []importedForkSource, err error) {
 	rows, err := tx.Query(
 		`SELECT thread_id, provider, source_session_id, source_parent_session_id
 		   FROM thread_import_state
@@ -216,7 +216,7 @@ func loadImportedForkSources(tx *sql.Tx) ([]importedForkSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list imported fork sources: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list imported fork sources", &err)
 
 	var sources []importedForkSource
 	for rows.Next() {
@@ -234,7 +234,7 @@ func loadImportedForkSources(tx *sql.Tx) ([]importedForkSource, error) {
 	return sources, nil
 }
 
-func loadProviderSessionClaims(tx *sql.Tx) (map[ProviderSessionRef]map[string]struct{}, error) {
+func loadProviderSessionClaims(tx *sql.Tx) (_ map[ProviderSessionRef]map[string]struct{}, err error) {
 	rows, err := tx.Query(
 		`SELECT provider, session_id, thread_id FROM (
 		     SELECT provider, source_session_id AS session_id, thread_id
@@ -250,7 +250,7 @@ func loadProviderSessionClaims(tx *sql.Tx) (map[ProviderSessionRef]map[string]st
 	if err != nil {
 		return nil, fmt.Errorf("store: list provider session claims for fork lineage: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list provider session claims", &err)
 
 	claims := make(map[ProviderSessionRef]map[string]struct{})
 	for rows.Next() {
@@ -270,7 +270,7 @@ func loadProviderSessionClaims(tx *sql.Tx) (map[ProviderSessionRef]map[string]st
 	return claims, nil
 }
 
-func loadForkGraph(tx *sql.Tx) (map[string]string, error) {
+func loadForkGraph(tx *sql.Tx) (_ map[string]string, err error) {
 	rows, err := tx.Query(
 		`SELECT id, forked_from_thread_id
 		   FROM threads
@@ -279,7 +279,7 @@ func loadForkGraph(tx *sql.Tx) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list thread fork graph: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list thread fork graph", &err)
 
 	graph := make(map[string]string)
 	for rows.Next() {

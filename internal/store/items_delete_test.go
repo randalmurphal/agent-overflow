@@ -524,7 +524,7 @@ func assertTurnsRemaining(t *testing.T, s *Store, threadID string, want []int) {
 	if err != nil {
 		t.Fatalf("query turns: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var got []int
 	for rows.Next() {
 		var turn int

@@ -53,7 +53,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { closeSession(t, s) })
 	s.noteCLIVersion("2.1.237")
 	return s, capturePath
 }

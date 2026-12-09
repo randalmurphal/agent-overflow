@@ -2,7 +2,9 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -1450,24 +1452,32 @@ func (s *Service) writeSparse(current Settings) error {
 		return fmt.Errorf("settings: create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
+	// removeTemp drops the temp file after cause and joins a failed removal.
+	removeTemp := func(cause error) error {
+		if err := os.Remove(tmpPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Join(cause, fmt.Errorf("settings: remove temp file: %w", err))
+		}
+		return cause
+	}
+	// discardTemp closes the still-open temp file, then removes it.
+	discardTemp := func(cause error) error {
+		if err := tmp.Close(); err != nil {
+			cause = errors.Join(cause, fmt.Errorf("settings: close temp file: %w", err))
+		}
+		return removeTemp(cause)
+	}
 
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("settings: write temp file: %w", err)
+		return discardTemp(fmt.Errorf("settings: write temp file: %w", err))
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("settings: sync temp file: %w", err)
+		return discardTemp(fmt.Errorf("settings: sync temp file: %w", err))
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("settings: close temp file: %w", err)
+		return removeTemp(fmt.Errorf("settings: close temp file: %w", err))
 	}
 	if err := os.Rename(tmpPath, s.path); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("settings: rename temp file: %w", err)
+		return removeTemp(fmt.Errorf("settings: rename temp file: %w", err))
 	}
 	return nil
 }

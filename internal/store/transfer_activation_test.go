@@ -69,7 +69,7 @@ func TestReturningTransferReplacesHistoryWithoutDeletingLocalReferences(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { closeT(t, s, "store") })
 	mustCreateThread(t, s, "returning")
 	child := makeThread("local-fork", "claude")
 	child.ForkedFromThreadID = "returning"

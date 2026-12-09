@@ -64,12 +64,12 @@ func (s *Store) EnsureProposedPlanState(threadID, itemID string, now int64) (Pro
 	return s.EnsureProposedPlanStateWithParent(threadID, itemID, "", now)
 }
 
-func (s *Store) EnsureProposedPlanStateWithParent(threadID, itemID, explicitParentItemID string, now int64) (ProposedPlanState, error) {
+func (s *Store) EnsureProposedPlanStateWithParent(threadID, itemID, explicitParentItemID string, now int64) (_ ProposedPlanState, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return ProposedPlanState{}, fmt.Errorf("store: begin ensure proposed plan tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: ensure proposed plan", &err)
 
 	if state, found, err := getProposedPlanStateQ(tx, threadID, itemID); err != nil {
 		return ProposedPlanState{}, err
@@ -177,7 +177,7 @@ func scanProposedPlanState(scanner interface{ Scan(...any) error }) (ProposedPla
 //
 // Idempotent for a repeat of the same implementation, which writes
 // nothing and therefore bumps nothing.
-func (s *Store) MarkProposedPlanImplemented(threadID, itemID, implementationThreadID, implementationItemID string, now int64) error {
+func (s *Store) MarkProposedPlanImplemented(threadID, itemID, implementationThreadID, implementationItemID string, now int64) (err error) {
 	if itemID == "" {
 		return nil
 	}
@@ -185,7 +185,7 @@ func (s *Store) MarkProposedPlanImplemented(threadID, itemID, implementationThre
 	if err != nil {
 		return fmt.Errorf("store: begin mark proposed plan implemented %s/%s: %w", threadID, itemID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: mark proposed plan implemented", &err)
 
 	res, err := tx.Exec(
 		`UPDATE proposed_plans
@@ -326,7 +326,7 @@ func (s *Store) decorateProposedPlanItems(q sqlQueryer, threadID string, items [
 	return items, nil
 }
 
-func (s *Store) proposedPlanStatesByItemID(q sqlQueryer, threadID string, itemIDs []string) (map[string]ProposedPlanState, error) {
+func (s *Store) proposedPlanStatesByItemID(q sqlQueryer, threadID string, itemIDs []string) (_ map[string]ProposedPlanState, err error) {
 	list, err := jsonList(itemIDs)
 	if err != nil {
 		return nil, err
@@ -337,7 +337,7 @@ func (s *Store) proposedPlanStatesByItemID(q sqlQueryer, threadID string, itemID
 	if err != nil {
 		return nil, fmt.Errorf("store: list proposed plan states: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list proposed plan states", &err)
 
 	out := make(map[string]ProposedPlanState, len(itemIDs))
 	for rows.Next() {

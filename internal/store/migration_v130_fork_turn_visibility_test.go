@@ -61,7 +61,7 @@ func TestForkTriggersMatchTheMigrations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		out := map[string]string{}
 		for rows.Next() {
 			var name string

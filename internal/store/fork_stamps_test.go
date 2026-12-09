@@ -83,7 +83,7 @@ func touchItemForTest(t *testing.T, s *Store, threadID, itemID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if err := bumpHistoryRevForItemTx(tx, threadID, itemID, "test touch"); err != nil {
 		t.Fatal(err)
 	}

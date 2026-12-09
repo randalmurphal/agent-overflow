@@ -291,7 +291,7 @@ func TestLocalImagePreflight(t *testing.T) {
 		if err != nil {
 			t.Fatalf("preflight: %v", err)
 		}
-		resp.Body.Close()
+		closeT(t, resp.Body, "resp.Body")
 		if resp.StatusCode != want {
 			t.Fatalf("preflight from %s = %d, want %d", origin, resp.StatusCode, want)
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"net/url"
@@ -35,6 +36,7 @@ type Relay struct {
 	errMu       sync.Mutex
 	err         error
 	upstreamErr error
+	closeErr    error
 }
 
 // StartRelay binds a bounded set of private Windows LAN addresses and relays
@@ -76,7 +78,7 @@ func StartRelay(ctx context.Context, target string, addresses []string) (*Relay,
 	}
 	if len(relay.listeners) == 0 {
 		cancel()
-		return nil, fmt.Errorf("Windows LAN listener unavailable: %w", errors.Join(failures...))
+		return nil, fmt.Errorf("Windows LAN listener unavailable: %w", errors.Join(failures...)) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	sort.Strings(relay.addresses)
 	relay.errMu.Lock()
@@ -99,15 +101,20 @@ func relayTarget(target string) (string, string, error) {
 }
 
 func (r *Relay) Addresses() []string { return append([]string(nil), r.addresses...) }
+
+// Close reports the listener close failures of its first call; a repeated
+// call returns the same result.
 func (r *Relay) Close() error {
 	r.once.Do(func() {
 		r.cancel()
+		var failures []error
 		for _, listener := range r.listeners {
-			listener.Close()
+			failures = append(failures, listener.Close())
 		}
 		r.conns.Close()
+		r.closeErr = errors.Join(failures...)
 	})
-	return nil
+	return r.closeErr
 }
 func (r *Relay) accept(ctx context.Context, listener net.Listener) {
 	for {
@@ -123,48 +130,63 @@ func (r *Relay) accept(ctx context.Context, listener net.Listener) {
 		select {
 		case r.slots <- struct{}{}:
 		default:
-			client.Close()
+			closeConn(client, "refused client")
 			continue
 		}
 		if !r.conns.Go(func() { defer func() { <-r.slots }(); r.carry(ctx, client) }) {
-			// Close is running: refuse the connection it raced. The relay
-			// is going away, so nothing would read a close error.
+			// Close is running: refuse the connection it raced.
 			<-r.slots
-			_ = client.Close()
+			closeConn(client, "refused client")
 			return
 		}
 	}
 }
 func (r *Relay) carry(ctx context.Context, client net.Conn) {
-	defer client.Close()
+	defer closeConn(client, "client")
 	upstream, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp4", r.target)
 	if ctx.Err() == nil {
 		r.errMu.Lock()
 		r.upstreamErr = nil
 		if err != nil {
-			r.upstreamErr = fmt.Errorf("Windows cannot reach the WSL backend at %s: %w", r.target, err)
+			r.upstreamErr = fmt.Errorf("Windows cannot reach the WSL backend at %s: %w", r.target, err) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		r.errMu.Unlock()
 	}
 	if err != nil {
 		return
 	}
-	defer upstream.Close()
-	stop := context.AfterFunc(ctx, func() { client.Close(); upstream.Close() })
+	defer closeConn(upstream, "upstream")
+	stop := context.AfterFunc(ctx, func() { closeConn(client, "client"); closeConn(upstream, "upstream") })
 	defer stop()
 	var upload workgroup.Group
 	upload.Go(func() {
 		// An EOF is a half-close: the host may still be producing its response.
-		io.Copy(upstream, client)
-		if tcp, ok := upstream.(*net.TCPConn); ok {
-			tcp.CloseWrite()
-		}
+		relayCopy(upstream, client, "upload")
 	})
-	io.Copy(client, upstream)
-	if tcp, ok := client.(*net.TCPConn); ok {
-		tcp.CloseWrite()
-	}
+	relayCopy(client, upstream, "download")
 	upload.Wait()
+}
+
+// relayCopy carries one direction and then half-closes dst. Errors have no
+// owner beyond the log: the peer already sees the broken connection. Close
+// and cancellation close both sockets, so net.ErrClosed is the expected end.
+func relayCopy(dst, src net.Conn, direction string) {
+	if _, err := io.Copy(dst, src); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("nativenetwork: relay %s: %v", direction, err)
+	}
+	if tcp, ok := dst.(*net.TCPConn); ok {
+		if err := tcp.CloseWrite(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("nativenetwork: relay %s half-close: %v", direction, err)
+		}
+	}
+}
+
+// closeConn closes a relayed connection. Cancellation and the deferred close
+// both close each socket, so the second close's net.ErrClosed is expected.
+func closeConn(conn net.Conn, what string) {
+	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("nativenetwork: close %s: %v", what, err)
+	}
 }
 
 // LANAddresses excludes loopback, point-to-point VPNs and Windows virtual

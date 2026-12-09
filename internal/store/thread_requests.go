@@ -378,8 +378,8 @@ func scanThreadRequestWith(row rowScanner, answer, lateReply any, extra ...any) 
 	return r, err
 }
 
-func collectThreadRequests(rows *sql.Rows, action string) ([]ThreadRequest, error) {
-	defer rows.Close()
+func collectThreadRequests(rows *sql.Rows, action string) (_ []ThreadRequest, err error) {
+	defer closeRows(rows, "store: collect thread requests", &err)
 	out := []ThreadRequest{}
 	for rows.Next() {
 		row, err := scanThreadRequest(rows)
@@ -905,12 +905,12 @@ func MarkThreadRequestDeliveredTx(tx *sql.Tx, token, how string, at int64, late 
 
 // MarkThreadRequestDelivered is MarkThreadRequestDeliveredTx on its own
 // transaction, for inline delivery, which has no queue row to write.
-func (s *Store) MarkThreadRequestDelivered(token, how string, at int64, late bool) (bool, error) {
+func (s *Store) MarkThreadRequestDelivered(token, how string, at int64, late bool) (_ bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin mark thread request %s delivered: %w", token, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: mark thread request", &err)
 	changed, err := MarkThreadRequestDeliveredTx(tx, token, how, at, late)
 	if err != nil {
 		return false, err

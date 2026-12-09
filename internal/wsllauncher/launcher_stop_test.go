@@ -21,7 +21,7 @@ func (f fakePlatform) close() error        { return f.closeErr }
 // errKillRefused is the shape Windows reports when TerminateProcess is
 // called on a child the Job Object close has already killed: a permission
 // refusal about a process that is on its way out.
-var errKillRefused = errors.New("TerminateProcess: Access is denied.")
+var errKillRefused = errors.New("TerminateProcess: Access is denied")
 
 // startStopTestChild spawns the lifetime helper child and returns its
 // launcher. mode "exited" prints its readiness line and exits; "running"

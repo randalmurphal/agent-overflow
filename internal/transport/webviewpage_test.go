@@ -64,7 +64,7 @@ func TestInjectedTicketBuysTheCookie(t *testing.T) {
 
 	// Single use, like every other page ticket.
 	second := bootstrapWithTicket(t, f.srv.Addr(), ticket)
-	defer second.Body.Close()
+	defer closeT(t, second.Body, "second.Body")
 	if second.StatusCode != http.StatusNotFound {
 		t.Fatalf("replayed ticket status = %d, want 404", second.StatusCode)
 	}
@@ -147,7 +147,7 @@ func TestPageURLRouteSplitsForWebviewHosts(t *testing.T) {
 		// The ticket is live: the launcher injects it and the document
 		// exchanges it exactly as a URL-borne one is exchanged.
 		exchanged := bootstrapWithTicket(t, f.srv.Addr(), answer.Ticket)
-		defer exchanged.Body.Close()
+		defer closeT(t, exchanged.Body, "exchanged.Body")
 		if exchanged.StatusCode != http.StatusOK {
 			t.Fatalf("exchange status = %d, want 200", exchanged.StatusCode)
 		}

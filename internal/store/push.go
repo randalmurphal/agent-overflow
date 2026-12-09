@@ -93,7 +93,7 @@ func (s *Store) DeletePushToken(deviceID string) (bool, error) {
 //
 // Ordered by device id so a fan-out is deterministic and a test can assert
 // on the sequence.
-func (s *Store) LivePushTokens() ([]PushToken, error) {
+func (s *Store) LivePushTokens() (_ []PushToken, err error) {
 	rows, err := s.reader().Query(
 		`SELECT t.device_id, d.class, t.platform, t.token, t.updated_at
 		 FROM push_tokens t
@@ -103,7 +103,7 @@ func (s *Store) LivePushTokens() ([]PushToken, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list push tokens: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list push tokens", &err)
 	var out []PushToken
 	for rows.Next() {
 		var token PushToken

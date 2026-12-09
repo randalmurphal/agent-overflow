@@ -140,7 +140,7 @@ func TestSessionRespondToUserInputIncludesQuestionsInUpdatedInput(t *testing.T) 
 	}
 	t.Cleanup(func() {
 		cancel()
-		proc.Close()
+		closeProcess(t, proc)
 	})
 
 	questions := []provider.UserInputQuestion{{
@@ -668,7 +668,7 @@ func TestExitPlanModeWriteFailureClosesSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-	defer proc.Kill()
+	defer killProcess(t, proc)
 
 	eventCh := make(chan provider.ProviderEvent, 100)
 	s := &Session{
@@ -687,7 +687,7 @@ func TestExitPlanModeWriteFailureClosesSession(t *testing.T) {
 	// EventError describing the failure, then disconnected.
 	var gotPlan, gotWriteErr, gotDisconnected bool
 	deadline := time.After(5 * time.Second)
-	for !(gotPlan && gotWriteErr && gotDisconnected) {
+	for !gotPlan || !gotWriteErr || !gotDisconnected {
 		select {
 		case evt := <-eventCh:
 			switch {
@@ -782,7 +782,7 @@ func TestAutoModeSurfacesFallbackApprovalRequest(t *testing.T) {
 	go s.readLoop()
 	t.Cleanup(func() {
 		cancel()
-		proc.Close()
+		closeProcess(t, proc)
 	})
 
 	// Guard the premise: the mode under test really is auto, not a typo that

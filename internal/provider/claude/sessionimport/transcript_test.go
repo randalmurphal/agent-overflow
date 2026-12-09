@@ -31,7 +31,7 @@ func TestScanSkipsAnOversizedLineAndKeepsReadingTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSession over an oversized record: %v", err)
 	}
-	defer loaded.Close()
+	defer closeLoaded(t, loaded)
 	if !hasWarning(loaded.Warnings, WarnOversizedLine) {
 		t.Errorf("warnings = %+v, want %s", loaded.Warnings, WarnOversizedLine)
 	}
@@ -112,14 +112,18 @@ func TestLoadSessionRefusesAnAbsurdlyLargeTranscript(t *testing.T) {
 	}
 	// Sparse: the refusal is on the stat, so nothing is ever read.
 	if err := f.Truncate(maxTranscriptBytes + 1); err != nil {
-		f.Close()
+		if cerr := f.Close(); cerr != nil {
+			t.Errorf("close: %v", cerr)
+		}
 		t.Skipf("filesystem will not hold a %d-byte sparse file: %v", maxTranscriptBytes+1, err)
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
 
 	loaded, err := LoadSession(path)
 	if err == nil {
-		loaded.Close()
+		closeLoaded(t, loaded)
 		t.Fatal("LoadSession over a 1 GB file: want a refusal, got nil")
 	}
 	if !strings.Contains(err.Error(), "skipped") || !strings.Contains(err.Error(), path) {
@@ -144,7 +148,7 @@ func TestScanRecordsByteRangesPassTwoCanReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSession: %v", err)
 	}
-	defer loaded.Close()
+	defer closeLoaded(t, loaded)
 	for _, row := range loaded.Branches[0].Chain {
 		line := string(raw[row.Offset : row.Offset+int64(row.Length)])
 		if !strings.Contains(line, `"uuid":"`+row.UUID+`"`) {

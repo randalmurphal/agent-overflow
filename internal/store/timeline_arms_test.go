@@ -196,7 +196,7 @@ func viewIDs(t *testing.T, s *Store, query string, args ...any) []string {
 	if err != nil {
 		t.Fatalf("oracle query: %v\n%s", err, query)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	ids := []string{}
 	for rows.Next() {
 		var id string
@@ -440,7 +440,7 @@ func explainPlan(t *testing.T, s *Store, query string, args ...any) []planRow {
 	if err != nil {
 		t.Fatalf("explain: %v\n%s", err, query)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var plan []planRow
 	for rows.Next() {
 		var r planRow
@@ -1119,7 +1119,7 @@ func aggregateEarlyOuts(t *testing.T, s *Store, aggregate, query string, args []
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	type op struct {
 		code string
 		p2   int64

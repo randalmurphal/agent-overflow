@@ -17,7 +17,7 @@ import (
 // historical usage ledger by product design, while a failed import never
 // successfully created that history in the first place. A thread a fork
 // already reads becomes a holder (retireToHolderTx) rather than going.
-func (s *Store) RollbackImportedThread(threadID string) error {
+func (s *Store) RollbackImportedThread(threadID string) (err error) {
 	if threadID == "" {
 		return fmt.Errorf("store: rollback imported thread: thread id is required")
 	}
@@ -27,7 +27,7 @@ func (s *Store) RollbackImportedThread(threadID string) error {
 	if err != nil {
 		return fmt.Errorf("store: begin rollback imported thread %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: rollback imported thread", &err)
 
 	var importSource string
 	if err := tx.QueryRow(
@@ -275,7 +275,7 @@ type ProviderSessionRef struct {
 	SessionID string
 }
 
-func (s *Store) ListImportedSessionRefs() (map[ProviderSessionRef]string, error) {
+func (s *Store) ListImportedSessionRefs() (_ map[ProviderSessionRef]string, err error) {
 	rows, err := s.reader().Query(
 		`SELECT provider, ref, thread_id FROM (
 		     SELECT CASE provider WHEN 'claude-tui' THEN 'claude' ELSE provider END AS provider,
@@ -298,7 +298,7 @@ func (s *Store) ListImportedSessionRefs() (map[ProviderSessionRef]string, error)
 	if err != nil {
 		return nil, fmt.Errorf("store: list imported session refs: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list imported session refs", &err)
 
 	refs := make(map[ProviderSessionRef]string)
 	for rows.Next() {

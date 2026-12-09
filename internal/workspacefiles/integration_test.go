@@ -79,7 +79,7 @@ func TestIntegration_SearchPrefixMatchRanksHighest(t *testing.T) {
 		t.Fatalf("first result should be foobar.go, got %q", results[0].Path)
 	}
 	// barfoo (substring) should beat bfooz (subsequence of "foo" through name).
-	var idxBar, idxBfooz int = -1, -1
+	idxBar, idxBfooz := -1, -1
 	for i, r := range results {
 		if r.Path == "barfoo.go" {
 			idxBar = i

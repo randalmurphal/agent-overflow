@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 )
@@ -51,7 +53,7 @@ func (s *Store) SnapshotTo(destPath string) error {
 // generation for the life of the process, leaving every attached
 // client's replica invalidation circuit open (the exact failure the
 // generation exists to prevent).
-func (s *Store) RestoreFrom(srcPath string) (Identity, error) {
+func (s *Store) RestoreFrom(srcPath string) (_ Identity, err error) {
 	// The copy below toggles foreign_keys and attaches a second database
 	// on one pinned writer connection. fileMu keeps the conversion swap,
 	// which retires connections, from running underneath it.
@@ -66,7 +68,7 @@ func (s *Store) RestoreFrom(srcPath string) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	defer os.Remove(scratch)
+	defer func() { err = errors.Join(err, removeRestoreScratch(scratch)) }()
 
 	// Scope the pinned writer connection inside restoreFromScratch so DETACH,
 	// PRAGMA foreign_keys=ON verification, and conn.Close() complete before
@@ -409,36 +411,42 @@ func restoreEmptiesTable(table string) bool {
 // migratedScratchCopy streams the snapshot to a temp file and runs the
 // migration chain on the copy, returning the scratch path. The caller
 // removes it.
-func migratedScratchCopy(srcPath string) (string, error) {
+func migratedScratchCopy(srcPath string) (_ string, err error) {
 	srcFile, err := os.Open(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("store: open snapshot: %w", err)
 	}
-	defer func() { _ = srcFile.Close() }()
 	scratchFile, err := os.CreateTemp("", "ao-restore-*.db")
 	if err != nil {
-		return "", fmt.Errorf("store: scratch copy: %w", err)
+		return "", errors.Join(fmt.Errorf("store: scratch copy: %w", err), srcFile.Close())
 	}
 	scratch := scratchFile.Name()
-	if _, err := io.Copy(scratchFile, srcFile); err != nil {
-		scratchFile.Close()
-		os.Remove(scratch)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, removeRestoreScratch(scratch))
+		}
+	}()
+	_, copyErr := io.Copy(scratchFile, srcFile)
+	if err := errors.Join(copyErr, srcFile.Close(), scratchFile.Close()); err != nil {
 		return "", fmt.Errorf("store: copy snapshot to scratch: %w", err)
-	}
-	if err := scratchFile.Close(); err != nil {
-		os.Remove(scratch)
-		return "", fmt.Errorf("store: close scratch copy: %w", err)
 	}
 	migrated, err := New(scratch)
 	if err != nil {
-		os.Remove(scratch)
 		return "", fmt.Errorf("store: migrate snapshot copy: %w", err)
 	}
 	if err := migrated.Close(); err != nil {
-		os.Remove(scratch)
 		return "", fmt.Errorf("store: close migrated snapshot copy: %w", err)
 	}
 	return scratch, nil
+}
+
+// removeRestoreScratch removes a restore's scratch copy. A copy already
+// gone is not an error.
+func removeRestoreScratch(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("store: remove restore scratch copy: %w", err)
+	}
+	return nil
 }
 
 type connQueryer struct {
@@ -545,12 +553,12 @@ func checkRestoreForeignKeysTx(ctx context.Context, tx *sql.Tx) error {
 // userTablesConn lists main-schema tables in a stable order, excluding
 // SQLite internals. Order doesn't matter for the restore copy (FKs are
 // off) but stability keeps errors reproducible.
-func userTablesConn(ctx context.Context, conn *sql.Conn) ([]string, error) {
+func userTablesConn(ctx context.Context, conn *sql.Conn) (_ []string, err error) {
 	rows, err := conn.QueryContext(ctx, `SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list tables: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list tables", &err)
 	var out []string
 	for rows.Next() {
 		var name string
@@ -564,12 +572,12 @@ func userTablesConn(ctx context.Context, conn *sql.Conn) ([]string, error) {
 
 // attachedTablesConn reports the restore_src schema's table set (including
 // sqlite_sequence when present).
-func attachedTablesConn(ctx context.Context, conn *sql.Conn) (map[string]bool, error) {
+func attachedTablesConn(ctx context.Context, conn *sql.Conn) (_ map[string]bool, err error) {
 	rows, err := conn.QueryContext(ctx, `SELECT name FROM restore_src.sqlite_master WHERE type='table'`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list snapshot tables: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list snapshot tables", &err)
 	out := make(map[string]bool)
 	for rows.Next() {
 		var name string

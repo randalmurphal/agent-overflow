@@ -195,12 +195,12 @@ func splitToolCompletionSuffix(detail string) (string, string) {
 // compile-time constant SQL fragment. Never interpolate data — add an
 // args parameter and `?` placeholders first if a future fixup needs
 // dynamic filtering.
-func rewriteItemMetas(tx *sql.Tx, where string, rewrite func(toolName string, meta []byte) ([]byte, bool)) error {
+func rewriteItemMetas(tx *sql.Tx, where string, rewrite func(toolName string, meta []byte) ([]byte, bool)) (err error) {
 	rows, err := tx.Query(`SELECT thread_id, id, tool_name, meta FROM items WHERE ` + where)
 	if err != nil {
 		return fmt.Errorf("scan items for meta fixup: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: rewrite item metas", &err)
 
 	type metaUpdate struct {
 		threadID string

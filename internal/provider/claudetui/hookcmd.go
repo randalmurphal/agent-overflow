@@ -3,6 +3,7 @@ package claudetui
 import (
 	"bytes"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -60,7 +61,12 @@ func RunHookChild() {
 	if err != nil {
 		return
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// Stderr only: stdout belongs to Claude, and the hook stays fail-open.
+		if err := resp.Body.Close(); err != nil {
+			log.Printf("claudetui: close hook relay response: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return
 	}

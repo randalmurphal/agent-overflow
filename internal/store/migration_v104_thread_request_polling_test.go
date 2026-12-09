@@ -100,7 +100,7 @@ func TestDueThreadRequestPollsUsesItsPartialIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var id, parent, aux int
 		var detail string
