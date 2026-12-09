@@ -56,6 +56,9 @@ type LaunchOptions struct {
 	Autopilot bool
 	// Window opens the real webview window instead of running headless.
 	Window bool
+	// Foreground shows the Window on screen as an ordinary focused app
+	// window. Without it a macOS window opens in the background.
+	Foreground bool
 	// DevAssetsURL points the boot's asset handler at a Vite dev server
 	// (FRONTEND_DEVSERVER_URL) so a harness serves the working tree's
 	// frontend instead of the embedded build.
@@ -145,6 +148,9 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 	if opts.Detach && (opts.StdoutPath == "" || opts.StderrPath == "") {
 		return nil, errors.New("harnessclient: a detached launch needs stdout and stderr files")
 	}
+	if opts.Foreground && !opts.Window {
+		return nil, errors.New("harnessclient: Foreground needs Window")
+	}
 	opts.DataRoot = instanceinfo.NormalizeSystemPath(opts.DataRoot)
 	if opts.StdoutPath != "" {
 		opts.StdoutPath = instanceinfo.NormalizeSystemPath(opts.StdoutPath)
@@ -184,6 +190,9 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 	}
 	if opts.Window {
 		args = append(args, "--window")
+	}
+	if opts.Foreground {
+		args = append(args, "--foreground")
 	}
 	if opts.MockProvider != "" {
 		args = append(args, "--mock-provider", opts.MockProvider)

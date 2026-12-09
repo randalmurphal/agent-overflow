@@ -22,16 +22,17 @@ import (
 // nativeWindowEnv gates the tests that create real, hidden Wails windows
 // with WKWebViews:
 //
-//	AO_NATIVE_WINDOW_SMOKE=1 make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS='-run TestNativeUndo -count=1'
+//	AO_NATIVE_WINDOW_SMOKE=1 make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS='-run TestNative -count=1'
 //
-// The app never activates and its windows stay hidden, so the run takes no
-// focus and shows nothing, but it needs a macOS login session.
+// The app never activates and its windows are hidden or transparent, so the
+// run takes no focus and shows nothing, but it needs a macOS login session.
 const nativeWindowEnv = "AO_NATIVE_WINDOW_SMOKE"
 
 // nativeWindows are the windows the gated run creates through New: one
 // before App.Run, which Wails creates later on its own goroutine, and one
 // from ApplicationStarted, which Wails creates inside New.
 var nativeWindows struct {
+	app                 *application.App
 	beforeRun, afterRun *application.WebviewWindow
 }
 
@@ -95,8 +96,11 @@ func runNativeWindows(m *testing.M) int {
 
 	app := application.New(application.Options{
 		Name: fmt.Sprintf("ao-uiwindow-native-%d", os.Getpid()),
-		Mac:  application.MacOptions{ActivationPolicy: application.ActivationPolicyProhibited},
+		// An isolated harness window's policy (webviewShell.applicationOptions):
+		// Wails activates only a regular app.
+		Mac: application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory},
 	})
+	nativeWindows.app = app
 	nativeWindows.beforeRun = New(app, application.WebviewWindowOptions{
 		Title: "undo before run", Width: 400, Height: 300, Hidden: true, HTML: textareaPage,
 	})

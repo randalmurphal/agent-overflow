@@ -109,6 +109,19 @@ func TestUpRefusesAScanScopeThatIsNotAProcessID(t *testing.T) {
 	}
 }
 
+// --foreground only says how a window is shown, so it needs --window.
+func TestUpRefusesForegroundWithoutWindow(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "fresh")
+	e, _, _ := testEnv(t.TempDir())
+	err := runUp(e, []string{"--data-dir", root, "--foreground"})
+	if _, ok := errors.AsType[usageErr](err); !ok {
+		t.Fatalf("--foreground without --window: err = %v, want a usage error", err)
+	}
+	if _, statErr := os.Stat(root); statErr == nil {
+		t.Fatalf("up created %s before refusing", root)
+	}
+}
+
 func TestUpCreatesNothingInsideARootItRefuses(t *testing.T) {
 	_, appData := configRootFixture(t)
 

@@ -198,6 +198,7 @@ type bootFlags struct {
 	launcherProfile    *string
 	launcherWebview    *string
 	window             *bool
+	foreground         *bool
 	mockProvider       *string
 	mockForge          *string
 	scanScopePIDs      *pidList
@@ -262,6 +263,7 @@ func newBootFlagSet() (*flag.FlagSet, bootFlags) {
 		launcherProfile:    flagSet.String("launcher-profile", "", "--soak only: launcher profile identity; set by the Windows launcher."),
 		launcherWebview:    flagSet.String("launcher-webview-profile", "", "--soak only: launcher WebView2 profile path; set by the Windows launcher."),
 		window:             flagSet.Bool("window", false, "harness/soak mode only: open the real Wails webview window on the isolated backend instead of running headless. GUI builds only. See docs/specs/testing-harness.md."),
+		foreground:         flagSet.Bool("foreground", false, "--window only: show the window on screen as an ordinary app that takes focus. Without it a macOS window stays invisible, click-through and inactive while its page renders at full rate; other platforms always show it."),
 		mockProvider:       flagSet.String("mock-provider", "", "harness/soak mode only: path to the ao-mockprovider binary (default: alongside this executable)."),
 		mockForge:          flagSet.String("mock-forge", "", "harness/soak mode only: path to the ao-mockforge binary run in place of gh and glab (default: alongside this executable; absent, every gh/glab call fails)."),
 		resetTransportPort: flagSet.Bool(resetTransportPortFlag, false,
@@ -340,6 +342,10 @@ type cliFlags struct {
 	// those two modes accept it, and only a GUI (!nogui) build can honor
 	// it — see main_harness_window.go.
 	window bool
+	// foreground shows a --window boot's window as an ordinary focused app
+	// window. Without it the macOS window is presented in the background
+	// (backgroundWindow).
+	foreground bool
 	// mockProvider optionally overrides where --harness finds the
 	// ao-mockprovider binary (default: next to this executable).
 	mockProvider string
@@ -399,6 +405,7 @@ func parseFlags(args []string) (cliFlags, error) {
 		launcherProfile:        strings.TrimSpace(*values.launcherProfile),
 		launcherWebviewProfile: strings.TrimSpace(*values.launcherWebview),
 		window:                 *values.window,
+		foreground:             *values.foreground,
 		mockProvider:           *values.mockProvider,
 		mockForge:              *values.mockForge,
 		scanScopePIDs:          *values.scanScopePIDs,
@@ -542,6 +549,9 @@ func parseFlags(args []string) (cliFlags, error) {
 			// onto the same backend.
 			return cliFlags{}, errors.New("cannot combine --window with --print-url-fd (that bootstrap channel exists for a launcher-hosted window)")
 		}
+	}
+	if out.foreground && !out.window {
+		return cliFlags{}, errors.New("--foreground requires --window")
 	}
 	if out.dataDir != "" && out.connect != "" {
 		// --connect has no local backend, so a --data-dir would be

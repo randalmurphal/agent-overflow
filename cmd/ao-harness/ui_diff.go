@@ -72,6 +72,8 @@ type uiViewport struct {
 	V               int         `json:"v"`
 	Settled         bool        `json:"settled"`
 	SinceMutationMs float64     `json:"sinceMutationMs"`
+	PageVisibility  string      `json:"pageVisibility"`
+	PageFocused     bool        `json:"pageFocused"`
 	ActiveThreadID  string      `json:"activeThreadId"`
 	DomNodes        int         `json:"domNodes"`
 	Panes           []uiPane    `json:"panes"`

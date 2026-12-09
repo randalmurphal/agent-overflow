@@ -11,7 +11,15 @@ from the shell page and every browser-pane page in that one window-level
 stack, and the web content process retains each recorded step's commands and
 text nodes. Do not clear the stack instead; that would drop browser-pane
 history too. The real-window tests run with `AO_NATIVE_WINDOW_SMOKE=1`
-(undo_darwin_test.go); their windows stay hidden and the app never activates.
+(undo_darwin_test.go); their windows are hidden or transparent and the app
+never activates.
+
+PresentInBackground orders a hidden macOS window in transparent,
+click-through, out of screen capture and above normal windows without
+making it key; isolated
+harness windows use it unless started with `--foreground`. WebKit throttles
+a hidden or covered window's page, and AppKit keeps part of a titled window
+on a screen, so do not replace it with hiding or off-screen placement.
 RestoreAndTrack runs from ApplicationStarted, after Wails can materialize the
 window synchronously. Restore normal bounds before deferred maximize or
 fullscreen actions to avoid visible flashes and wrong-monitor placement.

@@ -193,7 +193,27 @@ window titled `Agent Overflow (harness · <instance-id>)`, and, on linux,
 `XDG_{DATA,CACHE,CONFIG}_HOME` pointed at `<dataRoot>/home/xdg/*` so the
 webview's cookies, localStorage, IndexedDB replica and shader caches
 stay inside the data root. Under WSLg the window lands on the Windows
-desktop. Full contract: `docs/specs/testing-harness.md` §1-§2.
+desktop.
+
+On macOS the window opens in the background by default: invisible,
+click-through, never focused, no Dock icon, while its page renders at full
+rate, so a windowed run never takes the developer's screen or keyboard.
+Its page reports `document.hasFocus()` false. Add `--foreground` (`ao-harness
+up --window --foreground`, `make harness-window HARNESS_FOREGROUND=1`) to
+show an ordinary focused window, for a person to look at or to test focus
+behavior. Limits of the background window:
+
+- Display sleep and a locked screen still throttle its page, as they do
+  every window.
+- Sheets and dialogs the real browser engine (`AO_HARNESS_REAL_BROWSER=1`)
+  attaches to the window, such as a JavaScript alert or a file picker, are
+  as unreachable as the window; drive those with `--foreground`.
+- A covered `--foreground` window is throttled and a background one is not,
+  so timings, `ao-harness compare` capsules and bench baselines taken on
+  one side of that boundary do not compare with the other.
+
+`make harness-window-smoke` runs a background window end to end. Full
+contract: `docs/specs/testing-harness.md` §1-§2.
 
 ### The browser engine, and the one opt-in that un-stubs it
 
@@ -329,7 +349,7 @@ every App plus Harness method. Use `ao-harness rpc --list` for that full list.
 | `HarnessBrowserScroll(threadId, pageId, x, y)` | Scroll a real browser page through the production manager's bounded operation. This is the provider-free native-rendering diagnostic; fake-engine boots refuse it. |
 | `HarnessBrowserScreenshot(threadId, pageId)` | Capture a real browser page as viewport JPEG bytes (base64 on the JSON wire), so a scroll/render regression can retain exact before/after artifacts without OS screenshot or accessibility privileges. The call temporarily mounts an otherwise hidden page in a deterministic 900×600 CSS test rect (the native size follows the shell's CSS-to-client scale), then restores its prior active page and companion visibility. Fake-engine boots refuse it. |
 | `HarnessWindowState()` | Read the isolated native window's outer DIP bounds, maximize/fullscreen/minimize flags, and its screen's DIP + physical work areas. Windowed boots only; headless instances refuse by name. This is the geometry assertion surface on hosts where OS accessibility automation is unavailable. |
-| `HarnessWindowCommand(command)` | Drive one native action (`maximize`, `unmaximize`, `fullscreen`, `unfullscreen`, `minimize`, `unminimize`, `reveal`) or set one outer DIP `bounds` rect. Exactly one is required. `reveal` is the production bring-forward path (`uiwindow.Reveal`, what an OS-notification click and a second launch call), so "a maximized window stays maximized after a reveal" is a scriptable assertion rather than a click on a real notification. Animated transitions return before settling; poll `HarnessWindowState`. Windowed boots only. On macOS the webview runs rAF only while the window is frontmost, so `reveal` right before any timing-sensitive send: a spring that shows `active` with no writes and a trace ring that stops growing is a backgrounded window, not a frozen glide. |
+| `HarnessWindowCommand(command)` | Drive one native action (`maximize`, `unmaximize`, `fullscreen`, `unfullscreen`, `minimize`, `unminimize`, `reveal`) or set one outer DIP `bounds` rect. Exactly one is required. `reveal` is the production bring-forward path (`uiwindow.Reveal`, what an OS-notification click and a second launch call), so "a maximized window stays maximized after a reveal" is a scriptable assertion rather than a click on a real notification. Animated transitions return before settling; poll `HarnessWindowState`. Windowed boots only. A background macOS window refuses `reveal`, `minimize`, `fullscreen` and their inverses, which would show it or take focus; `bounds` and `maximize` resize it. A `--foreground` macOS window runs rAF only while it is not covered, so `reveal` it right before any timing-sensitive send: a spring that shows `active` with no writes and a trace ring that stops growing is a covered window, not a frozen glide. |
 | `HarnessStartSession(threadId)` | Brings a thread's provider session up without a message, through the start the workflow runner uses (`startSessionTakingLock`). No page starts a session this way: a send starts one by itself. |
 | `HarnessSend(threadId, text, atRestOnly)` | Sends `text` with the options the page's default send builds, through the composer's send under a fresh send id: `{queued, turnIndex, completionsAfter}`. Without `atRestOnly` a working thread queues the message (`queued`, no turn). With it the send is admitted only at rest: under the thread's action lock, a thread with a turn open, a message waiting for its turn to start, or a queued message not yet written refuses it and nothing is recorded. On a workflow thread, a phase the engine is running (decided by the engine, `TakeOverParked`) or a fan-out unit not already taken over refuses it before anything is taken over; a thread parked for a person is taken over as a composer send takes it. An accepted send names the turn its row was placed in; a turn the provider starts on its own before the message is written (a Claude scheduled wake) can take that index. `completionsAfter`, present only for an at-rest send, is the `provider:turn_completed` sequence read under the action lock once the send is admitted; a wait for the named turn's completion skips everything at or below it. Why an earlier turn's completion stays at or below it is the contract on `harnessHost.Send` (`internal/app/app_harness.go`). |
 | `HarnessListItems(threadId, inlinePreviews)` | A thread's items in order, the assertion read and `ao-harness items`: the newest rows that fit the response budget, projected as the paged loads project them, so a long thread answers its tail only. A page reads bounded slices instead. `inlinePreviews` keeps payload previews inline where the projection's bounds allow. |
@@ -928,7 +948,7 @@ Query kinds, versioned `v: 1`:
 
 | kind | Answers |
 |---|---|
-| `viewport` | The semantic snapshot: per pane, the mounted timeline rows with `{itemId, kind, role, status, streaming, badge, rect, textHead}`, scroll position, open overlays by accessible name, the active thread id, and `settled` (no DOM mutation for 300ms). |
+| `viewport` | The semantic snapshot: per pane, the mounted timeline rows with `{itemId, kind, role, status, streaming, badge, rect, textHead}`, scroll position, open overlays by accessible name, the active thread id, `settled` (no DOM mutation for 300ms), and `pageVisibility` / `pageFocused` (the document's `visibilityState` and `hasFocus()`; a hidden page gets no animation frames and throttled timers, so timings read from it measure the throttle). |
 | `element` | `{count, first:{rect, visible, clipped, text, aria}}` for a CSS selector. A malformed selector errors; one that matches nothing answers `count: 0`. |
 | `globals` | Whitelisted read of a diagnostic global. A name outside the whitelist errors; a whitelisted name this build did not install answers `{unavailable: true}`. `__paneGeometry` and `uiTrace.recent` are genuinely absent in a harness build, because `make harness` builds with `UI_TRACE` unset. `__aoMemoryReport` and `__aoRevealDrain` are installed in EVERY build (main.ts) precisely because the things that read them (a memory probe, a measurement window's end) run against a harness binary. |
 | `perf` | Meter control. Driven by `HarnessPerf*`, not by a test directly. |

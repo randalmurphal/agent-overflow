@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	appservice "agent-overflow/internal/app"
@@ -49,9 +50,13 @@ func requireWindowedBuild() {}
 //     registering App as a service here would start it a second time.
 //   - No updater. An isolated instance must never swap the binary it is
 //     testing.
-func runWindowedShell(appService *App, srv *transport.Server, title string, nativeWindow *isolatedNativeWindow) error {
+//   - On macOS the window opens in the background unless foreground is set
+//     (backgroundWindow): the developer's screen and focus stay theirs.
+func runWindowedShell(appService *App, srv *transport.Server, title string, nativeWindow *isolatedNativeWindow, foreground bool) error {
+	background := backgroundWindow(runtime.GOOS, foreground)
 	shell := webviewShell{
-		title: title,
+		title:      title,
+		background: background,
 		beforeRun: func(app *application.App) bool {
 			quitOnSignal(app)
 			return true
@@ -68,7 +73,7 @@ func runWindowedShell(appService *App, srv *transport.Server, title string, nati
 			nativeWindow.publish(
 				nativeWindowPointer(getWindow),
 				func() (harnessrpc.WindowState, error) { return harnessWindowState(getWindow()) },
-				func(command harnessrpc.WindowCommand) error { return driveHarnessWindow(getWindow(), command) },
+				harnessWindowCommander(background, getWindow),
 			)
 		},
 		// Raw URL on purpose: webviewShell.run threads the client id on
@@ -116,6 +121,20 @@ func harnessWindowState(window *application.WebviewWindow) (harnessrpc.WindowSta
 			ScaleFactor:      screen.ScaleFactor,
 		},
 	}, nil
+}
+
+// harnessWindowCommander is the window's HarnessWindowCommand handler. A
+// background window refuses the commands that would show it or take focus
+// (backgroundWindowCommandError) before anything reaches the window.
+func harnessWindowCommander(background bool, getWindow func() *application.WebviewWindow) func(harnessrpc.WindowCommand) error {
+	return func(command harnessrpc.WindowCommand) error {
+		if background {
+			if err := backgroundWindowCommandError(command); err != nil {
+				return err
+			}
+		}
+		return driveHarnessWindow(getWindow(), command)
+	}
 }
 
 func driveHarnessWindow(window *application.WebviewWindow, command harnessrpc.WindowCommand) error {

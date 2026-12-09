@@ -32,7 +32,8 @@ const (
 
 func runUp(e *env, args []string) error {
 	flags := e.newFlagSet("up")
-	window := flags.Bool("window", false, "open the real webview window instead of running headless (GUI builds only)")
+	window := flags.Bool("window", false, "open the real webview window instead of running headless (GUI builds only); on macOS it stays invisible and never takes focus unless --foreground")
+	foreground := flags.Bool("foreground", false, "with --window: show the window on screen as an ordinary app window that takes focus (macOS; other platforms always show it)")
 	soak := flags.Bool("soak", false, "boot soak backend mode for a launcher or windowed shell instead of harness mode")
 	autopilot := flags.Bool("autopilot", false, "with --soak: arm the soak preset (seeded threads plus a turn that streams forever)")
 	dataDir := flags.String("data-dir", "", "data root to boot on (default: this worktree's per-checkout root)")
@@ -60,6 +61,9 @@ func runUp(e *env, args []string) error {
 		return usagef("--memory-limit-bytes must be positive")
 	}
 
+	if *foreground && !*window {
+		return usagef("--foreground requires --window (it decides how the window is shown)")
+	}
 	if *autopilot && !*soak {
 		return usagef("--autopilot requires --soak (it arms the soak preset on the launcher-shell backend)")
 	}
@@ -109,6 +113,7 @@ func runUp(e *env, args []string) error {
 		Soak:             *soak,
 		Autopilot:        *autopilot,
 		Window:           *window,
+		Foreground:       *foreground,
 		DevAssetsURL:     *devAssets,
 		KeepHome:         *keepHome,
 		ScanScopePIDs:    scanScope,

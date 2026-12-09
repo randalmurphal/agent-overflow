@@ -85,6 +85,13 @@ export interface HarnessViewport {
   v: 1;
   settled: boolean;
   sinceMutationMs: number;
+  /**
+   * The document's visibilityState. A hidden page gets no animation frames
+   * and throttled timers, so timings read from it measure the throttle.
+   */
+  pageVisibility: DocumentVisibilityState;
+  /** document.hasFocus(): whether the page receives keyboard input. */
+  pageFocused: boolean;
   activeThreadId: string;
   domNodes: number;
   panes: HarnessPane[];
@@ -344,6 +351,8 @@ export function readViewport(doc: Document, opts: ViewportOptions): HarnessViewp
     v: 1,
     settled: opts.sinceMutationMs >= settledMs,
     sinceMutationMs: Math.round(opts.sinceMutationMs),
+    pageVisibility: doc.visibilityState,
+    pageFocused: doc.hasFocus(),
     activeThreadId: focused?.threadId ?? '',
     domNodes: doc.getElementsByTagName('*').length,
     panes,

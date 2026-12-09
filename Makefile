@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -13,7 +13,7 @@ help:
 		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
 		'Mobile browser: make e2e-mobile-browser (Chromium + WebKit)' \
-		'Harness: make harness | make harness-window | make harness-wsl' \
+		'Harness: make harness | make harness-window | make harness-window-smoke (macOS) | make harness-wsl' \
 		'Long-run: make soak | make soak-window | make soak-check' \
 		'Perf:    make perf-wsl | make soak-contract' \
 		'Smoke:   make e2e (mocked) | make provider-smoke (real tokens)' \
@@ -859,18 +859,33 @@ harness: harness-build
 # §1): isolated data root, mock providers, no single-instance
 # registration, webview storage under the data root. Under WSLg the
 # window lands on the Windows desktop, so this is live-testable from the
-# dev environment. Both block; Ctrl-C or closing the window ends them.
+# dev environment. Both block; Ctrl-C (or closing a window on screen) ends
+# them. On macOS the window renders invisibly and never takes focus, so
+# agents can run these while the developer works; HARNESS_FOREGROUND=1
+# shows it as an ordinary focused window for a human to look at.
+HARNESS_FOREGROUND ?=
+HARNESS_WINDOW_ARGS := --window$(if $(filter 1,$(HARNESS_FOREGROUND)), --foreground)
 ifeq ($(shell uname -s),Darwin)
 harness-window: harness-build
 	go build -o bin/ao-darwin-harness ./cmd/ao-darwin-harness
-	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)" --plist "$(CURDIR)/build/darwin/Info.dev.plist" --driver "$(CURDIR)/bin/ao-harness" -- --harness --window
+	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)" --plist "$(CURDIR)/build/darwin/Info.dev.plist" --driver "$(CURDIR)/bin/ao-harness" -- --harness $(HARNESS_WINDOW_ARGS)
 else
 harness-window: harness-build
 	@set -e; \
 	trap 'bin/ao-harness down --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1 || true' EXIT INT TERM; \
-	bin/ao-harness up --window --data-dir "$(HARNESS_DATA_DIR)"; \
+	bin/ao-harness up $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)"; \
 	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1; do sleep 1; done
 endif
+
+# harness-window-smoke launches a background macOS windowed harness end to
+# end and checks that it renders unseen without taking focus
+# (cmd/ao-darwin-harness/window_smoke_test.go). It needs a login session and
+# the built frontend (frontend/dist).
+harness-window-smoke: mockprovider mockforge
+	go build -o bin/agent-overflow .
+	go build -o bin/ao-harness ./cmd/ao-harness
+	go build -o bin/ao-darwin-harness ./cmd/ao-darwin-harness
+	AO_NATIVE_HARNESS_WINDOW_SMOKE=1 $(MAKE) go-test GO_TEST_PKGS=./cmd/ao-darwin-harness GO_TEST_FLAGS="-count=1 -v -run TestBackgroundWindow"
 
 # soak-window IS the soak preset, so it spells --autopilot explicitly:
 # --soak alone is only the launcher-shell isolated backend, and the flag
@@ -882,12 +897,12 @@ endif
 ifeq ($(shell uname -s),Darwin)
 soak-window: harness-build
 	go build -o bin/ao-darwin-harness ./cmd/ao-darwin-harness
-	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)-soak" --plist "$(CURDIR)/build/darwin/Info.plist" --driver "$(CURDIR)/bin/ao-harness" -- --soak --autopilot --window
+	bin/ao-darwin-harness --binary "$(CURDIR)/bin/agent-overflow" --data-root "$(HARNESS_DATA_DIR)-soak" --plist "$(CURDIR)/build/darwin/Info.plist" --driver "$(CURDIR)/bin/ao-harness" -- --soak --autopilot $(HARNESS_WINDOW_ARGS)
 else
 soak-window: harness-build
 	@set -e; \
 	trap 'bin/ao-harness down --instance "$(HARNESS_DATA_DIR)-soak" >/dev/null 2>&1 || true' EXIT INT TERM; \
-	bin/ao-harness up --soak --autopilot --window --data-dir "$(HARNESS_DATA_DIR)-soak"; \
+	bin/ao-harness up --soak --autopilot $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)-soak"; \
 	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)-soak" >/dev/null 2>&1; do sleep 1; done
 endif
 
