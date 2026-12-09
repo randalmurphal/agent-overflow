@@ -162,7 +162,7 @@ func TestRevertAndResendRefusesPendingSend(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newTestApp(t)
-			app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+			app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 			thread := createAppTestThread(t, app, "t-pending", "claude", t.TempDir())
 			insertUserItem(t, app.store, thread.ID, "user:0", 0, "first")
 			insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")

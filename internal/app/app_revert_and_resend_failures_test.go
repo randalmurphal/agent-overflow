@@ -315,7 +315,7 @@ func TestRevertAndResendStagedCrashCopyKeepsChipsAndPlanLink(t *testing.T) {
 func TestRevertAndResendSerializesConcurrentSendAfterReplacement(t *testing.T) {
 	t.Parallel()
 	app, bus := newResendTestApp(t)
-	app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(app)
 	t.Cleanup(func() { app.flushDispatch.wg.Wait() })
 	thread, _ := seedResendThread(t, app, "t-resend-lock")
 

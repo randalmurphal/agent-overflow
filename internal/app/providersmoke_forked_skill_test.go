@@ -33,7 +33,7 @@ func TestProviderSmokeClaudeForkedSkill(t *testing.T) {
 	smoke.model = "claude-haiku-4-5"
 	app, _ := setupE2EApp(t)
 	app.textGenerationExecutor = kerneltest.StubTextGenerationExecutor()
-	app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(app)
 	collector := &providerSmokeCollector{}
 	app.triageRouter().SetEventHook(collector.observeProviderEvent)
 	binary := preflightProviderBinary(t, app, smoke)

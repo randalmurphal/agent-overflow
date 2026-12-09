@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // createGeneratedImageThread makes a thread of the named provider; the image
@@ -94,12 +95,11 @@ func generatedImageAttachments(t *testing.T, item store.Item) []any {
 }
 
 func TestGeneratedImageRowLandsAtTopLevelAfterToolRow(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createGeneratedImageThread(t, st, "t1", "codex")
 	imports := &recordingImporter{result: GeneratedImage{
 		AttachmentID: "att-1", Filename: "generated.png", MimeType: "image/png", Size: 4096,
 	}}
-	router.SetGeneratedImageImporter(imports.importer)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{GeneratedImages: imports.importer})
+	createGeneratedImageThread(t, st, "t1", "codex")
 
 	insertToolCallItem(t, st, "t1", "img-1", "Generate image", "ImageGeneration", statusRunning)
 	evt := imageGenerationComplete("t1", "img-1",
@@ -163,11 +163,10 @@ func TestGeneratedImageRowLandsAtTopLevelAfterToolRow(t *testing.T) {
 }
 
 func TestGeneratedImageRowUsesFallbackSummaryWithoutPrompt(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createGeneratedImageThread(t, st, "t1", "codex")
-	router.SetGeneratedImageImporter((&recordingImporter{result: GeneratedImage{
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{GeneratedImages: (&recordingImporter{result: GeneratedImage{
 		AttachmentID: "att-1", Filename: "a.png", MimeType: "image/png", Size: 10,
-	}}).importer)
+	}}).importer})
+	createGeneratedImageThread(t, st, "t1", "codex")
 
 	insertToolCallItem(t, st, "t1", "img-1", "Generate image", "ImageGeneration", statusRunning)
 	if err := router.Handle(imageGenerationComplete("t1", "img-1",
@@ -185,12 +184,11 @@ func TestGeneratedImageRowUsesFallbackSummaryWithoutPrompt(t *testing.T) {
 }
 
 func TestGeneratedImageReplayImportsOnce(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createGeneratedImageThread(t, st, "t1", "codex")
 	imports := &recordingImporter{result: GeneratedImage{
 		AttachmentID: "att-1", Filename: "a.png", MimeType: "image/png", Size: 10,
 	}}
-	router.SetGeneratedImageImporter(imports.importer)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{GeneratedImages: imports.importer})
+	createGeneratedImageThread(t, st, "t1", "codex")
 
 	insertToolCallItem(t, st, "t1", "img-1", "Generate image", "ImageGeneration", statusRunning)
 	evt := imageGenerationComplete("t1", "img-1", imageGenerationMeta("completed", "/gen/a.png", "p"))
@@ -219,10 +217,9 @@ func TestGeneratedImageReplayImportsOnce(t *testing.T) {
 }
 
 func TestGeneratedImageImportFailureIsVisibleAndRetried(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createGeneratedImageThread(t, st, "t1", "codex")
 	imports := &recordingImporter{err: errors.New("source path is outside the permitted directory")}
-	router.SetGeneratedImageImporter(imports.importer)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{GeneratedImages: imports.importer})
+	createGeneratedImageThread(t, st, "t1", "codex")
 
 	insertToolCallItem(t, st, "t1", "img-1", "Generate image", "ImageGeneration", statusRunning)
 	evt := imageGenerationComplete("t1", "img-1", imageGenerationMeta("completed", "/elsewhere/a.png", "p"))
@@ -322,14 +319,15 @@ func TestGeneratedImageRowSkipped(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			router, st, _ := newTestRouter(t)
-			createGeneratedImageThread(t, st, "t1", tc.providerName)
 			imports := &recordingImporter{result: GeneratedImage{
 				AttachmentID: "att-1", Filename: "a.png", MimeType: "image/png", Size: 10,
 			}}
+			var cfg RouterConfig
 			if tc.install {
-				router.SetGeneratedImageImporter(imports.importer)
+				cfg.GeneratedImages = imports.importer
 			}
+			router, st, _ := newTestRouterWith(t, storetest.Clone(t), cfg)
+			createGeneratedImageThread(t, st, "t1", tc.providerName)
 			insertToolCallItem(t, st, "t1", "img-1", "Tool", "ImageGeneration", statusRunning)
 
 			if err := router.Handle(tc.evt("t1")); err != nil {
@@ -364,12 +362,11 @@ func TestGeneratedImageWireFieldsIgnoreInlineResult(t *testing.T) {
 }
 
 func TestAgyGeneratedImageWritesInlineAttachmentRow(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createGeneratedImageThread(t, st, "t-agy", "agy")
 	imports := &recordingImporter{result: GeneratedImage{
 		AttachmentID: "att-agy-1", Filename: "nebula.png", MimeType: "image/png", Size: 2048,
 	}}
-	router.SetGeneratedImageImporter(imports.importer)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{GeneratedImages: imports.importer})
+	createGeneratedImageThread(t, st, "t-agy", "agy")
 	insertToolCallItem(t, st, "t-agy", "img-agy-1", "ImageGeneration", "ImageGeneration", statusRunning)
 
 	evt := imageGenerationComplete("t-agy", "img-agy-1", imageGenerationMeta("completed", "/agy/brain/s1/nebula.png", "A glowing nebula"))

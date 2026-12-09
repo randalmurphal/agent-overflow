@@ -120,7 +120,7 @@ func (w *revWitness) snapshot() []revEmission {
 func TestEmittedItemEventsCarryStoredItemRev(t *testing.T) {
 	st := storetest.Clone(t)
 	witness := &revWitness{st: st}
-	router := NewRouter(st, witness.emit)
+	router := NewRouter(RouterConfig{Store: st, Emit: witness.emit})
 	t.Cleanup(router.flushAllUsage)
 	createTestThread(t, st, "t1")
 

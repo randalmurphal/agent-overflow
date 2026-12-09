@@ -20,7 +20,7 @@ func TestAStopThatTakesBackAnUnconfirmedWakeLeavesItsRequestUndelivered(t *testi
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaudeHoldingTheTurn(t, "mid-thought")
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	t.Cleanup(func() { f.app.flushDispatch.wg.Wait() })
 	if _, err := f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "look into the backfill", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage: %v", err)

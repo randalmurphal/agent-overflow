@@ -161,7 +161,7 @@ func TestWorkflowContinuationHoldsAQueuedFlushOffTheClaudeProof(t *testing.T) {
 			f := newWorkflowResumeFixture(t)
 			users := resumedUsers
 			f.useCLI(resumeCLI{loaded: true, gated: true, conversationUsers: &users})
-			f.app.configureTriageQueueCallbacks()
+			resumeFlushDispatch(f.app)
 			f.app.triageRouter().RegisterQueueItem(f.thread.ID, triage.QueuedFlushItem{
 				ID: "queue:held", Message: queued, Payload: json.RawMessage(`{}`), EnqueuedAt: 10, NoRow: true,
 			})

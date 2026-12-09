@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -54,10 +55,9 @@ func replayDeliveryCapture(t *testing.T, fixture string, sends []captureSend, or
 		t.Fatalf("read %s: %v", fixture, err)
 	}
 	const threadID = "t-capture"
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, threadID)
 	log := &deliveryLog{}
-	router.SetSendDeliveredHook(log.record)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
+	createTestThread(t, st, threadID)
 
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	texts := captureTexts(t, lines)

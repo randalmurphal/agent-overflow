@@ -27,7 +27,7 @@ func wakeupEvent(t *testing.T, threadID string, scheduledForUnixMs int64) provid
 // values: schedule sets, re-schedule replaces (the harness keeps one
 // wakeup per loop), stop clears, and schedule-after-stop sets again.
 func TestSessionWakeupTransitions(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	const threadID = "thread-wakeup"
 	fireAt := time.Now().Add(25 * time.Minute).UnixMilli()
 
@@ -75,7 +75,7 @@ func TestPendingWakeupAtNilSafety(t *testing.T) {
 	if _, ok := r.PendingWakeupAt("thread"); ok {
 		t.Fatal("nil router must report no pending wakeup")
 	}
-	live := NewRouter(nil, func(eventchan.Event) {})
+	live := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	if _, ok := live.PendingWakeupAt(""); ok {
 		t.Fatal("empty thread id must report no pending wakeup")
 	}
@@ -94,7 +94,7 @@ func scheduledJobsEvent(t *testing.T, threadID string, jobs ...provider.Schedule
 // wake deadline is the latest of the ScheduleWakeup time and every job's
 // next-fire deadline, so neither record can hide the other.
 func TestScheduledJobsExtendThePendingWakeup(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	const threadID = "thread-cron"
 	wakeAt := time.Now().Add(10 * time.Minute).UnixMilli()
 	jobLate := time.Now().Add(40 * time.Minute).UnixMilli()
@@ -147,7 +147,7 @@ func TestScheduledJobsClearedBySessionLifecycle(t *testing.T) {
 		"ClearProcessSchedule": func(r *Router, id string) { r.ClearProcessSchedule(id) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := NewRouter(nil, func(eventchan.Event) {})
+			r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 			const threadID = "thread-cron-sweep"
 			if err := r.Handle(scheduledJobsEvent(t, threadID, job)); err != nil {
 				t.Fatalf("handle jobs: %v", err)
@@ -170,7 +170,7 @@ func TestScheduledJobsClearedBySessionLifecycle(t *testing.T) {
 // an update: both end the session and its jobs either way. A one-shot
 // job and the ScheduleWakeup timer are turns the session still owes.
 func TestRecurringJobsProtectOnlyAgainstTheReaper(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	const threadID = "thread-cron-recurring"
 	recurringAt := time.Now().Add(50 * time.Minute).UnixMilli()
 	oneShotAt := time.Now().Add(20 * time.Minute).UnixMilli()

@@ -292,9 +292,7 @@ type tickTurnHarness struct {
 func newTickTurnHarness(t *testing.T, name string) *tickTurnHarness {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
-	app.triageRouter().SetSendDeliveredHook(app.onSendDelivered)
-	app.triageRouter().SetQuietTurnClassifier(app.agentTurnIsTick)
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit, SendDelivered: app.onSendDelivered, QuietTurn: app.agentTurnIsTick}))
 	thread := testThread(name)
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)

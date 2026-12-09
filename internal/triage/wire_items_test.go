@@ -29,7 +29,7 @@ import (
 func TestSubagentTurnLeavesEveryPushedRowProvable(t *testing.T) {
 	st := storetest.Clone(t)
 	last := &lastUpsertLog{}
-	router := NewRouter(st, last.emit)
+	router := NewRouter(RouterConfig{Store: st, Emit: last.emit})
 	t.Cleanup(router.flushAllUsage)
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
@@ -231,12 +231,12 @@ func TestWireItemRefreshDrainJoinsFiredTimer(t *testing.T) {
 	gate := make(chan struct{})
 	entered := make(chan struct{})
 	var once sync.Once
-	router := NewRouter(st, func(evt eventchan.Event) {
+	router := NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) {
 		if evt.Name() == ItemStreamChannel.Channel() {
 			once.Do(func() { close(entered) })
 			<-gate
 		}
-	})
+	}})
 	router.delays.wireRefreshQuiet = time.Millisecond
 	t.Cleanup(router.flushAllUsage)
 	var released sync.Once
@@ -277,7 +277,7 @@ func TestWireItemRefreshDrainJoinsFiredTimer(t *testing.T) {
 // leaked or doubled refreshGroup membership would hang or panic here.
 func TestWireItemRefreshAccountingUnderConcurrency(t *testing.T) {
 	st := storetest.Clone(t)
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.flushAllUsage)
 	createTestThread(t, st, "t1")
 	if err := router.Handle(provider.ProviderEvent{

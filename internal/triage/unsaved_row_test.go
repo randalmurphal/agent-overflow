@@ -51,6 +51,13 @@ func (r *unsavedRowRecorder) snapshot() []unsavedRowReport {
 
 func newUnsavedRowRouter(t *testing.T) (*Router, *store.Store, *sql.DB, *unsavedRowRecorder, *emissionLog) {
 	t.Helper()
+	return newUnsavedRowRouterObserved(t, func(recorder *unsavedRowRecorder, _ *sql.DB) UnsavedRowObserver { return recorder })
+}
+
+// newUnsavedRowRouterObserved is newUnsavedRowRouter whose router reports
+// to the observer observe builds over its recorder and raw database.
+func newUnsavedRowRouterObserved(t *testing.T, observe func(*unsavedRowRecorder, *sql.DB) UnsavedRowObserver) (*Router, *store.Store, *sql.DB, *unsavedRowRecorder, *emissionLog) {
+	t.Helper()
 	path := storetest.ClonePath(t)
 	st, err := store.New(path)
 	if err != nil {
@@ -61,12 +68,6 @@ func newUnsavedRowRouter(t *testing.T) (*Router, *store.Store, *sql.DB, *unsaved
 			t.Errorf("close store: %v", err)
 		}
 	})
-	emissions := &emissionLog{}
-	router := NewRouter(st, func(evt eventchan.Event) { emissions.add(emitted{evt.Name().String(), evt.Data()}) })
-	t.Cleanup(router.DrainWireItemRefresh)
-	recorder := &unsavedRowRecorder{}
-	router.SetUnsavedRowObserver(recorder)
-	createTestThread(t, st, "t1")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +77,15 @@ func newUnsavedRowRouter(t *testing.T) (*Router, *store.Store, *sql.DB, *unsaved
 			t.Errorf("close raw database: %v", err)
 		}
 	})
+	emissions := &emissionLog{}
+	recorder := &unsavedRowRecorder{}
+	router := NewRouter(RouterConfig{
+		Store:       st,
+		Emit:        func(evt eventchan.Event) { emissions.add(emitted{evt.Name().String(), evt.Data()}) },
+		UnsavedRows: observe(recorder, raw),
+	})
+	t.Cleanup(router.DrainWireItemRefresh)
+	createTestThread(t, st, "t1")
 	return router, st, raw, recorder, emissions
 }
 

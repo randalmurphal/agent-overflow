@@ -124,10 +124,8 @@ func newWorkerPromptFixture(t *testing.T, id string, standing bool) workerPrompt
 func newPlacedWorkerPromptFixture(t *testing.T, id string, standing bool, placement string, settled bool) workerPromptFixture {
 	t.Helper()
 	a, _ := newAppForFlushQueueRPC(t)
-	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
-	a.configureTriageQueueCallbacks()
+	a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: a.emit, PromptRoute: a.routeWorkerPrompt})))
 	a.setStartSessionFn(func(string) error { return errors.New("the provider binary is missing") })
-	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
 	assistant := noticeTestThread(t, a, id+"-assistant")
 	if standing {
 		testAssistant(t, a, assistant.ID)

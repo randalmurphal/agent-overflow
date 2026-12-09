@@ -527,7 +527,7 @@ func TestTheBootLeavesNoClaimWithoutItsDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := f.restart(t)
-	after.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(after.app)
 	after.app.settlePriorInstance()
 	if claim, committed, err := after.app.store.ThreadDeleteClaim(f.caller.ID); err != nil || claim != "" || committed {
 		t.Fatalf("the claim after the boot = %q committed %v (%v), want none", claim, committed, err)

@@ -19,7 +19,7 @@ func TestUserMessagePlacement(t *testing.T) {
 		for _, state := range []string{"empty", "rowless-completed", "active", "starting", "completed-late-echo"} {
 			t.Run(string(p)+"/"+state, func(t *testing.T) {
 				a := newTestAppWithStore(t)
-				a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
+				a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 				thread := testThread("placement")
 				thread.Provider = string(p)
 				if err := a.store.CreateThread(thread); err != nil {

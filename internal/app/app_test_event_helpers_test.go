@@ -12,7 +12,7 @@ func collectErrorItemUpserts(t *testing.T, app *App, buffer int) chan store.Item
 	t.Helper()
 
 	items := make(chan store.Item, buffer)
-	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 		if evt.Name() != eventchan.ProviderItemEvent {
 			return
 		}
@@ -27,7 +27,7 @@ func collectErrorItemUpserts(t *testing.T, app *App, buffer int) chan store.Item
 		if item.Kind == "error" {
 			items <- item
 		}
-	}))
+	}}))
 	return items
 }
 

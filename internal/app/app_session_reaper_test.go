@@ -719,7 +719,7 @@ func TestReapIdleSessionsIsRaceFreeUnderChurn(t *testing.T) {
 func newTestAppWithTriage(t *testing.T) *App {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	return app
 }
 
@@ -896,7 +896,7 @@ func TestReapIdleSessionsSkipsPendingSend(t *testing.T) {
 func TestReapIdleSessionsSkipsPendingWakeup(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	thread := testThread("thread-pending-wakeup")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)

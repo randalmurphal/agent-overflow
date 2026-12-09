@@ -71,16 +71,6 @@ func deliveryFloor(send *pendingSend) int {
 	return -1
 }
 
-// SetSendDeliveredHook wires the app-layer callback told once per queued send
-// which turn it was delivered into. It runs on the provider read loop, at
-// times under the thread's flush anchor lock, so it must not take that lock
-// or wait on the thread's event worker. Nil disables it.
-func (r *Router) SetSendDeliveredHook(fn func(threadID string, delivery SendDelivery)) {
-	r.mu.Lock()
-	r.sendDelivered = fn
-	r.mu.Unlock()
-}
-
 // noteSendStarted records Claude's command_lifecycle `started` for the send
 // registered under providerItemID, which is that send's delivery: the
 // message reached the model.
@@ -290,9 +280,7 @@ func (r *Router) reportDeliveriesAwaitingTurn(threadID string, deliveries []Send
 	if len(deliveries) == 0 {
 		return
 	}
-	r.mu.Lock()
 	hook := r.sendDelivered
-	r.mu.Unlock()
 	if hook == nil {
 		return
 	}
@@ -307,9 +295,7 @@ func (r *Router) reportDeliveries(threadID string, deliveries []SendDelivery) {
 	if len(deliveries) == 0 {
 		return
 	}
-	r.mu.Lock()
 	hook := r.sendDelivered
-	r.mu.Unlock()
 	if hook == nil {
 		return
 	}

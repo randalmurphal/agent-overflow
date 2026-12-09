@@ -16,7 +16,7 @@ import (
 // find the registry empty of its own entries rather than hand the same
 // message back a second time.
 func TestTakeUnconfirmedFlushSendsLocked_PartitionsAndIsTotal(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 
 	deferredRow := store.Item{ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1, Summary: "first"}
 	quietRow := store.Item{ID: "user:1:flush:2", ThreadID: "t1", TurnIndex: 1, Summary: "second"}
@@ -77,7 +77,7 @@ func TestTakeUnconfirmedFlushSendsLocked_PartitionsAndIsTotal(t *testing.T) {
 // alone, and none of it touches the registry; the copy is the echo
 // path's alone until reinsertPendingSendHead hands it back.
 func TestPendingSendEchoStashes_AreCopyScopedAndIdempotent(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	r.mu.Lock()
 	r.state("t1").pendingSends = []pendingSend{
 		{AOItemID: "user:1:flush:1", QueueItemID: "queue:a", Shape: sendShapeFlush, InterruptedTurnIndex: -1},

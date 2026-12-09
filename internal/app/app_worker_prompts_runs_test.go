@@ -97,7 +97,6 @@ func testWorkerPromptsByRun(t *testing.T, placement string) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			app, bus := setupE2EApp(t)
-			app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 			bus.mu.Lock()
 			// The two taps of a.emit this test reads through, in its order:
 			// the Agents rows' record of a live worker is written by the

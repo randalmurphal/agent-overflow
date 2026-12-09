@@ -820,7 +820,7 @@ func (r *Router) forceCloseOrphanToolCalls(threadID string, turnIndex int, now i
 		if err := r.flushAndDropStreamingItem(threadID, item.ID); err != nil {
 			flushErrs = append(flushErrs, fmt.Errorf("flush orphan tool stream %s/%s: %w", threadID, item.ID, err))
 		}
-		r.telemetry.Load().itemPersisted(item.Kind)
+		r.telemetry.itemPersisted(item.Kind)
 	}
 	return errors.Join(flushErrs...)
 }
@@ -967,18 +967,15 @@ func turnCountsAsThreadActivity(evt provider.ProviderEvent) bool {
 
 // turnIsQuiet reports whether the top-level turn turnIndex of threadID,
 // ending with meta, is one nobody needs to read: the classifier names it
-// (SetQuietTurnClassifier) and it ended cleanly, with no error and no
+// (RouterConfig.QuietTurn) and it ended cleanly, with no error and no
 // interrupt. A turn that failed is the user's to see whoever started it.
 // The classifier reads what the turn took in from its deliveries
-// (SetSendDeliveredHook), which are reported before its end.
+// (RouterConfig.SendDelivered), which are reported before its end.
 func (r *Router) turnIsQuiet(threadID string, turnIndex int, meta turnCompleteMeta) bool {
 	if meta.Error != "" || turnCompleteIsTruncated(meta) || canonicalStopReason(meta) == "error" {
 		return false
 	}
-	r.quietTurnMu.Lock()
-	classify := r.quietTurn
-	r.quietTurnMu.Unlock()
-	return classify != nil && classify(threadID, turnIndex)
+	return r.quietTurn != nil && r.quietTurn(threadID, turnIndex)
 }
 
 // turnFailed reports whether threadID's turn turnIndex is recorded as
@@ -1308,15 +1305,6 @@ func (r *Router) beginTurnStart(evt provider.ProviderEvent) (started, published 
 			close(starting)
 		})
 	}, r.markTurnOpeningLocked(threadID, st)
-}
-
-// SetTurnOpeningObserver wires the callback told that threadID marked a
-// turn opening (markTurnOpeningLocked), before the turn's row is written.
-// It runs under r.mu, so it must not block or call back into the router.
-func (r *Router) SetTurnOpeningObserver(fn func(threadID string)) {
-	r.mu.Lock()
-	r.turnOpening = fn
-	r.mu.Unlock()
 }
 
 // markTurnOpeningLocked marks st, threadID's state, as opening a turn,
@@ -1993,7 +1981,7 @@ func (r *Router) flipTurnItemsErrored(
 				}
 				r.emitItemUpsert(persisted)
 				r.emitErrorNotice(persisted)
-				r.telemetry.Load().itemPersisted(persisted.Kind)
+				r.telemetry.itemPersisted(persisted.Kind)
 				break
 			}
 			var found bool

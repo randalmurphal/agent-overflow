@@ -21,8 +21,7 @@ import (
 func interruptInTurnStartGap(t *testing.T, name string, interrupt func(app *App, threadID string) error) []string {
 	t.Helper()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 	thread := testThread(name)
 	thread.Provider = string(provider.Codex)
 	thread.WorkspacePath = t.TempDir()

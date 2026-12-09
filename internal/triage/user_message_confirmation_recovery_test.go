@@ -22,7 +22,7 @@ func TestOccupiedDeferredConfirmationKeepsFirstEchoPlacementOnRecovery(t *testin
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { st.Close() })
-			router := NewRouter(st, func(eventchan.Event) {})
+			router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 			createTestThread(t, st, "t1")
 			seedOpenTurn(t, router, st, "t1", 1)
 			prefix := store.Item{ID: "prefix", ThreadID: "t1", TurnIndex: 1, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "before consumption"}

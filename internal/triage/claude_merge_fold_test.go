@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -142,16 +143,9 @@ func itemStreamEvents(emissions *emissionLog) []ItemStreamEvent {
 // blocks; B's carries A's THEN B's. AO must end with one row holding both
 // texts, one anchor under B's uuid, and both send ids on the row.
 func TestClaudeMergeFold_TwoMessagesBecomeOneRow(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	rowA := mergeFoldSend(t, router, "t1", "user:3:flush:1", "uuid-a", "first queued", nil,
-		usermessage.Meta{SendID: "send-a"}, 3, 4)
-	rowB := mergeFoldSend(t, router, "t1", "user:3:flush:2", "uuid-b", "second queued", nil,
-		usermessage.Meta{SendID: "send-b"}, 3, 5)
-
+	st := storetest.Clone(t)
 	var anchored []store.Item
-	router.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
+	router, _, emissions := newTestRouterWith(t, st, RouterConfig{FlushUserTextConfirmed: func(threadID string, item store.Item) {
 		anchored = append(anchored, item)
 		if err := st.UpsertMessageAnchor(store.MessageAnchor{
 			ThreadID: threadID, UserItemID: item.ID, TurnIndex: item.TurnIndex,
@@ -159,7 +153,13 @@ func TestClaudeMergeFold_TwoMessagesBecomeOneRow(t *testing.T) {
 		}); err != nil {
 			t.Errorf("anchor %s: %v", item.ID, err)
 		}
-	})
+	}})
+	createTestThread(t, st, "t1")
+
+	rowA := mergeFoldSend(t, router, "t1", "user:3:flush:1", "uuid-a", "first queued", nil,
+		usermessage.Meta{SendID: "send-a"}, 3, 4)
+	rowB := mergeFoldSend(t, router, "t1", "user:3:flush:2", "uuid-b", "second queued", nil,
+		usermessage.Meta{SendID: "send-b"}, 3, 5)
 
 	// Merged-away echo: A's own blocks, no timestamp.
 	if err := router.Handle(mergeEcho(t, "t1", "uuid-a", textBlocks("first queued"), false)); err != nil {
@@ -657,18 +657,17 @@ func TestFlushSendDigestLedgerIsBounded(t *testing.T) {
 // persisted, was never echoed, so the fold is the only confirmation either
 // gets.
 func TestEveryMergeFoldedMemberIsReportedConsumed(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
 	var consumed []string
 	carriedBy := map[string]string{}
-	router.SetFlushSendConsumedHook(func(_ string, sends []ConsumedSend) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushSendConsumed: func(_ string, sends []ConsumedSend) {
 		for _, send := range sends {
 			consumed = append(consumed, send.SendIDs...)
 			for _, id := range send.SendIDs {
 				carriedBy[id] = send.ItemID
 			}
 		}
-	})
+	}})
+	createTestThread(t, st, "t1")
 
 	digestA, err := claude.UserMessageBlockDigest("one", nil, false)
 	if err != nil {
@@ -714,10 +713,9 @@ func TestEveryMergeFoldedMemberIsReportedConsumed(t *testing.T) {
 // ran them as one message. Its request is reported delivered there, as the
 // survivor's is, or it would wait for a delivery that never comes.
 func TestAMergeFoldedMemberIsDeliveredInTheSurvivorsTurn(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
 	log := &deliveryLog{}
-	router.SetSendDeliveredHook(log.record)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
+	createTestThread(t, st, "t1")
 
 	digestA, err := claude.UserMessageBlockDigest("check the changelog", nil, false)
 	if err != nil {
@@ -776,11 +774,10 @@ func TestAMergeFoldedMemberIsDeliveredInTheSurvivorsTurn(t *testing.T) {
 func TestAMergeFoldedMemberEchoedIntoATurnOfItsOwnMovesToTheSurvivorsTurn(t *testing.T) {
 	for _, order := range []string{"init", "no init"} {
 		t.Run(order, func(t *testing.T) {
-			router, st, _ := newTestRouter(t)
+			log := &deliveryLog{}
+			router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
 			createTestThread(t, st, "t1")
 			router.MarkThreadActive("t1", "session-1")
-			log := &deliveryLog{}
-			router.SetSendDeliveredHook(log.record)
 			handle := func(evt provider.ProviderEvent) {
 				t.Helper()
 				evt.ThreadID = "t1"

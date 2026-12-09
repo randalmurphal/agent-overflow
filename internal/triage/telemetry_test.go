@@ -56,8 +56,9 @@ func (*firstSpanStartBlocker) ForceFlush(context.Context) error { return nil }
 
 // newTestRouterWithTelemetry wires the same raw tracer and metric instruments
 // production injects from app_startup.go. Assertions therefore cover the live
-// Router path rather than a parallel helper API.
-func newTestRouterWithTelemetry(t *testing.T) (*Router, *turnTelemetryProbe, *store.Store) {
+// Router path rather than a parallel helper API. adjust, when not nil,
+// changes the telemetry before the router is built with it.
+func newTestRouterWithTelemetry(t *testing.T, adjust func(*RouterTelemetry)) (*Router, *turnTelemetryProbe, *store.Store) {
 	t.Helper()
 
 	st := storetest.Clone(t)
@@ -79,7 +80,6 @@ func newTestRouterWithTelemetry(t *testing.T) (*Router, *turnTelemetryProbe, *st
 		t.Fatalf("seed thread: %v", err)
 	}
 
-	r := NewRouter(st, func(eventchan.Event) {})
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
@@ -100,11 +100,15 @@ func newTestRouterWithTelemetry(t *testing.T) (*Router, *turnTelemetryProbe, *st
 	if err != nil {
 		t.Fatalf("turns.errored counter: %v", err)
 	}
-	r.SetTelemetry(t.Context(), tp.Tracer("test"), TurnMetrics{
+	telemetry := &RouterTelemetry{Ctx: t.Context(), Tracer: tp.Tracer("test"), Metrics: TurnMetrics{
 		TurnsStarted:   turnsStarted,
 		TurnsCompleted: turnsCompleted,
 		TurnsErrored:   turnsErrored,
-	})
+	}}
+	if adjust != nil {
+		adjust(telemetry)
+	}
+	r := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}, Telemetry: telemetry})
 
 	return r, &turnTelemetryProbe{spans: recorder, metrics: reader}, st
 }
@@ -162,7 +166,7 @@ func requireErroredSpan(t *testing.T, span trace.ReadOnlySpan, description strin
 }
 
 func TestTurnSpanClosesOnComplete(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
@@ -221,7 +225,7 @@ func TestTurnSpanReSentTurnStartClosesPrevious(t *testing.T) {
 	// Claude re-sends system.init after an interrupt, which surfaces as a
 	// second EventTurnStart for the same thread. The router must close the
 	// previous span before starting a new one to avoid leaking spans.
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 
 	for i := 0; i < 3; i++ {
 		if err := r.Handle(provider.ProviderEvent{
@@ -253,7 +257,7 @@ func TestTurnSpanReSentTurnStartClosesPrevious(t *testing.T) {
 }
 
 func TestCleanupThreadSynthesizesTruncatedOutcome(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
@@ -275,7 +279,7 @@ func TestCleanupThreadSynthesizesTruncatedOutcome(t *testing.T) {
 }
 
 func TestTurnSpanRecordsErrorOnPersistFailure(t *testing.T) {
-	r, telemetry, st := newTestRouterWithTelemetry(t)
+	r, telemetry, st := newTestRouterWithTelemetry(t, nil)
 
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
@@ -315,7 +319,7 @@ func TestTurnSpanRecordsErrorOnPersistFailure(t *testing.T) {
 }
 
 func TestTurnTelemetryClassifiesTerminalOutcomes(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 
 	outcomes := []struct {
 		name        string
@@ -376,7 +380,7 @@ func TestTurnTelemetryClassifiesTerminalOutcomes(t *testing.T) {
 }
 
 func TestCleanupThreadClassifiesDetachedOrphanSpan(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  "thread-1",
@@ -401,7 +405,7 @@ func TestCleanupThreadClassifiesDetachedOrphanSpan(t *testing.T) {
 }
 
 func TestFatalProviderErrorFinishesSpanOnce(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  "thread-1",
@@ -431,7 +435,7 @@ func TestFatalProviderErrorFinishesSpanOnce(t *testing.T) {
 }
 
 func TestInterruptedQueuedPredecessorUsesErroredOutcome(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
+	r, telemetry, _ := newTestRouterWithTelemetry(t, nil)
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  "thread-1",
@@ -452,7 +456,7 @@ func TestInterruptedQueuedPredecessorUsesErroredOutcome(t *testing.T) {
 }
 
 func TestQueuedPredecessorPersistenceFailureOverridesCompletionOutcome(t *testing.T) {
-	r, telemetry, st := newTestRouterWithTelemetry(t)
+	r, telemetry, st := newTestRouterWithTelemetry(t, nil)
 	if err := r.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTurnStart,
 		ThreadID:  "thread-1",
@@ -477,7 +481,6 @@ func TestQueuedPredecessorPersistenceFailureOverridesCompletionOutcome(t *testin
 }
 
 func TestConcurrentTurnSpanStartCannotOverwriteNewerGeneration(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
 	blocker := newFirstSpanStartBlocker()
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(
@@ -485,7 +488,7 @@ func TestConcurrentTurnSpanStartCannotOverwriteNewerGeneration(t *testing.T) {
 		trace.WithSpanProcessor(recorder),
 	)
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	r.SetTelemetry(t.Context(), tp.Tracer("generation-test"), TurnMetrics{})
+	r, telemetry, _ := newTestRouterWithTelemetry(t, func(tel *RouterTelemetry) { tel.Tracer = tp.Tracer("generation-test") })
 
 	firstDone := make(chan struct{})
 	go func() {
@@ -515,7 +518,6 @@ func TestConcurrentTurnSpanStartCannotOverwriteNewerGeneration(t *testing.T) {
 }
 
 func TestCleanupInvalidatesSpanStartBeforeRegistration(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
 	blocker := newFirstSpanStartBlocker()
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(
@@ -523,7 +525,7 @@ func TestCleanupInvalidatesSpanStartBeforeRegistration(t *testing.T) {
 		trace.WithSpanProcessor(recorder),
 	)
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	r.SetTelemetry(t.Context(), tp.Tracer("cleanup-generation-test"), TurnMetrics{})
+	r, telemetry, _ := newTestRouterWithTelemetry(t, func(tel *RouterTelemetry) { tel.Tracer = tp.Tracer("cleanup-generation-test") })
 
 	startDone := make(chan struct{})
 	go func() {
@@ -589,7 +591,6 @@ func (c *ctxCounter) recorded() []context.Context {
 // recording after the owner cancels it, as app shutdown does before it
 // drains the router.
 func TestTelemetryRecordsUnderCancelledOwnerContext(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
@@ -599,7 +600,9 @@ func TestTelemetryRecordsUnderCancelledOwnerContext(t *testing.T) {
 	defer parent.End()
 	ownerCtx, cancelOwner := context.WithCancel(ownerCtx)
 	items := &ctxCounter{}
-	r.SetTelemetry(ownerCtx, tp.Tracer("turns"), TurnMetrics{ItemsPersisted: items})
+	r, telemetry, _ := newTestRouterWithTelemetry(t, func(tel *RouterTelemetry) {
+		tel.Ctx, tel.Tracer, tel.Metrics.ItemsPersisted = ownerCtx, tp.Tracer("turns"), items
+	})
 	cancelOwner()
 
 	r.openTurnSpan(provider.ProviderEvent{ThreadID: "thread-1"}, 1)
@@ -634,16 +637,14 @@ func TestTelemetryRecordsUnderCancelledOwnerContext(t *testing.T) {
 	if got := ctxs[0].Value(telemetryOwnerKey{}); got != "owner" {
 		t.Errorf("items.persisted context value = %v, want the owner's", got)
 	}
-	// The second call named only ItemsPersisted; the turn counters the
-	// first call wired keep recording.
+	// The turn counters wired beside ItemsPersisted keep recording.
 	assertTurnMetrics(t, telemetry.metrics, 1, 1, 0)
 }
 
-// TestSetTelemetryNilTracerKeepsTurnCounters: the turn outcome counters
-// are recorded where a turn's span ends, so a nil tracer still opens one.
-func TestSetTelemetryNilTracerKeepsTurnCounters(t *testing.T) {
-	r, telemetry, _ := newTestRouterWithTelemetry(t)
-	r.SetTelemetry(t.Context(), nil, TurnMetrics{})
+// TestNilTelemetryTracerKeepsTurnCounters: the turn outcome counters are
+// recorded where a turn's span ends, so a nil tracer still opens one.
+func TestNilTelemetryTracerKeepsTurnCounters(t *testing.T) {
+	r, telemetry, _ := newTestRouterWithTelemetry(t, func(tel *RouterTelemetry) { tel.Tracer = nil })
 
 	r.openTurnSpan(provider.ProviderEvent{ThreadID: "thread-1"}, 1)
 	r.finishTurnSpan("thread-1", providerErrorTurnOutcome("boom"))

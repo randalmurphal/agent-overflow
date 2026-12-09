@@ -22,7 +22,7 @@ import (
 func TestATurnOpeningBelowHoldsTheRequest(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	worker, token, gate, children := f.heldWorker(t, 1)
 	child := children[0].ID
 	f.holdAgentRowsDrain(t)
@@ -119,7 +119,7 @@ func TestAnOpenTurnRowReadsRunning(t *testing.T) {
 func TestATurnOpeningMovesItsRevisionBeforeItsFrame(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	child := f.settledChild(t, f.caller.ID)
 	noted := f.app.restRevisions.watch([]string{child.ID})
 	t.Cleanup(func() { f.app.restRevisions.unwatch(noted) })

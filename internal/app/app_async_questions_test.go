@@ -56,8 +56,7 @@ func TestAsyncAnswerSessionDeathRetainsRecoveryAfterStateWriteFailure(t *testing
 	a, path := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
 	a.setTestEmitHook(rec.capture)
-	a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
-	a.configureTriageQueueCallbacks()
+	a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: rec.captureChannel})))
 	holdFlushQueue(a)
 	thread := testThread("async-restore-failure")
 	thread.Provider = "codex"

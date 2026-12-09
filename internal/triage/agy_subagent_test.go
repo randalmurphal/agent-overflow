@@ -488,7 +488,7 @@ func TestAgyNonCarrierSendMessageStampsRecipientDescription(t *testing.T) {
 
 func TestSubagentUsageStableTurnWorkflowAttributionIdempotencyAndPricing(t *testing.T) {
 	st, dbPath := storetest.CloneFile(t)
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	holdWireRefresh(router)
 	t.Cleanup(router.flushAllUsage)
 	t.Cleanup(router.DrainWireItemRefresh)

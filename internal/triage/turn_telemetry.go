@@ -14,51 +14,37 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
-// turnTelemetry is one telemetry configuration of the Router. It is
-// immutable once published; SetTelemetry replaces it whole.
+// RouterTelemetry turns on a Router's turn spans and counters. Ctx is the
+// owner's: its values and trace parent reach every span and counter, and
+// recording outlives its cancellation, since shutdown cancels the owner
+// before it drains the router. A nil Tracer records counters without
+// exporting spans; a nil instrument in Metrics records nothing.
+type RouterTelemetry struct {
+	Ctx     context.Context
+	Tracer  trace.Tracer
+	Metrics TurnMetrics
+}
+
+// turnTelemetry is the router's telemetry, built once from RouterTelemetry.
+// A nil *turnTelemetry is telemetry off.
 type turnTelemetry struct {
-	// ctx carries the owner's values to every span and counter. It is
-	// detached from the owner's cancellation: shutdown cancels the owner
-	// before it drains the router, and that drain still records.
 	ctx     context.Context
 	tracer  trace.Tracer
 	metrics TurnMetrics
 }
 
-// SetTelemetry turns on the router's turn spans and counters under the
-// owner's ctx. A nil tracer records counters without exporting spans. A
-// nil instrument in m keeps the one an earlier call set, or records
-// nothing.
-func (r *Router) SetTelemetry(ctx context.Context, tracer trace.Tracer, m TurnMetrics) {
+// newTurnTelemetry builds cfg's telemetry, or nil when cfg is nil.
+func newTurnTelemetry(cfg *RouterTelemetry) *turnTelemetry {
+	if cfg == nil {
+		return nil
+	}
+	tracer := cfg.Tracer
 	if tracer == nil {
 		// Turn outcome counters are recorded where the turn's span ends,
 		// so a turn still needs a span when no tracer is wired.
 		tracer = tracenoop.NewTracerProvider().Tracer("triage/router")
 	}
-	next := &turnTelemetry{ctx: context.WithoutCancel(ctx), tracer: tracer, metrics: m}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if prev := r.telemetry.Load(); prev != nil {
-		next.metrics = mergeTurnMetrics(prev.metrics, m)
-	}
-	r.telemetry.Store(next)
-}
-
-// mergeTurnMetrics returns prev with every non-nil instrument of next.
-func mergeTurnMetrics(prev, next TurnMetrics) TurnMetrics {
-	pick := func(p, n metric.Int64Counter) metric.Int64Counter {
-		if n != nil {
-			return n
-		}
-		return p
-	}
-	return TurnMetrics{
-		TurnsStarted:      pick(prev.TurnsStarted, next.TurnsStarted),
-		TurnsCompleted:    pick(prev.TurnsCompleted, next.TurnsCompleted),
-		TurnsErrored:      pick(prev.TurnsErrored, next.TurnsErrored),
-		ItemsPersisted:    pick(prev.ItemsPersisted, next.ItemsPersisted),
-		PayloadsPersisted: pick(prev.PayloadsPersisted, next.PayloadsPersisted),
-	}
+	return &turnTelemetry{ctx: context.WithoutCancel(cfg.Ctx), tracer: tracer, metrics: cfg.Metrics}
 }
 
 // The event methods below record nothing on a nil *turnTelemetry
@@ -178,7 +164,7 @@ func (r *Router) openTurnSpan(evt provider.ProviderEvent, turnIndex int) {
 	if existing != nil {
 		existing.End()
 	}
-	tel := r.telemetry.Load()
+	tel := r.telemetry
 	if tel == nil {
 		return
 	}
@@ -233,6 +219,6 @@ func (r *Router) recordTurnSpanOutcome(span trace.Span, outcome turnOutcome) {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, outcome.description)
 	}
-	r.telemetry.Load().turnEnded(outcome.errored())
+	r.telemetry.turnEnded(outcome.errored())
 	span.End()
 }

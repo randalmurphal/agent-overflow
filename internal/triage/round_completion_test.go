@@ -122,16 +122,15 @@ func TestCleanupRefusesAFrameAfterItsSynthesizedComplete(t *testing.T) {
 		reopenOnce sync.Once
 		reopenErr  error
 	)
-	router = NewRouter(st, func(evt eventchan.Event) {
+	router = NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) {
 		channel, data := evt.Name(), evt.Data()
 		emissions.add(emitted{channel.String(), data})
-		// Deliver the dying session’s next frame from the completion callback.
 		if channel == eventchan.ProviderTurnCompleted {
 			reopenOnce.Do(func() {
 				reopenErr = router.Handle(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: "t1", Timestamp: time.Now()})
 			})
 		}
-	})
+	}})
 	t.Cleanup(router.flushAllUsage)
 	t.Cleanup(router.DrainWireItemRefresh)
 
@@ -156,7 +155,7 @@ func TestCleanupRefusesAFrameAfterItsSynthesizedComplete(t *testing.T) {
 
 func TestCleanupWaitsForAnAdmittedTurnOpening(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := NewRouter(nil, nil)
+		r := NewRouter(RouterConfig{Emit: nil})
 		evt := provider.ProviderEvent{ThreadID: "worker"}
 		started, published := r.beginTurnStart(evt)
 		started()

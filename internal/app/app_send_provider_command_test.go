@@ -140,7 +140,7 @@ func newClaudeThreadForProviderCommandTest(t *testing.T, app *App, id string) st
 func TestSendMessageWithOptions_CommandRoutingDoesNotDependOnDiscovery(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 	thread := newClaudeThreadForProviderCommandTest(t, app, "thread-provider-command")
 	capturePath := filepath.Join(t.TempDir(), "stdin.ndjson")

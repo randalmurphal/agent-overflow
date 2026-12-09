@@ -3,11 +3,13 @@ package triage
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // A settled block that never streamed looks its row up after its own
@@ -88,8 +90,7 @@ func TestErrorFlipWaitsForInFlightBlockSettle(t *testing.T) {
 		}},
 	} {
 		t.Run(end.name, func(t *testing.T) {
-			router, st, _ := newTestRouter(t)
-			hold := newBlockSettleHold(t, router)
+			router, st, hold := newHeldTestRouter(t)
 			createTestThread(t, st, "t1")
 			seedOpenTurn(t, router, st, "t1", 0)
 			hold.stopBlock(t, "partial answer")
@@ -123,8 +124,7 @@ func TestErrorFlipWaitsForInFlightBlockSettle(t *testing.T) {
 // stream the router no longer holds.
 func TestSettleLeavesARowAStopFlippedMeanwhile(t *testing.T) {
 	t.Run("block stop", func(t *testing.T) {
-		router, st, _ := newTestRouter(t)
-		hold := newBlockSettleHold(t, router)
+		router, st, hold := newHeldTestRouter(t)
 		createTestThread(t, st, "t1")
 		seedOpenTurn(t, router, st, "t1", 0)
 		hold.stopBlock(t, "partial answer")
@@ -132,8 +132,7 @@ func TestSettleLeavesARowAStopFlippedMeanwhile(t *testing.T) {
 		router.WaitForPendingSettles()
 	})
 	t.Run("turn end", func(t *testing.T) {
-		router, st, _ := newTestRouter(t)
-		hold := newBlockSettleHold(t, router)
+		router, st, hold := newHeldTestRouter(t)
 		createTestThread(t, st, "t1")
 		seedOpenTurn(t, router, st, "t1", 0)
 		handleOrFatal(t, router, provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: "t1", Content: "partial answer", Timestamp: time.Now()})
@@ -154,8 +153,7 @@ func TestSettleLeavesARowAStopFlippedMeanwhile(t *testing.T) {
 		}
 	})
 	t.Run("content stop of a forgotten stream", func(t *testing.T) {
-		router, st, _ := newTestRouter(t)
-		hold := newBlockSettleHold(t, router)
+		router, st, hold := newHeldTestRouter(t)
 		createTestThread(t, st, "t1")
 		seedOpenTurn(t, router, st, "t1", 0)
 		handleOrFatal(t, router, provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: "t1", ItemID: "msg-1", Content: "partial answer", Timestamp: time.Now()})
@@ -327,8 +325,9 @@ func contentBlockStop(itemID, blockType, content string) provider.ProviderEvent 
 // writing is announced after that settle: a client that reads the turn
 // on provider:turn_completed finds no streaming row.
 func TestTurnCompleteWaitsForInFlightBlockSettle(t *testing.T) {
-	router, probe := newAnnouncementRouter(t, "t1")
-	hold := newBlockSettleHold(t, router)
+	hold := newBlockSettleHold()
+	router, probe := newAnnouncementRouter(t, "t1", RouterConfig{AssistantTextEnd: hold.end})
+	hold.attach(t, router)
 	handleOrFatal(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0, Timestamp: time.Now()})
 	hold.stopBlock(t, "answer")
 	hold.runPast(t, func() error {
@@ -346,37 +345,59 @@ func TestTurnCompleteWaitsForInFlightBlockSettle(t *testing.T) {
 	}
 }
 
-// blockSettleHold holds a router's first text-block settle between its
-// read of the row and its write (at the observer's final tick) until
-// released, and records the text of every final tick.
+// blockSettleHold holds a router's first text-block settle after attach
+// between its read of the row and its write (at the observer's final
+// tick) until released, and records the text of every final tick from
+// then on. Its end is the router's RouterConfig.AssistantTextEnd.
 type blockSettleHold struct {
-	router  *Router
-	held    chan struct{}
-	release func()
-	mu      sync.Mutex
-	finals  []string
+	router   *Router
+	attached atomic.Bool
+	held     chan struct{}
+	released chan struct{}
+	release  func()
+	mu       sync.Mutex
+	finals   []string
 }
 
-func newBlockSettleHold(t *testing.T, router *Router) *blockSettleHold {
+func newBlockSettleHold() *blockSettleHold {
 	released := make(chan struct{})
-	hold := &blockSettleHold{
-		router:  router,
-		held:    make(chan struct{}),
-		release: sync.OnceFunc(func() { close(released) }),
+	return &blockSettleHold{
+		held:     make(chan struct{}),
+		released: released,
+		release:  sync.OnceFunc(func() { close(released) }),
 	}
-	router.SetAssistantTextObservers(nil, func(_, _, text string) {
-		hold.mu.Lock()
-		first := len(hold.finals) == 0
-		hold.finals = append(hold.finals, text)
-		hold.mu.Unlock()
-		if first {
-			close(hold.held)
-			<-released
-		}
-	})
+}
+
+// newHeldTestRouter is newTestRouter with a blockSettleHold attached.
+func newHeldTestRouter(t *testing.T) (*Router, *store.Store, *blockSettleHold) {
+	t.Helper()
+	hold := newBlockSettleHold()
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{AssistantTextEnd: hold.end})
+	hold.attach(t, router)
+	return router, st, hold
+}
+
+// end observes a final tick, holding the first one after attach.
+func (h *blockSettleHold) end(_, _, text string) {
+	if !h.attached.Load() {
+		return
+	}
+	h.mu.Lock()
+	first := len(h.finals) == 0
+	h.finals = append(h.finals, text)
+	h.mu.Unlock()
+	if first {
+		close(h.held)
+		<-h.released
+	}
+}
+
+// attach starts holding router's settles, the router h.end observes.
+func (h *blockSettleHold) attach(t *testing.T, router *Router) {
+	h.router = router
 	t.Cleanup(router.WaitForPendingSettles)
-	t.Cleanup(hold.release)
-	return hold
+	t.Cleanup(h.release)
+	h.attached.Store(true)
 }
 
 // stopBlock streams text on t1 and stops its block, and returns once the

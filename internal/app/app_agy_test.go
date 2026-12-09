@@ -346,7 +346,7 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 	t.Parallel()
 	app, _ := setupE2EApp(t)
 	attachFileAccountStoresForTest(t, app)
-	app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(app)
 	binary := writeSharedPoolAgyBinary(t, filepath.Join(t.TempDir(), "wire.log"))
 	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": binary}); err != nil {
 		t.Fatal(err)

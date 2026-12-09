@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/pathlinks"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // narrationStopMeta is a thinking block's stop as the Claude parser emits
@@ -54,17 +55,16 @@ func narrationThread(t *testing.T, st *store.Store) {
 	}
 }
 
-// echoCodeSpans makes the router's code spans name the text they were
-// built from.
-func echoCodeSpans(t *testing.T, router *Router) {
-	t.Helper()
-	router.SetCodeSpanEnricher(func(text string) json.RawMessage {
+// echoCodeSpans is a code span enricher whose spans name the text they
+// were built from.
+func echoCodeSpans(t *testing.T) func(text string) json.RawMessage {
+	return func(text string) json.RawMessage {
 		blob, err := json.Marshal(map[string]string{"got": text})
 		if err != nil {
 			t.Fatalf("marshal echo: %v", err)
 		}
 		return blob
-	})
+	}
 }
 
 // streamThinking streams text as thinking deltas in scope without
@@ -132,9 +132,8 @@ func assertNoErrorRows(t *testing.T, st *store.Store) {
 // assistant text and no thinking, so the row enters it, with its whole
 // text, only once it settles.
 func TestNarrationStopSettlesStreamedThinkingAsAssistantText(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
+	router, st, emissions := newTestRouterWith(t, storetest.Clone(t), RouterConfig{CodeSpans: echoCodeSpans(t)})
 	narrationThread(t, st)
-	echoCodeSpans(t, router)
 	text := narrationText(t)
 	search := func() []store.ThreadSearchHit {
 		t.Helper()
@@ -286,20 +285,22 @@ func TestNarrationBlockWithoutItsStopStaysThinking(t *testing.T) {
 // The settle leaves a row another write ended between its read and its
 // write. The code span enricher runs in that gap.
 func TestNarrationSettleLeavesARowEndedAfterItsRead(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	narrationThread(t, st)
-	text := narrationText(t)
-	streamThinking(t, router, "", "", text)
-	row := firstItemByKind(t, st, "t1", itemKindThinking)
+	st := storetest.Clone(t)
+	// The enricher runs only at the settle, after row is read below.
+	var row store.Item
 	var stopped string
-	router.SetCodeSpanEnricher(func(string) json.RawMessage {
+	router, _, emissions := newTestRouterWith(t, st, RouterConfig{CodeSpans: func(string) json.RawMessage {
 		current := mustItem(t, st, "t1", row.ID)
 		stopped = stoppedSummary(current.Summary)
 		if _, changed, err := st.ErrorActiveItemIfRevision("t1", row.ID, current.Rev, stopped, time.Now().UnixMilli(), nil); err != nil || !changed {
 			t.Errorf("flip: changed=%v err=%v", changed, err)
 		}
 		return nil
-	})
+	}})
+	narrationThread(t, st)
+	text := narrationText(t)
+	streamThinking(t, router, "", "", text)
+	row = firstItemByKind(t, st, "t1", itemKindThinking)
 	emissions.reset()
 	handleOrFatal(t, router, provider.ProviderEvent{
 		Kind: provider.EventContentBlockStop, ThreadID: "t1", Timestamp: time.Now(), Meta: narrationStopMeta,
@@ -319,9 +320,8 @@ func TestNarrationSettleLeavesARowEndedAfterItsRead(t *testing.T) {
 // assistant text under the thinking id it would have had, and streams its
 // wire projection as a recovered text block does.
 func TestRecoveredNarrationBlockIsWrittenAsAssistantText(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
+	router, st, emissions := newTestRouterWith(t, storetest.Clone(t), RouterConfig{CodeSpans: echoCodeSpans(t)})
 	narrationThread(t, st)
-	echoCodeSpans(t, router)
 	text := narrationText(t)
 	recover := func(itemID, content string, meta json.RawMessage) {
 		t.Helper()

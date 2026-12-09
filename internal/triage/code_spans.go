@@ -20,23 +20,17 @@ import (
 // triage stores it opaquely.
 const codeSpansMetaKey = "codeSpans"
 
-// SetCodeSpanEnricher wires the app-layer builder that turns a settled
-// assistant text into the `codeSpans` meta value; nil (the default)
-// disables enrichment, and a nil/empty return stores nothing. Unlike
-// the stream observers this is a deliberate enrichment contract (its
-// output IS persisted with the item) but it must remain a pure
-// function of the text: no router state, no influence on any other
-// routing decision.
-func (r *Router) SetCodeSpanEnricher(fn func(text string) json.RawMessage) {
-	r.codeSpanEnricher = fn
-}
-
 // enrichCodeSpans merges the enricher's output into item.Meta under
-// codeSpansMetaKey. Every Markdown prose persist site calls it with
-// the FINAL summary already on the item (post interrupted-decoration):
-// spans must key to exactly the text the frontend renders. Failures
-// skip enrichment: the RPC path covers those fences and the persist
-// itself stays robust.
+// codeSpansMetaKey. The enricher (RouterConfig.CodeSpans) turns a settled
+// assistant text into the `codeSpans` meta value; nil disables
+// enrichment, and a nil/empty return stores nothing. Unlike the stream
+// observers this is a deliberate enrichment contract (its output IS
+// persisted with the item) but it must remain a pure function of the
+// text: no router state, no influence on any other routing decision.
+// Every Markdown prose persist site calls it with the FINAL summary
+// already on the item (post interrupted-decoration): spans must key to
+// exactly the text the frontend renders. Failures skip enrichment: the
+// RPC path covers those fences and the persist itself stays robust.
 func (r *Router) enrichCodeSpans(item *store.Item) {
 	if r.codeSpanEnricher == nil || !itemRendersMarkdown(item) {
 		return

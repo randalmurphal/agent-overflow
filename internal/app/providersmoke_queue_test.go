@@ -29,7 +29,7 @@ func TestProviderSmokeQueueVisibility(t *testing.T) {
 		t.Run(smoke.providerName, func(t *testing.T) {
 			app, _ := setupE2EApp(t)
 			app.textGenerationExecutor = kerneltest.StubTextGenerationExecutor()
-			app.configureTriageQueueCallbacks()
+			resumeFlushDispatch(app)
 			collector := &providerSmokeCollector{}
 			app.triageRouter().SetEventHook(collector.observeProviderEvent)
 			binary := preflightProviderBinary(t, app, smoke)

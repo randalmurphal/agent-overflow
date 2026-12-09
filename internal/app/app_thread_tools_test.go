@@ -900,7 +900,7 @@ func TestThreadToolsPositionsRoundTrip(t *testing.T) {
 func TestThreadToolsAdapterProjectsLiveState(t *testing.T) {
 	t.Parallel()
 	f := newThreadToolsFixture(t)
-	f.app.setTriageRouter(triage.NewRouter(f.app.store, func(eventchan.Event) {}))
+	f.app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: f.app.store, Emit: func(eventchan.Event) {}}))
 	idle := f.thread(t, "live-idle")
 	running := f.thread(t, "live-running")
 	blocked := f.thread(t, "live-blocked")

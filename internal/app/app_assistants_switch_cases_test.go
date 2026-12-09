@@ -285,7 +285,7 @@ func TestMessageSearchFollowsTheSettingAtOnce(t *testing.T) {
 func TestAHeldSpawnOfAPausedAssistantsHelperSettlesAtThePause(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.app.registerSettingsBroadcast()
 	f.watchAgentRows()
 	f.holdCallerSession()
@@ -329,7 +329,7 @@ func TestAHeldSpawnOfAPausedAssistantsHelperSettlesAtThePause(t *testing.T) {
 func TestARestPassThatSawThePauseStopsNothingAfterAssistantsReturn(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.app.registerSettingsBroadcast()
 	f.watchAgentRows()
 	f.holdCallerSession()
@@ -436,7 +436,7 @@ func TestAHeldSpawnOfAPausedAssistantsHelperSettlesAtTheBoot(t *testing.T) {
 		t.Fatalf("the helper's loop after the boot %+v; want it armed and not fired", row)
 	}
 
-	after.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(after.app)
 	after.app.registerSettingsBroadcast()
 	installMockClaudeTurns(t, after.app, [][]string{{mockClaudeInitLine,
 		`{"type":"assistant","message":{"id":"msg-board","role":"assistant","content":[{"type":"text","text":"Checked."}]}}`,

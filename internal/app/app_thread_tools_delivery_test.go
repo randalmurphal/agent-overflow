@@ -86,11 +86,8 @@ func newHeldRequestTarget(t *testing.T, f *requestFixture) *heldRequestTarget {
 		Provider: string(provider.Claude), Token: "held-tok", Claude: sess,
 		Liveness: newSessionLiveness(time.Now()),
 	})
-	// The fixture's router is built bare; these are the two hooks this flow
-	// crosses, wired as configureTriageQueueCallbacks wires them. The
-	// dispatcher is left out so each test chooses when the queue flushes.
-	f.app.triageRouter().SetSendDeliveredHook(f.app.bindDeliveredRequests)
-	f.app.triageRouter().SetSendUndeliveredHook(func(threadID string) { go f.app.restoreUndeliveredSends(threadID) })
+	// The fixture's router holds its dispatch, so each test chooses when the
+	// queue flushes.
 	h := &heldRequestTarget{f: f, thread: thread, handle: startedSessionEventHandler(f.app, thread.ID, "held-tok", string(provider.Claude)), stdinLog: stdinLog, sessionEvents: sessionEvents}
 	h.frame(t, provider.ProviderEvent{Kind: provider.EventTurnStart})
 	return h
@@ -503,7 +500,6 @@ func newCodexRequestTarget(t *testing.T, f *requestFixture) *codexRequestTarget 
 	t.Helper()
 	f.mockClaude(t, "read the wake")
 	callerMidTurn(t, f)
-	f.app.triageRouter().SetSendDeliveredHook(f.app.bindDeliveredRequests)
 	thread, err := createTestThread(t, f.app, string(provider.Codex), t.TempDir(), "gpt-5.5", threadmode.ModeChat)
 	if err != nil {
 		t.Fatalf("create target: %v", err)

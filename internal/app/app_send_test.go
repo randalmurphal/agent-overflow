@@ -677,7 +677,7 @@ func TestSendMessageIncrementsTurnIndex(t *testing.T) {
 func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 	workspace := t.TempDir()
 	thread := testThread("thread-send-first-anchor")
@@ -1180,7 +1180,7 @@ func TestInterruptCreatesStoppedSystemError(t *testing.T) {
 		t.Fatalf("CreateThread: %v", err)
 	}
 
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 	// Start a turn and seed a running tool_call in it.
 	if err := app.triageRouter().Handle(provider.ProviderEvent{
@@ -1314,7 +1314,7 @@ func TestInterrupt_LeavesBackgroundTasksRunning(t *testing.T) {
 				t.Fatalf("CreateThread: %v", err)
 			}
 
-			app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+			app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 			// Open a turn.
 			if err := app.triageRouter().Handle(provider.ProviderEvent{
@@ -1616,7 +1616,7 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 
 	var mu sync.Mutex
 	var upsertedIDs []string
-	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 		name, data := evt.Name(), evt.Data()
 		if name != "provider:item_event" {
 			return
@@ -1626,7 +1626,7 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 			upsertedIDs = append(upsertedIDs, event.Item.ID)
 			mu.Unlock()
 		}
-	}))
+	}}))
 
 	// Create a real claude session, then close it so the next Send's
 	// WriteLine fails with "process already exited".
@@ -1723,12 +1723,12 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 
 	var mu sync.Mutex
 	var emissions []string
-	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 		name, _ := evt.Name(), evt.Data()
 		mu.Lock()
 		emissions = append(emissions, name.String())
 		mu.Unlock()
-	}))
+	}}))
 
 	sess, err := claude.NewSession(
 		context.Background(),

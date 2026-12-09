@@ -10,7 +10,7 @@ import (
 )
 
 func TestPendingInteractiveRequestsSnapshotOrdersAndClears(t *testing.T) {
-	router := NewRouter(nil, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 
 	approvalMeta := mustMarshalJSON(t, provider.ApprovalRequest{
 		RequestID:   "approval-1",
@@ -115,7 +115,7 @@ func TestPendingInteractiveRequestsSnapshotOrdersAndClears(t *testing.T) {
 }
 
 func TestPendingInteractiveRequestsCleanupThreadClearsOrder(t *testing.T) {
-	router := NewRouter(nil, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	router.setPendingUserInput("thread-1", provider.UserInputRequest{
 		RequestID: "input-1",
 		ThreadID:  "thread-1",
@@ -248,8 +248,8 @@ func TestHasPendingWorkNoState(t *testing.T) {
 		threadID string
 	}{
 		{"nil router", nil, "thread-1"},
-		{"empty thread id", NewRouter(nil, func(eventchan.Event) {}), ""},
-		{"fresh router", NewRouter(nil, func(eventchan.Event) {}), "thread-1"},
+		{"empty thread id", NewRouter(RouterConfig{Emit: func(eventchan.Event) {}}), ""},
+		{"fresh router", NewRouter(RouterConfig{Emit: func(eventchan.Event) {}}), "thread-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.router.HasPendingWork(tc.threadID) {
@@ -289,7 +289,7 @@ func TestHasPendingWorkPendingApproval(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := NewRouter(nil, func(eventchan.Event) {})
+			r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 			if err := r.Handle(provider.ProviderEvent{
 				Kind: tc.requestKind, ThreadID: "thread-1", ItemID: tc.requestID,
 				Meta: mustMarshalJSON(t, tc.request), Timestamp: time.Now(),
@@ -315,7 +315,7 @@ func TestHasPendingWorkPendingApproval(t *testing.T) {
 }
 
 func TestHasPendingWorkQueuedFlushItems(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 
 	r.RegisterQueueItem("thread-1", QueuedFlushItem{
 		ID:      "queue:1",
@@ -328,7 +328,7 @@ func TestHasPendingWorkQueuedFlushItems(t *testing.T) {
 }
 
 func TestHasPendingWorkPendingSend(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 
 	r.RegisterPendingSendWithExpectation("thread-1", "user:1", 1, PendingSendExpectation{})
 
@@ -341,7 +341,7 @@ func TestHasPendingWorkPendingSend(t *testing.T) {
 }
 
 func TestHasPendingWorkCleanupThreadClears(t *testing.T) {
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 
 	r.setPendingUserInput("thread-1", provider.UserInputRequest{
 		RequestID: "ui-x",

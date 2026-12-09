@@ -380,7 +380,7 @@ func TestDecoratedRowPushedUnstampedThenRefreshed(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	emissions := &emissionLog{}
-	router := NewRouter(st, func(evt eventchan.Event) { emissions.add(emitted{evt.Name().String(), evt.Data()}) })
+	router := NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) { emissions.add(emitted{evt.Name().String(), evt.Data()}) }})
 	holdWireRefresh(router)
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
@@ -631,7 +631,7 @@ func TestLiveSubagentWritesFeedTheirCard(t *testing.T) {
 		t.Fatalf("new store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
 	seedAgentChain(t, st, "t1")

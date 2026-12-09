@@ -21,7 +21,7 @@ func TestComposerSendActiveUsesQueue(t *testing.T) {
 	for _, p := range []string{string(provider.Codex), string(provider.Claude)} {
 		t.Run(string(p), func(t *testing.T) {
 			a := newTestAppWithStore(t)
-			a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
+			a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 			thread := testThread("stale-idle-send")
 			thread.Provider = string(p)
 			if err := a.store.CreateThread(thread); err != nil {
@@ -54,7 +54,7 @@ func TestComposerSendActiveUsesQueue(t *testing.T) {
 func TestComposerSendBeforeTurnStartedUsesQueue(t *testing.T) {
 	t.Parallel()
 	a := newTestAppWithStore(t)
-	a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
+	a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 	thread := testThread("send-before-start")
 	if err := a.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestComposerSendActiveCodexEchoKeepsActualTurn(t *testing.T) {
 	for _, outcome := range []string{"ok", "no-active-turn"} {
 		t.Run(outcome, func(t *testing.T) {
 			a := newTestAppWithStore(t)
-			a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
+			a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 			thread := testThread("active-codex-send")
 			thread.Provider = string(provider.Codex)
 			thread.WorkspacePath = initGitRepo(t)
@@ -171,7 +171,7 @@ func acknowledgeMockClaudeSend(t *testing.T, a *App, threadID string) {
 func TestSendWithoutReconcileBySendIDIsRefused(t *testing.T) {
 	t.Parallel()
 	a := newTestAppWithStore(t)
-	a.setTriageRouter(triage.NewRouter(a.store, func(eventchan.Event) {}))
+	a.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: a.store, Emit: func(eventchan.Event) {}}))
 	thread := testThread("legacy-send")
 	if err := a.store.CreateThread(thread); err != nil {
 		t.Fatal(err)

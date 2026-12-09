@@ -119,7 +119,7 @@ func TestStopBeforeACodexTurnOpensEndsInOneOutcome(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/%s/%d-stops", shape, tc.resolution, tc.stops), func(t *testing.T) {
 			t.Parallel()
 			app, _ := setupE2EApp(t)
-			app.configureTriageQueueCallbacks()
+			resumeFlushDispatch(app)
 			thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5.4", "chat")
 			if err != nil {
 				t.Fatalf("CreateThread: %v", err)

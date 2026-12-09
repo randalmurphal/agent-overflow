@@ -41,7 +41,7 @@ type agentKillFixture struct {
 func newAgentKillFixture(t *testing.T, providerName, model string) *agentKillFixture {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	thread, err := createTestThread(t, app, providerName, t.TempDir(), model, "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)

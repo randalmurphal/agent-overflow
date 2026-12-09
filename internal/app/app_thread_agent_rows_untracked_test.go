@@ -87,7 +87,6 @@ func TestASpawnFromBeforeRunsStaysClosedWhenThePersonContinuesItsWorker(t *testi
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.watchAgentRows()
-	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.bus.mu.Lock()
 	f.bus.tap = func(evt eventchan.Event) {
 		f.app.tapThreadAgentRows(evt)

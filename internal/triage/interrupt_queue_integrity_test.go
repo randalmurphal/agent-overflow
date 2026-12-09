@@ -837,14 +837,16 @@ func (g *gatingUnsavedObserver) RowRefused(row UnsavedRow, err error) {
 // order while permanent failures drop at maxInterruptQueuePersistAttempts.
 func TestDeferOrPersistSerializesWithInProgressDrainAndRespectsBacklog(t *testing.T) {
 	t.Run("interleaved_with_in_progress_drain", func(t *testing.T) {
-		router, st, raw, recorder, _ := newUnsavedRowRouter(t)
-		gate := &gatingUnsavedObserver{
-			unsavedRowRecorder: recorder,
-			targetID:           "gate-row-a",
-			entered:            make(chan struct{}),
-			release:            make(chan struct{}),
-		}
-		router.SetUnsavedRowObserver(gate)
+		var gate *gatingUnsavedObserver
+		router, st, raw, _, _ := newUnsavedRowRouterObserved(t, func(recorder *unsavedRowRecorder, _ *sql.DB) UnsavedRowObserver {
+			gate = &gatingUnsavedObserver{
+				unsavedRowRecorder: recorder,
+				targetID:           "gate-row-a",
+				entered:            make(chan struct{}),
+				release:            make(chan struct{}),
+			}
+			return gate
+		})
 
 		now := time.UnixMilli(1_700_000_000_000)
 		if err := router.Handle(provider.ProviderEvent{
@@ -1060,20 +1062,22 @@ func (o *dropTriggerAfterNFailuresObserver) RowRefused(row UnsavedRow, err error
 // allocates the incoming tool launch's item_index, preserving
 // A.ItemIndex < B.ItemIndex < tool.ItemIndex.
 func TestToolStartExhaustsScopeRetriesBeforeAllocatingItemIndex(t *testing.T) {
-	router, st, raw, recorder, _ := newUnsavedRowRouter(t)
-	obs := &dropTriggerAfterNFailuresObserver{
-		unsavedRowRecorder: recorder,
-		raw:                raw,
-		rules: map[string]struct {
-			dropSQL   string
-			dropAfter int
-		}{
-			"retry-twice-a": {dropSQL: `DROP TRIGGER IF EXISTS fail_retry_twice_a`, dropAfter: 2},
-			"retry-twice-b": {dropSQL: `DROP TRIGGER IF EXISTS fail_retry_twice_b`, dropAfter: 2},
-		},
-		failures: make(map[string]int),
-	}
-	router.SetUnsavedRowObserver(obs)
+	var obs *dropTriggerAfterNFailuresObserver
+	router, st, raw, _, _ := newUnsavedRowRouterObserved(t, func(recorder *unsavedRowRecorder, raw *sql.DB) UnsavedRowObserver {
+		obs = &dropTriggerAfterNFailuresObserver{
+			unsavedRowRecorder: recorder,
+			raw:                raw,
+			rules: map[string]struct {
+				dropSQL   string
+				dropAfter int
+			}{
+				"retry-twice-a": {dropSQL: `DROP TRIGGER IF EXISTS fail_retry_twice_a`, dropAfter: 2},
+				"retry-twice-b": {dropSQL: `DROP TRIGGER IF EXISTS fail_retry_twice_b`, dropAfter: 2},
+			},
+			failures: make(map[string]int),
+		}
+		return obs
+	})
 
 	now := time.UnixMilli(1_700_000_000_000)
 	if err := router.Handle(provider.ProviderEvent{

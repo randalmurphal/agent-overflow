@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 const localCommandFixture = "../provider/wirecaptures/claude/local_command_20260803.ndjson"
@@ -71,7 +72,9 @@ func TestCommandResult_PersistsItsOwnKind(t *testing.T) {
 
 func TestCommandResult_ForkedAgentResultPreservesSourceAndMarkdownMetadata(t *testing.T) {
 	wsRoot := seedPathlinksWorkspace(t, "internal/triage/command_result.go")
-	router, st, _ := newTestRouter(t)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{CodeSpans: func(text string) json.RawMessage {
+		return json.RawMessage(`{"hv":"test","blocks":[]}`)
+	}})
 	ensureTriageProject(t, st)
 	now := time.Now().UnixMilli()
 	if err := st.CreateThread(store.Thread{
@@ -80,9 +83,6 @@ func TestCommandResult_ForkedAgentResultPreservesSourceAndMarkdownMetadata(t *te
 	}); err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
-	router.SetCodeSpanEnricher(func(text string) json.RawMessage {
-		return json.RawMessage(`{"hv":"test","blocks":[]}`)
-	})
 	evt := commandResultEvent("t-result", "synthetic-1", "Found `internal/triage/command_result.go:1`.\n\n```go\npackage triage\n```")
 	evt.Meta = json.RawMessage(`{"commandUuid":"cmd-1","agentResult":{"launchId":"claude-command:cmd-1","sourceKind":"skill","sourceName":"code-review"}}`)
 	if err := router.Handle(evt); err != nil {

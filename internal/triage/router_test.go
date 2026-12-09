@@ -561,7 +561,7 @@ func TestRouterWaitTimeoutLeavesRefreshJoinable(t *testing.T) {
 			<-gate
 		}
 	}
-	router := NewRouter(st, emit)
+	router := NewRouter(RouterConfig{Store: st, Emit: emit})
 	holdWireRefresh(router)
 	createTestThread(t, st, "t1")
 	item := store.Item{
@@ -676,15 +676,21 @@ func insertSeed(st *store.Store, item store.Item) error {
 
 func newTestRouter(t *testing.T) (*Router, *store.Store, *emissionLog) {
 	t.Helper()
-	st := storetest.Clone(t)
+	return newTestRouterWith(t, storetest.Clone(t), RouterConfig{})
+}
 
+// newTestRouterWith is newTestRouter over st with cfg's dependencies; the
+// helper sets cfg's Store and Emit.
+func newTestRouterWith(t *testing.T, st *store.Store, cfg RouterConfig) (*Router, *store.Store, *emissionLog) {
+	t.Helper()
 	emissions := &emissionLog{}
-	emit := func(evt eventchan.Event) {
+	cfg.Store = st
+	cfg.Emit = func(evt eventchan.Event) {
 		eventName, data := evt.Name(), evt.Data()
 		emissions.add(emitted{eventName.String(), data})
 	}
 
-	router := NewRouter(st, emit)
+	router := NewRouter(cfg)
 	holdWireRefresh(router)
 	t.Cleanup(router.flushAllUsage)
 	t.Cleanup(router.DrainWireItemRefresh)
@@ -1221,7 +1227,7 @@ func TestCompactBoundarySequenceSkipsPersistedRowsAfterRouterRestart(t *testing.
 		t.Fatalf("handle initial compact: %v", err)
 	}
 
-	router = NewRouter(st, func(eventchan.Event) {})
+	router = NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventCompactBoundary,
 		ThreadID:  "t1",
@@ -2787,10 +2793,10 @@ func TestSubagentProposedPlanPreservesParentIDAndSkipsThreadPlanState(t *testing
 // is ordered with the App's frames and carries the row as it is when it
 // leaves: a rename landing while the frame waits is in it.
 func TestProposedPlanRowFrameUsesTheSharedAnnouncer(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	createTestThread(t, st, "t1")
+	st := storetest.Clone(t)
 	shared := NewThreadAnnouncer(st.GetThread, st.ThreadListed)
-	router.SetThreadAnnouncer(shared)
+	router, _, emissions := newTestRouterWith(t, st, RouterConfig{Announcer: shared})
+	createTestThread(t, st, "t1")
 
 	release := shared.Hold("t1")
 	done := make(chan error, 1)
@@ -4713,7 +4719,7 @@ func TestCompactBoundaryPersistedTwiceKeepsOnePayload(t *testing.T) {
 		t.Fatalf("new store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	createTestThread(t, st, "t1")
 
 	boundary := provider.ProviderEvent{

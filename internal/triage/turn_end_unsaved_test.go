@@ -268,9 +268,8 @@ func (o *heldTurnEndObserver) RowSaved(row UnsavedRow) {
 // the outcome of the write that landed last, so an earlier save whose
 // report is delivered late does not withdraw a later failure's entry.
 func TestALateSavedReportDoesNotWithdrawANewerUnsavedEnd(t *testing.T) {
-	router, _, raw, _, _ := newUnsavedRowRouter(t)
 	observer := &heldTurnEndObserver{entered: make(chan struct{}), release: make(chan struct{})}
-	router.SetUnsavedRowObserver(observer)
+	router, _, raw, _, _ := newUnsavedRowRouterObserved(t, func(*unsavedRowRecorder, *sql.DB) UnsavedRowObserver { return observer })
 	parkHandle(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 1})
 	releaseOnce := sync.OnceFunc(func() { close(observer.release) })
 	t.Cleanup(releaseOnce)

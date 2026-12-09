@@ -165,7 +165,7 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 		r.emitItemUpsert(row)
 	}
 	if pending.DeferredItem != nil {
-		r.telemetry.Load().itemPersisted(rows[0].Kind)
+		r.telemetry.itemPersisted(rows[0].Kind)
 	}
 	if plan.Placement && userTextCountsAsThreadActivity(rows[0]) {
 		r.bumpThreadActivityForUserText(threadID, now)
@@ -179,10 +179,7 @@ func (r *Router) healUserConfirmation(threadID string, pending *pendingSend) err
 		return err
 	}
 	if pending.QueueItemID != "" && !pending.AnchorRecordedAtEcho {
-		r.mu.Lock()
-		hook := r.flushUserTextConfirmed
-		r.mu.Unlock()
-		if hook != nil {
+		if hook := r.flushUserTextConfirmed; hook != nil {
 			hook(threadID, row)
 		}
 	}

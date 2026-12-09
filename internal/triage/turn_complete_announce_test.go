@@ -71,14 +71,14 @@ func (p *announcementProbe) snapshot(t *testing.T) []turnAnnouncement {
 	return append([]turnAnnouncement(nil), p.announcements...)
 }
 
-func newAnnouncementRouter(t *testing.T, threadID string) (*Router, *announcementProbe) {
+func newAnnouncementRouter(t *testing.T, threadID string, cfg RouterConfig) (*Router, *announcementProbe) {
 	t.Helper()
 	st := storetest.Clone(t)
 	probe := &announcementProbe{st: st, threadID: threadID}
-	router := NewRouter(st, probe.emit)
+	cfg.Store, cfg.Emit, cfg.FlushDispatcher = st, probe.emit, probe.dispatch
+	router := NewRouter(cfg)
 	t.Cleanup(router.flushAllUsage)
 	t.Cleanup(router.DrainWireItemRefresh)
-	router.SetFlushDispatcher(probe.dispatch)
 	createTestThread(t, st, threadID)
 	return router, probe
 }
@@ -95,7 +95,7 @@ func handleOrFatal(t *testing.T, router *Router, evt provider.ProviderEvent) {
 // turn settled, and the queue boundary must not start the next turn before
 // the previous one is announced.
 func TestTurnCompletedIsAnnouncedAfterSettlement(t *testing.T) {
-	router, probe := newAnnouncementRouter(t, "t1")
+	router, probe := newAnnouncementRouter(t, "t1", RouterConfig{})
 	handleOrFatal(t, router, provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0, Timestamp: time.Now(),
 	})
@@ -136,7 +136,7 @@ func TestTurnCompletedIsAnnouncedAfterSettlement(t *testing.T) {
 // ends a round (set directly here), its announcement must follow that
 // settlement too.
 func TestLateFoldTurnCompletedIsAnnouncedAfterSettlement(t *testing.T) {
-	router, probe := newAnnouncementRouter(t, "t1")
+	router, probe := newAnnouncementRouter(t, "t1", RouterConfig{})
 	handleOrFatal(t, router, provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0, Timestamp: time.Now(),
 	})

@@ -216,35 +216,15 @@ func CombineFlushSettlements(left, right *FlushSettlement) *FlushSettlement {
 // async/FIFO dispatcher.
 type FlushDispatcher func(threadID string, items []QueuedFlushItem)
 
-// SetFlushDispatcher wires the app-layer callback. Nil disables
-// dispatch: useful for tests that exercise registration-only paths
-// or for the brief window between Router construction and app-layer
-// wiring at startup.
+// SetFlushDispatcher replaces the dispatcher RouterConfig.FlushDispatcher
+// set, nil keeping queued messages in triage. It is the one queue callback
+// a running router takes: a test holds a thread's queue in triage, stands
+// in for the app's dispatch worker, or resumes it, around queue state the
+// router already holds. Production wires the dispatcher only through
+// RouterConfig.
 func (r *Router) SetFlushDispatcher(fn FlushDispatcher) {
 	r.mu.Lock()
 	r.dispatchFlush = fn
-	r.mu.Unlock()
-}
-
-// SetFlushUserTextConfirmedHook wires the app-layer callback that runs
-// after a flush-queued user_text row is confirmed: by its provider
-// echo (persisted deferred rows / stamped eager quiet rows) or by the
-// interrupt paths that anchor a row at its final position
-// (PromoteQuietFlushSends, EagerPersistDeferredFlushSends). Nil
-// disables the callback.
-//
-// CONTRACT: the hook runs outside r.mu but UNDER the thread's flush
-// anchor lock; the
-// in-lock invocation is load-bearing (the message anchor it records
-// must exist before the mutex releases, or an echo in the gap stamps
-// ids onto an anchor that isn't there yet), and
-// often on the provider read loop. It must not call back into any
-// Router method (the anchor lock is not reentrant; DrainUnconfirmedFlushItems,
-// PromoteQuietFlushSends etc. would deadlock) and must not block
-// indefinitely. Store/emit work, as the anchor record does, is fine.
-func (r *Router) SetFlushUserTextConfirmedHook(fn func(threadID string, item store.Item)) {
-	r.mu.Lock()
-	r.flushUserTextConfirmed = fn
 	r.mu.Unlock()
 }
 
@@ -253,29 +233,6 @@ func (r *Router) SetFlushUserTextConfirmedHook(fn func(threadID string, item sto
 type ConsumedSend struct {
 	ItemID  string
 	SendIDs []string
-}
-
-// SetFlushSendConsumedHook wires the app-layer callback that runs when the
-// provider consumes flush sends. It runs on every confirmation source and
-// never on an interrupt's anchoring, under the thread's flush anchor lock
-// and often on the provider read loop: the same contract as
-// SetFlushUserTextConfirmedHook. A queue-boundary merge reports its folded
-// members again with the row that now carries them, whether or not they
-// were reported before. Nil disables it.
-func (r *Router) SetFlushSendConsumedHook(fn func(threadID string, sends []ConsumedSend)) {
-	r.mu.Lock()
-	r.flushSendConsumed = fn
-	r.mu.Unlock()
-}
-
-// SetSendUndeliveredHook wires the app's signal that a thread has sends the
-// provider cancelled without running (DrainUndeliveredSends). Called under
-// the thread's flush anchor lock, so it must hand the work off. With no hook
-// they wait for the session-end drain.
-func (r *Router) SetSendUndeliveredHook(fn func(threadID string)) {
-	r.mu.Lock()
-	r.sendUndelivered = fn
-	r.mu.Unlock()
 }
 
 // FlushQueuedItems drains the queue immediately if a dispatcher is wired.

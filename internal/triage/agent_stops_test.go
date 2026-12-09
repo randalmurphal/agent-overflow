@@ -360,7 +360,7 @@ func newTrayProbeRouter(t *testing.T, rowID string) (*Router, *store.Store, *tra
 	st := storetest.Clone(t)
 	createTestThread(t, st, "t1")
 	probe := &trayProbe{}
-	router := NewRouter(st, func(evt eventchan.Event) {
+	router := NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) {
 		channel, data := evt.Name(), evt.Data()
 		switch channel {
 		case eventchan.ProviderBackgroundTasksChanged:
@@ -373,7 +373,7 @@ func newTrayProbeRouter(t *testing.T, rowID string) (*Router, *store.Store, *tra
 			probe.frames = append(probe.frames, trayProbeFrame{frame: data.(BackgroundTrayEvent), withRow: err == nil && found})
 			probe.mu.Unlock()
 		}
-	})
+	}})
 	t.Cleanup(router.flushAllUsage)
 	t.Cleanup(router.DrainWireItemRefresh)
 	return router, st, probe

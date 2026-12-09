@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 )
 
 // seedSettledAgentRow writes a request and settles it at settledAt.
@@ -259,8 +260,8 @@ func approvalOn(t *testing.T, a *App, threadID, requestID string) {
 // rows are listed.
 func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 	t.Parallel()
-	a, _ := newAppForFlushQueueRPC(t)
-	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
+	a, rec := newAppForFlushQueueRPC(t)
+	a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: rec.captureChannel, PromptRoute: a.routeWorkerPrompt})))
 	lead := noticeTestThread(t, a, "sum-lead")
 	worker := noticeTestThread(t, a, "sum-worker")
 	grand := noticeTestThread(t, a, "sum-grand")
@@ -367,8 +368,8 @@ func allWorkerSummaries(t *testing.T, a *App) []ThreadWorkerSummary {
 // count waiting on the user on the last page arrives with it.
 func TestWorkerSummariesPageEveryCaller(t *testing.T) {
 	t.Parallel()
-	a, _ := newAppForFlushQueueRPC(t)
-	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
+	a, rec := newAppForFlushQueueRPC(t)
+	a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: rec.captureChannel, PromptRoute: a.routeWorkerPrompt})))
 	callers := 2*threadWorkerSummaryPage + 10
 	spawn := func(token, caller, target string) {
 		t.Helper()

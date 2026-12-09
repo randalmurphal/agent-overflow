@@ -459,7 +459,7 @@ func TestSampleInterrupt_DeadActiveRowAfterFailedSettleIsNotCut(t *testing.T) {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
 	if err := router.Handle(provider.ProviderEvent{

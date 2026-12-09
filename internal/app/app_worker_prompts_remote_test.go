@@ -50,7 +50,6 @@ func newRemotePromptPair(t *testing.T, lines ...string) *remotePromptPair {
 func newRemotePromptPairOn(t *testing.T, pair *reachPair, lines ...string) *remotePromptPair {
 	t.Helper()
 	routeWorkerPromptsOn(pair.dest, pair.destBus)
-	pair.source.triageRouter().SetPromptRouter(pair.source.routeWorkerPrompt)
 	p := &remotePromptPair{reachPair: pair}
 	// A start for a wake here starts no provider: the wake stays queued for
 	// the spawner, as one a session has not taken in yet.
@@ -71,7 +70,6 @@ func newRemotePromptPairOn(t *testing.T, pair *reachPair, lines ...string) *remo
 // routeWorkerPromptsOn sends the fixture's router events through the same
 // prompt and Agents observers as a running destination.
 func routeWorkerPromptsOn(app *App, bus *capturedEventBus) {
-	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 	bus.mu.Lock()
 	bus.tap = app.emit
 	bus.mu.Unlock()

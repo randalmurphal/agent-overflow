@@ -42,7 +42,6 @@ func workerPromptTokens(t *testing.T, a *App, threadID string) []string {
 func TestAnOrdinarySpawnersWorkerPromptsWakeItAndItsReplyAnswersThem(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 	bus.mu.Lock()
 	bus.tap = app.tapWorkerPrompt
 	bus.mu.Unlock()
@@ -305,7 +304,6 @@ func TestAnOrdinarySpawnersFooterSaysItTakesTheWorkersPrompts(t *testing.T) {
 func TestAnOldPromptTokenCannotAnswerAReplacementSessionsPrompt(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 	bus.mu.Lock()
 	bus.tap = app.tapWorkerPrompt
 	bus.mu.Unlock()

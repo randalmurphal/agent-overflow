@@ -399,8 +399,9 @@ func (a *App) turnTookOnlyWakesLocked(threadID string, turnIndex int) (took, tic
 }
 
 // tapAgentWakeTurns keeps the marks that say which of a thread's turns are
-// ticks, from the turn starts and ends on the emit funnel. It runs before
-// the notification tap, which reads a start's mark (agentWakeTickStarted).
+// ticks, from the turn starts and ends on the emit funnel. runEmitTaps runs
+// it before the notification tap, which reads a start's mark
+// (agentWakeTickStarted).
 func (a *App) tapAgentWakeTurns(evt eventchan.Event) {
 	switch evt.Name() {
 	case eventchan.ProviderTurnStarted:
@@ -463,7 +464,7 @@ func (a *App) endAgentWakeTickTurn(threadID string, turnIndex int) {
 }
 
 // agentTurnIsTick reports whether a top-level turn is a tick, which nobody
-// needs to read when it ends cleanly (triage.SetQuietTurnClassifier): it
+// needs to read when it ends cleanly (triage.RouterConfig.QuietTurn): it
 // took messages in and every one is a loop or watch wake. A turn that took
 // nothing in is the provider's own (a background task's notification, a
 // scheduled wakeup) and is never one; a person's message in it makes it

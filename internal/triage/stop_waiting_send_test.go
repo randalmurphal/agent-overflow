@@ -386,13 +386,12 @@ func TestSampleInterrupt_UnconfirmedSteerIsNotAWaitingSend(t *testing.T) {
 // read, not quiet, and its delivery is reported once, into its own turn.
 func TestMarkInterrupt_WaitingTickIsStoppedOnceAndNotQuiet(t *testing.T) {
 	const uuid = "uuid-tick-1"
-	router, st, emissions, _ := quietTurnRouter(t, true)
 	var delivered []SendDelivery
-	router.SetSendDeliveredHook(func(_ string, d SendDelivery) {
+	router, st, emissions, _ := quietTurnRouter(t, true, RouterConfig{SendDelivered: func(_ string, d SendDelivery) {
 		if !d.AwaitingTurn {
 			delivered = append(delivered, d)
 		}
-	})
+	}})
 	runTurn(t, router, time.Now().UnixMilli()-2_000, time.Now().UnixMilli()-1_000, normalTurnCompleteMeta())
 	before, err := st.GetThread("t1")
 	if err != nil {
@@ -513,7 +512,7 @@ func TestAFailedStopRowWriteLeavesTheTurnUnstopped(t *testing.T) {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 1)

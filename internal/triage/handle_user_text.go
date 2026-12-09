@@ -304,9 +304,7 @@ func (r *Router) reportSendsConsumed(threadID string, sends []pendingSend) {
 
 // reportConsumed hands consumed sends to flushSendConsumed.
 func (r *Router) reportConsumed(threadID string, sends []ConsumedSend) {
-	r.mu.Lock()
 	consumed := r.flushSendConsumed
-	r.mu.Unlock()
 	if consumed == nil || len(sends) == 0 {
 		return
 	}
@@ -334,10 +332,7 @@ func (r *Router) persistDeferredUserText(pending *pendingSend, evt provider.Prov
 		return err
 	}
 	r.markWireOnlyUserTextSeen(item.ThreadID, providerItemID)
-	r.mu.Lock()
-	hook := r.flushUserTextConfirmed
-	r.mu.Unlock()
-	if hook != nil && !pending.AnchorRecordedAtEcho {
+	if hook := r.flushUserTextConfirmed; hook != nil && !pending.AnchorRecordedAtEcho {
 		hook(item.ThreadID, persisted)
 	}
 	return r.store.UpdateMessageAnchorProviderIDs(item.ThreadID, item.ID, providerItemID, pending.EchoParentUUID)
@@ -665,10 +660,7 @@ func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pending
 	}
 	r.markWireOnlyUserTextSeen(threadID, providerItemID)
 	if pending.QueueItemID != "" && !pending.AnchorRecordedAtEcho {
-		r.mu.Lock()
-		hook := r.flushUserTextConfirmed
-		r.mu.Unlock()
-		if hook != nil {
+		if hook := r.flushUserTextConfirmed; hook != nil {
 			hook(threadID, persisted)
 		}
 	}
@@ -689,9 +681,7 @@ func (r *Router) recordEchoBoundaryAnchor(threadID string, pending *pendingSend)
 	if pending.QueueItemID == "" || pending.AnchorRecordedAtEcho {
 		return
 	}
-	r.mu.Lock()
 	confirmedHook := r.flushUserTextConfirmed
-	r.mu.Unlock()
 	if confirmedHook == nil {
 		return
 	}
