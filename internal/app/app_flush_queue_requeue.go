@@ -83,7 +83,7 @@ func (a *App) requeueUnconfirmedFlushItemsLocked(threadID string, items []triage
 			continue
 		}
 		if withdrawnRow != "" {
-			if _, err := a.cleanupStaleFlushRow(threadID, withdrawnRow); err != nil {
+			if _, err := a.cleanupStaleFlushRow(threadID, withdrawnRow); err != nil && !errors.Is(err, store.ErrUserRowIsHistory) {
 				retireFailed = append(retireFailed, fmt.Errorf("%s: %w", withdrawnRow, err))
 			}
 		}

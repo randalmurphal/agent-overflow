@@ -207,7 +207,9 @@ provider confirmed carries was delivered and is dropped. A dispatch deletes the 
 rows of every message it carried in one statement. A marked row a
 later turn follows is history a later session ran with: the boot leaves it
 and the composer alone, and the store refuses to retire it
-(`RestoreFlushQueueToDraft`). Migration v152 cleared the marks earlier builds
+(`ErrUserRowIsHistory`). A live restore, drop or dispatch reads such a row's
+message as delivered and settles it rather than taking it back or queueing it
+again (`withoutDeliveredHistory`, `commitFlushGroup`). Migration v152 cleared the marks earlier builds
 left on such rows. The draft, the queue rows and the retired rows are written
 in one transaction, so a crash cannot repeat or lose the text.
 

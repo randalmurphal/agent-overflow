@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -120,11 +121,27 @@ func TestRestoreFlushQueueToDraftKeepsAMarkedHistoryRow(t *testing.T) {
 	}
 	merged := expected
 	merged.Content = "shown as sent"
-	if _, err := s.RestoreFlushQueueToDraft(QueueDraftRestore{Expected: expected, Merged: merged, RetireItemIDs: []string{"user:9:flush:1"}}); err == nil || !strings.Contains(err.Error(), "is history") {
-		t.Fatalf("restore of a history row = %v, want refused", err)
+	if _, err := s.RestoreFlushQueueToDraft(QueueDraftRestore{Expected: expected, Merged: merged, RetireItemIDs: []string{"user:9:flush:1"}}); !errors.Is(err, ErrUserRowIsHistory) {
+		t.Fatalf("restore of a history row = %v, want ErrUserRowIsHistory", err)
 	}
-	if _, err := s.RetireUndeliveredUserRow("history", "user:9:flush:1"); err == nil || !strings.Contains(err.Error(), "is history") {
-		t.Fatalf("retire of a history row = %v, want refused", err)
+	if _, err := s.RetireUndeliveredUserRow("history", "user:9:flush:1"); !errors.Is(err, ErrUserRowIsHistory) {
+		t.Fatalf("retire of a history row = %v, want ErrUserRowIsHistory", err)
+	}
+	if _, err := s.PromoteStaleUserRowToFlushQueueItem(FlushQueueItem{ID: "q-history", ThreadID: "history", Message: "shown as sent"}, "user:9:flush:1"); !errors.Is(err, ErrUserRowIsHistory) {
+		t.Fatalf("promote of a history row = %v, want ErrUserRowIsHistory", err)
+	}
+	if present, err := s.FlushQueueItemsPresent("history", []string{"q-history"}); err != nil || present["q-history"] {
+		t.Fatalf("queue row after a refused promote: present=%v err=%v", present, err)
+	}
+	history, err := s.MarkedHistoryUserRows("history", []string{"user:9:flush:1", "user:10", "user:10:flush:1", "user:missing"})
+	if err != nil {
+		t.Fatalf("MarkedHistoryUserRows: %v", err)
+	}
+	if len(history) != 1 || !history["user:9:flush:1"] {
+		t.Fatalf("MarkedHistoryUserRows = %v, want only the marked row a later turn follows", history)
+	}
+	if empty, err := s.MarkedHistoryUserRows("history", nil); err != nil || len(empty) != 0 {
+		t.Fatalf("MarkedHistoryUserRows(nil) = %v, %v; want empty", empty, err)
 	}
 	if _, found, err := s.GetThreadItem("history", "user:9:flush:1"); err != nil || !found {
 		t.Fatalf("history row after a refused restore: found=%v err=%v", found, err)
@@ -578,8 +595,11 @@ func TestListUnconfirmedUserRowsIncludesConfirmedUnrunBeforeLaterTurn(t *testing
 			t.Fatalf("RetireUndeliveredUserRow(%s): %v", id, err)
 		}
 	}
-	if _, err := s.RetireUndeliveredUserRow("confirmed-unrun-t", "user:1:history"); err == nil {
-		t.Fatal("RetireUndeliveredUserRow(ordinary pendingFlush history) = nil, want history error")
+	if _, err := s.RetireUndeliveredUserRow("confirmed-unrun-t", "user:1:history"); !errors.Is(err, ErrUserRowIsHistory) {
+		t.Fatalf("RetireUndeliveredUserRow(ordinary pendingFlush history) = %v, want ErrUserRowIsHistory", err)
+	}
+	if history, err := s.MarkedHistoryUserRows("confirmed-unrun-t", []string{"user:1:unrun", "user:1:both", "user:1:history"}); err != nil || len(history) != 1 || !history["user:1:history"] {
+		t.Fatalf("MarkedHistoryUserRows = %v, %v; want only the ordinary marked history row", history, err)
 	}
 }
 

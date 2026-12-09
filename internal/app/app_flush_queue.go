@@ -583,7 +583,11 @@ func (a *App) retireWithdrawnCopies(threadID string, copies []triage.QueuedFlush
 // withdrawal from now on finds dispatched (flushItemWritten). A withdrawal
 // and a send of one message are thereby ordered: whichever takes the lock
 // first wins. The timeline row a dropped message still had goes with it
-// (retireWithdrawnCopies). The caller holds the thread's action lock.
+// (retireWithdrawnCopies). A message whose earlier row the store keeps as
+// history (store.ErrUserRowIsHistory) was delivered: it leaves the group
+// and settles as a dispatched one, so its row's refusal to be taken back
+// never holds the queue (settleDeliveredHistory). The caller holds the
+// thread's action lock.
 func (a *App) commitFlushGroup(threadID string, generation uint64, group []triage.QueuedFlushItem) ([]triage.QueuedFlushItem, error) {
 	if a.shuttingDown.Load() || a.flushDispatch.restoreAborted.Load() {
 		return nil, ErrShuttingDown
@@ -602,17 +606,27 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 		unlock()
 		return nil, err
 	}
+	var staleRows []string
+	for _, item := range group {
+		staleRows = append(staleRows, staleRowsOf(item)...)
+	}
+	history := a.historyRows(threadID, staleRows)
 	sending := make([]triage.QueuedFlushItem, 0, len(group))
 	writing := make(map[string]struct{}, len(group))
 	dropped := make(map[string]struct{})
 	var withdrawn []triage.QueuedFlushItem
+	var delivered []triage.UnconfirmedFlushItem
 	for _, item := range group {
-		if item.NoRow || present[item.ID] {
-			sending = append(sending, item)
-			writing[item.ID] = struct{}{}
-		} else {
+		switch {
+		case !item.NoRow && !present[item.ID]:
 			dropped[item.ID] = struct{}{}
 			withdrawn = append(withdrawn, item)
+		case history[item.StaleUserItemID]:
+			dropped[item.ID] = struct{}{}
+			delivered = append(delivered, unconfirmedFromQueued(item))
+		default:
+			sending = append(sending, item)
+			writing[item.ID] = struct{}{}
 		}
 	}
 	a.flushDispatch.mu.Lock()
@@ -627,6 +641,7 @@ func (a *App) commitFlushGroup(threadID string, generation uint64, group []triag
 	a.flushDispatch.mu.Unlock()
 	retireErr := a.retireWithdrawnCopies(threadID, withdrawn)
 	unlock()
+	a.settleDeliveredHistory(threadID, delivered)
 	a.finishRequeue(threadID, requeueOutcome{retire: retireErr})
 	return sending, nil
 }
