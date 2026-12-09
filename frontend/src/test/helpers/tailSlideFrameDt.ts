@@ -1,13 +1,16 @@
 // Dual-clock frame-step upper bound for browser continuity tests that sample
 // line-slide motion across real requestAnimationFrame ticks.
 //
-// Two browser scheduling facts prevent comparing slide displacement solely
-// against `frames[i-1].t - frames[i-2].t`:
+// Two browser scheduling facts shape the sampler and the bound:
 //
-//   1. `animationFrameBatcher` re-arms its next rAF synchronously inside its
-//      own callback while an async sampler awaits a microtask before queueing
-//      the next rAF, so the step visible between samples i-1 and i can have
-//      run with either frame i-1 or frame i.
+//   1. `animationFrameBatcher` and the sampler register separate rAF
+//      callbacks whose order within a frame changes as either one re-arms.
+//      A geometry read inside the sampler's callback that runs after the
+//      batcher's sees the reveal's lines laid out before ResizeObserver
+//      inverts them onto the slide, and an order change moves a slide step
+//      to the other side of the read. `sampleAnimationFrame` reads after the
+//      frame paints instead, so the motion between samples `i - 1` and `i`
+//      is the frames that ran between them, whatever the callback order.
 //   2. Under loaded software Chromium, presentation timestamps (`frameTime`)
 //      can advance in synthetic 16.67 ms steps while callback delivery wall
 //      time (`performance.now()`) averages 21-30 ms. `cadence.ts` switches to
@@ -34,11 +37,21 @@ const CLOCK_RATE_TOLERANCE = 0.08;
 const MISMATCH_EVIDENCE_TICKS = 8;
 const MISMATCH_HOLD_TICKS = 64;
 
-/** Wait for the next animation frame and record both presentation and delivery times. */
+/**
+ * Wait for the next frame to paint and record its presentation and delivery
+ * times. Resolves from a message task the frame callback posts, which runs
+ * after that frame's rAF callbacks, ResizeObserver deliveries and paint.
+ */
 export function sampleAnimationFrame(): Promise<{ frameTime: number; wall: number }> {
   return new Promise((resolve) => {
     requestAnimationFrame((frameTime) => {
-      resolve({ frameTime, wall: performance.now() });
+      const wall = performance.now();
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve({ frameTime, wall });
+      };
+      channel.port2.postMessage(null);
     });
   });
 }
@@ -128,10 +141,7 @@ function frameStepBound(frames: readonly TimedFrame[], index: number): number {
   return bound;
 }
 
-/** Upper bound on the legitimate slide-step dt (ms) between samples `i - 1` and `i`. */
+/** Upper bound on the legitimate slide-step dt (ms) between painted samples `i - 1` and `i`. */
 export function paintedSlideDt(frames: readonly TimedFrame[], i: number): number {
-  return Math.max(
-    frameStepBound(frames, i),
-    i >= 2 ? frameStepBound(frames, i - 1) : 0,
-  );
+  return frameStepBound(frames, i);
 }
