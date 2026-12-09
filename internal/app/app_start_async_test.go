@@ -146,6 +146,21 @@ func asyncStartGoroutines() int {
 	}
 }
 
+// databaseWithPendingMigrations writes the app's database for a boot that
+// must run the migration chain: one migrated through v1. A new database is
+// created at the latest version without running it.
+func databaseWithPendingMigrations(t *testing.T, a *App) string {
+	t.Helper()
+	dbPath := filepath.Join(a.dataDirOverride, "agent-overflow", databaseFileName)
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteDatabaseThrough(t.Context(), dbPath, 1); err != nil {
+		t.Fatalf("write a v1 database: %v", err)
+	}
+	return dbPath
+}
+
 // TestAsyncStartCanceledMidMigrationStopsWithoutReporting: closing the
 // desktop window while Start is inside the migration chain cancels it.
 // stopAsyncStart waits for Start to return, the canceled Start reports
@@ -154,6 +169,7 @@ func asyncStartGoroutines() int {
 // partial App.
 func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 	a := newBootTestApp(t)
+	dbPath := databaseWithPendingMigrations(t, a)
 	progress := newRecordingBootProgress("store.migrate")
 	SetBootProgress(a, progress)
 	var doneCalls []error
@@ -192,7 +208,6 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 	}
 	// The database and its WAL are watched before the first migration
 	// runs, so a long statement that writes reads as progress.
-	dbPath := filepath.Join(a.dataDirOverride, "agent-overflow", databaseFileName)
 	progress.mu.Lock()
 	watched := append([]string(nil), progress.watched...)
 	progress.mu.Unlock()
@@ -242,7 +257,8 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 		t.Fatalf("%d Start goroutines remain after stopAsyncStart", n)
 	}
 
-	// Nothing was applied: reopening runs the whole chain from the start.
+	// Nothing was applied: reopening runs the chain from the migration
+	// the canceled Start began.
 	var first store.MigrationStep
 	st, err := store.NewWithOptions(dbPath, store.Options{OnMigration: func(step store.MigrationStep) {
 		if step.Index == 1 {
@@ -265,11 +281,12 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 	a.stopAsyncStart()
 }
 
-// TestBootNamesTheRunningPartOfARebuild: a fresh boot's migration phase
-// begins once, and a rebuild's details name each index build and the
+// TestBootNamesTheRunningPartOfARebuild: a boot's migration phase begins
+// once, and a rebuild's details name each index build and the
 // foreign key check under the migration's own step.
 func TestBootNamesTheRunningPartOfARebuild(t *testing.T) {
 	a := newBootTestApp(t)
+	databaseWithPendingMigrations(t, a)
 	progress := newRecordingBootProgress("app.init_identity")
 	SetBootProgress(a, progress)
 	var stopOnce sync.Once

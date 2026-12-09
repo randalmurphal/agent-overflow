@@ -936,7 +936,7 @@ test('stopping a backend inside a test attaches its stderr tail to the test', as
   await app.close();
   const attachment = test.info().attachments.find((entry) => entry.name === `backend ${app.bootstrap.pid} stderr`);
   expect(attachment?.contentType).toBe('text/plain');
-  expect(attachment?.body?.toString()).toMatch(/store: migration v\d+ applied/);
+  expect(attachment?.body?.toString()).toMatch(/store: schema creation reached v\d+/);
 });
 
 test('a pairing wait that times out attaches each side and quotes its slow steps', async () => {

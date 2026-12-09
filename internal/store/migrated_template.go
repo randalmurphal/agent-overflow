@@ -17,8 +17,8 @@ var processTemplate = newMigratedTemplate(buildMigratedImage, scratchReadConns)
 // result is what New returns for a missing file: the same schema,
 // migration version, deferred watermark and file-level PRAGMAs, and an
 // identity of its own. Only the migration rows' applied times differ. The
-// file is a copy of an empty database the migration chain ran on once per
-// process, so the chain is not replayed per database.
+// file is a copy of a new database built once per process, so the schema
+// is not created per database.
 //
 // It is for a database the caller deletes after use. Neither the image
 // build, the copy nor the open store syncs anything to disk
