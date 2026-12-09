@@ -253,6 +253,9 @@ func (s *Service) ReadWorktrees(projectPath, label string) (WorktreeRegistry, er
 }
 
 func RegisteredWorktreeBranch(registry WorktreeRegistry, target WorktreeTarget) (string, bool) {
+	if strings.TrimSpace(target.Path) == "" {
+		return target.Branch, false
+	}
 	for _, worktree := range registry.Worktrees {
 		if !gitops.SameFilesystemPath(worktree.Path, target.Path) {
 			continue

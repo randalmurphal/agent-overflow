@@ -179,13 +179,13 @@ func (s *Service) ClearTreeWorkspaces(members []store.WorkItem) error {
 			continue
 		}
 		for _, unit := range units {
-			if strings.TrimSpace(unit.WorktreePath) == "" {
+			if strings.TrimSpace(unit.WorktreePath) == "" && strings.TrimSpace(unit.Branch) == "" {
 				continue
 			}
 			if err := database.AttachWorkItemUnitWorkspace(
-				unit.ItemID, unit.PhaseID, unit.Attempt, unit.UnitID, unit.Branch, "",
+				unit.ItemID, unit.PhaseID, unit.Attempt, unit.UnitID, "", "",
 			); err != nil {
-				errs = append(errs, fmt.Errorf("clear unit %q worktree path: %w", unit.UnitID, err))
+				errs = append(errs, fmt.Errorf("clear unit %q workspace: %w", unit.UnitID, err))
 			}
 		}
 	}

@@ -454,6 +454,13 @@ func TestDiscardAfterCleanupDeletesTheKeptBranches(t *testing.T) {
 	if stored := f.get("root"); stored.Branch != "" {
 		t.Fatalf("root branch = %q, want cleared", stored.Branch)
 	}
+	afterPreview, err := f.service.DiscardPreview("root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterPreview.Worktrees) != 0 {
+		t.Fatalf("post-discard preview worktrees = %+v, want empty", afterPreview.Worktrees)
+	}
 }
 
 // A root with no checkout of its own still holds its tree's: a called run's
