@@ -52,7 +52,7 @@ import {
 } from './companionPanes.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactThread } from './layoutMode.svelte';
 import { appStorageGet, appStorageSet, resetAppStorageForTest } from './appStorage';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { onPaneReveal } from './uiChannels';
 import { prependThread, replaceAllThreads } from './threads.svelte';
 import { openDraftThreadForProject } from './threadCreation.svelte';
 import { addProjectLocal, resetProjectsForTest } from './projects.svelte';
@@ -216,10 +216,10 @@ describe('opening a tool', () => {
   it('reveals and focuses an already-open tool instead of opening a second one', () => {
     threadLayout([toolItem('workflows'), threadItem('right')], 'right');
     const reveals: string[] = [];
-    const onReveal = (event: Event) => reveals.push((event as CustomEvent<{ paneId: string }>).detail.paneId);
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const onReveal = (paneId: string) => reveals.push(paneId);
+    const offReveal = onPaneReveal(onReveal);
     openTool('workflows');
-    window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+    offReveal();
     expect(layoutIds()).toEqual(['tool-workflows', 'right']);
     expect(getPane('right')).toBeDefined();
     expect(getFocusedPaneId()).toBe('tool-workflows');
@@ -245,12 +245,12 @@ describe('opening a tool', () => {
 describe('placing a tool at an insert index', () => {
   function revealsOf(run: () => void): string[] {
     const reveals: string[] = [];
-    const onReveal = (event: Event) => reveals.push((event as CustomEvent<{ paneId: string }>).detail.paneId);
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const onReveal = (paneId: string) => reveals.push(paneId);
+    const offReveal = onPaneReveal(onReveal);
     try {
       run();
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
     }
     return reveals;
   }

@@ -10,7 +10,7 @@
   import { isSurfaceDismissalEvent } from './lib/utils/surfaceDismissal';
   import { getFocusedPaneOrNull, getPane, iterPanes, openThreadFromNavigation, resetPaneRegistry } from './lib/stores/panes.svelte';
   import { setupEventListeners } from './lib/stores/events';
-  import { OPEN_GIT_DIALOG_EVENT, type OpenGitDialogDetail } from './lib/stores/eventNames';
+  import { requestGitDialog } from './lib/stores/uiChannels';
   import { getThreadById } from './lib/stores/threads.svelte';
   import { loadSidebarCatalogs } from './lib/stores/sidebarCatalogs';
   import { refreshAgentWakes } from './lib/stores/threadWakes.svelte';
@@ -618,13 +618,8 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     registerBuiltinCommands({
       openThreadForm: () => requestNewThread(false),
       openThreadFormInNewPane: () => requestNewThread(true),
-      openGitDialog: (paneId, dialog) => {
-        // The git dialogs live inside GitActionsControl (deep in the chat
-        // tree). A CustomEvent keeps App.svelte from owning a reference to
-        // a component it never renders.
-        const detail: OpenGitDialogDetail = { paneId, dialog };
-        window.dispatchEvent(new CustomEvent(OPEN_GIT_DIALOG_EVENT, { detail }));
-      },
+      // The git dialogs live inside GitActionsControl, deep in the chat tree.
+      openGitDialog: requestGitDialog,
       focusThreadSearch: () => searchFocuser?.(),
       requestThreadJump,
       isEditingFocusedIn,

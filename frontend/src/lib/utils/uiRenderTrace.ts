@@ -67,7 +67,6 @@ interface UiTraceApi {
 declare global {
   interface Window {
     __agentOverflowUiTrace?: UiTraceApi;
-    __stickState?: () => Record<string, unknown>;
   }
 }
 
@@ -93,6 +92,8 @@ let lastTraceFilePath: string | null = null;
 const store = createStore();
 const bugReportHotkeyInstalled = store.value(() => false);
 const traceFile = store.value<UiTraceFile | null>(() => null);
+const stickStateReader = store.value<(() => Record<string, unknown>) | null>(() => null);
+const paneGeometry = store.value<BugReportPaneGeometry | null>(() => null);
 store.onReset(() => {
   clearUiRenderTrace();
   enabled = initialEnabled();
@@ -104,6 +105,27 @@ function initialEnabled(): boolean {
   // builds where the env var is intentionally not set; with the env-var
   // gate, that path is unreachable.
   return UI_TRACE_BUILD_GATE;
+}
+
+/** The pane-geometry probe's dump, recorder toggle and rolling buffer. */
+export interface BugReportPaneGeometry {
+  dump(): Record<string, unknown>;
+  toggleRecording(): boolean;
+  recording(): ReadonlyArray<{ t: number; panes: Record<string, unknown> }>;
+}
+
+/** The pane geometry a bug report captures and Ctrl+Shift+Y records.
+ * paneGeometryProbe.ts installs it with the first pane's probe and clears it
+ * with the last, as it does the window hooks. */
+export function setBugReportPaneGeometry(probe: BugReportPaneGeometry | null): void {
+  paneGeometry.current = probe;
+}
+
+/** The stick state a bug report captures. scroll/devHook.ts installs the
+ * newest timeline's reader beside `window.__stickState` and clears it with
+ * that hook. */
+export function setBugReportStickState(reader: (() => Record<string, unknown>) | null): void {
+  stickStateReader.current = reader;
 }
 
 export function isUiRenderTraceEnabled(): boolean {
@@ -269,13 +291,13 @@ function installBugReportHotkey(): void {
       // not just the instant the key was pressed. Deliberately NOT KeyR:
       // Ctrl+Shift+R is the webview's hard-reload and is not page-cancelable.
       e.preventDefault();
-      const record = window.__paneGeometryRecord;
-      if (!record) {
+      const probe = paneGeometry.current;
+      if (!probe) {
         console.info('[BugReport] pane-geometry probe not active yet — open a thread first.');
         return;
       }
       console.info(
-        record()
+        probe.toggleRecording()
           ? '[BugReport] pane-geometry recording ON. Now make the glitch happen on screen (toggle a companion pane, or continue a chat), then press Ctrl+Shift+B to dump.'
           : '[BugReport] pane-geometry recording OFF.',
       );
@@ -284,13 +306,14 @@ function installBugReportHotkey(): void {
 }
 
 async function captureBugReport(): Promise<void> {
-  const stickState = window.__stickState?.() ?? null;
+  const stickState = stickStateReader.current?.() ?? null;
   // Per-pane geometry dump (utils/paneGeometryProbe.ts). Unlike stickState
   // (last-writer-wins, single pane, distanceFromBottom-centric), this reports
   // EVERY mounted timeline with the engine's bottom-row slot vs the real DOM
   // row height — the deltas that discriminate the width-reflow strand, where a
   // healthy bottom and the strand both read distanceFromBottom ~0.
-  const paneGeometry = window.__paneGeometry?.() ?? null;
+  const probe = paneGeometry.current;
+  const paneGeometryDump = probe?.dump() ?? null;
   const capturedAt = Date.now();
   // If the rolling sampler was armed (Ctrl+Shift+Y), it holds up to ~80 full
   // multi-pane frames — for a transient strand that self-heals in ~1s, THIS, not
@@ -299,7 +322,7 @@ async function captureBugReport(): Promise<void> {
   // marker was silently dropped (`__droppedOversize`) and every capture came back
   // empty. Emit each frame as its OWN trace line instead (one frame ≈ one
   // single-shot dump, well under cap) and correlate to the marker by `recId`.
-  const recording = window.__paneGeometryRecording?.() ?? null;
+  const recording = probe?.recording() ?? null;
   if (recording) {
     for (const frame of recording) {
       recordUiTrace('user.bugReportRecFrame', {
@@ -318,7 +341,7 @@ async function captureBugReport(): Promise<void> {
     capturedAt,
     href: typeof location !== 'undefined' ? redactDiagnosticText(location.href) : '',
     stickState,
-    paneGeometry,
+    paneGeometry: paneGeometryDump,
     paneGeometryRecordingFrames: recording?.length ?? null,
   });
   // Force-flush before bookmarking so the marker is on disk and the

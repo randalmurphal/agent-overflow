@@ -49,6 +49,7 @@
 // Mirrors timelineMemoryDiagnostics.ts: per-pane registry, dev-only build gate.
 
 import { nowMs } from './clock';
+import { setBugReportPaneGeometry, type BugReportPaneGeometry } from './uiRenderTrace';
 
 const PANE_GEOMETRY_BUILD_GATE =
   import.meta.env.DEV ||
@@ -129,6 +130,7 @@ export function installPaneGeometryProbe(
   window.__paneGeometry = dumpAllPaneGeometry;
   window.__paneGeometryRecord = setPaneGeometryRecording;
   window.__paneGeometryRecording = getPaneGeometryRecording;
+  setBugReportPaneGeometry(BUG_REPORT_CAPTURE);
   return () => {
     if (gettersByPane.get(paneId) === getSnapshot) {
       gettersByPane.delete(paneId);
@@ -141,6 +143,7 @@ export function installPaneGeometryProbe(
       delete window.__paneGeometry;
       delete window.__paneGeometryRecord;
       delete window.__paneGeometryRecording;
+      setBugReportPaneGeometry(null);
     }
   };
 }
@@ -152,6 +155,14 @@ function dumpAllPaneGeometry(): Record<string, PaneGeometrySnapshot> {
   }
   return out;
 }
+
+// What the bug-report hotkeys (uiRenderTrace.ts) read while a pane's probe
+// is installed, the same surface as the window hooks.
+const BUG_REPORT_CAPTURE: BugReportPaneGeometry = {
+  dump: dumpAllPaneGeometry,
+  toggleRecording: () => setPaneGeometryRecording(),
+  recording: getPaneGeometryRecording,
+};
 
 const RECORDING_SAMPLE_INTERVAL_MS = 100;
 // ~8s of history at 10Hz — long enough to hold a trigger and the self-heal that

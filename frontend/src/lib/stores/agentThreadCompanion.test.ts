@@ -16,7 +16,7 @@ import {
   openCompanion,
 } from './companionPanes.svelte';
 import { installCompanionStash } from './companionStash';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { onPaneReveal } from './uiChannels';
 import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
   createPane,
@@ -97,14 +97,14 @@ describe('openAgentThreadCompanion', () => {
     await openThreadInPane(SOURCE, 'main');
 
     const revealed: string[] = [];
-    const onReveal = ((event: CustomEvent<{ paneId: string }>) => {
-      revealed.push(event.detail.paneId);
-    }) as EventListener;
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const onReveal = (paneId: string) => {
+      revealed.push(paneId);
+    };
+    const offReveal = onPaneReveal(onReveal);
     try {
       await openAgentThreadCompanion(getPane('main')!, WORKER);
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
     }
 
     expect(paneIds()).toEqual(['main', shown.paneId]);

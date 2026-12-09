@@ -22,7 +22,7 @@ import { addressFocusIntent, armAddressFocus, focusBrowserAddressBar, hasAddress
 import { removeDeletedThread } from './threads.svelte';
 import { closeCompanion, companionForSource, installCompanionPanes } from './companionPanes.svelte';
 import { getPromotedPaneId, promotePane, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { onPaneReveal } from './uiChannels';
 import { createPane, focusPane, getPane } from './panes.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { attachBrowserPaneForTest, pageIdForTest, paneForTest } from '../../test/helpers/browserPane';
@@ -193,14 +193,13 @@ describe('the chat header browser button', () => {
   // brings a pane out from under it.
   describe('while a pane is maximized', () => {
     let reveals: string[] = [];
-    const onReveal = (event: Event): void => {
-      reveals.push((event as CustomEvent<{ paneId: string }>).detail.paneId);
+    const onReveal = (paneId: string): void => {
+      reveals.push(paneId);
     };
     beforeEach(() => {
       reveals = [];
-      window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+      return onPaneReveal(onReveal);
     });
-    afterEach(() => window.removeEventListener(REVEAL_PANE_EVENT, onReveal));
 
     it('a state from the agent opens the pane without revealing it; with none maximized it reveals', () => {
       promotePane('main');

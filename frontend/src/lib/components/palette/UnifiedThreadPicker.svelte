@@ -15,7 +15,7 @@
   import { pathBasename } from '../../utils/pathDisplay';
   import { getProviderDefinition } from '../../providers/catalog';
   import { lastKnownThreadStatusPill, resolveThreadStatusPill } from '../../utils/threadStatusPill';
-  import { PICKER_TOGGLE_INPUT_EVENT } from '../../stores/eventNames';
+  import { onPickerToggleInput } from '../../stores/uiChannels';
   import { isHiddenThreadMode } from '../../utils/threadModes';
   import { hiddenAssistantThread } from '../../stores/assistants.svelte';
 
@@ -100,17 +100,15 @@
   });
 
   $effect(() => {
-    if (!open || typeof window === 'undefined') return;
-    const handler = (): void => {
+    if (!open) return;
+    return onPickerToggleInput(() => {
       if (document.activeElement === searchEl) {
         listEl?.focus();
       } else {
         searchEl?.focus();
         searchEl?.select();
       }
-    };
-    window.addEventListener(PICKER_TOGGLE_INPUT_EVENT, handler);
-    return () => window.removeEventListener(PICKER_TOGGLE_INPUT_EVENT, handler);
+    });
   });
 
   // Clamp the active index whenever the hit list shrinks.

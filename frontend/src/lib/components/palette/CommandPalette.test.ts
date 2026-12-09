@@ -7,6 +7,7 @@ import {
   type CommandContext,
 } from '../../stores/commandRegistry.svelte';
 import { closePalette, openPalette } from '../../stores/palette.svelte';
+import { requestPickerToggleInput } from '../../stores/uiChannels';
 import {
   resetKeybindingsStore,
   setKeybindingsForTest,
@@ -197,6 +198,20 @@ describe('<CommandPalette>', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(document.activeElement).toBe(getByRole('listbox', { name: /commands/i }));
+  });
+
+  it('the picker toggle request moves focus between the list and the input', async () => {
+    registerCommand({ id: 'a', label: 'Alpha', run: () => {} });
+    openPalette();
+    const { getByRole, getByTestId } = render(CommandPalette, { props: { context: baseCtx() } });
+    await Promise.resolve();
+    await Promise.resolve();
+    const list = getByRole('listbox', { name: /commands/i });
+    expect(document.activeElement).toBe(list);
+    requestPickerToggleInput();
+    expect(document.activeElement).toBe(getByTestId('command-palette-input'));
+    requestPickerToggleInput();
+    expect(document.activeElement).toBe(list);
   });
 
   it('starts every opening with an empty query on the first row', async () => {

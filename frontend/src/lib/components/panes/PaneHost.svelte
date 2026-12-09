@@ -33,7 +33,7 @@
   } from '../../stores/paneLayout.svelte';
   import { isToolKind } from '../../types/toolPane';
   import { setPaneHostWidth } from '../../stores/layoutMetrics.svelte';
-  import { REVEAL_PANE_EVENT } from '../../stores/eventNames';
+  import { onPaneReveal } from '../../stores/uiChannels';
   import { compactShownPaneId, getCompactScreen, isCompactLayout, noteCompactPaneShown } from '../../stores/layoutMode.svelte';
   import PaneDivider from './PaneDivider.svelte';
   import { measurePane } from './measurePane';
@@ -266,13 +266,8 @@
 
   $effect(() => {
     const el = hostEl;
-    if (!el || typeof window === 'undefined') return;
-    const handleReveal = (event: Event): void => {
-      const detail = (event as CustomEvent<{ paneId?: string }>).detail;
-      if (detail?.paneId) reveal.request(detail.paneId);
-    };
-    window.addEventListener(REVEAL_PANE_EVENT, handleReveal);
-    return () => window.removeEventListener(REVEAL_PANE_EVENT, handleReveal);
+    if (!el) return;
+    return onPaneReveal((paneId) => reveal.request(paneId));
   });
 
   $effect(() => {

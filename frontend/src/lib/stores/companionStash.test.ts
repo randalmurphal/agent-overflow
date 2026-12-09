@@ -18,7 +18,7 @@ import {
 } from './companionPanes.svelte';
 import { installCompanionStash, resetCompanionStashForTest, stashCompanions } from './companionStash';
 import { draftPlaceholderId } from '../utils/draftPlaceholderId';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { onPaneReveal } from './uiChannels';
 import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
   closePanesShowingThread,
@@ -100,14 +100,14 @@ describe('companion stash', () => {
 
     // They reopen without revealing them or moving focus.
     const revealed: string[] = [];
-    const onReveal = ((event: CustomEvent<{ paneId: string }>) => {
-      revealed.push(event.detail.paneId);
-    }) as EventListener;
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const onReveal = (paneId: string) => {
+      revealed.push(paneId);
+    };
+    const offReveal = onPaneReveal(onReveal);
     try {
       await mountMain(A);
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
     }
     expect(paneIds()).toEqual(['main', 'plan-main', 'review-main', 'agent-main']);
     expect(isCompanionOpen('main', 'plan')).toBe(true);
