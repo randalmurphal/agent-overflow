@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 // releaseUnused finalizes the statements that have not run since the
@@ -299,5 +302,139 @@ func TestActiveWorkloadKeepsTheStatementCacheHot(t *testing.T) {
 	hits, misses := after.StatementHits-before.StatementHits, after.StatementMisses-before.StatementMisses
 	if rate := float64(hits) / float64(hits+misses); rate < 0.99 {
 		t.Fatalf("writer hit rate %.4f (%d hits, %d misses), want at least 0.99", rate, hits, misses)
+	}
+}
+
+// A store whose file a restore or the conversion owns is not idle:
+// ReleaseIdleMemory trims nothing and returns at once.
+func TestReleaseIdleMemorySkipsAStoreWhoseFileIsOwned(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "owned")
+	for range 2 {
+		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustCreateThread(t, s, "owned-2")
+	before := s.PoolStats().Writer.CachedStatements
+	s.fileMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- s.ReleaseIdleMemory(t.Context()) }()
+	select {
+	case err := <-done:
+		s.fileMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		s.fileMu.Unlock()
+		t.Fatal("ReleaseIdleMemory waited for the file a restore or conversion owns")
+	}
+	// The skipped call cleared no mark: the next call keeps every
+	// statement and the one after finalizes them.
+	for _, want := range []int64{before, 0} {
+		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.PoolStats().Writer.CachedStatements; before == 0 || got != want {
+			t.Fatalf("writer statements %d, want %d of %d", got, want, before)
+		}
+	}
+}
+
+// A call whose context has no deadline stops waiting for a connection
+// after releaseIdleMemoryWait, so it cannot hold the connections it took.
+func TestReleaseIdleMemoryBoundsItsWaitWithoutADeadline(t *testing.T) {
+	s, err := NewWithOptions(newTestStorePath(t), Options{idleTrimWait: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	writer, err := s.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.ReleaseIdleMemory(context.Background()) }()
+	select {
+	case err = <-done:
+	case <-time.After(10 * time.Second):
+	}
+	if closeErr := writer.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ReleaseIdleMemory with the writer held = %v, want the bounded wait's deadline", err)
+	}
+}
+
+// PRAGMA shrink_memory on the writer frees every connection's unpinned
+// pages: the page caches share one budget.
+func TestReleaseIdleMemoryEmptiesEveryPageCache(t *testing.T) {
+	s := newTestStore(t)
+	s.stopCheckpointer()
+	ctx := t.Context()
+	mustExec(t, s.db, `CREATE TABLE zz_idle_pages (b BLOB)`)
+	// About 400 KB, within each connection's share of the budget.
+	mustExec(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+		INSERT INTO zz_idle_pages (b) SELECT randomblob(3000) FROM n`)
+	takeAll := func() []*sql.Conn {
+		t.Helper()
+		writer, err := s.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns := []*sql.Conn{writer}
+		for range readPoolConns {
+			conn, err := s.read.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, conn)
+		}
+		return conns
+	}
+	cacheUsed := func(conns []*sql.Conn) []int {
+		t.Helper()
+		used := make([]int, len(conns))
+		for i, conn := range conns {
+			var err error
+			if used[i], err = connCacheUsed(conn); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return used
+	}
+	returnAll := func(conns []*sql.Conn) {
+		t.Helper()
+		for _, conn := range conns {
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	conns := takeAll()
+	for _, conn := range conns {
+		var n int
+		if err := conn.QueryRowContext(ctx, `SELECT sum(length(b)) FROM zz_idle_pages`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := cacheUsed(conns)
+	returnAll(conns)
+	if err := s.ReleaseIdleMemory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	conns = takeAll()
+	after := cacheUsed(conns)
+	returnAll(conns)
+	for i := range conns {
+		if before[i] < 256<<10 || after[i] > 32<<10 {
+			t.Fatalf("connection %d (0 is the writer) held %d KiB of pages, %d KiB after ReleaseIdleMemory", i, before[i]>>10, after[i]>>10)
+		}
 	}
 }

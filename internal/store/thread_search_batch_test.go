@@ -138,6 +138,11 @@ func TestSearchBatchesOfAnyLengthShareStatements(t *testing.T) {
 	if indexed != total || matched != total {
 		t.Fatalf("indexed %d rows with %d documents, want %d", indexed, matched, total)
 	}
+	// The old text is deleted by rowid lookups, not a scan of the index.
+	plan := explainPlan(t, s, clearSearchBatchTextSQL, "[]")
+	if len(plan) == 0 || !strings.Contains(plan[0].detail, "thread_search VIRTUAL TABLE INDEX 0:=") {
+		t.Fatalf("the batch text delete does not look up rowids: %+v", plan)
+	}
 }
 
 // The reads that take a list of ids compile one statement whatever the

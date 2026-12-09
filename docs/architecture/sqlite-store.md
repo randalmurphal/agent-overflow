@@ -50,14 +50,17 @@ busy, and the same text run meanwhile on that connection compiles for the call.
 
 `ReleaseIdleMemory` (`idle_memory.go`) is for an idle moment. It trims the
 writer and the idle read connections in place: each connection finalizes the
-cached statements that have not run since the previous call, so a statement
-survives one call after its last run, and `PRAGMA shrink_memory` on the writer
+cached statements that have not run since the previous call, so a call keeps
+the statements of the activity since the previous one and a second call with
+no activity between finalizes them too. `PRAGMA shrink_memory` on the writer
 then frees the unpinned pages of the shared page cache. No connection closes.
 The writer's state must persist, and a new read connection costs about 5 ms
 (its DSN pragmas and the schema parse) while the pool opens waiting connections
-one at a time, so the first reads after the read pool closed idle connections
-took about 45 ms against about 1 ms on open ones and 3 ms after a trim
-(`BenchmarkReadFanOutAfterIdleTrim`).
+one at a time, so a client's first reads after the read pool closed idle
+connections took about 45 ms, against about 1 ms on open connections and 3 ms
+after a trim (`BenchmarkReadFanOutAfterIdleTrim`). A turn's first writes after
+every statement was finalized take about 3 ms against 0.4 ms
+(`BenchmarkFirstWriteAfterIdleTrim`).
 
 Live item writes (`groupWriteItems` and the streaming appends) share commits
 with the writes queued behind them; the `groupCommit` comment in

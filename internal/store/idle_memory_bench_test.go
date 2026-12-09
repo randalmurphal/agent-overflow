@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -83,6 +84,62 @@ func BenchmarkReadFanOutAfterIdleTrim(b *testing.B) {
 				}
 				b.StartTimer()
 				rounds = append(rounds, runReadFanOut(b, s, thread, item))
+			}
+			b.StopTimer()
+			slices.Sort(rounds)
+			b.ReportMetric(float64(rounds[len(rounds)/2].Microseconds())/1000, "p50-ms")
+			b.ReportMetric(float64(rounds[len(rounds)*95/100].Microseconds())/1000, "p95-ms")
+		})
+	}
+}
+
+// BenchmarkFirstWriteAfterIdleTrim times a turn's first writes on hot
+// writer statements and after two ReleaseIdleMemory calls with no write
+// between, which finalize every cached statement.
+//
+//	make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS='-run NONE -bench FirstWriteAfterIdleTrim -benchtime 300x'
+func BenchmarkFirstWriteAfterIdleTrim(b *testing.B) {
+	for _, mode := range []string{"hot", "flushed"} {
+		b.Run(mode, func(b *testing.B) {
+			s, err := New(newTestStorePath(b))
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() {
+				if err := s.Close(); err != nil {
+					b.Error(err)
+				}
+			})
+			const thread = "first-write"
+			ids := localHistoryFixture(b, s, thread, 50)
+			write := func(i int) time.Duration {
+				at := int64(1_700_000_000_000 + i)
+				start := time.Now()
+				item := Item{ID: fmt.Sprint("w-", i), ThreadID: thread, TurnIndex: 9, Kind: "assistant_text",
+					Role: "assistant", Status: "streaming", Meta: "{}", CreatedAt: at, UpdatedAt: at}
+				if _, err := s.AppendItem(item); err != nil {
+					b.Fatal(err)
+				}
+				summary := fmt.Sprint("settled ", i)
+				if _, err := s.UpdateItemFields(thread, ids[i%len(ids)], ItemPartialUpdate{Summary: &summary}); err != nil {
+					b.Fatal(err)
+				}
+				return time.Since(start)
+			}
+			write(0)
+			rounds := make([]time.Duration, 0, b.N)
+			b.ResetTimer()
+			for i := range b.N {
+				b.StopTimer()
+				if mode == "flushed" {
+					for range 2 {
+						if err := s.ReleaseIdleMemory(context.Background()); err != nil {
+							b.Fatal(err)
+						}
+					}
+				}
+				b.StartTimer()
+				rounds = append(rounds, write(i+1))
 			}
 			b.StopTimer()
 			slices.Sort(rounds)

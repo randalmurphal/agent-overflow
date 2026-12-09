@@ -5,30 +5,45 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ReleaseIdleMemory returns the SQLite memory the store holds for work that
 // has gone quiet. It is for an idle moment: it holds the writer and the
 // idle read connections while it trims them, which takes well under a
-// millisecond per connection.
+// millisecond per connection. Its waits for connections end at ctx's
+// deadline, or after releaseIdleMemoryWait when ctx has none, so a read
+// that takes the last idle connection while the call holds the others
+// cannot keep them held.
 //
-// Every connection is trimmed in place, never closed. Writes depend on the
-// writer connection's state, and a read connection costs about 5 ms to
-// open (its DSN pragmas and the schema parse) while the pool opens waiting
-// connections one at a time, so a client's first reads after the read pool
-// closed idle connections took about 45 ms instead of 1
-// (BenchmarkReadFanOutAfterIdleTrim). Each connection's cached statements
+// Every connection is trimmed in place, never closed: writes depend on the
+// writer connection's state, and opening read connections costs a client's
+// next reads far more than recompiling their statements (Connections in
+// docs/architecture/sqlite-store.md). Each connection's cached statements
 // that have not run since the previous call are finalized
-// (stmtCacheConn.releaseUnused): a statement survives one call after its
-// last run, so the statements an active period uses stay compiled. Then
-// PRAGMA shrink_memory on the writer frees the unpinned pages of the page
-// cache. modernc.org/sqlite builds SQLite with
-// SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages share one
+// (stmtCacheConn.releaseUnused), so a call keeps the statements of the
+// activity since the previous one, and a second call with no activity
+// between finalizes them too. Then PRAGMA shrink_memory on the writer frees
+// the unpinned pages of the page cache. modernc.org/sqlite builds SQLite
+// with SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages share one
 // cache and the pragma frees the read connections' unpinned pages too.
+//
+// A store whose file a restore or the incremental-vacuum conversion owns is
+// not idle; the call then trims nothing and returns nil.
 func (s *Store) ReleaseIdleMemory(ctx context.Context) error {
-	// The file swap and restore own the connections while they run.
-	s.fileMu.Lock()
+	if !s.fileMu.TryLock() {
+		return nil
+	}
 	defer s.fileMu.Unlock()
+	if _, ok := ctx.Deadline(); !ok {
+		wait := s.idleTrimWait
+		if wait <= 0 {
+			wait = releaseIdleMemoryWait
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
 	var errs []error
 	if s.read != nil {
 		if err := releaseIdleReaders(ctx, s.read); err != nil {
@@ -52,17 +67,22 @@ func (s *Store) ReleaseIdleMemory(ctx context.Context) error {
 	return nil
 }
 
+// releaseIdleMemoryWait bounds ReleaseIdleMemory's waits for connections
+// when its caller's context has no deadline.
+const releaseIdleMemoryWait = 5 * time.Second
+
 // releaseIdleReaders trims the read pool's idle connections. It holds them
 // all at once, since the pool hands out the most recently returned
 // connection and taking them one at a time would trim one connection
-// repeatedly. A read that takes an idle connection between the count and
-// the take leaves the pool to open one for this call, which is then trimmed
-// with nothing to release.
+// repeatedly. It counts the idle connections again before each take. A read
+// that takes the last one between the count and the take makes the take
+// open a connection below the pool's bound, or wait for one to be returned
+// at it, for as long as ctx allows.
 func releaseIdleReaders(ctx context.Context, read *sql.DB) error {
 	idle := read.Stats().Idle
 	conns := make([]*sql.Conn, 0, idle)
 	var errs []error
-	for range idle {
+	for len(conns) < idle && read.Stats().Idle > 0 {
 		conn, err := read.Conn(ctx)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("take a read connection: %w", err))
