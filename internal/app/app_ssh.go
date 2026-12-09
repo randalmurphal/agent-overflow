@@ -15,6 +15,11 @@ type appSSHSetup struct {
 	closed  bool
 	// deps replaces the system ssh client and the release feed in tests.
 	deps *sshsetup.Deps
+	// configIsolated pins the home whose SSH configuration
+	// ListSSHConfigHosts reads to configHome, empty for none, in place of
+	// this user's (ConfigureIsolation).
+	configIsolated bool
+	configHome     string
 }
 
 func (a *App) sshSetupManager() (*sshsetup.Manager, error) {
@@ -96,6 +101,29 @@ func (a *App) ProbeSSHHost(ctx context.Context, request sshsetup.Request) (sshse
 		return sshsetup.Probe{}, err
 	}
 	return m.Probe(ctx, request)
+}
+
+// ListSSHConfigHosts lists the Host aliases in this computer's
+// ~/.ssh/config that Connect over SSH accepts, as suggestions. It reads
+// aliases only; see sshsetup.ConfigHosts.
+//
+//ao:scope host
+//ao:route home
+//ao:remote
+func (a *App) ListSSHConfigHosts(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	home := a.sshSetup.configHome
+	if !a.sshSetup.configIsolated {
+		var err error
+		if home, err = sshsetup.UserHome(); err != nil {
+			return nil, err
+		}
+	} else if home == "" {
+		return []string{}, nil
+	}
+	return sshsetup.ConfigHosts(ctx, home)
 }
 
 // StartSSHConnection sets up and connects a host over SSH with full

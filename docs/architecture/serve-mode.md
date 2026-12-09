@@ -640,7 +640,8 @@ name rather than by looking for "linux" somewhere in one
 ## Connecting and starting over SSH
 
 On a desktop, Remote access → Connect to a computer → Connect over SSH uses an existing SSH host alias or
-`user@hostname`. SSH keys/agent and known-host verification work as they do in
+`user@hostname`, and offers the `Host` aliases in this computer's `~/.ssh/config`
+to pick from. SSH keys/agent and known-host verification work as they do in
 OpenSSH; there is no password storage in AO. If this is the first SSH connection
 to that host, establish it once in a terminal and verify its host key. An
 unknown or changed key is refused, with the SSH error shown in the dialog.

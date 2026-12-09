@@ -7,6 +7,9 @@ connection, inject passwords, run sudo, or log pairing records.
 Requests name a host/config alias and one executable. Remote commands are a
 closed set of one-line `sh -c` scripts whose inputs are positional arguments,
 never evaluated; `script_test.go` runs them under every login shell present.
+The dialog's alias suggestions (`ConfigHosts`) read only `Host` patterns a
+`Request` accepts from the user's own ~/.ssh/config, never another keyword,
+a `Match` block or `ssh -F`; tests and harness boots inject the home.
 
 A setup probes before it changes anything, and acts only on what the probe
 found and the person agreed to. The probe runs only the executable's `help`

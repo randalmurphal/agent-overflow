@@ -359,6 +359,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ListRecentCommits", ID: 1937809620, Scope: "git:operate", Route: "workspace"},                                                    // main.App.ListRecentCommits
 	{Name: "ListRecentTurns", ID: 1083162294, Scope: "threads:read", Route: "thread"},                                                        // main.App.ListRecentTurns
 	{Name: "ListReleases", ID: 397986043, Scope: "host", Route: "home"},                                                                      // main.App.ListReleases
+	{Name: "ListSSHConfigHosts", ID: 3545362942, Scope: "host", Route: "home", Remote: true},                                                 // main.App.ListSSHConfigHosts
 	{Name: "ListServiceReleases", ID: 4211718354, Scope: "access:admin", Route: "selected"},                                                  // main.App.ListServiceReleases
 	{Name: "ListStandingAgentWakes", ID: 2939129659, Scope: "threads:read", Route: "all"},                                                    // main.App.ListStandingAgentWakes
 	{Name: "ListTerminals", ID: 2445206506, Scope: "terminal:operate", Route: "thread"},                                                      // main.App.ListTerminals

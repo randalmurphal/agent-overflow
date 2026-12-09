@@ -3834,6 +3834,17 @@ export function ListReleases(): $CancellablePromise<app$0.ReleaseSummary[]> {
 }
 
 /**
+ * ListSSHConfigHosts lists the Host aliases in this computer's
+ * ~/.ssh/config that Connect over SSH accepts, as suggestions. It reads
+ * aliases only; see sshsetup.ConfigHosts.
+ */
+export function ListSSHConfigHosts(): $CancellablePromise<string[]> {
+    return $Call.ByID(3545362942).then(($result: any) => {
+        return $$createType159($result);
+    });
+}
+
+/**
  * ListServiceReleases returns the releases this host could install, newest
  * first, for the version picker.
  * 

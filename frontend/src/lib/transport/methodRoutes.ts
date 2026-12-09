@@ -307,6 +307,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1937809620: 'workspace', // ListRecentCommits
 	1083162294: 'thread', // ListRecentTurns
 	397986043: 'home', // ListReleases
+	3545362942: 'home', // ListSSHConfigHosts
 	4211718354: 'selected', // ListServiceReleases
 	2939129659: 'all', // ListStandingAgentWakes
 	2445206506: 'thread', // ListTerminals
