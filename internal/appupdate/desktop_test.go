@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -1006,6 +1007,92 @@ func TestRestartQuittingAbortsBlockedReleaseCheckPromptly(t *testing.T) {
 				t.Fatal("background check did not unwind after RestartQuitting")
 			}
 		})
+	}
+}
+
+// Shutdown joins a download in flight up to the moment its busy fence
+// drops, and refuses every later one. The download's continuation runs
+// after that moment, so a continuation that shuts the service down, as a
+// restart does, does not wait for itself.
+func TestShutdownJoinsTheDownloadWhoseContinuationShutsDown(t *testing.T) {
+	reqStarted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case reqStarted <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	svc := New("0.8.0", Deps{})
+	configureDesktopTestService(t, svc, &desktopTestHost{service: svc}, srv, false)
+
+	continued := make(chan struct{})
+	if err := svc.DownloadUpdateThen(t.Context(), "v0.8.1", func(bool) {
+		svc.Shutdown()
+		close(continued)
+	}); err != nil {
+		t.Fatalf("DownloadUpdateThen: %v", err)
+	}
+	waitfor.Until(t, "the download's release request", func() bool {
+		select {
+		case <-reqStarted:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// The download's exit takes statusMu before it drops busy, and
+	// Shutdown never takes it: holding it keeps the download running
+	// after Shutdown cancels it, so Shutdown can only return early by not
+	// joining it.
+	svc.updater.statusMu.Lock()
+	held := true
+	defer func() {
+		if held {
+			svc.updater.statusMu.Unlock()
+		}
+	}()
+	shutDown := make(chan struct{})
+	go func() {
+		svc.Shutdown()
+		close(shutDown)
+	}()
+	returned := func() bool {
+		select {
+		case <-shutDown:
+			return true
+		default:
+			return false
+		}
+	}
+	waitfor.Until(t, "Shutdown to wait on the download or return", func() bool {
+		return svc.updater.downloads.Waiting() || returned()
+	})
+	if returned() {
+		t.Fatal("Shutdown returned while the download it joins still ran")
+	}
+	if !svc.busySnapshot() {
+		t.Fatal("the download dropped its fence while statusMu was held")
+	}
+	svc.updater.statusMu.Unlock()
+	held = false
+
+	waitfor.Until(t, "Shutdown to return once the download ends", returned)
+	if svc.busySnapshot() {
+		t.Fatal("Shutdown returned before the download it joins dropped its fence")
+	}
+	waitfor.Until(t, "the continuation's own Shutdown to return", func() bool {
+		select {
+		case <-continued:
+			return true
+		default:
+			return false
+		}
+	})
+	if err := svc.DownloadUpdate("v0.8.1"); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("DownloadUpdate after Shutdown = %v, want ErrShuttingDown", err)
 	}
 }
 

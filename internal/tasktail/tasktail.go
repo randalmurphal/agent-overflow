@@ -36,6 +36,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -140,7 +142,8 @@ type Tailer struct {
 	beforeSeed func()
 
 	stop chan struct{}
-	done chan struct{}
+	// polls joins the poll loop.
+	polls workgroup.Group
 
 	stats     atomic.Int64
 	reads     atomic.Int64
@@ -192,9 +195,8 @@ func New(cfg Config) *Tailer {
 		follows: make(map[followKey]*follow),
 		watches: make(map[string]watchRef),
 		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
 	}
-	go t.loop()
+	t.polls.Go(t.loop)
 	return t
 }
 
@@ -412,7 +414,7 @@ func (t *Tailer) Close() {
 	t.follows = make(map[followKey]*follow)
 	t.watches = make(map[string]watchRef)
 	t.mu.Unlock()
-	<-t.done
+	t.polls.Close()
 	for _, f := range follows {
 		f.mu.Lock()
 		f.dropped = true
@@ -437,7 +439,6 @@ func (t *Tailer) Watching() int {
 }
 
 func (t *Tailer) loop() {
-	defer close(t.done)
 	ticker := time.NewTicker(t.cfg.Interval)
 	defer ticker.Stop()
 	for {

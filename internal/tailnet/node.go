@@ -18,6 +18,8 @@ import (
 	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -61,10 +63,9 @@ type Node struct {
 	// node reaches Running needs no poll.
 	events chan struct{}
 
-	// stopWatch ends the status watcher; watchDone closes when it has
-	// returned.
+	// stopWatch ends the status watcher; watching joins it.
 	stopWatch context.CancelFunc
-	watchDone chan struct{}
+	watching  workgroup.Group
 }
 
 // New builds a node. Nothing happens yet: no goroutine, no socket, no
@@ -76,9 +77,8 @@ func New(opts Options) (*Node, error) {
 		return nil, fmt.Errorf("tailnet: a state directory is required, or every start would enroll a new device")
 	}
 	return &Node{
-		opts:      opts,
-		events:    make(chan struct{}, 1),
-		watchDone: make(chan struct{}),
+		opts:   opts,
+		events: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -153,15 +153,20 @@ func (n *Node) Start() error {
 		return fmt.Errorf("tailnet: reach the node's local API: %w", err)
 	}
 
+	// The watcher's context is the node's own lifetime, ended only by
+	// Close: Start takes no caller context because the node outlives the
+	// call that starts it.
 	ctx, cancel := context.WithCancel(context.Background())
 	n.mu.Lock()
 	n.srv = srv
 	n.lc = lc
 	n.started = true
 	n.stopWatch = cancel
+	// Admitted under mu so a Close that takes stopWatch also joins it.
+	leave, _ := n.watching.Enter()
 	n.mu.Unlock()
 
-	go n.watch(ctx, lc)
+	n.watching.GoEntered(leave, func() { n.watch(ctx, lc) })
 	return nil
 }
 
@@ -278,12 +283,14 @@ func (n *Node) Close() error {
 
 	if stop != nil {
 		stop()
-		<-n.watchDone
+		n.watching.Wait()
 	}
 	if !started || srv == nil {
 		return nil
 	}
 
+	// The teardown runs on its own goroutine so the wait below can be
+	// bounded; on a timeout it is left to finish on its own.
 	done := make(chan error, 1)
 	go func() { done <- srv.Close() }()
 	select {
@@ -306,7 +313,6 @@ func (n *Node) Close() error {
 // the alternative is a status frozen at whatever it last saw with
 // nothing saying so.
 func (n *Node) watch(ctx context.Context, lc *local.Client) {
-	defer close(n.watchDone)
 	for ctx.Err() == nil {
 		err := n.watchOnce(ctx, lc)
 		if ctx.Err() != nil {

@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/pagehost"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 // PairedUpstream is the paired-device credential this stub carries when
@@ -134,7 +135,7 @@ type Server struct {
 	// which make the same hop per machine.
 	carrier *backendproxy.Carrier
 
-	wg       sync.WaitGroup
+	serving  workgroup.Group
 	stopOnce sync.Once
 }
 
@@ -299,7 +300,7 @@ func Serve(cfg Config) (*Server, error) {
 		WriteTimeout:      cfg.HTTPWriteTimeout,
 	}
 
-	s.wg.Go(func() {
+	s.serving.Go(func() {
 		if err := s.httpSrv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("clientmode: http serve: %v", err)
 		}
@@ -373,7 +374,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		if s.httpSrv != nil {
 			err = s.httpSrv.Shutdown(ctx)
 		}
-		s.wg.Wait()
+		s.serving.Wait()
 	})
 	return err
 }

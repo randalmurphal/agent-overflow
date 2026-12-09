@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestStageCopyCleanupFailureJoinsTheError(t *testing.T) {
@@ -46,12 +48,9 @@ func TestStageCopyCleanupFailureJoinsTheError(t *testing.T) {
 	if _, err := w.Write([]byte("staged bytes")); err != nil {
 		t.Fatalf("write fifo: %v", err)
 	}
-	for {
-		if entries := dirEntries(t, dstDir); len(entries) > 0 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the temp file to exist mid-copy", func() bool {
+		return len(dirEntries(t, dstDir)) > 0
+	})
 	if err := os.Chmod(dstDir, 0o555); err != nil {
 		t.Fatalf("freeze staging dir: %v", err)
 	}
@@ -103,19 +102,14 @@ func TestStageCopyContextMidCopyCancellationRemovesTempAndFinal(t *testing.T) {
 	if _, err := w.Write(chunk); err != nil {
 		t.Fatalf("write first chunk: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "the first chunk to land in the temp file", func() bool {
 		entries := dirEntries(t, dstDir)
-		if len(entries) == 1 {
-			if info, err := os.Stat(filepath.Join(dstDir, entries[0])); err == nil && info.Size() >= int64(len(chunk)) {
-				break
-			}
+		if len(entries) != 1 {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for first chunk to land in temp file")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		info, err := os.Stat(filepath.Join(dstDir, entries[0]))
+		return err == nil && info.Size() >= int64(len(chunk))
+	})
 
 	// Cancel mid-copy and write a single wake-up byte while keeping the FIFO
 	// open (no EOF). copyWithContext must observe ctx.Err() inside the copy

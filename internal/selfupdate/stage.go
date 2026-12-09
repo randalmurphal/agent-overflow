@@ -38,6 +38,10 @@ const (
 // (a scanner holding a DrvFs handle), the failure is joined onto the returned
 // error rather than dropped — the leftover carries stagingTempPrefix, which
 // SweepStagingDir clears before the next staging attempt.
+//
+// StageCopy is a context.Background root for callers with no lifetime
+// context (the supervisor's and the Windows launcher's one-shot stages);
+// callers that own a context use StageCopyContext.
 func StageCopy(src, dstDir, filename string, digest []byte) (string, error) {
 	return StageCopyContext(context.Background(), src, dstDir, filename, digest)
 }
@@ -46,9 +50,6 @@ func StageCopy(src, dstDir, filename string, digest []byte) (string, error) {
 // between copy chunks, and before renaming the verified temp file into place.
 // On cancellation the temporary file is removed and no final artifact is published.
 func StageCopyContext(ctx context.Context, src, dstDir, filename string, digest []byte) (_ string, err error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

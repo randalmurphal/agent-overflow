@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const maxConnections = 64
@@ -20,10 +22,13 @@ const maxConnections = 64
 // Its upstream is always a non-loopback WSL address: forwarding to localhost
 // would let an off-host peer acquire local-only authorization semantics.
 type Relay struct {
-	listeners   []net.Listener
-	addresses   []string
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
+	listeners []net.Listener
+	addresses []string
+	cancel    context.CancelFunc
+	// conns joins the accept loops and the connections they carry. Close
+	// stops it after closing the listeners, so an accept racing Close is
+	// refused rather than carried unjoined.
+	conns       workgroup.Group
 	slots       chan struct{}
 	target      string
 	once        sync.Once
@@ -67,7 +72,7 @@ func StartRelay(ctx context.Context, target string, addresses []string) (*Relay,
 		}
 		relay.listeners = append(relay.listeners, listener)
 		relay.addresses = append(relay.addresses, "https://"+net.JoinHostPort(address, port))
-		relay.wg.Go(func() { relay.accept(ctx, listener) })
+		relay.conns.Go(func() { relay.accept(ctx, listener) })
 	}
 	if len(relay.listeners) == 0 {
 		cancel()
@@ -100,7 +105,7 @@ func (r *Relay) Close() error {
 		for _, listener := range r.listeners {
 			listener.Close()
 		}
-		r.wg.Wait()
+		r.conns.Close()
 	})
 	return nil
 }
@@ -121,7 +126,13 @@ func (r *Relay) accept(ctx context.Context, listener net.Listener) {
 			client.Close()
 			continue
 		}
-		r.wg.Go(func() { defer func() { <-r.slots }(); r.carry(ctx, client) })
+		if !r.conns.Go(func() { defer func() { <-r.slots }(); r.carry(ctx, client) }) {
+			// Close is running: refuse the connection it raced. The relay
+			// is going away, so nothing would read a close error.
+			<-r.slots
+			_ = client.Close()
+			return
+		}
 	}
 }
 func (r *Relay) carry(ctx context.Context, client net.Conn) {
@@ -141,20 +152,19 @@ func (r *Relay) carry(ctx context.Context, client net.Conn) {
 	defer upstream.Close()
 	stop := context.AfterFunc(ctx, func() { client.Close(); upstream.Close() })
 	defer stop()
-	done := make(chan struct{}, 1)
-	go func() {
+	var upload workgroup.Group
+	upload.Go(func() {
 		// An EOF is a half-close: the host may still be producing its response.
 		io.Copy(upstream, client)
 		if tcp, ok := upstream.(*net.TCPConn); ok {
 			tcp.CloseWrite()
 		}
-		done <- struct{}{}
-	}()
+	})
 	io.Copy(client, upstream)
 	if tcp, ok := client.(*net.TCPConn); ok {
 		tcp.CloseWrite()
 	}
-	<-done
+	upload.Wait()
 }
 
 // LANAddresses excludes loopback, point-to-point VPNs and Windows virtual

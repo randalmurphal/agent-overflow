@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/dispatchrefusal"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -30,6 +31,9 @@ type Client struct {
 	next uint64
 
 	reading sync.Once
+	// reader joins the reader, which Close waits for after closing the
+	// connection it blocks on.
+	reader  workgroup.Group
 	replies chan transport.ServerFrame
 	// done closes when the reader stops; err is why, set before.
 	done chan struct{}
@@ -55,20 +59,29 @@ func New(conn *websocket.Conn) *Client {
 	return &Client{conn: conn, replies: make(chan transport.ServerFrame), done: make(chan struct{}), closing: make(chan struct{})}
 }
 
+// Close ends the connection and joins its reader.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() { close(c.closing) })
 	_ = c.conn.CloseNow()
+	c.reader.Wait()
 }
 
 // Done is closed once the connection has ended after Hello or a Call
 // started its reader.
 func (c *Client) Done() <-chan struct{} { return c.done }
 
-func (c *Client) read() {
+// startReader hands the connection to the reader. It runs with the values of
+// the call that started it and lives until the connection ends.
+func (c *Client) startReader(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	c.reader.Go(func() { c.read(ctx) })
+}
+
+func (c *Client) read(ctx context.Context) {
 	defer close(c.done)
 	for {
 		var frame transport.ServerFrame
-		if err := wsjson.Read(context.Background(), c.conn, &frame); err != nil {
+		if err := wsjson.Read(ctx, c.conn, &frame); err != nil {
 			c.err = err
 			return
 		}
@@ -114,7 +127,7 @@ func (c *Client) Hello(ctx context.Context) (Hello, error) {
 		return frame, errHelloAfterReading
 	}
 	err := wsjson.Read(ctx, c.conn, &frame)
-	go c.read()
+	c.startReader(ctx)
 	if err != nil {
 		return frame, err
 	}
@@ -187,7 +200,7 @@ var errConnectionEnded = errors.New("rpcclient: the connection has ended")
 func (c *Client) Call(ctx context.Context, method string, result any, params ...any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reading.Do(func() { go c.read() })
+	c.reading.Do(func() { c.startReader(ctx) })
 	frame, err := c.request(ctx, method, result, params)
 	if err != nil {
 		return NotSentError{err}

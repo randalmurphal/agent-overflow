@@ -182,6 +182,7 @@ func TestCarryTransfer_AnUploadOfNoDeclaredLength(t *testing.T) {
 		if _, err := io.Copy(io.Discard, r.Body); err != nil {
 			return
 		}
+		// Real-clock late answer: the answer allowance reads the wall clock.
 		time.Sleep(1500 * time.Millisecond)
 		_, _ = io.WriteString(w, answer)
 	}))
@@ -193,6 +194,7 @@ func TestCarryTransfer_AnUploadOfNoDeclaredLength(t *testing.T) {
 			if _, err := pw.Write(make([]byte, 1024)); err != nil {
 				return
 			}
+			// Real-clock pacing: the progress window reads the wall clock.
 			time.Sleep(500 * time.Millisecond)
 		}
 		_ = pw.Close()

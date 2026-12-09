@@ -177,6 +177,8 @@ func TestDevscanEnumeratorHelperProcess(t *testing.T) {
 		os.Exit(1)
 	case "partial-then-hang":
 		fmt.Print("p100\n")
+		// Hang until the caller's deadline kills this process; the
+		// real-clock sleep only bounds a run nobody kills.
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
 	}

@@ -21,6 +21,7 @@ import (
 
 	"agent-overflow/internal/netisolate"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const (
@@ -79,6 +80,8 @@ func TestMain(m *testing.M) {
 			os.Exit(3)
 		}
 		fmt.Println(dir)
+		// Wait to be killed by the SIGTERM the test sends, with its default
+		// disposition; the real-clock sleep only bounds a run nobody kills.
 		time.Sleep(10 * time.Second)
 		os.Exit(5)
 	case "await-quit":
@@ -175,8 +178,9 @@ func TestGoWorkDirectoryIsRemovedWhenASignalEndsTheRun(t *testing.T) {
 }
 
 // goWorkSource names the directory mounted at the run's Go work directory,
-// from the mount's root in /proc/self/mountinfo, in the host's temp
-// directory.
+// from the mount's root in /proc/self/mountinfo: in the host's temp
+// directory, or in /var/tmp where the launcher put it because that one is a
+// tmpfs.
 func goWorkSource() (string, error) {
 	data, err := os.ReadFile(filepath.Join(os.Getenv("TMPDIR"), ".ao-go-env"))
 	if err != nil {
@@ -192,17 +196,23 @@ func goWorkSource() (string, error) {
 	}
 	// The last mount on the path is the visible one; an outer namespace's
 	// may be listed under it.
-	source := ""
+	name := ""
 	for _, line := range strings.Split(string(info), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) > 4 && fields[4] == mount {
-			source = filepath.Join(os.Getenv(netisolate.EnvHostTempDir), filepath.Base(fields[3]))
+			name = filepath.Base(fields[3])
 		}
 	}
-	if source == "" {
+	if name == "" {
 		return "", fmt.Errorf("%s is not a mount point", mount)
 	}
-	return source, nil
+	for _, parent := range []string{os.Getenv(netisolate.EnvHostTempDir), "/var/tmp"} {
+		source := filepath.Join(parent, name)
+		if _, err := os.Stat(source); err == nil {
+			return source, nil
+		}
+	}
+	return "", fmt.Errorf("mount source %s is in neither the host's temp directory nor /var/tmp", name)
 }
 
 func copyOutsideTempDir(t *testing.T) string {
@@ -266,12 +276,12 @@ func TestKilledLauncherEndsTheRun(t *testing.T) {
 			t.Logf("ao-netns output:\n%s", output())
 		}
 	})
-	waitFor(t, "the program to start", func() bool { return strings.Contains(output(), "ready\n") })
+	waitfor.Until(t, "the program to start", func() bool { return strings.Contains(output(), "ready\n") })
 	if err := launcher.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = launcher.Wait()
-	waitFor(t, "the program to receive SIGTERM after ao-netns was killed", func() bool {
+	waitfor.Until(t, "the program to receive SIGTERM after ao-netns was killed", func() bool {
 		_, err := os.Stat(marker)
 		return err == nil
 	})
@@ -296,17 +306,6 @@ func withoutDiskNotice(stderr string) string {
 		}
 	}
 	return rest.String()
-}
-
-func waitFor(t *testing.T, what string, done func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 func TestExitStatusPassesThrough(t *testing.T) {

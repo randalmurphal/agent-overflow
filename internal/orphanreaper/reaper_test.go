@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordSidecar runs sidecarScript on input with kill and sleep replaced by
@@ -195,13 +198,9 @@ func TestSidecarKillsRealGroupsOnParentEOF(t *testing.T) {
 		}
 		// The group outlives its leader while any member lives; signal 0
 		// probes it without touching it.
-		deadline := time.Now().Add(5 * time.Second)
-		for syscall.Kill(-pgid, 0) == nil {
-			if time.Now().After(deadline) {
-				t.Fatalf("group %d survived the sidecar", pgid)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		waitfor.Within(t, 5*time.Second, fmt.Sprintf("group %d to end after the sidecar", pgid), func() bool {
+			return syscall.Kill(-pgid, 0) != nil
+		})
 	}
 }
 

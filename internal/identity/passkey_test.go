@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/go-webauthn/webauthn/protocol"
 )
@@ -1142,14 +1143,13 @@ func TestPermitLockDoesNotStallPasskeyCeremoniesOrStepUp(t *testing.T) {
 
 	// Wait until commitPasskeyRegistration has acquired permitMu (and is now
 	// blocked inside s.store.CreatePasskey waiting on SQLite's write lock).
-	deadline := time.Now().Add(3 * time.Second)
-	for sessions.permitMu.TryLock() {
-		sessions.permitMu.Unlock()
-		if time.Now().After(deadline) {
-			t.Fatal("commitPasskeyRegistration never acquired permitMu")
+	waitfor.Until(t, "commitPasskeyRegistration to hold permitMu", func() bool {
+		if sessions.permitMu.TryLock() {
+			sessions.permitMu.Unlock()
+			return false
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return true
+	})
 
 	// While commitPasskeyRegistration is blocked on SQLite, resolver reads,
 	// ceremony creation (with warm Live cache), and spending a pre-issued

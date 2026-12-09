@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -35,8 +37,9 @@ const (
 // a background goroutine.
 //
 // Lifecycle: while disabled the manager owns no goroutines. Toggling to
-// enabled starts a fresh drain+reap pair bound to a new context; toggling
-// back to disabled cancels that context and waits for both loops to exit.
+// enabled starts a fresh drain+reap pair bound to a new stop channel;
+// toggling back to disabled closes that channel and waits for both loops
+// to exit.
 // Construction with Enabled:false therefore has zero goroutine footprint,
 // matching the "no runtime cost when off" contract in ManagerConfig.
 type Manager struct {
@@ -58,15 +61,18 @@ type Manager struct {
 
 	// lifecycleMu serializes enable/disable transitions and Shutdown
 	// against Enqueue. Writers (SetEnabled, Shutdown) hold the write
-	// lock when swapping queue/cancel so an Enqueue holding the read
+	// lock when swapping queue/stop so an Enqueue holding the read
 	// lock sees a consistent (queue != nil) view for the duration of
 	// its channel send. Many Enqueues can run in parallel; toggles
 	// block them for the duration of the transition only.
 	lifecycleMu sync.RWMutex
 	queue       chan Record
-	cancel      context.CancelFunc
-	loopWG      sync.WaitGroup
-	closed      atomic.Bool
+	stop        chan struct{}
+	// loops joins the drain and reap goroutines of every enabled period.
+	// It is never stopped: each enable starts a new pair and each disable
+	// or Shutdown waits for the pair it ended.
+	loops  workgroup.Group
+	closed atomic.Bool
 
 	// inflight counts records that have left the queue but haven't been
 	// fully written to disk. waitForDrain uses this to tell tests "all
@@ -130,7 +136,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 	return m
 }
 
-// startLoops builds a fresh queue + cancel context and starts the drain
+// startLoops builds a fresh queue + stop channel and starts the drain
 // and reap goroutines. Must be called with lifecycleMu held, with no
 // loops currently running.
 func (m *Manager) startLoops() {
@@ -139,24 +145,24 @@ func (m *Manager) startLoops() {
 		// than a legitimate caller state, so we simply return.
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	stop := make(chan struct{})
 	m.queue = make(chan Record, m.queueSize)
-	m.cancel = cancel
+	m.stop = stop
 	queue := m.queue
-	m.loopWG.Go(func() { m.drain(ctx, queue) })
-	m.loopWG.Go(func() { m.reap(ctx) })
+	m.loops.Go(func() { m.drain(stop, queue) })
+	m.loops.Go(func() { m.reap(stop) })
 }
 
-// stopLoops cancels the background context, waits for drain + reap to
-// exit, and releases the queue channel. Must be called with lifecycleMu
+// stopLoops closes the stop channel, waits for drain + reap to exit, and
+// releases the queue channel. Must be called with lifecycleMu
 // held. Safe to call when loops are already stopped.
 func (m *Manager) stopLoops() {
 	if m.queue == nil {
 		return
 	}
-	m.cancel()
-	m.loopWG.Wait()
-	m.cancel = nil
+	close(m.stop)
+	m.loops.Wait()
+	m.stop = nil
 	m.queue = nil
 }
 
@@ -298,19 +304,12 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 
 	var drainErr error
 	if m.queue != nil {
-		m.cancel()
-		done := make(chan struct{})
-		go func() {
-			m.loopWG.Wait()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-ctx.Done():
+		close(m.stop)
+		if err := m.loops.WaitContext(ctx); err != nil {
 			// Loops didn't exit in time; fall through and close writers anyway.
-			drainErr = fmt.Errorf("replay: shutdown before the queue drained: %w", ctx.Err())
+			drainErr = fmt.Errorf("replay: shutdown before the queue drained: %w", err)
 		}
-		m.cancel = nil
+		m.stop = nil
 		m.queue = nil
 	}
 
@@ -328,8 +327,8 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 }
 
 // drain pulls records off the queue and writes them to the per-thread file.
-// Runs on its own goroutine. Exits when ctx is cancelled or the queue is
-// drained after cancellation.
+// Runs on its own goroutine. Exits once stop is closed and the queue is
+// drained.
 //
 // Enqueue increments inflight before the record enters the queue; drain
 // decrements it after the write completes. The net result is that
@@ -339,10 +338,10 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 // startLoops hands drain its queue rather than drain reading m.queue when
 // the goroutine first runs: a Shutdown or SetEnabled(false) that resets the
 // field before then would otherwise leave every accepted record stranded.
-func (m *Manager) drain(ctx context.Context, queue <-chan Record) {
+func (m *Manager) drain(stop <-chan struct{}, queue <-chan Record) {
 	for {
 		select {
-		case <-ctx.Done():
+		case <-stop:
 			// Drain anything still in the queue before exiting so we
 			// don't lose records the triage loop already handed off.
 			for {
@@ -406,23 +405,23 @@ func (m *Manager) writerFor(threadID string) (*Writer, error) {
 
 // reap closes writers that have been idle for IdleTimeout. Runs on its own
 // goroutine.
-func (m *Manager) reap(ctx context.Context) {
+func (m *Manager) reap(stop <-chan struct{}) {
 	ticker := time.NewTicker(reaperInterval)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-stop:
 			return
-		case <-ticker.C:
-			m.evictIdle()
+		case now := <-ticker.C:
+			m.evictIdle(now)
 		}
 	}
 }
 
-// evictIdle closes and forgets writers whose LastAccess is older than
-// idleTimeout. Exported in name only for readability in the reap method.
-func (m *Manager) evictIdle() {
-	cutoff := time.Now().Add(-m.idleTimeout)
+// evictIdle closes and forgets writers whose LastAccess is more than
+// idleTimeout before now.
+func (m *Manager) evictIdle(now time.Time) {
+	cutoff := now.Add(-m.idleTimeout)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, w := range m.writers {

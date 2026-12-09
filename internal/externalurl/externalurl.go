@@ -153,6 +153,8 @@ func startCommand(ctx context.Context, command Command) error {
 		return err
 	}
 	_ = devNull.Close()
+	// Reap the opener whenever it exits; it may outlive this process, so
+	// nothing joins the wait.
 	go func() { _ = cmd.Wait() }()
 	return nil
 }

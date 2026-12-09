@@ -31,6 +31,7 @@ import (
 	"agent-overflow/internal/ownedtemp"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/stringsx"
+	"agent-overflow/internal/workgroup"
 )
 
 // Names are the provider executables poisoned on PATH.
@@ -226,9 +227,10 @@ type watcher struct {
 	dir     string
 	selfPID int
 	done    chan struct{}
-	exited  chan struct{}
+	// runs joins the watcher goroutine.
+	runs workgroup.Group
 
-	// Owned by the watcher goroutine until exited is closed.
+	// Owned by the watcher goroutine until runs is joined.
 	read     int
 	attempts []attempt
 	captures int
@@ -237,13 +239,12 @@ type watcher struct {
 }
 
 func startWatcher(dir string) *watcher {
-	w := &watcher{dir: dir, selfPID: os.Getpid(), done: make(chan struct{}), exited: make(chan struct{})}
-	go w.run()
+	w := &watcher{dir: dir, selfPID: os.Getpid(), done: make(chan struct{})}
+	w.runs.Go(w.run)
 	return w
 }
 
 func (w *watcher) run() {
-	defer close(w.exited)
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 	for {
@@ -262,7 +263,7 @@ func (w *watcher) run() {
 // stop ends the watcher and returns every attempt it saw.
 func (w *watcher) stop() ([]attempt, error) {
 	w.stopOnce.Do(func() { close(w.done) })
-	<-w.exited
+	w.runs.Wait()
 	return w.attempts, w.err
 }
 

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // DevServer is one row of the machine's dev-server list, as the frontend
@@ -464,13 +466,12 @@ func (s *Scanner) probePorts(
 
 	schemes := make(map[int]string, len(ports))
 	var mu sync.Mutex
-	var wg sync.WaitGroup
+	var probes workgroup.Group
 	inFlight := make(chan struct{}, maxConcurrentProbes)
 
 	for _, port := range ports {
-		wg.Add(1)
-		go func(port, pid int, addr netip.Addr) {
-			defer wg.Done()
+		pid, addr := rows[port].PID, rows[port].Addr
+		probes.Go(func() {
 			inFlight <- struct{}{}
 			defer func() { <-inFlight }()
 			if ctx.Err() != nil {
@@ -485,9 +486,9 @@ func (s *Scanner) probePorts(
 			mu.Lock()
 			schemes[port] = scheme
 			mu.Unlock()
-		}(port, rows[port].PID, rows[port].Addr)
+		})
 	}
-	wg.Wait()
+	probes.Wait()
 	return schemes
 }
 

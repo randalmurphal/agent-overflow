@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // helperRoleEnv makes TestHelperRole a process of the test below: "starter"
@@ -86,20 +88,13 @@ func TestAHeldHelperEndsWhenItsStarterIsKilled(t *testing.T) {
 		t.Fatalf("the killed starter's wait answered %v, want its exit", err)
 	}
 
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Within(t, 10*time.Second, "the helper to end with the process that started it", func() bool {
 		alive, err := running(held)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !alive {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the helper outlived the process that started it")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return !alive
+	})
 }
 
 // A helper whose tie cannot be read can no longer tell whether its starter

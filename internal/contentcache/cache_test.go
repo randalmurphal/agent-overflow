@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func newTestCache(maxBytes int64, ttl time.Duration) (*Cache[[]byte], *time.Time) {
@@ -277,20 +279,16 @@ func TestCacheBackgroundSweepReclaimsExpiredEntries(t *testing.T) {
 	defer cache.Clear()
 	put(t, cache, "big", 64<<10)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		cache.mu.Lock()
-		held := cache.bytes
-		timerNil := cache.sweepTimer == nil
-		cache.mu.Unlock()
-		if held == 0 && timerNil {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the background sweep to reclaim the expired entry and disarm", func() bool {
+		return sweptClean(cache)
+	})
+}
+
+// sweptClean reports whether cache holds nothing and has no sweep armed.
+func sweptClean(cache *Cache[[]byte]) bool {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	t.Fatalf("background sweep did not reclaim expired entry: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
+	return cache.bytes == 0 && cache.sweepTimer == nil
 }
 
 func TestCacheBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) {
@@ -332,20 +330,11 @@ func TestCacheBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) 
 	// they are not expired yet. The first timer fires, drops nothing, and must
 	// rearm a new sweep timer (sweepGen advances from 1 to 2).
 	setNow(time.Unix(1000, 0).Add(20 * time.Millisecond))
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Until(t, "the first sweep to rearm while entries remain", func() bool {
 		cache.mu.Lock()
-		gen := cache.sweepGen
-		armed := cache.sweepTimer != nil
-		cache.mu.Unlock()
-		if gen >= 2 && armed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("first sweep did not rearm while entries remained (sweepGen=%d, armed=%v)", gen, armed)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer cache.mu.Unlock()
+		return cache.sweepGen >= 2 && cache.sweepTimer != nil
+	})
 	if got := cache.Bytes(); got != 2048 {
 		t.Fatalf("Bytes before B/C expiry = %d, want 2048", got)
 	}
@@ -353,20 +342,9 @@ func TestCacheBackgroundSweepRearmsAfterEvictionBeforeFirstExpiry(t *testing.T) 
 	// Advance fake clock past B and C's expiry (35ms > 10ms + 20ms); the
 	// rearmed sweep must reclaim both entries and disarm its timer.
 	setNow(time.Unix(1000, 0).Add(35 * time.Millisecond))
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		cache.mu.Lock()
-		held := cache.bytes
-		timerNil := cache.sweepTimer == nil
-		cache.mu.Unlock()
-		if held == 0 && timerNil {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	t.Fatalf("rearmed background sweep did not reclaim B and C: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
+	waitfor.Until(t, "the rearmed sweep to reclaim B and C and disarm", func() bool {
+		return sweptClean(cache)
+	})
 }
 
 func TestCacheCloseRejectsLatePutAndLeavesNoSweepTimer(t *testing.T) {

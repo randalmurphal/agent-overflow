@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"sync"
 
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/appupdate"
@@ -23,6 +22,7 @@ import (
 	"agent-overflow/internal/theme"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/uitrace"
+	"agent-overflow/internal/workgroup"
 	"agent-overflow/internal/workingsprite"
 )
 
@@ -50,9 +50,9 @@ type service struct {
 	themeWatch         *assetwatch.ThemeWatcher
 	workingSpriteWatch *assetwatch.WorkingSpriteWatcher
 	soundWatch         *assetwatch.SoundWatcher
-	mu                 sync.Mutex
-	closed             bool
-	jobs               sync.WaitGroup
+	// jobs joins the attachment settlements; close stops it before it
+	// cancels ctx, so a job either starts before close or is refused.
+	jobs workgroup.Group
 }
 
 func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, computers *attachedbackends.Manager, bus *transport.EventBus) (*service, error) {
@@ -138,10 +138,8 @@ func (s *service) emit(evt eventchan.Event) {
 }
 
 func (s *service) close() {
-	s.mu.Lock()
-	s.closed = true
+	s.jobs.Stop()
 	s.cancel()
-	s.mu.Unlock()
 	// Before the joins below: an own-device sync waiting on an
 	// introduction's redemption returns once it is cancelled.
 	s.computers.BeginClose()
@@ -179,15 +177,12 @@ func (s *service) AddBackend(link string) (attachedbackends.Attachment, error) {
 	if err != nil {
 		return attachment, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return attachment, errors.New("This frontend is closing.")
-	}
-	s.jobs.Go(func() {
+	if !s.jobs.Go(func() {
 		// The outcome is announced on backend:attach.
 		_ = s.settleAttachment(s.ctx, attachment)
-	})
+	}) {
+		return attachment, errors.New("This frontend is closing.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
+	}
 	return attachment, nil
 }
 

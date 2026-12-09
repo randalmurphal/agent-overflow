@@ -117,6 +117,7 @@ func TestRetryHeldAfterResumeRearmsForTheRelease(t *testing.T) {
 		r := Retry{Base: time.Second, Interval: 5 * time.Second}
 		release := time.Now().Add(time.Minute)
 		r.Arm(true, release)
+		// Ten seconds pass on synctest's fake clock while the pump is paused.
 		time.Sleep(10 * time.Second)
 		r.FiredWhilePaused()
 		if !r.Held() {

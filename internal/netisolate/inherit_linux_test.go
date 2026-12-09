@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/ownedtemp"
 	"agent-overflow/internal/testutil/waitfor"
@@ -76,14 +75,7 @@ func runHold() int {
 	if os.WriteFile(pending, data, 0o600) != nil || os.Rename(pending, filepath.Join(control, holdReportName)) != nil {
 		return 3
 	}
-	deadline := time.Now().Add(2 * time.Minute)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(control, "exit")); err == nil {
-			return 0
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return 4
+	return awaitExit(control, nil)
 }
 
 // testGrandchildKeepsTheRun runs intermediate, a command that starts the
