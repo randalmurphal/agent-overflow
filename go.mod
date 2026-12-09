@@ -356,3 +356,8 @@ tool github.com/wailsapp/wails/v3/cmd/wails3
 //     main-thread pre-activation window deferral, and Windows WebView2
 //     ProcessFailed rebuild-upgrade and budget-exhaustion recovery.
 replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261202161859-fb68bef6a102
+
+// Local patch on top of modernc.org/memory v1.12.1: Darwin uses
+// MADV_FREE_REUSABLE / MADV_FREE_REUSE instead of MADV_DONTNEED so pooled
+// regions past the 4 MiB hot window drop out of macOS phys_footprint.
+replace modernc.org/memory v1.12.1 => ./third_party/modernc-memory
