@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -49,6 +50,7 @@ type LoginSession struct {
 	waitDone   chan error
 	outputTail *lockedOutputTail
 	closeOnce  sync.Once
+	workers    workgroup.Group
 }
 
 // StartLogin spawns `agy acp --login` against cfg.Home and waits until the
@@ -83,8 +85,13 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 
 	urlCh := make(chan parsedAuthURL, 1)
 	tail := &lockedOutputTail{}
+	session := &LoginSession{
+		proc:       proc,
+		waitDone:   make(chan error, 1),
+		outputTail: tail,
+	}
 	var urlOnce sync.Once
-	go func() {
+	session.workers.Go(func() {
 		for {
 			lineBytes, readErr := proc.ReadLine()
 			if len(lineBytes) > 0 {
@@ -97,7 +104,6 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 				}
 			}
 			if readErr != nil {
-				// Also check stderr tail in case agy printed the URL to stderr.
 				for _, stderrLine := range strings.Split(proc.StderrTail(), "\n") {
 					if parsed, ok := extractAuthorizationURLFromLine(stderrLine); ok {
 						urlOnce.Do(func() {
@@ -108,29 +114,24 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 				return
 			}
 		}
-	}()
+	})
 
-	waitDone := make(chan error, 1)
-	go func() {
+	session.workers.Go(func() {
 		<-proc.Done()
-		waitDone <- proc.Err()
-	}()
+		session.waitDone <- proc.Err()
+	})
 
 	urlCtx, cancel := context.WithTimeout(ctx, loginURLReadTimeout)
 	defer cancel()
 
 	select {
 	case parsed := <-urlCh:
-		return &LoginSession{
-			proc:       proc,
-			authURL:    parsed.rawURL,
-			authState:  parsed.state,
-			redirect:   parsed.redirectURI,
-			waitDone:   waitDone,
-			outputTail: tail,
-		}, nil
-	case err := <-waitDone:
-		_ = proc.Close()
+		session.authURL = parsed.rawURL
+		session.authState = parsed.state
+		session.redirect = parsed.redirectURI
+		return session, nil
+	case err := <-session.waitDone:
+		_ = session.Close()
 		detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonBlank(tail.summary(), proc.StderrTail())))
 		if detail != "" {
 			return nil, fmt.Errorf("agy login exited before providing a sign-in link: %s", detail)
@@ -140,7 +141,7 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 		}
 		return nil, errors.New("agy login exited before providing a sign-in link")
 	case <-urlCtx.Done():
-		_ = proc.Close()
+		_ = session.Close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -185,13 +186,14 @@ func (s *LoginSession) SubmitCode(ctx context.Context, pasted string) error {
 	}
 }
 
-// Close terminates the login subprocess if still running.
+// Close terminates the login subprocess and joins its workers.
 func (s *LoginSession) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
 		if s.proc != nil {
 			err = s.proc.Close()
 		}
+		s.workers.Close()
 	})
 	return err
 }

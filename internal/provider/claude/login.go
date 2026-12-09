@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // Claude sign-in, driven over the CLI's headless control channel rather than
@@ -93,7 +94,8 @@ type LoginURLs struct {
 // the CLI's own semantic and the reason the outstanding wait is abandoned
 // rather than left to a deadline.
 type LoginSession struct {
-	proc *provider.Process
+	proc    *provider.Process
+	workers workgroup.Group
 
 	mu      sync.Mutex
 	pending map[string]chan controlOutcome
@@ -156,7 +158,7 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 		pending:  make(map[string]chan controlOutcome),
 		claudeAI: true,
 	}
-	go session.readLoop()
+	session.workers.Go(session.readLoop)
 	return session, nil
 }
 
@@ -286,7 +288,10 @@ func (s *LoginSession) WaitForCompletion(ctx context.Context) error {
 // succeeded, so an abandoned sign-in leaves the config dir as it found it.
 func (s *LoginSession) Close() error {
 	var err error
-	s.closeOnce.Do(func() { err = s.proc.Close() })
+	s.closeOnce.Do(func() {
+		err = s.proc.Close()
+		s.workers.Close()
+	})
 	return err
 }
 

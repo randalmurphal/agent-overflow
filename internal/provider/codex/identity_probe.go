@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // ProbeIdentity is the account/read-only counterpart used for external-login
@@ -40,6 +41,8 @@ func ProbeIdentity(ctx context.Context, cfg ProbeConfig) (_ provider.AccountInfo
 	if err != nil {
 		return provider.AccountInfo{}, fmt.Errorf("codex: identity probe spawn: %w", err)
 	}
+	var readers workgroup.Group
+	defer readers.Close()
 	defer func() { retErr = errors.Join(retErr, proc.Close()) }()
 
 	if err := writeJSONRPC(proc, map[string]any{
@@ -66,11 +69,11 @@ func ProbeIdentity(ctx context.Context, cfg ProbeConfig) (_ provider.AccountInfo
 	}); err != nil {
 		return provider.AccountInfo{}, fmt.Errorf("codex: identity probe account/read: %w", err)
 	}
-	return readIdentityResponse(probeCtx, proc)
+	return readIdentityResponse(probeCtx, proc, &readers)
 }
 
-func readIdentityResponse(ctx context.Context, proc *provider.Process) (provider.AccountInfo, error) {
-	results := startLineReader(ctx, proc)
+func readIdentityResponse(ctx context.Context, proc *provider.Process, readers *workgroup.Group) (provider.AccountInfo, error) {
+	results := startLineReader(ctx, proc, readers)
 
 	for {
 		select {

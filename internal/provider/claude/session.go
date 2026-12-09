@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // Compile-time guarantee that *Session satisfies the provider.Session
@@ -26,6 +27,7 @@ type Session struct {
 	cancel   context.CancelFunc
 	closing  atomic.Bool
 	readDone chan struct{}
+	workers  workgroup.Group
 	// start is how this process's start ended (AwaitStart).
 	start *startOutcome
 	// lostWrites holds a system/session_writes_lost the CLI sent, for the
@@ -323,7 +325,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	s.parser.agentLaunchLookup = cfg.AgentLaunchByTask
 	s.parser.sessionStart = sessionStart
 
-	go s.readLoop()
+	s.workers.Go(s.readLoop)
 
 	return s, nil
 }
@@ -375,7 +377,7 @@ func (s *Session) OwnedProcesses() []provider.OwnedProcess {
 func (s *Session) writeLineCtx(ctx context.Context, data []byte) error {
 	err := s.proc.WriteLineCtx(ctx, data)
 	if errors.Is(err, provider.ErrStdinWriteAborted) && s.proc != nil {
-		go func() { _ = s.proc.Kill() }()
+		s.workers.Go(func() { _ = s.proc.Kill() })
 	}
 	return err
 }
@@ -406,6 +408,7 @@ func (s *Session) Close() error {
 	if s.readDone != nil {
 		<-s.readDone
 	}
+	s.workers.Close()
 	// After the process is gone: the CLI reads the file at startup, but
 	// removing it while a wedged process might still be starting up would
 	// turn a slow spawn into a missing system prompt.

@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // accountUsageMethod is Codex's report of what the signed-in ACCOUNT has
@@ -214,6 +215,8 @@ func (f *AccountUsageFetcher) Fetch(ctx context.Context) (_ AccountUsage, retErr
 	if err != nil {
 		return AccountUsage{}, fmt.Errorf("codex account usage: spawn: %w", err)
 	}
+	var readers workgroup.Group
+	defer readers.Close()
 	defer func() { retErr = errors.Join(retErr, proc.Close()) }()
 
 	// Deliberately not codexInitializeParams: this process makes exactly one
@@ -251,14 +254,14 @@ func (f *AccountUsageFetcher) Fetch(ctx context.Context) (_ AccountUsage, retErr
 		return AccountUsage{}, fmt.Errorf("codex account usage: write %s: %w", accountUsageMethod, err)
 	}
 
-	return readAccountUsageResponse(ctx, proc)
+	return readAccountUsageResponse(ctx, proc, &readers)
 }
 
 // readAccountUsageResponse reads NDJSON frames until the one matching the
 // usage request arrives, ignoring everything else (the initialize reply and
 // any notification the opt-out list did not cover).
-func readAccountUsageResponse(ctx context.Context, proc *provider.Process) (AccountUsage, error) {
-	ch := startLineReader(ctx, proc)
+func readAccountUsageResponse(ctx context.Context, proc *provider.Process, readers *workgroup.Group) (AccountUsage, error) {
+	ch := startLineReader(ctx, proc, readers)
 
 	for {
 		select {

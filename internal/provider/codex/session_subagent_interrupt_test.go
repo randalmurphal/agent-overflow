@@ -205,6 +205,7 @@ func TestInterruptSubagentDoesNotPanicWhenSessionClosesMidInterrupt(t *testing.T
 	var events []provider.ProviderEvent
 	var s *Session
 	s = &Session{
+		ctx:      t.Context(),
 		threadID: "ao-thread",
 		collab: sessionCollabState{
 			childParentByThread: map[string]string{"child": "spawn"},
@@ -253,6 +254,7 @@ func TestClosedSessionGuardsChildRuntimeAndRouteRegistration(t *testing.T) {
 		allSessions: make(map[*Session]struct{}),
 	}
 	s := &Session{
+		ctx:      t.Context(),
 		threadID: "ao-thread",
 		conn:     conn,
 		collab: sessionCollabState{
@@ -322,6 +324,7 @@ func TestInterruptSubagentDoesNotEmitOrMutateWhenCloseFinishesDuringApprovalDrai
 	var eventsMu sync.Mutex
 	var events []provider.ProviderEvent
 	s := &Session{
+		ctx:      t.Context(),
 		threadID: "ao-thread",
 		conn:     conn,
 		ownsConn: false,
@@ -400,6 +403,7 @@ func TestEmitRecoveredChildStatusSkipsAfterDisconnect(t *testing.T) {
 	var eventsMu sync.Mutex
 	var events []provider.ProviderEvent
 	s := &Session{
+		ctx:      t.Context(),
 		threadID: "ao-thread",
 		collab: sessionCollabState{
 			childParentByThread:  map[string]string{"child": "spawn"},

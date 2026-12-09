@@ -31,16 +31,12 @@ func (s *Session) scheduleCollabProfileRead(providerThreadID, parentToolUseID st
 	}
 	if !s.collabAsync.Go(func() {
 		defer s.finishCollabProfileRead(providerThreadID)
-		ctx := s.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		if !s.acquireCollabProfileRead(ctx) {
+		if !s.acquireCollabProfileRead(s.ctx) {
 			return
 		}
 		defer s.releaseCollabMetadataRead()
 
-		meta, err := s.readChildThreadProfileWithRetry(ctx, providerThreadID)
+		meta, err := s.readChildThreadProfileWithRetry(s.ctx, providerThreadID)
 		if err != nil {
 			if !s.closing.Load() && s.collabProfileReadStillOwned(providerThreadID, parentToolUseID) {
 				s.warnCollabProfile(parentToolUseID, err)

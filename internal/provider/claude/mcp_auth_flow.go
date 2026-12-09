@@ -22,10 +22,11 @@ type MCPAuthConfig struct {
 // listener. It deliberately exposes only the MCP controls needed by the flow,
 // so the app cannot accidentally use it as an untracked chat session.
 type MCPAuthFlow struct {
-	session   *Session
-	watch     rotationWatch
-	closeOnce sync.Once
-	closeErr  error
+	session    *Session
+	watch      rotationWatch
+	cleanupCtx context.Context
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 // StartMCPAuth starts a temporary Claude process and begins the named server's
@@ -52,7 +53,7 @@ func StartMCPAuth(ctx context.Context, cfg MCPAuthConfig, serverName string) (*M
 	if err != nil {
 		return nil, nil, err
 	}
-	flow := &MCPAuthFlow{session: session, watch: watch}
+	flow := &MCPAuthFlow{session: session, watch: watch, cleanupCtx: context.WithoutCancel(ctx)}
 	requestCtx, cancel := context.WithTimeout(ctx, cfg.RequestTimeout)
 	defer cancel()
 	result, err := session.AuthenticateMCP(requestCtx, serverName)
@@ -78,7 +79,7 @@ func (f *MCPAuthFlow) Close() error {
 		return nil
 	}
 	f.closeOnce.Do(func() {
-		settleCtx, cancel := context.WithTimeout(context.Background(), rotationSettleTimeout)
+		settleCtx, cancel := context.WithTimeout(f.cleanupCtx, rotationSettleTimeout)
 		f.watch.settle(settleCtx)
 		cancel()
 		if f.session != nil {

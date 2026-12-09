@@ -98,12 +98,14 @@ func TestProbeCacheWorkDirTransitions(t *testing.T) {
 // an expired entry must not resurrect when a sibling directory is written,
 // and it must be re-probeable afterwards.
 func TestProbeCacheExpiryIsPerKey(t *testing.T) {
+	now := time.Now()
 	cache := NewProbeCache(10 * time.Millisecond)
+	cache.now = func() time.Time { return now }
 	first := ProbeCacheKey{Binary: "/bin/claude", WorkDir: "/home/u"}
 	second := ProbeCacheKey{Binary: "/bin/claude", WorkDir: "/repos/bedrock"}
 
 	cache.Set(first, AccountInfo{Email: "one@example.com"})
-	time.Sleep(20 * time.Millisecond)
+	now = now.Add(20 * time.Millisecond)
 	cache.Set(second, AccountInfo{Email: "two@example.com"})
 
 	cache.mu.Lock()

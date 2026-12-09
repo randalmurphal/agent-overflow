@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestParseThreadForkResponseRejectsMissingThreadID(t *testing.T) {
@@ -334,17 +335,10 @@ func TestForkThreadSurfacesTheAppServersRefusalAndClosesTheProcess(t *testing.T)
 	if !strings.Contains(err.Error(), "no such thread") {
 		t.Fatalf("ForkThread() error = %v, want the app-server's message", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Within(t, 10*time.Second, "fork app-server to close", func() bool {
 		data, readErr := os.ReadFile(requestLog)
-		if readErr == nil && strings.Contains(string(data), "closed") {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the fork's app-server is still running after the refusal:\n%s", data)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return readErr == nil && strings.Contains(string(data), "closed")
+	})
 }
 
 func TestForkThreadRequiresASource(t *testing.T) {

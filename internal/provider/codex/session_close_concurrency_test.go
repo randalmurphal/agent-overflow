@@ -763,7 +763,7 @@ func TestCloseSharedSuppressesUnsubscribeErrorDuringExitWait(t *testing.T) {
 		exitCh:          exitCh,
 		teardownRelease: teardownRelease,
 	}
-	conn := newConnWithProcess(transport, nil, "codex")
+	conn := newConnWithProcess(transport, context.Background(), nil, "codex")
 	go conn.readLoop()
 	t.Cleanup(func() {
 		releaseTeardown()

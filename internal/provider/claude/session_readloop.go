@@ -52,10 +52,11 @@ func (s *Session) readLoop() {
 				case <-s.proc.Done():
 					RemoveMCPConfigFile(s.mcpConfigPath)
 				default:
-					go func(proc *provider.Process, path string) {
+					proc, path := s.proc, s.mcpConfigPath
+					s.workers.Go(func() {
 						<-proc.Done()
 						RemoveMCPConfigFile(path)
-					}(s.proc, s.mcpConfigPath)
+					})
 				}
 			}
 		}

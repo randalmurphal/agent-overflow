@@ -77,9 +77,6 @@ func openConversationDBReadOnly(path string) (*sql.DB, error) {
 // When the conversation DB does not exist yet (brand-new session before Turn 1),
 // it returns (-1, true) so Turn 1 step_type=17 errors at idx >= 0 are still caught.
 func readMaxStepIndex(ctx context.Context, appDataDir, sessionID string) (int, bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	dbPath, err := conversationDBPath(appDataDir, sessionID)
 	if err != nil {
 		return 0, false
@@ -121,9 +118,6 @@ func readMaxCheckpointIndex(ctx context.Context, appDataDir, sessionID string) i
 // rescanned on subsequent turns, and skips opening SQLite when the DB+WAL stat
 // signature has not changed since the last clean check.
 func (f *Flavor) detectNewCheckpoint(ctx context.Context, sessionID string, afterIdx int) (int, *acp.CompactionEvent) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	dbPath, err := conversationDBPath(f.AppDataDir, sessionID)
 	if err != nil {
 		return afterIdx, nil
@@ -173,9 +167,6 @@ func (f *Flavor) detectNewCheckpoint(ctx context.Context, sessionID string, afte
 // inspectTurnErrorStep checks whether agy wrote a CORTEX_STEP_TYPE_ERROR_MESSAGE
 // (step_type = 17) row with idx > sinceIdx during the prompt that just ended.
 func inspectTurnErrorStep(ctx context.Context, appDataDir, sessionID string, sinceIdx int) *acp.PromptOutcomeOverride {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	dbPath, err := conversationDBPath(appDataDir, sessionID)
 	if err != nil {
 		return nil
@@ -392,9 +383,6 @@ func (f *Flavor) CanLookupBackgroundCommands(sessionID string) bool {
 func (f *Flavor) LookupBackgroundCommands(ctx context.Context, sessionID string, toolCallIDs []string, includeCompleted bool, minStepIdx int) map[string]acp.BackgroundCommandInfo {
 	if !f.CanLookupBackgroundCommands(sessionID) || len(toolCallIDs) == 0 {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	dbPath, err := conversationDBPath(f.AppDataDir, sessionID)
 	if err != nil {

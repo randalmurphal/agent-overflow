@@ -88,7 +88,7 @@ const maxRequestBodyBytes = 64 << 20 // 64 MiB
 // newGateway binds a loopback listener on an ephemeral port and prepares the
 // proxy. Call start to serve. baseURL is what gets injected as
 // ANTHROPIC_BASE_URL for the spawned claude.
-func newGateway(upstream string, drive agentTurnDriver, onError func(error), onClassify func(requestClass, int, []byte)) (*gateway, error) {
+func newGateway(ctx context.Context, upstream string, drive agentTurnDriver, onError func(error), onClassify func(requestClass, int, []byte)) (*gateway, error) {
 	if upstream == "" {
 		upstream = defaultUpstream
 	}
@@ -118,7 +118,7 @@ func newGateway(upstream string, drive agentTurnDriver, onError func(error), onC
 			},
 		},
 	}
-	g.srv = newLoopbackServer("claudetui gateway", ln, g.handle, onError, nil)
+	g.srv = newLoopbackServer(ctx, "claudetui gateway", ln, g.handle, onError, nil)
 	return g, nil
 }
 

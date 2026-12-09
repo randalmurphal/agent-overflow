@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -30,6 +31,7 @@ type CatalogCache struct {
 	generation uint64
 	ttl        time.Duration
 	disabled   bool
+	workers    workgroup.Group
 }
 
 type catalogEntry struct {
@@ -95,6 +97,11 @@ func (c *CatalogCache) Clear() {
 	c.mu.Unlock()
 }
 
+// Close joins any in-flight probe goroutines.
+func (c *CatalogCache) Close() {
+	c.workers.Close()
+}
+
 // GetOrProbe returns a fresh cached catalog for key or coalesces concurrent
 // callers onto a single probeFn invocation. A cancelling waiter returns ctx.Err()
 // immediately without aborting sibling waiters; Clear() bumps generation so an
@@ -137,7 +144,7 @@ func (c *CatalogCache) GetOrProbe(
 	startGen := c.generation
 	c.mu.Unlock()
 
-	go func() {
+	c.workers.Go(func() {
 		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), catalogProbeTimeout)
 		models, err := probeFn(probeCtx, key)
 		cancel()
@@ -156,7 +163,7 @@ func (c *CatalogCache) GetOrProbe(
 		}
 		close(flight.done)
 		c.mu.Unlock()
-	}()
+	})
 
 	select {
 	case <-flight.done:
@@ -184,7 +191,7 @@ func ProbeCatalogOnConn(ctx context.Context, conn *acp.Conn, workDir string) ([]
 	}
 	sessionID := openRes.SessionID
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = conn.CloseRawSession(closeCtx, sessionID)
 		cancel()
 	}()

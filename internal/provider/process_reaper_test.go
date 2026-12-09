@@ -84,7 +84,6 @@ func TestALaunchWithoutALifetimeStartsNothing(t *testing.T) {
 			if !errors.Is(err, c.want) {
 				t.Fatalf("Spawn = %v, want %v", err, c.want)
 			}
-			time.Sleep(50 * time.Millisecond)
 			if _, statErr := os.Stat(marker); statErr == nil {
 				t.Fatal("the refused launch ran")
 			}
@@ -374,12 +373,12 @@ func TestClosePreservesBufferedFramesWhenReaderPausedOrUnstarted(t *testing.T) {
 		}
 
 		// Close while the reader is paused after frame 1; the child writes
-		// frame-2 on stdin EOF and exits. Pause briefly before reading frame-2
-		// to prove Close did not discard it.
+		// frame-2 on stdin EOF and exits. Wait for exit before reading frame-2
+		// to prove Close did not discard the buffered frame.
 		if err := p.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
-		time.Sleep(150 * time.Millisecond)
+		<-p.Done()
 
 		second, err := p.ReadLine()
 		if err != nil || string(second) != "frame-2" {

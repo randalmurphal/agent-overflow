@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/terminal"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // eventRecorder captures the serialized ProviderEvents a session emits.
@@ -46,16 +47,14 @@ func (r *eventRecorder) take() []provider.ProviderEvent {
 
 func (r *eventRecorder) waitForKind(t *testing.T, kind provider.EventKind) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 2*time.Second, "event kind "+string(kind), func() bool {
 		for _, e := range r.snapshot() {
 			if e.Kind == kind {
-				return
+				return true
 			}
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for event kind %v", kind)
+		return false
+	})
 }
 
 // newWiredSession builds a session with the parser feed loop running but no
@@ -213,7 +212,7 @@ func TestSessionReordersHookCompletionBeforeStart(t *testing.T) {
 // EventUserInputResolved, so no resolved event is asserted here.
 func TestSessionRespondToUserInputThroughRelay(t *testing.T) {
 	s, _ := newWiredSession(t)
-	relay, err := newHookRelay(s.feedEnvelope, s.onSessionInfo, compactionHooks{}, func(error) {})
+	relay, err := newHookRelay(t.Context(), s.feedEnvelope, s.onSessionInfo, compactionHooks{}, func(error) {})
 	if err != nil {
 		t.Fatalf("newHookRelay: %v", err)
 	}

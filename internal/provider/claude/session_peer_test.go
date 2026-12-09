@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The ledger is what tells a turn this app asked for from a turn another
@@ -635,8 +636,7 @@ func lastRenameOnWire(t *testing.T, path string, want int) string {
 	t.Helper()
 	var lines []string
 	// The mock drains stdin on its own schedule; wait for every write.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 5*time.Second, "rename lines on wire", func() bool {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read wire log: %v", err)
@@ -647,11 +647,8 @@ func lastRenameOnWire(t *testing.T, path string, want int) string {
 				lines = append(lines, line)
 			}
 		}
-		if len(lines) >= want {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return len(lines) >= want
+	})
 	if len(lines) != want {
 		t.Fatalf("wire log holds %d renames, want %d", len(lines), want)
 	}

@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/importir"
 	"agent-overflow/internal/stringsx"
+	"agent-overflow/internal/workgroup"
 )
 
 // Options configures a listing pass.
@@ -173,14 +174,12 @@ func readCandidates(ctx context.Context, candidates []candidate, concurrency int
 		mu       sync.Mutex
 		sessions []SessionInfo
 		warnings []importir.Warning
-		wg       sync.WaitGroup
+		wg       workgroup.Group
 	)
 	work := make(chan candidate)
 
 	for i := 0; i < concurrency; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			buf := make([]byte, liteBufSize)
 			for c := range work {
 				info, warn, ok := readCandidate(c, buf)
@@ -193,7 +192,7 @@ func readCandidates(ctx context.Context, candidates []candidate, concurrency int
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 
 	for _, c := range candidates {

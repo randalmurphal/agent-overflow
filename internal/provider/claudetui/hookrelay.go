@@ -72,7 +72,7 @@ type compactionHooks struct {
 // enqueues reconstructed envelopes through the session's parser; onSession
 // records identity from SessionStart; compaction arms/finalizes the
 // compaction-summarizer capture.
-func newHookRelay(feed func(json.RawMessage), onSession func(string, string, string), compaction compactionHooks, onError func(error)) (*hookRelay, error) {
+func newHookRelay(ctx context.Context, feed func(json.RawMessage), onSession func(string, string, string), compaction compactionHooks, onError func(error)) (*hookRelay, error) {
 	ln, err := loopback.ListenEphemeral()
 	if err != nil {
 		return nil, fmt.Errorf("claudetui hook relay: bind loopback: %w", err)
@@ -90,7 +90,7 @@ func newHookRelay(feed func(json.RawMessage), onSession func(string, string, str
 		onError:    onError,
 		pending:    map[string]*pendingQuestion{},
 	}
-	h.srv = newLoopbackServer("claudetui hook relay", ln, h.handle, onError, func(server *http.Server) {
+	h.srv = newLoopbackServer(ctx, "claudetui hook relay", ln, h.handle, onError, func(server *http.Server) {
 		server.ReadHeaderTimeout = 5 * time.Second
 	})
 	return h, nil

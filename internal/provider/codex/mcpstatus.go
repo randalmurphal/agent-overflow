@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/mcpstatus"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // MCPStatusFetcher runs `codex app-server`, performs the standard
@@ -344,7 +345,8 @@ func (c *mcpStatusRPCClient) call(ctx context.Context, method string, params any
 
 	resultCh := make(chan mcpStatusRPCResponse, 1)
 	errCh := make(chan error, 1)
-	go func() {
+	var readWg workgroup.Group
+	readWg.Go(func() {
 		for c.scanner.Scan() {
 			line := c.scanner.Bytes()
 			if len(line) == 0 {
@@ -364,7 +366,7 @@ func (c *mcpStatusRPCClient) call(ctx context.Context, method string, params any
 			return
 		}
 		errCh <- fmt.Errorf("response stream closed before %s reply", method)
-	}()
+	})
 
 	select {
 	case <-ctx.Done():

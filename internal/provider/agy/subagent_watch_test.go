@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestParseAgyTranscriptModel(t *testing.T) {
@@ -127,19 +128,12 @@ func TestWatchSubagentCorrelatesByInboxToolCallIDAndSettlesFromParentInbox(t *te
 	}()
 
 	// Wait for discovery callback, then deliver child1's report into parent inbox.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Within(t, 2*time.Second, "child discovery", func() bool {
 		mu.Lock()
 		got := discovered
 		mu.Unlock()
-		if got == child1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for child discovery, got %q", got)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return got == child1
+	})
 
 	writeJSONFile(t, filepath.Join(appDataDir, "brain", parentID, ".system_generated", "messages", "report-1.json"), map[string]any{
 		"sender":   child1,
@@ -224,7 +218,12 @@ func TestWatchSubagentSettlesKilledFromSubagentRecord(t *testing.T) {
 		})
 	}()
 
-	time.Sleep(30 * time.Millisecond)
+	waitfor.Within(t, 2*time.Second, "watcher to register watch state", func() bool {
+		flavor.subagentMu.Lock()
+		active := flavor.subagentWatchStates[parentID+":"+childID] != nil
+		flavor.subagentMu.Unlock()
+		return active
+	})
 	writeJSONFile(t, recPath, map[string]any{
 		"conversationId": childID,
 		"state":          "SUBAGENT_STATE_KILLED",
@@ -695,6 +694,15 @@ func TestWatchSubagentSettlesOnParentSystemStopNoticeAfterLaunch(t *testing.T) {
 		})
 	}()
 
+	waitfor.Within(t, 2*time.Second, "watcher to register watch state", func() bool {
+		flavor.subagentMu.Lock()
+		active := flavor.subagentWatchStates[parentID+":"+childID] != nil
+		flavor.subagentMu.Unlock()
+		return active
+	})
+	// Let the watcher's first inbox scan complete (which sees only the
+	// stale stop and rejects it) before publishing the fresh stop. No
+	// production-observable signal exists for "first scan completed."
 	time.Sleep(35 * time.Millisecond)
 	select {
 	case <-done:
@@ -837,27 +845,21 @@ func TestWatchSubagentTailsFullTranscriptAndStampsResolvedModelEffort(t *testing
 	}()
 
 	// Wait until the first two transcript steps have been read and projected.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Within(t, 2*time.Second, "transcript_full.jsonl tool completion", func() bool {
 		mu.Lock()
-		sawReadDone := false
+		defer mu.Unlock()
 		for _, ev := range events {
 			if ev.Kind == provider.EventToolComplete && ev.ParentToolUseID == "call_full_1" {
-				sawReadDone = true
-				break
+				return true
 			}
 		}
-		mu.Unlock()
-		if sawReadDone {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for transcript_full.jsonl tool completion")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 
-	// Across several idle ticks at EOF, the os.Stat size gate must prevent reopening the file.
+	// Across several idle ticks at EOF, the os.Stat size gate must prevent
+	// reopening the file. Wait for at least 6 poll intervals to have passed
+	// (pollInterval is 10ms, so 60ms is 6 ticks), verifying openCount stays
+	// stable.
 	openMu.Lock()
 	opensAtEOF := openCount
 	openMu.Unlock()

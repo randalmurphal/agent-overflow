@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/terminal"
+	"agent-overflow/internal/workgroup"
 )
 
 // session.go is the centerpiece: it implements provider.Session for the
@@ -63,6 +64,13 @@ type Session struct {
 	// feedDone closes when the parser goroutine has returned; nil until
 	// startFeedLoop. teardown waits on it before it releases parser state.
 	feedDone chan struct{}
+
+	// workers joins goroutines owned by this session (feedLoop and a
+	// writePTYCtx abort). Closed at the end of teardown after watchContext
+	// has exited (via completed). watchContext is not a worker: it calls
+	// closeFrom which runs teardown -> workers.Close(), so making it a
+	// worker would self-deadlock.
+	workers workgroup.Group
 
 	// teardownOnce runs teardown for whichever end of the session comes
 	// first: Close, the context watcher, or the PTY process ending on its own
@@ -245,7 +253,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 		}
 	}()
 
-	relay, err := newHookRelay(s.feedEnvelope, s.onSessionInfo, compactionHooks{
+	relay, err := newHookRelay(ctx, s.feedEnvelope, s.onSessionInfo, compactionHooks{
 		arm:      s.armCompaction,
 		finalize: s.finalizeCompaction,
 	}, s.onProxyError)
@@ -261,7 +269,7 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	if s.evlog != nil {
 		onClassify = s.logClassify
 	}
-	gw, err := newGateway(cfg.Upstream, s, s.onProxyError, onClassify)
+	gw, err := newGateway(ctx, cfg.Upstream, s, s.onProxyError, onClassify)
 	if err != nil {
 		return nil, err
 	}
@@ -319,9 +327,6 @@ func NewSession(ctx context.Context, threadID string, cfg Config, onEvent func(p
 	return s, nil
 }
 
-// watchContext tears the session down if the spawn context is cancelled,
-// exiting cleanly once the session ends otherwise. It awaits no result, so
-// unless a Close caller does, the teardown posts its error on the thread.
 func (s *Session) watchContext(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -361,7 +366,7 @@ func (s *Session) closeFeed() {
 // startFeedLoop starts the parser goroutine.
 func (s *Session) startFeedLoop() {
 	s.feedDone = make(chan struct{})
-	go s.feedLoop()
+	s.workers.Go(func() { s.feedLoop() })
 }
 
 // feedLoop is the single parser goroutine. It mirrors the headless read loop:
@@ -713,6 +718,7 @@ func (s *Session) teardown() error {
 	claude.RemoveSystemPromptFile(systemPromptPath)
 	claude.RemoveSystemPromptFile(appendSystemPromptPath)
 	claude.RemoveMCPConfigFile(mcpConfigPath)
+	s.workers.Close()
 	return errors.Join(errs...)
 }
 
@@ -836,7 +842,7 @@ func (s *Session) writePTYCtx(ctx context.Context, data []byte) error {
 			closing := s.closing
 			s.mu.Unlock()
 			if closing {
-				go func() { _ = s.closeTerminal() }()
+				s.workers.Go(func() { _ = s.closeTerminal() })
 			}
 		})
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // oneshotClient is a strictly sequential request/response JSON-RPC client
@@ -31,8 +32,9 @@ type oneshotClient struct {
 	proc *provider.Process
 	// label prefixes every error so a failure names the read that caused
 	// it rather than just "codex".
-	label  string
-	nextID int64
+	label   string
+	nextID  int64
+	readers workgroup.Group
 }
 
 // oneshotSpec is the full launch + handshake description. Every field a
@@ -124,6 +126,7 @@ func (c *oneshotClient) initialize(ctx context.Context, spec oneshotSpec) error 
 func (c *oneshotClient) close() {
 	if c != nil && c.proc != nil {
 		_ = c.proc.Close()
+		c.readers.Close()
 	}
 }
 
@@ -205,10 +208,10 @@ func (c *oneshotClient) readLine(ctx context.Context) ([]byte, error) {
 		err  error
 	}
 	ch := make(chan readResult, 1)
-	go func() {
+	c.readers.Go(func() {
 		line, err := c.proc.ReadLine()
 		ch <- readResult{line: line, err: err}
-	}()
+	})
 
 	select {
 	case <-ctx.Done():

@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestSession_Interrupt_WireEnvelopeShape captures the line written to
@@ -289,25 +290,23 @@ func TestStopTaskAckFollowsTheFramesBeforeIt(t *testing.T) {
 			if subtype == "success" {
 				want = []provider.EventKind{provider.EventBackgroundTasksChanged, provider.EventBackgroundTaskStopAcked, provider.EventBackgroundTasksChanged}
 			}
-			deadline := time.Now().Add(3 * time.Second)
-			for {
+			var got []provider.EventKind
+			waitfor.Within(t, 3*time.Second, "stop-task events to arrive", func() bool {
 				mu.Lock()
-				got := slices.Clone(kinds)
+				got = slices.Clone(kinds)
+				mu.Unlock()
+				return len(got) >= len(want)
+			})
+			if !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			if subtype == "success" {
+				mu.Lock()
 				gotAck := acked
 				mu.Unlock()
-				if len(got) >= len(want) {
-					if !slices.Equal(got, want) {
-						t.Fatalf("events = %v, want %v", got, want)
-					}
-					if subtype == "success" && gotAck.TaskID != "task-abc" {
-						t.Fatalf("ack meta = %+v, want task-abc", gotAck)
-					}
-					return
+				if gotAck.TaskID != "task-abc" {
+					t.Fatalf("ack meta = %+v, want task-abc", gotAck)
 				}
-				if time.Now().After(deadline) {
-					t.Fatalf("events = %v, want %v", got, want)
-				}
-				time.Sleep(10 * time.Millisecond)
 			}
 		})
 	}

@@ -93,9 +93,6 @@ func (s *Session) armRolloutSubagentNotificationTail(reason string) {
 }
 
 func (s *Session) watchRolloutSubagentNotifications(ctx context.Context, path string, offset int64) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	ticker := time.NewTicker(rolloutSubagentNotificationPollInterval)
 	defer ticker.Stop()
 

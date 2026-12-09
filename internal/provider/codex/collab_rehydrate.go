@@ -350,11 +350,7 @@ func (s *Session) readCollabThreadSnapshot(ctx context.Context, providerThreadID
 }
 
 func (s *Session) attachActiveChildWithRetry(providerThreadID string) (collabReceiverMeta, error) {
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return s.readChildThreadProfileWithRetry(ctx, providerThreadID)
+	return s.readChildThreadProfileWithRetry(s.ctx, providerThreadID)
 }
 
 func (s *Session) collabHistoryGenerationCurrent(generation uint64) bool {
