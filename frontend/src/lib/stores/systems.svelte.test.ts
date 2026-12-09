@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { pairViewOnly, resetToLocalPage } from '../../test/helpers/scopes';
 import { stageBackend } from '../../test/helpers/backends';
+import { resetRegistry } from '../../test/resetRegistry';
 import { attachedBackends, backendById } from '../transport/backends';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { onPurgeClientState } from '../transport/clientPurge';
@@ -402,25 +403,32 @@ describe('systems store', () => {
   });
 });
 
-// The two tests below run in order: the first leaves a list read in flight,
-// the second answers it after the between-test reset, which a read begun
-// before it must not publish over.
-describe('systems store across the reset after a test', () => {
-  const parked: { reply?: (rows: typeof LAPTOP[]) => void; loading?: Promise<void> } = {};
+describe('systems store across a reset', () => {
+  it('ends a read begun before the reset: no publish, no re-read, and the read after it stays in flight', async () => {
+    let answerStale: ((rows: typeof LAPTOP[]) => void) | undefined;
+    setBindingMock('ListBackends', () => new Promise<typeof LAPTOP[]>((resolve) => { answerStale = resolve; }));
+    const stale = loadSystems();
+    await vi.waitFor(() => expect(answerStale).toBeDefined());
 
-  it('leaves a list read in flight', async () => {
-    setBindingMock('ListBackends', () => new Promise<typeof LAPTOP[]>((resolve) => { parked.reply = resolve; }));
-    parked.loading = loadSystems();
-    await vi.waitFor(() => expect(parked.reply).toBeDefined());
-  });
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    resetToLocalPage();
+    let answerFresh: ((rows: typeof LAPTOP[]) => void) | undefined;
+    const list = setBindingMock('ListBackends', () => new Promise<typeof LAPTOP[]>((resolve) => { answerFresh = resolve; }));
+    const fresh = loadSystems();
+    await vi.waitFor(() => expect(answerFresh).toBeDefined());
 
-  it('re-reads instead of publishing the answer to a read begun before the reset', async () => {
-    const list = setBindingMock('ListBackends', async () => []);
-    parked.reply!([LAPTOP]);
-    await parked.loading;
+    let staleEnded = false;
+    void stale.then(() => { staleEnded = true; });
+    answerStale!([LAPTOP]);
+    await vi.waitFor(() => expect(staleEnded).toBe(true));
+    expect(loadSystems()).toBe(fresh);
     expect(list).toHaveBeenCalledOnce();
     expect(backendById('laptop')).toBeUndefined();
     expect(publishedRows()).toEqual([]);
+
+    answerFresh!([]);
+    await fresh;
+    expect(systemsLoaded()).toBe(true);
   });
 });
 

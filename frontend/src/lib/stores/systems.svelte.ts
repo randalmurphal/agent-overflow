@@ -109,8 +109,8 @@ const statuses = store.raw<ReadonlyMap<string, SystemStatus>>(() => new Map());
 const loaded = store.state(() => false);
 const pending = store.raw<readonly PendingAttachment[]>(() => []);
 const loadInFlight = store.value<Promise<void> | null>(() => null);
-// Replaced by every mutation of the set (and by a reset), so a read begun
-// before one re-reads instead of publishing its stale answer.
+// Replaced by every mutation of the set, so a read begun before one
+// re-reads instead of publishing its stale answer.
 const revision = store.value(() => ({}));
 
 /** The status fields the last load recorded for one machine. */
@@ -136,6 +136,9 @@ export function getPendingAttachments(): readonly PendingAttachment[] {
 export function loadSystems(): Promise<void> {
   if (!hasScope('host') || !remoteAccessAvailable()) return Promise.resolve();
   if (loadInFlight.current) return loadInFlight.current;
+  // A read that outlives a reset ends there: what it would publish, re-read
+  // or clear belongs to the store after the reset.
+  const signal = store.lifetime.signal;
   loadInFlight.current = (async () => {
     try {
       // A response started before a removal/rename cannot bring its old
@@ -144,13 +147,14 @@ export function loadSystems(): Promise<void> {
       for (;;) {
         const before = revision.current;
         const rows = await ListBackends();
+        if (signal.aborted) return;
         if (before !== revision.current) continue;
         publishSystems(rows);
         break;
       }
       loaded.current = true;
     } finally {
-      loadInFlight.current = null;
+      if (!signal.aborted) loadInFlight.current = null;
     }
   })();
   return loadInFlight.current;

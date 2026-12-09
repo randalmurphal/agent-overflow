@@ -10,6 +10,7 @@ import { __setFrontendPreferencesForTest } from './frontendPreferences.svelte';
 import type { Settings } from '../types/settings';
 import { setBindingMock, getBindingMock } from '../../test/mocks/bindings-app';
 import { makeSettings } from '../../test/helpers/settings';
+import { resetRegistry } from '../../test/resetRegistry';
 
 const FULL_SETTINGS: Settings = makeSettings({
   timestampFormat: 'locale',
@@ -115,20 +116,18 @@ describe('settings store', () => {
       expect(getSettings().codexEnabled).toBe(false);
     });
 
-    // The two tests below run in order: the first leaves a write the
-    // computer has not answered, the second answers it after the
-    // between-test reset.
-    const parked: { answer?: (value: Settings) => void; pending?: ReturnType<typeof updateSetting> } = {};
-
-    it('leaves a write the computer has not answered', async () => {
-      setBindingMock('UpdateSettings', () => new Promise<Settings>((resolve) => { parked.answer = resolve; }));
-      parked.pending = updateSetting('codexEnabled', true);
-      await vi.waitFor(() => expect(parked.answer).toBeDefined());
-    });
-
     it('answers dropped when the store resets before the computer answers', async () => {
-      parked.answer!({ ...FULL_SETTINGS, codexEnabled: true });
-      expect((await parked.pending!).status).toBe('dropped');
+      let answer: ((value: Settings) => void) | undefined;
+      setBindingMock('UpdateSettings', () => new Promise<Settings>((resolve) => { answer = resolve; }));
+      const pending = updateSetting('codexEnabled', true);
+      await vi.waitFor(() => expect(answer).toBeDefined());
+
+      expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      await loadSettings();
+      answer!({ ...FULL_SETTINGS, codexEnabled: true });
+
+      expect((await pending).status).toBe('dropped');
       expect(getSettings().codexEnabled).toBe(false);
     });
 
