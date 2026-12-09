@@ -183,6 +183,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.updater.Shutdown()
 	}
 	a.codexThreadService().Close()
+	// MCP OAuth polls, Codex reloads and workspace sign-ins, and thread
+	// title generations, end on the app context cancelled above; each
+	// writes rows or emits, so they are joined here.
+	a.mcpService().Close()
+	a.threadTitleApplication().Close()
 	// The auto-switch worker switches accounts, reads usage and queues
 	// continues into threads; appCtx is cancelled, so it is returning or
 	// finishing one bounded step.

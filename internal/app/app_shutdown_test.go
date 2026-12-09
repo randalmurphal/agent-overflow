@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +38,7 @@ import (
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
+	"agent-overflow/internal/threadtitle"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
@@ -4402,4 +4404,88 @@ func TestShutdownJoinsSwitchedAccountProbe(t *testing.T) {
 	if n := app.startupProbeWG.Members(); n != 0 || probes.Load() != 1 {
 		t.Fatalf("a probe asked for after Shutdown ran: members=%d probes=%d", n, probes.Load())
 	}
+}
+
+// A thread title generation applies its title to the thread row, so
+// Shutdown joins it before the store closes and refuses one started after.
+// Serial: it reads every goroutine's stack to see Shutdown parked in the
+// join, which another test's Shutdown would also match.
+func TestShutdownJoinsThreadTitleGeneration(t *testing.T) {
+	app := newTestAppWithStore(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRun := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseRun)
+	var runs atomic.Int32
+	var runDone atomic.Bool
+	app.threadTitleGenerator = func(store.Thread, string, []string) (string, error) {
+		if runs.Add(1) == 1 {
+			close(entered)
+			<-release
+			runDone.Store(true)
+		}
+		return "", nil
+	}
+	var storeClosedEarly atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" && !runDone.Load() {
+			storeClosedEarly.Store(true)
+		}
+	}
+	thread := store.Thread{ID: "thread-title-join", Title: threadtitle.Default}
+	app.threadTitleApplication().Auto(thread, "name this thread", nil, false)
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the title generation never started")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- app.Shutdown(context.Background()) }()
+	waitfor.Within(t, 10*time.Second, "Shutdown parks in the title generation join", func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("Shutdown returned (%v) while the title generation ran", err)
+		default:
+		}
+		return shutdownParkedIn("threadtitleapp.(*Service).Close")
+	})
+	releaseRun()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Shutdown did not finish after the title generation returned")
+	}
+	if storeClosedEarly.Load() {
+		t.Fatal("the store closed before the title generation returned")
+	}
+	other := store.Thread{ID: "thread-title-after", Title: threadtitle.Default}
+	app.threadTitleApplication().Auto(other, "name this thread", nil, false)
+	if runs.Load() != 1 {
+		t.Fatalf("a title generation started after Shutdown ran: runs=%d", runs.Load())
+	}
+}
+
+// shutdownParkedIn reports whether a goroutine running App.Shutdown is
+// inside frame.
+func shutdownParkedIn(frame string) bool {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "(*App).Shutdown(") && strings.Contains(g, frame) {
+			return true
+		}
+	}
+	return false
 }
