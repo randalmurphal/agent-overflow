@@ -35,12 +35,14 @@ type ThreadMessageHit struct {
 }
 
 // SearchThreadMessages returns hits that match the query across thread titles
-// and item summaries. Matching is case-insensitive substring via SQLite's
-// LOWER + LIKE — intentionally simple for now; a future migration can swap
-// to an FTS5 virtual table without changing the return shape. The search
-// modal highlights by the same rule (likePattern; frontend
-// utils/highlight.ts searchHighlightSegments), held to it by
-// searchVectors.json.
+// and item summaries. Matching is ASCII case-insensitive substring via
+// SQLite's LOWER + LIKE over every timeline row kind. The search modal
+// highlights by the same rule (likePattern; frontend utils/highlight.ts
+// searchHighlightSegments), held to it by searchVectors.json. The
+// thread_search FTS5 index cannot serve it without changing results: its
+// unicode61 tokens match words, not infixes, fold non-ASCII case, and cover
+// only user, assistant and tool rows. Moving off the scan changes the rule
+// on both sides.
 //
 // limit caps the total number of hits returned. Zero or negative is treated
 // as an unbounded search (callers should always pass a small positive int

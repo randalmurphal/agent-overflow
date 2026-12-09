@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"fmt"
 
+	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/usermessage"
@@ -14,6 +16,11 @@ import (
 // the destructive sequence (provider rollback → SQLite truncate). Event
 // emission and the composer draft stay with the caller.
 type rollbackConversationLockedArgs struct {
+	// ctx carries the request's values. rollbackConversationLocked detaches
+	// it from cancellation: its history reads run after irreversible
+	// effects such as the confirmed background-task kill, so a canceled
+	// caller must not strand the rollback half done.
+	ctx      context.Context
 	thread   store.Thread
 	userItem store.Item
 	anchor   store.MessageAnchor
@@ -127,6 +134,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	// tray rows flip inactive immediately after provider-owned work is
 	// terminated so killed work never stays advertised as running if a
 	// later step fails.
+	ctx := context.WithoutCancel(args.ctx)
 	if args.clearRunningBackgroundTasks {
 		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(args.thread, args.errorPrefix); err != nil {
 			return revertedConversationCut{}, err
@@ -140,7 +148,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.rollbackCodexThreadToMessage(args.thread, args.anchor); err != nil {
+		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, args.anchor); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Claude):
@@ -241,7 +249,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 // work: that branch spawns no app-server today, and paying for a process
 // to preserve a provider thread whose history would be empty buys
 // nothing AO can observe.
-func (a *App) rollbackCodexThreadToMessage(thread store.Thread, anchor store.MessageAnchor) error {
+func (a *App) rollbackCodexThreadToMessage(ctx context.Context, thread store.Thread, anchor store.MessageAnchor) error {
 	// Which provider thread this AO thread WAS, sampled before any cut can
 	// change it — see the forget below.
 	previousRef := thread.SessionRef
@@ -249,7 +257,7 @@ func (a *App) rollbackCodexThreadToMessage(thread store.Thread, anchor store.Mes
 	anchorFound := false
 	if anchor.TurnIndex > 0 {
 		var err error
-		forkAnchor, anchorFound, err = a.resolveCodexForkAnchor(thread.ID, anchor.TurnIndex-1)
+		forkAnchor, anchorFound, err = a.resolveCodexForkAnchor(ctx, thread.ID, anchor.TurnIndex-1)
 		if err != nil {
 			return fmt.Errorf("codex rollback: %w", err)
 		}
@@ -377,23 +385,17 @@ func (a *App) rollbackCodexThreadToMessage(thread store.Thread, anchor store.Mes
 // row). resolveCodexForkAnchor uses it as the cross-check that an
 // anchor miss really means "empty provider prefix" and not a
 // legacy-data hole.
-func (a *App) knownCodexProviderTurnCountBefore(threadID string, beforeTurnIndex int) (int, error) {
-	items, err := a.store.ListItems(threadID)
+func (a *App) knownCodexProviderTurnCountBefore(ctx context.Context, threadID string, beforeTurnIndex int) (int, error) {
+	rows, err := a.store.ListUserTextMetaBefore(ctx, threadID, beforeTurnIndex)
 	if err != nil {
 		return 0, err
 	}
 	turns := make(map[int]struct{})
-	for _, item := range items {
-		if item.TurnIndex >= beforeTurnIndex {
+	for _, row := range rows {
+		if itemmeta.IsWireOnly(row.Meta) || usermessage.ReadProviderItemID(row.Meta) == "" {
 			continue
 		}
-		if item.Kind != "user_text" || item.Role != "user" || store.IsWireOnlyUserItem(item) {
-			continue
-		}
-		if usermessage.ReadProviderItemID(item.Meta) == "" {
-			continue
-		}
-		turns[item.TurnIndex] = struct{}{}
+		turns[row.TurnIndex] = struct{}{}
 	}
 	return len(turns), nil
 }

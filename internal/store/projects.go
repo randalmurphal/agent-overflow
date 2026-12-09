@@ -30,11 +30,6 @@ type ProjectWithCounts struct {
 	LastActive  int64   `json:"lastActive,omitempty"`
 }
 
-// projectColumns omits the dead workflow_queue_paused / workflow_concurrency
-// columns (migration v32). The work queue was removed in workflows rev 2; the
-// columns survive only because SQLite refuses DROP COLUMN on a CHECK-bearing
-// column and rebuilding the FK-parent projects table to delete two unread
-// integers is not worth the blast radius. Nothing reads or writes them.
 const projectColumns = `id, path, name, slug, color, sort_position, created_at, updated_at, archived, identity_error, repository_id, identity_source`
 
 func scanProject(scanner interface{ Scan(...any) error }) (Project, error) {

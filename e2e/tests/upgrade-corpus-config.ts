@@ -39,7 +39,12 @@ export interface MigrationException {
   reason: string;
 }
 
-export const migrationExceptions: MigrationException[] = [];
+export const migrationExceptions: MigrationException[] = [
+  { version: 184, table: 'payload_snapshot_refs', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
+  { version: 184, table: 'payload_snapshot_chunks', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
+  { version: 184, table: 'payload_snapshot_edits', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
+  { version: 184, table: 'payload_snapshots', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
+];
 
 /**
  * Tables the old-row comparison skips, with the reason. Row counts are
@@ -987,15 +992,11 @@ export const coverageAllowlist: CoverageAllowance[] = [
   { table: 'work_items', columns: ['wake_signature', 'pending_guidance', 'auto_resume_at', 'budget', 'triage_thread_id', 'origin_thread_id', 'disposition', 'parent_item_id', 'parent_phase_id', 'parent_unit_id', 'parent_attempt', 'call_depth', 'soft_stop', 'source_ref', 'reports_owed', 'computer'], values: { state: ['running', 'needs-human', 'failed'], workflow_scope: ['shared'], source: ['agent', 'call'], reason: ['gate', 'question', 'stuck', 'stalled', 'budget-exhausted', 'retries-exhausted', 'provider-retries-exhausted', 'provider-usage-limited', 'computer-unavailable', 'loop-limit-exhausted', 'check-failed-genuine', 'agent-error', 'wiring-error', 'disposition', 'setup-failed', 'taken-over', 'unit-failed', 'child-failed', 'paused', 'checkpoint'] }, reason: 'running and needs-human are states a run passes through; the rest are failures, budgets, child runs, shared-scope and agent-started runs the top-up does not stage; source_ref is set only on a run a phase started or a call phase invoked; reports_owed counts rests whose wake jobs have not ended, none once a run settles; computer is set only on a run a call placed on a connected computer, and computer-unavailable needs one' },
   { table: 'work_item_phases', columns: ['park_cause', 'provider_usage_scope_id'], values: { status: ['running', 'failed', 'superseded'] }, reason: 'running is a state a phase passes through; failed, superseded and parked phases need a failing or looping run' },
   { table: 'work_item_units', reason: 'a phase fanned out into units (a fan-out workflow definition)' },
-  { table: 'projects', columns: ['color', 'workflow_queue_paused', 'workflow_concurrency', 'remote_url', 'root_commit', 'repository_id'], reason: 'a verified repository_id needs a repository the forge serves (the top-up only writes a failed read); remote_url and root_commit are retired; the queue pause and concurrency are project settings the top-up leaves default; color is set by no App method' },
+  { table: 'projects', columns: ['color', 'repository_id'], reason: 'a verified repository_id needs a repository the forge serves (the top-up only writes a failed read); color is set by no App method' },
 
   // Fork internals.
   { table: 'edit_file_snapshots', reason: 'a file checkpoint of an Edit the mock performs for real; the library scenarios edit through frames only' },
   { table: 'thread_fork_hidden', reason: 'rows a fork hides from its source after the cut' },
   { table: 'thread_fork_walked', reason: 'the walked anchors of a fork whose source kept writing' },
-  { table: 'payload_snapshots', reason: 'a payload snapshot of a fork whose source payload changed after the cut' },
-  { table: 'payload_snapshot_chunks', reason: 'a payload snapshot of a fork whose source payload changed after the cut' },
-  { table: 'payload_snapshot_edits', reason: 'a payload snapshot of a fork whose source payload changed after the cut' },
-  { table: 'payload_snapshot_refs', reason: 'a payload snapshot of a fork whose source payload changed after the cut' },
   { table: 'thread_draft_recoveries', reason: 'the draft a revert-and-resend keeps while the resent turn runs' },
 ];

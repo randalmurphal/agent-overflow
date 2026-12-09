@@ -276,7 +276,7 @@ func remoteCommandRunningSQL(alias string) string {
 // idx_agent_wakes_thread, idx_thread_requests_open_created,
 // idx_thread_requests_nested_caller, idx_work_items_holding) or the
 // thread's own rows (idx_remote_watches_thread), and its latest turn, one
-// probe of turns_thread_index. An accepted reminder is open (settled_at IS NULL),
+// probe of UNIQUE(thread_id, turn_index). An accepted reminder is open (settled_at IS NULL),
 // so it is read among the open rows, not the caller's history.
 var threadRestSourcesSQL = `SELECT j.value,
        COALESCE(` + newestTurnSQL("j.value", turnOpenSQL) + `, 0),

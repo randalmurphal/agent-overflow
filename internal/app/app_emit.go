@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -59,9 +60,10 @@ var transcriptScopeFilteredChannels = func() map[string]bool {
 	return set
 }()
 
-// emitKeyed is emit plus the entity key it derived, returned so the one
-// caller that needs the same value (emitWithReplay) does not derive it a
-// second time.
+// emitKeyed is emit plus the entity key it derived and the payload JSON the
+// bus encoded, returned so the one caller that needs them (emitWithReplay)
+// derives and encodes neither a second time. wire is nil when no bus took
+// the event: none is set, it is closed, or the payload failed to encode.
 //
 // The derivation is a reflect walk with a JSON round-trip fallback
 // (internal/eventscope), which is why it is conditional and why it happens
@@ -72,7 +74,7 @@ var transcriptScopeFilteredChannels = func() map[string]bool {
 // bus's half — narrowing it to EntityFiltered channels alone would silently
 // stop attributing replay records for everything else, which is the whole
 // content of that log.
-func (a *App) emitKeyed(evt eventchan.Event) string {
+func (a *App) emitKeyed(evt eventchan.Event) (entityKey string, wire json.RawMessage) {
 	name, data := evt.Name(), evt.Data()
 	a.rememberRateLimitsEvent(evt)
 	// The marks of which turns are ticks come first: the notification tap
@@ -99,7 +101,6 @@ func (a *App) emitKeyed(evt eventchan.Event) string {
 	if name == eventchan.ProviderBackgroundTray {
 		a.noteBackgroundTrayForTail(data)
 	}
-	entityKey := ""
 	if entityFilteredChannels[string(name)] || (a.replay != nil && a.replay.Enabled()) {
 		entityKey = eventscope.ThreadIDFromEvent(data)
 	}
@@ -118,20 +119,22 @@ func (a *App) emitKeyed(evt eventchan.Event) string {
 	bus := a.eventBus.Load()
 	hook := a.loadTestEmitHook()
 	if bus == nil && hook == nil {
-		return entityKey
+		return entityKey, nil
 	}
 	if bus != nil {
-		if _, err := bus.EmitScopedEvent(evt, entityKey, entityScope); err != nil {
+		sent, err := bus.EmitScopedEvent(evt, entityKey, entityScope)
+		if err != nil {
 			// json.Marshal failure on a payload we own — log and drop.
 			// The bus is best-effort by design (drops on full subscriber
 			// channels) so we don't propagate an error to callers.
 			log.Printf("emit: bus marshal %s: %v", name, err)
 		}
+		wire = sent.Data
 	}
 	if hook != nil {
 		hook(string(name), data)
 	}
-	return entityKey
+	return entityKey, wire
 }
 
 func (a *App) setTestEmitHook(fn func(name string, data any)) {
@@ -174,7 +177,9 @@ func (a *App) emitRateLimitsSnapshot(snap provider.RateLimitsSnapshot) {
 //
 // The emission goes through a.emitKeyed so the bus stamps its per-channel
 // seq; the replay log receives the same payload because the replay
-// format records provider events, not wire envelopes.
+// format records provider events, not wire envelopes. The record reuses
+// the payload JSON the bus encoded, which nothing mutates after the emit,
+// and encodes the payload itself only when no bus took the event.
 //
 // The thread id comes BACK from that call rather than being extracted
 // again. There is one derivation per emit and this is the only place that
@@ -183,14 +188,18 @@ func (a *App) emitRateLimitsSnapshot(snap provider.RateLimitsSnapshot) {
 // anonymous-struct payloads that dominate this funnel.
 func (a *App) emitWithReplay() func(eventchan.Event) {
 	return func(evt eventchan.Event) {
-		threadID := a.emitKeyed(evt)
+		threadID, wire := a.emitKeyed(evt)
 		if a.replay == nil || !a.replay.Enabled() {
 			return
 		}
 		if threadID == "" {
 			return
 		}
-		rec, err := replay.NewRecord(time.Now(), threadID, evt.Name().String(), evt.Data())
+		data := evt.Data()
+		if len(wire) > 0 {
+			data = wire
+		}
+		rec, err := replay.NewRecord(time.Now(), threadID, evt.Name().String(), data)
 		if err != nil {
 			log.Printf("replay: NewRecord failed: %v", err)
 			return

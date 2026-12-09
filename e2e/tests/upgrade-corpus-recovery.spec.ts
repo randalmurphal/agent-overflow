@@ -825,8 +825,12 @@ const BEFORE_WAKE_CARRIER = 148;
 // The tables the migrations after it drop. The spec names them itself: the
 // configured list loses a migration's entries once a release's corpus has
 // crossed it.
-const DROPPED_SINCE_WAKE_CARRIER: MigrationException[] = ['automation_cursors', 'automations', 'channel_messages', 'channels', 'discussion_definitions']
-  .map((table) => ({ version: 154, table, dropped: true, reason: 'v154 removes discussions and the workflow scheduler' }));
+const DROPPED_SINCE_WAKE_CARRIER: MigrationException[] = [
+  ...['automation_cursors', 'automations', 'channel_messages', 'channels', 'discussion_definitions']
+    .map((table) => ({ version: 154, table, dropped: true, reason: 'v154 removes discussions and the workflow scheduler' })),
+  ...['payload_snapshot_chunks', 'payload_snapshot_edits', 'payload_snapshot_refs', 'payload_snapshots']
+    .map((table) => ({ version: 184, table, dropped: true, reason: 'v184 drops retired payload_snapshot tables' })),
+];
 
 test('the release upgrade check classifies a boot recovery on a snapshot older than the rules', async () => {
   test.setTimeout(3 * 60_000);

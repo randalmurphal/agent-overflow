@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -37,6 +38,7 @@ func rollbackToMessage(app *App, threadID, userItemID string) error {
 	}
 	anchor := app.resolveMessageAnchor("test rollback", threadID, item)
 	_, err = app.rollbackConversationLocked(rollbackConversationLockedArgs{
+		ctx:         context.Background(),
 		thread:      thread,
 		userItem:    item,
 		anchor:      anchor,
@@ -103,6 +105,7 @@ func TestConversationRollbackRefusesAnUnsupportedProviderUpFront(t *testing.T) {
 		t.Fatalf("load user item: found=%v err=%v", found, err)
 	}
 	_, err = app.rollbackConversationLocked(rollbackConversationLockedArgs{
+		ctx:                         t.Context(),
 		thread:                      thread,
 		userItem:                    item,
 		anchor:                      app.resolveMessageAnchor("test rollback", thread.ID, item),
@@ -1151,7 +1154,7 @@ func TestRollbackPreservesConcurrentEffortChange(t *testing.T) {
 			case "claude":
 				err = app.rollbackClaudeThreadToMessage(rollbackSnapshot, anchor, userItem)
 			case "codex":
-				err = app.rollbackCodexThreadToMessage(rollbackSnapshot, anchor)
+				err = app.rollbackCodexThreadToMessage(t.Context(), rollbackSnapshot, anchor)
 			}
 			if err != nil {
 				t.Fatalf("finish rollback: %v", err)

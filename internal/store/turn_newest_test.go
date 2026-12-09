@@ -17,7 +17,12 @@ func TestAThreadRowProbesItsNewestTurnStateOnce(t *testing.T) {
 			probes = append(probes, row.detail)
 		}
 	}
-	if len(probes) != 1 || !strings.Contains(probes[0], "turns_thread_index") {
-		t.Fatalf("newest-turn probes of a thread row = %q, want one through turns_thread_index\n%s", probes, planText(plan))
+	if len(probes) != 1 || !strings.Contains(probes[0], "sqlite_autoindex_turns_2 (thread_id=?)") {
+		t.Fatalf("newest-turn probes of a thread row = %q, want one through UNIQUE(thread_id, turn_index)\n%s", probes, planText(plan))
+	}
+	for _, row := range plan {
+		if strings.Contains(row.detail, "TEMP B-TREE") {
+			t.Fatalf("a thread row sorts to find its newest turn: %q\n%s", row.detail, planText(plan))
+		}
 	}
 }

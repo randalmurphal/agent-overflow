@@ -930,16 +930,6 @@ func TestPartialIndexPredicates(t *testing.T) {
 func TestTurnsTableShape(t *testing.T) {
 	s := newTestStore(t)
 
-	var indexSQL string
-	if err := s.db.QueryRow(
-		`SELECT sql FROM sqlite_master WHERE type='index' AND name='turns_thread_index'`,
-	).Scan(&indexSQL); err != nil {
-		t.Fatalf("read turns_thread_index: %v", err)
-	}
-	if !strings.Contains(indexSQL, "turn_index DESC") {
-		t.Errorf("index sql = %q, want turn_index DESC", indexSQL)
-	}
-
 	if _, err := s.db.Exec(`
 		INSERT INTO threads (id, project_id, title, provider, workspace_path, model,
 			created_at, updated_at, archived, mode)

@@ -18,17 +18,18 @@ import "strconv"
 // a wait on that thread runs to its timeout. Triage tells the user of a
 // failed settle write (triage/unsaved_rows.go).
 
-// newestTurnSQL selects expr from thread's newest turn row, one probe of
-// turns_thread_index; NULL when the thread has no turn. expr reads the row
-// as nt.
+// newestTurnSQL selects expr from thread's newest turn row, one backward
+// probe of the UNIQUE(thread_id, turn_index) index; NULL when the thread
+// has no turn. expr reads the row as nt. Every other turns index is
+// partial on completed_at, so the planner has no other index to choose.
 func newestTurnSQL(thread, expr string) string {
-	return `(SELECT ` + expr + ` FROM turns AS nt INDEXED BY turns_thread_index
+	return `(SELECT ` + expr + ` FROM turns AS nt
 	          WHERE nt.thread_id = ` + thread + ` ORDER BY nt.turn_index DESC LIMIT 1)`
 }
 
 // newestOpenTurnJoinSQL joins, as alias, thread's newest turn row while it
 // is in flight, and no row once it settled: one probe of
-// turns_thread_index and one of the primary key, however many columns read
+// UNIQUE(thread_id, turn_index) and one of the primary key, however many columns read
 // alias.
 func newestOpenTurnJoinSQL(thread, alias string) string {
 	return `LEFT JOIN turns AS ` + alias + ` ON ` + alias + `.turn_id = ` + newestTurnSQL(thread, `CASE WHEN `+turnOpenSQL+` THEN nt.turn_id END`)

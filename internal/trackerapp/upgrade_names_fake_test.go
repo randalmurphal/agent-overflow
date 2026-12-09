@@ -80,6 +80,19 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v184 drops these; stand-ins of the same names keep its drops
+		// valid on the reopen.
+		s.sqlOnStore(t, `CREATE INDEX idx_import_history_items_timeline ON import_history_items(chunk_id, turn_index, item_index)`)
+		s.sqlOnStore(t, `CREATE INDEX turns_thread_index ON turns(thread_id, turn_index DESC)`)
+		s.sqlOnStore(t, `CREATE INDEX idx_proposed_plans_thread_version ON proposed_plans(thread_id, version DESC)`)
+		s.sqlOnStore(t, `CREATE INDEX idx_thread_groups_project ON thread_groups(project_id)`)
+		for _, table := range []string{"payload_snapshots", "payload_snapshot_edits", "payload_snapshot_chunks", "payload_snapshot_refs"} {
+			s.sqlOnStore(t, `CREATE TABLE `+table+` (id INTEGER)`)
+		}
+		for _, column := range []string{"workflow_queue_paused", "workflow_concurrency", "remote_url", "root_commit"} {
+			s.sqlOnStore(t, `ALTER TABLE projects ADD COLUMN `+column)
+		}
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 184`)
 		// v183 rebuilds work_items from the columns before it, so the
 		// reopen's rebuild replaces the reason CHECK this leaves.
 		s.sqlOnStore(t, `DROP TABLE workflow_remote_receipts`)

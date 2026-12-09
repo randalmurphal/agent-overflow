@@ -49,7 +49,7 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, atTurnIn
 				op, *atTurnIndex, source.ID, activeTurn.TurnIndex,
 			)
 		}
-		anchor, found, err := a.resolveCodexForkAnchor(source.ID, *atTurnIndex)
+		anchor, found, err := a.resolveCodexForkAnchor(ctx, source.ID, *atTurnIndex)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", op, err)
 		}
@@ -87,9 +87,11 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, atTurnIn
 // provider-confirmed user messages but no provider turn ids is a
 // legacy-data hole (a fork made before forks carried turn rows), and
 // silently discarding its provider history would be worse than failing.
-func (a *App) resolveCodexForkAnchor(threadID string, lastKeptTurnIndex int) (string, bool, error) {
+func (a *App) resolveCodexForkAnchor(ctx context.Context, threadID string, lastKeptTurnIndex int) (string, bool, error) {
 	return a.threadApplication().ResolveCodexForkAnchor(
-		threadID, lastKeptTurnIndex, a.knownCodexProviderTurnCountBefore,
+		threadID, lastKeptTurnIndex, func(threadID string, beforeTurnIndex int) (int, error) {
+			return a.knownCodexProviderTurnCountBefore(ctx, threadID, beforeTurnIndex)
+		},
 	)
 }
 
