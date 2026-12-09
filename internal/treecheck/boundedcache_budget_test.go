@@ -24,9 +24,12 @@ type budgetTerm struct {
 // retain. bytes is the sum of the byte budgets the file's caches are built
 // with and idle what they keep after their owner's idle release; a cache
 // bounded only by entries lists its entry bound in entries instead and
-// says in note what an entry is and who frees it.
+// says in note what an entry is and who frees it. A file whose site is a
+// package's own constructor lists in calls how often the package calls it,
+// so a new instance is a ledger change like a new site.
 type boundedCacheBudget struct {
 	sites   int
+	calls   []budgetTerm
 	bytes   []budgetTerm
 	idle    []budgetTerm
 	entries []budgetTerm
@@ -52,6 +55,11 @@ var boundedCacheLedger = map[string]boundedCacheBudget{
 	},
 	"internal/git/forge_facts_cache.go": {
 		sites: 1,
+		calls: []budgetTerm{
+			{"internal/git", "newFactCache", 2},             // local facts, blob images
+			{"internal/git", "newForgeFactCache", 2},        // github, gitlab
+			{"internal/git", "newFactCacheWithMaxEntry", 2}, // newFactCache, newForgeFactCache
+		},
 		bytes: []budgetTerm{
 			{"internal/git", "localFactCacheBytes", 1},
 			{"internal/git", "blobImageCacheBytes", 1},
@@ -67,6 +75,7 @@ var boundedCacheLedger = map[string]boundedCacheBudget{
 	},
 	"internal/tracker/jira/cache.go": {
 		sites: 1,
+		calls: []budgetTerm{{"internal/tracker/jira", "newCache", 12}},
 		entries: []budgetTerm{
 			{"internal/tracker/jira", "userCacheSize", 3}, // users, voter misses, name matches
 			{"internal/tracker/jira", "boardConfigCacheSize", 2},
@@ -92,6 +101,12 @@ const (
 func boundedCacheBudgetCheck() goFileCheck {
 	sites := map[string][]int{}                // path -> line of each boundedcache.New call
 	consts := map[string]map[string]ast.Expr{} // package dir -> const name -> value
+	calls := map[budgetTerm]int64{}            // {dir, constructor} -> calls; count unused
+	for _, budget := range boundedCacheLedger {
+		for _, term := range budget.calls {
+			calls[budgetTerm{dir: term.dir, name: term.name}] = 0
+		}
+	}
 	return goFileCheck{
 		name: "BoundedCacheBudgetLedger",
 		visit: func(fset *token.FileSet, file string, f *ast.File) {
@@ -117,9 +132,6 @@ func boundedCacheBudgetCheck() goFileCheck {
 				}
 			}
 			alias := importAlias(f, "agent-overflow/internal/boundedcache")
-			if alias == "" {
-				return
-			}
 			ast.Inspect(f, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -131,7 +143,13 @@ func boundedCacheBudgetCheck() goFileCheck {
 				} else if index, ok := fun.(*ast.IndexExpr); ok {
 					fun = index.X
 				}
-				if sel, ok := fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "New" {
+				if id, ok := fun.(*ast.Ident); ok {
+					key := budgetTerm{dir: dir, name: id.Name}
+					if _, counted := calls[key]; counted {
+						calls[key]++
+					}
+				}
+				if sel, ok := fun.(*ast.SelectorExpr); ok && alias != "" && sel.Sel.Name == "New" {
 					if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == alias {
 						sites[file] = append(sites[file], fset.Position(call.Pos()).Line)
 					}
@@ -159,6 +177,12 @@ func boundedCacheBudgetCheck() goFileCheck {
 				if got := len(sites[file]); got != budget.sites {
 					t.Errorf("%s: %d boundedcache.New sites (lines %v), ledger says %d; update boundedCacheLedger with the cache's budget and idle floor",
 						file, got, sites[file], budget.sites)
+				}
+				for _, term := range budget.calls {
+					if got := calls[budgetTerm{dir: term.dir, name: term.name}]; got != term.count {
+						t.Errorf("%s: %s.%s is called %d times, ledger says %d; update the ledger's budget for the new instance",
+							file, term.dir, term.name, got, term.count)
+					}
 				}
 				if (len(budget.bytes) == 0) == (len(budget.entries) == 0) {
 					t.Errorf("%s: ledger entry needs either byte budgets or an entry bound", file)

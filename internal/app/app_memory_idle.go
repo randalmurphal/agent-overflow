@@ -3,9 +3,9 @@
 // Work leaves memory resident that nothing returns while the process idles:
 // the owners' caches stay at their budgets, Go's heap keeps the pages its
 // last busy period grew into (up to about twice the live heap at GOGC=100),
-// and the C allocator keeps what tree-sitter and SQLite freed. Once the
-// backend has been quiet for memoryIdleQuiet, one release trims the owners'
-// caches to their idle floors, then returns the Go heap's free pages
+// and the C allocator keeps what tree-sitter freed. Once the backend has
+// been quiet for memoryIdleQuiet, one release trims the owners' caches to
+// their idle floors, then returns the Go heap's free pages
 // (debug.FreeOSMemory, which runs a GC first, so it follows the trims), then
 // the C allocator's (memtrim). It runs once per idle period: a backend that
 // stays idle overnight releases once, not on every check.
@@ -111,6 +111,7 @@ func (r *memoryIdleRelease) run(ctx context.Context, interval time.Duration) {
 func (a *App) startMemoryIdleRelease() {
 	ctx := a.lifeCtx()
 	r := a.newMemoryIdleRelease()
+	a.memoryIdle = r
 	a.bgLoops.Go(func() { r.run(ctx, memoryIdleCheckInterval) })
 }
 

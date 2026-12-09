@@ -799,3 +799,40 @@ func TestDispatcher_IdleReportMethodsAreBound(t *testing.T) {
 		}
 	}
 }
+
+type blockingCall struct {
+	entered, release chan struct{}
+}
+
+func (b *blockingCall) Wait() {
+	close(b.entered)
+	<-b.release
+}
+
+// A call stamps activity when it starts, so a long call counts while it
+// runs rather than only once it returns.
+func TestDispatcher_LastCallUnixNanoStampsWhenACallStarts(t *testing.T) {
+	d := NewDispatcher()
+	b := &blockingCall{entered: make(chan struct{}), release: make(chan struct{})}
+	if _, err := d.Register(b, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := d.LookupName("Wait")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, fe := d.Invoke(context.Background(), m, nil); fe != nil {
+			t.Errorf("Invoke: %v", fe)
+		}
+	}()
+	<-b.entered
+	started := d.LastCallUnixNano()
+	close(b.release)
+	<-done
+	if started == 0 {
+		t.Fatal("a call in progress stamped no activity")
+	}
+	if d.LastCallUnixNano() < started {
+		t.Fatal("the call's return moved the stamp back")
+	}
+}

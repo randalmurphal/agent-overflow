@@ -2,10 +2,21 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"agent-overflow/internal/forgeapi"
+	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/sessionruntime"
+	"agent-overflow/internal/transport"
 )
 
 // fakeMemoryIdle drives a memoryIdleRelease from a fake clock and fake
@@ -126,21 +137,10 @@ func TestAppMemoryIdleReleaseOrder(t *testing.T) {
 	a.releaseOwnersIdleMemory()
 }
 
-func TestAppMemoryActivitySince(t *testing.T) {
+// An open turn holds the release, as does shutdown.
+func TestAppMemoryIdleReleaseWaitsForTurnsAndShutdown(t *testing.T) {
 	t.Parallel()
 	a := &App{}
-	now := time.Now().UnixNano()
-	if a.memoryActivitySince(0) {
-		t.Fatal("an App that has done nothing reports activity")
-	}
-	a.turnActivityUnixNano.Store(now)
-	if !a.memoryActivitySince(now - 1) {
-		t.Fatal("a turn lifecycle change is not activity")
-	}
-	if a.memoryActivitySince(now) {
-		t.Fatal("activity at the cutoff counts as after it")
-	}
-	// An open turn holds the release, as does shutdown.
 	r := a.newMemoryIdleRelease()
 	if r.turnOpen() {
 		t.Fatal("an App with no triage reports an open turn")
@@ -148,5 +148,165 @@ func TestAppMemoryActivitySince(t *testing.T) {
 	a.shuttingDown.Store(true)
 	if !r.turnOpen() {
 		t.Fatal("a release can run during shutdown")
+	}
+}
+
+// The release reaches the owners the App runs: the highlight result cache
+// and the git Core's forge transport both drop to their idle floors.
+func TestAppMemoryIdleReleaseTrimsTheOwners(t *testing.T) {
+	t.Parallel()
+	const floor = 4 << 20 // highlight's idleCacheBytes and forgeapi's etagIdleBytes
+
+	// A forge that answers every GET with a 512 KiB body under an ETag,
+	// and records whether each request revalidated a stored one.
+	var mu sync.Mutex
+	revalidated := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tag := `"` + r.URL.Path + `"`
+		mu.Lock()
+		revalidated[r.URL.Path] = r.Header.Get("If-None-Match") == tag
+		mu.Unlock()
+		if r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", tag)
+		_, _ = w.Write([]byte(strings.Repeat("x", 512<<10)))
+	}))
+	t.Cleanup(srv.Close)
+	forge, err := forgeapi.New(forgeapi.Options{Version: "test", Isolated: &forgeapi.Isolated{BaseURL: srv.URL, Token: "t"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(forge.Close)
+	a := &App{git: gitops.NewCore(gitops.WithForgeAPI(forge))}
+	client := forge.GitHub("forge.example")
+	get := func(i int) (revalidates bool) {
+		t.Helper()
+		path := fmt.Sprintf("r/%d", i)
+		if _, err := client.Do(t.Context(), forgeapi.Request{Path: path}); err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for p, ok := range revalidated {
+			if strings.HasSuffix(p, "/"+path) {
+				return ok
+			}
+		}
+		t.Fatalf("the forge saw no request for %s", path)
+		return false
+	}
+	const reads = 16 // 8 MiB of bodies, twice the floor
+	for i := range reads {
+		get(i)
+	}
+
+	// Distinct Go sources whose results together pass the floor.
+	highlight := a.highlightService()
+	// Small sources, so each parse completes within the parse timeout on
+	// a loaded host: an incomplete result is never cached.
+	for i := 0; highlight.CacheStats().Bytes <= 2*floor; i++ {
+		if i == 1000 {
+			t.Fatalf("1000 sources filled the highlight cache to only %d bytes", highlight.CacheStats().Bytes)
+		}
+		var b strings.Builder
+		for line := 0; b.Len() < 32<<10; line++ {
+			fmt.Fprintf(&b, "var v%d_%d = %d\n", i, line, line)
+		}
+		if _, err := highlight.Code("go", b.String()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a.releaseOwnersIdleMemory()
+
+	if got := highlight.CacheStats().Bytes; got > floor {
+		t.Fatalf("the highlight cache holds %d bytes after the release, want at most %d", got, floor)
+	}
+	if !get(reads - 1) {
+		t.Fatal("the release dropped the most recently used forge body")
+	}
+	if get(0) {
+		t.Fatal("the release kept a cold forge body past the idle floor")
+	}
+}
+
+// Each kind of activity holds the release off: a method call through the
+// transport, provider wire activity on a live session, and a turn
+// lifecycle change.
+func TestAppMemoryActivitySinceEachArm(t *testing.T) {
+	t.Parallel()
+	t.Run("method call", func(t *testing.T) {
+		t.Parallel()
+		d := transport.NewDispatcher()
+		if _, err := d.Register(&activityProbe{}, transport.RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+			t.Fatal(err)
+		}
+		srv, err := transport.New(transport.Config{Dispatcher: d, EventBus: transport.NewEventBus(8), Token: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{}
+		a.SetTransportServer(srv)
+		before := time.Now().UnixNano()
+		if a.memoryActivitySince(before) {
+			t.Fatal("activity before any call")
+		}
+		m, _ := d.LookupName("Ping")
+		if _, fe := d.Invoke(t.Context(), m, []json.RawMessage{}); fe != nil {
+			t.Fatalf("Invoke: %v", fe)
+		}
+		if !a.memoryActivitySince(before) {
+			t.Fatal("a method call is not activity")
+		}
+	})
+	t.Run("provider wire", func(t *testing.T) {
+		t.Parallel()
+		a := &App{}
+		before := time.Now()
+		a.sessionManager().runtime.Put("t1", sessionruntime.Entry{Token: "s1", Liveness: sessionruntime.NewLiveness(before)})
+		if a.memoryActivitySince(before.UnixNano()) {
+			t.Fatal("a session quiet since the cutoff is activity")
+		}
+		a.sessionManager().runtime.Put("t2", sessionruntime.Entry{Token: "s2", Liveness: sessionruntime.NewLiveness(before.Add(time.Second))})
+		if !a.memoryActivitySince(before.UnixNano()) {
+			t.Fatal("wire activity after the cutoff is not activity")
+		}
+	})
+	t.Run("turn lifecycle", func(t *testing.T) {
+		t.Parallel()
+		a := &App{}
+		now := time.Now().UnixNano()
+		if a.memoryActivitySince(0) {
+			t.Fatal("an App that has done nothing reports activity")
+		}
+		a.turnActivityUnixNano.Store(now)
+		if !a.memoryActivitySince(now - 1) {
+			t.Fatal("a turn lifecycle change is not activity")
+		}
+		if a.memoryActivitySince(now) {
+			t.Fatal("activity at the cutoff counts as after it")
+		}
+	})
+}
+
+type activityProbe struct{}
+
+func (activityProbe) Ping() {}
+
+// Start runs the idle release on bgLoops, and Shutdown joins it.
+//
+// Serial: the boot fixture sets HOME.
+func TestStartRunsTheMemoryIdleRelease(t *testing.T) {
+	a := newBootTestApp(t)
+	if err := a.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if a.memoryIdle == nil {
+		t.Fatal("Start did not start the idle memory release")
+	}
+	if err := a.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
 	}
 }
