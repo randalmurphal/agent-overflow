@@ -645,7 +645,10 @@ test.describe.serial('passkey lifecycle', () => {
     ).toHaveCount(0);
     await expect(remotePage.getByText('“My device” pairing is available from your own devices, or at the computer.')).toBeVisible();
     await remotePage.getByRole('radio', { name: 'View only' }).check();
-    await remotePage.getByRole('button', { name: 'Phone or tablet' }).click();
+    // Scoped to the dialog: the sheet that chose this flow names its own
+    // option "Phone or tablet" and is still leaving while the dialog opens.
+    const pairing = remotePage.getByRole('dialog', { name: 'Allow a device to connect' });
+    await pairing.getByRole('button', { name: 'Phone or tablet' }).click();
 
     // The mint LANDED: the modal is showing the link it answered with,
     // which it only reaches on a resolved call.
@@ -695,10 +698,7 @@ test.describe.serial('passkey lifecycle', () => {
     // control, which is the point of the row rather than an ambiguity to
     // work around.
     await expect(remotePage.getByTestId('pending-pairing')).toHaveCount(1);
-    await remotePage
-      .getByRole('dialog', { name: 'Allow a device to connect' })
-      .getByRole('button', { name: 'Cancel link' })
-      .click();
+    await pairing.getByRole('button', { name: 'Cancel link' }).click();
     await expect(remotePage.getByTestId('pending-pairing')).toHaveCount(0);
   });
 
