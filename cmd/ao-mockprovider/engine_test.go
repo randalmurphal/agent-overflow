@@ -735,7 +735,11 @@ func TestRepeatStepUnboundedStopsOnInterrupt(t *testing.T) {
 		close(done)
 	}()
 	for range cap(emitted) {
-		<-emitted
+		select {
+		case <-emitted:
+		case <-done:
+			t.Fatal("unbounded repeat ended before the interrupt")
+		}
 	}
 	if !e.interruptTurn("") {
 		t.Fatal("active turn was not interrupted")

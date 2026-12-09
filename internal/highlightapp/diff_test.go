@@ -72,24 +72,31 @@ func TestCloseJoinsDiffSeeders(t *testing.T) {
 		return "", nil
 	}})
 	service.ObserveDiffPayload("thread", "/workspace", "payload", nil, testPatch)
-	<-entered
+	waitfor.Until(t, "the seeder to read the workspace", func() bool { return isClosed(entered) })
 	closed := make(chan struct{})
 	go func() {
 		service.Close()
 		close(closed)
 	}()
 	waitfor.Until(t, "Close to wait on the seeder or return", func() bool {
-		select {
-		case <-closed:
+		if isClosed(closed) {
 			t.Fatal("Close returned while a diff seeder ran")
-		default:
 		}
 		return service.workers.Waiting()
 	})
 	close(release)
-	<-closed
+	waitfor.Until(t, "Close to return", func() bool { return isClosed(closed) })
 	service.ObserveDiffPayload("thread", "/workspace", "payload", nil, testPatch)
 	if reads != 1 || service.diffWorkers.Load() != 0 {
 		t.Fatalf("after Close: %d reads, %d workers, want 1 and 0", reads, service.diffWorkers.Load())
+	}
+}
+
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }

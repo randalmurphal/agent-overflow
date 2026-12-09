@@ -358,19 +358,30 @@ func TestCloseWaitsForCallsInFlight(t *testing.T) {
 		},
 	})
 	m.SetProjects([]string{repo})
-	<-entered
+	waitfor.Within(t, 5*time.Second, "the first OnChange call", func() bool {
+		select {
+		case <-entered:
+			return true
+		default:
+			return false
+		}
+	})
 
 	closed := make(chan struct{})
 	go func() {
 		m.Close()
 		close(closed)
 	}()
-	waitfor.Within(t, 5*time.Second, "Close to wait on the manager's goroutines", m.workers.Waiting)
-	select {
-	case <-closed:
-		t.Fatal("Close returned while OnChange was still running")
-	default:
-	}
+	// The loop ends once Close begins, so the member Close still waits on
+	// is the call itself; a Close that did not join it returns instead.
+	waitfor.Within(t, 5*time.Second, "Close to wait on the OnChange call alone", func() bool {
+		select {
+		case <-closed:
+			t.Fatal("Close returned while OnChange was still running")
+		default:
+		}
+		return m.workers.Waiting() && m.workers.Members() == 1
+	})
 	close(release)
 	select {
 	case <-closed:

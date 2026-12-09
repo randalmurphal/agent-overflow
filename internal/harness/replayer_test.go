@@ -130,7 +130,7 @@ func TestReplayerPauseResumeStep(t *testing.T) {
 
 		// Resume plays out the rest.
 		r.Resume()
-		r.runs.Wait()
+		r.worker.Wait()
 		if st := r.Status().State; st != "done" {
 			t.Fatalf("state after resume = %q, want done", st)
 		}
@@ -188,6 +188,104 @@ func TestReplayerStopIsSynchronous(t *testing.T) {
 		t.Fatalf("restart immediately after Stop: %v", err)
 	}
 	r.Stop()
+}
+
+// TestReplayerStopDuringStartWaitsForTheRun: a Stop that lands after
+// Start published the run but before its goroutine started still waits
+// for that run and returns its terminal status.
+func TestReplayerStopDuringStartWaitsForTheRun(t *testing.T) {
+	sink := &replaySink{}
+	path := writeRecording(t, []string{
+		`{"ts":0,"threadId":"t1","kind":"e","data":{"n":1}}`,
+		`{"ts":60000,"threadId":"t1","kind":"e","data":{"n":2}}`,
+	})
+	stopped := make(chan ReplayStatus, 1)
+	var r *Replayer
+	var once sync.Once
+	r = NewReplayer(sink.emit, func(st ReplayStatus) {
+		sink.progress(st)
+		if st.State != "running" {
+			return
+		}
+		// Start reports the run between publishing it and starting it.
+		once.Do(func() {
+			r.mu.Lock()
+			worker := r.worker
+			r.mu.Unlock()
+			go func() { stopped <- r.Stop() }()
+			waitfor.Until(t, "Stop to wait for the run or return", func() bool {
+				return len(stopped) > 0 || worker.Waiting()
+			})
+		})
+	})
+	if _, err := r.Start(path, ReplayOptions{MaxGapMs: -1}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	var st ReplayStatus
+	waitfor.Until(t, "Stop to return", func() bool {
+		select {
+		case st = <-stopped:
+			return true
+		default:
+			return false
+		}
+	})
+	if st.State != "stopped" {
+		t.Fatalf("Stop returned state %q, want the terminal \"stopped\"", st.State)
+	}
+	if n := r.worker.Members(); n != 0 {
+		t.Fatalf("the run still runs after Stop returned (%d members)", n)
+	}
+}
+
+// TestReplayerStopDoesNotWaitOnALaterRun: a Stop issued while a run
+// reports its end waits for that run only, not for a paused run started
+// after it.
+func TestReplayerStopDoesNotWaitOnALaterRun(t *testing.T) {
+	sink := &replaySink{}
+	path := writeRecording(t, []string{`{"ts":0,"threadId":"t1","kind":"e","data":{"n":1}}`})
+	finishing, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r := NewReplayer(sink.emit, func(st ReplayStatus) {
+		sink.progress(st)
+		if st.State == "done" {
+			// The first run has published its end; its goroutine is
+			// still a member until this report returns.
+			once.Do(func() {
+				close(finishing)
+				<-proceed
+			})
+		}
+	})
+	t.Cleanup(func() { r.Stop() })
+	if _, err := r.Start(path, ReplayOptions{}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	<-finishing
+	r.mu.Lock()
+	first := r.worker
+	r.mu.Unlock()
+	stopped := make(chan struct{})
+	go func() {
+		r.Stop()
+		close(stopped)
+	}()
+	waitfor.Until(t, "Stop to wait for the first run", first.Waiting)
+	if _, err := r.Start(path, ReplayOptions{StartPaused: true}); err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	close(proceed)
+	waitfor.Until(t, "Stop to return once the first run ended", func() bool {
+		select {
+		case <-stopped:
+			return true
+		default:
+			return false
+		}
+	})
+	if st := r.Status(); st.State != "paused" {
+		t.Fatalf("second run state = %q, want it left paused", st.State)
+	}
 }
 
 func TestReplayerRefusesConcurrentRuns(t *testing.T) {
@@ -287,7 +385,7 @@ func TestReplayerPauseDuringGapHoldsEmission(t *testing.T) {
 		}
 
 		r.Resume()
-		r.runs.Wait()
+		r.worker.Wait()
 		if st := r.Status().State; st != "done" {
 			t.Fatalf("state after resume = %q, want done", st)
 		}

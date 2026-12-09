@@ -44,11 +44,12 @@ type Replayer struct {
 	// signal (pause + resume before the gap wait sees it) is harmless —
 	// awaitRunnable just returns immediately.
 	pausing chan struct{}
-	// runs joins the run goroutine; Stop waits for it so
-	// callers get a hard no-emissions-after-return guarantee (a reset
-	// that starts deleting state while a stale run emits one last event
-	// is exactly the bug this prevents).
-	runs workgroup.Group
+	// worker joins the current run's goroutine. Stop waits for the run
+	// it stopped so callers get a hard no-emissions-after-return
+	// guarantee (a reset that starts deleting state while a stale run
+	// emits one last event is exactly the bug this prevents). Each Start
+	// makes a new one, so a Stop never waits on a later run.
+	worker *workgroup.Group
 }
 
 // ReplayOptions tunes one replay run.
@@ -192,6 +193,11 @@ func (r *Replayer) Start(path string, opts ReplayOptions) (ReplayStatus, error) 
 	}
 	stop := make(chan struct{})
 	r.stop = stop
+	// The run is a member before it is published, so a Stop that sees
+	// it waits for it. A new Group always admits.
+	worker := new(workgroup.Group)
+	leave, _ := worker.Enter()
+	r.worker = worker
 	r.stepped = make(chan struct{}, 1)
 	r.pausing = make(chan struct{}, 1)
 	r.pause = nil
@@ -202,10 +208,9 @@ func (r *Replayer) Start(path string, opts ReplayOptions) (ReplayStatus, error) 
 	}
 	st := r.status
 	r.mu.Unlock()
+	// Reported before the run starts, so its own reports come after.
 	r.progress(st)
-
-	// Nothing stops runs, so Go always admits the run.
-	r.runs.Go(func() { r.run(records, opts, stop) })
+	worker.GoEntered(leave, func() { r.run(records, opts, stop) })
 	return st, nil
 }
 
@@ -365,8 +370,11 @@ func (r *Replayer) Stop() ReplayStatus {
 		close(r.stop)
 		r.stop = nil
 	}
+	worker := r.worker
 	r.mu.Unlock()
-	r.runs.Wait()
+	if worker != nil {
+		worker.Wait()
+	}
 	return r.Status()
 }
 

@@ -247,9 +247,11 @@ type harnessPerfRun struct {
 	prefixes    []string
 	startedAt   time.Time
 	stop        chan struct{}
-	// sampler joins the sampling goroutine; nothing stops it, so Go
-	// always admits it.
-	sampler workgroup.Group
+	// lifecycle joins the run from its publication through arming and
+	// its sampler. Start enters it before it publishes the run, so a stop
+	// or reset that finds the run waits for an arm in flight. Nothing
+	// stops it, so Enter always admits.
+	lifecycle workgroup.Group
 
 	seq              int
 	frontendSamples  int
@@ -317,6 +319,7 @@ func (h *Harness) HarnessPerfStart(spec HarnessPerfSpec) (HarnessPerfStatusResul
 		run.monitors = append([]string(nil), spec.Monitors...)
 		run.compatibilityLeg = spec.CompatibilityLeg
 	}
+	leave, _ := run.lifecycle.Enter()
 	h.perf.run = run
 	h.perf.mu.Unlock()
 	monitorsArmed := false
@@ -330,6 +333,7 @@ func (h *Harness) HarnessPerfStart(spec HarnessPerfSpec) (HarnessPerfStatusResul
 			}
 		}
 		h.clearPerfRun(run)
+		leave()
 		return HarnessPerfStatusResult{}, cause
 	}
 
@@ -373,8 +377,16 @@ func (h *Harness) HarnessPerfStart(spec HarnessPerfSpec) (HarnessPerfStatusResul
 	// that failed above leaves it collectable.
 	h.perf.mu.Lock()
 	h.perf.expired = nil
+	live := h.perf.run == run
 	h.perf.mu.Unlock()
-	run.sampler.Go(func() { h.runPerfSampler(run) })
+	if !live {
+		// A stop or reset unarmed the run while it armed. It is waiting
+		// for this member and then stops the page's meters; the run must
+		// not sample.
+		leave()
+		return h.HarnessPerfStatus()
+	}
+	run.lifecycle.GoEntered(leave, func() { h.runPerfSampler(run) })
 	return h.HarnessPerfStatus()
 }
 
@@ -473,7 +485,7 @@ func (h *Harness) finishPerfRunOwned(run *harnessPerfRun) (HarnessPerfReport, bo
 		close(run.stop)
 	}
 	h.perf.mu.Unlock()
-	run.sampler.Wait()
+	run.lifecycle.Wait()
 
 	report := HarnessPerfReport{
 		RunID:      run.id,
