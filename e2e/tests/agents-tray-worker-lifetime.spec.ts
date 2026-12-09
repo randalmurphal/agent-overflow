@@ -7,6 +7,6 @@ import { runWorkerLifetime, test } from './agents-tray-worker-lifetime-helpers.j
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
   test(`${provider}: a worker that replies and keeps working stays open until it rests`, async ({ harness, page }) => {
     test.setTimeout(180_000);
-    await runWorkerLifetime(harness, page, provider, 'desktop');
+    await runWorkerLifetime(harness, page, provider);
   });
 }

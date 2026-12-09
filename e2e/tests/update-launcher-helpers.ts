@@ -54,7 +54,9 @@ export async function buildSandbox(root: string): Promise<Sandbox> {
   await mkdir(bin, { recursive: true });
   await writeFile(shell, ['#!/bin/sh', '[ "$1" = -ilc ] && shift', 'exec /bin/sh -c "$1"', ''].join('\n'));
   await chmod(shell, 0o755);
-  await mkdir(path.join(dataRoot, 'agent-overflow'), { recursive: true });
+  // Private whatever the umask: a harness boot refuses a group-writable
+  // data root it did not create.
+  await mkdir(path.join(dataRoot, 'agent-overflow'), { recursive: true, mode: 0o700 });
   const versions: Record<string, string> = {
     claude: '2.1.200 (Claude Code)',
     codex: 'codex-cli 9.0.0',
