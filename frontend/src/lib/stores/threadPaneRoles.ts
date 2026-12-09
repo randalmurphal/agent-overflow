@@ -420,6 +420,7 @@ export interface PaneDoors {
  */
 export interface ThreadPaneIngest {
   readonly armStructuralSpring: () => boolean;
+  readonly snapSmoothersToReceived: () => void;
   readonly confirmSend: (threadId: string, sendId: string | undefined) => void;
   readonly syncRenderedFlushRows: () => void;
   readonly paneId: string;

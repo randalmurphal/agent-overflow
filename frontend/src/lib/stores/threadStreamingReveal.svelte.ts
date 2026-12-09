@@ -678,17 +678,14 @@ export function createThreadStreamingReveal(
    * install every held row without presenting it: after this the pane
    * shows everything it received.
    *
-   * Wired to `visibilitychange → visible` (App.svelte). `requestAnimationFrame`
-   * is suspended while the tab is hidden, but the WebSocket keeps delivering
-   * deltas into each smoother's `received` buffer. A turn that streamed — or
-   * fully completed — in the background therefore leaves smoothers with a
-   * large unrevealed backlog that, on return, would otherwise crawl in at
-   * MAX_ADAPTIVE_CHARS_PER_SEC: a multi-KB response typing itself out for
-   * seconds even though it is already done. Before the per-item smoother this
-   * never happened — `applyItemDelta` wrote `summary += delta` directly, so a
-   * hidden tab showed the full text the instant it regained focus; the rAF
-   * reveal gate reintroduced the lag, so this restores the prior behavior on
-   * resume without giving up the live-streaming animation.
+   * Runs for every timeline on page hide and show, and after each
+   * item-event flush while the page is hidden
+   * (`eventsItemStream.ts#snapAllTimelinesToReceived`).
+   * `requestAnimationFrame` is suspended while the page is hidden, but the
+   * WebSocket keeps delivering deltas into each smoother's `received` buffer.
+   * Unsnapped, a turn that streamed in the background would keep every row's
+   * full text parked in its smoother until the page returned, and then crawl
+   * in at MAX_ADAPTIVE_CHARS_PER_SEC even though it is already done.
    *
    * Completed reconnect recovery uses this same drain after replay and gap
    * snapshots land, so scroll measurement includes the full recovered text.

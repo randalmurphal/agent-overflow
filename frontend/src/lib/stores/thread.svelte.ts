@@ -1374,9 +1374,9 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     registerRowPromotionPresenter: streamingReveal.registerRowPromotionPresenter,
     completeRowPromotion: streamingReveal.completeRowPromotion,
 
-    // Snap every behind smoother straight to its full received text on
-    // visibilitychange → visible or completed reconnect recovery. See threadStreamingReveal.svelte.ts
-    // `snapAllToReceived` for the full rationale.
+    // Snap every behind smoother straight to its full received text while
+    // the page is hidden, when it shows, and after reconnect recovery. See
+    // threadStreamingReveal.svelte.ts `snapAllToReceived`.
     snapSmoothersToReceived(): void {
       streamingReveal.snapAllToReceived();
     },

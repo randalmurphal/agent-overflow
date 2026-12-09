@@ -84,12 +84,14 @@ describe('eventsItemStream error isolation', () => {
   it('isolates a throwing timeline surface from sibling surfaces in the same batch', () => {
     const received: TimelineMutation[] = [];
     const unregisterA = registerTimelineSurface({
+      snapToReceived: () => {},
       threadId: 'thread-s',
       backend: () => undefined,
       refresh: async () => {},
       apply: () => { throw new Error('surface A boom'); },
     });
     const unregisterB = registerTimelineSurface({
+      snapToReceived: () => {},
       threadId: 'thread-s',
       backend: () => undefined,
       refresh: async () => {},

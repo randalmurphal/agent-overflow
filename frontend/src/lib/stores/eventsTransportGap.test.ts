@@ -361,6 +361,7 @@ describe('transport gap — attributed item-event loss', () => {
     const surfaceRefresh = { named: vi.fn(async () => {}), other: vi.fn(async () => {}) };
     for (const threadId of ['named-thread', 'other-thread'] as const) {
       releases.push(registerTimelineSurface({
+        snapToReceived: () => {},
         threadId,
         backend: () => undefined,
         apply: () => {},
@@ -394,6 +395,7 @@ describe('transport gap — attributed item-event loss', () => {
     // ahead of the blanket one would refresh twice.
     const owned = vi.fn(async () => {});
     releases.push(registerTimelineSurface({
+      snapToReceived: () => {},
       threadId: 'named-thread', backend: () => HOME_BACKEND, apply: () => {}, refresh: owned,
     }));
 
@@ -1494,12 +1496,14 @@ describe('transport gap — targeted surface recovery', () => {
     const homeSurfaceRefresh = vi.fn(async () => {});
     const remoteSurfaceRefresh = vi.fn(async () => {});
     const unregHome = registerTimelineSurface({
+      snapToReceived: () => {},
       threadId: 't-home-broad',
       backend: () => HOME_BACKEND,
       apply: () => {},
       refresh: homeSurfaceRefresh,
     });
     const unregRemote = registerTimelineSurface({
+      snapToReceived: () => {},
       threadId: 't-remote-broad',
       backend: () => 'laptop',
       apply: () => {},

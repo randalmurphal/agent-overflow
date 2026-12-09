@@ -1042,7 +1042,8 @@ and the change runs in this order:
 
 The stage is the same height as the box the installed row occupies, so the
 install moves nothing. The hold also ends when the timeline or the row
-unmounts, on `snapAllToReceived` (thread switch, visibility resume, reconnect),
+unmounts, on `snapAllToReceived` (thread switch, page hide and show, each
+item-event flush while the page is hidden, reconnect),
 and at `PROMOTION_PRESENT_CEILING_MS` if no frame reports.
 
 The motion is frame-driven because CSS transitions are silenced inside the

@@ -139,6 +139,10 @@ Mechanism in
   was built and rejected outright; the queue self-corrects through wire
   gaps (`PerItemSmoother` header pins it). Ceiling for a reasoning ticker
   under an overspeed wire: about 2x.
+- A hidden page has no readable drain. Every timeline snaps to its received
+  text when the page hides, after each item-event flush while it stays
+  hidden, and when it shows, so completed rows settle and release their text
+  instead of parking in a smoother until the page returns.
 - Static `will-change` on the controller-owned content elements. Never
   reintroduce conditional layer promotion (a promotion transition on a
   mounted element is a raster flash; `docs/architecture/frontend-scroll.md`).
