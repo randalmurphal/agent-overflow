@@ -110,3 +110,6 @@ export interface ImportRowResult {
   /** User-facing prose; "" unless the row failed or was skipped. */
   error: string;
 }
+
+/** Where the session catalog's scan stands. */
+export type SessionImportStatus = 'idle' | 'loading' | 'ready' | 'error';

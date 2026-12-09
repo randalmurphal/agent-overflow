@@ -18,7 +18,7 @@ import { untrack } from 'svelte';
 import { dropCIActions } from './ciActions.svelte';
 import { ciHandle } from './ciHandles';
 import { errString } from '../utils/errors';
-import type { CILogSection, CIPipeline } from '../types/models';
+import type { CILogSection, CIPipeline, PRCILogWireState } from '../types/models';
 import { forgeFailureFrom, type ForgeFailure, type ForgeFailureWire } from '../utils/forgeFailure';
 
 // Wire payload shapes for "pr:ci_updated" and "pr:ci_log". Wails generates
@@ -34,27 +34,6 @@ export interface PRCIUpdatedEvent extends ForgeFailureWire {
   error?: string;
   /** The PR pump's sequence, shared with pr:updated frames. */
   seq?: number;
-}
-
-/** A followed job's log as the wire's PRCILogState carries it: the index
- * of the version the backend's cache holds, never its text. */
-export interface PRCILogWireState extends ForgeFailureWire {
-  /** The version the lines belong to; 0 while the cache holds none. */
-  version: number;
-  totalLines: number;
-  totalBytes: number;
-  /** How many leading lines of version - 1 this version keeps. */
-  stableLines: number;
-  /** The job's rows; a GitHub job's steps are listed before its log. */
-  sections: CILogSection[] | null;
-  /** False while the forge cannot serve the log: it has not published
-   * it yet (GitHub until the job's log blob exists, running or
-   * completed). A version held from before stays readable. */
-  available: boolean;
-  /** A cut download resumes on the backend's next poll. */
-  downloading: boolean;
-  error: string;
-  seq: number;
 }
 
 /** The "pr:ci_log" frame: a followed job's whole state whenever it moved.

@@ -39,7 +39,8 @@ through `stores/layoutMode.svelte.ts`.
   `setWarmTerminalEvictor`). `utils/` imports neither `stores/` nor
   `components/`: a util takes a store's value as an argument or an
   installed reader, and a module that reads or changes store state lives in
-  `stores/`. `src/lib/architecture.test.ts` enforces all of it, type-only
+  `stores/`. The modules on an import cycle inside `stores/` are frozen and
+  only shrink. `src/lib/architecture.test.ts` enforces all of it, type-only
   imports included.
 - Reuse the primitives in `components/primitives/` for menus, popovers,
   dropdowns, drawers, and modals. `utils/popoverOwnership.ts` defines shared

@@ -11,7 +11,7 @@
 // applied sequence re-reads when a re-subscribe replaces it.
 
 import { SvelteMap } from 'svelte/reactivity';
-import type { PRCILogWireState } from './prReviewCI.svelte';
+import type { PRCILogWireState } from '../types/models';
 
 /** One CI action as the bound RunPRCIAction and RunPipelineAction take it. */
 export interface CIActionCall {

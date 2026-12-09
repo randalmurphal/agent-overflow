@@ -7,7 +7,7 @@
 // label from ever describing a different set than the one that gets
 // imported.
 
-import type { SessionImportStatus } from '../../stores/sessionImport.svelte';
+import type { SessionImportStatus } from '../../types/sessionImport';
 
 /** Just enough of the run for the CTA; the modal passes the store's. */
 export interface ImportCtaRun {

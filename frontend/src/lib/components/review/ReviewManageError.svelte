@@ -1,7 +1,7 @@
 <script lang="ts">
   import ErrorReportActions from '../shared/ErrorReportActions.svelte';
   import ErrorReportDetails from '../shared/ErrorReportDetails.svelte';
-  import type { PRManageError } from '../../stores/prManage.svelte';
+  import type { PRManageError } from '../../stores/prManageError';
 
   // A management write's failure on the editor that caused it: the
   // backend's one sentence, with Details and copy through the shared

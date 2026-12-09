@@ -1198,6 +1198,44 @@ function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[]
   return cycles;
 }
 
+// The lib/stores/ modules on an import cycle, over every import form. One
+// strongly connected component remains: the thread registry
+// (`threads.svelte.ts`) clears every per-thread store when a thread goes,
+// and the pane facade (`thread.svelte.ts`, `panes.svelte.ts`) is the type
+// the pane-level stores take. Shrink-only: a module that joins a cycle
+// fails, and so does a listed module that left one.
+const STORE_CYCLE_MEMBERS: readonly string[] = [
+  'lib/stores/agentPane.svelte.ts',
+  'lib/stores/companionPanes.svelte.ts',
+  'lib/stores/companionStash.ts',
+  'lib/stores/deletedDraftThread.ts',
+  'lib/stores/eventsHighlight.ts',
+  'lib/stores/eventsItemStream.ts',
+  'lib/stores/eventsMessageRevert.ts',
+  'lib/stores/eventsThreadRows.ts',
+  'lib/stores/issuesPane.svelte.ts',
+  'lib/stores/newThreadDefaults.ts',
+  'lib/stores/paneLayoutPersistence.ts',
+  'lib/stores/panes.svelte.ts',
+  'lib/stores/proposedPlans.svelte.ts',
+  'lib/stores/reviewConversationFeed.svelte.ts',
+  'lib/stores/reviewPane.svelte.ts',
+  'lib/stores/sideChatThread.ts',
+  'lib/stores/sidebarCatalogs.ts',
+  'lib/stores/thread.svelte.ts',
+  'lib/stores/threadDraftPlaceholder.svelte.ts',
+  'lib/stores/threadGroups.svelte.ts',
+  'lib/stores/threadItemWindow.svelte.ts',
+  'lib/stores/threadPaneCompanions.ts',
+  'lib/stores/threadPaneRoles.ts',
+  'lib/stores/threadSwitchLoad.svelte.ts',
+  'lib/stores/threadWakes.svelte.ts',
+  'lib/stores/threads.svelte.ts',
+  'lib/stores/ticketPanes.svelte.ts',
+  'lib/stores/toolPanes.svelte.ts',
+  'lib/stores/trackerTicketWrites.svelte.ts',
+];
+
 describe('architecture', () => {
   // Each file's text is read, reduced to the facts the rules need, and
   // dropped — holding ~800 whole sources for the lifetime of the suite bought
@@ -1262,6 +1300,26 @@ describe('architecture', () => {
     expect(
       importCycles(graph).map((cycle) => cycle.join(' <-> ')),
       'Import cycles inside lib/transport/. Move the shared declaration into the lower module.',
+    ).toEqual([]);
+  });
+
+  it('keeps lib/stores/ import cycles to the frozen members, shrink-only', () => {
+    const graph = new Map<string, Set<string>>();
+    for (const entry of edges) {
+      if (entry.layer !== 'stores') continue;
+      graph.set(entry.source.path, new Set(entry.edges.filter((edge) => edge.layer === 'stores').map((edge) => edge.target)));
+    }
+    expect(graph.size).toBeGreaterThan(200);
+
+    const onCycle = new Set(importCycles(graph).flat());
+    const frozen = new Set(STORE_CYCLE_MEMBERS);
+    expect(
+      [...onCycle].filter((module) => !frozen.has(module)).sort(),
+      'lib/stores/ modules newly on an import cycle. Move the shared type or pure helper down (lib/types/, lib/utils/), or into the lower store.',
+    ).toEqual([]);
+    expect(
+      STORE_CYCLE_MEMBERS.filter((module) => !onCycle.has(module)),
+      'STORE_CYCLE_MEMBERS lists modules no longer on a cycle. The list is shrink-only: delete them.',
     ).toEqual([]);
   });
 
