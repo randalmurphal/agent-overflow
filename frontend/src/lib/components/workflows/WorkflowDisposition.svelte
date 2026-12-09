@@ -86,9 +86,6 @@
     {#if disposition.policy !== 'manual' && disposition.sha}
       <p class="font-mono text-fg-muted" data-testid="workflow-disposition-undo">undo · git revert {disposition.sha}</p>
     {/if}
-    {#if disposition.cleanupFailed}
-      <p class="text-warning" data-testid="workflow-disposition-cleanup">The worktree could not be removed — it is still on disk.</p>
-    {/if}
   {:else if disposition.action === 'pr'}
     <p class="text-fg-muted">{item.branch || 'run branch'} · policy {disposition.policy}</p>
     <div class="flex flex-wrap gap-2 pt-1">
@@ -109,5 +106,8 @@
     </div>
   {:else}
     <p class="text-fg-muted">branch dropped · record kept · policy {disposition.policy}</p>
+  {/if}
+  {#if disposition.cleanupFailed}
+    <p class="text-warning" data-testid="workflow-disposition-cleanup">A worktree could not be removed — it is still on disk.</p>
   {/if}
 </section>

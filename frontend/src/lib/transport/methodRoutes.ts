@@ -645,6 +645,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	4150249282: 'home', // WorkflowAnswerQuestion
 	1931806823: 'home', // WorkflowBindThread
 	4158962817: 'home', // WorkflowCancelItem
+	4155125443: 'home', // WorkflowCleanupItem
 	3393508470: 'home', // WorkflowCompleteTakeover
 	1792283305: 'home', // WorkflowCreateItemPR
 	2163033761: 'home', // WorkflowDiscardItem
@@ -883,6 +884,7 @@ export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: Id
 	4150249282: 'workflowItem', // WorkflowAnswerQuestion
 	1931806823: 'workflowItem', // WorkflowBindThread
 	4158962817: 'workflowItem', // WorkflowCancelItem
+	4155125443: 'workflowItem', // WorkflowCleanupItem
 	3393508470: 'workflowItem', // WorkflowCompleteTakeover
 	1792283305: 'workflowItem', // WorkflowCreateItemPR
 	2163033761: 'workflowItem', // WorkflowDiscardItem

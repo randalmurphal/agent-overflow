@@ -9,6 +9,7 @@ import type { WorkItem, WorkflowResolvedReceipt } from '../types/workflow';
 import {
   WorkflowAnswerQuestion,
   WorkflowCancelItem,
+  WorkflowCleanupItem,
   WorkflowCompleteTakeover,
   WorkflowCreateItemPR,
   WorkflowDiscardItem,
@@ -39,11 +40,28 @@ export type WorkflowActionRequest =
   | { kind: 'discard' }
   | { kind: 'pause'; endSessions?: boolean }
   | { kind: 'soft-stop'; armed: boolean }
-  | { kind: 'cancel' };
+  | { kind: 'cancel' }
+  | { kind: 'cleanup' };
+
+/**
+ * What an action produced. A `receipt` resolves the run: it is recorded and
+ * the sweep moves past it. A `notice` leaves the run where it is, either
+ * because the action parks it (whose own digest is what a person reads) or
+ * because it changed something beside the run's state.
+ */
+export type WorkflowActionResult =
+  | { kind: 'receipt'; receipt: WorkflowResolvedReceipt }
+  | { kind: 'notice'; level: 'info' | 'success' | 'warning'; message: string };
+
+export interface WorkflowCleanupAnswer {
+  removed?: string[] | null;
+  retained?: { path: string; reason: string }[] | null;
+}
 
 export interface WorkflowActionBindings {
   answerQuestion: (itemId: string, answer: string) => Promise<void>;
   cancelItem: (itemId: string) => Promise<void>;
+  cleanupItem: (itemId: string) => Promise<WorkflowCleanupAnswer>;
   completeTakeover: (itemId: string) => Promise<void>;
   createPR: (itemId: string) => Promise<{ prRef?: string }>;
   discardItem: (itemId: string) => Promise<{ discarded?: { removedWorktrees?: string[] } | null }>;
@@ -63,6 +81,7 @@ export interface WorkflowActionBindings {
 const liveBindings: WorkflowActionBindings = {
   answerQuestion: WorkflowAnswerQuestion,
   cancelItem: WorkflowCancelItem,
+  cleanupItem: WorkflowCleanupItem,
   completeTakeover: WorkflowCompleteTakeover,
   createPR: WorkflowCreateItemPR,
   discardItem: WorkflowDiscardItem,
@@ -93,92 +112,122 @@ export async function dispatchWorkflowAction(
   action: WorkflowActionRequest,
   costUsd: number,
   bindings: WorkflowActionBindings = liveBindings,
-): Promise<WorkflowResolvedReceipt | null> {
+): Promise<WorkflowActionResult> {
   switch (action.kind) {
     case 'approve':
       await bindings.resolveGate(item.id, 'approve', '');
-      return { itemId: item.id, kind: 'approved', message: 'Approved — routing to the next phase', costUsd };
+      return receipt({ itemId: item.id, kind: 'approved', message: 'Approved — routing to the next phase', costUsd });
     case 'request-changes':
       await bindings.resolveGate(item.id, 'reject', action.note);
-      return { itemId: item.id, kind: 'restarted', message: 'Changes requested — feedback rides the next attempt', costUsd };
+      return receipt({ itemId: item.id, kind: 'restarted', message: 'Changes requested — feedback rides the next attempt', costUsd });
     case 'answer':
       await bindings.answerQuestion(item.id, action.answer);
-      return { itemId: item.id, kind: 'answered', message: `Answered ${quoted(action.answer)} — the phase continues its session`, costUsd };
+      return receipt({ itemId: item.id, kind: 'answered', message: `Answered ${quoted(action.answer)} — the phase continues its session`, costUsd });
     case 'rerun':
       await bindings.rerunItem(item.id, action.guidance, false);
-      return {
+      return receipt({
         itemId: item.id,
         kind: 'restarted',
         message: action.guidance.trim()
           ? 'Rerunning — your guidance seeds the new attempt'
           : 'Rerunning — the diagnosis seeds the new attempt',
         costUsd,
-      };
+      });
     case 'resume':
       await bindings.resumeItem(item.id, '', false);
-      return { itemId: item.id, kind: 'restarted', message: 'Resumed — the phase continues its session', costUsd };
+      return receipt({ itemId: item.id, kind: 'restarted', message: 'Resumed — the phase continues its session', costUsd });
     case 'complete-takeover':
       await bindings.completeTakeover(item.id);
-      return { itemId: item.id, kind: 'handed-off', message: 'Takeover finished — the run is back with the engine', costUsd };
+      return receipt({ itemId: item.id, kind: 'handed-off', message: 'Takeover finished — the run is back with the engine', costUsd });
     case 'retry-unit':
       await bindings.retryUnit(item.id, action.unitId, action.note);
-      return { itemId: item.id, kind: 'restarted', message: `Retrying ${action.unitId} — its siblings keep their results`, costUsd };
+      return receipt({ itemId: item.id, kind: 'restarted', message: `Retrying ${action.unitId} — its siblings keep their results`, costUsd });
     case 'retry-failed-units':
       await bindings.retryFailedUnits(item.id, action.note);
-      return {
+      return receipt({
         itemId: item.id,
         kind: 'restarted',
         message: 'Retrying every failed unit — finished units keep their results',
         costUsd,
-      };
+      });
     case 'drop-unit':
       await bindings.dropUnit(item.id, action.unitId, action.note);
-      return { itemId: item.id, kind: 'restarted', message: `Unit dropped — the join proceeds without ${action.unitId}`, costUsd };
+      return receipt({ itemId: item.id, kind: 'restarted', message: `Unit dropped — the join proceeds without ${action.unitId}`, costUsd });
     case 'merge': {
-      const receipt = await bindings.mergeItem(item.id);
-      const mode = receipt.mode === 'ff' ? 'fast-forward' : receipt.mode === 'merge' ? 'merge commit' : 'merged';
-      const suffix = receipt.sha ? ` ${receipt.sha.slice(0, 8)}` : '';
-      const cleanup = receipt.cleanupFailed ? '' : ' · worktree cleaned';
-      return {
+      const landed = await bindings.mergeItem(item.id);
+      const mode = landed.mode === 'ff' ? 'fast-forward' : landed.mode === 'merge' ? 'merge commit' : 'merged';
+      const suffix = landed.sha ? ` ${landed.sha.slice(0, 8)}` : '';
+      const cleanup = landed.cleanupFailed ? '' : ' · worktree cleaned';
+      return receipt({
         itemId: item.id,
         kind: 'merged',
-        message: `Merged to ${receipt.base || item.baseBranch || 'base'} — ${mode}${suffix}${cleanup}`,
+        message: `Merged to ${landed.base || item.baseBranch || 'base'} — ${mode}${suffix}${cleanup}`,
         costUsd,
-      };
+      });
     }
     case 'create-pr': {
-      const receipt = await bindings.createPR(item.id);
-      return { itemId: item.id, kind: 'pr', message: `Created ${receipt.prRef ?? 'pull request'}`, costUsd };
+      const created = await bindings.createPR(item.id);
+      return receipt({ itemId: item.id, kind: 'pr', message: `Created ${created.prRef ?? 'pull request'}`, costUsd });
     }
     case 'discard': {
-      const receipt = await bindings.discardItem(item.id);
+      const discarded = await bindings.discardItem(item.id);
       // §4.5: the receipt accounts for what was destroyed. The preview the
       // human just confirmed listed worktrees, so the count they saw is the
       // count they get told about; a discard that removed none says so rather
       // than claiming a removal.
-      const removed = receipt.discarded?.removedWorktrees?.length ?? 0;
+      const removed = discarded.discarded?.removedWorktrees?.length ?? 0;
       const worktrees = removed === 1 ? '1 worktree removed' : `${removed} worktrees removed`;
-      return {
+      return receipt({
         itemId: item.id,
         kind: 'discarded',
         message: removed > 0 ? `Discarded — ${worktrees}, record kept` : 'Discarded — record kept',
         costUsd,
-      };
+      });
     }
     case 'pause':
-      if (action.endSessions) await bindings.pauseItemAndEndSessions(item.id);
-      else await bindings.pauseItem(item.id);
       // Pause parks the run; the park's own digest is the receipt a human
       // reads, so the sweep must not treat this as resolved and skip past it.
-      return null;
+      if (action.endSessions) {
+        await bindings.pauseItemAndEndSessions(item.id);
+        return notice('info', 'Paused and sessions ended, the worktree is kept');
+      }
+      await bindings.pauseItem(item.id);
+      return notice('info', 'Paused — the in-flight turn was stopped, the worktree is kept');
     case 'soft-stop':
       await bindings.requestSoftStop(item.id, action.armed);
       // The run is still running either way, so there is nothing for the sweep
       // to advance past. The armed state shows on the row itself; a receipt
       // banner would claim a resolution that has not happened yet.
-      return null;
+      return notice('info', action.armed
+        ? 'The run stops after this wave'
+        : 'The run continues past this wave');
     case 'cancel':
       await bindings.cancelItem(item.id);
-      return null;
+      return notice('info', 'Stopping — locks released, worktree kept');
+    case 'cleanup':
+      return cleanupNotice(await bindings.cleanupItem(item.id));
   }
+}
+
+function receipt(value: WorkflowResolvedReceipt): WorkflowActionResult {
+  return { kind: 'receipt', receipt: value };
+}
+
+function notice(level: 'info' | 'success' | 'warning', message: string): WorkflowActionResult {
+  return { kind: 'notice', level, message };
+}
+
+/** A cleanup kept on disk what it could not remove; the notice says why. */
+function cleanupNotice(answer: WorkflowCleanupAnswer): WorkflowActionResult {
+  const removed = answer.removed?.length ?? 0;
+  const retained = answer.retained ?? [];
+  const count = (n: number) => (n === 1 ? '1 worktree' : `${n} worktrees`);
+  if (retained.length > 0) {
+    const first = retained[0];
+    return notice('warning', `${count(retained.length)} kept — ${first.path}: ${first.reason}`
+      + (removed > 0 ? ` · ${count(removed)} removed` : ''));
+  }
+  return notice('success', removed > 0
+    ? `${count(removed)} removed — branches kept`
+    : 'Nothing to remove — the worktrees are already gone');
 }

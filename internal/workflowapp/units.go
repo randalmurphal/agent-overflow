@@ -1,9 +1,7 @@
 package workflowapp
 
 import (
-	"errors"
 	"fmt"
-	"strings"
 
 	"agent-overflow/internal/store"
 )
@@ -82,49 +80,4 @@ func currentPhaseAttempt(phases []store.WorkItemPhase) (store.WorkItemPhase, boo
 		return store.WorkItemPhase{}, false
 	}
 	return phases[len(phases)-1], true
-}
-
-func (s *Service) removeUnitWorktrees(item store.WorkItem) error {
-	database, err := s.store()
-	if err != nil {
-		return err
-	}
-	units, err := database.ListWorkItemUnits(item.ID)
-	if err != nil {
-		return fmt.Errorf("list fan-out units: %w", err)
-	}
-	held := false
-	for _, unit := range units {
-		if strings.TrimSpace(unit.WorktreePath) != "" {
-			held = true
-			break
-		}
-	}
-	if !held {
-		return nil
-	}
-	project, err := database.GetProject(item.ProjectID)
-	if err != nil {
-		return fmt.Errorf("load project: %w", err)
-	}
-	client, err := s.git()
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, unit := range units {
-		if strings.TrimSpace(unit.WorktreePath) == "" {
-			continue
-		}
-		if err := client.RemoveWorktreeForce(project.Path, unit.WorktreePath, true); err != nil {
-			errs = append(errs, fmt.Errorf("remove unit %q worktree %q: %w", unit.UnitID, unit.WorktreePath, err))
-			continue
-		}
-		if err := database.AttachWorkItemUnitWorkspace(
-			unit.ItemID, unit.PhaseID, unit.Attempt, unit.UnitID, unit.Branch, "",
-		); err != nil {
-			errs = append(errs, fmt.Errorf("clear unit %q worktree path: %w", unit.UnitID, err))
-		}
-	}
-	return errors.Join(errs...)
 }

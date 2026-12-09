@@ -59,7 +59,7 @@ type workflowToolRun struct {
 	argv         []string
 	envelopePath string
 	secrets      profile.ResolvedSecrets
-	watchdog     time.Duration
+	watchdog     toolSilenceWindow
 }
 
 // workflowToolAttempt is one live `driver: tool` phase attempt or tool fan-out
@@ -91,7 +91,7 @@ func (r *Runner) startToolPhase(ctx context.Context, request engine.RunRequest, 
 	if err != nil {
 		return err
 	}
-	watchdog, _, err := workflowReliability(projectProfile, request.Phase)
+	watchdog, err := toolSilenceFor(projectProfile, request.Phase)
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 	}
 	r.mu.Lock()
 	if r.tools[runKey] == attempt {
-		attempt.timer = r.newTimer(run.watchdog, func() { r.toolWatchdogFired(runKey) })
+		attempt.timer = r.newTimer(time.Duration(run.watchdog), func() { r.toolWatchdogFired(runKey) })
 	}
 	r.mu.Unlock()
 
@@ -260,7 +260,9 @@ func (r *Runner) awaitToolPhase(runKey string, attempt *workflowToolAttempt, gro
 		r.writeToolNarrative(attempt, report)
 		return
 	case workflowToolStalled:
-		report.Outcome = workflowToolStopOutcome(fmt.Sprintf("after %s without output", attempt.watchdog), waitErr)
+		report.Outcome = workflowToolStopOutcome(fmt.Sprintf(
+			"after %s without output (a phase's `watchdog`, or the profile's `reliability.watchdog`, sets this window)",
+			time.Duration(attempt.watchdog)), waitErr)
 		r.writeToolNarrative(attempt, report)
 		attempt.complete(engine.Outcome{Kind: engine.OutcomeStalled})
 		return
@@ -531,8 +533,8 @@ func (r *Runner) toolWatchdogFired(runKey string) {
 		return
 	}
 	idle := r.now().Sub(time.Unix(0, attempt.lastOutput.Load()))
-	if idle < attempt.watchdog {
-		attempt.timer.Reset(attempt.watchdog - idle)
+	if window := time.Duration(attempt.watchdog); idle < window {
+		attempt.timer.Reset(window - idle)
 		r.mu.Unlock()
 		return
 	}

@@ -344,37 +344,53 @@ func (w workflowToolsAdapter) ListRuns(ctx context.Context, activeOnly bool) (an
 }
 
 func (w workflowToolsAdapter) ControlRun(ctx context.Context, input workflowtools.ControlInput) (workflowtools.ControlDone, error) {
+	// Stopping a run starts no work, so only the actions that start a turn
+	// are admitted as the caller's work.
 	switch input.Action {
-	case "pause", "cancel", "soft_stop":
-	default:
+	case workflowtools.ControlActionPause, workflowtools.ControlActionCancel, workflowtools.ControlActionSoftStop,
+		workflowtools.ControlActionCleanup:
+	case workflowtools.ControlActionResume, workflowtools.ControlActionRerun,
+		workflowtools.ControlActionRetryUnit, workflowtools.ControlActionRetryFailedUnits:
 		done, err := w.admitCallerWork(ctx)
 		if err != nil {
 			return workflowtools.ControlDone{}, err
 		}
 		defer done()
+	default:
+		return workflowtools.ControlDone{}, fmt.Errorf("unknown run action %q", input.Action)
 	}
 	var err error
 	switch input.Action {
-	case "pause":
+	case workflowtools.ControlActionPause:
 		err = w.a.WorkflowPauseItem(ctx, input.RunID)
-	case "cancel":
+	case workflowtools.ControlActionCancel:
 		err = w.a.WorkflowCancelItem(ctx, input.RunID)
-	case "resume":
+	case workflowtools.ControlActionResume:
 		if input.At != "" {
 			armed, err := w.a.WorkflowScheduleResume(ctx, input.RunID, input.At)
 			return workflowtools.ControlDone{ArmedAt: armed}, err
 		}
 		err = w.a.WorkflowResumeItem(ctx, input.RunID, input.PhaseID, input.RefreshDef)
-	case "rerun":
+	case workflowtools.ControlActionRerun:
 		err = w.a.WorkflowRerunItem(ctx, input.RunID, input.Guidance, input.RefreshDef)
-	case "soft_stop":
+	case workflowtools.ControlActionSoftStop:
 		err = w.a.WorkflowRequestSoftStop(ctx, input.RunID, !input.Clear)
-	case "retry_unit":
+	case workflowtools.ControlActionRetryUnit:
 		err = w.a.WorkflowRetryUnit(ctx, input.RunID, input.UnitID, input.Note)
-	case "retry_failed_units":
+	case workflowtools.ControlActionRetryFailedUnits:
 		err = w.a.WorkflowRetryFailedUnits(ctx, input.RunID, input.Note)
-	default:
-		err = fmt.Errorf("unknown run action %q", input.Action)
+	case workflowtools.ControlActionCleanup:
+		result, err := w.a.WorkflowCleanupItem(ctx, input.RunID)
+		if err != nil {
+			return workflowtools.ControlDone{}, err
+		}
+		cleanup := &workflowtools.Cleanup{
+			Removed: result.Removed, Retained: make([]workflowtools.KeptCheckout, 0, len(result.Retained)),
+		}
+		for _, kept := range result.Retained {
+			cleanup.Retained = append(cleanup.Retained, workflowtools.KeptCheckout(kept))
+		}
+		return workflowtools.ControlDone{Cleanup: cleanup}, nil
 	}
 	return workflowtools.ControlDone{}, err
 }

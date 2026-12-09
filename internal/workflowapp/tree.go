@@ -108,6 +108,26 @@ func (s *Service) TreeLoss(rootID, projectPath string) (TreeLoss, error) {
 	return loss, nil
 }
 
+// TreeHoldsCheckout reports whether any member or unit of the tree rooted at
+// rootID still records a checkout other than the project's own: what a
+// cleanup would act on.
+func (s *Service) TreeHoldsCheckout(rootID, projectPath string) (bool, error) {
+	members, err := s.RunTree(rootID)
+	if err != nil {
+		return false, err
+	}
+	targets, err := s.treeWorktrees(members, "", projectPath)
+	if err != nil {
+		return false, err
+	}
+	for _, target := range targets {
+		if target.Path != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // RunTree returns the root and its transitively called runs, root first.
 func (s *Service) RunTree(rootID string) ([]store.WorkItem, error) {
 	database, err := s.store()
@@ -170,8 +190,19 @@ func (s *Service) treeWorktrees(members []store.WorkItem, base, projectPath stri
 	}
 	targets := make([]WorktreeTarget, 0, len(members))
 	seen := make(map[string]bool, len(members))
+	seenBranch := make(map[string]bool)
 	add := func(target WorktreeTarget) {
-		if strings.TrimSpace(target.Path) == "" || gitops.SameFilesystemPath(projectPath, target.Path) {
+		if strings.TrimSpace(target.Path) == "" {
+			// A branch with no checkout: cleanup or a join removed the checkout
+			// and kept the branch, which the tree still owns.
+			if strings.TrimSpace(target.Branch) == "" || seenBranch[target.Branch] {
+				return
+			}
+			seenBranch[target.Branch] = true
+			targets = append(targets, target)
+			return
+		}
+		if gitops.SameFilesystemPath(projectPath, target.Path) {
 			return
 		}
 		key := gitops.CanonicalPath(target.Path)
@@ -222,6 +253,9 @@ func (s *Service) ReadWorktrees(projectPath, label string) (WorktreeRegistry, er
 }
 
 func RegisteredWorktreeBranch(registry WorktreeRegistry, target WorktreeTarget) (string, bool) {
+	if strings.TrimSpace(target.Path) == "" {
+		return target.Branch, false
+	}
 	for _, worktree := range registry.Worktrees {
 		if !gitops.SameFilesystemPath(worktree.Path, target.Path) {
 			continue

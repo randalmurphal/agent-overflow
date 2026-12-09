@@ -668,7 +668,7 @@ run_inspect | run_narrative | run_list` (execution and reads: `run_watch`
 blocks server-side until the watched run moves, `tree` widening it to called
 runs; it exists because the alternative was 712 hand-rolled polls and one
 monitor that died silently, D58) · `run_control` (pause, resume, cancel,
-rerun, soft_stop, retry_unit, retry_failed_units) · `run_amend | run_guide |
+rerun, soft_stop, retry_unit, retry_failed_units, cleanup) · `run_amend | run_guide |
 run_resolve` (`run_amend` is `refresh_def`'s counterpart for inputs, D59:
 durable on a resting run, validated per key by the intake validator, its
 result stating when the run reads the change; `run_guide` is §7's
@@ -1208,7 +1208,12 @@ continue a *done* item), or dispose of it. A per-workflow **cleanup policy**
 (`auto` | `manual`, default `manual`) amends this: `auto` discards the
 worktree at terminal state once §3 artifacts are captured, and for writing
 workflows **only after a successful disposition has landed**; an unlanded
-branch is never silently discarded.
+branch is never silently discarded. Removing the worktrees, automatically or
+by the run's cleanup action (`run_control cleanup`, the run detail's
+`Remove worktree`) once a root run is cancelled or disposed, covers the whole
+call tree and its units, keeps every branch, and never forces: a checkout with
+uncommitted work is kept, the receipt's `cleanupFailed` says so, and the next
+cleanup finishes it.
 
 **Workspace flows down the call stack (§3a).** A call phase's child executes
 in the caller's workspace context: the item's primary worktree for a serial
@@ -1556,7 +1561,12 @@ never leave a grandchild running or a sub-worktree stranded.
   legitimately run minutes to hours; a duration cap is either uselessly loose
   or kills good work. It watches the stream the phase already emits; no
   heartbeat protocol. (A phase *waiting on a resource* is not "stalled": that
-  wait is bounded by the holder's guaranteed teardown release, §6.)
+  wait is bounded by the holder's guaranteed teardown release, §6.) A
+  `driver: tool` command (a tool phase, a `command:` fan-out unit or a tool
+  join) is watched on its stdout and stderr. T is the phase's `watchdog`, else
+  the profile's `reliability.watchdog`, else a default by driver: 15m for an
+  agent turn, which streams throughout, and 60m for a tool command, since a
+  build or test run can print nothing until a package finishes.
 
 - **Cancel (the kill button).** A human stops a running item: kill the
   subprocess(es) → teardown → terminal **`cancelled`** (distinct from

@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/slicesx"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/workflowapp"
 	"agent-overflow/internal/worktreesetup"
 )
 
@@ -357,9 +358,9 @@ func (a *App) DeleteProject(id string) (ProjectDeletionResult, error) {
 		for _, retained := range result.RetainedWorktrees {
 			// Only include retained paths that project A's live git registry
 			// confirmed as registered worktrees of A. Paths marked
-			// retainedNotRegistered or retainedRepositoryGone may now belong to
+			// RetainedNotRegistered or RetainedRepositoryGone may now belong to
 			// an unrelated repository (including a bare or separate-git-dir repo).
-			if retained.Path != "" && retained.Reason != retainedNotRegistered && retained.Reason != retainedRepositoryGone {
+			if retained.Path != "" && retained.Reason != workflowapp.RetainedNotRegistered && retained.Reason != workflowapp.RetainedRepositoryGone {
 				extraWorktrees = append(extraWorktrees, retained.Path)
 			}
 		}

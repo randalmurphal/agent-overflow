@@ -76,7 +76,7 @@ var composerTools = []composerRow{
 	{"run_inspect(run_id, phase_id?, attempt?)", "read one whole: worktree, branch, seeds, called runs, outputs"},
 	{"run_narrative(run_id, phase_id, unit_id?)", "read what an attempt says it did"},
 	{"run_list(active_only?)", "see this project's runs"},
-	{"run_control(run_id, action)", "pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units"},
+	{"run_control(run_id, action)", "pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units, cleanup"},
 	{"run_resolve(run_id, decision)", "approve or reject a parked gate, or answer a parked question"},
 	{"run_amend(run_id, seeds)", "fix a parked run's seeds; the result says when the run reads them"},
 	{"run_guide(run_id, text)", "steer a working run; delivered at its next phase entry, never mid-turn"},
@@ -104,6 +104,7 @@ var composerRepair = []composerRow{
 	{"loop-limit-exhausted → run_control resume with phase_id", "naming an earlier phase re-enters the cycle from outside and refills its bound"},
 	{"retries-exhausted (legacy) → run_inspect", "resume preserves the old continuation behavior; resume with phase_id for a spent loop bound"},
 	{"state failed → run_control rerun", "starts the failed run's last phase again"},
+	{"cancelled or disposed → run_control cleanup", "removes the tree's worktrees and keeps its branches; a checkout with uncommitted work is kept and listed"},
 }
 
 // TrimComposerLists applies the bounds and records the overflow. Workflows sort

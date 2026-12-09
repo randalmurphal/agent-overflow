@@ -11863,6 +11863,43 @@ export class WorkflowArtifact {
     }
 }
 
+/**
+ * WorkflowCleanupResult is what a run-tree cleanup removed and what it left
+ * on disk, with why.
+ */
+export class WorkflowCleanupResult {
+    "removed": string[];
+    "retained": RetainedWorktree[];
+
+    /** Creates a new WorkflowCleanupResult instance. */
+    constructor($$source: Partial<WorkflowCleanupResult> = {}) {
+        if (!("removed" in $$source)) {
+            this["removed"] = [];
+        }
+        if (!("retained" in $$source)) {
+            this["retained"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkflowCleanupResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkflowCleanupResult {
+        const $$createField0_0 = $$createType8;
+        const $$createField1_0 = $$createType115;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("removed" in $$parsedSource) {
+            $$parsedSource["removed"] = $$createField0_0($$parsedSource["removed"]);
+        }
+        if ("retained" in $$parsedSource) {
+            $$parsedSource["retained"] = $$createField1_0($$parsedSource["retained"]);
+        }
+        return new WorkflowCleanupResult($$parsedSource as Partial<WorkflowCleanupResult>);
+    }
+}
+
 export class WorkflowDefinitionCatalog {
     "baseBranch": string;
     "workflows": WorkflowDefinitionListing[];
@@ -12327,6 +12364,13 @@ export class WorkflowItemDetailView {
      */
     "spend": WorkflowRunSpend;
 
+    /**
+     * TreeCheckout says a resolved ROOT run's tree still records a checkout
+     * anywhere (its own, a unit's, a called run's): what a cleanup would act
+     * on. It is false for a called run and for a run not yet at rest.
+     */
+    "treeCheckout": boolean;
+
     /** Creates a new WorkflowItemDetailView instance. */
     constructor($$source: Partial<WorkflowItemDetailView> = {}) {
         if (!("item" in $$source)) {
@@ -12355,6 +12399,9 @@ export class WorkflowItemDetailView {
         }
         if (!("spend" in $$source)) {
             this["spend"] = (new WorkflowRunSpend());
+        }
+        if (!("treeCheckout" in $$source)) {
+            this["treeCheckout"] = false;
         }
 
         Object.assign(this, $$source);

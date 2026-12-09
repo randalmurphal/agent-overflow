@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
+	"agent-overflow/internal/workflow/profile"
 )
 
 // toolProcessRun is one tool command started through startToolRun on the
@@ -45,7 +46,7 @@ func startToolProcess(t *testing.T, fixture *startWatchdogFixture, argv []string
 		label: fmt.Sprintf("phase %q", fixture.phaseID), contract: def.PhaseEnvelope(phase),
 		binding: `command "probe"`, argv: argv,
 		envelopePath: filepath.Join(t.TempDir(), "envelope.json"),
-		watchdog:     watchdog,
+		watchdog:     toolSilenceWindow(watchdog),
 	}, func(outcome engine.Outcome) { fixture.outcomes <- outcome })
 	return run, err
 }
@@ -243,7 +244,8 @@ func TestToolRunWatchdogStopsTheGroupAndReportsAStall(t *testing.T) {
 		t.Fatalf("outcome = %+v, want stalled", outcome)
 	}
 	narrative := run.awaitNarrative(t)
-	if !strings.Contains(narrative, "- Outcome: the process was killed after 50ms without output\n") || strings.Contains(narrative, "Exit code") {
+	if !strings.Contains(narrative, "- Outcome: the process was killed after 50ms without output") ||
+		strings.Contains(narrative, "Exit code") {
 		t.Fatalf("narrative:\n%s", narrative)
 	}
 	awaitToolProcessExit(t, pid)
@@ -321,5 +323,34 @@ func TestStopToolsReturnsOnlyOnceEveryToolProcessIsReapedAndRefusesLaterStarts(t
 	time.Sleep(200 * time.Millisecond)
 	if _, statErr := os.Stat(filepath.Join(later.workspace, "ran")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("the refused command ran: %v", statErr)
+	}
+}
+
+// A tool phase started through the runner arms the tool silence window, not
+// the agent turn's: a build or test run can be quiet for longer than a
+// streaming turn ever is. Precedence over the profile and phase is
+// TestToolSilenceWindowPrecedenceAndDefault's.
+func TestToolPhaseArmsTheToolSilenceWindow(t *testing.T) {
+	fixture := newStartWatchdogFixture(t)
+	fixture.runner.profiles = staticWorkflowProfileSource{value: &profile.Profile{
+		Commands: map[string][]string{"verify": {"/bin/sh", "-c", stoppableToolScript}},
+	}}
+	request := fixture.request(engine.FreshTurn())
+	request.Phase = def.Phase{ID: fixture.phaseID, Driver: def.DriverTool, Shape: def.ShapeSingle, Command: "verify"}
+	request.Workflow.Phases = []def.Phase{request.Phase}
+	if err := <-fixture.start(request); err != nil {
+		t.Fatal(err)
+	}
+	if timer := fixture.awaitTimer(60 * time.Minute); !timer.active {
+		t.Fatal("the tool silence window is not armed")
+	}
+	fixture.mu.Lock()
+	agentWindows := len(fixture.timers[15*time.Minute])
+	fixture.mu.Unlock()
+	if agentWindows != 0 {
+		t.Fatal("a tool phase armed the agent turn's window")
+	}
+	if _, err := fixture.runner.Stop(context.Background(), request.Key); err != nil {
+		t.Fatal(err)
 	}
 }

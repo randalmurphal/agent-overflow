@@ -298,12 +298,34 @@ func runListSchema() map[string]any {
 		})
 }
 
+// ControlAction is one run_control action. Every switch over it names each
+// action (golangci exhaustive), so a new action states its fields, its effect
+// on a read-only phase, its work admission and its dispatch.
+type ControlAction string
+
+const (
+	ControlActionPause            ControlAction = "pause"
+	ControlActionResume           ControlAction = "resume"
+	ControlActionCancel           ControlAction = "cancel"
+	ControlActionRerun            ControlAction = "rerun"
+	ControlActionSoftStop         ControlAction = "soft_stop"
+	ControlActionRetryUnit        ControlAction = "retry_unit"
+	ControlActionRetryFailedUnits ControlAction = "retry_failed_units"
+	// ControlActionCleanup removes the worktrees a cancelled or disposed run
+	// tree still holds and keeps its branches. It changes files on disk, so a
+	// read-only phase is refused it.
+	ControlActionCleanup ControlAction = "cleanup"
+)
+
 // ControlActions is run_control's action vocabulary, in schema order.
-var ControlActions = []string{"pause", "resume", "cancel", "rerun", "soft_stop", "retry_unit", "retry_failed_units"}
+var ControlActions = []ControlAction{
+	ControlActionPause, ControlActionResume, ControlActionCancel, ControlActionRerun,
+	ControlActionSoftStop, ControlActionRetryUnit, ControlActionRetryFailedUnits, ControlActionCleanup,
+}
 
 func runControlSchema() map[string]any {
 	return tool("run_control",
-		"Control a run (pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units). done=true with readError means applied.",
+		"Control a run (pause, resume, cancel, rerun, soft_stop, retry_unit, retry_failed_units, cleanup). cleanup removes a cancelled or disposed run's worktrees, keeps its branches, and lists what it removed and kept. done=true with readError means applied.",
 		map[string]any{
 			"run_id": runIDProperty(),
 			"action": map[string]any{
@@ -380,4 +402,10 @@ func memoryListSchema() map[string]any {
 		})
 }
 
-func joinNames(names []string) string { return strings.Join(names, ", ") }
+func joinNames[T ~string](names []T) string {
+	parts := make([]string, len(names))
+	for index, name := range names {
+		parts[index] = string(name)
+	}
+	return strings.Join(parts, ", ")
+}

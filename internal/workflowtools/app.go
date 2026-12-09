@@ -95,6 +95,21 @@ type Rest struct {
 type ControlDone struct {
 	// ArmedAt is the moment a scheduled resume will fire.
 	ArmedAt string
+	// Cleanup is what a cleanup removed and kept.
+	Cleanup *Cleanup
+}
+
+// Cleanup is what run_control cleanup removed and what it left on disk.
+type Cleanup struct {
+	Removed  []string       `json:"removed"`
+	Retained []KeptCheckout `json:"retained"`
+}
+
+// KeptCheckout is a worktree a cleanup left on disk, and why.
+type KeptCheckout struct {
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
+	Reason string `json:"reason"`
 }
 
 // WatchInput is one bounded wait on a run's transitions.
@@ -153,7 +168,7 @@ type NarrativeInput struct {
 // set; the server refuses the rest before the app sees them.
 type ControlInput struct {
 	RunID      string
-	Action     string
+	Action     ControlAction
 	PhaseID    string
 	RefreshDef bool
 	At         string

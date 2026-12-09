@@ -33,15 +33,6 @@ import (
 // exists so the deletion can be described honestly — including the checkouts
 // git will refuse to remove, which are left in place and reported.
 
-// The reasons cleanup gives for leaving a checkout on disk, in the words the
-// user reads. The preview predicts them and the cleanup reports them, so they
-// are written once: two surfaces wording the same outcome differently is how a
-// user ends up believing neither.
-const (
-	retainedRepositoryGone = "the project's repository is no longer on disk, so git cannot remove this checkout"
-	retainedNotRegistered  = "git no longer tracks this path as a worktree of the project"
-)
-
 // ProjectCleanupWorktree is one checkout the deletion will clean up, and what it
 // expects to manage to do with it.
 type ProjectCleanupWorktree struct {
@@ -152,6 +143,11 @@ func (a *App) projectWorkflowCheckouts(
 		}
 		collected.live = append(collected.live, loss.Live...)
 		for _, target := range loss.Targets {
+			if target.Path == "" {
+				// A branch whose checkout is already gone: deletion keeps
+				// every branch, so there is nothing to clean up.
+				continue
+			}
 			key := gitops.CanonicalPath(target.Path)
 			if seen[key] {
 				continue
@@ -204,11 +200,11 @@ func (a *App) describeCleanupWorktree(
 		return described
 	}
 	if !registry.Present {
-		described.Retained, described.Reason = true, retainedRepositoryGone
+		described.Retained, described.Reason = true, workflowapp.RetainedRepositoryGone
 		return described
 	}
 	if !registered {
-		described.Retained, described.Reason = true, retainedNotRegistered
+		described.Retained, described.Reason = true, workflowapp.RetainedNotRegistered
 		return described
 	}
 	// Paths are not collected: the count is what decides the outcome, and the

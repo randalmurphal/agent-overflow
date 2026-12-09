@@ -127,10 +127,13 @@ func discardStops(member store.WorkItem) bool {
 type discardRemoval struct{ path, branch string }
 
 func (s *Service) removeDiscardedWorktree(projectPath string, registry WorktreeRegistry, target WorktreeTarget) (discardRemoval, error) {
-	if gitops.SameFilesystemPath(projectPath, target.Path) {
-		return discardRemoval{}, nil
+	branch, registered := target.Branch, false
+	if target.Path != "" {
+		if gitops.SameFilesystemPath(projectPath, target.Path) {
+			return discardRemoval{}, nil
+		}
+		branch, registered = RegisteredWorktreeBranch(registry, target)
 	}
-	branch, registered := RegisteredWorktreeBranch(registry, target)
 	removal := discardRemoval{}
 	client, err := s.git()
 	if err != nil {
@@ -155,8 +158,9 @@ func (s *Service) removeDiscardedWorktree(projectPath string, registry WorktreeR
 	return removal, nil
 }
 
-// ClearTreeWorkspaces removes stale checkout pointers after destructive
-// cleanup. Project deletion does not call it because those rows are deleted.
+// ClearTreeWorkspaces removes stale checkout and branch pointers after
+// destructive cleanup. Project deletion does not call it because those rows
+// are deleted.
 func (s *Service) ClearTreeWorkspaces(members []store.WorkItem) error {
 	database, err := s.store()
 	if err != nil {
@@ -164,7 +168,7 @@ func (s *Service) ClearTreeWorkspaces(members []store.WorkItem) error {
 	}
 	var errs []error
 	for _, member := range members {
-		if member.WorktreePath != "" {
+		if member.WorktreePath != "" || member.Branch != "" {
 			if err := database.UpdateWorkItemWorkspace(member.ID, "", "", member.BaseBranch); err != nil {
 				errs = append(errs, err)
 			}
@@ -175,13 +179,13 @@ func (s *Service) ClearTreeWorkspaces(members []store.WorkItem) error {
 			continue
 		}
 		for _, unit := range units {
-			if strings.TrimSpace(unit.WorktreePath) == "" {
+			if strings.TrimSpace(unit.WorktreePath) == "" && strings.TrimSpace(unit.Branch) == "" {
 				continue
 			}
 			if err := database.AttachWorkItemUnitWorkspace(
-				unit.ItemID, unit.PhaseID, unit.Attempt, unit.UnitID, unit.Branch, "",
+				unit.ItemID, unit.PhaseID, unit.Attempt, unit.UnitID, "", "",
 			); err != nil {
-				errs = append(errs, fmt.Errorf("clear unit %q worktree path: %w", unit.UnitID, err))
+				errs = append(errs, fmt.Errorf("clear unit %q workspace: %w", unit.UnitID, err))
 			}
 		}
 	}

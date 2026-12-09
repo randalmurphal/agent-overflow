@@ -26,6 +26,7 @@ function bindings(over: Partial<WorkflowActionBindings> = {}): WorkflowActionBin
   return {
     answerQuestion: vi.fn(async () => undefined),
     cancelItem: vi.fn(async () => undefined),
+    cleanupItem: vi.fn(async () => ({ removed: [], retained: [] })),
     completeTakeover: vi.fn(async () => undefined),
     createPR: vi.fn(async () => ({ prRef: '#1' })),
     discardItem: vi.fn(async () => ({ discarded: { removedWorktrees: [] } })),
@@ -93,6 +94,21 @@ describe('resolveWorkflowRun', () => {
     clearToasts();
     expect(await resolveWorkflowRun(parked[0], { kind: 'cancel' }, 0, bindings())).toBe(true);
     expect(getToasts().at(-1)).toMatchObject({ type: 'info', message: expect.stringContaining('Stopping') });
+  });
+
+  // A cleanup leaves the run's state alone: no receipt, the sweep stays put,
+  // and a checkout it kept reads as a warning rather than a success.
+  it('toasts a cleanup at its own level and records no receipt', async () => {
+    pushWorkflowRunDetail('run-1', { sweep: true, sweepIndex: 0 });
+    const deps = bindings({
+      cleanupItem: vi.fn(async () => ({ removed: [], retained: [{ path: '/wt/run-1', reason: '1 uncommitted or untracked file' }] })),
+    });
+    expect(await resolveWorkflowRun(parked[0], { kind: 'cleanup' }, 0, deps)).toBe(true);
+    expect(deps.cleanupItem).toHaveBeenCalledWith('run-1');
+    expect(getWorkflowReceipt('run-1')).toBeUndefined();
+    expect(getToasts().at(-1)).toMatchObject({ type: 'warning', message: expect.stringContaining('/wt/run-1') });
+    vi.advanceTimersByTime(WORKFLOW_AUTO_ADVANCE_MS * 2);
+    expect(getWorkflowsOverlayRunId()).toBe('run-1');
   });
 
   // A computer on v0.0.19 cannot end sessions: the person reads its

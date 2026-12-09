@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/engine"
+	"agent-overflow/internal/workflowapp"
 )
 
 // projectDeleteFixture is a project that owns real workflow work: a run tree
@@ -502,12 +503,12 @@ func TestDeleteProjectDoesNotInvalidateSeparateRepoAtRetainedNotRegisteredPath(t
 	}
 	foundRetained := false
 	for _, r := range result.RetainedWorktrees {
-		if gitops.SameFilesystemPath(r.Path, reusedPath) && r.Reason == retainedNotRegistered {
+		if gitops.SameFilesystemPath(r.Path, reusedPath) && r.Reason == workflowapp.RetainedNotRegistered {
 			foundRetained = true
 		}
 	}
 	if !foundRetained {
-		t.Fatalf("retained = %+v, want %q reported as %q", result.RetainedWorktrees, reusedPath, retainedNotRegistered)
+		t.Fatalf("retained = %+v, want %q reported as %q", result.RetainedWorktrees, reusedPath, workflowapp.RetainedNotRegistered)
 	}
 
 	// B's fetch timestamp must remain fresh (so background fetch is throttled
@@ -567,12 +568,12 @@ func TestDeleteProjectGoneRootDoesNotInvalidateBareRepoLinkedCheckoutAtFormerPat
 	}
 	foundGone := false
 	for _, r := range result.RetainedWorktrees {
-		if gitops.SameFilesystemPath(r.Path, reusedPath) && r.Reason == retainedRepositoryGone {
+		if gitops.SameFilesystemPath(r.Path, reusedPath) && r.Reason == workflowapp.RetainedRepositoryGone {
 			foundGone = true
 		}
 	}
 	if !foundGone {
-		t.Fatalf("retained = %+v, want %q reported as %q", result.RetainedWorktrees, reusedPath, retainedRepositoryGone)
+		t.Fatalf("retained = %+v, want %q reported as %q", result.RetainedWorktrees, reusedPath, workflowapp.RetainedRepositoryGone)
 	}
 
 	fetchedAgain, bgErr := gc.FetchRemotesBackground(context.Background(), reusedPath)

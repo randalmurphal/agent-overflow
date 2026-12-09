@@ -824,6 +824,7 @@ export {
   // Workflows
   WorkflowAnswerQuestion,
   WorkflowCancelItem,
+  WorkflowCleanupItem,
   WorkflowCompleteTakeover,
   WorkflowCreateItemPR,
   WorkflowDiscussPR,

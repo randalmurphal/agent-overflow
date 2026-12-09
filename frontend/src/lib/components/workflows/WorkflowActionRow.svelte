@@ -6,19 +6,20 @@
   // through here, which is why this is also where the §8 key target is
   // registered: one component decides what `a` means in each state.
   //
-  // Destructive actions never fire on first press — `Drop unit` and `Stop this
-  // run` arm a confirm (Esc disarms, §2.2) and `Discard` opens the §4.5 loss
-  // preview. There is no un-previewed destructive path.
+  // Destructive actions never fire on first press — `Drop unit`, `Stop this
+  // run` and `Remove worktree` arm a confirm (Esc disarms, §2.2) and `Discard`
+  // opens the §4.5 loss preview. There is no un-previewed destructive path.
   //
   // Receipts, toasts and the sweep auto-advance are the shared resolution path
   // in stores/workflowResolve.ts — the discard dialog resolves through the
   // same one.
 
   import { tick } from 'svelte';
-  import type { WorkItem, WorkflowItemDetail } from '../../types/workflow';
+  import { parseWorkflowDisposition, type WorkItem, type WorkflowItemDetail } from '../../types/workflow';
   import {
     workflowActionForKey,
     workflowActionRow,
+    workflowHasCheckout,
     workflowResolutionKind,
     type WorkflowActionButton,
     type WorkflowActionId,
@@ -74,8 +75,20 @@
       ? { armed: item.softStop === true }
       : undefined,
   );
-  let row = $derived(workflowActionRow({ kind, nextPhaseId, softStop }));
+  let disposition = $derived(parseWorkflowDisposition(item.disposition));
+  let row = $derived(workflowActionRow({
+    kind,
+    nextPhaseId,
+    softStop,
+    disposed: disposition !== null,
+    checkout: workflowHasCheckout(item, detail, disposition),
+    cleanupFailed: disposition?.cleanupFailed === true,
+  }));
   let receipt = $derived(getWorkflowReceipt(item.id));
+  // A session receipt replaces the row, but a merge or PR from this row can
+  // leave the tree's worktrees on disk (`cleanup: manual`), and removing them
+  // is the one action left: it stays beside the receipt.
+  let receiptRow = $derived(receipt ? row.filter((action) => action.id === 'cleanup') : []);
   let armed = $derived(getWorkflowArmedAction());
   let latestThreadId = $derived([...(detail.phases ?? [])].reverse().find((phase) => phase.threadId)?.threadId ?? '');
   // Work placed on another computer has its thread there, so its phase thread
@@ -186,7 +199,12 @@
       case 'cancel': void act({ kind: 'cancel' }); return;
       // Preview is consent (§4.5): discard never destroys from this row.
       case 'discard': setWorkflowsOverlayDialog('discard'); return;
+      case 'cleanup': void act({ kind: 'cleanup' }); return;
       case 'back': popWorkflowsOverlay(); return;
+      default: {
+        const unhandled: never = action.id;
+        throw new Error(`unhandled workflow action ${String(unhandled)}`);
+      }
     }
   }
 
@@ -230,10 +248,24 @@
   };
 </script>
 
+{#snippet actionButton(action: WorkflowActionButton)}
+  <button
+    class={['rounded-md px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50', variantClass[action.variant]].join(' ')}
+    onclick={() => run(action)}
+    disabled={ungranted || busy || !!unavailable[action.id]}
+    title={unavailable[action.id] || ungrantedTitle}
+    data-testid="workflow-action"
+    data-action-id={action.id}
+  >{label(action)}{#if action.key}<kbd class="ml-1.5 opacity-60">{action.key}</kbd>{/if}</button>
+{/snippet}
+
 <footer class="sticky bottom-0 border-t border-border-subtle bg-surface-1" data-testid="workflow-action-row">
   {#if receipt}
     <div class="flex items-center gap-3 bg-success/10 px-4 py-3 text-sm text-success" data-testid="workflow-resolved-receipt">
       <span class="min-w-0 flex-1">✓ {receipt.message}</span>
+      {#each receiptRow as action (action.id)}
+        {@render actionButton(action)}
+      {/each}
       <button
         class="rounded-md border border-success/30 px-2 py-1 text-xs"
         onclick={() => { popWorkflowsOverlay(); }}
@@ -291,14 +323,7 @@
 
     <div class="flex flex-wrap items-center gap-2 px-4 py-3">
       {#each row as action (action.id)}
-        <button
-          class={['rounded-md px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50', variantClass[action.variant]].join(' ')}
-          onclick={() => run(action)}
-          disabled={ungranted || busy || !!unavailable[action.id]}
-          title={unavailable[action.id] || ungrantedTitle}
-          data-testid="workflow-action"
-          data-action-id={action.id}
-        >{label(action)}{#if action.key}<kbd class="ml-1.5 opacity-60">{action.key}</kbd>{/if}</button>
+        {@render actionButton(action)}
       {/each}
     </div>
     {#each unavailableNotes as note (note)}

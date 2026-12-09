@@ -93,6 +93,10 @@ type TreeLoss struct {
 	Targets []WorktreeTarget
 }
 
+// WorktreeTarget is one checkout or branch a run tree owns. An empty Path is
+// a branch whose checkout is already gone (a non-destructive cleanup or a
+// retired fan-out unit kept it): discard still deletes it, and every
+// checkout-only walker skips it.
 type WorktreeTarget struct {
 	ItemID string
 	UnitID string

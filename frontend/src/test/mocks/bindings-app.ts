@@ -583,6 +583,7 @@ export const GetErrorLogLines = dispatch('GetErrorLogLines');
 export const WorkflowAnswerQuestion = dispatch('WorkflowAnswerQuestion');
 export const WorkflowBindThread = dispatch('WorkflowBindThread');
 export const WorkflowCancelItem = dispatch('WorkflowCancelItem');
+export const WorkflowCleanupItem = dispatch('WorkflowCleanupItem');
 export const WorkflowCompleteTakeover = dispatch('WorkflowCompleteTakeover');
 export const WorkflowCreateItemPR = dispatch('WorkflowCreateItemPR');
 export const WorkflowDiscussPR = dispatch('WorkflowDiscussPR');

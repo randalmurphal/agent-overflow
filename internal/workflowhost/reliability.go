@@ -14,7 +14,30 @@ import (
 	"agent-overflow/internal/workflow/profile"
 )
 
-const defaultWorkflowWatchdog = 15 * time.Minute
+// The inactivity watchdog's default by driver. An agent turn streams events
+// throughout, so a quarter hour of silence means it is wedged. A tool command
+// can be legitimately silent far longer: a build or `go test` prints a
+// package's result only when the package finishes. Its window still bounds a
+// command that hangs.
+const (
+	defaultWorkflowWatchdog     = 15 * time.Minute
+	defaultWorkflowToolWatchdog = 60 * time.Minute
+)
+
+func defaultWatchdogFor(driver def.Driver) time.Duration {
+	switch driver {
+	case def.DriverAgent:
+		return defaultWorkflowWatchdog
+	case def.DriverTool:
+		return defaultWorkflowToolWatchdog
+	}
+	return defaultWorkflowWatchdog
+}
+
+// toolSilenceWindow is how long a tool command may print nothing before the
+// runner stops it as stalled. It is its own type so only toolSilenceFor makes
+// one, and an agent's window cannot be handed to a tool run by accident.
+type toolSilenceWindow time.Duration
 
 // workflowStopSendWait bounds how long a stop RUNNING ON THE ENGINE'S COMMAND
 // LOOP will wait for its blocking half — the in-flight send barrier and, for
@@ -79,23 +102,12 @@ func (r *Runner) reliability(ctx context.Context, request engine.RunRequest) (ti
 	return workflowReliability(projectProfile, request.Phase)
 }
 
-// workflowReliability derives one phase's inactivity watchdog and transient
-// backoff schedule. Both drivers read the same profile defaults; a phase-level
-// watchdog overrides the project default for either.
+// workflowReliability derives an agent phase's inactivity watchdog and
+// transient backoff schedule.
 func workflowReliability(projectProfile *profile.Profile, phase def.Phase) (time.Duration, []time.Duration, error) {
-	watchdog := defaultWorkflowWatchdog
-	var err error
-	if projectProfile.Reliability.Watchdog != "" {
-		watchdog, err = parseWorkflowDuration(projectProfile.Reliability.Watchdog, "profile watchdog")
-		if err != nil {
-			return 0, nil, err
-		}
-	}
-	if phase.Watchdog != "" {
-		watchdog, err = parseWorkflowDuration(profile.Duration(phase.Watchdog), fmt.Sprintf("phase %q watchdog", phase.ID))
-		if err != nil {
-			return 0, nil, err
-		}
+	watchdog, err := resolveWatchdog(projectProfile, phase, def.DriverAgent)
+	if err != nil {
+		return 0, nil, err
 	}
 
 	authoredBackoff := projectProfile.Reliability.Backoff
@@ -110,6 +122,30 @@ func workflowReliability(projectProfile *profile.Profile, phase def.Phase) (time
 		}
 	}
 	return watchdog, backoff, nil
+}
+
+// toolSilenceFor is the silence window of a tool command a phase runs: the
+// phase itself, one of its fan-out units or its join.
+func toolSilenceFor(projectProfile *profile.Profile, phase def.Phase) (toolSilenceWindow, error) {
+	window, err := resolveWatchdog(projectProfile, phase, def.DriverTool)
+	return toolSilenceWindow(window), err
+}
+
+// resolveWatchdog is the inactivity window: the phase's `watchdog`, else the
+// profile's `reliability.watchdog`, else the driver's default.
+func resolveWatchdog(projectProfile *profile.Profile, phase def.Phase, driver def.Driver) (time.Duration, error) {
+	watchdog := defaultWatchdogFor(driver)
+	var err error
+	if projectProfile.Reliability.Watchdog != "" {
+		watchdog, err = parseWorkflowDuration(projectProfile.Reliability.Watchdog, "profile watchdog")
+		if err != nil {
+			return 0, err
+		}
+	}
+	if phase.Watchdog != "" {
+		watchdog, err = parseWorkflowDuration(profile.Duration(phase.Watchdog), fmt.Sprintf("phase %q watchdog", phase.ID))
+	}
+	return watchdog, err
 }
 
 func parseWorkflowDuration(value profile.Duration, name string) (time.Duration, error) {

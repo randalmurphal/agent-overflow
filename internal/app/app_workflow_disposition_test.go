@@ -198,11 +198,39 @@ func TestWorkflowAutoMergeHonorsCleanupAutoAfterReceipt(t *testing.T) {
 	if receipt.Policy != string(profile.DispositionAutoMerge) || receipt.Action != "merged" {
 		t.Fatalf("auto receipt = %+v", receipt)
 	}
-	if stored.WorktreePath != "" || stored.Branch != "" || stored.BaseBranch != "" {
-		t.Fatalf("cleanup-auto retained workspace fields: %+v", stored)
+	if stored.WorktreePath != "" || stored.Branch != item.Branch || stored.BaseBranch != item.BaseBranch {
+		t.Fatalf("cleanup-auto workspace fields = %q %q %q, want the path cleared and branch %q -> %q kept",
+			stored.WorktreePath, stored.Branch, stored.BaseBranch, item.Branch, item.BaseBranch)
 	}
 	if _, err := os.Stat(item.WorktreePath); !os.IsNotExist(err) {
 		t.Fatalf("cleanup-auto worktree stat error = %v, want not-exist", err)
+	}
+	if err := testutil.RunGitAllowError(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+item.Branch); err != nil {
+		t.Fatalf("cleanup-auto deleted branch %s: %v", item.Branch, err)
+	}
+}
+
+// Automatic cleanup keeps the branch, so commits not pushed to the branch's
+// upstream are no reason to keep its checkout: a landed branch tracking a
+// remote it never pushed to is cleaned like any other.
+func TestWorkflowAutoCleanupRemovesALandedCheckoutWithUnpushedCommits(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	repo, _ := initGitRepoWithOrigin(t)
+	projectRow := testutil.EnsureProject(t, app.store, repo)
+	item := createDoneWorkflowWorktree(t, app, projectRow, "unpushed")
+	testutil.RunGit(t, item.WorktreePath, "branch", "--set-upstream-to", "origin/main", item.Branch)
+	setWorkflowCleanupAuto(t, app, item)
+
+	receipt, err := app.WorkflowMergeItem(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.CleanupFailed {
+		t.Fatalf("receipt = %+v, want the cleanup to succeed", receipt)
+	}
+	if _, err := os.Stat(item.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("worktree stat error = %v, want not-exist", err)
 	}
 }
 
@@ -222,21 +250,21 @@ func TestWorkflowDispositionCleanupFailureReturnsMarkedReceiptAndEmits(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.workflowApplication().Engine().Close() })
-	remote := filepath.Join(t.TempDir(), "remote.git")
-	if err := testutil.RunGitAllowError(t.TempDir(), "init", "--bare", remote); err != nil {
-		t.Fatal(err)
-	}
-	testutil.RunGit(t, repo, "remote", "add", "origin", remote)
-	testutil.RunGit(t, repo, "push", "-u", "origin", "main")
 	item := createDoneWorkflowWorktree(t, app, projectRow, "cleanup-failure")
-	testutil.RunGit(t, item.WorktreePath, "branch", "--set-upstream-to", "origin/main", item.Branch)
-	snapshot, err := json.Marshal(engine.Snapshot{Workflow: def.Workflow{ID: "wf", Cleanup: def.CleanupAuto}})
-	if err != nil {
+	// A fan-out unit checkout carrying uncommitted work: git refuses to
+	// remove it, and the cleanup does not force it.
+	unitPath := filepath.Join(t.TempDir(), "unit")
+	if err := app.gitCore().CreateWorktreeFromBranch(repo, unitPath, "main", "workflow-cleanup-failure-unit"); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.store.UpdateWorkItemRunStart(item.ID, snapshot, item.WorktreePath, item.Branch, item.BaseBranch, item.StartedAt); err != nil {
+	writeDispositionFile(t, unitPath, "draft.txt", "not committed\n")
+	if err := app.store.CreateWorkItemUnits([]store.WorkItemUnit{{
+		ItemID: item.ID, PhaseID: "fan", Attempt: 1, UnitID: "u1", Kind: "unit", Status: store.WorkItemUnitDone,
+		Branch: "workflow-cleanup-failure-unit", WorktreePath: unitPath,
+	}}); err != nil {
 		t.Fatal(err)
 	}
+	setWorkflowCleanupAuto(t, app, item)
 
 	receipt, err := app.WorkflowMergeItem(t.Context(), item.ID)
 	if err != nil {
@@ -253,8 +281,11 @@ func TestWorkflowDispositionCleanupFailureReturnsMarkedReceiptAndEmits(t *testin
 	if err := json.Unmarshal(stored.Disposition, &persisted); err != nil || persisted != receipt {
 		t.Fatalf("persisted cleanup-failed receipt = %+v err=%v, want %+v", persisted, err, receipt)
 	}
-	if stored.WorktreePath == "" {
-		t.Fatal("failed cleanup cleared persisted worktree")
+	if stored.WorktreePath != "" {
+		t.Fatal("the run's own clean checkout was not cleaned with the dirty unit kept")
+	}
+	if content, err := os.ReadFile(filepath.Join(unitPath, "draft.txt")); err != nil || string(content) != "not committed\n" {
+		t.Fatalf("unit's uncommitted work = %q, %v; it must be kept", content, err)
 	}
 	foundError := false
 	for _, event := range bus.allEvents() {
@@ -499,6 +530,17 @@ func createDoneWorkflowWorktree(t *testing.T, app *App, projectRow store.Project
 		t.Fatal(err)
 	}
 	return item
+}
+
+func setWorkflowCleanupAuto(t *testing.T, app *App, item store.WorkItem) {
+	t.Helper()
+	snapshot, err := json.Marshal(engine.Snapshot{Workflow: def.Workflow{ID: "wf", Cleanup: def.CleanupAuto}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.UpdateWorkItemRunStart(item.ID, snapshot, item.WorktreePath, item.Branch, item.BaseBranch, item.StartedAt); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeDispositionFile(t *testing.T, root, name, content string) {
