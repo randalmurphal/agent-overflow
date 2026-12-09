@@ -26,7 +26,7 @@
   // components/chat/CLAUDE.md "Row Contract" (stable outer shell across
   // completion).
   import Indicator from './Indicator.svelte';
-  import type { IndicatorState } from './rowState';
+  import type { IndicatorState } from '../../utils/chatRowState';
   import type { Item } from '../../types/models';
 
   let {

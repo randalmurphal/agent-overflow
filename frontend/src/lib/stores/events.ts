@@ -93,7 +93,7 @@ import {
   applyTerminalEndFailed,
   reconcileTerminalSurfaces,
 } from './eventsTerminal';
-import { evictWarmTerminalsForBackend } from '../components/terminal/terminalWarmPool';
+import { evictWarmTerminals } from './terminalStore.svelte';
 import { onBackendRecovery } from './transportRecovery';
 import {
   applyQueueStateChanged,
@@ -348,7 +348,7 @@ export function setupEventListeners(): () => void {
     onBackendHelloChange((backend, hello) => {
       if (hello === null) {
         terminalLaunches.delete(backend);
-        evictWarmTerminalsForBackend(backend);
+        evictWarmTerminals((warm) => warm.backend === backend);
         return;
       }
       const launch = hello.launchId;
@@ -357,7 +357,7 @@ export function setupEventListeners(): () => void {
       terminalLaunches.set(backend, launch);
       if (previous !== undefined && previous !== launch) {
         forgetBackendTerminals(backend);
-        evictWarmTerminalsForBackend(backend);
+        evictWarmTerminals((warm) => warm.backend === backend);
       }
     }),
   );

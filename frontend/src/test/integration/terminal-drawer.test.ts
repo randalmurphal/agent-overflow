@@ -22,7 +22,7 @@ import { setBindingMock } from '../mocks/bindings-app';
 import {
   getTerminalFocused,
   notifyTerminalFocus,
-} from '../../lib/components/terminal/terminalStore.svelte';
+} from '../../lib/stores/terminalStore.svelte';
 import {
   flush,
   installAnimateShim,

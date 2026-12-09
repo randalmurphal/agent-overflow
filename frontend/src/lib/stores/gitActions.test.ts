@@ -17,12 +17,12 @@ import {
   type GitActionCtx,
   type RemoveWorktreeCtx,
 } from './gitActions';
-import type { GitActionOutcome, GitStatus, WorkspaceRef } from '../../types/git';
-import { DisconnectedError } from '../../transport/wsClient';
+import type { GitActionOutcome, GitStatus, WorkspaceRef } from '../types/git';
+import { DisconnectedError } from '../transport/wsClient';
 import {
   setBindingMock,
-} from '../../../test/mocks/bindings-app';
-import { buildPane, makeThread } from '../../../test/helpers/chat';
+} from '../../test/mocks/bindings-app';
+import { buildPane, makeThread } from '../../test/helpers/chat';
 
 function status(overrides: Partial<GitStatus> = {}): GitStatus {
   return {

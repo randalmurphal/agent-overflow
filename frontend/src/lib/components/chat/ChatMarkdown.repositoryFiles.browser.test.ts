@@ -7,7 +7,6 @@ import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
 import StreamdownImageHost from './markdown/StreamdownImageHost.svelte';
 import { FORGE_ATTACHMENT_SOURCE_CONTEXT } from './markdown/forgeAttachmentContext';
 import { markdownFindText } from './markdown/markdownFindText';
-import { resetCodeSpanCacheForTest } from './markdown/codeSpanCache';
 import { __resetStreamdownCodeHostForTest } from './markdown/StreamdownCodeHost.svelte';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
 import { Lexer } from '../../markdown';
@@ -70,7 +69,6 @@ function freshFacts(): void {
 
 beforeEach(() => {
   freshFacts();
-  resetCodeSpanCacheForTest();
   __resetStreamdownCodeHostForTest();
   setBindingMock('HighlightCode', async ({ lang }: { lang: string }) => ({ lang, lines: [], truncated: false }));
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');

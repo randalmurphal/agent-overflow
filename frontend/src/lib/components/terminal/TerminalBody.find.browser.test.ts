@@ -6,7 +6,7 @@ import { mount, unmount } from 'svelte';
 import type { Terminal } from '@xterm/xterm';
 import '../../../app.css';
 import TerminalBody from './TerminalBody.svelte';
-import { createThreadTerminalState } from './terminalStore.svelte';
+import { createThreadTerminalState } from '../../stores/terminalStore.svelte';
 import { terminalFindKey } from './terminalFind.svelte';
 import { TERMINAL_FIND_ACTIVE_CLASS } from './terminalFindLayer';
 import {

@@ -497,7 +497,7 @@ default.
 
 ## UI
 
-New section in the Agents group (`sections.ts`): per provider, a list
+New section in the Agents group (`stores/settingsSections.ts`): per provider, a list
 of override entries plus the disabled-tools row (curated toggle set for
 Codex; known-tool chips + free-form add for Claude). There is no prompt
 text editor (decision 2026-10-14): the text is the entry's file.

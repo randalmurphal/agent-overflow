@@ -49,7 +49,7 @@
   import PasskeysBlock from './PasskeysBlock.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import { GHOST_BUTTON_CLASS } from './styles';
-  import { pairingAlreadyAllowed } from './pairingTurns';
+  import { pairingAlreadyAllowed } from '../../stores/pairingTurns';
 
   // The other axis, and the one a paired device lands on. Every RPC on
   // this screen carries `//ao:scope access:admin`, which full access holds and

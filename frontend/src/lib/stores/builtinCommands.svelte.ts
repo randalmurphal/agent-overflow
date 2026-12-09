@@ -52,15 +52,15 @@ import {
   deleteThreadAction,
   forkThreadAction,
   type ThreadActionCtx,
-} from '../components/sidebar/threadRowActions';
+} from './threadRowActions';
 import { userFacingError } from '../utils/userFacingError';
 import {
   getTerminalFocused,
   getExistingThreadTerminalState,
   terminalStateKeyForPane,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import { runTerminalToggle } from '../components/terminal/terminalToggle';
-import { gitAttemptFailure, pullWorkspace, pushWorkspace } from '../components/git/gitActions';
+import { gitAttemptFailure, pullWorkspace, pushWorkspace } from './gitActions';
 import {
   ApprovalResponse,
   CloseTerminal,

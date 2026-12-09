@@ -36,7 +36,7 @@
   import ToolHeaderMeta from './ToolHeaderMeta.svelte';
   import ToolRowStatusIndicator from './ToolRowStatusIndicator.svelte';
   import RowError from './RowError.svelte';
-  import { indicatorStateForItem, rowErrorWithFallback, type RowErrorData } from './rowState';
+  import { indicatorStateForItem, rowErrorWithFallback, type RowErrorData } from '../../utils/chatRowState';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
   import { createRunningElapsed } from './useRunningElapsed.svelte';
   import ExpandablePayloadBody from './ExpandablePayloadBody.svelte';

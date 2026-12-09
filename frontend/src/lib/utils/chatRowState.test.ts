@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { makeItem } from '../../../test/helpers/chat';
-import type { Item } from '../../types/models';
-import { indicatorStateForItem } from './rowState';
+import { makeItem } from '../../test/helpers/chat';
+import type { Item } from '../types/models';
+import { indicatorStateForItem } from './chatRowState';
 
 // A background launch row's dots turn off once, when the store settles the
 // launch (docs/specs/agent-visibility.md#immutable-agent-history): the

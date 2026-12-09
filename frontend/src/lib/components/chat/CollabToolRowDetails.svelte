@@ -7,7 +7,7 @@
   import type { PayloadExpansionHandle } from '../../utils/payloadExpansion.svelte';
   import ExpandablePayloadBody from './ExpandablePayloadBody.svelte';
   import RowError from './RowError.svelte';
-  import type { RowErrorData } from './rowState';
+  import type { RowErrorData } from '../../utils/chatRowState';
 
   let {
     pane,

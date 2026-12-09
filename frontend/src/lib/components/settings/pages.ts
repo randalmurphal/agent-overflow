@@ -1,10 +1,10 @@
 // Page id → page component. Typed as a total record over SettingsSection,
-// so adding a page to `sections.ts` without a component here is a compile
-// error, and `fields.test.ts` mounts every page through this map, so the
+// so adding a page to `stores/settingsSections.ts` without a component here is a
+// compile error, and `fields.test.ts` mounts every page through this map, so the
 // search index is checked against exactly what the router renders.
 
 import type { Component } from 'svelte';
-import type { SettingsSection } from './sections';
+import type { SettingsSection } from '../../stores/settingsSections';
 import ThemeSettings from './ThemeSettings.svelte';
 import TypographySettings from './TypographySettings.svelte';
 import ChatSettings from './ChatSettings.svelte';

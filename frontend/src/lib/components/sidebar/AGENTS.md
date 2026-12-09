@@ -100,8 +100,8 @@ which adds the project's empty state and drop targets.
   matching or the search clears.
 - A row's worker count and needs-you badge read
   `stores/threadWorkerSummaries.svelte.ts`.
-- `threadRowActions.ts` and `threadGroupActions.ts` own mutations from this
-  directory, except a thread's ticket link, whose actions are
+- `stores/threadRowActions.ts` and `threadGroupActions.ts` own mutations from
+  this directory, except a thread's ticket link, whose actions are
   `stores/threadTicketLinks.svelte.ts`'s on every surface. Reconcile rows from
   each RPC response.
 - Inline rename stays in the owning row. Context menus delegate through the

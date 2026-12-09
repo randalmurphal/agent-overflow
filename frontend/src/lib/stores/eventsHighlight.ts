@@ -13,7 +13,7 @@ import {
   retainLiveCodeThreads,
   stopLiveCodeFence,
   type HighlightLiveCodeEvent,
-} from '../components/chat/markdown/liveCodeSpans.svelte';
+} from './liveCodeSpans.svelte';
 import {
   seedPayloadPatchSpans,
   type PatchSpanSeedWire,

@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import PullRow from './PullRow.svelte';
-import type { PullRowView } from './pullRowView';
+import type { PullRowView } from '../../stores/pullRowView';
 
 const PULL: PullRowView = {
   key: 'k5', forge: 'github', number: 5, title: 'WEB-1 Retry cursor', url: '', state: 'open', group: 'waiting',

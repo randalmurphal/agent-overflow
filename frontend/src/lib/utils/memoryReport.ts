@@ -15,8 +15,8 @@
 import { threadItemCache } from '../stores/threadItemCache';
 import { proposedPlanCacheStats } from '../stores/proposedPlans.svelte';
 import { listPanes } from '../stores/panes.svelte';
-import { codeSpanCacheStats } from '../components/chat/markdown/codeSpanCache';
-import { liveCodeRowCount } from '../components/chat/markdown/liveCodeSpans.svelte';
+import { codeSpanCacheStats } from '../stores/codeSpanCache';
+import { liveCodeRowCount } from '../stores/liveCodeSpans.svelte';
 import { htmlFragmentCacheStats } from '../markdown/render/htmlFragmentCache';
 import { mediaBlobCacheStats } from './mediaBlobCache';
 import { payloadCacheStats } from './payloadDataCache';

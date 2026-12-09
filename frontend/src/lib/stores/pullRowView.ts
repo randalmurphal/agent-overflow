@@ -2,9 +2,9 @@
 // the backend's list item (its state, reason and facts) into this so the
 // row component renders text and tones only.
 
-import { formatCalendarDate, formatTimeOfDay } from '../../utils/format';
-import type { NamedTicket } from '../../stores/ticketOpen';
-import type { ReadinessTone } from '../../utils/reviewReadiness';
+import { formatCalendarDate, formatTimeOfDay } from '../utils/format';
+import type { NamedTicket } from './ticketOpen';
+import type { ReadinessTone } from '../utils/reviewReadiness';
 
 export interface PullRowView {
   /** The computer-qualified PR key the page selects by. */

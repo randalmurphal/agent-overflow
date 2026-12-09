@@ -11,8 +11,8 @@ import { ListAgentComputers, SetAgentComputerEnabled, PairAgentComputer, MintDev
 import type { AgentComputer } from '../../../bindings/agent-overflow/internal/app/models';
 import { errString } from '../utils/errors';
 import { ignoreRejection } from '../utils/ignoreFailure';
-import { pairingAlreadyAllowed } from '../components/settings/pairingTurns';
-import { accessLostText } from '../components/settings/pairingProgress';
+import { pairingAlreadyAllowed } from './pairingTurns';
+import { accessLostText } from './pairingProgress';
 
 export function createAgentComputers(backend: BackendKey) {
   const call = <T>(issue: () => PromiseLike<T>) => withBackendTarget(backend, issue);

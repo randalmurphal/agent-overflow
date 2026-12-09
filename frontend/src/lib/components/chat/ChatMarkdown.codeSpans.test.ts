@@ -7,8 +7,9 @@ import { CHAT_MARKDOWN_SETTLED_CONTEXT } from './markdownSettledContext';
 import {
   getCachedBlockSpans,
   requestBlockSpans,
-  resetCodeSpanCacheForTest,
-} from './markdown/codeSpanCache';
+  trimCodeSpanCache,
+} from '../../stores/codeSpanCache';
+import { resetRegistry } from '../../../test/resetRegistry';
 import { isCodeBlockUnwrapped } from './markdown/codeWrapState';
 import { installDiagnosticsCapture } from '../../../test/helpers/diagnostics';
 import {
@@ -19,7 +20,7 @@ import {
   TextLineChain,
   applyLiveCode,
   type HighlightLiveCodeEvent,
-} from './markdown/liveCodeSpans.svelte';
+} from '../../stores/liveCodeSpans.svelte';
 import { contentKey } from '../../utils/fnv1a';
 import { __resetAnimationFrameCoordinatorForTest } from '../../utils/animationFrameBatcher';
 import { ensureSyntaxClassNames } from '../../utils/syntaxSpans';
@@ -42,10 +43,12 @@ function keywordSpans() {
   };
 }
 
-beforeEach(() => {
+function mockHighlightMetadata(): void {
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
   setBindingMock('HighlightClassNames', async () => ['none', 'keyword', 'string']);
-});
+}
+
+beforeEach(mockHighlightMetadata);
 
 const LIVE_ROW = { threadId: 't1', itemId: 'i1' };
 
@@ -920,7 +923,7 @@ describe('<ChatMarkdown> code-block spans', () => {
 
     // Cold span cache (evicted), extended source, and a gated RPC: the
     // only color source is the previous instance's adoption.
-    resetCodeSpanCacheForTest();
+    trimCodeSpanCache(0, 0);
     let release: ((value: ReturnType<typeof keywordSpans>) => void) | undefined;
     setBindingMock(
       'HighlightCode',
@@ -1364,21 +1367,26 @@ describe('<ChatMarkdown> code-block spans', () => {
     expect(__streamdownCodeHostStatsForTest().lastAdopted).toBeLessThanOrEqual(8);
   });
 
-  it('ignores in-flight HighlightCode settlements after resetCodeSpanCacheForTest', async () => {
+  // A reset between tests clears the cache and its in-flight requests; a
+  // request it overtook must not leak its answer into the next test.
+  it('ignores in-flight HighlightCode settlements after a reset', async () => {
     let resolveFirst: ((value: ReturnType<typeof keywordSpans>) => void) | undefined;
     let resolveSecond: ((value: ReturnType<typeof keywordSpans>) => void) | undefined;
     let callCount = 0;
-    setBindingMock('HighlightCode', () => {
+    const highlight = () => {
       callCount += 1;
       return new Promise<ReturnType<typeof keywordSpans>>((resolve) => {
         if (callCount === 1) resolveFirst = resolve;
         else resolveSecond = resolve;
       });
-    });
+    };
+    setBindingMock('HighlightCode', highlight);
 
     const first = requestBlockSpans('python', SOURCE);
     await waitFor(() => expect(resolveFirst).toBeDefined());
-    resetCodeSpanCacheForTest();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    mockHighlightMetadata();
+    setBindingMock('HighlightCode', highlight);
 
     // A second request for the same key starts after the reset.
     const second = requestBlockSpans('python', SOURCE);
@@ -1405,7 +1413,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     }));
     const staleReject = requestBlockSpans('rust', 'fn main() {}');
     await waitFor(() => expect(rejectStale).toBeDefined());
-    resetCodeSpanCacheForTest();
+    expect(await resetRegistry.reset()).toEqual([]);
     rejectStale!(new Error('boom'));
     expect(await staleReject).toBeNull();
     expect(getToasts()).toEqual([]);

@@ -2,7 +2,7 @@
   import PipelineRow from './PipelineRow.svelte';
   import PullsListBody from './PullsListBody.svelte';
   import { pullsListItems, type PullsListProjectError } from './pullsListItems';
-  import type { PipelineRowView } from './pipelineRowView';
+  import type { PipelineRowView } from '../../stores/pipelineRowView';
 
   // The Pipelines tab's list: each failed project under its own heading,
   // then one row per pipeline.

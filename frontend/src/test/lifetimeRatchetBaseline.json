@@ -187,8 +187,6 @@
   "lib/components/sidebar/ThreadRow.svelte|handleDragStart|timer|window.setTimeout(…, 0)",
   "lib/components/takecontrol/TakeControlTerminal.svelte|attachResizeObserver|observer|new ResizeObserver",
   "lib/components/terminal/TerminalBody.svelte|attachResizeObserver|observer|new ResizeObserver",
-  "lib/components/terminal/terminalStore.svelte.ts|terminalFocusRegion|listener|node.addEventListener('focusin')",
-  "lib/components/terminal/terminalStore.svelte.ts|terminalFocusRegion|listener|node.addEventListener('focusout')",
   "lib/components/terminal/terminalWarmPool.ts|parkWarmTerminal.stored.timer|timer|setTimeout(…, IDLE_EVICT_MS)",
   "lib/components/terminal/terminalXterm.ts|buildTerminal.attachMount|listener|mount.addEventListener('contextmenu')",
   "lib/components/terminal/terminalXterm.ts|buildTerminal.onObscuredChange.observer|observer|new ResizeObserver",

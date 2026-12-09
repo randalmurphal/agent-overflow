@@ -78,7 +78,7 @@ import {
   clearThreadTerminalState,
   getExistingThreadTerminalState,
   migrateThreadTerminalState,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import {
   beginThreadLiveStateHydration,
   finishThreadLiveStateHydration,

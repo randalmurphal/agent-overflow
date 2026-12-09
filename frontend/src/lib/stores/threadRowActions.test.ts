@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
-import { answerAsV0019 } from '../../../test/helpers/olderComputer';
+import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
+import { answerAsV0019 } from '../../test/helpers/olderComputer';
 import {
   archiveThreadAction,
   deleteThreadAction,
@@ -13,25 +13,25 @@ import {
   unpinThreadAction,
   type ThreadActionCtx,
 } from './threadRowActions';
-import { applyThreadUpdated } from '../../stores/eventsThreadRows';
-import { buildPane, makeThread as makeBaseThread } from '../../../test/helpers/chat';
-import { getPane } from '../../stores/panes.svelte';
-import { TransportError } from '../../transport/wsClient';
-import { getToasts, removeToast } from '../../stores/toast.svelte';
+import { applyThreadUpdated } from './eventsThreadRows';
+import { buildPane, makeThread as makeBaseThread } from '../../test/helpers/chat';
+import { getPane } from './panes.svelte';
+import { TransportError } from '../transport/wsClient';
+import { getToasts, removeToast } from './toast.svelte';
 import {
   getThreadById,
   getThreads,
   prependThread,
   removeThread,
-} from '../../stores/threads.svelte';
-import type { Thread } from '../../types/models';
-import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
-import { makeSettings } from '../../../test/helpers/settings';
-import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
-import { getPinnedBackend } from '../../transport/backends';
-import { HOME_BACKEND } from '../../transport/backendKey';
-import { __resetEntityIndexForTest, noteThread } from '../../transport/entityIndex';
-import { entryRecordForTest, setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
+} from './threads.svelte';
+import type { Thread } from '../types/models';
+import { loadSettingsFixture as loadSettings } from '../../test/helpers/settingsFixture';
+import { makeSettings } from '../../test/helpers/settings';
+import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
+import { getPinnedBackend } from '../transport/backends';
+import { HOME_BACKEND } from '../transport/backendKey';
+import { __resetEntityIndexForTest, noteThread } from '../transport/entityIndex';
+import { entryRecordForTest, setEntryExpanded } from './sidebarEntryContinuity.svelte';
 
 function makeCtx(thread: Partial<Thread>): ThreadActionCtx {
   const t: Thread = {

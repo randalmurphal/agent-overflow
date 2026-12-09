@@ -14,7 +14,7 @@
 
   import Pin from '@lucide/svelte/icons/pin';
   import Icon from '../primitives/Icon.svelte';
-  import { PIN_GROUP_BACK } from './threadRowActions';
+  import { PIN_GROUP_BACK } from '../../stores/threadRowActions';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { EntityScopeGrant } from '../../transport/scopes';
 

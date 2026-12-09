@@ -25,7 +25,7 @@ import {
   setThreadPinGroupAction,
   unpinThreadAction,
   type ThreadActionCtx,
-} from '../components/sidebar/threadRowActions';
+} from './threadRowActions';
 import { makeThread } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';

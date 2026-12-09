@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { intendFocus, paneFocusScope } from '../../utils/focusIntent';
-import { TERMINAL_FOCUS_REGION } from './terminalStore.svelte';
+import { TERMINAL_FOCUS_REGION } from '../../stores/terminalStore.svelte';
 import { render, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import TerminalView from './TerminalView.svelte';

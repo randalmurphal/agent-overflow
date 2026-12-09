@@ -11,7 +11,7 @@ import {
   applyThreadImportUpdatesAction,
   checkThreadImportUpdatesAction,
 } from './threadImportUpdates';
-import type { ThreadActionCtx } from './threadRowActions';
+import type { ThreadActionCtx } from '../../stores/threadRowActions';
 import type { Thread } from '../../types/models';
 
 function makeCtx(thread: Partial<Thread> = {}): ThreadActionCtx {

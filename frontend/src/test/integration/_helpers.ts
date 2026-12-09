@@ -36,10 +36,6 @@ import {
   resetForTest as resetSendQueueForTest,
 } from '../../lib/stores/sendQueue.svelte';
 import { getThreads, replaceAllThreads } from '../../lib/stores/threads.svelte';
-import {
-  resetThreadTerminalStatesForTest,
-  resetTerminalFocusForTest,
-} from '../../lib/components/terminal/terminalStore.svelte';
 import { clearThreadScrollSnapshotsForTest } from '../../lib/utils/threadScrollSnapshots';
 import { makeSettings } from '../helpers/settings';
 import { idleWorkspaceActivity } from '../helpers/workspaceLock';
@@ -88,12 +84,6 @@ export function resetAppState(): void {
   // so a stale queued item from a prior case doesn't drain into the
   // next test's first SendMessageWithOptions call.
   resetSendQueueForTest();
-  resetThreadTerminalStatesForTest();
-  // The terminal-focus registry is a module-scoped counter shared across
-  // every pane; clearing the tab map above does not zero it, so a focused
-  // terminal in one test would otherwise leave `terminalFocus` stuck true
-  // for the next.
-  resetTerminalFocusForTest();
   clearThreadScrollSnapshotsForTest();
 }
 

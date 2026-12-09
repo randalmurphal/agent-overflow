@@ -37,7 +37,7 @@
   import { chatRowDomId } from '../../utils/chatDomIds';
   import ToolHeaderMeta from './ToolHeaderMeta.svelte';
   import ToolRowStatusIndicator from './ToolRowStatusIndicator.svelte';
-  import { indicatorStateForItem, rowErrorForStatus } from './rowState';
+  import { indicatorStateForItem, rowErrorForStatus } from '../../utils/chatRowState';
   import {
     collabInputFromMeta,
     collabSpawnInfo,

@@ -23,10 +23,10 @@
     getThreadTerminalState,
     registerTerminalSurface,
     TERMINAL_FOCUS_REGION,
-    terminalFocusRegion,
     terminalStateKeyForPane,
     type ThreadTerminalStateHandle,
-  } from './terminalStore.svelte';
+  } from '../../stores/terminalStore.svelte';
+  import { terminalFocusRegion } from './terminalFocusRegion';
   import TerminalTabStrip from './TerminalTabStrip.svelte';
   import TerminalBody from './TerminalBody.svelte';
   import type { ThreadTerminalSurfaceContext } from './terminalDrawerTypes';

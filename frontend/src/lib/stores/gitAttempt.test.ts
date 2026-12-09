@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runGitAttempt } from './gitAttempt';
-import { DisconnectedError } from '../../transport/wsClient';
-import { installComputerNamer } from '../../transport/disconnectWording';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
-import type { WorkspaceRef } from '../../types/git';
+import { DisconnectedError } from '../transport/wsClient';
+import { installComputerNamer } from '../transport/disconnectWording';
+import { setBindingMock } from '../../test/mocks/bindings-app';
+import type { WorkspaceRef } from '../types/git';
 
 const workspace = { backend: 'nexus', path: '/repo' } as unknown as WorkspaceRef;
 

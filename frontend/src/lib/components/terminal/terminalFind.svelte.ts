@@ -37,7 +37,7 @@ import {
   type PaneFindResult,
 } from '../../stores/paneFind.svelte';
 import { getResolvedTheme } from '../../stores/themeMode.svelte';
-import { terminalFindRegion } from './terminalStore.svelte';
+import { terminalFindRegion } from '../../stores/terminalStore.svelte';
 import { getXtermFindColors, type TerminalFindColors } from './terminalTheme';
 import { scanTerminalBuffer, terminalLineAt, type TerminalMatch } from './terminalFindScan';
 import type { TerminalFindLayer, TerminalFindRun } from './terminalFindLayer';

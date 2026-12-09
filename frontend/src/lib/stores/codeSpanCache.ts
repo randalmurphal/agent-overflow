@@ -21,14 +21,17 @@
 // release is what keeps it, because the streaming tail reuses its code host
 // for the next fence.
 
-import { HighlightCode } from '../../../stores/bindings';
-import { addToast } from '../../../stores/toast.svelte';
-import { appendFNV1a32, contentKey, fnv1a32 } from '../../../utils/fnv1a';
-import { ensureSyntaxClassNames, type EncodedLine } from '../../../utils/syntaxSpans';
-import { matchesProvenAppend, type ProvenAppend } from '../../../markdown';
-import { withHighlightService } from '../../../utils/highlightService';
-import { createWeightedLruCache } from '../../../utils/weightedLruCache';
-import { isPassiveConnectionFailure } from '../../../transport/passiveReadFailure';
+import { HighlightCode } from './bindings';
+import { addToast } from './toast.svelte';
+import { appendFNV1a32, contentKey, fnv1a32 } from '../utils/fnv1a';
+import { ensureSyntaxClassNames, type EncodedLine } from '../utils/syntaxSpans';
+import { matchesProvenAppend, type ProvenAppend } from '../markdown';
+import { withHighlightService } from '../utils/highlightService';
+import { createWeightedLruCache } from '../utils/weightedLruCache';
+import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 /** Entry cap. Blocks are small (plain lines carry no runs); 300
  * comfortably covers every visible message's blocks plus the settle
@@ -53,21 +56,21 @@ interface PendingRequest {
   readonly isOwnedBy: (owner: object) => boolean;
 }
 
-const cache = createWeightedLruCache<string, CacheEntry>({
+const cache = store.collection(createWeightedLruCache<string, CacheEntry>({
   maxEntries: CODE_SPAN_CACHE_MAX_ENTRIES,
   maxWeight: CODE_SPAN_CACHE_MAX_BYTES,
   keepAtLeastOne: true,
   weightOf: (key, entry) => estimateSpansBytes(key, entry.spans),
-});
-const inFlight = new Map<string, PendingRequest>();
+}));
+// A reset clears this, so a request whose entry is no longer here started
+// before it: its answer must not repopulate the cache, fire a toast, or remove
+// a newer request's entry.
+const inFlight = store.collection(new Map<string, PendingRequest>());
 // Key of each streaming block's latest cached result.
 const ownedKeys = new WeakMap<object, string>();
 
 // Once-per-language guard for the degraded-highlight toast.
-const warnedLanguages = new Set<string>();
-// Bumped on test reset so in-flight highlights started before reset do not
-// repopulate caches, fire toasts, or remove a newer request's inFlight entry.
-let resetGeneration = 0;
+const warnedLanguages = store.collection(new Set<string>());
 
 /**
  * Immutable source plus its already-computed content key. Streaming code hosts
@@ -235,14 +238,15 @@ function requestBlockSpansByKey(
   }
 
   let resultOwner = owner;
-  const gen = resetGeneration;
+  let entry: PendingRequest | undefined;
+  const current = (): boolean => inFlight.get(key) === entry;
   const request = (async (): Promise<EncodedLine[] | null> => {
     try {
       const result = await withHighlightService(() => HighlightCode({ lang, source }));
       // Never resolve spans against an empty class-name table; the
       // id → class map loads once per page load.
       await ensureSyntaxClassNames();
-      if (gen !== resetGeneration) return null;
+      if (!current()) return null;
       const spans = result.lines ?? [];
       // Incomplete results (parse timeout under load) are transient:
       // the backend declines to memoize them so a retry can succeed,
@@ -255,7 +259,7 @@ function requestBlockSpansByKey(
       }
       return spans;
     } catch (err) {
-      if (gen !== resetGeneration || isPassiveConnectionFailure(err)) return null;
+      if (!current() || isPassiveConnectionFailure(err)) return null;
       console.warn(`Code-block highlight failed for lang=${lang}:`, err);
       if (!warnedLanguages.has(lang)) {
         warnedLanguages.add(lang);
@@ -263,16 +267,17 @@ function requestBlockSpansByKey(
       }
       return null;
     } finally {
-      if (gen === resetGeneration) inFlight.delete(key);
+      if (current()) inFlight.delete(key);
     }
   })();
-  inFlight.set(key, {
+  entry = {
     spans: request,
     disown: () => {
       resultOwner = undefined;
     },
     isOwnedBy: (candidate: object) => resultOwner === candidate,
-  });
+  };
+  inFlight.set(key, entry);
   return request;
 }
 
@@ -304,13 +309,6 @@ export function trimCodeSpanCache(maxEntries = 64, maxBytes = 2 * 1024 * 1024): 
     maxWeight: maxBytes,
     keep: (_key, entry) => entry.owner !== undefined,
   });
-}
-
-export function resetCodeSpanCacheForTest(): void {
-  resetGeneration += 1;
-  cache.clear();
-  inFlight.clear();
-  warnedLanguages.clear();
 }
 
 /** Diagnostic accounting (memoryReport). */

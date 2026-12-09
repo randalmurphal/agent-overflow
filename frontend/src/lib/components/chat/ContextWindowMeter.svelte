@@ -4,7 +4,7 @@
   import { formatTokens } from '../../utils/format';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { providerHasFeature } from '../../providers/catalog';
-  import { providerSettingsSection } from '../settings/sections';
+  import { providerSettingsSection } from '../../stores/settingsSections';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Icon from '../primitives/Icon.svelte';
   import { useHoverPopover } from './hoverPopover.svelte';

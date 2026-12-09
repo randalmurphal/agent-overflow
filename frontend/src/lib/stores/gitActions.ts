@@ -11,19 +11,19 @@ import {
   GitPull,
   GitPush,
   RemoveOtherWorktree,
-} from '../../stores/bindings';
+} from './bindings';
 import { lostAnswerMessage, runGitAttempt, unknownAttemptMessage, type GitAttemptAnswer } from './gitAttempt';
 import {
   syncRemovedWorktreeThreads,
   type WorktreeRemovalResult,
-} from '../../stores/worktreeRemoval.svelte';
-import { threadRowFrameMark } from '../../stores/threadRowFrames';
-import { addToast } from '../../stores/toast.svelte';
-import { errString } from '../../utils/errors';
+} from './worktreeRemoval.svelte';
+import { threadRowFrameMark } from './threadRowFrames';
+import { addToast } from './toast.svelte';
+import { errString } from '../utils/errors';
 import type {
   GitStatus,
   WorkspaceRef,
-} from '../../types/git';
+} from '../types/git';
 
 export type PrimaryActionKind = 'commit' | 'push' | 'pull';
 

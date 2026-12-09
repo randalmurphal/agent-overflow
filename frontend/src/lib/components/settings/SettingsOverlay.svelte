@@ -10,7 +10,7 @@
 
   import OverlayShell from '../primitives/OverlayShell.svelte';
   import SettingsView from './SettingsView.svelte';
-  import { DEFAULT_SETTINGS_SECTION, type SettingsSection } from './sections';
+  import { DEFAULT_SETTINGS_SECTION, type SettingsSection } from '../../stores/settingsSections';
 
   interface Props {
     open: boolean;

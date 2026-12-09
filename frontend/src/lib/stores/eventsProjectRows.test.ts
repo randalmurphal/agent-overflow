@@ -11,7 +11,7 @@ import { getCompactScreen, setCompactLayoutForTest } from './layoutMode.svelte';
 import type { Project } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { readSidebarCatalogs } from '../../test/helpers/sidebarCatalogs';
-import { getThreadTerminalState } from '../components/terminal/terminalStore.svelte';
+import { getThreadTerminalState } from './terminalStore.svelte';
 
 function makeProject(id: string, overrides: Partial<Project> = {}): Project {
   return {

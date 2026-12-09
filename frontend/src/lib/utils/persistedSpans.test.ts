@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { getCachedBlockSpans } from '../components/chat/markdown/codeSpanCache';
+import { getCachedBlockSpans } from '../stores/codeSpanCache';
 import {
   __diffSpanCacheStatsForTest,
   evictDiffSpansForThread,

@@ -119,7 +119,7 @@
     releaseBlockSpanOwner,
     requestBlockSpansByIdentity,
     type CodeSourceIdentity,
-  } from './codeSpanCache';
+  } from '../../../stores/codeSpanCache';
   import {
     clearCompletedCodeBlockRenderer,
     codeWrapLabel,
@@ -137,12 +137,12 @@
     coverColorsWhole,
     coverLiveCode,
     coverPaints,
-    getLiveCodeRowContext,
     liveCodeRow,
     liveCoverSpans,
     TextLineChain,
     type LiveCodeCover,
-  } from './liveCodeSpans.svelte';
+  } from '../../../stores/liveCodeSpans.svelte';
+  import { getLiveCodeRowContext } from './liveCodeRowContext';
   import { CodeDomRenderer } from './codeDomRenderer';
 
   let {

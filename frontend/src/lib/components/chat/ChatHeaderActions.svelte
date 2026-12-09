@@ -15,7 +15,7 @@
   import { untrack } from 'svelte';
   import Globe from '@lucide/svelte/icons/globe';
   import SquarePen from '@lucide/svelte/icons/square-pen';
-  import { nextAssistantThreadAction } from '../sidebar/threadRowActions';
+  import { nextAssistantThreadAction } from '../../stores/threadRowActions';
   import { assistantsOn, threadComputer } from '../../stores/assistants.svelte';
   import { openThreadFromNavigation } from '../../stores/panes.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';

@@ -47,7 +47,7 @@ import { __sendsPendingOrderForTest, applySendsPendingFrame, getActiveTurn, getT
 import {
   getExistingThreadTerminalState,
   getThreadTerminalState,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import type { Project, Thread, ThreadGroup } from '../types/models';
 
 // A provider:sends_pending frame from the laptop, each one newer than the last.

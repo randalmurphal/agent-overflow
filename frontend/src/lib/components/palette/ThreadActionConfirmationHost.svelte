@@ -8,7 +8,7 @@
   import {
     archiveThreadAction,
     deleteThreadAction,
-  } from '../sidebar/threadRowActions';
+  } from '../../stores/threadRowActions';
   import { ThreadDeleteNote, threadDeleteTitle, withDeleteNote } from '../../stores/assistants.svelte';
 
   let pending = $derived(getPendingThreadActionConfirmation());

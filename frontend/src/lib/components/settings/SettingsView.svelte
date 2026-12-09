@@ -30,7 +30,8 @@
   // The Settings surface: header, nav rail (SettingsRail), and the page
   // panel. Pages load lazily through `pageLoaders.ts` (sync on warm revisit);
   // the panel renders the active page's title and description from
-  // `sections.ts` above the page component so no page repeats its own name.
+  // `stores/settingsSections.ts` above the page component so no page repeats
+  // its own name.
   //
   // A search hit opens its page and, once the page has rendered, scrolls
   // to and flashes the field. The reveal runs after `tick()` (the page is
@@ -58,7 +59,7 @@
     settingsSectionDescription,
     settingsUsesComputer,
     type SettingsSection,
-  } from './sections';
+  } from '../../stores/settingsSections';
   import { revealSettingsField, type SettingsSearchHit } from './settingsSearch';
   import { PRIMARY_BUTTON_CLASS, SECTION_PROSE_CLASS } from './styles';
   import { remoteAccessAvailable } from '../../transport/buildVariant';

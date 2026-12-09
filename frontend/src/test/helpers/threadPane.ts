@@ -21,7 +21,6 @@ import { getQueueForThread, resetForTest as resetSendQueueForTest } from '../../
 import { resetLayoutMetricsForTest } from '../../lib/stores/layoutMetrics.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { resetCompanionPanesForTest } from '../../lib/stores/companionPanes.svelte';
-import { resetThreadTerminalStatesForTest } from '../../lib/components/terminal/terminalStore.svelte';
 import type { SmoothingClock } from '../../lib/markdown/smoothing/PerItemSmoother';
 import type { Item } from '../../lib/types/models';
 import { resetBindingMocks, setBindingMock } from '../mocks/bindings-app';
@@ -102,7 +101,6 @@ export function installThreadPaneTestEnv(): void {
   resetLayoutMetricsForTest();
   resetPaneLayoutForTest();
   resetCompanionPanesForTest();
-  resetThreadTerminalStatesForTest();
   resetSendQueueForTest();
   setBindingMock('SwitchThread', async (threadId: unknown) =>
     makeThread({ id: typeof threadId === 'string' ? threadId : 'thread-1' }),

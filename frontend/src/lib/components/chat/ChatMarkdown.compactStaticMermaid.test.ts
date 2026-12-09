@@ -20,7 +20,7 @@ import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
 import {
   createCodeSourceIdentity,
   seedFinalBlockSpans,
-} from './markdown/codeSpanCache';
+} from '../../stores/codeSpanCache';
 
 const MERMAID_SOURCE = 'graph TD\n  A[Start] --> B[Finish]';
 const DOC = `Before.\n\n\`\`\`mermaid\n${MERMAID_SOURCE}\n\`\`\`\n\nAfter.`;

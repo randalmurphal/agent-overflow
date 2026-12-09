@@ -12,7 +12,7 @@ import { render } from '@testing-library/svelte';
 import { PROVIDER_SETTINGS_ORDER } from '../../providers/catalog';
 import { SETTINGS_FIELDS, SETTINGS_PROVIDERS, settingsFields } from './fields';
 import { SETTINGS_PAGES } from './pages';
-import { SETTINGS_SECTIONS, settingsSectionAvailable, type SettingsSection } from './sections';
+import { SETTINGS_SECTIONS, settingsSectionAvailable, type SettingsSection } from '../../stores/settingsSections';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { stageNoRemoteBuild } from '../../../test/helpers/buildVariant';

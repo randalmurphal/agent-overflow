@@ -26,7 +26,7 @@ import { anyAssistantsOn, assistantsOn } from '../../stores/assistants.svelte';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { PROVIDER_DEFINITIONS } from '../../providers/catalog';
 import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
-import { settingsSectionAvailable, type SettingsSection } from './sections';
+import { settingsSectionAvailable, type SettingsSection } from '../../stores/settingsSections';
 
 export interface SettingsFieldDef {
   readonly id: string;

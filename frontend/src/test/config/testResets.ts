@@ -142,6 +142,7 @@ export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
   'src/lib/stores/paneLayout.svelte.ts#resetPaneLayoutForTest': 'sets the default main pane, which the module does not hold when it loads',
   'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
   'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
+  'src/lib/stores/terminalStore.svelte.ts#wiring': 'holds the warm-terminal evictor terminalWarmPool.ts installs when it loads, which it does not install again',
 };
 
 function byModule(ids: Iterable<readonly [string, string]>): Map<string, Set<string>> {

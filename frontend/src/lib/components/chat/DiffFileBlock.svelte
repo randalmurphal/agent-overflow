@@ -60,7 +60,7 @@
   import { classifyToolName } from './toolCardHeader';
   import { formatTimeOfDay } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
-  import { indicatorStateForItem, rowErrorWithFallback } from './rowState';
+  import { indicatorStateForItem, rowErrorWithFallback } from '../../utils/chatRowState';
 
   interface Props {
     pane?: PaneSession & RowUiRegistry & ScrollHost;

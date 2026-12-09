@@ -59,7 +59,7 @@
     setThreadPinGroupAction,
     unpinThreadAction,
     type ThreadActionCtx,
-  } from './threadRowActions';
+  } from '../../stores/threadRowActions';
   import {
     lastKnownThreadStatusPill,
     owesRead,

@@ -39,7 +39,7 @@
     createTerminalInputWriter,
     createTerminalResizeWriter,
   } from '../terminal/terminalIoQueue';
-  import { terminalFocusRegion } from '../terminal/terminalStore.svelte';
+  import { terminalFocusRegion } from '../terminal/terminalFocusRegion';
   import { wailsEventOn } from '../../stores/wailsEvents';
   import { backendKeyForOrigin } from '../../transport/backends';
   import { threadMachine } from '../../stores/attachedBackends.svelte';

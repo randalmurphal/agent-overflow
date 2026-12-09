@@ -63,9 +63,8 @@ import { setPageGrantsFromBootstrap } from '../transport/scopes';
 import {
   notifyTerminalFocus,
   getThreadTerminalState,
-  resetThreadTerminalStatesForTest,
   terminalStateKeyForPane,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import { setBindingMock, setReviewDiffMock } from '../../test/mocks/bindings-app';
 import { attachBrowserPaneForTest } from '../../test/helpers/browserPane';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
@@ -2393,7 +2392,6 @@ describe('pane navigation into a terminal pane', () => {
   });
 
   it('terminal.refresh nudges the focused pane\'s active terminal via RefreshTerminal', async () => {
-    resetThreadTerminalStatesForTest();
     registerFixtureCommands(createThreadPane({ paneId: 'reg' }));
 
     // Seed the focused pane's terminal state under the same key the surface uses
@@ -2434,7 +2432,6 @@ describe('pane navigation into a terminal pane', () => {
   });
 
   it('terminal.refresh is a no-op when the focused pane has no terminal open', () => {
-    resetThreadTerminalStatesForTest();
     registerFixtureCommands(createThreadPane({ paneId: 'reg' }));
 
     const pane = createThreadPane({ paneId: 'empty-pane' });

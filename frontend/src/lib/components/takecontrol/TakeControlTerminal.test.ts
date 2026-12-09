@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import TakeControlTerminal from './TakeControlTerminal.svelte';
 import { encodeTerminalInput } from '../../types/terminal';
 import { isPaneFindOpen, resetPaneFindForTest } from '../../stores/paneFind.svelte';
-import { getTerminalFocused } from '../terminal/terminalStore.svelte';
+import { getTerminalFocused } from '../../stores/terminalStore.svelte';
 import { setResolvedThemeForTest } from '../../../test/mocks/resolvedThemeMock.svelte';
 
 // xterm can't render under happy-dom, and these tests need to observe the exact

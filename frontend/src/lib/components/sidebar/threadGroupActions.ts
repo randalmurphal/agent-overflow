@@ -1,6 +1,6 @@
 // Thread-group action handlers.
 //
-// Shaped like threadRowActions.ts and for the same reason: plain TS, no
+// Shaped like stores/threadRowActions.ts and for the same reason: plain TS, no
 // runes and no component context, so the group row, the context menus and
 // the drop targets all drive one tested code path instead of three copies
 // of "await the RPC, then reconcile the store".

@@ -16,7 +16,7 @@ import {
   settingsSectionGroups,
   settingsSectionIds,
   SETTINGS_SECTIONS,
-} from './sections';
+} from '../../stores/settingsSections';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backends';
 import { grantBackendScopes } from '../../../test/helpers/scopes';

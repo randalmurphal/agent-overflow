@@ -5,7 +5,7 @@ import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { createProvenAppend } from '../../markdown';
 import ChatMarkdown from './ChatMarkdown.svelte';
-import { codeSpanCacheStats, getCachedBlockSpans } from './markdown/codeSpanCache';
+import { codeSpanCacheStats, getCachedBlockSpans } from '../../stores/codeSpanCache';
 
 // A streaming code block in the live DOM. The DOM work of each streamed delta
 // and each highlight response must not grow with the block, and the block's

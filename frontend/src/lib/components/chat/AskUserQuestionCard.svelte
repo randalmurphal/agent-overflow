@@ -44,7 +44,7 @@
   import ToolKindIcon from './ToolKindIcon.svelte';
   import ToolRowStatusIndicator from './ToolRowStatusIndicator.svelte';
   import RowError from './RowError.svelte';
-  import { indicatorStateForItem, rowErrorForStatus } from './rowState';
+  import { indicatorStateForItem, rowErrorForStatus } from '../../utils/chatRowState';
   import {
     answersForQuestion as answersForQuestionFromMap,
     classifyAnswers,

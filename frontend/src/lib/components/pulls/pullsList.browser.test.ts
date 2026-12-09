@@ -11,8 +11,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
 import PullsList from './PullsList.svelte';
 import PipelinesList from './PipelinesList.svelte';
-import type { PullRowView } from './pullRowView';
-import type { PipelineRowView } from './pipelineRowView';
+import type { PullRowView } from '../../stores/pullRowView';
+import type { PipelineRowView } from '../../stores/pipelineRowView';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { rawProps } from '../../../test/helpers/rawProps.svelte';
 

@@ -8,7 +8,7 @@ import { demotePane, promotePane } from './paneLayout.svelte';
 import { focusPane, getFocusedPaneId, getPane } from './panes.svelte';
 import { makeCommandContext } from './builtinCommands.svelte';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
-import { notifyTerminalFocus } from '../components/terminal/terminalStore.svelte';
+import { notifyTerminalFocus } from './terminalStore.svelte';
 import { openBrowserPaneForTest } from '../../test/helpers/browserPane';
 
 describe('accelerators from the native page view', () => {

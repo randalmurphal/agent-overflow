@@ -17,7 +17,7 @@ import {
   DEFAULT_SETTINGS_SECTION,
   settingsSectionAvailable,
   type SettingsSection,
-} from '../components/settings/sections';
+} from './settingsSections';
 
 let open = $state(false);
 let section = $state<SettingsSection>(DEFAULT_SETTINGS_SECTION);

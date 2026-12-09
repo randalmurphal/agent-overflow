@@ -51,7 +51,7 @@
   import RenderBoundary from '../shared/RenderBoundary.svelte';
   import ToolPaneHeader from '../panes/ToolPaneHeader.svelte';
   import { paneFindSurface } from '../panes/paneFindRegion';
-  import { pullNumberLabel } from '../pulls/pullRowView';
+  import { pullNumberLabel } from '../../stores/pullRowView';
   import { openPullOnForge } from './ticketPullOnForge';
   import type TicketScreen from './TicketScreen.svelte';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';

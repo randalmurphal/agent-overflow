@@ -17,7 +17,7 @@ import { threadRowFrameMark } from './threadRowFrames';
 import { getThreads, prependThreadReply } from './threads.svelte';
 import { getThreadStatus } from './threadStatuses.svelte';
 import { addErrorToast } from './toast.svelte';
-import { pullNumberLabel } from '../components/pulls/pullRowView';
+import { pullNumberLabel } from './pullRowView';
 import type { BackendKey } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
 import type { Thread } from '../types/models';

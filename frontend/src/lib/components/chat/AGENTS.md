@@ -35,7 +35,7 @@ in `MessageTimeline`. Generic measurement and windowing belong to
 
 - Discriminate records by `kind`, and preserve `(turnIndex, itemIndex)` ordering.
 - Row identity must survive streaming updates. Keep local presentation state in
-  `rowState.ts` or another entity-keyed owner rather than DOM position.
+  `utils/chatRowState.ts` or another entity-keyed owner rather than DOM position.
 - Heavy output, diffs, thinking, and subagent bodies load on expansion. Keep
   collapsed rows cheap and accessible.
 - A settled row must stop timers, observers, and live-only rendering work.

@@ -3,7 +3,7 @@ import { setupEventListeners } from './events';
 import {
   getExistingThreadTerminalState,
   getThreadTerminalState,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { loadSidebarCatalogs } from './sidebarCatalogs';

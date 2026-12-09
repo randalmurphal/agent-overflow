@@ -6,7 +6,7 @@
 // arrive in any order; the held value never moves backward in the host's
 // own order.
 
-import { TransportError } from '../../transport/wsClient';
+import { TransportError } from '../transport/wsClient';
 import { pairingAlreadyAllowed } from './pairingTurns';
 
 /**

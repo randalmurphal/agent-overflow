@@ -3,7 +3,7 @@
 
 import { addToast } from '../../stores/toast.svelte';
 import { handleExternalURL } from '../../utils/externalLinks';
-import { pullNumberLabel } from '../pulls/pullRowView';
+import { pullNumberLabel } from '../../stores/pullRowView';
 
 /** Opens `url`, the forge's page of pull request `number`; a link that is
  * no web address is said in a toast. */

@@ -1,6 +1,6 @@
-import type { Item } from '../../types/models';
-import { deriveCompletionStatus } from '../../utils/toolCompletionStatus';
-import { parseJsonObject } from '../../utils/parseJsonObject';
+import type { Item } from '../types/models';
+import { deriveCompletionStatus } from './toolCompletionStatus';
+import { parseJsonObject } from './parseJsonObject';
 
 // `parked` is a parked stop's own status (claude-wire.md §E6b): the sibling
 // a background agent's paused run writes. Its launch row stays `running`,

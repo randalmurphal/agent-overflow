@@ -16,10 +16,10 @@
 // name; a page that needs a longer explanation puts it under a section
 // header inside the page.
 
-import { getProviderDefinition } from '../../providers/catalog';
-import { anyTrackersOn } from '../../stores/trackers.svelte';
-import { remoteAccessAvailable } from '../../transport/buildVariant';
-import type { ProviderID } from '../../types/providers';
+import { getProviderDefinition } from '../providers/catalog';
+import { anyTrackersOn } from './trackers.svelte';
+import { remoteAccessAvailable } from '../transport/buildVariant';
+import type { ProviderID } from '../types/providers';
 
 export const SETTINGS_GROUPS = ['Appearance', 'App', 'Agents', 'Workspace', 'Issues', 'Remote access', 'Data'] as const;
 

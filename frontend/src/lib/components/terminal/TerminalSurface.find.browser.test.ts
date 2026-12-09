@@ -12,7 +12,7 @@ import TerminalSurface from './TerminalSurface.svelte';
 import {
   getThreadTerminalState,
   terminalStateKeyForPane,
-} from './terminalStore.svelte';
+} from '../../stores/terminalStore.svelte';
 import { terminalFindKey } from './terminalFind.svelte';
 import type { ThreadTerminalSurfaceContext } from './terminalDrawerTypes';
 import {

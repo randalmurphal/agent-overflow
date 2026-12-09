@@ -28,7 +28,7 @@ import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import {
   getExistingThreadTerminalState,
   getThreadTerminalState,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import { createComposerDraftStore } from './composerDraft.svelte';
 import { registerComposerDraft } from './composerDraftRegistry.svelte';
 import { getThreads } from './threads.svelte';

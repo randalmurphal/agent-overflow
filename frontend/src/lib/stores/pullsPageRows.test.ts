@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PRListItem, PRListSnapshot, ProjectPRList } from './bindings';
 import { groupRows, needsYouCount, pipelineRowMatches, projectPullRow, pullRowMatches, type PullsListedRow } from './pullsPageRows';
 import { DEFAULT_MR_SORT, type MRFilters, type PullsSortKey } from './pullsPageFilters.svelte';
-import { pipelineTimesText, type PipelineRowView } from '../components/pulls/pipelineRowView';
+import { pipelineTimesText, type PipelineRowView } from './pipelineRowView';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { findNeedle } from '../utils/findMatch';
 import { formatCalendarDate, formatTimeOfDay } from '../utils/format';

@@ -6,8 +6,8 @@
 
 import type { PRListItem, PRListSnapshot, ProjectPRList } from './bindings';
 import type { MRFilters, PullsSort, PullsSortKey } from './pullsPageFilters.svelte';
-import { pullNumberLabel, pullTimesText, type PullRowView } from '../components/pulls/pullRowView';
-import type { PipelineRowView } from '../components/pulls/pipelineRowView';
+import { pullNumberLabel, pullTimesText, type PullRowView } from './pullRowView';
+import type { PipelineRowView } from './pipelineRowView';
 import type { BackendKey } from '../transport/backendKey';
 import { TransportError } from '../transport/wsClient';
 import { ciStatusText } from '../utils/ciStatus';

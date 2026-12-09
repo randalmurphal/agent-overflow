@@ -44,7 +44,7 @@ import type { Project } from '../../types/models';
 import * as composerKeyboard from './composerKeyboard';
 import {
   notifyTerminalFocus,
-} from '../terminal/terminalStore.svelte';
+} from '../../stores/terminalStore.svelte';
 import { focusPane, getPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';

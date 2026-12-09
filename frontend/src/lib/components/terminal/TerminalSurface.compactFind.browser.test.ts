@@ -13,7 +13,7 @@ import {
   getThreadTerminalState,
   terminalStateKeyForPane,
   type ThreadTerminalStateHandle,
-} from './terminalStore.svelte';
+} from '../../stores/terminalStore.svelte';
 import { terminalFindKey } from './terminalFind.svelte';
 import { TERMINAL_FIND_ACTIVE_CLASS } from './terminalFindLayer';
 import type { ThreadTerminalSurfaceContext } from './terminalDrawerTypes';

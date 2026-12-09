@@ -86,7 +86,7 @@
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import ToolRowStatusIndicator from './ToolRowStatusIndicator.svelte';
   import RowError from './RowError.svelte';
-  import { indicatorStateForItem } from './rowState';
+  import { indicatorStateForItem } from '../../utils/chatRowState';
   import { subagentCardOutputError, subagentCardRowError, subagentCardSpan } from './subagentCardStatus';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
   import SubagentCardActions from './SubagentCardActions.svelte';

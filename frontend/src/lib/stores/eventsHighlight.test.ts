@@ -3,14 +3,14 @@ import { setBindingMock } from '../../test/mocks/bindings-app';
 import { contentKey } from '../utils/fnv1a';
 import {
   getCachedBlockSpans,
-} from '../components/chat/markdown/codeSpanCache';
+} from './codeSpanCache';
 import {
   TextLineChain,
   __liveCodeSpanStatsForTest,
   applyLiveCode,
   liveCodeRow,
   type HighlightLiveCodeEvent,
-} from '../components/chat/markdown/liveCodeSpans.svelte';
+} from './liveCodeSpans.svelte';
 import {
   getSpansForLine,
 } from '../utils/diffSpanCache.svelte';

@@ -1,14 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BuiltTerminal } from './terminalXterm';
-import {
-  clearWarmTerminals,
-  evictWarmTerminalsForBackend,
-  parkWarmTerminal,
-  takeWarmTerminal,
-} from './terminalWarmPool';
+import { parkWarmTerminal, takeWarmTerminal } from './terminalWarmPool';
 import { removePaneLayoutItem, setPaneLayoutItems } from '../../stores/paneLayout.svelte';
 import { trimColdCaches } from '../../utils/idleCacheTrim';
-import { getThreadTerminalState, releaseThreadTerminalState } from './terminalStore.svelte';
+import { evictWarmTerminals, getThreadTerminalState, releaseThreadTerminalState } from '../../stores/terminalStore.svelte';
 
 function fakeBuilt(initialWebgl = true): {
   built: BuiltTerminal;
@@ -31,10 +26,6 @@ function fakeBuilt(initialWebgl = true): {
     dispose,
   };
 }
-
-afterEach(() => {
-  clearWarmTerminals();
-});
 
 describe('terminalWarmPool', () => {
   it('discards and disposes a parked terminal whose WebGL2 context was lost while parked', () => {
@@ -75,7 +66,7 @@ describe('terminalWarmPool', () => {
       built: remoteEntry.built,
     });
 
-    evictWarmTerminalsForBackend('peer-1');
+    evictWarmTerminals((warm) => warm.backend === 'peer-1');
 
     expect(remoteEntry.dispose).toHaveBeenCalledOnce();
     expect(homeEntry.dispose).not.toHaveBeenCalled();
