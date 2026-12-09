@@ -3,6 +3,7 @@ import {
   recordBusyDrop,
 } from './perfStats';
 import type { MeterName, PerfRun } from './perf_types';
+import { nowMs } from '../utils/clock';
 import { ignoreThrow } from '../utils/ignoreFailure';
 
 interface MemoryPerformance extends Performance {
@@ -32,9 +33,7 @@ export function observe(
     return;
   }
   try {
-    const observer = new PerformanceObserver((list) => handle(list.getEntries()));
-    observer.observe({ type, buffered: false, ...init });
-    state.observers.push(observer);
+    state.life.observe(new PerformanceObserver((list) => handle(list.getEntries())), { type, buffered: false, ...init });
   } catch {
     // A type the browser lists but refuses to observe (some entry types
     // need a secure context or a flag). Absent, not fatal.
@@ -49,10 +48,6 @@ export interface LayoutShiftEntry extends PerformanceEntry {
 
 /** Stops the rAF loop and disconnects the observers. Leaves `run` alone. */
 export function disarmMeters(state: PerfRun): void {
-  if (state.watchdog !== null && typeof clearTimeout === 'function') {
-    clearTimeout(state.watchdog);
-  }
-  state.watchdog = null;
   if (state.rafId !== null && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(state.rafId);
   }
@@ -67,10 +62,9 @@ export function disarmMeters(state: PerfRun): void {
     }, 'best-effort');
   }
   state.busyPending = false;
-  for (const observer of state.observers) {
-    ignoreThrow(() => observer.disconnect(), 'best-effort');
-  }
-  state.observers = [];
+  // Disconnects the observers and clears the watchdog.
+  state.watchdog = null;
+  ignoreThrow(state.life.dispose, 'best-effort');
 }
 
 /**
@@ -95,7 +89,7 @@ export function armBusyProbe(state: PerfRun, isCurrent: (state: PerfRun) => bool
       // stale, and the interval it would report spans two ticks.
       if (event.data !== state.busySeq) return;
       state.busyPending = false;
-      const busyMs = performance.now() - state.busyStartedAt;
+      const busyMs = nowMs() - state.busyStartedAt;
       // The tick's own ENTRY timestamp rides along, not the reply's: the
       // worst-tick list names when the expensive work STARTED, which is
       // where a trace has to be opened.

@@ -472,6 +472,36 @@ describe('watchdog', () => {
     }
   });
 
+  it('releases every observer and the watchdog timer when the run ends', () => {
+    const live = new Set<object>();
+    class FakePerformanceObserver {
+      static supportedEntryTypes = ['longtask', 'long-animation-frame', 'layout-shift', 'event'];
+      observe(): void { live.add(this); }
+      disconnect(): void { live.delete(this); }
+    }
+    vi.stubGlobal('PerformanceObserver', FakePerformanceObserver);
+    useTimerFakes();
+    try {
+      startPerfRun({ meters: ['longtask', 'loaf', 'layout-shift', 'event'] });
+      expect(live.size).toBe(4);
+      expect(vi.getTimerCount()).toBe(1);
+      collectPerfSample();
+      expect(vi.getTimerCount()).toBe(1);
+      stopPerfRun();
+      expect(live.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+
+      startPerfRun({ meters: ['longtask'] });
+      expect(live.size).toBe(1);
+      vi.advanceTimersByTime(PERF_WATCHDOG_MS);
+      expect(live.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not fire after a normal stop', () => {
     useTimerFakes();
     try {

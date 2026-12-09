@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { onPairedDeviceNamesChanged } from '../../stores/deviceNames';
   import { settingsComputer } from './settingsComputer';
   const { backend, call, scopeGrant } = settingsComputer();
@@ -39,6 +39,7 @@
   } from '../../stores/bindings';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { relativeTime } from '../../utils/format';
   import { isViewOnlyGrantSet } from '../../transport/scopes';
   import { backendReachable } from '../../stores/attachedBackends.svelte';
@@ -103,7 +104,9 @@
   // session:<id> so the two kinds cannot arm each other.
   let armedRevoke = $state<string | null>(null);
   let acting = $state(false);
-  let armTimer: ReturnType<typeof setTimeout> | null = null;
+  const armLife = createLifetime();
+  onDestroy(armLife.dispose);
+  let disarm: (() => void) | undefined;
 
   let devices = $derived((overview?.devices ?? []).filter((d) => !d.revokedAtMs && d.channel !== 'local'));
   let revokedDevices = $derived((overview?.devices ?? []).filter((d) => !!d.revokedAtMs));
@@ -182,13 +185,13 @@
     if (acting) return;
     if (armedRevoke !== id) {
       armedRevoke = id;
-      if (armTimer) clearTimeout(armTimer);
-      armTimer = setTimeout(() => {
+      disarm?.();
+      disarm = armLife.timeout(() => {
         armedRevoke = null;
       }, 4_000);
       return;
     }
-    if (armTimer) clearTimeout(armTimer);
+    disarm?.();
     armedRevoke = null;
     void run();
   }
@@ -332,10 +335,7 @@
   $effect(() => {
     if (!unavailable) untrack(() => void load());
     const stopNames = unavailable ? () => {} : onPairedDeviceNamesChanged(backend, () => { void load(); });
-    return () => {
-      stopNames();
-      if (armTimer) clearTimeout(armTimer);
-    };
+    return stopNames;
   });
 
   // A pending link can settle from the OTHER side (the device redeems,
@@ -344,13 +344,14 @@
   // steady state costs nothing.
   $effect(() => {
     if (unavailable || pending.length === 0) return;
-    const timer = setInterval(() => {
+    const life = createLifetime();
+    life.interval(() => {
       // A tick joins no request already in flight and asks nothing of a
       // backend that cannot answer: an offline poll only stacks failures.
       if (loading || !backendReachable(backend)) return;
       void refresh(false);
     }, 3_000);
-    return () => clearInterval(timer);
+    return life.dispose;
   });
 </script>
 

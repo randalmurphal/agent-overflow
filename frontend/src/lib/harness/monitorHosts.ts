@@ -1,4 +1,6 @@
+import { nowMs } from '../utils/clock';
 import { errString } from '../utils/errors';
+import { createLifetime, type Lifetime } from '../utils/lifetime';
 import type {
   MonitorContext,
   MonitorInstance,
@@ -13,7 +15,8 @@ interface EntryLike extends PerformanceEntry {
 interface HostState {
   readonly context: MonitorContext;
   readonly startedAtMs: number;
-  readonly cleanup: Array<() => void>;
+  /** Owns the host's listeners, observers and frame callbacks until stop. */
+  readonly life: Lifetime;
   readonly counts: Record<string, number>;
   readonly totals: Record<string, number>;
   readonly maxima: Record<string, number>;
@@ -70,11 +73,11 @@ export function createBuiltinMonitor(spec: MonitorSpec, context: MonitorContext)
     stop: (atMs) => {
       if (!state.stopped) {
         state.stopped = true;
-        for (const remove of state.cleanup.splice(0)) {
-          try {
-            remove();
-          } catch (error) {
-            context.fail(`monitor cleanup failed: ${errString(error)}`);
+        try {
+          state.life.dispose();
+        } catch (error) {
+          for (const cause of error instanceof AggregateError ? error.errors : [error]) {
+            context.fail(`monitor cleanup failed: ${errString(cause)}`);
           }
         }
       }
@@ -87,7 +90,7 @@ function newState(context: MonitorContext): HostState {
   return {
     context,
     startedAtMs: context.startedAtMs,
-    cleanup: [],
+    life: createLifetime(),
     counts: Object.create(null) as Record<string, number>,
     totals: Object.create(null) as Record<string, number>,
     maxima: Object.create(null) as Record<string, number>,
@@ -133,7 +136,7 @@ function armFrames(state: HostState, monitorId: string): void {
     state.rafId = requestAnimationFrame(tick);
   };
   state.rafId = requestAnimationFrame(tick);
-  state.cleanup.push(() => {
+  state.life.add(() => {
     if (state.rafId !== null) cancelAnimationFrame(state.rafId);
     state.rafId = null;
   });
@@ -145,16 +148,14 @@ function armPerformanceObserver(state: HostState, entryType: string, key: string
     return;
   }
   try {
-    const observer = new PerformanceObserver((list) => {
+    state.life.observe(new PerformanceObserver((list) => {
       for (const raw of list.getEntries()) {
         const entry = raw as EntryLike;
         if (layoutShift && entry.hadRecentInput) continue;
         if (layoutShift) state.values.cumulativeLayoutShift = (Number(state.values.cumulativeLayoutShift) || 0) + (entry.value ?? 0);
         else recordDuration(state, key, entry.duration);
       }
-    });
-    observer.observe({ type: entryType, buffered: false });
-    state.cleanup.push(() => observer.disconnect());
+    }), { type: entryType, buffered: false });
   } catch (error) {
     state.context.fail(`${entryType} observer failed: ${errString(error)}`);
   }
@@ -169,17 +170,16 @@ function armInputToRender(state: HostState): void {
   let pendingFrame: number | null = null;
   const onInput = (): void => {
     if (pendingAt !== null) return;
-    pendingAt = performance.now();
+    pendingAt = nowMs();
     pendingFrame = requestAnimationFrame(() => {
       if (pendingAt === null) return;
-      recordDuration(state, 'inputToRenderMs', performance.now() - pendingAt);
+      recordDuration(state, 'inputToRenderMs', nowMs() - pendingAt);
       pendingAt = null;
       pendingFrame = null;
     });
   };
-  for (const type of ['pointerdown', 'keydown', 'input', 'click']) document.addEventListener(type, onInput, { passive: true });
-  state.cleanup.push(() => {
-    for (const type of ['pointerdown', 'keydown', 'input', 'click']) document.removeEventListener(type, onInput);
+  for (const type of ['pointerdown', 'keydown', 'input', 'click']) state.life.listen(document, type, onInput, { passive: true });
+  state.life.add(() => {
     if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
     pendingFrame = null;
     pendingAt = null;
@@ -195,17 +195,16 @@ function armScrollResponse(state: HostState): void {
   let pendingFrame: number | null = null;
   const onScroll = (): void => {
     if (pendingAt !== null) return;
-    pendingAt = performance.now();
+    pendingAt = nowMs();
     pendingFrame = requestAnimationFrame(() => {
       if (pendingAt === null) return;
-      recordDuration(state, 'scrollToRenderMs', performance.now() - pendingAt);
+      recordDuration(state, 'scrollToRenderMs', nowMs() - pendingAt);
       pendingAt = null;
       pendingFrame = null;
     });
   };
-  document.addEventListener('scroll', onScroll, { passive: true, capture: true });
-  state.cleanup.push(() => document.removeEventListener('scroll', onScroll, true));
-  state.cleanup.push(() => {
+  state.life.listen(document, 'scroll', onScroll, { passive: true, capture: true });
+  state.life.add(() => {
     if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
     pendingFrame = null;
     pendingAt = null;
@@ -239,7 +238,7 @@ function armSemanticDOM(state: HostState): void {
     state.values.semanticIdentityCount = identities.size;
   };
   scan();
-  const observer = new MutationObserver((records) => {
+  state.life.observe(new MutationObserver((records) => {
     for (const record of records) {
       increment(state, 'mutations');
       if (record.type === 'childList') {
@@ -247,9 +246,7 @@ function armSemanticDOM(state: HostState): void {
       }
     }
     scan();
-  });
-  observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-item-id', 'data-pane-id', 'data-thread-id'] });
-  state.cleanup.push(() => observer.disconnect());
+  }), document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-item-id', 'data-pane-id', 'data-thread-id'] });
 }
 
 function armFocusClippingSettledness(state: HostState): void {
@@ -257,9 +254,10 @@ function armFocusClippingSettledness(state: HostState): void {
     state.context.fail('focus-clipping-settledness needs document');
     return;
   }
-  let lastMutationAt = performance.now();
-  const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { lastMutationAt = performance.now(); });
-  observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  let lastMutationAt = nowMs();
+  if (typeof MutationObserver !== 'undefined') {
+    state.life.observe(new MutationObserver(() => { lastMutationAt = nowMs(); }), document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  }
   const recordFocus = (): void => {
     const active = document.activeElement;
     if (active) increment(state, 'focusChanges');
@@ -272,15 +270,11 @@ function armFocusClippingSettledness(state: HostState): void {
       if (clipped) increment(state, 'clippedFocus');
     }
   };
-  document.addEventListener('focusin', recordFocus, { passive: true });
+  state.life.listen(document, 'focusin', recordFocus, { passive: true });
   state.refresh = () => {
-    state.values.settled = performance.now() - lastMutationAt >= 300;
+    state.values.settled = nowMs() - lastMutationAt >= 300;
     recordClipping();
   };
-  state.cleanup.push(() => {
-    observer?.disconnect();
-    document.removeEventListener('focusin', recordFocus);
-  });
 }
 
 function summary(state: HostState, atMs: number): Record<string, unknown> {

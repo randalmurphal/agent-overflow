@@ -24,6 +24,7 @@
   import MenuItem from '../primitives/MenuItem.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import {
     saveMenuImageGrant,
@@ -166,18 +167,13 @@
     // Window capture runs ahead of ContextMenu's document-capture dismissal
     // and of every handler in the dialog.
     const capture = { capture: true } as const;
-    document.addEventListener('contextmenu', handleContextMenu);
-    window.addEventListener('pointerdown', handlePointerDown, capture);
-    window.addEventListener('mousedown', handleMouseDown, capture);
-    window.addEventListener('click', handleClick, capture);
-    window.addEventListener('keydown', clearShield, capture);
-    return () => {
-      document.removeEventListener('contextmenu', handleContextMenu);
-      window.removeEventListener('pointerdown', handlePointerDown, capture);
-      window.removeEventListener('mousedown', handleMouseDown, capture);
-      window.removeEventListener('click', handleClick, capture);
-      window.removeEventListener('keydown', clearShield, capture);
-    };
+    const life = createLifetime();
+    life.listen(document, 'contextmenu', handleContextMenu);
+    life.listen(window, 'pointerdown', handlePointerDown, capture);
+    life.listen(window, 'mousedown', handleMouseDown, capture);
+    life.listen(window, 'click', handleClick, capture);
+    life.listen(window, 'keydown', clearShield, capture);
+    return life.dispose;
   });
 </script>
 

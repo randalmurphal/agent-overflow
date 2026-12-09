@@ -1,3 +1,5 @@
+import { createLifetime } from '../../utils/lifetime';
+
 // Observe a scroll surface's CONTENT-box width and report each integer change
 // through `onWidth`. Returns a cleanup that disconnects the observer.
 //
@@ -25,13 +27,13 @@ export function observeScrollSurfaceContentWidth(
   onWidth: (width: number) => void,
 ): () => void {
   if (typeof ResizeObserver === 'undefined') return () => {};
-  const observer = new ResizeObserver((entries) => {
+  const life = createLifetime();
+  life.observe(new ResizeObserver((entries) => {
     // `=== undefined` is load-bearing: it narrows `number | undefined` to
     // `number` for Math.round (Number.isFinite is not a TS type predicate).
     const measured = entries[0]?.contentRect.width;
     if (measured === undefined || !Number.isFinite(measured)) return;
     onWidth(Math.max(0, Math.round(measured)));
-  });
-  observer.observe(surface);
-  return () => observer.disconnect();
+  }), surface);
+  return life.dispose;
 }

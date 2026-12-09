@@ -1,3 +1,4 @@
+import { nowMs } from '../utils/clock';
 import { defaultMonitorRegistry } from './monitorRegistry';
 import type { MonitorCapability, MonitorCompatibilityLeg } from './monitorTypes';
 
@@ -72,24 +73,24 @@ export function dispatchMonitor(spec: Record<string, unknown>): unknown {
         monitorIds: monitorIDs(spec),
         capabilities: monitorCapabilities(),
         heartbeatTimeoutMs: num(spec, 'heartbeatTimeoutMs', 3000),
-        atMs: num(spec, 'atMs', typeof performance !== 'undefined' ? performance.now() : Date.now()),
+        atMs: num(spec, 'atMs', nowMs()),
         compatibilityLeg: (str(spec, 'compatibilityLeg') || undefined) as MonitorCompatibilityLeg | undefined,
       });
     case 'heartbeat':
       if (spec.atMs !== undefined && num(spec, 'atMs', 0) < 0) throw new Error('monitor atMs must be non-negative');
-      return defaultMonitorRegistry.heartbeat(monitorRunId(spec), num(spec, 'atMs', typeof performance !== 'undefined' ? performance.now() : Date.now()));
+      return defaultMonitorRegistry.heartbeat(monitorRunId(spec), num(spec, 'atMs', nowMs()));
     case 'collect':
       if (spec.atMs !== undefined && num(spec, 'atMs', 0) < 0) throw new Error('monitor atMs must be non-negative');
-      return defaultMonitorRegistry.collect(monitorRunId(spec), num(spec, 'atMs', typeof performance !== 'undefined' ? performance.now() : Date.now()));
+      return defaultMonitorRegistry.collect(monitorRunId(spec), num(spec, 'atMs', nowMs()));
     case 'overlap': {
       const withRunId = str(spec, 'withRunId');
       if (!withRunId) throw new Error('monitor overlap requires a withRunId');
       if (spec.atMs !== undefined && num(spec, 'atMs', 0) < 0) throw new Error('monitor atMs must be non-negative');
-      return defaultMonitorRegistry.overlap(monitorRunId(spec), withRunId, num(spec, 'atMs', typeof performance !== 'undefined' ? performance.now() : Date.now()));
+      return defaultMonitorRegistry.overlap(monitorRunId(spec), withRunId, num(spec, 'atMs', nowMs()));
     }
     case 'stop':
       if (spec.atMs !== undefined && num(spec, 'atMs', 0) < 0) throw new Error('monitor atMs must be non-negative');
-      return defaultMonitorRegistry.stop(monitorRunId(spec), num(spec, 'atMs', typeof performance !== 'undefined' ? performance.now() : Date.now()));
+      return defaultMonitorRegistry.stop(monitorRunId(spec), num(spec, 'atMs', nowMs()));
     case 'last':
       return defaultMonitorRegistry.lastStopped(spec.runId === undefined ? undefined : monitorRunId(spec));
     default:

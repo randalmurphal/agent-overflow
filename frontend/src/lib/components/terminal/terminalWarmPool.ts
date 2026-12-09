@@ -14,6 +14,7 @@ import { registerIdleCacheTrimmer } from '../../stores/idleCacheTrim';
 import { onPaneLayoutItemsRemoved } from '../../stores/paneLayout.svelte';
 import { setWarmTerminalEvictor } from '../../stores/terminalStore.svelte';
 import type { BackendKey } from '../../transport/backendKey';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 import { createStore } from '../../utils/store.svelte';
 import type { BuiltTerminal } from './terminalXterm';
 
@@ -26,7 +27,8 @@ export interface WarmTerminalEntry {
 }
 
 interface StoredWarmTerminal extends WarmTerminalEntry {
-  timer: ReturnType<typeof setTimeout> | null;
+  /** Owns the idle-eviction timer while the entry is parked. */
+  parked: Lifetime;
 }
 
 const MAX_WARM_TERMINALS = 2;
@@ -63,10 +65,7 @@ onPaneLayoutItemsRemoved((paneIds) => {
 });
 
 function disposeEntry(entry: StoredWarmTerminal): void {
-  if (entry.timer !== null) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-  }
+  entry.parked.dispose();
   entry.built.dispose();
 }
 
@@ -87,15 +86,12 @@ export function parkWarmTerminal(entry: WarmTerminalEntry): void {
     pool.delete(oldestKey);
     if (oldest) disposeEntry(oldest);
   }
-  const stored: StoredWarmTerminal = {
-    ...entry,
-    timer: setTimeout(() => {
-      if (pool.get(entry.terminalID) !== stored) return;
-      pool.delete(entry.terminalID);
-      stored.timer = null;
-      stored.built.dispose();
-    }, IDLE_EVICT_MS),
-  };
+  const stored: StoredWarmTerminal = { ...entry, parked: createLifetime() };
+  stored.parked.timeout(() => {
+    if (pool.get(entry.terminalID) !== stored) return;
+    pool.delete(entry.terminalID);
+    stored.built.dispose();
+  }, IDLE_EVICT_MS);
   pool.set(entry.terminalID, stored);
 }
 
@@ -111,10 +107,7 @@ export function takeWarmTerminal(
     return null;
   }
   pool.delete(terminalID);
-  if (entry.timer !== null) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-  }
+  entry.parked.dispose();
   return entry.built;
 }
 

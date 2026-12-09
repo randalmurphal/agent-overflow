@@ -17,6 +17,7 @@
   // instead of in the primitives layer, and keeps the flavor policy in
   // one module rather than one branch per button.
   import { onDestroy } from 'svelte';
+  import { createLifetime } from '../../utils/lifetime';
   import Copy from '@lucide/svelte/icons/copy';
   import Check from '@lucide/svelte/icons/check';
   import Icon from './Icon.svelte';
@@ -49,11 +50,9 @@
   }: Props = $props();
 
   let copied = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  onDestroy(() => {
-    if (timer) clearTimeout(timer);
-  });
+  const life = createLifetime();
+  onDestroy(life.dispose);
+  let resetCopied: (() => void) | null = null;
 
   async function handleCopy(event: MouseEvent): Promise<void> {
     try {
@@ -70,10 +69,9 @@
       return;
     }
     copied = true;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
+    resetCopied?.();
+    resetCopied = life.timeout(() => {
       copied = false;
-      timer = undefined;
     }, 2000);
   }
 </script>

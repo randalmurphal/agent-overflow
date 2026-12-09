@@ -12,6 +12,7 @@
 // in the only safe direction.
 
 import { documentHidden } from '../../utils/pageVisibility';
+import { createLifetime } from '../../utils/lifetime';
 
 export interface TimelineVisibilityGeometry {
   /** Whether cached virtualizer geometry may license an automatic fold. */
@@ -57,8 +58,9 @@ export function createTimelineVisibilityGeometry(): TimelineVisibilityGeometry {
 
   function install(): () => void {
     if (typeof document === 'undefined') return () => {};
-    document.addEventListener('visibilitychange', markHidden);
-    return () => document.removeEventListener('visibilitychange', markHidden);
+    const life = createLifetime();
+    life.listen(document, 'visibilitychange', markHidden);
+    return life.dispose;
   }
 
   return { ready, noteGeometrySample, install };

@@ -16,6 +16,8 @@
 // then (`document.elementFromPoint`, the closest `data-carry-list`);
 // anywhere else the copy goes home and nothing is sent.
 
+import { nowMs } from '../../utils/clock';
+import { createLifetime } from '../../utils/lifetime';
 import { motionReduced } from '../../utils/reducedMotion';
 import { plateAt, stepPlate, type Plate } from './boardCarryPhysics';
 
@@ -148,7 +150,7 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
   let px = x;
   let py = y;
   let spot: CarrySpot | null = host.layout.at(x, y);
-  let last = performance.now();
+  let last = nowMs();
   let frame = 0;
   let landFrame = 0;
   let done = false;
@@ -189,15 +191,15 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
     event.stopPropagation();
     carry.cancel();
   }
-  const onBlur = (): void => carry.cancel();
-  window.addEventListener('keydown', onKey, true);
-  window.addEventListener('blur', onBlur);
+  // The window listeners for the carry, until it finishes.
+  const life = createLifetime();
+  life.listen(window, 'keydown', onKey, true);
+  life.listen(window, 'blur', () => carry.cancel());
 
   function finish(): void {
     done = true;
     cancelAnimationFrame(frame);
-    window.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('blur', onBlur);
+    life.dispose();
     document.body.classList.remove('cursor-grabbing');
     host.over(null);
   }
@@ -213,7 +215,7 @@ export function startCarry(card: HTMLElement, sx: number, sy: number, x: number,
     const fromX = px - hx - gx;
     const fromY = py - hy - gy;
     const fromAng = plate.ang;
-    const t0 = performance.now();
+    const t0 = nowMs();
     const glide = (now: number) => {
       landFrame = 0;
       if (aborted) return;

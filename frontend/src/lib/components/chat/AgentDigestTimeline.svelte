@@ -8,6 +8,7 @@
   import { groupActivityRuns } from '../../utils/activityRunGrouping';
   import { subagentDisplayLabels } from '../../utils/subagentLaunch';
   import { subagentDigestNodes } from '../../utils/subagentDigest';
+  import { createLifetime } from '../../utils/lifetime';
   import SubagentBodyClip from './SubagentBodyClip.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
 
@@ -83,13 +84,13 @@
   // A boundary loads when it reaches the clip viewport, independently of the
   // virtualizer's overscan. Each run retains its own membership cursor.
   function observeBoundary(element: HTMLElement, getBoundary: () => Boundary) {
-    const observer = new IntersectionObserver(entries => {
+    const life = createLifetime();
+    life.observe(new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       const boundary = getBoundary();
       if (!edgeStalled(boundary)) void loadBoundary(boundary);
-    }, { root: element.closest('[data-testid="subagent-group-scroll"]') });
-    observer.observe(element);
-    return { destroy() { observer.disconnect(); } };
+    }, { root: element.closest('[data-testid="subagent-group-scroll"]') }), element);
+    return { destroy: life.dispose };
   }
   let receiverLabels = $derived(subagentDisplayLabels(view?.items ?? [], view?.pane?.thread?.provider));
   let windowOwner = $derived(view ? {

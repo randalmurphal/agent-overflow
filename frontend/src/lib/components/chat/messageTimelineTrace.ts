@@ -6,6 +6,7 @@
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineSource } from '../../stores/threadPaneRoles';
 import { transformTranslateY } from '../../utils/tailSlide';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 import { timelineNodeTurnIndex, type TimelineNode } from '../../utils/subagentGrouping';
 import {
   isUiOracleTraceEnabled,
@@ -42,6 +43,23 @@ const mutationTargetIsInsideRow = (target: Node): boolean => {
   }
   return target.parentElement?.closest(ROW_SELECTOR) !== null;
 };
+
+/**
+ * One ResizeObserver over a probe's rows, created on the first `observe` and
+ * disconnected when `life` is disposed.
+ */
+function lazyResizeObserver(life: Lifetime, callback: ResizeObserverCallback): Pick<ResizeObserver, 'observe' | 'unobserve'> {
+  let observer: ResizeObserver | null = null;
+  return {
+    observe(target: Element): void {
+      if (observer) observer.observe(target);
+      else observer = life.observe(new ResizeObserver(callback), target);
+    },
+    unobserve(target: Element): void {
+      observer?.unobserve(target);
+    },
+  };
+}
 
 function visitRows(node: Node, visit: (row: Element) => void): void {
   if (!(node instanceof Element)) return;
@@ -223,7 +241,8 @@ export function startTimelineRowResizeTrace(root: Element): () => void {
 
   const trackedHeights = new WeakMap<Element, number | null>();
 
-  const resizeObserver = new ResizeObserver((entries) => {
+  const life = createLifetime();
+  const resizeObserver = lazyResizeObserver(life, (entries) => {
     for (const entry of entries) {
       const row = entry.target;
       if (!row.isConnected) {
@@ -264,24 +283,20 @@ export function startTimelineRowResizeTrace(root: Element): () => void {
 
   root.querySelectorAll(ROW_SELECTOR).forEach(trackElement);
   const deferredRows = createDeferredRowTracker(root, trackElement, untrackElement);
+  life.add(deferredRows.dispose);
 
-  const mo = new MutationObserver((mutations) => {
+  life.observe(new MutationObserver((mutations) => {
     for (const m of mutations) {
       if (mutationTargetIsInsideRow(m.target)) continue;
       m.addedNodes.forEach(deferredRows.added);
       m.removedNodes.forEach(deferredRows.removed);
     }
-  });
-  mo.observe(root, {
+  }), root, {
     childList: true,
     subtree: true,
   });
 
-  return () => {
-    mo.disconnect();
-    deferredRows.dispose();
-    resizeObserver.disconnect();
-  };
+  return life.dispose;
 }
 
 // --- Row margin-divergence probe (settle-flicker regression oracle) ----
@@ -345,7 +360,8 @@ export function startRowMarginDivergenceTrace(root: Element): () => void {
   const rowToWrapper = new WeakMap<Element, Element>();
   const lastHeight = new WeakMap<Element, number>();
 
-  const ro = new ResizeObserver((entries) => {
+  const life = createLifetime();
+  const ro = lazyResizeObserver(life, (entries) => {
     // Build this frame's changed-height set first so a wrapper entry can ask
     // whether its row also changed in the same batch (RO coalesces per frame).
     const changed = new Map<Element, number>();
@@ -409,21 +425,17 @@ export function startRowMarginDivergenceTrace(root: Element): () => void {
 
   root.querySelectorAll(ROW_SELECTOR).forEach(track);
   const deferredRows = createDeferredRowTracker(root, track, untrack);
+  life.add(deferredRows.dispose);
 
-  const mo = new MutationObserver((mutations) => {
+  life.observe(new MutationObserver((mutations) => {
     for (const m of mutations) {
       if (mutationTargetIsInsideRow(m.target)) continue;
       m.addedNodes.forEach(deferredRows.added);
       m.removedNodes.forEach(deferredRows.removed);
     }
-  });
-  mo.observe(root, { childList: true, subtree: true });
+  }), root, { childList: true, subtree: true });
 
-  return () => {
-    mo.disconnect();
-    deferredRows.dispose();
-    ro.disconnect();
-  };
+  return life.dispose;
 }
 
 // --- Reasoning-tail jump probe (stale-pin regression oracle) ---------------
@@ -505,7 +517,8 @@ export function startReasoningTailJumpTrace(root: Element): () => void {
   // guard comment below).
   const seen = new WeakMap<Element, { width: number; textLen: number } | null>();
 
-  const ro = new ResizeObserver((entries) => {
+  const life = createLifetime();
+  const ro = lazyResizeObserver(life, (entries) => {
     for (const entry of entries) {
       const body = entry.target;
       if (!(body instanceof HTMLElement) || !body.isConnected) continue;
@@ -548,7 +561,7 @@ export function startReasoningTailJumpTrace(root: Element): () => void {
 
   root.querySelectorAll(REASONING_TAIL_SELECTOR).forEach(track);
 
-  const mo = new MutationObserver((mutations) => {
+  life.observe(new MutationObserver((mutations) => {
     for (const m of mutations) {
       // Skip the per-node rescan for mutations INSIDE an already-tracked row —
       // the same guard both sibling probes use (streaming markdown churns child
@@ -573,11 +586,7 @@ export function startReasoningTailJumpTrace(root: Element): () => void {
         n.querySelectorAll?.(REASONING_TAIL_SELECTOR).forEach(untrack);
       });
     }
-  });
-  mo.observe(root, { childList: true, subtree: true });
+  }), root, { childList: true, subtree: true });
 
-  return () => {
-    mo.disconnect();
-    ro.disconnect();
-  };
+  return life.dispose;
 }

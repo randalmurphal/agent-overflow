@@ -170,6 +170,25 @@ describe('<ReviewRail>', () => {
     expect(view.getByTestId('review-rail').style.getPropertyValue('--rail-w')).toBe('240px');
     expect(appStorageGet('reviewTreeWidth')).toBe('240');
   });
+
+  it('a drag resizes while the pointer is down, persists at its end, and stops listening after', async () => {
+    appStorageSet('reviewTreeWidth', '240');
+    const view = renderRail();
+    const rail = view.getByTestId('review-rail');
+    const handle = view.getByTestId('review-tree-resize');
+    handle.setPointerCapture = () => {};
+
+    await fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+    await fireEvent.pointerMove(handle, { clientX: 160, pointerId: 1 });
+    expect(rail.style.getPropertyValue('--rail-w')).toBe('300px');
+    expect(appStorageGet('reviewTreeWidth')).toBe('240');
+    await fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(appStorageGet('reviewTreeWidth')).toBe('300');
+
+    // The ended drag no longer moves the rail.
+    await fireEvent.pointerMove(handle, { clientX: 200, pointerId: 1 });
+    expect(rail.style.getPropertyValue('--rail-w')).toBe('300px');
+  });
 });
 
 describe('<ReviewRail> open and closed', () => {

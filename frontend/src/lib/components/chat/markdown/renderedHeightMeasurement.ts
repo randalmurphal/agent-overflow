@@ -1,3 +1,5 @@
+import { createLifetime, type Lifetime } from '../../../utils/lifetime';
+
 const RENDERED_HEIGHT_MEASURE_RETRY_LIMIT = 4;
 const DEFAULT_RECORD_OPTIONS = { allowFrameRetry: true };
 
@@ -20,7 +22,8 @@ export function createRenderedHeightRecorder({
   writeHeight,
 }: RenderedHeightRecorderOptions): RenderedHeightRecorder {
   let pendingFrame: number | undefined;
-  let resizeObserver: ResizeObserver | undefined;
+  // The inner observer, released by cancel().
+  let observing: Lifetime | undefined;
   let observedInner: HTMLElement | undefined;
   let hasWrittenHeight = false;
 
@@ -33,8 +36,8 @@ export function createRenderedHeightRecorder({
   };
 
   const stopObserving = (): void => {
-    resizeObserver?.disconnect();
-    resizeObserver = undefined;
+    observing?.dispose();
+    observing = undefined;
     observedInner = undefined;
   };
 
@@ -67,10 +70,10 @@ export function createRenderedHeightRecorder({
     }
     stopObserving();
     observedInner = inner;
-    resizeObserver = new ResizeObserver(() => {
+    observing = createLifetime();
+    observing.observe(new ResizeObserver(() => {
       recordAttempt(0, { allowFrameRetry: false });
-    });
-    resizeObserver.observe(inner);
+    }), inner);
   };
 
   const recordAttempt = (

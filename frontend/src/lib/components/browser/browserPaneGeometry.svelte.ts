@@ -6,6 +6,7 @@ import { getPaneLayoutItems } from '../../stores/paneLayout.svelte';
 import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
 import { getSidebarWidth, isSidebarCollapsed } from '../../stores/sidebarLayout.svelte';
 import { getAppliedTheme } from '../../theme/themeApply.svelte';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 
 // ─── Host-rect geometry ────────────────────────────────────────────────
 // At most one report per frame: every signal below only SCHEDULES, and the
@@ -159,48 +160,38 @@ export function createBrowserPaneGeometry(options: BrowserPaneGeometryOptions): 
   $effect(() => {
     const el = options.surface();
     if (!el || !options.threadId()) return;
-    const observer = new ResizeObserver(() => scheduleRect());
-    observer.observe(el);
-    const onLayoutShift = (): void => scheduleRect();
-    window.addEventListener('resize', onLayoutShift);
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => scheduleRect()), el);
+    life.listen(window, 'resize', () => scheduleRect());
     // Capture-phase: a scroll anywhere in an ancestor chain moves the rect
     // without resizing it (the pane strip scrolling behind the sidebar).
     // Filter out scrolls inside unrelated subtrees (e.g. sibling chat timelines).
-    const onScrollShift = (event: Event): void => {
+    life.listen(document, 'scroll', (event: Event): void => {
       const target = event.target;
       if (target instanceof Node && target !== document && !target.contains(el)) return;
       scheduleRect();
-    };
-    document.addEventListener('scroll', onScrollShift, { capture: true, passive: true });
+    }, { capture: true, passive: true });
     // Moving the window between displays of different scale factors changes
     // devicePixelRatio without resizing the viewport; a resolution media query
     // fires once when DPR leaves the matched value, so each change re-watches
     // the new value.
-    let dprMedia: MediaQueryList | null = null;
-    const onDprChange = (): void => {
-      watchDpr();
-      scheduleRect();
-    };
+    let dprWatch: Lifetime | null = null;
     const watchDpr = (): void => {
-      dprMedia?.removeEventListener?.('change', onDprChange);
-      dprMedia = null;
+      dprWatch?.dispose();
+      dprWatch = life.child();
       if (typeof window.matchMedia !== 'function') return;
       const dpr = window.devicePixelRatio;
       if (!Number.isFinite(dpr) || dpr <= 0) return;
       const next = window.matchMedia(`(resolution: ${dpr}dppx)`);
       if (typeof next?.addEventListener !== 'function') return;
-      dprMedia = next;
-      dprMedia.addEventListener('change', onDprChange);
+      dprWatch.listen(next, 'change', () => {
+        watchDpr();
+        scheduleRect();
+      });
     };
     watchDpr();
     scheduleRect();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', onLayoutShift);
-      document.removeEventListener('scroll', onScrollShift, true);
-      dprMedia?.removeEventListener?.('change', onDprChange);
-      dprMedia = null;
-    };
+    return life.dispose;
   });
 
   // A surface over the window appearing, going or changing size re-evaluates

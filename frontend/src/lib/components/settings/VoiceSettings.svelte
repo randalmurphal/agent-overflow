@@ -34,6 +34,7 @@
   import { chordHintSuffix } from '../../stores/keybindings.svelte';
   import { refreshReadAloudSource } from '../../stores/readAloudSource.svelte';
   import { onMount } from 'svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   const { backend, call, onHost: onThisHost, getSettings, updateSetting, hostTierWritable, scopeGrant } = settingsComputer();
 
@@ -125,12 +126,10 @@
     const refresh = (): void => {
       if (document.visibilityState === 'visible') void readKeyFile();
     };
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
+    const life = createLifetime();
+    life.listen(window, 'focus', refresh);
+    life.listen(document, 'visibilitychange', refresh);
+    return life.dispose;
   });
 
   // Lists are typed as text: languages separated by commas or spaces,

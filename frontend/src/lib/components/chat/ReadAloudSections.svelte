@@ -30,6 +30,7 @@
   import { lex } from '../../markdown';
   import { renderedBlocks } from '../../utils/speakableText';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+  import { createLifetime, type Lifetime } from '../../utils/lifetime';
   import {
     readAloudFromSection,
     readAloudPhase,
@@ -62,7 +63,7 @@
   // Each measured block element and the section whose button it reveals.
   let sectionOfBlock = new Map<Element, number>();
   let reported = false;
-  let tailWatch: MutationObserver | null = null;
+  let tailWatch: Lifetime | null = null;
 
   // The top-level block elements, or null while a volatile tail renders.
   function blockElements(): Element[] | null {
@@ -78,13 +79,13 @@
 
   function watchTail(root: Element | null): void {
     if (root === null) {
-      tailWatch?.disconnect();
+      tailWatch?.dispose();
       tailWatch = null;
       return;
     }
     if (tailWatch) return;
-    tailWatch = new MutationObserver(measure);
-    tailWatch.observe(root, { childList: true });
+    tailWatch = createLifetime();
+    tailWatch.observe(new MutationObserver(measure), root, { childList: true });
   }
 
   // The first line box of `block`: the box of its first character, so a
@@ -165,8 +166,10 @@
   });
 
   $effect(() => {
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(body);
+    const life = createLifetime();
+    // Registered first so it runs last, after the listeners and observer.
+    life.add(() => watchTail(null));
+    life.observe(new ResizeObserver(() => measure()), body);
     const over = (event: PointerEvent): void => {
       for (let el = event.target as Element | null; el && el !== body; el = el.parentElement) {
         const section = sectionOfBlock.get(el);
@@ -179,14 +182,9 @@
     const leave = (): void => {
       hovered = null;
     };
-    body.addEventListener('pointerover', over);
-    body.addEventListener('pointerleave', leave);
-    return () => {
-      observer.disconnect();
-      body.removeEventListener('pointerover', over);
-      body.removeEventListener('pointerleave', leave);
-      watchTail(null);
-    };
+    life.listen(body, 'pointerover', over);
+    life.listen(body, 'pointerleave', leave);
+    return life.dispose;
   });
 
   const current = $derived(bands && position ? bands[position.section] : undefined);

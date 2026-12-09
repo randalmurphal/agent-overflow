@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import { settingsComputer } from './settingsComputer';
   const { call, scopeGrant, hostTierWritable } = settingsComputer();
 
@@ -22,6 +22,7 @@
   } from '../../stores/bindings';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { tokenizeCommandLine } from '../../utils/shellArgv';
 
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
@@ -79,14 +80,15 @@
   // can wait on a step-up confirmation; the row says it is working.
   let pending = $state<'lan' | 'tailnet' | null>(null);
   let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
-  let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+  const copyLife = createLifetime();
+  onDestroy(copyLife.dispose);
+  let endCopy: (() => void) | undefined;
 
   // How often the screen re-reads while the backend says it is working
   // on a certificate or tracks the Windows LAN listener. There is no push channel for this: a DNS-01
   // exchange is a minutes-long, once-in-a-while event, so one read every
   // few seconds costs less than a channel that would idle forever.
   const STATUS_POLL_MS = 3000;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   let loading = $state(false);
   async function load(): Promise<void> {
@@ -250,8 +252,8 @@
     } catch {
       copyState = 'failed';
     }
-    if (copyTimeout) clearTimeout(copyTimeout);
-    copyTimeout = setTimeout(() => {
+    endCopy?.();
+    endCopy = copyLife.timeout(() => {
       copyState = 'idle';
     }, 1500);
   }
@@ -289,21 +291,16 @@
     void load();
     // The owner can enable HTTPS or rename the node in Tailscale's
     // browser window without changing this node's Running state.
-    const refocus = () => { if (!saving) void load(); };
-    window.addEventListener('focus', refocus);
-    return () => {
-      window.removeEventListener('focus', refocus);
-      if (copyTimeout) clearTimeout(copyTimeout);
-    };
+    const life = createLifetime();
+    life.listen(window, 'focus', () => { if (!saving) void load(); });
+    return life.dispose;
   });
 
   $effect(() => {
     if (!polling || noAdmin) return;
-    pollTimer = setInterval(() => void load(), STATUS_POLL_MS);
-    return () => {
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = null;
-    };
+    const life = createLifetime();
+    life.interval(() => void load(), STATUS_POLL_MS);
+    return life.dispose;
   });
 </script>
 

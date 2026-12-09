@@ -150,6 +150,8 @@ export function revealSettingsField(root: ParentNode, fieldId: string): boolean 
   el.classList.remove(FLASH_CLASS);
   void el.offsetWidth;
   el.classList.add(FLASH_CLASS);
+  // Unowned on purpose: the one-shot listener ends with the flash, or with
+  // the element, and no lifetime outlives either.
   el.addEventListener('animationend', () => el.classList.remove(FLASH_CLASS), { once: true });
   return true;
 }

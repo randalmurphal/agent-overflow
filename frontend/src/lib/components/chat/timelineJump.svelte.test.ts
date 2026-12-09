@@ -132,6 +132,30 @@ describe('timelineJump landing flash', () => {
     expect(jump.flash).toBeNull();
   });
 
+  it('dispose drops the flash and its timer and arms no flash timer afterwards', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await jump.jumpToItem('u1');
+      drainFrame();
+      drainFrame();
+      drainFrame();
+      expect(jump.flash).not.toBeNull();
+      expect(vi.getTimerCount()).toBe(1);
+
+      jump.dispose();
+      expect(jump.flash).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+
+      await jump.jumpToItem('u1');
+      drainFrame();
+      drainFrame();
+      drainFrame();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a reader scroll past the tolerance cancels the flash; a nudge does not', async () => {
     await jump.jumpToItem('u1');
     drainFrame();

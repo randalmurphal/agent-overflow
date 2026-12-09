@@ -1,5 +1,6 @@
 import { nowMs } from '../utils/clock';
 import { errString } from '../utils/errors';
+import { createLifetime, type Lifetime } from '../utils/lifetime';
 // Lifecycle state for the frontend harness bridge. The query dispatcher keeps
 // this module behind its protocol facade, while the mutation clock and
 // teardown receipt retain state across individual queries and page reloads.
@@ -32,8 +33,9 @@ import {
 // re-arming (and so re-zeroing) the clock on every lap.
 
 let lastMutationAt = 0;
-let observer: MutationObserver | null = null;
-let lingerTimer: ReturnType<typeof setTimeout> | null = null;
+/** Owns the observer and the linger while the clock is armed. */
+let clock: Lifetime | null = null;
+let releaseLinger: (() => void) | null = null;
 
 /**
  * How long the mutation clock stays armed after the last query that wanted
@@ -52,51 +54,44 @@ export const MUTATION_CLOCK_LINGER_MS = 5_000;
  * clock every lap could never observe a settle.
  */
 export function armMutationClock(): void {
-  if (observer !== null) {
-    scheduleMutationClockDisarm();
+  if (clock !== null) {
+    scheduleMutationClockDisarm(clock);
     return;
   }
   // A fresh arm has no history. Stamped even when the observer cannot be
   // installed at all (no MutationObserver, no document), because the
-  // alternative — a `lastMutationAt` of 0 — reads as hours of quiet and
+  // alternative, a `lastMutationAt` of 0, reads as hours of quiet and
   // would answer `settled:true` off an observation nobody made.
   lastMutationAt = nowMs();
   if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
-  observer = new MutationObserver(() => {
+  clock = createLifetime();
+  clock.observe(new MutationObserver(() => {
     lastMutationAt = nowMs();
-  });
-  observer.observe(document.documentElement, {
+  }), document.documentElement, {
     subtree: true,
     childList: true,
     characterData: true,
     attributes: true,
   });
-  scheduleMutationClockDisarm();
+  scheduleMutationClockDisarm(clock);
 }
 
-function scheduleMutationClockDisarm(): void {
-  if (typeof setTimeout !== 'function') return;
-  if (lingerTimer !== null && typeof clearTimeout === 'function') clearTimeout(lingerTimer);
-  lingerTimer = setTimeout(() => {
-    lingerTimer = null;
-    disarmMutationClock();
-  }, MUTATION_CLOCK_LINGER_MS);
-  // The linger must never be the reason a Node-side test process (or a
-  // future SSR pass) stays alive. Same contract as the perf watchdog.
-  (lingerTimer as { unref?: () => void }).unref?.();
+function scheduleMutationClockDisarm(life: Lifetime): void {
+  releaseLinger?.();
+  releaseLinger = life.timeout(disarmMutationClock, MUTATION_CLOCK_LINGER_MS);
 }
 
 /** Disconnects the observer and cancels the linger. Safe when not armed. */
 export function disarmMutationClock(): void {
-  if (lingerTimer !== null && typeof clearTimeout === 'function') clearTimeout(lingerTimer);
-  lingerTimer = null;
-  observer?.disconnect();
-  observer = null;
+  const life = clock;
+  clock = null;
+  releaseLinger = null;
+  life?.dispose();
 }
 
 /** Whether the document-wide mutation observer is installed right now. */
 export function mutationClockArmed(): boolean {
-  return observer !== null;
+  return clock !== null;
 }
 
 /**

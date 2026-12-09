@@ -1,4 +1,5 @@
 import { RENDER_FAILED_ATTR } from '../../../markdown/render/elements/SourceText.svelte';
+import { createLifetime } from '../../../utils/lifetime';
 
 /**
  * Calls `settled` once `root` holds what its island's renderer drew
@@ -12,11 +13,11 @@ export function watchIslandSettled(root: HTMLElement, drawnSelector: string, set
     settled();
     return () => {};
   }
-  const observer = new MutationObserver(() => {
+  const life = createLifetime();
+  life.observe(new MutationObserver(() => {
     if (!root.querySelector(selector)) return;
-    observer.disconnect();
+    life.dispose();
     settled();
-  });
-  observer.observe(root, { childList: true, subtree: true, attributeFilter: [RENDER_FAILED_ATTR] });
-  return () => observer.disconnect();
+  }), root, { childList: true, subtree: true, attributeFilter: [RENDER_FAILED_ATTR] });
+  return life.dispose;
 }

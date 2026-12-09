@@ -104,6 +104,8 @@
     type ProvenAppend,
   } from '../../../markdown';
   import { panXFade } from '../../../utils/panXFade';
+  import { nowMs } from '../../../utils/clock';
+  import { createLifetime } from '../../../utils/lifetime';
   import type { Tokens } from '../../../markdown';
   import { onDestroy, onMount, untrack } from 'svelte';
   import TextWrap from '@lucide/svelte/icons/text-wrap';
@@ -263,7 +265,9 @@
     }
   });
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  // Owns the throttle timer; disposed in onDestroy.
+  const life = createLifetime();
+  let timer: (() => void) | null = null;
   let inFlight = false;
   let lastFireAt = 0;
   let pendingLang = '';
@@ -401,7 +405,7 @@
     fireSeq += 1;
     pendingDirty = false;
     if (timer !== null) {
-      clearTimeout(timer);
+      timer();
       timer = null;
     }
     if (releaseGate) {
@@ -425,12 +429,12 @@
   }
 
   function queueFire(): void {
-    const sinceLast = performance.now() - lastFireAt;
+    const sinceLast = nowMs() - lastFireAt;
     if (sinceLast >= MIN_FIRE_INTERVAL_MS) {
       void fire();
       return;
     }
-    timer = setTimeout(() => {
+    timer = life.timeout(() => {
       timer = null;
       void fire();
     }, MIN_FIRE_INTERVAL_MS - sinceLast);
@@ -439,7 +443,7 @@
   async function fire(): Promise<void> {
     inFlight = true;
     pendingDirty = false;
-    lastFireAt = performance.now();
+    lastFireAt = nowMs();
     const seq = ++fireSeq;
     const lang = pendingLang;
     const source = pendingSource;
@@ -603,10 +607,8 @@
       delete root.__aoCodeDiagnostics;
     }
     codeDiagnostics = undefined;
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    timer = null;
+    life.dispose();
     // Release immediately: this block's spans no longer gate anything,
     // and a stalled request must not hold the parent's settle signal.
     // fire()'s finally sees releaseGate === null and no-ops.

@@ -29,6 +29,27 @@ function fakeBuilt(initialWebgl = true): {
 }
 
 describe('terminalWarmPool', () => {
+  it('releases a parked terminal\'s idle-eviction timer when it is taken back or evicted', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const handle = {};
+      const taken = fakeBuilt(true);
+      parkWarmTerminal({ terminalID: 'term-take', handle, paneId: 'main', backend: 'home', built: taken.built });
+      expect(vi.getTimerCount()).toBe(1);
+      expect(takeWarmTerminal(handle, 'term-take')).toBe(taken.built);
+      expect(vi.getTimerCount()).toBe(0);
+
+      const lost = fakeBuilt(true);
+      parkWarmTerminal({ terminalID: 'term-lost', handle, paneId: 'main', backend: 'home', built: lost.built });
+      lost.setHasWebgl(false);
+      expect(takeWarmTerminal(handle, 'term-lost')).toBeNull();
+      expect(lost.dispose).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('discards and disposes a parked terminal whose WebGL2 context was lost while parked', () => {
     const handle = {};
     const entry = fakeBuilt(true);

@@ -16,7 +16,7 @@
   // the passive-load rule is satisfied structurally (stores/AGENTS.md § A
   // PASSIVE load asks before it fires) rather than by a second copy of the
   // same check.
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import KeyRound from '@lucide/svelte/icons/key-round';
   import Button from '../primitives/Button.svelte';
   import PairDeviceModal from './PairDeviceModal.svelte';
@@ -32,6 +32,7 @@
   } from '../../stores/bindings';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { reportedAction } from '../../stores/reportedAction';
   import { relativeTime } from '../../utils/format';
   import {
@@ -64,7 +65,9 @@
   // Two-step remove, the same arming shape the revoke controls beside this
   // block use: one armed control at a time, cleared on a timer.
   let armed = $state<string | null>(null);
-  let armTimer: ReturnType<typeof setTimeout> | null = null;
+  const armLife = createLifetime();
+  onDestroy(armLife.dispose);
+  let disarm: (() => void) | undefined;
 
   // Attached computers are proxied through the home backend without the
   // browser's Origin header, so a remote HTTPS backend evaluates `current` and
@@ -163,13 +166,13 @@
     if (acting) return;
     if (armed !== passkey.id) {
       armed = passkey.id;
-      if (armTimer) clearTimeout(armTimer);
-      armTimer = setTimeout(() => {
+      disarm?.();
+      disarm = armLife.timeout(() => {
         armed = null;
       }, 4_000);
       return;
     }
-    if (armTimer) clearTimeout(armTimer);
+    disarm?.();
     armed = null;
     acting = true;
     // No step-up: removing issues nothing, and the device you can still
@@ -198,24 +201,16 @@
   });
 
   $effect(() => {
-    return () => {
-      if (armTimer) clearTimeout(armTimer);
-    };
-  });
-
-  $effect(() => {
     if (!refreshOnFocus) return;
-    const onFocus = (): void => {
+    const life = createLifetime();
+    life.listen(window, 'focus', () => {
       // Keep listening while the setup modal is open because passkey setup
       // spans two returns to the desktop window (number confirmation, then
       // passkey save). Unarm on the first focus once the modal has closed.
       if (!setupOpen) refreshOnFocus = false;
       void load();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-    };
+    });
+    return life.dispose;
   });
 </script>
 

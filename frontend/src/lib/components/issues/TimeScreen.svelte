@@ -64,6 +64,7 @@
   import { acquireTrackerSupport, refreshTrackerSupport, SUPPORT_CHANGE_INTERVAL_MS, trackerSupportOf } from '../../stores/trackerSetup.svelte';
   import { createRefreshScheduler } from '../../utils/refreshScheduler';
   import { userFacingError } from '../../utils/userFacingError';
+  import { createLifetime } from '../../utils/lifetime';
   import { supportWorth } from './boardFormat';
   import {
     addDays,
@@ -143,15 +144,15 @@
   // Today, moved at each midnight while the screen lives.
   let today = $state(localDay(new Date()));
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const life = createLifetime();
     const arm = (): void => {
       const now = new Date();
       today = localDay(now);
       const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-      timer = setTimeout(arm, midnight.getTime() - now.getTime());
+      life.timeout(arm, midnight.getTime() - now.getTime());
     };
     untrack(arm);
-    return () => clearTimeout(timer);
+    return life.dispose;
   });
   // svelte-ignore state_referenced_locally
   let monday = $state(mondayOf(today));

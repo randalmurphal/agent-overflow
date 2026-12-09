@@ -50,6 +50,7 @@
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     /** The find key the state is keyed by: a layout pane id or a region key. */
@@ -164,15 +165,11 @@
     const key = paneId;
     const report = (focused: boolean) => untrack(() => setPaneFindBarFocused(key, focused));
     // Focus moving inside the bar leaves and re-enters it in one turn.
-    const onIn = () => report(true);
-    const onOut = () => report(false);
-    node.addEventListener('focusin', onIn);
-    node.addEventListener('focusout', onOut);
-    return () => {
-      node.removeEventListener('focusin', onIn);
-      node.removeEventListener('focusout', onOut);
-      report(false);
-    };
+    const life = createLifetime();
+    life.add(() => report(false));
+    life.listen(node, 'focusin', () => report(true));
+    life.listen(node, 'focusout', () => report(false));
+    return life.dispose;
   }
 
   // An Escape that ends an IME composition belongs to the composition.

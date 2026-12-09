@@ -34,6 +34,7 @@
   import { onMount } from 'svelte';
   import Popover from '../primitives/Popover.svelte';
   import ChatMarkdown from './ChatMarkdown.svelte';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     resolveFootnoteBody,
     resolveFootnoteBodyAt,
@@ -71,25 +72,23 @@
   // hover path: their pointerover carries `pointerType: 'touch'` or does
   // not fire at all, and the click path below serves both.
   let pinned = false;
-  let openTimer: ReturnType<typeof setTimeout> | undefined;
-  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  // Owns the document listeners and hover timers; disposed on unmount.
+  const life = createLifetime();
+  let openTimer: (() => void) | undefined;
+  let closeTimer: (() => void) | undefined;
   let pendingChip: HTMLElement | undefined;
   const HOVER_OPEN_DELAY_MS = 200;
   const HOVER_CLOSE_GRACE_MS = 300;
 
   function cancelPendingOpen(): void {
-    if (openTimer !== undefined) {
-      clearTimeout(openTimer);
-      openTimer = undefined;
-    }
+    openTimer?.();
+    openTimer = undefined;
     pendingChip = undefined;
   }
 
   function cancelPendingClose(): void {
-    if (closeTimer !== undefined) {
-      clearTimeout(closeTimer);
-      closeTimer = undefined;
-    }
+    closeTimer?.();
+    closeTimer = undefined;
   }
 
   function close(reason?: PopoverCloseReason): void {
@@ -193,7 +192,7 @@
     if (pinned || pendingChip === chip) return;
     cancelPendingOpen();
     pendingChip = chip;
-    openTimer = setTimeout(() => {
+    openTimer = life.timeout(() => {
       openTimer = undefined;
       const target = pendingChip;
       pendingChip = undefined;
@@ -226,23 +225,17 @@
     // and only when the pointer is not landing back inside either.
     if (!inHoverSurface(e.target) || inHoverSurface(to)) return;
     cancelPendingClose();
-    closeTimer = setTimeout(() => {
+    closeTimer = life.timeout(() => {
       closeTimer = undefined;
       if (!pinned) close();
     }, HOVER_CLOSE_GRACE_MS);
   }
 
   onMount(() => {
-    document.addEventListener('click', handleClick);
-    document.addEventListener('pointerover', handlePointerOver);
-    document.addEventListener('pointerout', handlePointerOut);
-    return () => {
-      document.removeEventListener('click', handleClick);
-      document.removeEventListener('pointerover', handlePointerOver);
-      document.removeEventListener('pointerout', handlePointerOut);
-      cancelPendingOpen();
-      cancelPendingClose();
-    };
+    life.listen(document, 'click', handleClick);
+    life.listen(document, 'pointerover', handlePointerOver);
+    life.listen(document, 'pointerout', handlePointerOut);
+    return life.dispose;
   });
 </script>
 

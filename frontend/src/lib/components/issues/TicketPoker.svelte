@@ -23,6 +23,7 @@
   import TicketWriteNote from './TicketWriteNote.svelte';
   import { errString } from '../../utils/errors';
   import { relativeTime } from '../../utils/format';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     attachment: TrackerTicketAttachment;
@@ -57,15 +58,13 @@
       attachment.setPokerShown(true);
       return () => attachment.setPokerShown(false);
     }
-    const observer = new IntersectionObserver((entries) => {
+    const life = createLifetime();
+    life.add(() => attachment.setPokerShown(false));
+    life.observe(new IntersectionObserver((entries) => {
       const entry = entries.at(-1);
       if (entry) attachment.setPokerShown(entry.isIntersecting);
-    }, { root });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      attachment.setPokerShown(false);
-    };
+    }, { root }), node);
+    return life.dispose;
   }
 
   let typed = $state('');

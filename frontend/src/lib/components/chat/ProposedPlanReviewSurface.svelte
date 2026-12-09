@@ -8,6 +8,7 @@
   import Button from '../primitives/Button.svelte';
   import ChatMarkdown from './ChatMarkdown.svelte';
   import { splitProposedPlanMarkdownBlocks } from '../../utils/proposedPlan';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     CreateProposedPlanComment,
     DeleteProposedPlanComment,
@@ -235,14 +236,11 @@
   }
 
   $effect(() => {
-    document.addEventListener('pointerdown', handleDocumentPointerDown);
-    document.addEventListener('mouseup', handleMouseUp);
-    document.addEventListener('selectionchange', handleSelectionChange);
-    return () => {
-      document.removeEventListener('pointerdown', handleDocumentPointerDown);
-      document.removeEventListener('mouseup', handleMouseUp);
-      document.removeEventListener('selectionchange', handleSelectionChange);
-    };
+    const life = createLifetime();
+    life.listen(document, 'pointerdown', handleDocumentPointerDown);
+    life.listen(document, 'mouseup', handleMouseUp);
+    life.listen(document, 'selectionchange', handleSelectionChange);
+    return life.dispose;
   });
 
 </script>

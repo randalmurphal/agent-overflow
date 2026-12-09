@@ -18,6 +18,7 @@
   import type { Tokens } from '../../../markdown';
   import { formatBytes } from '../../../utils/formatBytes';
   import { reservedImageBox } from '../../../utils/imageBox';
+  import { createLifetime } from '../../../utils/lifetime';
   import type { ImageSize } from '../../../utils/mediaBlobCache';
   import MarkdownImage from './MarkdownImage.svelte';
   import MarkdownImageBox from './MarkdownImageBox.svelte';
@@ -40,7 +41,8 @@
       near = true;
       return () => {};
     }
-    const observer = new IntersectionObserver((entries) => {
+    const life = createLifetime();
+    life.observe(new IntersectionObserver((entries) => {
       const entry = entries.at(-1);
       if (!entry) return;
       if (!entry.isIntersecting && near) {
@@ -49,9 +51,8 @@
         if (img && img.naturalWidth > 0 && img.naturalHeight > 0) decoded = { width: img.naturalWidth, height: img.naturalHeight };
       }
       near = entry.isIntersecting;
-    }, { rootMargin: NEAR_MARGIN });
-    observer.observe(node);
-    return () => observer.disconnect();
+    }, { rootMargin: NEAR_MARGIN }), node);
+    return life.dispose;
   }
 </script>
 

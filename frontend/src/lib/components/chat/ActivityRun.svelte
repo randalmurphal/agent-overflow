@@ -71,6 +71,7 @@
   import { navigationKeyScrollDelta } from '../../utils/scroll/intent';
   import type { ScrollWriteKind } from '../../utils/scroll/types';
   import { createLifetime } from '../../utils/lifetime';
+  import { nowMs } from '../../utils/clock';
   import {
     isLiveContentActive,
     LIVE_CONTENT_ACTIVE_HOLD_MS,
@@ -180,7 +181,7 @@
       cacheObservedBottomTarget: true,
       liveContentActive: () =>
         isTail && isLiveContentActive(
-          performance.now(),
+          nowMs(),
           pane.lastLiveContentAt,
           LIVE_CONTENT_ACTIVE_HOLD_MS,
         ),
@@ -573,18 +574,12 @@
       if (stick !== null) return;
       armReaderPress();
     };
-    el.addEventListener('wheel', onScrollGesture, opts);
-    el.addEventListener('touchmove', onScrollGesture, opts);
-    el.addEventListener('keydown', onKeyGesture, opts);
-    el.addEventListener('pointerdown', onPressGesture, opts);
-    return {
-      destroy() {
-        el.removeEventListener('wheel', onScrollGesture);
-        el.removeEventListener('touchmove', onScrollGesture);
-        el.removeEventListener('keydown', onKeyGesture);
-        el.removeEventListener('pointerdown', onPressGesture);
-      },
-    };
+    const life = createLifetime();
+    life.listen(el, 'wheel', onScrollGesture, opts);
+    life.listen(el, 'touchmove', onScrollGesture, opts);
+    life.listen(el, 'keydown', onKeyGesture, opts);
+    life.listen(el, 'pointerdown', onPressGesture, opts);
+    return { destroy: life.dispose };
   }
 
   /**

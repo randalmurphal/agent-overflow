@@ -16,6 +16,7 @@ import {
   type PopoverCloseReason,
 } from '../../utils/popoverOwnership';
 import { focusChosen } from '../../utils/focusIntent';
+import { createLifetime } from '../../utils/lifetime';
 import { isCompactLayout } from '../../stores/layoutMode.svelte';
 import { revealPane } from '../../stores/panes.svelte';
 
@@ -97,15 +98,14 @@ function focusSectionUntilReady(paneId: string, section: HTMLElement): void {
     if (temporary) section.removeAttribute('tabindex');
     return;
   }
-  const handoff = new MutationObserver(() => {
+  // The hold ends at the section's blur.
+  const hold = createLifetime();
+  hold.observe(new MutationObserver(() => {
     if (document.activeElement !== section) return;
     if (!focusPaneComposer(paneId)) focusPaneScroller(section);
-  });
-  handoff.observe(section, { childList: true, subtree: true });
-  section.addEventListener('blur', () => {
-    handoff.disconnect();
-    if (temporary) section.removeAttribute('tabindex');
-  }, { once: true });
+  }), section, { childList: true, subtree: true });
+  if (temporary) hold.add(() => section.removeAttribute('tabindex'));
+  hold.listen(section, 'blur', hold.dispose);
 }
 
 /**

@@ -6,6 +6,7 @@
   import { appStorageGet, appStorageSet } from '../../stores/appStorage';
   import type { DiffFileSummary } from '../../utils/patchParser';
   import type { CommentFileCounts } from '../../utils/reviewComments';
+  import { createLifetime } from '../../utils/lifetime';
 
   // The review pane's left rail: the file tree in a resizable shell, or,
   // closed, a thin strip holding only the button that opens it, so the
@@ -77,15 +78,15 @@
     const onMove = (move: PointerEvent) => {
       railWidth = clampRailWidth(startWidth + (move.clientX - startX));
     };
+    // The gesture owns its listeners and releases them when it ends.
+    const gesture = createLifetime();
     const onEnd = () => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onEnd);
-      handle.removeEventListener('pointercancel', onEnd);
+      gesture.dispose();
       appStorageSet('reviewTreeWidth', String(railWidth));
     };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onEnd);
-    handle.addEventListener('pointercancel', onEnd);
+    gesture.listen(handle, 'pointermove', onMove);
+    gesture.listen(handle, 'pointerup', onEnd);
+    gesture.listen(handle, 'pointercancel', onEnd);
   }
 
   function resetRailWidth(): void {

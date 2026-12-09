@@ -16,6 +16,8 @@
     USER_MESSAGE_OVERFLOW_COORDINATOR_CONTEXT,
   } from './userMessageOverflowMeasurement';
   import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
+  import { nowMs } from '../../utils/clock';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     CHAT_MARKDOWN_PRESENCE_CONTEXT,
     CHAT_MARKDOWN_SETTLED_CONTEXT,
@@ -204,12 +206,10 @@
     const fonts = document.fonts;
     if (!fonts) return;
     const remeasure = (): void => userMessageOverflow.requestAll();
-    fonts.addEventListener('loadingdone', remeasure);
-    fonts.addEventListener('loadingerror', remeasure);
-    return () => {
-      fonts.removeEventListener('loadingdone', remeasure);
-      fonts.removeEventListener('loadingerror', remeasure);
-    };
+    const life = createLifetime();
+    life.listen(fonts, 'loadingdone', remeasure);
+    life.listen(fonts, 'loadingerror', remeasure);
+    return life.dispose;
   });
   // Imperative handle into the virtualizer. Set once it mounts.
   let listRef: TimelineVirtualizerHandle | undefined = $state(undefined);
@@ -285,7 +285,7 @@
   // tuning; see utils/liveContentActivity.ts.
   function liveContentActiveNow(): boolean {
     return isLiveContentActive(
-      performance.now(),
+      nowMs(),
       pane.lastLiveContentAt,
       LIVE_CONTENT_ACTIVE_HOLD_MS,
     );
@@ -929,11 +929,11 @@
   });
 
   onDestroy(() => {
-    jump.invalidate();
-    quietWork.invalidate();
+    jump.dispose();
+    quietWork.dispose();
     restore.invalidateRestore();
     restore.saveSnapshotOnDestroy();
-    paging.resetGates();
+    paging.dispose();
     stick.detach();
   });
 </script>

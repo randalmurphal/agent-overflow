@@ -79,6 +79,11 @@ function firstResizeObserver(): FireableResizeObserver {
   return observer;
 }
 
+/** The probes create their observer with the first tracked row. */
+function anyObserves(target: Element): boolean {
+  return FireableResizeObserver.instances.some((observer) => observer.isObserved(target));
+}
+
 function setResizeObserverUnavailable(): void {
   vi.stubGlobal('ResizeObserver', undefined);
 }
@@ -159,13 +164,13 @@ describe('messageTimelineTrace', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const stop = startTimelineRowResizeTrace(root);
-    const observer = firstResizeObserver();
 
     const row = document.createElement('div');
     row.dataset.rowIndex = '2';
     row.innerHTML = '<div data-item-id="added">Added row</div>';
     root.appendChild(row);
     await nextFrame();
+    const observer = firstResizeObserver();
     expect(observer.isObserved(row)).toBe(true);
     observer.fire(row, 10);
 
@@ -194,7 +199,6 @@ describe('messageTimelineTrace', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const stop = startTimelineRowResizeTrace(root);
-    const observer = firstResizeObserver();
 
     const row = document.createElement('div');
     row.dataset.rowIndex = 'transient';
@@ -202,7 +206,7 @@ describe('messageTimelineTrace', () => {
     root.removeChild(row);
     await nextFrame();
 
-    expect(observer.isObserved(row)).toBe(false);
+    expect(anyObserves(row)).toBe(false);
     stop();
     root.remove();
   });
@@ -211,7 +215,6 @@ describe('messageTimelineTrace', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const stop = startTimelineRowResizeTrace(root);
-    const observer = firstResizeObserver();
 
     const row = document.createElement('div');
     row.dataset.rowIndex = 'pending';
@@ -220,7 +223,7 @@ describe('messageTimelineTrace', () => {
     stop();
     await nextFrame();
 
-    expect(observer.isObserved(row)).toBe(false);
+    expect(anyObserves(row)).toBe(false);
     root.remove();
   });
 

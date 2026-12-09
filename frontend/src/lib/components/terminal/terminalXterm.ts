@@ -48,6 +48,7 @@ import { isMacPlatform } from '../../utils/platform';
 import { isCompactLayout } from '../../stores/layoutMode.svelte';
 import { createTerminalFindLayer, type TerminalFindLayer } from './terminalFindLayer';
 import { isLocalEnter } from '../../utils/localEnter';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 
 const isMac = isMacPlatform();
 
@@ -122,6 +123,8 @@ export function buildTerminal(
 ): BuiltTerminal {
   let currentOptions: BuildTerminalOptions = { ...initialOptions };
   let currentMount: HTMLDivElement | null = null;
+  // Owns the listeners on `currentMount` until it is detached.
+  let mountLife: Lifetime | null = null;
   let webglAddon: WebglAddon | null = null;
   let hasWebgl = false;
   let disposed = false;
@@ -210,9 +213,9 @@ export function buildTerminal(
   function onObscuredChange(listener: () => void): IDisposable {
     const overlay = findOverlay();
     if (!overlay) return { dispose: () => {} };
-    const observer = new ResizeObserver(() => listener());
-    observer.observe(overlay);
-    return { dispose: () => observer.disconnect() };
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => listener()), overlay);
+    return { dispose: life.dispose };
   }
 
   // Copy the selection and drop the highlight, so the next Ctrl+C / right-
@@ -294,10 +297,9 @@ export function buildTerminal(
         terminal.textarea.dispatchEvent(new FocusEvent('blur'));
       }
     }
-    if (currentMount) {
-      currentMount.removeEventListener('contextmenu', handleContextMenu);
-      currentMount = null;
-    }
+    mountLife?.dispose();
+    mountLife = null;
+    currentMount = null;
     if (host.parentNode) host.remove();
   }
 
@@ -306,7 +308,8 @@ export function buildTerminal(
     detachMount();
     currentMount = mount;
     mount.appendChild(host);
-    mount.addEventListener('contextmenu', handleContextMenu);
+    mountLife = createLifetime();
+    mountLife.listen(mount, 'contextmenu', handleContextMenu);
   }
 
   attachMount(initialMount);

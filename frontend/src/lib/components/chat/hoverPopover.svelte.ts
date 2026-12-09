@@ -1,4 +1,5 @@
 import { onDestroy } from 'svelte';
+import { createLifetime } from '../../utils/lifetime';
 
 // Hover-intent open/close state shared by the header meter popovers
 // (RateLimitMeter, ContextWindowMeter). The meters sit side by side,
@@ -23,13 +24,14 @@ export interface HoverPopover {
   scheduleClose(): void;
 }
 
-// Call during component init (uses onDestroy for timer cleanup).
+// Call during component init (onDestroy disposes the close timer).
 // `onOpen` runs on every open — including re-entry while already open,
 // so RateLimitMeter can recompute its countdown text there and the
 // displayed value is fresh on each hover.
 export function useHoverPopover(onOpen?: () => void): HoverPopover {
   let show = $state(false);
-  let closeTimer: number | null = null;
+  const life = createLifetime();
+  let closeTimer: (() => void) | null = null;
   let pinned = false;
   // Whether the card was already up when the current press began. A touch
   // tap's compatibility mouseenter and focus open the card BEFORE its
@@ -37,17 +39,13 @@ export function useHoverPopover(onOpen?: () => void): HoverPopover {
   // from a second one.
   let openAtPress = false;
 
-  onDestroy(() => {
-    if (closeTimer !== null) window.clearTimeout(closeTimer);
-  });
+  onDestroy(life.dispose);
 
   // Methods are passed unbound as event handlers, so they close over
   // module state rather than reading `this`.
   function open(): void {
-    if (closeTimer !== null) {
-      window.clearTimeout(closeTimer);
-      closeTimer = null;
-    }
+    closeTimer?.();
+    closeTimer = null;
     onOpen?.();
     show = true;
   }
@@ -78,8 +76,8 @@ export function useHoverPopover(onOpen?: () => void): HoverPopover {
     },
     scheduleClose(): void {
       if (pinned) return;
-      if (closeTimer !== null) window.clearTimeout(closeTimer);
-      closeTimer = window.setTimeout(() => {
+      closeTimer?.();
+      closeTimer = life.timeout(() => {
         show = false;
         closeTimer = null;
       }, CLOSE_DELAY_MS);

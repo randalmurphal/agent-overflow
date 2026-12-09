@@ -119,14 +119,11 @@
       e.preventDefault();
       onDismiss();
     };
-    document.addEventListener('pointerdown', handleDocPointerDown, true);
-    document.addEventListener('mousedown', handleDocPointer, true);
-    document.addEventListener('keydown', handleDocKey, true);
-    return () => {
-      document.removeEventListener('pointerdown', handleDocPointerDown, true);
-      document.removeEventListener('mousedown', handleDocPointer, true);
-      document.removeEventListener('keydown', handleDocKey, true);
-    };
+    const life = createLifetime();
+    life.listen(document, 'pointerdown', handleDocPointerDown, true);
+    life.listen(document, 'mousedown', handleDocPointer, true);
+    life.listen(document, 'keydown', handleDocKey, true);
+    return life.dispose;
   });
 </script>
 

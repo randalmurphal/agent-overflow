@@ -2,11 +2,15 @@
   /** What the pane shows; `none` while it shows nothing searchable. */
   export type ReviewFindView = 'diff' | 'conflicts' | 'log' | 'none';
 
+  import { nowMs } from '../../utils/clock';
+
   /** The clock the pane's find slices its diff scan by and the turn it
    * gives the event loop between slices (scanReviewFind's `now` and
-   * `pause`). An object so a browser test can hold a scan at a pause. */
+   * `pause`). An object so a browser test can hold a scan at a pause.
+   * `pause` is a bare macrotask hop with no owner: it always resolves, and
+   * the scan that awaits it checks its own cancellation afterwards. */
   export const reviewFindTurn = {
-    now: (): number => performance.now(),
+    now: nowMs,
     pause: (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 0)),
   };
 </script>

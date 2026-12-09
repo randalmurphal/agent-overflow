@@ -16,6 +16,7 @@
   // matches the package's own rule that intent is event-sourced, never
   // geometry-inferred.
 
+  import { onDestroy } from 'svelte';
   import { canConsumeDelta } from '../../utils/scroll/wheelAttribution';
   import { observedScrollTopFromEvent } from '../../utils/scroll/eventObservation';
   import {
@@ -30,6 +31,7 @@
   import type { ContentGeometrySource } from '../../utils/scroll/contentGeometryNotifier';
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+  import { createLifetime } from '../../utils/lifetime';
 
   let {
     target,
@@ -117,14 +119,18 @@
   let dragging = $derived(drag !== null);
   let thumb = $derived(thumbMetrics(metrics, trackPx));
 
-  let idleHandle: ReturnType<typeof setTimeout> | undefined;
+  // Owns the idle-hide timer, so it never fires after unmount.
+  const idleLife = createLifetime();
+  onDestroy(idleLife.dispose);
+  let idlePending = false;
   let idleDeadline = 0;
 
   function scheduleIdleHide(): void {
-    if (idleHandle !== undefined) return;
+    if (idlePending) return;
     const remaining = Math.max(0, idleDeadline - Date.now());
-    idleHandle = setTimeout(() => {
-      idleHandle = undefined;
+    idlePending = true;
+    idleLife.timeout(() => {
+      idlePending = false;
       const left = idleDeadline - Date.now();
       if (left > 1) {
         scheduleIdleHide();
@@ -316,7 +322,8 @@
         }
       }
     }
-    el.addEventListener('scroll', onScroll, { passive: true });
+    const life = createLifetime();
+    life.listen(el, 'scroll', onScroll, { passive: true });
     // The surface owner reports both content and viewport geometry after it
     // has processed the delivery. That one source replaces observers on the
     // scroller and track as well as the old content observer: an auto-height
@@ -328,11 +335,10 @@
     // layout, unlike a requestAnimationFrame geometry read, which would force
     // layout before paint. Hidden bars skip every later sample; interaction
     // paths sample before they read.
-    let disposed = false;
     let sampledGeometry = false;
     let mountFallback: ResizeObserver | undefined;
     const unsubscribeContentGeometry = contentGeometry.subscribe((scrollable, deliveredMetrics) => {
-      if (disposed) return;
+      if (life.disposed) return;
       if (!sampledGeometry || recentlyActive || dragging) {
         sampledGeometry = true;
         mountFallback?.disconnect();
@@ -347,26 +353,23 @@
       }
     });
     const initialSampleFrame = requestAnimationFrame(() => {
-      if (disposed || sampledGeometry) return;
+      if (life.disposed || sampledGeometry) return;
       const fallbackTarget = trackEl;
       if (!fallbackTarget) {
         throw new Error('OverlayScrollbar mount fallback requires its track element');
       }
-      mountFallback = new ResizeObserver(() => {
+      mountFallback = life.observe(new ResizeObserver(() => {
         mountFallback?.disconnect();
         mountFallback = undefined;
-        if (disposed || sampledGeometry) return;
+        if (life.disposed || sampledGeometry) return;
         sampledGeometry = true;
         sample();
-      });
-      mountFallback.observe(fallbackTarget);
+      }), fallbackTarget);
     });
     return () => {
-      disposed = true;
-      el.removeEventListener('scroll', onScroll);
+      life.dispose();
       unsubscribeContentGeometry();
       cancelAnimationFrame(initialSampleFrame);
-      mountFallback?.disconnect();
       const active = drag;
       if (active?.target === el) {
         try {
@@ -380,10 +383,6 @@
         }
       }
     };
-  });
-
-  $effect(() => () => {
-    if (idleHandle !== undefined) clearTimeout(idleHandle);
   });
 
   let scrolledPercent = $derived.by(() => {

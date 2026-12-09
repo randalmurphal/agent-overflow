@@ -1,4 +1,5 @@
 import { formatElapsedSeconds } from '../../utils/format';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 
 /**
  * Shared running-elapsed ticker for tool-row headers (AdvisorRow,
@@ -29,7 +30,8 @@ interface RunningElapsed {
 }
 
 let sharedNow = $state(Date.now());
-let sharedTicker: ReturnType<typeof setInterval> | null = null;
+// Disposed once the last subscriber releases.
+let sharedTicker: Lifetime | null = null;
 let activeTickerSubscriberCount = 0;
 let reactiveTickerSubscriberCount = $state(0);
 let stopQueued = false;
@@ -38,7 +40,7 @@ let acquireCountForTest = 0;
 function stopSharedTickerIfIdle(): void {
   stopQueued = false;
   if (activeTickerSubscriberCount > 0 || sharedTicker === null) return;
-  clearInterval(sharedTicker);
+  sharedTicker.dispose();
   sharedTicker = null;
 }
 
@@ -54,7 +56,8 @@ function acquireRunningElapsedTicker(): () => void {
   reactiveTickerSubscriberCount = activeTickerSubscriberCount;
   sharedNow = Date.now();
   if (sharedTicker === null) {
-    sharedTicker = setInterval(() => {
+    sharedTicker = createLifetime();
+    sharedTicker.interval(() => {
       sharedNow = Date.now();
     }, 1_000);
   }
@@ -158,10 +161,8 @@ export function __runningElapsedAcquireCountForTest(): number {
 }
 
 export function __resetRunningElapsedTickerForTest(): void {
-  if (sharedTicker !== null) {
-    clearInterval(sharedTicker);
-    sharedTicker = null;
-  }
+  sharedTicker?.dispose();
+  sharedTicker = null;
   activeTickerSubscriberCount = 0;
   reactiveTickerSubscriberCount = 0;
   stopQueued = false;

@@ -64,6 +64,8 @@ import {
   type PerfTeardownReceipt,
 } from './perf_types';
 import { collectPerfSampleForRun, summarizePerfRun } from './perf_summary';
+import { nowMs } from '../utils/clock';
+import { createLifetime } from '../utils/lifetime';
 import { beginGlideRun } from '../utils/scroll/glideMeter';
 
 export { perfMeterNames, unknownPerfMeters } from './perf_types';
@@ -143,11 +145,8 @@ export function clearPerfSelfDisarm(): void {
  * killed CLI, a backend that went away mid-run.
  */
 function armWatchdog(state: PerfRun): void {
-  if (typeof setTimeout !== 'function') return;
-  if (state.watchdog !== null && typeof clearTimeout === 'function') {
-    clearTimeout(state.watchdog);
-  }
-  state.watchdog = setTimeout(() => {
+  state.watchdog?.();
+  state.watchdog = state.life.timeout(() => {
     if (run !== state) return;
     run = null;
     disarmMeters(state);
@@ -156,9 +155,6 @@ function armWatchdog(state: PerfRun): void {
     // retention this rig is supposed to be measuring.
     selfDisarmed = { runId: state.runId, afterMs: PERF_WATCHDOG_MS };
   }, PERF_WATCHDOG_MS);
-  // A watchdog must never be the reason a Node-side test process (or a
-  // future SSR pass) stays alive.
-  (state.watchdog as { unref?: () => void }).unref?.();
 }
 
 /** Arms the meters. Re-arming replaces the previous run rather than stacking observers. */
@@ -180,7 +176,7 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
   const meters = new Set<MeterName>(
     ALL_METERS.filter((name) => requested === null || requested.has(name)),
   );
-  const now = performance.now();
+  const now = nowMs();
   const state: PerfRun = {
     runId: opts.runId ?? '',
     startedAt: now,
@@ -191,7 +187,7 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
     busy: newBusyHistogram(opts.budgetsMs),
     rafId: null,
     lastFrameAt: null,
-    observers: [],
+    life: createLifetime(),
     watchdog: null,
     busyChannel: null,
     busySeq: 0,
@@ -238,7 +234,7 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
         // t0 at callback ENTRY, before this loop does anything: everything
         // the tick costs — the remaining rAF callbacks, then style, layout
         // and paint — lands between here and the probe's reply.
-        if (state.busyChannel !== null) startBusyProbe(state, performance.now());
+        if (state.busyChannel !== null) startBusyProbe(state, nowMs());
         if (wantsFrames) {
           if (state.lastFrameAt !== null) {
             const deltaMs = timestamp - state.lastFrameAt;
@@ -315,17 +311,15 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
 
 /** One backend tick's worth of numbers. */
 export function collectPerfSample(): PerfSample {
-  const now = typeof performance !== 'undefined' ? performance.now() : 0;
-  return collectPerfSampleForRun(run, now, armWatchdog);
+  return collectPerfSampleForRun(run, nowMs(), armWatchdog);
 }
 
 /** Disarms the meters and returns the run summary. Null when nothing was armed. */
 export function stopPerfRun(): PerfSummary | null {
   const state = run;
   if (!state) return null;
-  const finalNow = typeof performance !== 'undefined' ? performance.now() : 0;
-  const durationNow = typeof performance !== 'undefined' ? performance.now() : finalNow;
-  const duration = Math.max(0, durationNow - state.startedAt);
+  const finalNow = nowMs();
+  const duration = Math.max(0, finalNow - state.startedAt);
   const summary = summarizePerfRun(state, finalNow, duration);
   run = null;
   disarmMeters(state);

@@ -39,6 +39,7 @@
 // machine over it.
 
 import { flushSync } from 'svelte';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 import { motionReduced } from '../../utils/reducedMotion';
 import {
   BAND_REST_FRACTION,
@@ -174,7 +175,6 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
 
   let touchY: number | null = null;
 
-  let attachedEl: HTMLElement | null = null;
   let attachFrame: number | null = null;
   /**
    * Bumped by every teardown, and therefore by every attach (which begins with
@@ -183,8 +183,9 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
    * from the one that replaced it.
    */
   let lifecycle = 0;
-  let resizeObserver: ResizeObserver | null = null;
-  let resizeCooldown: ReturnType<typeof setTimeout> | null = null;
+  /** Owns this installation's listeners, ResizeObserver and resize cooldown. */
+  let installed: Lifetime | null = null;
+  let resizeCooldown: (() => void) | null = null;
   let resizePending = false;
   /**
    * Latched when `attach()` spent its frames without a scroller to listen on.
@@ -425,10 +426,10 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
     followBandCheck();
     // End-to-start spacing: the cooldown starts after the work, so live
     // dragging can never queue recomputation faster than it completes.
-    resizeCooldown = setTimeout(() => {
+    resizeCooldown = installed?.timeout(() => {
       resizeCooldown = null;
       if (resizePending) runResize();
-    }, RESIZE_MIN_INTERVAL_MS);
+    }, RESIZE_MIN_INTERVAL_MS) ?? null;
   }
 
   function onResize(): void {
@@ -558,27 +559,12 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
 
   function detach(): void {
     lifecycle += 1;
-    const el = attachedEl;
-    attachedEl = null;
-    if (el) {
-      el.removeEventListener('wheel', onWheel);
-      el.removeEventListener('keydown', onKeydown);
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
-      el.removeEventListener('pointerdown', onPointerDown);
-      el.removeEventListener('scroll', onScroll);
-    }
+    installed?.dispose();
+    installed = null;
+    resizeCooldown = null;
     if (attachFrame !== null) {
       cancelAnimationFrame(attachFrame);
       attachFrame = null;
-    }
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    if (resizeCooldown !== null) {
-      clearTimeout(resizeCooldown);
-      resizeCooldown = null;
     }
     resizePending = false;
     touchY = null;
@@ -590,21 +576,18 @@ export function createRunMapFollow(deps: RunMapFollowDeps): RunMapFollow {
     // A live installation is the recovery: the listeners exist again, so the
     // reader can escape again, so the chokepoint may write again.
     installFailed = false;
-    attachedEl = el;
+    const life = (installed = createLifetime());
     // Every listener is passive: this controller never calls
     // preventDefault. It observes intent, it does not veto gestures.
-    el.addEventListener('wheel', onWheel, { passive: true });
-    el.addEventListener('keydown', onKeydown, { passive: true });
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: true });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    el.addEventListener('pointerdown', onPointerDown, { passive: true });
-    el.addEventListener('scroll', onScroll, { passive: true });
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(onResize);
-      resizeObserver.observe(el);
-    }
+    life.listen(el, 'wheel', onWheel, { passive: true });
+    life.listen(el, 'keydown', onKeydown, { passive: true });
+    life.listen(el, 'touchstart', onTouchStart, { passive: true });
+    life.listen(el, 'touchmove', onTouchMove, { passive: true });
+    life.listen(el, 'touchend', onTouchEnd, { passive: true });
+    life.listen(el, 'touchcancel', onTouchEnd, { passive: true });
+    life.listen(el, 'pointerdown', onPointerDown, { passive: true });
+    life.listen(el, 'scroll', onScroll, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') life.observe(new ResizeObserver(onResize), el);
     refreshChip();
   }
 

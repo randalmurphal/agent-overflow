@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { createLifetime, type Lifetime } from '../../utils/lifetime';
   import type { Terminal } from '@xterm/xterm';
   import type { FitAddon } from '@xterm/addon-fit';
   import {
@@ -54,7 +55,8 @@
   // until hydrate() has built the term; a press before then does nothing.
   let paste: (() => void) | null = null;
   let readClipboard: (() => Promise<string>) | null = null;
-  let resizeObserver: ResizeObserver | null = null;
+  // Owns the mount's ResizeObserver from attach until teardown.
+  let resizeLife: Lifetime | null = null;
   let dataDisposable: { dispose(): void } | null = null;
   // Unregisters this xterm from the store handle (terminal.clear reaches the
   // active tab's xterm through it). Null until hydrate() has built the term.
@@ -425,9 +427,9 @@
   }
 
   function attachResizeObserver() {
-    if (!mountEl || resizeObserver) return;
-    resizeObserver = new ResizeObserver(() => scheduleFit());
-    resizeObserver.observe(mountEl);
+    if (!mountEl || resizeLife) return;
+    resizeLife = createLifetime();
+    resizeLife.observe(new ResizeObserver(() => scheduleFit()), mountEl);
   }
 
   let fitPending = false;
@@ -528,8 +530,8 @@
     detachXterm = null;
     inputWriter.dispose();
     resizeWriter.dispose();
-    resizeObserver?.disconnect();
-    resizeObserver = null;
+    resizeLife?.dispose();
+    resizeLife = null;
     const activeBuilt = built;
     built = null;
     term = null;

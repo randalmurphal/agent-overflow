@@ -381,6 +381,8 @@
     ghost.appendChild(title);
     document.body.appendChild(ghost);
     e.dataTransfer.setDragImage(ghost, 8, 8);
+    // Unowned on purpose: the ghost lives on <body>, so this removal must
+    // run even if the row unmounts before the next task.
     window.setTimeout(() => ghost.remove(), 0);
   }
 

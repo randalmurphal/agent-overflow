@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import ReviewFileHeaderRow from './ReviewFileHeaderRow.svelte';
   import ReviewDiffRow from './ReviewDiffRow.svelte';
@@ -495,7 +495,9 @@
   // jump, for the pulse's lifetime and then forgotten, so a later
   // remount of the row (it is virtualized) does not replay the pulse.
   let pulse: { rowKey: string; generation: number } | null = $state(null);
-  let pulseTimer: ReturnType<typeof setTimeout> | undefined;
+  const pulseLife = createLifetime();
+  onDestroy(pulseLife.dispose);
+  let endPulse: (() => void) | null = null;
   const pulseRow = $derived.by(() => {
     const current = pulse;
     return current ? (built.rows[built.rowKeys.indexOf(current.rowKey)] ?? null) : null;
@@ -517,11 +519,10 @@
       }
       navigateToIndex(rowIndex, { offset: -REVIEW_FILE_HEADER_BAR_PX });
       pulse = { rowKey: key, generation: (pulse?.generation ?? 0) + 1 };
-      clearTimeout(pulseTimer);
-      pulseTimer = setTimeout(() => { pulse = null; }, REVIEW_JUMP_PULSE_MS);
+      endPulse?.();
+      endPulse = pulseLife.timeout(() => { pulse = null; }, REVIEW_JUMP_PULSE_MS);
     });
   });
-  $effect(() => () => clearTimeout(pulseTimer));
 
   const stickyFile = $derived(stickyFileIndex >= 0 ? (files[stickyFileIndex] ?? null) : null);
 

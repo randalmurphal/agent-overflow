@@ -19,6 +19,7 @@
   import MenuItem from '../primitives/MenuItem.svelte';
   import { externalURLForEventTarget, handleExternalURL } from '../../stores/externalLinks';
   import { copyToClipboard } from '../../utils/clipboard';
+  import { createLifetime } from '../../utils/lifetime';
   import { addToast } from '../../stores/toast.svelte';
 
   let menu: { x: number; y: number; url: string } | null = $state(null);
@@ -51,8 +52,9 @@
   }
 
   onMount(() => {
-    document.addEventListener('contextmenu', handleContextMenu);
-    return () => document.removeEventListener('contextmenu', handleContextMenu);
+    const life = createLifetime();
+    life.listen(document, 'contextmenu', handleContextMenu);
+    return life.dispose;
   });
 </script>
 

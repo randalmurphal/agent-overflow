@@ -242,7 +242,9 @@
   // activeIndex synchronously until the pointer leaves both rail and card.
   let previewIndex: number | null = $state(null);
   let previewActivated = false;
-  let previewActivationTimer: ReturnType<typeof setTimeout> | undefined;
+  // Owns the activation grace timer; disposed on unmount.
+  const previewLife = createLifetime();
+  let previewActivationTimer: (() => void) | undefined;
   let resolvedPreviewIndex = $derived(
     previewIndex === null || ticks.length === 0
       ? null
@@ -331,7 +333,7 @@
       return;
     }
     if (previewActivationTimer !== undefined) return;
-    previewActivationTimer = setTimeout(() => {
+    previewActivationTimer = previewLife.timeout(() => {
       previewActivationTimer = undefined;
       if (activeIndex === null) return;
       previewActivated = true;
@@ -341,7 +343,7 @@
 
   function cancelPreviewActivation(): void {
     if (previewActivationTimer === undefined) return;
-    clearTimeout(previewActivationTimer);
+    previewActivationTimer();
     previewActivationTimer = undefined;
   }
 
@@ -431,7 +433,8 @@
   });
 
   $effect(() => () => {
-    cancelPreviewActivation();
+    previewActivationTimer = undefined;
+    previewLife.dispose();
     sync.cancel();
   });
 

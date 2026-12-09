@@ -18,6 +18,7 @@
   import { hostedBackReader } from '../panes/hostedBack';
   import { CILogBlockCache, type CILogFetch } from '../../stores/ciLogBlocks.svelte';
   import { CI_LOG_BLOCK_LINES } from '../../utils/ciLogBlock';
+  import { createLifetime } from '../../utils/lifetime';
   import type { PRCILogState } from '../../stores/prReviewCI.svelte';
   import type { CILogView } from '../../stores/ciSubject.svelte';
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
@@ -309,18 +310,16 @@
   }
 
   let copiedKey: string | null = $state(null);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onDestroy(() => {
-    if (copiedTimer) clearTimeout(copiedTimer);
-  });
+  const copyLife = createLifetime();
+  onDestroy(copyLife.dispose);
+  let clearCopied: (() => void) | null = null;
 
   async function copySection(section: CILogSection): Promise<void> {
     if (!(await onCopySection(section))) return;
     copiedKey = section.key;
-    if (copiedTimer) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
+    clearCopied?.();
+    clearCopied = copyLife.timeout(() => {
       copiedKey = null;
-      copiedTimer = undefined;
     }, 2000);
   }
 </script>

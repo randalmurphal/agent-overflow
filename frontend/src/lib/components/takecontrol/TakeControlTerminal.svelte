@@ -12,6 +12,7 @@
   // unmounting gives the lease back on its own — so the detach below is the
   // tidy path, not the only one.
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { createLifetime, type Lifetime } from '../../utils/lifetime';
   import Search from '@lucide/svelte/icons/search';
   import type { Terminal } from '@xterm/xterm';
   import type { FitAddon } from '@xterm/addon-fit';
@@ -61,7 +62,8 @@
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
   let initialFitDone = false;
-  let resizeObserver: ResizeObserver | null = null;
+  // Owns the mount's ResizeObserver from attach until teardown.
+  let resizeLife: Lifetime | null = null;
   let dataDisposable: { dispose(): void } | null = null;
   let cancelOutput: (() => void) | null = null;
   let cancelGap: (() => void) | null = null;
@@ -195,8 +197,8 @@
     dataDisposable = null;
     find?.release();
     find = null;
-    resizeObserver?.disconnect();
-    resizeObserver = null;
+    resizeLife?.dispose();
+    resizeLife = null;
     built?.dispose();
     built = null;
     term = null;
@@ -445,9 +447,9 @@
   }
 
   function attachResizeObserver(): void {
-    if (!mountEl || resizeObserver) return;
-    resizeObserver = new ResizeObserver(() => scheduleFit());
-    resizeObserver.observe(mountEl);
+    if (!mountEl || resizeLife) return;
+    resizeLife = createLifetime();
+    resizeLife.observe(new ResizeObserver(() => scheduleFit()), mountEl);
   }
 
   let fitPending = false;
@@ -583,8 +585,8 @@
     find = null;
     inputWriter.dispose();
     resizeWriter.dispose();
-    resizeObserver?.disconnect();
-    resizeObserver = null;
+    resizeLife?.dispose();
+    resizeLife = null;
     built?.dispose();
     built = null;
     term = null;

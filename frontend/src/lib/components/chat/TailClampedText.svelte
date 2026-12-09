@@ -55,6 +55,7 @@
   } from '../../utils/scroll/cadence';
   import { slideDecision, stepSlide, type SlideObservation } from '../../utils/tailSlide';
   import { createLifetime } from '../../utils/lifetime';
+  import { nowMs } from '../../utils/clock';
   import {
     TAIL_CLAMP_LINES,
     TAIL_WINDOW_CAP_CHARS,
@@ -220,8 +221,8 @@
       if (coordinatedStep !== null && coordinatedStep > 0) {
         dtMs = Math.min(dtMs, coordinatedStep);
       }
-      if (slideStartedAt !== null && typeof performance !== 'undefined') {
-        const wallElapsed = performance.now() - slideStartedAt;
+      if (slideStartedAt !== null) {
+        const wallElapsed = nowMs() - slideStartedAt;
         if (wallElapsed > 0) dtMs = Math.min(dtMs, wallElapsed);
       }
     } else {
@@ -240,7 +241,7 @@
     applySlide(inner);
     if (slideFrame === 0) {
       slideLastTs = null;
-      slideStartedAt = typeof performance !== 'undefined' ? performance.now() : null;
+      slideStartedAt = nowMs();
       slideFrame = slideFrames.request(onSlideFrame);
     }
   }

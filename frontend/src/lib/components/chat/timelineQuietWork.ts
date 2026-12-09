@@ -51,6 +51,7 @@
 
 import { tick } from 'svelte';
 import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
+import { createLifetime } from '../../utils/lifetime';
 
 /** How long a quiet-blocked callback waits before re-checking. Bounds
  * the latency between an animation ending and blocked work running;
@@ -143,8 +144,10 @@ export interface TimelineQuietWork {
   schedule(): void;
   /** Bumps the token so in-flight callbacks from a torn-down instance
    * no-op, cancels any armed run, and releases the rate bound so a reused
-   * instance does not inherit a cooldown. Called from `onDestroy`. */
+   * instance does not inherit a cooldown. */
   invalidate(): void;
+  /** Unmount: invalidates and releases the run timer for good. Called from `onDestroy`. */
+  dispose(): void;
 }
 
 export function createTimelineQuietWork(
@@ -155,7 +158,8 @@ export function createTimelineQuietWork(
   // trailing run and the quiet-deferral recheck are both "no run before
   // T", so they compose as a single deadline. Two timers would need a
   // rule for which wins, and the answer would always be "the later one".
-  let runTimer: ReturnType<typeof setTimeout> | null = null;
+  const life = createLifetime();
+  let runTimer: (() => void) | null = null;
   // Absolute time the standing timer fires. The timer is a deadline
   // CHECKER, not the deadline itself: `schedule()` fires per streamed
   // row, and re-arming per call was a clearTimeout+setTimeout pair per
@@ -189,10 +193,8 @@ export function createTimelineQuietWork(
   let mutatingLaps = 0;
 
   function clearRunTimer(): void {
-    if (runTimer !== null) {
-      clearTimeout(runTimer);
-      runTimer = null;
-    }
+    runTimer?.();
+    runTimer = null;
   }
 
   /**
@@ -212,7 +214,7 @@ export function createTimelineQuietWork(
 
   function armTimer(now: number, delayMs: number): void {
     runTimerAt = now + delayMs;
-    runTimer = setTimeout(onRunTimer, delayMs);
+    runTimer = life.timeout(onRunTimer, delayMs);
   }
 
   function onRunTimer(): void {
@@ -350,5 +352,10 @@ export function createTimelineQuietWork(
     clearRunTimer();
   }
 
-  return { schedule, invalidate };
+  function dispose(): void {
+    invalidate();
+    life.dispose();
+  }
+
+  return { schedule, invalidate, dispose };
 }

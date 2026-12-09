@@ -1,3 +1,4 @@
+import { nowMs } from '../utils/clock';
 import { errString } from '../utils/errors';
 import {
   MONITOR_SPEC_VERSION,
@@ -438,7 +439,7 @@ function boundObservationValue(value: unknown, state: { chars: number; objects: 
 }
 
 function finiteTime(value: number | undefined, label: string): number {
-  const result = value ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const result = value ?? nowMs();
   if (!Number.isFinite(result) || result < 0) throw new MonitorRunError(`${label} must be a finite non-negative number`);
   return result;
 }

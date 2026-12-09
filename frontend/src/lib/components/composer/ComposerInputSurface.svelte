@@ -25,6 +25,7 @@
   import { slashCommandMatches } from './slashCommands';
   import { isShellInput } from '../../utils/shellInvocation';
   import { isEnterKey } from '../../utils/localEnter';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     COMPOSER_TEXT_CLASSES,
     type ComposerInputSelection,
@@ -355,8 +356,12 @@
     if (textarea) textareaScrollTop = textarea.scrollTop;
   }
 
+  // Owns the deferred input swap's fallback timer.
+  const life = createLifetime();
+
   onDestroy(() => {
     mentions.closeMention();
+    life.dispose();
   });
 
   // ---- handle (see ComposerInputSurfaceHandle) ----
@@ -409,7 +414,7 @@
     if (typeof requestIdleCallback === 'function') {
       requestIdleCallback(fire, { timeout: 250 });
     } else {
-      setTimeout(fire, 0);
+      life.timeout(fire, 0);
     }
   }
 

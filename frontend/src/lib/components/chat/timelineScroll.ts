@@ -1,6 +1,7 @@
 import type { TimelineCursorLike } from '../../stores/threadItems';
 import type { Item } from '../../types/models';
 import { notificationCoverIds } from '../../utils/notificationFilter';
+import { createLifetime } from '../../utils/lifetime';
 import {
   findTimelineNodeIndex,
   timelineNodeItemId,
@@ -90,6 +91,8 @@ export interface AutoLoadGate {
    * restore) don't fire these events so they cannot re-arm.
    */
   armOnGesture(): void;
+  /** Unmount: releases the cooldown timer for good. */
+  dispose(): void;
 }
 
 export interface AutoLoadZoneThresholds {
@@ -279,13 +282,12 @@ export function bottomEdgeGeometry(
  */
 export function createAutoLoadGate(): AutoLoadGate {
   let armed = true;
-  let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
+  const life = createLifetime();
+  let cooldownTimer: (() => void) | null = null;
 
   function clearCooldown(): void {
-    if (cooldownTimer !== null) {
-      clearTimeout(cooldownTimer);
-      cooldownTimer = null;
-    }
+    cooldownTimer?.();
+    cooldownTimer = null;
   }
 
   return {
@@ -299,7 +301,7 @@ export function createAutoLoadGate(): AutoLoadGate {
     disarm(): void {
       armed = false;
       clearCooldown();
-      cooldownTimer = setTimeout(() => {
+      cooldownTimer = life.timeout(() => {
         // Fallback: if no user gesture arrives within the cooldown window,
         // re-arm anyway. Defends against edge devices where gesture
         // detection misses an event (touch momentum scroll with sparse
@@ -311,6 +313,10 @@ export function createAutoLoadGate(): AutoLoadGate {
     armOnGesture(): void {
       armed = true;
       clearCooldown();
+    },
+    dispose(): void {
+      cooldownTimer = null;
+      life.dispose();
     },
     shouldLoad(state: AutoLoadGateState): boolean {
       // Gesture-armed: after each load that was not refused, `disarm()`
