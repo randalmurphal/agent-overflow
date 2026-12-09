@@ -72,10 +72,7 @@ func (s *Store) scan() error {
 	if s.dir == "" || !filepath.IsAbs(s.dir) {
 		return errors.New("CI log cache directory is not absolute")
 	}
-	if err := os.MkdirAll(s.dir, appdirs.PrivateDirPerm); err != nil {
-		return err
-	}
-	if err := os.Chmod(s.dir, appdirs.PrivateDirPerm); err != nil {
+	if err := appdirs.EnsurePrivateDir(s.dir); err != nil {
 		return err
 	}
 	dirents, err := os.ReadDir(s.dir)

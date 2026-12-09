@@ -21,11 +21,8 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"time"
-)
 
-const (
-	privateDirPerm    os.FileMode = 0o700
-	sensitiveFilePerm os.FileMode = 0o600
+	"agent-overflow/internal/appdirs"
 )
 
 // FilePrefix is the basename prefix of every dump this package writes.
@@ -49,7 +46,7 @@ func Write(dir string) (string, error) {
 	// so the timestamp is RFC3339-shaped with '-' separators in the time.
 	path := filepath.Join(dir, FilePrefix+time.Now().Format("2006-01-02T15-04-05.000")+".txt")
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, sensitiveFilePerm)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, appdirs.SensitiveFilePerm)
 	if err != nil {
 		return "", fmt.Errorf("goroutinedump: create %s: %w", path, err)
 	}
@@ -88,8 +85,5 @@ func ensurePrivateDir(dir string) error {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("goroutinedump: %s is a symlink; refusing to write dumps through it", dir)
 	}
-	if err := os.MkdirAll(dir, privateDirPerm); err != nil {
-		return err
-	}
-	return os.Chmod(dir, privateDirPerm)
+	return appdirs.EnsurePrivateDir(dir)
 }

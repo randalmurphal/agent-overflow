@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/store"
 	"github.com/google/uuid"
@@ -48,7 +49,7 @@ func (s *Store) CopyToThread(sourceThreadID, targetThreadID, attachmentID string
 		}
 	}()
 
-	if err := os.MkdirAll(filepath.Dir(absolutePath), privateDirPerm); err != nil {
+	if err := os.MkdirAll(filepath.Dir(absolutePath), appdirs.PrivateDirPerm); err != nil {
 		return store.Attachment{}, fmt.Errorf("attachment: mkdir: %w", err)
 	}
 	size, err := copyFileTo(sourcePath, tmpPath)
@@ -86,7 +87,7 @@ func copyFileTo(sourcePath, tmpPath string) (size int64, err error) {
 		return 0, fmt.Errorf("attachment: open source: %w", err)
 	}
 	defer func() { err = errors.Join(err, src.Close()) }()
-	dst, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sensitiveFilePerm)
+	dst, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, appdirs.SensitiveFilePerm)
 	if err != nil {
 		return 0, fmt.Errorf("attachment: create tmp file: %w", err)
 	}

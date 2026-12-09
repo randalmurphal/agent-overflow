@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
 )
 
@@ -65,11 +66,6 @@ const FileName = "keybindings.json"
 // MaxCount caps the persisted user override list. Entries past the
 // cap are dropped from the tail by Update.
 const MaxCount = 256
-
-const (
-	privateDirPerm    os.FileMode = 0o700
-	sensitiveFilePerm os.FileMode = 0o600
-)
 
 // Defaults are returned when the config file is missing or malformed.
 // User entries with DefaultID override that exact default row;
@@ -443,7 +439,7 @@ func readFile(path string) ([]Keybinding, error) {
 		}
 		return nil, fmt.Errorf("read keybindings: %w", err)
 	}
-	if err := chmodSensitiveFile(path); err != nil {
+	if err := appdirs.ChmodSensitiveFile(path); err != nil {
 		return nil, fmt.Errorf("repair keybindings permissions: %w", err)
 	}
 	if len(data) == 0 {
@@ -463,7 +459,7 @@ func readFile(path string) ([]Keybinding, error) {
 // writeFile writes a pretty-printed JSON array atomically, so a crash
 // mid-write cannot corrupt the user's config.
 func writeFile(path string, bindings []Keybinding) error {
-	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+	if err := appdirs.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("create keybindings dir: %w", err)
 	}
 	data, err := json.MarshalIndent(bindings, "", "  ")
@@ -475,24 +471,6 @@ func writeFile(path string, bindings []Keybinding) error {
 		return fmt.Errorf("write keybindings: %w", err)
 	}
 	return nil
-}
-
-func ensurePrivateDir(path string) error {
-	if err := os.MkdirAll(path, privateDirPerm); err != nil {
-		return err
-	}
-	return os.Chmod(path, privateDirPerm)
-}
-
-func chmodSensitiveFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil
-	}
-	return os.Chmod(path, sensitiveFilePerm)
 }
 
 // normalizeUserEntries canonicalises a user override list before it is

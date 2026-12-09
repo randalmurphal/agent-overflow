@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"agent-overflow/internal/appdirs"
 )
 
 func TestLogWritesNDJSON(t *testing.T) {
@@ -339,7 +341,7 @@ func TestRotateReopensLoggerWhenRenameFails(t *testing.T) {
 			lg := &Logger{file: file, maxBytes: 1, path: path}
 			defer func() { _ = lg.Close() }()
 
-			err = lg.rotate(chmodSensitiveFile)
+			err = lg.rotate(appdirs.ChmodSensitiveFile)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("rotate error = %v, want one containing %q", err, tc.wantErr)
 			}
@@ -380,7 +382,7 @@ func TestRotateReportsBackupPermissionFailure(t *testing.T) {
 		if name == path+".1" {
 			return failure
 		}
-		return chmodSensitiveFile(name)
+		return appdirs.ChmodSensitiveFile(name)
 	})
 	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "repair backup permissions") {
 		t.Fatalf("rotate error = %v", err)

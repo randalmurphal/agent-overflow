@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/appdirs"
 )
 
 func TestNewWriterCreatesParentDir(t *testing.T) {
@@ -248,7 +250,7 @@ func TestRotateReportsBackupPermissionFailure(t *testing.T) {
 		if name == path+".1" {
 			return failure
 		}
-		return chmodSensitiveFile(name)
+		return appdirs.ChmodSensitiveFile(name)
 	})
 	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "repair backup permissions") {
 		t.Fatalf("rotate error = %v", err)

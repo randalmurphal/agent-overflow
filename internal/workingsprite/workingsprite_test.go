@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/appdirs"
 )
 
 // newService builds a Service over a throwaway config dir. Every test in
@@ -94,8 +96,8 @@ func TestEnsureBootSeedsTheReferenceAndRefreshesDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtimeSupportsUnixPerms() && info.Mode().Perm() != privateDirPerm {
-		t.Fatalf("working-sprites dir mode = %v, want %v", info.Mode().Perm(), privateDirPerm)
+	if runtimeSupportsUnixPerms() && info.Mode().Perm() != appdirs.PrivateDirPerm {
+		t.Fatalf("working-sprites dir mode = %v, want %v", info.Mode().Perm(), appdirs.PrivateDirPerm)
 	}
 }
 

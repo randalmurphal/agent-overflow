@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/store"
 
 	"github.com/google/uuid"
@@ -56,11 +57,6 @@ const DefaultMaxCount = 8
 // Typed so a caller can tell "this attachment cannot be decoded" from "this
 // attachment is broken" without matching on message text.
 var ErrNotAnImage = errors.New("attachment: not an image")
-
-const (
-	privateDirPerm    os.FileMode = 0o700
-	sensitiveFilePerm os.FileMode = 0o600
-)
 
 // maxFilenameBytes bounds the sanitized on-disk name of a `file`
 // attachment. Well under the 255-byte NAME_MAX every filesystem we run on
@@ -176,7 +172,7 @@ func (s *Store) EnsureThreadDir(threadID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, privateDirPerm); err != nil {
+	if err := os.MkdirAll(dir, appdirs.PrivateDirPerm); err != nil {
 		return "", fmt.Errorf("attachment: create thread dir: %w", err)
 	}
 	return dir, nil
@@ -394,7 +390,7 @@ func (u *StagedUpload) Commit() (store.Attachment, error) {
 			u.owner.rollbackStagedWrite(u.record.ID, temporary, u.final)
 		}
 	}()
-	if err := os.MkdirAll(filepath.Dir(u.final), privateDirPerm); err != nil {
+	if err := os.MkdirAll(filepath.Dir(u.final), appdirs.PrivateDirPerm); err != nil {
 		return store.Attachment{}, fmt.Errorf("attachment: mkdir: %w", err)
 	}
 	if err := u.owner.commitStagedWrite(u.record, temporary, u.final); err != nil {
@@ -411,7 +407,7 @@ func (u *StagedUpload) Commit() (store.Attachment, error) {
 // body is DETECTED (the extra byte makes the count disagree) instead of
 // being silently truncated to exactly the length it claimed.
 func (s *Store) writeTemp(tmpPath string, upload uploadType, declaredSize int64, body io.Reader) (int64, error) {
-	file, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sensitiveFilePerm)
+	file, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, appdirs.SensitiveFilePerm)
 	if err != nil {
 		return 0, fmt.Errorf("attachment: create tmp file: %w", err)
 	}
@@ -1019,7 +1015,7 @@ func sanitizeThreadID(threadID string) string {
 }
 
 func ensurePrivateTree(root string) error {
-	if err := ensurePrivateDir(root); err != nil {
+	if err := appdirs.EnsurePrivateDir(root); err != nil {
 		return err
 	}
 	return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -1030,22 +1026,15 @@ func ensurePrivateTree(root string) error {
 			return nil
 		}
 		if entry.IsDir() {
-			return os.Chmod(path, privateDirPerm)
+			return os.Chmod(path, appdirs.PrivateDirPerm)
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
 		if info.Mode().IsRegular() {
-			return os.Chmod(path, sensitiveFilePerm)
+			return os.Chmod(path, appdirs.SensitiveFilePerm)
 		}
 		return nil
 	})
-}
-
-func ensurePrivateDir(path string) error {
-	if err := os.MkdirAll(path, privateDirPerm); err != nil {
-		return err
-	}
-	return os.Chmod(path, privateDirPerm)
 }
