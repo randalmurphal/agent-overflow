@@ -136,8 +136,6 @@ type cachedStmt struct {
 	query string
 	stmt  sqliteStmt
 	busy  bool
-	// used is set by each run and cleared by releaseUnused.
-	used bool
 }
 
 // newStmtCacheConn wraps conn, which must be a modernc.org/sqlite connection
@@ -253,7 +251,7 @@ func (c *stmtCacheConn) acquireKeyword(ctx context.Context, query, kw string) (*
 			c.stats.miss()
 			return nil, nil
 		}
-		entry.busy, entry.used = true, true
+		entry.busy = true
 		c.order.MoveToFront(el)
 		c.stats.hit()
 		return entry, nil
@@ -268,7 +266,7 @@ func (c *stmtCacheConn) acquireKeyword(ctx context.Context, query, kw string) (*
 		return nil, errors.Join(fmt.Errorf("store: driver statement %T cannot be cached", prepared), prepared.Close())
 	}
 	c.evictLocked(stmtCacheSize - 1)
-	entry := &cachedStmt{query: query, stmt: stmt, busy: true, used: true}
+	entry := &cachedStmt{query: query, stmt: stmt, busy: true}
 	c.entries[query] = c.order.PushFront(entry)
 	c.stats.held(1)
 	return entry, nil
@@ -302,12 +300,10 @@ func (c *stmtCacheConn) evictLocked(keep int) {
 	}
 }
 
-// releaseUnused finalizes the cached statements that have not run since the
-// previous call, or since they were compiled, and clears the mark of the
-// rest: a statement survives the first call after its last run and is
-// finalized by the next. It returns how many it finalized. A busy statement
-// stays. The caller holds the connection (sql.Conn.Raw), so it runs on the
-// connection's one goroutine like every other use of it.
+// releaseUnused finalizes every cached statement that is not currently busy
+// and returns how many it finalized. A busy statement (open rows on this
+// connection) stays. The caller holds the connection (sql.Conn.Raw), so it
+// runs on the connection's one goroutine like every other use of it.
 func (c *stmtCacheConn) releaseUnused() (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -316,11 +312,7 @@ func (c *stmtCacheConn) releaseUnused() (int, error) {
 	for el := c.order.Front(); el != nil; {
 		next := el.Next()
 		entry := el.Value.(*cachedStmt)
-		switch {
-		case entry.busy:
-		case entry.used:
-			entry.used = false
-		default:
+		if !entry.busy {
 			c.order.Remove(el)
 			delete(c.entries, entry.query)
 			c.stats.held(-1)

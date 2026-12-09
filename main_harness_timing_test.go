@@ -139,11 +139,15 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 		"main_harness.go": {
 			`isolation\.Timing = timing`,
 			`HarnessTiming:\s+timing,`,
+			`HarnessNonActivity:\s+harnessrpc\.NonActivityMethods\(\),`,
 			`config := opts\.Timing\.Isolation`,
 			`config\.OmitOwnerOps = opts\.OlderComputer`,
 			`config\.OmitRunMembersOnSight = opts\.OlderComputer`,
 			`isolation\.OlderComputer = envTruthy\(os\.Getenv\(diagenv\.HarnessOlderComputer\)\)`,
 			`HarnessOlderComputer:\s+isolation\.OlderComputer,`,
+		},
+		"main_soak.go": {
+			`HarnessNonActivity:\s+harnessrpc\.NonActivityMethods\(\),`,
 		},
 		"main.go": {
 			`WatermarkInterval:\s+opts\.HarnessTiming\.Watermark,`,
@@ -152,6 +156,7 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`manager\.SetActivationProbe\(activationProbe\)`,
 			`if opts\.HarnessOlderComputer \{\s+appOptions\.Skip, appOptions\.Reshape = olderComputerSurface\(\)`,
 			`OmitRunMembersOnSight:\s+opts\.HarnessReceiver != nil && opts\.HarnessOlderComputer,`,
+			`NonActivity:\s+opts\.HarnessNonActivity,`,
 		},
 	} {
 		source := readRootSource(t, file)

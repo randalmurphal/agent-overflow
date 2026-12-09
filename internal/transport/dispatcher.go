@@ -40,19 +40,26 @@ type Dispatcher struct {
 	lastCall atomic.Int64
 }
 
-// idleReportMethods are calls a client makes because it is idle. They are
-// not activity: a client that reports its idleness on a timer would
-// otherwise never look idle.
+// idleReportMethods are bound App calls a client makes while idle or on
+// ambient window focus/visibility transitions (idle trim reports and passive
+// external-file capability checks). They are not user or backend activity:
+// counting them would keep app_memory_idle from firing while the window sits
+// behind other apps or reports idleness on a timer. When triggered alongside
+// a real user action (such as opening settings or starting dictation), those
+// actions issue their own stamped RPCs.
 var idleReportMethods = map[string]bool{
 	"RequestWebviewMemoryTrim": true,
+	"DictationSources":         true,
+	"ReadAloudSource":          true,
+	"GetNativeMemoryStatus":    true,
 }
 
 // LastCallUnixNano is when a method call last started or returned, in Unix
-// nanoseconds, 0 before the first; idle reports (idleReportMethods) do not
-// count. A backend with no client attached, or whose clients are idle, sees
-// it stop advancing; the App's idle memory release waits for that. A call
-// that runs for longer than the release's quiet period looks idle while it
-// runs, which costs at most one early release.
+// nanoseconds, 0 before the first; methods in idleReportMethods or declared in
+// RegisterOptions.NonActivity do not count. A backend with no client attached,
+// or whose clients are idle, sees it stop advancing; the App's idle memory
+// release waits for that. A call that runs for longer than the release's quiet
+// period looks idle while it runs, which costs at most one early release.
 func (d *Dispatcher) LastCallUnixNano() int64 { return d.lastCall.Load() }
 
 // Method is the descriptor for a single registered RPC method. The
@@ -121,6 +128,10 @@ type RegisterOptions struct {
 	// receiver off-host is the honest classification, and it is the ONLY
 	// locality gate left on the dispatcher.
 	LocalOnly bool
+
+	// NonActivity names methods on this receiver that do not advance
+	// LastCallUnixNano (for example, read-only harness introspection).
+	NonActivity map[string]bool
 }
 
 var ctxType = reflect.TypeOf((*context.Context)(nil)).Elem()
@@ -209,7 +220,7 @@ func (d *Dispatcher) Register(receiver any, opts RegisterOptions) ([]*Method, er
 			outputTypes:  outputTypes,
 			hasError:     len(outputTypes) > 0 && outputTypes[len(outputTypes)-1].Implements(errType),
 			reshape:      opts.Reshape[name],
-			idleReport:   idleReportMethods[name],
+			idleReport:   idleReportMethods[name] || opts.NonActivity[name],
 		}
 
 		if existing, ok := d.byID[m.ID]; ok {

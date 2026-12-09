@@ -40,15 +40,15 @@ func runReadFanOut(tb testing.TB, s *Store, threadID, itemID string) time.Durati
 }
 
 // BenchmarkReadFanOutAfterIdleTrim times a client's first reads after an
-// idle period: on hot connections; after one ReleaseIdleMemory, which keeps
-// the statements the reads ran since the previous one; after two with no
-// read between, which finalize every cached statement; and after the read
-// pool closed its idle connections, the alternative ReleaseIdleMemory
-// rejects. Each round is one fan-out; p50 and p95 are of the rounds.
+// idle period: on hot connections; after ReleaseIdleMemory, which finalizes
+// every cached statement and shrinks the page cache while keeping connections
+// open; and after the read pool closed its idle connections, the alternative
+// ReleaseIdleMemory rejects. Each round is one fan-out; p50 and p95 are of
+// the rounds.
 //
 //	make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS='-run NONE -bench ReadFanOutAfterIdleTrim -benchtime 300x'
 func BenchmarkReadFanOutAfterIdleTrim(b *testing.B) {
-	for _, mode := range []string{"hot", "trimmed", "flushed", "reopened"} {
+	for _, mode := range []string{"hot", "flushed", "reopened"} {
 		b.Run(mode, func(b *testing.B) {
 			s, err := New(newTestStorePath(b))
 			if err != nil {
@@ -68,15 +68,9 @@ func BenchmarkReadFanOutAfterIdleTrim(b *testing.B) {
 			for range b.N {
 				b.StopTimer()
 				switch mode {
-				case "trimmed", "flushed":
-					trims := 1
-					if mode == "flushed" {
-						trims = 2
-					}
-					for range trims {
-						if err := s.ReleaseIdleMemory(context.Background()); err != nil {
-							b.Fatal(err)
-						}
+				case "flushed":
+					if err := s.ReleaseIdleMemory(context.Background()); err != nil {
+						b.Fatal(err)
 					}
 				case "reopened":
 					s.read.SetMaxIdleConns(0)
@@ -94,8 +88,8 @@ func BenchmarkReadFanOutAfterIdleTrim(b *testing.B) {
 }
 
 // BenchmarkFirstWriteAfterIdleTrim times a turn's first writes on hot
-// writer statements and after two ReleaseIdleMemory calls with no write
-// between, which finalize every cached statement.
+// writer statements and after one ReleaseIdleMemory call, which finalizes
+// every cached statement.
 //
 //	make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS='-run NONE -bench FirstWriteAfterIdleTrim -benchtime 300x'
 func BenchmarkFirstWriteAfterIdleTrim(b *testing.B) {
@@ -132,10 +126,8 @@ func BenchmarkFirstWriteAfterIdleTrim(b *testing.B) {
 			for i := range b.N {
 				b.StopTimer()
 				if mode == "flushed" {
-					for range 2 {
-						if err := s.ReleaseIdleMemory(context.Background()); err != nil {
-							b.Fatal(err)
-						}
+					if err := s.ReleaseIdleMemory(context.Background()); err != nil {
+						b.Fatal(err)
 					}
 				}
 				b.StartTimer()

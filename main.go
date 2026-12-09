@@ -350,6 +350,7 @@ type bootTransportOptions struct {
 	// mode sets this — in every other boot the harness surface does not
 	// exist on the wire at all.
 	HarnessReceiver    any
+	HarnessNonActivity map[string]bool
 	HarnessPageMarker  string
 	HarnessMethodsSink func([]string)
 	// AllowDevServerAssets honors FRONTEND_DEVSERVER_URL even in a
@@ -447,9 +448,10 @@ func bootTransport(appService *App, listenAddr string, opts bootTransportOptions
 	log.Printf("transport: registered %d methods", len(methods))
 	if opts.HarnessReceiver != nil {
 		harnessMethods, err := dispatcher.Register(opts.HarnessReceiver, transport.RegisterOptions{
-			Package:   "main",
-			TypeName:  "Harness",
-			LocalOnly: true,
+			Package:     "main",
+			TypeName:    "Harness",
+			LocalOnly:   true,
+			NonActivity: opts.HarnessNonActivity,
 		})
 		if err != nil {
 			fatalf("transport: register Harness methods: %v", err)

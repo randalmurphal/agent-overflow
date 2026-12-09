@@ -46,7 +46,8 @@ export function createAgentComputers(backend: BackendKey) {
     try { const next = await call(ListAgentComputers); if (request === revision) { rows = next; loaded = true; loadError = ''; } }
     catch (err) { if (request === revision) loadError = errString(err); }
   }
-  $effect(() => { if (getTransportStatusFor(backend).status === 'connected' && capable() && hasScope('terminal:operate')) void untrack(load); });
+  let connected = $derived(getTransportStatusFor(backend).status === 'connected');
+  $effect(() => { if (connected && capable() && hasScope('terminal:operate')) void untrack(load); });
   $effect(() => {
     if (!capable() || !hasScope('terminal:operate')) return;
     return wailsEventOn('agent-computers:changed', (_, origin) => {

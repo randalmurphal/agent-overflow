@@ -318,6 +318,22 @@ func SetWireMethods(h *Harness, names []string) {
 	}
 }
 
+// NonActivityMethods returns the read-only Harness introspection RPCs that
+// observe instance or store state without driving backend work. Registering
+// them as RegisterOptions.NonActivity keeps idle memory release from being
+// held off by monitoring calls.
+func NonActivityMethods() map[string]bool {
+	return map[string]bool{
+		"HarnessCapabilities":     true,
+		"HarnessInfo":             true,
+		"HarnessListMethods":      true,
+		"HarnessPerfStatus":       true,
+		"HarnessStoreStatus":      true,
+		"HarnessUpdateWorkReason": true,
+		"HarnessWindowState":      true,
+	}
+}
+
 // SetSoakAutopilot publishes the asynchronous arming outcome to HarnessInfo.
 func SetSoakAutopilot(h *Harness, state string) {
 	if h != nil {

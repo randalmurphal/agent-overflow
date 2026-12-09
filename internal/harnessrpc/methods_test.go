@@ -148,3 +148,46 @@ func TestHarnessCapabilitiesCatalogIsVersionedAndDefensive(t *testing.T) {
 		t.Fatal("capability catalog handed out mutable backing storage")
 	}
 }
+
+func TestHarnessNonActivityMethodsAreRegisteredAndDoNotStampLastCall(t *testing.T) {
+	h, _ := newHarnessTestHost(t)
+	dispatcher := transport.NewDispatcher()
+	nonActivity := NonActivityMethods()
+	if _, err := dispatcher.Register(h, transport.RegisterOptions{
+		Package:     "main",
+		TypeName:    "Harness",
+		LocalOnly:   true,
+		NonActivity: nonActivity,
+	}); err != nil {
+		t.Fatalf("register Harness: %v", err)
+	}
+	for name := range nonActivity {
+		m, ok := dispatcher.LookupName(name)
+		if !ok {
+			t.Errorf("NonActivityMethods names %q, which is not a registered Harness method", name)
+			continue
+		}
+		// HarnessWindowState requires a native window; test invocation on methods
+		// that succeed against the fake host and verify the registration exists for all.
+		if name == "HarnessWindowState" {
+			continue
+		}
+		if _, fe := dispatcher.Invoke(t.Context(), m, nil); fe != nil {
+			t.Fatalf("Invoke(%s): %v", name, fe)
+		}
+		if got := dispatcher.LastCallUnixNano(); got != 0 {
+			t.Fatalf("%s stamped LastCallUnixNano = %d, want 0", name, got)
+		}
+	}
+	// An active harness method must still stamp activity.
+	active, ok := dispatcher.LookupName("HarnessListThreadRows")
+	if !ok {
+		t.Fatal("HarnessListThreadRows is not registered")
+	}
+	if _, fe := dispatcher.Invoke(t.Context(), active, nil); fe != nil {
+		t.Fatalf("Invoke(HarnessListThreadRows): %v", fe)
+	}
+	if dispatcher.LastCallUnixNano() == 0 {
+		t.Fatal("HarnessListThreadRows did not stamp LastCallUnixNano")
+	}
+}

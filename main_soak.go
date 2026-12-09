@@ -172,6 +172,7 @@ func runSoak(flags cliFlags) {
 	// capture — without a second control surface.
 	srv := bootTransport(appService, flags.listenAddr, bootTransportOptions{
 		HarnessReceiver:    h,
+		HarnessNonActivity: harnessrpc.NonActivityMethods(),
 		HarnessPageMarker:  harnessrpc.PageMarker(h),
 		HarnessMethodsSink: func(names []string) { harnessrpc.SetWireMethods(h, names) },
 		// Same opt-in as --harness: booting this shell is already an

@@ -48,6 +48,7 @@ vi.mock('../harness/bridge', countingBridge);
 interface Session {
   install: () => () => void;
   emitQuery: (id: string, spec: unknown) => void;
+  setTransportStatus: (status: { status: 'connected' | 'reconnecting' | 'disconnected'; nextAttemptAt: number | null; checkingConnection?: boolean }) => void;
   listeners: () => number;
   replies: () => unknown[][];
   teardownReceipts: () => unknown[];
@@ -60,13 +61,15 @@ interface Session {
  * the event registry the store subscribes to is a different object than
  * the one this file imported at the top.
  */
-async function session(opts: { harness: boolean; remote?: boolean; queryOnRegister?: string }): Promise<Session> {
+async function session(opts: { harness: boolean; remote?: boolean; queryOnRegister?: string; failFirstRegister?: boolean }): Promise<Session> {
   vi.resetModules();
   const runtime = await import('../../test/mocks/wailsio-runtime');
   const bindings = await import('../../test/mocks/bindings-app');
   const scopes = await import('../transport/scopes');
   const harnessMode = await import('../transport/harnessMode');
+  const transportStatus = await import('./transportStatus.svelte');
   const store = await import('./harnessBridge');
+  transportStatus.__setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
 
   // Manifest order: bootstrap.ts settles the remote bit before the harness
   // bit, so the arm always sees a final locality answer.
@@ -74,7 +77,12 @@ async function session(opts: { harness: boolean; remote?: boolean; queryOnRegist
   harnessMode.setHarnessSessionFromBootstrap(opts.harness);
 
   let pageId = store.__frontendPageIDForTest();
+  let failRegister = opts.failFirstRegister === true;
   const register = bindings.setBindingMock('HarnessRegisterPage', async (...args: unknown[]) => {
+    if (failRegister) {
+      failRegister = false;
+      throw new Error('temporary registration failure');
+    }
     // The backend can query a page the moment it registers, and the
     // transport delivers that event ahead of the registration reply, after
     // the call has returned its pending reply.
@@ -88,6 +96,7 @@ async function session(opts: { harness: boolean; remote?: boolean; queryOnRegist
   return {
     install: store.installHarnessBridge,
     emitQuery: (id, spec) => runtime.emitWailsEvent('harness:ui-query', { id, spec, pageId }),
+    setTransportStatus: (status) => transportStatus.__setTransportStatusForTest(status),
     listeners: () => runtime.wailsListenerCount('harness:ui-query'),
     replies: () => reply.mock.calls,
     teardownReceipts: () => chunk.receipts,
@@ -344,6 +353,44 @@ describe('installHarnessBridge', () => {
       monitors: [{ runId: 'reload-monitor' }],
       errors: [],
     });
+  });
+
+  it('does not re-register on checkingConnection toggles while connected, and re-registers after a real reconnect', async () => {
+    const s = await session({ harness: true });
+    const teardown = s.install();
+    await settle(() => s.registrations().length > 0);
+    expect(s.registrations()).toHaveLength(1);
+
+    // Watchdog resume probes toggle checkingConnection while status stays connected.
+    s.setTransportStatus({ status: 'connected', nextAttemptAt: null, checkingConnection: true });
+    s.setTransportStatus({ status: 'connected', nextAttemptAt: null, checkingConnection: false });
+    await settle();
+    expect(s.registrations()).toHaveLength(1);
+
+    // A genuine disconnect -> reconnect edge still re-registers the page.
+    s.setTransportStatus({ status: 'reconnecting', nextAttemptAt: Date.now() + 1000 });
+    s.setTransportStatus({ status: 'connected', nextAttemptAt: null });
+    await settle(() => s.registrations().length > 1);
+    expect(s.registrations()).toHaveLength(2);
+    teardown();
+  });
+
+  it('clears a failed page registration so a later query retries and succeeds', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const s = await session({ harness: true, failFirstRegister: true });
+      const teardown = s.install();
+      await settle(() => s.registrations().length === 1);
+
+      s.emitQuery('uq-retry', { v: 1, kind: 'viewport' });
+      await settle(() => s.replies().length > 0);
+      expect(s.registrations()).toHaveLength(2);
+      expect(s.replies()[0]![1]).toBe('uq-retry');
+      expect(s.replies()[0]![2]).toMatchObject({ v: 1 });
+      teardown();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('is safe to tear down a session that never armed', async () => {

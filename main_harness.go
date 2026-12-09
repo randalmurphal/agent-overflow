@@ -154,6 +154,7 @@ func runHarness(flags cliFlags) {
 	srv := bootTransport(appService, flags.listenAddr, bootTransportOptions{
 		IgnorePersistedNetwork: true,
 		HarnessReceiver:        h,
+		HarnessNonActivity:     harnessrpc.NonActivityMethods(),
 		HarnessPageMarker:      harnessrpc.PageMarker(h),
 		HarnessMethodsSink:     func(names []string) { harnessrpc.SetWireMethods(h, names) },
 		AllowDevServerAssets:   true,

@@ -23,16 +23,15 @@ import (
 // Every connection is trimmed in place, never closed: writes depend on the
 // writer connection's state, and opening read connections costs a client's
 // next reads far more than recompiling their statements (Connections in
-// docs/architecture/sqlite-store.md). Each connection's cached statements
-// that have not run since the previous call are finalized
-// (stmtCacheConn.releaseUnused), so a call keeps the statements of the
-// activity since the previous one, and a second call with no activity
-// between finalizes them too. Then PRAGMA shrink_memory on the writer frees
-// the unpinned pages of the page cache, and trimSQLiteAllocator trims
-// modernc.org/memory's retained empty regions back to the OS process-wide
-// under modernc.org/libc's allocator lock. modernc.org/sqlite builds SQLite
-// with SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages share one
-// cache and the pragma frees the read connections' unpinned pages too.
+// docs/architecture/sqlite-store.md). Each connection finalizes every
+// non-busy cached statement in one pass (stmtCacheConn.releaseUnused),
+// matching app_memory_idle's single release per idle period. Then PRAGMA
+// shrink_memory on the writer frees the unpinned pages of the page cache,
+// and trimSQLiteAllocator trims modernc.org/memory's retained empty regions
+// back to the OS process-wide under modernc.org/libc's allocator lock.
+// modernc.org/sqlite builds SQLite with SQLITE_ENABLE_MEMORY_MANAGEMENT, so
+// all connections' pages share one cache and the pragma frees the read
+// connections' unpinned pages too.
 //
 // A store whose file a restore or the incremental-vacuum conversion owns is
 // not idle; the call then trims nothing and returns nil.
@@ -122,8 +121,8 @@ func trimSQLiteAllocator() {
 	}
 }
 
-// trimConn finalizes conn's statements unused since the previous trim and,
-// when shrink is set, frees the unpinned pages of the page cache.
+// trimConn finalizes conn's non-busy cached statements and, when shrink is
+// set, frees the unpinned pages of the page cache.
 func trimConn(ctx context.Context, conn *sql.Conn, shrink bool) error {
 	return conn.Raw(func(dc any) error {
 		cache, ok := dc.(*stmtCacheConn)

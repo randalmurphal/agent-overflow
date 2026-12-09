@@ -49,20 +49,23 @@ busy, and the same text run meanwhile on that connection compiles for the call.
 `Conn.Raw` callbacks receive the cache, not the modernc connection.
 
 `ReleaseIdleMemory` (`idle_memory.go`) is for an idle moment. It trims the
-writer and the idle read connections in place: each connection finalizes the
-cached statements that have not run since the previous call, so a call keeps
-the statements of the activity since the previous one and a second call with
-no activity between finalizes them too. `PRAGMA shrink_memory` on the writer
-then frees the unpinned pages of the shared page cache, and
-`trimSQLiteAllocator` trims `modernc.org/memory`'s retained empty regions back
-to the OS. No connection closes.
+writer and the idle read connections in place: each connection finalizes every
+non-busy cached statement in one pass (matching `app_memory_idle`'s single
+release per idle period). `PRAGMA shrink_memory` on the writer then frees the
+unpinned pages of the shared page cache, and `trimSQLiteAllocator` trims
+`modernc.org/memory`'s retained empty regions back to the OS. No connection
+closes.
 The writer's state must persist, and a new read connection costs about 5 ms
 (its DSN pragmas and the schema parse) while the pool opens waiting connections
 one at a time, so a client's first reads after the read pool closed idle
-connections took about 45 ms, against about 1 ms on open connections and 3 ms
-after a trim (`BenchmarkReadFanOutAfterIdleTrim`). A turn's first writes after
-every statement was finalized take about 3 ms against 0.4 ms
-(`BenchmarkFirstWriteAfterIdleTrim`).
+connections took about 46.5 ms (p50) against about 1.2 ms on hot open
+connections and about 2.7 ms p50 / 3.0 ms p95 after a single-pass idle flush
+(`BenchmarkReadFanOutAfterIdleTrim`). A turn's first writes after every
+statement was finalized take about 2.2 ms p50 / 2.4 ms p95 against 0.3 ms on
+hot statements (`BenchmarkFirstWriteAfterIdleTrim`). Single-pass finalization
+trades that ~1.5 ms statement-recompilation cost on the first post-idle read
+for releasing cached statements in one pass under `memoryIdleRelease.tick()`'s
+once-per-idle-period gate.
 
 Live item writes (`groupWriteItems` and the streaming appends) share commits
 with the writes queued behind them; the `groupCommit` comment in
