@@ -17,18 +17,10 @@ import type {
   QueueFlushedItem,
   QueuedItem as WireQueuedItem,
 } from '../generated/eventContracts';
-import { iterPanes } from './panes.svelte';
+import { ingestPanes } from './panes.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
-import type { ThreadPaneIngest } from './threadPaneRoles';
 import { applySendsPendingFrame } from './threadStatuses.svelte';
 import type { BackendKey } from '../transport/backendKey';
-
-// The registry hands out whole ThreadPanes; this module narrows them to
-// the ingest surface at the one acquisition point, so a new pane member
-// use here fails to compile until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
 
 export interface QueueStateChangedPayload {
   threadId: string;

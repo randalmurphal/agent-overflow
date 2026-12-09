@@ -48,6 +48,8 @@ import {
 } from '../../../test/helpers/chat';
 import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
+import { DRAFT_SAVE_DEBOUNCE_MS } from '../../pageTiming';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 beforeAll(() => {
   if (typeof (Element.prototype as unknown as { animate?: unknown }).animate !== 'function') {
@@ -611,16 +613,21 @@ describe('edit-and-resend flow — composer save pipeline', () => {
 
     const view = render(ChatView, { props: { pane } });
     const composerDraft = getComposerDraftForPane(pane.paneId);
-    // Armed but NOT yet fired — the whole point of the window.
-    composerDraft!.setContent('composer work in progress');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // Armed but NOT yet fired: the whole point of the window.
+      composerDraft!.setContent('composer work in progress');
 
-    await openMessageEditor(view);
-    await fireEvent.click(view.getByTestId('user-message-edit-send'));
-    await waitFor(() => expect(order).toContain('revert'));
+      await openMessageEditor(view);
+      await fireEvent.click(view.getByTestId('user-message-edit-send'));
+      await waitFor(() => expect(order).toContain('revert'));
 
-    // Well past the debounce: the armed save was cancelled, not deferred.
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(order).toEqual(['save', 'revert']);
+      // Past the debounce: the armed save was cancelled, not deferred.
+      await vi.advanceTimersByTimeAsync(DRAFT_SAVE_DEBOUNCE_MS);
+      expect(order).toEqual(['save', 'revert']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -752,7 +759,7 @@ describe('edit-and-resend flow — committed-failure recovery', () => {
     });
     // Let the whole recovery continuation drain — a write, if it were
     // going to happen, is two microtask hops past the read.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await flushMicrotasks();
 
     // The row already CONTAINS the edited text, so it is the intact
     // backend crash copy — rewriting it could only race a fresher save.
@@ -1105,7 +1112,7 @@ describe('edit-and-resend flow — transport-class failure', () => {
     await waitFor(() => expect(view.getByTestId('user-message-edit-send')).toBeDisabled());
     expect(within(view.getByTestId('user-message-editor')).getByLabelText('Message Input'))
       .toHaveValue('Update TWO of the lines');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
 
     // A resend that DID land references the session's attachment ids, and
     // its own message would already be in the transcript — so neither the
@@ -1134,7 +1141,7 @@ describe('edit-and-resend flow — transport-class failure', () => {
     await view.findByText('Discard changes?');
     await fireEvent.click(view.getByText('Discard'));
     await waitFor(() => expect(view.queryByTestId('user-message-editor')).toBeNull());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
     expect(deleteAttachment).not.toHaveBeenCalled();
   });
 
@@ -1178,7 +1185,7 @@ describe('edit-and-resend flow — transport-class failure', () => {
     // voided by the anchor-removed invalidation on the very next pass —
     // the executing-stage exemption does not apply to an 'editing' flow.
     await waitFor(() => expect(view.queryByTestId('user-message-editor')).toBeNull());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
 
     // That void must NOT run the ordinary reclaim: the resent message, or
     // the crash-copy draft row, may own those ids now.

@@ -21,6 +21,7 @@ import type { CIPipeline } from '../types/models';
 import type { RepoRef } from '../utils/prReference';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
+import { resetRegistry } from '../../test/resetRegistry';
 
 const REPO: RepoRef = { forge: 'gitlab', host: 'gitlab.com', namespace: 'group', repo: 'app' };
 const REPO_WIRE = { Forge: 'gitlab', Host: 'gitlab.com', Namespace: 'group', Repo: 'app' };
@@ -88,21 +89,19 @@ describe('ciKeyFor', () => {
   });
 });
 
-// An ordered pair: the first test ends holding a pipeline, the second
-// checks what the reset after it leaves.
 describe('the pipeline test reset', () => {
-  it('ends holding a pipeline', async () => {
-    installMocks();
+  it("drops a held pipeline's CI handle, and calls no backend", async () => {
+    const held = installMocks();
     attachPipelineCI(HOME_BACKEND, REPO, '77');
     await flush();
     expect(ciHandle(ciKeyFor(pipelineSubject()))).not.toBeNull();
-  });
 
-  it("drops the held pipeline's CI handle, and calls no backend", async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     const { unsubscribe } = installMocks();
     await flush();
     expect(ciHandle(ciKeyFor(pipelineSubject()))).toBeNull();
     expect(pipelineCIKeys()).toEqual([]);
+    expect(held.unsubscribe).not.toHaveBeenCalled();
     expect(unsubscribe).not.toHaveBeenCalled();
   });
 });

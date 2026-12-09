@@ -20,10 +20,8 @@
     ScrollHost,
   } from '../../stores/threadPaneRoles';
   import { chatRowDomId } from '../../utils/chatDomIds';
-  import {
-    createPayloadExpansion,
-    formatPayloadSize,
-  } from '../../stores/payloadExpansion.svelte';
+  import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import {
     COMMAND_RESULT_PAYLOAD_EXPANSION_STATE_KEY,
     payloadVersionForItem,
@@ -98,7 +96,7 @@
   const outputText = $derived(
     (expanded ? expansion?.displayData : null) ?? view.preview,
   );
-  const sizeLabel = $derived(view.totalBytes > 0 ? formatPayloadSize(view.totalBytes) : '');
+  const sizeLabel = $derived(view.totalBytes > 0 ? formatAttachmentSize(view.totalBytes) : '');
 
   const bodyDomId = $derived(chatRowDomId(pane, 'command-result-output', item.id));
   const time = $derived(formatTimeOfDay(item.createdAt));
@@ -244,7 +242,7 @@
             onclick={() => withRowAnchored(() => expansion?.showFull())}
             data-testid="command-result-show-more"
           >
-            Load more {isAgentResult ? 'result' : 'output'} ({formatPayloadSize(expansion?.totalSize ?? 0)}) ↓
+            Load more {isAgentResult ? 'result' : 'output'} ({formatAttachmentSize(expansion?.totalSize ?? 0)}) ↓
           </button>
         {/if}
       {/if}

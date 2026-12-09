@@ -197,3 +197,170 @@ describe('shared error formatting', () => {
     expect(offenders, 'Use errString from lib/utils/errors.ts').toEqual([]);
   });
 });
+
+type HelperDuplicate = 'byte formatter' | 'end truncation' | 'clipboard write' | 'ingest pane narrowing';
+
+// Where each helper lives, and the files that may hold its shape for a stated reason.
+const HELPER_HOMES: Record<HelperDuplicate, readonly string[]> = {
+  // formatAttachmentSize; Go's attachment.FormatSize names it as its mirror.
+  'byte formatter': [
+    'lib/types/attachment.ts',
+    // formatBytes: decimal units.
+    'lib/utils/formatBytes.ts',
+    // formatImageSize: whole units from 10 up, to fit under a thumbnail.
+    'lib/utils/reviewImageRows.ts',
+  ],
+  'end truncation': ['lib/utils/truncate.ts'],
+  // copyToClipboard, and the diagram copies that re-throw under their own label.
+  'clipboard write': ['lib/utils/clipboard.ts', 'lib/utils/diagramClipboard.ts'],
+  'ingest pane narrowing': ['lib/stores/panes.svelte.ts'],
+};
+
+function functionLike(node: ts.Node): node is ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration {
+  return ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node);
+}
+
+function stringPieces(node: ts.Node): string[] {
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (ts.isTemplateExpression(node)) return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)];
+  return [];
+}
+
+/** `value.slice(0, max)` followed by an ellipsis: `${value.slice(0, max)}…` or `value.slice(0, max) + '…'`. */
+function cutWithEllipsis(node: ts.Expression): { value: string; max: string } | null {
+  node = unwrapExpression(node);
+  let slice: ts.Expression | undefined;
+  if (ts.isTemplateExpression(node) && node.head.text === '' && node.templateSpans.length === 1 && node.templateSpans[0].literal.text === '…') {
+    slice = node.templateSpans[0].expression;
+  } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    ts.isStringLiteralLike(unwrapExpression(node.right)) && (unwrapExpression(node.right) as ts.StringLiteralLike).text === '…') {
+    slice = node.left;
+  }
+  if (!slice) return null;
+  slice = unwrapExpression(slice);
+  if (!ts.isCallExpression(slice) || slice.arguments.length !== 2) return null;
+  const callee = unwrapExpression(slice.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'slice') return null;
+  const start = unwrapExpression(slice.arguments[0]);
+  if (!ts.isNumericLiteral(start) || start.text !== '0') return null;
+  return { value: callee.expression.getText(), max: unwrapExpression(slice.arguments[1]).getText() };
+}
+
+/** `value.length <= max` (keep is the `true` arm) or `value.length > max` (keep is the `false` arm). */
+function lengthTest(node: ts.Expression): { value: string; max: string; keepWhen: boolean } | null {
+  node = unwrapExpression(node);
+  if (!ts.isBinaryExpression(node)) return null;
+  const op = node.operatorToken.kind;
+  if (op !== ts.SyntaxKind.LessThanEqualsToken && op !== ts.SyntaxKind.GreaterThanToken) return null;
+  const left = unwrapExpression(node.left);
+  if (!ts.isPropertyAccessExpression(left) || left.name.text !== 'length') return null;
+  return { value: left.expression.getText(), max: unwrapExpression(node.right).getText(), keepWhen: op === ts.SyntaxKind.LessThanEqualsToken };
+}
+
+function isEndTruncation(test: ts.Expression, whenTrue: ts.Expression, whenFalse: ts.Expression): boolean {
+  const check = lengthTest(test);
+  if (!check) return false;
+  const kept = unwrapExpression(check.keepWhen ? whenTrue : whenFalse).getText();
+  const cut = cutWithEllipsis(check.keepWhen ? whenFalse : whenTrue);
+  return kept === check.value && cut !== null && cut.value === check.value && cut.max === check.max;
+}
+
+function returned(statement: ts.Statement | undefined): ts.Expression | undefined {
+  if (!statement) return undefined;
+  if (ts.isReturnStatement(statement)) return statement.expression;
+  if (ts.isBlock(statement) && statement.statements.length === 1) return returned(statement.statements[0]);
+  return undefined;
+}
+
+function findHelperDuplicates(file: string, source: string): HelperDuplicate[] {
+  if (!/1024|…|\\u2026|writeText|iterPanes|ingestPanes/.test(source)) return [];
+  const found: HelperDuplicate[] = [];
+  for (const block of scriptBlocksOf(file, source)) {
+    const sf = ts.createSourceFile(file, block, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const visit = (node: ts.Node): void => {
+      if (functionLike(node) && node.body) {
+        // A binary byte formatter: a function that divides by 1024 and names KB.
+        let divides = false;
+        let namesKB = false;
+        const scan = (inner: ts.Node): void => {
+          if (inner !== node && functionLike(inner)) return;
+          if (ts.isNumericLiteral(inner) && inner.text === '1024') divides = true;
+          if (stringPieces(inner).some((piece) => /\bKB\b/.test(piece))) namesKB = true;
+          ts.forEachChild(inner, scan);
+        };
+        scan(node.body);
+        if (divides && namesKB) found.push('byte formatter');
+        // `if (value.length <= max) return value; return value.slice(0, max) + '…';`
+        if (ts.isBlock(node.body)) {
+          const statements = node.body.statements;
+          for (let i = 0; i + 1 < statements.length; i++) {
+            const guard = statements[i];
+            const kept = ts.isIfStatement(guard) && !guard.elseStatement ? returned(guard.thenStatement) : undefined;
+            const cut = returned(statements[i + 1]);
+            if (ts.isIfStatement(guard) && kept && cut && isEndTruncation(guard.expression, kept, cut)) found.push('end truncation');
+          }
+        }
+        // A function returning the registry's panes as the ingest role.
+        const result = ts.isBlock(node.body) ? returned(node.body) : node.body;
+        if (result && ts.isCallExpression(unwrapExpression(result)) &&
+          unwrapExpression((unwrapExpression(result) as ts.CallExpression).expression).getText() === 'iterPanes' &&
+          node.type?.getText().replace(/\s/g, '') === 'Iterable<ThreadPaneIngest>') {
+          found.push('ingest pane narrowing');
+        }
+      }
+      if ((ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) && node.name && ts.isIdentifier(node.name) && node.name.text === 'ingestPanes') {
+        found.push('ingest pane narrowing');
+      }
+      if (ts.isConditionalExpression(node) && isEndTruncation(node.condition, node.whenTrue, node.whenFalse)) found.push('end truncation');
+      if (ts.isPropertyAccessExpression(node) && node.name.text === 'writeText' && /\bclipboard\??$/.test(node.expression.getText())) {
+        found.push('clipboard write');
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  return found;
+}
+
+describe('consolidated helpers', () => {
+  it.each<[HelperDuplicate, string]>([
+    ['byte formatter', 'function size(n: number) { return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`; }'],
+    ['byte formatter', "const size = (n: number): string => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB');"],
+    ['end truncation', 'const t = v.length > 80 ? `${v.slice(0, 80)}…` : v;'],
+    ['end truncation', 'const t = (v.length <= max) ? v : v.slice(0, max) + "…";'],
+    ['end truncation', 'const t = v.length > 80 ? `${v.slice(0, 80)}\\u2026` : v;'],
+    ['end truncation', 'function t(v: string, max: number) { if (v.length <= max) return v; return `${v.slice(0, max)}…`; }'],
+    ['end truncation', 'function t(v: string, max: number) { if (v.length <= max) { return v; } return v.slice(0, max) + \'…\'; }'],
+    ['clipboard write', 'await navigator.clipboard.writeText(url);'],
+    ['clipboard write', 'await navigator.clipboard?.writeText(url);'],
+    ['clipboard write', 'await globalThis.navigator.clipboard.writeText(url);'],
+    ['ingest pane narrowing', 'function ingestPanes() { return []; }'],
+    ['ingest pane narrowing', 'function panes(): Iterable<ThreadPaneIngest> { return iterPanes(); }'],
+    ['ingest pane narrowing', 'const panes = (): Iterable<ThreadPaneIngest> => iterPanes();'],
+  ])('recognizes a hand-rolled %s: %s', (kind, source) => {
+    expect(findHelperDuplicates('sample.ts', source)).toContain(kind);
+  });
+
+  it.each([
+    // A cut that keeps fewer characters than it tests for is a different contract.
+    'const t = v.length > max ? `${v.slice(0, max - 1)}…` : v;',
+    'const t = v.length > 80 ? `${v.slice(0, 80)}...` : v;',
+    'const t = v.length > 80 ? `${other.slice(0, 80)}…` : v;',
+    'const mb = (bytes / 1024 / 1024).toFixed(1) + " MB";',
+    'await copyToClipboard(url);',
+    'function panes(): Iterable<ProviderEventPane> { return iterPanes(); }',
+  ])('permits distinct code: %s', (source) => {
+    expect(findHelperDuplicates('sample.ts', source)).toEqual([]);
+  });
+
+  it('keeps byte formatting, end truncation, clipboard writes and ingest-pane narrowing in their canonical modules', () => {
+    const offenders: string[] = [];
+    for (const file of sources.files(/\.(?:ts|js|svelte)$/)) {
+      const path = repoPath(file);
+      for (const kind of findHelperDuplicates(file, sources.text(file))) {
+        if (!HELPER_HOMES[kind].includes(path)) offenders.push(`${path}: ${kind}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});

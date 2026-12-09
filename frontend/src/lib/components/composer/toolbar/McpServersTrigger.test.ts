@@ -17,6 +17,7 @@ import { HOME_BACKEND } from '../../../transport/backendKey';
 import { noteThread } from '../../../transport/entityIndex';
 import { setCarriedSessionScopes } from '../../../transport/scopes';
 import { resetRunMode, setRunMode } from '../../../../test/runMode';
+import { flushMicrotasks } from '../../../../test/helpers/threadPane';
 
 function row(over: Partial<ThreadMCPServer> = {}): ThreadMCPServer {
   return new ThreadMCPServer({
@@ -305,7 +306,7 @@ it('waits for an empty-draft delete, then toggles on the placeholder it leaves r
   const item = await view.findByRole('menuitem', { name: 'srv Off' });
   await waitFor(() => expect(item).not.toHaveAttribute('aria-disabled', 'true'));
   await fireEvent.click(item);
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await flushMicrotasks();
   expect(threadToggle).not.toHaveBeenCalled();
   answer();
   await cleanup;

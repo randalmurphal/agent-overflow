@@ -3,7 +3,7 @@
   import AnsiText from './AnsiText.svelte';
   import CopyFooter from './CopyFooter.svelte';
   import type { PayloadExpansionHandle } from '../../stores/payloadExpansion.svelte';
-  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import type {
     PaneSession,
     RowUiRegistry,
@@ -106,7 +106,7 @@
         onclick={(event) => preservePaneScrollAnchor(pane, event, () => expansion.showFull())}
         data-testid="{testPrefix}-show-full"
       >
-        Load more output ({formatPayloadSize(expansion.totalSize)}) ↓
+        Load more output ({formatAttachmentSize(expansion.totalSize)}) ↓
       </button>
     {/if}
     {#if expansion.displayData}

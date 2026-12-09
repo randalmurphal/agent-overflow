@@ -54,9 +54,7 @@ describe('<ChatMarkdown> path-link rendering', () => {
       },
     });
 
-    // Give Streamdown async typesetting a tick; we want to be sure no
-    // anchor materializes after the fact.
-    await new Promise((resolve) => setTimeout(resolve, 16));
+    await waitFor(() => expect(container.textContent).toContain('src/foo.ts'));
 
     const anchor = container.querySelector('a[href^="agent-overflow:open"]');
     expect(anchor).toBeNull();
@@ -72,9 +70,8 @@ describe('<ChatMarkdown> path-link rendering', () => {
       },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 16));
+    await waitFor(() => expect(container.textContent).toContain('src/foo.ts'));
     expect(container.querySelector('a[href^="agent-overflow:open"]')).toBeNull();
-    expect(container.textContent).toContain('src/foo.ts');
   });
 
   it('drops the `@` mention prefix into the rendered anchor text', async () => {
@@ -199,9 +196,7 @@ describe('<ChatMarkdown> path-link rendering', () => {
       },
     });
 
-    // Give Streamdown a tick to settle in case it renders the link
-    // first and rewrites the href on a later pass.
-    await new Promise((resolve) => setTimeout(resolve, 16));
+    await waitFor(() => expect(container.textContent).toContain('click here'));
 
     const anchor = container.querySelector('a[href*="/etc/passwd"]');
     expect(anchor).toBeNull();

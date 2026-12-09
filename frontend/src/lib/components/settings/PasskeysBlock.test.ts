@@ -34,6 +34,7 @@ import { getToasts } from '../../stores/toast.svelte';
 import PasskeysBlock from './PasskeysBlock.svelte';
 import BiometricConfirmationRow from './BiometricConfirmationRow.svelte';
 import PasskeysBlockOnComputer from './__tests__/PasskeysBlockOnComputer.svelte';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 function passkey(overrides: Record<string, unknown> = {}) {
   return {
@@ -391,7 +392,7 @@ describe('<PasskeysBlock>', () => {
     // Subsequent window focus events after unarming must not keep firing RPCs.
     window.dispatchEvent(new Event('focus'));
     window.dispatchEvent(new Event('focus'));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
     expect(listPasskeys).toHaveBeenCalledTimes(callsAfterClose + 1);
   });
 

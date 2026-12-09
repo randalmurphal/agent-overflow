@@ -3,6 +3,7 @@
 // bounded here before anything renders or copies it.
 
 import type { BackendKey } from './backendKey';
+import { truncateEnd } from '../utils/truncate';
 
 export interface ErrorDetail {
   /** Matches the backend log line `(id: <ref>)` holding the full error. */
@@ -32,7 +33,7 @@ export function parseErrorDetail(value: unknown, backend: BackendKey): ErrorDeta
     ? chain
       .filter((layer): layer is string => typeof layer === 'string')
       .slice(0, MAX_CHAIN_LAYERS)
-      .map((layer) => (layer.length > MAX_LAYER_LENGTH ? `${layer.slice(0, MAX_LAYER_LENGTH)}…` : layer))
+      .map((layer) => truncateEnd(layer, MAX_LAYER_LENGTH))
     : [];
   return { ref, method, at, chain: layers, backend };
 }

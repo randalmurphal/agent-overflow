@@ -14,6 +14,7 @@
 // Codex helpers.
 
 import { parseJsonObject } from './parseJsonObject';
+import { truncateEnd } from './truncate';
 
 function readStringField(obj: Record<string, unknown> | null, key: string): string {
   if (!obj) return '';
@@ -187,6 +188,6 @@ export function deriveClaudeSubagentDescription(
   const desc = readStringField(input, 'description');
   if (desc) return desc;
   const prompt = readStringField(input, 'prompt');
-  if (prompt) return prompt.length > 80 ? `${prompt.slice(0, 80)}…` : prompt;
+  if (prompt) return truncateEnd(prompt, 80);
   return '';
 }

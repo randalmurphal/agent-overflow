@@ -45,6 +45,7 @@ import { parseJsonObject } from './parseJsonObject';
 import { displayModelLabel } from './modelLabels';
 import { effortLabel, joinLabelParts } from './effortLabels';
 import { extractClaudeTaskID } from './claudeTaskMeta';
+import { truncateEnd } from './truncate';
 import {
   deriveClaudeSubagentLabel,
   knownEffort,
@@ -734,5 +735,5 @@ export function codexSubagentTaskDescription(info: CodexSubagentLaunchInfo): str
   const text = info.prompt || info.taskLabel;
   const shown = text.toLowerCase();
   if (!text || shown === info.agentLabel.trim().toLowerCase() || shown === info.taskLabel.toLowerCase()) return '';
-  return text.length > 80 ? `${text.slice(0, 80)}\u2026` : text;
+  return truncateEnd(text, 80);
 }

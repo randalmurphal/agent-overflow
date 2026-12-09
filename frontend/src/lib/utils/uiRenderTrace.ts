@@ -3,6 +3,7 @@ import { UI_TRACE_MAX_LINE_BYTES } from './uiTraceLimits';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { createStore } from './store.svelte';
+import { copyToClipboard } from './clipboard';
 
 // The trace surface is opt-in at build time via VITE_AGENT_OVERFLOW_UI_TRACE
 // (set by `make dev DEBUG=1` / `make dev-wsl DEBUG=1`). Vite inlines the
@@ -366,13 +367,7 @@ async function captureBugReport(): Promise<void> {
     console.warn('[BugReport] Failed to bookmark trace:', err);
   }
   const copyPath = bookmarkPath || lastTraceFilePath;
-  if (copyPath && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(copyPath);
-    } catch (err) {
-      console.warn('[BugReport] Failed to copy path to clipboard:', err);
-    }
-  }
+  if (copyPath) await copyToClipboard(copyPath);
   const message = bookmarkPath
     ? `[BugReport] Bookmark saved. Path copied to clipboard:\n${bookmarkPath}`
     : lastTraceFilePath

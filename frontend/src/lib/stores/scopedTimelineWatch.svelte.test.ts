@@ -20,7 +20,14 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+// The view re-reads through a refresh scheduler (`setTimeout` against
+// `Date.now()`). Faking both lets a test run out every armed re-read before
+// it says no more reads follow.
+function fakeRefreshTimers(): void {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+}
 
 function reads(): number { return log.filter(entry => entry.startsWith('read')).length; }
 function lastWatchBefore(index: number): string | undefined {
@@ -43,6 +50,7 @@ it('watches its scope before its first read, adds its launch row\'s scope once r
     return { status: 'stale', epoch: 1, rev: 1, generation: 'test-generation', page };
   });
   log = [];
+  fakeRefreshTimers();
 
   const view = createAgentScopeView(pane, 'inner', { viewKey: 'agent', openAgentPane: () => {} });
   view.start();
@@ -59,7 +67,7 @@ it('watches its scope before its first read, adds its launch row\'s scope once r
     expect(view.pane.getItemById('inner-child')).toBeDefined();
 
     // Resolution that names nothing new reads nothing more.
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await vi.runAllTimersAsync();
     expect(reads()).toBe(2);
   } finally {
     view.dispose();
@@ -82,12 +90,13 @@ it('a top-level agent\'s view watches only its own scope and reads once', async 
     return { status: 'stale', epoch: 1, rev: 1, generation: 'test-generation', page };
   });
   log = [];
+  fakeRefreshTimers();
 
   const view = createAgentScopeView(pane, 'agent', { viewKey: 'agent', openAgentPane: () => {} });
   view.start();
   try {
     await vi.waitFor(() => expect(view.pane.loading).toBe(false));
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await vi.runAllTimersAsync();
     expect(reads()).toBe(1);
     expect(lastWatchBefore(log.indexOf('read agent'))).toBe('watch t/agent');
     expect(log.filter(entry => entry.startsWith('watch')).every(entry => entry === 'watch t/agent')).toBe(true);

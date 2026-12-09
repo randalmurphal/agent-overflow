@@ -6,6 +6,7 @@ import {
   getProviderAccount,
   setProviderAccount,
 } from './accountInfo.svelte';
+import { resetRegistry } from '../../test/resetRegistry';
 
 describe('accountInfo store', () => {
 
@@ -51,15 +52,12 @@ describe('accountInfo store', () => {
     expect(getProviderAccount('claude')).toBeNull();
   });
 
-  // The two tests below run in order: the first leaves selections and a
-  // generation, the second starts from neither after the between-test reset.
-  it('leaves selections for the reset after it', () => {
+  it('starts from no selection or generation after the reset', async () => {
     setProviderAccount('claude', { subscriptionType: 'Claude Max' }, 'claude-account', 5);
     setProviderAccount('codex', { subscriptionType: 'pro' });
     expect(getProviderAccount('claude')?.accountId).toBe('claude-account');
-  });
 
-  it('starts the next test with no selection or generation', () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     expect(getProviderAccount('claude')).toBeNull();
     expect(getProviderAccount('codex')).toBeNull();
     setProviderAccount('claude', { subscriptionType: 'Claude Pro' }, 'older', 1);

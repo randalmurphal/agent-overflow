@@ -15,11 +15,8 @@
   import DevServerChip from './DevServerChip.svelte';
   import { loopbackDevServerURL } from '../../stores/externalLinks';
   import { previewChipFor, previewRouted } from '../../stores/devServers.svelte';
-  import {
-    createPayloadExpansion,
-    formatPayloadSize,
-    keepExpandedPayloadFresh,
-  } from '../../stores/payloadExpansion.svelte';
+  import { createPayloadExpansion, keepExpandedPayloadFresh } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import AnsiText from './AnsiText.svelte';
   import BackgroundTaskLiveTail from './BackgroundTaskLiveTail.svelte';
   import {
@@ -404,7 +401,7 @@
               onclick={(event) => preservePaneScrollAnchor(pane, event, () => expansion.showFull())}
               data-testid="command-output-show-full"
             >
-              Show more output ({formatPayloadSize(expansion.totalSize)})
+              Show more output ({formatAttachmentSize(expansion.totalSize)})
             </button>
           {/if}
         {:else if deferredOutputState === 'loading'}

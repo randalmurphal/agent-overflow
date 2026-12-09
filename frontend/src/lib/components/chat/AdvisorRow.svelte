@@ -30,6 +30,7 @@
   import ChatMarkdown from './ChatMarkdown.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import { formatDurationMs, formatTimeOfDay } from '../../utils/format';
+  import { truncateEnd } from '../../utils/truncate';
   import { displayModelLabel } from '../../utils/modelLabels';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { importUnavailableLabel } from '../../utils/importUnavailable';
@@ -99,8 +100,7 @@
     const stored = typeof summaryMeta?.preview === 'string' ? summaryMeta.preview : '';
     const source = expansion.displayData ?? stored;
     const trimmed = source.trim();
-    if (trimmed.length <= PREVIEW_MAX_CHARS) return trimmed;
-    return `${trimmed.slice(0, PREVIEW_MAX_CHARS)}…`;
+    return truncateEnd(trimmed, PREVIEW_MAX_CHARS);
   });
 
   let time = $derived(formatTimeOfDay(item.createdAt));

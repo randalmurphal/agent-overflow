@@ -1,5 +1,5 @@
 import { errString } from '../utils/errors';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import { registerPaneForTest } from './panes.svelte';
 import {
@@ -17,6 +17,7 @@ import { noteProject } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
 import type { TransportHello } from '../transport/wsClient';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { makeThread } from '../../test/helpers/chat';
 import type { Project } from '../types/models';
 import type { ThreadDefaults } from './bindings';
@@ -922,18 +923,11 @@ describe('applyInitialDraftDefaults baseline check', () => {
   });
 });
 
-describe('the store between tests', () => {
-  let released = false;
-  // Runs after the reset that follows the test.
-  afterAll(async () => {
-    await flushMicrotasks();
-    expect(released).toBe(true);
-    expect(getNewThreadDefaultsTrackedProjectOpsForTest()).toBe(0);
-  });
-
+describe('the store across a reset', () => {
   // No pane owns the waiting draft, so closing the test's panes, which
   // cancels their own drafts' waits, cannot release it.
-  it('leaves a materialization waiting on an unanswered picker write at the end of the test', async () => {
+  it('releases a materialization waiting on an unanswered picker write', async () => {
+    let released = false;
     const proj = registerProject('reset-wait');
     const write = deferred();
     setBindingMock('UpdateNewThreadDefaults', () => write.promise);
@@ -946,5 +940,10 @@ describe('the store between tests', () => {
     void wait?.then(() => { released = true; });
     await flushMicrotasks();
     expect(released).toBe(false);
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    await flushMicrotasks();
+    expect(released).toBe(true);
+    expect(getNewThreadDefaultsTrackedProjectOpsForTest()).toBe(0);
   });
 });

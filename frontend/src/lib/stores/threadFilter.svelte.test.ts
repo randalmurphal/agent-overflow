@@ -8,6 +8,7 @@ import {
   setThreadSelection,
   toggleThreadSelection,
 } from './threadFilter.svelte';
+import { resetRegistry } from '../../test/resetRegistry';
 
 describe('threadFilter store', () => {
 
@@ -46,15 +47,13 @@ describe('threadFilter store', () => {
   });
 });
 
-// The tests run in order: the second sees what the first left. The store
-// resets itself between tests; no test clears it.
+// The store resets itself between tests; no test clears it.
 describe('threadFilter between tests', () => {
-  it('a test leaves a query and a selection', () => {
+  it('the reset after a test clears the query and the selection it left', async () => {
     setThreadFilterQuery('left behind');
     setThreadSelection(['a']);
-  });
 
-  it('the next test starts with neither', () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     expect(getThreadFilterQuery()).toBe('');
     expect(getSelectedThreadIds().size).toBe(0);
   });

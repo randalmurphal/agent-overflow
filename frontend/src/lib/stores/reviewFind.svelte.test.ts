@@ -861,6 +861,9 @@ describe('review find over evicted diff text', () => {
   }
 
   it('a close while a read is out leaves nothing behind when it lands', async () => {
+    // The scan pauses on `setTimeout`: faked, a scan the close failed to
+    // stop would run to its end below.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { parser, files, source } = evictedFiles();
     try {
       const open = gate(source);
@@ -871,7 +874,7 @@ describe('review find over evicted diff text', () => {
       find.clear();
       const reads = source.read.mock.calls.length;
       open();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await vi.runAllTimersAsync();
       expect([find.result.count, find.result.pending, find.hits.length]).toEqual([0, false, 0]);
       expect(paints.at(-1)).toEqual(['', null]);
       expect(source.read.mock.calls.length).toBeLessThan(reads + 30);

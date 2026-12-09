@@ -16,7 +16,7 @@
   import MenuItem from '../primitives/MenuItem.svelte';
   import Popover from '../primitives/Popover.svelte';
   import type { ImportProjectGroup } from '../../types/sessionImport';
-  import { truncateMiddle } from '../../utils/format';
+  import { truncateMiddle } from '../../utils/truncate';
 
   interface Props {
     groups: readonly ImportProjectGroup[];

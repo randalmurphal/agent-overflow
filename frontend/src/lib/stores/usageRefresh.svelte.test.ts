@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bumpAllUsageRefresh, bumpUsageRefresh, onGlobalUsageRefresh, onThreadUsageRefresh } from './usageRefresh.svelte';
+import { resetRegistry } from '../../test/resetRegistry';
 
 describe('usageRefresh', () => {
   it('notifies the thread\'s listeners until they unsubscribe', () => {
@@ -33,21 +34,18 @@ describe('usageRefresh', () => {
   });
 });
 
-// The tests run in order: the second sees what the first left.
 describe('usageRefresh between tests', () => {
-  let calls = 0;
-  const leftover = () => {
-    calls += 1;
-  };
-
-  it('a test leaves thread and global listeners subscribed', () => {
+  it('the reset after a test drops the thread and global listeners it left subscribed', async () => {
+    let calls = 0;
+    const leftover = () => {
+      calls += 1;
+    };
     onThreadUsageRefresh('t1', leftover);
     onGlobalUsageRefresh(leftover);
     bumpUsageRefresh('t1');
     expect(calls).toBe(2);
-  });
 
-  it('the next test starts with no listener', () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     bumpAllUsageRefresh();
     expect(calls).toBe(2);
   });

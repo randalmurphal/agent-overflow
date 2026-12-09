@@ -43,8 +43,9 @@ export function imageRowHeight(sides: number, split: boolean): number {
   return PAD_PX * 2 + stacked * (REVIEW_IMAGE_AREA_PX + REVIEW_IMAGE_CAPTION_PX) + (stacked - 1) * STACK_GAP_PX;
 }
 
-/** Bytes for a caption: `812 B`, `4.2 KB`, `1.5 MB`. */
-export function formatBytes(bytes: number): string {
+/** Bytes for an image caption: `812 B`, `4.2 KB`, `30 MB`. Whole units from
+ * 10 up, so a caption under a thumbnail stays short. */
+export function formatImageSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ['KB', 'MB', 'GB'];
   let value = bytes / 1024;

@@ -197,9 +197,8 @@ describe('the Android engine', () => {
       await settle();
       playback.stop();
       expect(await playback.done).toBe('stopped');
-      // Let any straggling microtasks settle.
-      for (let i = 0; i < 10; i += 1) await Promise.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Node reports an unhandled rejection before the next task runs.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', handler);

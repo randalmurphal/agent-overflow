@@ -70,12 +70,12 @@ type ProviderEventPane = ThreadPaneIngest &
     | 'applyUnsavedRows'
   >;
 
-function ingestPanes(): Iterable<ProviderEventPane> {
+function providerEventPanes(): Iterable<ProviderEventPane> {
   return iterPanes();
 }
 
 function paneShowsThread(threadId: string): boolean {
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId === threadId) return true;
   }
   return false;
@@ -104,7 +104,7 @@ function failureIsOurs(connectionId: string | undefined): boolean {
 
 export function applyModelFallback(evt: ModelFallbackEvent): void {
   if (!evt?.threadId) return;
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId === evt.threadId) {
       pane.applyEffectiveModel(evt.effectiveModel ?? '', evt.revision);
     }
@@ -121,7 +121,7 @@ export function applyApprovalEvent(evt: ApprovalEvent): void {
       evt.request.kind,
       evt.request.routedTo,
     );
-    for (const pane of ingestPanes()) {
+    for (const pane of providerEventPanes()) {
       if (pane.threadId === evt.request.threadId) {
         pane.addApproval(evt.request);
       }
@@ -137,7 +137,7 @@ export function applyApprovalEvent(evt: ApprovalEvent): void {
 
   if ((evt.action === 'resolve' || evt.action === 'fail') && evt.requestId) {
     projectApprovalResolution(evt.threadId, evt.requestId);
-    for (const pane of ingestPanes()) {
+    for (const pane of providerEventPanes()) {
       if (evt.threadId && pane.threadId !== evt.threadId) continue;
       const hadApproval = pane.pendingApprovals.some((approval) => approval.requestId === evt.requestId);
       pane.removeApproval(evt.requestId);
@@ -153,7 +153,7 @@ export function applyUserInputEvent(evt: UserInputEvent): void {
 
   if (evt.action === 'request' && evt.request?.threadId) {
     projectUserInputRequest(evt.request.threadId, evt.request.requestId, evt.request.routedTo);
-    for (const pane of ingestPanes()) {
+    for (const pane of providerEventPanes()) {
       if (pane.threadId === evt.request.threadId) {
         pane.addUserInput(evt.request);
       }
@@ -169,7 +169,7 @@ export function applyUserInputEvent(evt: UserInputEvent): void {
 
   if ((evt.action === 'resolve' || evt.action === 'fail') && evt.requestId) {
     projectUserInputResolution(evt.threadId, evt.requestId);
-    for (const pane of ingestPanes()) {
+    for (const pane of providerEventPanes()) {
       if (evt.threadId && pane.threadId !== evt.threadId) continue;
       const hadRequest = pane.pendingUserInputs.some((request) => request.requestId === evt.requestId);
       pane.removeUserInput(evt.requestId);
@@ -229,7 +229,7 @@ export function applyUsageEvent(evt: UsageEvent, backend: BackendKey = HOME_BACK
       }
     : null;
 
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     if (payload) {
       pane.setContextWindow(payload);
@@ -335,7 +335,7 @@ export function applyProviderStatus(evt: ProviderStatusEvent, backend: BackendKe
   // shows. `null` here would make it the one pane showing nothing.
   const banner = effectiveStatus === 'ready' ? undefined : normalized;
   const sessionKind = sessionBannerKind(evt.kind);
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.thread?.provider !== provider) continue;
     if (threadMachine(pane.threadId ?? '', pane.thread?.projectId) !== backend) continue;
     // Kind-bearing events can carry a threadId for per-pane scoping; when
@@ -421,7 +421,7 @@ export function applyThreadUnsavedRows(
 ): void {
   if (!evt?.threadId) return;
   const normalized = { ...evt, rows: evt.rows ?? [] };
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     if (threadMachine(pane.threadId, pane.thread?.projectId) !== backend) continue;
     pane.applyUnsavedRows(normalized);
@@ -430,7 +430,7 @@ export function applyThreadUnsavedRows(
 
 export function applyProviderSessionAccount(evt: ProviderSessionAccountEvent): void {
   if (!evt?.threadId) return;
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     pane.setProviderSessionAccount(evt.connected ? evt : null);
     // The session banners (stale binary, stale prompt) are claims about the
@@ -467,7 +467,7 @@ export function applyTurnStarted(evt: TurnStartedEvent, sequence?: number): void
   // serving — any stale session_died banner for this thread is now
   // contradicted by visible streaming. Scoped to session-kind so this
   // doesn't clobber an orthogonal error sharing the slot.
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     pane.clearSessionError();
   }
@@ -525,7 +525,7 @@ export function applyTurnCompleted(evt: TurnCompletedEvent, sequence?: number): 
     },
     usageSnapshot,
   );
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     pane.settleTurn(settled);
   }
@@ -559,7 +559,7 @@ export function applySessionDied(evt: SessionDiedEvent): void {
   if (!evt?.threadId) return;
   projectSendResolved(evt.threadId, { error: true });
   const message = sessionDiedBannerMessage(evt);
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     pane.setSessionError(message);
   }
@@ -589,7 +589,7 @@ function sessionDiedBannerMessage(evt: SessionDiedEvent): string {
 export function applyTodoUpdate(evt: TodoUpdateEvent): void {
   if (!evt?.threadId) return;
   const steps = Array.isArray(evt.steps) ? evt.steps : [];
-  for (const pane of ingestPanes()) {
+  for (const pane of providerEventPanes()) {
     if (pane.threadId !== evt.threadId) continue;
     pane.setLiveTodo(steps);
   }

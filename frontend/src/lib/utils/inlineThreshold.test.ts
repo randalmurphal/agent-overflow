@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_INLINE_BYTES, shouldLazyLoad, truncateForPreview } from './inlineThreshold';
+import { MAX_INLINE_BYTES, shouldLazyLoad } from './inlineThreshold';
 
 describe('inlineThreshold', () => {
   describe('MAX_INLINE_BYTES', () => {
@@ -20,33 +20,6 @@ describe('inlineThreshold', () => {
       ['returns true for a large preview', 'x'.repeat(100_000), true],
     ])('%s', (_name, preview, want) => {
       expect(shouldLazyLoad(preview)).toBe(want);
-    });
-  });
-
-  describe('truncateForPreview', () => {
-    it.each([
-      ['returns the original text unchanged when it is under the threshold', 'short preview'],
-      ['returns the original text unchanged at the exact boundary', 'a'.repeat(MAX_INLINE_BYTES)],
-    ])('%s', (_name, input) => {
-      expect(truncateForPreview(input)).toBe(input);
-    });
-
-    it('truncates and appends an ellipsis when text exceeds the threshold', () => {
-      const input = 'a'.repeat(MAX_INLINE_BYTES + 100);
-      const result = truncateForPreview(input);
-      expect(result.length).toBe(MAX_INLINE_BYTES + 1); // +1 for the ellipsis char
-      expect(result.endsWith('…')).toBe(true);
-      expect(result.startsWith('a'.repeat(MAX_INLINE_BYTES))).toBe(true);
-    });
-
-    it('honours a caller-provided max', () => {
-      const result = truncateForPreview('abcdefghij', 4);
-      expect(result).toBe('abcd…');
-    });
-
-    it('does not truncate when caller-provided max is larger than input', () => {
-      const result = truncateForPreview('abc', 100);
-      expect(result).toBe('abc');
     });
   });
 });

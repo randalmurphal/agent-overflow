@@ -43,6 +43,7 @@ import {
   setPaneLayoutItemsForTest,
 } from './paneLayout.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import type { Thread } from '../types/models';
 
 function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
@@ -66,11 +67,11 @@ function mockThreadSwitch(thread: Thread): void {
 }
 
 describe('panes store', () => {
-  beforeEach(() => {
-    // Module state is shared across tests; drain between cases.
+  function setUp(): void {
     setMainPaneLayoutForTest();
     setBindingMock('AutoResumeThread', async () => {});
-  });
+  }
+  beforeEach(setUp);
 
   describe('getMainPane()', () => {
     it('fails visibly when the main pane is missing', () => {
@@ -633,24 +634,21 @@ describe('panes store', () => {
       expect(getFocusedPaneId()).toBe('a');
     });
 
-    // An ordered pair: the first test ends with a restore still out, the
-    // second lets it finish after the reset between them.
-    let finishRestore: (() => void) | null = null;
-    it('ends with a restore still out', async () => {
-      const thread = makeFixtureThread({ id: 'restore-held' });
-      mockThreadSwitch(thread);
-      setBindingMock('SwitchThread', () => new Promise<Thread>((resolve) => { finishRestore = () => resolve(thread); }));
-      void hydrateRestoredPaneRegistry([{ paneId: 'a', thread }], 'a');
-      await vi.waitFor(() => expect(finishRestore).not.toBeNull());
-    });
-
     it('saves a thread change once a restore begun before the reset finishes', async () => {
+      const held = makeFixtureThread({ id: 'restore-held' });
+      mockThreadSwitch(held);
+      let finishRestore: (() => void) | undefined;
+      setBindingMock('SwitchThread', () => new Promise<Thread>((resolve) => { finishRestore = () => resolve(held); }));
+      void hydrateRestoredPaneRegistry([{ paneId: 'a', thread: held }], 'a');
+      await vi.waitFor(() => expect(finishRestore).toBeDefined());
+
+      expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+      setUp();
       const thread = makeFixtureThread({ id: 'after-reset' });
       mockThreadSwitch(thread);
       const persisted = vi.fn();
       setPanePersistenceHandler(persisted);
       finishRestore?.();
-      finishRestore = null;
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
       persisted.mockClear();
 

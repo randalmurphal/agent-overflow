@@ -42,6 +42,7 @@ import {
 import { installPaneMocks, makeItem } from '../../test/helpers/chat';
 import { setHostWindowFromBootstrap } from '../transport/pageHost';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { restoreTicketPane, ticketPaneCarrier, ticketPaneRecord } from './ticketPanes.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 
@@ -150,33 +151,31 @@ describe('pane layout persistence', () => {
     expect(getAllPanes().get('chosen-now')?.threadId).toBe('thread-1');
   });
 
-  beforeEach(async () => {
+  async function setUp(): Promise<void> {
     localStorage.removeItem(LEGACY_KEY);
     setMainPaneLayoutForTest();
     installPaneLayoutPersistence();
     await installUIStateMock();
-  });
+  }
+  beforeEach(setUp);
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  // An ordered pair: the first test ends with a restore waiting on its
-  // thread read, the second answers that read after the reset.
-  let answerAbandonedRead: (() => void) | null = null;
-  it('ends with a restore waiting on its thread read', async () => {
+  it('applies nothing from a restore begun before the reset', async () => {
     const left = makeFixtureThread({ id: 'left-thread' });
+    let answerAbandonedRead: (() => void) | undefined;
     await installUIStateMock(makeSavedLayout([{ paneId: 'left', threadId: 'left-thread', widthPx: 660 }], 'left'));
     setBindingMock('ListThreads', () => new Promise<Thread[]>((resolve) => { answerAbandonedRead = () => resolve([left]); }));
     void loadPersistedPaneLayout();
-    await vi.waitFor(() => expect(answerAbandonedRead).not.toBeNull());
-  });
+    await vi.waitFor(() => expect(answerAbandonedRead).toBeDefined());
 
-  it('applies nothing from a restore begun before the reset', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    await setUp();
     installPaneMocks();
     answerAbandonedRead?.();
-    answerAbandonedRead = null;
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
     expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['main']);
     expect(getAllPanes().has('left')).toBe(false);

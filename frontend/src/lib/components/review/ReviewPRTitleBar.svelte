@@ -12,7 +12,7 @@
   import ReviewCIChips from './ReviewCIChips.svelte';
   import ReviewUnresolvedStepper from './ReviewUnresolvedStepper.svelte';
   import { handleExternalURL } from '../../stores/externalLinks';
-  import { truncateMiddle } from '../../utils/format';
+  import { truncateMiddle } from '../../utils/truncate';
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, readinessPill } from '../../utils/reviewReadiness';
   import type { ForgeFailure } from '../../utils/forgeFailure';

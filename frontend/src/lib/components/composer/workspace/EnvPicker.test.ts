@@ -146,7 +146,7 @@ describe('<EnvPicker>', () => {
       const { getByTestId, findByRole } = render(EnvPicker, { props: { pane, workspaceLock: makeWorkspaceLock() } });
       await fireEvent.click(getByTestId('env-picker-trigger'));
       await fireEvent.click(await findByRole('menuitem', { name: choice === 'New Worktree' ? /New Worktree/ : /wt-feature/ }));
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await flushMicrotasks();
       expect(update).not.toHaveBeenCalled();
       expect(create).not.toHaveBeenCalled();
       answer();

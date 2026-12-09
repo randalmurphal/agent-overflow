@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, imageRowHeight, imageSides, isImagePath, isSvgPath, REVIEW_IMAGE_AREA_PX, REVIEW_IMAGE_CAPTION_PX } from './reviewImageRows';
+import { formatImageSize, imageRowHeight, imageSides, isImagePath, isSvgPath, REVIEW_IMAGE_AREA_PX, REVIEW_IMAGE_CAPTION_PX } from './reviewImageRows';
 
 describe('review image rows', () => {
   it('knows the image types the webview renders, by extension only', () => {
@@ -25,9 +25,9 @@ describe('review image rows', () => {
   });
 
   it('formats byte sizes for captions', () => {
-    expect(formatBytes(812)).toBe('812 B');
-    expect(formatBytes(4300)).toBe('4.2 KB');
-    expect(formatBytes(1536 * 1024)).toBe('1.5 MB');
-    expect(formatBytes(30 * 1024 * 1024)).toBe('30 MB');
+    expect(formatImageSize(812)).toBe('812 B');
+    expect(formatImageSize(4300)).toBe('4.2 KB');
+    expect(formatImageSize(1536 * 1024)).toBe('1.5 MB');
+    expect(formatImageSize(30 * 1024 * 1024)).toBe('30 MB');
   });
 });

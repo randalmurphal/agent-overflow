@@ -31,7 +31,7 @@
   import WorkflowRunMapSummaryRow from './WorkflowRunMapSummaryRow.svelte';
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
-  import { truncateMiddle } from '../../utils/format';
+  import { truncateMiddle } from '../../utils/truncate';
   import type { RunMapCompositionNode, RunMapSegmentNode } from '../../utils/workflowRunMap';
   import {
     runMapNodeStyle,

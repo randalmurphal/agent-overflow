@@ -29,7 +29,7 @@
   import type { ImportRowResult, ImportableSession } from '../../types/sessionImport';
   import { countNoun, relativeTime } from '../../utils/format';
   import { getSessionImportBackend } from '../../stores/sessionImport.svelte';
-  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
 
   interface Props {
     row: ImportableSession;
@@ -65,7 +65,7 @@
   // Every other chip and stamp reads from the row/result, so derive the
   // labels here rather than branching inside the template.
   let subagentLabel = $derived(row.subagentCount > 0 ? countNoun(row.subagentCount, 'subagent') : '');
-  let sizeLabel = $derived(row.sizeBytes > 0 ? formatPayloadSize(row.sizeBytes) : '');
+  let sizeLabel = $derived(row.sizeBytes > 0 ? formatAttachmentSize(row.sizeBytes) : '');
   // These rows are hidden by default and look like any other when shown, so
   // the answer to "why is this one here?" is a hover away rather than a chip
   // spending row width. The marker names WHAT recorded the provenance, which

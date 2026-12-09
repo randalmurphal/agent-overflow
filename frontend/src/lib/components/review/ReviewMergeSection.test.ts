@@ -11,6 +11,7 @@ import { getBindingMock, setBindingMock, setReviewDiffMock } from '../../../test
 import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
 import { PR_KEY, mountReviewPanePR, prDetailFixture, resetReviewPanePR, type ReviewPaneView } from '../../../test/helpers/reviewPanePR';
 import type { PRDetail } from '../../types/models';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 // The Merge section through the whole pane: the store's actions, the
 // pump's frames and the section's rows together, one row of the spec's
@@ -514,7 +515,7 @@ describe('<ReviewMergeSection> guards', () => {
       openPrUrl: '',
       openPrNumber: 0,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await flushMicrotasks();
     expect(view.getByTestId('review-pr-readiness')).toHaveTextContent('Merged');
     expect(view.getByTestId('review-pr-merge')).toBeInTheDocument();
   });

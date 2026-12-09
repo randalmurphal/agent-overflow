@@ -21,11 +21,8 @@
   import LazyContentBlock from './LazyContentBlock.svelte';
   import ToolDecisionChip from './ToolDecisionChip.svelte';
   import EditorLink from '../common/EditorLink.svelte';
-  import {
-    createPayloadExpansion,
-    formatPayloadSize,
-    keepExpandedPayloadFresh,
-  } from '../../stores/payloadExpansion.svelte';
+  import { createPayloadExpansion, keepExpandedPayloadFresh } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import { openReviewForItem } from './reviewTrigger';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import ToolKindIcon from './ToolKindIcon.svelte';
@@ -292,7 +289,7 @@
                   onclick={(event) => preservePaneScrollAnchor(pane, event, () => expansion.showFull())}
                   data-testid="tool-result-patch-show-full"
                 >
-                  Show more output ({formatPayloadSize(expansion.totalSize)}) ↓
+                  Show more output ({formatAttachmentSize(expansion.totalSize)}) ↓
                 </button>
               {/if}
             {/if}

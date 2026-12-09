@@ -26,7 +26,7 @@
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
   import { nowMs } from '../../utils/clock';
-  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
 
   let { threadId, launchId }: { threadId: string; launchId: string } = $props();
 
@@ -87,7 +87,7 @@
 >
   {#if tail?.truncated}
     <p class="px-3 pt-1 text-[0.625rem] text-fg-subtle" data-testid="background-task-live-tail-truncated">
-      Earlier output not shown{tail.size > 0 ? ` (${formatPayloadSize(tail.size)} so far)` : ''}
+      Earlier output not shown{tail.size > 0 ? ` (${formatAttachmentSize(tail.size)} so far)` : ''}
     </p>
   {/if}
   <!-- Ten lines of output tall: the box carries the output's type, so `lh`

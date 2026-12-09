@@ -27,7 +27,7 @@ import {
   type ThreadActionCtx,
 } from './threadRowActions';
 import { makeThread } from '../../test/helpers/chat';
-import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
+import { flushMicrotasks, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { Project, Thread } from '../types/models';
 
@@ -107,7 +107,7 @@ describe('row writers during an empty-draft delete', () => {
     const call = setBindingMock(rpc, rowRpc[rpc] as never);
     const cleanup = cleanupInFlight(pane, true);
     const written = write(pane);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await flushMicrotasks();
     expect(call).not.toHaveBeenCalled();
     cleanup.answer();
     await cleanup.settled;
@@ -121,7 +121,7 @@ describe('row writers during an empty-draft delete', () => {
     const call = setBindingMock('UpdateThreadModelSelection', rowRpc.UpdateThreadModelSelection as never);
     const cleanup = cleanupInFlight(pane, false);
     const written = applyThreadModelSelection(pane, 'claude', 'claude-opus-4-1');
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await flushMicrotasks();
     expect(call).not.toHaveBeenCalled();
     cleanup.answer();
     expect(await written).toEqual({ ok: true });

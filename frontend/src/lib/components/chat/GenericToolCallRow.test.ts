@@ -15,6 +15,7 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 // Minimal fake pane that satisfies the expansion-registry surface
 // GenericToolCallRow reads from. Shared between tests that need a pane
@@ -893,7 +894,7 @@ describe('<GenericToolCallRow> AO tools', () => {
     setBindingMock('ListThreadRemoteCommands', vi.fn(async () => []));
     const item = remoteRun({ computer_id: 'far', request_id: REQUEST, argv: ['make'] }, { status: 'completed' });
     const { getByTestId } = render(GenericToolCallRow, { props: { item } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
     expect(getByTestId('tool-call-card-status-slot').querySelector('[data-testid="indicator"]')).toBeNull();
   });
 

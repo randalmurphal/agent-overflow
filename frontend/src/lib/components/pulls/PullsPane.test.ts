@@ -13,6 +13,7 @@ import { TransportError } from '../../transport/wsClient';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { PULLS_PANE, installPullsPaneMocks, prDetail, pullItem, pullRowKey, pullsProject, pullsSnapshot, resetPullsPane } from '../../../test/helpers/pullsPane';
 import { applyPRReviewUpdated } from '../../stores/eventsPRReview';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 function mountPane() {
   return render(PullsPane, { paneId: PULLS_PANE });
@@ -253,7 +254,7 @@ describe('a retained review off screen', () => {
     await waitFor(() => expect(selectedPR(PULLS_PANE)?.key).toBe(pullRowKey(6)));
     frame('sha-5b', 10);
     await waitFor(() => expect(view.getByTestId('review-pane')).toBeInTheDocument());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
     expect(conflicts).toHaveBeenCalledTimes(1);
 
     // Shown again: the snapshot moved meanwhile, so it reads.
@@ -265,7 +266,7 @@ describe('a retained review off screen', () => {
     await fireEvent.click(view.getByRole('radio', { name: 'Pipelines' }));
     await waitFor(() => expect(view.queryByTestId('review-pane')).toBeNull());
     frame('sha-5c', 11);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushMicrotasks();
     expect(conflicts).toHaveBeenCalledTimes(2);
     await fireEvent.click(view.getByRole('radio', { name: 'Merge requests' }));
     await waitFor(() => expect(conflicts).toHaveBeenCalledTimes(3));

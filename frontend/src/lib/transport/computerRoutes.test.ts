@@ -351,8 +351,8 @@ it('resolves to the fallback when every probe rejects without leaking unhandled 
     routes.failComputerRoute(ctx, primary.endpoint);
     mocks.probe.mockRejectedValue(new Error('unreachable'));
     await expect(routes.fetchComputerRoute(ctx, vi.fn(), request)).rejects.toThrow('did not answer at any verified address');
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Node reports an unhandled rejection before the next task runs.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(unhandled).toEqual([]);
   } finally {
     process.off('unhandledRejection', handler);

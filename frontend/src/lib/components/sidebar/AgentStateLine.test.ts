@@ -2,13 +2,14 @@
 // agents whose reads answer at different speeds must not keep each other
 // reading: the store once reassigned its map on every answer, and a mount
 // effect that read that map re-ran on each, so the two rows asked forever.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import AgentStateLine from './AgentStateLine.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { replaceAllThreads } from '../../stores/threads.svelte';
 import type { Thread } from '../../types/models';
 import type { ThreadWakeRow } from '../../stores/bindings';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 function thread(id: string): Thread {
   return {
@@ -17,8 +18,6 @@ function thread(id: string): Thread {
   };
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('<AgentStateLine>', () => {
   beforeEach(() => {
     replaceAllThreads([thread('agent-0'), thread('agent-1')]);
@@ -26,16 +25,21 @@ describe('<AgentStateLine>', () => {
 
   it('two idle agents answering at different speeds each read once', async () => {
     const calls: string[] = [];
+    const answers = new Map<string, () => void>();
     setBindingMock('ListThreadWakes', async (id: string) => {
       calls.push(id);
-      await sleep(id === 'agent-0' ? 3 : 9);
+      await new Promise<void>((resolve) => answers.set(id, resolve));
       return { rows: [], moreReminders: false };
     });
     render(AgentStateLine, { props: { threadId: 'agent-0', indentPx: 0 } });
     render(AgentStateLine, { props: { threadId: 'agent-1', indentPx: 0 } });
-    // Long enough for a loop of reads to show (the unfixed store made one
-    // every few milliseconds), short enough not to slow the suite.
-    await sleep(120);
+    await vi.waitFor(() => expect([...calls].sort()).toEqual(['agent-0', 'agent-1']));
+    // Each answer lands while the other read is out; the unfixed store read
+    // again on every answer.
+    answers.get('agent-0')!();
+    await flushMicrotasks();
+    answers.get('agent-1')!();
+    await flushMicrotasks();
     expect(calls.sort()).toEqual(['agent-0', 'agent-1']);
   });
 
