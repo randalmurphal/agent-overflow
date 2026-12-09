@@ -27,7 +27,7 @@ func gatedMarkerWatch(t *testing.T) (command, marker, release string) {
 	t.Helper()
 	dir := t.TempDir()
 	marker, release = filepath.Join(dir, "runs"), filepath.Join(dir, "release")
-	return "echo run >> '" + marker + "'; while [ ! -e '" + release + "' ]; do sleep 0.02; done", marker, release
+	return "echo run >> '" + marker + "'; while [ ! -e '" + release + "' ]; do " + shellParentAlive() + " || exit 1; sleep 0.02; done", marker, release
 }
 
 func releaseWatch(t *testing.T, release string) {

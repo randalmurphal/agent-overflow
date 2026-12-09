@@ -1493,7 +1493,7 @@ func TestTheWorkflowEngineFixtureEndsAHeldToolCheckBeforeTheEngineCloses(t *test
 			endedBeforeTheApp = err == nil
 		})
 		project := mustReloadProject(t, app.store, testutil.EnsureProject(t, app.store, t.TempDir()).ID)
-		script := writeExecutable(t, "hold.sh", "#!/bin/sh\ntrap 'echo > "+ended+"; exit 143' TERM\necho > "+started+"\nwhile :; do sleep 0.05; done\n")
+		script := writeExecutable(t, "hold.sh", "#!/bin/sh\ntrap 'echo > "+ended+"; exit 143' TERM\necho > "+started+"\nwhile "+shellParentAlive()+"; do sleep 0.05; done\n")
 		startToolFlowEngine(t, app, project, script)
 		if _, err := app.WorkflowStartRun(project.ID, "tool-flow", "shared", "hold", json.RawMessage(`{}`), nil, "", false); err != nil {
 			t.Fatal(err)
@@ -1588,6 +1588,12 @@ func writeExecutable(t *testing.T, name, script string) string {
 	path := filepath.Join(t.TempDir(), name)
 	mockexec.Write(t, path, script)
 	return path
+}
+
+// shellParentAlive is a POSIX sh condition that stays true only while this
+// test binary is alive, so a test killed mid-run cannot orphan a holding loop.
+func shellParentAlive() string {
+	return fmt.Sprintf("kill -0 %d 2>/dev/null", os.Getpid())
 }
 
 // The run map is a pure store read, so these tests build the campaign the

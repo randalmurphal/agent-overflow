@@ -37,6 +37,11 @@ func startToolProcess(t *testing.T, fixture *startWatchdogFixture, argv []string
 		workspace:     t.TempDir(),
 		narrativePath: filepath.Join(t.TempDir(), "attempt.md"),
 	}
+	envelopePath := filepath.Join(t.TempDir(), "envelope.json")
+	// StopTools is registered after startToolProcess's temp dirs so cleanup
+	// stops and reaps the command and finishes writing its narrative before
+	// those directories are removed.
+	t.Cleanup(fixture.runner.StopTools)
 	phase := def.Phase{ID: fixture.phaseID, Driver: def.DriverTool, Shape: def.ShapeSingle}
 	err := fixture.runner.startToolRun(context.Background(), workflowToolRun{
 		workflowCompletion: workflowCompletion{
@@ -45,7 +50,7 @@ func startToolProcess(t *testing.T, fixture *startWatchdogFixture, argv []string
 		},
 		label: fmt.Sprintf("phase %q", fixture.phaseID), contract: def.PhaseEnvelope(phase),
 		binding: `command "probe"`, argv: argv,
-		envelopePath: filepath.Join(t.TempDir(), "envelope.json"),
+		envelopePath: envelopePath,
 		watchdog:     toolSilenceWindow(watchdog),
 	}, func(outcome engine.Outcome) { fixture.outcomes <- outcome })
 	return run, err
@@ -195,18 +200,23 @@ func TestToolRunFailsACommandWhoseLeftoverHoldsItsOutput(t *testing.T) {
 
 // stoppableToolScript backgrounds a child that left the output pipe, records
 // it, and answers SIGTERM with a clean exit: the shape whose exit status must
-// never be read as the command's result.
-const stoppableToolScript = `trap 'exit 0' TERM
+// never be read as the command's result. The loop exits if the test binary
+// dies without stopping the group.
+func stoppableToolScript() string {
+	return fmt.Sprintf(`trap 'exit 0' TERM
 sleep 60 >/dev/null 2>&1 &
-echo $! > pid
-while :; do sleep 0.05; done`
+child=$!
+echo $child > pid
+while kill -0 %d 2>/dev/null; do sleep 0.05; done
+kill $child 2>/dev/null`, os.Getpid())
+}
 
 // Teardown stops the whole group, writes the narrative and reports nothing,
 // and the same attempt can be started and stopped again.
 func TestToolRunTeardownStopsTheGroupAndReportsNothing(t *testing.T) {
 	fixture := newStartWatchdogFixture(t)
 	for round := range 3 {
-		run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript}, time.Hour)
+		run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript()}, time.Hour)
 		if err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
@@ -233,7 +243,7 @@ func TestToolRunTeardownStopsTheGroupAndReportsNothing(t *testing.T) {
 func TestToolRunWatchdogStopsTheGroupAndReportsAStall(t *testing.T) {
 	fixture := newStartWatchdogFixture(t)
 	const watchdog = 50 * time.Millisecond
-	run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript}, watchdog)
+	run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript()}, watchdog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +269,7 @@ func TestToolRunStoppedByTheLifeContextIsNotAResult(t *testing.T) {
 	life, endLife := context.WithCancel(context.Background())
 	defer endLife()
 	fixture.host.lifeCtx = life
-	run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript}, time.Hour)
+	run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript()}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +302,7 @@ func TestStopToolsReturnsOnlyOnceEveryToolProcessIsReapedAndRefusesLaterStarts(t
 	// The command answers SIGTERM slowly, so a stop that did not wait would
 	// return with it still running and its narrative unwritten.
 	run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c",
-		`trap 'sleep 0.4; echo gone > done; exit 0' TERM; echo $$ > pid; while :; do sleep 0.05; done`,
+		fmt.Sprintf(`trap 'sleep 0.4; echo gone > done; exit 0' TERM; echo $$ > pid; while kill -0 %d 2>/dev/null; do sleep 0.05; done`, os.Getpid()),
 	}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +343,7 @@ func TestStopToolsReturnsOnlyOnceEveryToolProcessIsReapedAndRefusesLaterStarts(t
 func TestToolPhaseArmsTheToolSilenceWindow(t *testing.T) {
 	fixture := newStartWatchdogFixture(t)
 	fixture.runner.profiles = staticWorkflowProfileSource{value: &profile.Profile{
-		Commands: map[string][]string{"verify": {"/bin/sh", "-c", stoppableToolScript}},
+		Commands: map[string][]string{"verify": {"/bin/sh", "-c", stoppableToolScript()}},
 	}}
 	request := fixture.request(engine.FreshTurn())
 	request.Phase = def.Phase{ID: fixture.phaseID, Driver: def.DriverTool, Shape: def.ShapeSingle, Command: "verify"}
@@ -352,5 +362,67 @@ func TestToolPhaseArmsTheToolSilenceWindow(t *testing.T) {
 	}
 	if _, err := fixture.runner.Stop(context.Background(), request.Key); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// newTestRunner's cleanup stops and reaps tool processes before the test ends,
+// whether the tool is still running or Runner.Stop only began stopping it
+// asynchronously (as TestToolPhaseArmsTheToolSilenceWindow does).
+func TestNewTestRunnerStopsToolProcessesBeforeCleanupEnds(t *testing.T) {
+	for _, stopBeforeReturn := range []bool{false, true} {
+		name := "still running"
+		if stopBeforeReturn {
+			name = "after Stop"
+		}
+		t.Run(name, func(t *testing.T) {
+			marks := t.TempDir()
+			pidFile := filepath.Join(marks, "pid")
+			ended := filepath.Join(marks, "ended")
+			var pid int
+			t.Cleanup(func() {
+				if pid > 0 {
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			})
+			t.Run("runner", func(t *testing.T) {
+				fixture := newStartWatchdogFixture(t)
+				script := fmt.Sprintf(
+					`trap 'sleep 0.2; echo gone > %q; exit 0' TERM; echo $$ > %q; while kill -0 %d 2>/dev/null; do sleep 0.05; done`,
+					ended, pidFile, os.Getpid(),
+				)
+				fixture.runner.profiles = staticWorkflowProfileSource{value: &profile.Profile{
+					Commands: map[string][]string{"verify": {"/bin/sh", "-c", script}},
+				}}
+				request := fixture.request(engine.FreshTurn())
+				request.Phase = def.Phase{ID: fixture.phaseID, Driver: def.DriverTool, Shape: def.ShapeSingle, Command: "verify"}
+				request.Workflow.Phases = []def.Phase{request.Phase}
+				if err := <-fixture.start(request); err != nil {
+					t.Fatal(err)
+				}
+				fixture.await("the tool process to write "+pidFile, func() bool {
+					data, err := os.ReadFile(pidFile)
+					if err != nil || !strings.HasSuffix(string(data), "\n") {
+						return false
+					}
+					parsed, convErr := strconv.Atoi(strings.TrimSpace(string(data)))
+					if convErr != nil {
+						t.Fatal(convErr)
+					}
+					pid = parsed
+					return true
+				})
+				if stopBeforeReturn {
+					if _, err := fixture.runner.Stop(t.Context(), request.Key); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			if toolProcessRunning(pid) {
+				t.Fatalf("newTestRunner cleanup returned with tool process %d still running", pid)
+			}
+			if data, err := os.ReadFile(ended); err != nil || string(data) != "gone\n" {
+				t.Fatalf("newTestRunner cleanup returned before SIGTERM handler finished: %q, %v", data, err)
+			}
+		})
 	}
 }

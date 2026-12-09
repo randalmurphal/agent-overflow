@@ -125,9 +125,9 @@ func TestAnAccountSwitchEndsARunningTextGenerationAndItRunsAgain(t *testing.T) {
 	// run does not wait out its budget.
 	t.Cleanup(func() { _ = os.Remove(hold) })
 	// The first model's CLI runs until it is stopped; any other prints a title.
-	const script = `if [ "$1" = claude-haiku-6 ]; then
+	script := `if [ "$1" = claude-haiku-6 ]; then
 	: > "$0/started"
-	while [ -e "$0/hold" ]; do sleep 0.05; done
+	while [ -e "$0/hold" ] && ` + shellParentAlive() + `; do sleep 0.05; done
 	exit 1
 fi
 printf '%s\n' '{"structured_output":{"title":"From Claude"}}'`

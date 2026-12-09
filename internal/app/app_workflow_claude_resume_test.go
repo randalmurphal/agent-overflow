@@ -148,7 +148,7 @@ func (f *workflowResumeFixture) useCLI(cli resumeCLI) {
 		b.WriteString("answer() {\n")
 		answer := `printf '{"type":"control_response","response":{"subtype":"%s","request_id":"%s",%s}}\n' "$2" "$1" "$3"`
 		if cli.gated {
-			b.WriteString("  ( while [ ! -f " + stringsx.ShellQuote(f.gateFile()) + " ]; do sleep 0.02; done; " + answer + " ) &\n")
+			b.WriteString("  ( while [ ! -f " + stringsx.ShellQuote(f.gateFile()) + " ]; do " + shellParentAlive() + " || exit 1; sleep 0.02; done; " + answer + " ) &\n")
 		} else {
 			b.WriteString("  " + answer + "\n")
 		}

@@ -142,10 +142,10 @@ func TestExecCLI_OutputAnEscapedProcessHoldsFailsTheRun(t *testing.T) {
 	_, err := ExecCLI(context.Background(), procutiltest.Reaper(), CLISpec{
 		Binary: "/bin/sh",
 		Args: []string{"-c",
-			`perl -MPOSIX -e 'POSIX::setsid(); open(F, ">", $ARGV[0]); close F; sleep 300' "$0/left" &
+			fmt.Sprintf(`perl -MPOSIX -e 'POSIX::setsid(); open(F, ">", $ARGV[0]); close F; sleep 300' "$0/left" &
 echo $! > "$0/escaped"
-while [ ! -e "$0/left" ]; do sleep 0.01; done
-echo answer`, dir},
+while [ ! -e "$0/left" ] && kill -0 %d 2>/dev/null; do sleep 0.01; done
+echo answer`, os.Getpid()), dir},
 	})
 	if !errors.Is(err, procutil.ErrOutputHeld) {
 		t.Fatalf("ExecCLI = %v, want the run failed for its held output", err)

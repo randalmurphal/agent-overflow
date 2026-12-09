@@ -35,11 +35,11 @@ func TestFetchPRBranchCutAfterTheFetchStillFinishes(t *testing.T) {
 while read -r old new ref; do
   if [ "$ref" = refs/heads/pr/5 ]; then
     : > %q
-    while [ ! -e %q ] && [ -d %q ]; do sleep 0.01; done
+    while [ ! -e %q ] && [ -d %q ] && kill -0 %d 2>/dev/null; do sleep 0.01; done
   fi
 done
 exit 0
-`, state, started, release, marks)
+`, state, started, release, marks, os.Getpid())
 			hooks := filepath.Join(clone, ".git", "hooks")
 			if err := os.MkdirAll(hooks, 0o755); err != nil {
 				t.Fatal(err)

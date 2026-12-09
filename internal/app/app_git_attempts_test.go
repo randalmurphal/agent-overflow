@@ -37,7 +37,7 @@ func newHeldGate(t *testing.T) *heldGate {
 
 // script is the shell that counts a run, then waits for the release.
 func (g *heldGate) script() string {
-	return "echo run >> '" + g.count + "'\nwhile [ ! -f '" + g.gate + "' ]; do sleep 0.02; done\n"
+	return "echo run >> '" + g.count + "'\nwhile [ ! -f '" + g.gate + "' ]; do " + shellParentAlive() + " || exit 1; sleep 0.02; done\n"
 }
 
 func (g *heldGate) release() {

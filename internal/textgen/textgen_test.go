@@ -637,7 +637,7 @@ func TestExecCLI_TheAdmissionsStopEndsTheRunWithItsCause(t *testing.T) {
 	go func() {
 		_, err := ExecCLI(ctx, procutiltest.Reaper(), CLISpec{
 			Binary: "/bin/sh",
-			Args:   []string{"-c", `: > "$0"; while :; do sleep 0.05; done`, started},
+			Args:   []string{"-c", fmt.Sprintf(`: > "$0"; while kill -0 %d 2>/dev/null; do sleep 0.05; done`, os.Getpid()), started},
 			Admit: func(_ context.Context, stop func(error)) (func(), error) {
 				stopped <- stop
 				return func() { close(released) }, nil

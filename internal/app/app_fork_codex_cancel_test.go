@@ -32,11 +32,11 @@ while IFS= read -r line; do
     fi
     if /bin/echo "$line" | /usr/bin/grep -q '"method":"thread/fork"'; then
         : > '%s'
-        while [ ! -e '%s' ]; do sleep 0.01; done
+        while [ ! -e '%s' ]; do %s || exit 1; sleep 0.01; done
         printf '{"jsonrpc":"2.0","id":%%s,"result":{"thread":{"id":"fork-provider-thread"}}}\n' "$id"
     fi
 done
-`, started, release)
+`, started, release, shellParentAlive())
 	binary := filepath.Join(t.TempDir(), "codex-fork-hold.sh")
 	mockexec.Write(t, binary, script)
 

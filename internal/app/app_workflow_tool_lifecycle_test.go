@@ -157,7 +157,7 @@ func TestShutdownWaitsForARunningWorkflowToolCommandToStop(t *testing.T) {
 	fixture.writeProfile(t, map[string][]string{
 		"verify": {"/bin/sh", "-c", "trap 'sleep 2; exit 0' TERM\n" +
 			"echo $$ > '" + pidPath + ".tmp' && mv '" + pidPath + ".tmp' '" + pidPath + "'\n" +
-			"while :; do sleep 0.05; done\n"},
+			"while " + shellParentAlive() + "; do sleep 0.05; done\n"},
 	}, nil, "reliability:\n  watchdog: 1h\n  backoff: [1ms]\n")
 	item := fixture.start(t, "shutdown")
 

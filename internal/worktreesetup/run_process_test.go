@@ -5,6 +5,7 @@ package worktreesetup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -79,7 +80,7 @@ func TestRunTimeoutStopsADescendantThatLeftThePipe(t *testing.T) {
 // A command that answers the stop signal with a clean exit was still stopped:
 // the recipe did not succeed, and a deadline reads as a timeout.
 func TestRunFailsACommandThatExitsCleanlyWhenStopped(t *testing.T) {
-	script := `trap 'exit 0' TERM; echo ready; while :; do sleep 0.05; done`
+	script := fmt.Sprintf(`trap 'exit 0' TERM; echo ready; while kill -0 %d 2>/dev/null; do sleep 0.05; done`, os.Getpid())
 	err := Run(context.Background(), procutiltest.Reaper(), t.TempDir(), t.TempDir(), Config{
 		Run: [][]string{{"/bin/sh", "-c", script}}, Timeout: "300ms",
 	})

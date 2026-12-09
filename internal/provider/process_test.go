@@ -1199,7 +1199,7 @@ func writeSignalTrapScript(t *testing.T, marker string) string {
 	script := "#!/bin/sh\n" +
 		"trap 'printf term > \"" + marker + "\"; exit 0' TERM\n" +
 		"echo ready\n" +
-		"while true; do sleep 0.05; done\n"
+		fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep 0.05; done\n", os.Getpid())
 	return mockexec.Write(t, path, script)
 }
 
@@ -1214,7 +1214,7 @@ func writeSignalIgnoringScript(t *testing.T) string {
 	script := "#!/bin/sh\n" +
 		"trap '' TERM\n" +
 		"echo ready\n" +
-		"while true; do sleep 0.05; done\n"
+		fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep 0.05; done\n", os.Getpid())
 	return mockexec.Write(t, path, script)
 }
 
@@ -1414,9 +1414,9 @@ func TestWriteLineCtxZeroByteCancelDoesNotTaintStdin(t *testing.T) {
 
 	// Child waits for a trigger file before draining stdin and echoing lines.
 	trigger := filepath.Join(t.TempDir(), "resume")
-	script := `printf 'ready\n'
-while [ ! -f "$1" ]; do sleep 0.02; done
-exec cat`
+	script := fmt.Sprintf(`printf 'ready\n'
+while [ ! -f "$1" ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.02; done
+exec cat`, os.Getpid())
 	p, err := Spawn(ctx, testLifetime, SpawnConfig{
 		Binary: "sh",
 		Args:   []string{"-c", script, "sh", trigger},

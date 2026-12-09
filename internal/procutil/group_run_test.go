@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,10 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func parentAliveLoop(interval string) string {
+	return fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep %s; done", os.Getpid(), interval)
 }
 
 func shellCommand(t *testing.T, script string, output *syncBuffer) GroupCommand {
@@ -318,7 +323,7 @@ func TestStartGroupDrainsBeforeWaitAndWaitRepeatsItsResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	group, err := StartGroup(ctx, &recordingReaper{}, shellCommand(t,
-		`trap 'exit 7' TERM; echo early; while :; do sleep 0.05; done`, &output))
+		`trap 'exit 7' TERM; echo early; `+parentAliveLoop("0.05"), &output))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,8 +366,8 @@ func TestRunGroupStopsLeftoverProcessesAndKeepsExitCode(t *testing.T) {
 	started := time.Now()
 	reaper := &recordingReaper{}
 	outcome, err := RunGroup(context.Background(), reaper, shellCommand(t,
-		`sh -c 'echo worker-started; while :; do sleep 0.05; echo worker-alive; done' &
-sleep 0.3; echo leader-done`, &output))
+		fmt.Sprintf(`sh -c 'echo worker-started; while kill -0 %d 2>/dev/null; do sleep 0.05; echo worker-alive; done' &
+sleep 0.3; echo leader-done`, os.Getpid()), &output))
 	if err != nil || outcome.ExitCode != 0 || !outcome.Leftovers || outcome.OutputHeld || outcome.Stopped {
 		t.Fatalf("outcome=%+v err=%v", outcome, err)
 	}
@@ -499,7 +504,7 @@ func TestRunGroupTerminatesBeforeKilling(t *testing.T) {
 	done := make(chan GroupOutcome, 1)
 	go func() {
 		outcome, _ := RunGroup(ctx, &recordingReaper{}, shellCommand(t,
-			`trap 'echo graceful-term; exit 0' TERM; echo graceful-started; while :; do sleep 0.05; done`, &output))
+			`trap 'echo graceful-term; exit 0' TERM; echo graceful-started; `+parentAliveLoop("0.05"), &output))
 		done <- outcome
 	}()
 	waitForOutput(t, &output, "graceful-started")
@@ -584,7 +589,7 @@ func TestRunGroupKeepsALeftoverTheKillRefusedWatched(t *testing.T) {
 	var output syncBuffer
 	// The leader exits once the leftover ignores SIGTERM and has said so.
 	command := shellCommand(t,
-		`sh -c 'trap "" TERM; echo $$ > pid; exec sleep 60' & while [ ! -s pid ]; do sleep 0.01; done; echo leader-done`,
+		fmt.Sprintf(`sh -c 'trap "" TERM; echo $$ > pid; exec sleep 60' & while [ ! -s pid ] && kill -0 %d 2>/dev/null; do sleep 0.01; done; echo leader-done`, os.Getpid()),
 		&output)
 	command.TerminateGrace = 200 * time.Millisecond
 	command.kill = func(*exec.Cmd) error { return syscall.EPERM }
@@ -695,7 +700,7 @@ func TestStopConfiguredGroupKillsWhatOutlivesTheLeader(t *testing.T) {
 func TestStopConfiguredGroupLetsACooperativeGroupFinish(t *testing.T) {
 	t.Parallel()
 	const grace = 10 * time.Second
-	cmd, dir := startStoppable(t, `trap 'sleep 0.2; echo done > cleaned; exit 0' TERM; echo started > ready; while :; do sleep 0.05; done`)
+	cmd, dir := startStoppable(t, `trap 'sleep 0.2; echo done > cleaned; exit 0' TERM; echo started > ready; `+parentAliveLoop("0.05"))
 	waitForFile(t, filepath.Join(dir, "ready"))
 	started := time.Now()
 	if err := StopConfiguredGroup(cmd, grace); err != nil {
@@ -730,7 +735,7 @@ func TestStopConfiguredGroupReportsAGoneGroup(t *testing.T) {
 // rather than read as a stopped group.
 func TestStopConfiguredGroupReportsAGroupTheKillDidNotEnd(t *testing.T) {
 	t.Parallel()
-	cmd, dir := startStoppable(t, `trap "" TERM; echo started > ready; while :; do sleep 0.05; done`)
+	cmd, dir := startStoppable(t, `trap "" TERM; echo started > ready; `+parentAliveLoop("0.05"))
 	waitForFile(t, filepath.Join(dir, "ready"))
 	if err := stopGroup(cmd, 100*time.Millisecond, func(*exec.Cmd) error { return nil }); !errors.Is(err, errGroupOutlivedKill) {
 		t.Fatalf("stop with a kill that had no effect = %v, want errGroupOutlivedKill", err)

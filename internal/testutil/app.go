@@ -159,7 +159,7 @@ func WriteMockClaudeScript(t *testing.T, dir string, responses [][]string) strin
 			if gate, ok := strings.CutPrefix(line, mockWaitForFilePrefix); ok {
 				b.WriteString("      while [ ! -e ")
 				b.WriteString(stringsx.ShellQuote(gate))
-				b.WriteString(" ]; do sleep 0.02; done\n")
+				b.WriteString(fmt.Sprintf(" ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.02; done\n", os.Getpid()))
 				continue
 			}
 			b.WriteString("      emit ")
