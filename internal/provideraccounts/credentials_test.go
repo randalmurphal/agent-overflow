@@ -405,7 +405,7 @@ func TestCredentialPresentRejectsAnUnsafeAccountID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := credentials.CredentialPresent("codex", "../escape", false); err == nil {
+	if _, err := credentials.CredentialPresent(t.Context(), "codex", "../escape", false); err == nil {
 		t.Fatal("CredentialPresent() accepted an account id that is not a safe path component")
 	}
 }
@@ -418,7 +418,7 @@ func assertCredentialPresent(
 	want bool,
 ) {
 	t.Helper()
-	got, err := credentials.CredentialPresent("codex", accountID, active)
+	got, err := credentials.CredentialPresent(t.Context(), "codex", accountID, active)
 	if err != nil {
 		t.Fatalf("CredentialPresent(%q, active=%v): %v", accountID, active, err)
 	}

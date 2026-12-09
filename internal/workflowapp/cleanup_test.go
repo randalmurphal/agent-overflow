@@ -45,8 +45,9 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		project: testutil.EnsureProject(t, database, testutil.InitGitRepo(t)),
 	}
 	f.service = New(Deps{
-		Store: database,
-		Git:   func() Git { return f.core },
+		Store:   database,
+		Context: t.Context,
+		Git:     func() Git { return f.core },
 		ProjectProfile: func(string) (DispositionProfile, error) {
 			return DispositionProfile{BaseBranch: "main"}, nil
 		},

@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // lingerLimit is how long a test waits for a sign-in step to notice that
@@ -148,14 +149,10 @@ while IFS= read -r _; do :; done
 
 func waitMarkerFile(t *testing.T, path string) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", path)
-		}
-	}
+	waitfor.Until(t, path+" to exist", func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
 }
 
 // Cancel pressed while an Antigravity sign-in verifies via `agy acp`, driven
@@ -268,14 +265,7 @@ func TestCancellingAClaudeSignInDuringItsProbeSavesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	adoption := startAdoption(ctx, t, manager, completedLogin(t, manager, credentials, fresh), cancel)
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(started); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the probe never started")
-		}
-	}
+	waitMarkerFile(t, started)
 	cancelledAt := time.Now()
 	manager.CancelProviderLogin(string(provider.Claude))
 
@@ -298,21 +288,18 @@ func TestCancellingASignInThatWaitsForTheAccountLockSavesNothing(t *testing.T) {
 
 	reconcileMu := manager.reconcileMutex(claudeName)
 	reconcileMu.Lock()
+	unlock := sync.OnceFunc(reconcileMu.Unlock)
+	defer unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	adoption := startAdoption(ctx, t, manager, attempt, cancel)
 	// Adoption removes the temporary home just before it takes the lock.
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(attempt.home.Path); os.IsNotExist(err) {
-			break
-		}
-		if time.Now().After(deadline) {
-			reconcileMu.Unlock()
-			t.Fatal("the sign-in never finished verifying")
-		}
-	}
+	waitfor.Until(t, "the sign-in to finish verifying", func() bool {
+		_, err := os.Stat(attempt.home.Path)
+		return os.IsNotExist(err)
+	})
 	cancel()
-	reconcileMu.Unlock()
+	unlock()
 
 	if err := adoption.wait(t); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the cancelled sign-in ended with %v, want it cancelled", err)

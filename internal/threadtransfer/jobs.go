@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 const transferWorkers = 4
@@ -29,16 +30,17 @@ type Jobs struct {
 	source, destination Runner
 	ctx                 context.Context
 	cancel              context.CancelFunc
-	done                chan struct{}
 	wake                chan struct{}
-	wg                  sync.WaitGroup
-	mu                  sync.Mutex
-	active              map[string]bool // true means another wake arrived during this attempt
-	retryAfter          time.Time
-	pendingRetry        time.Duration
-	describe            func(error) string
-	publish             func(store.ThreadTransfer)
-	report              func(error)
+	// group runs the dispatch loop and its workers. Close stops it and
+	// joins every member, including a worker dispatched during shutdown.
+	group        workgroup.Group
+	mu           sync.Mutex
+	active       map[string]bool // true means another wake arrived during this attempt
+	retryAfter   time.Time
+	pendingRetry time.Duration
+	describe     func(error) string
+	publish      func(store.ThreadTransfer)
+	report       func(error)
 }
 
 // NewJobs starts the scheduler. pendingRetry replaces PendingRetry when
@@ -57,8 +59,8 @@ func NewJobs(ctx context.Context, st *store.Store, source, destination Runner, d
 		pendingRetry = PendingRetry
 	}
 	life, cancel := context.WithCancel(ctx)
-	j := &Jobs{store: st, source: source, destination: destination, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[string]bool), pendingRetry: pendingRetry, describe: describe, publish: publish, report: report}
-	go j.loop()
+	j := &Jobs{store: st, source: source, destination: destination, ctx: life, cancel: cancel, wake: make(chan struct{}, 1), active: make(map[string]bool), pendingRetry: pendingRetry, describe: describe, publish: publish, report: report}
+	j.group.Go(j.loop) // A new group admits its first member.
 	return j, nil
 }
 
@@ -94,12 +96,10 @@ func (j *Jobs) signal() {
 
 func (j *Jobs) Close() {
 	j.cancel()
-	<-j.done // No more workers may be added before joining the active ones.
-	j.wg.Wait()
+	j.group.Close()
 }
 
 func (j *Jobs) loop() {
-	defer close(j.done)
 	for j.ctx.Err() == nil {
 		next, err := j.dispatch()
 		if err != nil {
@@ -153,8 +153,11 @@ func (j *Jobs) dispatch() (time.Time, error) {
 			return time.UnixMilli(job.NextAttemptAt), nil
 		}
 		j.active[job.ID] = false
-		j.wg.Add(1)
-		go j.run(job)
+		if !j.group.Go(func() { j.run(job) }) {
+			// Close has begun; startup will recheck this row.
+			delete(j.active, job.ID)
+			return time.Time{}, nil
+		}
 		if len(j.active) >= transferWorkers {
 			break
 		}
@@ -163,7 +166,6 @@ func (j *Jobs) dispatch() (time.Time, error) {
 }
 
 func (j *Jobs) run(job store.TransferJob) {
-	defer j.wg.Done()
 	runner := j.source
 	if job.Direction == "incoming" {
 		runner = j.destination

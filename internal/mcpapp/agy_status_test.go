@@ -21,6 +21,7 @@ func TestACachedAgyStatusDecidesNoStore(t *testing.T) {
 	var decided atomic.Int32
 	var failing atomic.Bool
 	service := New(Deps{
+		Context:        t.Context,
 		Reaper:         procutiltest.Reaper(),
 		ProviderBinary: func(string) string { return binary },
 		AgyCanonicalHome: func(context.Context) (agy.Home, error) {

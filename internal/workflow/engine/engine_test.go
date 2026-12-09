@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 )
 
@@ -385,13 +386,7 @@ func TestRunnerStartupDoesNotBlockEngineCancellation(t *testing.T) {
 	}
 	startResult := make(chan error, 1)
 	go func() { startResult <- h.engine.Pause(false) }()
-	deadline := time.Now().Add(time.Second)
-	for len(h.runner.started()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if len(h.runner.started()) == 0 {
-		t.Fatal("runner startup did not begin")
-	}
+	waitfor.Within(t, time.Second, "runner startup to begin", func() bool { return len(h.runner.started()) > 0 })
 	cancelResult := make(chan error, 1)
 	go func() { cancelResult <- h.engine.Cancel(item.ID) }()
 	select {

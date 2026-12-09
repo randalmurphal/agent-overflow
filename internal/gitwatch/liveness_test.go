@@ -53,7 +53,7 @@ func newLivenessHarness(t *testing.T, configure func(w *workspaceWatcher)) *live
 		h.fastCalls.Add(1)
 		return inner(ctx, cwd)
 	}
-	h.w = newWorkspaceWatcher(h.ws, h.stub.fn(), fastFn, roots, rootsFn, new(sequence))
+	h.w = newWorkspaceWatcher(t.Context(), h.ws, h.stub.fn(), fastFn, roots, rootsFn, new(sequence))
 	if configure != nil {
 		configure(h.w)
 	}
@@ -121,7 +121,7 @@ func TestRequestRefreshSeesAChangeMadeDuringTheReinstall(t *testing.T) {
 	stub := newStubStatus(gitops.GitStatus{Branch: "main"})
 	roots := []gitops.WatchRoot{subtreeRoot(ws)}
 	rootsFn := func() ([]gitops.WatchRoot, error) { return roots, nil }
-	w := newWorkspaceWatcher(ws, stub.fn(), nil, roots, rootsFn, new(sequence))
+	w := newWorkspaceWatcher(t.Context(), ws, stub.fn(), nil, roots, rootsFn, new(sequence))
 	w.livenessQuiet = 0 // every refresh-observed change counts as a miss
 	var installs atomic.Int32
 	w.install(func([]gitops.WatchRoot, chan<- notify.EventInfo) error {
@@ -158,7 +158,7 @@ func TestRequestRefreshReadsOnceWhenTheWatchesStay(t *testing.T) {
 	stub := newStubStatus(gitops.GitStatus{Branch: "main"})
 	roots := []gitops.WatchRoot{subtreeRoot(ws)}
 	rootsFn := func() ([]gitops.WatchRoot, error) { return nil, errors.New("roots unavailable") }
-	w := newWorkspaceWatcher(ws, stub.fn(), nil, roots, rootsFn, new(sequence))
+	w := newWorkspaceWatcher(t.Context(), ws, stub.fn(), nil, roots, rootsFn, new(sequence))
 	w.livenessQuiet = 0 // every refresh-observed change counts as a miss
 	w.install(func([]gitops.WatchRoot, chan<- notify.EventInfo) error { return nil })
 	sub := w.addSubscriber(gitops.GitStatus{Branch: "main"})
@@ -186,7 +186,7 @@ func TestNewWatcherRevalidatesItsRootsBeforeAnyEvent(t *testing.T) {
 	installed := []gitops.WatchRoot{subtreeRoot(ws)}
 	current := []gitops.WatchRoot{subtreeRoot(ws), subtreeRoot(filepath.Join(ws, "created"))}
 	rootsFn := func() ([]gitops.WatchRoot, error) { return current, nil }
-	w := newWorkspaceWatcher(ws, stub.fn(), nil, installed, rootsFn, new(sequence))
+	w := newWorkspaceWatcher(t.Context(), ws, stub.fn(), nil, installed, rootsFn, new(sequence))
 	var installs atomic.Int32
 	w.install(func([]gitops.WatchRoot, chan<- notify.EventInfo) error {
 		if installs.Add(1) == 2 {
@@ -303,6 +303,8 @@ feed:
 			break feed
 		default:
 			h.w.eventsCh <- writeEvent(filepath.Join(h.ws, "f.txt"))
+			// Paces the feed against the real liveness ticker; the
+			// assertion is a real-clock negative window.
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
@@ -346,7 +348,7 @@ func TestFailedPRLookupIsRecheckedAtItsRecheckTime(t *testing.T) {
 	rootsFn := func() ([]gitops.WatchRoot, error) {
 		return append([]gitops.WatchRoot(nil), roots...), nil
 	}
-	w := newWorkspaceWatcher(ws, stub.fn(), nil, roots, rootsFn, new(sequence))
+	w := newWorkspaceWatcher(t.Context(), ws, stub.fn(), nil, roots, rootsFn, new(sequence))
 	var installs atomic.Int32
 	// Stub install: the test asserts zero refreshes from filesystem events,
 	// and real FSEvents on macOS can deliver makeRepoDir's directory creation
@@ -388,7 +390,7 @@ func startCountedWatcher(t *testing.T, statusFn, fastFn StatusFn, configure func
 	t.Helper()
 	ws := makeRepoDir(t)
 	roots := []gitops.WatchRoot{subtreeRoot(ws)}
-	w := newWorkspaceWatcher(ws, statusFn, fastFn, roots, func() ([]gitops.WatchRoot, error) { return roots, nil }, new(sequence))
+	w := newWorkspaceWatcher(t.Context(), ws, statusFn, fastFn, roots, func() ([]gitops.WatchRoot, error) { return roots, nil }, new(sequence))
 	if configure != nil {
 		configure(w)
 	}
@@ -401,14 +403,22 @@ func startCountedWatcher(t *testing.T, statusFn, fastFn StatusFn, configure func
 	return w, installs, sub, ws
 }
 
-// slowChangedRead is a status read that outlasts quiet and finds a
-// working-tree change; during, when set, runs as it begins.
-func slowChangedRead(quiet time.Duration, during func()) StatusFn {
+// offsetClock is real time plus the advances a test makes, a watcher's
+// now that a read can move past a window without waiting it out.
+type offsetClock struct{ offset atomic.Int64 }
+
+func (c *offsetClock) now() time.Time { return time.Now().Add(time.Duration(c.offset.Load())) }
+
+func (c *offsetClock) advance(d time.Duration) { c.offset.Add(int64(d)) }
+
+// slowChangedRead is a status read that outlasts quiet on clock and finds
+// a working-tree change; during, when set, runs as it begins.
+func slowChangedRead(clock *offsetClock, quiet time.Duration, during func()) StatusFn {
 	return func(context.Context, string) (gitops.GitStatus, error) {
 		if during != nil {
 			during()
 		}
-		time.Sleep(quiet + quiet/2)
+		clock.advance(quiet + quiet/2)
 		return gitops.GitStatus{Branch: "main", HasChanges: true, Insertions: 5}, nil
 	}
 }
@@ -419,7 +429,9 @@ func slowChangedRead(quiet time.Duration, during func()) StatusFn {
 func TestSlowRequestedRefreshAfterAnEventDoesNotReinstall(t *testing.T) {
 	t.Parallel()
 	const quiet = 200 * time.Millisecond
-	w, installs, sub, ws := startCountedWatcher(t, slowChangedRead(quiet, nil), nil, func(w *workspaceWatcher) {
+	clock := &offsetClock{}
+	w, installs, sub, ws := startCountedWatcher(t, slowChangedRead(clock, quiet, nil), nil, func(w *workspaceWatcher) {
+		w.now = clock.now
 		w.livenessQuiet = quiet
 	})
 
@@ -448,8 +460,10 @@ func TestSlowRequestedRefreshWithAnEventDuringItDoesNotReinstall(t *testing.T) {
 		}
 	}
 	// w is set before the run loop starts, which is what reads it.
-	_, installs, sub, _ := startCountedWatcher(t, slowChangedRead(quiet, deliver), nil, func(started *workspaceWatcher) {
+	clock := &offsetClock{}
+	_, installs, sub, _ := startCountedWatcher(t, slowChangedRead(clock, quiet, deliver), nil, func(started *workspaceWatcher) {
 		w = started
+		w.now = clock.now
 		w.livenessQuiet = quiet
 	})
 

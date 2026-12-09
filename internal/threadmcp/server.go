@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/loopback"
+	"agent-overflow/internal/workgroup"
 	"github.com/google/uuid"
 )
 
@@ -44,10 +46,14 @@ type Server[T any] struct {
 	call           func(http.ResponseWriter, context.Context, Request, T)
 	enabled        atomic.Bool
 
-	mu            sync.Mutex
-	closed        bool
-	server        *http.Server
-	listener      net.Listener
+	mu       sync.Mutex
+	closed   bool
+	server   *http.Server
+	listener net.Listener
+	// serving runs the listener's Serve; Close joins it after Shutdown.
+	serving workgroup.Group
+	// serveErr is Serve's failure other than the shutdown it expects.
+	serveErr      error
 	baseURL       string
 	threadToToken map[string]string
 	capabilities  map[string]capability[T]
@@ -210,9 +216,16 @@ func (s *Server[T]) Close() error {
 	s.threadEnabled = make(map[string]bool)
 	s.mu.Unlock()
 	if server != nil {
+		// Root: Close takes no context from its callers; the timeout alone
+		// bounds how long open calls may drain.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(ctx)
+		err := server.Shutdown(ctx)
+		s.serving.Close()
+		s.mu.Lock()
+		err = errors.Join(err, s.serveErr)
+		s.mu.Unlock()
+		return err
 	}
 	if listener != nil {
 		return listener.Close()
@@ -240,7 +253,15 @@ func (s *Server[T]) ensureStarted() error {
 	server := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 35 * time.Second, WriteTimeout: 35 * time.Minute, IdleTimeout: 60 * time.Second}
 	s.server, s.listener = server, listener
 	s.baseURL = "http://" + listener.Addr().String()
-	go func() { _ = server.Serve(listener) }()
+	// ensureStarted holds mu and found the server open, so Close has not
+	// stopped the group yet.
+	s.serving.Go(func() {
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			s.mu.Lock()
+			s.serveErr = fmt.Errorf("MCP: serve: %w", err)
+			s.mu.Unlock()
+		}
+	})
 	return nil
 }
 
@@ -484,22 +505,22 @@ type callStream struct {
 	body    bytes.Buffer
 	mu      sync.Mutex
 	stop    chan struct{}
-	done    chan struct{}
+	// keepalives runs the keepalive loop; finish joins it.
+	keepalives workgroup.Group
 }
 
 func newCallStream(ctx context.Context, w http.ResponseWriter, flusher http.Flusher) *callStream {
-	c := &callStream{ctx: ctx, w: w, flusher: flusher, header: make(http.Header), stop: make(chan struct{}), done: make(chan struct{})}
+	c := &callStream{ctx: ctx, w: w, flusher: flusher, header: make(http.Header), stop: make(chan struct{})}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	c.keepalive()
-	go c.run()
+	c.keepalives.Go(c.run) // A new group admits its first member.
 	return c
 }
 
 func (c *callStream) run() {
-	defer close(c.done)
 	ticker := time.NewTicker(callKeepaliveInterval)
 	defer ticker.Stop()
 	for {
@@ -539,7 +560,7 @@ func (c *callStream) Write(p []byte) (int, error) { return c.body.Write(p) }
 // may already hold it, so the context is read only before the first byte.
 func (c *callStream) finish(id json.RawMessage) error {
 	close(c.stop)
-	<-c.done
+	c.keepalives.Wait()
 	body := bytes.TrimSpace(c.body.Bytes())
 	if len(body) == 0 {
 		body, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32603, "message": "tool produced no response"}})

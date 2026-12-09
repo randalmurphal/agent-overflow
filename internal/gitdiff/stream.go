@@ -93,6 +93,10 @@ type Diff struct {
 }
 
 func newDiff(workspace string, env []string, release func() error, args []string) *Diff {
+	// A Diff is a handle that outlives the request that opens it and ends
+	// only at Close, through the exported Sides.OpenDiff and
+	// WorktreeSnapshot.Diff, so its git processes take their lifetime from
+	// this root, which Close cancels.
 	ctx, cancel := context.WithCancel(context.Background())
 	seed := maphash.MakeSeed()
 	return &Diff{

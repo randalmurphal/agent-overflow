@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const (
@@ -66,7 +68,7 @@ func openBackend(t *testing.T, userHome, dbDir, binary string) (*Manager, *provi
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper(), ProviderBinary: func(string) string { return binary }})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper(), ProviderBinary: func(string) string { return binary }})
 	if err := manager.Attach(store, credentials, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -135,23 +137,25 @@ func crashSelectedUsageRefresh(t *testing.T, userHome, dbDir, accountID string, 
 	if err := helper.Start(); err != nil {
 		t.Fatal(err)
 	}
+	var killOnce sync.Once
 	killHelper := func() {
-		_ = helper.Process.Kill()
-		_ = helper.Wait()
+		killOnce.Do(func() {
+			_ = helper.Process.Kill()
+			_ = helper.Wait()
+		})
 	}
+	t.Cleanup(func() {
+		killHelper()
+		if t.Failed() {
+			t.Logf("crashed refresh helper output:\n%s", output.String())
+		}
+	})
 	var report []byte
-	for deadline := time.Now().Add(20 * time.Second); ; {
+	waitfor.Until(t, "the refresh to start its probe", func() bool {
 		data, err := os.ReadFile(marker)
-		if err == nil {
-			report = data
-			break
-		}
-		if time.Now().After(deadline) {
-			killHelper()
-			t.Fatalf("the refresh never started its probe:\n%s", output.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		report = data
+		return err == nil
+	})
 	killHelper()
 	pidText, homePath, _ := strings.Cut(string(report), " ")
 	pid, err := strconv.Atoi(pidText)

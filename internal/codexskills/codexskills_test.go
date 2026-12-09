@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -140,50 +141,51 @@ func TestCacheSharesErrorsRatherThanEmptyLists(t *testing.T) {
 }
 
 func TestCacheSingleFlightsConcurrentGets(t *testing.T) {
-	now := time.Unix(0, 0)
-	c := NewWith(time.Minute, time.Second, fixedClock(&now))
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Unix(0, 0)
+		c := NewWith(time.Minute, time.Second, fixedClock(&now))
 
-	release := make(chan struct{})
-	var calls int
-	var mu sync.Mutex
-	fetch := func() (CwdSkills, error) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
-		<-release
-		return sample("/repo", "review"), nil
-	}
-
-	const racers = 8
-	var wg sync.WaitGroup
-	results := make([]CwdSkills, racers)
-	for i := range racers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			got, err := c.Get(context.Background(), Key("codex", "/repo"), fetch)
-			if err != nil {
-				t.Errorf("Get: %v", err)
-			}
-			results[i] = got
-		}()
-	}
-	// Give the racers time to pile onto the in-flight entry before the
-	// fetch is allowed to finish.
-	time.Sleep(20 * time.Millisecond)
-	close(release)
-	wg.Wait()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("fetch calls = %d, want 1 across %d concurrent Gets", calls, racers)
-	}
-	for i, got := range results {
-		if len(got.Skills) != 1 {
-			t.Fatalf("racer %d got %+v, want the shared result", i, got)
+		release := make(chan struct{})
+		var calls int
+		var mu sync.Mutex
+		fetch := func() (CwdSkills, error) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			<-release
+			return sample("/repo", "review"), nil
 		}
-	}
+
+		const racers = 8
+		var wg sync.WaitGroup
+		results := make([]CwdSkills, racers)
+		for i := range racers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				got, err := c.Get(context.Background(), Key("codex", "/repo"), fetch)
+				if err != nil {
+					t.Errorf("Get: %v", err)
+				}
+				results[i] = got
+			}()
+		}
+		// Every racer is parked: one in the fetch, the rest on its flight.
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		if calls != 1 {
+			t.Fatalf("fetch calls = %d, want 1 across %d concurrent Gets", calls, racers)
+		}
+		for i, got := range results {
+			if len(got.Skills) != 1 {
+				t.Fatalf("racer %d got %+v, want the shared result", i, got)
+			}
+		}
+	})
 }
 
 // The caller that started a read leaving ends only its own wait: a caller

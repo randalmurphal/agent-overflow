@@ -149,6 +149,7 @@ func newResetRig(t *testing.T, restartOf *resetRig) resetRig {
 		t.Fatal(err)
 	}
 	manager := NewManager(Deps{
+		Context:         t.Context,
 		Reaper:          procutiltest.Reaper(),
 		ClaudeRetention: func(string) claude.Retention { return claude.UserHomeRetention(0) },
 	})
@@ -303,7 +304,7 @@ func TestCodexResetCountsThatDisagreeAreLoggedOncePerChange(t *testing.T) {
 	log.SetOutput(&logged)
 	log.SetFlags(0)
 	t.Cleanup(func() { log.SetOutput(output); log.SetFlags(flags) })
-	manager := NewManager(Deps{})
+	manager := NewManager(Deps{Context: t.Context})
 	read := func(summary codex.ResetCredits) {
 		manager.mu.Lock()
 		manager.codexResetReadingLocked("acct", &summary, "")

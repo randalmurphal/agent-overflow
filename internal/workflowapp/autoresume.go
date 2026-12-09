@@ -1,7 +1,6 @@
 package workflowapp
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -137,7 +136,7 @@ func (s *Service) fireAutoResume(itemID string) {
 		s.armAutoResume(itemID, AutoResumeRetryDelay)
 		return
 	}
-	if err := s.deps.ResumeRun(context.Background(), itemID); err != nil {
+	if err := s.deps.ResumeRun(s.deps.Context(), itemID); err != nil {
 		s.deps.Logf("workflow auto-resume %s: resume (retrying in %s): %v", itemID, AutoResumeRetryDelay, err)
 		s.armAutoResume(itemID, AutoResumeRetryDelay)
 	}

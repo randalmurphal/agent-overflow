@@ -31,7 +31,8 @@ func (s *Service) Run(providerName string) error {
 	}
 	var refusal error
 	s.update(func() bool {
-		if refusal = s.admitLocked(); refusal != nil {
+		var leave func()
+		if leave, refusal = s.admitLocked(); refusal != nil {
 			return false
 		}
 		status := &providerState.status
@@ -44,11 +45,11 @@ func (s *Service) Run(providerName string) error {
 			refusal = ErrNoUpdate
 		}
 		if refusal != nil {
-			s.work.Done()
+			leave()
 			return false
 		}
 		status.Run = Run{Phase: PhaseRunning, FromVersion: status.InstalledVersion}
-		go s.runUpdate(providerName)
+		s.work.GoEntered(leave, func() { s.runUpdate(providerName) })
 		return true
 	})
 	if refusal != nil {
@@ -60,7 +61,6 @@ func (s *Service) Run(providerName string) error {
 // runUpdate checks the provider, runs the update that check planned, lets
 // the app notice the new binary, checks again and records the outcome.
 func (s *Service) runUpdate(providerName string) {
-	defer s.work.Done()
 	result := s.checkProvider(providerName)
 	run := confirmUpdate(result)
 	survived := false

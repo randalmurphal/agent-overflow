@@ -58,7 +58,7 @@ func (s *recordingAccountSink) PublishSignIn(signIn SignIn) {
 // where Claude commits that catalog, so it must land before the emit.
 func TestRunAccountProbeRunsAfterAdoptBeforeTheAccountEmit(t *testing.T) {
 	sink := &recordingAccountSink{}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper(), Accounts: sink})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper(), Accounts: sink})
 
 	_, err := manager.RunAccountProbe(ProbeRequest{
 		ProviderName: string(provider.Claude),
@@ -126,7 +126,7 @@ func TestAgyProbesRunOnTheManagersStoreAndHome(t *testing.T) {
 // Without its credential store the manager reads no login, so it names no
 // store for one either.
 func TestAgyCanonicalHomeNeedsTheCredentialStore(t *testing.T) {
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper()})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper()})
 	if _, err := manager.AgyCanonicalHome(context.Background()); err == nil {
 		t.Fatal("a manager without credentials chose an Antigravity store")
 	}
@@ -146,7 +146,7 @@ func TestAgyCanonicalHomeRefusesARelativeHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper()})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper()})
 	if err := manager.Attach(store, credentials, ""); err != nil {
 		t.Fatal(err)
 	}

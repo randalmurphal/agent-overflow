@@ -179,7 +179,9 @@ func (m *Manager) Subscribe(ctx context.Context, cwd string) (*Subscription, err
 	// a boundary change (.gitignore edit, new directory beside a pruned
 	// subtree) yields roots in exactly the shape the initial install used.
 	rootsFn := func() ([]gitops.WatchRoot, error) { return m.watchRoots(canon) }
-	w := newWorkspaceWatcher(canon, m.statusFn, m.fastStatusFn, watchRoots, rootsFn, &m.seq)
+	// The watcher lives until its last subscriber leaves, past this
+	// Subscribe's request.
+	w := newWorkspaceWatcher(context.WithoutCancel(ctx), canon, m.statusFn, m.fastStatusFn, watchRoots, rootsFn, &m.seq)
 	if m.pollInterval > 0 {
 		w.pollInterval = m.pollInterval
 	}

@@ -84,7 +84,7 @@ func (s *Service) CleanBackgroundTerminals(threadID, agentThreadID string) error
 	if session == nil {
 		return fmt.Errorf("app: clean codex background terminals: thread %s is not a Codex thread", threadID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), backgroundTerminalStopTimeout)
+	ctx, cancel := context.WithTimeout(s.lifeContext(), backgroundTerminalStopTimeout)
 	defer cancel()
 	return session.CleanBackgroundTerminals(ctx, agentThreadID)
 }
@@ -99,7 +99,7 @@ func (s *Service) TerminateBackgroundTerminal(threadID, agentThreadID, processID
 	if session == nil {
 		return false, fmt.Errorf("app: terminate codex background terminal: thread %s is not a Codex thread", threadID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), backgroundTerminalStopTimeout)
+	ctx, cancel := context.WithTimeout(s.lifeContext(), backgroundTerminalStopTimeout)
 	defer cancel()
 	return session.TerminateBackgroundTerminal(ctx, agentThreadID, processID)
 }
@@ -115,7 +115,7 @@ func (s *Service) StopSubagent(threadID, launchID string) (bool, error) {
 	if session == nil {
 		return false, fmt.Errorf("app: stop Codex subagent: thread %s is not a Codex thread", threadID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), backgroundTerminalStopTimeout)
+	ctx, cancel := context.WithTimeout(s.lifeContext(), backgroundTerminalStopTimeout)
 	defer cancel()
 	return session.InterruptSubagent(ctx, launchID)
 }
@@ -212,6 +212,8 @@ type AccountUsageResult struct {
 	AccountEmail string
 }
 
+// lifeContext is the backend's lifetime. A Service built without one, as
+// internal/app's binding tests build it, has no shutdown to end its reads.
 func (s *Service) lifeContext() context.Context {
 	if s.deps.LifeContext != nil {
 		return s.deps.LifeContext()

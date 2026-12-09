@@ -197,10 +197,14 @@ func (c *Coordinator) deliver(ctx context.Context, prov string) {
 				continue
 			}
 			run := c.beginDeliveryRun(w.threadID)
-			go func() {
+			if !c.work.Go(func() {
 				defer c.endDeliveryRun(run)
 				c.continueThread(ctx, prov, w.threadID, w.gen, w.guessed, w.agentModels)
-			}()
+			}) {
+				// Stopped: keep the wait, as a canceled continue does.
+				c.endDeliveryRun(run)
+				c.endDelivery(w.threadID, w.gen)
+			}
 		case continueLater:
 		}
 	}

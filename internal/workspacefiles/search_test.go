@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func setupWorkspace(t *testing.T) string {
@@ -217,26 +219,26 @@ func TestSearchReleasesExpiredIndices(t *testing.T) {
 		return ok
 	}
 	// No other search happens: the index is released when it expires.
-	deadline := time.Now().Add(2 * time.Second)
-	for resident() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if resident() {
-		t.Fatal("expected rootA's expired index to be released")
-	}
+	waitfor.Until(t, "rootA's expired index to be released", func() bool { return !resident() })
 
-	// A fresh index stays resident until it expires.
+	// A fresh index stays resident until it expires: its release is
+	// scheduled for the TTL, not sooner.
 	rootB := setupWorkspace(t)
 	fresh := NewSearcher(Config{TTL: time.Hour})
+	var scheduled []time.Duration
+	fresh.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+		scheduled = append(scheduled, d)
+		return time.AfterFunc(d, fn)
+	}
+	t.Cleanup(fresh.Close)
 	if _, _, err := fresh.Search(rootB, "App", 10); err != nil {
 		t.Fatalf("Search rootB: %v", err)
 	}
-	time.Sleep(20 * time.Millisecond)
 	fresh.mu.Lock()
 	_, bResident := fresh.indices[rootB]
 	fresh.mu.Unlock()
-	if !bResident {
-		t.Fatal("expected rootB's fresh index to stay resident")
+	if !bResident || len(scheduled) != 1 || scheduled[0] != time.Hour {
+		t.Fatalf("rootB resident = %v, release scheduled after %v; want resident with one release after the 1h TTL", bResident, scheduled)
 	}
 
 	// Re-searching the evicted root rebuilds transparently.

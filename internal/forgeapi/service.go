@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // Defaults from docs/architecture/forge-transport.md#requests.
@@ -95,7 +97,7 @@ type Service struct {
 	// joins them.
 	life  context.Context
 	stop  context.CancelFunc
-	reads sync.WaitGroup
+	reads workgroup.Group
 }
 
 type clientKey struct{ forge, host string }
@@ -124,6 +126,8 @@ func New(opts Options) (*Service, error) {
 		now:       time.Now,
 		clients:   make(map[clientKey]*Client),
 	}
+	// New takes no context (its callers build the Service at startup); the
+	// lifetime is the Service's own, ended by Close.
 	s.life, s.stop = context.WithCancel(context.Background())
 	s.resolveBase = s.defaultBase
 	switch {
@@ -365,7 +369,7 @@ func (s *Service) Close() {
 	s.clients = make(map[clientKey]*Client)
 	s.mu.Unlock()
 	s.stop()
-	s.reads.Wait()
+	s.reads.Close()
 	for _, c := range clients {
 		c.credMu.Lock()
 		c.token.Zero()
@@ -393,8 +397,7 @@ func (s *Service) startRead(read func(context.Context)) bool {
 	if s.closed {
 		return false
 	}
-	s.reads.Go(func() { read(s.life) })
-	return true
+	return s.reads.Go(func() { read(s.life) })
 }
 
 func (s *Service) isClosed() bool {

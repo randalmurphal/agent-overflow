@@ -38,7 +38,7 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 	project := testutil.EnsureProject(t, database, t.TempDir())
 	fixture := &serviceFixture{t: t, store: database, project: project, root: t.TempDir()}
 	fixture.service = New(Deps{
-		Store: database, DataRoot: func() string { return fixture.root },
+		Store: database, DataRoot: func() string { return fixture.root }, Context: t.Context,
 		RunBudget: func(context.Context, store.WorkItem) (*Budget, error) {
 			return &Budget{Kind: engine.BudgetKindTokens, CeilingTokens: 100, SpentTokens: 25, Percent: 25}, nil
 		},

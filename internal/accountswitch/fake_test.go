@@ -230,6 +230,18 @@ func (f *fakeApp) snapshot() (switches []string, reports []Report, notices []not
 		append([]notice(nil), f.notices...), append([]string(nil), f.continued...)
 }
 
+// awaitDeliveries returns once no continue is being delivered.
+func (c *Coordinator) awaitDeliveries() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for len(c.deliveries) > 0 {
+		progress := c.progress
+		c.mu.Unlock()
+		<-progress
+		c.mu.Lock()
+	}
+}
+
 // settle runs the queued triggers and waits for the continues they started.
 func settle(c *Coordinator) {
 	c.runPending(context.Background())

@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/mcpargs"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestToolCallEnvelopeAllowsMetadataButArgumentsStayStrict(t *testing.T) {
@@ -83,6 +84,30 @@ func TestCapabilitiesRotateAndCloseCannotReopen(t *testing.T) {
 	}
 	if _, err := server.RegisterThread("thread", "third", "access"); err == nil {
 		t.Fatal("closed server reopened")
+	}
+}
+
+// A listener that fails under the server is reported by Close, which joins
+// the Serve that returned it.
+func TestCloseReportsAServeFailure(t *testing.T) {
+	server := New("test-tools", "", func(string) []map[string]any { return nil }, nil)
+	t.Cleanup(func() { _ = server.Close() })
+	if _, err := server.RegisterThread("thread", "session", "access"); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	listener := server.listener
+	server.mu.Unlock()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "Serve to fail on the closed listener", func() bool {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		return server.serveErr != nil
+	})
+	if err := server.Close(); err == nil || !strings.Contains(err.Error(), "MCP: serve") {
+		t.Fatalf("Close = %v, want the serve failure", err)
 	}
 }
 

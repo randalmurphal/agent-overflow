@@ -201,12 +201,20 @@ func (s *Service) notifyWorkflowItemNeedsHuman(item store.WorkItem) {
 			digest = s.deps.Digest(context.Item, context.PhaseID, context.OutputEnvelope, context.Check)
 		}
 	}
-	go s.sendWorkflowItemNotification(item, digest)
+	s.queueWorkflowItemNotification(item, digest)
 	// Model upgrades are useful only when a transport-backed app can consume
 	// the refresh event. Headless unit constructions retain the deterministic
 	// template without spawning an external CLI.
 	if upgrade && s.deps.Attention.CanUpgradeDigest != nil && s.deps.Attention.CanUpgradeDigest() {
 		s.queueDigestUpgrade(context.Item, digest, append([]byte(nil), context.Item.Digest...))
+	}
+}
+
+// queueWorkflowItemNotification sends the notification off the caller's
+// goroutine. Once CloseEngine has run it is dropped with a log line.
+func (s *Service) queueWorkflowItemNotification(item store.WorkItem, digest Digest) {
+	if !s.detached.Go(func() { s.sendWorkflowItemNotification(item, digest) }) {
+		s.deps.Logf("workflow notification item %s: not sent, the workflow runtime is closed", item.ID)
 	}
 }
 

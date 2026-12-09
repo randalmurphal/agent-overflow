@@ -2,15 +2,16 @@ package threadtitleapp
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtitle"
 )
 
@@ -93,20 +94,14 @@ func (e *recordedEvents) completed(completion Completion) {
 
 func (e *recordedEvents) waitFor(t *testing.T, count int) []Completion {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	var out []Completion
+	waitfor.Until(t, fmt.Sprintf("%d completions", count), func() bool {
 		e.mu.Lock()
-		if len(e.done) >= count {
-			out := append([]Completion(nil), e.done...)
-			e.mu.Unlock()
-			return out
-		}
-		e.mu.Unlock()
-		if time.Now().After(deadline) {
-			t.Fatalf("completion count did not reach %d", count)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer e.mu.Unlock()
+		out = append([]Completion(nil), e.done...)
+		return len(out) >= count
+	})
+	return out
 }
 
 func testThread(id, title string) store.Thread {
@@ -171,7 +166,7 @@ func TestAutoSkipsCustomTitlesAndBlankMessages(t *testing.T) {
 				},
 			})
 			service.Auto(test.thread, test.message, nil, false)
-			time.Sleep(20 * time.Millisecond)
+			service.Close() // Joins a run Auto might have started.
 			if got := calls.Load(); got != 0 {
 				t.Fatalf("generator calls = %d, want 0", got)
 			}
@@ -183,15 +178,12 @@ func TestAutoAndRegenerateShareOneInFlightRun(t *testing.T) {
 	thread := testThread("thread-join", threadtitle.Default)
 	database := newFakeStore(thread)
 	events := &recordedEvents{}
-	started := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int64
 	service := New(Config{
 		Store: database,
 		Generate: func(store.Thread, string, []string) (string, error) {
-			if calls.Add(1) == 1 {
-				close(started)
-			}
+			calls.Add(1)
 			<-release
 			return "Only title", nil
 		},
@@ -199,21 +191,17 @@ func TestAutoAndRegenerateShareOneInFlightRun(t *testing.T) {
 	})
 
 	service.Auto(thread, "first send", nil, false)
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("auto generation did not start")
-	}
+	waitfor.Until(t, "the auto generation to start", func() bool { return calls.Load() == 1 })
 	if err := service.Regenerate(thread.ID); err != nil {
 		t.Fatalf("Regenerate() error = %v", err)
 	}
 	service.Auto(thread, "second send", nil, false)
 	close(release)
 	events.waitFor(t, 1)
+	service.Close() // Joins any second run the joined calls might have started.
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("generator calls = %d, want 1", got)
 	}
-	time.Sleep(20 * time.Millisecond)
 	events.mu.Lock()
 	defer events.mu.Unlock()
 	if len(events.done) != 1 {
@@ -486,6 +474,56 @@ func TestAutoPassesOnlyOwnedExistingImagePaths(t *testing.T) {
 	})
 	service.Auto(thread, "fix screenshot", attachments, false)
 	events.waitFor(t, 1)
+}
+
+// Close waits for a running generation, and a later Auto or Regenerate
+// starts nothing and leaves no claim behind.
+func TestCloseJoinsRunningGenerationAndRefusesLaterOnes(t *testing.T) {
+	thread := testThread("thread-close", threadtitle.Default)
+	database := newFakeStore(thread)
+	database.items[thread.ID] = []store.Item{{Kind: "user_text", Role: "user", Summary: "the ask"}}
+	events := &recordedEvents{}
+	release := make(chan struct{})
+	var calls atomic.Int64
+	service := New(Config{
+		Store: database,
+		Generate: func(store.Thread, string, []string) (string, error) {
+			calls.Add(1)
+			<-release
+			return "Closing title", nil
+		},
+		Completed: events.completed,
+	})
+
+	service.Auto(thread, "first send", nil, false)
+	waitfor.Until(t, "the generation to start", func() bool { return calls.Load() == 1 })
+	var closed atomic.Bool
+	go func() {
+		service.Close()
+		closed.Store(true)
+	}()
+	waitfor.Until(t, "Close to wait on the running generation", service.runs.Waiting)
+	if closed.Load() {
+		t.Fatal("Close returned while a generation was running")
+	}
+	close(release)
+	waitfor.Until(t, "Close to return", closed.Load)
+	if done := events.waitFor(t, 1); len(done) != 1 || done[0].Error != "" {
+		t.Fatalf("completions = %+v, want the one clean run", done)
+	}
+
+	service.Auto(thread, "after close", nil, false)
+	if err := service.Regenerate(thread.ID); err == nil || !strings.Contains(err.Error(), "service is closed") {
+		t.Fatalf("Regenerate after Close = %v, want the closed refusal", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("generator calls = %d, want 1", got)
+	}
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if len(service.active) != 0 {
+		t.Fatalf("claims after refused runs = %v, want none", service.active)
+	}
 }
 
 func TestRegenerateUnknownThreadIsTheOnlySynchronousFailure(t *testing.T) {

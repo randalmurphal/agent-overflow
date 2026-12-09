@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 type testModels struct{}
@@ -127,11 +128,12 @@ func newServiceFixture(t *testing.T) (*Service, *store.Store, *testModels) {
 	}
 	models := &testModels{}
 	service := New(Deps{
-		Store:     database,
-		Models:    models,
-		Workspace: &testWorkspace{currentBranch: "main"},
-		Now:       func() time.Time { return time.UnixMilli(1234) },
-		NewID:     func() string { return "thread" },
+		Store:       database,
+		Models:      models,
+		Workspace:   &testWorkspace{currentBranch: "main"},
+		LifeContext: t.Context,
+		Now:         func() time.Time { return time.UnixMilli(1234) },
+		NewID:       func() string { return "thread" },
 	})
 	return service, database, models
 }
@@ -385,6 +387,22 @@ func TestModePolicyValidatesSetAndCreateModes(t *testing.T) {
 	}
 }
 
+// Creation runs under the application lifetime, so a service wired without
+// one refuses to create rather than seeding under no lifetime at all.
+func TestCreateRefusesWithoutTheApplicationLifetime(t *testing.T) {
+	service, database, _ := newServiceFixture(t)
+	service.deps.LifeContext = nil
+	if thread, err := service.Create(CreateOptions{ProjectID: "project"}); err == nil || !strings.Contains(err.Error(), "application lifetime unavailable") {
+		t.Fatalf("Create = %+v, %v; want the missing lifetime refused", thread, err)
+	}
+	if thread, err := service.StartTerminal(TerminalOptions{ProjectID: "project"}); err == nil || !strings.Contains(err.Error(), "application lifetime unavailable") {
+		t.Fatalf("StartTerminal = %+v, %v; want the missing lifetime refused", thread, err)
+	}
+	if _, err := database.GetThread("thread"); err == nil {
+		t.Fatal("a refused creation wrote a thread row")
+	}
+}
+
 func TestThreadLocksSerializeSameKeyAndAllowDifferentKeys(t *testing.T) {
 	service := New(Deps{})
 	unlock := service.Lock("one")
@@ -400,10 +418,7 @@ func TestThreadLocksSerializeSameKeyAndAllowDifferentKeys(t *testing.T) {
 		<-release
 		secondUnlock()
 	}()
-	deadline := time.Now().Add(time.Second)
-	for service.Refs("one") != 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the same-key waiter to queue on the lock", func() bool { return service.Refs("one") == 2 })
 	select {
 	case <-acquired:
 		t.Fatal("same-key waiter acquired while held")
@@ -682,7 +697,7 @@ func TestCreateUndoesEverythingWhenTheCreatedRowCannotBeRead(t *testing.T) {
 	setup := &setupRecorder{store: database}
 	workspace := &testWorkspace{createPath: "/repo-worktrees/new", createBranch: "feature/new", createdTip: "c0ffee"}
 	service := New(Deps{
-		Store: database, Models: &testModels{}, Workspace: workspace, WorktreeSetup: setup,
+		Store: database, Models: &testModels{}, Workspace: workspace, WorktreeSetup: setup, LifeContext: t.Context,
 		Now: func() time.Time { return time.UnixMilli(1234) }, NewID: func() string { return "thread" },
 	})
 	raw, err := sql.Open("sqlite", path)

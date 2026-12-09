@@ -364,6 +364,9 @@ func (e *Engine) startRunner(item *runtimeItem, phase def.Phase, vars map[string
 	e.commandStarts = append(e.commandStarts, future)
 	e.inflightStarts[future] = struct{}{}
 	entered := make(chan struct{})
+	// Not joined by Close: a start can wedge on provider IO that ignores
+	// startCtx, and only the provider-session close after the engine's close
+	// releases it. Once e.done closes the worker sends the loop nothing.
 	go func() {
 		err := e.runner.Start(startCtx, request, func() { close(entered) }, func(outcome Outcome) {
 			select {

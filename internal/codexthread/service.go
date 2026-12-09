@@ -7,6 +7,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 // LiveSession is the Codex portion of one root-owned provider session.
@@ -17,6 +18,7 @@ type LiveSession struct {
 
 // Deps supplies root-owned lifecycle, session, store, and event seams.
 type Deps struct {
+	// Context is the owner's lifetime, required: it ends at shutdown.
 	Context        func() context.Context
 	IsShuttingDown func() bool
 	ShutdownError  error
@@ -37,8 +39,9 @@ type Service struct {
 	deps  Deps
 	store *store.Store
 
-	costClosed   bool
-	costWG       sync.WaitGroup
+	// costWork joins the cost readers; Close stops it under costMu, where
+	// NoteThreadCost admits them.
+	costWork     workgroup.Group
 	costMu       sync.Mutex
 	costInflight map[string]*threadCostRead
 }
@@ -58,10 +61,7 @@ func New(deps Deps) *Service {
 }
 
 func (a *Service) lifeCtx() context.Context {
-	if a != nil && a.deps.Context != nil {
-		return a.deps.Context()
-	}
-	return context.Background()
+	return a.deps.Context()
 }
 
 func (a *Service) isShuttingDown() bool {
@@ -92,12 +92,12 @@ func (a *Service) emit(evt eventchan.Event) {
 // before the owning application closes provider transports or SQLite.
 func (a *Service) Close() {
 	a.costMu.Lock()
-	a.costClosed = true
+	a.costWork.Stop()
 	for _, slot := range a.costInflight {
 		if slot.cancel != nil {
 			slot.cancel()
 		}
 	}
 	a.costMu.Unlock()
-	a.costWG.Wait()
+	a.costWork.Wait()
 }

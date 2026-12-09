@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/workgroup"
 )
 
 // ProbeInvalidator evicts one provider identity cache entry after a managed
@@ -66,6 +67,8 @@ type AccountSink interface {
 
 // Deps are the narrow process/lifecycle ports used by Manager.
 type Deps struct {
+	// Context is the Manager's lifetime. It is required: work no caller
+	// bounds (a sign-in, a usage refresh, a reconciliation) runs on it.
 	Context func() context.Context
 	// Reaper ends the provider processes this service starts if the
 	// backend dies first.
@@ -125,6 +128,10 @@ type Manager struct {
 	loginStates map[string]LoginState
 	// loginSeq numbers every stored sign-in state (LoginState.Seq).
 	loginSeq uint64
+	// work joins the sign-in drivers and the Codex sign-in refreshes
+	// dictation starts. ShutdownProviderLogins stops it under loginMu and
+	// joins it.
+	work workgroup.Group
 
 	// resetLockWaitOverride replaces ResetLockWait in focused tests.
 	resetLockWaitOverride time.Duration
@@ -217,10 +224,7 @@ func (m *Manager) available() bool {
 }
 
 func (m *Manager) context() context.Context {
-	if m.deps.Context != nil {
-		return m.deps.Context()
-	}
-	return context.Background()
+	return m.deps.Context()
 }
 
 func (m *Manager) shuttingDown() bool {

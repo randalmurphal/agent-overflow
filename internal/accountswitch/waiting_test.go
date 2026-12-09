@@ -376,6 +376,23 @@ func TestContinueContextErrors(t *testing.T) {
 
 // readyToContinue leaves t1 waiting with its limit reset, so the next check
 // delivers it.
+// A continue that a stopped coordinator refuses starts nothing and leaves
+// the thread waiting, undelivered, as a canceled continue does.
+func TestContinueAfterStopKeepsTheWait(t *testing.T) {
+	f, c := readyToContinue()
+	c.Start(t.Context())
+	c.Stop()
+	c.deliver(t.Context(), "claude")
+	if _, _, notices, cont := f.snapshot(); len(cont) != 0 || len(notices) != 0 {
+		t.Fatalf("continued = %v notices = %+v after Stop", cont, notices)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if w := c.waiting["t1"]; w == nil || w.delivering || len(c.deliveries) != 0 {
+		t.Fatalf("waiter = %+v deliveries = %d after a refused continue", w, len(c.deliveries))
+	}
+}
+
 func readyToContinue() (*fakeApp, *Coordinator) {
 	f := newFakeApp("claude", "a", "a")
 	f.cfg.AutoContinue = true

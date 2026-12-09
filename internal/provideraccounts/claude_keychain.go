@@ -58,7 +58,9 @@ type providerKeychain interface {
 	// the secret bytes: account listings probe every slot, and on the
 	// real Keychain a full read is a subprocess spawn returning the
 	// password data.
-	present(configHome string, active bool) (bool, error)
+	// ctx ends a query the backend bounds; a backend whose query has no
+	// bound of its own, as its read has none, does not watch it.
+	present(ctx context.Context, configHome string, active bool) (bool, error)
 }
 
 // claudeKeychain is kept as an alias for providerKeychain within the package.
@@ -117,26 +119,38 @@ type securityClaudeKeychain struct{}
 // developer's real login keychain (incident 2026-08-01). This makes
 // that mistake fail loudly instead of executing.
 func securityCommand(args ...string) (*exec.Cmd, error) {
-	return securityCommandContext(context.Background(), args...)
+	if err := refuseSystemSecurityInTests(); err != nil {
+		return nil, err
+	}
+	return exec.Command("security", args...), nil
 }
 
 // securityCommandContext is securityCommand, ended when ctx ends.
 func securityCommandContext(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	if err := refuseSystemSecurityInTests(); err != nil {
+		return nil, err
+	}
+	return exec.CommandContext(ctx, "security", args...), nil
+}
+
+// refuseSystemSecurityInTests fails inside a test binary unless security(1)
+// resolves to a stub outside the system directories.
+func refuseSystemSecurityInTests() error {
 	if testing.Testing() {
 		resolved, err := exec.LookPath("security")
 		if err != nil {
-			return nil, fmt.Errorf("provideraccounts: resolve security(1) in test binary: %w", err)
+			return fmt.Errorf("provideraccounts: resolve security(1) in test binary: %w", err)
 		}
 		for _, prefix := range []string{"/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/opt/"} {
 			if strings.HasPrefix(resolved, prefix) {
-				return nil, fmt.Errorf(
+				return fmt.Errorf(
 					"provideraccounts: test binary refused system security(1) at %s — stub it with installFakeSecurity first",
 					resolved,
 				)
 			}
 		}
 	}
-	return exec.CommandContext(ctx, "security", args...), nil
+	return nil
 }
 
 func (securityClaudeKeychain) read(configHome string, active bool) ([]byte, error) {
@@ -201,7 +215,7 @@ func (securityClaudeKeychain) itemPresent(service, username string) (bool, error
 	return false, fmt.Errorf("provideraccounts: query Claude Keychain credential: %v", err)
 }
 
-func (s securityClaudeKeychain) present(configHome string, active bool) (bool, error) {
+func (s securityClaudeKeychain) present(ctx context.Context, configHome string, active bool) (bool, error) {
 	service, username := claudeKeychainIdentity(configHome, active)
 	itemPresent, err := s.itemPresent(service, username)
 	if err != nil || itemPresent {
@@ -209,7 +223,7 @@ func (s securityClaudeKeychain) present(configHome string, active bool) (bool, e
 	}
 	// Item definitively absent — the login may have migrated to the
 	// credential file (see the type comment).
-	return fileClaudeKeychain{}.present(configHome, active)
+	return fileClaudeKeychain{}.present(ctx, configHome, active)
 }
 
 func (s securityClaudeKeychain) write(configHome string, active bool, data []byte) error {
@@ -324,7 +338,7 @@ func (f fileClaudeKeychain) read(configHome string, active bool) ([]byte, error)
 	return snapshot.Bytes(), nil
 }
 
-func (f fileClaudeKeychain) present(configHome string, active bool) (bool, error) {
+func (f fileClaudeKeychain) present(_ context.Context, configHome string, active bool) (bool, error) {
 	info, err := os.Lstat(f.path(configHome))
 	if err != nil {
 		return false, nil

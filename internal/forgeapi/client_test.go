@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // testSource hands out tokens in order (the last repeats) and counts
@@ -357,16 +359,12 @@ func TestHostConcurrencyIsBounded(t *testing.T) {
 	}
 	waitFor := func(n int32) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for arrived.Load() < n {
-			if time.Now().After(deadline) {
-				t.Fatalf("arrived = %d, want %d", arrived.Load(), n)
-			}
-			time.Sleep(time.Millisecond)
-		}
+		waitfor.Until(t, fmt.Sprintf("%d requests to arrive", n), func() bool { return arrived.Load() >= n })
 	}
 	waitFor(8)
-	// An absence has no event to wait for: the 9th has had time to arrive.
+	// An absence has no event to wait for: the 9th waits on the client's
+	// semaphore, which exposes nothing to observe, so it is given real time
+	// to arrive if the bound were missing.
 	time.Sleep(100 * time.Millisecond)
 	if got := arrived.Load(); got != 8 {
 		t.Fatalf("in flight with 8 held = %d, want 8", got)

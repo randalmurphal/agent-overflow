@@ -44,8 +44,9 @@ import (
 // skip it because no new checkout was provisioned for them.
 //
 // Lifecycle mirrors startBackgroundGitFetch: run contexts derive from
-// lifeCtx() so cancellation kills the process group in flight, and a WaitGroup
-// joins every goroutine in Shutdown before the store it writes to closes.
+// lifeCtx() so cancellation kills the process group in flight, and a
+// workgroup.Group joins every goroutine in Shutdown before the store it
+// writes to closes.
 //
 // This file is the lifecycle half. The wire contract it emits lives in
 // types.go and the emitter itself in observer.go.
@@ -279,11 +280,11 @@ func (s *Service) launchWorktreeSetup(target worktreeSetupTarget, requireRecipe 
 	run.cancel = cancel
 
 	s.mu.Lock()
-	// The stopped flag and the WaitGroup Add sit in ONE critical section, and
-	// Stop sets the flag in that same section before it
-	// waits. That is what makes "no goroutine joins the WaitGroup after Wait
-	// began" structural rather than a matter of call ordering.
-	if s.stopped {
+	// Admission and registration sit in ONE critical section, and Stop stops
+	// the group in that same section before it cancels the runs it found, so
+	// a run is either refused or registered for Stop to cancel and join.
+	leave, ok := s.work.Enter()
+	if !ok {
 		s.mu.Unlock()
 		cancel()
 		return s.shutdownError
@@ -291,6 +292,7 @@ func (s *Service) launchWorktreeSetup(target worktreeSetupTarget, requireRecipe 
 	key := target.threadID
 	if blocking := s.setupRunBlockingLocked(key, worktreePath); blocking != nil {
 		s.mu.Unlock()
+		leave()
 		cancel()
 		return fmt.Errorf("worktree setup for %s is already running", target.describe())
 	}
@@ -298,14 +300,12 @@ func (s *Service) launchWorktreeSetup(target worktreeSetupTarget, requireRecipe 
 		s.runs = make(map[string]*worktreeSetupRun)
 	}
 	s.runs[key] = run
-	s.wg.Add(1)
 	s.mu.Unlock()
 
 	s.setThreadWorktreeSetupState(target.threadID, store.WorktreeSetupStateRunning)
 
 	transferred = true
-	go func() {
-		defer s.wg.Done()
+	s.work.GoEntered(leave, func() {
 		defer endWork()
 		defer cancel()
 		observer := newWorktreeSetupObserver(s, run)
@@ -313,7 +313,7 @@ func (s *Service) launchWorktreeSetup(target worktreeSetupTarget, requireRecipe 
 		// started frame — one emitter, so the frames cannot disagree with the
 		// record they describe.
 		_ = worktreesetup.RunObserved(ctx, s.reaper, run.projectRoot, run.worktreePath, run.config, observer)
-	}()
+	})
 	return nil
 }
 
@@ -612,7 +612,7 @@ func (s *Service) ReleaseThread(threadID, workspacePath string) {
 // run writes to it. Idempotent.
 func (s *Service) Stop() {
 	s.mu.Lock()
-	s.stopped = true
+	s.work.Stop()
 	cancels := make([]context.CancelFunc, 0, len(s.runs))
 	for _, run := range s.runs {
 		if run.state != runRunning {
@@ -625,7 +625,7 @@ func (s *Service) Stop() {
 	for _, cancel := range cancels {
 		cancel()
 	}
-	s.wg.Wait()
+	s.work.Wait()
 }
 
 // SweepCrashed settles rows a previous app instance left

@@ -2,10 +2,12 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 )
 
@@ -148,18 +150,11 @@ func TestReplyExpiryStillReportsSiblingsThatAlreadyFailed(t *testing.T) {
 // the caller no longer has a handle on when that transition happens.
 func requireEventualItemState(t *testing.T, h *testHarness, itemID string, state State, reason Reason) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	var last string
-	for time.Now().Before(deadline) {
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("item %q to rest at %s/%s", itemID, state, reason), func() bool {
 		item, err := h.store.GetWorkItem(itemID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if State(item.State) == state && Reason(item.Reason) == reason {
-			return
-		}
-		last = item.State + "/" + item.Reason
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("item %q rested at %s, want %s/%s", itemID, last, state, reason)
+		return State(item.State) == state && Reason(item.Reason) == reason
+	})
 }

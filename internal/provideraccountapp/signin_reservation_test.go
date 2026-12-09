@@ -47,6 +47,7 @@ func signInManagerWith(
 	}
 	probe := writeClaudeIdentityProbe(t, staleProbeEmail)
 	manager := NewManager(Deps{
+		Context:         t.Context,
 		Reaper:          procutiltest.Reaper(),
 		ProviderBinary:  func(string) string { return probe },
 		ClaudeRetention: func(string) claude.Retention { return claude.UserHomeRetention(0) },

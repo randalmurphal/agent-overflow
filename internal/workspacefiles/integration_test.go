@@ -129,10 +129,10 @@ func TestIntegration_SearchCacheRespectsWorkspaceFilesystemChanges(t *testing.T)
 	if err := os.WriteFile(filepath.Join(root, "stable.go"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("write stable: %v", err)
 	}
-	// Small TTL so the test is fast but non-zero so the first + second
-	// search hit the same cache snapshot. 50ms is enough on any machine to
-	// avoid racing the sleep below.
-	searcher := NewSearcher(Config{TTL: 50 * time.Millisecond})
+	// A TTL no run outlasts; the test ages the index past it instead of
+	// waiting.
+	searcher := NewSearcher(Config{TTL: time.Hour})
+	t.Cleanup(searcher.Close)
 
 	// Prime the cache.
 	if _, _, err := searcher.Search(root, "", 50); err != nil {
@@ -159,9 +159,10 @@ func TestIntegration_SearchCacheRespectsWorkspaceFilesystemChanges(t *testing.T)
 		t.Fatal("expected brand-new.go to be hidden by TTL cache")
 	}
 
-	// Wait past the TTL so the next call rebuilds the index.
-	time.Sleep(120 * time.Millisecond)
-
+	// Once the index is older than the TTL, a search rebuilds it.
+	searcher.mu.Lock()
+	searcher.indices[root].scannedAt = time.Now().Add(-time.Hour)
+	searcher.mu.Unlock()
 	results, _, err = searcher.Search(root, "", 50)
 	if err != nil {
 		t.Fatalf("post-TTL Search: %v", err)

@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/openai/openaifake"
 	"agent-overflow/internal/secret"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const testKey = "sk-proj-live-test-key"
@@ -32,17 +33,6 @@ func dial(t *testing.T, key string, options openai.LiveTranscriptionOptions) (*o
 // tenth is 100 ms of 24 kHz 16-bit audio.
 var tenth = make([]byte, openai.LiveSampleRate*2/10)
 
-func eventually(t *testing.T, what string, check func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !check() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func TestALiveTranscriptionShowsWhatItHasHeardAndFinishesWithTheTurn(t *testing.T) {
 	t.Parallel()
 	live, err := dial(t, testKey, openai.LiveTranscriptionOptions{Delay: "low", Languages: []string{"en"}, Keywords: []string{"Agent Overflow"}, Prompt: "A developer dictating."})
@@ -56,13 +46,13 @@ func TestALiveTranscriptionShowsWhatItHasHeardAndFinishesWithTheTurn(t *testing.
 	if err := live.Append(ctx, tenth); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the first partial text", func() bool { return live.Heard() == "Hearing" })
+	waitfor.Until(t, "the first partial text", func() bool { return live.Heard() == "Hearing" })
 	for range 2 {
 		if err := live.Append(ctx, tenth); err != nil {
 			t.Fatal(err)
 		}
 	}
-	eventually(t, "partial text for every piece", func() bool { return live.Heard() == "Hearing.." })
+	waitfor.Until(t, "partial text for every piece", func() bool { return live.Heard() == "Hearing.." })
 
 	transcript, err := live.Finish(ctx)
 	if err != nil {
@@ -220,7 +210,7 @@ func stalledAppend(t *testing.T, live *openai.LiveTranscription, ctx context.Con
 	before := blockedWrites()
 	done := make(chan error, 1)
 	go func() { done <- live.Append(ctx, make([]byte, 240000)) }()
-	eventually(t, "the append to block in its write", func() bool { return blockedWrites() > before })
+	waitfor.Until(t, "the append to block in its write", func() bool { return blockedWrites() > before })
 	return done
 }
 
@@ -386,7 +376,7 @@ func TestACancelledSecondFinishLeavesTheOwnersTranscript(t *testing.T) {
 	// Once audio is refused, the first Finish owns the session; audio
 	// accepted before then is part of its turn.
 	pieces := 1
-	eventually(t, "the first Finish to commit", func() bool {
+	waitfor.Until(t, "the first Finish to commit", func() bool {
 		err := live.Append(ctx, tenth)
 		if err == nil {
 			pieces++

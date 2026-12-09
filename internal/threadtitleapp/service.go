@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/textgen"
 	"agent-overflow/internal/threadtitle"
 	"agent-overflow/internal/usermessage"
+	"agent-overflow/internal/workgroup"
 )
 
 // contextItemLimit bounds the rows loaded before threadtitle applies its text
@@ -63,6 +64,8 @@ type Service struct {
 
 	mu     sync.Mutex
 	active map[string]struct{}
+	// runs holds every generation; Close joins them.
+	runs workgroup.Group
 }
 
 func New(config Config) *Service {
@@ -92,7 +95,8 @@ func (s *Service) Auto(thread store.Thread, content string, attachments []store.
 		return
 	}
 
-	go s.runClaimed(thread.ID, func() error {
+	// After Close the run is refused: a send during shutdown gets no title.
+	s.start(thread.ID, func() error {
 		title, err := s.autoTitle(thread, content, attachments, hasPriorItems)
 		if err != nil {
 			s.config.Logf("send message: generate thread title: %s", textgen.RedactError(err))
@@ -122,10 +126,27 @@ func (s *Service) Regenerate(threadID string) error {
 	if !s.claim(threadID) {
 		return nil
 	}
-	go s.runClaimed(threadID, func() error {
-		return s.runRegeneration(thread)
-	})
+	if !s.start(threadID, func() error { return s.runRegeneration(thread) }) {
+		return fmt.Errorf("regenerate thread title: service is closed")
+	}
 	return nil
+}
+
+// Close refuses later generations and waits for those running. The caller
+// cancels the lifetime the generator runs under first, so a provider run in
+// flight ends promptly.
+func (s *Service) Close() {
+	s.runs.Close()
+}
+
+// start runs body for the claimed thread and reports true, or releases the
+// claim and reports false once Close has begun.
+func (s *Service) start(threadID string, body func() error) bool {
+	if s.runs.Go(func() { s.runClaimed(threadID, body) }) {
+		return true
+	}
+	s.release(threadID)
+	return false
 }
 
 func (s *Service) claim(threadID string) bool {

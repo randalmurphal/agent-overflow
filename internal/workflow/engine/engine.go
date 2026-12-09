@@ -193,6 +193,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.ctx = ctx
 	e.lifeMu.Unlock()
 
+	// The command loop's exit closes e.done, which Close waits on.
 	go e.loop()
 	if err := e.request(initCommand{}); err != nil {
 		return errors.Join(err, e.Close())

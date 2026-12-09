@@ -258,7 +258,14 @@ func (m *Manager) StartProviderLogin(providerName string, method LoginMethod) (L
 	ctx, cancel := context.WithDeadline(m.context(), run.deadline)
 	run.cancel = cancel
 
-	m.registerLoginRun(run)
+	leave, admitted := m.registerLoginRun(run)
+	if !admitted {
+		down := run.teardown()
+		close(run.done)
+		err := m.shutdownError()
+		m.finishLoginRun(run, err, down)
+		return IdleLoginState(providerName), errors.Join(err, down.err())
+	}
 	m.publishLoginFlow(run, run.flow, "")
 
 	flow, notice, err := m.openLoginFlow(ctx, run, method, "")
@@ -270,14 +277,15 @@ func (m *Manager) StartProviderLogin(providerName string, method LoginMethod) (L
 		// the registry for the whole spawn — and every waiter waits forever
 		// without it.
 		close(run.done)
+		leave()
 		return m.ProviderLoginState(providerName), errors.Join(err, down.err())
 	}
 	state := m.publishLoginFlow(run, flow, notice)
 	transferred = true
-	go func() {
+	m.work.GoEntered(leave, func() {
 		defer endWork()
 		m.driveLogin(ctx, run)
-	}()
+	})
 	return state, nil
 }
 
@@ -377,10 +385,15 @@ func (m *Manager) CancelProviderLogin(providerName string) LoginState {
 	return idle
 }
 
-// ShutdownProviderLogins ends every live sign-in. Nothing is published: the
-// process is going away, and a state nobody can read is noise in the log.
+// ShutdownProviderLogins ends every live sign-in, refuses later ones, and
+// joins them along with the Codex sign-in refreshes dictation started.
+// Nothing is published: the process is going away, and a state nobody can
+// read is noise in the log.
 func (m *Manager) ShutdownProviderLogins() {
 	m.loginMu.Lock()
+	// Under loginMu, so every run admitted before the stop is registered
+	// and cancelled below.
+	m.work.Stop()
 	runs := make([]*loginRun, 0, len(m.logins))
 	for providerName, run := range m.logins {
 		runs = append(runs, run)
@@ -389,8 +402,8 @@ func (m *Manager) ShutdownProviderLogins() {
 	m.loginMu.Unlock()
 	for _, run := range runs {
 		run.cancel()
-		<-run.done
 	}
+	m.work.Wait()
 }
 
 // driveLogin is the rest of one sign-in: wait for the flow to settle, replace
@@ -787,13 +800,21 @@ func joinLoginNotice(first, second string) string {
 // the retained states. It is a leaf: nothing below it takes another Manager
 // lock, and every publish happens after it is released.
 
-func (m *Manager) registerLoginRun(run *loginRun) {
+// registerLoginRun admits run to the Manager's work and registers it, or
+// does neither once ShutdownProviderLogins has run. The returned leave ends
+// the admission.
+func (m *Manager) registerLoginRun(run *loginRun) (leave func(), ok bool) {
 	m.loginMu.Lock()
 	defer m.loginMu.Unlock()
+	leave, ok = m.work.Enter()
+	if !ok {
+		return nil, false
+	}
 	if m.logins == nil {
 		m.logins = make(map[string]*loginRun, 2)
 	}
 	m.logins[run.provider] = run
+	return leave, true
 }
 
 func (m *Manager) currentLoginFlow(run *loginRun) loginFlow {

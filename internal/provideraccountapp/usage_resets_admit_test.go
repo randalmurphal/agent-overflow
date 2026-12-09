@@ -89,6 +89,8 @@ func stallPastCutoff(rig resetRig, atStall func()) {
 		if atStall != nil {
 			atStall()
 		}
+		// codex.SpendReset checks the cutoff against the wall clock, with no
+		// clock seam, so the stall waits it out for real.
 		time.Sleep(time.Until(start.Add(cutoff)) + 50*time.Millisecond)
 	}
 }

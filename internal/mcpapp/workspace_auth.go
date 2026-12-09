@@ -90,6 +90,13 @@ func (a *Service) TriggerWorkspaceMcpAuth(providerName, workspacePath, serverNam
 			return MCPAuthInitResult{}, a.lifeCtx().Err()
 		}
 	}
+	// The flow is a member from its start, so Close joins a starter still
+	// spawning the provider process as well as the wait after it.
+	leave, admitted := a.work.Enter()
+	if !admitted {
+		a.workspaceAuthMu.Unlock()
+		return MCPAuthInitResult{}, a.shutdownError()
+	}
 	if a.workspaceAuthFlows == nil {
 		a.workspaceAuthFlows = make(map[workspaceMCPAuthKey]*workspaceMCPAuthRun)
 	}
@@ -108,6 +115,7 @@ func (a *Service) TriggerWorkspaceMcpAuth(providerName, workspacePath, serverNam
 		close(run.ready)
 		cancel()
 		a.removeWorkspaceMCPAuthRun(key, run)
+		leave()
 		return MCPAuthInitResult{}, err
 	}
 	if handle == nil || handle.Wait == nil || handle.Close == nil {
@@ -119,12 +127,13 @@ func (a *Service) TriggerWorkspaceMcpAuth(providerName, workspacePath, serverNam
 		close(run.ready)
 		cancel()
 		a.removeWorkspaceMCPAuthRun(key, run)
+		leave()
 		return MCPAuthInitResult{}, err
 	}
 	run.result = handle.Result
 	close(run.ready)
 
-	go a.finishWorkspaceMCPAuth(flowCtx, key, run, handle)
+	a.work.GoEntered(leave, func() { a.finishWorkspaceMCPAuth(flowCtx, key, run, handle) })
 	return run.result, nil
 }
 

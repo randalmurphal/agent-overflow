@@ -123,6 +123,10 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 	if err != nil {
 		return store.Thread{}, err
 	}
+	life, err := s.lifeContext("create thread")
+	if err != nil {
+		return store.Thread{}, err
+	}
 	projectID := strings.TrimSpace(opts.ProjectID)
 	home := strings.TrimSpace(opts.Home)
 	var project store.Project
@@ -162,7 +166,7 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 		return store.Thread{}, err
 	}
 
-	seed := models.Seed(s.deps.LifeContext(), opts.Provider, opts.Model)
+	seed := models.Seed(life, opts.Provider, opts.Model)
 	providerName := seed.Provider
 	model := seed.Model
 	effort := seed.ReasoningEffort
@@ -280,7 +284,7 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 		if s.deps.Workspace == nil {
 			return store.Thread{}, fmt.Errorf("create thread: worktree: workspace resolver unavailable")
 		}
-		made, createErr := s.deps.Workspace.CreateWorktree(s.deps.LifeContext(), project.Path, *opts.Worktree)
+		made, createErr := s.deps.Workspace.CreateWorktree(life, project.Path, *opts.Worktree)
 		if createErr != nil {
 			return store.Thread{}, fmt.Errorf("create thread: worktree: %w", createErr)
 		}
@@ -364,6 +368,10 @@ func (s *Service) StartTerminal(opts TerminalOptions) (store.Thread, error) {
 	if err != nil {
 		return store.Thread{}, err
 	}
+	life, err := s.lifeContext("start terminal")
+	if err != nil {
+		return store.Thread{}, err
+	}
 	projectID := strings.TrimSpace(opts.ProjectID)
 	var projectPath string
 	if projectID != "" {
@@ -388,7 +396,7 @@ func (s *Service) StartTerminal(opts TerminalOptions) (store.Thread, error) {
 		}
 		workspace = home
 	}
-	seed := models.Seed(s.deps.LifeContext(), "", "")
+	seed := models.Seed(life, "", "")
 	providerName := seed.Provider
 	model := provider.NormalizeModelSlug(providerName, seed.Model)
 	effort := string(provider.CoerceReasoningEffortForModel(

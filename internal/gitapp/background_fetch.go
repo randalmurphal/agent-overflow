@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -54,7 +56,9 @@ type backgroundFetchState struct {
 	mu     sync.Mutex
 	stop   chan struct{}
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	// loop joins the cadence. StopBackgroundFetch stops it for good: a
+	// Start after Stop is refused, as the cadence runs once per process.
+	loop   workgroup.Group
 	errors fetchErrorMemo
 }
 
@@ -64,11 +68,14 @@ func (s *Service) StartBackgroundFetch(parent context.Context, disabled bool) {
 	if disabled {
 		return
 	}
-	if parent == nil {
-		parent = context.Background()
-	}
 	s.fetch.mu.Lock()
 	if s.fetch.stop != nil {
+		s.fetch.mu.Unlock()
+		return
+	}
+	leave, ok := s.fetch.loop.Enter()
+	if !ok {
+		// Stopped: shutdown has begun and the cadence is not restarted.
 		s.fetch.mu.Unlock()
 		return
 	}
@@ -76,11 +83,9 @@ func (s *Service) StartBackgroundFetch(parent context.Context, disabled bool) {
 	ctx, cancel := context.WithCancel(parent)
 	s.fetch.stop = stop
 	s.fetch.cancel = cancel
-	s.fetch.wg.Add(1)
 	s.fetch.mu.Unlock()
 
-	go func() {
-		defer s.fetch.wg.Done()
+	s.fetch.loop.GoEntered(leave, func() {
 		defer cancel()
 		initial := time.NewTimer(backgroundFetchInitialDelay)
 		defer initial.Stop()
@@ -100,7 +105,7 @@ func (s *Service) StartBackgroundFetch(parent context.Context, disabled bool) {
 				s.RunBackgroundFetchPass(ctx)
 			}
 		}
-	}()
+	})
 }
 
 // StopBackgroundFetch cancels the active subprocess before joining the loop.
@@ -114,10 +119,9 @@ func (s *Service) StopBackgroundFetch() {
 	if cancel != nil {
 		cancel()
 	}
-	// Keep the lifecycle lock through the join. Otherwise a concurrent Start
-	// could Add to the WaitGroup after this Stop began waiting, or install a
-	// successor whose fields this Stop then cleared.
-	s.fetch.wg.Wait()
+	// Keep the lifecycle lock through the join so a concurrent Start cannot
+	// install fields this Stop then clears. The loop never takes this lock.
+	s.fetch.loop.Close()
 	s.fetch.stop = nil
 	s.fetch.cancel = nil
 	s.fetch.mu.Unlock()
@@ -139,9 +143,6 @@ func (s *Service) BackgroundFetchErrorKeysForTesting() []string {
 
 // RunBackgroundFetchPass performs one sorted, common-dir-deduplicated pass.
 func (s *Service) RunBackgroundFetchPass(ctx context.Context) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if s.shuttingDown() || s.store == nil || s.backgroundFetchEnabled == nil {
 		return
 	}

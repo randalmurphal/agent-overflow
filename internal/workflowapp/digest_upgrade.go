@@ -31,13 +31,16 @@ func (s *Service) queueDigestUpgrade(item store.WorkItem, template Digest, expec
 		return
 	}
 	s.digestMu.Unlock()
-	go func() {
+	if !s.detached.Go(func() {
 		defer func() { <-slots }()
 		if s.deps.Context().Err() != nil {
 			return
 		}
 		s.upgradeDigest(item, template, expected)
-	}()
+	}) {
+		<-slots
+		s.deps.Logf("workflow digest %s: async upgrade skipped because the workflow runtime is closed", item.ID)
+	}
 }
 
 func (s *Service) upgradeDigest(item store.WorkItem, template Digest, expected []byte) {

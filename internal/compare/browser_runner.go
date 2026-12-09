@@ -183,7 +183,8 @@ func (r *BrowserRunner) Run(ctx context.Context, req LegRequest) (result LegResu
 	}
 	var launchCleanup func(context.Context) error
 	defer func() {
-		finishErr := runSupervisor.Finish(context.Background(), err, harnessrun.FailureNone, launchCleanup)
+		// Teardown outlives the caller's cancellation; Finish bounds it.
+		finishErr := runSupervisor.Finish(context.WithoutCancel(ctx), err, harnessrun.FailureNone, launchCleanup)
 		if finishErr != nil {
 			if err == nil {
 				err = fmt.Errorf("finish compare run supervisor: %w", finishErr)
@@ -233,7 +234,7 @@ func (r *BrowserRunner) Run(ctx context.Context, req LegRequest) (result LegResu
 	}
 	launched, err := harnessclient.Launch(ctx, harnessclient.LaunchOptions{Binary: o.Binary, DataRoot: req.Root, MockProvider: o.MockProvider, MockForge: o.MockForge, Window: true, Timeout: launchTimeout, Detach: false, StdoutPath: filepath.Join(req.Root, "compare-stdout.log"), StderrPath: filepath.Join(req.Root, "compare-stderr.log"), MemoryLimitBytes: governor.DefaultCeilingBytes})
 	if err != nil {
-		launchCleanup = func(context.Context) error { return cleanupLaunchedBackend(launched) }
+		launchCleanup = func(cleanupCtx context.Context) error { return cleanupLaunchedBackend(cleanupCtx, launched) }
 		manifest.Status = "failed"
 		manifest.Error = err.Error()
 		if writeErr := writeManifest(); writeErr != nil {
@@ -241,7 +242,7 @@ func (r *BrowserRunner) Run(ctx context.Context, req LegRequest) (result LegResu
 		}
 		return result, err
 	}
-	launchCleanup = func(context.Context) error { return cleanupLaunchedBackend(launched) }
+	launchCleanup = func(cleanupCtx context.Context) error { return cleanupLaunchedBackend(cleanupCtx, launched) }
 	if registerErr := runSupervisor.RegisterProcessGroup(launchedProcessGroup{launched: launched}); registerErr != nil {
 		return result, fmt.Errorf("register compare backend ownership: %w", registerErr)
 	}
@@ -358,7 +359,7 @@ func (r *BrowserRunner) Run(ctx context.Context, req LegRequest) (result LegResu
 		return stopErr
 	}
 	defer func() {
-		if stopErr := stopPerf(context.Background()); err == nil && stopErr != nil {
+		if stopErr := stopPerf(context.WithoutCancel(ctx)); err == nil && stopErr != nil {
 			err = fmt.Errorf("stop perf capture during cleanup: %w", stopErr)
 		}
 	}()
@@ -436,11 +437,11 @@ func (r *BrowserRunner) Run(ctx context.Context, req LegRequest) (result LegResu
 	return result, nil
 }
 
-func cleanupLaunchedBackend(launched *harnessclient.Launched) error {
+func cleanupLaunchedBackend(parent context.Context, launched *harnessclient.Launched) error {
 	if launched == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	if err := launched.Terminate(ctx); err != nil {
 		return errors.Join(err, launched.Kill(ctx))

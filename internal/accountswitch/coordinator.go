@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -65,6 +67,8 @@ type Coordinator struct {
 	// progress is closed and replaced when settled or deliveries change.
 	progress chan struct{}
 
+	// work joins the worker and the continues it starts; Stop closes it.
+	work    workgroup.Group
 	wake    chan struct{}
 	started bool
 	cancel  context.CancelFunc
@@ -167,34 +171,24 @@ func (c *Coordinator) Start(ctx context.Context) {
 	// A Settle that began before Start now watches the worker's done.
 	c.progressLocked()
 	c.mu.Unlock()
-	go c.run(ctx, done)
+	// Stop closes work only after a Start, and a second Start returns above,
+	// so the worker is always admitted; done still closes if it is not.
+	if !c.work.Go(func() { c.run(ctx, done) }) {
+		close(done)
+	}
 }
 
 // Stop cancels the worker and the deliveries in progress and waits for them
 // to return.
 func (c *Coordinator) Stop() {
 	c.mu.Lock()
-	cancel, done := c.cancel, c.done
+	cancel := c.cancel
 	c.mu.Unlock()
 	if cancel == nil {
 		return
 	}
 	cancel()
-	<-done
-	// Only the worker starts deliveries, so none starts after done closes.
-	c.awaitDeliveries()
-}
-
-// awaitDeliveries returns once no continue is being delivered.
-func (c *Coordinator) awaitDeliveries() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for len(c.deliveries) > 0 {
-		progress := c.progress
-		c.mu.Unlock()
-		<-progress
-		c.mu.Lock()
-	}
+	c.work.Close()
 }
 
 // Settle returns once the coordinator has decided on every trigger queued

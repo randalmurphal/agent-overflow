@@ -30,24 +30,46 @@ func remoteHelper(role string) int {
 	case "leave-child":
 		// A command that detaches a worker and exits at once: the shape of
 		// `sh -c 'server &'`. The worker keeps writing so the pipe stays open.
+		// The worker reports on its fd 3 once it has written, so the leader
+		// leaves only after the worker's output is in the pipe: the test then
+		// proves the pipe stayed AO's after the leader exited.
+		ready, readyWrite, err := os.Pipe()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 3
+		}
 		child := exec.Command(os.Args[0])
 		child.Env = append(os.Environ(), "AO_TEST_REMOTE_HELPER=worker")
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		child.ExtraFiles = []*os.File{readyWrite}
 		if err := child.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 3
 		}
-		// Give the worker a moment to write before the leader leaves, so the
-		// test can prove the pipe stayed AO's after the leader exited.
-		time.Sleep(300 * time.Millisecond)
+		if err := readyWrite.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 3
+		}
+		if _, err := ready.Read(make([]byte, 1)); err != nil {
+			fmt.Fprintln(os.Stderr, "worker never reported:", err)
+			return 3
+		}
 		fmt.Println("leader-done")
 		return 0
 	case "worker":
 		fmt.Println("worker-started")
-		for range 600 {
-			time.Sleep(50 * time.Millisecond)
-			fmt.Println("worker-alive")
+		ready := os.NewFile(3, "ready")
+		if _, err := ready.Write([]byte{1}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 3
 		}
+		if err := ready.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 3
+		}
+		// The leftover sweep stops the worker; this bounds the life of one it
+		// failed to stop.
+		time.Sleep(30 * time.Second)
 		return 0
 	}
 	fmt.Fprintln(os.Stderr, "unknown helper role")

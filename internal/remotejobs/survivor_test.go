@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // survivingRun is a runner whose stop could not end the command: it waits
@@ -40,13 +41,7 @@ func requireSurvivorReported(t *testing.T, got store.RemoteJob, state, why strin
 // owner, which would renew the lease.
 func settledUnpolled(t *testing.T, m *Manager, id string) store.RemoteJob {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for m.HasActive() {
-		if time.Now().After(deadline) {
-			t.Fatal("command did not settle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, "the command to settle", func() bool { return !m.HasActive() })
 	got, err := m.Get("owner", id)
 	if err != nil {
 		t.Fatal(err)
@@ -79,13 +74,15 @@ func TestASurvivingGroupIsReportedOnEveryEnding(t *testing.T) {
 	})
 	t.Run("abandoned lease", func(t *testing.T) {
 		o := logOptions(t, 1024)
-		o.OwnerGrace = 200 * time.Millisecond
+		clock := newLeaseClock()
+		o.OwnerGrace, o.now = 40*time.Millisecond, clock.Now
 		m, _ := logManager(t, o, survivingRun)
 		r := request()
 		r.TimeoutSeconds = 0
 		if _, err := m.Start("owner", uuid.NewString(), t.TempDir(), r); err != nil {
 			t.Fatal(err)
 		}
+		clock.Advance(o.OwnerGrace + time.Millisecond)
 		requireSurvivorReported(t, settledUnpolled(t, m, r.ID), "canceled", "stopped checking")
 	})
 	t.Run("shutdown", func(t *testing.T) {

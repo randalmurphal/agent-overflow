@@ -110,10 +110,12 @@ type Deps struct {
 	Workspace        Workspace
 	WorktreeSetup    WorktreeSetup
 	RecentWorkspaces RecentWorkspaces
-	LifeContext      func() context.Context
-	HomeDir          func() (string, error)
-	Now              func() time.Time
-	NewID            func() string
+	// LifeContext is required for creation: model seeding and worktree
+	// creation run under the application lifetime, not a request's.
+	LifeContext func() context.Context
+	HomeDir     func() (string, error)
+	Now         func() time.Time
+	NewID       func() string
 }
 
 // Service owns thread persistence policy and action serialization. It does not
@@ -128,9 +130,6 @@ func New(deps Deps) *Service {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	if deps.LifeContext == nil {
-		deps.LifeContext = context.Background
-	}
 	return &Service{deps: deps, locks: keyedlock.New(), mutations: keyedlock.New()}
 }
 
@@ -139,6 +138,15 @@ func (s *Service) database(action string) (*store.Store, error) {
 		return nil, fmt.Errorf("%s: store unavailable", action)
 	}
 	return s.deps.Store, nil
+}
+
+// lifeContext is the application lifetime that model seeding and worktree
+// creation run under.
+func (s *Service) lifeContext(action string) (context.Context, error) {
+	if s == nil || s.deps.LifeContext == nil {
+		return nil, fmt.Errorf("%s: application lifetime unavailable", action)
+	}
+	return s.deps.LifeContext(), nil
 }
 
 func (s *Service) modelPolicy(action string) (ModelPolicy, error) {

@@ -14,6 +14,7 @@ import (
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recvWithin reads one update from sub.Updates() or fails the test.
@@ -469,6 +470,7 @@ func TestConcurrentRefreshAndUnsubscribe(t *testing.T) {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	var churns atomic.Int64
 	// Drainer goroutines: empty Updates() so the run loop's
 	// non-blocking send always succeeds (without consumers, the supersede
 	// drain might be exercised but the test doesn't depend on it).
@@ -514,12 +516,16 @@ func TestConcurrentRefreshAndUnsubscribe(t *testing.T) {
 				return
 			}
 			s.Close()
+			churns.Add(1)
 		}
 	}()
-	// Run for a short while, then tear down. -race + -count=1 is the
-	// real assertion; this test fails fast (panic, deadlock, or race
-	// report) without the fix.
-	time.Sleep(500 * time.Millisecond)
+	// Run until two refreshes have broadcast during the churn, then tear
+	// down. -race + -count=1 is the real assertion; this test fails fast
+	// (panic, deadlock, or race report) without the fix.
+	reads := current.Load()
+	waitfor.Until(t, "two refreshes during the churn", func() bool {
+		return current.Load() >= reads+2 && churns.Load() > 0
+	})
 	close(stop)
 	wg.Wait()
 	for _, s := range subs {
@@ -812,7 +818,7 @@ func TestFailedInitialFetchRemovesItsWatches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("hi"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	awaitDeliveryPast(t, dir)
 	if channels, events := watched.queued(); channels != 1 || events != beforeEvents {
 		t.Fatalf("%d installs gained %d events after a failed Subscribe (before=%d after=%d), want 1 install and no new event", channels, events-beforeEvents, beforeEvents, events)
 	}
@@ -871,10 +877,40 @@ func TestRacingSubscribesKeepOneSetOfWatches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("hi"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	awaitDeliveryPast(t, dir)
 	if channels, events := watched.queued(); channels != 2 || events != beforeEvents {
 		t.Fatalf("%d installs gained %d events after both watchers ended (before=%d after=%d), want 2 installs and no new event", channels, events-beforeEvents, beforeEvents, events)
 	}
+}
+
+// awaitDeliveryPast writes a fence file in dir and waits until a channel
+// of its own watching dir receives the fence's event. notify dispatches
+// one event at a time to every channel registered for it, so by then
+// any channel still watching dir has been sent the events of the writes
+// made before the fence.
+func awaitDeliveryPast(t *testing.T, dir string) {
+	t.Helper()
+	const name = "delivery-fence"
+	fence := make(chan notify.EventInfo, notifyChannelSize)
+	if err := notify.Watch(filepath.Join(dir, "..."), fence, notify.All); err != nil {
+		t.Fatalf("watch the fence: %v", err)
+	}
+	defer notify.Stop(fence)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("fence"), 0o644); err != nil {
+		t.Fatalf("write the fence: %v", err)
+	}
+	waitfor.Until(t, "the fence's event", func() bool {
+		for {
+			select {
+			case ev := <-fence:
+				if filepath.Base(ev.Path()) == name {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	})
 }
 
 func mustCanonical(t *testing.T, p string) string {

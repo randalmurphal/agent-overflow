@@ -389,8 +389,9 @@ func (c *Credentials) ensureAccountDirectory(providerName, accountID string) (st
 // account can never be selected, so callers surface it as needing a
 // fresh login rather than letting a switch fail with a raw filesystem
 // error. Unreadable counts as absent: for this question a corrupt or
-// non-regular credential is no more usable than a missing one.
-func (c *Credentials) CredentialPresent(providerName, accountID string, active bool) (bool, error) {
+// non-regular credential is no more usable than a missing one. ctx ends a
+// Keychain presence query.
+func (c *Credentials) CredentialPresent(ctx context.Context, providerName, accountID string, active bool) (bool, error) {
 	home, err := c.credentialLocation(providerName, accountID, active)
 	if err != nil {
 		return false, err
@@ -400,7 +401,7 @@ func (c *Credentials) CredentialPresent(providerName, accountID string, active b
 		return false, err
 	}
 	if kc, ok := c.keychainFor(providerName); ok {
-		return kc.present(home, active)
+		return kc.present(ctx, home, active)
 	}
 	info, statErr := os.Lstat(filepath.Join(home, paths.CredentialFile))
 	if statErr != nil {
@@ -675,6 +676,8 @@ func (c *Credentials) lockSlot(providerName, accountID string) (*os.File, error)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("provideraccounts: create account lock directory: %w", err)
 	}
+	// A process root: slot writes and removals are synchronous store calls
+	// with no caller context (internal/app calls RemoveAccount), bounded here.
 	ctx, cancel := context.WithTimeout(context.Background(), slotLockWait)
 	defer cancel()
 	lock, err := filelock.Acquire(ctx, filepath.Join(dir, accountID+".lock"))

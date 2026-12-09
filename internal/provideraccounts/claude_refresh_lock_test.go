@@ -76,36 +76,41 @@ func TestCanonicalCredentialWriteWaitsForAHeldCLILock(t *testing.T) {
 		// two refresh locks while it waits.
 		{held: "storage", outer: []string{"refresh", "legacy"}},
 	} {
+		// lockHeldForTest is package state, so the cases run one at a time.
 		t.Run(tc.held, func(t *testing.T) {
-			t.Parallel()
 			credentials, claudeHome := lockTestCredentials(t)
 			refresh, legacy, storage := lockPaths(t, claudeHome)
 			locks := map[string]string{"refresh": refresh, "legacy": legacy, "storage": storage}
 			held := locks[tc.held]
 			takeLockLikeTheCLI(t, held, 0)
 
-			const wait = 250 * time.Millisecond
-			nested := make(chan bool, 1)
-			go func() {
-				time.Sleep(wait)
-				holding := true
+			// The CLI releases its lock once AO has found it held; the
+			// hook runs on the writing goroutine while AO waits.
+			waited, holding := false, true
+			lockHeldForTest = func(path string) {
+				if path != held {
+					t.Errorf("AO waited on %s, want only the held %s", path, held)
+					return
+				}
+				waited = true
 				for _, name := range tc.outer {
 					if _, err := os.Lstat(locks[name]); err != nil {
 						holding = false
 					}
 				}
-				nested <- holding
-				_ = os.Remove(held)
-			}()
+				if err := os.Remove(held); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Cleanup(func() { lockHeldForTest = nil })
 
-			started := time.Now()
 			if err := credentials.WriteNativeCredentialForTest("claude", []byte("rotated")); err != nil {
 				t.Fatalf("canonical write under a held lock: %v", err)
 			}
-			if waited := time.Since(started); waited < wait {
-				t.Fatalf("canonical write finished after %s, want it to wait for the lock (%s)", waited, wait)
+			if !waited {
+				t.Fatalf("canonical write never found the %s lock held, want it to wait for the lock", tc.held)
 			}
-			if !<-nested {
+			if !holding {
 				t.Fatalf("the %v locks were not held while AO waited on the %s lock, want the CLI's nesting", tc.outer, tc.held)
 			}
 

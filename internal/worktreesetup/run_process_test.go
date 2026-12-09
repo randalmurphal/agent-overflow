@@ -17,21 +17,23 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordedPID reads the process id a setup command wrote with `echo $! > pid`.
 func recordedPID(t *testing.T, worktree string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var pid int
+	waitfor.Until(t, "the setup command to record a process id in "+worktree, func() bool {
 		data, err := os.ReadFile(filepath.Join(worktree, "pid"))
-		if pid, convErr := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && convErr == nil {
-			return pid
+		if err != nil {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("the setup command recorded no process id in %s", worktree)
-	return 0
+		parsed, convErr := strconv.Atoi(strings.TrimSpace(string(data)))
+		pid = parsed
+		return convErr == nil
+	})
+	return pid
 }
 
 // running reports a process that has not exited. An exited process nobody
@@ -42,13 +44,7 @@ func running(pid int) bool {
 
 func waitForExit(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for running(pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("process %d is still running", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("process %d to exit", pid), func() bool { return !running(pid) })
 }
 
 // killAtCleanup ends a process a test left running on purpose.
