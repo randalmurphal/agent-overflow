@@ -382,8 +382,8 @@ func (s *Store) ListTrackerBoardChoices(projectID string) ([]TrackerBoardChoice,
 
 // ListTrackerBoardsListedByProjects lists every board some app project
 // lists, once each, ordered by connection and board ID.
-func (s *Store) ListTrackerBoardsListedByProjects() ([]TrackerBoardRef, error) {
-	rows, err := s.reader().QueryContext(context.Background(), `SELECT DISTINCT connection_id, board_id
+func (s *Store) ListTrackerBoardsListedByProjects(ctx context.Context) ([]TrackerBoardRef, error) {
+	rows, err := s.reader().QueryContext(ctx, `SELECT DISTINCT connection_id, board_id
 		FROM project_tracker_boards ORDER BY connection_id, board_id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list listed tracker boards: %w", err)

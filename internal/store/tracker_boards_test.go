@@ -84,7 +84,7 @@ func TestReplaceProjectTrackerBoards(t *testing.T) {
 	replace(p, named, true)
 	replace(q, []ProjectTrackerBoard{{ConnectionID: jira.ID, BoardID: "10", OpensFirst: true}, {ConnectionID: jira.ID, BoardID: "30"}}, true)
 
-	listed, err := s.ListTrackerBoardsListedByProjects()
+	listed, err := s.ListTrackerBoardsListedByProjects(t.Context())
 	want := []TrackerBoardRef{{jira.ID, "10"}, {jira.ID, "11"}, {jira.ID, "30"}, {linear.ID, "team-a"}}
 	slices.SortFunc(want, func(a, b TrackerBoardRef) int {
 		if a.ConnectionID != b.ConnectionID {
@@ -112,7 +112,7 @@ func TestReplaceProjectTrackerBoards(t *testing.T) {
 	if err := s.DeleteProject(q); err != nil {
 		t.Fatal(err)
 	}
-	if listed, err := s.ListTrackerBoardsListedByProjects(); err != nil || len(listed) != 0 {
+	if listed, err := s.ListTrackerBoardsListedByProjects(t.Context()); err != nil || len(listed) != 0 {
 		t.Fatalf("listed after the project's delete = %+v, %v", listed, err)
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // groupRun is one grouped write's outcome.
@@ -25,18 +27,11 @@ type groupRun struct {
 // group.
 func waitForGroupQueue(t *testing.T, s *Store, n int) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	waitfor.Until(t, fmt.Sprintf("%d writes queued behind the running group", n), func() bool {
 		s.groups.mu.Lock()
-		queued := len(s.groups.queue)
-		s.groups.mu.Unlock()
-		if queued == n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d writes queued, want %d", queued, n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer s.groups.mu.Unlock()
+		return len(s.groups.queue) == n
+	})
 }
 
 // holdGroup runs a grouped write that holds the writer until release is
@@ -328,12 +323,7 @@ func TestGroupCommitTakesTheGroupOnceTheWriterIsFree(t *testing.T) {
 			})
 		}()
 		if i == 0 {
-			for deadline := time.Now().Add(5 * time.Second); s.db.Stats().WaitCount == waits; {
-				if time.Now().After(deadline) {
-					t.Fatal("the leader never waited for the writer")
-				}
-				time.Sleep(time.Millisecond)
-			}
+			waitfor.Until(t, "the leader to wait for the writer", func() bool { return s.db.Stats().WaitCount != waits })
 		}
 		waitForGroupQueue(t, s, i+1)
 	}

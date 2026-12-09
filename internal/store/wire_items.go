@@ -204,12 +204,13 @@ func (s *Store) ListWireItemsBehind(threadID string, emitted map[string]int64) (
 	if len(emitted) == 0 {
 		return []Item{}, nil
 	}
-	tx, err := s.reader().BeginTx(context.Background(), nil)
+	ctx := context.Background()
+	tx, err := s.reader().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: begin behind wire item read for %s: %w", threadID, err)
 	}
 	defer tx.Rollback()
-	q := &contextReadTx{Tx: tx, ctx: context.Background()}
+	q := &contextReadTx{Tx: tx, ctx: ctx}
 
 	emittedIDs := make([]string, 0, len(emitted))
 	for id := range emitted {

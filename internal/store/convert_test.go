@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The conversion swap replaces the database file under both pools while
@@ -100,6 +102,9 @@ func TestConvertToIncrementalVacuumSwapsFileWithoutFailingCallers(t *testing.T) 
 		windowSeen   bool
 		afterSeen    bool
 	)
+	// The swap runs on its own goroutine and holds its window open until
+	// the test has queued both callers behind it.
+	entered, proceed := make(chan struct{}), make(chan struct{})
 	s.convertHooks.insideWindow = func() {
 		windowSeen = true
 		var err error
@@ -110,6 +115,56 @@ func TestConvertToIncrementalVacuumSwapsFileWithoutFailingCallers(t *testing.T) 
 			if _, err := os.Stat(tmp + suffix); err == nil {
 				t.Errorf("snapshot still has %s at the start of the window, want it prepared before the window", suffix)
 			}
+		}
+		close(entered)
+		<-proceed
+	}
+	s.convertHooks.afterWindow = func() {
+		afterSeen = true
+		callersDone := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(callersDone)
+		}()
+		select {
+		case <-callersDone:
+		case <-time.After(10 * time.Second):
+			t.Error("callers blocked by the swap did not return before the outgoing file was unlinked")
+			return
+		}
+		if _, err := os.Stat(s.path + asideSuffix); err != nil {
+			t.Errorf("outgoing database when the window closed: %v, want it unlinked after the window", err)
+		}
+		installed, err := os.Stat(s.path)
+		if err != nil {
+			t.Errorf("stat the installed database: %v", err)
+		} else if snapshot != nil && !os.SameFile(snapshot, installed) {
+			t.Error("the installed database is not the snapshot the window started with")
+		}
+	}
+	defer func() {
+		s.convertHooks.insideWindow = nil
+		s.convertHooks.afterWindow = nil
+	}()
+
+	var (
+		result     ConvertResult
+		convertErr error
+	)
+	converted := make(chan struct{})
+	go func() {
+		defer close(converted)
+		result, convertErr = s.ConvertToIncrementalVacuum(context.Background())
+	}()
+	// A failure below still waits for the swap, which uses the hooks.
+	defer func() { <-converted }()
+	func() {
+		// A failure below still lets the swap leave its window.
+		defer close(proceed)
+		select {
+		case <-entered:
+		case <-converted:
+			t.Fatalf("convert returned without entering its window: %+v, %v", result, convertErr)
 		}
 		// Both callers queue on the writer pool: the swap holds its only
 		// connection, and reads are quiesced onto it.
@@ -129,44 +184,11 @@ func TestConvertToIncrementalVacuumSwapsFileWithoutFailingCallers(t *testing.T) 
 			readErr = err
 			readValue = state["k"]
 		}()
-		for deadline := time.Now().Add(10 * time.Second); s.db.Stats().WaitCount < waits+2; {
-			if time.Now().After(deadline) {
-				t.Errorf("callers waiting on the writer pool = %d, want 2", s.db.Stats().WaitCount-waits)
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}
-	s.convertHooks.afterWindow = func() {
-		afterSeen = true
-		callersDone := make(chan struct{})
-		go func() {
-			wg.Wait()
-			close(callersDone)
-		}()
-		select {
-		case <-callersDone:
-		case <-time.After(10 * time.Second):
-			t.Fatal("callers blocked by the swap did not return before the outgoing file was unlinked")
-		}
-		if _, err := os.Stat(s.path + asideSuffix); err != nil {
-			t.Errorf("outgoing database when the window closed: %v, want it unlinked after the window", err)
-		}
-		installed, err := os.Stat(s.path)
-		if err != nil {
-			t.Errorf("stat the installed database: %v", err)
-		} else if snapshot != nil && !os.SameFile(snapshot, installed) {
-			t.Error("the installed database is not the snapshot the window started with")
-		}
-	}
-	defer func() {
-		s.convertHooks.insideWindow = nil
-		s.convertHooks.afterWindow = nil
+		waitfor.Until(t, "both callers waiting on the writer pool", func() bool { return s.db.Stats().WaitCount >= waits+2 })
 	}()
-
-	result, err := s.ConvertToIncrementalVacuum(context.Background())
-	if err != nil {
-		t.Fatalf("convert: %v", err)
+	<-converted
+	if convertErr != nil {
+		t.Fatalf("convert: %v", convertErr)
 	}
 	wg.Wait()
 	if t.Failed() {

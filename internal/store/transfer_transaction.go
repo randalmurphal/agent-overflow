@@ -36,7 +36,7 @@ func (s *Store) beginDurableTx(ctx context.Context) (*sql.Tx, func(), error) {
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			_, err := conn.ExecContext(cleanup, fmt.Sprintf("PRAGMA synchronous=%d", synchronous))
 			if err == nil {

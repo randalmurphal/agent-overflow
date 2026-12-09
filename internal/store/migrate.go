@@ -2233,13 +2233,14 @@ func applyRebuildMigrationSteps(ctx context.Context, db *sql.DB, m Migration, ac
 	// even on failure — a leaked foreign_keys=OFF would silently disable
 	// cascade integrity for the rest of the process. Deferred after
 	// conn.Close so it runs first (LIFO).
+	restore := context.WithoutCancel(ctx)
 	defer func() {
-		if _, err := conn.ExecContext(context.Background(), "PRAGMA foreign_keys=ON"); err != nil {
+		if _, err := conn.ExecContext(restore, "PRAGMA foreign_keys=ON"); err != nil {
 			log.Printf("store: WARNING failed to re-enable foreign_keys after rebuild v%d: %v", m.Version, err)
 		}
 		// A rebuild that renames a table under legacy_alter_table (v125)
 		// resets it itself; a failure between the two leaves it set.
-		if _, err := conn.ExecContext(context.Background(), "PRAGMA legacy_alter_table=OFF"); err != nil {
+		if _, err := conn.ExecContext(restore, "PRAGMA legacy_alter_table=OFF"); err != nil {
 			log.Printf("store: WARNING failed to reset legacy_alter_table after rebuild v%d: %v", m.Version, err)
 		}
 	}()

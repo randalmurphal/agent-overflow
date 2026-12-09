@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 )
 
 // readSnapshot keeps selection, hydration, and decoration on one WAL snapshot.
@@ -56,13 +57,24 @@ func historyReadSnapshot[T any](ctx context.Context, s *Store, label string, rea
 type readSlots struct {
 	once  sync.Once
 	slots chan struct{}
+	// waiting counts the acquires blocked on a full set of slots, so a
+	// test can tell when its reads have reached the wait.
+	waiting atomic.Int64
 }
 
 func (r *readSlots) acquire(ctx context.Context) (func(), error) {
 	r.once.Do(func() { r.slots = make(chan struct{}, historyReadSlots) })
+	release := func() { <-r.slots }
 	select {
 	case r.slots <- struct{}{}:
-		return func() { <-r.slots }, nil
+		return release, nil
+	default:
+	}
+	r.waiting.Add(1)
+	defer r.waiting.Add(-1)
+	select {
+	case r.slots <- struct{}{}:
+		return release, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
