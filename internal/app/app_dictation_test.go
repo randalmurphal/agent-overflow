@@ -524,7 +524,7 @@ func TestSwitchingDictationOffEndsTheRetry(t *testing.T) {
 	refreshing, release, exited := filepath.Join(dir, "refreshing"), filepath.Join(dir, "release"), filepath.Join(dir, "exited")
 	binary := filepath.Join(dir, "mock-codex")
 	mockexec.Write(t, binary, "#!/bin/bash\ntouch '"+refreshing+"'\n"+
-		"while [ ! -e '"+release+"' ]; do sleep 0.01; done\ntouch '"+exited+"'\nexit 1\n")
+		"while [ ! -e '"+release+"' ]; do "+shellParentAlive()+" || exit 1; sleep 0.01; done\ntouch '"+exited+"'\nexit 1\n")
 	// The mock waits for release, which a failed check before it would
 	// never write: release it however the test ends.
 	t.Cleanup(func() {

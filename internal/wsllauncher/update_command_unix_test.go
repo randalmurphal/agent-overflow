@@ -123,7 +123,7 @@ func TestUpdateCommandRunnerReturnsTheResult(t *testing.T) {
 
 func TestUpdateCommandRunnerStopsACommandThatOnlyHeartbeats(t *testing.T) {
 	f := &fakeWSL{t: t}
-	payload := commandScript(t, failOnTerm+"\n"+startedLine+"\nwhile :; do "+heartbeatLine+"; sleep 0.05; done")
+	payload := commandScript(t, failOnTerm+"\n"+startedLine+"\nwhile "+testParentAlive()+"; do "+heartbeatLine+"; sleep 0.05; done")
 	var heartbeats int
 	_, err := testRunner(f, supervise.StallRule{Window: stallTestWindow, Ceiling: 10 * time.Second}).Run(
 		t.Context(), payload, supervise.UpdateTrialRunCommand, nil,
@@ -154,10 +154,10 @@ func TestUpdateCommandRunnerJudgesAQuietOrSilentCommand(t *testing.T) {
 	for _, c := range []struct {
 		name, body, reason, phase string
 	}{
-		{"quiet", startedLine + "\n" + progressLine + "\nwhile :; do sleep 0.05; done",
+		{"quiet", startedLine + "\n" + progressLine + "\nwhile " + testParentAlive() + "; do sleep 0.05; done",
 			"the " + supervise.UpdateTrialRunCommand + " step did not finish: backend stopped responding for ",
 			"in phase update.snapshot (Backing up the database)"},
-		{"silent", startedLine + "\nwhile :; do sleep 0.05; done",
+		{"silent", startedLine + "\nwhile " + testParentAlive() + "; do sleep 0.05; done",
 			"the " + supervise.UpdateTrialRunCommand + " step reported nothing within " + stallTestWindow.String(), ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -191,7 +191,7 @@ func TestUpdateCommandRunnerKeepsACommandThatReportsProgress(t *testing.T) {
 
 func TestUpdateCommandRunnerStopsAtTheCeiling(t *testing.T) {
 	f := &fakeWSL{t: t}
-	payload := commandScript(t, failOnTerm+"\n"+startedLine+"\nwhile :; do "+progressLine+"; sleep 0.05; done")
+	payload := commandScript(t, failOnTerm+"\n"+startedLine+"\nwhile "+testParentAlive()+"; do "+progressLine+"; sleep 0.05; done")
 	_, err := testRunner(f, supervise.StallRule{Window: 5 * time.Second, Ceiling: 500 * time.Millisecond}).Run(
 		t.Context(), payload, supervise.UpdateTrialRunCommand, nil, nil)
 	var stopped *UpdateCommandStoppedError
@@ -202,7 +202,7 @@ func TestUpdateCommandRunnerStopsAtTheCeiling(t *testing.T) {
 
 func TestUpdateCommandRunnerEscalatesToSIGKILL(t *testing.T) {
 	f := &fakeWSL{t: t}
-	payload := commandScript(t, "trap '' TERM\n"+startedLine+"\nwhile :; do "+heartbeatLine+"; sleep 0.05; done")
+	payload := commandScript(t, "trap '' TERM\n"+startedLine+"\nwhile "+testParentAlive()+"; do "+heartbeatLine+"; sleep 0.05; done")
 	runner := testRunner(f, supervise.StallRule{Window: stallTestWindow, Ceiling: 10 * time.Second})
 	runner.TermGrace = 300 * time.Millisecond
 	started := time.Now()
@@ -249,7 +249,7 @@ func TestUpdateCommandRunnerFailsACommandWithoutAResult(t *testing.T) {
 
 func TestUpdateCommandRunnerStopsOnCancel(t *testing.T) {
 	f := &fakeWSL{t: t}
-	payload := commandScript(t, failOnTerm+"\n"+startedLine+"\nwhile :; do "+progressLine+"; sleep 0.05; done")
+	payload := commandScript(t, failOnTerm+"\n"+startedLine+"\nwhile "+testParentAlive()+"; do "+progressLine+"; sleep 0.05; done")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// Cancelled once the command has reported, so its pid is known.

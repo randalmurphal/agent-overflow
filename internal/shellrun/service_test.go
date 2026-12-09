@@ -5,6 +5,7 @@ package shellrun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -603,7 +604,7 @@ func TestAFailedRunDoesNotRemoveAnotherRunsCapture(t *testing.T) {
 	// machine is. Start returns once the second run is registered; it meets
 	// the first run's capture later, on its own goroutine.
 	release := filepath.Join(t.TempDir(), "release")
-	first := shellRequest(t, "run-shared", "echo first; until [ -e "+release+" ]; do sleep 0.05; done; echo done")
+	first := shellRequest(t, "run-shared", fmt.Sprintf("echo first; until [ -e %s ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.05; done; echo done", release, os.Getpid()))
 	if _, err := service.Start(first); err != nil {
 		t.Fatal(err)
 	}

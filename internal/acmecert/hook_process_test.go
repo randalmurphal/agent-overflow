@@ -5,6 +5,7 @@ package acmecert
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -54,7 +55,7 @@ func hookProcessRunning(pid int) bool {
 // A hook that traps the stop signal and exits 0 did not do its work in time.
 func TestAHookThatAnswersTheTimeoutWithACleanExitStillTimedOut(t *testing.T) {
 	err := runHook(context.Background(), procutiltest.Reaper(),
-		[]string{"/bin/sh", "-c", `trap 'exit 0' TERM; while :; do sleep 0.05; done`, "dns-hook"},
+		[]string{"/bin/sh", "-c", fmt.Sprintf(`trap 'exit 0' TERM; while kill -0 %d 2>/dev/null; do sleep 0.05; done`, os.Getpid()), "dns-hook"},
 		300*time.Millisecond, hookSet, hookTestName, "the-value")
 	requireNames(t, err, "timed out after 300ms")
 }
@@ -90,11 +91,12 @@ func TestAProcessTheHookLeftRunningIsStoppedWhenTheHookReturns(t *testing.T) {
 // A cancelled renewal is not a hook that failed on its own, and not a timeout.
 func TestACancelledHookReportsTheCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	pidPath := filepath.Join(t.TempDir(), "pid")
 	done := make(chan error, 1)
 	go func() {
 		done <- runHook(ctx, procutiltest.Reaper(),
-			[]string{"/bin/sh", "-c", `trap 'exit 0' TERM; echo $$ > "` + pidPath + `"; while :; do sleep 0.05; done`, "dns-hook"},
+			[]string{"/bin/sh", "-c", fmt.Sprintf(`trap 'exit 0' TERM; echo $$ > %q; while kill -0 %d 2>/dev/null; do sleep 0.05; done`, pidPath, os.Getpid()), "dns-hook"},
 			time.Minute, hookSet, hookTestName, "the-value")
 	}()
 	hookPID(t, pidPath)

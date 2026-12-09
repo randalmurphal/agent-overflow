@@ -307,7 +307,7 @@ func writeCodexRefreshCaptureBinary(t *testing.T, captureDir, threadID, gateFile
 	// exists, so a test can hold a reload deterministically in flight.
 	gateWait := ""
 	if gateFile != "" {
-		gateWait = `        while [ ! -f ` + stringsx.ShellQuote(gateFile) + ` ]; do sleep 0.02; done
+		gateWait = `        while [ ! -f ` + stringsx.ShellQuote(gateFile) + ` ]; do ` + shellParentAlive() + ` || exit 1; sleep 0.02; done
 `
 	}
 	script := `#!/bin/sh

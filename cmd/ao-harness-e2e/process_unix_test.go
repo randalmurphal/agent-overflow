@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,7 +93,7 @@ func TestVerifiedTeardownFollowsARootThatExecsDuringTeardown(t *testing.T) {
 	previous := teardownGrace
 	teardownGrace = 500 * time.Millisecond
 	t.Cleanup(func() { teardownGrace = previous })
-	cmd, launched, done := startRoot(t, `trap 'exec sleep 30' TERM; while :; do sleep 0.05; done`)
+	cmd, launched, done := startRoot(t, fmt.Sprintf(`trap 'exec sleep 30' TERM; while kill -0 %d 2>/dev/null; do sleep 0.05; done`, os.Getpid()))
 	if err := terminateProcessTreeVerified(cmd, nil, launched); err != nil {
 		t.Fatalf("terminate: %v", err)
 	}

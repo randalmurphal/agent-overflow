@@ -63,7 +63,7 @@ func writeGatedClaudeControlCaptureBinary(t *testing.T, captureDir, gate string)
 	t.Helper()
 	wait := ""
 	if gate != "" {
-		wait = `while [ ! -e ` + stringsx.ShellQuote(gate) + ` ]; do sleep 0.01; done; `
+		wait = `while [ ! -e ` + stringsx.ShellQuote(gate) + ` ]; do ` + shellParentAlive() + ` || exit 1; sleep 0.01; done; `
 	}
 	script := `#!/bin/sh
 set -u

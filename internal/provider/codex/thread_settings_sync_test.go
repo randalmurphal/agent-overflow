@@ -23,9 +23,9 @@ func blockedSettingsSession(t *testing.T) (*Session, string, func()) {
 		t.Fatal("capture script changed")
 	}
 	block := fmt.Sprintf(`    if [[ "$line" == *'"method":"thread/settings/update"'* ]]; then
-        while [ ! -f %q ]; do sleep 0.01; done
+        while [ ! -f %q ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.01; done
     fi
-`, gate)
+`, gate, os.Getpid())
 	script = strings.Replace(script, marker, block+marker, 1)
 	s := newSessionWithScriptCfg(t, script, Config{Reaper: procutiltest.Reaper(), Model: "gpt-5.5", WorkDir: "/tmp"})
 	return s, capture, func() {

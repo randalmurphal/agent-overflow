@@ -128,7 +128,7 @@ func TestCreatePRFinishesAfterItsCallerCancels(t *testing.T) {
 	binDir := t.TempDir()
 	started := filepath.Join(binDir, "started")
 	release := filepath.Join(binDir, "release")
-	script := fmt.Sprintf("#!/bin/sh\n: > %q\nwhile [ ! -e %q ]; do sleep 0.01; done\necho 'https://github.com/acme/repo/pull/9'\n", started, release)
+	script := fmt.Sprintf("#!/bin/sh\n: > %q\nwhile [ ! -e %q ]; do kill -0 %d 2>/dev/null || exit 1; sleep 0.01; done\necho 'https://github.com/acme/repo/pull/9'\n", started, release, os.Getpid())
 	mockexec.Write(t, filepath.Join(binDir, "gh"), script)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	repo := initGitRepo(t)

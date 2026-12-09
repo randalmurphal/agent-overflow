@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -186,6 +187,7 @@ func TestAStoppedHookedOperationEndsItsHook(t *testing.T) {
 			t.Parallel()
 			op := setup(t)
 			pidFile := filepath.Join(t.TempDir(), "hook.pid")
+			cleanupHookPIDFile(t, pidFile)
 			op.install("echo $$ > '" + pidFile + "'\nsleep 30\n")
 			core := NewCore(op.options...)
 			core.hookTimeout = stoppedHookBound
@@ -215,6 +217,8 @@ func TestAStoppedHookedOperationKillsAHookThatIgnoresTerminate(t *testing.T) {
 			op := setup(t)
 			dir := t.TempDir()
 			hookPIDFile, childPIDFile := filepath.Join(dir, "hook.pid"), filepath.Join(dir, "child.pid")
+			cleanupHookPIDFile(t, hookPIDFile)
+			cleanupHookPIDFile(t, childPIDFile)
 			// The ignored SIGTERM is inherited by the child.
 			op.install("trap '' TERM\nsleep 60 &\necho $! > '" + childPIDFile + "'\necho $$ > '" + hookPIDFile + "'\nwait\n")
 			core := NewCore(op.options...)
@@ -252,7 +256,11 @@ func TestAStoppedHookedOperationLetsItsHookCleanUp(t *testing.T) {
 			op := setup(t)
 			dir := t.TempDir()
 			pidFile, cleaned := filepath.Join(dir, "hook.pid"), filepath.Join(dir, "cleaned")
-			op.install("trap 'sleep 0.3; echo done > \"" + cleaned + "\"; exit 0' TERM\necho $$ > '" + pidFile + "'\nwhile :; do sleep 0.05; done\n")
+			cleanupHookPIDFile(t, pidFile)
+			op.install(fmt.Sprintf(
+				"trap 'sleep 0.3; echo done > \"%s\"; exit 0' TERM\necho $$ > '%s'\nwhile kill -0 %d 2>/dev/null; do sleep 0.05; done\n",
+				cleaned, pidFile, os.Getpid(),
+			))
 			core := NewCore(op.options...)
 			core.hookTimeout, core.hookStopGrace = bound, grace
 			started := time.Now()
@@ -275,9 +283,31 @@ func TestAStoppedHookedOperationLetsItsHookCleanUp(t *testing.T) {
 	}
 }
 
-// recordedHookPID reads the pid a hook wrote to path and, when the hook did
-// write one, kills that process when the test ends so a failure leaves
-// nothing running.
+// cleanupHookPIDFile registers cleanup before the hooked operation starts so
+// an early failure or panic still kills any process whose pid was recorded,
+// before t.TempDir removes path.
+func cleanupHookPIDFile(t *testing.T, path string) {
+	t.Helper()
+	t.Cleanup(func() {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(text)))
+		if err != nil || pid <= 0 {
+			return
+		}
+		process, err := os.FindProcess(pid)
+		if err != nil {
+			return
+		}
+		if err := process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("kill process %d: %v", pid, err)
+		}
+	})
+}
+
+// recordedHookPID reads the pid a hook wrote to path.
 func recordedHookPID(t *testing.T, path string) int {
 	t.Helper()
 	text, err := os.ReadFile(path)
@@ -288,15 +318,6 @@ func recordedHookPID(t *testing.T, path string) int {
 	if err != nil || pid <= 0 {
 		t.Fatalf("recorded pid %q: %v", text, err)
 	}
-	t.Cleanup(func() {
-		process, err := os.FindProcess(pid)
-		if err != nil {
-			return
-		}
-		if err := process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			t.Errorf("kill process %d: %v", pid, err)
-		}
-	})
 	return pid
 }
 

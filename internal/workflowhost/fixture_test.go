@@ -333,7 +333,9 @@ func newTestRunner(t *testing.T, host *fakeHost, dataStore *store.Store, profile
 	if host.dataStore == nil {
 		host.dataStore = dataStore
 	}
-	return New(host, dataStore, t.TempDir(), profiles, func(context.Context, string, Interrupt) error { return nil })
+	runner := New(host, dataStore, t.TempDir(), profiles, func(context.Context, string, Interrupt) error { return nil })
+	t.Cleanup(runner.StopTools)
+	return runner
 }
 
 // newTestStore clones the package's migrated template. Several runner paths

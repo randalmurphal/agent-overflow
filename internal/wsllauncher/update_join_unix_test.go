@@ -19,8 +19,14 @@ import (
 	"agent-overflow/internal/testutil/waitfor"
 )
 
+func testParentAlive() string {
+	return fmt.Sprintf("kill -0 %d 2>/dev/null", os.Getpid())
+}
+
 // sleeperCommand is a child that runs until it is killed.
-func sleeperCommand() *exec.Cmd { return exec.Command("/bin/sh", "-c", "while :; do sleep 1; done") }
+func sleeperCommand() *exec.Cmd {
+	return exec.Command("/bin/sh", "-c", "while "+testParentAlive()+"; do sleep 1; done")
+}
 
 // startApplierProcess starts a stand-in for the launcher applying an update
 // and returns it with its reference.

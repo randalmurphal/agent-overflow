@@ -51,7 +51,7 @@ func (f *requestFixture) reportingRuns(t *testing.T, threadID string) *reporting
 	}
 	project := mustReloadProject(t, f.app.store, thread.ProjectID)
 	gate := filepath.Join(t.TempDir(), "run-gate")
-	script := writeExecutable(t, "hold.sh", "#!/bin/sh\nwhile [ ! -e "+gate+" ]; do sleep 0.05; done\necho ok\n")
+	script := writeExecutable(t, "hold.sh", "#!/bin/sh\nwhile [ ! -e "+gate+" ]; do "+shellParentAlive()+" || exit 1; sleep 0.05; done\necho ok\n")
 	startToolFlowEngine(t, f.app, project, script)
 	return &reportingRuns{f: f, project: project, gate: gate}
 }

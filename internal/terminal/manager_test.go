@@ -312,7 +312,7 @@ func TestManagerRefreshSerializesWithConcurrentResize(t *testing.T) {
 	summary, err := m.Open("thread-refresh-race", SessionOptions{
 		Reaper: procutiltest.Reaper(),
 		Shell:  "/bin/sh",
-		Args:   []string{"-c", winchSizeReporter},
+		Args:   []string{"-c", winchSizeReporter()},
 		Cwd:    t.TempDir(),
 		Rows:   24,
 		Cols:   80,

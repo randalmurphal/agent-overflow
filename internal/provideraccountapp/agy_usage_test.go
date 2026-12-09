@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -319,7 +320,7 @@ func TestRefreshProviderAccountUsageAdoptsRefreshedAgyCredential(t *testing.T) {
 	selectedBin := mockexec.Write(t, filepath.Join(t.TempDir(), "mock-agy-refresh-selected"), `#!/bin/bash
 if [ "${1:-}" = "-p" ] && [ "${2:-}" = "/usage" ]; then
   : > '`+started+`'
-  while [ ! -f '`+proceed+`' ]; do sleep 0.01; done
+  while [ ! -f '`+proceed+`' ]; do `+fmt.Sprintf("kill -0 %d 2>/dev/null || exit 1", os.Getpid())+`; sleep 0.01; done
   printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75}]}]}}}\n'
   exit 0
 fi

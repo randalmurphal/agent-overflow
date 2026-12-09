@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,7 +112,9 @@ func TestProcessWriteInput(t *testing.T) {
 // loop reports: a WINCH dropped during the trap is then followed by a report
 // that reads the current size, and one arriving later sets the flag again.
 // READY is echoed after the trap is installed.
-const winchSizeReporter = `trap 'w=1' WINCH; echo READY; while :; do if [ -n "$w" ]; then w=; stty size; fi; sleep 0.02; done`
+func winchSizeReporter() string {
+	return fmt.Sprintf(`trap 'w=1' WINCH; echo READY; while kill -0 %d 2>/dev/null; do if [ -n "$w" ]; then w=; stty size; fi; sleep 0.02; done`, os.Getpid())
+}
 
 // TestProcessRefreshNudgesAndRestores verifies Refresh delivers a SIGWINCH by
 // briefly shrinking the winsize and then restores the original. The shell
@@ -127,7 +130,7 @@ func TestProcessRefreshNudgesAndRestores(t *testing.T) {
 	p, err := Start(ProcessConfig{
 		Reaper: procutiltest.Reaper(),
 		Shell:  "/bin/sh",
-		Args:   []string{"-c", winchSizeReporter},
+		Args:   []string{"-c", winchSizeReporter()},
 		Cwd:    t.TempDir(),
 		Rows:   24,
 		Cols:   80,
@@ -537,7 +540,7 @@ func startShellLeavingAJob(t *testing.T, reaper *procutiltest.Recorder, traps st
 		Reaper: reaper,
 		Shell:  "/bin/sh",
 		Args: []string{"-c",
-			`sh -c "trap '' $1; echo \$\$ > \"\$0\"; exec sleep 120" "$0" & while [ ! -s "$0" ]; do sleep 0.01; done; exit 0`,
+			fmt.Sprintf(`sh -c "trap '' $1; echo \$\$ > \"\$0\"; exec sleep 120" "$0" & while [ ! -s "$0" ] && kill -0 %d 2>/dev/null; do sleep 0.01; done; exit 0`, os.Getpid()),
 			pidFile, traps},
 		Cwd: t.TempDir(),
 	})
