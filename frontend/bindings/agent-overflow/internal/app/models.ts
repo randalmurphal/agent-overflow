@@ -7998,6 +7998,13 @@ export class ServiceUpdateStatus {
     "waitingFor"?: string;
 
     /**
+     * WaitingKind is "terminals" when open terminals are all that keeps it
+     * from restarting, so CloseTerminalsForUpdate lets it proceed; ""
+     * otherwise, and on older hosts.
+     */
+    "waitingKind"?: string;
+
+    /**
      * TargetTag is the tag the current or last flow was asked for.
      */
     "targetTag"?: string;
@@ -8065,10 +8072,10 @@ export class ServiceUpdateStatus {
      * Creates a new ServiceUpdateStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): ServiceUpdateStatus {
-        const $$createField16_0 = $$createType147;
+        const $$createField17_0 = $$createType147;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lastOutcome" in $$parsedSource) {
-            $$parsedSource["lastOutcome"] = $$createField16_0($$parsedSource["lastOutcome"]);
+            $$parsedSource["lastOutcome"] = $$createField17_0($$parsedSource["lastOutcome"]);
         }
         return new ServiceUpdateStatus($$parsedSource as Partial<ServiceUpdateStatus>);
     }

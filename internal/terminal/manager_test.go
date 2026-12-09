@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -486,5 +487,97 @@ func TestManagerCloseMatchingClosesAcrossThreads(t *testing.T) {
 	}
 	if !seen[a.TerminalID] || !seen[b.TerminalID] {
 		t.Fatalf("exit callbacks = %v, want %s and %s", seen, a.TerminalID, b.TerminalID)
+	}
+}
+
+// openStubbornShells opens n sessions on thread "a" whose shells ignore
+// SIGTERM, so each close waits out the whole killGrace.
+func openStubbornShells(t *testing.T, m *Manager, n int) []SessionSummary {
+	t.Helper()
+	summaries := make([]SessionSummary, 0, n)
+	for range n {
+		summary, err := m.Open("a", SessionOptions{
+			Reaper: procutiltest.Reaper(),
+			Shell:  "/bin/sh",
+			Args:   []string{"-c", "trap '' TERM; exec sleep 60"},
+			Cwd:    t.TempDir(),
+		})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries
+}
+
+// Every way of closing several sessions closes them at once: n shells that
+// ignore SIGTERM end within one killGrace of each other, not n of them,
+// which closing one by one could not do in under n*killGrace.
+func TestManagerClosesSessionsTogether(t *testing.T) {
+	t.Parallel()
+	const n = 4
+	closers := map[string]func(m *Manager) error{
+		"CloseMatching": func(m *Manager) error {
+			_, err := m.CloseMatching(func(SessionSummary) bool { return true })
+			return err
+		},
+		"CloseThread": func(m *Manager) error { return m.CloseThread("a") },
+		"Shutdown":    func(m *Manager) error { return m.Shutdown() },
+	}
+	for name, closeAll := range closers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := NewManager(nil, nil)
+			openStubbornShells(t, m, n)
+			start := time.Now()
+			if err := closeAll(m); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			if elapsed := time.Since(start); elapsed >= n*killGrace {
+				t.Fatalf("closing %d stubborn shells took %v, want under %v", n, elapsed, n*killGrace)
+			}
+			if len(m.List("a")) != 0 {
+				t.Fatal("sessions remain after the close")
+			}
+		})
+	}
+}
+
+// TakeMatching removes the batch from every read before anything is
+// signaled, and the batch's Close ends what it took and nothing else.
+func TestManagerTakeMatchingClosesOnlyOnClose(t *testing.T) {
+	t.Parallel()
+	m := NewManager(nil, nil)
+	t.Cleanup(func() { _ = m.Shutdown() })
+	taken := openStubbornShells(t, m, 2)
+	kept, err := m.Open("b", SessionOptions{
+		Reaper: procutiltest.Reaper(), Shell: "/bin/sh", Args: []string{"-c", "sleep 60"}, Cwd: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := m.TakeMatching(func(s SessionSummary) bool { return s.ThreadID == "a" })
+	if got := m.Matching(func(SessionSummary) bool { return true }); len(got) != 1 || got[0].TerminalID != kept.TerminalID {
+		t.Fatalf("after the take the manager lists %+v, want only %s", got, kept.TerminalID)
+	}
+	for _, s := range taken {
+		if err := syscall.Kill(s.PID, 0); err != nil {
+			t.Fatalf("shell %d ended before Close: %v", s.PID, err)
+		}
+	}
+	closed, err := batch.Close()
+	if err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if len(closed) != len(taken) {
+		t.Fatalf("closed %d sessions, want %d", len(closed), len(taken))
+	}
+	for _, s := range taken {
+		if err := syscall.Kill(s.PID, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Fatalf("shell %d still exists after Close: %v", s.PID, err)
+		}
+	}
+	if err := syscall.Kill(kept.PID, 0); err != nil {
+		t.Fatalf("the session outside the batch ended: %v", err)
 	}
 }

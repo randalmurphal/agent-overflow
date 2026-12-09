@@ -314,15 +314,16 @@ Existing checks:
 | Launcher `handleUpdateInstall` | `updateInstalling` compare-and-swap drops a second directive; `InstallDirective.Validate`; staged file is regular; `ClassifyInstallAck` refusal stops; digest re-verified by `CheckAndInstall` (2 min); 25 s exit watchdog |
 | Serve `RequestServiceUpdate` | step-up; not shutting down; not a parked trial; valid tag; not the running version; supervisor and release source present; one flow at a time; `waitForUpdateIdle` |
 | Desktop `RequestServiceUpdate` | step-up; not shutting down; valid tag; not the running version; the restart claim, then `busy` ([Remote request](#remote-request)) |
+| `CloseTerminalsForUpdate` | `access:admin` and `terminal:operate`; at the claim, no work admission lease held, no other running work, and an update flow waiting, not canceled, with `waitingKind` `terminals` (`ErrNoTerminalWait`) |
 
 Desktop and WSL have no work check today, so a restart to update stops running
 turns, transfers, terminals and workflows. Added:
 
 - **No update over running work.** Desktop and WSL `RestartToUpdate` run the
   serve quiescence before the handoff. `waitForUpdateIdle` closes work
-  admission through `workAdmission.quiesce(updateWorkReason)`: unfinished
-  triage work, queued dispatch, remote jobs, terminals, running workflows,
-  active provider turns, running background work, and every lease holder,
+  admission through `quiesceForUpdate` (`updateWork`): unfinished triage
+  work, queued dispatch, remote jobs, terminals, running workflows, active
+  provider turns, running background work, and every lease holder,
   transfers included. An idle host hands off within the call. A busy one
   returns at once and waits: `updater:restart` names what it waits for,
   `CheckForUpdate` reports it as `restartWaitingFor` to a reloaded page, and
@@ -333,6 +334,23 @@ turns, transfers, terminals and workflows. Added:
   offers nothing. A failed
   handoff, or a WSL handoff the launcher fails, refuses or goes silent on,
   reopens admission. Shutdown ends and joins a waiting restart (Decision 7).
+- **Close terminals.** Open terminals are asked about after every other
+  kind of work, so a wait names them only when nothing else runs. That wait
+  carries `waitingKind: "terminals"` beside its sentence (`updater:restart`
+  and `GetUpdaterStatus` `waitingKind`, `CheckForUpdate`
+  `restartWaitingKind`, `ServiceUpdateStatus.waitingKind`), and only that
+  wait offers **Close terminals**. The published kind can be a second old,
+  so `CloseTerminalsForUpdate` asks again when it claims the terminals:
+  under the work admission mutex it refuses while a lease is held or other
+  work runs, and under the flow's own lock it refuses a flow that no longer
+  waits for terminals, was canceled or is handing off, so a cancel lands
+  wholly before or after the claim. It then takes every open terminal and a
+  work admission lease, closes the terminals together outside every lock,
+  ends the lease and wakes the wait, which checks again at once instead of
+  at its next one-second poll. The lease keeps the wait from handing off
+  while the shells are still closing. It never stops turns, shell commands,
+  background tasks, workflows or remote commands. Older hosts send no kind,
+  so no client offers the button for them.
 - **One update at a time.** In process, `busy` and `updateInstalling` as now.
   Across processes, a pending record refuses `Begin`. On macOS and Linux the
   helper applying the update holds the single-instance identity for its whole

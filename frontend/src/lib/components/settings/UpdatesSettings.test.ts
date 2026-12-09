@@ -20,15 +20,20 @@ import { PAGE_VERSION } from '../../pageVersion';
 vi.mock('../../stores/bindings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../stores/bindings')>()),
   CancelRestartToUpdate: vi.fn(),
+  CloseTerminalsForUpdate: vi.fn(),
 }));
 
-import { CancelRestartToUpdate } from '../../stores/bindings';
+import { CancelRestartToUpdate, CloseTerminalsForUpdate } from '../../stores/bindings';
+import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
+import { SCOPES } from '../../transport/scopes';
 
 const mockCancelRestart = vi.mocked(CancelRestartToUpdate);
+const mockCloseTerminals = vi.mocked(CloseTerminalsForUpdate);
 
 describe('<UpdatesSettings>', () => {
   beforeEach(() => {
     mockCancelRestart.mockReset().mockResolvedValue(undefined);
+    mockCloseTerminals.mockReset().mockResolvedValue(1);
   });
 
   describe('unsupported copy', () => {
@@ -192,6 +197,70 @@ describe('<UpdatesSettings>', () => {
       const { getByRole } = render(UpdatesSettings);
       const cancel = getByRole('button', { name: 'Canceling…' }) as HTMLButtonElement;
       expect(cancel.disabled).toBe(true);
+    });
+
+    it('offers Close terminals beside Cancel only for a wait on terminals alone', async () => {
+      const s = getUpdateState();
+      s.phase = 'waiting';
+      s.waitingFor = 'Waiting for workflows to finish…';
+      const { queryByRole, getByRole, findByRole } = render(UpdatesSettings);
+      expect(queryByRole('button', { name: 'Close terminals' })).toBeNull();
+      s.waitingFor = waitingFor;
+      s.waitingKind = 'terminals';
+      const close = await findByRole('button', { name: 'Close terminals' });
+      expect(getByRole('button', { name: 'Cancel restart' })).toBeTruthy();
+      await fireEvent.click(close);
+      expect(mockCloseTerminals).toHaveBeenCalledOnce();
+    });
+
+    it('says what Close terminals ends, only beside the button', async () => {
+      const s = getUpdateState();
+      s.phase = 'waiting';
+      s.waitingFor = 'Waiting for workflows to finish…';
+      const { queryByTestId, findByTestId } = render(UpdatesSettings);
+      expect(queryByTestId('close-terminals-impact')).toBeNull();
+      s.waitingFor = waitingFor;
+      s.waitingKind = 'terminals';
+      const impact = await findByTestId('close-terminals-impact');
+      expect(impact.textContent?.trim()).toBe('Closes every open terminal on this computer and ends anything running in them.');
+    });
+
+    it('lets the actions wrap below the words on a narrow pane', () => {
+      const s = getUpdateState();
+      s.phase = 'waiting';
+      s.waitingFor = waitingFor;
+      s.waitingKind = 'terminals';
+      const { getByTestId, getByRole } = render(UpdatesSettings);
+      expect(getByTestId('update-restart-waiting').classList.contains('flex-wrap')).toBe(true);
+      const actions = getByRole('button', { name: 'Cancel restart' }).parentElement as HTMLElement;
+      expect(actions.classList.contains('shrink-0')).toBe(false);
+      expect(actions.classList.contains('flex-wrap')).toBe(true);
+    });
+
+    it('hides Close terminals from a session that may not operate terminals', async () => {
+      const s = getUpdateState();
+      s.phase = 'waiting';
+      s.waitingFor = waitingFor;
+      s.waitingKind = 'terminals';
+      await pairWithScopes(SCOPES.filter((scope) => scope !== 'terminal:operate'));
+      try {
+        const { queryByRole } = render(UpdatesSettings);
+        expect(queryByRole('button', { name: 'Close terminals' })).toBeNull();
+      } finally {
+        resetToLocalPage();
+      }
+    });
+
+    it('shows Close terminals busy, and a refused close as an error callout', () => {
+      const s = getUpdateState();
+      s.phase = 'waiting';
+      s.waitingFor = waitingFor;
+      s.waitingKind = 'terminals';
+      s.closingTerminals = true;
+      s.closeTerminalsError = 'No update is waiting for this computer’s terminals to close.';
+      const { getByRole } = render(UpdatesSettings);
+      expect((getByRole('button', { name: 'Closing terminals…' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(getByRole('alert').textContent).toContain('No update is waiting for this computer’s terminals to close.');
     });
 
     it('shows a refused cancel as an error callout', () => {

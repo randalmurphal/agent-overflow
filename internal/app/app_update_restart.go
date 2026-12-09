@@ -44,7 +44,10 @@ const (
 type RestartUpdateStatus struct {
 	Phase      string `json:"phase"`
 	WaitingFor string `json:"waitingFor,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// WaitingKind is "terminals" when open terminals are all the restart
+	// waits for, "" otherwise (updateWaitTerminals).
+	WaitingKind string `json:"waitingKind,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // restartHandoff is the updater's half of a restart: *appupdate.Service.
@@ -75,8 +78,8 @@ type restartUpdateState struct {
 	cancel context.CancelFunc
 	// canceled is set by CancelRestartToUpdate.
 	canceled bool
-	// waitingFor is the reason the restart waits, "" when it does not.
-	waitingFor string
+	// waiting is what the restart waits for, zero when it does not.
+	waiting updateWait
 	// waitDone closes when the waiting goroutine stops waiting.
 	waitDone chan struct{}
 	// handoff overrides a.updater in tests.
@@ -129,7 +132,7 @@ func (a *App) claimUpdateFlow(target string, downloading bool) (updateClaim, err
 	a.restartUpdate.active = true
 	a.restartUpdate.cancel = claim.cancel
 	a.restartUpdate.canceled = false
-	a.restartUpdate.waitingFor = ""
+	a.restartUpdate.waiting = updateWait{}
 	a.restartUpdate.waitDone = claim.done
 	a.restartUpdate.downloading = downloading
 	a.restartUpdate.target = target
@@ -233,24 +236,24 @@ func (a *App) RestartToUpdate() error {
 // when nothing runs, otherwise a wait on its own goroutine. Its error is a
 // handoff or quiescence failure in this call.
 func (a *App) restartWhenIdle(ctx context.Context, cancel context.CancelFunc, handoff restartHandoff, done chan struct{}) error {
-	reason, err := a.workAdmission.quiesce(a.updateWorkReason)
+	wait, err := a.quiesceForUpdate()
 	if err != nil {
 		close(done)
 		cancel()
 		a.endRestartUpdate()
 		return err
 	}
-	if reason == "" {
+	if wait.reason == "" {
 		close(done)
 		return a.handOffRestartToUpdate(ctx, cancel, handoff)
 	}
-	a.publishRestartWaiting(reason)
-	go a.waitThenRestartToUpdate(ctx, cancel, handoff, reason, done)
+	a.publishRestartWaiting(wait)
+	go a.waitThenRestartToUpdate(ctx, cancel, handoff, wait, done)
 	return nil
 }
 
 // waitThenRestartToUpdate owns a restart that waits for running work.
-func (a *App) waitThenRestartToUpdate(ctx context.Context, cancel context.CancelFunc, handoff restartHandoff, published string, done chan struct{}) {
+func (a *App) waitThenRestartToUpdate(ctx context.Context, cancel context.CancelFunc, handoff restartHandoff, published updateWait, done chan struct{}) {
 	err := a.waitForUpdateIdle(ctx, published, a.publishRestartWaiting)
 	close(done)
 	if err == nil {
@@ -293,7 +296,7 @@ func (a *App) handOffRestartToUpdate(ctx context.Context, cancel context.CancelF
 		return err
 	}
 	a.restartUpdate.cancel = nil
-	a.restartUpdate.waitingFor = ""
+	a.restartUpdate.waiting = updateWait{}
 	a.restartUpdate.mu.Unlock()
 
 	a.emitRestartStatus(RestartUpdateStatus{Phase: restartPhaseRestarting})
@@ -334,27 +337,28 @@ func (a *App) endRestartUpdateLocked() {
 	a.restartUpdate.active = false
 	a.restartUpdate.downloading = false
 	a.restartUpdate.cancel = nil
-	a.restartUpdate.waitingFor = ""
+	a.restartUpdate.waiting = updateWait{}
 	a.restartUpdate.waitDone = nil
 }
 
-func (a *App) publishRestartWaiting(reason string) {
+func (a *App) publishRestartWaiting(wait updateWait) {
+	status := RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: wait.reason, WaitingKind: wait.kind}
 	a.restartUpdate.mu.Lock()
-	a.restartUpdate.waitingFor = reason
-	a.restartUpdate.lastStatus = RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason}
+	a.restartUpdate.waiting = wait
+	a.restartUpdate.lastStatus = status
 	a.restartUpdate.mu.Unlock()
-	a.emit(updaterRestartChannel.With(RestartUpdateStatus{Phase: restartPhaseWaiting, WaitingFor: reason}))
+	a.emit(updaterRestartChannel.With(status))
 	a.publishDesktopServiceUpdate()
 }
 
-// restartWaitingFor is what a waiting restart waits for, or "".
-func (a *App) restartWaitingFor() string {
+// restartWaiting is what a waiting restart waits for, zero when none waits.
+func (a *App) restartWaiting() updateWait {
 	a.restartUpdate.mu.Lock()
 	defer a.restartUpdate.mu.Unlock()
 	if a.restartUpdate.cancel == nil {
-		return ""
+		return updateWait{}
 	}
-	return a.restartUpdate.waitingFor
+	return a.restartUpdate.waiting
 }
 
 // CancelRestartToUpdate ends a restart that is waiting for running work,

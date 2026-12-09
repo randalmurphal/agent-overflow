@@ -268,26 +268,52 @@ func (m *Manager) Matching(match func(SessionSummary) bool) []SessionSummary {
 // reaches the exit callback like any other. Errors are collected and
 // returned joined (best-effort cleanup). match must not call back into m.
 func (m *Manager) CloseMatching(match func(SessionSummary) bool) ([]SessionSummary, error) {
+	return m.TakeMatching(match).Close()
+}
+
+// Batch is sessions taken out of a Manager to be closed together.
+type Batch struct {
+	sessions  []*Session
+	summaries []SessionSummary
+}
+
+// TakeMatching removes every active session that match accepts from m, so
+// no read of m lists it any more, and returns them for Close. Nothing is
+// signaled yet: a caller can take a batch inside its own critical section
+// and close it outside. match must not call back into m.
+func (m *Manager) TakeMatching(match func(SessionSummary) bool) Batch {
 	m.mu.Lock()
-	var toClose []*Session
-	var summaries []SessionSummary
+	var batch Batch
 	for id, sess := range m.sessions {
 		if summary := sess.Summary(); match(summary) {
-			toClose = append(toClose, sess)
-			summaries = append(summaries, summary)
+			batch.sessions = append(batch.sessions, sess)
+			batch.summaries = append(batch.summaries, summary)
 			delete(m.sessions, id)
 		}
 	}
 	m.mu.Unlock()
+	sortSummaries(batch.summaries)
+	return batch
+}
 
-	var errs []error
-	for _, sess := range toClose {
-		if err := sess.Close(); err != nil {
-			errs = append(errs, err)
-		}
+// Close closes every session of the batch and returns their summaries, in
+// start order, once all have ended. See closeSessions.
+func (b Batch) Close() ([]SessionSummary, error) {
+	return b.summaries, closeSessions(b.sessions)
+}
+
+// closeSessions closes sessions at once, so shells that ignore SIGTERM
+// cost one kill grace together rather than one each, and returns once all
+// have ended. Errors are collected and returned joined (best-effort
+// cleanup). Callers hold no lock.
+func closeSessions(sessions []*Session) error {
+	errs := make([]error, len(sessions))
+	var wg sync.WaitGroup
+	for i, sess := range sessions {
+		wg.Go(func() { errs[i] = sess.Close() })
 	}
-	sortSummaries(summaries)
-	return summaries, errors.Join(errs...)
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func sortSummaries(summaries []SessionSummary) {
@@ -311,14 +337,7 @@ func (m *Manager) CloseThread(threadID string) error {
 		}
 	}
 	m.mu.Unlock()
-
-	var errs []error
-	for _, sess := range toClose {
-		if err := sess.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return closeSessions(toClose)
 }
 
 // Shutdown kills every active session. Called during app shutdown.
@@ -330,14 +349,7 @@ func (m *Manager) Shutdown() error {
 	}
 	m.sessions = make(map[string]*Session)
 	m.mu.Unlock()
-
-	var errs []error
-	for _, sess := range all {
-		if err := sess.Close(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return closeSessions(all)
 }
 
 func (m *Manager) get(terminalID string) (*Session, error) {

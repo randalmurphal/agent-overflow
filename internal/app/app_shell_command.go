@@ -159,7 +159,7 @@ func (a *App) RunThreadShellCommand(ctx context.Context, threadID string, reques
 		return ShellCommandRun{}, errors.New("shell commands are not available")
 	}
 	// Held only while the run is registered. A running command is named by
-	// updateWorkReason, so an update waits for it without this lease.
+	// updateWork, so an update waits for it without this lease.
 	endAdmission, err := a.workAdmission.begin(ctx)
 	if err != nil {
 		return ShellCommandRun{}, err

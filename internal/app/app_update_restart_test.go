@@ -24,6 +24,8 @@ type fakeRestartHandoff struct {
 	restartErr  error
 	restarts    int
 	onAbandoned func()
+	// onRestart runs inside RestartToUpdate, as the handoff begins.
+	onRestart func()
 }
 
 func (f *fakeRestartHandoff) RestartReady() error {
@@ -39,6 +41,9 @@ func (f *fakeRestartHandoff) RestartReady() error {
 func (f *fakeRestartHandoff) RestartToUpdate(onAbandoned func()) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onRestart != nil {
+		f.onRestart()
+	}
 	f.restarts++
 	f.onAbandoned = onAbandoned
 	return f.restartErr

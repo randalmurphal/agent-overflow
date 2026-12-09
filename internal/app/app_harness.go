@@ -85,7 +85,10 @@ func (h *harnessHost) PushSent() []harnessrpc.PushMessage { return h.app.harness
 
 func (h *harnessHost) ForgetPushSent() { h.app.harnessPushForget() }
 
-func (h *harnessHost) UpdateWorkReason() (string, error) { return h.app.updateWorkReason() }
+func (h *harnessHost) UpdateWorkReason() (string, error) {
+	wait, err := h.app.updateWork()
+	return wait.reason, err
+}
 
 func (h *harnessHost) StallProviderEvents(threadID string) error {
 	return h.app.providerEvents.stall(threadID)

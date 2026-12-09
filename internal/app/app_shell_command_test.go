@@ -440,15 +440,15 @@ func TestAnUpdateNamesARunningShellCommand(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if reason, err := app.updateWorkReason(); err != nil || !strings.Contains(reason, "shell commands") {
-		t.Fatalf("reason while a command runs: %q %v", reason, err)
+	if wait, err := app.updateWork(); err != nil || !strings.Contains(wait.reason, "shell commands") {
+		t.Fatalf("reason while a command runs: %q %v", wait.reason, err)
 	}
 	if err := app.StopThreadShellCommand(thread.ID, runID); err != nil {
 		t.Fatal(err)
 	}
 	waitShellFinished(t, rec, runID)
-	if reason, err := app.updateWorkReason(); err != nil || strings.Contains(reason, "shell commands") {
-		t.Fatalf("reason after it stopped: %q %v", reason, err)
+	if wait, err := app.updateWork(); err != nil || strings.Contains(wait.reason, "shell commands") {
+		t.Fatalf("reason after it stopped: %q %v", wait.reason, err)
 	}
 }
 

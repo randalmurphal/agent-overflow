@@ -24,10 +24,14 @@
     startUpdateDownload,
     restartForUpdate,
     cancelRestartForUpdate,
+  } from '../../stores/updates.svelte';
+  import {
+    canCloseTerminalsForUpdate,
+    canInstallSelected,
+    closeTerminalsForUpdate,
     loadVersions,
     selectVersion,
-    canInstallSelected,
-  } from '../../stores/updates.svelte';
+  } from '../../stores/updateActions';
 
   const s = getUpdateState();
   // A browser or the phone app has no updater for the computer it runs on
@@ -45,6 +49,7 @@
     downloading || s.phase === 'ready' || s.phase === 'waiting' || s.phase === 'restarting',
   );
   const canInstallPicked = $derived(canInstallSelected());
+  const canCloseTerminals = $derived(canCloseTerminalsForUpdate());
   const progressPercent = $derived(
     s.total > 0 ? Math.min(100, Math.round((s.written / s.total) * 100)) : 0,
   );
@@ -181,19 +186,41 @@
         {#if s.phase === 'waiting'}
           <!-- A restart never stops running work: the backend holds it until
                this host is idle and names what it is waiting for. -->
-          <div class="flex items-center justify-between gap-3" data-testid="update-restart-waiting">
-            <div class="flex flex-col gap-0.5">
+          <!-- The actions wrap below the words on a narrow pane rather than
+               squeezing them. -->
+          <div class="flex flex-wrap items-center justify-between gap-3" data-testid="update-restart-waiting">
+            <div class="flex min-w-0 flex-[1_1_12rem] flex-col gap-0.5">
               <p class="text-[0.6875rem] text-fg">{s.waitingFor || 'Waiting for running work to finish…'}</p>
               <p class="text-[0.6875rem] text-fg-muted">Agent Overflow restarts to update once it is done.</p>
+              {#if canCloseTerminals}
+                <p class="text-[0.6875rem] text-fg-muted" data-testid="close-terminals-impact">
+                  Closes every open terminal on this computer and ends anything running in them.
+                </p>
+              {/if}
             </div>
-            <button
-              class={SECONDARY_BUTTON_CLASS}
-              disabled={s.canceling}
-              onclick={() => void cancelRestartForUpdate()}
-            >
-              {s.canceling ? 'Canceling…' : 'Cancel restart'}
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              {#if canCloseTerminals}
+                <!-- Offered only while open terminals are all the restart waits for. -->
+                <button
+                  class={SECONDARY_BUTTON_CLASS}
+                  disabled={s.closingTerminals}
+                  onclick={() => void closeTerminalsForUpdate()}
+                >
+                  {s.closingTerminals ? 'Closing terminals…' : 'Close terminals'}
+                </button>
+              {/if}
+              <button
+                class={SECONDARY_BUTTON_CLASS}
+                disabled={s.canceling}
+                onclick={() => void cancelRestartForUpdate()}
+              >
+                {s.canceling ? 'Canceling…' : 'Cancel restart'}
+              </button>
+            </div>
           </div>
+          {#if s.closeTerminalsError}
+            <SettingsCallout tone="error">{s.closeTerminalsError}</SettingsCallout>
+          {/if}
           {#if s.cancelError}
             <SettingsCallout tone="error">{s.cancelError}</SettingsCallout>
           {/if}

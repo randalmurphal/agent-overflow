@@ -137,6 +137,12 @@ export class UpdateAvailability {
     "restartWaitingFor"?: string;
 
     /**
+     * RestartWaitingKind is "terminals" when that restart waits only for
+     * open terminals, which the person can close from the update surface.
+     */
+    "restartWaitingKind"?: string;
+
+    /**
      * RestartingTo is the version a restart to update handed this host to,
      * read from the update's durable record, from the handoff until the
      * process is replaced or the handoff is abandoned. A page loaded in
@@ -181,6 +187,12 @@ export class UpdaterStatus {
     "errorMessage"?: string;
     "restartPhase"?: string;
     "waitingFor"?: string;
+
+    /**
+     * WaitingKind is "terminals" when a waiting restart waits only for open
+     * terminals.
+     */
+    "waitingKind"?: string;
     "restartError"?: string;
 
     /** Creates a new UpdaterStatus instance. */

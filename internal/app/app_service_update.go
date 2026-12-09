@@ -255,6 +255,10 @@ type ServiceUpdateStatus struct {
 	Cancelable bool `json:"cancelable,omitempty"`
 	// WaitingFor names the work keeping a staged update from restarting.
 	WaitingFor string `json:"waitingFor,omitempty"`
+	// WaitingKind is "terminals" when open terminals are all that keeps it
+	// from restarting, so CloseTerminalsForUpdate lets it proceed; ""
+	// otherwise, and on older hosts.
+	WaitingKind string `json:"waitingKind,omitempty"`
 	// TargetTag is the tag the current or last flow was asked for.
 	TargetTag string `json:"targetTag,omitempty"`
 	// TargetVersion is what that tag resolved to, once known.
@@ -697,7 +701,7 @@ func (a *App) runServiceUpdate(ctx context.Context, deps ServiceUpdateDeps, tag 
 		a.publishServiceUpdate(func(status *ServiceUpdateStatus) {
 			status.Phase = serviceUpdatePhaseError
 			status.Error = err.Error()
-			status.WaitingFor = ""
+			status.WaitingFor, status.WaitingKind = "", ""
 			if errors.Is(err, context.Canceled) && a.serviceUpdate.cancelRequested {
 				status.Phase = serviceUpdatePhaseCanceled
 				status.Error = ""
@@ -815,10 +819,10 @@ func (a *App) serviceUpdateFlow(ctx context.Context, deps ServiceUpdateDeps, tag
 		return err
 	}
 	finishPreparation()
-	if err := a.waitForUpdateIdle(ctx, "", func(reason string) {
+	if err := a.waitForUpdateIdle(ctx, updateWait{}, func(wait updateWait) {
 		a.publishServiceUpdate(func(status *ServiceUpdateStatus) {
 			status.Phase = serviceUpdatePhaseWaiting
-			status.WaitingFor = reason
+			status.WaitingFor, status.WaitingKind = wait.reason, wait.kind
 		})
 	}); err != nil {
 		return err
@@ -843,7 +847,7 @@ func (a *App) serviceUpdateFlow(ctx context.Context, deps ServiceUpdateDeps, tag
 		deps.Log("serve: restarting to resolve update to %s: %v", answer.Version, err)
 		a.publishServiceUpdate(func(status *ServiceUpdateStatus) {
 			status.Phase = serviceUpdatePhaseRequested
-			status.WaitingFor = ""
+			status.WaitingFor, status.WaitingKind = "", ""
 			status.Error = err.Error()
 		})
 		return nil
@@ -854,7 +858,7 @@ func (a *App) serviceUpdateFlow(ctx context.Context, deps ServiceUpdateDeps, tag
 	deps.Log("serve: update %s accepted; the supervisor is switching to version %s", updateID, answer.Version)
 	a.publishServiceUpdate(func(status *ServiceUpdateStatus) {
 		status.Phase = serviceUpdatePhaseRequested
-		status.WaitingFor = ""
+		status.WaitingFor, status.WaitingKind = "", ""
 		status.TargetVersion = answer.Version
 		status.UpdateID = updateID
 	})

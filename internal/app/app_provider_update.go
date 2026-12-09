@@ -60,7 +60,7 @@ func (a *App) RunProviderUpdate(ctx context.Context, providerName string) error 
 		return err
 	}
 	// Held only while the run is claimed. A running update is named by
-	// updateWorkReason, so a restart to update waits for it, and one cannot
+	// updateWork, so a restart to update waits for it, and one cannot
 	// start after that wait found the computer idle.
 	endAdmission, err := a.workAdmission.begin(ctx)
 	if err != nil {
