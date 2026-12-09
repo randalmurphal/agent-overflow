@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/workgroup"
 )
 
 // startupHeartbeatInterval is how often an open boot phase advances
@@ -92,9 +93,11 @@ type StartupReporter struct {
 	current  startupprogress.Progress
 	open     []startupPhase
 	failures []BootFailure
-	stop     chan struct{}
-	stopped  chan struct{}
-	observe  func(p startupprogress.Progress)
+	// stop ends the running heartbeat, the one member of beating. Both
+	// are replaced for each heartbeat, so ending one joins only it.
+	stop    chan struct{}
+	beating *workgroup.Group
+	observe func(p startupprogress.Progress)
 	// sampler finds progress between two heartbeats. It is set before the
 	// reporter is shared and never replaced.
 	sampler *startupprogress.Sampler
@@ -168,9 +171,9 @@ func (r *StartupReporter) BeginBootPhase(phase, detail string) (end func()) {
 	depth := len(r.open)
 	r.publishLocked()
 	if depth == 1 {
-		r.stop = make(chan struct{})
-		r.stopped = make(chan struct{})
-		go r.heartbeat(r.stop, r.stopped)
+		stop := make(chan struct{})
+		r.stop, r.beating = stop, new(workgroup.Group)
+		r.beating.Go(func() { r.heartbeat(stop) })
 	}
 	r.mu.Unlock()
 	var once sync.Once
@@ -233,15 +236,14 @@ func (r *StartupReporter) endPhase(depth int) {
 		r.mu.Unlock()
 		return
 	}
-	stop, stopped := r.stop, r.stopped
-	r.stop, r.stopped = nil, nil
+	stop, beating := r.stop, r.beating
+	r.stop, r.beating = nil, nil
 	r.mu.Unlock()
 	close(stop)
-	<-stopped
+	beating.Wait()
 }
 
-func (r *StartupReporter) heartbeat(stop <-chan struct{}, stopped chan<- struct{}) {
-	defer close(stopped)
+func (r *StartupReporter) heartbeat(stop <-chan struct{}) {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 	for {

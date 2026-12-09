@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestSessionConnsClosesEveryConnectionOnOneSession(t *testing.T) {
@@ -367,15 +370,9 @@ func TestConnectionsThatNameNoSessionAreNotTracked(t *testing.T) {
 
 func waitForSessionConns(t *testing.T, registry *SessionConns, sessionID string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if registry.CountForSession(sessionID) == want {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatalf("session %s holds %d connections, want %d",
-		sessionID, registry.CountForSession(sessionID), want)
+	waitfor.Until(t, fmt.Sprintf("session %s holding %d connections", sessionID, want), func() bool {
+		return registry.CountForSession(sessionID) == want
+	})
 }
 
 // readUntilClosed drains a connection until it errors, which is what a

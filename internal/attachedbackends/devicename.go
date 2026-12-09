@@ -22,7 +22,7 @@ func (c *carrier) syncDeviceName() {
 	if c.labelGetter == nil || !c.nameSync.CompareAndSwap(false, true) {
 		return
 	}
-	go func() {
+	started := c.wg.Go(func() {
 		checkLatest := false
 		lastAttempted := ""
 		defer func() {
@@ -34,7 +34,7 @@ func (c *carrier) syncDeviceName() {
 				c.syncDeviceName()
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		for ctx.Err() == nil {
 			name, err := c.labelGetter()
@@ -53,7 +53,10 @@ func (c *carrier) syncDeviceName() {
 				return
 			}
 		}
-	}()
+	})
+	if !started {
+		c.nameSync.Store(false)
+	}
 }
 
 func (c *carrier) sendDeviceName(ctx context.Context, name string) error {
@@ -65,7 +68,8 @@ func (c *carrier) sendDeviceName(ctx context.Context, name string) error {
 	if err := timedPeerCall(ctx, rpc, "UpdateClientDeviceName", nil, name, c.platform); err != nil {
 		return err
 	}
-	return c.client.SetDeviceLabel(name)
+	// The computer has the new name; record it even if shutdown began.
+	return c.client.SetDeviceLabel(context.WithoutCancel(ctx), name)
 }
 
 func (c *carrier) nameError() string {

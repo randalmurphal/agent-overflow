@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/workgroup"
 )
 
 // ErrConnPoolClosed is returned by Acquire when the connection pool has been
@@ -80,8 +81,10 @@ type ConnPool struct {
 	active   map[string]*pooledConn
 	draining map[*pooledConn]struct{}
 	dialing  map[string]*connDial
-	dialWG   sync.WaitGroup
-	closed   bool
+	// dials joins every runDial, so Reset and CloseAll return after the
+	// dials they canceled have unwound.
+	dials  workgroup.Group
+	closed bool
 }
 
 // NewConnPool creates an empty connection pool.
@@ -138,15 +141,19 @@ func (p *ConnPool) Acquire(
 			lead.waiters = append(lead.waiters, waiter)
 			p.mu.Unlock()
 		} else {
-			dialCtx, dialCancel := context.WithCancel(context.Background())
+			// The dial is shared by every waiter that joins it, so it does
+			// not end with this caller; the last waiter to leave cancels it.
+			dialCtx, dialCancel := context.WithCancel(context.WithoutCancel(ctx))
 			lead = &connDial{
 				cancel:  dialCancel,
 				waiters: []chan dialResult{waiter},
 			}
 			p.dialing[key] = lead
-			p.dialWG.Add(1)
+			// Entered under mu, so a closeAll that takes mu next waits for
+			// this dial.
+			leave, _ := p.dials.Enter()
 			p.mu.Unlock()
-			go p.runDial(dialCtx, key, idleGrace, dial, lead)
+			p.dials.GoEntered(leave, func() { p.runDial(dialCtx, key, idleGrace, dial, lead) })
 		}
 
 		select {
@@ -197,7 +204,6 @@ func (p *ConnPool) runDial(
 	dial func(context.Context) (provider.Connection, error),
 	lead *connDial,
 ) {
-	defer p.dialWG.Done()
 	defer lead.cancel()
 
 	var (
@@ -276,6 +282,9 @@ func (p *ConnPool) runDial(
 	p.mu.Unlock()
 
 	if doneCh := conn.Done(); doneCh != nil {
+		// Not joined by dials: it ends when the connection's Done closes,
+		// which the pool does not control, so Reset and CloseAll do not wait
+		// on it.
 		go p.watchDead(pc, doneCh)
 	}
 	for i, ch := range waiters {
@@ -457,18 +466,16 @@ func (p *ConnPool) closeAll(markClosed bool, timeout time.Duration) error {
 	p.mu.Unlock()
 
 	errs := make([]error, len(conns))
+	var closing workgroup.Group
+	for i, pc := range conns {
+		closing.Go(func() { errs[i] = pc.closeConn() })
+	}
+	closing.Go(p.dials.Wait)
+	// A timed close abandons what is still closing at the bound; this
+	// goroutine is the one that reports the rest, so it is not joined.
 	done := make(chan struct{})
 	go func() {
-		var wg sync.WaitGroup
-		for i, pc := range conns {
-			wg.Add(1)
-			go func(idx int, target *pooledConn) {
-				defer wg.Done()
-				errs[idx] = target.closeConn()
-			}(i, pc)
-		}
-		wg.Wait()
-		p.dialWG.Wait()
+		closing.Wait()
 		close(done)
 	}()
 

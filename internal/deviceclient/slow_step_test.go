@@ -148,7 +148,7 @@ func TestSlowStep_ProfileLockWaitPastThresholdLogsItsDuration(t *testing.T) {
 		_ = release()
 	}()
 
-	if err := client.SetNickname("Desk nickname"); err != nil {
+	if err := client.SetNickname(t.Context(), "Desk nickname"); err != nil {
 		t.Fatalf("SetNickname: %v", err)
 	}
 	steps := slowSteps(t, logs.String(), "Desk nickname")

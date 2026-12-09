@@ -14,7 +14,7 @@ func TestDeviceLabelPreservesLatestCredentialAndNickname(t *testing.T) {
 	if err := SaveSession(dir, latest); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetDeviceLabel("Studio"); err != nil {
+	if err := client.SetDeviceLabel(t.Context(), "Studio"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadSession(dir, latest.BackendID)
@@ -25,7 +25,7 @@ func TestDeviceLabelPreservesLatestCredentialAndNickname(t *testing.T) {
 		t.Fatalf("profile metadata overwrote credential: %+v", got)
 	}
 	client.Retire()
-	if err := client.SetDeviceLabel("old owner"); err == nil {
+	if err := client.SetDeviceLabel(t.Context(), "old owner"); err == nil {
 		t.Fatal("retired owner renamed a profile")
 	}
 }

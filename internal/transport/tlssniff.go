@@ -6,6 +6,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // Same-port TLS.
@@ -68,6 +70,13 @@ type tlsSniffListener struct {
 	dead      chan struct{}
 	acceptErr error
 	endOnce   sync.Once
+
+	// workers runs the accept loop and every classification; Close joins
+	// them. sniffing holds the connections still waiting for their first
+	// byte, which Close cuts so that join does not wait out a deadline.
+	workers    workgroup.Group
+	sniffingMu sync.Mutex
+	sniffing   map[net.Conn]struct{}
 }
 
 type sniffAcceptResult struct {
@@ -122,8 +131,9 @@ func sniffTLS(inner net.Listener, tlsConfig *tls.Config, sniffTimeout time.Durat
 		sniffTimeout: sniffTimeout,
 		ready:        make(chan sniffAcceptResult),
 		dead:         make(chan struct{}),
+		sniffing:     make(map[net.Conn]struct{}),
 	}
-	go l.acceptLoop()
+	l.workers.Go(l.acceptLoop)
 	return l
 }
 
@@ -146,7 +156,11 @@ func (l *tlsSniffListener) acceptLoop() {
 			l.end(err)
 			return
 		}
-		go l.classify(conn)
+		if !l.trackSniffing(conn) || !l.workers.Go(func() { l.classify(conn) }) {
+			// Close has begun: nothing will hand this connection on.
+			l.untrackSniffing(conn)
+			_ = conn.Close()
+		}
 	}
 }
 
@@ -166,21 +180,54 @@ func (l *tlsSniffListener) end(err error) {
 	})
 }
 
+// Close stops the listener, cuts every connection still being sniffed and
+// joins the accept loop and every classification. A classified connection
+// not yet accepted is closed by its classification.
 func (l *tlsSniffListener) Close() error {
 	err := l.Listener.Close()
 	l.end(net.ErrClosed)
+	l.workers.Stop()
+	l.sniffingMu.Lock()
+	sniffing := l.sniffing
+	l.sniffing = nil
+	l.sniffingMu.Unlock()
+	for conn := range sniffing {
+		_ = conn.Close()
+	}
+	l.workers.Wait()
 	return err
+}
+
+// trackSniffing records conn as waiting for its first byte, or reports
+// false once Close has cut the sniffing connections.
+func (l *tlsSniffListener) trackSniffing(conn net.Conn) bool {
+	l.sniffingMu.Lock()
+	defer l.sniffingMu.Unlock()
+	if l.sniffing == nil {
+		return false
+	}
+	l.sniffing[conn] = struct{}{}
+	return true
+}
+
+func (l *tlsSniffListener) untrackSniffing(conn net.Conn) {
+	l.sniffingMu.Lock()
+	delete(l.sniffing, conn)
+	l.sniffingMu.Unlock()
 }
 
 // classify reads the one byte that decides what this connection is, then
 // hands it on with that byte put back.
 func (l *tlsSniffListener) classify(conn net.Conn) {
 	if err := conn.SetReadDeadline(time.Now().Add(l.sniffTimeout)); err != nil {
+		l.untrackSniffing(conn)
 		_ = conn.Close()
 		return
 	}
 	peeked := &peekedConn{Conn: conn}
-	if _, err := io.ReadFull(conn, peeked.first[:]); err != nil {
+	_, err := io.ReadFull(conn, peeked.first[:])
+	l.untrackSniffing(conn)
+	if err != nil {
 		// A connection that produced nothing inside its window is
 		// closed, and only it: the deadline is per-connection state, so
 		// a peer that stalls cannot reach any other connection or the

@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The scope dimension on the event registry (docs/specs/remote-access.md
@@ -192,9 +192,7 @@ func TestScopedConnectionReceivesOnlyGrantedChannels(t *testing.T) {
 	// emit is not replayed — and the read below then times out on a
 	// server that behaved correctly. Wait for the attach, as the other
 	// live-delivery tests do.
-	if !waitFor(func() bool { return f.bus.SubscriberCount() >= 1 }, 2*time.Second) {
-		t.Fatal("the server never registered the connection's subscriber")
-	}
+	waitfor.Until(t, "the server registering the connection's subscriber", func() bool { return f.bus.SubscriberCount() >= 1 })
 
 	// Withheld first, then admitted. If the scope filter leaked, the
 	// terminal frame is what the read below returns, and the assertion

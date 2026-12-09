@@ -28,6 +28,19 @@ func keepRenewed(t *testing.T, client *Client, report func(error)) (<-chan error
 // rotated as it enters renewMargin, with no ticket minted and nothing
 // dialled, and the rotated pair is stored before the loop waits again.
 func TestKeepRenewed_RotatesBeforeExpiryWithoutADial(t *testing.T) {
+	// Every wait the loop takes is reported before it is slept. The few
+	// short waits before the rotation fit the buffer unread.
+	waits := make(chan time.Duration, 16)
+	prevSleep := renewSleep
+	renewSleep = func(ctx context.Context, d time.Duration) error {
+		select {
+		case waits <- d:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return sleepCtx(ctx, d)
+	}
+	t.Cleanup(func() { renewSleep = prevSleep })
 	be := newBackend(t)
 	client, dir := openAgainst(t, be, func(s *Session) {
 		s.ExpiresAtMs = time.Now().Add(renewMargin + 200*time.Millisecond).UnixMilli()
@@ -59,8 +72,13 @@ func TestKeepRenewed_RotatesBeforeExpiryWithoutADial(t *testing.T) {
 	if be.tickets.Load() != 0 {
 		t.Fatal("a proactive renewal minted a socket ticket")
 	}
-	// The fresh credential lasts an hour: nothing rotates again.
-	time.Sleep(100 * time.Millisecond)
+	// The fresh credential lasts an hour: the loop's next step is a whole
+	// wake interval's wait, not another rotation.
+	for {
+		if d := awaitWithin(t, "the loop's next wait", waits); d == renewWakeInterval {
+			break
+		}
+	}
 	if be.rotations.Load() != 1 {
 		t.Fatalf("rotations = %d, want one until the next window closes", be.rotations.Load())
 	}

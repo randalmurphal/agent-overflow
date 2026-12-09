@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // countingFetch replaces Core.fetchFn with a counter, returning the
@@ -98,18 +99,9 @@ func TestBackgroundFetchSingleFlightsConcurrentCallers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
-		core.fetchFlight.mu.Lock()
-		flight := core.fetchFlight.flights[key]
-		joined := flight != nil && flight.waiters == 2
-		core.fetchFlight.mu.Unlock()
-		if joined {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the second caller to join the fetch")
-		}
-	}
+	waitfor.Within(t, 30*time.Second, "the second caller to join the fetch", func() bool {
+		return core.fetchFlight.waiters(key) == 2
+	})
 	close(release)
 	wg.Wait()
 

@@ -3,6 +3,8 @@ package git
 import (
 	"context"
 	"sync"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // fetchFlights runs one fetch per repository for every caller waiting on
@@ -13,6 +15,9 @@ import (
 type fetchFlights struct {
 	mu      sync.Mutex
 	flights map[string]*fetchFlight
+	// fetches holds each flight's fetch, which outlives the caller that
+	// started it.
+	fetches workgroup.Group
 }
 
 type fetchFlight struct {
@@ -60,7 +65,7 @@ func (f *fetchFlights) doGuarded(
 			f.flights = make(map[string]*fetchFlight)
 		}
 		f.flights[key] = flight
-		go func() {
+		f.fetches.Go(func() {
 			fetched, err := func() (bool, error) {
 				if workerRelease != nil {
 					defer workerRelease()
@@ -73,7 +78,7 @@ func (f *fetchFlights) doGuarded(
 			flight.fetched, flight.err = fetched, err
 			f.mu.Unlock()
 			close(flight.done)
-		}()
+		})
 	}
 	flight.waiters++
 	f.mu.Unlock()

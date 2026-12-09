@@ -44,7 +44,8 @@ var lockedContextCalls = map[string]string{
 // A profile lock is acquired at the top level of a function and released by
 // a defer on the next statement (after an `if err != nil` for LockCtx), so
 // the held region is the rest of that function; the test fails on any other
-// shape. Goroutines a region starts are not part of it.
+// shape. Goroutines a region starts, by a go statement or a
+// goroutineStarts call, are not part of it.
 //
 // It cannot see a call made through a function value or a field holding
 // one, or into an interface method's implementations: it checks only an
@@ -313,10 +314,20 @@ func (c *lockChecker) walk(node ast.Node, where string) {
 		case *ast.GoStmt:
 			return false
 		case *ast.CallExpr:
+			if fn := c.callee(n); fn != nil && slices.Contains(goroutineStarts, fn.Origin().FullName()) {
+				return false
+			}
 			c.checkCall(n, where)
 		}
 		return true
 	})
+}
+
+// goroutineStarts run their function argument on a goroutine of its own,
+// as a go statement does, so it is not part of the region that starts it.
+var goroutineStarts = []string{
+	"(*agent-overflow/internal/workgroup.Group).Go",
+	"(*agent-overflow/internal/workgroup.Group).GoEntered",
 }
 
 func (c *lockChecker) checkCall(call *ast.CallExpr, where string) {

@@ -3,8 +3,11 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A worktree cut's bounded wait starts a fetch the background cadence then
@@ -97,20 +100,17 @@ func TestFetchFlightEndsWithItsLastWaiter(t *testing.T) {
 
 func waitForWaiters(t *testing.T, flights *fetchFlights, key string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		flights.mu.Lock()
-		n := 0
-		if flight := flights.flights[key]; flight != nil {
-			n = flight.waiters
-		}
-		flights.mu.Unlock()
-		if n == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("waiters = %d, want %d", n, want)
-		}
-		time.Sleep(time.Millisecond)
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("%d waiters on the fetch", want), func() bool {
+		return flights.waiters(key) == want
+	})
+}
+
+// waiters is how many callers wait on key's fetch.
+func (f *fetchFlights) waiters(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if flight := f.flights[key]; flight != nil {
+		return flight.waiters
 	}
+	return 0
 }

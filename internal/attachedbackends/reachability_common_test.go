@@ -2,6 +2,7 @@ package attachedbackends
 
 import (
 	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/workgroup"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -41,8 +42,8 @@ func TestRunClockJumpWatchDetectsJumpAndIgnoresNormalTicks(t *testing.T) {
 	}
 
 	var jumps atomic.Int32
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg workgroup.Group
 	runClockJumpWatch(ctx, &wg, func() {
 		jumps.Add(1)
 	})

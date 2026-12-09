@@ -22,6 +22,7 @@ import (
 
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/wsllauncher"
 )
 
@@ -279,27 +280,26 @@ func TestStartupReporter_PhasesNestAndHeartbeat(t *testing.T) {
 	}
 
 	before := progressOf(srv)
-	if !waitFor(func() bool { return progressOf(srv).AliveAt > before.AliveAt+2 }, 5*time.Second) {
-		t.Fatal("an open phase did not heartbeat")
-	}
+	waitfor.Until(t, "an open phase heartbeating", func() bool { return progressOf(srv).AliveAt > before.AliveAt+2 })
 	if got := progressOf(srv); got.UpdatedAt != before.UpdatedAt {
 		t.Fatalf("the heartbeat advanced UpdatedAt from %d to %d with nothing progressing", before.UpdatedAt, got.UpdatedAt)
 	}
 
+	// Ending the outermost phase joins its heartbeat, so no report can
+	// advance after it returns.
+	r.mu.Lock()
+	beating := r.beating
+	r.mu.Unlock()
 	endOuter()
-	stopped := progressOf(srv)
-	time.Sleep(20 * time.Millisecond)
-	if after := progressOf(srv); after.AliveAt != stopped.AliveAt || after.UpdatedAt != stopped.UpdatedAt {
-		t.Fatalf("the report advanced from %+v to %+v with no phase open", stopped, after)
+	if n := beating.Members(); n != 0 {
+		t.Fatalf("%d heartbeat still running with no phase open", n)
 	}
 	endOuter()
 
 	// A later phase starts a fresh heartbeat.
 	end := r.BeginBootPhase("app.start", "Starting services")
 	before = progressOf(srv)
-	if !waitFor(func() bool { return progressOf(srv).AliveAt > before.AliveAt+2 }, 5*time.Second) {
-		t.Fatal("a later phase did not heartbeat")
-	}
+	waitfor.Until(t, "a later phase heartbeating", func() bool { return progressOf(srv).AliveAt > before.AliveAt+2 })
 	end()
 
 	var nilReporter *StartupReporter
@@ -654,9 +654,7 @@ func TestStartupReporter_ObserverHearsEveryReportAndHeartbeat(t *testing.T) {
 		}
 		return n
 	}
-	if !waitFor(func() bool { return heartbeats() >= 2 }, 5*time.Second) {
-		t.Fatal("no heartbeat reached the observer")
-	}
+	waitfor.Until(t, "heartbeats reaching the observer", func() bool { return heartbeats() >= 2 })
 	end()
 
 	mu.Lock()

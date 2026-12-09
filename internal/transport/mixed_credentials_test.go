@@ -789,6 +789,18 @@ func TestPairedSessionOnLoopbackEnforcesMaxRemoteConnLifetime(t *testing.T) {
 		_ = srv.Shutdown(ctx)
 	})
 
+	// Genuine LocalChannel: true loopback connection MUST NOT be closed by
+	// MaxRemoteConnLifetime. It opens first, so by the time the paired
+	// connection below reaches its cap this one has outlived the cap too.
+	localConn, _, err := websocket.Dial(context.Background(),
+		"ws://"+srv.Addr()+WSPath+"?token=lifetime-token",
+		&websocket.DialOptions{HTTPHeader: http.Header{SessionCredentialHeader: []string{"local-cred"}}})
+	if err != nil {
+		t.Fatalf("dial local ws: %v", err)
+	}
+	defer func() { _ = localConn.Close(websocket.StatusNormalClosure, "") }()
+	readFirstFrame(t, localConn) // hello
+
 	// Paired loopback connection MUST close when MaxRemoteConnLifetime elapses.
 	pairedTicket := mintTestWSTicket(t, srv.Addr(), "paired-cred")
 	pairedConn, _, err := websocket.Dial(context.Background(),
@@ -804,17 +816,6 @@ func TestPairedSessionOnLoopbackEnforcesMaxRemoteConnLifetime(t *testing.T) {
 	}
 	waitForSessionConns(t, srv.SessionConns(), "paired-sess", 0)
 
-	// Genuine LocalChannel: true loopback connection MUST NOT be closed by MaxRemoteConnLifetime.
-	localConn, _, err := websocket.Dial(context.Background(),
-		"ws://"+srv.Addr()+WSPath+"?token=lifetime-token",
-		&websocket.DialOptions{HTTPHeader: http.Header{SessionCredentialHeader: []string{"local-cred"}}})
-	if err != nil {
-		t.Fatalf("dial local ws: %v", err)
-	}
-	defer func() { _ = localConn.Close(websocket.StatusNormalClosure, "") }()
-	readFirstFrame(t, localConn) // hello
-
-	time.Sleep(250 * time.Millisecond)
 	if srv.SessionConns().CountForSession("local-sess") != 1 {
 		t.Fatalf("local host session dropped from SessionConns after MaxRemoteConnLifetime")
 	}

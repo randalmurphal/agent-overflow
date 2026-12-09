@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/computerroute"
+	"agent-overflow/internal/workgroup"
 )
 
 // SelectPairingRoute verifies trusted public destinations before any invitation
@@ -26,14 +27,18 @@ func SelectPairingRoute(ctx context.Context, backendID, name string, candidates 
 		}
 		routes = append(routes, &dialRoute{Route: route, transport: NewPinnedTransport(route.CertFingerprint, opts...)})
 	}
-	ctx, cancel := context.WithTimeout(ctx, routeProbeTimeout)
-	defer cancel()
+	// Deferred in reverse: cancel the probes still running, join them, then
+	// close the connections they left idle.
 	defer func() {
 		for _, route := range routes {
 			closeIdleRoute(route)
 		}
 	}()
-	if route := firstVerifiedRoute(ctx, routes, nil, func(ctx context.Context, route *dialRoute) error {
+	var probes workgroup.Group
+	defer probes.Wait()
+	ctx, cancel := context.WithTimeout(ctx, routeProbeTimeout)
+	defer cancel()
+	if route := firstVerifiedRoute(ctx, &probes, routes, nil, func(ctx context.Context, route *dialRoute) error {
 		return verifyComputerRoute(ctx, route, backendID)
 	}); route != nil {
 		return route.Route, nil

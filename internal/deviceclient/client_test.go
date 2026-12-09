@@ -341,6 +341,35 @@ func TestRenew_IsSingleFlight(t *testing.T) {
 	}
 }
 
+// TestRenew_StaleJudgementJoinsInTheSameHold: a caller that judged the
+// credential stale acts on that judgement before any rotation can finish.
+// Were the client lock free while it judges, another caller could run a
+// whole rotation in between, and the first would then rotate the session
+// that rotation had just stored.
+func TestRenew_StaleJudgementJoinsInTheSameHold(t *testing.T) {
+	be := newBackend(t)
+	client, _ := openAgainst(t, be, func(s *Session) {
+		s.ExpiresAtMs = time.Now().Add(-time.Minute).UnixMilli()
+	})
+	var judged atomic.Bool
+	client.now = func() time.Time {
+		// The first reading is the outer Ticket's staleness judgement.
+		if judged.CompareAndSwap(false, true) && client.mu.TryLock() {
+			client.mu.Unlock()
+			if _, err := client.Ticket(t.Context()); err != nil {
+				t.Errorf("Ticket during the judgement: %v", err)
+			}
+		}
+		return time.Now()
+	}
+	if _, err := client.Ticket(t.Context()); err != nil {
+		t.Fatalf("Ticket: %v", err)
+	}
+	if got := be.rotations.Load(); got != 1 {
+		t.Fatalf("rotations = %d, want one", got)
+	}
+}
+
 // TestRenew_ReuseEvidenceClearsTheSessionAndKeepsTheKey — presenting a
 // spent secret ends the family. The stored session goes, so this process
 // stops presenting something that can never succeed; the device key stays,

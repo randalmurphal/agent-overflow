@@ -102,7 +102,7 @@ func (m *Manager) beginEnrollment(ctx context.Context, id string, purpose enroll
 	for {
 		m.mu.Lock()
 		if m.enrollments[id] == nil {
-			redemption, cancel := context.WithCancelCause(context.Background())
+			redemption, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 			e := &enrollment{purpose: purpose, unpairedOnly: unpairedOnly, state: enrollmentRedeeming, ctx: redemption, cancel: cancel, done: make(chan struct{})}
 			if purpose == introductionByPeer {
 				e.caller = ctx

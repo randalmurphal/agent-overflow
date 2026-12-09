@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A forge write the caller stops waiting for still finishes: the forge may
@@ -143,17 +144,13 @@ func TestCreatePRFinishesAfterItsCallerCancels(t *testing.T) {
 		url, err := NewCore().CreatePR(ctx, repo, "Demo", "Body", "", false)
 		done <- answer{url, err}
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if _, err := os.Stat(started); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("gh never started")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, "gh to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
 	cancel()
+	// A gh that keeps running marks nothing: give a kill tied to the
+	// caller's context the time to land.
 	time.Sleep(50 * time.Millisecond)
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)

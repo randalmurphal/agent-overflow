@@ -85,7 +85,7 @@ func (s *Server) Rebind(addr string, opts *RebindOptions) error {
 		return nil
 	}
 
-	main, loopback, bound, err := s.bindAt(addr, held)
+	main, loopback, bound, err := s.bindAt(s.rootCtx, addr, held)
 	if err != nil {
 		return fmt.Errorf("transport: rebind listen %s: %w", addr, err)
 	}
@@ -141,15 +141,15 @@ func (s *Server) Rebind(addr string, opts *RebindOptions) error {
 		}
 	}
 
-	// Force-close any evicted entry from the cap pop. Done on a fresh
-	// goroutine because Close() can block on hijacked WS sockets and we
+	// Force-close any evicted entry from the cap pop. Done on a handlers
+	// member because Close() can block on hijacked WS sockets and we
 	// don't want to extend Rebind's wall-clock for a slow shutdown.
 	for _, srv := range evicted {
-		go func() {
+		s.handlers.Go(func() {
 			if err := srv.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("transport: rebind: force-close evicted former server: %v", err)
 			}
-		}()
+		})
 	}
 	return nil
 }
@@ -160,7 +160,7 @@ func (s *Server) Rebind(addr string, opts *RebindOptions) error {
 // wildcard beside it. Reused entries are cleared from held, so on success
 // held is left with the endpoints the move retires. bound lists what this
 // call bound; on error it has closed them.
-func (s *Server) bindAt(addr string, held []*endpoint) (main, loopback *endpoint, bound []*endpoint, err error) {
+func (s *Server) bindAt(ctx context.Context, addr string, held []*endpoint) (main, loopback *endpoint, bound []*endpoint, err error) {
 	keep := func(want string) *endpoint {
 		for i, ep := range held {
 			if ep != nil && addrsEquivalent(ep.tcp.Addr().String(), want) {
@@ -171,7 +171,7 @@ func (s *Server) bindAt(addr string, held []*endpoint) (main, loopback *endpoint
 		return nil
 	}
 	bind := func(addr string, beside *endpoint) (*endpoint, error) {
-		ep, err := s.bindListener(addr, beside)
+		ep, err := s.bindListener(ctx, addr, beside)
 		if err != nil {
 			if closeErr := closeEndpoints(bound); closeErr != nil {
 				return nil, fmt.Errorf("%w (releasing a new listener also failed: %v)", err, closeErr)
@@ -225,20 +225,21 @@ func (s *Server) retire(ep *endpoint) {
 
 	// Gracefully retire the old server. Shutdown returns once
 	// in-flight HTTP handlers complete; hijacked WS conns are not
-	// affected (their goroutines own the connection lifetime). A bg
-	// context bounds the call — Server.Shutdown's eventual Close()
-	// will sever any conns still holding on at process exit. When the
-	// graceful shutdown completes, drop the entry from formerSrvs so
-	// the slice naturally drains under steady-state churn.
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), rebindOldServerShutdownTimeout)
+	// affected (their goroutines own the connection lifetime). The
+	// timeout bounds the call; it does not end with rootCtx, because
+	// Server.Shutdown's Close() of every former server is what severs
+	// the conns still holding on then. When the graceful shutdown
+	// completes, drop the entry from formerSrvs so the slice naturally
+	// drains under steady-state churn.
+	s.handlers.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(s.rootCtx), rebindOldServerShutdownTimeout)
 		defer cancel()
 		// net.ErrClosed is the listener closed above, closed again.
 		if err := ep.srv.Shutdown(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, net.ErrClosed) {
 			log.Printf("transport: rebind: shutdown old server: %v", err)
 		}
 		s.removeFormerSrv(ep.srv)
-	}()
+	})
 }
 
 // closeEndpoints closes listeners nothing has served yet.

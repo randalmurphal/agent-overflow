@@ -1,7 +1,6 @@
 package git
 
 import (
-	"context"
 	"fmt"
 
 	"agent-overflow/internal/keyedlock"
@@ -49,9 +48,6 @@ func (c *Core) lockWorktreeAdmin(spec commandSpec) (func(), error) {
 		return func() {}, nil
 	}
 	ctx := spec.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	commonDir, err := c.CommonDirContext(ctx, spec.cwd)
 	if err != nil {
 		if ctx.Err() != nil {

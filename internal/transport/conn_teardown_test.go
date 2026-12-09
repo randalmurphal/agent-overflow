@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // teardownApp's methods report what a call sees while its connection ends.
@@ -88,6 +91,11 @@ func (a *teardownApp) Detached(ctx context.Context) error {
 
 // connGoroutines counts goroutines running a connHandler method.
 func connGoroutines() int {
+	return goroutinesWith("transport.(*connHandler).")
+}
+
+// goroutinesWith counts goroutines whose stack names every one of frames.
+func goroutinesWith(frames ...string) int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
@@ -99,7 +107,7 @@ func connGoroutines() int {
 	}
 	count := 0
 	for g := range strings.SplitSeq(string(buf), "\n\n") {
-		if strings.Contains(g, "transport.(*connHandler).") {
+		if !slices.ContainsFunc(frames, func(frame string) bool { return !strings.Contains(g, frame) }) {
 			count++
 		}
 	}
@@ -206,13 +214,9 @@ func TestDetachedCallCompletesAfterDisconnect(t *testing.T) {
 			waitEntered(t, app, "detached")
 
 			disconnect(conn)
-			deadline := time.Now().Add(3 * time.Second)
-			for f.bus.SubscriberCount() != 0 {
-				if time.Now().After(deadline) {
-					t.Fatal("event subscriber still attached while the detached call runs")
-				}
-				time.Sleep(2 * time.Millisecond)
-			}
+			waitfor.Until(t, "event subscriber detached while the detached call runs", func() bool {
+				return f.bus.SubscriberCount() == 0
+			})
 			if got := app.lines(); len(got) != 0 {
 				t.Fatalf("log before release = %q, want nothing", got)
 			}
@@ -242,17 +246,9 @@ func TestRepeatedDisconnectsLeakNoConnectionGoroutines(t *testing.T) {
 		}
 		waitCleanup(t, app)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		after := connGoroutines()
-		if after <= before {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("connection goroutines = %d after 20 disconnects, want at most %d", after, before)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("at most %d connection goroutines after 20 disconnects", before), func() bool {
+		return connGoroutines() <= before
+	})
 	if got := f.bus.SubscriberCount(); got != 0 {
 		t.Fatalf("subscribers after 20 disconnects = %d, want 0", got)
 	}
@@ -295,19 +291,11 @@ func TestConnectionCleanupsWaitForTheSessionWatchdog(t *testing.T) {
 	registry := f.srv.SessionConns()
 	waitForSessionConns(t, registry, "sess-1", 1)
 	// Past the upgrade's own checks, only the watchdog asks.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	waitfor.Until(t, "the watchdog rechecking the session", func() bool {
 		mu.Lock()
-		n := checks
-		mu.Unlock()
-		if n >= 5 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the watchdog never rechecked the session")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+		defer mu.Unlock()
+		return checks >= 5
+	})
 	release := make(chan struct{})
 	mu.Lock()
 	gate = release
@@ -319,7 +307,12 @@ func TestConnectionCleanupsWaitForTheSessionWatchdog(t *testing.T) {
 	}
 
 	_ = conn.CloseNow()
-	time.Sleep(100 * time.Millisecond)
+	// The teardown parks joining the connection's loops, or, were it not
+	// to wait for the watchdog, runs the cleanups that empty the registry.
+	waitfor.Until(t, "the connection teardown joining its loops", func() bool {
+		return goroutinesWith("workgroup.(*Group).Wait", "transport.runConnHandler") != 0 ||
+			registry.CountForSession("sess-1") == 0
+	})
 	if got := registry.CountForSession("sess-1"); got != 1 {
 		close(release)
 		t.Fatalf("connection cleanups ran (registry count %d) while its watchdog was still checking", got)

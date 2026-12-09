@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // stubSpeech answers every sentence with wav or err and records the ids
@@ -115,12 +117,9 @@ func TestSpeechServesTheSentencesAudioOnce(t *testing.T) {
 		t.Fatalf("the seam was asked for %v", asked)
 	}
 	// The clip is released once its response is written.
-	deadline := time.Now().Add(5 * time.Second)
-	for stub.closes() != 1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the served clip was closed %d times, want 1", stub.closes())
-		}
-		time.Sleep(5 * time.Millisecond)
+	waitfor.Until(t, "the served clip closed", func() bool { return stub.closes() != 0 })
+	if n := stub.closes(); n != 1 {
+		t.Fatalf("the served clip was closed %d times, want 1", n)
 	}
 }
 

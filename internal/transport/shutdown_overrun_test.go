@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // parkingApp's Park ignores every context and returns only when released,
@@ -97,13 +99,9 @@ func TestShutdownPastItsDrainDeadlineLogsOnceAndKeepsWaiting(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- f.srv.Shutdown(ctx) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(capture.String(), "goroutine profile:") {
-		if time.Now().After(deadline) {
-			t.Fatalf("no overrun report after the drain deadline; log:\n%s", capture.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the overrun report after the drain deadline", func() bool {
+		return strings.Contains(capture.String(), "goroutine profile:")
+	})
 	// Long enough past the deadline for a second report, had there been one.
 	select {
 	case err := <-done:
@@ -149,7 +147,7 @@ func TestShutdownWithinItsDrainDeadlineLogsNothing(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- f.srv.Shutdown(ctx) }()
-	time.Sleep(50 * time.Millisecond)
+	waitfor.Until(t, "Shutdown joining the parked handler", f.srv.handlers.Waiting)
 	close(parker.release)
 	select {
 	case <-done:

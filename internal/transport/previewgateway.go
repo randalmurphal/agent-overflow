@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/loopback"
+	"agent-overflow/internal/workgroup"
 )
 
 // The port gateway: one TLS listener per port in this machine's preview
@@ -132,6 +133,9 @@ type PreviewGateway struct {
 
 	// stop ends the liveness sweep. Closed exactly once, by Close.
 	stop chan struct{}
+	// workers runs the liveness sweep and every listener's serve loop;
+	// Close joins them after retiring the listeners.
+	workers workgroup.Group
 
 	mu     sync.Mutex
 	closed bool
@@ -259,7 +263,7 @@ func newPreviewGateway(cfg PreviewGatewayConfig, content http.Handler, scheme st
 		addrs:       make(map[int]netip.Addr),
 		grants:      make(map[string]previewGrant),
 	}
-	go g.sweepLiveness()
+	g.workers.Go(g.sweepLiveness)
 	return g
 }
 
@@ -410,6 +414,7 @@ func (g *PreviewGateway) Close() {
 	for _, listener := range listeners {
 		closePreviewListener(listener)
 	}
+	g.workers.Close()
 }
 
 // ReleaseIdlePorts stops serving only when neither an invitation, a cookie

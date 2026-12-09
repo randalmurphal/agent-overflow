@@ -652,18 +652,20 @@ func (c *Core) readBlobImage(ctx context.Context, cwd, oid string, size int64) (
 // pointer's bytes for an LFS pointer, and the bytes it read.
 func (c *Core) readBlobImageCounted(ctx context.Context, cwd, oid string, size int64) (BlobImage, []byte, int64, error) {
 	reader, writer := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		_, err := c.factGit(ctx, cwd, commandSpec{output: writer, outputLimit: size, args: []string{"cat-file", "blob", oid}})
-		writer.CloseWithError(errors.Join(err, io.EOF))
-		done <- err
-	}()
+	var (
+		catFile sync.WaitGroup
+		gitErr  error
+	)
+	catFile.Go(func() {
+		_, gitErr = c.factGit(ctx, cwd, commandSpec{output: writer, outputLimit: size, args: []string{"cat-file", "blob", oid}})
+		writer.CloseWithError(errors.Join(gitErr, io.EOF))
+	})
 	counted := &countingReader{r: reader}
 	image, head, err := classifyImageReader(counted, size)
 	// Closing the pipe fails git's next write, which stops git; what git
 	// answers after the header was read is not the read's outcome.
 	reader.CloseWithError(errFactHeaderRead)
-	gitErr := <-done
+	catFile.Wait()
 	var readErr headReadError
 	switch {
 	case errors.As(err, &readErr):

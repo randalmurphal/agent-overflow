@@ -1,8 +1,6 @@
 package git
 
 import (
-	"context"
-
 	"agent-overflow/internal/keyedlock"
 )
 
@@ -27,9 +25,6 @@ func (c *Core) lockRemoteRefs(spec commandSpec) (commonDir string, unlock func()
 		return "", func() {}, nil
 	}
 	ctx := spec.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	commonDir, err = c.CommonDirContext(ctx, spec.cwd)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -487,6 +487,8 @@ func TestGitLabReactionsConcurrentColdReadsShareOneRequest(t *testing.T) {
 	})
 	core, calls, _ := gitlabReactionsCore(t, reactions)
 	t.Cleanup(func() { releaseHeld(release) })
+	joined := make(chan struct{}, 1)
+	core.forges["gitlab"].(*gitlabForge).reactions.onJoin = func() { joined <- struct{}{} }
 	results := make(chan PRRead, 2)
 	for range 2 {
 		go func() {
@@ -498,13 +500,8 @@ func TestGitLabReactionsConcurrentColdReadsShareOneRequest(t *testing.T) {
 		}()
 	}
 	<-started
-	// The second read reaches the flight while the first is held: wait
-	// until both reads made their discussions request.
-	deadline := time.Now().Add(5 * time.Second)
-	for countOps(calls, "GET "+gitlabTestProject+"/merge_requests/7/discussions?per_page=100") < 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond)
+	// The second read joins the flight while the first is held.
+	<-joined
 	releaseHeld(release)
 	for range 2 {
 		if out := <-results; len(out.Threads[0].Comments[0].Reactions) != 1 {

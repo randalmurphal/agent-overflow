@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/owndevices"
+	"agent-overflow/internal/workgroup"
 )
 
 // OwnDeviceHooks keep durable membership authority with the host identity
@@ -33,7 +34,7 @@ type ownDeviceReconciler struct {
 	wakeOnce  sync.Once
 	startOnce sync.Once
 	wake      chan struct{}
-	wg        sync.WaitGroup
+	wg        workgroup.Group
 	// after schedules the retry that follows a failed pass. Nil is
 	// time.After; a test replaces it to watch what gets scheduled.
 	after func(time.Duration) <-chan time.Time

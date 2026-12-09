@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // scanClock is the clock of a Core under test of a stat-keyed memo. A
@@ -42,7 +43,7 @@ func newScanClock(t *testing.T) *scanClock {
 func (c *scanClock) awaitFileTime(instant time.Time) {
 	c.t.Helper()
 	probe := filepath.Join(c.probeDir, "probe")
-	for {
+	waitfor.Until(c.t, "the filesystem to stamp a write at the scan clock's instant", func() bool {
 		if err := os.WriteFile(probe, []byte{0}, 0o644); err != nil {
 			c.t.Fatalf("scan clock probe: %v", err)
 		}
@@ -50,11 +51,8 @@ func (c *scanClock) awaitFileTime(instant time.Time) {
 		if err != nil {
 			c.t.Fatalf("scan clock probe: %v", err)
 		}
-		if !info.ModTime().Before(instant) {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return !info.ModTime().Before(instant)
+	})
 }
 
 // drive makes clock the time core scans by.
@@ -87,6 +85,8 @@ func (c *scanClock) settle() {
 // file is fresh for freshMargin after it is written.
 func (c *scanClock) tick() {
 	c.t.Helper()
+	// Files are stamped by the filesystem's real clock, so only real time
+	// passing can move the last write out of freshMargin.
 	time.Sleep(2 * freshMargin)
 	c.awaitFileTime(time.Now())
 	c.mu.Lock()

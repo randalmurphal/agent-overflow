@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/coder/websocket"
 )
@@ -451,11 +452,9 @@ func TestServer_EventLiveDelivery(t *testing.T) {
 
 	// Wait for pump-events goroutine to attach via the public
 	// SubscriberCount accessor — no reaching into private fields.
-	if !waitFor(func() bool {
+	waitfor.Until(t, "the server registering the subscriber", func() bool {
 		return f.bus.SubscriberCount() >= 1
-	}, 500*time.Millisecond) {
-		t.Fatalf("server never registered subscriber")
-	}
+	})
 
 	want := map[string]string{"hello": "world"}
 	f.bus.Emit("ch1", want)
@@ -506,11 +505,9 @@ func TestServer_EventSubscriptionFiltersLiveDelivery(t *testing.T) {
 	if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
 		t.Fatal(err)
 	}
-	if !waitFor(func() bool {
+	waitfor.Until(t, "the server applying the event subscription", func() bool {
 		return f.bus.ChannelSubscriberCount("notification:send") == 1
-	}, 500*time.Millisecond) {
-		t.Fatal("server never applied event subscription")
-	}
+	})
 	if _, err := f.bus.Emit("provider:item_event", "ignored"); err != nil {
 		t.Fatal(err)
 	}
@@ -1046,13 +1043,9 @@ func TestServer_ClientDropsDuringReplay(t *testing.T) {
 	// Rip the socket away without reading the replay out.
 	_ = conn.CloseNow()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for f.bus.SubscriberCount() > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("connection handler still attached after the client dropped mid-replay")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the connection handler detaching after the client dropped mid-replay", func() bool {
+		return f.bus.SubscriberCount() == 0
+	})
 }
 
 func TestServer_ReplayGapMarker(t *testing.T) {
@@ -1442,7 +1435,7 @@ func TestRebind_OldAddrStopsAccepting(t *testing.T) {
 	// retired http.Server.Shutdown is async — give it up to 2s to
 	// release the port. Looping with short sleeps keeps the test fast
 	// when shutdown is quick.
-	ok := waitFor(func() bool {
+	waitfor.Until(t, "the old addr refusing new WS connections after rebind", func() bool {
 		dialCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		// We dial bare TCP rather than a full WS handshake — even if
@@ -1465,10 +1458,7 @@ func TestRebind_OldAddrStopsAccepting(t *testing.T) {
 		}
 		_ = c.Close(websocket.StatusNormalClosure, "")
 		return false
-	}, 2*time.Second)
-	if !ok {
-		t.Fatalf("old addr %q still accepting new WS connections after rebind", oldAddr)
-	}
+	})
 }
 
 // TestRebind_RetiredServerRefusesKeptAliveConnections verifies that a
@@ -1982,18 +1972,11 @@ func TestRebind_FormerSrvsDrainsOnShutdownComplete(t *testing.T) {
 	// The graceful shutdown the rebind kicked off runs on its own
 	// goroutine. Poll until the slice drains; bounded retry so a
 	// regression doesn't hang the test.
-	ok := waitFor(func() bool {
+	waitfor.Until(t, "formerSrvs draining after graceful shutdown", func() bool {
 		f.srv.mu.Lock()
-		empty := len(f.srv.formerSrvs) == 0
-		f.srv.mu.Unlock()
-		return empty
-	}, 6*time.Second)
-	if !ok {
-		f.srv.mu.Lock()
-		got := len(f.srv.formerSrvs)
-		f.srv.mu.Unlock()
-		t.Fatalf("formerSrvs did not drain after graceful shutdown: len=%d", got)
-	}
+		defer f.srv.mu.Unlock()
+		return len(f.srv.formerSrvs) == 0
+	})
 }
 
 // TestServer_SetOriginPatterns_LiveRotation pins the helper that
@@ -2092,17 +2075,6 @@ func readAllAndClose(resp *http.Response) (string, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	return string(body), err
-}
-
-func waitFor(cond func() bool, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return true
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	return cond()
 }
 
 func TestServer_CrossOriginIsolationHeaders(t *testing.T) {
@@ -2257,11 +2229,15 @@ func TestServer_KeepalivePongTimeoutTearsDownConnection(t *testing.T) {
 	// must CloseNow the connection after its pong timeout; once it
 	// does, our own reads (which first drain the buffered heartbeat
 	// frames) terminate with a close error instead of running to the
-	// outer deadline. The sleep must comfortably cover first-ping
-	// (3 ticks) + pong timeout (~175ms nominal): once we start reading
-	// we answer pings again, so the teardown has to have happened
-	// before then.
-	time.Sleep(600 * time.Millisecond)
+	// outer deadline. Once we start reading we answer pings again, so
+	// the teardown, which detaches the connection's subscriber, has to
+	// have happened before then.
+	waitfor.Until(t, "the server registering the subscriber", func() bool {
+		return f.bus.SubscriberCount() >= 1
+	})
+	waitfor.Until(t, "the server tearing down the unresponsive connection", func() bool {
+		return f.bus.SubscriberCount() == 0
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

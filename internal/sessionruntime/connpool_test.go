@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 type fakeConn struct {
@@ -220,9 +221,14 @@ func TestConnPoolBorrowPreventsIdleClose(t *testing.T) {
 		t.Fatalf("borrow = %v/%v, want fc/true", borrowed, ok)
 	}
 	rel()
-	time.Sleep(60 * time.Millisecond)
-	if fc.closed.Load() {
-		t.Fatal("connection closed while borrowed")
+	// The borrow holds the last reference, so no idle timer is armed and
+	// nothing can close the connection until it is returned.
+	pool.mu.Lock()
+	pc := pool.active["codex:k"]
+	refs, armed := pc.refs, pc.idleTimer != nil
+	pool.mu.Unlock()
+	if refs != 1 || armed || fc.closed.Load() {
+		t.Fatalf("borrowed connection: refs=%d idle timer armed=%t closed=%t, want 1/false/false", refs, armed, fc.closed.Load())
 	}
 	unborrow()
 	select {
@@ -354,7 +360,12 @@ func TestConnPoolSingleFlightCancelDoesNotPoisonSiblingWaiter(t *testing.T) {
 		})
 		chB <- resB{c, rel, err}
 	}()
-	time.Sleep(25 * time.Millisecond)
+	waitfor.Within(t, 5*time.Second, "caller B to join the in-flight dial", func() bool {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		lead := pool.dialing["agy:sf"]
+		return lead != nil && len(lead.waiters) == 2
+	})
 
 	// Cancelling caller A must fail A without cancelling B's shared dial.
 	cancelA()
@@ -382,13 +393,7 @@ func TestConnPoolWatchDeadClosesIdleConnHandle(t *testing.T) {
 	}
 	rel() // idle in pool
 	fc.crash()
-	deadline := time.Now().Add(2 * time.Second)
-	for !fc.closed.Load() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !fc.closed.Load() {
-		t.Fatal("watchDead did not invoke Close() on crashed idle connection")
-	}
+	waitfor.Within(t, 2*time.Second, "watchDead to close the crashed idle connection", fc.closed.Load)
 }
 
 func TestConnPoolDrainPrefixMarksInFlightDialStale(t *testing.T) {

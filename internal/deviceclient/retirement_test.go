@@ -134,7 +134,7 @@ func TestRenewalCannotResurrectRemovedOrReplacedProfileAndKeepsConcurrentName(t 
 					t.Fatal(err)
 				}
 			case "rename":
-				if err := client.SetNickname("GPU workstation"); err != nil {
+				if err := client.SetNickname(t.Context(), "GPU workstation"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -156,7 +156,7 @@ func TestRenewalCannotResurrectRemovedOrReplacedProfileAndKeepsConcurrentName(t 
 				if loadErr != nil || stored.Credential != "replacement-credential" {
 					t.Fatalf("replacement lost: %+v %v", stored, loadErr)
 				}
-				if err := client.SetNickname("stale"); !errors.Is(err, ErrSessionEnded) {
+				if err := client.SetNickname(t.Context(), "stale"); !errors.Is(err, ErrSessionEnded) {
 					t.Fatalf("retired client's write: %v", err)
 				}
 				if kept, err := LoadSession(dir, "backend-a"); err != nil || kept.Nickname != "" {

@@ -5,10 +5,12 @@ package attachedbackends
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/testutil/waitfor"
 	"github.com/google/uuid"
 )
 
@@ -92,9 +94,7 @@ func TestALookupWithADeadlineIsReleasedWhileItsProfileChanges(t *testing.T) {
 // and waiters, the one observable of a caller parked on it.
 func waitForProfileRefs(t *testing.T, m *Manager, id string, want int) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); m.profiles.Refs(id) != want; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("profile lock references = %d, want %d", m.profiles.Refs(id), want)
-		}
-	}
+	waitfor.Within(t, 10*time.Second, fmt.Sprintf("profile lock references of %s to reach %d", id, want), func() bool {
+		return m.profiles.Refs(id) == want
+	})
 }

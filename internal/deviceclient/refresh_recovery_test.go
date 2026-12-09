@@ -188,7 +188,7 @@ func TestProfileTransactionsPreserveUnknownFieldsAndReplacement(t *testing.T) {
 	if err := client.renew(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetNickname("GPU"); err != nil {
+	if err := client.SetNickname(t.Context(), "GPU"); err != nil {
 		t.Fatal(err)
 	}
 	data, err = os.ReadFile(path)
@@ -212,7 +212,7 @@ func TestProfileTransactionsPreserveUnknownFieldsAndReplacement(t *testing.T) {
 	if err := SaveSession(client.dir, newer); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetNickname("stale"); !errors.Is(err, ErrSessionEnded) {
+	if err := client.SetNickname(t.Context(), "stale"); !errors.Is(err, ErrSessionEnded) {
 		t.Fatalf("old owner's write: %v", err)
 	}
 	kept, err := LoadSession(client.dir, "backend-a")

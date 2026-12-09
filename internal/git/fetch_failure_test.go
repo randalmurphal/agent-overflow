@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // failingFetch replaces Core.fetchFn with one that fails with whatever
@@ -354,23 +356,11 @@ func TestBackgroundFetchJoiningASeedFetchRecordsItsFailure(t *testing.T) {
 		<-release
 		return errors.New("fatal: Authentication failed for 'https://example.com/'")
 	}
-	waiters := func() int {
-		core.fetchFlight.mu.Lock()
-		defer core.fetchFlight.mu.Unlock()
-		if flight := core.fetchFlight.flights[key]; flight != nil {
-			return flight.waiters
-		}
-		return 0
-	}
 	await := func(want int) {
 		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for waiters() != want {
-			if time.Now().After(deadline) {
-				t.Fatalf("the fetch has %d waiters, want %d", waiters(), want)
-			}
-			time.Sleep(time.Millisecond)
-		}
+		waitfor.Within(t, 10*time.Second, fmt.Sprintf("%d waiters on the fetch", want), func() bool {
+			return core.fetchFlight.waiters(key) == want
+		})
 	}
 
 	var wg sync.WaitGroup
