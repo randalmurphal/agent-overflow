@@ -31,7 +31,7 @@
   } from '../../utils/proposedPlan';
   import { createPlanSaveDialog } from '../../stores/planSaveDialog.svelte';
   import { EMPTY_PATH_REFS, getAuthoredWorkspaceFromMeta, getPathRefsFromMeta } from '../../utils/pathLinkify';
-  import { isUiRenderTraceEnabled, recordUiTrace, scheduleDomUiTrace } from '../../utils/uiRenderTrace';
+  import { isUiRenderTraceEnabled, UI_TRACE_BUILD_GATE, recordUiTrace, scheduleDomUiTrace } from '../../utils/uiRenderTrace';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
   import IconButton from '../primitives/IconButton.svelte';
@@ -153,15 +153,16 @@
   });
 
   $effect(() => {
-    void threadId;
-    void currentPlan?.id;
-
-    if (!isUiRenderTraceEnabled()) return;
-    recordUiTrace('plan-sidebar.state', {
+    if (!UI_TRACE_BUILD_GATE) return;
+    // Read before the enabled check, so a trace turned on later records at
+    // the next change.
+    const state = {
       threadId,
       currentPlanId: currentPlan?.id ?? null,
       currentPlanTitle: currentPlanMeta.title,
-    });
+    };
+    if (!isUiRenderTraceEnabled()) return;
+    recordUiTrace('plan-sidebar.state', state);
     scheduleDomUiTrace('plan-sidebar', 'plan-sidebar.dom', () => ({
       threadId,
       currentPlanId: currentPlan?.id ?? null,

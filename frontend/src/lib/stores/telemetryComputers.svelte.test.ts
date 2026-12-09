@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { flushSync } from 'svelte';
 import { stageBackend, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import { setSelectedBackend } from './selectedBackend.svelte';
 import { resetTelemetryForTest, selectedTelemetryComputers, setTelemetrySelection, telemetrySelection, toggleTelemetryComputer } from './telemetryComputers.svelte';
 import { detachBackend } from '../transport/backends';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
+import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 
 beforeEach(resetTelemetryForTest);
 
@@ -47,6 +49,21 @@ describe('telemetry computer choices', () => {
     // The stored choice is untouched: the computer applies again if it returns.
     stageBackend({ id: 'gpu', name: 'GPU' });
     expect(selectedTelemetryComputers('system').map((c) => c.key)).toEqual(['gpu']);
+  });
+  it('applies a stored choice to a computer once its identity arrives, waking readers', () => {
+    stageBackend({ id: 'gpu', name: 'GPU', backendId: '' });
+    setPageGrantsFromBootstrap(false);
+    setTelemetrySelection('system', ['gpu-uuid']);
+    let chosen: readonly string[] | null = [];
+    const stop = $effect.root(() => { $effect(() => { chosen = telemetrySelection('system'); }); });
+    try {
+      flushSync();
+      expect(chosen).toBeNull();
+      setBackendIdentityFromBootstrap('gpu-uuid', 'generation', 'GPU', 'gpu');
+      flushSync();
+      expect(chosen).toEqual(['gpu-uuid']);
+      expect(selectedTelemetryComputers('system').map((c) => c.key)).toEqual(['gpu']);
+    } finally { stop(); }
   });
   it('keeps a system-stats choice that still names one attached computer', () => {
     stageBackend({ id: 'gpu', name: 'GPU' });

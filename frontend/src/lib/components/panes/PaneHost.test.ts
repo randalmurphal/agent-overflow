@@ -401,6 +401,39 @@ describe('PaneHost', () => {
     expect(rendered.getByTestId('stub-companion-panel')).toBe(body);
   });
 
+  it('marks a thread pane paired while a take-control pane mirrors it, through width churn', async () => {
+    registerPaneForTest('source', createThreadPane({ paneId: 'source' }));
+    registerPaneForTest('other', createThreadPane({ paneId: 'other' }));
+    setPaneLayoutItemsForTest([
+      { id: 'source', paneId: 'source', kind: 'thread', widthPx: 800 },
+      { id: 'other', paneId: 'other', kind: 'thread', widthPx: 800 },
+    ]);
+    const rendered = render(PaneHost);
+    const section = (paneId: string) => rendered.container.querySelector(`[data-pane-id="${paneId}"]`);
+    expect(section('source')).toHaveAttribute('data-pane-paired', 'false');
+
+    addPaneLayoutItem({ id: 'take-control-source', paneId: 'take-control-source', kind: 'take-control', widthPx: 800, sourcePaneId: 'source' });
+    await tick();
+    expect(section('source')).toHaveAttribute('data-pane-paired', 'true');
+    expect(section('other')).toHaveAttribute('data-pane-paired', 'false');
+
+    applyPaneBoundaryDrag({
+      leftPaneId: 'source',
+      rightPaneId: 'other',
+      startWidths: new Map([['source', 800], ['other', 800]]),
+      deltaPx: -60,
+      minPaneWidth: 560,
+      overflowPx: 0,
+      zeroSum: false,
+    });
+    await tick();
+    expect(section('source')).toHaveAttribute('data-pane-paired', 'true');
+
+    removePaneLayoutItem('take-control-source');
+    await tick();
+    expect(section('source')).toHaveAttribute('data-pane-paired', 'false');
+  });
+
   it('renders an explicit broken state for a companion whose source pane is missing', () => {
     setPaneLayoutItemsForTest([
       { id: 'plan-missing', paneId: 'plan-missing', kind: 'plan', widthPx: 1, sourcePaneId: 'missing' },

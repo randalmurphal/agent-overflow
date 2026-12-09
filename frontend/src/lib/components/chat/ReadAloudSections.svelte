@@ -106,9 +106,13 @@
   }
 
   function measure(): void {
+    // Read before the DOM checks below, so the measuring effect tracks both
+    // whatever the DOM holds.
+    const expected = expectedBlocks;
+    const shown = sections;
     const blocks = blockElements();
     watchTail(blocks === null ? body.querySelector('.markdown-body') : null);
-    const fits = blocks !== null && blocks.length === expectedBlocks && sections.every((s) => s.last < blocks.length);
+    const fits = blocks !== null && blocks.length === expected && shown.every((s) => s.last < blocks.length);
     if (!fits || !layer) {
       bands = null;
       sectionOfBlock = new Map();
@@ -116,7 +120,7 @@
         reported = true;
         reportFrontendDiagnostic(
           'Read aloud: the reply renders other blocks than it is read in',
-          `rendered ${blocks.length}, expected ${expectedBlocks}`,
+          `rendered ${blocks.length}, expected ${expected}`,
         );
       }
       return;
@@ -136,8 +140,8 @@
     // The first line of the block the section starts in; the later parts
     // of a split block keep the first part's.
     let line = { top: 0, height: 0 };
-    bands = sections.map((section, index) => {
-      const opens = index === 0 || sections[index - 1].first !== section.first;
+    bands = shown.map((section, index) => {
+      const opens = index === 0 || shown[index - 1].first !== section.first;
       const first = rectOf(section.first);
       if (opens) {
         for (let i = section.first; i <= section.last; i += 1) map.set(blocks[i], index);
@@ -157,8 +161,6 @@
   // Re-measure when the sections or reply blocks change (moving between
   // sections does not change block layout geometry).
   $effect(() => {
-    void sections;
-    void expectedBlocks;
     measure();
   });
 

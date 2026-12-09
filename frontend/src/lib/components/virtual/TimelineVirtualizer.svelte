@@ -753,8 +753,8 @@
 
   const renderHeader = $derived.by(() => {
     void geometryVersion;
-    void reconciledData;
-    return header && (data.length === 0 || engine.getWindow()[0] === 0) ? header : undefined;
+    const current = reconciledData;
+    return header && (current.items.length === 0 || engine.getWindow()[0] === 0) ? header : undefined;
   });
 
   const plane = $derived(projection.plane);

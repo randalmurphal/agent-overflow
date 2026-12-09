@@ -64,7 +64,6 @@ async function mountPanel(): Promise<HTMLElement> {
       request: previewRequest(),
       threadId: 'thread-1',
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve: vi.fn(),
       onResolved: vi.fn(),

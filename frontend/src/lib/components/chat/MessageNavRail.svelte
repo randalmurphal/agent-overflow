@@ -127,7 +127,6 @@
   $effect(() => {
     const threadId = pane.threadId;
     const generation = pane.switchGeneration;
-    void generation;
     baseline = [];
     remotePreviews = {};
     resetHover();

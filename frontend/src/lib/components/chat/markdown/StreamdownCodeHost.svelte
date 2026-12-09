@@ -637,15 +637,13 @@
     codeLines.mount(node);
   }
 
+  // `paint` asks `lineSpans` for every line, so this re-runs on exactly the
+  // cover, spans and exactness those lines' runs come from. A text change
+  // alone needs no repaint: the text effect above keeps each kept line's
+  // runs, and added lines lie past the spans until `exact` or
+  // `staleUsable` moves. codeLines patches only the lines whose runs
+  // actually changed.
   $effect.pre(() => {
-    // Re-run whenever live cover, adopted spans, text, or language changes;
-    // codeLines patches only the lines whose runs actually changed.
-    void token.text;
-    void highlightLang;
-    void live;
-    void spans;
-    void exact;
-    void staleUsable;
     codeLines.paint(lineSpans);
   });
 

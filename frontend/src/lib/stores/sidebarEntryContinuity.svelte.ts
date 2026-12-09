@@ -238,12 +238,11 @@ export function entryListLimit(group: SidebarEntryGroup): number {
   return group.recordKey === null ? THREAD_PREVIEW_LIMIT : listLimits.limitOf(group.recordKey);
 }
 
-// Commit the decision: the record changes it implies, and the rows it
-// remembers. Untracked, so a writer called from an effect does not subscribe
-// that effect to the sidebar's rows.
-function commit(): void {
+// Commit a decision, the current one unless the caller read it: the record
+// changes it implies, and the rows it remembers. Untracked, so a writer
+// called from an effect does not subscribe that effect to the sidebar's rows.
+function commit(next: Continuity = untrack(() => continuity)): void {
   untrack(() => {
-    const next = continuity;
     const changes = withDeletedKeys(next.changes);
     if (changes !== null) {
       collapsed.apply(changes);
@@ -307,8 +306,7 @@ let stopEffect: (() => void) | null = null;
 export function startSidebarEntryContinuity(): () => void {
   stopEffect ??= $effect.root(() => {
     $effect.pre(() => {
-      void continuity;
-      commit();
+      commit(continuity);
     });
   });
   return stopSidebarEntryContinuity;

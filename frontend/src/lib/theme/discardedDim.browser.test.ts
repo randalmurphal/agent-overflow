@@ -38,7 +38,7 @@ const CASES: { themeId: string; mode: ResolvedMode }[] = BUILTIN_THEMES.filter((
 
 function applyBuiltin(themeId: string, mode: ResolvedMode): void {
   applyThemeClass(mode);
-  applyTheme({ mode, appearance: { uiTheme: themeId, codeTheme: 'github' }, themes: [], revision: 1 });
+  applyTheme({ mode, appearance: { uiTheme: themeId, codeTheme: 'github' }, themes: [], filesStamp: 'test' });
 }
 
 function computedOpacity(className: string): string {

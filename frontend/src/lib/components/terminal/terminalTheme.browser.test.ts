@@ -39,7 +39,7 @@ function baseInput(mode: 'dark' | 'light') {
     mode,
     appearance: { uiTheme: 'default', codeTheme: 'github' },
     themes: [],
-    revision: 1,
+    filesStamp: 'test',
   };
 }
 
@@ -143,7 +143,7 @@ describe('getXtermTheme (real cascade)', () => {
       ...baseInput('dark'),
       themes: [edited],
       appearance: { uiTheme: 'default', codeTheme: 'term' },
-      revision: 2,
+      filesStamp: 'test-2',
     });
     expect(xtermPaletteIdentity('dark')).not.toBe(identityBefore);
     expect((getXtermTheme('dark') as Record<string, string>).background).toBe('rgb(4, 5, 6)');

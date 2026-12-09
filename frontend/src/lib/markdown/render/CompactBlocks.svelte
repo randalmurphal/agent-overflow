@@ -80,16 +80,15 @@
 		root,
 		blocks,
 		alignments,
-		revision,
 		getPrelexedBlock
 	}: {
 		root: HTMLElement | undefined;
-		blocks: string[];
+		/** A fresh wrapper per publication around the array parseBlocks
+		 * mutates in place, so a read of it tracks each publication. */
+		blocks: { readonly values: readonly string[] };
 		/** Parallel to blocks: the alignment in force before each block, or
 		 * `marker` for a marker block, which renders nothing. */
 		alignments: (Alignment | 'marker')[];
-		/** Fresh wrapper published after parseBlocks mutates its stable array. */
-		revision: object;
 		/** Optional single-block lex handoff from Streamdown's last-block probe. */
 		getPrelexedBlock?: (
 			block: string,
@@ -681,7 +680,8 @@
 	function reconcile(
 		target: HTMLElement,
 		nextConfiguration: Configuration,
-		nextDocument: DocumentContext | null
+		nextDocument: DocumentContext | null,
+		values: readonly string[]
 	): void {
 		const previous = configuration;
 		let reset = target !== renderedRoot || previous === undefined;
@@ -695,12 +695,12 @@
 				: null;
 			reset = keeps === null;
 		}
-		let common = reset ? 0 : Math.min(records.length, blocks.length);
+		let common = reset ? 0 : Math.min(records.length, values.length);
 		if (!reset) {
 			let index = 0;
 			while (
 				index < common &&
-				records[index].block === blocks[index] &&
+				records[index].block === values[index] &&
 				records[index].align === alignments[index]
 			) index++;
 			common = index;
@@ -739,8 +739,8 @@
 		}
 		const pendingStatic: PendingStaticEntry[] = [];
 		const extensions = streamdown.extensions ?? [];
-		for (let index = common; index < blocks.length; index++) {
-			const block = blocks[index];
+		for (let index = common; index < values.length; index++) {
+			const block = values[index];
 			const align = alignments[index];
 			if (align === 'marker') {
 				pendingStatic.push({ marker: true, block });
@@ -769,12 +769,12 @@
 	}
 
 	$effect(() => {
-		void revision;
+		const published = blocks;
 		const target = root;
 		const nextConfiguration = readConfiguration();
 		const nextDocument = streamdown.document ?? null;
 		if (!target || destroyed) return;
-		reconcile(target, nextConfiguration, nextDocument);
+		reconcile(target, nextConfiguration, nextDocument, published.values);
 	});
 
 	$effect(() => {

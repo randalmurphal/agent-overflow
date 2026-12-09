@@ -2205,6 +2205,57 @@ describe('<Composer>', () => {
     expect((getByTestId('composer-send') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('reads the latest plan\'s comments again when the plan item changes', async () => {
+    const plan = makeItem({
+      id: 'plan-1',
+      kind: 'tool_call',
+      payloadKind: 'proposed_plan',
+      payloadId: 'payload-1',
+      payloadMeta: JSON.stringify({ title: 'Ship feature', preview: '# Ship feature' }),
+      turnIndex: 0,
+      itemIndex: 0,
+      updatedAt: 1,
+    });
+    const pane = await buildPane(makeTestThread(), [plan]);
+    const draft = await buildDraft();
+    const list = setBindingMock('ListProposedPlanComments', async () => []);
+    render(Composer, { props: { pane, draft } });
+    await waitFor(() => expect(list).toHaveBeenCalledWith('thread-1', 'plan-1'));
+    const reads = list.mock.calls.length;
+
+    upsertProposedPlanForTests({ ...plan, updatedAt: 2 });
+    await waitFor(() => expect(list.mock.calls.length).toBe(reads + 1));
+  });
+
+  it('offers a plan implemented here again once the composer leaves its thread', async () => {
+    const threadOne = makeTestThread({ id: 'thread-1' });
+    const plan = makeItem({
+      id: 'plan-1',
+      kind: 'tool_call',
+      payloadKind: 'proposed_plan',
+      payloadId: 'payload-1',
+      payloadMeta: JSON.stringify({ title: 'Ship feature', preview: '# Ship feature' }),
+      turnIndex: 0,
+      itemIndex: 0,
+      updatedAt: 1,
+    });
+    const pane = await buildPane(threadOne, [plan]);
+    const draft = await buildDraft();
+    const send = setBindingMock('SendMessageWithOptions', async () => threadOne);
+    const { getByTestId, queryByText } = render(Composer, { props: { pane, draft } });
+    await waitFor(() => expect(queryByText('Implement')).not.toBeNull());
+
+    await fireEvent.click(getByTestId('composer-send'));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(queryByText('Implement')).toBeNull());
+
+    setBindingMock('SwitchThread', async () => makeTestThread({ id: 'thread-2' }));
+    await pane.switchThread(makeTestThread({ id: 'thread-2' }));
+    setBindingMock('SwitchThread', async () => threadOne);
+    await pane.switchThread(threadOne);
+    await waitFor(() => expect(queryByText('Implement')).not.toBeNull());
+  });
+
   it('seeds a fresh thread with the plan markdown when "Implement in new thread" is chosen', async () => {
     const pane = await buildPane(makeTestThread({ projectId: 'project-1', workspacePath: '/repo' }), [
       makeItem({
@@ -3642,6 +3693,29 @@ describe('<Composer>', () => {
         answers: { name: 'Alex' },
       },
     ]);
+  });
+
+  it('submits a pending user-input answer on Enter in the composer', async () => {
+    const pane = await buildPane();
+    pane.addUserInput({
+      requestId: 'req-input',
+      occurrence: '1',
+      threadId: 'thread-1',
+      toolName: 'AskUserQuestion',
+      title: 'Input requested',
+      questions: [{ id: 'name', header: 'Name', question: 'Name?' }],
+    });
+    const draft = await buildDraft();
+    const respond = setBindingMock('RespondToUserInput', async () => {});
+
+    const { getByLabelText } = render(Composer, { props: { pane, draft } });
+    const textarea = getByLabelText('Message Input') as HTMLTextAreaElement;
+    await fireEvent.input(textarea, { target: { value: 'Alex' } });
+    await tick();
+    await fireEvent.keyDown(textarea, { key: 'Enter' });
+
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(respond.mock.calls[0]).toMatchObject(['thread-1', { requestId: 'req-input', answers: { name: 'Alex' } }]);
   });
 
   it('keeps a typed user-input answer across a refreshed copy of the prompt and clears it for a new one', async () => {

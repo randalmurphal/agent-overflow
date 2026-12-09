@@ -141,16 +141,15 @@ const writesRefused = store.state(() => false);
 const loaded = store.state(() => false);
 /** A transient load failure, as a sentence. Null when there is nothing wrong. */
 const loadError = store.state<string | null>(() => null);
-// Bumped when an answer actually CHANGED a theme file's content, never merely
-// because an answer arrived. It is the third component of the palette
-// identity, and every bump remounts every mermaid diagram ({#key}) and
-// re-atlases every terminal — so a boot with no user themes, or a
-// `theme:changed` for an unrelated file, must not move it.
-const revision = store.state(() => 0);
+// A digest of what the theme files say: it moves when an answer actually
+// CHANGED a file's content, never merely because an answer arrived. It is the
+// third component of the palette identity, and every move remounts every
+// mermaid diagram ({#key}) and re-atlases every terminal, so a boot with no
+// user themes, or a `theme:changed` for an unrelated file, must not move it.
+const filesStamp = store.state(() => digestFiles([]));
 
 const loadGeneration = store.value<object>(() => ({}));
 const writeGeneration = store.value<object>(() => ({}));
-const filesStamp = store.value(() => digestFiles([]));
 
 export function getAppearance(): AppearanceSelection {
   return selection.current;
@@ -222,8 +221,8 @@ export function isAppearanceLoaded(): boolean {
   return loaded.current;
 }
 
-export function getAppearanceRevision(): number {
-  return revision.current;
+export function getAppearanceFilesStamp(): string {
+  return filesStamp.current;
 }
 
 function writesBlocked(): boolean {
@@ -295,9 +294,9 @@ interface WireThemeFile {
  * A digest of what the files SAY, not of the fact that an answer arrived.
  *
  * The SELECTION is deliberately not folded in. The palette identity is
- * `uiTheme|codeTheme|revision`, so a selection change already moves it through
- * its first two components; adding it here would bump the revision as well and
- * charge a selection change two remounts instead of one.
+ * `uiTheme|codeTheme|filesStamp`, so a selection change already moves it
+ * through its first two components; adding it here would move the stamp as
+ * well and charge a selection change two remounts instead of one.
  */
 function digestFiles(files: readonly WireThemeFile[]): string {
   // Length-prefixed, so no separator has to be chosen that a raw file could
@@ -307,13 +306,6 @@ function digestFiles(files: readonly WireThemeFile[]): string {
     hash = appendFNV1a32(hash, `${file.id.length}:${file.id}${file.raw.length}:${file.raw}`);
   }
   return `${files.length}:${hash.toString(16)}`;
-}
-
-function bumpRevisionIfContentMoved(files: readonly WireThemeFile[]): void {
-  const stamp = digestFiles(files);
-  if (stamp === filesStamp.current) return;
-  filesStamp.current = stamp;
-  revision.current += 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +340,7 @@ function applyFiles(files: ThemeFiles, adoptSelection: boolean): void {
   readAvailable.current = true;
   loaded.current = true;
   loadError.current = null;
-  bumpRevisionIfContentMoved(accepted);
+  filesStamp.current = digestFiles(accepted);
 }
 
 /**
@@ -364,7 +356,7 @@ function degradeRefused(): void {
   writesRefused.current = true;
   loaded.current = true;
   loadError.current = null;
-  bumpRevisionIfContentMoved([]);
+  filesStamp.current = digestFiles([]);
 }
 
 /**

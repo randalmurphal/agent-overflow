@@ -20,11 +20,9 @@
 // dismiss: a promoted pane, the toast stack, a field's suggestion list that
 // leaves the keyboard with the field. Either may supply its own
 // painted rect when its box is not what it paints (a clip-path reveal), and
-// neither occludes a view inside itself. `airspaceRevision()` changes whenever either kind
-// registers, releases or changes size, which is when a view must be judged
-// again.
-
-import { untrack } from 'svelte';
+// neither occludes a view inside itself. `onAirspaceChange` listeners run
+// whenever either kind registers, releases or changes size, which is when a
+// view must be judged again.
 
 export interface AirspaceRect {
   left: number;
@@ -47,16 +45,12 @@ interface Entry {
 }
 
 let surfaces = $state.raw<readonly HTMLElement[]>([]);
-let revision = $state(0);
 let entries: readonly Entry[] = [];
 let layers: readonly Entry[] = [];
+const listeners = new Set<() => void>();
 
-// Registration runs inside actions and effects; the bump must not make the
-// caller depend on the revision it writes.
-function bump(): void {
-  untrack(() => {
-    revision += 1;
-  });
+function changed(): void {
+  for (const listener of listeners) listener();
 }
 
 // One observer for every registered surface: a surface that grows or
@@ -66,7 +60,7 @@ let sizes: ResizeObserver | null = null;
 
 function observeSize(el: HTMLElement): void {
   if (typeof ResizeObserver === 'undefined') return;
-  sizes ??= new ResizeObserver(bump);
+  sizes ??= new ResizeObserver(changed);
   sizes.observe(el);
 }
 
@@ -79,14 +73,14 @@ function unobserveSize(el: HTMLElement): void {
 export function registerAirspaceSurface(el: HTMLElement, options?: AirspaceSurfaceOptions): () => void {
   const entry: Entry = { el, rect: options?.rect ?? null };
   observeSize(el);
-  bump();
+  changed();
   if (options?.overlay === false) {
     layers = [...layers, entry];
     return () => {
       if (!layers.includes(entry)) return;
       layers = layers.filter((candidate) => candidate !== entry);
       unobserveSize(el);
-      bump();
+      changed();
     };
   }
   entries = [...entries, entry];
@@ -98,7 +92,7 @@ export function registerAirspaceSurface(el: HTMLElement, options?: AirspaceSurfa
     const index = surfaces.indexOf(el);
     if (index >= 0) surfaces = [...surfaces.slice(0, index), ...surfaces.slice(index + 1)];
     unobserveSize(el);
-    bump();
+    changed();
   };
 }
 
@@ -128,11 +122,16 @@ export function airspaceSurface(
 }
 
 /**
- * Reactive: changes whenever a surface of either kind registers, releases
- * or changes size. A native view reads it to judge its obscurity again.
+ * Calls `listener` whenever a surface of either kind registers, releases or
+ * changes size, which is when a native view judges its obscurity again. It
+ * may run inside another component's action or effect, so it only
+ * schedules work. Returns the removal.
  */
-export function airspaceRevision(): number {
-  return revision;
+export function onAirspaceChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /** Reactive read: the currently mounted overlay surfaces (layers excluded). */
@@ -172,5 +171,5 @@ export function resetAirspaceForTest(): void {
   surfaces = [];
   entries = [];
   layers = [];
-  bump();
+  changed();
 }

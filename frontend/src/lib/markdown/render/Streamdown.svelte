@@ -534,9 +534,8 @@
 		{#if compactStaticHtml && parseIncompleteMarkdown === false}
 			<CompactBlocks
 				root={element}
-				blocks={blocksState.values}
+				blocks={blocksState}
 				alignments={compactAlignments}
-				revision={blocksState}
 				{getPrelexedBlock}
 			/>
 		{:else}

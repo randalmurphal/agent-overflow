@@ -168,48 +168,48 @@ export function createConversationFeed(host: ConversationFeedHost): Conversation
     seen = new Set(order);
   }
 
-  // Folds the universe into the held order. Untracked: it runs from the
-  // watcher below and from the calls that must see an arrival at once.
+  // Folds the universe into the held order: the subject `key` and, while
+  // the section is open, its `source`. Call it untracked; the watcher below
+  // passes both tracked, `sync` passes them as they are now.
+  function fold(key: string | null, source: readonly ConversationFeedEntry[] | null): void {
+    if (key !== viewKey) {
+      viewKey = key;
+      reset();
+    }
+    if (!source) return;
+    if (order.length === 0) {
+      if (source.length === 0) return;
+      order = source.map((entry) => entry.item.id);
+      seen = new Set(order);
+      defaultExpanded = new Set(source.filter((entry) => unfoldsByDefault(entry.item)).map((entry) => (entry.item as { thread: ReviewThread }).thread.id));
+      return;
+    }
+    const known = new Set(order);
+    const arrivals = source.filter((entry) => !known.has(entry.item.id));
+    if (arrivals.length === 0) return;
+    order = insertArrivals(order, source);
+    const unfolds = arrivals.filter((entry) => unfoldsByDefault(entry.item));
+    if (unfolds.length > 0) {
+      const next = new Set(defaultExpanded);
+      for (const entry of unfolds) if (entry.item.kind === 'thread') next.add(entry.item.thread.id);
+      defaultExpanded = next;
+    }
+    if (!held()) {
+      const next = new Set(seen);
+      for (const entry of arrivals) next.add(entry.item.id);
+      seen = next;
+    }
+  }
+
   function sync(): void {
-    untrack(() => {
-      const key = host.subjectKey();
-      if (key !== viewKey) {
-        viewKey = key;
-        reset();
-      }
-      if (!open) return;
-      const source = host.source();
-      if (order.length === 0) {
-        if (source.length === 0) return;
-        order = source.map((entry) => entry.item.id);
-        seen = new Set(order);
-        defaultExpanded = new Set(source.filter((entry) => unfoldsByDefault(entry.item)).map((entry) => (entry.item as { thread: ReviewThread }).thread.id));
-        return;
-      }
-      const known = new Set(order);
-      const arrivals = source.filter((entry) => !known.has(entry.item.id));
-      if (arrivals.length === 0) return;
-      order = insertArrivals(order, source);
-      const unfolds = arrivals.filter((entry) => unfoldsByDefault(entry.item));
-      if (unfolds.length > 0) {
-        const next = new Set(defaultExpanded);
-        for (const entry of unfolds) if (entry.item.kind === 'thread') next.add(entry.item.thread.id);
-        defaultExpanded = next;
-      }
-      if (!held()) {
-        const next = new Set(seen);
-        for (const entry of arrivals) next.add(entry.item.id);
-        seen = next;
-      }
-    });
+    untrack(() => fold(host.subjectKey(), open ? host.source() : null));
   }
 
   const disposeWatch = $effect.root(() => {
     $effect(() => {
-      void host.source();
-      void host.subjectKey();
-      void open;
-      sync();
+      const key = host.subjectKey();
+      const source = open ? host.source() : null;
+      untrack(() => fold(key, source));
     });
   });
 

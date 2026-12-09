@@ -58,7 +58,7 @@
   import { getResolvedTheme } from './lib/stores/themeMode.svelte';
   import {
     getAppearanceCodeTheme,
-    getAppearanceRevision,
+    getAppearanceFilesStamp,
     getAppearanceThemes,
     getAppearanceUiTheme,
     installAppearanceEvents,
@@ -367,7 +367,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
         mode: getResolvedTheme(),
         appearance: { uiTheme: getAppearanceUiTheme(), codeTheme: getAppearanceCodeTheme() },
         themes: getAppearanceThemes(),
-        revision: getAppearanceRevision(),
+        filesStamp: getAppearanceFilesStamp(),
       },
       isAppearanceLoaded(),
     );

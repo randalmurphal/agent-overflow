@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import WorktreeSetupEditor from './WorktreeSetupEditor.svelte';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 
@@ -59,6 +60,22 @@ describe('<WorktreeSetupEditor>', () => {
   });
 
   // The row is typed as a command line; what crosses the wire is always argv.
+  it('shows the picked project\'s recipe when an earlier project\'s read answers last', async () => {
+    let answerFirst: (config: WireConfig) => void = () => {};
+    setBindingMock('GetProjectWorktreeSetup', (projectId: string) => projectId === 'p1'
+      ? new Promise<WireConfig>((resolve) => { answerFirst = resolve; })
+      : Promise.resolve({ copy: ['.env.p2'], run: [], timeout: '' }));
+    const { getByTestId, rerender } = render(WorktreeSetupEditor, { props: { projectId: 'p1' } });
+    await rerender({ projectId: 'p2' });
+    await waitFor(() => expect((getByTestId('worktree-setup-copy-input-0') as HTMLInputElement).value).toBe('.env.p2'));
+
+    answerFirst({ copy: ['.env.p1'], run: [], timeout: '' });
+    await Promise.resolve();
+    await tick();
+    expect((getByTestId('worktree-setup-copy-input-0') as HTMLInputElement).value).toBe('.env.p2');
+    expect((getByTestId('worktree-setup-copy-add') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('saves command lines as argv', async () => {
     const { getByTestId } = await mount();
     await fireEvent.click(getByTestId('worktree-setup-run-add'));

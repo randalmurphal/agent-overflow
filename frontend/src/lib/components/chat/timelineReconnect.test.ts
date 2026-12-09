@@ -32,6 +32,7 @@ function setup() {
   const revalidate = vi.fn();
   const cleanup = installTimelineReconnect({
     pane: { threadId: 'thread', snapSmoothersToReceived: snap } as unknown as ThreadPane,
+    threadId: 'thread',
     stick: { beginReconnectRecovery } as unknown as UseStickToBottomController,
     getList: () => ({ revalidate }) as unknown as TimelineVirtualizerHandle,
   });

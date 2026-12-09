@@ -255,7 +255,7 @@
   const activityRail = createActivityRailHost(() => pane, () => hasUserInputPrompt);
   let releaseActivityRail: (() => void) | null = null;
   let railVisible = $derived(activityRail.railVisible);
-  let userInputSubmitSignal = $state(0);
+  let userInputPanel: ReturnType<typeof ComposerPendingUserInputPanel> | undefined = $state(undefined);
   // The answer typed into the open prompt. A new prompt (the panel's
   // `{#key}`) starts empty; a refreshed copy of the same prompt keeps it.
   let userInputKey = $derived(activeUserInput ? promptKey(activeUserInput) : '');
@@ -273,7 +273,8 @@
   let disposed = false;
   let preparingWorktree = $state(false);
   let releasePlanEvents: (() => void) | null = null;
-  const locallyImplementedPlanIds = new SvelteSet<string>();
+  // Plans implemented from this composer, until it shows another thread or draft.
+  const locallyImplementedPlanIds = $derived.by(() => (void pane.threadId, void pane.hasDraftPlaceholder, new SvelteSet<string>()));
   let hasDraftContent = $derived(
     draft.content.trim().length > 0 ||
       draft.attachments.length > 0 ||
@@ -284,7 +285,6 @@
     if (latestPlanItem?.id && locallyImplementedPlanIds.has(latestPlanItem.id)) return null;
     return sourceFromProposedPlanItem(pane.threadId, latestPlanItem);
   });
-  let latestPlanCommentRefreshKey = $derived(latestPlanItem ? `${latestPlanItem.id}:${latestPlanItem.updatedAt}:${latestPlanItem.meta ?? ''}` : '');
   // Comments live in the per-(threadId, planItemId) store cache so the
   // Composer's "Send N comments" / "Implement" / "Refine" label and the
   // PlanSidebar's footer Send button observe the same source after CRUD or
@@ -362,12 +362,6 @@
   let inputDisabled = $derived(inputState.disabled);
   let inputValue = $derived(inputState.value);
   let placeholder = $derived(inputState.placeholder);
-
-  $effect(() => {
-    void pane.threadId;
-    void pane.hasDraftPlaceholder;
-    untrack(() => locallyImplementedPlanIds.clear());
-  });
 
   function draftHasContentOrSourceNow(): boolean {
     return (
@@ -581,9 +575,9 @@
     untrack(() => { void refreshThreadProposedPlans(threadId); });
   });
 
+  // A new plan item (an edit replaces it) is a new source: read its comments again.
   $effect(() => {
     const source = latestPlanSource;
-    void latestPlanCommentRefreshKey;
     if (!source?.threadId || !source.itemId) return;
     untrack(() => { void refreshPlanComments(source.threadId, source.itemId); });
   });
@@ -628,9 +622,6 @@
   }
 
   $effect(() => {
-    void pane.threadId;
-    void pane.draftPlaceholder?.id;
-    void draft.threadId;
     cancelStaleSend?.();
   });
 
@@ -1027,7 +1018,7 @@
 
   function submitFromEnter(): void {
     if (hasUserInputPrompt) {
-      userInputSubmitSignal += 1;
+      void userInputPanel?.advanceOrSubmit();
       return;
     }
     if (hasBlockingPrompt) return;
@@ -1226,10 +1217,10 @@
     {:else if activeUserInput && pane.threadId}
       {#key userInputKey}
         <ComposerPendingUserInputPanel
+          bind:this={userInputPanel}
           request={activeUserInput}
           access={access.respond}
           customAnswer={userInputCustomAnswer}
-          submitSignal={userInputSubmitSignal}
           collapsed={userInputCollapsed}
           onScreen={isPaneOnScreen(pane.paneId)}
           setCustomAnswerText={(value) => {

@@ -375,17 +375,12 @@
   const mermaidConfig = $derived(resolveMermaidThemeConfig(getResolvedTheme()));
 
   const markdownFenceUnwrapper = new MarkdownFenceUnwrapper();
-  const processedSource = $derived(
-    markdownFenceUnwrapper.render(
-      source,
-      streaming,
-      sourceAppend,
-    ),
-  );
-  const processedSourceAppend = $derived.by(() => {
-    void processedSource;
-    return markdownFenceUnwrapper.outputAppend;
+  const processed = $derived.by(() => {
+    const text = markdownFenceUnwrapper.render(source, streaming, sourceAppend);
+    return { text, append: markdownFenceUnwrapper.outputAppend };
   });
+  const processedSource = $derived(processed.text);
+  const processedSourceAppend = $derived(processed.append);
 
   // Streaming-only block-boundary memoization. Lazily allocated only while
   // streaming so settled messages retain zero splitter / alignment-cache graphs.

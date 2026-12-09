@@ -78,9 +78,6 @@ let loadError: string | null = $state(null);
 // ids, cleared whenever `resolved` is replaced. Keeps the editable-target
 // keydown fast path O(|subset|) with zero DOM queries or context allocation.
 let resolvedSubsetCache = new WeakMap<ReadonlySet<string>, ResolvedKeybinding[]>();
-// Precomputed command-id -> effective chord key map (last-registered binding
-// wins, matching reverse scan), rebuilt whenever `resolved` is replaced.
-let keyByCommandId = new Map<string, string>();
 
 /** The native shell has no local Go service. Its bootstrap installs
  * frontend-owned persistence before any loader or settings action runs. */
@@ -91,6 +88,9 @@ export interface KeybindingPersistence {
 }
 const store = createStore();
 const localPersistence = store.value<KeybindingPersistence | null>(() => null);
+// Precomputed command-id -> effective chord key map (last-registered binding
+// wins, matching reverse scan), rebuilt whenever `resolved` is replaced.
+const keyByCommandId = store.raw<ReadonlyMap<string, string>>(() => new Map());
 
 export function setKeybindingPersistence(persistence: KeybindingPersistence | null): void {
   localPersistence.current = persistence;
@@ -105,7 +105,7 @@ function compileEffectiveRules(): void {
   for (const entry of compiled.resolved) {
     nextKeys.set(entry.rule.command, entry.rule.key);
   }
-  keyByCommandId = nextKeys;
+  keyByCommandId.current = nextKeys;
 }
 
 /**
@@ -217,9 +217,7 @@ export function getKeybindingLoadError(): string | null {
  * bug the unbound state exists to fix.
  */
 export function keybindingForCommand(commandId: string): string | null {
-  // Read `resolved` so Svelte tracks rebindings while keeping the lookup O(1).
-  void resolved;
-  return keyByCommandId.get(commandId) ?? null;
+  return keyByCommandId.current.get(commandId) ?? null;
 }
 
 /**
@@ -352,7 +350,7 @@ async function readKeybindings(announce: boolean): Promise<void> {
     rules = [];
     resolved = [];
     issues = [];
-    keyByCommandId = new Map();
+    keyByCommandId.current = new Map();
     resolvedSubsetCache = new WeakMap();
     loaded = true;
     // The call never reached the file, so any earlier file-read failure is
@@ -420,7 +418,7 @@ export function resetKeybindingsStore(): void {
   rules = [];
   resolved = [];
   issues = [];
-  keyByCommandId = new Map();
+  keyByCommandId.current = new Map();
   resolvedSubsetCache = new WeakMap();
   loaded = false;
   loadError = null;

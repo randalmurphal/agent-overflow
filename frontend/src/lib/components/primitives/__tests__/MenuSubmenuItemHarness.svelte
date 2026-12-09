@@ -10,7 +10,7 @@
 
   let {
     onParentClose = () => {},
-    onLeafSelect = (label: string) => { void label; },
+    onLeafSelect = () => {},
   }: {
     onParentClose?: () => void;
     onLeafSelect?: (label: string) => void;

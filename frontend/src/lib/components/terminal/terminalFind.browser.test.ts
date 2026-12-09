@@ -44,7 +44,7 @@ let priorClass = '';
 
 function applyMode(mode: 'dark' | 'light'): void {
   applyThemeClass(mode);
-  applyTheme({ mode, appearance: { uiTheme: 'default', codeTheme: 'github' }, themes: [], revision: 1 });
+  applyTheme({ mode, appearance: { uiTheme: 'default', codeTheme: 'github' }, themes: [], filesStamp: 'test' });
 }
 
 function write(data: string): Promise<void> {

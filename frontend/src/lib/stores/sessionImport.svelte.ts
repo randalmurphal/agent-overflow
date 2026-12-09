@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { SessionImportStatus } from '../types/sessionImport';
 import { selectedBackend } from './selectedBackend.svelte';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
@@ -95,14 +96,11 @@ export interface ImportRunState {
    */
   terminal: boolean;
   /**
-   * Per-row outcomes, keyed by row id. MUTATED IN PLACE — a Map is not a
-   * reactive proxy, so a clone-per-frame used to be the change signal, and
-   * on a 6500-row run that is 6500 copies of a growing map. Read it only
-   * through `getImportRowResult`, which gates on `resultsVersion`.
+   * Per-row outcomes, keyed by row id. MUTATED IN PLACE: a clone per frame
+   * would be 6500 copies of a growing map on a 6500-row run, and a reader
+   * of one row wakes only when that row's outcome lands.
    */
-  results: Map<string, ImportRowResult>;
-  /** Bumped on every `results` mutation. THE reactive signal for the map. */
-  resultsVersion: number;
+  results: SvelteMap<string, ImportRowResult>;
   /** Incremental tally over `results`; see `ImportRunCounts`. */
   counts: ImportRunCounts;
   /** The user asked the backend to stop; its terminal frame is still due. */
@@ -143,7 +141,7 @@ const projectFilter = store.state<string | null>(() => null);
 const query = store.state(() => '');
 const showAlreadyRan = store.state(() => false);
 // Deep: the run's fields change in place as frames fold (`results` is a
-// plain Map that `resultsVersion` signals for).
+// SvelteMap, which the proxy leaves as it is).
 const run = store.state<ImportRunState | null>(() => null);
 
 const inFlightScan = store.value<Promise<void> | null>(() => null);
@@ -222,19 +220,9 @@ export function getSessionImportRun(): ImportRunState | null {
   return run.current;
 }
 
-/**
- * One row's outcome, or undefined when the run hasn't reported on it.
- *
- * The ONLY read path into `run.results` — it touches `resultsVersion` so a
- * caller inside a reactive scope re-runs when the map mutates. Reading the
- * Map directly would be silently non-reactive.
- */
+/** One row's outcome, or undefined when the run hasn't reported on it. Reactive per row. */
 export function getImportRowResult(id: string): ImportRowResult | undefined {
-  const current = run.current;
-  if (!current) return undefined;
-  // Dependency read, not a value read: see `ImportRunState.results`.
-  void current.resultsVersion;
-  return current.results.get(id);
+  return run.current?.results.get(id);
 }
 
 /**
@@ -492,8 +480,7 @@ export async function startImport(ids: readonly string[]): Promise<void> {
         completed: 0,
         active: true,
         terminal: false,
-        results: new Map(),
-        resultsVersion: 0,
+        results: new SvelteMap(),
         counts: { imported: 0, failed: 0, skipped: 0, threads: 0 },
         stopRequested: false,
         connectionLost: false,
@@ -578,7 +565,6 @@ function foldImportProgress(evt: SessionImportProgressEvent, backend: BackendKey
     if (previous) tally(current.counts, previous, -1);
     current.results.set(result.id, result);
     tally(current.counts, result, 1);
-    current.resultsVersion += 1;
   }
 
   const reported = Number.isFinite(evt.completed) ? Math.trunc(evt.completed) : 0;

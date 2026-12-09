@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   airspaceIntersects,
-  airspaceRevision,
   airspaceSurface,
   airspaceSurfaces,
+  onAirspaceChange,
   registerAirspaceSurface,
 } from './paneAirspace.svelte';
 
@@ -106,10 +106,13 @@ describe('paneAirspace', () => {
     action.update({ overlay: false });
     expect(airspaceSurfaces()).toEqual([]);
     expect(airspaceIntersects(paneRect)).toBe(true);
-    const revision = airspaceRevision();
+    let changes = 0;
+    const stop = onAirspaceChange(() => { changes += 1; });
     action.update({ overlay: false });
-    expect(airspaceRevision()).toBe(revision);
+    expect(changes).toBe(0);
     action.update({ overlay: true });
+    expect(changes).toBe(2);
+    stop();
     expect(airspaceSurfaces()).toEqual([el]);
     action.destroy();
     expect(airspaceSurfaces()).toEqual([]);

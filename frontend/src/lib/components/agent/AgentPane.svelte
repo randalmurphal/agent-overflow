@@ -93,7 +93,6 @@
   // child's nickname and profile land on its spawn row after the spawn,
   // so a loaded Codex launch supplies its live label.
   let visibleBreadcrumb = $derived.by(() => {
-    void ctx.timelineRevision;
     const trail = (agent?.breadcrumb ?? []).map((entry) => {
       const row = entry.itemId === scopeItemId ? launch : entry.itemId ? ctx.getItemById(entry.itemId) : undefined;
       if (!row || !isCodexSubagentLaunchItem(row)) return entry;
