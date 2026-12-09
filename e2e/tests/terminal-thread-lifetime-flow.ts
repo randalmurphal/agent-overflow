@@ -1,6 +1,5 @@
 // A terminal thread lives as long as its shells (docs/decisions.md,
-// internal/app/app_terminal_threads.go). What must hold, on the desktop and
-// compact projects alike:
+// internal/app/app_terminal_threads.go). What must hold:
 //
 //   last exit - the last shell exiting deletes the thread on its computer,
 //               and every page showing it drops the row and closes the pane
@@ -28,9 +27,6 @@ export function terminalTabs(page: Page) {
 }
 
 export async function openThread(page: Page, title: string): Promise<void> {
-  if ((await page.locator('html').getAttribute('data-compact-screen')) === 'thread') {
-    await page.getByTestId('compact-back').click();
-  }
   await page.getByTestId('thread-row').filter({ hasText: title }).click();
 }
 

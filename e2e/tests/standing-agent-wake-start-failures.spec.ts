@@ -9,9 +9,8 @@
 // the cause and a notification that the next start withdraws; a later fire
 // retrying a start that failed; a start-failure notification raised before a
 // restart withdrawn by the first start after it; and a watch whose script
-// keeps exiting nonzero notifying once until a fixed script withdraws it
-// (compact: compact-standing-agent-broken-watch.spec.ts). Archiving and
-// stopping a thread whose start failed:
+// keeps exiting nonzero notifying once until a fixed script withdraws it.
+// Archiving and stopping a thread whose start failed:
 // standing-agent-wake-start-failures-archive.spec.ts.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -306,7 +305,7 @@ echo "the report nobody could read"
 // keeps exiting nonzero, which wakes nothing.
 test('a watch whose script keeps failing notifies once until it is fixed', async ({ page }) => {
   test.setTimeout(150_000);
-  await brokenWatchNotifiesUntilFixed(page, 'desktop');
+  await brokenWatchNotifiesUntilFixed(page);
 });
 
 // A failed start does not stall the agent. Each later run of the watch

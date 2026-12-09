@@ -42,7 +42,7 @@ export async function recoverRenewalAfterLostReply(browser: Browser, context: Br
     const held = JSON.parse(saved.origins.find((entry) => entry.origin === origin)!.localStorage.find((entry) => entry.name === 'agent-overflow:deviceSession')!.value);
     const viewport = page.viewportSize();
     await context.close();
-    restarted = await browser.newContext({ storageState: saved, viewport, isMobile: !!viewport && viewport.width < 600, hasTouch: !!viewport && viewport.width < 600 });
+    restarted = await browser.newContext({ storageState: saved, viewport });
     const resumed = await restarted.newPage();
     await resumed.goto(origin);
     await expect(resumed.getByTestId('thread-row')).toHaveCount(1);

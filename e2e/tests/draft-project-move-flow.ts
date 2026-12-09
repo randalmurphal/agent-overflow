@@ -11,7 +11,7 @@ interface DraftRow { content: string; attachmentIds: string[]; terminalChips: Ar
 
 export function draftProjectMoveFlow(): void {
   for (const worktree of [false, true]) {
-    test(`project switch carries an uploading image and file; source ${worktree ? 'keeps its worktree' : 'cleans up'}`, async ({ harness, page }, info) => {
+    test(`project switch carries an uploading image and file; source ${worktree ? 'keeps its worktree' : 'cleans up'}`, async ({ harness, page }) => {
       const seed = await harness.rpc<SeedResult>('HarnessSeed', {
         projects: [
           { name: 'Draft source', repo: { commits: [{ message: 'initial', files: { 'README.md': 'source' } }] } },
@@ -72,7 +72,6 @@ export function draftProjectMoveFlow(): void {
         await expect.poll(async () => (await harness.rpc<ThreadRow[]>('HarnessListThreadRows')).some((row) => row.id === source.id)).toBe(false);
       }
       await page.reload();
-      if (info.project.name === 'compact') await page.getByRole('group', { name: 'Project: Draft destination', exact: true }).getByTestId('thread-row-title').click();
       await expect(input).toHaveValue(draft.content);
       await expect(page.getByTestId('attachment-thumb')).toHaveCount(1);
       await page.getByTestId('chat-header-project').click();

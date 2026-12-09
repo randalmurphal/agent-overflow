@@ -1,4 +1,4 @@
-// Shared body of agents-tray-worker-lifetime.spec.ts and its compact twin
+// Body of agents-tray-worker-lifetime.spec.ts
 // (docs/specs/standing-agents.md, "Owned workers"). A worker answers its
 // spawn with thread_reply and keeps working in the same turn. Its row in
 // the spawner's Agents list stays open while it runs: it reads running,
@@ -25,7 +25,7 @@ import {
 } from './thread-tools-helpers.js';
 import { capture } from './wake-rows-helpers.js';
 import { LEAD, agentsBody, openAgentRow, openAgents, openPast, pastRow } from './agents-tray-helpers.js';
-import { projectRow, type Layout } from './sidebar-sections-helpers.js';
+import { projectRow } from './sidebar-sections-helpers.js';
 
 const WORKER = 'Deploy watcher';
 const REPLY = 'The deploy started; I am watching it.';
@@ -45,15 +45,8 @@ export const test = base.extend<object, { harnessWorker: HarnessApp }>({
   ],
 });
 
-/** The thread list: under compact, back out of a shown thread. */
-async function showList(page: Page, layout: Layout): Promise<void> {
-  if (layout !== 'compact') return;
-  const back = page.getByTestId('compact-back').filter({ visible: true });
-  if (await back.count()) await back.tap();
-}
-
-export async function runWorkerLifetime(harness: HarnessApp, page: Page, provider: ProviderName, layout: Layout): Promise<void> {
-  const tag = `agents-lifetime-${provider}-${layout}`;
+export async function runWorkerLifetime(harness: HarnessApp, page: Page, provider: ProviderName): Promise<void> {
+  const tag = `agents-lifetime-${provider}`;
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
       { name: `${tag}-lead`, repo: {}, threads: [{ title: LEAD, provider }] },
@@ -105,8 +98,8 @@ export async function runWorkerLifetime(harness: HarnessApp, page: Page, provide
   // Replied and still running: the spawner's sidebar row counts the worker.
   await expect(workers).toHaveText('1', { timeout: 30_000 });
   expect(await harness.rpc<{ open: number }>('GetThreadWorkerSummary', lead)).toMatchObject({ open: 1, needYou: 0 });
-  if (layout === 'desktop') await page.mouse.move(800, 400);
-  await capture(page, `lifetime-${provider}-${layout}-sidebar-counts-running.png`, leadRow);
+  await page.mouse.move(800, 400);
+  await capture(page, `lifetime-${provider}-sidebar-counts-running.png`, leadRow);
 
   // Its row is open: running, Stop, counted once, out of Past.
   const expectOpen = async () => {
@@ -120,15 +113,14 @@ export async function runWorkerLifetime(harness: HarnessApp, page: Page, provide
     await expect(agentsBody(page).getByTestId('activity-rail-agents-past-count')).toHaveCount(0);
   };
   await expectOpen();
-  await capture(page, `lifetime-${provider}-${layout}-replied-while-running.png`, agentsBody(page));
+  await capture(page, `lifetime-${provider}-replied-while-running.png`, agentsBody(page));
 
   // Read again from a fresh page, past the linger and the settled window,
   // it is still open while the worker runs.
   expect(await workerRunning(), 'the worker is still in its turn').toBe(true);
   await page.reload();
-  await showList(page, layout);
   await expectOpen();
-  await capture(page, `lifetime-${provider}-${layout}-open-after-windows.png`, agentsBody(page));
+  await capture(page, `lifetime-${provider}-open-after-windows.png`, agentsBody(page));
 
   // Its turn ends: the row leaves for Past with its reply, and nothing counts it.
   await advanceGate(harness, hold.mockId, 'worker-hold');
@@ -140,8 +132,7 @@ export async function runWorkerLifetime(harness: HarnessApp, page: Page, provide
   const past = pastRow(page, token);
   await expect(past.getByTestId('agent-tray-row-state')).toHaveText('replied');
   await expect(past.getByTestId('agent-tray-row-stop')).toHaveCount(0);
-  await capture(page, `lifetime-${provider}-${layout}-past-after-rest.png`, agentsBody(page));
+  await capture(page, `lifetime-${provider}-past-after-rest.png`, agentsBody(page));
   expect(await harness.rpc<{ open: number }>('GetThreadWorkerSummary', lead)).toMatchObject({ open: 0, needYou: 0 });
-  await showList(page, layout);
   await expect(workers).toHaveCount(0);
 }

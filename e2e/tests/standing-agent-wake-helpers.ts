@@ -298,14 +298,14 @@ export function dbWakes(root: string, threadID: string): DbWakeRow[] {
  * A watch whose script exits nonzero notifies once, naming the assistant
  * and the watch, with the harness's shortened failure window; its row in
  * the Background tray keeps the detail; and the run after the script is
- * fixed withdraws the notice. The desktop and compact cases share it.
+ * fixed withdraws the notice.
  */
-export async function brokenWatchNotifiesUntilFixed(page: Page, shotPrefix: string): Promise<void> {
+export async function brokenWatchNotifiesUntilFixed(page: Page): Promise<void> {
   const provider: ProviderName = 'claude';
   const harness = await launchHarness();
   try {
     await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
-    const agent = await seedWakeAgent(harness, provider, `${shotPrefix}-broken-watch`, 'Mail agent');
+    const agent = await seedWakeAgent(harness, provider, `broken-watch`, 'Mail agent');
     await writeFile(
       join(agent.home, 'mail.sh'),
       `[ -f "$AO_AGENT_HOME/mail.ok" ] && exit 0
@@ -313,7 +313,7 @@ echo "mail: the token expired" >&2
 exit 3
 `,
     );
-    await registerThrough(harness, provider, agent, `${shotPrefix}-broken-watch-${provider}`, [
+    await registerThrough(harness, provider, agent, `broken-watch-${provider}`, [
       { tool: 'thread_watch', args: { label: 'mail', command: run('mail.sh'), every_seconds: 1 } },
     ]);
     const watch = wakeRow(agent.dataDir, agent.thread, 'mail');
@@ -352,7 +352,7 @@ exit 3
     const outcome = row.getByTestId('wake-tray-row-outcome');
     await expect(outcome).toHaveText('error: exit status 3; stderr: mail: the token expired');
     await expect(outcome).toHaveAttribute('data-tone', 'error');
-    await wakeRowCapture(page, `${shotPrefix}-broken-watch-failing.png`, row);
+    await wakeRowCapture(page, `broken-watch-failing.png`, row);
 
     // Fixed, its next run is clean and withdraws the notice.
     const withdrawn = harness.waitForEvent<NotificationSend>('notification:send', notice(true), 30_000);
@@ -361,7 +361,7 @@ exit 3
     await expect(outcome).toHaveText('no output');
     expect(raises()).toBe(1);
     expect(retracts()).toBe(1);
-    await wakeRowCapture(page, `${shotPrefix}-broken-watch-fixed.png`, row);
+    await wakeRowCapture(page, `broken-watch-fixed.png`, row);
   } finally {
     await harness.close();
   }
