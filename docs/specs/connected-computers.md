@@ -38,7 +38,8 @@ require explicit personal pairing to join and are never silently promoted.
 ## Minimal UI
 
 - Settings → Devices → Computers is the connection destination. Desktop discovery/address pairing compares numbers on both screens;
-  invitation/QR and SSH setup remain available. See
+  invitation/QR and SSH setup remain available. Computers and Access & network open the same Add device
+  chooser, and each flow runs on the page that owns it. A pairing waiting on a number is listed first. See
   [computer pairing](../architecture/computer-pairing.md). Each named computer exposes status, configuration, access, and updates.
   Ports, certificate files, and troubleshooting belong in expanded details.
 - Settings distinguish **This device** from **Computer: <name>**. Frontend

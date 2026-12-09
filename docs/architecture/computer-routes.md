@@ -131,10 +131,14 @@ origin. Do not weaken CSP, put credentials in navigation URLs, or confuse a page
 navigation with native/desktop route selection. Browser access keeps its existing
 same-origin behavior; the installed clients provide independent route selection.
 
-Each row in Settings → Devices → Computers represents one computer. Its connection details
-(`ComputerConnection.svelte`) list every known route with its kind (tailnet,
-LAN or other address), the route in use and the last check of each, and allow
-a verified address repair. An offline computer's status strip links there.
+Each row in Settings → Devices → Computers represents one computer
+(`ComputerRow.svelte`). Collapsed, it shows the computer's status and version,
+and offers Check now only while the computer is offline. Expanded, its connection
+details (`ComputerConnection.svelte`) list every known route with its kind
+(tailnet, LAN or other address), the route in use and the last check of each,
+and the row allows a verified address repair. An offline computer's status
+strip, the sidebar's computer filter and the composer's computer picker open
+the row expanded.
 Choosing a conversation or execution host remains separate from choosing a
 network route.
 

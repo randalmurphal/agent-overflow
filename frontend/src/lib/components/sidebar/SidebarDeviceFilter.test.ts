@@ -24,6 +24,9 @@ import { selectedBackend, setSelectedBackend } from '../../stores/selectedBacken
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import type { Thread } from '../../types/models';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
+import { closeSettingsOverlay, getSettingsComputer, getSettingsSection, isSettingsOpen, requestedComputerConnectionDetails } from '../../stores/settingsOverlay.svelte';
+import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
+import { SCOPES } from '../../transport/scopes';
 
 function thread(id: string, projectId: string, groupId?: string): Thread {
   return { id, projectId, groupId, title: id, provider: 'claude', model: 'claude-sonnet-4-6', workspacePath: '/repo', projectPath: '/repo', createdAt: 1, updatedAt: 1, archived: false, pinnedAt: groupId ? undefined : 1 };
@@ -131,18 +134,48 @@ for (const compact of [false, true]) it(`names each computer's state in its menu
     await waitFor(() => expect(normalizedTextContent(row())).toBe('GPU Connected ✓'));
     expect(within(row()).queryByRole('button')).toBeNull();
 
-    const said: [TransportStatusSnapshot['status'], string][] = [
-      ['reconnecting', 'GPU Offline ✓'], ['disconnected', 'GPU Connecting… ✓'], ['unauthorized', 'GPU Not connected ✓'], ['connected', 'GPU Connected ✓'],
+    // Not connected with nothing in flight, the row's Details opens that
+    // computer on Computers, which says why.
+    const said: [TransportStatusSnapshot['status'], string, boolean][] = [
+      ['reconnecting', 'GPU Offline ✓ Details', true], ['disconnected', 'GPU Connecting… ✓', false],
+      ['unauthorized', 'GPU Not connected ✓ Details', true], ['connected', 'GPU Connected ✓', false],
     ];
-    for (const [status, text] of said) {
+    for (const [status, text, details] of said) {
       gpu.setStatus(status); await tick();
       expect(normalizedTextContent(row())).toBe(text);
-      expect(within(row()).queryByRole('button')).toBeNull();
+      if (details) expect(within(row()).getByRole('button', { name: 'GPU details' })).toBeInTheDocument();
+      else expect(within(row()).queryByRole('button')).toBeNull();
       expect(view.queryByTestId('sidebar-catalog-status')).toBeNull();
       expect(document.querySelector('[role="menu"] [class*="animate-"], [role="menu"] [aria-busy="true"]')).toBeNull();
     }
   } finally {
     resetCatalogLoadForTest(); resetSidebarCatalogsForTest(); resetBindingMocks(); vi.restoreAllMocks();
+  }
+});
+
+// An offline computer's Details opens its row on Computers with its
+// connection details, and closes the menu. A window that does not hold the pairing has nothing to show there.
+it('opens an offline computer on Computers from its Details', async () => {
+  __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
+  stageBackend({ id: 'remote', backendId: 'remote-id', name: 'GPU', status: 'reconnecting' });
+  const view = render(SidebarDeviceFilter);
+  await fireEvent.click(view.getByRole('button', { name: 'Filter projects by computer' }));
+  await fireEvent.click(within(view.getByTestId('sidebar-device-remote-id')).getByRole('button', { name: 'GPU details' }));
+  expect(isSettingsOpen()).toBe(true);
+  expect(getSettingsSection()).toBe('systems');
+  expect(getSettingsComputer()).toBe('remote');
+  expect(requestedComputerConnectionDetails()).toBe('remote');
+  await waitFor(() => expect(view.queryByRole('menu')).toBeNull());
+  closeSettingsOverlay();
+  view.unmount();
+
+  await pairWithScopes(SCOPES);
+  try {
+    const paired = render(SidebarDeviceFilter);
+    await fireEvent.click(paired.getByRole('button', { name: 'Filter projects by computer' }));
+    expect(within(paired.getByTestId('sidebar-device-remote-id')).queryByRole('button')).toBeNull();
+  } finally {
+    resetToLocalPage();
   }
 });
 
@@ -169,11 +202,11 @@ it('names the connection before a kept load error, and offers Retry only while i
     const row = () => view.getByTestId('sidebar-device-remote-id');
     expect(normalizedTextContent(row())).toBe('GPU Database disk image is malformed. ✓ Retry');
     for (const [status, text] of [
-      ['reconnecting', 'GPU Offline ✓'], ['unauthorized', 'GPU Not connected ✓'], ['pairing-required', 'GPU Not connected ✓'],
+      ['reconnecting', 'GPU Offline ✓ Details'], ['unauthorized', 'GPU Not connected ✓ Details'], ['pairing-required', 'GPU Not connected ✓ Details'],
     ] as const) {
       gpu.setStatus(status); await tick();
       expect(normalizedTextContent(row()), status).toBe(text);
-      expect(within(row()).queryByRole('button'), status).toBeNull();
+      expect(within(row()).queryByRole('button', { name: 'Retry loading GPU' }), status).toBeNull();
     }
     gpu.setStatus('connected'); await tick();
     expect(normalizedTextContent(row())).toBe('GPU Database disk image is malformed. ✓ Retry');

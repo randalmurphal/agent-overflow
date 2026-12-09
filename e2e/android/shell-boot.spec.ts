@@ -855,6 +855,7 @@ test('the shell boots at its own origin, pairs, unlocks, and navigates', async (
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Computers', exact: true }).click();
   const computer = page.getByTestId('attached-machine');
+  await computer.getByTestId('computer-row-toggle').click();
   await computer.getByRole('button', { name: 'Change address' }).click();
   await computer.getByLabel('New computer address').fill(repairedOrigin);
   await computer.getByRole('button', { name: 'Verify & reconnect' }).click();
@@ -964,6 +965,9 @@ test('new pairings preserve a legacy first computer and removing it preserves th
     await harness.stop();
     await settings('Computers');
     const first = page.getByTestId('home-computer');
+    // Remove is under the expanded row's More options.
+    await first.getByTestId('computer-row-toggle').click();
+    await first.getByText('More options', { exact: true }).click();
     await first.getByRole('button', { name: 'Remove', exact: true }).click();
     await first.getByRole('button', { name: 'Confirm remove', exact: true }).click();
     const lock = page.getByTestId('app-lock');

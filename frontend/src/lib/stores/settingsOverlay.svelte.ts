@@ -57,7 +57,13 @@ export function showSettingsRail(): void {
   railOpen = true;
 }
 
-export function hideSettingsRail(): void {
+/**
+ * Shows page `next` (the current one by default) in place of the rail. The
+ * rail's choice is the overlay's section, so a later deep link to it from
+ * another page is a change.
+ */
+export function hideSettingsRail(next: SettingsSection = section): void {
+  section = next;
   railOpen = false;
 }
 

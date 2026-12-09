@@ -27,6 +27,7 @@ async function settings(page: Page, name: string): Promise<void> {
 
 async function openPairing(hostPage: Page): Promise<string> {
   await hostPage.getByRole('button', { name: 'Allow a device to connect', exact: true }).click();
+  await hostPage.getByTestId('add-device-sheet').getByRole('button', { name: /^Another computer/ }).click();
   const dialog = hostPage.getByRole('dialog', { name: 'Allow a device to connect' });
   // The local network is the one network here, so the modal names it
   // instead of offering a one-option picker.

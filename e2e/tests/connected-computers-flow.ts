@@ -258,14 +258,15 @@ export function connectedComputersFlow(): void {
       await reloadAtRoot(page);
       await settingsPage(page, 'Computers');
       await expect(computerRow).toContainText('Offline');
-      // Connection details: Check now asks this computer's carrier to check
-      // every saved address, and none answers at the old port. The check
-      // changes nothing about the pairing.
-      const details = computerRow.getByTestId('computer-connection');
-      await details.getByText('Connection details', { exact: true }).click();
-      await expect(details.getByTestId('computer-route').first()).toBeVisible();
+      // The offline row's Check now opens its connection details on a check
+      // of every saved address by this computer's carrier, and none answers
+      // at the old port. The check changes nothing about the pairing.
       const pairingBefore = (await home.rpc<Array<{ id: string; endpoint: string }>>('ListBackends')).find((row) => row.id === remoteId);
-      await details.getByRole('button', { name: 'Check now' }).click();
+      await expect(computerRow.getByTestId('computer-row-toggle')).toHaveAttribute('aria-expanded', 'false');
+      await computerRow.getByRole('button', { name: 'Check now' }).click();
+      await expect(computerRow.getByTestId('computer-row-toggle')).toHaveAttribute('aria-expanded', 'true');
+      const details = computerRow.getByTestId('computer-connection');
+      await expect(details.getByTestId('computer-route').first()).toBeVisible();
       await expect(details.getByRole('button', { name: 'Check now' })).toBeEnabled();
       const outcomes = details.getByTestId('computer-route-outcome');
       await expect(outcomes.first()).not.toHaveText('Not checked yet');
@@ -305,6 +306,16 @@ export function connectedComputersFlow(): void {
       expect(await watchProjectsQuiet(page, () => page.clock.runFor(SETTLE_MS + 1_000)))
         .toMatchObject({ statusLines: [], animations: [] });
       await expectProjectsMenuSays(page, /Offline/);
+      // The offline computer's Details opens its row on Computers expanded,
+      // in view, with its connection details open.
+      await page.getByRole('button', { name: 'Filter projects by computer' }).click();
+      await page.getByRole('menu').getByRole('button', { name: / details$/ }).click();
+      const offlineRow = page.getByTestId('attached-system');
+      await expect(offlineRow.getByTestId('computer-row-toggle')).toHaveAttribute('aria-expanded', 'true');
+      await expect(offlineRow.getByTestId('computer-connection')).toHaveAttribute('open', '');
+      await expect(offlineRow.getByTestId('computer-route').first()).toBeVisible();
+      await expect(offlineRow).toBeInViewport();
+      await closeSettings(page);
       await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(changedFont);
       expect(errors).toEqual([]);
       expect(surfaced.errorToasts).toEqual([]);

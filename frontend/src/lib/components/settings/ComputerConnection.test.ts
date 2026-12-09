@@ -183,3 +183,17 @@ it('does not reconnect a computer that refused this device', async () => {
   await waitFor(() => expect(routeRows(view)[0].getByTestId('computer-route-outcome')).toHaveTextContent('Reachable'));
   expect(remote.reconnect).not.toHaveBeenCalled();
 });
+
+// The collapsed row's Check now: the details open on the check itself.
+it('opens on a check when asked to check', async () => {
+  stageBackend({ status: 'reconnecting' });
+  const at = Date.now();
+  const checked = [{ ...LISTED[0], outcome: 'ok', checkedAtMs: at }];
+  // The host records each check, so a read after it answers the same.
+  setBindingMock('ListBackends', async () => row(checked));
+  const check = setBindingMock('CheckBackendRoutes', async () => checked);
+  const view = render(ComputerConnection, { backend: 'laptop', check: true });
+  expect((view.getByTestId('computer-connection') as HTMLDetailsElement).open).toBe(true);
+  expect(check).toHaveBeenCalledWith('laptop');
+  await waitFor(() => expect(view.getByTestId('computer-route-outcome')).toHaveTextContent('Reachable'));
+});

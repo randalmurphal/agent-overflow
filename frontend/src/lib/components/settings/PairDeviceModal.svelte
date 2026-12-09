@@ -71,9 +71,11 @@
     passkeyHosts?: PasskeyHost[];
     /** Turns the computer's local network on, resolving whether it is on; absent when this page cannot. */
     onTurnOnLocalNetwork?: () => Promise<boolean>;
+    /** The kind of device already chosen (AddDeviceSheet): the choose stage offers only it. */
+    kind?: 'phone' | 'computer';
   }
 
-  let { open, remoteReachable, onClose, onChanged, canEnrollOwnDevice, passkeyHosts, onTurnOnLocalNetwork }: Props = $props();
+  let { open, remoteReachable, onClose, onChanged, canEnrollOwnDevice, passkeyHosts, onTurnOnLocalNetwork, kind }: Props = $props();
 
   type Stage =
     | { at: 'choose' }
@@ -523,7 +525,8 @@
           “My device” pairing is available from your own devices, or at the computer.
         </p>
       {/if}
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid gap-2 {kind ? 'grid-cols-1' : 'grid-cols-2'}">
+        {#if kind !== 'computer'}
         <button
           type="button"
           class="flex flex-col items-center gap-2 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-4 text-fg-muted transition-colors hover:border-accent/40 hover:text-fg cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
@@ -534,6 +537,8 @@
           <span class="text-[0.75rem] font-medium text-fg">Phone or tablet</span>
           <span class="text-[0.6875rem] leading-snug text-fg-hint">Scan a QR code with its camera</span>
         </button>
+        {/if}
+        {#if kind !== 'phone'}
         <button
           type="button"
           class="flex flex-col items-center gap-2 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-4 text-fg-muted transition-colors hover:border-accent/40 hover:text-fg cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
@@ -544,6 +549,7 @@
           <span class="text-[0.75rem] font-medium text-fg">Another computer</span>
           <span class="text-[0.6875rem] leading-snug text-fg-hint">{nearbyPairing ? 'Connect by name or address' : 'Check connection options'}</span>
         </button>
+        {/if}
       </div>
     </div>
   {:else if link && screen === 'share'}

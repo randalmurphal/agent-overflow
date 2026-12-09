@@ -134,6 +134,7 @@ test('sets up a paired computer from this one, on the computer it chose', async 
     // The step can run again later from the computer's row.
     await page.getByRole('dialog', { name: /^Set up / }).getByRole('button', { name: 'Done', exact: true }).click();
     await expect(dialog).toHaveCount(0);
+    await page.getByTestId('attached-system').getByTestId('computer-row-toggle').click();
     await page.getByTestId('attached-system').getByRole('button', { name: 'Set up…' }).click();
     await expect(page.getByTestId('computer-setup')).toHaveAttribute('data-destination', remoteId);
     expect(surfaced.errorToasts).toEqual([]);

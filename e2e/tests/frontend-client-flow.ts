@@ -99,6 +99,9 @@ export function frontendClientFlow(): void {
         await page.getByRole('tab', { name: 'Computers', exact: true }).click();
         const removed = page.getByTestId('attached-system').filter({ hasText: 'First computer' });
         await expect(removed).toBeVisible();
+        // Remove is under the expanded row's More options.
+        await removed.getByTestId('computer-row-toggle').click();
+        await removed.getByText('More options', { exact: true }).click();
         await removed.getByRole('button', { name: 'Remove', exact: true }).click();
         await removed.getByRole('button', { name: 'Confirm remove', exact: true }).click();
         await expect(removed).toHaveCount(0);

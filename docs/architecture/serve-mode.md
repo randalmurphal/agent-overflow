@@ -643,7 +643,7 @@ name rather than by looking for "linux" somewhere in one
 
 ## Connecting and starting over SSH
 
-On a desktop, Settings → Devices → Computers → Connect over SSH uses an existing SSH host alias or
+On a desktop, Settings → Devices → Computers → Add computer → Server over SSH uses an existing SSH host alias or
 `user@hostname`, and offers the `Host` aliases in this computer's `~/.ssh/config`
 to pick from. SSH keys/agent and known-host verification work as they do in
 OpenSSH; there is no password storage in AO. If this is the first SSH connection
