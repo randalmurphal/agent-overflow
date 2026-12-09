@@ -206,7 +206,7 @@ func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 		}
 		t.Logf("typed %s", got.timing)
 	case <-time.After(waitfor.Budget(t)):
-		t.Fatal("timed out typing edits")
+		t.Fatalf("timed out typing edits: %s", application.InvokeSyncWithResult(undoprobe.Progress))
 	}
 	depth := application.InvokeSyncWithResult(func() int { return undoprobe.Drain(native) })
 	if depth != undoLevels {

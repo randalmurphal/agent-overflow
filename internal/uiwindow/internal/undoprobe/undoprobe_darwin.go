@@ -58,6 +58,17 @@ func TypeEdits(window unsafe.Pointer, count int, done func(timing string, err er
 	C.aoUndoProbeTypeEdits(window, C.int(count), C.uintptr_t(cgo.NewHandle(done)))
 }
 
+// Progress answers how far the latest TypeEdits run has got and where its
+// time went. Call it on the main thread.
+func Progress() string {
+	timing := C.aoUndoProbeProgress()
+	if timing == nil {
+		return "no run"
+	}
+	defer C.free(unsafe.Pointer(timing))
+	return C.GoString(timing)
+}
+
 //export aoUndoProbeEditsDone
 func aoUndoProbeEditsDone(handle C.uintptr_t, failure, timing *C.char) {
 	h := cgo.Handle(handle)

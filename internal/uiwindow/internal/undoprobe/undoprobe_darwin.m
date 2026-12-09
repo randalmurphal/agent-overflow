@@ -66,7 +66,9 @@ static const NSTimeInterval stallLimit = 15;
 // application event and wait until the undo group the edit opened has
 // closed. AppKit closes an open group at the end of each event it
 // dispatches, as it does after every real keystroke, so every edit is
-// exactly one group.
+// exactly one group. The close notification starts the next edit rather
+// than a polling timer: a hidden background app's timers can be coalesced
+// to seconds.
 @interface AOEditRun : NSObject
 @end
 
@@ -86,7 +88,12 @@ static const NSTimeInterval stallLimit = 15;
   NSDate *_started;
   NSTimeInterval _inScript;
   NSTimeInterval _inGroupClose;
+  NSDate *_closeSince;
+  id<NSObject> _activity;
 }
+
+// aoCurrentRun is the run in progress, for aoUndoProbeProgress.
+static __weak AOEditRun *aoCurrentRun;
 
 - (instancetype)initWithWebView:(WKWebView *)web undo:(NSUndoManager *)undo total:(int)total handle:(uintptr_t)handle {
   self = [super init];
@@ -106,6 +113,7 @@ static const NSTimeInterval stallLimit = 15;
                                                               AOEditRun *run = weakSelf;
                                                               if (run != nil) {
                                                                 run->_closed++;
+                                                                [run checkGroupClosed];
                                                               }
                                                             }];
   _watchdog = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -115,7 +123,11 @@ static const NSTimeInterval stallLimit = 15;
     [self checkStall];
   });
   dispatch_resume(_watchdog);
+  // Keep App Nap from throttling the run in this hidden, background app.
+  _activity = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiated | NSActivityLatencyCritical
+                                                             reason:@"uiwindow undo probe typing edits"];
   _started = [NSDate date];
+  aoCurrentRun = self;
   [self typeNext];
 }
 
@@ -178,23 +190,37 @@ static const NSTimeInterval stallLimit = 15;
              return;
            }
            [self enterStage:@"waiting for the edit's undo group to close"];
-           [self awaitGroupCloseSince:[NSDate date]];
+           self->_closeSince = [NSDate date];
+           [self closeGroup];
          }];
 }
 
-- (void)awaitGroupCloseSince:(NSDate *)since {
-  if (_finished) {
+// checkGroupClosed starts the next edit once the edit's group has closed.
+- (void)checkGroupClosed {
+  if (_finished || _closeSince == nil || _closed < _closedTarget) {
     return;
   }
-  if (_closed >= _closedTarget) {
-    _inGroupClose -= [since timeIntervalSinceNow];
-    _typed++;
+  _inGroupClose -= [_closeSince timeIntervalSinceNow];
+  _closeSince = nil;
+  _typed++;
+  // Leave AppKit's undo notification before running the next script.
+  dispatch_async(dispatch_get_main_queue(), ^{
     [self typeNext];
+  });
+}
+
+// closeGroup posts an event to close the edit's open group. The edit's
+// registration reaches this process just before the script's reply, so
+// the group is normally open (or already closed) here; the slow retry
+// covers a registration that arrives later.
+- (void)closeGroup {
+  if (_finished || _closeSince == nil) {
     return;
   }
-  // The edit's registration reaches this process just before the script's
-  // reply; post an event once its group is open so dispatching it closes
-  // the group.
+  [self checkGroupClosed];
+  if (_closeSince == nil) {
+    return;
+  }
   if ([_undo groupingLevel] > 0) {
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                         location:NSZeroPoint
@@ -207,9 +233,17 @@ static const NSTimeInterval stallLimit = 15;
                                            data2:0]
              atStart:NO];
   }
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    [self awaitGroupCloseSince:since];
+  NSDate *since = _closeSince;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    if (self->_closeSince == since) {
+      [self closeGroup];
+    }
   });
+}
+
+- (NSString *)timing {
+  return [NSString stringWithFormat:@"%d of %d edits in %.3fs: %.3fs awaiting script replies, %.3fs awaiting group closes",
+                                    _typed, _total, -[_started timeIntervalSinceNow], _inScript, _inGroupClose];
 }
 
 - (void)finish:(NSString *)failure {
@@ -219,9 +253,8 @@ static const NSTimeInterval stallLimit = 15;
   _finished = YES;
   dispatch_source_cancel(_watchdog);
   [[NSNotificationCenter defaultCenter] removeObserver:_observer];
-  NSString *timing = [NSString stringWithFormat:@"%d edits in %.3fs: %.3fs awaiting script replies, %.3fs awaiting group closes",
-                                               _typed, -[_started timeIntervalSinceNow], _inScript, _inGroupClose];
-  aoUndoProbeEditsDone(_handle, failure == nil ? NULL : strdup([failure UTF8String]), strdup([timing UTF8String]));
+  [[NSProcessInfo processInfo] endActivity:_activity];
+  aoUndoProbeEditsDone(_handle, failure == nil ? NULL : strdup([failure UTF8String]), strdup([[self timing] UTF8String]));
 }
 
 @end
@@ -234,4 +267,9 @@ void aoUndoProbeTypeEdits(void *window, int count, uintptr_t handle) {
     return;
   }
   [[[AOEditRun alloc] initWithWebView:web undo:[w undoManager] total:count handle:handle] start];
+}
+
+char *aoUndoProbeProgress(void) {
+  AOEditRun *run = aoCurrentRun;
+  return run == nil ? NULL : strdup([[run timing] UTF8String]);
 }
