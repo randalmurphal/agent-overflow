@@ -110,7 +110,8 @@ type Launched struct {
 	exitProof    ownedGroupProof
 	exitProofErr error
 	// containment is retained by the handle until the process and its
-	// descendants are proven gone.
+	// descendants are proven gone. Whichever proves it first closes it:
+	// Terminate, Kill, the unverified cleanup or the post-launch reaper.
 	containment       containment.Group
 	containmentMu     sync.Mutex
 	containmentClosed bool
@@ -603,7 +604,10 @@ func (l *Launched) Terminate(ctx context.Context) error {
 	if err := terminateOwnedProcess(ctx, l.cmd.Process.Pid, l.identity, 5*time.Second, l.custody); err != nil {
 		return err
 	}
-	return waitForCommandExit(ctx, l)
+	if err := waitForCommandExit(ctx, l); err != nil {
+		return err
+	}
+	return l.closeContainment()
 }
 
 // Kill forcefully terminates the authenticated process group and waits for
@@ -620,7 +624,10 @@ func (l *Launched) Kill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return waitForCommandAndGroup(ctx, l, proof)
+	if err := waitForCommandAndGroup(ctx, l, proof); err != nil {
+		return err
+	}
+	return l.closeContainment()
 }
 
 func (l *Launched) cleanupUnverified(ctx context.Context) error {

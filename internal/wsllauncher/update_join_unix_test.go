@@ -442,8 +442,25 @@ func TestProgressPublisherCloseRemovesItsFileWithoutWaiting(t *testing.T) {
 // while reports are written finds a whole report every time.
 func TestProgressPublisherNeverShowsAJoinerAPartialReport(t *testing.T) {
 	path := UpdateProgressPath(supervise.LauncherRecordPath(t.TempDir(), "prod", "Ubuntu"))
-	written := make(chan startupprogress.Progress)
-	publisher := newProgressPublisher(path, time.Millisecond, writesTo(written), t.Logf)
+	// Each write's result, failed or not, so a write that keeps failing
+	// fails the test instead of leaving it waiting for a write that never
+	// lands. Once the test ends, a retried write is not handed over, so the
+	// cleanup's Close can join the publisher.
+	type writeResult struct {
+		p   startupprogress.Progress
+		err error
+	}
+	written := make(chan writeResult)
+	ended := t.Context().Done()
+	write := func(path string, v any) error {
+		err := atomicfile.WriteJSON(path, v)
+		select {
+		case written <- writeResult{v.(startupprogress.Progress), err}:
+		case <-ended:
+		}
+		return err
+	}
+	publisher := newProgressPublisher(path, time.Millisecond, write, t.Logf)
 	t.Cleanup(func() { _ = publisher.Close() })
 	// Large reports widen any window in which a write is visible half done.
 	body := strings.Repeat("x", 256<<10)
@@ -471,8 +488,12 @@ func TestProgressPublisherNeverShowsAJoinerAPartialReport(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		last = startupprogress.Progress{Phase: "update.trial", Detail: fmt.Sprintf("%d %s", i, body)}
 		publisher.Report(last)
-		if got := <-written; got != last {
-			t.Fatalf("wrote report %q, want report %d", got.Detail[:8], i)
+		got := <-written
+		if got.err != nil {
+			t.Fatalf("write report %d: %v", i, got.err)
+		}
+		if got.p != last {
+			t.Fatalf("wrote report %q, want report %d", got.p.Detail[:8], i)
 		}
 	}
 	close(stop)

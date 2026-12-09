@@ -68,13 +68,12 @@ func (q *ReportQueue) Submit(pageID string, kind ReportKind, detail string) {
 // run delivers job, first ending its place as the snapshot newer ones
 // replace so a later one queues behind it.
 func (q *ReportQueue) run(job *queuedReport, coalesce bool) {
-	detail := job.detail
+	q.mu.Lock()
 	if coalesce {
-		q.mu.Lock()
 		delete(q.progress, job.key)
-		detail = job.detail
-		q.mu.Unlock()
 	}
+	detail := job.detail
+	q.mu.Unlock()
 	q.deliver(job.pageID, job.kind, detail)
 }
 

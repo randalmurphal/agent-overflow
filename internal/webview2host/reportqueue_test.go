@@ -3,6 +3,7 @@ package webview2host
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -72,5 +73,39 @@ func TestReportQueueCoalescesWaitingProgressInPlace(t *testing.T) {
 	defer q.mu.Unlock()
 	if len(q.progress) != 0 {
 		t.Fatalf("drained queue holds %d progress entries", len(q.progress))
+	}
+}
+
+// A download's newer progress replaces its waiting snapshot while the
+// worker takes that snapshot to deliver it. The worker reads the detail
+// under the queue's lock, so the race detector sees no unordered read, and
+// the terminal snapshot is still delivered last.
+func TestReportQueueReplacesProgressWhileDelivering(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	q := NewReportQueue(func(_ string, _ ReportKind, detail string) {
+		mu.Lock()
+		got = append(got, detail)
+		mu.Unlock()
+	})
+	snapshot := func(seq uint64, state string) string {
+		detail, err := DownloadReport{ID: "d1", Seq: seq, State: state, Received: int64(seq)}.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return detail
+	}
+	const reports = 2000
+	for seq := uint64(1); seq < reports; seq++ {
+		q.Submit("p", ReportDownload, snapshot(seq, DownloadRunning))
+	}
+	final := snapshot(reports, DownloadCompleted)
+	q.Submit("p", ReportDownload, final)
+	q.serial.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) == 0 || got[len(got)-1] != final {
+		t.Fatalf("delivered %d reports, the last not the terminal snapshot", len(got))
 	}
 }

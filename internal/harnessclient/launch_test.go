@@ -302,6 +302,18 @@ func assertLaunchTornDown(t *testing.T, launched *Launched, launchErr error) {
 		_ = launched.cmd.Process.Kill()
 		t.Fatalf("backend %d survived the failed launch: %v", launched.PID, launchErr)
 	}
+	assertContainmentReleased(t, launched)
+}
+
+// assertContainmentReleased fails when a launch that configured memory
+// containment returned from proving its backend gone without closing it.
+func assertContainmentReleased(t *testing.T, launched *Launched) {
+	t.Helper()
+	launched.containmentMu.Lock()
+	defer launched.containmentMu.Unlock()
+	if launched.containment != nil && !launched.containmentClosed {
+		t.Error("the backend is gone but its memory containment is still open")
+	}
 }
 
 func TestDetachedLaunchWritesItsLogsAndOutlivesTheLauncher(t *testing.T) {
