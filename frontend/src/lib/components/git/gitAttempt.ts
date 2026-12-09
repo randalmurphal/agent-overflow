@@ -7,7 +7,7 @@ import { errString } from '../../utils/errors';
 // again: the computer answers it from the first arrival.
 
 import { GetGitActionOutcome } from '../../stores/bindings';
-import { isTransportClassError } from '../../stores/transportStatus.svelte';
+import { isTransportClassError, isUnsentConnectionFailure } from '../../stores/transportStatus.svelte';
 import { userFacingError } from '../../utils/userFacingError';
 import { randomId } from '../../utils/randomId';
 import type { GitActionOutcome, GitActionResult, WorkspaceRef } from '../../types/git';
@@ -61,6 +61,9 @@ export async function runGitAttempt(
   try {
     result = await write(attemptId) as GitActionResult;
   } catch (err) {
+    // Refused before it left this page: nothing was written, and there is
+    // no outcome to ask for.
+    if (isUnsentConnectionFailure(err)) return { kind: 'failed', message: userFacingError(err), error: err };
     if (isTransportClassError(err)) return askGitAttempt(workspace, action, attemptId);
     return { kind: 'failed', message: errString(err), error: err };
   }

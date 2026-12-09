@@ -101,6 +101,19 @@ type Session struct {
 	Nickname string `json:"nickname,omitempty"`
 }
 
+// DisplayName is what to call the paired computer: what this installation's
+// owner typed, else what it called itself when this device paired, else
+// where it is, on one line. Never empty, because a row or an error with no
+// name is one nobody can act on.
+func (s Session) DisplayName() string {
+	for _, name := range []string{s.Nickname, s.BackendName} {
+		if oneLine := strings.Join(strings.Fields(name), " "); oneLine != "" {
+			return oneLine
+		}
+	}
+	return s.Endpoint
+}
+
 // LoadSession reads one backend's stored session.
 func LoadSession(dir, backendID string) (Session, error) {
 	path, err := sessionPath(dir, backendID)

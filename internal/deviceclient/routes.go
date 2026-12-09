@@ -305,14 +305,14 @@ func (t *routeTransport) selectRoute(ctx context.Context, flight *routeSelection
 	// route updates, client retirement, and owner lifetime cancel stale flights.
 	defer flight.cancel()
 	t.owner.mu.Lock()
-	backendID := t.owner.session.BackendID
+	backendID, name := t.owner.session.BackendID, t.owner.session.DisplayName()
 	t.owner.mu.Unlock()
 	flight.route = firstVerifiedRoute(ctx, candidates, backendID, failed)
 	if flight.route == nil {
 		if t.owner.lifetime != nil && t.owner.lifetime.Err() != nil {
 			flight.err = t.owner.lifetime.Err()
 		} else {
-			flight.err = wrapUnreachable(errors.New("deviceclient: no verified route to this computer is reachable"))
+			flight.err = wrapUnreachable(errNoVerifiedRoute(name))
 		}
 	}
 	t.mu.Lock()

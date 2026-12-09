@@ -1412,7 +1412,8 @@ export function createThreadSwitchLoad(
           );
         }
       } catch (err) {
-        if (isPassiveConnectionFailure(err)) return;
+        // A switch the pane has left reports nothing over the thread now open.
+        if (gen !== options.getSwitchGeneration() || isPassiveConnectionFailure(err)) return;
         console.error('Failed to notify backend of thread switch:', err);
         addToast('warning', 'Backend was not notified of thread switch');
       }

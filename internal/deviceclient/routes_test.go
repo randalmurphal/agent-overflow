@@ -387,6 +387,7 @@ func TestClientProbe_SingleAndMultiRoute(t *testing.T) {
 	})
 	session := Session{
 		BackendID:       "backend-probe",
+		BackendName:     "Nexus",
 		Endpoint:        primaryRoute.Endpoint,
 		CertFingerprint: primaryRoute.CertFingerprint,
 		SessionID:       "s1",
@@ -419,10 +420,12 @@ func TestClientProbe_SingleAndMultiRoute(t *testing.T) {
 		t.Fatalf("multi-route Probe with live alternative = %v, want nil", err)
 	}
 
-	// All routes down classifies as ErrUnreachable.
+	// All routes down classifies as ErrUnreachable and names the computer.
 	alt.Close()
 	if err := client.Probe(context.Background()); err == nil || !IsUnreachable(err) {
 		t.Fatalf("Probe with all routes down = %v, want IsUnreachable", err)
+	} else if want := "Nexus did not answer at any verified address"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("Probe with all routes down = %q, want it to say %q", err, want)
 	}
 
 	// Retired client returns ErrSessionEnded.

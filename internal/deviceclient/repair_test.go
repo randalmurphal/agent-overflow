@@ -64,10 +64,13 @@ func TestRepairAddressRejectsAnotherBackendWithoutSavingIt(t *testing.T) {
 	t.Cleanup(first.Close)
 	client, dir := openAgainst(t, &backend{Server: first}, func(session *Session) {
 		session.CertFingerprint = servercert.Fingerprint(first.Certificate().Raw)
+		session.Nickname = "Lab  box"
 	})
 	_, target := candidateServer(t, "different-backend", func(w http.ResponseWriter, r *http.Request) { t.Error("credential reached a different backend") })
 	if _, err := client.RepairAddress(context.Background(), target.Endpoint); err == nil {
 		t.Fatal("accepted a different backend")
+	} else if !strings.HasPrefix(err.Error(), "could not verify Lab box at that address: ") {
+		t.Fatalf("repair refusal = %q, want it to name the computer", err)
 	}
 	held, err := LoadSession(dir, client.Session().BackendID)
 	if err != nil {

@@ -7,6 +7,7 @@ import { UI_TRACE_MAX_LINE_BYTES } from './uiTraceLimits';
 import { redactDiagnosticText } from './diagnosticRedaction';
 import { setClipboardDiagnosticsSink } from './clipboard';
 import { setDispatchRefusalDiagnosticsSink } from '../transport/dispatchRefusal';
+import { DisconnectedError } from '../transport/wsClient';
 
 /*
  * Always-on global error capture. Window `error` and `unhandledrejection`
@@ -228,6 +229,11 @@ function errorEventMessage(event: ErrorEvent): string {
 }
 
 function messageOf(value: unknown): string {
+  // A connection failure's message is the sentence naming its computer; the
+  // close code and cause it was raised for are its diagnostic.
+  if (value instanceof DisconnectedError && value.diagnostic !== value.message) {
+    return redact(truncate(`${value.message} Cause: ${value.diagnostic}`, MAX_MESSAGE_CHARS));
+  }
   if (value instanceof Error) return redact(truncate(value.message || value.name, MAX_MESSAGE_CHARS));
   if (typeof value === 'string') return redact(truncate(value, MAX_MESSAGE_CHARS));
   try {

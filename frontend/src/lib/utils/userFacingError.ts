@@ -23,7 +23,7 @@
 // (errorsx.Public) is already the sentence to show and is not split.
 
 import { scopeRefusalMessage } from '../transport/scopeRefusal';
-import { TransportError } from '../transport/wsClient';
+import { DisconnectedError, TransportError } from '../transport/wsClient';
 
 // Codes whose message is internal prose rather than a reviewed sentence.
 const UNREVIEWED_CODES = new Set(['method_error', 'internal', 'temporarily_unavailable']);
@@ -44,6 +44,11 @@ export function userFacingError(err: unknown, fallback = 'Something went wrong.'
   // A computer passing on another computer's refusal: its message names
   // that computer and says what to do, so it is shown whole.
   if (err instanceof TransportError && err.forwardedRefusal) return err.message;
+  // A computer's connection failed: the transport worded the sentence that
+  // names it (transport/disconnectWording.ts). The trimming below would cut
+  // a name holding a colon, and for an error built without a backend it
+  // would keep only the cause, which never says which computer.
+  if (err instanceof DisconnectedError && err.backend !== undefined) return err.message;
   let raw = '';
   if (err instanceof Error) {
     raw = err.message;

@@ -75,7 +75,7 @@ it('refuses all failed identity checks before any credential reaches a candidate
   routes.failComputerRoute(ctx, primary.endpoint);
   mocks.probe.mockRejectedValue(new Error('wrong computer or certificate'));
   const original = vi.fn<typeof fetch>();
-  await expect(routes.fetchComputerRoute(ctx, original, request)).rejects.toThrow('No verified address');
+  await expect(routes.fetchComputerRoute(ctx, original, request)).rejects.toThrow('The computer did not answer at any verified address.');
   expect(original).not.toHaveBeenCalled();
   expect(mocks.pinned).not.toHaveBeenCalled();
 });
@@ -159,7 +159,13 @@ it('says a request that failed before it left was not sent, and one that failed 
   mocks.probe.mockRejectedValue(new Error('offline'));
   const unrouted = await routes.fetchComputerRoute(ctx, original, request).catch((e: unknown) => e);
   expect((unrouted as Error).name).toBe('RequestNotSentError');
-  expect((unrouted as Error).message).toBe('No verified address for this computer is reachable.');
+  expect((unrouted as Error).message).toBe('The computer did not answer at any verified address.');
+  // The app's namer names the computer in it.
+  const { installComputerNamer } = await import('./disconnectWording');
+  installComputerNamer((key) => (key === 'gpu' ? { name: 'GPU box', local: false } : null));
+  const named = await routes.fetchComputerRoute(ctx, original, request).catch((e: unknown) => e);
+  expect((named as Error).message).toBe('GPU box did not answer at any verified address.');
+  installComputerNamer(null);
 
   const after = await routes.fetchComputerRoute({ ...context(), backend: 'other', backendId: 'other' }, original, request).catch((e: unknown) => e);
   expect((after as Error).name).toBe('TypeError');
@@ -344,7 +350,7 @@ it('resolves to the fallback when every probe rejects without leaking unhandled 
     await routes.learnComputerRoutes(ctx, [alternate, publicRoute]);
     routes.failComputerRoute(ctx, primary.endpoint);
     mocks.probe.mockRejectedValue(new Error('unreachable'));
-    await expect(routes.fetchComputerRoute(ctx, vi.fn(), request)).rejects.toThrow('No verified address');
+    await expect(routes.fetchComputerRoute(ctx, vi.fn(), request)).rejects.toThrow('did not answer at any verified address');
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(unhandled).toEqual([]);

@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { addErrorToast, addToast, getToasts, holdToast, releaseToast, removeToast } from './toast.svelte';
+import { DisconnectedError } from '../transport/wsClient';
+import { installComputerNamer } from '../transport/disconnectWording';
+import { userFacingError } from '../utils/userFacingError';
 
 describe('toast store', () => {
   beforeEach(() => {
@@ -66,6 +69,81 @@ describe('toast store', () => {
     expect(toast?.captured?.report.context).toBe('Could not save: disk full');
     expect(toast?.captured?.report.chain).toEqual(['disk full']);
     expect(addToast('error', 'plain') && getToasts().at(-1)?.captured).toBeUndefined();
+  });
+
+  it('shows calls that fail together on one computer as one toast', () => {
+    installComputerNamer((key) => {
+      const name = ({ nexus: 'Nexus', gpu: 'GPU box' } as Record<string, string>)[key];
+      return name === undefined ? null : { name, local: false };
+    });
+    const offline = (backend: string) => new DisconnectedError('computer offline', { backend, reason: 'offline' });
+    // Two parallel calls on Nexus, each toasting its own failure.
+    const first = offline('nexus');
+    const second = offline('nexus');
+    const id = addErrorToast(userFacingError(first), first);
+    expect(addErrorToast(userFacingError(second), second)).toBe(id);
+    expect(getToasts().map((t) => t.message)).toEqual(['Nexus is offline.']);
+    // Another computer's failure is its own toast.
+    const gpu = offline('gpu');
+    expect(addErrorToast(userFacingError(gpu), gpu)).not.toBe(id);
+    // The same headline for a different reason stays apart too.
+    const generic = addErrorToast('Could not rename the thread', first);
+    expect(addErrorToast('Could not rename the thread', gpu)).not.toBe(generic);
+    expect(addErrorToast('Could not rename the thread', second)).toBe(generic);
+    expect(getToasts().map((t) => t.message)).toEqual([
+      'Nexus is offline.', 'GPU box is offline.', 'Could not rename the thread', 'Could not rename the thread',
+    ]);
+  });
+
+  it('restarts a repeated error toast\'s delay, and toasts again once it is gone', () => {
+    const err = new Error('disk full');
+    const id = addErrorToast('Could not save', err, 1000);
+    vi.advanceTimersByTime(900);
+    expect(addErrorToast('Could not save', new Error('disk full'), 1000)).toBe(id);
+    vi.advanceTimersByTime(900);
+    expect(getToasts().map((t) => t.id)).toEqual([id]);
+    vi.advanceTimersByTime(101);
+    expect(getToasts()).toEqual([]);
+    expect(addErrorToast('Could not save', err, 1000)).not.toBe(id);
+  });
+
+  it('keeps a held repeated toast held', () => {
+    const id = addErrorToast('Could not save', new Error('disk full'), 1000);
+    holdToast(id);
+    expect(addErrorToast('Could not save', new Error('disk full'), 1000)).toBe(id);
+    vi.advanceTimersByTime(5000);
+    expect(getToasts().map((t) => t.id)).toEqual([id]);
+  });
+
+  it('shows a plain error toast once while it is up, and never folds other kinds', () => {
+    const id = addToast('error', 'Computer unavailable');
+    expect(addToast('error', 'Computer unavailable')).toBe(id);
+    expect(addToast('info', 'Saved')).not.toBe(addToast('info', 'Saved'));
+    // A plain toast and one that carries its error are different toasts.
+    expect(addErrorToast('Computer unavailable', new Error('unreachable'))).not.toBe(id);
+  });
+
+  it('never folds a toast that carries an action, nor folds another into it', () => {
+    const copy = (text: string) => ({ label: 'Copy text', run: vi.fn(), keep: true, text });
+    const lost = new DisconnectedError('socket closed', { backend: 'nexus' });
+    // Two writes lost to the same failure: each toast holds its own text.
+    const first = addErrorToast('Could not save your edit', lost, 0, copy('first draft'));
+    const second = addErrorToast('Could not save your edit', lost, 0, copy('second draft'));
+    expect(second).not.toBe(first);
+    // A failure with nothing to do is not folded into one that has.
+    const plain = addErrorToast('Could not save your edit', lost);
+    expect(plain).not.toBe(first);
+    // Nor one that has something to do into one that has not: its text
+    // would be lost.
+    const third = addErrorToast('Could not save your edit', lost, 0, copy('third draft'));
+    expect(third).not.toBe(plain);
+    // Plain toasts with an action stay apart the same way.
+    const retry = { label: 'Retry', run: vi.fn() };
+    const unavailable = addToast('error', 'Computer unavailable');
+    const withRetry = addToast('error', 'Computer unavailable', 0, retry);
+    expect(withRetry).not.toBe(unavailable);
+    expect(addToast('error', 'Computer unavailable', 0, retry)).not.toBe(withRetry);
+    expect(getToasts()).toHaveLength(7);
   });
 
   it('holds a toast past its delay and restarts the full delay on release', () => {

@@ -11,6 +11,7 @@
 // Same split as the transport status store beside it, and for the same
 // reason: the transport owns the fact, `stores/` owns the rune.
 
+import { untrack } from 'svelte';
 import {
   attachedBackends as registryBackends,
   backendById,
@@ -19,6 +20,8 @@ import {
   type BackendEntry,
 } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import { installComputerNamer } from '../transport/disconnectWording';
+import { isHostWindow } from '../transport/pageHost';
 import { getBackendIdentity, onBackendIdentity } from '../transport/backendIdentity';
 import { rememberedIdentity } from '../transport/rememberedIdentity';
 import { projectBackend } from '../transport/entityIndex';
@@ -154,6 +157,23 @@ export function attachedBackendNameNow(key: BackendKey): string | null {
   const entry = backendById(key);
   if (entry === undefined || entry.id !== key) return null;
   return namedInMemory(entry, getBackendIdentity(key).backendId) || entry.name || fallbackName(entry);
+}
+
+/**
+ * Called once at boot by `src/main.ts`: every connection failure the
+ * transport raises names its computer as its row does (`backendDisplayName`),
+ * so a computer offline since this page opened is still called by the
+ * name it was last seen with, or this page's nickname for it, and the
+ * computer the host's own window runs on is "This computer"
+ * (transport/disconnectWording.ts). Untracked, because a call that fails
+ * synchronously inside an effect builds its error there.
+ */
+export function installConnectionErrorNaming(): void {
+  installComputerNamer((key) => untrack(() => {
+    const entry = backendById(key);
+    if (entry === undefined || entry.id !== key) return null;
+    return { name: backendDisplayName(entry), local: key === HOME_BACKEND && isHostWindow() };
+  }));
 }
 
 /** Resolve once per connection/identity/nickname change, not per sidebar row. */

@@ -3,7 +3,7 @@
 // builds one from whatever it caught; the report renders what exists and
 // omits the rest, so a client-side failure carries no invented reference.
 
-import { TransportError } from '../transport/wsClient';
+import { DisconnectedError, TransportError } from '../transport/wsClient';
 import type { ErrorDetail } from '../transport/errorDetail';
 import { userFacingError } from './userFacingError';
 
@@ -111,6 +111,17 @@ function causeChain(err: unknown): string[] {
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && current !== undefined && current !== null; depth++) {
     if (current instanceof Error) {
       if (current.message) layers.push(current.message);
+      // A connection failure's message is the sentence naming the computer;
+      // the transport's account of why follows it, and its cause only when
+      // that account does not already quote the cause.
+      if (current instanceof DisconnectedError && current.diagnostic !== current.message) {
+        layers.push(current.diagnostic);
+        const cause: unknown = current.cause;
+        if (cause instanceof Error && cause.message !== '' && current.diagnostic.includes(cause.message)) {
+          current = cause.cause;
+          continue;
+        }
+      }
       current = current.cause;
     } else {
       const text = typeof current === 'string' ? current : safeString(current);

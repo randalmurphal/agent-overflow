@@ -187,7 +187,7 @@ func (m *Manager) AcceptOwnDeviceIntroduction(ctx context.Context, raw string, r
 	// computer end with ctx and when shutdown begins.
 	probe, stop := m.untilShutdown(ctx)
 	defer stop()
-	route, err := deviceclient.SelectPairingRoute(probe, link.BackendID, routes, deviceclient.WithDialContext(m.dial))
+	route, err := deviceclient.SelectPairingRoute(probe, link.BackendID, link.BackendName, routes, deviceclient.WithDialContext(m.dial))
 	if err != nil {
 		return false, err
 	}

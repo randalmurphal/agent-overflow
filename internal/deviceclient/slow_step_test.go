@@ -167,7 +167,7 @@ func TestSlowStep_PairingRouteProbePastThresholdLogsItsDuration(t *testing.T) {
 	route := computerroute.Route{Endpoint: server.URL, CertFingerprint: servercert.Fingerprint(server.Certificate().Raw)}
 	logs := testutil.CaptureLogOutput(t)
 
-	if _, err := SelectPairingRoute(context.Background(), "target", []computerroute.Route{route}); err != nil {
+	if _, err := SelectPairingRoute(context.Background(), "target", "Target", []computerroute.Route{route}); err != nil {
 		t.Fatalf("SelectPairingRoute: %v", err)
 	}
 	steps := slowSteps(t, logs.String(), server.Listener.Addr().String(), "target")

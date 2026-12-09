@@ -172,7 +172,7 @@ func (m *Manager) reconcileOwnPeer(ctx context.Context, id string, hooks OwnDevi
 		return err
 	}
 	if cause, down := held.unreachableError(); down {
-		return errCachedUnreachable(id, cause)
+		return errCachedUnreachable(held.client.Session(), cause)
 	}
 	rpc, err := held.openRPC(ctx, owndevices.Capability)
 	if err != nil {

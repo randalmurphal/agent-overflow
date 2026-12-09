@@ -91,6 +91,9 @@ export const POSTURE: readonly Step[] = [
   // a test as it does there; a test of the transport's own sentence
   // uninstalls it for its duration.
   step('src/lib/stores/versionMismatch.ts', 'installVersionMismatchWording'),
+  // The app installs this at boot (src/main.ts), so a connection failure
+  // names its computer in a test as it does there.
+  step('src/lib/stores/attachedBackends.svelte.ts', 'installConnectionErrorNaming'),
 ];
 
 /** Run first after every test, in this order. */

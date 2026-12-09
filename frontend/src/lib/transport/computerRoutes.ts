@@ -6,6 +6,7 @@ import { ignoreRejection, ignoreThrow } from '../utils/ignoreFailure';
 import type { BackendKey } from './backendKey';
 import { mergeComputerRoutes, repairComputerRouteCandidates, type ComputerRoute } from './computerRoute';
 import { canVerifyComputerRoutes, verifyComputerRoute } from '../native/computerRouteProbe';
+import { noVerifiedRouteSentence } from './disconnectWording';
 import { pinnedFetch } from '../native/networkHttp';
 
 export interface ComputerRouteContext {
@@ -96,7 +97,7 @@ async function choose(state: State): Promise<ComputerRoute> {
     return state.active;
   }
   if (state.selection) return state.selection;
-  if (Date.now() < state.retryAt) throw new Error('No verified address for this computer is reachable.');
+  if (Date.now() < state.retryAt) throw new Error(noVerifiedRouteSentence(state.context.backend));
   const controller = new AbortController();
   state.cancel = controller;
   const timer = setTimeout(() => controller.abort(), ROUTE_PROBE_TIMEOUT_MS);
@@ -135,7 +136,7 @@ async function choose(state: State): Promise<ComputerRoute> {
     }).finally(() => clearTimeout(grace));
     assertCurrent(state);
     if (state.revision !== revision) throw new Error('Computer addresses changed while checking the connection. Retry.');
-    if (!selected) throw new Error('No verified address for this computer is reachable.');
+    if (!selected) throw new Error(noVerifiedRouteSentence(state.context.backend));
     state.active = selected;
     state.failed = false;
     state.profile.lastEndpoint = selected.endpoint;

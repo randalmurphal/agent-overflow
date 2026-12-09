@@ -70,7 +70,7 @@ describe('cold automatic introduction routes', () => {
     mocks.probe.mockImplementation((_route, _id, signal: AbortSignal) => new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }));
-    const rejected = expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow('No verified address');
+    const rejected = expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow(`${new URL(LAN.endpoint).host} did not answer at any verified address.`);
     await vi.advanceTimersByTimeAsync(20_000);
     await rejected;
     expect(mocks.probe).toHaveBeenCalledTimes(2);
@@ -80,7 +80,7 @@ describe('cold automatic introduction routes', () => {
 
   it('never spends the invitation when every route fails identity or certificate verification', async () => {
     mocks.probe.mockRejectedValue(new Error('Wrong identity or pin'));
-    await expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow('No verified address');
+    await expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow(`${new URL(LAN.endpoint).host} did not answer at any verified address.`);
     expect(mocks.pinned).not.toHaveBeenCalled();
     expect(pairedSessionId('computer')).toBeNull();
   });

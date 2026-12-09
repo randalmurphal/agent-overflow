@@ -1,6 +1,7 @@
 import { preparePairingTrust } from '../native/networkTrust';
 import { canVerifyComputerRoutes, verifyComputerRoute } from '../native/computerRouteProbe';
 import { mergeComputerRoutes, type ComputerRoute } from './computerRoute';
+import { noVerifiedRouteFor } from './disconnectWording';
 import { isNativeShell } from '../native/platform';
 import { networkFetch } from './networkFetch';
 import { clientDeviceName } from '../stores/clientDeviceName.svelte';
@@ -142,7 +143,7 @@ export async function attachIntroducedBackend(link: string, current: () => boole
     }));
   } catch {
     assertCurrent();
-    throw new Error('No verified address for this computer is reachable.');
+    throw new Error(noVerifiedRouteFor(payload.backendName || endpointHost(payload.endpoint)));
   } finally {
     clearTimeout(timer);
     controller.abort();
