@@ -9,6 +9,7 @@ import { attachedBackendEntry, setBackendNickname } from '../../stores/attachedB
 import { computerSSH, saveComputerSSH } from '../../stores/computerSSH.svelte';
 import { initServiceUpdates, updatableMachines } from '../../stores/serviceUpdate.svelte';
 import { getUpdateState } from '../../stores/updates.svelte';
+import { takeRequestedComputerUpdates } from '../../stores/fleetUpdates';
 import type { ServiceUpdateStatus } from '../../stores/bindings';
 import {
   closeSettingsOverlay,
@@ -62,6 +63,9 @@ it('offers an available update, which opens Updates for that computer', async ()
   expect(isSettingsOpen()).toBe(true);
   expect(getSettingsSection()).toBe('updates');
   expect(getSettingsComputer()).toBe('laptop');
+  // The page it opens rings that computer's card, once.
+  expect(takeRequestedComputerUpdates()).toBe('laptop');
+  expect(takeRequestedComputerUpdates()).toBeNull();
 });
 
 it('answers for the computer this window runs on with its own updater', async () => {

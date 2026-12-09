@@ -427,7 +427,14 @@ wherever you are and on any session holding `access:admin` there, and
 installs the release you pick on it. That is every machine that reports a
 supervisor, and every paired desktop, which runs its own in-app update for
 the request ([app update, Remote request](../specs/app-update.md#remote-request)).
-A desktop's own window shows its own computer in the section above instead.
+A desktop's own window shows its own computer in the card above instead. An
+attached computer it cannot update now (unreachable for the settle time,
+refusing this device, without the `access:admin` grant, or on a build
+without remote updates) is a muted row that says which, with its connection
+details one tap away while it is offline; a shorter drop leaves its card in
+place. A summary line
+above the list counts the updates waiting, and **Check all** runs every
+card's check at once when there are two or more.
 On a supervised host the backend does the same work the local command does,
 in the same order, and adds the download:
 
@@ -453,7 +460,7 @@ A machine checks the release feed at boot and every hour. **Check for
 updates** on its card runs that check now; it is disabled while an update is
 in flight, and a host whose version predates it says it checks on its own
 instead. Release notes for the offered release, and for a version picked in
-**Install a specific version**, load when you open them.
+**Other versions**, the card's footer, load when you open them.
 
 The screen follows the flow live and then watches for the backend to come back.
 The update carries an id, so what it shows after the restart is the outcome of

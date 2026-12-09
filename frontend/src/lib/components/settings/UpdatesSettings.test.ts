@@ -15,7 +15,7 @@ import {
 import { PAGE_VERSION } from '../../pageVersion';
 
 // The panel is a pure projection of the updates store — every RPC it can fire
-// is behind a button press or the Advanced disclosure — so these tests drive
+// is behind a button press or the Other versions disclosure — so these tests drive
 // the store directly. Only the cancel a button press sends is stubbed.
 vi.mock('../../stores/bindings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../stores/bindings')>()),
@@ -115,17 +115,21 @@ describe('<UpdatesSettings>', () => {
   describe('last-apply-failure notice', () => {
     const notice = 'Update to 2.0.0 didn’t apply — still running 1.0.0.';
 
-    it('renders as an error callout above the current-version card', () => {
+    it('renders as an error callout first under the version it explains', () => {
       const s = getUpdateState();
       s.currentVersion = '1.0.0';
+      s.phase = 'up-to-date';
       s.lastApplyFailure = notice;
-      const { getByRole, getByText } = render(UpdatesSettings);
+      const { getByRole, getByText, getByTestId } = render(UpdatesSettings);
       const callout = getByRole('alert');
       expect(callout.textContent).toContain(notice);
-      // Ordering is load-bearing: the notice explains the version the card
-      // right below it is reporting.
-      const card = getByText('Current version');
-      expect(callout.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // Ordering is load-bearing: the notice explains the version the card's
+      // header reports, so it sits right under it, above the card's status.
+      expect(getByTestId('local-update').contains(callout)).toBe(true);
+      const version = getByText('Running 1.0.0');
+      const status = getByText('You’re on the latest version.');
+      expect(version.compareDocumentPosition(callout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(callout.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it('stays visible while an update is downloading', () => {

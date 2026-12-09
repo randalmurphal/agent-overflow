@@ -161,7 +161,7 @@ for (const variant of variants) {
         s.supported = true;
         s.currentVersion = '1.0.0';
         const view = render(UpdatesSettings);
-        expect(view.getByText('1.0.0')).toBeInTheDocument();
+        expect(view.getByText('Running 1.0.0')).toBeInTheDocument();
       });
     });
 

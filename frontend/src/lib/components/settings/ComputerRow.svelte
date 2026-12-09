@@ -31,6 +31,7 @@
   import { canSetUpComputer, openComputerSetup } from '../../stores/computerSetup.svelte';
   import { getSettingsComputer, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { machineUpdate, machineUpdateOffer } from '../../stores/serviceUpdate.svelte';
+  import { openComputerUpdates } from '../../stores/fleetUpdates';
   import { getUpdateState } from '../../stores/updates.svelte';
   import type { SystemStatus } from '../../stores/systems.svelte';
   import { StartSSHComputer } from '../../stores/bindings';
@@ -182,7 +183,7 @@
         type="button"
         class="inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-accent/10 px-2 py-0.5 text-[0.6875rem] font-medium text-accent hover:bg-accent/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:min-h-9"
         data-testid="computer-row-update"
-        onclick={() => openSettingsOverlay('updates', backend)}
+        onclick={() => openComputerUpdates(backend)}
       >
         Update {versionLabel(update)} →
       </button>

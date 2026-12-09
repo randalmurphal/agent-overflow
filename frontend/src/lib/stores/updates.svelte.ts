@@ -88,14 +88,14 @@ const state = $state({
   // visible through checking / available / downloading alike.
   lastApplyFailure: '',
 
-  // Version selection (the "Advanced" disclosure). Lazily populated by
+  // Version selection (the Other versions disclosure). Lazily populated by
   // loadVersions the first time the user expands it — the common path only
   // ever installs the latest and never pays for this list.
   availableVersions: [] as ReleaseSummary[],
   versionsLoaded: false,
   versionsLoading: false,
   versionsError: '',
-  // selectedTag is the release the Advanced picker will install. '' until the
+  // selectedTag is the release the Other versions picker will install. '' until the
   // list loads, then defaulted to the latest stable. A specific (possibly
   // older) tag here drives a by-tag download — the rollback path.
   selectedTag: '',
@@ -147,8 +147,8 @@ export function isDownloadInFlight(phase: UpdaterPhase): boolean {
  * isUpdateFlowBusy reports whether the update flow is mid-action: a check
  * running, a download/verify/install in flight, an update staged ready (a
  * re-check or second download would clobber the staged release), or a restart
- * handoff under way. Every action entry point — check, download, the Advanced
- * install, and the settings Check button — gates on this one predicate, so a
+ * handoff under way. Every action entry point — check, download, the Other
+ * versions install, and the settings Check button — gates on this one predicate, so a
  * new phase joins the set here once instead of at each call site.
  */
 export function isUpdateFlowBusy(phase: UpdaterPhase): boolean {

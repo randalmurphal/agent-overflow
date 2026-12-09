@@ -12,7 +12,7 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { userFacingError } from '../utils/userFacingError';
 
 /**
- * loadVersions fetches the installable releases for the Advanced version picker.
+ * loadVersions fetches the installable releases for the Other versions picker.
  * Lazy: call it the first time the user expands the disclosure. Read-only — it
  * never downloads or installs. On success it defaults the selection to the
  * latest stable so the picker opens on the safe choice.
@@ -39,7 +39,7 @@ export async function loadVersions(): Promise<void> {
   }
 }
 
-/** selectVersion sets which release the Advanced picker will install. */
+/** selectVersion sets which release the Other versions picker will install. */
 export function selectVersion(tag: string): void {
   getUpdateState().selectedTag = tag;
 }
@@ -51,7 +51,7 @@ export function selectedVersion(): ReleaseSummary | undefined {
 }
 
 /**
- * canInstallSelected reports whether the Advanced "Install" action is valid for
+ * canInstallSelected reports whether the Other versions Install is valid for
  * the current selection: a real, non-current release while nothing else is in
  * flight. Reinstalling the running version is a no-op, so it's disallowed.
  */
