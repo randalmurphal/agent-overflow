@@ -184,6 +184,9 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // (stores/trackerBoardChoices): none for a computer whose projects list
   // no board (store ListTrackerBoardChoices).
   TrackerBoardChoices: async () => [],
+  // The aliases Connect over SSH suggests, read when the dialog opens: none
+  // for a computer with no ~/.ssh/config (sshsetup.ConfigHosts).
+  ListSSHConfigHosts: async () => [],
   // Whether a Jira ticket's site has planning poker, asked when the ticket
   // opens (stores/trackerTicket askTrackerPokerSupport): a site whose
   // add-on listing names no poker answers false (app_tracker_poker.go).
@@ -744,6 +747,7 @@ export const RemoveBackend = dispatch('RemoveBackend');
 export const RenameBackend = dispatch('RenameBackend');
 export const RepairBackendAddress = dispatch('RepairBackendAddress');
 export const ShutdownBackend = dispatch('ShutdownBackend');
+export const ListSSHConfigHosts = dispatch('ListSSHConfigHosts');
 export const ProbeSSHHost = dispatch('ProbeSSHHost');
 export const StartSSHConnection = dispatch('StartSSHConnection');
 export const GetSSHConnection = dispatch('GetSSHConnection');

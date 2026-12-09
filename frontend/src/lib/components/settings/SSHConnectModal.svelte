@@ -3,17 +3,20 @@
   import Modal from '../primitives/Modal.svelte';
   import Button from '../primitives/Button.svelte';
   import { INPUT_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
-  import { ProbeSSHHost, StartSSHConnection, ConfirmSSHConnection, CancelSSHConnection } from '../../stores/bindings';
+  import { chipClasses } from '../primitives/chipClasses';
+  import { ProbeSSHHost, StartSSHConnection, ConfirmSSHConnection, CancelSSHConnection, ListSSHConfigHosts } from '../../stores/bindings';
   import { errString } from '../../utils/errors';
   import { createLifetime } from '../../utils/lifetime';
   import { reportedAction } from '../../utils/reportedAction';
   import { copyToClipboard } from '../../utils/clipboard';
   import { releaseSSHSetup, retrySSHSetup, sshSetup, trackSSHSetup } from '../../stores/computerSSH.svelte';
   import { canSetUpComputer, openComputerSetup } from '../../stores/computerSetup.svelte';
+  import { isCompactLayout } from '../../stores/layoutMode.svelte';
 
   type Probe = Awaited<ReturnType<typeof ProbeSSHHost>>;
 
   let { onClose }: { onClose: () => void } = $props();
+  const id = $props.id();
   let target = $state('');
   let binary = $state('agent-overflow');
   let probing = $state(false);
@@ -26,6 +29,15 @@
   let lan = $state(false);
   let confirming = $state(false);
   let copied = $state(false);
+  let hostInput = $state<HTMLInputElement>();
+  // The aliases in this computer's ~/.ssh/config, offered as one-click
+  // fills of the host field. A computer that predates them answers none.
+  let configHosts = $state.raw<readonly string[]>([]);
+  let configHostsError = $state('');
+  ListSSHConfigHosts().then(
+    (hosts) => { configHosts = hosts; },
+    (err: unknown) => { configHostsError = errString(err); },
+  );
   // One lifetime per check or start: a new one replaces it, and closing the
   // dialog disposes it, so a late reply finds it disposed.
   let attempt = createLifetime();
@@ -59,6 +71,20 @@
   onDestroy(abandon);
 
   let host = $derived(target.trim());
+  // Typing narrows the aliases; an alias typed or picked in full shows them
+  // all again, so another can be picked without clearing the field.
+  let shownConfigHosts = $derived.by(() => {
+    const typed = host.toLowerCase();
+    if (!typed || configHosts.some((alias) => alias.toLowerCase() === typed)) return configHosts;
+    return configHosts.filter((alias) => alias.toLowerCase().includes(typed));
+  });
+
+  // Fills the field and leaves the check to the person. On a touch screen
+  // the field keeps its focus off, so the keyboard does not cover the list.
+  function pickConfigHost(alias: string): void {
+    target = alias;
+    if (!isCompactLayout()) hostInput?.focus();
+  }
   let needsInstall = $derived(probe?.executable === 'missing');
   let canInstall = $derived(needsInstall && !!probe?.install.version);
   let needsService = $derived(!!probe && (needsInstall || (!probe.backend && probe.service === 'not_installed')));
@@ -229,8 +255,23 @@
         <form class="flex flex-col gap-4" onsubmit={(event) => { event.preventDefault(); void check(); }}>
           <label class="flex flex-col gap-1.5 text-xs text-fg-muted">
             SSH host
-            <input class={INPUT_CLASS} bind:value={target} placeholder="gpu or user@hostname" autocomplete="off" spellcheck={false} disabled={probing} />
+            <input class={INPUT_CLASS} bind:this={hostInput} bind:value={target} placeholder="gpu or user@hostname" autocomplete="off" spellcheck={false} disabled={probing} />
           </label>
+          {#if shownConfigHosts.length > 0}
+            <div class="-mt-2 flex flex-col gap-1.5" data-testid="ssh-config-hosts">
+              <p class="text-xs text-fg-muted" id="{id}-config-hosts">From your SSH config</p>
+              <!-- The padding keeps a chip's focus ring inside the scroll box. -->
+              <div role="group" aria-labelledby="{id}-config-hosts" class="-m-0.5 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto p-0.5">
+                {#each shownConfigHosts as alias (alias)}
+                  <button type="button" class="{chipClasses(alias === host)} max-w-full disabled:cursor-not-allowed disabled:opacity-50" aria-pressed={alias === host} title={alias} disabled={probing} onclick={() => pickConfigHost(alias)}>
+                    <span class="truncate">{alias}</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {:else if configHostsError}
+            <p class="-mt-2 break-words text-xs text-fg-muted" data-testid="ssh-config-hosts-error">Could not read your SSH config’s aliases: {configHostsError}</p>
+          {/if}
           <p class="text-xs leading-snug text-fg-muted">Uses this computer’s SSH configuration and keys. Setup checks the computer first and changes nothing until you agree.</p>
           <details class="text-xs text-fg-muted">
             <summary class="cursor-pointer">Advanced</summary>

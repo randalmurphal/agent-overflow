@@ -1,9 +1,10 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { render, fireEvent, waitFor, cleanup } from '@testing-library/svelte';
+import { render, fireEvent, waitFor, cleanup, screen } from '@testing-library/svelte';
 import SSHConnectModal from './SSHConnectModal.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { resetToLocalPage } from '../../../test/helpers/scopes';
 import { computerSSH, SSH_SETUP_POLL_MS } from '../../stores/computerSSH.svelte';
+import { methodNotFound } from '../../../test/helpers/olderComputer';
 
 beforeEach(() => {
   resetToLocalPage();
@@ -213,4 +214,75 @@ it('surfaces a progress read that keeps failing, and retries it', async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+function aliasChips(): string[] {
+  const group = screen.queryByRole('group', { name: 'From your SSH config' });
+  return group ? [...group.querySelectorAll('button')].map((chip) => chip.textContent?.trim() ?? '') : [];
+}
+
+it('fills the host from an SSH config alias without checking it', async () => {
+  const list = setBindingMock('ListSSHConfigHosts', async () => ['gpu', 'gpu-old', 'db', 'user@box']);
+  const probe = setBindingMock('ProbeSSHHost', async () => ready);
+  const view = render(SSHConnectModal, { onClose: vi.fn() });
+  await waitFor(() => expect(aliasChips()).toEqual(['gpu', 'gpu-old', 'db', 'user@box']));
+  expect(list).toHaveBeenCalledOnce();
+  const field = view.getByLabelText('SSH host') as HTMLInputElement;
+  // Typing narrows the aliases; one that matches nothing hides the list.
+  await fireEvent.input(field, { target: { value: 'GP' } });
+  expect(aliasChips()).toEqual(['gpu', 'gpu-old']);
+  await fireEvent.input(field, { target: { value: 'nothing-like-it' } });
+  expect(view.queryByTestId('ssh-config-hosts')).toBeNull();
+  await fireEvent.input(field, { target: { value: '' } });
+  // A click fills the field and leaves it focused; checking stays the person's.
+  const chip = view.getByRole('button', { name: 'db' });
+  expect(chip.getAttribute('type')).toBe('button');
+  await fireEvent.click(chip);
+  expect(field.value).toBe('db');
+  expect(document.activeElement).toBe(field);
+  expect(view.getByRole('button', { name: 'db' }).getAttribute('aria-pressed')).toBe('true');
+  // A picked alias leaves every alias offered, so another is one click away.
+  expect(aliasChips()).toEqual(['gpu', 'gpu-old', 'db', 'user@box']);
+  await fireEvent.click(view.getByRole('button', { name: 'gpu' }));
+  expect(field.value).toBe('gpu');
+  expect(view.getByRole('button', { name: 'gpu' }).getAttribute('aria-pressed')).toBe('true');
+  expect(view.getByRole('button', { name: 'db' }).getAttribute('aria-pressed')).toBe('false');
+  // Typed in full, in any case, an alias is a pick too.
+  await fireEvent.input(field, { target: { value: 'DB' } });
+  expect(aliasChips()).toEqual(['gpu', 'gpu-old', 'db', 'user@box']);
+  await fireEvent.click(view.getByRole('button', { name: 'db' }));
+  await Promise.resolve();
+  expect(probe).not.toHaveBeenCalled();
+  expect(view.queryByTestId('ssh-review')).toBeNull();
+  await fireEvent.click(view.getByText('Continue'));
+  await view.findByTestId('ssh-review');
+  expect(probe).toHaveBeenCalledWith({ target: 'db', binary: 'agent-overflow' });
+  // Back on the form, the aliases are still there without another read.
+  await fireEvent.click(view.getByText('Back'));
+  expect(aliasChips()).toEqual(['gpu', 'gpu-old', 'db', 'user@box']);
+  expect(list).toHaveBeenCalledOnce();
+});
+
+it('offers no aliases on a computer without them, and typing still works', async () => {
+  setBindingMock('ListSSHConfigHosts', async () => { throw methodNotFound(); });
+  const probe = setBindingMock('ProbeSSHHost', async () => ready);
+  const view = render(SSHConnectModal, { onClose: vi.fn() });
+  await fireEvent.input(view.getByLabelText('SSH host'), { target: { value: 'gpu' } });
+  await fireEvent.click(view.getByText('Continue'));
+  await view.findByTestId('ssh-review');
+  expect(probe).toHaveBeenCalledWith({ target: 'gpu', binary: 'agent-overflow' });
+  await fireEvent.click(view.getByText('Back'));
+  expect(view.queryByTestId('ssh-config-hosts')).toBeNull();
+  expect(view.queryByTestId('ssh-config-hosts-error')).toBeNull();
+  expect(view.queryByRole('alert')).toBeNull();
+});
+
+it('says quietly when the SSH config cannot be read', async () => {
+  setBindingMock('ListSSHConfigHosts', async () => { throw new Error('read the SSH configuration /home/u/.ssh/config: permission denied'); });
+  const view = render(SSHConnectModal, { onClose: vi.fn() });
+  expect((await view.findByTestId('ssh-config-hosts-error')).textContent).toContain('permission denied');
+  // A note beside the field, not an alert, and the form still checks a host.
+  expect(view.queryByRole('alert')).toBeNull();
+  await fireEvent.input(view.getByLabelText('SSH host'), { target: { value: 'gpu' } });
+  expect((view.getByText('Continue').closest('button') as HTMLButtonElement).disabled).toBe(false);
 });

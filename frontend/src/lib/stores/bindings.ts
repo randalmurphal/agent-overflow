@@ -1455,6 +1455,7 @@ import {
   SearchTicketWork as SearchTicketWorkRaw,
   RecordActivity as RecordActivityRaw,
   CheckServiceUpdate as CheckServiceUpdateRaw,
+  ListSSHConfigHosts as ListSSHConfigHostsRaw,
 } from '../../../bindings/agent-overflow/app.js';
 import type { TrackerConnection as TrackerConnectionRow, TicketWork as TicketWorkAnswer, TrackerDashboardsView } from '../../../bindings/agent-overflow/internal/app/models.js';
 import type { BoardChoice as TrackerBoardChoiceRow } from '../../../bindings/agent-overflow/internal/trackerapp/models.js';
@@ -1599,6 +1600,11 @@ export function GetNativeMemoryStatus(): Promise<NativeMemoryStatus | null> {
  */
 export function CheckServiceUpdate(): Promise<ServiceUpdateStatusRow | null> {
   return orOlder(() => CheckServiceUpdateRaw(), () => null);
+}
+
+/** Empty on a computer that does not suggest its SSH config's aliases. */
+export function ListSSHConfigHosts(): Promise<string[]> {
+  return orOlder(() => ListSSHConfigHostsRaw(), () => []);
 }
 
 export function ListThreadWakes(threadId: string): Promise<ThreadWakesClass> {

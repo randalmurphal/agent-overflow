@@ -1,7 +1,8 @@
 // Real setup RPCs, console process and remote pairing, with only the SSH
 // transport replaced. AO_E2E_SSH_CONFIG opts into an isolated real sshd fixture
 // defining gpu-test, its identity file and pinned known_hosts. Never use a real
-// user's config; the default gate needs no daemon or SSH credentials.
+// user's config; the default gate needs no daemon or SSH credentials. The
+// host is picked from the aliases in the home harness's own ~/.ssh/config.
 import { test, expect } from './base-test.js';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -50,12 +51,25 @@ child.on('exit', (code) => process.exit(code ?? 1));
 `;
     await writeFile(join(fixture, 'ssh'), script, { mode: 0o700 });
     home = await launchHarness({ env: { PATH: fixture + delimiter + process.env.PATH } });
+    // The harness home, never the developer's, is where the dialog reads
+    // aliases; wildcards and other keywords are not offered.
+    const sshDir = join(home.bootstrap.dataRoot, 'home', '.ssh');
+    await mkdir(sshDir, { recursive: true });
+    await writeFile(join(sshDir, 'config'), 'Host gpu-test other-box *.wild\n  HostName 192.0.2.9\n  User nobody\n', { mode: 0o600 });
     await home.open(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
     await page.getByRole('button', { name: 'Connect over SSH…', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Connect over SSH', exact: true });
-    await dialog.getByLabel('SSH host', { exact: true }).fill('gpu-test');
+    const aliases = dialog.getByRole('group', { name: 'From your SSH config', exact: true });
+    await expect(aliases.getByRole('button')).toHaveText(['gpu-test', 'other-box']);
+    // A pick fills the field and leaves checking to Continue.
+    await aliases.getByRole('button', { name: 'gpu-test', exact: true }).click();
+    const field = dialog.getByLabel('SSH host', { exact: true });
+    await expect(field).toHaveValue('gpu-test');
+    await expect(field).toBeFocused();
+    await expect(dialog.getByRole('status')).toHaveCount(0);
+    await expect(dialog.getByTestId('ssh-review')).toHaveCount(0);
     if (sshConfig) {
       await dialog.locator('summary', { hasText: 'Advanced' }).click();
       await dialog.getByLabel('Remote executable', { exact: true }).fill(remoteExecutable);

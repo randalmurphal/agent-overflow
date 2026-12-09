@@ -516,6 +516,9 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	config.WorkspaceRoot = paths.DataRoot
 	// gh and glab; see internal/git/forge_cli.go.
 	config.ForgeCLI = paths.MockForge
+	// Connect over SSH suggests aliases from the harness home's
+	// ~/.ssh/config, never the developer's.
+	config.SSHHome = paths.CredentialHome
 	// Dev-server discovery; see internal/app/app_preview.go.
 	config.ScanScopePIDs = opts.ScanScopePIDs
 	config.OmitOwnerOps = opts.OlderComputer
