@@ -5,27 +5,34 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/waitfor"
 )
 
-const testTick = 5 * time.Millisecond
-
-// startTestPoll runs the production poll predicate for providerName on a
-// short tick and counts its probes. The service is closed at cleanup.
-func startTestPoll(t *testing.T, service *Service, cancel context.CancelFunc, providerName string) *atomic.Int32 {
+// startTestPoll runs the production poll predicate for providerName and
+// counts its probes. It runs in a synctest bubble: tick hands the loop n
+// ticks and returns once the loop has handled them. The service is closed at
+// cleanup.
+func startTestPoll(t *testing.T, service *Service, cancel context.CancelFunc, providerName string) (probes *atomic.Int32, tick func(n int)) {
 	t.Helper()
-	var probes atomic.Int32
+	probes = new(atomic.Int32)
+	ticks := make(chan time.Time)
 	loop := service.pollLoop(providerName, func() { probes.Add(1) })
-	loop.Interval = testTick
+	loop.ticks = ticks
 	service.StartProbeLoop(loop)
 	t.Cleanup(func() {
 		cancel()
 		service.Close()
 	})
-	return &probes
+	return probes, func(n int) {
+		for range n {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+	}
 }
 
 func newPollService(inFlight *atomic.Bool) (*Service, context.CancelFunc) {
@@ -40,57 +47,72 @@ func newPollService(inFlight *atomic.Bool) (*Service, context.CancelFunc) {
 
 func TestPollIdleProviderNeverProbes(t *testing.T) {
 	t.Parallel()
-	var inFlight atomic.Bool
-	service, cancel := newPollService(&inFlight)
-	probes := startTestPoll(t, service, cancel, stringProviderClaude)
-	time.Sleep(20 * testTick)
-	if got := probes.Load(); got != 0 {
-		t.Fatalf("idle provider probed %d times", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var inFlight atomic.Bool
+		service, cancel := newPollService(&inFlight)
+		probes, tick := startTestPoll(t, service, cancel, stringProviderClaude)
+		tick(20)
+		if got := probes.Load(); got != 0 {
+			t.Fatalf("idle provider probed %d times", got)
+		}
+	})
 }
 
 func TestPollProbesEveryTickWhileATurnIsInFlight(t *testing.T) {
 	t.Parallel()
-	var inFlight atomic.Bool
-	inFlight.Store(true)
-	service, cancel := newPollService(&inFlight)
-	probes := startTestPoll(t, service, cancel, stringProviderClaude)
-	waitfor.Until(t, "three probes with no completed turn", func() bool { return probes.Load() >= 3 })
+	synctest.Test(t, func(t *testing.T) {
+		var inFlight atomic.Bool
+		inFlight.Store(true)
+		service, cancel := newPollService(&inFlight)
+		probes, tick := startTestPoll(t, service, cancel, stringProviderClaude)
+		tick(3)
+		if got := probes.Load(); got != 3 {
+			t.Fatalf("probes over three ticks with a turn in flight = %d, want 3", got)
+		}
 
-	inFlight.Store(false)
-	time.Sleep(2 * testTick)
-	settled := probes.Load()
-	time.Sleep(20 * testTick)
-	if got := probes.Load(); got != settled {
-		t.Fatalf("probes after the turn ended = %d, want %d", got, settled)
-	}
+		inFlight.Store(false)
+		tick(20)
+		if got := probes.Load(); got != 3 {
+			t.Fatalf("probes after the turn ended = %d, want 3", got)
+		}
+	})
 }
 
 func TestPollProbesOnceAfterACompletedTurn(t *testing.T) {
 	t.Parallel()
-	var inFlight atomic.Bool
-	service, cancel := newPollService(&inFlight)
-	probes := startTestPoll(t, service, cancel, stringProviderClaude)
-	service.NoteTurnActivity(stringProviderClaude)
-	waitfor.Until(t, "a probe after the completed turn", func() bool { return probes.Load() == 1 })
-	time.Sleep(20 * testTick)
-	if got := probes.Load(); got != 1 {
-		t.Fatalf("probes after one completed turn = %d, want 1", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var inFlight atomic.Bool
+		service, cancel := newPollService(&inFlight)
+		probes, tick := startTestPoll(t, service, cancel, stringProviderClaude)
+		service.NoteTurnActivity(stringProviderClaude)
+		tick(1)
+		if got := probes.Load(); got != 1 {
+			t.Fatalf("probes on the tick after a completed turn = %d, want 1", got)
+		}
+		tick(20)
+		if got := probes.Load(); got != 1 {
+			t.Fatalf("probes after one completed turn = %d, want 1", got)
+		}
+	})
 }
 
 // claude-tui runs the claude binary on the same account, so its turns drive
 // the Claude poll and never a poll of their own.
 func TestClaudeTUIActivityDrivesTheClaudePoll(t *testing.T) {
 	t.Parallel()
-	var inFlight atomic.Bool
-	service, cancel := newPollService(&inFlight)
-	probes := startTestPoll(t, service, cancel, stringProviderClaude)
-	service.NoteTurnActivity(string(provider.ClaudeTUI))
-	if !service.TurnCompletedSince(stringProviderClaude, time.Time{}) {
-		t.Fatal("a claude-tui turn did not record Claude activity")
-	}
-	waitfor.Until(t, "a Claude probe after a claude-tui turn", func() bool { return probes.Load() == 1 })
+	synctest.Test(t, func(t *testing.T) {
+		var inFlight atomic.Bool
+		service, cancel := newPollService(&inFlight)
+		probes, tick := startTestPoll(t, service, cancel, stringProviderClaude)
+		service.NoteTurnActivity(string(provider.ClaudeTUI))
+		if !service.TurnCompletedSince(stringProviderClaude, time.Time{}) {
+			t.Fatal("a claude-tui turn did not record Claude activity")
+		}
+		tick(1)
+		if got := probes.Load(); got != 1 {
+			t.Fatalf("Claude probes after a claude-tui turn = %d, want 1", got)
+		}
+	})
 }
 
 func TestOnReadingFiresOncePerMergedReadingOutsideTheLock(t *testing.T) {
@@ -231,6 +253,7 @@ func TestTrailingRunsAreJoinedByCloseAndRefusedAfterIt(t *testing.T) {
 	release := make(chan struct{}, 4)
 	var probes atomic.Int32
 	service := New(Deps{
+		Context:          t.Context,
 		ProbeMinInterval: func() time.Duration { return time.Nanosecond },
 		Accounts: AccountDeps{
 			Selection: func(string) Selection { return Selection{AccountID: "selected"} },

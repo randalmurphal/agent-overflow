@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/workgroup"
 )
 
 // The providers this service checks, in the order every []Status lists them.
@@ -127,8 +128,8 @@ type Service struct {
 	started   bool
 	stopped   bool
 	// work joins the loop, checks, notes lookups and update runs. Members
-	// join through admitLocked.
-	work sync.WaitGroup
+	// join through admitLocked; Stop stops it under mu with stopped.
+	work workgroup.Group
 }
 
 type providerState struct {
@@ -161,6 +162,8 @@ type checked struct {
 // New returns a Service with no check made. Call Start to begin the hourly
 // check and Stop to end it.
 func New(deps Deps) *Service {
+	// The service's lifetime root: New is the owner's constructor and Stop
+	// cancels it.
 	life, stop := context.WithCancel(context.Background())
 	s := &Service{deps: deps, life: life, stop: stop, providers: make(map[string]*providerState, len(providerOrder))}
 	for _, name := range providerOrder {
@@ -170,18 +173,18 @@ func New(deps Deps) *Service {
 }
 
 // admitLocked joins one piece of work to the set Stop waits for, and
-// refuses once Stop has run. The caller holds mu and calls work.Done when
-// the work ends.
-func (s *Service) admitLocked() error {
-	if s.stopped {
-		return ErrShuttingDown
+// refuses once Stop has run. The caller holds mu and calls leave when the
+// work ends.
+func (s *Service) admitLocked() (leave func(), err error) {
+	leave, ok := s.work.Enter()
+	if !ok {
+		return nil, ErrShuttingDown
 	}
-	s.work.Add(1)
-	return nil
+	return leave, nil
 }
 
 // admit is admitLocked for a caller that does not hold mu.
-func (s *Service) admit() error {
+func (s *Service) admit() (leave func(), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.admitLocked()
@@ -219,10 +222,11 @@ func (s *Service) Check() []Status {
 // result published last is from the check that started last. Once Stop has
 // run nothing is published and the result is ErrShuttingDown.
 func (s *Service) checkProvider(providerName string) checked {
-	if err := s.admit(); err != nil {
+	leave, err := s.admit()
+	if err != nil {
 		return checked{err: err}
 	}
-	defer s.work.Done()
+	defer leave()
 
 	providerState := s.providers[providerName]
 	providerState.checkMu.Lock()
@@ -297,13 +301,16 @@ func (s *Service) update(change func() bool) {
 func (s *Service) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.started || s.admitLocked() != nil {
+	if s.started {
+		return
+	}
+	leave, err := s.admitLocked()
+	if err != nil {
 		return
 	}
 	s.started = true
 	ticks := s.deps.Ticks
-	go func() {
-		defer s.work.Done()
+	s.work.GoEntered(leave, func() {
 		if ticks == nil {
 			ticker := time.NewTicker(checkInterval)
 			defer ticker.Stop()
@@ -317,7 +324,7 @@ func (s *Service) Start() {
 			case <-ticks:
 			}
 		}
-	}()
+	})
 }
 
 // Stop ends the loop, cancels checks, notes lookups and a running update
@@ -326,6 +333,7 @@ func (s *Service) Start() {
 func (s *Service) Stop() {
 	s.mu.Lock()
 	s.stopped = true
+	s.work.Stop()
 	s.mu.Unlock()
 	s.stop()
 	s.work.Wait()

@@ -37,6 +37,8 @@ type Options struct {
 	// OwnerGrace overrides DefaultOwnerGrace; tests shorten it.
 	OwnerGrace time.Duration
 	freeBytes  func(string) (uint64, error)
+	// now is the lease's clock; nil is time.Now. Tests move it.
+	now func() time.Time
 }
 
 type LogInfo struct {

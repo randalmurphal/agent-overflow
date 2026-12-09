@@ -30,6 +30,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -81,10 +82,14 @@ func ServeLiveTranscription(req *http.Request) (*http.Response, error) {
 }
 
 // servePipe writes req to one end of a pipe, runs handler on the other,
-// and reads the handshake's response back.
-func servePipe(req *http.Request, handler func(net.Conn)) (*http.Response, error) {
+// and reads the handshake's response back. The handler's context carries
+// req's values but outlives the handshake: the session ends when the client
+// closes its end.
+func servePipe(req *http.Request, handler func(context.Context, net.Conn)) (*http.Response, error) {
 	client, server := net.Pipe()
-	go handler(server)
+	// The server end lives as long as the client's connection, and the
+	// stateless Transport has no owner that could join it.
+	go handler(context.WithoutCancel(req.Context()), server)
 	if err := req.Write(client); err != nil {
 		return nil, errors.Join(err, client.Close())
 	}
@@ -110,7 +115,7 @@ func (b pipeBody) Read(p []byte) (int, error) { return b.Reader.Read(p) }
 
 // serve runs the fake's end of one pipe. It has no caller to report to:
 // a failure here shows up at the client as a dead connection.
-func serve(conn net.Conn) {
+func serve(ctx context.Context, conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	buffered := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 	req, err := http.ReadRequest(buffered.Reader)
@@ -128,7 +133,7 @@ func serve(conn net.Conn) {
 		return
 	}
 	defer func() { _ = ws.CloseNow() }()
-	(&session{ws: ws, stalls: strings.HasPrefix(key, StallsKey), release: heldBy(key)}).run(context.Background())
+	(&session{ws: ws, stalls: strings.HasPrefix(key, StallsKey), release: heldBy(key)}).run(ctx)
 }
 
 // hijackable is the ResponseWriter websocket.Accept needs: it writes the
@@ -181,6 +186,12 @@ type session struct {
 func (s *session) item() string { return fmt.Sprintf("item_%d", s.turn+1) }
 
 func (s *session) run(ctx context.Context) {
+	// Withheld transcripts wait for their release or for the session's end,
+	// which joins them.
+	ctx, cancel := context.WithCancel(ctx)
+	var withheld sync.WaitGroup
+	defer withheld.Wait()
+	defer cancel()
 	for {
 		_, payload, err := s.ws.Read(ctx)
 		if err != nil {
@@ -236,10 +247,13 @@ func (s *session) run(ctx context.Context) {
 				"transcript": fmt.Sprintf("Heard %d bytes of live audio", heard),
 			}
 			if s.release != nil {
-				go func() {
-					<-s.release
-					s.send(ctx, completed)
-				}()
+				withheld.Go(func() {
+					select {
+					case <-s.release:
+						s.send(ctx, completed)
+					case <-ctx.Done():
+					}
+				})
 			} else {
 				s.send(ctx, completed)
 			}

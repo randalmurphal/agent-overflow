@@ -52,6 +52,7 @@ func TestAgyWorkspaceMCPListAndToggle(t *testing.T) {
 	}
 
 	svc := New(Deps{
+		Context:       t.Context,
 		AgyConfigPath: func() (string, error) { return cfgPath, nil },
 	})
 	rows, err := svc.ListWorkspaceMcpServers("agy", "")

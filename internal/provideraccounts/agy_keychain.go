@@ -157,15 +157,15 @@ func (securityAgyKeychain) itemPresent(ctx context.Context, timeout time.Duratio
 
 var errAgyKeychainQueryDeadline = errors.New("the Antigravity Keychain query ran out of time")
 
-func (s securityAgyKeychain) present(configHome string, active bool) (bool, error) {
+func (s securityAgyKeychain) present(ctx context.Context, configHome string, active bool) (bool, error) {
 	if !active {
-		return fileAgyKeychain{}.present(configHome, false)
+		return fileAgyKeychain{}.present(ctx, configHome, false)
 	}
-	itemPresent, err := s.itemPresent(context.Background(), agyKeychainQueryTimeout)
+	itemPresent, err := s.itemPresent(ctx, agyKeychainQueryTimeout)
 	if err != nil || itemPresent {
 		return itemPresent, err
 	}
-	return fileAgyKeychain{}.present(configHome, true)
+	return fileAgyKeychain{}.present(ctx, configHome, true)
 }
 
 func (s securityAgyKeychain) write(configHome string, active bool, data []byte) error {
@@ -295,7 +295,7 @@ func (f fileAgyKeychain) read(configHome string, active bool) ([]byte, error) {
 	return snapshot.Bytes(), nil
 }
 
-func (f fileAgyKeychain) present(configHome string, active bool) (bool, error) {
+func (f fileAgyKeychain) present(_ context.Context, configHome string, active bool) (bool, error) {
 	info, err := os.Lstat(f.path(configHome))
 	if err != nil {
 		return false, nil

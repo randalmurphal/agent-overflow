@@ -59,16 +59,20 @@ func (m *Manager) TranscribeWithCodexLogin(ctx context.Context, request CodexTra
 		return text, err
 	}
 	// The refresh may outlive this call (refreshCanonicalCodexToken), so it
-	// runs under a work admission of its own.
+	// runs under a work admission of its own, joined by
+	// ShutdownProviderLogins.
 	endRefresh, err := m.beginWork(context.WithoutCancel(ctx))
 	if err != nil {
 		return "", err
 	}
 	refreshed := make(chan error, 1)
-	go func() {
+	if !m.work.Go(func() {
 		defer endRefresh()
 		refreshed <- m.refreshCanonicalCodexToken(ctx)
-	}()
+	}) {
+		endRefresh()
+		return "", m.shutdownError()
+	}
 	select {
 	case err := <-refreshed:
 		if err != nil {

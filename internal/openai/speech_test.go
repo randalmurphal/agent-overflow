@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/openai"
 	"agent-overflow/internal/openai/openaifake"
 	"agent-overflow/internal/secret"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func speakWith(t *testing.T, client *http.Client, key string, request openai.SpeechRequest) (openai.Speech, error) {
@@ -226,7 +227,7 @@ func TestSpeakGivesUpOnAConfigurationNeverAccepted(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Speak = %v, want context.DeadlineExceeded", err)
 	}
-	eventually(t, "the fake to see the connection close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
+	waitfor.Until(t, "the fake to see the connection close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
 }
 
 // Cancelling the caller's context ends a reading OpenAI never answers, and
@@ -241,11 +242,11 @@ func TestCancellingSpeakLeavesNothingRunning(t *testing.T) {
 		_, err := speak(ctx, fakeClient(), key, openai.SpeechRequest{Text: "Wait " + openaifake.SpeechStalls, Voice: "marin"})
 		done <- err
 	}()
-	eventually(t, "the stalled response", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
+	waitfor.Until(t, "the stalled response", func() bool { return len(openaifake.SpeechAsks(key)) == 1 })
 	cancel()
 	if err := within(t, "the cancelled Speak", done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Speak = %v, want context.Canceled", err)
 	}
-	eventually(t, "the fake to see the connection close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
-	eventually(t, "every goroutine to end", func() bool { return runtime.NumGoroutine() <= before })
+	waitfor.Until(t, "the fake to see the connection close", func() bool { return openaifake.OpenSpeechSessions(key) == 0 })
+	waitfor.Until(t, "every goroutine to end", func() bool { return runtime.NumGoroutine() <= before })
 }

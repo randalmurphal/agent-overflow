@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/providerpath"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const costTestProjectID = "codexthread-cost-test"
@@ -61,10 +62,14 @@ func newCostTestHarnessWithPath(t *testing.T) (*costTestHarness, string) {
 		t.Fatalf("CreateProject: %v", err)
 	}
 	h := &costTestHarness{sessions: make(map[string]LiveSession)}
-	h.Service = New(Deps{Store: st, Session: func(threadID string) (LiveSession, bool) {
-		session, ok := h.sessions[threadID]
-		return session, ok
-	}})
+	h.Service = New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   st,
+		Session: func(threadID string) (LiveSession, bool) {
+			session, ok := h.sessions[threadID]
+			return session, ok
+		},
+	})
 	return h, path
 }
 
@@ -649,6 +654,66 @@ func TestCostCloseStopsAdmission(t *testing.T) {
 	defer a.costMu.Unlock()
 	if len(a.costInflight) != 0 {
 		t.Fatal("closed service retained a cost worker")
+	}
+}
+
+// Close joins a cost read that is still running and refuses a later one.
+func TestCostCloseJoinsARunningRead(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	a := New(Deps{
+		Context: func() context.Context { return context.Background() },
+		Store:   storetest.Clone(t),
+		Session: func(string) (LiveSession, bool) {
+			close(entered)
+			<-release
+			return LiveSession{}, false
+		},
+	})
+	a.NoteThreadCost("t", "token")
+	waitfor.Until(t, "the cost read to look up its session", func() bool {
+		select {
+		case <-entered:
+			return true
+		default:
+			return false
+		}
+	})
+
+	closed := make(chan struct{})
+	go func() {
+		a.Close()
+		close(closed)
+	}()
+	waitfor.Until(t, "Close to wait on the read or return", func() bool {
+		select {
+		case <-closed:
+			return true
+		default:
+			return a.costWork.Waiting()
+		}
+	})
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the cost read still ran")
+	default:
+	}
+	close(release)
+	waitfor.Until(t, "Close to return once the read ended", func() bool {
+		select {
+		case <-closed:
+			return true
+		default:
+			return false
+		}
+	})
+
+	a.NoteThreadCost("t", "token")
+	a.costMu.Lock()
+	inflight := len(a.costInflight)
+	a.costMu.Unlock()
+	if inflight != 0 || a.costWork.Members() != 0 {
+		t.Fatalf("after Close: %d reads in flight, %d members; want none admitted", inflight, a.costWork.Members())
 	}
 }
 

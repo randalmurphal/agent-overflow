@@ -33,7 +33,7 @@ func TestClaudeProbeConfigAlwaysWiresTheRotationReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper()})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper()})
 	if err := manager.Attach(accounts, credentials, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestClaudeProbeReaderReportsAnAbsentCredentialAsNotExist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper()})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper()})
 	if err := manager.Attach(accounts, credentials, ""); err != nil {
 		t.Fatal(err)
 	}

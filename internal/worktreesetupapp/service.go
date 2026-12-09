@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 	"agent-overflow/internal/worktreesetup"
 )
 
@@ -31,7 +32,9 @@ type Config struct {
 	Events Events
 	// Reaper ends a setup command's group when the app dies without stopping
 	// it. Required.
-	Reaper        procutil.Reaper
+	Reaper procutil.Reaper
+	// Context is the host's lifetime, from which every run's context
+	// derives. Required.
 	Context       func() context.Context
 	BeginWork     func(context.Context) (func(), error)
 	ShutdownError error
@@ -46,17 +49,13 @@ type Service struct {
 	beginWork     func(context.Context) (func(), error)
 	shutdownError error
 
-	mu      sync.Mutex
-	runs    map[string]*worktreeSetupRun
-	stopped bool
-	wg      sync.WaitGroup
+	mu   sync.Mutex
+	runs map[string]*worktreeSetupRun
+	// work joins every run's goroutine; Stop stops it under mu.
+	work workgroup.Group
 }
 
 func New(config Config) *Service {
-	contextSource := config.Context
-	if contextSource == nil {
-		contextSource = context.Background
-	}
 	if config.BeginWork == nil {
 		config.BeginWork = func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() }
 	}
@@ -68,7 +67,7 @@ func New(config Config) *Service {
 		store:         config.Store,
 		events:        config.Events,
 		reaper:        config.Reaper,
-		context:       contextSource,
+		context:       config.Context,
 		beginWork:     config.BeginWork,
 		shutdownError: shutdownError,
 		runs:          make(map[string]*worktreeSetupRun),

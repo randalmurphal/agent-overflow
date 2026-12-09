@@ -30,7 +30,7 @@ func (a *Service) triggerMcpAuth(threadID, name string) (MCPAuthInitResult, erro
 	if !ok {
 		return MCPAuthInitResult{}, ErrMCPSessionUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), AuthRoundTripTimeout)
+	ctx, cancel := context.WithTimeout(a.lifeCtx(), AuthRoundTripTimeout)
 	defer cancel()
 	switch thread.Provider {
 	case string(provider.Claude):
@@ -128,6 +128,10 @@ type claudeMCPOAuthPoll struct {
 // path (getQuerier returning nil between ticks) and the shutdown
 // guard inside pollClaudeMCPAfterOAuth still apply.
 func (a *Service) startClaudeMCPOAuthPoll(threadID, serverName string) {
+	leave, ok := a.work.Enter()
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithCancel(a.lifeCtx())
 	poll := &claudeMCPOAuthPoll{cancel: cancel}
 
@@ -141,7 +145,7 @@ func (a *Service) startClaudeMCPOAuthPoll(threadID, serverName string) {
 	a.claudeOAuthPolls[serverName] = poll
 	a.claudeOAuthPollsMu.Unlock()
 
-	go func() {
+	a.work.GoEntered(leave, func() {
 		defer func() {
 			a.claudeOAuthPollsMu.Lock()
 			// Only clear the slot if it still points at our poll —
@@ -165,7 +169,7 @@ func (a *Service) startClaudeMCPOAuthPoll(threadID, serverName string) {
 				return sess.Claude.QueryMCPStatus
 			},
 		)
-	}()
+	})
 }
 
 // ClaudeMCPStatusQuerier is the slim functional shape of

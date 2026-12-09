@@ -73,8 +73,9 @@ func newPRDispositionFixture(t *testing.T, git *prGit) (*Service, *store.Store, 
 		t.Fatal(err)
 	}
 	service := New(Deps{
-		Store: database,
-		Git:   func() Git { return git },
+		Store:   database,
+		Context: t.Context,
+		Git:     func() Git { return git },
 		ProjectProfile: func(string) (DispositionProfile, error) {
 			return DispositionProfile{BaseBranch: "main"}, nil
 		},

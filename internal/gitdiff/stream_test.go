@@ -3,6 +3,7 @@ package gitdiff
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"agent-overflow/internal/jstext"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // readDiff reads a whole diff in chunks of chunkBytes, checking that every
@@ -290,19 +292,11 @@ func TestDiffIdleStreamEndsAndTheNextReadResumes(t *testing.T) {
 	if err != nil || first.EOF {
 		t.Fatalf("first read: %+v, %v", first, err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the idle git process to stop", func() bool {
 		diff.mu.Lock()
-		live := diff.live
-		diff.mu.Unlock()
-		if live == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the idle git process was never stopped")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer diff.mu.Unlock()
+		return diff.live == nil
+	})
 	rest, err := readDiffFrom(t, diff, first.NextOffset, MinChunkBytes)
 	if err != nil {
 		t.Fatalf("read after idle stop: %v", err)
@@ -344,14 +338,19 @@ func fakeGit(t *testing.T, script string) {
 }
 
 func TestDiffCloseInterruptsAReadWaitingOnGit(t *testing.T) {
-	fakeGit(t, "exec sleep 30")
+	// git reports that it runs, so Close lands while the read waits on it.
+	started := filepath.Join(t.TempDir(), "started")
+	fakeGit(t, fmt.Sprintf(": > '%s'; exec sleep 30", started))
 	diff := newDiff(t.TempDir(), nil, nil, []string{"diff"})
 	done := make(chan error, 1)
 	go func() {
 		_, err := diff.Read(context.Background(), 0, MinChunkBytes)
 		done <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waitfor.Until(t, "the read's git to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
 	start := time.Now()
 	if err := diff.Close(); err != nil {
 		t.Fatalf("Close: %v", err)

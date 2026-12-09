@@ -32,6 +32,10 @@ func (s *Service) EnsureForWorkspace(workspacePath string) (Write, error) {
 	//
 	// `internal/project` does not derive it itself because that package is
 	// pure store-and-filesystem; the git port lives here.
+	//
+	// Background: this exported entry point takes no caller context, and
+	// the row is already written, so the read is bounded by git's own
+	// timeout rather than abandoned.
 	identity, _ := s.repoIdentity(context.Background(), row.Path, projectIdentity(row))
 	identified, changed, err := database.UpdateProjectIdentity(row.ID, identity)
 	if err != nil {

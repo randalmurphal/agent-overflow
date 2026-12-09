@@ -289,6 +289,8 @@ func buildIndexFromGit(root string, maxEntries int) (*workspaceIndex, error) {
 const gitListingLimit = 16 << 20
 
 func buildIndexFromGitCapped(root string, maxEntries int, limit int) (*workspaceIndex, error) {
+	// Root: Searcher.Search takes no context, and one build serves every
+	// concurrent caller of the root, so no caller's context bounds it.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := gitCommand(ctx, root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")

@@ -51,6 +51,41 @@ func TestBackgroundControlsDistinguishMissingMismatchAndForward(t *testing.T) {
 	}
 }
 
+// The terminal and subagent controls run under the backend's lifetime, so a
+// shutdown ends a stop still waiting on the app-server.
+func TestBackgroundControlsEndWithTheBackend(t *testing.T) {
+	life, end := context.WithCancel(context.Background())
+	end()
+	ended := func(ctx context.Context) error {
+		if ctx.Err() == nil {
+			t.Error("a control outlived the backend's lifetime")
+		}
+		return ctx.Err()
+	}
+	clean := New(Deps{LifeContext: func() context.Context { return life }, Session: func(string) (*codex.Session, bool) {
+		return codex.NewCleanBackgroundTerminalsTestSession(ended), true
+	}})
+	if err := clean.CleanBackgroundTerminals("thread", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CleanBackgroundTerminals = %v, want the lifetime's cancellation", err)
+	}
+	terminate := New(Deps{LifeContext: func() context.Context { return life }, Session: func(string) (*codex.Session, bool) {
+		return codex.NewTerminateBackgroundTerminalTestSession(func(ctx context.Context, _ string) (bool, error) {
+			return false, ended(ctx)
+		}), true
+	}})
+	if _, err := terminate.TerminateBackgroundTerminal("thread", "", "42"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("TerminateBackgroundTerminal = %v, want the lifetime's cancellation", err)
+	}
+	stop := New(Deps{LifeContext: func() context.Context { return life }, Session: func(string) (*codex.Session, bool) {
+		return codex.NewInterruptSubagentTestSession("spawn-1", func(ctx context.Context, _, _ string) error {
+			return ended(ctx)
+		}), true
+	}})
+	if _, err := stop.StopSubagent("thread", "spawn-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("StopSubagent = %v, want the lifetime's cancellation", err)
+	}
+}
+
 func TestStopSubagentForwardsOwnedLaunchUnderDeadline(t *testing.T) {
 	var called atomic.Bool
 	var sawDeadline bool

@@ -22,6 +22,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 const MaxActive = 4
@@ -60,10 +61,13 @@ type Manager struct {
 	cancel     context.CancelFunc
 	run        Run
 	ownerGrace time.Duration
-	mu         sync.Mutex
-	jobs       map[string]*liveJob
-	closed     bool
-	wg         sync.WaitGroup
+	// now reads the clock that owner contact and the lease are measured on.
+	now  func() time.Time
+	mu   sync.Mutex
+	jobs map[string]*liveJob
+	// work joins the lease sweep and every job's execution. Close stops it
+	// under mu, where Start enters it, so no job starts after Close.
+	work workgroup.Group
 }
 
 // New repairs previous accepted work before accepting anything. The owner
@@ -88,12 +92,14 @@ func New(parent context.Context, st *store.Store, run Run, options ...Options) (
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &Manager{store: st, logs: logs, ctx: ctx, cancel: cancel, run: run, ownerGrace: option.OwnerGrace, jobs: make(map[string]*liveJob)}
+	m := &Manager{store: st, logs: logs, ctx: ctx, cancel: cancel, run: run, ownerGrace: option.OwnerGrace, now: option.now, jobs: make(map[string]*liveJob)}
 	if m.ownerGrace == 0 {
 		m.ownerGrace = DefaultOwnerGrace
 	}
-	m.wg.Add(1)
-	go m.expireAbandoned()
+	if m.now == nil {
+		m.now = time.Now
+	}
+	m.work.Go(m.expireAbandoned)
 	return m, nil
 }
 
@@ -105,7 +111,6 @@ const DefaultOwnerGrace = time.Hour
 // expireAbandoned stops commands whose owner stopped checking in. It is the
 // destination half of source ownership; the source half is the poll itself.
 func (m *Manager) expireAbandoned() {
-	defer m.wg.Done()
 	ticker := time.NewTicker(min(m.ownerGrace/4, 30*time.Second))
 	defer ticker.Stop()
 	for {
@@ -115,8 +120,9 @@ func (m *Manager) expireAbandoned() {
 		case <-ticker.C:
 		}
 		m.mu.Lock()
+		now := m.now()
 		for _, job := range m.jobs {
-			if !job.finished && !job.abandoned && time.Since(job.lastContact) > m.ownerGrace {
+			if !job.finished && !job.abandoned && now.Sub(job.lastContact) > m.ownerGrace {
 				job.abandoned = true
 				job.cancel()
 			}
@@ -129,7 +135,7 @@ func (m *Manager) expireAbandoned() {
 // log read from the owner counts; nothing else does.
 func (m *Manager) touchLocked(id string) {
 	if job := m.jobs[id]; job != nil {
-		job.lastContact = time.Now()
+		job.lastContact = m.now()
 	}
 }
 
@@ -190,9 +196,19 @@ func (m *Manager) Start(ownerID, projectID, workspace string, request Request) (
 	fingerprint := hex.EncodeToString(digest[:])
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || m.ctx.Err() != nil {
+	leave, admitted := m.work.Enter()
+	if !admitted || m.ctx.Err() != nil {
+		if admitted {
+			leave()
+		}
 		return store.RemoteJob{}, errorsx.Public("remote_shutting_down", "The destination is shutting down. Check the existing receipt after it reconnects, then retry with the same request_id if needed.", nil)
 	}
+	launched := false
+	defer func() {
+		if !launched {
+			leave()
+		}
+	}()
 	// Capacity refuses NEW work only. Retrying an accepted command always
 	// resolves its receipt, even when all process slots are occupied.
 	previous, err := m.store.GetRemoteJob(request.ID)
@@ -226,10 +242,10 @@ func (m *Manager) Start(ownerID, projectID, workspace string, request Request) (
 	} else {
 		ctx, cancel = context.WithTimeout(m.ctx, time.Duration(request.TimeoutSeconds)*time.Second)
 	}
-	job := &liveJob{receipt: receipt, tail: procutil.NewTailBuffer(store.RemoteJobOutputLimit), output: output, cancel: cancel, lastContact: time.Now()}
+	job := &liveJob{receipt: receipt, tail: procutil.NewTailBuffer(store.RemoteJobOutputLimit), output: output, cancel: cancel, lastContact: m.now()}
 	m.jobs[request.ID] = job
-	m.wg.Add(1)
-	go m.execute(ctx, job, request)
+	m.work.GoEntered(leave, func() { m.execute(ctx, job, request) })
+	launched = true
 	return receipt, nil
 }
 
@@ -293,7 +309,6 @@ func jobEnding(ctxErr error, hostStopped, abandoned bool, outcome Outcome, err e
 }
 
 func (m *Manager) execute(ctx context.Context, job *liveJob, request Request) {
-	defer m.wg.Done()
 	defer job.cancel()
 	argv, cleanup, err := m.command(request)
 	outcome := Outcome{ExitCode: -1}
@@ -394,10 +409,10 @@ func (m *Manager) HasActive() bool { m.mu.Lock(); defer m.mu.Unlock(); return le
 
 func (m *Manager) Close() {
 	m.mu.Lock()
-	m.closed = true
+	m.work.Stop()
 	m.cancel()
 	m.mu.Unlock()
-	m.wg.Wait()
+	m.work.Wait()
 	if m.logs.temporary {
 		_ = os.RemoveAll(m.logs.options.LogDir)
 	}

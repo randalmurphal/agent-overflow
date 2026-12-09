@@ -82,6 +82,8 @@ type CodexDeps struct {
 
 // Deps are lifecycle and projection capabilities supplied by root.
 type Deps struct {
+	// Context is the owner's lifetime; poll loops end and probes are
+	// cancelled when it ends. Required.
 	Context        func() context.Context
 	IsShuttingDown func() bool
 	// ProbeMinInterval, read when a provider's gate is built, replaces the
@@ -137,12 +139,7 @@ func New(deps Deps) *Service {
 	}
 }
 
-func (s *Service) context() context.Context {
-	if s.deps.Context != nil {
-		return s.deps.Context()
-	}
-	return context.Background()
-}
+func (s *Service) context() context.Context { return s.deps.Context() }
 
 func (s *Service) shuttingDown() bool {
 	return s.deps.IsShuttingDown != nil && s.deps.IsShuttingDown()

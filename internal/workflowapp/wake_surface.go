@@ -137,7 +137,7 @@ func (s *Service) surfaceResolvedDescendantPark(
 	if usage.Suppress {
 		return usage.Surface
 	}
-	go s.sendWorkflowItemNotification(root, digest)
+	s.queueWorkflowItemNotification(root, digest)
 	if root.OriginThreadID == "" {
 		return usage.Surface
 	}

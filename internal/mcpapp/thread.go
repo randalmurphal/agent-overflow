@@ -346,6 +346,11 @@ func (a *Service) requestCodexMCPReload(threadID, name string) {
 		a.codexReloadsMu.Unlock()
 		return
 	}
+	leave, admitted := a.work.Enter()
+	if !admitted {
+		a.codexReloadsMu.Unlock()
+		return
+	}
 	if a.codexReloads == nil {
 		a.codexReloads = map[string]*codexMCPReloadState{}
 	}
@@ -353,7 +358,7 @@ func (a *Service) requestCodexMCPReload(threadID, name string) {
 	a.codexReloads[threadID] = st
 	a.codexReloadsMu.Unlock()
 
-	go func() {
+	a.work.GoEntered(leave, func() {
 		for {
 			err := a.runCodexMCPReload(threadID)
 
@@ -379,7 +384,7 @@ func (a *Service) requestCodexMCPReload(threadID, name string) {
 				return
 			}
 		}
-	}()
+	})
 }
 
 // runCodexMCPReload performs one bounded reload RPC. A session that is

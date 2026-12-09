@@ -21,13 +21,15 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 		return
 	}
 	a.costMu.Lock()
-	if a.costClosed {
+	leave, admitted := a.costWork.Enter()
+	if !admitted {
 		a.costMu.Unlock()
 		return
 	}
 	epoch, ok := a.claimThreadCostReadLocked(threadID, sessionToken)
 	if !ok {
 		a.costMu.Unlock()
+		leave()
 		// A read for this thread is already out. It is NOT enough to drop
 		// this turn: the in-flight request may have been sent — and the
 		// backend may have computed its total — before this turn completed,
@@ -40,10 +42,8 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 	}
 	ctx, cancel := context.WithCancel(a.lifeCtx())
 	a.costInflight[threadID].cancel = cancel
-	a.costWG.Add(1)
 	a.costMu.Unlock()
-	go func() {
-		defer a.costWG.Done()
+	a.costWork.GoEntered(leave, func() {
 		defer cancel()
 		token := sessionToken
 		delays := [...]time.Duration{15 * time.Second, 60 * time.Second, 120 * time.Second}
@@ -69,7 +69,7 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 				token, epoch, retry = next, nextEpoch, 0
 			}
 		}
-	}()
+	})
 }
 
 // claimThreadCostReadLocked takes the per-thread read slot, or marks the
@@ -77,9 +77,6 @@ func (a *Service) NoteThreadCost(threadID, sessionToken string) {
 // re-read for you"; the returned epoch is the fence the winning read must
 // still hold when it comes back. The caller holds costMu.
 func (a *Service) claimThreadCostReadLocked(threadID, sessionToken string) (uint64, bool) {
-	if a.costClosed {
-		return 0, false
-	}
 	if a.costInflight == nil {
 		a.costInflight = make(map[string]*threadCostRead)
 	}

@@ -164,8 +164,9 @@ func (s *Service) Create(path string) (store.Project, error) {
 	}
 
 	now := s.deps.Now().UnixMilli()
-	// Background: the row is written regardless, so the read is bounded by
-	// git's own timeout rather than abandoned.
+	// Background: this exported entry point takes no caller context, and
+	// the row is written regardless, so the read is bounded by git's own
+	// timeout rather than abandoned.
 	identity, _ := s.repoIdentity(context.Background(), abs, store.ProjectIdentity{})
 	project := store.Project{
 		// Globally unique by construction: a client attached to more than

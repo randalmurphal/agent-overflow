@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 )
 
 // Session is the provider-specific portion of one live App session.
@@ -42,6 +43,8 @@ type ClaudeLiveSession struct {
 
 // Deps supplies root-owned lifecycle, session, credential, and event seams.
 type Deps struct {
+	// Context is the owner's lifetime, required. The owner cancels it
+	// before Close joins the work that runs on it.
 	Context func() context.Context
 	// Reaper ends the provider processes this service starts if the
 	// backend dies first.
@@ -102,6 +105,10 @@ type Service struct {
 	workspaceAuthStarter WorkspaceAuthStarter
 	codexReloadsMu       sync.Mutex
 	codexReloads         map[string]*codexMCPReloadState
+
+	// work joins the OAuth polls, Codex reload runners and workspace
+	// sign-ins; Close stops and joins it.
+	work workgroup.Group
 }
 
 // New constructs an MCP application service from explicit root dependencies.
@@ -115,10 +122,16 @@ func New(deps Deps) *Service {
 }
 
 func (a *Service) lifeCtx() context.Context {
-	if a != nil && a.deps.Context != nil {
-		return a.deps.Context()
-	}
-	return context.Background()
+	return a.deps.Context()
+}
+
+// Close refuses new OAuth polls, Codex reloads and workspace sign-ins, and
+// joins those running. Each ends on Deps.Context, which the owner cancels
+// first; a sign-in also closes its temporary provider process before it
+// leaves. A refused sign-in fails with the shutdown error; a refused poll or
+// reload is dropped, as shutdown's cancellation drops a running one.
+func (a *Service) Close() {
+	a.work.Close()
 }
 
 func (a *Service) emit(evt eventchan.Event) {

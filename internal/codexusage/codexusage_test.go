@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/provider/codex"
@@ -97,49 +98,51 @@ func TestCacheKeepsFailuresBrieflyAndSharesThem(t *testing.T) {
 }
 
 func TestCacheSingleFlightsConcurrentCallers(t *testing.T) {
-	cache := New()
+	synctest.Test(t, func(t *testing.T) {
+		cache := New()
 
-	release := make(chan struct{})
-	var mu sync.Mutex
-	calls := 0
-	fetch := func(context.Context) (codex.AccountUsage, error) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
-		<-release
-		return sampleUsage(), nil
-	}
-
-	const callers = 8
-	var wg sync.WaitGroup
-	results := make([]codex.AccountUsage, callers)
-	k := Key("codex", "acct-1")
-	for i := 0; i < callers; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			usage, err := cache.Get(context.Background(), k, fetch)
-			if err != nil {
-				t.Errorf("Get: %v", err)
-			}
-			results[i] = usage
-		}(i)
-	}
-	// Let the goroutines pile onto the in-flight load before releasing it.
-	time.Sleep(20 * time.Millisecond)
-	close(release)
-	wg.Wait()
-
-	mu.Lock()
-	defer mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("fetch called %d times under concurrency, want 1", calls)
-	}
-	for i, usage := range results {
-		if usage.LifetimeTokens == nil || *usage.LifetimeTokens != 42 {
-			t.Fatalf("caller %d got %+v, want the shared result", i, usage)
+		release := make(chan struct{})
+		var mu sync.Mutex
+		calls := 0
+		fetch := func(context.Context) (codex.AccountUsage, error) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			<-release
+			return sampleUsage(), nil
 		}
-	}
+
+		const callers = 8
+		var wg sync.WaitGroup
+		results := make([]codex.AccountUsage, callers)
+		k := Key("codex", "acct-1")
+		for i := 0; i < callers; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				usage, err := cache.Get(context.Background(), k, fetch)
+				if err != nil {
+					t.Errorf("Get: %v", err)
+				}
+				results[i] = usage
+			}(i)
+		}
+		// Every caller is parked: one in the load, the rest on its flight.
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		if calls != 1 {
+			t.Fatalf("fetch called %d times under concurrency, want 1", calls)
+		}
+		for i, usage := range results {
+			if usage.LifetimeTokens == nil || *usage.LifetimeTokens != 42 {
+				t.Fatalf("caller %d got %+v, want the shared result", i, usage)
+			}
+		}
+	})
 }
 
 // TestCacheHandsOutIndependentCopies proves a caller cannot reach into the

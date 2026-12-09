@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // userHome answers the transcript sweep for a test run with no period.
@@ -661,16 +662,10 @@ func TestExecCLI_TheAdmissionsStopEndsTheRunWithItsCause(t *testing.T) {
 
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s never appeared", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, path+" to appear", func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
 }
 
 // Both runners hand the config's admission to the executor.

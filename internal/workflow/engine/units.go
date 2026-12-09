@@ -515,6 +515,7 @@ func (e *Engine) startUnitRunner(item *runtimeItem, unit *unitRun) error {
 	e.commandStarts = append(e.commandStarts, future)
 	e.inflightStarts[future] = struct{}{}
 	entered := make(chan struct{})
+	// Not joined by Close, for the reason startRunner's worker is not.
 	go func() {
 		err := e.runner.Start(startCtx, request, func() { close(entered) }, func(outcome Outcome) {
 			select {

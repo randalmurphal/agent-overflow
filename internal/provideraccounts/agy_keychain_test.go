@@ -51,7 +51,7 @@ func TestGoKeyringPayloadRoundTrip(t *testing.T) {
 
 func TestSecurityAgyKeychainRefusesSystemSecurityInTestBinaries(t *testing.T) {
 	kc := securityAgyKeychain{}
-	if _, err := kc.present(t.TempDir(), true); err == nil {
+	if _, err := kc.present(t.Context(), t.TempDir(), true); err == nil {
 		t.Fatal("securityAgyKeychain without stubbed PATH must refuse to run inside a test binary")
 	}
 }
@@ -79,7 +79,7 @@ func TestSecurityAgyKeychainReadFallbackWriteRemove(t *testing.T) {
 	if _, err := kc.read(home, true); err == nil || IsCredentialMissing(err) {
 		t.Fatalf("exit 36 read err = %v, want non-missing error", err)
 	}
-	if _, err := kc.present(home, true); err == nil {
+	if _, err := kc.present(t.Context(), home, true); err == nil {
 		t.Fatal("exit 36 present must return error")
 	}
 
@@ -95,7 +95,7 @@ func TestSecurityAgyKeychainReadFallbackWriteRemove(t *testing.T) {
 	if err != nil || string(gotFallback) != string(raw) {
 		t.Fatalf("exit 44 fallback = %q, %v; want %q", gotFallback, err, raw)
 	}
-	presentFallback, err := kc.present(home, true)
+	presentFallback, err := kc.present(t.Context(), home, true)
 	if err != nil || !presentFallback {
 		t.Fatalf("exit 44 present fallback = %v, %v; want true, nil", presentFallback, err)
 	}
@@ -165,7 +165,7 @@ func TestFileAgyKeychainIsolationAndSymlinkRejection(t *testing.T) {
 	if err := kc.write(home, true, payload); err == nil {
 		t.Fatal("write through symlink must be rejected")
 	}
-	if present, err := kc.present(home, true); err != nil || present {
+	if present, err := kc.present(t.Context(), home, true); err != nil || present {
 		t.Fatalf("present on symlink = %v, %v; want false, nil", present, err)
 	}
 }

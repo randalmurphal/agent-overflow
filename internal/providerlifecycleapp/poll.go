@@ -14,6 +14,8 @@ type ProbeLoop struct {
 	ActiveWork func() bool
 	Probe      func()
 	Interval   time.Duration
+	// ticks replaces the ticker when non-nil; a test ticks the loop itself.
+	ticks <-chan time.Time
 }
 
 // StartProbeLoop runs loop until the service context ends. Close joins it.
@@ -27,14 +29,18 @@ func (s *Service) StartProbeLoop(loop ProbeLoop) {
 		if loop.ProbeImmediately {
 			loop.Probe()
 		}
+		ticks := loop.ticks
+		if ticks == nil {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			ticks = ticker.C
+		}
 		var lastPoll time.Time
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-ticks:
 				if !loop.TurnCompletedSince(lastPoll) && (loop.ActiveWork == nil || !loop.ActiveWork()) {
 					continue
 				}

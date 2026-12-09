@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // fakeTranscriber records what reaches it; Finish waits for release when
@@ -352,13 +354,7 @@ func TestARevokedSessionIsReleasedByCancelOrIdleness(t *testing.T) {
 	if got := cancelledReleased.Load(); got != 1 {
 		t.Fatalf("a cancelled revoked session released %d times", got)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for idleReleased.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("a revoked session nobody asked about was never released")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the idle revoked session's release", func() bool { return idleReleased.Load() != 0 })
 	live.mu.Lock()
 	left := len(live.revoked)
 	live.mu.Unlock()

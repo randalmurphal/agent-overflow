@@ -56,7 +56,7 @@ func TestFileClaudeKeychainMirrorsSecurityBackendContract(t *testing.T) {
 	if _, err := kc.read(homeA, false); !errors.Is(err, ErrCredentialMissing) || !IsCredentialMissing(err) {
 		t.Fatalf("empty read error = %v, want ErrCredentialMissing", err)
 	}
-	if present, err := kc.present(homeA, false); err != nil || present {
+	if present, err := kc.present(t.Context(), homeA, false); err != nil || present {
 		t.Fatalf("present on empty home = %v, %v; want false, nil", present, err)
 	}
 
@@ -67,7 +67,7 @@ func TestFileClaudeKeychainMirrorsSecurityBackendContract(t *testing.T) {
 	if err != nil || string(slot) != "slot-a" {
 		t.Fatalf("slot A read = %q, %v", slot, err)
 	}
-	if present, err := kc.present(homeA, false); err != nil || !present {
+	if present, err := kc.present(t.Context(), homeA, false); err != nil || !present {
 		t.Fatalf("present after write = %v, %v; want true, nil", present, err)
 	}
 
@@ -139,7 +139,7 @@ func TestFileClaudeKeychainRejectsSymlinkedCredentialPaths(t *testing.T) {
 	if _, err := kc.read(home, true); err == nil || errors.Is(err, ErrCredentialMissing) {
 		t.Fatalf("symlink read error = %v, want a non-missing failure", err)
 	}
-	if present, err := kc.present(home, true); err != nil || present {
+	if present, err := kc.present(t.Context(), home, true); err != nil || present {
 		t.Fatalf("present on symlink = %v, %v; want false, nil", present, err)
 	}
 }
@@ -217,7 +217,7 @@ exit 0
 // never a mutation or a secret read.
 func TestSecurityBackendRefusesSystemSecurityInTestBinaries(t *testing.T) {
 	kc := securityClaudeKeychain{}
-	if _, err := kc.present(t.TempDir(), false); err == nil {
+	if _, err := kc.present(t.Context(), t.TempDir(), false); err == nil {
 		t.Fatal("securityClaudeKeychain without a stubbed PATH must refuse to run inside a test binary")
 	}
 }
@@ -241,7 +241,7 @@ func TestSecurityKeychainReadDistinguishesAbsenceFromFailure(t *testing.T) {
 	if _, err := kc.read(home, false); err == nil || errors.Is(err, ErrCredentialMissing) {
 		t.Fatalf("non-44 read error = %v, want a non-missing failure", err)
 	}
-	if present, err := kc.present(home, false); err == nil || present {
+	if present, err := kc.present(t.Context(), home, false); err == nil || present {
 		t.Fatalf("non-44 present = %v, %v; want an error, not absence", present, err)
 	}
 
@@ -266,7 +266,7 @@ func TestSecurityKeychainFallsBackToTheCredentialFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("FAKE_SECURITY_FIND_EXIT", "44")
 
-	if present, err := kc.present(home, false); err != nil || present {
+	if present, err := kc.present(t.Context(), home, false); err != nil || present {
 		t.Fatalf("present with neither store = %v, %v; want false, nil", present, err)
 	}
 
@@ -278,7 +278,7 @@ func TestSecurityKeychainFallsBackToTheCredentialFile(t *testing.T) {
 	if err != nil || string(data) != "file-backed-login" {
 		t.Fatalf("file-fallback read = %q, %v", data, err)
 	}
-	if present, err := kc.present(home, false); err != nil || !present {
+	if present, err := kc.present(t.Context(), home, false); err != nil || !present {
 		t.Fatalf("file-fallback present = %v, %v; want true, nil", present, err)
 	}
 }

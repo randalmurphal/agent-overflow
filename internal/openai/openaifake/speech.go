@@ -97,7 +97,7 @@ func ServeSpeech(req *http.Request) (*http.Response, error) {
 	return servePipe(req, serveSpeech)
 }
 
-func serveSpeech(conn net.Conn) {
+func serveSpeech(ctx context.Context, conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	buffered := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 	req, err := http.ReadRequest(buffered.Reader)
@@ -122,7 +122,7 @@ func serveSpeech(conn net.Conn) {
 	record := recordOf(key)
 	record.note(func() { record.open++ })
 	defer record.note(func() { record.open-- })
-	(&speechSession{session: session{ws: ws}, record: record, configStalls: strings.HasPrefix(key, SpeechConfigStallsKey)}).run(context.Background())
+	(&speechSession{session: session{ws: ws}, record: record, configStalls: strings.HasPrefix(key, SpeechConfigStallsKey)}).run(ctx)
 }
 
 // note runs change under the record's lock; a session opened with a key

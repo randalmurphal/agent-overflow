@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/procutil"
@@ -165,43 +166,46 @@ func TestGet_DropsCachedEntryOnReset(t *testing.T) {
 }
 
 func TestGet_SingleFlightsConcurrentCalls(t *testing.T) {
-	gate := make(chan struct{})
-	var calls int
-	var callMu sync.Mutex
-	cache := NewWith(time.Minute, func(ctx context.Context, _ string, _ procutil.Reaper) ([]provider.ModelInfo, error) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		var calls int
+		var callMu sync.Mutex
+		cache := NewWith(time.Minute, func(ctx context.Context, _ string, _ procutil.Reaper) ([]provider.ModelInfo, error) {
+			callMu.Lock()
+			calls++
+			callMu.Unlock()
+			select {
+			case <-gate:
+				return []provider.ModelInfo{{Slug: "y"}}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}, nil)
+
+		const N = 16
+		results := make(chan error, N)
+		for i := 0; i < N; i++ {
+			go func() {
+				_, err := cache.Get(context.Background(), "codex", procutiltest.Reaper())
+				results <- err
+			}()
+		}
+		// Every caller is parked: one lookup in the lister, the rest on its
+		// flight.
+		synctest.Wait()
+		close(gate)
+
+		for i := 0; i < N; i++ {
+			if err := <-results; err != nil {
+				t.Fatalf("call %d: %v", i, err)
+			}
+		}
 		callMu.Lock()
-		calls++
-		callMu.Unlock()
-		select {
-		case <-gate:
-			return []provider.ModelInfo{{Slug: "y"}}, nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		defer callMu.Unlock()
+		if calls != 1 {
+			t.Fatalf("lister calls = %d, want 1 (single-flight)", calls)
 		}
-	}, nil)
-
-	const N = 16
-	results := make(chan error, N)
-	for i := 0; i < N; i++ {
-		go func() {
-			_, err := cache.Get(context.Background(), "codex", procutiltest.Reaper())
-			results <- err
-		}()
-	}
-	// Let the goroutines park inside the lister or the inflight channel.
-	time.Sleep(20 * time.Millisecond)
-	close(gate)
-
-	for i := 0; i < N; i++ {
-		if err := <-results; err != nil {
-			t.Fatalf("call %d: %v", i, err)
-		}
-	}
-	callMu.Lock()
-	defer callMu.Unlock()
-	if calls != 1 {
-		t.Fatalf("lister calls = %d, want 1 (single-flight)", calls)
-	}
+	})
 }
 
 func TestGet_ErrorIsCachedBriefly(t *testing.T) {
@@ -234,23 +238,26 @@ func TestGet_ErrorIsCachedBriefly(t *testing.T) {
 }
 
 func TestGet_CtxCancelledWhileSingleFlightInflight(t *testing.T) {
-	block := make(chan struct{})
-	cache := NewWith(time.Minute, func(ctx context.Context, _ string, _ procutil.Reaper) ([]provider.ModelInfo, error) {
-		<-block
-		return nil, nil
-	}, nil)
+	synctest.Test(t, func(t *testing.T) {
+		block := make(chan struct{})
+		cache := NewWith(time.Minute, func(ctx context.Context, _ string, _ procutil.Reaper) ([]provider.ModelInfo, error) {
+			<-block
+			return nil, nil
+		}, nil)
 
-	go func() {
-		_, _ = cache.Get(context.Background(), "codex", procutiltest.Reaper())
-	}()
-	time.Sleep(20 * time.Millisecond)
+		go func() {
+			_, _ = cache.Get(context.Background(), "codex", procutiltest.Reaper())
+		}()
+		// The first lookup is in the lister.
+		synctest.Wait()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := cache.Get(ctx, "codex", procutiltest.Reaper()); err == nil {
-		t.Fatalf("expected context error")
-	}
-	close(block)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := cache.Get(ctx, "codex", procutiltest.Reaper()); err == nil {
+			t.Fatalf("expected context error")
+		}
+		close(block)
+	})
 }
 
 // The caller that started a lookup leaving ends only its wait: the lookup

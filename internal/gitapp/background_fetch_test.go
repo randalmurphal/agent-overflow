@@ -27,3 +27,22 @@ func TestFetchErrorMemoTransitions(t *testing.T) {
 		t.Fatal("re-added repository did not report freshly")
 	}
 }
+
+// Stop joins the cadence and ends it for good: a later Start is refused,
+// so nothing fetches after shutdown began.
+func TestBackgroundFetchStopJoinsAndRefusesARestart(t *testing.T) {
+	service := New(Deps{})
+	service.StartBackgroundFetch(t.Context(), false)
+	if !service.BackgroundFetchRunningForTesting() || service.fetch.loop.Members() != 1 {
+		t.Fatalf("Start ran %d loops, want 1", service.fetch.loop.Members())
+	}
+	service.StopBackgroundFetch()
+	if service.BackgroundFetchRunningForTesting() || service.fetch.loop.Members() != 0 {
+		t.Fatalf("Stop returned with %d loops running", service.fetch.loop.Members())
+	}
+	service.StartBackgroundFetch(t.Context(), false)
+	if service.BackgroundFetchRunningForTesting() || service.fetch.loop.Members() != 0 {
+		t.Fatal("a Start after Stop restarted the cadence")
+	}
+	service.StopBackgroundFetch()
+}

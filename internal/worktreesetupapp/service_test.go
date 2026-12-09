@@ -93,7 +93,7 @@ func (s *testStore) SetThreadWorktreeSetupState(threadID, state string) error {
 
 func (*testStore) SweepRunningThreadWorktreeSetups() (int64, error) { return 0, nil }
 
-func TestStopRacingLaunchKeepsWaitGroupOwnershipStructural(t *testing.T) {
+func TestStopRacingLaunchKeepsGroupOwnershipStructural(t *testing.T) {
 	projectRoot := t.TempDir()
 	storage := &testStore{
 		threads: make(map[string]store.Thread),
@@ -117,7 +117,7 @@ func TestStopRacingLaunchKeepsWaitGroupOwnershipStructural(t *testing.T) {
 	}
 
 	shutdownErr := errors.New("shutting down")
-	service := New(Config{Store: storage, Reaper: procutiltest.Reaper(), ShutdownError: shutdownErr})
+	service := New(Config{Store: storage, Reaper: procutiltest.Reaper(), Context: t.Context, ShutdownError: shutdownErr})
 	start := make(chan struct{})
 	var launches sync.WaitGroup
 	for _, thread := range threads {

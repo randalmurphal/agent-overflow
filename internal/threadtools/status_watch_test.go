@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 )
 
 // statusFailingPeer is a computer that resolves its threads and then stops
@@ -107,6 +108,68 @@ func TestStatusWatchReadsTheGroupsAWakeEndedAgain(t *testing.T) {
 	if remote["state"] != StateRunning || remote["computer_id"] != "studio" {
 		t.Fatalf("the remote row = %v, want Studio's thread read as it stands", remote)
 	}
+}
+
+// heldParkedPeer is parkedPeer whose wait, once the call ends it, holds its
+// return until the test opens gate.
+type heldParkedPeer struct {
+	parkedPeer
+	gate chan struct{}
+}
+
+func (p heldParkedPeer) Watch(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	var wait struct {
+		WaitSeconds int `json:"wait_seconds"`
+	}
+	if err := json.Unmarshal(args, &wait); err != nil {
+		return nil, err
+	}
+	if wait.WaitSeconds > 0 {
+		<-ctx.Done()
+		<-p.gate
+		return nil, ctx.Err()
+	}
+	return p.serverPeer.Watch(ctx, args)
+}
+
+// TestStatusWatchJoinsTheWaitsAWakeCutShort: the call does not return
+// while a wait the wake ended is still running, so no wait outlives it.
+func TestStatusWatchJoinsTheWaitsAWakeCutShort(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPair(t)
+		p.local.addThread(Thread{ID: localThreadID, Title: "Local"})
+		p.remote.addThread(Thread{ID: remoteThreadID, Title: "Remote"})
+		p.local.status = StatusReport{
+			Threads: []ThreadState{{ThreadID: localThreadID, Title: "Local", State: StateIdle}},
+			WokeOn:  localThreadID,
+		}
+		p.remote.status = StatusReport{Threads: []ThreadState{{ThreadID: remoteThreadID, Title: "Remote", State: StateRunning}}}
+		gate := make(chan struct{})
+		p.local.peers["studio"] = heldParkedPeer{parkedPeer: parkedPeer{serverPeer: p.peer}, gate: gate}
+
+		returned := make(chan error, 1)
+		go func() {
+			_, err := p.server.Call(t.Context(), localCaller(), "thread_status",
+				json.RawMessage(`{"thread_ids":["`+localThreadID+`","`+remoteThreadID+`"],"wait_seconds":30}`))
+			returned <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-returned:
+			t.Fatalf("the call returned (%v) while the wait the wake ended still ran", err)
+		default:
+		}
+		close(gate)
+		synctest.Wait()
+		select {
+		case err := <-returned:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("the call did not return once the wait it ended returned")
+		}
+	})
 }
 
 // TestAWaitOnAnotherComputerThatRanOutSaysSo: the other computer's wait

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 	"github.com/google/uuid"
 )
 
@@ -36,19 +38,38 @@ func manager(t *testing.T, run Run) (*Manager, *store.Store) {
 // before the kill and the pipe drain, plus scheduling margin.
 func settled(t *testing.T, m *Manager, id string) store.RemoteJob {
 	t.Helper()
-	deadline := time.Now().Add(procutil.DefaultTerminateGrace + 6*time.Second)
-	for time.Now().Before(deadline) {
-		r, err := m.Get("owner", id)
-		if err != nil {
+	var r store.RemoteJob
+	waitfor.Within(t, procutil.DefaultTerminateGrace+6*time.Second, "the command to settle", func() bool {
+		var err error
+		if r, err = m.Get("owner", id); err != nil {
 			t.Fatal(err)
 		}
-		if r.State != "running" && !m.HasActive() {
-			return r
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("command did not settle")
-	return store.RemoteJob{}
+		return r.State != "running" && !m.HasActive()
+	})
+	return r
+}
+
+// leaseClock is the clock a test hands the lease (Options.now): it moves
+// only when the test advances it.
+type leaseClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newLeaseClock() *leaseClock {
+	return &leaseClock{now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+}
+
+func (c *leaseClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *leaseClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
 
 func TestAcceptedCommandSurvivesCallerLossAndDuplicateRequests(t *testing.T) {
@@ -258,9 +279,10 @@ func TestCommandFailureMessagesDescribeRecoveryWithoutPrivateCauses(t *testing.T
 func TestAbandonedJobsStopAfterOwnerGraceWhilePolledJobsContinue(t *testing.T) {
 	t.Parallel()
 	o := logOptions(t, 1024)
-	// The polled job's lease is the gap between two polls below. A grace
-	// forty polls long keeps a stalled runner from letting it lapse.
-	o.OwnerGrace = time.Second
+	// The lease is read on the test's clock; the grace only sets how often
+	// the sweep looks.
+	clock := newLeaseClock()
+	o.OwnerGrace, o.now = 40*time.Millisecond, clock.Now
 	m, st := logManager(t, o, func(ctx context.Context, _ string, _ []string, out io.Writer) (Outcome, error) {
 		<-ctx.Done()
 		return Outcome{ExitCode: -1}, ctx.Err()
@@ -273,33 +295,26 @@ func TestAbandonedJobsStopAfterOwnerGraceWhilePolledJobsContinue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deadline := time.Now().Add(3 * o.OwnerGrace)
-	for time.Now().Before(deadline) {
-		if _, err := m.Get("owner", polled.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := m.Get("other-owner", abandoned.ID); err == nil {
-			t.Fatal("another device's read counted as owner contact")
-		}
-		time.Sleep(o.OwnerGrace / 40)
+	// Halfway through the grace the owner polls one job, and another
+	// device reads the other. Past the grace from the start, only the job
+	// the owner polled is still within its lease.
+	clock.Advance(o.OwnerGrace / 2)
+	if _, err := m.Get("owner", polled.ID); err != nil {
+		t.Fatal(err)
 	}
-	// The stop is under way by now; its receipt lands once the run returns.
-	// Read the stored row, which is no owner contact, and keep polling the
-	// other job so it stays owned while this one settles.
-	settleBy := time.Now().Add(procutil.DefaultTerminateGrace + 6*time.Second)
-	for {
+	if _, err := m.Get("other-owner", abandoned.ID); err == nil {
+		t.Fatal("another device's read counted as owner contact")
+	}
+	clock.Advance(o.OwnerGrace/2 + time.Millisecond)
+	// The stored row is no owner contact. The clock stands still from here,
+	// so every later sweep finds the polled job within its lease.
+	waitfor.Until(t, "the abandoned job's receipt to leave running", func() bool {
 		row, err := st.GetRemoteJob(abandoned.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.State != "running" || time.Now().After(settleBy) {
-			break
-		}
-		if _, err := m.Get("owner", polled.ID); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(o.OwnerGrace / 40)
-	}
+		return row.State != "running"
+	})
 	got, err := m.Get("owner", abandoned.ID)
 	if err != nil {
 		t.Fatal(err)

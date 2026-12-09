@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 )
@@ -661,52 +662,49 @@ func (b *barrierFetcher) Fetch(ctx context.Context, _ Provider) ([]ServerStatus,
 // (whose context wasn't cancelled) still receives the populated
 // result. Cancelling a waiter must not poison the in-flight fetch.
 func TestRefreshProvider_ContextCancelDuringInflight_FreesWaiterAndCompletesFirst(t *testing.T) {
-	c := NewCache(time.Minute, nil)
-	f := &stubFetcher{
-		results: []ServerStatus{{Key: Key{Provider: ProviderClaude, Name: "github"}, Status: StatusConnected}},
-		delay:   200 * time.Millisecond,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := NewCache(time.Minute, nil)
+		f := &stubFetcher{
+			results: []ServerStatus{{Key: Key{Provider: ProviderClaude, Name: "github"}, Status: StatusConnected}},
+			delay:   200 * time.Millisecond,
+		}
 
-	type result struct {
-		statuses []ServerStatus
-		err      error
-	}
-	firstDone := make(chan result, 1)
-	go func() {
-		s, err := c.RefreshProvider(context.Background(), ProviderClaude, f)
-		firstDone <- result{statuses: s, err: err}
-	}()
-	time.Sleep(20 * time.Millisecond)
+		type result struct {
+			statuses []ServerStatus
+			err      error
+		}
+		firstDone := make(chan result, 1)
+		go func() {
+			s, err := c.RefreshProvider(context.Background(), ProviderClaude, f)
+			firstDone <- result{statuses: s, err: err}
+		}()
+		// The first caller's fetch is in its delay.
+		synctest.Wait()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	waitDone := make(chan error, 1)
-	go func() {
-		_, err := c.RefreshProvider(ctx, ProviderClaude, f)
-		waitDone <- err
-	}()
-	time.Sleep(10 * time.Millisecond)
-	cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		waitDone := make(chan error, 1)
+		go func() {
+			_, err := c.RefreshProvider(ctx, ProviderClaude, f)
+			waitDone <- err
+		}()
+		// The waiter has joined the flight.
+		synctest.Wait()
+		cancel()
 
-	select {
-	case err := <-waitDone:
-		if !errors.Is(err, context.Canceled) {
+		if err := <-waitDone; !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled for waiter, got %v", err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("waiter did not return after context cancel")
-	}
-
-	select {
-	case r := <-firstDone:
+		r := <-firstDone
 		if r.err != nil {
-			t.Fatalf("first caller error %v — waiter cancellation poisoned the flight", r.err)
+			t.Fatalf("first caller error %v: the waiter's cancellation poisoned the flight", r.err)
 		}
 		if len(r.statuses) != 1 || r.statuses[0].Status != StatusConnected {
 			t.Fatalf("first caller unexpected result: %+v", r.statuses)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("first caller did not return after fetch delay")
-	}
+		if calls := atomic.LoadInt32(&f.calls); calls != 1 {
+			t.Fatalf("fetch calls = %d, want the one shared fetch", calls)
+		}
+	})
 }
 
 func TestSnapshot_FiltersStale(t *testing.T) {
@@ -740,41 +738,43 @@ func TestSharedFetchOutlivesTheCallerThatStartedIt(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := NewCache(time.Minute, nil)
-			started := make(chan struct{})
-			release := make(chan struct{})
-			var calls atomic.Int32
-			fetcher := fetcherFunc(func(ctx context.Context, _ Provider) ([]ServerStatus, error) {
-				if calls.Add(1) != 1 {
-					return nil, errors.New("a second fetch ran")
+			synctest.Test(t, func(t *testing.T) {
+				c := NewCache(time.Minute, nil)
+				started := make(chan struct{})
+				release := make(chan struct{})
+				var calls atomic.Int32
+				fetcher := fetcherFunc(func(ctx context.Context, _ Provider) ([]ServerStatus, error) {
+					if calls.Add(1) != 1 {
+						return nil, errors.New("a second fetch ran")
+					}
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					return []ServerStatus{{Key: k, Status: StatusConnected}}, nil
+				})
+				callerA, leaveA := context.WithCancel(context.Background())
+				aDone := make(chan error, 1)
+				go func() { aDone <- call(c, callerA, fetcher) }()
+				<-started
+				bDone := make(chan error, 1)
+				go func() { bDone <- call(c, context.Background(), fetcher) }()
+				// B has joined the flight.
+				synctest.Wait()
+				leaveA()
+				if err := <-aDone; !errors.Is(err, context.Canceled) {
+					t.Fatalf("caller A after leaving: %v, want context.Canceled", err)
 				}
-				close(started)
-				select {
-				case <-release:
-				case <-ctx.Done():
-					return nil, ctx.Err()
+				close(release)
+				if err := <-bDone; err != nil {
+					t.Fatalf("caller B, sharing the fetch: %v", err)
 				}
-				return []ServerStatus{{Key: k, Status: StatusConnected}}, nil
+				if got, ok := c.Get(k); !ok || got.Status != StatusConnected || calls.Load() != 1 {
+					t.Fatalf("cache = %+v, %v after %d fetches, want the shared answer", got, ok, calls.Load())
+				}
 			})
-			callerA, leaveA := context.WithCancel(context.Background())
-			aDone := make(chan error, 1)
-			go func() { aDone <- call(c, callerA, fetcher) }()
-			<-started
-			bDone := make(chan error, 1)
-			go func() { bDone <- call(c, context.Background(), fetcher) }()
-			// Let B join the flight, as the single-flight tests above do.
-			time.Sleep(20 * time.Millisecond)
-			leaveA()
-			if err := <-aDone; !errors.Is(err, context.Canceled) {
-				t.Fatalf("caller A after leaving: %v, want context.Canceled", err)
-			}
-			close(release)
-			if err := <-bDone; err != nil {
-				t.Fatalf("caller B, sharing the fetch: %v", err)
-			}
-			if got, ok := c.Get(k); !ok || got.Status != StatusConnected || calls.Load() != 1 {
-				t.Fatalf("cache = %+v, %v after %d fetches, want the shared answer", got, ok, calls.Load())
-			}
 		})
 	}
 }

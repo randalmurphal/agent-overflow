@@ -37,7 +37,7 @@ func openDataRoot(t *testing.T, dir, userHome string) *dataRoot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper()})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper()})
 	if err := manager.Attach(store, credentials, ""); err != nil {
 		t.Fatal(err)
 	}

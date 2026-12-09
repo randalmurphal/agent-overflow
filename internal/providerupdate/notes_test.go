@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const codexRepo = "openai/codex"
@@ -36,7 +38,12 @@ func codexNotesRig(t *testing.T) (*rig, *atomic.Int32) {
 	}
 	r.hosts.text(MatchingRefsURL(codexRepo, "rust-v0."), http.StatusOK, string(body))
 
+	// Each release fetch is held until notesFetchWorkers of them are in
+	// flight at once, so the lookup's fan-out reaches its bound before any
+	// of them answers. A fetch whose client gave up is let go.
 	var inFlight, peak atomic.Int32
+	full := make(chan struct{})
+	fill := sync.OnceFunc(func() { close(full) })
 	for minor := 150; minor <= 176; minor++ {
 		version := fmt.Sprintf("0.%d.0", minor)
 		release := map[string]any{
@@ -54,7 +61,7 @@ func codexNotesRig(t *testing.T) (*rig, *atomic.Int32) {
 			r.hosts.text(url, http.StatusNotFound, `{"message":"Not Found"}`)
 			continue
 		}
-		r.hosts.set(url, func(w http.ResponseWriter, _ *http.Request) {
+		r.hosts.set(url, func(w http.ResponseWriter, req *http.Request) {
 			now := inFlight.Add(1)
 			for {
 				old := peak.Load()
@@ -62,7 +69,13 @@ func codexNotesRig(t *testing.T) (*rig, *atomic.Int32) {
 					break
 				}
 			}
-			time.Sleep(5 * time.Millisecond)
+			if now >= notesFetchWorkers {
+				fill()
+			}
+			select {
+			case <-full:
+			case <-req.Context().Done():
+			}
 			inFlight.Add(-1)
 			_, _ = w.Write(encoded)
 		})
@@ -106,8 +119,8 @@ func TestNotesCoverTheRangeNewestFirstAndCapped(t *testing.T) {
 			t.Errorf("fetched %s, which is outside the kept range", url)
 		}
 	}
-	if got := peak.Load(); got > notesFetchWorkers {
-		t.Errorf("%d release fetches ran at once, want at most %d", got, notesFetchWorkers)
+	if got := peak.Load(); got != notesFetchWorkers {
+		t.Errorf("%d release fetches ran at once, want %d", got, notesFetchWorkers)
 	}
 
 	// Reopening reads the cache.
@@ -166,25 +179,28 @@ func TestStopWaitsForNotesLookups(t *testing.T) {
 	go notes()
 	<-reached
 	go notes()
-	// Let the second lookup reach the first one's lock.
-	time.Sleep(50 * time.Millisecond)
+	// The second lookup is admitted and waits its turn behind the first.
+	waitfor.Until(t, "the second lookup to be admitted", func() bool { return r.svc.work.Members() == 2 })
 
 	stopped := make(chan struct{})
 	go func() {
 		r.svc.Stop()
 		close(stopped)
 	}()
-	select {
-	case <-stopped:
+	returned := func() bool {
+		select {
+		case <-stopped:
+			return true
+		default:
+			return false
+		}
+	}
+	waitfor.Until(t, "Stop to wait for the lookups", func() bool { return r.svc.work.Waiting() || returned() })
+	if returned() {
 		t.Fatal("Stop returned while a notes lookup was still fetching")
-	case <-time.After(200 * time.Millisecond):
 	}
 	release()
-	select {
-	case <-stopped:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Stop did not return once the lookup ended")
-	}
+	waitfor.Until(t, "Stop to return once the lookup ended", returned)
 	var shuttingDown int
 	for range 2 {
 		err := <-errs

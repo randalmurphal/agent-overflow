@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/workflowdefs"
 	"agent-overflow/internal/workflowhost"
 	"agent-overflow/internal/workflowwatch"
+	"agent-overflow/internal/workgroup"
 )
 
 const workflowSourceAgent = "agent"
@@ -35,7 +36,7 @@ type Deps struct {
 	RecordMemory        func(store.WorkItem, memory.Provenance, []memory.Draft) (int, error)
 	MemoryTree          func(store.WorkItem) (MemoryTree, error)
 	Git                 func() Git
-	Context             func() context.Context
+	Context             func() context.Context // the owner's lifetime; required
 	ListBranchCommits   ListBranchCommitsFunc
 	ProjectProfile      func(projectID string) (DispositionProfile, error)
 	ParkDisposition     func(itemID string) error
@@ -90,6 +91,10 @@ type Service struct {
 	digestSlots        chan struct{}
 	watch              workflowwatch.Hub
 	definitionsWatcher *workflowdefs.Watcher
+	// detached joins the work this service starts off its caller's
+	// goroutine that can touch SQLite: digest upgrades and the shutdown
+	// pause. CloseEngine joins it before the store closes.
+	detached workgroup.Group
 }
 
 // HandleEngineEvent preserves the engine-event ordering contract: prepare
@@ -116,9 +121,6 @@ func (s *Service) BlockWakeQueueForTesting() (release func()) {
 func New(deps Deps) *Service {
 	if deps.Now == nil {
 		deps.Now = time.Now
-	}
-	if deps.Context == nil {
-		deps.Context = context.Background
 	}
 	if deps.Logf == nil {
 		deps.Logf = log.Printf

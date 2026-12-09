@@ -140,7 +140,7 @@ func newRebuildHarness(t *testing.T, initialRoots []gitops.WatchRoot, configure 
 		}
 		return inner(ctx, cwd)
 	}
-	h.w = newWorkspaceWatcher(h.ws, statusFn, nil, initialRoots, rootsFn, new(sequence))
+	h.w = newWorkspaceWatcher(t.Context(), h.ws, statusFn, nil, initialRoots, rootsFn, new(sequence))
 	for _, fn := range configure {
 		fn(h.w)
 	}
@@ -386,6 +386,8 @@ const retryInterval = 50 * time.Millisecond
 func expectNoMoreRootsCalls(t *testing.T, h *rebuildHarness, calls int) {
 	t.Helper()
 	reads := h.stub.completedCallCount()
+	// A real-clock negative window: an unarmed retry timer has no
+	// observable state to wait on.
 	time.Sleep(10 * retryInterval)
 	if got := h.rootsCalls(); got != calls {
 		t.Fatalf("rootsFn calls went %d -> %d after the rebuild finished, want no further retry", calls, got)
@@ -517,7 +519,7 @@ func TestStartupReinstallIsRechecked(t *testing.T) {
 		return slices.Clone(answers[0]), nil
 	}
 	stub := newStubStatus(gitops.GitStatus{Branch: "main"})
-	w := newWorkspaceWatcher(ws, stub.fn(), nil, initial, rootsFn, new(sequence))
+	w := newWorkspaceWatcher(t.Context(), ws, stub.fn(), nil, initial, rootsFn, new(sequence))
 	w.install(func(roots []gitops.WatchRoot, _ chan<- notify.EventInfo) error {
 		mu.Lock()
 		defer mu.Unlock()
@@ -770,10 +772,9 @@ func TestIgnoredSubtreeWritesDoNotRefresh(t *testing.T) {
 	// Ignored-subtree churn: no fs event reaches the watcher, so the
 	// status fn is never invoked (not merely deduped).
 	for i := 0; i < 3; i++ {
-		if err := os.WriteFile(filepath.Join(modDir, "out.js"), []byte("x"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(modDir, "out.js"), []byte{byte(i)}, 0o644); err != nil {
 			t.Fatalf("write ignored: %v", err)
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	expectNoUpdate(t, sub, debounceWindow+500*time.Millisecond)
 	if got := stub.callCount(); got != baseline {

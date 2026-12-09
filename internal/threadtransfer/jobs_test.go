@@ -14,7 +14,7 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
-	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transferwire"
 )
 
@@ -178,20 +178,13 @@ func TestTransferJobsRecoverParkedIncomingWorkAfterRestart(t *testing.T) {
 	})
 	j := testJobs(t, st, runner, runner, nil)
 	nextJobSignal(t, started)
-	deadline := time.Now().Add(testutil.WaitBudget(t))
-	for {
+	waitfor.Until(t, "the incoming wait to park", func() bool {
 		jobs, err := st.NextThreadTransferJobs(1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(jobs) == 1 && jobs[0].NextAttemptAt == math.MaxInt64 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("incoming wait was not parked")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return len(jobs) == 1 && jobs[0].NextAttemptAt == math.MaxInt64
+	})
 	j.Close()
 	restarted := testJobs(t, st, runner, runner, nil)
 	if id := nextJobSignal(t, started); id != row.ID {

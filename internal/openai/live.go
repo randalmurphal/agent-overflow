@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"agent-overflow/internal/secret"
+	"agent-overflow/internal/workgroup"
 )
 
 // Live transcription: a Realtime API session in transcription mode with
@@ -64,7 +65,8 @@ type LiveTranscription struct {
 	// context ends.
 	gate chan struct{}
 	stop context.CancelFunc
-	done chan struct{}
+	// reader joins the event reader; Close waits for it.
+	reader workgroup.Group
 
 	mu sync.Mutex
 	// finishing is set, holding the gate, by the Finish that writes the
@@ -112,18 +114,18 @@ func DialLiveTranscription(ctx context.Context, client *http.Client, key *secret
 		return nil, fmt.Errorf("connect to OpenAI live transcription: %s", scrub(err.Error()))
 	}
 	conn.SetReadLimit(maxEventBytes)
-	session, stop := context.WithCancel(context.Background())
+	// The session outlives the dial's context; Close ends it.
+	session, stop := context.WithCancel(context.WithoutCancel(ctx))
 	s := &LiveTranscription{
 		conn:    conn,
 		gate:    make(chan struct{}, 1),
 		stop:    stop,
-		done:    make(chan struct{}),
 		partial: map[string]string{},
 		final:   map[string]string{},
 		changed: make(chan struct{}),
 	}
 	configured := make(chan error, 1)
-	go s.read(session, configured)
+	s.reader.Go(func() { s.read(session, configured) })
 	if err := s.send(ctx, sessionUpdate(options), nil); err != nil {
 		s.Close()
 		return nil, err
@@ -251,7 +253,7 @@ func (s *LiveTranscription) Finish(ctx context.Context) (string, error) {
 func (s *LiveTranscription) Close() {
 	s.stop()
 	_ = s.conn.CloseNow()
-	<-s.done
+	s.reader.Wait()
 }
 
 func (s *LiveTranscription) failure() error {
@@ -310,7 +312,6 @@ type serverEvent struct {
 }
 
 func (s *LiveTranscription) read(ctx context.Context, configured chan<- error) {
-	defer close(s.done)
 	settled := false
 	settle := func(err error) {
 		if !settled {

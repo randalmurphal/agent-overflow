@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // loginFrameSink records the sign-in states a manager publishes.
@@ -62,7 +63,7 @@ func registerAwaitingCodeRun(t *testing.T, manager *Manager, url string) *loginR
 // "verifying" over the burned link, with no code box.
 func TestARunsAnswerToAPastedCodeIsNewerThanVerifying(t *testing.T) {
 	sink := &loginFrameSink{}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper(), Accounts: sink})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper(), Accounts: sink})
 	for range 200 {
 		run := registerAwaitingCodeRun(t, manager, "https://example.test/first")
 		seen := make(chan LoginPhase, 1)
@@ -101,7 +102,7 @@ func TestARunsAnswerToAPastedCodeIsNewerThanVerifying(t *testing.T) {
 // Every stored state takes the next Seq, and a call answers with it.
 func TestSignInStatesAreNumberedInTheOrderTheyAreStored(t *testing.T) {
 	sink := &loginFrameSink{}
-	manager := NewManager(Deps{Reaper: procutiltest.Reaper(), Accounts: sink})
+	manager := NewManager(Deps{Context: t.Context, Reaper: procutiltest.Reaper(), Accounts: sink})
 	run := registerAwaitingCodeRun(t, manager, "https://example.test/first")
 	awaiting := manager.ProviderLoginState(string(provider.Claude))
 	verifying, err := manager.SubmitProviderLoginCode(string(provider.Claude), "code#state")
@@ -154,21 +155,8 @@ func TestCancelDuringLoginStartUnblocks(t *testing.T) {
 	}()
 
 	// Wait until the run is registered, so the cancel is guaranteed to grab
-	// this run rather than find nothing. Wall-clock bounded: a wait that
-	// gives up must fail, never return.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		manager.loginMu.Lock()
-		registered := manager.logins[string(provider.Claude)] != nil
-		manager.loginMu.Unlock()
-		if registered {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("login run was never registered")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// this run rather than find nothing.
+	waitLoginRegistered(t, manager, string(provider.Claude))
 
 	cancelled := make(chan LoginState, 1)
 	go func() {
@@ -188,5 +176,98 @@ func TestCancelDuringLoginStartUnblocks(t *testing.T) {
 	case <-started:
 	case <-time.After(15 * time.Second):
 		t.Fatal("StartProviderLogin never returned after its context was cancelled")
+	}
+}
+
+// waitLoginRegistered waits until a run for providerName is in the registry.
+func waitLoginRegistered(t *testing.T, manager *Manager, providerName string) {
+	t.Helper()
+	waitfor.Until(t, "the login run to be registered", func() bool {
+		manager.loginMu.Lock()
+		defer manager.loginMu.Unlock()
+		return manager.logins[providerName] != nil
+	})
+}
+
+// closed reports whether ch is closed, for a bounded waitfor on it.
+func closed(ch <-chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+// ShutdownProviderLogins cancels and joins a sign-in still opening its first
+// flow, and refuses a later one before it registers, removing the temporary
+// home that one had prepared.
+func TestShutdownJoinsAStartingLoginAndRefusesLaterOnes(t *testing.T) {
+	manager, store, credentials := newTestManager(t)
+	// A mock script with no scripted responses holds Authenticate until its
+	// context ends.
+	binary := testutil.WriteMockClaudeScript(t, t.TempDir(), nil)
+	manager.deps.ProviderBinary = func(string) string { return binary }
+	// An active account makes beginLogin skip the canonical-home probe.
+	if _, err := store.UpsertAndActivate(provideraccounts.Account{
+		ID: "seeded", Provider: string(provider.Claude), Email: "seeded@example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		_, _ = manager.StartProviderLogin(string(provider.Claude), LoginMethodRemote)
+	}()
+	waitLoginRegistered(t, manager, string(provider.Claude))
+	manager.loginMu.Lock()
+	run := manager.logins[string(provider.Claude)]
+	manager.loginMu.Unlock()
+
+	shutdown := make(chan struct{})
+	go func() {
+		defer close(shutdown)
+		manager.ShutdownProviderLogins()
+	}()
+	await(t, "ShutdownProviderLogins to return", shutdown)
+	// The run's teardown closes run.done before it leaves the group, so the
+	// join proves the run ended; StartProviderLogin's own return to its
+	// caller happens after that and is awaited apart.
+	if !closed(run.done)() {
+		t.Fatal("ShutdownProviderLogins returned before the starting sign-in ended")
+	}
+	if n := manager.work.Members(); n != 0 {
+		t.Fatalf("%d sign-in members still run after ShutdownProviderLogins", n)
+	}
+	await(t, "the cancelled StartProviderLogin to return", started)
+
+	// A start that were admitted would hold Authenticate open, so it runs
+	// apart and the wait for it is bounded.
+	var state LoginState
+	var err error
+	refused := make(chan struct{})
+	go func() {
+		defer close(refused)
+		state, err = manager.StartProviderLogin(string(provider.Claude), LoginMethodRemote)
+	}()
+	await(t, "StartProviderLogin after shutdown to return", refused)
+	if err == nil || err.Error() != manager.shutdownError().Error() {
+		t.Fatalf("StartProviderLogin after shutdown = %+v, %v; want the shutdown error", state, err)
+	}
+	if state.Phase != LoginPhaseIdle {
+		t.Fatalf("StartProviderLogin after shutdown left phase %q, want idle", state.Phase)
+	}
+	manager.loginMu.Lock()
+	registered := len(manager.logins)
+	manager.loginMu.Unlock()
+	if registered != 0 {
+		t.Fatalf("%d sign-ins registered after a refused start", registered)
+	}
+	results, err := credentials.SweepEphemeralCredentials(time.Now(), nil)
+	if err != nil || len(results) != 0 {
+		t.Fatalf("temporary homes left after shutdown = %+v, %v; want none", results, err)
 	}
 }

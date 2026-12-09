@@ -82,6 +82,14 @@ func (s *Service) shuttingDown() bool {
 	return s.isShuttingDown != nil && s.isShuttingDown()
 }
 
+// shutdownError is the error a call refused by shutdown returns.
+func (s *Service) shutdownError() error {
+	if s.shuttingDownError != nil {
+		return s.shuttingDownError
+	}
+	return fmt.Errorf("app: shutting down")
+}
+
 func (s *Service) log(format string, args ...any) {
 	if s.logf != nil {
 		s.logf(format, args...)

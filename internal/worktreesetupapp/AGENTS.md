@@ -4,8 +4,9 @@ Application service for asynchronous chat-worktree setup runs.
 
 ## Ownership
 
-- `Service` owns the complete run registry, its mutex, the stopped gate, and
-  the WaitGroup that joins execution before SQLite closes.
+- `Service` owns the complete run registry, its mutex, and the
+  `workgroup.Group` that gates admission and joins execution before SQLite
+  closes.
 - `internal/worktreesetup` remains the blocking, store-free execution engine.
   Workflow provisioning calls that lower-level engine directly.
 - `internal/app` retains the exact Wails methods, comments, and JSON DTOs. It
@@ -21,8 +22,9 @@ Application service for asynchronous chat-worktree setup runs.
   terminal publication. Failed starts and recipes with no steps release too.
   Canceling/observing an existing run needs no new admission.
 
-- The stopped check, registry reservation, and WaitGroup `Add` share one
-  critical section. `Stop` sets stopped under that mutex before `Wait`.
+- Group admission (`Enter`) and registry reservation share one critical
+  section. `Stop` stops the group under that mutex, cancels the runs it
+  found, then waits.
 - Settlement publishes terminal state under the same mutex used by snapshot,
   retry, release, and cancellation reads. Durable stamps also occur under that
   ward.

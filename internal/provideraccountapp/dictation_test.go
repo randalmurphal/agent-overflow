@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccounts"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // refusingTranscription answers every transcription as an expired sign-in
@@ -129,4 +130,57 @@ func TestATranscriptionAbandonedJustBeforeTheRefreshStartsNone(t *testing.T) {
 	if err := <-transcribeInBackground(ctx, manager); !errors.Is(err, context.Canceled) {
 		t.Fatalf("TranscribeWithCodexLogin err = %v, want context.Canceled", err)
 	}
+}
+
+// ShutdownProviderLogins joins a dictation's refresh still waiting for the
+// reconcile lock, and a refresh asked for after it is refused with the
+// shutdown error, starting nothing.
+func TestShutdownJoinsDictationRefreshesAndRefusesLaterOnes(t *testing.T) {
+	manager, _, refused := refusedDictationManager(t)
+	lock := manager.reconcileMutex(string(provider.Codex))
+	lock.Lock()
+	defer lock.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	finished := transcribeInBackground(ctx, manager)
+	await(t, "the transcription to be refused", refused)
+	waitfor.Until(t, "the refresh to be admitted", func() bool { return manager.work.Members() == 1 })
+
+	shutdown := make(chan struct{})
+	go func() {
+		defer close(shutdown)
+		manager.ShutdownProviderLogins()
+	}()
+	waitfor.Until(t, "ShutdownProviderLogins to wait for the refresh", manager.work.Waiting)
+	// The refresh waits for the lock on the transcription's context.
+	cancel()
+	await(t, "ShutdownProviderLogins to return", shutdown)
+	if err := await(t, "the transcription to return", finished); !errors.Is(err, context.Canceled) {
+		t.Fatalf("TranscribeWithCodexLogin err = %v, want context.Canceled", err)
+	}
+
+	later := transcribeInBackground(t.Context(), manager)
+	await(t, "the later transcription to be refused", refused)
+	err := await(t, "the later transcription to return", later)
+	if err == nil || err.Error() != manager.shutdownError().Error() {
+		t.Fatalf("TranscribeWithCodexLogin after shutdown err = %v, want the shutdown error", err)
+	}
+	if n := manager.work.Members(); n != 0 {
+		t.Fatalf("%d refreshes run after a refused one", n)
+	}
+}
+
+// await waits within the test's budget for a value from ch, or its close.
+func await[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	var v T
+	waitfor.Until(t, what, func() bool {
+		select {
+		case v = <-ch:
+			return true
+		default:
+			return false
+		}
+	})
+	return v
 }

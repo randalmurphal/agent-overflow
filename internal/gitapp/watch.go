@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"agent-overflow/internal/gitwatch"
+	"agent-overflow/internal/workgroup"
 )
 
 // MaxStatusHandles bounds app-wide Git status subscription handles. Root
@@ -31,7 +32,9 @@ type statusState struct {
 	mu      sync.Mutex
 	pumps   map[string]*statusPump
 	handles map[string]*statusHandle
-	wg      sync.WaitGroup
+	// pumpers joins every pump; CloseStatus stops it after closing the
+	// watch manager that ends their subscriptions.
+	pumpers workgroup.Group
 }
 
 // statusHandle is one caller's reference on a pump.
@@ -54,10 +57,7 @@ type StatusTie func(id string) (untie func(), err error)
 // handle the caller receives is one its owner already holds.
 func (s *Service) Subscribe(ctx context.Context, ref WorkspaceRef, tie StatusTie) (StatusSubscription, error) {
 	if s.shuttingDown() {
-		if s.shuttingDownError != nil {
-			return StatusSubscription{}, s.shuttingDownError
-		}
-		return StatusSubscription{}, fmt.Errorf("app: shutting down")
+		return StatusSubscription{}, s.shutdownError()
 	}
 	if s.watch == nil {
 		return StatusSubscription{}, fmt.Errorf("gitwatch: manager not initialised")
@@ -88,15 +88,29 @@ func (s *Service) Subscribe(ctx context.Context, ref WorkspaceRef, tie StatusTie
 		sub.Close()
 		return StatusSubscription{}, ErrTooManyStatusSubscriptions
 	}
-	untie, err := tie(id)
-	if err != nil {
-		s.status.mu.Unlock()
-		sub.Close()
-		return StatusSubscription{}, err
-	}
 	pump, shared := s.status.pumps[cwd]
 	if shared && pump.dead {
 		shared = false
+	}
+	var leave func()
+	if !shared {
+		// Admit the pump before publishing it, so CloseStatus either joins
+		// it or refuses this Subscribe with nothing left registered.
+		var ok bool
+		if leave, ok = s.status.pumpers.Enter(); !ok {
+			s.status.mu.Unlock()
+			sub.Close()
+			return StatusSubscription{}, s.shutdownError()
+		}
+	}
+	untie, err := tie(id)
+	if err != nil {
+		s.status.mu.Unlock()
+		if leave != nil {
+			leave()
+		}
+		sub.Close()
+		return StatusSubscription{}, err
 	}
 	if shared {
 		pump.refs++
@@ -110,7 +124,7 @@ func (s *Service) Subscribe(ctx context.Context, ref WorkspaceRef, tie StatusTie
 	if shared {
 		sub.Close()
 	} else {
-		s.status.wg.Go(func() { s.pumpStatus(pump) })
+		s.status.pumpers.GoEntered(leave, func() { s.pumpStatus(pump) })
 	}
 	return StatusSubscription{ID: id, Cwd: cwd, Status: initial}, nil
 }
@@ -199,7 +213,7 @@ func (s *Service) CloseStatus() {
 		return
 	}
 	s.watch.Close()
-	s.status.wg.Wait()
+	s.status.pumpers.Close()
 }
 
 // RefreshPR asks the forge again for the workspace's open PR and schedules

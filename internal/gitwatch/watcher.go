@@ -12,6 +12,7 @@ import (
 	"github.com/rjeczalik/notify"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -118,13 +119,18 @@ type workspaceWatcher struct {
 	livenessInterval time.Duration
 	livenessQuiet    time.Duration
 	pollInterval     time.Duration
+	// now is the clock the run loop dates events by for the quiet and
+	// liveness windows: time.Now in production; a test advances it to
+	// stand for a slow read.
+	now func() time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	eventsCh  chan notify.EventInfo
 	refreshCh chan struct{}
-	done      chan struct{}
+	// loop joins the run goroutine; stop closes it.
+	loop workgroup.Group
 
 	// fallbackPolling is set in start() before the run goroutine begins
 	// and never written after — safe to read from the run goroutine
@@ -174,8 +180,11 @@ type workspaceWatcher struct {
 	unpublishedAnswerSeq uint64
 }
 
-func newWorkspaceWatcher(cwd string, statusFn, fastStatusFn StatusFn, watchRoots []gitops.WatchRoot, rootsFn func() ([]gitops.WatchRoot, error), seq *sequence) *workspaceWatcher {
-	ctx, cancel := context.WithCancel(context.Background())
+// newWorkspaceWatcher builds a watcher whose lifetime derives from parent.
+// The watcher outlives the request that creates it, so its caller passes a
+// context without that request's cancellation; stop cancels it.
+func newWorkspaceWatcher(parent context.Context, cwd string, statusFn, fastStatusFn StatusFn, watchRoots []gitops.WatchRoot, rootsFn func() ([]gitops.WatchRoot, error), seq *sequence) *workspaceWatcher {
+	ctx, cancel := context.WithCancel(parent)
 	return &workspaceWatcher{
 		cwd:              cwd,
 		statusFn:         statusFn,
@@ -184,11 +193,11 @@ func newWorkspaceWatcher(cwd string, statusFn, fastStatusFn StatusFn, watchRoots
 		livenessInterval: watchLivenessInterval,
 		livenessQuiet:    livenessQuietAfterEvent,
 		pollInterval:     pollFallbackInterval,
+		now:              time.Now,
 		ctx:              ctx,
 		cancel:           cancel,
 		eventsCh:         make(chan notify.EventInfo, notifyChannelSize),
 		refreshCh:        make(chan struct{}, 1),
-		done:             make(chan struct{}),
 		watchRoots:       append([]gitops.WatchRoot(nil), watchRoots...),
 		rootsFn:          rootsFn,
 		stopFn:           func(ch chan<- notify.EventInfo) { notify.Stop(ch) },
@@ -235,7 +244,11 @@ func (w *workspaceWatcher) installWatches(roots []gitops.WatchRoot) error {
 // published status.
 func (w *workspaceWatcher) start(initial gitops.GitStatus) {
 	w.lastStatus = initial
-	go w.run()
+	if !w.loop.Go(w.run) {
+		// Stopped before it started: end it as a stopped run loop would.
+		w.stopFn(w.eventsCh)
+		w.broadcastClose()
+	}
 }
 
 // discard releases an installed watcher that was never started.
@@ -295,18 +308,17 @@ func (w *workspaceWatcher) stop() {
 	// notify.Stop on an unregistered channel is a no-op, so we can call
 	// it unconditionally — including in the polling-fallback path.
 	w.stopFn(w.eventsCh)
-	<-w.done
+	w.loop.Close()
 }
 
 // run is the watcher's single goroutine: it owns the debounce timer,
 // the polling tick (when active), and the subscriber fan-out.
 func (w *workspaceWatcher) run() {
-	defer close(w.done)
-	// Runs before done closes (defers are LIFO): a stop() racing a
-	// rebuild can have its notify.Stop land between the rebuild's Stop
-	// and reinstall, leaving the reinstalled watches registered forever.
-	// stop() blocks on done, so by the time it returns this final Stop
-	// has happened after any in-flight reinstall completed.
+	// Runs before run returns: a stop() racing a rebuild can have its
+	// notify.Stop land between the rebuild's Stop and reinstall, leaving
+	// the reinstalled watches registered forever. stop() joins run, so by
+	// the time it returns this final Stop has happened after any in-flight
+	// reinstall completed.
 	defer w.stopFn(w.eventsCh)
 	defer func() {
 		if r := recover(); r != nil {
@@ -467,7 +479,7 @@ func (w *workspaceWatcher) run() {
 		case <-w.ctx.Done():
 			return
 		case ev := <-w.eventsCh:
-			lastEventAt = time.Now()
+			lastEventAt = w.now()
 			roots := w.currentWatchRoots()
 			w.inspectEvent(ev, roots)
 			// Drain any other events queued in this tick to avoid
@@ -477,7 +489,7 @@ func (w *workspaceWatcher) run() {
 			// producer outpacing the drain itself can't slip past a
 			// single top-of-loop check.
 			w.drainNotify(roots)
-			now := time.Now()
+			now := w.now()
 			if !debounceArmed {
 				firstEventAt = now
 			}
@@ -528,7 +540,7 @@ func (w *workspaceWatcher) run() {
 			// for it. PR-field-only changes are excluded: the attach hook
 			// exists precisely to warm the PR cache, and a remote PR
 			// appearing says nothing about local watchpoints.
-			quiet := time.Since(lastEventAt) >= w.livenessQuiet
+			quiet := w.now().Sub(lastEventAt) >= w.livenessQuiet
 			observed := refresh()
 			if w.takeOfferedChange() {
 				observed = true
@@ -544,7 +556,7 @@ func (w *workspaceWatcher) run() {
 			// interval — a live stream needs no probe, so this costs
 			// nothing during active use. An event queued while the probe
 			// ran explains the drift it found.
-			if pollTicker != nil || time.Since(lastEventAt) < w.livenessInterval {
+			if pollTicker != nil || w.now().Sub(lastEventAt) < w.livenessInterval {
 				continue
 			}
 			if w.probeLiveness() && len(w.eventsCh) == 0 {

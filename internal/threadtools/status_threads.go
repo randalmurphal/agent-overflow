@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 
 	"agent-overflow/internal/errorsx"
 )
@@ -213,6 +214,10 @@ type watchedThreads struct {
 // call fails only when no group answered at all.
 func (c *session) watchThreadGroups(ctx context.Context, targets []Target, groups []targetGroup, wait int, after int64) (watchedThreads, error) {
 	racing, cancel := context.WithCancel(ctx)
+	// Every wait ends before the call does: the cancel ends those a wake
+	// cut short, and the call joins them.
+	var waits sync.WaitGroup
+	defer waits.Wait()
 	defer cancel()
 	every := make([]int, len(groups))
 	for slot := range every {
@@ -220,7 +225,7 @@ func (c *session) watchThreadGroups(ctx context.Context, targets []Target, group
 	}
 	answers := make([]threadWatchAnswer, len(groups))
 	answered := make([]bool, len(groups))
-	arriving := c.startGroups(racing, targets, groups, every, wait, after)
+	arriving := c.startGroups(racing, &waits, targets, groups, every, wait, after)
 	woke := ""
 	for range groups {
 		got := <-arriving
@@ -238,11 +243,12 @@ func (c *session) watchThreadGroups(ctx context.Context, targets []Target, group
 	}
 	if len(cutShort) > 0 {
 		// The waits a wake cut short end on the cancel; their answers go to
-		// a buffered channel nobody reads.
+		// a buffered channel nobody reads, and the deferred join waits for
+		// them after the refresh.
 		cancel()
 		refresh, done := context.WithTimeout(ctx, WakeRefreshTimeout)
 		defer done()
-		fresh := c.startGroups(refresh, targets, groups, cutShort, 0, after)
+		fresh := c.startGroups(refresh, &waits, targets, groups, cutShort, 0, after)
 		for range cutShort {
 			got := <-fresh
 			answers[got.slot] = got.threadWatchAnswer
@@ -251,14 +257,14 @@ func (c *session) watchThreadGroups(ctx context.Context, targets []Target, group
 	return c.watchedGroups(targets, groups, answers, woke)
 }
 
-// startGroups runs the groups at slots concurrently and returns the channel
-// their answers arrive on, which holds every one of them.
-func (c *session) startGroups(ctx context.Context, targets []Target, groups []targetGroup, slots []int, wait int, after int64) <-chan slottedAnswer {
+// startGroups runs the groups at slots concurrently in waits and returns
+// the channel their answers arrive on, which holds every one of them.
+func (c *session) startGroups(ctx context.Context, waits *sync.WaitGroup, targets []Target, groups []targetGroup, slots []int, wait int, after int64) <-chan slottedAnswer {
 	answers := make(chan slottedAnswer, len(slots))
 	for _, slot := range slots {
-		go func() {
+		waits.Go(func() {
 			answers <- slottedAnswer{slot: slot, threadWatchAnswer: c.watchThreadGroup(ctx, targets, groups[slot], wait, after)}
-		}()
+		})
 	}
 	return answers
 }

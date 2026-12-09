@@ -63,10 +63,11 @@ func (s *Service) Notes(ctx context.Context, providerName string) (Notes, error)
 	if !ok {
 		return Notes{}, unknownProvider(providerName)
 	}
-	if err := s.admit(); err != nil {
+	leave, err := s.admit()
+	if err != nil {
 		return Notes{}, fmt.Errorf("cannot read the %s release notes: %w", providerName, err)
 	}
-	defer s.work.Done()
+	defer leave()
 	providerState.notesMu.Lock()
 	defer providerState.notesMu.Unlock()
 	if s.life.Err() != nil {

@@ -123,3 +123,37 @@ func TestSubscribeReplacesDeadPumpWithoutDroppingSuccessor(t *testing.T) {
 	}
 	service.Unsubscribe(second.ID)
 }
+
+// CloseStatus joins every pump it ends, and a Subscribe whose pump the
+// stopped pump group refuses publishes nothing: no tie, no handle, no
+// stream, and the shutdown error.
+func TestCloseStatusJoinsPumpsAndRefusesLaterOnes(t *testing.T) {
+	service, _ := newWatchTestService(t)
+	if _, err := service.Subscribe(t.Context(), WorkspaceRef{ProjectID: "project"}, untiedStatus); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	if got := service.status.pumpers.Members(); got != 1 {
+		t.Fatalf("pumps running = %d, want 1", got)
+	}
+	service.CloseStatus()
+	if got := service.status.pumpers.Members(); got != 0 {
+		t.Fatalf("CloseStatus returned with %d pumps running", got)
+	}
+	if pumps, handles := service.StatusPumpCountsForTesting(); pumps != 0 || handles != 0 {
+		t.Fatalf("closed pumps left %d streams and %d handles", pumps, handles)
+	}
+
+	refused, _ := newWatchTestService(t)
+	refused.status.pumpers.Stop()
+	tied := false
+	_, err := refused.Subscribe(t.Context(), WorkspaceRef{ProjectID: "project"}, func(string) (func(), error) {
+		tied = true
+		return nil, nil
+	})
+	if err == nil || err.Error() != "app: shutting down" {
+		t.Fatalf("subscribe after the pump group stopped = %v, want the shutdown error", err)
+	}
+	if pumps, handles := refused.StatusPumpCountsForTesting(); tied || pumps != 0 || handles != 0 {
+		t.Fatalf("a refused subscribe tied=%v and left %d streams and %d handles", tied, pumps, handles)
+	}
+}

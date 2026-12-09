@@ -98,14 +98,19 @@ func (s *Service) HasRunner() bool { return s.Runner() != nil }
 
 // CloseEngine stops event production, then drains every application reaction
 // queue that can still write SQLite. Root calls this before closing the store.
+//
+// The digest upgrades and shutdown pause it joins last end with the
+// owner's lifetime context, which root cancels before this, or with the
+// engine's close: a pause still queued is answered before the close is.
+// OS notification sends stay detached (queueWorkflowItemNotification).
 func (s *Service) CloseEngine() error {
-	workflowEngine := s.Engine()
-	if workflowEngine == nil {
-		return nil
+	var err error
+	if workflowEngine := s.Engine(); workflowEngine != nil {
+		err = workflowEngine.Close()
+		s.autoDisposition.Wait()
+		s.WaitWake()
 	}
-	err := workflowEngine.Close()
-	s.autoDisposition.Wait()
-	s.WaitWake()
+	s.detached.Close()
 	return err
 }
 
@@ -210,7 +215,12 @@ func (s *Service) PauseActiveForShutdown(timeout time.Duration) error {
 		return nil
 	}
 	done := make(chan error, 1)
-	go func() { done <- workflowEngine.PauseAllActive() }()
+	// A pause that outlives the timeout is joined by CloseEngine.
+	if !s.detached.Go(func() { done <- workflowEngine.PauseAllActive() }) {
+		s.deps.Logf("workflow shutdown: the workflow runtime is closed; " +
+			"runs still active will be parked interrupted on the next launch")
+		return nil
+	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {

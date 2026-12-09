@@ -134,7 +134,7 @@ func TestSingleAccountAgyBootCollapsesLegacyAccountsAndCleansSlots(t *testing.T)
 		t.Fatal(err)
 	}
 
-	manager := NewManager(Deps{})
+	manager := NewManager(Deps{Context: t.Context})
 	if err := manager.Attach(store, creds, ""); err != nil {
 		t.Fatalf("Attach: %v", err)
 	}

@@ -156,7 +156,7 @@ func (a *Service) GetMcpServerStatus(providerName, name string, force bool) (mcp
 	if err != nil {
 		return mcpstatus.ServerStatus{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), mcpEphemeralFetchTimeout)
+	ctx, cancel := context.WithTimeout(a.lifeCtx(), mcpEphemeralFetchTimeout)
 	defer cancel()
 	return a.mcpStatus().GetOrFetch(ctx, key, fetcher, force)
 }
@@ -177,7 +177,7 @@ func (a *Service) RefreshMcpServerStatus(providerName, workspacePath string) ([]
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), mcpEphemeralFetchTimeout)
+	ctx, cancel := context.WithTimeout(a.lifeCtx(), mcpEphemeralFetchTimeout)
 	defer cancel()
 	servers, err := a.mcpStatus().RefreshProvider(ctx, prov, fetcher)
 	if err != nil {
