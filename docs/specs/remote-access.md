@@ -3539,7 +3539,7 @@ frame.**
   sniffed image type, and an SVG an attachment disposition. The sides of
   a review diff file ride the same route (`GetReviewDiffImage`,
   `GetEditDiffImage`, files:read): the bytes, at most 25 MiB a side,
-  sit in their own store, whose 100 MiB budget also covers loads in
+  sit in their own store, whose 50 MiB budget also covers loads in
   flight and bodies still being sent (10 min, cleared by the harness
   reset); a read names only the open's server-held files handle and a
   path ([review diff streaming](../architecture/review-diff-streaming.md#reading-a-diffs-files)).

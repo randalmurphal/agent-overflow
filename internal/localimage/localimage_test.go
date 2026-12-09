@@ -460,3 +460,36 @@ func TestServiceClosePreventsLateResolveFromRetainingOrRearmingSweepTimer(t *tes
 		t.Fatal("expected localimage cache to remain closed")
 	}
 }
+
+// An idle release trims the memory cache to its floor, least recently used
+// first: derivatives the disk store could not take are dropped, and the
+// most recent entry stays servable.
+func TestReleaseIdleMemoryTrimsTheMemoryCache(t *testing.T) {
+	t.Parallel()
+	svc := newTestService(t)
+	t.Cleanup(svc.Close)
+	svc.ReleaseIdleMemory() // empty: nothing to do
+	held := func(key string) contentcache.Entry[entry] {
+		t.Helper()
+		stored, err := svc.cache.Put(key, entry{data: make([]byte, idleCacheBytes/2), mime: "image/png"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	cold := held("cold")
+	held("warm")
+	hot := held("hot")
+
+	svc.ReleaseIdleMemory()
+
+	if got := svc.cache.Bytes(); got > idleCacheBytes {
+		t.Fatalf("the memory cache holds %d bytes after the release, want at most %d", got, idleCacheBytes)
+	}
+	if _, ok := svc.cache.Get(cold.ID); ok {
+		t.Error("the release kept the least recently used derivative")
+	}
+	if _, ok := svc.cache.Get(hot.ID); !ok {
+		t.Error("the release dropped the most recently used derivative")
+	}
+}

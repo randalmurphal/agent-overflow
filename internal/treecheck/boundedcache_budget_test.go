@@ -65,13 +65,12 @@ var boundedCacheLedger = map[string]boundedCacheBudget{
 			{"internal/git", "blobImageCacheBytes", 1},
 			{"internal/git", "forgeFactCacheBytes", 2}, // github and gitlab
 		},
-		// Core.ReleaseIdleMemory drops only expired facts; valid ones stay.
 		idle: []budgetTerm{
-			{"internal/git", "localFactCacheBytes", 1},
-			{"internal/git", "blobImageCacheBytes", 1},
-			{"internal/git", "forgeFactCacheBytes", 2},
+			{"internal/git", "localFactIdleBytes", 1},
+			{"internal/git", "blobImageIdleBytes", 1},
+			{"internal/git", "forgeFactIdleBytes", 2},
 		},
-		note: "the Core's four fact caches, one Core per App",
+		note: "the Core's four fact caches, one Core per App; trimmed to their floors by Core.ReleaseIdleMemory",
 	},
 	"internal/tracker/jira/cache.go": {
 		sites: 1,
@@ -95,7 +94,7 @@ var boundedCacheLedger = map[string]boundedCacheBudget{
 // The process-wide sums of the ledger's byte budgets and idle floors.
 const (
 	boundedCacheBytesCeiling = 82 << 20
-	boundedCacheIdleCeiling  = 26 << 20
+	boundedCacheIdleCeiling  = 10<<20 + 512<<10
 )
 
 func boundedCacheBudgetCheck() goFileCheck {

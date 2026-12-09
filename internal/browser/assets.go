@@ -26,9 +26,20 @@ const (
 	maxAssetURLBytes       = 16 << 10
 	maxAssetNameBytes      = 512
 	maxAssetInventoryBytes = 8 << 20
-	maxAssetSources        = 20
-	maxAssetScanElements   = maxNodeReferences
+	// maxRetainedInventories and maxRetainedInventoryBytes bound the
+	// inventories a page keeps for a later bundle. The newest is always
+	// kept; older ones go first.
+	maxRetainedInventories    = 5
+	maxRetainedInventoryBytes = 2 * maxAssetInventoryBytes
+	maxAssetSources           = 20
+	maxAssetScanElements      = maxNodeReferences
 )
+
+// retainedInventory is one kept inventory's id and encoded size.
+type retainedInventory struct {
+	id    string
+	bytes int
+}
 
 func (s *AssetSource) UnmarshalJSON(data []byte) error {
 	var wire struct {
@@ -122,18 +133,30 @@ func (m *Manager) listAssets(ctx context.Context, p *managedPage) (AssetInventor
 	}
 	raw.PageURL = truncateUTF8(raw.PageURL, maxBrowserURLBytes)
 	inventory := AssetInventory{ID: uuid.NewString(), PageURL: raw.PageURL, Assets: assets, InlineSVGs: raw.InlineSVGs, Summary: AssetSummary{ByKind: summary, TotalCount: len(assets), InlineSVGCount: len(raw.InlineSVGs)}}
-	if encoded, encodeErr := json.Marshal(inventory); encodeErr != nil || len(encoded) > maxAssetInventoryBytes {
+	encoded, encodeErr := json.Marshal(inventory)
+	if encodeErr != nil || len(encoded) > maxAssetInventoryBytes {
 		return AssetInventory{}, fmt.Errorf("browser: asset inventory exceeds %d bytes", maxAssetInventoryBytes)
 	}
+	p.retainInventory(inventory, len(encoded))
+	return inventory, nil
+}
+
+// retainInventory keeps inventory, of size encoded bytes, for a later
+// bundle, evicting the oldest inventories past maxRetainedInventories or
+// maxRetainedInventoryBytes.
+func (p *managedPage) retainInventory(inventory AssetInventory, size int) {
 	p.assetMu.Lock()
-	if len(p.inventories) >= 5 {
-		delete(p.inventories, p.assetOrder[0])
+	defer p.assetMu.Unlock()
+	p.inventories[inventory.ID] = inventory
+	p.assetOrder = append(p.assetOrder, retainedInventory{id: inventory.ID, bytes: size})
+	p.assetBytes += size
+	for len(p.assetOrder) > 1 && (len(p.assetOrder) > maxRetainedInventories || p.assetBytes > maxRetainedInventoryBytes) {
+		oldest := p.assetOrder[0]
+		delete(p.inventories, oldest.id)
+		p.assetBytes -= oldest.bytes
+		p.assetOrder[0] = retainedInventory{}
 		p.assetOrder = p.assetOrder[1:]
 	}
-	p.inventories[inventory.ID] = inventory
-	p.assetOrder = append(p.assetOrder, inventory.ID)
-	p.assetMu.Unlock()
-	return inventory, nil
 }
 
 func mergeAssetSources(existing, additions []AssetSource) []AssetSource {

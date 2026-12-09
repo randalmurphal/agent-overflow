@@ -7,34 +7,92 @@ import (
 	tree_sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-// Parsers are not thread-safe and not tied to a language until
-// SetLanguage, so one pool serves every grammar. Pooled parsers live
-// for the process (a handful of ~small C objects); they are never
-// Closed.
-var parserPool = struct {
-	pool chan *tree_sitter.Parser
-}{pool: make(chan *tree_sitter.Parser, 8)}
+// maxPooledSourceBytes is the largest source whose parser or query cursor
+// goes back to its pool. Both keep the C buffers their largest use grew
+// until Close: a parser its parse stacks and subtree pool, a query cursor
+// its capture lists, which it allocates one by one and frees only in
+// ts_query_cursor_delete. A pooled object that served a large source would
+// keep that growth for the life of the process, so it is closed instead; a
+// new one costs microseconds against a parse of that size.
+const maxPooledSourceBytes = 64 << 10
 
-// QueryCursors are language-independent C objects reused across paintCaptures
-// calls to avoid per-chunk C malloc/free churn during live code streaming.
-var queryCursorPool = make(chan *tree_sitter.QueryCursor, 8)
+// idlePool holds idle tree-sitter C objects for reuse. Parsers are not
+// thread-safe and not tied to a language until SetLanguage, so one pool
+// serves every grammar; query cursors are language-independent. An object
+// is borrowed by one caller at a time.
+type idlePool[T any] struct {
+	idle  chan T
+	close func(T)
+}
 
-func acquireQueryCursor() *tree_sitter.QueryCursor {
+func newIdlePool[T any](size int, close func(T)) *idlePool[T] {
+	return &idlePool[T]{idle: make(chan T, size), close: close}
+}
+
+func (p *idlePool[T]) get() (T, bool) {
 	select {
-	case qc := <-queryCursorPool:
-		return qc
+	case v := <-p.idle:
+		return v, true
 	default:
-		return tree_sitter.NewQueryCursor()
+		var zero T
+		return zero, false
 	}
 }
 
-func releaseQueryCursor(qc *tree_sitter.QueryCursor) {
-	qc.SetByteRange(0, math.MaxUint)
+// put pools v, or closes it when the pool is full.
+func (p *idlePool[T]) put(v T) {
 	select {
-	case queryCursorPool <- qc:
+	case p.idle <- v:
 	default:
-		qc.Close()
+		p.close(v)
 	}
+}
+
+// drain closes every idle object. Borrowed objects are not in the pool and
+// are unaffected; they return to it, or close, when released.
+func (p *idlePool[T]) drain() {
+	for {
+		select {
+		case v := <-p.idle:
+			p.close(v)
+		default:
+			return
+		}
+	}
+}
+
+func (p *idlePool[T]) len() int { return len(p.idle) }
+
+var (
+	parserPool = newIdlePool(8, (*tree_sitter.Parser).Close)
+	// Query cursors are reused across paintCaptures calls to avoid per-chunk
+	// C malloc/free churn during live code streaming.
+	queryCursorPool = newIdlePool(8, (*tree_sitter.QueryCursor).Close)
+)
+
+// drainPools closes every idle parser and query cursor, freeing the C
+// buffers they kept. The next parse creates fresh ones.
+func drainPools() {
+	parserPool.drain()
+	queryCursorPool.drain()
+}
+
+func acquireQueryCursor() *tree_sitter.QueryCursor {
+	if qc, ok := queryCursorPool.get(); ok {
+		return qc
+	}
+	return tree_sitter.NewQueryCursor()
+}
+
+// releaseQueryCursor pools qc, or closes it when the queries it ran
+// covered more than maxPooledSourceBytes of source.
+func releaseQueryCursor(qc *tree_sitter.QueryCursor, queriedBytes int) {
+	if queriedBytes > maxPooledSourceBytes {
+		qc.Close()
+		return
+	}
+	qc.SetByteRange(0, math.MaxUint)
+	queryCursorPool.put(qc)
 }
 
 const maxRetainedPaintSpanCap = 4096
@@ -82,10 +140,8 @@ func releaseClassSlab(ptr *[]uint16, buf []uint16) {
 }
 
 func acquireParser() *tree_sitter.Parser {
-	var p *tree_sitter.Parser
-	select {
-	case p = <-parserPool.pool:
-	default:
+	p, ok := parserPool.get()
+	if !ok {
 		p = tree_sitter.NewParser()
 	}
 	// Timeout via the parser-level deadline, NOT ParseWithOptions:
@@ -101,22 +157,37 @@ func acquireParser() *tree_sitter.Parser {
 }
 
 // releaseParser returns a parser whose last parse COMPLETED to the
-// pool. Parsers whose parse was cancelled must be Closed instead:
-// upstream's ts_parser_reset does not clear canceled_balancing, so a
-// parse cancelled during tree balancing trips a C assertion (and
-// aborts the process) on the parser's next use — Reset is not enough.
-func releaseParser(p *tree_sitter.Parser) {
+// pool, or closes it when that parse covered more than
+// maxPooledSourceBytes (parsedBytes is 0 when it parsed nothing). Parsers
+// whose parse was cancelled must be Closed instead: upstream's
+// ts_parser_reset does not clear canceled_balancing, so a parse cancelled
+// during tree balancing trips a C assertion (and aborts the process) on
+// the parser's next use — Reset is not enough.
+func releaseParser(p *tree_sitter.Parser, parsedBytes int) {
+	if parsedBytes > maxPooledSourceBytes {
+		p.Close()
+		return
+	}
 	// A previous use may have narrowed the parser to injection ranges;
 	// clear that before the next borrower.
 	if err := p.SetIncludedRanges(nil); err != nil {
 		p.Close()
 		return
 	}
-	select {
-	case parserPool.pool <- p:
-	default:
-		p.Close()
+	parserPool.put(p)
+}
+
+// parsedBytes is how much of src a parse restricted to included (all of
+// src when included is nil) reads.
+func parsedBytes(src []byte, included []tree_sitter.Range) int {
+	if included == nil {
+		return len(src)
 	}
+	n := 0
+	for _, r := range included {
+		n += int(r.EndByte - r.StartByte)
+	}
+	return n
 }
 
 // parseWithDeadline parses src (incrementally reusing oldTree when non-nil),

@@ -67,10 +67,14 @@ type managedPage struct {
 	clipboardMu sync.Mutex
 	clipboard   []ClipboardItem
 	// downloads is the page's download log (downloads_log.go).
-	downloads   pageDownloadLog
+	downloads pageDownloadLog
+	// inventories are the asset inventories kept for a later bundle,
+	// oldest first in assetOrder, assetBytes their encoded size
+	// (retainInventory); assetMu guards all three.
 	assetMu     sync.Mutex
 	inventories map[string]AssetInventory
-	assetOrder  []string
+	assetOrder  []retainedInventory
+	assetBytes  int
 	nodeMu      sync.Mutex
 	nodeRefs    map[string]nodeReference
 	nodeOrder   []string

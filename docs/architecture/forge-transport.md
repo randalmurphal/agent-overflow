@@ -1386,7 +1386,10 @@ held; a forge facts entry may also hold a label list's 256 KiB), and
 share one read among concurrent calls for a key, in one call or
 overlapping ones. A `fresh` call skips a held entry with an expiry
 (`factCache.claim`), never one without. The App's idle memory release
-(`Core.ReleaseIdleMemory`) drops expired entries and keeps valid ones:
+(`Core.ReleaseIdleMemory`) drops expired entries, then trims each cache
+to its idle floor, least recently used first: 512 KiB for each forge's
+facts and for blob images, 1 MiB for local facts. A trimmed fact is read
+again when next asked for.
 
 | Cache | Key | Bound | Held |
 |---|---|---|---|

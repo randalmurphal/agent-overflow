@@ -74,12 +74,14 @@ func (c *Cache) Stats() CacheStats {
 }
 
 // ReleaseIdleMemory evicts the least recently used results until at most
-// idleCacheBytes remain, for an idle process to return the rest. It is
-// safe to call at any time; the evicted results are recomputed on demand.
+// idleCacheBytes remain, and closes the idle pooled parsers and query
+// cursors, for an idle process to return the rest. It is safe to call at
+// any time; the evicted results are recomputed on demand.
 func (c *Cache) ReleaseIdleMemory() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.lru.TrimToBytes(idleCacheBytes)
+	c.mu.Unlock()
+	drainPools()
 }
 
 // Code returns spans for a raw source text (markdown code blocks, any

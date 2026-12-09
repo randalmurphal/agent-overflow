@@ -130,8 +130,8 @@ image shows, a pointer shows its local object as above. A working-tree
 file with any other `filter` attribute answers `unavailable` ("This file
 passes through a git filter, so its image is not shown.") before any
 read. Nothing is downloaded or smudged. Other image bytes are held in
-`reviewimage.Store`, keyed by the blob the record names: one 100 MiB
-budget covers held entries, loads in flight and entries a response is
+`reviewimage.Store`, keyed by the blob the record names: one 50 MiB
+budget, two sides at the 25 MiB cap, covers held entries, loads in flight and entries a response is
 still sending. A load reserves its size before it reads, concurrent loads
 of one key share one read, an entry being sent is freed only when its last
 reader closes, and a load that finds no room waits up to 30 seconds, then

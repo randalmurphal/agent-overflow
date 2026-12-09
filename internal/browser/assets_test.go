@@ -3,8 +3,10 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,5 +86,54 @@ func TestAnAssetNamedLikeTheManifestKeepsItsBytes(t *testing.T) {
 	}
 	if err := json.Unmarshal(manifest, &decoded); err != nil || len(decoded.Assets) != 1 || !strings.HasSuffix(decoded.Assets[0].Path, "manifest-1.json") {
 		t.Fatalf("the manifest reads %s, %v; want it to list the asset as manifest-1.json", manifest, err)
+	}
+}
+
+// A page keeps at most maxRetainedInventories inventories and at most
+// maxRetainedInventoryBytes of them, oldest evicted first; the newest is
+// kept whatever its size.
+func TestPageRetainsInventoriesWithinTheirBounds(t *testing.T) {
+	p := newManagedPage(nil, Caller{})
+	kept := func() []string {
+		p.assetMu.Lock()
+		defer p.assetMu.Unlock()
+		ids := make([]string, 0, len(p.assetOrder))
+		for _, r := range p.assetOrder {
+			if _, ok := p.inventories[r.id]; !ok {
+				t.Fatalf("order names %s, which the page no longer holds", r.id)
+			}
+			ids = append(ids, r.id)
+		}
+		if len(ids) != len(p.inventories) {
+			t.Fatalf("the page holds %d inventories, its order %d", len(p.inventories), len(ids))
+		}
+		return ids
+	}
+	for i := range maxRetainedInventories + 2 {
+		p.retainInventory(AssetInventory{ID: fmt.Sprint("small-", i)}, 1<<10)
+	}
+	if got := kept(); len(got) != maxRetainedInventories || got[0] != "small-2" {
+		t.Fatalf("small inventories kept %v, want the newest %d", got, maxRetainedInventories)
+	}
+	// Two at the per-inventory cap fill the byte bound: only they remain.
+	p.retainInventory(AssetInventory{ID: "large-0"}, maxAssetInventoryBytes)
+	p.retainInventory(AssetInventory{ID: "large-1"}, maxAssetInventoryBytes)
+	if got := kept(); !slices.Equal(got, []string{"large-0", "large-1"}) {
+		t.Fatalf("after two cap-size inventories the page keeps %v", got)
+	}
+	p.retainInventory(AssetInventory{ID: "large-2"}, maxAssetInventoryBytes)
+	if got := kept(); !slices.Equal(got, []string{"large-1", "large-2"}) {
+		t.Fatalf("after a third cap-size inventory the page keeps %v", got)
+	}
+	p.assetMu.Lock()
+	bytes := p.assetBytes
+	p.assetMu.Unlock()
+	if bytes != 2*maxAssetInventoryBytes {
+		t.Fatalf("the page counts %d inventory bytes, want %d", bytes, 2*maxAssetInventoryBytes)
+	}
+	// One past the byte bound on its own is still kept.
+	p.retainInventory(AssetInventory{ID: "huge"}, maxRetainedInventoryBytes+1)
+	if got := kept(); !slices.Equal(got, []string{"huge"}) {
+		t.Fatalf("an inventory past the byte bound left %v", got)
 	}
 }

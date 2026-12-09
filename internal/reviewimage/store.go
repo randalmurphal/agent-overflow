@@ -318,6 +318,22 @@ func (s *Store) Clear() {
 	s.stopSweepLocked()
 }
 
+// idleBytes is what ReleaseIdleMemory keeps: the most recently used images,
+// so a pane reopened after a break still shows its last sides unread.
+const idleBytes = 4 << 20
+
+// ReleaseIdleMemory drops expired entries, then unread entries, least
+// recently used first, until the store owns at most idleBytes, for an idle
+// process to return the rest. An entry a response is reading, and a load
+// in flight, stay. A dropped id misses like an expired one, and its client
+// reads the side again.
+func (s *Store) ReleaseIdleMemory() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropExpiredLocked()
+	s.evictToLocked(idleBytes)
+}
+
 // Close permanently clears the store, stops its sweep timer, and rejects any
 // in-flight or subsequent load so shutdown cannot retain entries or re-arm a
 // sweep timer.
@@ -430,14 +446,20 @@ func (e *entry) public() Entry {
 // evictLocked frees unread entries, least recently used first, until size
 // more bytes fit; false when they cannot.
 func (s *Store) evictLocked(size int64) bool {
-	for element := s.lru.Back(); element != nil && s.used+size > s.budget; {
+	return s.evictToLocked(s.budget - size)
+}
+
+// evictToLocked frees unread entries, least recently used first, until the
+// store owns at most limit bytes; false when it cannot.
+func (s *Store) evictToLocked(limit int64) bool {
+	for element := s.lru.Back(); element != nil && s.used > limit; {
 		previous := element.Prev()
 		if held := element.Value.(*entry); held.readers == 0 {
 			s.unlistLocked(held)
 		}
 		element = previous
 	}
-	return s.used+size <= s.budget
+	return s.used <= limit
 }
 
 func (s *Store) dropExpiredLocked() {

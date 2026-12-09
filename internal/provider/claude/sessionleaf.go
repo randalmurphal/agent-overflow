@@ -336,7 +336,7 @@ func scanSessionTrackerAndBranch(r io.Reader) (*claudeLeafTracker, *claudeBranch
 	tracker := newClaudeLeafTracker("", 0)
 	branch := newClaudeBranchIndex()
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 1024*1024), maxClaudeSessionLeafLineBytes)
+	scanner.Buffer(make([]byte, 64<<10), maxClaudeSessionLeafLineBytes)
 	rows := 0
 	for scanner.Scan() {
 		rows++

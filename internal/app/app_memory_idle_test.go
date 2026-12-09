@@ -6,16 +6,22 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/forgeattach"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/sessionruntime"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
 
@@ -308,5 +314,118 @@ func TestStartRunsTheMemoryIdleRelease(t *testing.T) {
 	}
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
+	}
+}
+
+// The release trims the store: a second release with no store work since
+// the first finalizes every statement the writer had cached.
+func TestAppMemoryIdleReleaseTrimsTheStore(t *testing.T) {
+	t.Parallel()
+	a := newTestAppWithStore(t)
+	now := time.Now().UnixMilli()
+	if _, err := a.store.CreateProject(store.Project{ID: "p1", Path: t.TempDir(), Name: "Repo", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.store.PoolStats().Writer.CachedStatements; got == 0 {
+		t.Fatal("the store work cached no writer statement")
+	}
+	a.releaseOwnersIdleMemory()
+	a.releaseOwnersIdleMemory()
+	if got := a.store.PoolStats().Writer.CachedStatements; got != 0 {
+		t.Fatalf("the writer kept %d statements across two idle releases, want 0", got)
+	}
+}
+
+// The release sweeps the event rings, so a frame that has aged out but
+// that the bus's own sweep has not reached yet is not live through the
+// release's GC.
+func TestAppMemoryIdleReleaseSweepsAgedFrames(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		bus := transport.NewEventBus(0)
+		defer bus.Close()
+		srv, err := transport.New(transport.Config{Dispatcher: transport.NewDispatcher(), EventBus: bus, Token: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{}
+		a.SetTransportServer(srv)
+		channel := eventchan.ProviderItemEvent
+		if _, err := bus.EmitEntity(channel, "thread-A", "frame"); err != nil {
+			t.Fatal(err)
+		}
+		retained := func() bool {
+			for _, evt := range bus.Replay(map[string]uint64{string(channel): 0}) {
+				if !evt.Gap && evt.Seq == 1 {
+					return true
+				}
+			}
+			return false
+		}
+		// Aged, and between two of the bus's own sweeps.
+		<-time.After(transport.RingRetainFor + transport.RingSweepEvery/2) // the bubble's clock
+		synctest.Wait()
+		if !retained() {
+			t.Fatal("the bus's own sweep already released the frame; the test cannot tell the release's sweep from it")
+		}
+		a.releaseOwnersIdleMemory()
+		if retained() {
+			t.Fatal("the release kept a frame older than RingRetainFor")
+		}
+	})
+}
+
+// The release trims the attachment and image owners to their idle floors
+// and drops an expired import listing.
+func TestAppMemoryIdleReleaseTrimsTheImageAndImportOwners(t *testing.T) {
+	t.Parallel()
+	a := newTestAppWithStore(t)
+	a.credentialHomeOverride = t.TempDir()
+	const body = 3 << 20 // three bodies pass each 4 MiB floor
+
+	attachments := a.forgeAttachments()
+	for i := range 3 {
+		if _, err := attachments.Put(fmt.Sprint("a", i), forgeattach.Attachment{Data: make([]byte, body), Kind: forgeattach.KindImage}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	images := a.reviewDiffImages()
+	for i := range 3 {
+		if _, err := images.Load(t.Context(), fmt.Sprint("r", i), body, func([]byte) (string, error) { return "image/png", nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An import listing scanned once, then left past its TTL.
+	now := time.Now()
+	var scanned weak.Pointer[sessionimport.Row]
+	a.sessionImport.manager = a.newSessionImportManager(sessionimport.ManagerConfig{
+		Now: func() time.Time { return now },
+		Scan: func(context.Context, sessionimport.Deps, sessionimport.Filter) (sessionimport.ScanResult, error) {
+			rows := []sessionimport.Row{{ID: "row"}}
+			scanned = weak.Make(&rows[0])
+			return sessionimport.ScanResult{Rows: rows}, nil
+		},
+	})
+	if _, err := a.sessionImporter().List(false); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	if scanned.Value() == nil {
+		t.Fatal("the import listing is not held; the test cannot tell a release from it")
+	}
+	now = now.Add(sessionimport.ScanTTL + time.Second)
+
+	a.releaseOwnersIdleMemory()
+
+	if got := attachments.Bytes(); got > forgeattach.IdleCacheBytes {
+		t.Fatalf("the forge attachment cache holds %d bytes after the release, want at most %d", got, forgeattach.IdleCacheBytes)
+	}
+	if got := images.Held(); got > 4<<20 {
+		t.Fatalf("the review image store holds %d bytes after the release, want at most %d", got, 4<<20)
+	}
+	runtime.GC()
+	if scanned.Value() != nil {
+		t.Fatal("the release kept an expired import listing")
 	}
 }

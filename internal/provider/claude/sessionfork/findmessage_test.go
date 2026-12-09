@@ -421,3 +421,19 @@ func TestIsRealUserPrompt_CountsAHostShellRecordAndNotTheClisOwn(t *testing.T) {
 		}
 	}
 }
+
+// A record longer than the scanner's initial buffer still scans: the buffer
+// grows to scannerBufMax.
+func TestFindUUIDBeforeUserTurn_ReadsARecordPastTheInitialBuffer(t *testing.T) {
+	big := strings.Repeat("x", 4*scannerBufInitial)
+	jsonl := `{"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"` + big + `"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"` + big + `"}]}}` + "\n" +
+		`{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":"next"}}` + "\n"
+	got, err := FindUUIDBeforeUserTurn(strings.NewReader(jsonl), 1)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if got != "a1" {
+		t.Fatalf("FindUUIDBeforeUserTurn(1) = %q, want a1", got)
+	}
+}

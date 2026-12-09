@@ -18,8 +18,11 @@ import (
 const (
 	forgeFactCacheEntries = 4096
 	forgeFactCacheBytes   = 4 << 20
-	forgeFactFoundTTL     = 10 * time.Minute
-	forgeFactAbsentTTL    = 2 * time.Minute
+	// forgeFactIdleBytes is what Core.ReleaseIdleMemory keeps of each
+	// forge's facts: the most recently used, a few thousand facts.
+	forgeFactIdleBytes = 512 << 10
+	forgeFactFoundTTL  = 10 * time.Minute
+	forgeFactAbsentTTL = 2 * time.Minute
 	// forgeFactsTimeout bounds one call's forge reads, within the
 	// method's default budget beside its git reads.
 	forgeFactsTimeout = 20 * time.Second

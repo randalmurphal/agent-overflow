@@ -69,11 +69,15 @@ const (
 	// 64 KiB), least recently used evicted first.
 	localFactCacheEntries = 2048
 	localFactCacheBytes   = 8 << 20
+	// localFactIdleBytes is what Core.ReleaseIdleMemory keeps of them.
+	localFactIdleBytes = 1 << 20
 	// The blob image cache: one entry per blob, LFS object and LFS store
 	// (local_lfs.go), at most blobImageCacheEntries of them, least recently
 	// used evicted first.
 	blobImageCacheEntries = 4096
 	blobImageCacheBytes   = 2 << 20
+	// blobImageIdleBytes is what Core.ReleaseIdleMemory keeps of them.
+	blobImageIdleBytes = 512 << 10
 	// changingFactTTL is how long a local answer that can change is held:
 	// the forge facts' freshness.
 	changingFactTTL = forgeFactFoundTTL

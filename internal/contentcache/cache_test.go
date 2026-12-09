@@ -372,3 +372,61 @@ func TestCacheCloseRejectsLatePutAndLeavesNoSweepTimer(t *testing.T) {
 		t.Fatalf("closed cache retained state: bytes=%d timerNil=%v", cache.bytes, cache.sweepTimer == nil)
 	}
 }
+
+// TrimToBytes keeps the most recently used entries that fit, drops the
+// rest and anything expired, and stops the sweep once nothing is held.
+func TestCacheTrimToBytesKeepsTheMostRecentlyUsed(t *testing.T) {
+	cache, clock := newTestCache(100, time.Hour)
+	a := put(t, cache, "a", 10)
+	b := put(t, cache, "b", 10)
+	c := put(t, cache, "c", 10)
+	if _, ok := cache.Get(a.ID); !ok {
+		t.Fatal("a is missing before the trim")
+	}
+	// Most recent first: a, c, b. A 20 byte trim keeps a and c.
+	cache.TrimToBytes(20)
+	if _, ok := cache.Get(b.ID); ok {
+		t.Error("the trim kept the least recently used entry")
+	}
+	for _, kept := range []Entry[[]byte]{a, c} {
+		if _, ok := cache.Get(kept.ID); !ok {
+			t.Errorf("the trim dropped %s, which fits", kept.Key)
+		}
+	}
+	if _, ok := cache.Lookup("b"); ok {
+		t.Error("the trimmed entry's key still resolves")
+	}
+	if got := cache.Bytes(); got != 20 {
+		t.Errorf("Bytes() = %d after the trim, want 20", got)
+	}
+
+	// An expired entry goes even when it fits.
+	*clock = clock.Add(2 * time.Hour)
+	cache.TrimToBytes(100)
+	cache.mu.Lock()
+	held := cache.bytes
+	cache.mu.Unlock()
+	if held != 0 {
+		t.Errorf("the trim kept %d bytes of expired entries", held)
+	}
+}
+
+func TestCacheTrimToBytesZeroDisarmsTheSweep(t *testing.T) {
+	cache := New(Config[[]byte]{
+		MaxBytes: 1 << 20,
+		TTL:      time.Hour,
+		Size:     func(v []byte) int64 { return int64(len(v)) },
+	})
+	defer cache.Close()
+	put(t, cache, "big", 64<<10)
+	cache.mu.Lock()
+	armed := cache.sweepTimer != nil
+	cache.mu.Unlock()
+	if !armed {
+		t.Fatal("a held entry armed no sweep")
+	}
+	cache.TrimToBytes(0)
+	if !sweptClean(cache) {
+		t.Fatal("trimming to zero left bytes held or the sweep armed")
+	}
+}

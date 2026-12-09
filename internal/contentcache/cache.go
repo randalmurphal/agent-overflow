@@ -207,6 +207,23 @@ func (c *Cache[V]) Clear() {
 	c.stopSweepLocked()
 }
 
+// TrimToBytes drops expired entries, then the least recently used ones
+// until at most maxBytes remain, for an idle owner to return the rest. A
+// dropped id misses like an expired one, so its client re-resolves it.
+// The sweep timer stops once nothing is held.
+func (c *Cache[V]) TrimToBytes(maxBytes int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropExpiredLocked(c.now())
+	for c.bytes > maxBytes {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+		c.removeLocked(oldest)
+	}
+}
+
 // Close permanently clears the cache, stops its sweep timer, and rejects any
 // subsequent Put so late in-flight work finishing after shutdown cannot retain
 // entries or re-arm a sweep timer.
