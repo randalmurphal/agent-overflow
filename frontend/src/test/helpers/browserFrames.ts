@@ -10,10 +10,11 @@ export function raf(): Promise<void> {
 }
 
 /**
- * How long `waitFor` waits by default: far above any settle on a loaded
+ * How long `waitFor`, and Testing Library's find queries and waitFor
+ * (setup.browser.ts), wait by default: far above any settle on a loaded
  * runner, and below the suite's hang timeout so the label names the wait.
  */
-const SETTLE_TIMEOUT_MS = 20_000;
+export const SETTLE_TIMEOUT_MS = 20_000;
 
 // Poll an observable predicate once a frame until it holds. The bound is
 // wall-clock time, not a frame count: work that yields between frames (a

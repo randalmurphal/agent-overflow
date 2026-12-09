@@ -26,6 +26,8 @@ import { resetFrontendPreferencesForTest } from '../lib/stores/frontendPreferenc
 import { resetClientDeviceNameForTest } from '../lib/stores/clientDeviceName.svelte';
 import { writeFrontendValue } from '../lib/stores/frontendStorage';
 import { installWaitForBackoff } from './waitForBackoff';
+import { configure } from '@testing-library/svelte';
+import { SETTLE_TIMEOUT_MS } from './helpers/browserFrames';
 
 const file = (globalThis as { __vitest_worker__?: { filepath?: string } }).__vitest_worker__?.filepath;
 if (file === undefined) throw new Error('setup.browser.ts: Vitest named no test file for this setup');
@@ -40,6 +42,9 @@ afterAll(async () => {
 
 installFileHooks();
 installWaitForBackoff();
+// Testing Library's default of 1 s is shorter than a cold mount takes on a
+// page that shares a busy host with the other pages.
+configure({ asyncUtilTimeout: SETTLE_TIMEOUT_MS });
 
 // Layout assertions measure text. Without the app's own faces they would
 // measure whatever fallback font the host has installed, which differs by

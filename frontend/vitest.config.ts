@@ -4,6 +4,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { playwright } from '@vitest/browser-playwright';
 import { globSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { threadPaneTracker } from './src/test/config/threadPaneTracker.ts';
 import { testResetsPlugin } from './src/test/config/testResetsPlugin.ts';
@@ -199,6 +200,11 @@ export function browserProject(name: string, include: string[], exclude: string[
       // so on a loaded host it outlives the test's deadline. The isolated
       // files follow, so the two projects never run pages side by side.
       sequence: { groupOrder: isolate ? 2 : 1 },
+      // Browser files wait on painted frames and timers, not CPU: on four
+      // cores Vitest's default of one page per core but one keeps the CPU
+      // about 6% busy. Six pages per core starve the frames that per-frame
+      // motion tests sample; three do not. Twelve is Vitest's own cap.
+      maxWorkers: Math.min(12, 3 * availableParallelism()),
       // Chromium needs none of setup.ts's happy-dom polyfills: only the
       // file and test resets (see the file).
       setupFiles: ['./src/test/setup.browser.ts'],
