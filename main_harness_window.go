@@ -73,14 +73,7 @@ func runWindowedShell(appService *App, srv *transport.Server, title string, nati
 			nativeWindow.publish(
 				nativeWindowPointer(getWindow),
 				func() (harnessrpc.WindowState, error) { return harnessWindowState(getWindow()) },
-				func(command harnessrpc.WindowCommand) error {
-					if background {
-						if err := backgroundWindowCommandError(command); err != nil {
-							return err
-						}
-					}
-					return driveHarnessWindow(getWindow(), command)
-				},
+				harnessWindowCommander(background, getWindow),
 			)
 		},
 		// Raw URL on purpose: webviewShell.run threads the client id on
@@ -128,6 +121,20 @@ func harnessWindowState(window *application.WebviewWindow) (harnessrpc.WindowSta
 			ScaleFactor:      screen.ScaleFactor,
 		},
 	}, nil
+}
+
+// harnessWindowCommander is the window's HarnessWindowCommand handler. A
+// background window refuses the commands that would show it or take focus
+// (backgroundWindowCommandError) before anything reaches the window.
+func harnessWindowCommander(background bool, getWindow func() *application.WebviewWindow) func(harnessrpc.WindowCommand) error {
+	return func(command harnessrpc.WindowCommand) error {
+		if background {
+			if err := backgroundWindowCommandError(command); err != nil {
+				return err
+			}
+		}
+		return driveHarnessWindow(getWindow(), command)
+	}
 }
 
 func driveHarnessWindow(window *application.WebviewWindow, command harnessrpc.WindowCommand) error {

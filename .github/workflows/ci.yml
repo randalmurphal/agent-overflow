@@ -150,6 +150,10 @@ jobs:
         env:
           AO_NATIVE_WINDOW_SMOKE: "1"
         run: make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS="-count=1 -v -run TestNative"
+      # A real background windowed harness, end to end: launched through
+      # ao-darwin-harness, rendering unseen, never frontmost, stopped by down.
+      - name: Run the background windowed harness smoke
+        run: make harness-window-smoke
       # The vendored modernc.org/memory Darwin decommit patch and the
       # store-level physical-footprint tests (the burst decommit and
       # ReleaseIdleMemory) only compile and run on macOS.

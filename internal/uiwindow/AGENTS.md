@@ -15,7 +15,8 @@ history too. The real-window tests run with `AO_NATIVE_WINDOW_SMOKE=1`
 never activates.
 
 PresentInBackground orders a hidden macOS window in transparent,
-click-through and above normal windows without making it key; isolated
+click-through, out of screen capture and above normal windows without
+making it key; isolated
 harness windows use it unless started with `--foreground`. WebKit throttles
 a hidden or covered window's page, and AppKit keeps part of a titled window
 on a screen, so do not replace it with hiding or off-screen placement.

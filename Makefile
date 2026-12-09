@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -13,7 +13,7 @@ help:
 		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
 		'Mobile browser: make e2e-mobile-browser (Chromium + WebKit)' \
-		'Harness: make harness | make harness-window | make harness-wsl' \
+		'Harness: make harness | make harness-window | make harness-window-smoke (macOS) | make harness-wsl' \
 		'Long-run: make soak | make soak-window | make soak-check' \
 		'Perf:    make perf-wsl | make soak-contract' \
 		'Smoke:   make e2e (mocked) | make provider-smoke (real tokens)' \
@@ -876,6 +876,16 @@ harness-window: harness-build
 	bin/ao-harness up $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)"; \
 	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1; do sleep 1; done
 endif
+
+# harness-window-smoke launches a background macOS windowed harness end to
+# end and checks that it renders unseen without taking focus
+# (cmd/ao-darwin-harness/window_smoke_test.go). It needs a login session and
+# the built frontend (frontend/dist).
+harness-window-smoke: mockprovider mockforge
+	go build -o bin/agent-overflow .
+	go build -o bin/ao-harness ./cmd/ao-harness
+	go build -o bin/ao-darwin-harness ./cmd/ao-darwin-harness
+	AO_NATIVE_HARNESS_WINDOW_SMOKE=1 $(MAKE) go-test GO_TEST_PKGS=./cmd/ao-darwin-harness GO_TEST_FLAGS="-count=1 -v -run TestBackgroundWindow"
 
 # soak-window IS the soak preset, so it spells --autopilot explicitly:
 # --soak alone is only the launcher-shell isolated backend, and the flag

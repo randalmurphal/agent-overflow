@@ -253,8 +253,9 @@ func (e *env) takeViewport(ctx context.Context, client *harnessclient.Client, se
 }
 
 func (e *env) renderViewport(view uiViewport, only string) {
-	e.printf("thread %s  settled=%t (quiet %.0fms)  dom=%d  panes=%d  overlays=%d\n",
+	e.printf("thread %s  settled=%t (quiet %.0fms)  page=%s focused=%t  dom=%d  panes=%d  overlays=%d\n",
 		orDash(view.ActiveThreadID), view.Settled, view.SinceMutationMs,
+		orDash(view.PageVisibility), view.PageFocused,
 		view.DomNodes, len(view.Panes), len(view.Overlays))
 	for _, overlay := range view.Overlays {
 		e.printf("  overlay %s %q\n", overlay.Kind, overlay.Name)

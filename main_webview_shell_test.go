@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/uikeys"
+	"agent-overflow/internal/windowgeom"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -151,5 +152,32 @@ func TestWebviewShellBackgroundOptions(t *testing.T) {
 		if opts.Hidden != background {
 			t.Errorf("background=%v: window Hidden = %v", background, opts.Hidden)
 		}
+	}
+}
+
+// A background window neither restores the saved placement nor persists its
+// own: a saved maximized placement would otherwise show the window
+// (uiwindow.RestoreAndTrack reveals it), and an invisible window's placement
+// would overwrite the one a foreground run saved.
+func TestWebviewShellBackgroundSkipsSavedPlacement(t *testing.T) {
+	saved := windowgeom.Geometry{X: 10, Y: 20, Width: 900, Height: 700, Maximized: true, Valid: true}
+	persisted := 0
+	shell := webviewShell{
+		loadGeometry:    func() windowgeom.Geometry { return saved },
+		persistGeometry: func(windowgeom.Geometry) { persisted++ },
+	}
+	got, sink := shell.placement()
+	if got != saved || sink == nil {
+		t.Fatalf("foreground placement = %+v, sink set %v; want the saved placement and its sink", got, sink != nil)
+	}
+	sink(got)
+	if persisted != 1 {
+		t.Fatalf("foreground sink persisted %d times, want 1", persisted)
+	}
+
+	shell.background = true
+	got, sink = shell.placement()
+	if got.Valid || sink != nil {
+		t.Fatalf("background placement = %+v, sink set %v; want no placement and no sink", got, sink != nil)
 	}
 }

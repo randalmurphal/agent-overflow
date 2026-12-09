@@ -7,7 +7,7 @@
 // a reader of the snapshot actually consumes. Geometry is exercised end
 // to end by e2e/tests/harness-bridge.spec.ts against a real browser.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_TEXT_HEAD,
   MAX_ROWS_PER_PANE,
@@ -103,6 +103,18 @@ describe('rectsOverlapVertically', () => {
 });
 
 describe('readViewport', () => {
+  it('reports whether the page is visible and focused', () => {
+    const doc = html('<div></div>');
+    const visibility = vi.spyOn(doc, 'visibilityState', 'get').mockReturnValue('hidden');
+    const focus = vi.spyOn(doc, 'hasFocus').mockReturnValue(false);
+    expect(readViewport(doc, { sinceMutationMs: 0 })).toMatchObject({ pageVisibility: 'hidden', pageFocused: false });
+    visibility.mockReturnValue('visible');
+    focus.mockReturnValue(true);
+    expect(readViewport(doc, { sinceMutationMs: 0 })).toMatchObject({ pageVisibility: 'visible', pageFocused: true });
+    visibility.mockRestore();
+    focus.mockRestore();
+  });
+
   it('reads panes, rows and their discriminators in document order', () => {
     const doc = html(`
       <section data-pane-id="pane-a" data-pane-kind="chat" data-pane-focused="true">

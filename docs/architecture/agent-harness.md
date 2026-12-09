@@ -201,7 +201,19 @@ rate, so a windowed run never takes the developer's screen or keyboard.
 Its page reports `document.hasFocus()` false. Add `--foreground` (`ao-harness
 up --window --foreground`, `make harness-window HARNESS_FOREGROUND=1`) to
 show an ordinary focused window, for a person to look at or to test focus
-behavior. Full contract: `docs/specs/testing-harness.md` §1-§2.
+behavior. Limits of the background window:
+
+- Display sleep and a locked screen still throttle its page, as they do
+  every window.
+- Sheets and dialogs the real browser engine (`AO_HARNESS_REAL_BROWSER=1`)
+  attaches to the window, such as a JavaScript alert or a file picker, are
+  as unreachable as the window; drive those with `--foreground`.
+- A covered `--foreground` window is throttled and a background one is not,
+  so timings, `ao-harness compare` capsules and bench baselines taken on
+  one side of that boundary do not compare with the other.
+
+`make harness-window-smoke` runs a background window end to end. Full
+contract: `docs/specs/testing-harness.md` §1-§2.
 
 ### The browser engine, and the one opt-in that un-stubs it
 
@@ -936,7 +948,7 @@ Query kinds, versioned `v: 1`:
 
 | kind | Answers |
 |---|---|
-| `viewport` | The semantic snapshot: per pane, the mounted timeline rows with `{itemId, kind, role, status, streaming, badge, rect, textHead}`, scroll position, open overlays by accessible name, the active thread id, and `settled` (no DOM mutation for 300ms). |
+| `viewport` | The semantic snapshot: per pane, the mounted timeline rows with `{itemId, kind, role, status, streaming, badge, rect, textHead}`, scroll position, open overlays by accessible name, the active thread id, `settled` (no DOM mutation for 300ms), and `pageVisibility` / `pageFocused` (the document's `visibilityState` and `hasFocus()`; a hidden page gets no animation frames and throttled timers, so timings read from it measure the throttle). |
 | `element` | `{count, first:{rect, visible, clipped, text, aria}}` for a CSS selector. A malformed selector errors; one that matches nothing answers `count: 0`. |
 | `globals` | Whitelisted read of a diagnostic global. A name outside the whitelist errors; a whitelisted name this build did not install answers `{unavailable: true}`. `__paneGeometry` and `uiTrace.recent` are genuinely absent in a harness build, because `make harness` builds with `UI_TRACE` unset. `__aoMemoryReport` and `__aoRevealDrain` are installed in EVERY build (main.ts) precisely because the things that read them (a memory probe, a measurement window's end) run against a harness binary. |
 | `perf` | Meter control. Driven by `HarnessPerf*`, not by a test directly. |

@@ -8,13 +8,14 @@ package uiwindow
 
 #import <AppKit/AppKit.h>
 
-// aoPresentInBackground orders the window in, fully transparent and
-// click-through, above normal windows on every Space, without making it key
-// or activating the app.
+// aoPresentInBackground orders the window in, fully transparent,
+// click-through and kept out of screen capture, above normal windows on
+// every Space, without making it key or activating the app.
 static void aoPresentInBackground(void *ptr) {
 	NSWindow *window = (__bridge NSWindow *)ptr;
 	window.alphaValue = 0;
 	window.ignoresMouseEvents = YES;
+	window.sharingType = NSWindowSharingNone;
 	window.level = NSFloatingWindowLevel;
 	window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
 		NSWindowCollectionBehaviorFullScreenAuxiliary |
@@ -37,8 +38,9 @@ import (
 // drop to about one a second. A window placed off screen does not escape
 // that, because AppKit keeps part of a titled window on a screen. So the
 // window is ordered in transparent, ignoring the mouse, above normal windows
-// and on every Space. The window server then reports it visible and its page
-// renders at full rate, while the user sees nothing and clicks pass through.
+// and on every Space, and out of screenshots and screen sharing. The window
+// server then reports it visible and its page renders at full rate, while
+// the user sees nothing and clicks pass through.
 // It is never made key, so the page reports document.hasFocus() false.
 //
 // The window must exist: call it after RestoreAndTrack, which creates the

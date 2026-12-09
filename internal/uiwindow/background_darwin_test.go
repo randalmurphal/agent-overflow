@@ -91,16 +91,23 @@ func TestNativeBackgroundWindowRendersWithoutTakingFocus(t *testing.T) {
 		if p.AppActive || p.Key {
 			t.Fatalf("%s: the window took focus: %+v", stage, p)
 		}
-		if !p.Ordered || p.Alpha != 0 || !p.IgnoresMouse || !p.AboveNormal || !p.JoinsAllSpaces {
-			t.Fatalf("%s: the window is not presented transparent, click-through and above normal windows on every Space: %+v", stage, p)
+		if !p.Ordered || p.Alpha != 0 || !p.IgnoresMouse || !p.SharingNone || !p.AboveNormal {
+			t.Fatalf("%s: the window is not presented transparent, click-through, out of screen capture and above normal windows: %+v", stage, p)
+		}
+		if !p.JoinsAllSpaces || !p.FullScreenAuxiliary || !p.Transient || !p.IgnoresCycle {
+			t.Fatalf("%s: the window does not follow the user across Spaces outside Mission Control and window cycling: %+v", stage, p)
 		}
 	}
 	checkUnseen("presented")
 	waitfor.Until(t, "the window server to report the window visible", func() bool { return read().OcclusionVisible })
 
-	// 60 Hz gives about 30 frames a report; a throttled page gives none.
+	// 60 Hz gives about 30 frames a report and 10 ms timers about 40 ticks; a
+	// throttled page gives no frames and a tick or two.
 	awaitReport(t, reports, "full-rate rendering", func(r renderReport) bool {
-		return r.visibility == "visible" && r.frames >= 10 && !r.focus
+		if r.focus {
+			t.Fatalf("the background page has focus: %v", r)
+		}
+		return r.visibility == "visible" && r.frames >= 10 && r.ticks >= 10
 	})
 	checkUnseen("rendering")
 }

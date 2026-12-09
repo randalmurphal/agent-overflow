@@ -169,12 +169,7 @@ func (s webviewShell) run() error {
 	// flashing at normal size or always landing on the primary. See
 	// uiwindow.RestoreAndTrack for why creation must happen here.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		saved, persist := windowgeom.Geometry{}, s.persistGeometry
-		if !s.background {
-			saved = s.loadGeometry()
-		} else {
-			persist = nil
-		}
+		saved, persist := s.placement()
 		w, flush := uiwindow.RestoreAndTrack(app, opts, saved, persist)
 		if s.background {
 			if err := uiwindow.PresentInBackground(w); err != nil {
@@ -210,6 +205,17 @@ func (s webviewShell) run() error {
 		flush()
 	}
 	return errors.Join(runErr, presented)
+}
+
+// placement is the saved window placement the window restores and the sink
+// its changes persist to. A background window has neither: it opens at the
+// default size, so a saved maximized or fullscreen placement cannot show it,
+// and an invisible window's placement is not worth keeping.
+func (s webviewShell) placement() (windowgeom.Geometry, func(windowgeom.Geometry)) {
+	if s.background {
+		return windowgeom.Geometry{}, nil
+	}
+	return s.loadGeometry(), s.persistGeometry
 }
 
 // applicationOptions are the Wails application options for this shell. A

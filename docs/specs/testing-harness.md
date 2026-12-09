@@ -87,8 +87,8 @@ Windowed-harness specifics, versus `runDesktop`:
 - **Presentation (macOS)**: by default the window never takes the
   developer's screen or focus. The app runs with the accessory activation
   policy (no Dock icon, never activated by Wails), and the window, created
-  hidden, is ordered in transparent, click-through, above normal windows
-  and on every Space without becoming key
+  hidden, is ordered in transparent, click-through, out of screen capture,
+  above normal windows and on every Space without becoming key
   (`uiwindow.PresentInBackground`). WebKit throttles a hidden or covered
   window's page (no `requestAnimationFrame`, timers near 1 Hz), and AppKit
   keeps part of a titled window on a screen, so neither a hidden nor an
