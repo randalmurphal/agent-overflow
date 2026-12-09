@@ -291,7 +291,7 @@ func TestCreateRepoDefaultSpecStartsNoGit(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	dir := filepath.Join(t.TempDir(), "repo")
 	err := CreateRepo(dir, RepoSpec{Dirty: map[string]string{"a.txt": "a\n"}})
-	os.Setenv("PATH", path)
+	t.Setenv("PATH", path)
 	if err != nil {
 		t.Fatalf("CreateRepo without git on PATH: %v", err)
 	}
