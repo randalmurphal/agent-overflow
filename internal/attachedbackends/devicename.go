@@ -27,6 +27,11 @@ func (c *carrier) syncDeviceName() {
 		lastAttempted := ""
 		defer func() {
 			c.nameSync.Store(false)
+			// Shutdown has begun: the loop no longer runs, so a successor
+			// would find the same unsynced name and start another.
+			if c.life.Err() != nil {
+				return
+			}
 			// Release the worker before checking, so a notification either
 			// starts a worker itself or is observed here. Retry a failed call
 			// only for a newer name, never repeatedly for the same failure.

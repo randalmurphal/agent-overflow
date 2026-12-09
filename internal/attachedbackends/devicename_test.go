@@ -143,3 +143,34 @@ func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 		})
 	}
 }
+
+// A name sync started after shutdown begins ends without a successor, even
+// though the name it would send stays unsynced.
+func TestDeviceNameSyncAfterBeginCloseDoesNotRespawn(t *testing.T) {
+	manager, dir := newManager(t)
+	seed(t, dir, deviceclient.Session{BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "credential", Label: "old", ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()})
+	c, err := manager.carrier(t.Context(), "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	c.labelGetter = func() (string, error) {
+		reads.Add(1)
+		return "Studio", nil
+	}
+	manager.BeginClose()
+	c.syncDeviceName()
+	// A worker that starts a successor before it leaves keeps the group
+	// busy for good, so the join is the oracle.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := c.wg.WaitContext(ctx); err != nil {
+		t.Fatalf("name sync still running after shutdown began (%d label reads): %v", reads.Load(), err)
+	}
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("label reads = %d after shutdown began, want 0", got)
+	}
+	if c.nameSync.Load() {
+		t.Fatal("name sync still marked running")
+	}
+}

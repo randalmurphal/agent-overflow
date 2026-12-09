@@ -500,8 +500,14 @@ func TestGitLabReactionsConcurrentColdReadsShareOneRequest(t *testing.T) {
 		}()
 	}
 	<-started
-	// The second read joins the flight while the first is held.
-	<-joined
+	// The second read joins the flight while the first is held. Only the
+	// first request is held, so a read that ran its own request instead
+	// finishes here.
+	select {
+	case <-joined:
+	case <-results:
+		t.Fatalf("a read finished while the first was held: it made its own request (%d requests) instead of joining", countOps(calls, "MRNoteReactions"))
+	}
 	releaseHeld(release)
 	for range 2 {
 		if out := <-results; len(out.Threads[0].Comments[0].Reactions) != 1 {

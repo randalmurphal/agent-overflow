@@ -2697,10 +2697,22 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			BootFailures:  s.bootFailureList(),
 		},
 	}, profile)
-	// Best-effort close. Read errors above already represent a closed
-	// connection; any normal-closure send here is for the other half
-	// of the bidirectional handshake.
-	_ = conn.Close(1000, "")
+	s.closeConn(conn)
+}
+
+// closeConn ends an accepted WebSocket once its handler has returned. A
+// read error above usually means the socket is already closed; otherwise a
+// normal closure completes the handshake for the peer. Once Shutdown has
+// begun the socket closes at once instead: Shutdown joins this handler, and
+// a read loop that saw the cancellation before its next read leaves the
+// socket open, so a normal closure would wait up to the library's 5s for a
+// peer that never replies.
+func (s *Server) closeConn(conn *websocket.Conn) {
+	if s.rootCtx.Err() != nil {
+		_ = conn.CloseNow()
+		return
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
 func (s *Server) backendName() string {

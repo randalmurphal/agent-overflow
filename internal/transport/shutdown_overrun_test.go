@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -156,5 +158,40 @@ func TestShutdownWithinItsDrainDeadlineLogsNothing(t *testing.T) {
 	}
 	if text := capture.String(); strings.Contains(text, drainOverrun) || strings.Contains(text, "goroutine profile:") {
 		t.Fatalf("a drain inside its deadline reported an overrun; log:\n%s", text)
+	}
+}
+
+// A connection whose handler returns once Shutdown has begun closes
+// without waiting on a peer that never answers the close handshake.
+func TestCloseConnDuringShutdownDoesNotWaitOnASilentPeer(t *testing.T) {
+	accepted := make(chan *websocket.Conn, 1)
+	held := make(chan struct{})
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		accepted <- conn
+		<-held
+	}))
+	t.Cleanup(peer.Close)
+	t.Cleanup(func() { close(held) })
+	// The client never reads, so it never answers a close frame.
+	client, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(peer.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.CloseNow() })
+	conn := <-accepted
+
+	rootCtx, rootCancel := context.WithCancelCause(t.Context())
+	rootCancel(errServerShutdown)
+	s := &Server{rootCtx: rootCtx}
+	start := time.Now()
+	s.closeConn(conn)
+	// A normal closure waits 5s for the reply; an immediate close does not.
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Fatalf("closeConn during shutdown took %s waiting on the peer's close reply", elapsed)
 	}
 }

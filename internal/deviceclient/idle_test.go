@@ -81,7 +81,9 @@ func TestPinnedTransportRedialsAfterItsIdleWindow(t *testing.T) {
 		t.Fatalf("a burst opened %d connections, want 1", got)
 	}
 	// The server sets no idle timeout, so the only closer is the client's.
-	waitfor.Until(t, "the client to close its idle connection", func() bool { return closed.Load() == 1 })
+	// The bound sits far below both the production window and net/http's
+	// 90s default, so a transport that drops pinnedIdleConnTimeout fails.
+	waitfor.Within(t, 2*time.Second, "the client to close its idle connection", func() bool { return closed.Load() == 1 })
 	if err := get(context.Background(), client, server.URL); err != nil {
 		t.Fatal(err)
 	}
