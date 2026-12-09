@@ -14,12 +14,12 @@
   // catches up immediately instead of waiting on the ~250ms fs-watcher
   // debounce; the backend pushes that same refresh to the other panes.
 
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { forgeLabels } from '../../utils/forgeLabels';
   import { handleExternalURL, safeExternalURL } from '../../stores/externalLinks';
-  import { OPEN_GIT_DIALOG_EVENT, type OpenGitDialogDetail } from '../../stores/eventNames';
+  import { onGitDialogRequest, type GitDialogKind } from '../../stores/uiChannels';
   import ConfirmDialog from '../shared/ConfirmDialog.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
@@ -117,13 +117,13 @@
 
   let menuTriggerEl: HTMLButtonElement | undefined = $state(undefined);
 
-  // Palette commands reach the dialogs through this event because they hold
-  // no reference to this control. The Create PR/MR dialog opens only where
-  // the menu item would act: an existing PR/MR opens in the browser instead.
-  function handleOpenGitDialog(event: Event): void {
-    const detail = (event as CustomEvent<OpenGitDialogDetail | undefined>).detail;
-    if (!detail || detail.paneId !== pane.paneId || workspace === null) return;
-    switch (detail.dialog) {
+  // Palette commands reach the dialogs through this channel because they
+  // hold no reference to this control. The Create PR/MR dialog opens only
+  // where the menu item would act: an existing PR/MR opens in the browser
+  // instead.
+  function handleOpenGitDialog(paneId: string, dialog: GitDialogKind): void {
+    if (paneId !== pane.paneId || workspace === null) return;
+    switch (dialog) {
       case 'commit':
         if (!gitUngranted) showCommit = true;
         break;
@@ -134,15 +134,7 @@
     }
   }
 
-  onMount(() => {
-    window.addEventListener(OPEN_GIT_DIALOG_EVENT, handleOpenGitDialog);
-  });
-
-  onDestroy(() => {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener(OPEN_GIT_DIALOG_EVENT, handleOpenGitDialog);
-    }
-  });
+  onMount(() => onGitDialogRequest(handleOpenGitDialog));
 
   let worktreePath = $derived(pane.thread?.worktreePath ?? '');
   // Forge-aware labels for the menu item. Falls back to GitHub strings

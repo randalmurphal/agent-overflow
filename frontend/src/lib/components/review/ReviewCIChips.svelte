@@ -1,5 +1,6 @@
 <script lang="ts">
   import ExternalLink from '@lucide/svelte/icons/external-link';
+  import { SvelteMap } from 'svelte/reactivity';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Icon from '../primitives/Icon.svelte';
   import Popover from '../primitives/Popover.svelte';
@@ -52,7 +53,7 @@
   }: Props = $props();
 
   let openStageIndex: number | null = $state(null);
-  let chipEls: (HTMLElement | undefined)[] = $state([]);
+  const chipEls = new SvelteMap<number, HTMLElement>();
 
   const stages = $derived(pipeline?.stages ?? []);
   const openStage = $derived(openStageIndex !== null ? (stages[openStageIndex] ?? null) : null);
@@ -109,7 +110,7 @@
   {#if stages.length > 0}
     {#each stages as stage, index (stageKeys[index] ?? index)}
       <button
-        bind:this={chipEls[index]}
+        bind:this={() => chipEls.get(index), (el) => { if (el) chipEls.set(index, el); else chipEls.delete(index); }}
         type="button"
         class="flex h-6 items-center gap-1.5 rounded border border-border-subtle px-1.5 hover:bg-surface-2/60 compact:h-8 compact:select-none {openStageIndex === index ? 'bg-surface-2/60' : ''}"
         title={stageTooltip(stage)}
@@ -161,7 +162,7 @@
 </div>
 
 <Popover
-  anchor={openStageIndex !== null ? chipEls[openStageIndex] : undefined}
+  anchor={openStageIndex !== null ? chipEls.get(openStageIndex) : undefined}
   open={openStage !== null}
   onClose={() => { openStageIndex = null; }}
   placement="bottom-start"

@@ -143,7 +143,7 @@ export function createAttachmentPreviews(
       if (cached) initialSeed[attachment.id] = cached;
     }
   }
-  let previews = $state<Record<string, ImagePreviewItem>>(initialSeed);
+  let previews = $state.raw<Readonly<Record<string, ImagePreviewItem>>>(initialSeed);
   const loading = new Map<string, Promise<ImagePreviewItem | null>>();
   let loadGeneration = 0;
 
@@ -158,9 +158,7 @@ export function createAttachmentPreviews(
       // handle — fall through and reload instead of returning it).
       const cached = options.cache.get(attachment.id);
       if (cached) {
-        // Compare by blob URL, not object identity: `existing` comes back
-        // through the $state proxy, so it is never `===` the raw cache
-        // entry even when it mirrors it.
+        // Adopt the cache entry when it names a different blob than ours.
         if (existing?.url !== cached.url) {
           previews = { ...previews, [attachment.id]: cached };
         }

@@ -7,7 +7,7 @@ import {
   getPane,
   openThreadFromNavigation,
 } from './panes.svelte';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { onPaneReveal } from './uiChannels';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import {
   getPaneLayoutItems,
@@ -192,10 +192,10 @@ describe('companionPanes store', () => {
     }
     document.body.appendChild(strip);
     const revealed: string[] = [];
-    const onReveal = ((event: CustomEvent<{ paneId: string }>) => {
-      revealed.push(event.detail.paneId);
-    }) as EventListener;
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const onReveal = (paneId: string) => {
+      revealed.push(paneId);
+    };
+    const offReveal = onPaneReveal(onReveal);
     try {
       // The companion's own close control: the thread comes back, not the
       // plan pane that is left beside it.
@@ -207,7 +207,7 @@ describe('companionPanes store', () => {
       closeCompanion('plan-main');
       expect(revealed).toEqual(['main']);
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
       strip.remove();
       setCompactLayoutForTest(false);
     }
@@ -218,12 +218,12 @@ describe('companionPanes store', () => {
     createPane('main');
     openCompanion('main', 'review');
     const onReveal = vi.fn();
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const offReveal = onPaneReveal(onReveal);
     try {
       closeCompanion('review-main');
       expect(onReveal).not.toHaveBeenCalled();
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
     }
   });
 
@@ -258,14 +258,14 @@ describe('companionPanes store', () => {
     createPane('main');
     focusPane('main');
     const onReveal = vi.fn();
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const offReveal = onPaneReveal(onReveal);
     try {
       openCompanion('main', 'plan');
       expect(getFocusedPaneId()).toBe('main');
       expect(onReveal).toHaveBeenCalledTimes(1);
-      expect((onReveal.mock.calls[0][0] as CustomEvent<{ paneId: string }>).detail.paneId).toBe('plan-main');
+      expect(onReveal.mock.calls[0][0]).toBe('plan-main');
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
     }
   });
 

@@ -20,7 +20,7 @@
   import { asProviderID, type ProviderID } from '../../types/providers';
   import { searchHighlightSegments } from '../../utils/highlight';
   import { isImeComposingEvent } from '../../utils/imeComposition';
-  import { PICKER_TOGGLE_INPUT_EVENT } from '../../stores/eventNames';
+  import { onPickerToggleInput } from '../../stores/uiChannels';
   import { assistantsSignature } from '../../stores/assistants.svelte';
 
   interface Props {
@@ -40,7 +40,7 @@
   let query = $state('');
   let searchEl: HTMLInputElement | undefined = $state(undefined);
   let listEl: HTMLDivElement | undefined = $state(undefined);
-  let hits: ThreadMessageHit[] = $state([]);
+  let hits: ThreadMessageHit[] = $state.raw([]);
   // The query the backend matched `hits` with; their highlight follows it,
   // not the input, which may have moved on while the next search waits.
   let hitsQuery = $state('');
@@ -128,17 +128,15 @@
   });
 
   $effect(() => {
-    if (!open || typeof window === 'undefined') return;
-    const handler = (): void => {
+    if (!open) return;
+    return onPickerToggleInput(() => {
       if (document.activeElement === searchEl) {
         listEl?.focus();
       } else {
         searchEl?.focus();
         searchEl?.select();
       }
-    };
-    window.addEventListener(PICKER_TOGGLE_INPUT_EVENT, handler);
-    return () => window.removeEventListener(PICKER_TOGGLE_INPUT_EVENT, handler);
+    });
   });
 
   async function openHit(hit: ThreadMessageHit): Promise<void> {

@@ -30,7 +30,7 @@ import {
 } from './selectedBackend.svelte';
 import { onBackendDetached } from '../transport/backends';
 import { onThreadOwnershipChanged } from '../transport/entityIndex';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { requestPaneReveal } from './uiChannels';
 import {
   onWatchedThreadsComposed,
   refreshWatchedThreads,
@@ -158,7 +158,7 @@ function requestPanePersistence(): void {
  * focus-trap restores re-fire focus events, and revealing on those yanked
  * the strip away from wherever the user had scrolled.
  *
- * One reveal lives outside this event: PaneHost itself snaps the focused
+ * One reveal lives outside this channel: PaneHost itself snaps the focused
  * pane into view when the strip (re)appears (startup restore, global
  * settings surface closing) — it cannot route through here because
  * PaneHost mounts after the restore flow runs, so no listener exists yet.
@@ -167,9 +167,7 @@ export function revealPane(paneId: string): void {
   if (typeof window === 'undefined' || !paneId) return;
   // Under the compact layout "show this pane" also means "leave the list".
   showCompactThread();
-  window.dispatchEvent(new CustomEvent(REVEAL_PANE_EVENT, {
-    detail: { paneId },
-  }));
+  requestPaneReveal(paneId);
 }
 
 function hasLayoutPane(paneId: string): boolean {

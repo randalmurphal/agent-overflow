@@ -95,7 +95,7 @@
         : 'Sign in',
   );
   let accountsBox = $state<DOMRectReadOnly | undefined>(undefined);
-  let loginLabelBox = $state<ResizeObserverSize[] | undefined>(undefined);
+  let loginLabelBox = $state.raw<ResizeObserverSize[] | undefined>(undefined);
   let loginLabelFits = $derived(
     !accountsBox || !loginLabelBox?.[0] || loginLabelBox[0].inlineSize <= accountsBox.width,
   );

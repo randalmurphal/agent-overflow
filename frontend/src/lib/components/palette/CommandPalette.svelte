@@ -25,7 +25,7 @@
   import { fuzzyFilter } from '../../utils/fuzzy';
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import { chordHintForCommand } from '../../stores/keybindings.svelte';
-  import { PICKER_TOGGLE_INPUT_EVENT } from '../../stores/eventNames';
+  import { onPickerToggleInput } from '../../stores/uiChannels';
   import Modal from '../primitives/Modal.svelte';
   import PaletteResultRow from './PaletteResultRow.svelte';
 
@@ -50,17 +50,15 @@
   const targetPaneId = $derived(open ? untrack(() => context?.paneId ?? null) : null);
 
   $effect(() => {
-    if (!open || typeof window === 'undefined') return;
-    const handler = (): void => {
+    if (!open) return;
+    return onPickerToggleInput(() => {
       if (document.activeElement === inputEl) {
         listEl?.focus();
       } else {
         inputEl?.focus();
         inputEl?.select();
       }
-    };
-    window.addEventListener(PICKER_TOGGLE_INPUT_EVENT, handler);
-    return () => window.removeEventListener(PICKER_TOGGLE_INPUT_EVENT, handler);
+    });
   });
 
   let activeContext = $derived(

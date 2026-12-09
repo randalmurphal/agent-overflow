@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ReviewCIChips from './ReviewCIChips.svelte';
 import { resetRunMode, setRunMode } from '../../../test/runMode';
 import type { CIPipeline } from '../../types/models';
+import type { PopoverFloatingEl } from '../../utils/popoverOwnership';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 // A stage's job rows do one of three things: open the job's log, open its
@@ -73,6 +74,16 @@ describe('<ReviewCIChips> job rows', () => {
     await openStage();
     await fireEvent.click(jobRow('unit'));
     expect(onOpenJob).toHaveBeenCalledWith('external', expect.objectContaining({ id: '20' }));
+  });
+
+  it('anchors the stage popover at the chip that opened it', async () => {
+    const second = { ...PIPELINE.stages[0], name: 'lint' };
+    render(ReviewCIChips, { pipeline: { ...PIPELINE, stages: [PIPELINE.stages[0], second] }, loading: false, error: null, onOpenJob: vi.fn() });
+    const chips = screen.getAllByTestId('review-ci-chip');
+    await fireEvent.click(chips[1]);
+    await waitFor(() => expect(screen.getAllByTestId('review-ci-job')).toHaveLength(3));
+    const floating = screen.getAllByTestId('review-ci-job')[0].closest('[data-popover]') as PopoverFloatingEl | null;
+    expect(floating?.__popoverAnchor).toBe(chips[1]);
   });
 
   afterEach(() => {

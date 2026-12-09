@@ -18,7 +18,7 @@ import {
   __seedGitStatusErrorForTest,
   __seedGitStatusForTest,
 } from '../../stores/gitStatusStore.svelte';
-import { OPEN_GIT_DIALOG_EVENT } from '../../stores/eventNames';
+import { requestGitDialog } from '../../stores/uiChannels';
 import { buildPane as buildRegisteredPane, makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { idleWorkspaceActivity, busyWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
@@ -355,7 +355,7 @@ describe('<GitActionsControl> palette dialog event', () => {
   });
 
   function dispatchOpen(paneId: string, dialog: 'commit' | 'createPR'): void {
-    window.dispatchEvent(new CustomEvent(OPEN_GIT_DIALOG_EVENT, { detail: { paneId, dialog } }));
+    requestGitDialog(paneId, dialog);
   }
 
   afterEach(() => {

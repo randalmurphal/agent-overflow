@@ -29,7 +29,7 @@ import {
   revealPane,
   syncThread,
 } from './panes.svelte';
-import { REVEAL_PANE_EVENT } from './eventNames';
+import { onPaneReveal } from './uiChannels';
 import { createThreadPane } from './thread.svelte';
 import {
   getThreads,
@@ -331,15 +331,15 @@ describe('panes store', () => {
       focusPane('right');
 
       const reveals: string[] = [];
-      const onReveal = (event: Event) => {
-        reveals.push((event as CustomEvent<{ paneId: string }>).detail.paneId);
+      const onReveal = (paneId: string) => {
+        reveals.push(paneId);
       };
-      window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+      const offReveal = onPaneReveal(onReveal);
       try {
         const mounted = await mountThreadInPane(thread, right);
         expect(mounted).toBe(left);
       } finally {
-        window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+        offReveal();
       }
 
       expect(panesShowingThread('already-open')).toEqual([left]);
@@ -405,7 +405,7 @@ describe('panes store', () => {
         { id: 'right', paneId: 'right', kind: 'thread', widthPx: 1 },
       ]);
       const onReveal = vi.fn();
-      window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+      const offReveal = onPaneReveal(onReveal);
       try {
         focusPane('right');
         expect(getFocusedPaneId()).toBe('right');
@@ -414,7 +414,7 @@ describe('panes store', () => {
         revealPane('right');
         expect(onReveal).toHaveBeenCalledTimes(1);
       } finally {
-        window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+        offReveal();
       }
     });
 

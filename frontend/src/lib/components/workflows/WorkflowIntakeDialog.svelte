@@ -36,7 +36,7 @@
   let ungranted = $derived(grant !== 'granted');
   let goal = $state('');
   let workflowId = $state('');
-  let seeds = $state<Record<string, unknown>>({});
+  let seeds = $state.raw<Record<string, unknown>>({});
   let baseBranch = $state('');
   let baseBranchEdited = $state(false);
   let stepMode = $state(false);

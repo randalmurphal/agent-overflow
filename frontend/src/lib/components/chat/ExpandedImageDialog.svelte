@@ -65,11 +65,11 @@
   // Per image id, for the image on screen and its neighbours: stepping back
   // does not fetch again, and a long set costs three originals, not all of
   // them. Close revokes whatever is left.
-  let originals = $state<Record<string, OriginalState>>({});
+  let originals = $state.raw<Record<string, OriginalState>>({});
   const RETAINED_NEIGHBOURS = 1;
   // The size the painted bytes decoded to, for an image whose original size
   // the opener did not know.
-  let decoded = $state<Record<string, ContentSize>>({});
+  let decoded = $state.raw<Record<string, ContentSize>>({});
 
   const original = $derived(image ? originals[image.id] : undefined);
   const src = $derived(original?.kind === 'ready' ? original.url : (image?.url ?? ''));

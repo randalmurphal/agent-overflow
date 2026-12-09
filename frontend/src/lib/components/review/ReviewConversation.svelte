@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import ChatMarkdown from '../chat/ChatMarkdown.svelte';
   import ReviewAvatar from './ReviewAvatar.svelte';
   import ReviewConversationCommits from './ReviewConversationCommits.svelte';
@@ -13,6 +13,7 @@
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, reviewEventLabel, reviewEventTone } from '../../utils/reviewReadiness';
   import type { ReviewPaneState } from '../../stores/reviewPane.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   // The Conversation section's body: ONE chronological feed (newest
   // first) interleaving thread cards, review verdicts, forge events
@@ -124,15 +125,32 @@
     else if (rect.bottom > view.bottom) scroller.scrollTop += Math.min(rect.bottom - view.bottom, rect.top - view.top);
   }
 
-  // Restore the reading place once the cards have laid out (a markdown
-  // body reports its height a flush after mount): by entry, else by the
-  // remembered offset. A staged jump decides the place instead.
+  // Work that needs the cards laid out: a markdown body reports its
+  // height a flush after mount, and a resize observer's first notice comes
+  // after the layout of every flush before the frame and before it
+  // paints. A job outlives the effect that asked for it (the effect
+  // re-runs when it consumes its request) and ends with the component.
+  const layoutJobs = createLifetime();
+  onDestroy(layoutJobs.dispose);
+  function afterLayout(job: () => void): void {
+    const root = rootEl;
+    if (!root) return;
+    const life = layoutJobs.child();
+    life.observe(new ResizeObserver(() => {
+      life.dispose();
+      job();
+    }), root);
+  }
+
+  // Restore the reading place once the cards have laid out: by entry,
+  // else by the remembered offset. A staged jump decides the place
+  // instead.
   $effect(() => {
     const scroller = scrollerOf();
     if (!scroller) return;
-    let live = true;
-    void tick().then(() => {
-      if (!live || !scroller.isConnected) return;
+    const life = createLifetime();
+    life.observe(new ResizeObserver((_entries, observer) => {
+      observer.disconnect();
       if (!review.pendingConversationThreadId && !review.pendingConversationArrivalId) {
         const anchor = review.conversationAnchor;
         const el = anchor ? entryOf(anchor.id) : null;
@@ -145,20 +163,16 @@
       }
       placed = true;
       holdPlace();
-    });
-    const onScroll = () => {
+    }), scroller);
+    life.listen(scroller, 'scroll', () => {
       if (!placed) return;
       const own = heldScrollTop !== null && Math.abs(scroller.scrollTop - heldScrollTop) < 1;
       heldScrollTop = null;
       if (own) noteArrivalSeen(scroller);
       else recordPlace(scroller);
-    };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      live = false;
-      placed = false;
-      scroller.removeEventListener('scroll', onScroll);
-    };
+    }, { passive: true });
+    life.add(() => { placed = false; });
+    return life.dispose;
   });
 
   $effect(() => {
@@ -185,7 +199,7 @@
     if (!target) return;
     untrack(() => {
       review.consumePendingConversationArrival();
-      void tick().then(() => {
+      afterLayout(() => {
         const scroller = scrollerOf();
         const el = entryOf(target);
         if (!scroller || !el) return;
@@ -257,14 +271,13 @@
     const el = rootEl.querySelector(`[data-thread-id="${CSS.escape(target)}"]`);
     review.consumePendingConversationThreadId();
     if (!el) return;
-    // A freshly mounted feed's card bodies lay out a flush after mount
-    // (ReviewResizableBody waits the same tick), so scrolling now would
-    // aim at a shorter feed. The jump owns the section's reading offset
-    // (the store drops the remembered one when it stages the jump):
-    // record where it landed, scroll event or not, so a remount of the
-    // overview row comes back here.
+    // A freshly mounted feed's card bodies lay out a flush after mount, so
+    // scrolling now would aim at a shorter feed. The jump owns the
+    // section's reading offset (the store drops the remembered one when it
+    // stages the jump): record where it landed, scroll event or not, so a
+    // remount of the overview row comes back here.
     const scroller = rootEl.parentElement;
-    void tick().then(() => {
+    afterLayout(() => {
       if (!el.isConnected) return;
       el.scrollIntoView({ block: 'nearest' });
       if (scroller) review.setOverviewSectionScrollTop('conversation', scroller.scrollTop);

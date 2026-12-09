@@ -27,7 +27,7 @@
   let agentId = $derived(opening?.agentId ?? null);
   let thread = $derived(agentId === null ? undefined : assistantCurrentThread(agentId));
   let all = $state(false);
-  let selected: string[] = $state([]);
+  let selected: string[] = $state.raw([]);
   let saving = $state(false);
   let error: string | null = $state(null);
 
@@ -66,7 +66,7 @@
     error = null;
     try {
       const target = requireEntityBackend(backend);
-      await withBackendTarget(target, () => SetAssistantProjects(current.id, all, all ? [] : selected.slice()));
+      await withBackendTarget(target, () => SetAssistantProjects(current.id, all, all ? [] : selected));
       // The row broadcast updates the card whatever became of this opening.
       closeAssistantProjectsDialog(opened);
     } catch (err) {

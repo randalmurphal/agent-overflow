@@ -38,12 +38,12 @@
   let deleting = $state(false);
   let loadError = $state('');
   let forgeWarning = $state('');
-  let candidates: BranchPruneCandidate[] = $state([]);
-  let checked: Record<string, boolean> = $state({});
+  let candidates: BranchPruneCandidate[] = $state.raw([]);
+  let checked: Record<string, boolean> = $state.raw({});
   // Per-branch refusal/failure reasons from the last delete attempt.
   // Rendered inline (the dialog stays open on partial failure) because
   // the refreshed preview shows classification reasons, not these.
-  let failures: Record<string, string> = $state({});
+  let failures: Record<string, string> = $state.raw({});
 
   let checkedCount = $derived(candidates.filter((c) => checked[c.branch]).length);
   let failureEntries = $derived(Object.entries(failures));

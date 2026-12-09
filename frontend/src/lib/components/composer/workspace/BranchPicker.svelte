@@ -143,7 +143,7 @@
   let showRefreshTags = $derived(tagsSupported && !!pane.gitStatus.status?.hasOriginRemote);
 
   // Recent picks, as wire refs, read once per open.
-  let mruRefs: string[] = $state([]);
+  let mruRefs: string[] = $state.raw([]);
   let pickerRows = $derived(orderPickerRows({
     branches: pickerBranches.branches,
     tags: pickerTags.tags,

@@ -20,7 +20,7 @@
   let { file, thread }: Props = $props();
 
   let open = $state(false);
-  let rows: PatchDisplayRow[] = $state([]);
+  let rows: PatchDisplayRow[] = $state.raw([]);
   let lost = $state(false);
 
   async function load(): Promise<void> {

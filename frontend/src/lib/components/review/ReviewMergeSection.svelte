@@ -12,6 +12,7 @@
   import ReviewMergeMessageEditor from './ReviewMergeMessageEditor.svelte';
   import ReviewResizableBody from './ReviewResizableBody.svelte';
   import { tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { PR_MANAGE_ACTION_LABEL } from '../../stores/prManage.svelte';
   import { canBypass, dismissibleChangeRequests, methodHasCommitMessage } from '../../utils/prManage';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
@@ -111,14 +112,14 @@
   // Edited text stays on screen after its method stopped making a commit,
   // so it is not lost; the editor says it will not be used.
   const showMessage = $derived(showMerge && armed === null && (offerMessage || message.edited) && message.open);
-  const dismissAnchors: Record<string, HTMLElement | undefined> = $state({});
+  const dismissAnchors = new SvelteMap<string, HTMLElement>();
   // The open Dismiss reason: its anchor and whose review it dismisses.
   const dismissing = $derived.by(() => {
     const id = manage.dismissDraft?.reviewId;
     if (!id) return null;
     for (const blocker of blockers) {
       const entry = blocker.changeRequests?.find((each) => each.reviewId === id);
-      if (entry) return { anchor: dismissAnchors[id], who: authorDisplayName({ authorLogin: entry.authorLogin, authorName: entry.authorName }) };
+      if (entry) return { anchor: dismissAnchors.get(id), who: authorDisplayName({ authorLogin: entry.authorLogin, authorName: entry.authorName }) };
     }
     return null;
   });
@@ -142,7 +143,7 @@
     const id = manage.dismissDraft?.reviewId ?? null;
     const was = dismissOpenFor;
     dismissOpenFor = id;
-    if (was !== null && id === null) focusAfterSettle(dismissAnchors[was]?.querySelector('button'));
+    if (was !== null && id === null) focusAfterSettle(dismissAnchors.get(was)?.querySelector('button'));
   });
   let bypassWasPending = false;
   $effect(() => {
@@ -494,7 +495,7 @@
 
 {#snippet dismissButton(reviewId: string, who: string)}
   {@const pendingHere = manage.pending?.kind === 'dismiss' && manage.pending.target === reviewId}
-  <span bind:this={dismissAnchors[reviewId]} class="inline-flex shrink-0">
+  <span bind:this={() => dismissAnchors.get(reviewId), (el) => { if (el) dismissAnchors.set(reviewId, el); else dismissAnchors.delete(reviewId); }} class="inline-flex shrink-0">
   <Button
     variant="ghost"
     size="xs"

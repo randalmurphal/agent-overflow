@@ -134,7 +134,7 @@ export class RosterEditor {
   readonly #deps: RosterDeps;
   #profiles = $state<Draft<AgentProfile>>({ entries: [], removed: [] });
   #notes = $state<Draft<AgentNote>>({ entries: [], removed: [] });
-  #checks = $state<Record<string, ProfileCheck>>({});
+  #checks = $state.raw<Record<string, ProfileCheck>>({});
   #checkFailure = $state('');
   #restoreRefusal = $state('');
   /** The saved list the store last reported, as JSON: shown while idle, or in a write's answer. */

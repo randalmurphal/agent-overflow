@@ -16,7 +16,7 @@
   import { browserAction, pageIdOf, revealPageFile as revealBrowserPageFile, type BrowserAction } from '../../stores/browserActionWire';
   import { addressFocusIntent, registerBrowserAddressBar, takeAddressFocus } from '../../stores/browserAddressFocus.svelte';
   import { focusBrowserPage } from '../../stores/browserPageFocus';
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import PaneFindBar from '../panes/PaneFindBar.svelte';
   import { companionForSource } from '../../stores/companionPanes.svelte';
   import { closePaneFind, registerPaneFindProvider } from '../../stores/paneFind.svelte';
@@ -161,20 +161,24 @@
   // which makes the bar available; the store withdraws the intent when the
   // user does anything else first or another tab is shown.
   let addressBar: ReturnType<typeof BrowserAddressBar> | undefined = $state(undefined);
+  function focusAddress(): void {
+    addressBar?.focusAddress();
+  }
   $effect(() => {
     const threadId = ctx.threadId;
     const page = activePage;
     if (!threadId || !attached || addressFocusIntent(threadId) === null) return;
     if (!untrack(() => takeAddressFocus(threadId, page))) return;
-    // After this update renders the bar enabled for the ready page.
-    void tick().then(() => addressBar?.focusAddress());
+    // Effects run after the render effects of this flush, so the chrome
+    // is no longer inert and the bar is enabled for the ready page.
+    focusAddress();
   });
 
   // The focus-address command (mod+l) reaches the bar through the store.
   $effect(() => {
     const threadId = ctx.threadId;
     if (!threadId) return;
-    return registerBrowserAddressBar(threadId, () => addressBar?.focusAddress());
+    return registerBrowserAddressBar(threadId, focusAddress);
   });
 
   function openNewTab(): void {

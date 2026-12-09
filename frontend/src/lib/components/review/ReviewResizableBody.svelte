@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import type { Snippet } from 'svelte';
   import {
     REVIEW_SECTION_MAX_HEIGHT,
@@ -10,6 +10,7 @@
     type ReviewSectionId,
   } from '../../stores/reviewSectionSizes.svelte';
   import { createResizeGesture } from '../../utils/resizeGesture.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   // An overview section's scrollable body plus its bottom resize handle.
   // Until the user drags, `fallbackClass` caps the height and the body
@@ -52,17 +53,21 @@
   }));
 
   // Restore once, after the children have laid out (a markdown body
-  // reports its height a flush after mount). Initial-value read by
+  // reports its height a flush after mount). A ResizeObserver's first
+  // notice comes after layout and before paint, so the offset lands on the
+  // laid-out children with no frame at the top. Initial-value read by
   // design: later offsets come from the reader's own scrolling.
   // svelte-ignore state_referenced_locally
   const initialScrollTop = scrollTop;
-  $effect(() => {
-    const el = bodyEl;
-    if (!el || initialScrollTop <= 0) return;
-    void tick().then(() => {
-      if (el.isConnected) el.scrollTop = initialScrollTop;
-    });
-  });
+  function restoreScrollTop(el: HTMLElement): (() => void) | void {
+    if (initialScrollTop <= 0) return;
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
+      el.scrollTop = initialScrollTop;
+      life.dispose();
+    }), el);
+    return life.dispose;
+  }
 
   // Torn down mid-drag (section collapse, pane close, HMR), the body
   // would stay stuck on row-resize + userSelect:none. Restore.
@@ -73,6 +78,7 @@
 
 <div
   bind:this={bodyEl}
+  {@attach restoreScrollTop}
   class="overflow-y-auto [overflow-anchor:none] {height === null ? fallbackClass : ''}"
   style:max-height={height !== null ? `${height}px` : undefined}
   onscroll={() => { if (bodyEl) onScrollTop?.(bodyEl.scrollTop); }}

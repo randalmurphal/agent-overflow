@@ -61,7 +61,7 @@ export function resolveDefault(
 }
 
 function createEditors(backend: BackendKey) {
-  let editors = $state<EditorInfo[]>([]);
+  let editors = $state.raw<EditorInfo[]>([]);
   let preference = $state<string>('');
   let status = $state<EditorsLoadStatus>('idle');
   let error = $state<string | null>(null);

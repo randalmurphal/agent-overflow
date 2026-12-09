@@ -5,6 +5,7 @@
 // removal projection that keeps the active badge from blanking.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import {
   getProviderAccountActions,
   getProviderAccountGroups,
@@ -49,6 +50,7 @@ import type { ManagedProviderAccount } from './bindings';
 import { ProviderLoginMethod, ProviderLoginPhase, ProviderLoginState } from './bindings';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { DisconnectedError, TransportError, type TransportHello } from '../transport/wsClient';
+import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 
 function hello(launchId: string): TransportHello {
   return {
@@ -301,6 +303,35 @@ describe('switchProviderAccount', () => {
     expect(getProviderAccount('claude')?.accountId).toBe('claude-b');
     expect(toastMessages()).toContain('Switched to Claude account b@example.com.');
     expect(getProviderAccountActions('claude').switchingID).toBe('');
+  });
+
+  it('notifies readers of the in-flight action and the sign-in as each is replaced', async () => {
+    setBindingMock('ListProviderAccounts', async () => [
+      account({ id: 'claude-a', active: true }),
+      account({ id: 'claude-b' }),
+    ]);
+    const gate = deferred<void>();
+    setBindingMock('SwitchProviderAccount', () => gate.promise);
+    await loadProviderAccounts();
+    const switching = probeReactivity(() => getProviderAccountActions('claude').switchingID);
+    const phase = probeReactivity(() => getProviderLogin('claude').phase);
+    try {
+      const done = switchProviderAccount('claude', getProviderAccountsFor('claude')[1]);
+      flushSync();
+      expect(switching.latest).toBe('claude-b');
+      gate.resolve();
+      await done;
+      flushSync();
+      expect(switching.latest).toBe('');
+
+      applyProviderLogin(new ProviderLoginState({ provider: 'claude', phase: ProviderLoginPhase.LoginPhaseStarting, seq: 1 }));
+      flushSync();
+      expect(phase.latest).toBe(ProviderLoginPhase.LoginPhaseStarting);
+      expect(getProviderAccountActions('claude').loggingIn).toBe(true);
+    } finally {
+      switching.dispose();
+      phase.dispose();
+    }
   });
 
   it('resolves false and surfaces the error when the switch fails', async () => {

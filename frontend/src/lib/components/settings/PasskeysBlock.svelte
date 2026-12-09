@@ -53,8 +53,8 @@
 
   let { refreshKey = 0, onChanged, onCloneWarning }: Props = $props();
 
-  let passkeys = $state<PasskeySummary[]>([]);
-  let hosts = $state<PasskeyHost[]>([]);
+  let passkeys = $state.raw<PasskeySummary[]>([]);
+  let hosts = $state.raw<PasskeyHost[]>([]);
   let hostsLoaded = $state(false);
   let hostsSupported = $state(true);
   let setupOpen = $state(false);

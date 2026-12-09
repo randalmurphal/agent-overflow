@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentThreadOpener, agentThreadOriginChip, openAgentThreadOrigin } from './agentThreadOrigin';
-import { REVEAL_PANE_EVENT } from '../../stores/eventNames';
+import { onPaneReveal } from '../../stores/uiChannels';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import {
   createPane,
@@ -116,14 +116,14 @@ describe('openAgentThreadOrigin', () => {
     const pane = await openThreadInNewPane(shown);
     await openThreadInPane(here, 'main');
     const revealed: string[] = [];
-    const onReveal = ((event: CustomEvent<{ paneId: string }>) => {
-      revealed.push(event.detail.paneId);
-    }) as EventListener;
-    window.addEventListener(REVEAL_PANE_EVENT, onReveal);
+    const onReveal = (paneId: string) => {
+      revealed.push(paneId);
+    };
+    const offReveal = onPaneReveal(onReveal);
     try {
       await openAgentThreadOrigin(origin(), HOME_BACKEND);
     } finally {
-      window.removeEventListener(REVEAL_PANE_EVENT, onReveal);
+      offReveal();
     }
     expect(getFocusedPaneId()).toBe(pane.paneId);
     expect(revealed).toEqual([pane.paneId]);

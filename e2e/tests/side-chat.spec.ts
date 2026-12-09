@@ -471,15 +471,18 @@ for (const provider of ['claude', 'codex'] as const) {
     await runSideChat(page);
     await sideChatPane(page).getByLabel('Message Input').fill('a side question');
 
-    // Reveal the side chat again from the strip's start, as opening it does.
-    // On a frame where the glide is still on its way, Send is scrolled into
-    // view, as a pointer tool or the reader does; then it is pressed and
-    // released a couple of frames apart. Both land on Send only if the
-    // strip stays where that scroll put it.
-    const paneId = await sideChatPane(page).getAttribute('data-pane-id');
+    // Reveal the side chat again from the strip's start, through the
+    // keyboard's pane move (pane.focusRight), as a reader does. On a frame
+    // where the glide is still on its way, Send is scrolled into view, as a
+    // pointer tool or the reader does; then it is pressed and released a
+    // couple of frames apart. Both land on Send only if the strip stays
+    // where that scroll put it.
     const send = sideChatPane(page).getByTestId('composer-send');
-    // The side chat's own opening glide settles first, so the reveal below
-    // starts a glide of its own from the strip's start.
+    await sourcePane(page).getByLabel('Message Input').click();
+    await expect(sourcePane(page)).toHaveAttribute('data-pane-focused', 'true');
+    // The side chat's own opening glide, and any reveal the click asked
+    // for, settle first, so the pane move below starts a glide of its own
+    // from the strip's start.
     await page.evaluate(() => new Promise<void>((resolve) => {
       const strip = document.querySelector<HTMLElement>('[data-testid="pane-host"]')!;
       let last = strip.scrollLeft;
@@ -492,10 +495,14 @@ for (const provider of ['claude', 'codex'] as const) {
       };
       requestAnimationFrame(tick);
     }));
-    const mid = await send.evaluate((el, id) => new Promise<{ gliding: number; left: number; next: number; x: number; y: number }>((resolve) => {
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('[data-testid="pane-host"]')!.scrollLeft = 0;
+    });
+    // Armed before the key press (the handle answers once the watch is
+    // set): it acts on the glide's first step, whatever frame the press
+    // lands on.
+    const midGlide = await send.evaluateHandle((el) => ({ done: new Promise<{ gliding: number; left: number; next: number; x: number; y: number }>((resolve) => {
       const strip = document.querySelector<HTMLElement>('[data-testid="pane-host"]')!;
-      strip.scrollLeft = 0;
-      window.dispatchEvent(new CustomEvent('agent-overflow:reveal-pane', { detail: { paneId: id } }));
       const step = () => {
         const left = strip.scrollLeft;
         if (left === 0) { requestAnimationFrame(step); return; }
@@ -507,7 +514,11 @@ for (const provider of ['claude', 'codex'] as const) {
         requestAnimationFrame(() => resolve({ gliding: left, left: scrolled, next: strip.scrollLeft, x: box.x + box.width / 2, y: box.y + box.height / 2 }));
       };
       requestAnimationFrame(step);
-    }), paneId);
+    }) }));
+    await page.keyboard.press('Alt+l');
+    const mid = await midGlide.evaluate((watch) => watch.done);
+    await midGlide.dispose();
+    await expect(sideChatPane(page)).toHaveAttribute('data-pane-focused', 'true');
     expect(mid.left, 'the scroll into view moved the strip mid-glide').not.toBe(mid.gliding);
     expect(mid.next, 'the glide left the strip where the scroll put it').toBe(mid.left);
     const box = { x: mid.x, y: mid.y, width: 0, height: 0 };

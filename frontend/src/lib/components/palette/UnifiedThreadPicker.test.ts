@@ -2,6 +2,7 @@ import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import UnifiedThreadPicker from './UnifiedThreadPicker.svelte';
+import { requestPickerToggleInput } from '../../stores/uiChannels';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
@@ -108,6 +109,20 @@ describe('<UnifiedThreadPicker> — visibility', () => {
       onClose: vi.fn(),
     });
     expect(queryByTestId('thread-picker')).toBeNull();
+  });
+
+  it('the picker toggle request moves focus between the input and the list, and stops once closed', async () => {
+    await seedThreads([makeFixtureThread({ id: 'a', title: 'Alpha' })]);
+    const pane = makePane();
+    const view = render(UnifiedThreadPicker, { open: true, pane, onClose: vi.fn() });
+    const input = view.getByTestId('thread-picker-input');
+    input.focus();
+    requestPickerToggleInput();
+    expect(document.activeElement).toBe(view.getByTestId('thread-picker'));
+    requestPickerToggleInput();
+    expect(document.activeElement).toBe(input);
+    await view.rerender({ open: false, pane, onClose: vi.fn() });
+    expect(() => requestPickerToggleInput()).not.toThrow();
   });
 
   it('renders the dialog when open and shows every non-archived thread', async () => {

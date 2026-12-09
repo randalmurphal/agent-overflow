@@ -8,9 +8,18 @@ import {
   recordUiTrace,
   scheduleDomUiTrace,
   setUiRenderTraceEnabled,
+  setBugReportStickState,
   setUiTraceFile,
   snapshotChatDomForTrace,
 } from './uiRenderTrace';
+import {
+  getPaneGeometryRecording,
+  installPaneGeometryProbe,
+  setPaneGeometryRecording,
+  stopPaneGeometryRecording,
+  type PaneGeometrySnapshot,
+} from './paneGeometryProbe';
+import { createStickStateDevHook } from './scroll/devHook';
 import { uiTraceFile } from '../stores/uiTraceFile';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { pairViewOnly, resetToLocalPage } from '../../test/helpers/scopes';
@@ -25,8 +34,7 @@ describe('uiRenderTrace', () => {
     clearUiRenderTrace();
     setUiRenderTraceEnabled(false);
     delete window.__agentOverflowUiTrace;
-    delete window.__stickState;
-    delete window.__paneGeometryRecording;
+    stopPaneGeometryRecording();
     delete (navigator as { clipboard?: unknown }).clipboard;
     window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
@@ -155,6 +163,34 @@ describe('uiRenderTrace', () => {
     expect(bookmark).not.toHaveBeenCalled();
   });
 
+  it('a bug report carries the installed timeline stick state, and none once it uninstalls', async () => {
+    await pairViewOnly();
+    installUiRenderTraceApi(uiTraceFile);
+    setUiRenderTraceEnabled(true);
+    const hook = createStickStateDevHook({
+      flags: () => ({ isAtBottomState: true, escapedFromLockState: false, isNearBottomState: true, pauseDepth: 7, warm: true }),
+      spring: { stopRequested: () => false, token: () => 1, refusalLatched: () => false },
+      intent: { debugState: () => ({}) as never },
+      scrollEl: () => undefined,
+      targetScrollTop: () => 0,
+    });
+    const capture = async (): Promise<unknown> => {
+      clearUiRenderTrace();
+      window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, shiftKey: true, code: 'KeyB' }));
+      let marker: { data: unknown } | undefined;
+      await vi.waitFor(() => {
+        marker = getUiRenderTraceRecords().find((row) => row.label === 'user.bugReport');
+        expect(marker).toBeDefined();
+      });
+      return (marker!.data as { stickState: unknown }).stickState;
+    };
+
+    hook.install();
+    expect(await capture()).toMatchObject({ pauseDepth: 7 });
+    hook.uninstall();
+    expect(await capture()).toBeNull();
+  });
+
   it('discards queued file writes and stale file paths when host access disappears', async () => {
     const append = setBindingMock('AppendUIRenderTraceBatch', async () => '/tmp/ui-render.jsonl');
     setUiRenderTraceEnabled(true);
@@ -199,9 +235,9 @@ describe('uiRenderTrace', () => {
     installUiRenderTraceApi(uiTraceFile);
     window.__agentOverflowUiTrace?.enable();
 
-    // Stub the stick-state hook so the marker carries something
-    // distinctive.
-    window.__stickState = () => ({ marker: 'sentinel' });
+    // Stand in for the timeline's stick-state hook so the marker carries
+    // something distinctive.
+    setBugReportStickState(() => ({ marker: 'sentinel' }));
     window.history.pushState(null, '', '/trace?t=supersecret&access_token=access456&safe=1');
 
     // Synthesize Ctrl+Shift+B.
@@ -242,13 +278,16 @@ describe('uiRenderTrace', () => {
     installUiRenderTraceApi(uiTraceFile);
     window.__agentOverflowUiTrace?.enable();
 
-    // Arm: stub the rolling-buffer read hook with three frames.
-    const frames = [
-      { t: 0, panes: { main: { bottomRenderedIndex: 195 } } },
-      { t: 100, panes: { main: { bottomRenderedIndex: 195 } } },
-      { t: 200, panes: { main: { bottomRenderedIndex: 195 } } },
-    ];
-    window.__paneGeometryRecording = (() => frames) as never;
+    // Arm the real recorder on one probed pane and take three frames.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let sample = 0;
+    const uninstall = installPaneGeometryProbe('main', () => ({ bottomRenderedIndex: sample++ }) as unknown as PaneGeometrySnapshot);
+    setPaneGeometryRecording(true);
+    vi.advanceTimersByTime(200);
+    setPaneGeometryRecording(false);
+    const frames = getPaneGeometryRecording();
+    expect(frames).toHaveLength(3);
+    vi.useRealTimers();
 
     window.dispatchEvent(new KeyboardEvent('keydown', {
       ctrlKey: true, shiftKey: true, code: 'KeyB', bubbles: true, cancelable: true,
@@ -259,18 +298,41 @@ describe('uiRenderTrace', () => {
     const marker = records.find((r) => r.label === 'user.bugReport');
     expect(marker).toBeDefined();
     const recId = (marker!.data as { capturedAt: number }).capturedAt;
-    // Marker carries only the count, not the payload.
+    // Marker carries only the count and the one live dump, not the frames.
     expect((marker!.data as { paneGeometryRecordingFrames: number }).paneGeometryRecordingFrames).toBe(3);
-    expect(JSON.stringify(marker)).not.toContain('bottomRenderedIndex');
+    expect((marker!.data as { paneGeometry: unknown }).paneGeometry).toEqual({ main: { bottomRenderedIndex: 3 } });
+    expect(JSON.stringify(marker)).not.toMatch(/"bottomRenderedIndex":[012]\b/);
 
     // Three frame lines, each correlated to the marker and carrying its payload.
     const frameLines = records.filter((r) => r.label === 'user.bugReportRecFrame');
     expect(frameLines).toHaveLength(3);
     expect(frameLines.every((r) => (r.data as { recId: number }).recId === recId)).toBe(true);
-    expect(frameLines.map((r) => (r.data as { t: number }).t)).toEqual([0, 100, 200]);
+    expect(frameLines.map((r) => (r.data as { t: number }).t)).toEqual(frames.map((frame) => frame.t));
     expect((frameLines[0]!.data as { panes: { main?: unknown } }).panes.main).toBeDefined();
+    uninstall();
+  });
 
-    delete window.__paneGeometryRecording;
+  it('Ctrl+Shift+Y toggles the pane-geometry recorder only while a pane probe is installed', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    installUiRenderTraceApi(uiTraceFile);
+    const pressY = () => window.dispatchEvent(new KeyboardEvent('keydown', {
+      ctrlKey: true, shiftKey: true, code: 'KeyY', bubbles: true, cancelable: true,
+    }));
+
+    pressY();
+    expect(info).toHaveBeenLastCalledWith(expect.stringContaining('probe not active'));
+    expect(getPaneGeometryRecording()).toEqual([]);
+
+    const uninstall = installPaneGeometryProbe('main', () => ({ bottomRenderedIndex: 1 }) as unknown as PaneGeometrySnapshot);
+    pressY();
+    expect(info).toHaveBeenLastCalledWith(expect.stringContaining('recording ON'));
+    expect(getPaneGeometryRecording()).toHaveLength(1);
+    pressY();
+    expect(info).toHaveBeenLastCalledWith(expect.stringContaining('recording OFF'));
+    uninstall();
+    pressY();
+    expect(info).toHaveBeenLastCalledWith(expect.stringContaining('probe not active'));
   });
 
   it('Ctrl+Shift+B falls back to the live trace path when bookmarking fails', async () => {

@@ -91,7 +91,7 @@ import {
 } from './composerPickerRegistry.svelte';
 import { toggleComposerDictation } from './dictation.svelte';
 import { toggleReadAloud } from './readAloud.svelte';
-import { PICKER_TOGGLE_INPUT_EVENT, type GitDialogKind } from './eventNames';
+import { requestPickerToggleInput, type GitDialogKind } from './uiChannels';
 import { startPaneTitleRename } from './paneTitleRename';
 import { registerWorkflowCommands } from './workflowCommands.svelte';
 import { isIssuesPaneFocused, registerIssuesCommands } from './issuesCommands';
@@ -678,19 +678,15 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
   });
 
   // mod+/ within any open picker toggles focus between its search
-  // input and its result list. Pickers register a per-mount handler
-  // by dispatching a custom event on the window; we route the chord
-  // through that handler so each picker owns its own focus logic.
+  // input and its result list. Each open picker registers a handler on
+  // the picker-toggle channel, so each picker owns its own focus logic.
   registerCommand({
     id: 'picker.toggleInput',
     label: 'Picker: Toggle Input Focus',
     description: 'Move focus between the picker search input and its result list.',
     when: 'anyPickerOpen',
     editableReachable: true,
-    run: () => {
-      if (typeof window === 'undefined') return;
-      window.dispatchEvent(new CustomEvent(PICKER_TOGGLE_INPUT_EVENT));
-    },
+    run: requestPickerToggleInput,
   });
 
   registerCommand({

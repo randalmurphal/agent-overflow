@@ -70,7 +70,7 @@
 
   let loading = $state(true);
   let supported = $state(false);
-  let distros = $state<WSLDistro[]>([]);
+  let distros = $state.raw<WSLDistro[]>([]);
   let saved = $state<string>('');
   let selected = $state<string>('');
   let saving = $state(false);

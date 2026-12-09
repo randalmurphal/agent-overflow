@@ -184,12 +184,12 @@
     return { types: [...types].map(([id, name]) => ({ id, name })), reading, failed: failed.filter((f, i) => failed.findIndex((g) => g.key === f.key) === i) };
   }
 
-  let labelDraft = $state<Record<string, string>>({});
+  let labelDraft = $state.raw<Record<string, string>>({});
 
   function addLabel(site: string): void {
     const label = (labelDraft[site] ?? '').trim();
     if (!label) return;
-    labelDraft[site] = '';
+    labelDraft = { ...labelDraft, [site]: '' };
     if (supportOf(site).labels.includes(label)) return;
     editSupport(site, { list: 'labels', id: label, on: true });
   }
@@ -360,7 +360,7 @@
                   aria-label="Add a support label"
                   placeholder="Add a label"
                   disabled={locked}
-                  bind:value={labelDraft[s.site]}
+                  bind:value={() => labelDraft[s.site] ?? '', (value) => { labelDraft = { ...labelDraft, [s.site]: value }; }}
                   onkeydown={(e) => { if (isLocalEnter(e)) { e.preventDefault(); addLabel(s.site); } }}
                   data-testid="tracker-credit-label-input"
                 />

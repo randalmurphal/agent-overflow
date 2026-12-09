@@ -78,7 +78,7 @@
   let focusedOptionIndex = $state(0);
   let panelRoot: HTMLElement | undefined = $state(undefined);
   let answers: UserInputAnswers = $state(createUserInputAnswers());
-  let customAnswers: Record<string, string> = $state(Object.create(null));
+  let customAnswers: Record<string, string> = $state.raw(Object.create(null));
   let responding = $state(false);
   let handledSubmitSignal = $state(0);
   let autoAdvanceTimer: ReturnType<typeof setTimeout> | undefined;

@@ -19,7 +19,7 @@ import {
   showCompactThread,
 } from '../stores/layoutMode.svelte';
 import { createPane, focusPane } from '../stores/panes.svelte';
-import { REVEAL_PANE_EVENT } from '../stores/eventNames';
+import { onPaneReveal } from '../stores/uiChannels';
 import {
   resetPaneLayoutForTest,
   setPaneLayoutItemsForTest,
@@ -131,9 +131,9 @@ describe('answerBackPress', () => {
       { paneId: review.paneId, kind: 'review', onScreen: true },
     ]);
     const revealed: string[] = [];
-    window.addEventListener(REVEAL_PANE_EVENT, ((event: CustomEvent<{ paneId: string }>) => {
-      revealed.push(event.detail.paneId);
-    }) as EventListener);
+    onPaneReveal((paneId: string) => {
+      revealed.push(paneId);
+    });
 
     expect(answerBackPress()).toBe(true);
     expect(isCompanionOpen('main', 'review')).toBe(false);
@@ -179,9 +179,9 @@ describe('answerBackPress', () => {
       { paneId: review.paneId, kind: 'review', onScreen: true },
     ]);
     const revealed: string[] = [];
-    window.addEventListener(REVEAL_PANE_EVENT, ((event: CustomEvent<{ paneId: string }>) => {
-      revealed.push(event.detail.paneId);
-    }) as EventListener);
+    onPaneReveal((paneId: string) => {
+      revealed.push(paneId);
+    });
 
     expect(answerBackPress()).toBe(true);
     expect(isCompanionOpen('main', 'review')).toBe(false);

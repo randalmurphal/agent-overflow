@@ -8,7 +8,7 @@
   import { settingsBreadcrumb } from '../../stores/settingsSections';
 
   let { connecting, onConnect }: { connecting: boolean; onConnect: (address: string) => Promise<void> } = $props();
-  let results = $state<Awaited<ReturnType<typeof DiscoverComputers>>>([]);
+  let results = $state.raw<Awaited<ReturnType<typeof DiscoverComputers>>>([]);
   let searching = $state(false);
   let error = $state('');
   let disposed = false;

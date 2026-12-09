@@ -246,6 +246,60 @@ describe('a reader scrolled into the Conversation feed', () => {
   });
 });
 
+describe('the reading place across a remount and the jumps', () => {
+  const props = { pr: { ownerPaneId: OWNER, backend: HOME_BACKEND, projectId: 'project-1', pr: PR } };
+  const state = () => reviewStateForPR(OWNER, reviewSubjectForPR(props.pr));
+  const inView = (id: string) => {
+    const view = scroller().getBoundingClientRect();
+    const rect = entry(id).getBoundingClientRect();
+    return rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1;
+  };
+
+  it('comes back with the top card where it was once the feed mounts again', async () => {
+    await openConversation();
+    const id = await scrollIntoFeed();
+    const before = offsetOf(id);
+    await unmount(app!);
+    app = mount(ReviewPane, { target, props });
+    await vi.waitFor(() => expect(target.querySelectorAll('[data-feed-id]').length).toBe(INITIAL.length));
+    await frames(3);
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+    expect(Math.abs(offsetOf(id) - before)).toBeLessThan(1);
+  });
+
+  it('brings the newest arrival into view on the chip\'s press', async () => {
+    await openConversation();
+    await scrollIntoFeed();
+    push([...threads, note('n13', 13)]);
+    await frames(2);
+    expect(inView('n13')).toBe(false);
+    testid('review-conversation-new')!.click();
+    await frames(2);
+    expect(inView('n13')).toBe(true);
+  });
+
+  it('lands a jump that opens the section on its thread once the fresh cards lay out', async () => {
+    app = mount(ReviewPane, { target, props });
+    await vi.waitFor(() => expect(testid('review-pr-conversation')).not.toBeNull(), { timeout: 5_000 });
+    expect(target.querySelector('[data-feed-id]')).toBeNull();
+    state().openConversationAt('n1');
+    await vi.waitFor(() => expect(target.querySelectorAll('[data-feed-id]').length).toBe(INITIAL.length));
+    await frames(3);
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+    expect(inView('n1')).toBe(true);
+  });
+
+  it('scrolls a jumped-to thread into view and keeps that offset for a remount', async () => {
+    await openConversation();
+    expect(inView('n1')).toBe(false);
+    state().openConversationAt('n1');
+    await frames(2);
+    expect(inView('n1')).toBe(true);
+    expect(state().overviewSectionScrollTop('conversation')).toBe(scroller().scrollTop);
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+  });
+});
+
 describe('a reader at the top of the feed', () => {
   it('sees an arrival push the cards down, with no chip', async () => {
     await openConversation();

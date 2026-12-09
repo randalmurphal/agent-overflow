@@ -5,9 +5,15 @@
 // attached controller wins, matching the trace semantics; detach removes it
 // only if no newer controller replaced it.
 
-import { isUiRenderTraceEnabled } from '../uiRenderTrace';
+import { isUiRenderTraceEnabled, setBugReportStickState } from '../uiRenderTrace';
 import type { ScrollIntent } from './intent';
 import type { SpringChase } from './springTypes';
+
+declare global {
+  interface Window {
+    __stickState?: () => Record<string, unknown>;
+  }
+}
 
 export interface StickStateFlags {
   isAtBottomState: boolean;
@@ -74,11 +80,13 @@ export function createStickStateDevHook(sources: StickStateDevHookSources): Stic
       const hook = () => snapshot();
       installed = hook;
       window.__stickState = hook;
+      setBugReportStickState(hook);
     },
     uninstall() {
       if (typeof window === 'undefined' || !installed) return;
       if (window.__stickState === installed) {
         delete window.__stickState;
+        setBugReportStickState(null);
       }
       installed = undefined;
     },

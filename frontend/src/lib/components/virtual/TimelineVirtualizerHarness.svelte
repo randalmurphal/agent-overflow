@@ -98,7 +98,7 @@
 
   // svelte-ignore state_referenced_locally -- seed copy by design; the
   // fixture owns the rows after mount (setRows/resizeRow).
-  let rows = $state<HarnessRow[]>(initialRows);
+  let rows = $state.raw<HarnessRow[]>(initialRows);
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: TimelineVirtualizerHandle | undefined = $state();
   // svelte-ignore state_referenced_locally -- fixture-owned after mount.
