@@ -132,7 +132,7 @@ func TestTransportBootRestoresLANAndPreservesExplicitAndIsolatedBinds(t *testing
 				if err != nil {
 					t.Fatal(err)
 				}
-				resp.Body.Close()
+				closeForTest(t, "the health response body", resp.Body)
 				tr.CloseIdleConnections()
 				if resp.StatusCode != http.StatusOK {
 					t.Fatalf("TLS health response after boot: %s", resp.Status)

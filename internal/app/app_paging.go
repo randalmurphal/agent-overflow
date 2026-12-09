@@ -61,7 +61,7 @@ func (a *App) ListThreadSliceAround(ctx context.Context, threadID, anchorItemID 
 	if err := a.readyThreadHistory(threadID); err != nil {
 		return store.PagedItems{}, err
 	}
-	shape := options.PageShape.normalize()
+	shape := options.normalize()
 	paged, err := a.store.ListThreadSliceAround(ctx,
 		threadID, anchorItemID, clampSliceItemBudget(targetItemCount), shape.RunWindowRows, options.Selection,
 		a.activityRunRule(shape))
@@ -116,7 +116,7 @@ func (a *App) ListItemsBeforeCursor(ctx context.Context, threadID string, before
 	if err := a.readyThreadHistory(threadID); err != nil {
 		return store.PagedItems{}, err
 	}
-	shape := options.PageShape.normalize()
+	shape := options.normalize()
 	paged, err := a.store.ListItemsBeforeCursor(ctx,
 		threadID, before, clampPaginationItemBudget(itemBudget), shape.RunWindowRows, options.Selection,
 		a.activityRunRule(shape))
@@ -136,7 +136,7 @@ func (a *App) ListItemsAfterCursor(ctx context.Context, threadID string, after s
 	if err := a.readyThreadHistory(threadID); err != nil {
 		return store.PagedItems{}, err
 	}
-	shape := options.PageShape.normalize()
+	shape := options.normalize()
 	paged, err := a.store.ListItemsAfterCursor(ctx,
 		threadID, after, clampPaginationItemBudget(itemBudget), shape.RunWindowRows, options.Selection,
 		a.activityRunRule(shape))

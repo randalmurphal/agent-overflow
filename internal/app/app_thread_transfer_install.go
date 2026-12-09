@@ -30,7 +30,7 @@ func (installer appTransferInstaller) Discard(ctx context.Context, row store.Thr
 	var private threadtransfer.DestinationData
 	var details transferDestinationDetails
 	if json.Unmarshal(row.PrivateState, &private) != nil || json.Unmarshal(private.Details, &details) != nil {
-		return errors.New("The transfer cleanup settings are unreadable.")
+		return errors.New("The transfer cleanup settings are unreadable.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if !details.Intent.IncludeWorkspace {
 		return nil
@@ -42,7 +42,7 @@ func (installer appTransferInstaller) Discard(ctx context.Context, row store.Thr
 		return err
 	}
 	if manifest.Intent != details.Intent || manifest.Workspace == nil {
-		return errors.New("The transfer cleanup does not match this conversation.")
+		return errors.New("The transfer cleanup does not match this conversation.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	project, err := installer.app.store.GetProject(details.ProjectID)
 	if err != nil {
@@ -66,18 +66,18 @@ func (installer appTransferInstaller) Prepare(ctx context.Context, row store.Thr
 	var private threadtransfer.DestinationData
 	var details transferDestinationDetails
 	if json.Unmarshal(row.PrivateState, &private) != nil || json.Unmarshal(private.Details, &details) != nil {
-		return nil, errors.New("The destination transfer settings are unreadable.")
+		return nil, errors.New("The destination transfer settings are unreadable.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	var manifest transferManifest
 	if err := readTransferJSON(stage, "manifest.json", transferManifestLimit, &manifest); err != nil {
 		return nil, err
 	}
 	if manifest.Version != transferManifestVersion {
-		return nil, errors.New("Update this computer before receiving this conversation format.")
+		return nil, errors.New("Update this computer before receiving this conversation format.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if manifest.Intent != details.Intent || manifest.Thread.ID != details.Intent.SourceThreadID || manifest.Thread.Provider != details.Intent.Provider || row.ThreadID != details.Intent.TargetThreadID ||
 		(manifest.Workspace != nil) != details.Intent.IncludeWorkspace {
-		return nil, errors.New("The uploaded conversation does not match the accepted transfer.")
+		return nil, errors.New("The uploaded conversation does not match the accepted transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	manifest.Thread.Mode = transferredThreadMode(manifest.Thread.Mode)
 	if transferManagedMode(manifest.Thread.Mode) {
@@ -199,7 +199,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	a := installer.app
 	var plan transferInstallPlan
 	if len(recipe) > transferManifestLimit || json.Unmarshal(recipe, &plan) != nil || plan.Version != transferManifestVersion || plan.Thread.ID != row.ThreadID {
-		return errors.New("The saved transfer installation plan is invalid.")
+		return errors.New("The saved transfer installation plan is invalid.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	plan.Thread.Mode = transferredThreadMode(plan.Thread.Mode)
 	unlock, err := a.threadLocks().LockCtx(ctx, row.ThreadID)
@@ -222,7 +222,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 		return err
 	}
 	if !gitops.SameFilesystemPath(project.Path, plan.Thread.ProjectPath) {
-		return errors.New("The destination project moved while the conversation was transferring.")
+		return errors.New("The destination project moved while the conversation was transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	roots, err := a.transferInstallRoots()
 	if err != nil {
@@ -230,7 +230,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	}
 	for name, previous := range plan.Roots {
 		if !gitops.SameFilesystemPath(previous, roots[name]) {
-			return errors.New("The destination data directories changed. Restore them to finish this transfer.")
+			return errors.New("The destination data directories changed. Restore them to finish this transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	if plan.Workspace != nil {
@@ -247,7 +247,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	if err != nil {
 		return err
 	}
-	defer history.Close()
+	defer closeTransferHistory(history)
 	_, err = a.store.CommitIncomingThreadTransfer(ctx, row.ID, row.ManifestHash, secret, plan.Thread, history)
 	if err == nil {
 		if plan.DraftMCP != nil {
@@ -301,7 +301,7 @@ func transferInstallTargets(manifest transferManifest, target store.Thread, file
 		}
 		key := "attachments/" + a.RelativePath
 		if _, exists := attachments[key]; exists {
-			return nil, errors.New("The transfer repeats an attachment file.")
+			return nil, errors.New("The transfer repeats an attachment file.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		attachments[key] = attachmentTarget{installed.RelativePath, a.Size}
 	}
@@ -321,17 +321,17 @@ func transferInstallTargets(manifest transferManifest, target store.Thread, file
 		case strings.HasPrefix(file.Name, "attachments/"):
 			attachment, ok := attachments[file.Name]
 			if !ok {
-				return nil, errors.New("The transfer includes an attachment outside this conversation.")
+				return nil, errors.New("The transfer includes an attachment outside this conversation.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			if file.Size != attachment.size {
-				return nil, errors.New("The transferred attachment size does not match its history.")
+				return nil, errors.New("The transferred attachment size does not match its history.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			delete(attachments, file.Name)
 			targets = append(targets, transferfiles.InstallTarget{File: file, Root: "attachments", Path: attachment.path})
 		case strings.HasPrefix(file.Name, "native/claude/"):
 			parts := strings.SplitN(strings.TrimPrefix(file.Name, "native/claude/"), "/", 2)
 			if len(parts) != 2 || claudeSlug == "" {
-				return nil, errors.New("Invalid Claude transfer path.")
+				return nil, errors.New("Invalid Claude transfer path.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			targets = append(targets, transferfiles.InstallTarget{File: file, Root: "claude", Path: path.Join(claudeSlug, parts[1])})
 		case strings.HasPrefix(file.Name, "native/codex/"):
@@ -341,7 +341,7 @@ func transferInstallTargets(manifest transferManifest, target store.Thread, file
 		}
 	}
 	if len(attachments) != 0 {
-		return nil, errors.New("The transfer is missing attachment files.")
+		return nil, errors.New("The transfer is missing attachment files.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return targets, nil
 }
@@ -349,31 +349,31 @@ func transferInstallTargets(manifest transferManifest, target store.Thread, file
 func validateTransferredNative(ctx context.Context, stage string, manifest transferManifest, files []transferfiles.File) (string, error) {
 	if manifest.SessionRef == "" {
 		if len(manifest.Native) != 0 || len(manifest.NativePaths) != 0 {
-			return "", errors.New("A new conversation cannot contain another native session.")
+			return "", errors.New("A new conversation cannot contain another native session.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	} else if len(manifest.Native) == 0 || len(manifest.NativePaths) != len(manifest.Native) {
-		return "", errors.New("The native conversation graph is incomplete.")
+		return "", errors.New("The native conversation graph is incomplete.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	seen := make(map[string]bool, len(manifest.Native))
 	for _, ref := range manifest.Native {
 		if _, err := uuid.Parse(ref.Ref); err != nil || ref.Provider != manifest.Thread.Provider || seen[ref.Ref] {
-			return "", errors.New("The native conversation identity is invalid.")
+			return "", errors.New("The native conversation identity is invalid.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		seen[ref.Ref] = true
 		name := manifest.NativePaths[ref.Ref]
 		if !transferfiles.ValidName(name) || !strings.HasPrefix(name, "native/"+ref.Provider+"/") {
-			return "", errors.New("A native session points outside its transfer directory.")
+			return "", errors.New("A native session points outside its transfer directory.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	var collected []transferfiles.Source
 	if manifest.SessionRef != "" {
 		if !seen[manifest.SessionRef] {
-			return "", errors.New("The native root session is missing.")
+			return "", errors.New("The native root session is missing.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		switch manifest.Thread.Provider {
 		case "claude":
 			if len(seen) != 1 {
-				return "", errors.New("Claude child sessions must be inside their parent session directory.")
+				return "", errors.New("Claude child sessions must be inside their parent session directory.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			var err error
 			collected, err = sessionfork.TransferFiles(ctx, filepath.Join(stage, "native", "claude"), manifest.SessionRef, "")
@@ -381,13 +381,13 @@ func validateTransferredNative(ctx context.Context, stage string, manifest trans
 				return "", err
 			}
 			if len(collected) == 0 || collected[0].Name != manifest.NativePaths[manifest.SessionRef] {
-				return "", errors.New("The Claude transcript does not match the selected native root.")
+				return "", errors.New("The Claude transcript does not match the selected native root.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 		case "codex":
 			resolve := func(ctx context.Context, id string) (rollout.TransferReference, error) {
 				name := manifest.NativePaths[id]
 				if name == "" {
-					return rollout.TransferReference{}, errors.New("A saved child session is missing from the transfer.")
+					return rollout.TransferReference{}, errors.New("A saved child session is missing from the transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 				}
 				return rollout.TransferReference{SessionID: id, Path: filepath.Join(stage, filepath.FromSlash(name))}, nil
 			}
@@ -400,7 +400,7 @@ func validateTransferredNative(ctx context.Context, stage string, manifest trans
 				return "", err
 			}
 			if len(refs) != len(seen) {
-				return "", errors.New("The native transfer includes an unrelated session.")
+				return "", errors.New("The native transfer includes an unrelated session.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			collected = source
 		case "agy":
@@ -424,18 +424,27 @@ func validateTransferredNative(ctx context.Context, stage string, manifest trans
 	for _, file := range files {
 		if strings.HasPrefix(file.Name, "native/") {
 			if !expected[file.Name] {
-				return "", fmt.Errorf("Unexpected native transfer file: %s", file.Name)
+				return "", fmt.Errorf("Unexpected native transfer file: %s", file.Name) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			delete(expected, file.Name)
 		}
 	}
 	if len(expected) != 0 {
-		return "", errors.New("The transfer is missing native session files.")
+		return "", errors.New("The transfer is missing native session files.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if manifest.Thread.Provider == "codex" {
 		return rollout.TransferMinimumVersion(ctx, collected)
 	}
 	return "", nil
+}
+
+// closeTransferHistory closes a staged history file opened for reading.
+// The reader has already consumed it when it closes, so a close failure is
+// logged rather than failing the import that read it.
+func closeTransferHistory(history *os.File) {
+	if err := history.Close(); err != nil {
+		log.Printf("app: close transferred history %s: %v", history.Name(), err)
+	}
 }
 
 func validateTransferredHistory(ctx context.Context, stage string, target store.Thread, attachments []store.Attachment, destination *store.Store) error {
@@ -466,7 +475,7 @@ func validateTransferredHistory(ctx context.Context, stage string, target store.
 	if err != nil {
 		return err
 	}
-	defer history.Close()
+	defer closeTransferHistory(history)
 	if err := db.ImportThreadHistory(ctx, target, history); err != nil {
 		return err
 	}
@@ -475,7 +484,7 @@ func validateTransferredHistory(ctx context.Context, stage string, target store.
 		return err
 	}
 	if len(actual) != len(attachments) {
-		return errors.New("The attachment manifest does not match the transferred history.")
+		return errors.New("The attachment manifest does not match the transferred history.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	expected := make(map[string]store.Attachment, len(attachments))
 	for _, a := range attachments {
@@ -487,7 +496,7 @@ func validateTransferredHistory(ctx context.Context, stage string, target store.
 	}
 	for _, a := range actual {
 		if want, ok := expected[a.ID]; !ok || want != a {
-			return errors.New("The attachment metadata changed during transfer.")
+			return errors.New("The attachment metadata changed during transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	return destination.CheckTransferHistoryConflicts(ctx, db, target.ID)
@@ -512,7 +521,7 @@ func readTransferJSON(directory, name string, limit int64, value any) (err error
 		return err
 	}
 	if int64(len(data)) > limit {
-		return errors.New("The transfer metadata is too large.")
+		return errors.New("The transfer metadata is too large.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return json.Unmarshal(data, value)
 }

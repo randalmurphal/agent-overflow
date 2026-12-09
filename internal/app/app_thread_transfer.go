@@ -92,14 +92,14 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 	defer release()
 
 	if !entityid.Valid(operationID) || !entityid.Valid(destinationBackendID) || (kind != "move" && kind != "copy") {
-		return ThreadTransferIntent{}, errors.New("Choose Move or Copy and a connected destination computer.")
+		return ThreadTransferIntent{}, errors.New("Choose Move or Copy and a connected destination computer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if err := a.transfers.available(); err != nil {
 		return ThreadTransferIntent{}, err
 	}
 	backendID, _ := a.backendIdentity()
 	if destinationBackendID == backendID {
-		return ThreadTransferIntent{}, errors.New("Choose another computer for this transfer.")
+		return ThreadTransferIntent{}, errors.New("Choose another computer for this transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	// A paused assistant's thread neither moves nor is copied; refused before
 	// a move's stops below change anything.
@@ -204,7 +204,7 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 		}
 		current.UpdatedAt = 0
 		if current != *draft {
-			return ThreadTransferIntent{}, errors.New("The draft changed while switching projects. Try again.")
+			return ThreadTransferIntent{}, errors.New("The draft changed while switching projects. Try again.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	details := transferSourceDetails{Provider: thread.Provider, RuntimeMode: thread.RuntimeMode, IncludeWorkspace: includeWorkspace}
@@ -276,7 +276,7 @@ func (a *App) CreateThreadTransferOffer(ctx context.Context, intent ThreadTransf
 	if intent.DestinationBackendID != backendID || !entityid.Valid(intent.SourceBackendID) || intent.SourceBackendID == backendID || !entityid.Valid(intent.OperationID) ||
 		intent.SourceThreadID == "" || intent.TargetThreadID == "" || !transferwire.ValidDigest(intent.ActivationHash) || (intent.Kind != "move" && intent.Kind != "copy") ||
 		(intent.Provider != "codex" && intent.Provider != "claude" && intent.Provider != "agy") || (intent.Kind == "move" && intent.SourceThreadID != intent.TargetThreadID) || (intent.Kind == "copy" && intent.SourceThreadID == intent.TargetThreadID) {
-		return transferclient.Offer{}, errors.New("The transfer request does not match this computer.")
+		return transferclient.Offer{}, errors.New("The transfer request does not match this computer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	mode, err := threadmode.ParseRuntime(intent.RuntimeMode)
 	if err != nil {
@@ -313,7 +313,7 @@ func (a *App) CreateThreadTransferOffer(ctx context.Context, intent ThreadTransf
 		workspacePath = project.Path
 	}
 	if !filepath.IsAbs(workspacePath) {
-		return transferclient.Offer{}, errors.New("Choose an absolute destination workspace path.")
+		return transferclient.Offer{}, errors.New("Choose an absolute destination workspace path.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	workspacePath = filepath.Clean(workspacePath)
 	if !intent.IncludeWorkspace && workspacePath != filepath.Clean(project.Path) {
@@ -332,7 +332,7 @@ func (a *App) CreateThreadTransferOffer(ctx context.Context, intent ThreadTransf
 		var data threadtransfer.DestinationData
 		var previous transferDestinationDetails
 		if row.Direction != "incoming" || json.Unmarshal(row.PrivateState, &data) != nil || json.Unmarshal(data.Details, &previous) != nil {
-			return transferclient.Offer{}, errors.New("This transfer ID is already in use.")
+			return transferclient.Offer{}, errors.New("This transfer ID is already in use.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		details.Grant = previous.Grant
 		if defaultWorkspace {
@@ -342,7 +342,7 @@ func (a *App) CreateThreadTransferOffer(ctx context.Context, intent ThreadTransf
 			details.Branch = previous.Branch
 		}
 		if details != previous {
-			return transferclient.Offer{}, errors.New("This transfer already names a different destination.")
+			return transferclient.Offer{}, errors.New("This transfer already names a different destination.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		return a.makeTransferOffer(row, details.Grant)
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -404,7 +404,7 @@ func (a *App) BindThreadTransferDestination(ctx context.Context, threadID string
 		return row, err
 	}
 	if row.ThreadID != threadID || row.Direction != "outgoing" || row.PeerBackendID != offer.BackendID || row.OwnershipEpoch != offer.OwnershipEpoch {
-		return row, errors.New("The destination offer belongs to another transfer.")
+		return row, errors.New("The destination offer belongs to another transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if err := a.refuseTransferDroppingInstructions(threadID, offer); err != nil {
 		return row, err
@@ -517,7 +517,7 @@ func (a *App) CancelThreadTransfer(threadID, operationID string) error {
 		return err
 	}
 	if row.ThreadID != threadID || row.Direction != "outgoing" {
-		return errors.New("Cancel this transfer from its source computer.")
+		return errors.New("Cancel this transfer from its source computer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	row, err = a.store.RequestThreadTransferCancellation(operationID)
 	if err != nil {

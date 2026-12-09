@@ -145,7 +145,7 @@ func TestTransportPortAdoptsNewPortWhenPinnedOneIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("occupy a port: %v", err)
 	}
-	defer squatter.Close()
+	defer closeForTest(t, "the squatting listener", squatter)
 	taken := portFromAddr(squatter.Addr().String())
 	writePinnedPortRaw(t, dir, `{"port":`+strconv.Itoa(taken)+`}`)
 
@@ -358,7 +358,7 @@ func TestTransportPortSettingsPortDoesNotFallBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("occupy a port: %v", err)
 	}
-	defer squatter.Close()
+	defer closeForTest(t, "the squatting listener", squatter)
 	taken := portFromAddr(squatter.Addr().String())
 
 	cfg := transport.Config{

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -162,6 +163,42 @@ func TestServeEnrollmentConfirmsOnYes(t *testing.T) {
 	}
 	if len(surface.canceled) != 0 {
 		t.Fatalf("canceled = %q on a confirmed pairing", surface.canceled)
+	}
+}
+
+// numberlessConsole refuses any write that would show the verification
+// number and passes every other write through.
+type numberlessConsole struct{ strings.Builder }
+
+func (c *numberlessConsole) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), redeemedStatus().VerificationNumber) {
+		return 0, errors.New("console is gone")
+	}
+	return c.Builder.Write(p)
+}
+
+// The operator confirms by comparing the number, so a console that could
+// not show it never asks, even with a yes waiting on stdin, and the
+// redeemed link is canceled rather than left for the device.
+func TestServeEnrollmentCancelsWhenTheNumberCannotBeShown(t *testing.T) {
+	surface := &fakeEnrollment{invite: testInvite(), statuses: []appservice.PairingStatusView{redeemedStatus()}}
+	out := &numberlessConsole{}
+	console := serveConsole{
+		in:          bufio.NewReader(strings.NewReader("y\n")),
+		out:         out,
+		interactive: func() bool { return true },
+	}
+
+	runServeEnrollment(t.Context(), console, surface, time.Millisecond)
+
+	if len(surface.confirmed) != 0 {
+		t.Fatalf("confirmed %q without showing the number", surface.confirmed)
+	}
+	if len(surface.canceled) != 1 || surface.canceled[0] != "link-1" {
+		t.Fatalf("canceled = %q, want one cancel of link-1", surface.canceled)
+	}
+	if text := out.String(); strings.Contains(text, "Do the numbers match?") || !strings.Contains(text, "show the verification number") {
+		t.Fatalf("the console asked or did not report the failure:\n%s", text)
 	}
 }
 

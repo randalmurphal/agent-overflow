@@ -295,7 +295,7 @@ func TestUpdateCommandsRunThroughMain(t *testing.T) {
 		released := make(chan struct{})
 		go func() {
 			time.Sleep(500 * time.Millisecond)
-			held.file.Close()
+			closeForTest(t, "the held backend lock", held.file)
 			close(released)
 		}()
 		snapshot()
@@ -311,7 +311,7 @@ func TestUpdateCommandsRunThroughMain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer held.file.Close()
+		defer closeForTest(t, "the held backend lock", held.file)
 		run := runUpdateCommandProcess(t, "", supervise.UpdateSpaceCommand, "--id", "u1", "--data-dir", dataRoot)
 		if result := run.result(t); result.Outcome != supervise.UpdateOutcomeOK || run.code != 0 {
 			t.Fatalf("space = %+v exit %d\n%s", result, run.code, run.stderr)
@@ -389,7 +389,7 @@ func TestWaitForBackendInstanceLock(t *testing.T) {
 	// Released after the first attempt and before the next poll.
 	go func() {
 		time.Sleep(50 * time.Millisecond)
-		held.file.Close()
+		closeForTest(t, "the held backend lock", held.file)
 	}()
 	next, err := waitForBackendInstanceLock(context.Background(), root, 10*time.Second)
 	if err != nil {

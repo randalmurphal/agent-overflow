@@ -175,7 +175,7 @@ func (a *App) ReportNativeNetworkState(ctx context.Context, report nativenetwork
 		ip := net.ParseIP(u.Hostname())
 		port, _ := strconv.Atoi(u.Port())
 		if ip == nil || ip.To4() == nil || !ip.IsPrivate() || port != portFromAddr(srv.Addr()) {
-			return errors.New("Windows LAN address does not match this listener")
+			return errors.New("the Windows LAN address does not match this listener")
 		}
 	}
 	for _, h := range report.Nearby {

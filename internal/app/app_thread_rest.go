@@ -325,8 +325,7 @@ func (a *App) endRestingThreadSession(threadID string, by restStop, result *Thre
 	defer unlock()
 	var errs []error
 	background := 0
-	sess, live := a.sessionManager().get(threadID)
-	if live {
+	if _, live := a.sessionManager().get(threadID); live {
 		running, err := a.runningBackgroundTaskCount(threadID)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("list its background work: %w", err))
@@ -340,7 +339,7 @@ func (a *App) endRestingThreadSession(threadID string, by restStop, result *Thre
 			result.Interrupted = result.Interrupted || interrupted
 		}
 	}
-	sess, _ = a.sessionManager().take(threadID)
+	sess, _ := a.sessionManager().take(threadID)
 	if err := a.teardownAndCloseSession(threadID, sess); err != nil {
 		errs = append(errs, err)
 	}

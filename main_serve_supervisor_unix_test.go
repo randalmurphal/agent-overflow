@@ -27,10 +27,9 @@ func attachAsChild(t *testing.T, activate supervise.Message) (*serveSupervisor, 
 		t.Fatalf("pipe: %v", err)
 	}
 	t.Cleanup(func() {
-		downR.Close()
-		downW.Close()
-		upR.Close()
-		upW.Close()
+		for _, end := range []*os.File{downR, downW, upR, upW} {
+			closeForTest(t, "a supervisor pipe", end)
+		}
 	})
 	// A frame that never comes fails the test instead of hanging it.
 	if err := upR.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -57,7 +56,7 @@ func attachAsChild(t *testing.T, activate supervise.Message) (*serveSupervisor, 
 	if sup == nil {
 		t.Fatal("attachServeSupervisor found no supervisor")
 	}
-	t.Cleanup(func() { sup.conn.Close() })
+	t.Cleanup(func() { closeForTest(t, "the supervisor channel", sup.conn) })
 	return sup, parent
 }
 

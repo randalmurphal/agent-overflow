@@ -17,7 +17,7 @@ func TestSignalWaitBootsBindThenStartThenMarkReady(t *testing.T) {
 		bind := strings.Index(text, "srv := bootTransport(")
 		start := strings.Index(text, "appService.Start(bootCtx)")
 		ready := strings.Index(text, "srv.MarkReady()")
-		if bind < 0 || start < 0 || ready < 0 || !(bind < start && start < ready) {
+		if bind < 0 || start < 0 || ready < 0 || bind >= start || start >= ready {
 			t.Fatalf("%s: bootTransport=%d App.Start=%d MarkReady=%d; want bind, then Start, then MarkReady", path, bind, start, ready)
 		}
 	}
@@ -33,7 +33,7 @@ func TestBootTransportReportsProgressBeforeServing(t *testing.T) {
 	construct := strings.Index(body, "transport.New(cfg)")
 	progress := strings.Index(body, "appservice.SetBootProgress(appService.App, transport.NewStartupReporter(srv, opts.UpdatingTo)")
 	serve := strings.Index(body, "srv.Start()")
-	if readiness < 0 || construct < 0 || progress < 0 || serve < 0 || !(readiness < construct && construct < progress && progress < serve) {
+	if readiness < 0 || construct < 0 || progress < 0 || serve < 0 || readiness >= construct || construct >= progress || progress >= serve {
 		t.Fatalf("bootTransport: readiness=%d New=%d progress=%d Start=%d; want the gate and the reporter before the listener serves", readiness, construct, progress, serve)
 	}
 }

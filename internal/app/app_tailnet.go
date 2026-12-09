@@ -551,7 +551,7 @@ func (a *App) tailnetDir() string {
 
 // errTailnetIsolated is the tailnet failure an instance confined to this
 // machine reports instead of joining.
-var errTailnetIsolated = errors.New("Tailscale is off in an isolated instance")
+var errTailnetIsolated = errors.New("Tailscale is off in an isolated instance") //nolint:staticcheck // ST1005: Tailscale is a proper noun.
 
 // tailnetRetryDelay doubles from the floor to the ceiling with the
 // consecutive-failure count.

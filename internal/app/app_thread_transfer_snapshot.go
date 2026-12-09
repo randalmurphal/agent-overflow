@@ -44,7 +44,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 		return completed, err
 	} else if found {
 		if !completed.Valid() {
-			return completed, errors.New("The saved transfer snapshot is invalid.")
+			return completed, errors.New("The saved transfer snapshot is invalid.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		return completed, nil
 	}
@@ -80,7 +80,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	var private threadtransfer.SourceData
 	var details transferSourceDetails
 	if json.Unmarshal(row.PrivateState, &private) != nil || json.Unmarshal(private.Details, &details) != nil || thread.Provider != details.Provider {
-		return completed, errors.New("The transfer source configuration changed.")
+		return completed, errors.New("The transfer source configuration changed.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if details.IncludeWorkspace {
 		threads, err := a.threadsReferencingWorkspace(thread.WorkspacePath)
@@ -165,7 +165,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 					return completed, err
 				}
 				if !cut.PinOnDisk || cut.Cursor == "" {
-					return completed, errors.New("The fork's saved position is not available in its provider transcript yet. Retry after the original turn has saved.")
+					return completed, errors.New("The fork's saved position is not available in its provider transcript yet. Retry after the original turn has saved.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 				}
 				cursor = cut.Cursor
 			}
@@ -268,7 +268,7 @@ func (a *App) finishTransferSnapshot(ctx context.Context, row store.ThreadTransf
 		return receipt, err
 	}
 	if len(encoded) > transferManifestLimit {
-		return receipt, errors.New("Conversation transfer metadata exceeds the supported limit.")
+		return receipt, errors.New("Conversation transfer metadata exceeds the supported limit.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if err := atomicfile.Write(filepath.Join(scratch, "manifest.json"), encoded); err != nil {
 		return receipt, err
@@ -297,7 +297,7 @@ func (a *App) finishTransferSnapshot(ctx context.Context, row store.ThreadTransf
 
 func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, scratch string, paths map[string]string) ([]transferfiles.Source, []store.TransferSession, error) {
 	if thread.PendingForkRef != "" && thread.Provider != "claude" {
-		return nil, nil, errors.New("This provider's pending fork format cannot be transferred.")
+		return nil, nil, errors.New("This provider's pending fork format cannot be transferred.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if thread.ResolvedSessionRef() == "" {
 		return nil, nil, nil
@@ -334,7 +334,7 @@ func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, sc
 				}
 			}
 			if paths[ref.SessionID] == "" {
-				return nil, nil, errors.New("The current Codex rollout is missing from the snapshot.")
+				return nil, nil, errors.New("The current Codex rollout is missing from the snapshot.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 		}
 		return snapshot.Files, refs, nil
@@ -349,7 +349,7 @@ func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, sc
 		}
 		return files, []store.TransferSession{{Provider: "agy", Ref: ref}}, nil
 	}
-	return nil, nil, errors.New("This provider cannot transfer native conversations.")
+	return nil, nil, errors.New("This provider cannot transfer native conversations.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 }
 
 type transferSourceStamp struct {
@@ -370,7 +370,7 @@ func snapshotSourceStamps(sources []transferfiles.Source) ([]transferSourceStamp
 			return nil, err
 		}
 		if !info.Mode().IsRegular() {
-			return nil, errors.New("A native conversation file was replaced.")
+			return nil, errors.New("A native conversation file was replaced.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		result = append(result, transferSourceStamp{source, info})
 	}
@@ -384,7 +384,7 @@ func verifySourceStamps(stamps []transferSourceStamp) error {
 		}
 		a, b := before.info, now[0].info
 		if !os.SameFile(a, b) || a.Size() != b.Size() || !a.ModTime().Equal(b.ModTime()) || a.Mode() != b.Mode() {
-			return errors.New("The provider's saved conversation changed while it was being copied. Retry after the other writer has stopped.")
+			return errors.New("The provider's saved conversation changed while it was being copied. Retry after the other writer has stopped.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	return nil

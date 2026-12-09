@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,13 +77,11 @@ func acquireInstanceLock(dataDir, mode, filename, owner string) (*harnessInstanc
 	}
 	locked, err := lockFileExclusiveNonBlocking(file)
 	if err != nil {
-		file.Close()
-		return nil, fmt.Errorf("lock %s: %w", path, err)
+		return nil, errors.Join(fmt.Errorf("lock %s: %w", path, err), file.Close())
 	}
 	if !locked {
 		holder := describeHarnessLockHolder(file)
-		file.Close()
-		return nil, fmt.Errorf("%s already holds %s (%s); two backends cannot share a data root. Connect to the running backend, stop it, or pass a different --data-dir", owner, path, holder)
+		return nil, errors.Join(fmt.Errorf("%s already holds %s (%s); two backends cannot share a data root. Connect to the running backend, stop it, or pass a different --data-dir", owner, path, holder), file.Close())
 	}
 	// Written only once the lock is HELD, so two boots can never
 	// interleave writes into it. Truncate first: a previous holder's

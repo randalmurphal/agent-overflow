@@ -81,7 +81,7 @@ func TestDarwinReleasePackagingPreservesFrameworkLinks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reader.Close()
+			defer closeForTest(t, "the release archive", reader)
 			for _, file := range reader.File {
 				if file.Name != filepath.ToSlash(filepath.Join(bundle, "Contents", "Frameworks", "Example.framework", "Versions", "Current")) {
 					continue
@@ -94,7 +94,7 @@ func TestDarwinReleasePackagingPreservesFrameworkLinks(t *testing.T) {
 					t.Fatal(err)
 				}
 				link, err := io.ReadAll(content)
-				content.Close()
+				closeForTest(t, file.Name, content)
 				if err != nil || string(link) != "A" {
 					t.Fatalf("framework link changed: %q (%v)", link, err)
 				}
