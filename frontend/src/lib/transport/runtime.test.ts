@@ -55,7 +55,7 @@ import {
   threadBackend,
 } from './entityIndex';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
-import { draftPlaceholderId } from '../stores/draftPlaceholderId';
+import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 
 // `src/test/setup.ts` loads the real `wsClient` before this file's
 // `vi.mock` registers, so the registry attached home over it. Re-point the

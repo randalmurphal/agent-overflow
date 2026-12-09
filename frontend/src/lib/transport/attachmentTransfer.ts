@@ -31,13 +31,35 @@ import {
   MintDictationChunkTicket,
   MintTrackerAttachmentDownloadTicket,
   MintTrackerAttachmentUploadTicket,
-} from '../stores/bindings';
+} from '../../../bindings/agent-overflow/app.js';
 import type { WriteView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
 import { backendCredentials, backendTransferUrl } from './homeEndpoint';
 import { requireEntityBackend, withBackendTarget } from './backends';
 import { resolveThreadBackend } from './entityIndex';
 import type { BackendKey } from './backendKey';
 import type { Attachment } from '../types/attachment';
+
+/**
+ * PUTs `body` to the URL a ticket mint answered, on the computer that
+ * minted it.
+ */
+function putTicketedBytes(backend: BackendKey, url: string, body: Blob): Promise<Response> {
+  return fetchPairedComputer(backend, networkFetch, backendTransferUrl(url, backend), {
+    method: 'PUT',
+    // The bytes themselves, streamed. Never read into a string: the whole
+    // point of the move is that a 10 MiB image is not a JS string, a
+    // base64 inflation of one, and a WebSocket frame holding both.
+    body,
+    // Load-bearing under `--connect`: that stub checks its OWN page
+    // cookie before relaying, so a request with no credentials would be
+    // refused there while working everywhere else. Same-origin is also
+    // the default — stated because the default changing would be a
+    // silent break in one boot only. A shell page has no cookie for the
+    // backend's origin at all and omits instead; the ticket is the whole
+    // admission there, exactly as the route's header argues.
+    credentials: backendCredentials(backend),
+  });
+}
 
 /**
  * Uploads one file's bytes and returns the attachment row the backend
@@ -58,21 +80,7 @@ import type { Attachment } from '../types/attachment';
 export async function uploadAttachmentBytes(threadId: string, file: File): Promise<Attachment> {
   const backend = requireEntityBackend(resolveThreadBackend(threadId));
   const url = await withBackendTarget(backend, () => MintAttachmentUploadTicket(threadId, file.name, file.type || '', file.size));
-  const response = await fetchPairedComputer(backend, networkFetch, backendTransferUrl(url, backend), {
-    method: 'PUT',
-    // The file itself, streamed. Never read into a string: the whole
-    // point of the move is that a 10 MiB image is not a JS string, a
-    // base64 inflation of one, and a WebSocket frame holding both.
-    body: file,
-    // Load-bearing under `--connect`: that stub checks its OWN page
-    // cookie before relaying, so a request with no credentials would be
-    // refused there while working everywhere else. Same-origin is also
-    // the default — stated because the default changing would be a
-    // silent break in one boot only. A shell page has no cookie for the
-    // backend's origin at all and omits instead; the ticket is the whole
-    // admission there, exactly as the route's header argues.
-    credentials: backendCredentials(backend),
-  });
+  const response = await putTicketedBytes(backend, url, file);
   if (!response.ok) {
     throw new Error((await transferFailure(response, 'Upload failed')).message);
   }
@@ -87,11 +95,7 @@ export async function uploadAttachmentBytes(threadId: string, file: File): Promi
  */
 export async function uploadDictationPiece(backend: BackendKey, recordingId: string, seq: number, piece: Blob): Promise<void> {
   const url = await withBackendTarget(backend, () => MintDictationChunkTicket(recordingId, seq, piece.size));
-  const response = await fetchPairedComputer(backend, networkFetch, backendTransferUrl(url, backend), {
-    method: 'PUT',
-    body: piece,
-    credentials: backendCredentials(backend),
-  });
+  const response = await putTicketedBytes(backend, url, piece);
   if (!response.ok) {
     throw new Error((await transferFailure(response, 'Recording upload failed')).message);
   }
@@ -131,11 +135,7 @@ export async function uploadTrackerAttachmentBytes(backend: BackendKey, connecti
   }
   let response: Response;
   try {
-    response = await fetchPairedComputer(backend, networkFetch, backendTransferUrl(url, backend), {
-      method: 'PUT',
-      body: file,
-      credentials: backendCredentials(backend),
-    });
+    response = await putTicketedBytes(backend, url, file);
   } catch (err) {
     if (err instanceof RequestNotSentError) throw new UploadNotSentError(err);
     throw new TransferInterruptedError(`the upload of ${file.name} broke off`, err);

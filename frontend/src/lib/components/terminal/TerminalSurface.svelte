@@ -18,7 +18,7 @@
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import { forgetTerminal } from '../../transport/entityIndex';
   import { endTerminalTab, startTerminal } from '../../stores/eventsTerminal';
-  import { isDraftPlaceholderId } from '../../stores/draftPlaceholderId';
+  import { isDraftPlaceholderId } from '../../utils/draftPlaceholderId';
   import {
     getThreadTerminalState,
     registerTerminalSurface,

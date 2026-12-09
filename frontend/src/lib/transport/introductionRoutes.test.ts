@@ -35,7 +35,7 @@ describe('cold automatic introduction routes', () => {
     mocks.pinned.mockResolvedValue(grant());
     const fetcher = vi.fn(async () => grant());
     vi.stubGlobal('fetch', fetcher);
-    const paired = await attach(link, () => true, [LAN, TAILNET]);
+    const paired = await attach(link, () => true, [LAN, TAILNET], 'Phone');
     expect(paired.id).toBe('computer');
     expect(pairedSessionId('computer')).toBe('admitted');
     expect(mocks.probe).toHaveBeenCalledTimes(2);
@@ -49,13 +49,15 @@ describe('cold automatic introduction routes', () => {
       expect(mocks.pinned).not.toHaveBeenCalled();
       expect(certificatePin(LAN.endpoint)).toBeNull();
     }
+    const [, request] = (reachable === LAN ? mocks.pinned : fetcher).mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(request.body as string)).toMatchObject({ label: 'Phone' });
   });
 
   it('discards route selection after the sponsor is removed', async () => {
     let current = true;
     let finish!: () => void;
     mocks.probe.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
-    const request = attach(link, () => current, [LAN]);
+    const request = attach(link, () => current, [LAN], 'Phone');
     const rejected = expect(request).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(mocks.probe).toHaveBeenCalledOnce());
     current = false; finish();
@@ -70,7 +72,7 @@ describe('cold automatic introduction routes', () => {
     mocks.probe.mockImplementation((_route, _id, signal: AbortSignal) => new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }));
-    const rejected = expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow(`${new URL(LAN.endpoint).host} did not answer at any verified address.`);
+    const rejected = expect(attach(link, () => true, [LAN, TAILNET], 'Phone')).rejects.toThrow(`${new URL(LAN.endpoint).host} did not answer at any verified address.`);
     await vi.advanceTimersByTimeAsync(20_000);
     await rejected;
     expect(mocks.probe).toHaveBeenCalledTimes(2);
@@ -80,7 +82,7 @@ describe('cold automatic introduction routes', () => {
 
   it('never spends the invitation when every route fails identity or certificate verification', async () => {
     mocks.probe.mockRejectedValue(new Error('Wrong identity or pin'));
-    await expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow(`${new URL(LAN.endpoint).host} did not answer at any verified address.`);
+    await expect(attach(link, () => true, [LAN, TAILNET], 'Phone')).rejects.toThrow(`${new URL(LAN.endpoint).host} did not answer at any verified address.`);
     expect(mocks.pinned).not.toHaveBeenCalled();
     expect(pairedSessionId('computer')).toBeNull();
   });
@@ -89,7 +91,7 @@ describe('cold automatic introduction routes', () => {
     mocks.probe.mockResolvedValue(undefined);
     mocks.pinned.mockRejectedValue(new Error('Response lost'));
     const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
-    await expect(attach(link, () => true, [LAN, TAILNET])).rejects.toThrow('Response lost');
+    await expect(attach(link, () => true, [LAN, TAILNET], 'Phone')).rejects.toThrow('Response lost');
     expect(mocks.pinned).toHaveBeenCalledOnce();
     expect(fetcher).not.toHaveBeenCalled();
     expect(certificatePin(LAN.endpoint)).toBeNull();

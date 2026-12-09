@@ -31,7 +31,7 @@ import {
 } from './worktreeIntent.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { adoptDiffSpanOwner } from '../utils/diffSpanCache.svelte';
-import { draftPlaceholderId } from './draftPlaceholderId';
+import { draftPlaceholderId, type DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import {
   cancelDraftDefaultsSeed,
   pendingDraftDefaultsForMaterialize,
@@ -40,11 +40,7 @@ import { errString } from '../utils/errors';
 import { sameNormalizedPath } from '../utils/path';
 import { seedContextWindow } from './threadContextWindow';
 import type { ThreadSwitchLoad } from './threadSwitchLoad.svelte';
-import type {
-  DraftPlaceholderDefaults,
-  DraftPlaceholderMode,
-  DraftThreadPlaceholder,
-} from './threadPaneShared';
+import type { DraftPlaceholderDefaults, DraftThreadPlaceholder } from './threadPaneShared';
 
 export interface ThreadDraftPlaceholderOptions {
   paneId: string;

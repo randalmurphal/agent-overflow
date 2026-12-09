@@ -3,6 +3,7 @@
 import { isNativeShell } from '../native/platform';
 import { attachedBackends, backendById, onBackendsChanged, withBackendTarget, type BackendEntry } from '../transport/backends';
 import { attachIntroducedBackend, awaitAttachedActivation, payloadFromLink, retireOwnDeviceBackend } from '../transport/backendAttach';
+import { clientDeviceName } from './clientDeviceName.svelte';
 import { hasPairedSession, hasOwnDeviceSession, pairedSessionId } from '../transport/deviceSession';
 import { ownDeviceConnectionExcluded, ownDeviceConnectionPolicy, rememberOwnDeviceMemberships } from '../transport/ownDeviceConnections';
 import { backendDisplayName } from './attachedBackends.svelte';
@@ -143,7 +144,7 @@ export function installOwnDeviceSync(): () => void {
             const invite = await withBackendTarget(sponsor.watch.entry.id, () => IntroduceOwnDevice(id));
             if (!admission() || ownDeviceConnectionExcluded(id)) continue;
             if (payloadFromLink(invite.url).backendId !== id) throw new Error('The introduction names a different computer.');
-            const paired = await attachIntroducedBackend(invite.url, admission, member.routes);
+            const paired = await attachIntroducedBackend(invite.url, admission, member.routes, clientDeviceName());
             if (!stopped && await awaitAttachedActivation(paired.id, 1_000, 10_000) !== 'attached') failed.add((target && backendDisplayName(target)) || member.name || 'A computer');
           } catch {
             if (sponsor.current() && !ownDeviceConnectionExcluded(id)) failed.add((target && backendDisplayName(target)) || member.name || 'A computer');

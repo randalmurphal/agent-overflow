@@ -5,7 +5,7 @@ import { setCarriedSessionScopes } from './scopes';
 import {
   projectHasScope, projectScopeGrant, threadHasScope, threadScopeGrant, workflowItemScopeGrant,
 } from './entityScopes';
-import { draftPlaceholderId } from '../stores/draftPlaceholderId';
+import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 
 beforeEach(() => {
   setCarriedSessionScopes('writable', ['threads:operate', 'attachments:write', 'threads:autonomy', 'git:operate']);

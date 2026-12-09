@@ -6,7 +6,7 @@
 
 import type { BackendKey } from './backendKey';
 import { projectBackend, resolveThreadBackend, threadBackend } from './entityIndex';
-import { draftPlaceholderProjectId } from '../stores/draftPlaceholderId';
+import { draftPlaceholderProjectId } from '../utils/draftPlaceholderId';
 
 /**
  * The owner of `threadId`, or undefined when it is unknown. Throws when two

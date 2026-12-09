@@ -29,7 +29,7 @@ import type { EntityScopeGrant } from '../transport/scopes';
 import { copyToClipboard } from '../utils/clipboard';
 import { userFacingError } from '../utils/userFacingError';
 import { SvelteMap } from 'svelte/reactivity';
-import { isDraftPlaceholderId } from './draftPlaceholderId';
+import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import type { BackendKey } from '../transport/backendKey';
 import type { ThreadPane } from './thread.svelte';
 import type { Thread } from '../types/models';

@@ -17,7 +17,7 @@ import {
   openCompanion,
 } from './companionPanes.svelte';
 import { installCompanionStash, resetCompanionStashForTest, stashCompanions } from './companionStash';
-import { draftPlaceholderId } from './draftPlaceholderId';
+import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 import { REVEAL_PANE_EVENT } from './eventNames';
 import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
