@@ -349,6 +349,9 @@ describe('<TransportStatusBanner>', () => {
   // is off. Its strip states when it was last reached, and that sentence
   // does not change from one attempt to the next.
   it("says a paired computer is offline in one still sentence, through its attempts", async () => {
+    // Local noon: the sentence names a time of day only while it and the
+    // drop fall on the same day.
+    vi.setSystemTime(new Date(2026, 0, 15, 12, 0, 0));
     const laptop = stageBackend();
     try {
       const lastConnectedAt = Date.now() - 60_000;
