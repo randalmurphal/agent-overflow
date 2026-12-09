@@ -25,8 +25,9 @@ const defaultTestProjectID = "default-test-project"
 // seededTestTemplate is the migrated store the tests clone: the process's
 // migrated image (processTemplate) with an identity and the default project,
 // kept in memory, so the chain runs once per test binary. Every clone shares
-// the identity.
-var seededTestTemplate = newMigratedTemplate(buildSeededTestImage)
+// the identity and has the full read pool, which this package's tests of
+// read-pool concurrency hold.
+var seededTestTemplate = newMigratedTemplate(buildSeededTestImage, readPoolConns)
 
 func buildSeededTestImage(ctx context.Context, dir string) ([]byte, error) {
 	path := filepath.Join(dir, "seeded.db")
@@ -61,9 +62,9 @@ func TestTheDefaultParallelIsCapped(t *testing.T) {
 }
 
 // newTestStore opens a scratch clone of the template (Options.scratch:
-// nothing synced, no TRUNCATE checkpoints) and closes it when the test
-// ends. A test of durability, pragmas or checkpoints opens a durable store
-// with openTestStore(t, newTestStorePath(t)).
+// nothing synced) and closes it when the test ends. A test of durability,
+// pragmas or checkpoints opens a durable store with
+// openTestStore(t, newTestStorePath(t)).
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := seededTestTemplate.open(t.Context(), filepath.Join(t.TempDir(), "store.sqlite"))

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"agent-overflow/internal/provider"
-	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 )
@@ -66,7 +65,7 @@ func TestFreshWorktreeChecksOutABranchOnlyAnotherRemoteHas(t *testing.T) {
 	}
 
 	other, _ := otherRemoteRepo(t)
-	app, _ := setupE2EAppOn(t, storetest.ClonePath(t), t.TempDir())
+	app, _ := setupE2EApp(t)
 	project, err := app.ensureProjectForWorkspace(other)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +96,7 @@ func TestFreshWorktreeChecksOutABranchOnlyAnotherRemoteHas(t *testing.T) {
 // branch named after it.
 func TestCreateThreadChecksOutABareTagName(t *testing.T) {
 	t.Parallel()
-	app, _ := setupE2EAppOn(t, storetest.ClonePath(t), t.TempDir())
+	app, _ := setupE2EApp(t)
 	repo, _, tagged, _ := tagSpawnRepo(t)
 	project, err := app.ensureProjectForWorkspace(repo)
 	if err != nil {

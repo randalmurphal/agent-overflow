@@ -11,7 +11,7 @@ import (
 )
 
 // processTemplate is the migrated image NewScratchFromTemplate copies.
-var processTemplate = newMigratedTemplate(buildMigratedImage)
+var processTemplate = newMigratedTemplate(buildMigratedImage, scratchReadConns)
 
 // NewScratchFromTemplate creates a database at path and opens it. The
 // result is what New returns for a missing file: the same schema,
@@ -23,7 +23,8 @@ var processTemplate = newMigratedTemplate(buildMigratedImage)
 // It is for a database the caller deletes after use. Neither the image
 // build, the copy nor the open store syncs anything to disk
 // (Options.scratch), so none waits behind other writers' flushes, and a
-// crash can leave the file corrupt.
+// crash can leave the file corrupt. Its read pool holds one connection
+// (scratchReadConns): reads that need several at once wait for each other.
 //
 // The first call builds that image in a temporary directory beside path,
 // keeps it in memory for the life of the process and removes the
@@ -62,10 +63,12 @@ type migratedTemplate struct {
 	lock  chan struct{}
 	image []byte
 	build func(ctx context.Context, dir string) ([]byte, error)
+	// readConns bounds the read pool of the stores open opens.
+	readConns int
 }
 
-func newMigratedTemplate(build func(context.Context, string) ([]byte, error)) *migratedTemplate {
-	return &migratedTemplate{lock: make(chan struct{}, 1), build: build}
+func newMigratedTemplate(build func(context.Context, string) ([]byte, error), readConns int) *migratedTemplate {
+	return &migratedTemplate{lock: make(chan struct{}, 1), build: build, readConns: readConns}
 }
 
 // prime builds the image when none is kept and does nothing else.
@@ -81,7 +84,7 @@ func (t *migratedTemplate) open(ctx context.Context, path string) (*Store, error
 	if err := t.write(ctx, path); err != nil {
 		return nil, err
 	}
-	s, err := NewWithOptions(path, Options{Context: ctx, scratch: true})
+	s, err := NewWithOptions(path, Options{Context: ctx, scratch: true, readConns: t.readConns})
 	if err != nil {
 		return nil, errors.Join(err, removeDatabaseFiles(path))
 	}
@@ -144,7 +147,7 @@ var templateBuildOpened func(*Store)
 // opens (ensureStoreIdentity).
 func buildMigratedImage(ctx context.Context, dir string) ([]byte, error) {
 	path := filepath.Join(dir, "template.db")
-	s, err := NewWithOptions(path, Options{Context: ctx, scratch: true})
+	s, err := NewWithOptions(path, Options{Context: ctx, scratch: true, readConns: scratchReadConns})
 	if err != nil {
 		return nil, err
 	}

@@ -270,7 +270,9 @@ func setupE2EApp(t *testing.T) (*App, *capturedEventBus) {
 // setupE2EAppOn builds the same fixture on a named database file, opened
 // durably with store.New, and settings directory, so a test can boot a
 // second App over the durable state the first one left and prove what
-// survives a restart.
+// survives a restart. A fixture that only needs the file's path for a
+// later reopen opens its first App on storetest.CloneFile with
+// setupE2EAppWithStore instead.
 func setupE2EAppOn(t *testing.T, dbPath, settingsDir string) (*App, *capturedEventBus) {
 	t.Helper()
 	st, err := store.New(dbPath)

@@ -3,10 +3,16 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestTransferHistoryMetadataTransformPreservesReverseIDTimelineAcrossPages(t *testing.T) {
@@ -84,6 +90,62 @@ func TestTransferHistoryChecksLiveIdentityConflictsBeforeActivation(t *testing.T
 	}
 	if err := live.CheckTransferHistoryConflicts(context.Background(), candidate, "incoming"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Transfer validation reads its scratch candidate, whose read pool is one
+// connection a checkpoint can hold, under the caller's context through the
+// last statement: cancelling ends a wait for that connection.
+func TestTransferHistoryConflictCheckEndsAWaitForTheCandidateConnectionOnCancel(t *testing.T) {
+	live := newTestStore(t)
+	candidate, err := NewScratchFromTemplate(t.Context(), filepath.Join(t.TempDir(), "candidate.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeTemplateStore(t, candidate)
+	start := candidate.ReadCount()
+	if err := live.CheckTransferHistoryConflicts(t.Context(), candidate, "incoming"); err != nil {
+		t.Fatal(err)
+	}
+	reads := candidate.ReadCount() - start
+
+	// Take the sole connection as the last read begins, as a checkpoint would.
+	held := make(chan *sql.Conn, 1)
+	start = candidate.ReadCount()
+	stop := candidate.ObserveReads(func() {
+		if candidate.ReadCount()-start != reads {
+			return
+		}
+		conn, err := candidate.read.Conn(t.Context())
+		if err != nil {
+			t.Errorf("hold the read connection: %v", err)
+		}
+		held <- conn
+	})
+	defer stop()
+	waits := candidate.read.Stats().WaitCount
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- live.CheckTransferHistoryConflicts(ctx, candidate, "incoming") }()
+	conn := <-held
+	if conn == nil {
+		t.FailNow()
+	}
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close held read connection: %v", err)
+		}
+	}()
+	waitfor.Until(t, "the last read to wait for the held connection", func() bool { return candidate.read.Stats().WaitCount > waits })
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled conflict check = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the conflict check kept waiting for the candidate connection after its context was cancelled")
 	}
 }
 

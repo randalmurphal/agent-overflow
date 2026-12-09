@@ -967,8 +967,8 @@ func TestCreateWorkflowThreadRefusesAClaudeAlias(t *testing.T) {
 // the insert's transaction, so the failed creation leaves no row behind.
 func TestCreateWorkflowThreadLeavesNoRowWhenTheThreadCannotBeRead(t *testing.T) {
 	t.Parallel()
-	dbPath := storetest.ClonePath(t)
-	app, _ := setupE2EAppOn(t, dbPath, t.TempDir())
+	st, dbPath := storetest.CloneFile(t)
+	app, _ := setupE2EAppWithStore(t, st, t.TempDir())
 	repo := initMainGitRepo(t)
 	projectRow := testutil.EnsureProject(t, app.store, repo)
 	execOnStore(t, dbPath, `CREATE TRIGGER unreadable_thread AFTER INSERT ON threads BEGIN UPDATE threads SET last_read_at = 'unreadable' WHERE id = NEW.id; END`)

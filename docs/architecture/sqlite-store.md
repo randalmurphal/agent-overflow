@@ -126,7 +126,9 @@ A scratch database, such as the one that validates an incoming conversation
 transfer, comes from `NewScratchFromTemplate`: a copy of an empty database the
 chain migrated once per process, equal to a new database except for its own
 identity. Neither the build, the copy nor the open store syncs to disk
-(`Options.scratch`). Its comment states the build, retry and file contract.
+(`Options.scratch`), and its read pool holds one connection
+(`scratchReadConns`), since each connection parses the whole schema. Its
+comment states the build, retry and file contract.
 
 A rebuild must carry forward every column, index, trigger, and relationship
 added since the source definition. Rebuild migrations temporarily disable

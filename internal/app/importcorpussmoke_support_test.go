@@ -248,11 +248,7 @@ type corpusWriter struct {
 func newCorpusWriter(t *testing.T, providerName string) *corpusWriter {
 	t.Helper()
 	root := t.TempDir()
-	st, err := store.New(storetest.ClonePath(t))
-	if err != nil {
-		t.Fatalf("import corpus (%s): open throwaway store: %v", providerName, err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Clone(t)
 
 	const seedMillis = int64(1)
 	project := store.Project{

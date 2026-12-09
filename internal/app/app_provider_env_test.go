@@ -405,7 +405,7 @@ func TestASavedProviderHomeIsNotApplied(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(savedProviderHomes), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, _ := setupE2EAppOn(t, storetest.ClonePath(t), settingsDir)
+	app, _ := setupE2EAppWithStore(t, storetest.Clone(t), settingsDir)
 
 	processHome := os.Getenv("HOME")
 	for _, providerName := range []string{string(provider.Claude), string(provider.Codex), string(provider.Agy)} {

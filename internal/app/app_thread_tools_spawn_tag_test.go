@@ -313,8 +313,7 @@ func TestThreadSpawnKeepsResolvedBranchNamesVerbatim(t *testing.T) {
 // worktree, rather than being tidied into an unrelated branch.
 func TestCreateThreadRefusesAnInvalidTagRef(t *testing.T) {
 	t.Parallel()
-	dbPath := storetest.ClonePath(t)
-	app, _ := setupE2EAppOn(t, dbPath, t.TempDir())
+	app, _ := setupE2EApp(t)
 	repo, _, _, _ := tagSpawnRepo(t)
 	project, err := app.ensureProjectForWorkspace(repo)
 	if err != nil {
@@ -346,8 +345,8 @@ func TestCreateThreadRefusesAnInvalidTagRef(t *testing.T) {
 // deletes no branch.
 func TestTagWorktreeCutIsUndoneWithoutDeletingABranch(t *testing.T) {
 	t.Parallel()
-	dbPath := storetest.ClonePath(t)
-	app, _ := setupE2EAppOn(t, dbPath, t.TempDir())
+	st, dbPath := storetest.CloneFile(t)
+	app, _ := setupE2EAppWithStore(t, st, t.TempDir())
 	repo, _, _, _ := tagSpawnRepo(t)
 	project, err := app.ensureProjectForWorkspace(repo)
 	if err != nil {

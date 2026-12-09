@@ -151,6 +151,8 @@ type Options struct {
 	// (NewScratchFromTemplate): both pools open with synchronous=OFF
 	// (scratchWriterConnPragmas, scratchReaderConnPragmas).
 	scratch bool
+	// readConns bounds the read pool. Zero means readPoolConns.
+	readConns int
 }
 
 // New opens (or creates) the SQLite database at the given path and runs
@@ -213,6 +215,10 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if err != nil {
 		return failed(err)
 	}
+	readConns := opts.readConns
+	if readConns <= 0 {
+		readConns = readPoolConns
+	}
 	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run}
 
 	// Reclaim the WAL file before anything can read from it. Every other
@@ -229,7 +235,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	bootCheckpoint, bootErr := s.TruncateCheckpoint()
 	s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
 
-	if read, err := openReadPool(db, dbPath, gate, readerPragmas); err != nil {
+	if read, err := openReadPool(db, dbPath, gate, readerPragmas, readConns); err != nil {
 		return failed(err)
 	} else {
 		s.read = read
@@ -253,8 +259,9 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 // or returns nil (no pool, reads fall back to the writer) when the
 // database is in-memory or WAL didn't take. Never returns a non-nil
 // pool that hasn't served a probe query: a read pool that cannot read
-// is a config error worth failing startup over.
-func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragma) (*sql.DB, error) {
+// is a config error worth failing startup over. conns bounds the pool's
+// open and idle connections.
+func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragma, conns int) (*sql.DB, error) {
 	if dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
 		return nil, nil
 	}
@@ -275,8 +282,8 @@ func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragm
 	if err != nil {
 		return nil, fmt.Errorf("store: open read pool: %w", err)
 	}
-	read.SetMaxOpenConns(readPoolConns)
-	read.SetMaxIdleConns(readPoolConns)
+	read.SetMaxOpenConns(conns)
+	read.SetMaxIdleConns(conns)
 	var probe int
 	if err := read.QueryRow("SELECT 1").Scan(&probe); err != nil {
 		return nil, errors.Join(fmt.Errorf("store: read pool probe: %w", err), closeFailedReadPool(read))

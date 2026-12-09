@@ -16,6 +16,15 @@ import (
 // Small enough that the file swap can prove the pool is empty quickly.
 const readPoolConns = 5
 
+// scratchReadConns bounds the read pool of a NewScratchFromTemplate store.
+// Each new connection parses the whole schema, which costs a throwaway
+// test store more than its reads do. One query_only connection still
+// separates reads from the writer under WAL and refuses a write sent to
+// it. A history read slot then leaves no connection free for other reads,
+// which wait their turn. A test of read-pool concurrency opens a store
+// with New, or newTestStore in this package.
+const scratchReadConns = 1
+
 // historyReadSlots bounds the read-pool connections held by reads whose
 // duration grows with a thread's history (historyReadSnapshot) and by
 // checkpoints, and fits the history reads one screen issues at once. A
@@ -23,6 +32,8 @@ const readPoolConns = 5
 // milliseconds; without the bound a few panes opening at once hold the
 // whole pool, and provider event handling, whose per-event reads are
 // single index lookups, queues behind them while the live stream stalls.
+// The free connection is readPoolConns' spare; a scratch store
+// (scratchReadConns) has none.
 const historyReadSlots = readPoolConns - 1
 
 // connGate holds new physical connections off the database file.
