@@ -8,6 +8,7 @@
 // highlight patch.
 
 import { spanSegments, type EncodedLine } from '../../../stores/syntaxSpans';
+import { refreshPanX } from '../../../utils/panXFade';
 
 /** The runs `spanSegments` colors with, or undefined for a plain line. */
 function colorRuns(line: EncodedLine | null): number[] | undefined {
@@ -152,6 +153,11 @@ export class CodeDomRenderer {
   /** Extends the source by delta, touching only its last line and added lines. */
   append(delta: string): void {
     if (delta.length === 0) return;
+    this.#append(delta);
+    this.#widthMayHaveChanged();
+  }
+
+  #append(delta: string): void {
     const el = this.#el;
     const lines = this.#lines;
     const firstNewline = delta.indexOf('\n');
@@ -216,6 +222,18 @@ export class CodeDomRenderer {
 
   /** Replaces the source, updating only lines whose text changed. */
   replace(text: string): void {
+    this.#replace(text);
+    this.#widthMayHaveChanged();
+  }
+
+  /** A line can widen the pre's scrollable overflow without resizing any
+   *  box, so tell the pan-x fade to read it again (utils/panXFade.ts). */
+  #widthMayHaveChanged(): void {
+    const pre = this.#el?.parentElement;
+    if (pre) refreshPanX(pre);
+  }
+
+  #replace(text: string): void {
     const parts = text.split('\n');
     const lines = this.#lines;
     const el = this.#el;

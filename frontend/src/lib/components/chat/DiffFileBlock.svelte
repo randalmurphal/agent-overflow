@@ -28,6 +28,7 @@
    */
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
   import { chatRowDomId } from '../../utils/chatDomIds';
+  import { panXFade } from '../../utils/panXFade';
   import { untrack } from 'svelte';
   import EditorLink from '../common/EditorLink.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -400,7 +401,7 @@
                widest row so row tints span the whole pannable width. The
                scroller is a separate element so the fade overlay below
                stays anchored to the card, not to the scrolled content. -->
-          <div class="pan-x" data-testid="diff-file-scroller">
+          <div class="pan-x" data-testid="diff-file-scroller" {@attach panXFade}>
           <div
             class="font-mono text-xs leading-tight py-1 text-fg w-max min-w-full"
             data-testid="diff-file-body"

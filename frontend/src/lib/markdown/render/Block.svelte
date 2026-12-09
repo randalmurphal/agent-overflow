@@ -34,6 +34,7 @@
 	import { parseIncompleteMarkdown } from '../parser/incompleteMarkdown';
 	import { codespanClass } from './codespan';
 	import Element from './elements/Element.svelte';
+	import { panXFade } from '../../utils/panXFade';
 	import {
 		createIncrementalLexCache,
 		incrementalLex,
@@ -53,7 +54,6 @@
 	} from '../parser/extensions/align';
 	import LiteralHost from './LiteralHost.svelte';
 	import { setBlockScope, useStreamdown } from './context.svelte';
-	import { renderStaticTokenHtml } from './staticHtml';
 	import { tableCellRenders } from './elements/url';
 	import { headingAnchor } from '../parser/documentScope';
 
@@ -62,7 +62,6 @@
 		append,
 		static: isStatic = false,
 		directAppendTail = false,
-		compactStaticHtml = false,
 		align = null,
 		index
 	}: {
@@ -73,7 +72,6 @@
 		append?: ProvenAppend;
 		static?: boolean;
 		directAppendTail?: boolean;
-		compactStaticHtml?: boolean;
 		/** The alignment in force before this block (extensions/align.ts). */
 		align?: Alignment;
 	} = $props();
@@ -131,11 +129,6 @@
 		return held === block ? blockTokens : lexBlock(held, heldLexCache);
 	});
 	const id = $props.id();
-	const staticHtml = $derived(
-		compactStaticHtml && streamdown.parseIncompleteMarkdown === false
-			? renderStaticTokenHtml(tokens, streamdown, id, align)
-			: null
-	);
 	// Top-level tokens with the alignment each renders under; null when none
 	// is in force, so unaligned content renders exactly as before.
 	const aligned = $derived(
@@ -248,6 +241,7 @@
 					data-streamdown-table={id}
 					class={`${streamdown.theme.table.base} group`}
 					style:overscroll-behavior-x="none"
+					{@attach panXFade}
 				>
 					<table class={streamdown.theme.table.table}>
 						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
@@ -356,9 +350,7 @@
 	{/each}
 {/snippet}
 
-{#if staticHtml !== null}
-	{@html staticHtml}
-{:else if aligned !== null}
+{#if aligned !== null}
 	{#each aligned as entry, index}
 		{#if entry.align !== null}
 			<div

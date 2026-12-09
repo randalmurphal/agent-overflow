@@ -103,6 +103,7 @@
     type DocumentInteraction,
     type ProvenAppend,
   } from '../../../markdown';
+  import { panXFade } from '../../../utils/panXFade';
   import type { Tokens } from '../../../markdown';
   import { onDestroy, onMount, untrack } from 'svelte';
   import TextWrap from '@lucide/svelte/icons/text-wrap';
@@ -676,7 +677,7 @@
       {#if token.firstLine}<span class="md-code-line-numbers" aria-hidden="true" data-find-skip
           >{codeLineNumbers(token.firstLine, token.text)}</span
         >{/if}
-      <pre class={streamdown.theme.code.pre}><code {@attach mountCodeLines}></code></pre>
+      <pre class={streamdown.theme.code.pre} {@attach panXFade}><code {@attach mountCodeLines}></code></pre>
     </div>
   </div>
 

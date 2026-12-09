@@ -19,6 +19,7 @@
 	} from '../parser/index';
 	import { acquireCachedHtmlFragment } from './htmlFragmentCache';
 	import { renderStaticTokenHtml } from './staticHtml';
+	import { observePanXIn } from '../../utils/panXFade';
 	import { reconcileParagraphGapsInRoot } from './paragraphSpacing';
 	import { onMount, untrack } from 'svelte';
 
@@ -499,6 +500,7 @@
 		const fragment = acquireCachedHtmlFragment(root.ownerDocument, html);
 		const inserted = Array.from(fragment.childNodes);
 		root.append(fragment);
+		observePanXIn(inserted);
 		removeStaticHtml = () => {
 			for (let i = 0; i < inserted.length; i++) inserted[i].remove();
 		};
@@ -556,7 +558,6 @@
 					directAppendTail={
 						parseIncompleteMarkdown === true && index === blocksState.values.length - 1
 					}
-					{compactStaticHtml}
 				/>
 				{/if}
 			{/each}

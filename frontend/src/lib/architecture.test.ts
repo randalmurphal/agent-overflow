@@ -23,7 +23,7 @@ import {
   scannedSources,
 } from '../test/sourceScan';
 import browserCompanionActions from '../../../internal/app/app_browser_companion_action.go?raw';
-import { findCompositorSourceFindings } from '../test/compositorSourceScan';
+import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
 import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
 import { NUMBERED_KINDS } from './stores/browserActionWire';
@@ -413,6 +413,35 @@ const TRANSIENT_SPIN_SITES: Record<string, { count: number; reason: string }> = 
   'lib/components/review/ReviewThreadFooter.svelte': { count: 1, reason: 'a thread resolve' },
   'lib/components/review/ReviewToolbar.svelte': { count: 1, reason: 'a review reload' },
   'lib/components/settings/ProviderAccountsSettings.svelte': { count: 1, reason: 'an account usage refresh' },
+};
+// GPU surface triggers app-wide (test/compositorSourceScan.ts
+// GPU_SURFACE_KINDS). Each can give an element its own backing store or an
+// offscreen pass in WebKit and Blink, and WebKit composites any later
+// positioned content that may overlap a composited layer, so one new site can
+// cost a pane-sized surface. Keyed `path|kind`. Shrink-only.
+const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
+  'app.css|filter': { count: 1, reason: 'the light-theme outline of the working sprite, shown while a turn runs' },
+  'app.css|mask image': { count: 1, reason: 'the pan-x edge fade (inert until a block overflows)' },
+  'app.css|scroll-driven animation': { count: 1, reason: 'the @supports gate that keeps the pan-x fade on the engines it shipped on' },
+  'lib/components/chat/DiagramModal.svelte|backdrop filter': { count: 1, reason: 'the diagram viewer scrim, mounted only while open' },
+  'lib/components/chat/ToolKindIcon.svelte|mask image': { count: 2, reason: 'the 13px sprite glyph mask, prefixed and unprefixed' },
+  'lib/components/chat/UserMessageBody.svelte|mask image': { count: 2, reason: 'the collapsed long-message fade, prefixed and unprefixed' },
+  'lib/components/chat/markdown/staticCodeBlock.ts|mask image': { count: 8, reason: 'the 13px code action glyphs and their copied-state swap, prefixed and unprefixed' },
+  'lib/components/issues/BacklogScreen.svelte|sticky position': { count: 1, reason: 'the zero-height backlog header anchor' },
+  'lib/components/issues/TicketComments.svelte|sticky position': { count: 1, reason: 'the comment composer frame' },
+  'lib/components/issues/listCarry.ts|3D transform function': { count: 1, reason: 'the card carried during a drag, removed on drop' },
+  'lib/components/panes/PaneTitleHandle.svelte|mask image': { count: 2, reason: 'the pane title overflow fade, prefixed and unprefixed' },
+  'lib/components/primitives/Modal.svelte|3D transform function': { count: 2, reason: 'the open modal scrim and panel, isolated from the page' },
+  'lib/components/primitives/Modal.svelte|backdrop filter': { count: 1, reason: 'the open modal scrim' },
+  'lib/components/primitives/OverlayShell.svelte|3D transform function': { count: 2, reason: 'the open overlay scrim and panel, isolated from the page' },
+  'lib/components/primitives/OverlayShell.svelte|backdrop filter': { count: 1, reason: 'the open overlay scrim' },
+  'lib/components/primitives/brand/ClaudeIcon.svelte|mask image': { count: 2, reason: 'the brand glyph mask, prefixed and unprefixed' },
+  'lib/components/primitives/brand/OpenAIIcon.svelte|mask image': { count: 2, reason: 'the brand glyph mask, prefixed and unprefixed' },
+  'lib/components/pulls/PullsListBody.svelte|sticky position': { count: 1, reason: 'the zero-height list header anchor' },
+  'lib/components/shared/ToastItem.svelte|backdrop filter': { count: 1, reason: 'a shown toast, unmounted on dismiss' },
+  'lib/components/workflows/WorkflowActionRow.svelte|sticky position': { count: 1, reason: 'the workflow action footer' },
+  'lib/components/workflows/WorkflowRunMap.svelte|sticky position': { count: 1, reason: 'the run map corner controls' },
+  'lib/utils/panXFade.ts|scroll-driven animation': { count: 1, reason: 'the app.css @supports condition the fade writes under, a feature query' },
 };
 const PERFPROBE_SOURCES = import.meta.glob<string>('../../../scripts/perfprobe/**/*.mjs', { query: '?raw', import: 'default', eager: true });
 
@@ -2176,6 +2205,7 @@ describe('architecture', () => {
         path === 'app.css'
         || SCROLL_PRESENTATION_PREFIXES.some((prefix) => path.startsWith(prefix));
       for (const finding of findCompositorSourceFindings(SCANNED.text(file))) {
+        if (GPU_SURFACE_KINDS.has(finding.kind)) continue;
         const isPromotion = /^will(?:-change|Change)/.test(finding.kind);
         if (!isPromotion && !inScrollPresentationTree) continue;
         actual.add(`${path}|${finding.kind}|${finding.source}`);
@@ -2198,6 +2228,24 @@ describe('architecture', () => {
       {},
       'New violations.',
       'Drive visible motion through scrollTop. Do not add compositor state to controller surfaces or restore probes that query the deleted layer class.',
+    );
+  });
+
+  it('keeps GPU surface triggers to their audited sites', () => {
+    const offenders = new Map<string, string[]>();
+    for (const file of SCANNED.files(/\.(css|svelte|ts)$/)) {
+      for (const finding of findCompositorSourceFindings(SCANNED.text(file))) {
+        if (!GPU_SURFACE_KINDS.has(finding.kind)) continue;
+        const key = `${repoPath(file)}|${finding.kind}`;
+        offenders.set(key, [...(offenders.get(key) ?? []), `${finding.line}: ${finding.source}`]);
+      }
+    }
+    expectSiteAllowlistExact(
+      offenders,
+      GPU_SURFACE_SITES,
+      'New GPU surface triggers.',
+      'Each can allocate a backing store per element, and later overlapping content is composited with it.'
+      + ' Measure the surface on WebKit (vmmap owned graphics) before adding a site, and keep it mounted only while shown.',
     );
   });
 

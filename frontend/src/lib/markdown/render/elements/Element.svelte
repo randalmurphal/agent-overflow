@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import Link from './Link.svelte';
+	import { panXFade } from '../../../utils/panXFade';
 	import Image from './Image.svelte';
 	import Alert from './Alert.svelte';
 	import HtmlRegion from './HtmlRegion.svelte';
@@ -168,6 +169,7 @@
 			data-streamdown-table={id}
 			class={`${streamdown.theme.table.base} group`}
 			style:overscroll-behavior-x="none"
+			{@attach panXFade}
 		>
 			<table class={streamdown.theme.table.table}>
 				{@render children()}

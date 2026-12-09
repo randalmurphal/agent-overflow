@@ -1,0 +1,136 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import appCss from '../../app.css?raw';
+import { PAN_X_FADE_SUPPORTS, installPanXFade, observePanX, panXFadeAt } from './panXFade';
+
+setFlagsFromString('--expose-gc');
+const gc = runInNewContext('gc') as () => void;
+
+describe('panXFadeAt', () => {
+  // The keyframes the scroll-driven animation had: 0% start 0 / end 1,
+  // 1%..99% both 1, 100% start 1 / end 0, linear between.
+  it.each([
+    [0, [0, 1]],
+    [0.005, [0.5, 1]],
+    [0.01, [1, 1]],
+    [0.5, [1, 1]],
+    [0.99, [1, 1]],
+    [0.995, [1, 0.5]],
+    [1, [1, 0]],
+  ])('follows the keyframes at progress %s', (progress, expected) => {
+    const [start, end] = panXFadeAt(progress * 1000, 1000);
+    expect(start).toBeCloseTo(expected[0], 9);
+    expect(end).toBeCloseTo(expected[1], 9);
+  });
+
+  it('has no fade when the box does not overflow', () => {
+    expect(panXFadeAt(0, 0)).toEqual([0, 0]);
+    expect(panXFadeAt(0, -1)).toEqual([0, 0]);
+  });
+
+  it('clamps offsets outside the scroll range', () => {
+    expect(panXFadeAt(-5, 100)).toEqual([0, 1]);
+    expect(panXFadeAt(150, 100)).toEqual([1, 0]);
+  });
+
+  it('counts a pixel from an edge as at it', () => {
+    // Chromium under page zoom: a box panned to its end reports a
+    // fractional scrollLeft short of the integer range.
+    expect(panXFadeAt(2.5, 3)).toEqual([1, 0]);
+    expect(panXFadeAt(13.6, 14)).toEqual([1, 0]);
+    expect(panXFadeAt(0.6, 14)).toEqual([0, 1]);
+    // A box overflowing by a fraction of a pixel reports a 1px range.
+    expect(panXFadeAt(0, 1)).toEqual([0, 0]);
+    expect(panXFadeAt(1, 1)).toEqual([0, 0]);
+  });
+});
+
+describe('pan-x fade styles', () => {
+  it('drives the fade without a scroll-driven animation', () => {
+    // WebKit never frees a scroll timeline's source element (panXFade.ts).
+    // The `@supports` feature query that gates the mask is not one.
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).not.toMatch(/(?:animation|scroll|view)-timeline\s*:[^;{})]*;/);
+    expect(css).not.toMatch(/@keyframes\s+pan-x-fade\b/);
+  });
+
+  it('writes the factors on the engines whose mask uses them', () => {
+    expect(appCss).toContain(`@supports (${PAN_X_FADE_SUPPORTS})`);
+  });
+});
+
+/** Answer the engine's `CSS.supports` (a prototype method: happy-dom
+ * makes a new `CSS` object on every read). */
+function engineSupports(value: boolean) {
+  return vi.spyOn(Object.getPrototypeOf(window.CSS) as { supports(condition: string): boolean }, 'supports').mockReturnValue(value);
+}
+
+/** An observer that reports nothing, counting what it is given. */
+function silentObserver(): { observed: Element[] } {
+  const record = { observed: [] as Element[] };
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(target: Element): void {
+        record.observed.push(target);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+  return record;
+}
+
+describe('pan-x fade bookkeeping', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does nothing on an engine without the mask', () => {
+    const supports = engineSupports(false);
+    const record = silentObserver();
+    const release = installPanXFade();
+    try {
+      const block = document.body.appendChild(document.createElement('div'));
+      block.className = 'pan-x';
+      observePanX(block);
+      expect(supports).toHaveBeenCalledWith(PAN_X_FADE_SUPPORTS);
+      expect(record.observed).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  it('does not keep a block alive that the observer never reports again', async () => {
+    // A block removed before it was ever laid out (inside a closed
+    // <details>, say) keeps the size it was observed at, so the observer
+    // never reports it and the module never releases it. A stand-in
+    // observer that reports nothing isolates the module's own references.
+    engineSupports(true);
+    const record = silentObserver();
+    const release = installPanXFade();
+    try {
+      const ref = ((): WeakRef<HTMLElement> => {
+        const block = document.body.appendChild(document.createElement('div'));
+        block.className = 'pan-x';
+        block.appendChild(document.createElement('table'));
+        observePanX(block);
+        block.remove();
+        return new WeakRef(block);
+      })();
+      // The module took it: the probe is not vacuous.
+      expect(record.observed.length).toBe(2);
+      record.observed.length = 0;
+      // A WeakRef keeps its target until the task that made it ends, so
+      // collect across task turns until it is gone.
+      for (let turn = 0; turn < 50 && ref.deref(); turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+        gc();
+      }
+      expect(ref.deref()).toBeUndefined();
+    } finally {
+      release();
+    }
+  });
+});

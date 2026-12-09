@@ -14,6 +14,20 @@ interface FindingPattern {
 
 const EMPTY_OR_NONE_CSS_VALUE = /^(?:''|""|``|'none'|"none"|`none`)$/;
 
+/**
+ * Kinds that can give an element its own backing store or offscreen pass in
+ * WebKit and Blink wherever they appear. architecture.test.ts pins their
+ * sites app-wide; the other kinds are pinned inside the scroll tree.
+ */
+export const GPU_SURFACE_KINDS: ReadonlySet<string> = new Set([
+  'backdrop filter',
+  '3D transform function',
+  'mask image',
+  'scroll-driven animation',
+  'filter',
+  'sticky position',
+]);
+
 const FINDING_PATTERNS: readonly FindingPattern[] = [
   {
     kind: 'will-change declaration',
@@ -69,7 +83,58 @@ const FINDING_PATTERNS: readonly FindingPattern[] = [
     kind: 'continuous spin animation',
     expression: /(?<![\w-])animate-spin(?![\w-])/g,
   },
+  {
+    kind: 'backdrop filter',
+    expression: /(?<![\w-])(?:(?:-webkit-)?backdrop-filter\s*:|(?:webkitB|b)ackdropFilter\s*[:=]|backdrop-(?:blur|brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia)(?:-(?:\[[^\]]+\]|[a-z0-9_./-]+))?(?![\w-]))/g,
+  },
+  {
+    kind: '3D transform function',
+    expression: /(?<![\w-])(?:translateZ|translate3d|scale3d|rotate3d|matrix3d|perspective)\(/g,
+  },
+  {
+    // `mask` shorthand only with an image value: TS object keys named
+    // `mask` are common and are not CSS.
+    kind: 'mask image',
+    expression: /\.setProperty\(\s*(['"])(?:-webkit-)?mask(?:-image)?\1|(?<![\w-])(?:(?:-webkit-)?mask-image\s*:|-webkit-mask\s*:|(?:webkitM|m)askImage\s*[:=]|mask\s*:\s*(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|image)\()/g,
+  },
+  {
+    kind: 'scroll-driven animation',
+    expression: /(?<![\w-])(?:(?:animation|scroll|view)-timeline(?:-name|-axis)?\s*:|(?:animation|scroll|view)Timeline\s*[:=])|(?<![\w$])(?:Scroll|View)Timeline\s*\(/g,
+  },
+  {
+    // A function value distinguishes a CSS filter from TS `filter:` keys.
+    kind: 'filter',
+    expression: /(?<![\w-])(?:(?:-webkit-)?filter\s*:\s*(?:blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia|url)\(|(?:blur|drop-shadow)-(?:none|xs|sm|md|lg|xl|2xl|3xl|\[[^\]]+\])(?![\w-])|drop-shadow(?![\w-]))/g,
+  },
+  {
+    // The utility token is matched where class lists put it: between
+    // whitespace, quotes, braces or a `class:` directive.
+    kind: 'sticky position',
+    expression: /(?:position\s*:\s*sticky\b|(?<=[\s"'`{:])sticky(?=[\s"'`}=])(?!\s*=\s*[^{]))/g,
+  },
 ];
+
+/** Tokens after which `/` divides an operand rather than opening a regex. */
+const ENDS_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.Identifier,
+  ts.SyntaxKind.PrivateIdentifier,
+  ts.SyntaxKind.NumericLiteral,
+  ts.SyntaxKind.BigIntLiteral,
+  ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.RegularExpressionLiteral,
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateTail,
+  ts.SyntaxKind.CloseParenToken,
+  ts.SyntaxKind.CloseBracketToken,
+  ts.SyntaxKind.CloseBraceToken,
+  ts.SyntaxKind.PlusPlusToken,
+  ts.SyntaxKind.MinusMinusToken,
+  ts.SyntaxKind.ThisKeyword,
+  ts.SyntaxKind.SuperKeyword,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+  ts.SyntaxKind.NullKeyword,
+]);
 
 /**
  * Blank comments without changing source offsets. The TypeScript scanner
@@ -100,7 +165,22 @@ function withoutComments(source: string): string {
   // one resumes the template, which the scanner reads only when asked to.
   const substitutions: number[] = [];
   let depth = 0;
+  // The scanner reads `/` as division unless told a regular expression can
+  // start here; a backtick or quote inside an unread regex literal would
+  // otherwise open a template or string and hide the comments after it.
+  let previous: ts.SyntaxKind = ts.SyntaxKind.Unknown;
   for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    // A `/` after `<` closes a Svelte or HTML tag (`</div>`), never a regex.
+    if (
+      (token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken)
+      && !ENDS_OPERAND.has(previous)
+      && previous !== ts.SyntaxKind.LessThanToken
+    ) {
+      token = scanner.reScanSlashToken();
+    }
+    if (token !== ts.SyntaxKind.SingleLineCommentTrivia && token !== ts.SyntaxKind.MultiLineCommentTrivia) {
+      previous = token;
+    }
     if (token === ts.SyntaxKind.TemplateHead) {
       substitutions.push(depth);
     } else if (token === ts.SyntaxKind.OpenBraceToken) {

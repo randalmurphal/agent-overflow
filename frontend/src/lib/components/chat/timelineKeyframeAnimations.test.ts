@@ -71,13 +71,8 @@ const CHAT_COMPONENTS = import.meta.glob<string>('./**/*.svelte', { query: '?raw
 const TAILWIND_ANIMATE_UTILITIES = ['spin', 'ping', 'bounce', 'pulse'];
 
 /** Properties an animation inside the scroller may touch: they move light,
- * never geometry. `opacity` is the general case. The two `--pan-x-fade-*`
- * lengths are consumed only by the pan-x edge-fade `mask-image` (app.css):
- * a mask changes what is painted, not where anything sits, and that
- * animation is driven by the box's own horizontal scroll timeline rather
- * than by time, so it ticks only while the reader pans that box sideways
- * and never holds a begin-frame open on its own. */
-const PAINT_ONLY = new Set(['opacity', '--pan-x-fade-start', '--pan-x-fade-end']);
+ * never geometry. */
+const PAINT_ONLY = new Set(['opacity']);
 
 const OUTSIDE_SCROLLER_ALLOWLIST: Record<string, Record<string, string>> = {
   'MessageTimeline.svelte': {
