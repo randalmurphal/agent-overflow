@@ -16,8 +16,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request analyzes the languages its changed paths can reach; a
+  # push to main and the schedule analyze both (scripts/ci-suites.mjs
+  # codeqlLanguages). A language left out runs no job, and a change that
+  # reaches neither skips analyze.
+  languages:
+    name: CodeQL languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      languages: ${{ steps.plan.outputs.languages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Choose the languages
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          paths=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            scripts/ci-change.sh "$RUNNER_TEMP/change"
+            paths=("$RUNNER_TEMP/change/paths")
+          fi
+          node scripts/ci-suites.mjs codeql "$GITHUB_EVENT_NAME" "${paths[@]}" | tee -a "$GITHUB_OUTPUT"
+
   analyze:
     name: Analyze ${{ matrix.language }}
+    needs: languages
+    if: needs.languages.outputs.languages != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -26,28 +55,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: go
-            build-mode: manual
-          - language: javascript-typescript
-            build-mode: none
+        language: ${{ fromJSON(needs.languages.outputs.languages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The Go extractor traces the build through a wrapper `go` that init
       # puts first on PATH, so the toolchain is installed before init; the
-      # build needs the cgo webview headers and the embedded frontend bundle.
+      # build needs the cgo webview headers.
       - uses: ./.github/actions/setup
         if: matrix.language == 'go'
         with:
           go: "true"
           gtk: "true"
           node: "true"
-          frontend-dist: "true"
           cache-name: codeql
+      # The root package embeds frontend/dist, which the extractor does not
+      # read: one file satisfies the embed without building the bundle.
+      - name: Stand in for the embedded frontend bundle
+        if: matrix.language == 'go'
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n' > frontend/dist/index.html
       - uses: github/codeql-action/init@d208ec71e39ae46397cbf6569bef8439b9aab974 # codeql-bundle-v2.27.2
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
           # Generated code, and test and development tooling: none of it
           # ships, and its alerts were all code that builds strings for a
           # test on purpose.
