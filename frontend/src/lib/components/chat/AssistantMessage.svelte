@@ -126,12 +126,10 @@
   //
   // Computed synchronously at mount so settled rows (and streaming rows
   // scrolled back into view with content already committed) show their
-  // meta immediately — a deferred $effect would blank the timestamp for
-  // one frame on every virtualized remount. The $effect then only latches
-  // the false→true transition as content first commits mid-stream; once
-  // latched it never re-splits (summary is append-only), so the boundary
-  // scan runs only during the brief pre-commit window, never over the
-  // whole settled message every tick.
+  // meta immediately. The derived latches the false→true transition: once
+  // latched it reads nothing, so it never re-runs (summary is append-only)
+  // and the boundary scan runs only during the brief pre-commit window,
+  // never over the whole settled message every tick.
   function bodyIsVisible(): boolean {
     if (!/\S/.test(item.summary)) return false;
     // Settled rows and live-streaming rows reveal as soon as any
@@ -140,9 +138,10 @@
     if (!streaming || getSettings().streamingEnabled) return true;
     return /\S/.test(splitAtBoundary(item.summary).prefix);
   }
-  let hasVisibleBody = $state(bodyIsVisible());
-  $effect(() => {
-    if (!hasVisibleBody && bodyIsVisible()) hasVisibleBody = true;
+  let bodyShown = false;
+  const hasVisibleBody = $derived.by(() => {
+    if (!bodyShown) bodyShown = bodyIsVisible();
+    return bodyShown;
   });
 
   // Path-link allowlist for assistant prose. Triage validates paths on

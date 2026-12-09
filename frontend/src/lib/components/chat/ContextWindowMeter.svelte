@@ -21,15 +21,12 @@
   // round-trip to the live CLI plus a full re-tokenization of the
   // conversation, so it must stay user-initiated. Hovering the meter is
   // free and keeps showing the streaming estimate.
-  let breakdownOpen = $state(false);
+  //
+  // Opening or closing the popover collapses the breakdown, which is what
+  // keeps the exact reading from outliving the moment it was taken (Core
+  // Principle 2: no cached copy of provider state). Reopening re-reads.
   const popover = useHoverPopover();
-
-  // Closing the popover unmounts the breakdown, which is what keeps the
-  // exact reading from outliving the moment it was taken (Core Principle 2
-  // — no cached copy of provider state). Reopening re-reads.
-  $effect(() => {
-    if (!popover.show) breakdownOpen = false;
-  });
+  let breakdownOpen = $derived.by(() => (void popover.show, false));
 
   // Codex reports context as a running token count with no categories, so
   // there is nothing to expand there.

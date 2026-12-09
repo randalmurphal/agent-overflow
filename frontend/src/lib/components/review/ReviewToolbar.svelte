@@ -155,22 +155,14 @@
   }
 
   const liveGitSignature = $derived(gitStatusSignature(gitStatus));
-  let loadedGitSignature = $state<string | null>(null);
-  let wasLoading = false;
-  $effect(() => {
-    const loading = review?.loading ?? false;
-    const live = liveGitSignature;
-    untrack(() => {
-      if (wasLoading && !loading) {
-        // A load just completed: the diff corresponds to this status.
-        loadedGitSignature = live;
-      } else if (loadedGitSignature === null && live !== null) {
-        // The diff loaded before the gitwatch slot produced its first
-        // status; adopt it as the baseline instead of flagging stale.
-        loadedGitSignature = live;
-      }
-      wasLoading = loading;
-    });
+  // The status the loaded diff corresponds to: the live one when the load
+  // completed. A diff that loaded before the gitwatch slot produced its
+  // first status adopts that first status instead of flagging stale. Only
+  // the review's loading flag moves it (read directly, so a load nothing
+  // rendered still counts); the value while loading is unused.
+  const loadedGitSignature = $derived.by((): string | null => {
+    if (review?.loading ?? false) return null;
+    return untrack(() => liveGitSignature) ?? liveGitSignature;
   });
   const WORKTREE_SCOPES: readonly ReviewScope[] = ['workspace', 'branch'];
   const diffStale = $derived(

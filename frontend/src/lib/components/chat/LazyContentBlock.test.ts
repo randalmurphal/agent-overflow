@@ -206,4 +206,11 @@ describe('<LazyContentBlock>', () => {
     expect(view.getByTestId('lazy-content-full').textContent).toBe('Complete detail that differs from the preview');
   });
 
+  it('stays expanded while the inline source text changes', async () => {
+    const view = render(LazyContentBlock, { props: { preview: 'Brief preview', fullText: 'First detail' } });
+    await fireEvent.click(view.getByTestId('lazy-content-toggle'));
+    await view.rerender({ preview: 'Brief preview', fullText: 'First detail, then more' });
+    expect(view.getByTestId('lazy-content-full').textContent).toBe('First detail, then more');
+  });
+
 });

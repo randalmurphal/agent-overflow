@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import ProviderContextSettings from './ProviderContextSettings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import {
@@ -8,6 +9,7 @@ import {
 } from '../../../test/mocks/bindings-app';
 import type { Settings } from '../../types/settings';
 import { makeSettings } from '../../../test/helpers/settings';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
 
 const BASE_SETTINGS: Settings = makeSettings({
   claudeAutoCompactExtendedPercent: 85,
@@ -63,6 +65,27 @@ describe('<ProviderContextSettings>', () => {
     const update = getBindingMock('UpdateSettings');
     expect(update).toBeDefined();
     expect(update!.mock.calls[0][0]).toEqual(patch);
+  });
+
+  // Every save replaces the settings object, so the thumb holds its local
+  // position through a save of another key and follows its own key's.
+  it('keeps a thumb mid-drag through an unrelated save, and follows a saved move of its value', async () => {
+    const { getByTestId, getByText } = render(ProviderContextSettings, {
+      props: { provider: 'claude' },
+    });
+    const input = getByTestId('settings-context-claude-standard-slider') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: '42' } });
+    expect(getByText('42%')).toBeTruthy();
+
+    applySettingsSnapshot({ ...BASE_SETTINGS, codexAutoCompactStandardPercent: 50 });
+    await tick();
+    expect(input.value).toBe('42');
+    expect(getByText('42%')).toBeTruthy();
+
+    applySettingsSnapshot({ ...BASE_SETTINGS, claudeAutoCompactStandardPercent: 33 });
+    await tick();
+    expect(input.value).toBe('33');
+    expect(getByText('33%')).toBeTruthy();
   });
 
   it('does not render any model picker, save button, or default toggle', async () => {

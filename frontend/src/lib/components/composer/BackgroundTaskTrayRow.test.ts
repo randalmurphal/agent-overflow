@@ -389,6 +389,12 @@ describe('<BackgroundTaskTrayRow> doors (agent-visibility)', () => {
       expect(watch).toHaveBeenCalledTimes(1);
       expect(unwatch).not.toHaveBeenCalled();
       expect(view.getByTestId('background-task-live-tail-scroll')).toHaveTextContent('compiling…');
+
+      // The completion's stay in the tray keeps the tail the reader follows.
+      await view.rerender({ task: taskFor(makeItem({ ...launchFields, status: 'completed' }), { status: 'completed' }), expanded: true });
+      for (let i = 0; i < 6; i += 1) await tick();
+      expect(watch).toHaveBeenCalledTimes(1);
+      expect(view.getByTestId('background-task-live-tail-scroll')).toHaveTextContent('compiling…');
     } finally {
       view.unmount();
       for (let i = 0; i < 6; i += 1) await tick();

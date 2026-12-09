@@ -10,6 +10,7 @@
   // first error rather than hidden, because "why can't I pick this?" is the
   // question a hidden row leaves behind.
 
+  import { untrack } from 'svelte';
   import Modal from '../primitives/Modal.svelte';
   import Button from '../primitives/Button.svelte';
   import WorkflowSeedFields from './WorkflowSeedFields.svelte';
@@ -31,18 +32,19 @@
 
   // Every control here drives the workflow engine, which is `threads:autonomy`.
   let projects = $derived(getProjects());
-  let projectId = $state('');
+
+  // Each opening starts the form over. Open on the project the human is
+  // already looking at (§3.1 filter).
+  let projectId = $derived.by(() => (void open, untrack(() => getWorkflowProjectFilter() || projects[0]?.project.id || '')));
   let grant = $derived(projectScopeGrant('threads:autonomy', projectId));
   let ungranted = $derived(grant !== 'granted');
-  let goal = $state('');
-  let workflowId = $state('');
-  let seeds = $state.raw<Record<string, unknown>>({});
-  let baseBranch = $state('');
-  let baseBranchEdited = $state(false);
-  let stepMode = $state(false);
-  let submitting = $state(false);
-  let wasOpen = false;
-  let seededFor = '';
+  let goal = $derived.by(() => (void open, ''));
+  let workflowId = $derived.by(() => (void open, ''));
+  let seeds = $derived.by((): Record<string, unknown> => (void open, {}));
+  let baseBranch = $derived.by(() => (void open, ''));
+  let baseBranchEdited = $derived.by(() => (void open, false));
+  let stepMode = $derived.by(() => (void open, false));
+  let submitting = $derived.by(() => (void open, false));
 
   let catalog = $derived(getWorkflowCatalog(projectId));
   let definitions = $derived(catalog?.workflows ?? []);
@@ -50,52 +52,30 @@
   let browseRoot = $derived(projects.find((entry) => entry.project.id === projectId)?.project.path ?? '~');
   let validationError = $derived(workflowIntakeError({ projectId, goal, definition: selected, seeds }));
 
-  $effect(() => {
-    if (open === wasOpen) return;
-    wasOpen = open;
-    if (!open) return;
-    // Open on the project the human is already looking at (§3.1 filter).
-    projectId = getWorkflowProjectFilter() || projects[0]?.project.id || '';
-    goal = '';
-    workflowId = '';
-    seeds = {};
-    baseBranch = '';
-    baseBranchEdited = false;
-    stepMode = false;
-    seededFor = '';
-    submitting = false;
-  });
-
-  // Picking a workflow adopts its declared defaults and its base branch, until
-  // the human types their own — an edited branch survives switching workflows.
-  $effect(() => {
-    const definition = selected;
-    if (!definition) return;
-    const key = `${projectId}\n${definition.id}`;
-    if (seededFor === key) return;
-    seededFor = key;
-    if (!baseBranchEdited) baseBranch = catalog?.baseBranch ?? '';
-    stepMode = definition.defaultStepMode;
-    const next: Record<string, unknown> = {};
-    for (const input of definition.inputs ?? []) {
-      const fallback = workflowSeedDefault(input);
-      if (fallback !== undefined) next[input.name] = fallback;
-    }
-    seeds = next;
-  });
-
   function selectProject(next: string): void {
     if (projectId === next) return;
     projectId = next;
     workflowId = '';
     seeds = {};
-    seededFor = '';
     if (!baseBranchEdited) baseBranch = '';
   }
 
+  // Picking a workflow adopts its declared defaults and its base branch, until
+  // the human types their own: an edited branch survives switching workflows.
   function selectDefinition(definition: WorkflowDefinitionListing): void {
-    if (!definition.valid) return;
+    if (!definition.valid || workflowId === definition.id) return;
     workflowId = definition.id;
+    // The first listing with the id, which is also the one `submit` starts.
+    const picked = selected;
+    if (!picked) return;
+    if (!baseBranchEdited) baseBranch = catalog?.baseBranch ?? '';
+    stepMode = picked.defaultStepMode;
+    const next: Record<string, unknown> = {};
+    for (const input of picked.inputs ?? []) {
+      const fallback = workflowSeedDefault(input);
+      if (fallback !== undefined) next[input.name] = fallback;
+    }
+    seeds = next;
   }
 
   async function submit(): Promise<void> {

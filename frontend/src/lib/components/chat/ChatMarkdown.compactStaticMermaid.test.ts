@@ -12,7 +12,7 @@
 //
 // This test reproduces the warm-cache condition the suites never had.
 import { render, waitFor } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
 import { markdownFindText } from './markdown/markdownFindText';
@@ -24,6 +24,12 @@ import {
 
 const MERMAID_SOURCE = 'graph TD\n  A[Start] --> B[Finish]';
 const DOC = `Before.\n\n\`\`\`mermaid\n${MERMAID_SOURCE}\n\`\`\`\n\nAfter.`;
+
+// The mermaid island imports `mermaid` on mount and no test waits for it;
+// load it here so that import settles inside this file.
+beforeAll(async () => {
+  await import('mermaid');
+});
 
 describe('compact static path with a warm span cache', () => {
   it('mounts the mermaid island instead of serializing the fence as code', async () => {

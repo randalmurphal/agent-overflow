@@ -8,7 +8,7 @@
   // when the backend's `thread:wakes_changed` says so. A watch expands to
   // its command, where it runs and the tail of its last stderr, read on
   // demand and read again while open when its row changes.
-  import { onDestroy, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import {
     CancelThreadWake,
     GetThreadWakeDetail,
@@ -114,7 +114,8 @@
 
   // The expanded detail: one bounded read per open, again when the row
   // records a run, fenced so a late answer never lands on a closed row.
-  let detail = $state<ThreadWakeDetail | null>(null);
+  // Opening or closing starts from nothing; a re-read keeps the last detail.
+  let detail = $state.raw<ThreadWakeDetail | null>(null);
   let detailError = $state('');
   let loading = $state(false);
   let request = 0;
@@ -139,17 +140,18 @@
   let runKey = $derived(`${row.state}|${row.lastRunAt ?? 0}|${row.lastOutcome ?? ''}`);
 
   $effect(() => {
-    if (!expanded) {
-      request++;
-      detail = null;
-      detailError = '';
-      loading = false;
-      return;
-    }
+    if (!expanded) return;
     void runKey;
     untrack(() => void readDetail());
+    return () => { request++; };
   });
-  onDestroy(() => { request++; });
+
+  function toggleExpanded(): void {
+    detail = null;
+    detailError = '';
+    loading = false;
+    onToggleExpanded?.();
+  }
 
   const actionClasses =
     'shrink-0 rounded-[var(--radius-field)] border border-border-subtle px-1.5 py-0.5 text-[0.6875rem] font-medium text-text-secondary transition-colors hover:bg-surface-2/40 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50 compact:min-h-9 compact:select-none';
@@ -199,7 +201,7 @@
     ariaLabel={expandable ? `Show watch details: ${row.label}` : undefined}
     controls={expandable ? `wake-tray-row-detail-${row.id}` : undefined}
     class="rounded-[var(--radius-control)] px-1 py-1 {expandable ? 'hover:bg-surface-2/20' : ''}"
-    onToggle={() => onToggleExpanded?.()}
+    onToggle={toggleExpanded}
   >
     {#snippet icon()}
       <span class="flex text-fg-hint" aria-label={row.kind} role="img">

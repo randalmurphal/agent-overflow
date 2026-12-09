@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  closeSettingsOverlay,
+  getChosenSettingsComputer,
   getSettingsComputer,
   getSettingsSection,
   isSettingsOpen,
   openSettingsOverlay,
   openTrackerBoardsSettings,
   requestedTrackerBoardsProject,
+  setSettingsComputer,
   takeRequestedTrackerBoardsProject,
 } from './settingsOverlay.svelte';
 import { applySettingsSnapshot } from './settings.svelte';
@@ -36,5 +39,21 @@ describe('the Boards deep link', () => {
     applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
     openSettingsOverlay('tracker-boards');
     expect(getSettingsSection()).toBe('theme');
+  });
+});
+
+describe('the chosen computer', () => {
+  it('keeps the last named computer when a later open names none, until Settings closes', () => {
+    openSettingsOverlay('theme', 'laptop');
+    expect(getChosenSettingsComputer()).toBe('laptop');
+    setSettingsComputer('desk');
+    openSettingsOverlay('remote');
+    expect(getSettingsComputer()).toBeNull();
+    expect(getChosenSettingsComputer()).toBe('desk');
+    openSettingsOverlay('theme', 'laptop');
+    expect(getChosenSettingsComputer()).toBe('laptop');
+    closeSettingsOverlay();
+    openSettingsOverlay('theme');
+    expect(getChosenSettingsComputer()).toBeNull();
   });
 });

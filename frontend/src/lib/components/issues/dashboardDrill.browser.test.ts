@@ -6,6 +6,7 @@
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { userEvent } from 'vitest/browser';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -95,4 +96,20 @@ it('keeps Tab inside the thread form a drill opens', async () => {
   await waitFor(() => text() === null, 'Escape closes the form');
   expect(el('dashboard-drill-heading')).not.toBeNull();
   await waitFor(() => inDialog(), 'focus is back in the drill');
+});
+
+it('says a failed read of its tickets, and stops once a read answers', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const held = new SvelteMap<string, DrillState>([['drill', { target: { widget: 'stuck' }, page: 0, answer: null, loading: false, error: new Error('database is locked') } as unknown as DrillState]]);
+  const app = mount(DashboardDrill, {
+    target: host,
+    context: ticketWriteSurfaceContext(() => true),
+    props: { get drill() { return held.get('drill')!; }, onPage: vi.fn(), onTicket: vi.fn(), tickets: TICKETS, onClose: vi.fn() },
+  });
+  mounted.push({ app, host });
+  await waitFor(() => el('dashboard-drill-error') !== null, 'the failure');
+  expect(el('dashboard-drill-error')!.textContent).toContain("Could not list this number's tickets: Database is locked.");
+  held.set('drill', { ...held.get('drill')!, error: null });
+  await waitFor(() => el('dashboard-drill-error') === null, 'the failure gone');
 });

@@ -362,6 +362,8 @@
     return progress.durationMs !== null ? formatDurationMs(progress.durationMs) : '';
   });
 
+  let durationMeta = $derived({ testId: 'subagent-group-duration', label: elapsedLabel });
+
   let rowError = $derived(subagentCardRowError(statusItem, completionStatus, statusMeta));
   let outputBackfillError = $derived(subagentCardOutputError(statusMeta));
 
@@ -477,7 +479,7 @@
         <SubagentCardActions {pane} {parent} {agentTitle} {canBackground} {navigationOnly} bind:backgroundError />
         <ToolHeaderMeta
           statusSlotTestId="subagent-group-status-slot"
-          duration={{ testId: 'subagent-group-duration', label: elapsedLabel }}
+          duration={durationMeta}
         >
           {#snippet status()}
             <ToolRowStatusIndicator

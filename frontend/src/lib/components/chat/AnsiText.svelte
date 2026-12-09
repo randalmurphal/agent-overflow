@@ -77,4 +77,4 @@
   });
 </script>
 
-<pre bind:this={root} class={['ansi-body', className].filter(Boolean).join(' ')}></pre>
+<pre bind:this={root} class={['ansi-body', className]}></pre>

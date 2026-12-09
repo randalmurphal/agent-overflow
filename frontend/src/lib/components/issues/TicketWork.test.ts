@@ -187,6 +187,19 @@ describe('Work', () => {
     view.unmount();
   });
 
+  it('says under each thread its status and who started it, and under each branch its project, its checkout and its drift, as they change', async () => {
+    const view = await mountWork({ work: async () => ({ ...WORK, problems: [], branches: [{ projectId: 'p1', name: 'web-1-wt', isCurrent: false, isDefault: false, worktreePath: '/tmp/widgets-wt', aheadCount: 1, behindCount: 3 }] }) });
+    const detail = () => view.getByTestId('ticket-work-thread-detail').textContent;
+    const branchLine = () => view.getByTestId('ticket-work-branch').lastElementChild?.textContent;
+    await waitFor(() => expect(branchLine()).toBe('widgets · checked out at widgets-wt · 1 ahead, 3 behind'));
+    expect(detail()).toBe('Idle');
+    listThread(makeThread({ id: 't-linked', projectId: 'p1', title: 'WEB-1 Retry cursor', ticketLink: link('10101'), spawnedByThreadId: 't-plain' }));
+    listThread(makeThread({ id: 't-wt', projectId: 'p1', title: 'Worktree thread', worktreePath: '/tmp/widgets-wt' }));
+    await waitFor(() => expect(detail()).toBe('Idle · Started by No ticket'));
+    expect(branchLine()).toBe('widgets · in Worktree thread · 1 ahead, 3 behind');
+    view.unmount();
+  });
+
   it('opens a pull request in the ticket\'s place when its computer names a project that can show it, and on the forge otherwise', async () => {
     const shown = { ref: { Forge: 'github', Host: 'github.com', Namespace: 'example', Repo: 'widgets', Number: 9 }, url: 'https://github.com/example/widgets/pull/9', title: 'WEB-1 Docs', state: 'merged', branch: 'docs', reviewProjectId: 'p1' };
     const forgeOnly = { ref: { Forge: 'github', Host: 'github.com', Namespace: 'team', Repo: 'up', Number: 3 }, url: 'https://github.com/team/up/pull/3', title: '', state: 'open', branch: 'web-1-up' };

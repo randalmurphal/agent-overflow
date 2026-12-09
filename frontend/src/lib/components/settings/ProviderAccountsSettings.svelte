@@ -405,6 +405,8 @@
       {#each accounts as account, index (account.id)}
         {@const limits = getProviderRateLimits(provider, account.id, backend)}
         {@const orgLabel = providerAccountOrgLabel(account)}
+        {@const shownEmail = account.displayName ? (account.email ?? '') : ''}
+        {@const subline = shownEmail && orgLabel ? `${shownEmail} · ${orgLabel}` : shownEmail || orgLabel}
         {@const loginExpiry = providerAccountLoginExpiry(account)}
         {@const held = drag?.moving === true && drag.from === index}
         {@const offset = cardOffset(index)}
@@ -482,9 +484,9 @@
                   </span>
                 {/if}
               </span>
-              {#if (account.email && account.displayName) || orgLabel}
+              {#if subline}
                 <span class="mt-0.5 block truncate pl-4 text-[0.6875rem] text-fg-hint">
-                  {[account.displayName ? account.email : '', orgLabel].filter(Boolean).join(' · ')}
+                  {subline}
                 </span>
               {/if}
               <!-- Why this account needs a sign-in, and for a live one, when

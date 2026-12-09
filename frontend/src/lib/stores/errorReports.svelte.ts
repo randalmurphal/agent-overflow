@@ -77,6 +77,20 @@ export function captureError(err: unknown, ctx: ErrorReportContext = {}): Captur
   return captured;
 }
 
+/**
+ * Captures each distinct error once: a call with the error the last call
+ * took answers that capture. A surface calls it from an effect when the
+ * failure arrives, so the backend log is read then even while the failure is
+ * hidden, and again where it shows the failure, which reuses the capture.
+ */
+export function createErrorCapture(ctx: ErrorReportContext): (err: unknown) => CapturedError {
+  let last: { err: unknown; captured: CapturedError } | null = null;
+  return (err) => {
+    if (last === null || last.err !== err) last = { err, captured: captureError(err, ctx) };
+    return last.captured;
+  };
+}
+
 /** The captured error as text to paste into an agent. */
 export function capturedErrorText(captured: CapturedError): string {
   const backendLog = captured.backendLog

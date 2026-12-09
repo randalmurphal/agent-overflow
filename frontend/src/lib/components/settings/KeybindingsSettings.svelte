@@ -45,10 +45,10 @@
   let capturingFor = $state<number | null>(null);
   let saving = $state(false);
 
+  // Drop a capture whose row is no longer listed. A prune of its own value:
+  // a derived would resume capturing when the row came back.
   $effect(() => {
-    if (capturingFor !== null && !visibleRules.some((entry) => entry.index === capturingFor)) {
-      capturingFor = null;
-    }
+    capturingFor = capturingFor !== null && visibleRules.some((entry) => entry.index === capturingFor) ? capturingFor : null;
   });
 
   // Stamped on the capture control so dispatch can recognise it. Built

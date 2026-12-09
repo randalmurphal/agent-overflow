@@ -33,8 +33,8 @@
   const compact = $derived(isCompactLayout());
   const locked = $derived(lockReason !== '');
 
-  // Each tracker connection of the boards, with its site and boards, in
-  // the boards' order.
+  // Each tracker connection of the boards, with its boards and the name
+  // it is listed by (its site, else its boards'), in the boards' order.
   const connections = $derived.by(() => {
     const out: { connection: string; site: string; boards: BoardPace[] }[] = [];
     for (const b of boards) {
@@ -42,7 +42,7 @@
       if (found) found.boards.push(b);
       else out.push({ connection: b.connection, site: b.site ?? '', boards: [b] });
     }
-    return out;
+    return out.map((c) => ({ ...c, label: c.site || c.boards.map((b) => b.name || `Board ${b.board}`).join(', ') }));
   });
   // What is held, as values: the page hands `project` as a read of its
   // whole setup, which changes with every save and must not take the
@@ -104,6 +104,7 @@
    * list closes, which returns focus to the button. */
   let picking = $state.raw<{ connection: string; account: ForgeAccountView; anchor: HTMLElement } | null>(null);
   let pickerOpen = $state(false);
+  const pickedPerson = $derived(new Set(picking?.account.person ? [picking.account.person.id] : []));
 
   function rowKey(connection: string, a: { host: string; login: string }): string {
     return `${connection}\u0000${forgeAccountKey(a.host, a.login)}`;
@@ -146,7 +147,7 @@
     {@const held = forgeAccountsOf(backend, c.connection)}
     <div class="flex flex-col gap-1.5 pl-2" data-testid="tracker-forge-accounts-connection" data-connection={c.connection}>
       <div class="flex flex-wrap items-center gap-2">
-        {#if connections.length > 1}<span class="text-[0.75rem] text-fg-muted">{c.site || c.boards.map((b) => b.name || `Board ${b.board}`).join(', ')}</span>{/if}
+        {#if connections.length > 1}<span class="text-[0.75rem] text-fg-muted">{c.label}</span>{/if}
         <button
           type="button"
           class={GHOST_BUTTON_CLASS}
@@ -235,7 +236,7 @@
     open={pickerOpen}
     label="Who {at.account.login} is"
     load={(text) => people(at.connection, projects, text)}
-    checked={new Set(at.account.person ? [at.account.person.id] : [])}
+    checked={pickedPerson}
     onPick={pick}
     onClose={() => { pickerOpen = false; }}
     placement="bottom-end"

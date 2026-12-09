@@ -142,6 +142,23 @@
     return getThreads().find((t) => t.projectId === b.projectId && t.worktreePath === b.worktreePath) ?? null;
   }
 
+  // Each linked thread with its status pill and the line under its title.
+  const threadRows = $derived(threads.map((t) => {
+    const machine = unreachableThreadMachineName(t.id, t.projectId);
+    const resolved = resolveThreadStatusPill(t, getEffectiveThreadStatus(t), getThreadWaitingOn(t.id));
+    const pill = machine !== null ? lastKnownThreadStatusPill(resolved, machine) : resolved;
+    const line = [pill?.label ?? 'Idle', owner(t), several ? computerOf(t) : ''].filter(Boolean).join(' · ');
+    return { t, pill, line };
+  }));
+
+  // Each branch with the thread that has it checked out and the line under its name.
+  const branchRows = $derived((work?.branches ?? []).map((b) => {
+    const holder = threadOf(b);
+    const where = b.worktreePath ? (holder ? `in ${holder.title || 'a thread'}` : `checked out at ${pathBasename(b.worktreePath)}`) : '';
+    const drift = [b.aheadCount ? `${b.aheadCount} ahead` : '', b.behindCount ? `${b.behindCount} behind` : ''].filter(Boolean).join(', ');
+    return { b, holder, line: [getProjectLabelText(b.projectId), where, drift].filter(Boolean).join(' · ') };
+  }));
+
   const PR_STATE: Readonly<Record<string, string>> = { draft: 'Draft', open: 'Open', merged: 'Merged', closed: 'Closed' };
 
   function openOnForge(pr: TicketPullRequest): Promise<void> {
@@ -329,11 +346,7 @@
 
   <div class="flex flex-col" data-testid="ticket-work-threads">
     <span class="px-1 text-xs text-fg-muted">Threads</span>
-    {#each threads as t (t.id)}
-      {@const machine = unreachableThreadMachineName(t.id, t.projectId)}
-      {@const resolved = resolveThreadStatusPill(t, getEffectiveThreadStatus(t), getThreadWaitingOn(t.id))}
-      {@const pill = machine !== null ? lastKnownThreadStatusPill(resolved, machine) : resolved}
-      {@const by = owner(t)}
+    {#each threadRows as { t, pill, line } (t.id)}
       <button
         type="button"
         class="flex min-w-0 flex-col rounded-[var(--radius-control)] px-1 py-0.5 text-left hover:bg-surface-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:min-h-9 compact:select-none"
@@ -346,7 +359,7 @@
           <span class="h-2 w-2 shrink-0 rounded-full {pill ? `${pill.dotClass} ${pill.pulse ? 'animate-pulse' : ''}` : 'bg-border-subtle'}" aria-hidden="true"></span>
           <span class="min-w-0 truncate">{t.title || 'Untitled thread'}</span>
         </span>
-        <span class="truncate pl-3.5 text-xs text-fg-muted" data-testid="ticket-work-thread-detail">{[pill?.label ?? 'Idle', by, several ? computerOf(t) : ''].filter(Boolean).join(' · ')}</span>
+        <span class="truncate pl-3.5 text-xs text-fg-muted" data-testid="ticket-work-thread-detail">{line}</span>
       </button>
     {:else}
       <p class="px-1 text-xs text-fg-muted">No thread is linked to this ticket.</p>
@@ -414,10 +427,7 @@
 
   <div class="flex flex-col" data-testid="ticket-work-branches">
     <span class="px-1 text-xs text-fg-muted">Branches</span>
-    {#each work?.branches ?? [] as b (`${b.projectId}\n${b.name}`)}
-      {@const holder = threadOf(b)}
-      {@const where = b.worktreePath ? (holder ? `in ${holder.title || 'a thread'}` : `checked out at ${pathBasename(b.worktreePath)}`) : ''}
-      {@const drift = [b.aheadCount ? `${b.aheadCount} ahead` : '', b.behindCount ? `${b.behindCount} behind` : ''].filter(Boolean).join(', ')}
+    {#each branchRows as { b, holder, line } (`${b.projectId}\n${b.name}`)}
       {@const startable = !!detail && !startBlocked}
       <button
         type="button"
@@ -432,7 +442,7 @@
         oncontextmenu={(e) => openMenu(e, { kind: 'branch', branch: b })}
       >
         <span class="min-w-0 truncate font-mono text-xs text-fg">{b.name}</span>
-        <span class="truncate text-xs text-fg-muted">{[getProjectLabelText(b.projectId), where, drift].filter(Boolean).join(' · ')}</span>
+        <span class="truncate text-xs text-fg-muted">{line}</span>
       </button>
     {:else}
       <p class="px-1 text-xs text-fg-muted">{read?.loading && !work ? 'Reading…' : 'No branch names this ticket.'}</p>

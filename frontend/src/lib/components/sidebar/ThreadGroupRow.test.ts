@@ -65,7 +65,7 @@ function renderRow(props: Record<string, unknown> = {}) {
       group: mkGroup(),
       pane: createThreadPane(),
       expanded: true,
-      memberThreadIds: ['t1', 't2'],
+      memberCount: 2,
       ...props,
     },
   });
@@ -141,16 +141,16 @@ describe('<ThreadGroupRow>', () => {
   });
 
   it.each([
-    ['shows no activity time when expanded', ['t1', 't2']],
-    ['shows nothing on the right for an empty expanded group', []],
-  ])('%s', (_name, memberThreadIds) => {
-    const { queryByTestId } = renderRow({ expanded: true, memberThreadIds });
+    ['shows no activity time when expanded', 2],
+    ['shows nothing on the right for an empty expanded group', 0],
+  ])('%s', (_name, memberCount) => {
+    const { queryByTestId } = renderRow({ expanded: true, memberCount });
     expect(queryByTestId('thread-group-row-count')).toBeNull();
     expect(queryByTestId('thread-group-row-time')).toBeNull();
   });
 
   it('renders the chevron even when the group is empty', () => {
-    const { getByTestId } = renderRow({ memberThreadIds: [] });
+    const { getByTestId } = renderRow({ memberCount: 0 });
     expect(getByTestId('thread-group-row-expand')).toBeInTheDocument();
   });
 

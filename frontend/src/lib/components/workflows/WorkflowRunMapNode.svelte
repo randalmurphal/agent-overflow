@@ -135,7 +135,7 @@
         boxed ? RUN_MAP_NODE_BOX : RUN_MAP_GHOST_ROW,
         boxed ? `${style.border} ${style.glow}` : '',
         isNow ? 'rounded-md bg-accent/10' : boxed ? style.fill : '',
-      ].filter(Boolean).join(' ')}
+      ]}
       data-run-map-now={isNow ? 'true' : undefined}
       data-attempt-key={row.key}
     >
@@ -184,7 +184,7 @@
             'block w-full text-left text-[0.6875rem]',
             expandedCauses.has(row.key) ? '' : 'line-clamp-2',
             style.tone,
-          ].filter(Boolean).join(' ')}
+          ]}
           aria-expanded={expandedCauses.has(row.key)}
           onclick={() => toggleCause(row.key)}
           data-testid="workflow-map-node-cause"

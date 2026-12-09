@@ -188,6 +188,11 @@ describe('footnote popup geometry', () => {
     await waitFor(() => {
       expect(popup.textContent).toContain('The chained body text.');
     });
+
+    // A rewrite that drops the definition keeps the body on display.
+    await rerender({ source: head });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.body.querySelector('[data-footnote-popover]')?.textContent).toContain('The chained body text.');
   });
 });
 

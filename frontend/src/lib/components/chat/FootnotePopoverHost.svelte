@@ -44,7 +44,6 @@
   } from '../../utils/popoverOwnership';
 
   let anchor: HTMLElement | undefined = $state(undefined);
-  let body = $state('');
   let label = $state('');
   // The document root the OPEN popup's chip came from. A footnote body can
   // itself reference another footnote; that chained chip's nearest
@@ -55,12 +54,12 @@
   // While a popup is open its body follows the document: a message still
   // revealing when the chip was clicked holds only part of the definition.
   // The registered reader is reactive, so this re-resolves only when the
-  // open document's source changes. A rewrite that drops the definition
-  // keeps the last body rather than emptying the popup.
-  $effect(() => {
-    if (documentRoot === undefined || label === '') return;
-    const next = resolveFootnoteBodyAt(documentRoot, label);
-    if (next) body = next;
+  // label or the open document's source changes. A rewrite that drops the
+  // definition keeps the last body rather than emptying the popup.
+  let shownBody = '';
+  const body = $derived.by(() => {
+    if (documentRoot === undefined || label === '') return (shownBody = '');
+    return (shownBody = resolveFootnoteBodyAt(documentRoot, label) ?? shownBody);
   });
 
   // Hover preview (the Wikipedia reference-preview contract): resting the
@@ -107,7 +106,6 @@
       document.activeElement instanceof HTMLElement &&
       document.activeElement.closest('[data-popover]') !== null;
     anchor = undefined;
-    body = '';
     label = '';
     documentRoot = undefined;
     // The chip declares `aria-haspopup` for every reference (the renderer
@@ -128,7 +126,6 @@
     // `aria-expanded` has to come off, and `close()` is where that lives.
     if (anchor !== undefined) close();
     anchor = chip;
-    body = definition;
     label = chip.dataset.footnoteLabel ?? '';
     documentRoot = chip.closest<HTMLElement>('.markdown-body') ?? undefined;
     chip.setAttribute('aria-expanded', 'true');
@@ -150,7 +147,6 @@
         ? resolveFootnoteBodyAt(documentRoot, chained)
         : null;
       if (chainedBody) {
-        body = chainedBody;
         label = chained!;
         pinned = true;
       }

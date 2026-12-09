@@ -97,9 +97,10 @@
 
   // A tab can disappear from under an open menu (a keyboard command, or the
   // close this menu just issued). Drop the anchor rather than render rows
-  // pointing at nothing.
+  // pointing at nothing. A prune from the anchor's own value: a derived would
+  // reopen the menu if a tab with that id were listed again.
   $effect(() => {
-    if (menu && menuIndex < 0) menu = null;
+    menu = menuIndex < 0 ? null : menu;
   });
 
   function handleAuxClick(event: MouseEvent, terminalID: string): void {

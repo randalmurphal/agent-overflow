@@ -55,10 +55,22 @@ export function inBand(el: HTMLElement, target: HTMLElement): boolean {
   return offset >= height * BAND_TOP_FRACTION && offset <= height * BAND_BOTTOM_FRACTION;
 }
 
+/** A scroller's visible band: its viewport top and client height. */
+export interface ScrollView {
+  top: number;
+  height: number;
+}
+
+export function scrollView(el: HTMLElement): ScrollView {
+  return { top: el.getBoundingClientRect().top, height: el.clientHeight };
+}
+
+function outside(view: ScrollView, target: DOMRect): boolean {
+  return target.bottom <= view.top || target.top >= view.top + view.height;
+}
+
 export function isOffscreen(el: HTMLElement, target: HTMLElement): boolean {
-  const rect = el.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  return targetRect.bottom <= rect.top || targetRect.top >= rect.top + el.clientHeight;
+  return outside(scrollView(el), target.getBoundingClientRect());
 }
 
 /**
@@ -76,18 +88,15 @@ export function isOffscreen(el: HTMLElement, target: HTMLElement): boolean {
  * lives in an overlay card, and a region below the card's fold is off-screen
  * for this reader whatever the window thinks.
  *
+ * Reduced motion is the caller's gate: it skips the measurement entirely.
+ *
  * A missing scroller or region answers "animate": that is the harmless side —
  * a visible fold that should have been instant is a cosmetic miss, while an
  * off-screen fold treated as visible is the viewport drift above.
  */
-export function foldAnimates(
-  scroller: HTMLElement | null,
-  region: HTMLElement | null,
-  reducedMotion: boolean,
-): boolean {
-  if (reducedMotion) return false;
-  if (!scroller || !region) return true;
-  return !isOffscreen(scroller, region);
+export function foldAnimates(view: ScrollView | null, region: DOMRect | null): boolean {
+  if (!view || !region) return true;
+  return !outside(view, region);
 }
 
 /** scrollTop that parks the target on the resting line, clamped to range. */

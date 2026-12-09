@@ -62,24 +62,21 @@
     local ? localMarkdownImageSource(backend, local, localImageMenuTag({ backend, href, alt: token.text })) : null,
   );
 
-  let directSrc = $state('');
-  let error = $state('');
-  let reason = $state('');
-
-  $effect(() => {
-    // A forge attachment and a local image belong to their own renderers;
-    // this effect must not claim either as an unpaintable scheme.
-    if (forge || repository || trackerMedia || local) return;
+  // What the direct path paints for the approved src. A decode failure
+  // overrides it until the src, the media kind or the claim changes.
+  let painted = $derived.by((): { src: string; error: string; reason: string } => {
+    // A claimed image belongs to its own renderer; this host must not
+    // report it as an unpaintable scheme.
+    if (forge || repository || trackerMedia || local) return { src: '', error: '', reason: '' };
     const direct = approvedSrc;
-    reason = '';
     if (token.media ? /^https?:/i.test(direct) : /^(?:https?:|data:image\/)/i.test(direct)) {
-      directSrc = direct;
-      error = '';
-    } else {
-      directSrc = '';
-      error = `This surface does not display ${direct.split(':', 1)[0]}: ${token.media ?? 'image'}s`;
+      return { src: direct, error: '', reason: '' };
     }
+    return { src: '', error: `This surface does not display ${direct.split(':', 1)[0]}: ${token.media ?? 'image'}s`, reason: '' };
   });
+  const directSrc = $derived(painted.src);
+  const error = $derived(painted.error);
+  const reason = $derived(painted.reason);
 
   // In-memory bytes (data:) decode without a fetch, so lazy loading would
   // only defer the paint of a row the virtualizer has already decided to
@@ -88,9 +85,11 @@
   const size = $derived(imageSizeOf(token));
 
   function handleDecodeError(): void {
-    directSrc = '';
-    error = `The file is not ${token.media ? 'media' : 'an image'} this browser can decode`;
-    reason = 'cannot decode';
+    painted = {
+      src: '',
+      error: `The file is not ${token.media ? 'media' : 'an image'} this browser can decode`,
+      reason: 'cannot decode',
+    };
   }
 </script>
 

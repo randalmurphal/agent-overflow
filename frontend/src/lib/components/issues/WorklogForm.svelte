@@ -117,6 +117,8 @@
   const pending = $derived(write?.pending ?? false);
   const blocked = $derived(pending || !!waiting);
   const pendingText = $derived(write?.kind === 'delete' ? 'Deleting…' : write?.kind === 'add' ? 'Logging…' : 'Saving…');
+  const sources = $derived([{ backend: ctx.backend, connection: ctx.connection, name: '' }]);
+  const offered = $derived(candidates.map((c) => ({ backend: ctx.backend, connection: ctx.connection, ...c })));
 
   // The entry as the week now shows it: once no write of it is out, the
   // form changes that one. An input the person left follows it; one they
@@ -236,8 +238,8 @@
   <TicketFinder
     anchor={findAnchor}
     open={finding}
-    sources={[{ backend: ctx.backend, connection: ctx.connection, name: '' }]}
-    before={candidates.map((c) => ({ backend: ctx.backend, connection: ctx.connection, ...c }))}
+    {sources}
+    before={offered}
     onPick={(t) => { picked = { issue: t.issue, key: t.key, title: t.title }; }}
     onClose={() => { finding = false; }}
   />

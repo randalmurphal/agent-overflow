@@ -56,6 +56,7 @@
   let canOpenSidebar = $derived(pane !== undefined && payloadId !== undefined);
 
   let time = $derived(formatTimeOfDay(item.createdAt));
+  let timestampMeta = $derived({ testId: 'tool-result-time', value: item.createdAt, label: time });
 
   // detail/preview are unbounded provider text; LazyContentBlock caps
   // display length. The stored payload is the diff (Exact patch toggle),
@@ -161,7 +162,7 @@
       <ToolHeaderMeta
         statusSlotTestId="tool-result-status-slot"
         class="ml-auto"
-        timestamp={{ testId: 'tool-result-time', value: item.createdAt, label: time }}
+        timestamp={timestampMeta}
       >
         {#snippet status()}<ToolRowStatusIndicator {item} state={completionStatus === 'failure' ? indicatorState : null} testId="tool-result-status" />{/snippet}
       </ToolHeaderMeta>

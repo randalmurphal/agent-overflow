@@ -55,6 +55,7 @@
   let other = $state<FoundTicket | null>(null);
   let finding = $state(false);
   let findAnchor = $state<HTMLElement | undefined>();
+  const sources = $derived([{ backend: ctx.ref.backend, connection: ctx.ref.connection, name: '' }]);
   let problem = $state('');
 
   const pending = $derived(ticketWrite(ctx.key, 'new-link')?.pending ?? false);
@@ -122,7 +123,7 @@
   <TicketFinder
     anchor={findAnchor}
     open={finding}
-    sources={[{ backend: ctx.ref.backend, connection: ctx.ref.connection, name: '' }]}
+    {sources}
     onPick={(t) => { other = t; problem = ''; }}
     onClose={() => { finding = false; }}
   />

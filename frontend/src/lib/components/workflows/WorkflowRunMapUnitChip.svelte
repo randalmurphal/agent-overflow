@@ -37,7 +37,7 @@
     style.border,
     style.glow,
     isNow ? 'bg-accent/10' : style.fill,
-  ].filter(Boolean).join(' ')}
+  ]}
   data-run-map-now={isNow ? 'true' : undefined}
   data-unit-id={chip.unitId}
   data-unit-signal={chip.signal}
@@ -63,7 +63,7 @@
     {/if}
     <!-- Wraps, never ellipsizes (§2): the unit id is the chip's whole meaning. -->
     <span
-      class={['text-[0.6875rem]', style.label, chip.struck ? 'line-through' : ''].filter(Boolean).join(' ')}
+      class={['text-[0.6875rem]', style.label, chip.struck ? 'line-through' : '']}
     >{truncateMiddle(chip.label, RUN_MAP_LABEL_MAX)}</span>
     <span class="ml-1 inline-block text-[0.625rem] tabular-nums text-fg-hint">{chip.meta}</span>
     {#if chip.placement}

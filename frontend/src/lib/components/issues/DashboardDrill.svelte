@@ -11,13 +11,14 @@
   // its rows alone, counted over every page.
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import { untrack } from 'svelte';
   import type { DrillGroup, TicketRow } from '../../../../bindings/agent-overflow/internal/trackerdash/models';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
   import Modal from '../primitives/Modal.svelte';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
   import TicketListActions, { type TicketListSource } from './TicketListActions.svelte';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import type { DrillState } from '../../stores/trackerDashboard.svelte';
   import { drillCountWords, FIRST_READ_TEXT, numWords, type Num } from '../../stores/trackerDashboardModel';
   import { formatAmount, unitWord, type DashboardUnit } from '../../utils/dashboardAmount';
@@ -41,14 +42,13 @@
   const atFirst = $derived(drill.loading || !answer || answer.page === 0);
   const atLast = $derived(drill.loading || !answer || answer.page >= answer.pages - 1);
   // Captured once per failure, so Details and copy describe the one shown.
-  let failure: CapturedError | null = $state(null);
-  let failureOf: unknown = null;
+  const error = $derived(drill.error);
+  const captureFailure = createErrorCapture({ context: "Could not list this number's tickets" });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
   $effect(() => {
-    const err = drill.error;
-    if (err === failureOf) return;
-    failureOf = err;
-    failure = err ? captureError(err, { context: "Could not list this number's tickets" }) : null;
+    if (error) captureFailure(error);
   });
+  const failure: CapturedError | null = $derived(error ? untrack(() => captureFailure(error)) : null);
 
   // The groups by the series and heading their rows carry; headings show
   // once the rows are in more than one group.
@@ -58,6 +58,7 @@
   );
   const grouped = $derived(groups.size > 1);
   const groupOf = (row: TicketRow) => groupKey(row.series, row.heading);
+  const groupName = (row: TicketRow) => (row.series && row.heading ? `${row.series} · ${row.heading}` : row.series || row.heading || 'Other');
 
   function rowValue(row: TicketRow): string {
     if (row.value === undefined || row.value === null || !answer) return '';
@@ -102,7 +103,7 @@
           {@const g = groups.get(groupOf(r))}
           {@const words = g?.words}
           <div class="flex flex-wrap items-baseline gap-x-2 text-[0.6875rem] text-fg-muted" data-testid="dashboard-drill-group">
-            <span class="font-medium text-fg" data-testid="dashboard-drill-group-name">{[r.series, r.heading].filter(Boolean).join(' · ') || 'Other'}</span>
+            <span class="font-medium text-fg" data-testid="dashboard-drill-group-name">{groupName(r)}</span>
             {#if g}<span data-testid="dashboard-drill-group-rows">{g.rows === 1 ? '1 row' : `${g.rows} rows`}</span>{/if}
             <span class="flex-1"></span>
             {#if words}

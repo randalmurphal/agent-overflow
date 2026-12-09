@@ -41,8 +41,10 @@
   let { pane, threadId, payloadId, preview, fullText, label = 'Show all' }: Props = $props();
 
   const inlineBodyId = $props.id();
-  let inlineExpanded = $state(false);
-  $effect(() => { if (fullText === undefined) inlineExpanded = false; });
+  // Inline content expands locally and starts collapsed whenever the row
+  // switches between inline and payload content.
+  const inline = $derived(fullText !== undefined);
+  let inlineExpanded = $derived.by(() => (void inline, false));
 
   // Keep a fallback ready when a row changes from a payload to inline content.
   const localFallback = createPayloadExpansion(
@@ -58,7 +60,7 @@
     getOptions: () => compactPayloadVersion(preview),
   });
   const expansion = $derived(expansionRef.current!);
-  const expanded = $derived(fullText !== undefined ? inlineExpanded : expansion.expanded);
+  const expanded = $derived(inline ? inlineExpanded : expansion.expanded);
   keepExpandedPayloadFresh(() => expansion, () => Boolean(payloadId));
 
   // Threshold check is on the preview text itself. A caller that already

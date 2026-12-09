@@ -13,7 +13,7 @@
   // the pane holds, takes a tile off, adds one from the board's
   // dashboards, or asks the agent for a new one, whose proposal Keep puts
   // on the row while the row has room.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import ChartColumn from '@lucide/svelte/icons/chart-column';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
@@ -32,7 +32,7 @@
   import Popover from '../primitives/Popover.svelte';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
   import type { TicketSetTile } from '../../stores/boardTicketSet.svelte';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import { readFrontendValue, writeFrontendValue } from '../../stores/frontendStorage';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { askAgentAboutDashboards, createTrackerDashboard, pickDashboardNext, rowRequest, type DashboardSource, type TrackerDashboard } from '../../stores/trackerDashboard.svelte';
@@ -221,14 +221,14 @@
     }
   }
 
-  let evalFailure: CapturedError | null = $state(null);
-  let evalFailureOf: unknown = null;
+  // Captured once per failure, so Details and copy describe the one shown.
+  const evalError = $derived(store.error ?? store.dashboardsError);
+  const captureEvalFailure = createErrorCapture({ context: "Could not count the board's summary row" });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
   $effect(() => {
-    const err = store.error ?? store.dashboardsError;
-    if (err === evalFailureOf) return;
-    evalFailureOf = err;
-    evalFailure = err ? captureError(err, { context: "Could not count the board's summary row" }) : null;
+    if (evalError) captureEvalFailure(evalError);
   });
+  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureEvalFailure(evalError)) : null);
 </script>
 
 <!-- A row edited with no tile yet is as tall as the pane's Add a tile

@@ -26,8 +26,11 @@ import StreamdownHostSourceSwapHarness from './StreamdownHostSourceSwapHarness.s
 
 let restoreGeometryStubs: (() => void) | undefined;
 
-beforeAll(() => {
+// The mermaid island imports `mermaid` on mount and no test waits for it;
+// load it here so that import settles inside this file.
+beforeAll(async () => {
   restoreGeometryStubs = installRenderedHeightGeometryStubs();
+  await import('mermaid');
 });
 
 afterAll(() => {

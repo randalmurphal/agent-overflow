@@ -309,6 +309,20 @@ describe('<SettingsView> search', () => {
     expect(getByTestId('settings-page-header')).toHaveTextContent('Typography');
   });
 
+  it('moves the highlight to the top when the results shrink under it', async () => {
+    const { getByTestId, getAllByTestId } = render(SettingsView, { onClose: vi.fn() });
+    const input = getByTestId('settings-search') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'font' } });
+    const count = getAllByTestId('settings-search-hit').length;
+    for (let i = 1; i < count; i++) await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(getAllByTestId('settings-search-hit')[count - 1].getAttribute('aria-selected')).toBe('true');
+
+    await fireEvent.input(input, { target: { value: 'code font' } });
+    const narrowed = getAllByTestId('settings-search-hit');
+    expect(narrowed.length).toBeLessThan(count);
+    expect(narrowed[0].getAttribute('aria-selected')).toBe('true');
+  });
+
   it('opens a page hit at the page itself', async () => {
     const { getByTestId, getAllByTestId } = render(SettingsView, { onClose: vi.fn() });
     const input = getByTestId('settings-search') as HTMLInputElement;

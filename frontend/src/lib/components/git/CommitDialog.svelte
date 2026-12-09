@@ -52,6 +52,7 @@
     untrack(() => current?.refresh());
   });
 
+  const NO_SELECTION: ReadonlySet<string> = new Set();
   let files = $derived(dialog?.files ?? []);
   let wholeOnly = $derived(dialog?.wholeOnly ?? false);
   let loaded = $derived(dialog?.loaded ?? false);
@@ -149,7 +150,7 @@
           <div class="min-h-0 max-[720px]:h-40">
             <CommitFileList
               {files}
-              selected={dialog?.selected ?? new Set()}
+              selected={dialog?.selected ?? NO_SELECTION}
               active={dialog?.active ?? null}
               locked={wholeOnly}
               onActivate={(path) => dialog?.activate(path)}

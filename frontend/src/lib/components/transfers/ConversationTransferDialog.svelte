@@ -34,6 +34,7 @@
   let row = $derived(computerTransfers(request.source).rows.find((row) => row.id === request.operationID));
   let running = $derived(Boolean(row && (!row.needsDestination || row.cancelRequested || row.phase === 'canceled')));
   let locked = $derived(request.submitted || Boolean(request.intent));
+  let recurringJobs = $derived((request.recurringJobs ?? []).map((job) => `${job.cron} (${job.id})`).join(', '));
   // Carrying the workspace, and adding a project there, ride `git:operate` on the destination.
   let workspaceGrant = $derived(destination ? scopeGrant('git:operate', destination) : 'granted');
   let ready = $derived(Boolean(destination && projectID) && backendReachable(request.source) && backendReachable(destination) &&
@@ -73,7 +74,7 @@
       <p class="text-xs text-fg-muted">{kind === 'move' ? 'Continue the same conversation on another computer. It stays in your sidebar and follows its new home.' : 'Create an independent conversation on another computer. Keep using the original here.'}</p>
       {#if request.recurringJobs?.length}
         <p class="break-words text-xs text-warning" data-testid="transfer-recurring-jobs">
-          The transfer stops this conversation’s running session, which ends {request.recurringJobs.length === 1 ? 'its recurring job' : `its ${request.recurringJobs.length} recurring jobs`}: {request.recurringJobs.map((job) => `${job.cron} (${job.id})`).join(', ')}.
+          The transfer stops this conversation’s running session, which ends {request.recurringJobs.length === 1 ? 'its recurring job' : `its ${request.recurringJobs.length} recurring jobs`}: {recurringJobs}.
         </p>
       {:else if request.recurringJobsError}
         <p class="break-words text-xs text-warning">Could not check this conversation’s recurring jobs: {request.recurringJobsError}</p>

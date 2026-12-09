@@ -24,26 +24,18 @@
   let standardKey = $derived(providerDefinition.settings.standardCompactKey);
   let extendedKey = $derived(providerDefinition.settings.extendedCompactKey);
 
-  // Local state lets the slider thumb track smoothly under the cursor
-  // without round-tripping every input event through updateSetting.
-  // Committed on `change` (mouseup / keyup) — the persisted value
-  // matches the slider's resting position.
-  let standardLive = $state(0);
-  let extendedLive = $state(0);
-
-  // $derived cutoffs: the settings object is replaced wholesale on every
-  // save, so mirror effects reading the fields off it directly would
-  // re-run on any unrelated save — snapping a thumb mid-drag back to the
-  // persisted value.
+  // The settings object is replaced wholesale on every save, so these
+  // number deriveds are the cutoff: an unrelated save recomputes them to
+  // the same value and leaves a thumb mid-drag alone.
   let standardSetting = $derived(standardKey ? settings[standardKey] : 0);
   let extendedSetting = $derived(extendedKey ? settings[extendedKey] : 0);
 
-  $effect(() => {
-    standardLive = standardSetting;
-  });
-  $effect(() => {
-    extendedLive = extendedSetting;
-  });
+  // The thumb tracks the cursor locally without round-tripping every input
+  // event through updateSetting, and re-seeds when the persisted value
+  // moves. Committed on `change` (mouseup / keyup), so the persisted value
+  // matches the slider's resting position.
+  let standardLive = $derived(standardSetting);
+  let extendedLive = $derived(extendedSetting);
 
   function commit(key: keyof Settings | undefined, value: number): void {
     if (!key) return;

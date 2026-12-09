@@ -116,6 +116,35 @@ describe('<PlanSidebar>', () => {
     await findByText(/Accepted/);
   });
 
+  it('mounts the save dialog on Save, named for the plan, and closes it on Cancel', async () => {
+    setBindingMock('ListThreadProposedPlans', async () => [
+      makeItem({
+        id: 'plan-1',
+        turnIndex: 0,
+        itemIndex: 0,
+        kind: 'tool_call',
+        payloadId: 'payload-1',
+        payloadKind: 'proposed_plan',
+        payloadMeta: JSON.stringify({ title: 'Saved plan', preview: 'p', lineCount: 1, charCount: 1 }),
+      }),
+    ]);
+    setBindingMock('GetPayloadData', async () => ({ data: '# Saved plan\n\nBody' }));
+    const pane = await buildPane();
+    pane.setShowPlanSidebar(true);
+
+    const { findByText, getByLabelText, findByRole, queryByRole, getByRole } = await renderSidebar(pane);
+    await findByText('Body');
+    expect(queryByRole('dialog')).toBeNull();
+
+    await fireEvent.click(getByLabelText('Save plan'));
+    const dialog = await findByRole('dialog');
+    expect(dialog.textContent).toContain('Save Plan to Workspace');
+    expect((dialog.querySelector('input') as HTMLInputElement).value).toMatch(/\.md$/);
+
+    await fireEvent.click(getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(queryByRole('dialog')).toBeNull());
+  });
+
   it('closes when the close button is clicked', async () => {
     const pane = await buildPane();
     pane.setShowPlanSidebar(true);

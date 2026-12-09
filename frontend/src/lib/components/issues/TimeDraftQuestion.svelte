@@ -40,6 +40,8 @@
   const scope = $derived(`${ctx.backend}\n${ctx.connection}\n${'author' in ctx ? String(ctx.author) : ''}\n${entry.id}`);
   let finding = $derived.by(() => (void scope, false));
   let findAnchor = $state<HTMLElement | undefined>();
+  const sources = $derived([{ backend: ctx.backend, connection: entry.connection, name: '' }]);
+  const offered = $derived((entry.offers ?? []).map((o) => ({ backend: ctx.backend, connection: entry.connection, issue: o.issue, key: o.key, title: o.title ?? '' })));
 
   function answer(ticket: TimeOfferView): void {
     void changeDraftEntry(ctx, entry, { ticket: { issue: ticket.issue, key: ticket.key, title: ticket.title } });
@@ -68,8 +70,8 @@
   <TicketFinder
     anchor={findAnchor}
     open={finding}
-    sources={[{ backend: ctx.backend, connection: entry.connection, name: '' }]}
-    before={(entry.offers ?? []).map((o) => ({ backend: ctx.backend, connection: entry.connection, issue: o.issue, key: o.key, title: o.title ?? '' }))}
+    {sources}
+    before={offered}
     onPick={(t) => answer({ issue: t.issue, key: t.key, title: t.title })}
     onClose={() => { finding = false; }}
   />

@@ -97,7 +97,8 @@
 
   const pending = $derived(disabled || (ticketWrite(ticketKey, target)?.pending ?? false));
   let trigger: HTMLButtonElement | undefined = $state();
-  let picking = $state(false);
+  // A write that disables the field closes its picker and ends its typing.
+  let picking = $derived.by(() => (void disabled, false));
   // A field typed in when it went is typed in again where it was, taking
   // no focus: focus follows a person's act to edit.
   // svelte-ignore state_referenced_locally
@@ -106,9 +107,7 @@
   let resumed = $state(typing);
   let invalid = $state('');
   $effect(() => {
-    if (!disabled) return;
-    picking = false;
-    untrack(doneTyping);
+    if (disabled) untrack(doneTyping);
   });
 
   /** Opens the field's editor, as its menu row does. */

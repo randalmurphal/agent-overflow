@@ -11,14 +11,13 @@
   let address = $state('');
   let checking = $state(false);
   let error = $state('');
-  let verified = $state('');
+  // "Reconnecting…" is a promise the socket keeps: once the computer is
+  // back, the sentence has nothing left to say. Keyed on the boolean, so a
+  // new retry time while still unreachable keeps it.
+  const reachable = $derived(backendReachable(backend));
+  let verified = $derived.by(() => (void reachable, ''));
   let form: HTMLFormElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
-  // "Reconnecting…" is a promise the socket keeps: once the computer is
-  // back, the sentence has nothing left to say.
-  $effect(() => {
-    if (verified && backendReachable(backend)) verified = '';
-  });
   async function show(): Promise<void> {
     open = true;
     error = '';

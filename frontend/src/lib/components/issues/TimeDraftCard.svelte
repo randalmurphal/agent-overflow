@@ -64,6 +64,12 @@
   const shownState = $derived(entries ? cardState(entries) : null);
   const groups = $derived(entries ? cardDays(entries.filter((e) => e.state !== 'left_out'), days) : []);
   const open = $derived(entries ? approvable(entries) : []);
+  // Each day with what its approval takes and posts, and the minutes of
+  // it already logged, null when none is.
+  const dayViews = $derived(groups.map((g) => {
+    const done = g.entries.filter((e) => e.state === 'posted');
+    return { g, open: approvable(g.entries), minutes: postedMinutes(g.entries), logged: done.length > 0 ? done.reduce((s, e) => s + e.minutes, 0) : null };
+  }));
   const ctx: DraftWriteContext | null = $derived(backend === null ? null : { backend, connection, computer: computerName(backend, 'The thread\'s computer') });
   const callScope = $derived(`call:${thread}:${call}`);
 
@@ -122,17 +128,14 @@
         <span class="basis-full text-error" role="alert" data-testid="time-draft-card-error">Could not read the drafted time again: {errString(current.readError)}</span>
       {/if}
     </header>
-    {#each groups as g (g.day)}
-      {@const dayOpen = approvable(g.entries)}
-      {@const dayMinutes = postedMinutes(g.entries)}
-      {@const done = g.entries.filter((e) => e.state === 'posted')}
+    {#each dayViews as { g, open: dayOpen, minutes: dayMinutes, logged } (g.day)}
       <section class="flex flex-col gap-1.5 border-t border-border-subtle px-3 py-2" data-testid="time-draft-card-day" data-day={g.day}>
         <div class="flex flex-wrap items-center gap-2">
           <b class="font-semibold">{draftDayLabel(g.day)}</b>
           {#if dayMinutes > 0}
             <span class="tabular-nums text-fg-muted">{formatTimeSpent(dayMinutes * 60)}</span>
-          {:else if done.length > 0}
-            <span class="inline-flex items-center gap-1 text-success"><Icon icon={Check} size={12} strokeWidth={2} />logged {formatTimeSpent(done.reduce((s, e) => s + e.minutes, 0) * 60)}</span>
+          {:else if logged !== null}
+            <span class="inline-flex items-center gap-1 text-success"><Icon icon={Check} size={12} strokeWidth={2} />logged {formatTimeSpent(logged * 60)}</span>
           {:else if g.entries.length === 0}
             <span class="text-fg-muted" data-testid="time-draft-card-day-gone">This draft has nothing on this day now.</span>
           {/if}

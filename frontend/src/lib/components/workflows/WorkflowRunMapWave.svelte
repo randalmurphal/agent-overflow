@@ -83,7 +83,7 @@
     RUN_MAP_CARD,
     current ? 'border-border-strong bg-surface-1/40' : 'border-border-subtle',
     open ? '' : 'py-1',
-  ].filter(Boolean).join(' ')}
+  ]}
   data-testid="workflow-map-wave-card"
   data-current={current}
 >

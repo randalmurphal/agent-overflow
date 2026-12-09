@@ -36,14 +36,10 @@
   onDestroy(() => search.dispose());
   const startPath = untrack(() => rootPath);
 
-  let highlight = $state(0);
+  // Back on the first hit whenever the results change.
+  let highlight = $derived.by(() => (void search.results, 0));
   let list: HTMLUListElement | undefined = $state(undefined);
   let searching = $derived(search.query.trim() !== '');
-
-  $effect(() => {
-    void search.results;
-    highlight = 0;
-  });
 
   function move(step: number): void {
     const count = search.results.length;

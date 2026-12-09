@@ -877,6 +877,25 @@ describe('WorkflowRunMapFan', () => {
     expect(button?.getAttribute('aria-expanded')).toBe('true');
   });
 
+  // An empty done group is not inline either, so a fan that mounts with
+  // nothing done still seeds the fold open when its chips outgrow the bound.
+  it('seeds the fold open when a done group grows from none past the bound', async () => {
+    const waveOf = (count: number) => {
+      const model = buildRunMap(scalarDoneView(count), NOW, { expandedWaveIds: ['root'] });
+      const wave = model.waves.find((candidate) => candidate.itemId === 'root');
+      if (!wave) throw new Error('no root wave');
+      return wave;
+    };
+    const view = mountWave(scalarDoneView(0));
+    await view.rerender({ wave: waveOf(RUN_MAP_INLINE_DONE_MAX) });
+    await waitFor(() => expect(view.container.querySelector('[data-unit-id="port-s0"]')).not.toBeNull());
+    await view.rerender({ wave: waveOf(RUN_MAP_INLINE_DONE_MAX + 1) });
+    await waitFor(() => expect(view.container.querySelector('[data-unit-id="port-s0"]')).not.toBeNull());
+    const button = view.getAllByTestId('workflow-map-group')
+      .find((node) => node.dataset.groupKind === 'done');
+    expect(button?.getAttribute('aria-expanded')).toBe('true');
+  });
+
   // A folded lane is the map's ONE deliberately single-line text: it is
   // `flex: none`, so it takes a hard summary budget
   // (`RUN_MAP_FOLDED_LABEL_MAX`) instead of the wrap rule's runaway guard —

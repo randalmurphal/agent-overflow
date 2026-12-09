@@ -239,6 +239,11 @@ describe('<AssistantMessage>', () => {
       await waitFor(() => {
         expect(queryByTestId('assistant-message-meta')).toBeInTheDocument();
       });
+
+      // Latched: the row is no longer split on later updates, so a summary
+      // with no committed prefix leaves it shown.
+      await rerender({ item: { ...item, summary: '**On the ports:** no boundary here' } });
+      expect(queryByTestId('assistant-message-meta')).toBeInTheDocument();
     } finally {
       resetSettingsForTest();
     }

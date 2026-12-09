@@ -107,10 +107,10 @@
   let hasEverConnected = $state(false);
   let bootGraceExpired = $state(false);
 
+  // A latch, from its own value: a derived of the status would clear it on
+  // the next disconnect.
   $effect(() => {
-    if (snapshot.status === 'connected') {
-      hasEverConnected = true;
-    }
+    hasEverConnected = hasEverConnected || snapshot.status === 'connected';
   });
 
   $effect(() => {

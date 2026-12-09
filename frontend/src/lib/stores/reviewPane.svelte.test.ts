@@ -810,6 +810,27 @@ describe('reviewPane store — PR scope', () => {
     expect(unsubscribe).toHaveBeenCalledWith('sub-1');
   });
 
+  it('drops a failed threads read when the pane leaves PR scope, so a return decides for itself', async () => {
+    installPRMocks();
+    setReviewDiffMock('OpenPRDiff', async () => patchFor('src/app.ts', 3));
+    const state = reviewStateForPane('pane-1', prSubject());
+    await waitLoaded(state);
+    await state.setScope('pr');
+    setBindingMock('GetPRDetail', async () => { throw new Error('The threads did not load.'); });
+    setBindingMock('ListPRReviewThreads', async () => { throw new Error('The threads did not load.'); });
+    await state.refreshPRThreads({ explicit: true });
+    expect(state.threadsError).toContain('threads did not load');
+
+    // Nothing reads the error while the pane is away.
+    await state.setScope('workspace');
+    // The return's own read is still out, so nothing it decided shows.
+    setBindingMock('GetPRDetail', () => new Promise<never>(() => {}));
+    setBindingMock('ListPRReviewThreads', () => new Promise<never>(() => {}));
+    void state.setScope('pr');
+    await flushPane();
+    expect(state.threadsError).toBeNull();
+  });
+
   it('selects a single PR commit and keys comments by its SHA', async () => {
     const sha = 'b'.repeat(40);
     const { subscribe, unsubscribe } = installPRMocks();

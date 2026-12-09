@@ -424,7 +424,6 @@
             drafts={[]}
             openEditors={[]}
             prThreads={[]}
-            expandedPRThreadIds={new Set()}
             jumpToFilePath={null}
             onTopFileChange={(fileIndex) => { topFileIndex = fileIndex; }}
           />

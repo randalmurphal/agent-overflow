@@ -285,6 +285,7 @@ describe('<GenericToolCallRow> editor-link wiring', () => {
     expect(preview.textContent).toContain('Opus 4.7');
     expect(preview.textContent).toContain('Review: security');
     expect(preview.textContent).not.toContain('Agent:');
+    expect(preview.getAttribute('title')).toBe('Explore · Opus 4.7 · Review: security');
   });
 
   it('falls back to the launch input.model when no subagent_model is stamped on a backgrounded Agent yet', () => {

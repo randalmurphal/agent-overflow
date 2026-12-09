@@ -2,7 +2,7 @@
 // renders: `renderedBlocks(lex(markdown))[i]` is the i-th element child of
 // the reply's Markdown wrapper, for every kind of top-level token.
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import AssistantMessage from './AssistantMessage.svelte';
 import { makeItem } from '../../../test/helpers/chat';
@@ -19,6 +19,12 @@ const REPLY = [
 ].join('\n');
 
 const TAGS: Record<string, string> = { paragraph: 'P', heading: 'H1', list: 'UL', blockquote: 'BLOCKQUOTE', hr: 'HR' };
+
+// The mermaid island imports `mermaid` on mount and no test waits for it;
+// load it here so that import settles inside this file.
+beforeAll(async () => {
+  await import('mermaid');
+});
 
 describe('read-aloud block indexes', () => {
   it('match the element children of a settled reply’s Markdown wrapper', async () => {

@@ -253,6 +253,10 @@
   }
 
   let time = $derived(formatTimeOfDay(effectiveStatusItem.createdAt));
+  let durationMeta = $derived({ testId: 'collab-tool-row-duration', label: durationLabel });
+  let timestampMeta = $derived(
+    showTimestamp ? { testId: 'collab-tool-row-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
+  );
 
   // The one approved change to a Codex spawn row (user ruling
   // 2026-08-23): the open-in-pane door. Everything else on the row is the
@@ -298,10 +302,8 @@
 {#snippet rowActions()}
   <ToolHeaderMeta
     statusSlotTestId="collab-tool-row-status-slot"
-    duration={{ testId: 'collab-tool-row-duration', label: durationLabel }}
-    timestamp={showTimestamp
-      ? { testId: 'collab-tool-row-time', value: effectiveStatusItem.createdAt, label: time }
-      : undefined}
+    duration={durationMeta}
+    timestamp={timestampMeta}
     actions={hostActions ?? (opensAgentPane ? openPaneAction : undefined)}
   >
     {#snippet status()}

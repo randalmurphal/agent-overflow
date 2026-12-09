@@ -47,6 +47,7 @@
       preview: review?.editorPreviews.control(key) ?? null,
     };
   });
+  const savePrimary = $derived({ label: 'Save', run: () => edit?.save(), disabled: edit?.unchanged ?? true, testid: 'review-comment-save' });
   const shown = $derived(visibleBody(comment.body));
   const deleteError = $derived(writes?.error(commentWriteKey.delete(thread.id, comment.id)) ?? null);
   const suggestions = $derived(review?.suggestions ?? null);
@@ -94,7 +95,7 @@
     <ReviewCommentEditorShell
       body={edit?.body ?? ''}
       onBodyChange={(body) => edit?.change(body)}
-      primary={{ label: 'Save', run: () => edit?.save(), disabled: edit?.unchanged ?? true, testid: 'review-comment-save' }}
+      primary={savePrimary}
       onCancel={() => edit?.cancel()}
       pending={edit?.pending ?? false}
       error={edit?.error ?? null}

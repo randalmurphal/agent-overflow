@@ -33,6 +33,7 @@
   let resumeSpan = $derived(target !== null && target.autoResumeAt > 0
     ? formatCountdownSpan(target.autoResumeAt, nowMs)
     : '');
+  let lapLine = $derived([loop?.lapLabel ?? '', money, budget, loop?.softStopNote ?? ''].filter((part) => part !== '').join(' · '));
 </script>
 
 <!--
@@ -83,8 +84,7 @@
 
   {#if loop !== null || money !== '' || budget !== ''}
     <span class="shrink-0 text-[0.6875rem] tabular-nums text-fg-hint" data-testid="workflow-map-lap">
-      {[loop?.lapLabel ?? '', money, budget, loop?.softStopNote ?? '']
-        .filter((part) => part !== '').join(' · ')}
+      {lapLine}
     </span>
   {/if}
 </div>

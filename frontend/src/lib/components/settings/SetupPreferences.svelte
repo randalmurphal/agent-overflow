@@ -17,17 +17,10 @@
 
   let busy = $state(false);
   let error = $state('');
-  let preview = $state.raw<PreferencePreview | null>(null);
+  // A preview belongs to the source it read: choosing another source drops it.
+  let preview = $derived.by<PreferencePreview | null>(() => (void source, null));
   let chosen = $state.raw<ReadonlySet<string>>(new Set());
   let outcome = $state('');
-
-  // A preview belongs to the source it read.
-  $effect(() => {
-    if (preview && preview.source !== source) {
-      preview = null;
-      outcome = '';
-    }
-  });
 
   let changes = $derived(preview?.rows.filter((row) => row.status === 'change') ?? []);
   let skipped = $derived(preview?.rows.filter((row) => row.status !== 'change' && row.status !== 'same') ?? []);

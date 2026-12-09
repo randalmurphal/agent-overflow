@@ -69,19 +69,18 @@
   let renaming = $state(false);
   let renameValue = $state('');
   let editingExpiry = $state(false);
-  let renewing = $state(false);
   let confirmingRemove = $state(false);
 
   // Renew shows the setup steps again, which a connection that is off does
   // not show: it is offered exactly where it opens them. Once open, the
   // renewal stays open until a check verifies or Done, whatever its steps
   // change (a new expiry ends `renew`); turning the connection off ends it.
-  // `renewing` is written only here: Renew, Done, `check` and this effect.
-  let renewable = $derived(connection.enabled && (expiry?.renew ?? false));
-  let showSteps = $derived(connection.enabled && (status.needsSetup || renewing));
-  $effect(() => {
-    if (!connection.enabled) renewing = false;
-  });
+  // `renewing` is written only here: Renew, Done, `check` and a change of
+  // `enabled`, a boolean so the new row every read makes does not end it.
+  let enabled = $derived(connection.enabled);
+  let renewing = $derived.by(() => (void enabled, false));
+  let renewable = $derived(enabled && (expiry?.renew ?? false));
+  let showSteps = $derived(enabled && (status.needsSetup || renewing));
 
   async function run(what: string, action: () => Promise<unknown>): Promise<boolean> {
     busy = what;

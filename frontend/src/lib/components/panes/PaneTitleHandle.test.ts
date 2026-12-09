@@ -161,6 +161,30 @@ describe('<PaneTitleHandle>', () => {
     expect(pane.generalError).toBeNull();
   });
 
+  it('drops a refusal when the pane switches threads', async () => {
+    setBindingMock('RenameThread', async () => {
+      throw new TransportError('assistant_name_taken', 'The assistant "Ops" already has that name; names are unique on this computer.');
+    });
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-1', title: 'Original' }));
+    const { getByTestId, queryByTestId } = render(PaneTitleHandle, { props: { pane } });
+    await tick();
+
+    await fireEvent.contextMenu(getByTestId('pane-title'));
+    await tick();
+    await fireEvent.input(getByTestId('pane-title-input'), { target: { value: 'ops' } });
+    await fireEvent.keyDown(getByTestId('pane-title-input'), { key: 'Enter' });
+    await waitFor(() => expect(getByTestId('pane-title-rename-error')).toBeInTheDocument());
+
+    pane.replaceThread(makeFixtureThread({ id: 'thread-2', title: 'Other' }));
+    await tick();
+    expect(queryByTestId('pane-title-input')).toBeNull();
+
+    await fireEvent.contextMenu(getByTestId('pane-title'));
+    await tick();
+    expect((getByTestId('pane-title-input') as HTMLInputElement).value).toBe('Other');
+    expect(queryByTestId('pane-title-rename-error')).toBeNull();
+  });
+
   it('keeps a failed rename behind the pane banner', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     setBindingMock('RenameThread', async () => {

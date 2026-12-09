@@ -57,7 +57,7 @@
   import TimeDraftForm from './TimeDraftForm.svelte';
   import TimeDraftQuestion from './TimeDraftQuestion.svelte';
   import WorklogForm from './WorklogForm.svelte';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import { saveTimeLayout, savedTimeLayout, type TimeLayout } from '../../stores/issuesPane.svelte';
   import { addToast } from '../../stores/toast.svelte';
   import { attachTrackerWeek, refreshTrackerWeek, setTrackerWeekShown, type TrackerWeekAttachment } from '../../stores/trackerTime.svelte';
@@ -264,14 +264,14 @@
   }
 
   // Captured once per error, so Details and copy describe the one shown.
-  let readFailure: CapturedError | null = $state(null);
-  let readFailureOf: unknown = null;
+  // Dismissing hides it until the next error.
+  const readError = $derived(weekState?.readError ?? null);
+  const captureReadFailure = createErrorCapture({ context: 'Could not read your logged time' });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
   $effect(() => {
-    const err = weekState?.readError ?? null;
-    if (err === readFailureOf) return;
-    readFailureOf = err;
-    readFailure = err ? captureError(err, { context: 'Could not read your logged time' }) : null;
+    if (readError) captureReadFailure(readError);
   });
+  let readFailure: CapturedError | null = $derived(readError ? untrack(() => captureReadFailure(readError)) : null);
 
   // The compact day: the one picked, else today in this week, else Monday.
   const shownDay = $derived.by(() => {

@@ -113,8 +113,9 @@
   let hasCatalog = $derived(surfaceHasCatalog(surface));
 
   // Roving cursor into `filtered`. Kept as a raw index and clamped on read so
-  // a shrinking filter can never point past the end.
-  let activeIndex = $state(0);
+  // a shrinking filter can never point past the end. A filter change replaces
+  // the visible set, so the cursor's row is gone: it starts over at the top.
+  let activeIndex = $derived.by(() => (void filters, 0));
   let activeCursor = $derived(
     filtered.length === 0 ? -1 : Math.min(Math.max(activeIndex, 0), filtered.length - 1),
   );
@@ -160,17 +161,6 @@
       activeIndex = 0;
       void loadImportCatalog();
     });
-  });
-
-  // A filter change replaces the visible set, so the cursor's row is gone.
-  // Reading the three filters is the whole dependency list; `activeIndex` is
-  // written but never read here, so this cannot re-enter.
-  $effect(() => {
-    void providerFilter;
-    void projectFilter;
-    void query;
-    void showAlreadyRan;
-    activeIndex = 0;
   });
 
   function handleRefresh(): void {

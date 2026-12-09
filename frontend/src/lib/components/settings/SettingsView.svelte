@@ -46,6 +46,7 @@
   import {
     hideSettingsRail,
     getSettingsComputer,
+    getChosenSettingsComputer,
     setSettingsComputer,
     isSettingsRailOpen,
     showSettingsRail,
@@ -70,16 +71,13 @@
   import { hasMultipleBackends, attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { isNativeShell } from '../../native/platform';
-  let computer = $state(untrack(() => getSettingsComputer() ?? selectedBackend()));
+  const mountComputer = untrack(selectedBackend);
+  let computer = $derived(getChosenSettingsComputer() ?? mountComputer);
   // Track computers whose settings succeeded a fresh read during this Settings
   // open so tab switches skip redundant GetSettings() RPCs while opening
   // Settings or switching computers still refreshes once and surfaces offline
   // computers.
   const refreshedComputers = new Set<BackendKey>();
-  $effect(() => {
-    const target = getSettingsComputer();
-    if (target !== null) computer = target;
-  });
 
   let appVersion = $state(cachedVersion ?? '');
   $effect(() => {
@@ -104,7 +102,8 @@
     initialSection?: SettingsSection;
   } = $props();
 
-  let activeSection: SettingsSection = $state(DEFAULT_SETTINGS_SECTION);
+  // Follows the section Settings is opened on, and takes the rail's picks.
+  let activeSection: SettingsSection = $derived(initialSection);
   let needsComputer = $derived(settingsUsesComputer(activeSection));
   const namesComputer = remoteAccessAvailable();
 
@@ -115,10 +114,6 @@
   // the phone's back button step back to the rail before they close.
   let compact = $derived(isCompactLayout());
   let railOpen = $derived(isSettingsRailOpen());
-
-  $effect(() => {
-    activeSection = initialSection;
-  });
 
   function openSection(section: SettingsSection): void {
     activeSection = section;

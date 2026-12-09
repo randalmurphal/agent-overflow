@@ -34,7 +34,7 @@
     const title = getThreadById(draft.threads[0])?.title;
     return title ? `from the thread "${title}"` : 'from a thread';
   });
-  const questionDays = $derived(shape.days.filter((d) => d.questions.length > 0));
+  const questionDayNames = $derived(shape.days.filter((d) => d.questions.length > 0).map((d) => draftDayLabel(d.day)).join(', '));
   const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 </script>
 
@@ -57,7 +57,7 @@
   {:else if draft.questions > 0}
     <Icon icon={AlertTriangle} size={15} strokeWidth={2} class="shrink-0 text-warning" />
     <div class="flex min-w-0 flex-1 flex-col">
-      <b class="font-semibold text-fg" data-testid="time-draft-banner-title">{plural(draft.questions, 'question', 'questions')} left for {questionDays.map((d) => draftDayLabel(d.day)).join(', ')}</b>
+      <b class="font-semibold text-fg" data-testid="time-draft-banner-title">{plural(draft.questions, 'question', 'questions')} left for {questionDayNames}</b>
       <span class="text-fg-muted">{draft.logged.worklogs > 0 ? `${formatTimeSpent(draft.logged.seconds)} is logged. ` : ''}Answer {draft.questions === 1 ? 'it' : 'them'} in that day's column.</span>
     </div>
   {:else if draft.logged.worklogs > 0}

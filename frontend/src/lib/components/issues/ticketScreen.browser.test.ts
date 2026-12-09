@@ -16,7 +16,7 @@
 // Details on a narrow one, where its key shows whole.
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import '../../../app.css';
 import TicketScreen from './TicketScreen.svelte';
@@ -26,7 +26,7 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import { noteProject } from '../../transport/entityIndex';
 import { addProjectLocal } from '../../stores/projects.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import type { Setup, SetupView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import { getToasts } from '../../stores/toast.svelte';
 import { TransportError } from '../../transport/wsClient';
@@ -64,18 +64,19 @@ function mountTicket(width: number, ask?: { detail: DetailView | null }) {
   return mountWith(width, { detail: ask ? ask.detail : DETAIL, asked: ask !== undefined, project: ask ? 'p1' : null });
 }
 
-function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number; scrollAt?: number; compact?: boolean }) {
+function mountWith(width: number, opts: { detail: DetailView | null; asked?: boolean; project: string | null; kind?: 'jira' | 'linear'; key?: string; left?: number; scrollAt?: number; compact?: boolean; account?: string }) {
   const host = document.createElement('div');
   host.style.cssText = `position: fixed; top: 0; left: ${opts.left ?? 0}px; width: ${width}px; height: 700px; display: flex; flex-direction: column;`;
   if (opts.compact) host.classList.add('layout-compact');
   document.body.appendChild(host);
-  const held = new SvelteMap<string, TrackerTicketState | boolean>([['state', state(opts.detail)], ['asked', opts.asked ?? false]]);
+  const held = new SvelteMap<string, TrackerTicketState | boolean | string | null>([['state', state(opts.detail)], ['asked', opts.asked ?? false], ['account', opts.account ?? null]]);
   const opened: { issue: string; key: string; ownPane: boolean }[] = [];
   const ref = { backend: HOME_BACKEND, connection: 'c1', issue: opts.detail?.card.id ?? '1' };
   const kind = opts.kind ?? 'jira';
   const attachment: TrackerTicketAttachment = {
     key: opts.key ?? 'ticket', ref, get current() { return held.get('state') as TrackerTicketState; }, error: null,
-    tracker: { kind, site: kind === 'jira' ? SITE : 'example', account: null, confirmed: true }, setShown: () => {}, setPokerShown: () => {}, release: () => {},
+    get tracker() { return { kind, site: kind === 'jira' ? SITE : 'example', account: held.get('account') as string | null, confirmed: true }; },
+    setShown: () => {}, setPokerShown: () => {}, release: () => {},
   };
   const app = mount(TicketScreen, {
     target: host,
@@ -89,7 +90,11 @@ function mountWith(width: number, opts: { detail: DetailView | null; asked?: boo
     },
   });
   mounted.push({ app, host });
-  return { host, opened, land: (detail: DetailView = DETAIL) => held.set('state', state(detail)), asked: () => held.get('asked') as boolean };
+  return {
+    host, opened, land: (detail: DetailView = DETAIL) => held.set('state', state(detail)), asked: () => held.get('asked') as boolean,
+    set: (next: Partial<TrackerTicketState>) => held.set('state', { ...state(opts.detail), ...next }),
+    setAccount: (account: string | null) => held.set('account', account),
+  };
 }
 
 const SITE = 'https://example.atlassian.net';
@@ -603,5 +608,66 @@ describe('the project\'s pins', () => {
     expect(q(broken.host, '[data-testid="ticket-pins-error"]')!.textContent).toContain('/x/tracker.json');
     expect(q(broken.host, '[data-testid="ticket-section-pin"]')).toBeNull();
     expect(shownSections(broken.host)).toEqual(['description', 'ticket-links', 'ticket-attachments']);
+  });
+});
+
+describe('the Details rail over a narrow ticket', () => {
+  it('closes when the ticket lays out wide, and stays closed when it is narrow again', async () => {
+    setBindingMock('GetTicketWork', async () => ({ key: 'WEB-1', pullRequests: [], branches: [], problems: [] }));
+    setBindingMock('SearchTicketWork', async () => ({ key: 'WEB-1', pullRequests: [], branches: [], problems: [] }));
+    const ticket = mountWith(600, { detail: DETAIL, project: null, key: 'rail-layout' });
+    const closeControl = () => ticket.host.querySelector('[data-testid="ticket-details-close"]');
+    await waitFor(() => ticket.host.querySelector('[data-testid="ticket-details"]') !== null, 'the narrow ticket');
+    ticket.host.querySelector<HTMLElement>('[data-testid="ticket-details"]')!.click();
+    await waitFor(() => closeControl() !== null, 'Details open');
+    ticket.host.style.width = '900px';
+    await waitFor(() => ticket.host.querySelector('[data-testid="ticket-narrow-row"]') === null, 'the wide ticket');
+    ticket.host.style.width = '600px';
+    await waitFor(() => ticket.host.querySelector('[data-testid="ticket-narrow-row"]') !== null, 'the narrow ticket again');
+    expect(closeControl()).toBeNull();
+    expect(ticket.host.querySelector('[data-testid="ticket-rail"]')).toBeNull();
+  });
+});
+
+describe('Log time on a ticket', () => {
+  it('closes for good once an answer has no account', async () => {
+    const ticket = mountWith(900, { detail: DETAIL, project: null, key: 'log-time', account: 'acc-1' });
+    const form = () => document.querySelector('[role="dialog"][aria-label="Log time"]');
+    await waitFor(() => ticket.host.querySelector('[data-testid="ticket-menu-button"]') !== null, 'the menu');
+    ticket.host.querySelector<HTMLElement>('[data-testid="ticket-menu-button"]')!.click();
+    await waitFor(() => document.querySelector('[data-testid="ticket-menu-log-time"]') !== null, 'Log time in the menu');
+    document.querySelector<HTMLElement>('[data-testid="ticket-menu-log-time"]')!.click();
+    await waitFor(() => form() !== null, 'the Log time form');
+    ticket.setAccount(null);
+    flushSync();
+    expect(form()).toBeNull();
+    ticket.setAccount('acc-1');
+    flushSync();
+    await raf();
+    expect(form()).toBeNull();
+  });
+});
+
+describe('a failed read of the ticket', () => {
+  it('stays dismissed until another failure, and goes with its failure', async () => {
+    const ticket = mountWith(900, { detail: DETAIL, project: null, key: 'read-failure' });
+    const notice = () => ticket.host.querySelector<HTMLElement>('[data-testid="ticket-read-error"]');
+    const first = new Error('database is locked');
+    ticket.set({ readError: first });
+    await waitFor(() => notice() !== null, 'the failure');
+    expect(notice()!.textContent).toContain('Database is locked.');
+    ticket.host.querySelector<HTMLElement>('[data-testid="ticket-read-error-dismiss"]')!.click();
+    flushSync();
+    expect(notice()).toBeNull();
+    // The ticket changes; its failure is the one dismissed.
+    ticket.set({ readError: first, readAt: 2 });
+    flushSync();
+    expect(notice()).toBeNull();
+    ticket.set({ readError: new Error('disk is full') });
+    flushSync();
+    expect(notice()?.textContent).toContain('Disk is full.');
+    ticket.set({ readError: null });
+    flushSync();
+    expect(notice()).toBeNull();
   });
 });

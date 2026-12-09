@@ -13,7 +13,9 @@
     closeAssistantProjectsDialog,
     getAssistantProjectsOpening,
     isAssistantProjectsOpening,
+    type AssistantProjectsOpening,
   } from '../../stores/newAssistant.svelte';
+  import type { Thread } from '../../types/models';
   import { assistantCurrentThread } from '../../stores/threads.svelte';
   import { assistantsOn, threadComputer } from '../../stores/assistants.svelte';
   import { requireEntityBackend, withBackendTarget } from '../../transport/backends';
@@ -26,31 +28,22 @@
   let opening = $derived(getAssistantProjectsOpening());
   let agentId = $derived(opening?.agentId ?? null);
   let thread = $derived(agentId === null ? undefined : assistantCurrentThread(agentId));
-  let all = $state(false);
-  let selected: string[] = $state.raw([]);
-  let saving = $state(false);
-  let error: string | null = $state(null);
+  // Each opening starts from what the assistant serves. Only the opening
+  // is tracked: a row frame for the assistant while the dialog is open
+  // must not undo the choice being made.
+  function served(opened: AssistantProjectsOpening | null): Thread | undefined {
+    return opened === null ? undefined : untrack(() => assistantCurrentThread(opened.agentId));
+  }
+  let all = $derived(served(opening)?.agentAllProjects === true);
+  let selected: string[] = $derived([...(served(opening)?.agentProjectIds ?? [])]);
+  let saving = $derived.by(() => (void opening, false));
+  let error = $derived.by((): string | null => (void opening, null));
 
   let backend = $derived(thread ? threadBackend(thread.id) : undefined);
   // No thread, no Save: `canSave` already holds it off without a reason.
   let grant = $derived(thread === undefined ? 'granted' : threadScopeGrant('threads:autonomy', thread.id));
   let ungranted = $derived(grant !== 'granted');
   let canSave = $derived(thread !== undefined && (all || selected.length > 0) && !ungranted && !saving);
-
-  // Each opening starts from what the assistant serves. Only the opening
-  // is tracked: a row frame for the assistant while the dialog is open
-  // must not undo the choice being made.
-  $effect(() => {
-    const opened = opening;
-    if (opened === null) return;
-    untrack(() => {
-      const current = assistantCurrentThread(opened.agentId);
-      all = current?.agentAllProjects === true;
-      selected = [...(current?.agentProjectIds ?? [])];
-      error = null;
-      saving = false;
-    });
-  });
 
   // Archived, deleted or detached with its computer: nothing to save to.
   // Assistants turned off on its computer: nothing of them shows.

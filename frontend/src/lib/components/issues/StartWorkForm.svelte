@@ -64,20 +64,12 @@
   });
 
   // The rows as the person set them; null is "as the defaults say".
-  let status = $state<string | null>(null);
-  let assign = $state<boolean | null>(null);
-  let branchName = $state<string | null>(null);
-  let repository = $state<string | null>(null);
-  let save = $state(false);
-  $effect(() => {
-    if (!open) {
-      status = null;
-      assign = null;
-      branchName = null;
-      repository = null;
-      save = false;
-    }
-  });
+  // Each opening and closing starts them over.
+  let status = $derived.by((): string | null => (void open, null));
+  let assign = $derived.by((): boolean | null => (void open, null));
+  let branchName = $derived.by((): string | null => (void open, null));
+  let repository = $derived.by((): string | null => (void open, null));
+  let save = $derived.by(() => (void open, false));
 
   // A saved status the ticket has no move to, and is not in, is said and
   // not used.

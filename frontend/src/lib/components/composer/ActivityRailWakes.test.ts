@@ -202,4 +202,44 @@ describe('wake rows in the background tray', () => {
     await tick();
     expect(view.queryByTestId('wake-tray-row-detail')).toBeNull();
   });
+
+  it('reopens a watch from nothing and drops a read answered after it closed', async () => {
+    const answers: Array<{ resolve: (value: unknown) => void; reject: (err: unknown) => void }> = [];
+    const detail = setBindingMock('GetThreadWakeDetail', () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }));
+    const { view, toggle } = await openTray([watch]);
+    await fireEvent.click(toggle);
+    const rowToggle = () => view.getByTestId('wake-tray-row').querySelector<HTMLElement>('[data-testid="wake-tray-row-toggle"]')!;
+    const reopen = async (calls: number) => {
+      await fireEvent.click(rowToggle());
+      await fireEvent.click(rowToggle());
+      await waitFor(() => expect(detail).toHaveBeenCalledTimes(calls));
+      await tick();
+    };
+
+    await fireEvent.click(rowToggle());
+    await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+    answers[0].resolve({ command: 'first', cwd: '/work/repo', stderr: '' });
+    expect((await view.findByTestId('wake-tray-row-command')).textContent).toBe('first');
+
+    // Closing drops the detail: the reopened row loads, then shows a failure.
+    await reopen(2);
+    expect(view.queryByTestId('wake-tray-row-command')).toBeNull();
+    expect(view.getByRole('status')).toHaveTextContent('Loading');
+    answers[1].reject(new Error('boom'));
+    expect(await view.findByRole('alert')).toHaveTextContent('Could not read the watch');
+
+    // Closing clears the failure; a read still out when the row closes never lands.
+    await reopen(3);
+    expect(view.queryByRole('alert')).toBeNull();
+    await fireEvent.click(rowToggle());
+    answers[2].resolve({ command: 'stale', cwd: '/old', stderr: '' });
+    await tick();
+    await fireEvent.click(rowToggle());
+    await waitFor(() => expect(detail).toHaveBeenCalledTimes(4));
+    await tick();
+    expect(view.queryByTestId('wake-tray-row-command')).toBeNull();
+    expect(view.getByRole('status')).toHaveTextContent('Loading');
+    answers[3].resolve({ command: 'gh pr checks', cwd: '/work/repo', stderr: '' });
+    expect((await view.findByTestId('wake-tray-row-command')).textContent).toBe('gh pr checks');
+  });
 });

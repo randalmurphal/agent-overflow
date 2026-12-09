@@ -108,7 +108,7 @@ it('uses the tighter trailing gap on group rows without adding a provider icon',
   setShowProviderIcons(true);
   const view = render(ThreadGroupRow, {
     group: { id: 'group', projectId: 'project', name: 'A long group name '.repeat(10), createdAt: 0, updatedAt: Date.now() },
-    pane: null, expanded: false, memberThreadIds: ['one', 'two'],
+    pane: null, expanded: false, memberCount: 2,
   });
   view.container.style.width = '240px';
   const title = view.getByTestId('thread-group-row-name').getBoundingClientRect();

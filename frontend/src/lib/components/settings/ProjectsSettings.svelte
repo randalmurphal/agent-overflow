@@ -36,15 +36,11 @@
   // meanwhile.
 
   // Keep the selection valid without stealing it: only fall back to the first
-  // project when the current pick is gone (or was never made).
+  // project when the current pick is gone (or was never made). A prune of
+  // its own value, not a derived: a derived would jump back to a pick that
+  // reappears, or follow whichever project sorts first.
   $effect(() => {
-    if (projects.length === 0) {
-      selectedId = '';
-      return;
-    }
-    if (!projects.some((p) => p.project.id === selectedId)) {
-      selectedId = projects[0].project.id;
-    }
+    selectedId = projects.some((p) => p.project.id === selectedId) ? selectedId : (projects[0]?.project.id ?? '');
   });
 </script>
 

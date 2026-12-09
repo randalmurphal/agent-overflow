@@ -53,29 +53,22 @@
 
   // Inline-rename state: a local string buffer + editing toggle so the input
   // is controlled without disturbing the pane/thread state until commit.
-  let editing = $state(false);
-  let draftTitle = $state('');
+  //
+  // Each is keyed on the thread id, so a thread switch bails out of any
+  // in-flight rename; otherwise a switch-thread-mid-edit would silently rename
+  // the wrong thread on Enter. The id goes through a $derived cutoff: events.ts
+  // reassigns pane.thread on every SAME-id activity/status patch
+  // (replaceThread({ ...pane.thread, … })), and state keyed on the object would
+  // close an open rename mid-edit on each one, dropping the user's draft. The
+  // derived does not propagate while the id is value-equal.
+  const renameThreadId = $derived(pane.thread?.id);
+  let editing = $derived.by(() => (void renameThreadId, false));
+  let draftTitle = $derived.by(() => (void renameThreadId, ''));
   let inputEl: HTMLInputElement | undefined = $state(undefined);
-  let renamePending = $state(false);
+  let renamePending = $derived.by(() => (void renameThreadId, false));
   // A refused rename (an assistant's name in use) stays open with the
   // refusal beside it, naming the assistant that holds the name.
-  let renameError: string | null = $state(null);
-
-  // When the thread id changes, bail out of any in-flight rename — otherwise a
-  // switch-thread-mid-edit would silently rename the wrong thread on Enter.
-  // The id goes through a $derived cutoff: events.ts reassigns pane.thread on
-  // every SAME-id activity/status patch (replaceThread({ ...pane.thread, … })),
-  // and an effect subscribed to the object would close an open rename mid-edit
-  // on each one, dropping the user's draft. The derived does not propagate
-  // while the id is value-equal, so this runs only on an actual switch.
-  const renameThreadId = $derived(pane.thread?.id);
-  $effect(() => {
-    void renameThreadId;
-    editing = false;
-    draftTitle = '';
-    renamePending = false;
-    renameError = null;
-  });
+  let renameError = $derived.by((): string | null => (void renameThreadId, null));
 
   // Published so the composer's bare `/rename` opens THIS editor rather than
   // growing a second rename surface. Registered per pane, like the composer

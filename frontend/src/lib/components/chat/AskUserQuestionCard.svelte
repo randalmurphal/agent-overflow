@@ -146,6 +146,7 @@
   });
 
   let time = $derived(formatTimeOfDay(item.createdAt));
+  let timestampMeta = $derived({ testId: 'ask-user-question-time', value: item.createdAt, label: time });
 
   function answersForQuestion(q: AskQuestion): string[] {
     return answersForQuestionFromMap(q, answersByQuestion);
@@ -176,7 +177,7 @@
       <ToolHeaderMeta
         statusSlotTestId="ask-user-question-status-slot"
         duration={{ testId: 'ask-user-question-duration', label: '' }}
-        timestamp={{ testId: 'ask-user-question-time', value: item.createdAt, label: time }}
+        timestamp={timestampMeta}
       >
         {#snippet status()}
           <ToolRowStatusIndicator

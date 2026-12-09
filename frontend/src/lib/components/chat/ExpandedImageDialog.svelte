@@ -40,14 +40,11 @@
   }
 
   let { preview, onClose }: Props = $props();
-  let index = $state(0);
+  // The opened image; the arrows move it until another preview opens.
+  let index = $derived(preview.index);
   let canvasEl: HTMLDivElement | undefined = $state(undefined);
   const image = $derived(preview.images[index] as ImagePreviewItem | undefined);
   const hasMultiple = $derived(preview.images.length > 1);
-
-  $effect(() => {
-    index = preview.index;
-  });
 
   // 1:1 is the ceiling on fit, so a small image opens at its own size, and
   // 8x the ceiling on zoom: past that the pixels are blocks, not detail.

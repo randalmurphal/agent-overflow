@@ -418,15 +418,13 @@
   const showWorktreeSetup = $derived(
     !!setupKey && hasWorktreeSetupSurface(setupKey),
   );
-  // Lazily imported on first need, then held: the panel's chunk stays out of
-  // the startup graph, and the captured promise keeps a stable identity so the
-  // {#await} block cannot re-pend and remount the card mid-run.
-  let worktreeSetupPanelModule = $state.raw<Promise<typeof import('./WorktreeSetupPanel.svelte')> | null>(null);
-  $effect(() => {
-    if (showWorktreeSetup && !worktreeSetupPanelModule) {
-      worktreeSetupPanelModule = import('./WorktreeSetupPanel.svelte');
-    }
-  });
+  // Imported when the panel first renders, then held: the panel's chunk stays
+  // out of the startup graph, and the held promise keeps a stable identity so
+  // the {#await} block cannot re-pend and remount the card mid-run.
+  let worktreeSetupPanelModule: Promise<typeof import('./WorktreeSetupPanel.svelte')> | null = null;
+  function loadWorktreeSetupPanel(): Promise<typeof import('./WorktreeSetupPanel.svelte')> {
+    return (worktreeSetupPanelModule ??= import('./WorktreeSetupPanel.svelte'));
+  }
 
   async function forkFromUserMessage(item: Item): Promise<void> {
     const thread = pane.thread;
@@ -525,8 +523,8 @@
           <SendQueuePreview {pane} />
           <ShellRunCard {pane} />
         </div>
-        {#if showWorktreeSetup && worktreeSetupPanelModule && setupKey}
-          {#await worktreeSetupPanelModule then { default: WorktreeSetupPanel }}
+        {#if showWorktreeSetup && setupKey}
+          {#await loadWorktreeSetupPanel() then { default: WorktreeSetupPanel }}
             <WorktreeSetupPanel {setupKey} />
           {:catch err}
             <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-2 text-xs text-error">
