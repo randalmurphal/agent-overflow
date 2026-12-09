@@ -80,9 +80,8 @@ const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
  * Install the idle detector. Two legs share it:
  *
  * - The passive leg runs on every page: the first quiet check after new
- *   input releases cold frontend caches (`trimColdCaches`, well under a
- *   millisecond) so the engine's own incremental GC reclaims them. It
- *   forces nothing.
+ *   input releases cold frontend caches (`trimColdCaches`) so the engine's
+ *   own GC reclaims them. It forces no GC.
  * - The GC leg asks the backend for a forced memory-reducing GC. Only the
  *   desktop's own screen sends it: a `--connect` client's or a remote
  *   browser's idleness says nothing about the desktop renderer, and the

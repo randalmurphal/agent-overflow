@@ -399,6 +399,44 @@ describe('startAmbientPhase', () => {
     untouched(animation, startedAt);
   });
 
+  it('hands the aligner no other element\'s animation when a few indicators start apart', async () => {
+    const style = document.createElement('style');
+    style.textContent = '@keyframes not-ours { to { opacity: 0; } }';
+    document.head.append(style);
+    cleanup.push(() => style.remove());
+    stop = startAmbientPhase();
+
+    // Two spinners in separate subtrees with a foreign animation between
+    // them: their nearest common ancestor holds the foreign one.
+    const host = mount(
+      '<div><div><svg class="stepped-spin"></svg></div>'
+      + `<span style="animation: not-ours ${FOREIGN_MS}ms linear infinite"></span>`
+      + '<div><svg class="stepped-spin"></svg></div></div>',
+    );
+    const spinners = [...host.querySelectorAll('svg')].map((el) => animationOf(el, 'ambient-spin'));
+    const foreign = host.querySelector('span')!.getAnimations()[0]!;
+
+    const handed: Animation[] = [];
+    const read = Element.prototype.getAnimations;
+    const spy = vi.spyOn(Element.prototype, 'getAnimations').mockImplementation(function (
+      this: Element,
+      options?: GetAnimationsOptions,
+    ) {
+      const animations = read.call(this, options);
+      handed.push(...animations);
+      return animations;
+    });
+    cleanup.push(() => spy.mockRestore());
+
+    await Promise.all(spinners.map((animation) => animation.ready));
+    await nextFrame();
+    await nextFrame();
+    spy.mockRestore();
+
+    expect(handed, 'the aligner never read the started spinners').toEqual(expect.arrayContaining(spinners));
+    expect(handed, 'a pass wrapped an animation it does not own').not.toContain(foreign);
+  });
+
   it('publishes the device pixel ratio for the sprite frame snap', () => {
     stop = startAmbientPhase();
     expect(getComputedStyle(document.documentElement).getPropertyValue('--dpr').trim()).toBe(

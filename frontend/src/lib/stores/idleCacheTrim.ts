@@ -1,10 +1,10 @@
 // Coordinated release of cold, unretained renderer caches.
 //
-// Invoked right before a desktop idle memory trim (idleMemoryTrim.ts, so
-// Blink's HeapProfiler.collectGarbage immediately decommits released Oilpan
-// and V8 pages) and when the page hides (App.svelte visibilitychange, so
-// macOS, Linux, Android and connected browsers drop high-water-mark memory
-// before native background GC runs).
+// Invoked on the first input-quiet window after new input on every page
+// (idleMemoryTrim.ts), ahead of the forced GC where the desktop webview has
+// one (Windows WebView2: HeapProfiler.collectGarbage then decommits the
+// released Oilpan and V8 pages; elsewhere the engine's own GC collects
+// them), and when the page hides (App.svelte visibilitychange).
 //
 // Every trimmer here leaves mounted/retained surfaces untouched so returning
 // to a visible pane never flashes or refetches.

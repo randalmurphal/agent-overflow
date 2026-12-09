@@ -20,7 +20,8 @@ const RE_ESCAPE_SPECIAL = /[.*+?^${}()|[\]\\]/g
 const RE_FOOTNOTE_DEFINITION = /^\[\^([^\]]+)\]:\s/
 const RE_FOOTNOTE_CONTINUATION = /^(?:    |\t)/
 
-/** 容器模式缓存 */
+/** 容器模式缓存. Keyed by the ContainerConfig's marker and minimum length,
+ * which come from code, never from content: one entry per configuration. */
 const containerPatternCache = new Map<string, RegExp>()
 
 // ============ 代码块检测 ============

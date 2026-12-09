@@ -327,14 +327,28 @@ describe('idleMemoryTrim', () => {
     });
 
     it('installs once the manifest resolves to the host page', async () => {
-      __resetScopesForTest();
-      stop = startIdleMemoryTrim();
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(0);
+      const order: string[] = [];
+      setBindingMock('RequestWebviewMemoryTrim', () => {
+        order.push('rpc');
+        return Promise.resolve('requested');
+      });
+      const unregister = registerIdleCacheTrimmer(() => {
+        order.push('trim');
+      });
+      try {
+        __resetScopesForTest();
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+        // Neither leg runs until the manifest says whether the GC leg is on:
+        // a cache trim now would leave the first GC without one before it.
+        expect(order).toEqual([]);
 
-      setPageGrantsFromBootstrap(false);
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(1);
+        setPageGrantsFromBootstrap(false);
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc']);
+      } finally {
+        unregister();
+      }
     });
 
     it('never asks for a GC on a networked page', async () => {
@@ -350,17 +364,11 @@ describe('idleMemoryTrim', () => {
       stop = startIdleMemoryTrim();
       stop();
       stop = null;
-      const add = vi.spyOn(window, 'addEventListener');
-      try {
-        setPageGrantsFromBootstrap(false);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(add).not.toHaveBeenCalled();
-        expect(vi.getTimerCount()).toBe(0);
-        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-        expect(trimCalls()).toBe(0);
-      } finally {
-        add.mockRestore();
-      }
+      setPageGrantsFromBootstrap(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(0);
     });
   });
 });

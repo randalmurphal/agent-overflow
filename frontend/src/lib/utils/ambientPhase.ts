@@ -17,12 +17,11 @@
 // This is NOT a ticker. Nothing polls and nothing writes per frame; each
 // animation is aligned once, in the animation-frame callbacks of the frame
 // its `animationstart` is delivered in, before that frame paints. One pass
-// per frame aligns every animation that started in it, from one subtree
-// `getAnimations()` read under the elements whose ambient animation
-// started, reading all of them before writing any `startTime`. A read
-// after a write flushes the style the write dirtied, so aligning each
-// indicator as its event arrived is quadratic in the number mounting
-// together. The pass never reads the document's animation list: that
+// per frame aligns every animation that started in it, reading the
+// animations of the elements whose ambient animation started (see
+// `readTargets`) before writing any `startTime`. A read after a write
+// flushes the style the write dirtied, so aligning each indicator as its
+// event arrived is quadratic in the number mounting together. The pass never reads the document's animation list: that
 // materializes a script wrapper for every animation on the page
 // (scroll-driven fades, transitions, FLIP), and the wrappers keep the
 // engine's animation objects alive until a full GC.
@@ -83,29 +82,44 @@ function alignedStart(animation: Animation, wallNow: number): number | null {
   return timelineNow - (wallNow % duration);
 }
 
-/** The nearest element containing every connected target, or null. */
-function commonAncestor(targets: Iterable<Element>): Element | null {
+/** Above this many targets in one pass, one subtree read replaces the
+ * per-target reads. Chromium scans every animation in the document on each
+ * `getAnimations()` call, element or subtree (measured 0.1ms per call at
+ * ~100 page animations, 0.85ms at 300), so per-target reads cost one scan
+ * each. Six covers a turn starting (sidebar dot, three working LEDs, pane
+ * dot) at a few scans; a larger burst takes the single read. */
+const PER_TARGET_READ_LIMIT = 6;
+
+/** The nearest element containing every target. */
+function commonAncestor(targets: readonly Element[]): Element | null {
   let root: Element | null = null;
   for (const target of targets) {
-    if (!target.isConnected) continue;
     if (root === null) root = target;
     while (root !== null && !root.contains(target)) root = root.parentElement;
   }
   return root;
 }
 
+/** The animations to consider for the targets. Every ambient keyframe
+ * runs on its event target itself, so a per-target read hands script no
+ * other element's animation. A subtree read of the targets' nearest common
+ * ancestor costs one scan but wraps every animation under it (scroll-driven
+ * fades, transitions), so only a burst above the limit takes it. */
+function readTargets(targets: readonly Element[]): Iterable<Animation> {
+  if (targets.length > PER_TARGET_READ_LIMIT) {
+    return commonAncestor(targets)?.getAnimations({ subtree: true }) ?? [];
+  }
+  return targets.flatMap((target) => target.getAnimations());
+}
+
 /** Align the ambient animations of the given elements: all reads first,
- * then all writes. One `getAnimations` read covers every target: Chromium
- * scans every animation in the document on each call, element or
- * document, so a read per target would multiply that scan. A subtree read
- * of the targets' nearest common ancestor costs one scan and wraps only
- * the animations under it. */
+ * then all writes. */
 function alignTargets(targets: Iterable<Element>): void {
-  const root = commonAncestor(targets);
-  if (root === null) return;
+  const connected = [...targets].filter((target) => target.isConnected);
+  if (connected.length === 0) return;
   const wallNow = Date.now();
   const starts: [Animation, number][] = [];
-  for (const animation of root.getAnimations({ subtree: true })) {
+  for (const animation of readTargets(connected)) {
     const start = alignedStart(animation, wallNow);
     if (start !== null) starts.push([animation, start]);
   }
