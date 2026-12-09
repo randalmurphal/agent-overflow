@@ -1540,7 +1540,26 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 // so one member owns the obligation to clean it up before persisting again).
 // On success requeue is nil, and the string is the token of the session the
 // group was written to.
-func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem, doneSettle *func()) ([]QueueFlushedItem, bool, []triage.QueuedFlushItem, string, error) {
+//
+// A requeue whose fresh quiet row was never written to the provider (every
+// error return that hands the group back: the write was refused, as a
+// claude-tui session refuses one while a person holds its terminal, or
+// failed outright) marks that row confirmedUnrun. A later turn, such as one
+// the person starts from that terminal, then never makes the row history
+// (store.ErrUserRowIsHistory), so the retry sends the message instead of
+// settling it as delivered.
+func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem, doneSettle *func()) (flushed []QueueFlushedItem, emitted bool, requeueOut []triage.QueuedFlushItem, written string, err error) {
+	// unrunRow is the quiet row this dispatch persisted, from its persist
+	// until the provider write.
+	var unrunRow string
+	defer func() {
+		if err == nil || unrunRow == "" || len(requeueOut) == 0 || requeueOut[0].StaleUserItemID != unrunRow {
+			return
+		}
+		if markErr := a.markUserRowConfirmedUnrun(threadID, unrunRow); markErr != nil {
+			err = errors.Join(err, markErr)
+		}
+	}()
 	requeue := slices.Clone(group)
 	if a.shuttingDown.Load() {
 		return nil, false, requeue, "", ErrShuttingDown
@@ -1870,6 +1889,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		a.publishFlushDispatch(threadID, group, flushedItems)
 		// One row, one cleanup obligation: the first member owns it.
 		requeue[0].StaleUserItemID = userItem.ID
+		unrunRow = userItem.ID
 
 	} else {
 		// Deferred: row persists at echo time via persistDeferredUserText.

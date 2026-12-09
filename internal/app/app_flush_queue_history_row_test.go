@@ -3,13 +3,16 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/triage"
 )
 
@@ -200,5 +203,148 @@ func TestDropLeavesAMessageWhoseRowIsHistory(t *testing.T) {
 		if it.Kind == "error" {
 			t.Fatalf("the drop reported an error row %+v for a delivered message", it)
 		}
+	}
+}
+
+// A claude-tui session refuses a send before writing anything while a person
+// holds its terminal. The quiet row that dispatch persisted goes back on the
+// queue with its message, and a turn the person then starts from the terminal
+// must not make that unsent row history: once the terminal is released, the
+// retry sends the message rather than settling it as delivered.
+func TestARefusedClaudeTUISendIsRetriedAfterATerminalTurn(t *testing.T) {
+	t.Parallel()
+	app, _ := newAppForFlushQueueRPC(t)
+
+	thread := testThread("tui-refused-send")
+	thread.Provider = string(provider.ClaudeTUI)
+	thread.WorkspacePath = initGitRepo(t)
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	// An active turn, so the dispatch persists its row quietly before the
+	// provider write.
+	if err := app.store.InsertTurn(store.Turn{
+		TurnID: "turn-1", ThreadID: thread.ID, TurnIndex: 1, StartedAt: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatalf("InsertTurn: %v", err)
+	}
+	if err := app.store.InsertFlushQueueItem(store.FlushQueueItem{
+		ID: "queue:held", ThreadID: thread.ID, Message: "queued prompt", Payload: json.RawMessage(`{}`), EnqueuedAt: 10,
+	}); err != nil {
+		t.Fatalf("InsertFlushQueueItem: %v", err)
+	}
+
+	// The stand-in renders the composer bar, so a send does not wait for it,
+	// and reads whatever is typed.
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "mock-claude-tui")
+	mockexec.Write(t, binary, "#!/bin/sh\nprintf 'shift+tab to cycle  bypass permissions on\\n'\nwhile IFS= read -r _; do :; done\n")
+	sess, err := claudetui.NewSession(context.Background(), thread.ID, claudetui.Config{
+		Reaper:    procutiltest.Reaper(),
+		Retention: claude.UserHomeRetention(0),
+		Binary:    binary,
+		WorkDir:   thread.WorkspacePath,
+		Env:       provider.EnvInput{Custom: map[string]string{"HOME": dir}},
+	}, func(provider.ProviderEvent) {})
+	if err != nil {
+		t.Fatalf("claudetui.NewSession: %v", err)
+	}
+	t.Cleanup(func() { closeSessionChecked(t, sess) })
+	app.sessionManager().put(thread.ID, session{
+		Provider:  string(provider.ClaudeTUI),
+		Token:     "tok",
+		ClaudeTUI: sess,
+		Liveness:  newSessionLiveness(time.Now()),
+	})
+	ctx, conn := connContext()
+	t.Cleanup(conn.RunCleanups)
+	if _, err := app.ProviderTerminalAttach(ctx, thread.ID); err != nil {
+		t.Fatalf("ProviderTerminalAttach: %v", err)
+	}
+	if err := app.ProviderTerminalSetControl(ctx, thread.ID, true); err != nil {
+		t.Fatalf("take control: %v", err)
+	}
+
+	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+		{ID: "queue:held", Message: "queued prompt", Payload: json.RawMessage(`{}`), EnqueuedAt: 10},
+	})
+	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
+	if len(requeued) != 1 || requeued[0].ID != "queue:held" || requeued[0].StaleUserItemID == "" {
+		t.Fatalf("after the refused send: queued %+v, want the message back with its quiet row", requeued)
+	}
+	refusedRow := requeued[0].StaleUserItemID
+
+	// The person, holding the terminal, starts a turn there.
+	now := time.Now().UnixMilli()
+	if err := app.store.InsertTurn(store.Turn{TurnID: "turn-2", ThreadID: thread.ID, TurnIndex: 2, StartedAt: now}); err != nil {
+		t.Fatalf("InsertTurn: %v", err)
+	}
+	if _, err := app.store.AppendItem(store.Item{
+		ID: "user:2", ThreadID: thread.ID, TurnIndex: 2, Kind: "user_text", Role: "user", Status: "completed",
+		Summary: "typed in the terminal", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed the terminal turn: %v", err)
+	}
+	if history, err := app.store.MarkedHistoryUserRows(thread.ID, []string{refusedRow}); err != nil || history[refusedRow] {
+		t.Fatalf("the refused send's row reads as history (%v, %v); it was never written", history, err)
+	}
+
+	if err := app.ProviderTerminalSetControl(ctx, thread.ID, false); err != nil {
+		t.Fatalf("release control: %v", err)
+	}
+	retry, ok := app.triageRouter().RemoveQueuedFlushItem(thread.ID, "queue:held")
+	if !ok {
+		t.Fatal("the requeued message is not on the queue")
+	}
+	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{retry})
+
+	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
+		t.Fatalf("queued after the retry = %+v, want none", queued)
+	}
+	if _, found, err := app.store.GetThreadItem(thread.ID, refusedRow); err != nil || found {
+		t.Fatalf("the refused send's row after the retry: found=%v err=%v; want it replaced by the sent one", found, err)
+	}
+	if got := userRowsWithSummary(t, app, thread.ID, "queued prompt"); got != 1 {
+		t.Fatalf("rows of the queued prompt = %d, want it sent once", got)
+	}
+}
+
+// A failed Codex resend whose composer restore could not be written puts its
+// eager rows back on the queue (requeueEagerPersistedFlushes). The provider
+// never ran them, so a later turn leaves each row retirable: the retry sends
+// the message instead of settling it as delivered history.
+func TestARequeuedEagerRowIsNotHistoryAfterALaterTurn(t *testing.T) {
+	t.Parallel()
+	app, _ := newAppForFlushQueueRPC(t)
+
+	thread := testThread("eager-requeue-unrun")
+	thread.Provider = string(provider.Codex)
+	thread.WorkspacePath = t.TempDir()
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	now := time.Now().UnixMilli()
+	if _, err := app.store.AppendItem(store.Item{
+		ID: "user:1:eager:1", ThreadID: thread.ID, TurnIndex: 1, Kind: "user_text", Role: "user", Status: "completed",
+		Summary: "interrupted", Meta: `{"pendingFlush":true}`, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed eager row: %v", err)
+	}
+
+	app.requeueEagerPersistedFlushes(thread.ID, []triage.EagerPersistedFlush{{
+		UserItemID: "user:1:eager:1", Content: "interrupted", QueueItemID: "queue:interrupted", EnqueuedAt: 1,
+		QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:interrupted", NoRow: true}},
+	}})
+	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 1 || queued[0].StaleUserItemID != "user:1:eager:1" {
+		t.Fatalf("queued = %+v, want the message back naming its eager row", queued)
+	}
+	if err := app.store.InsertTurn(store.Turn{TurnID: "turn-2", ThreadID: thread.ID, TurnIndex: 2, StartedAt: now}); err != nil {
+		t.Fatalf("InsertTurn: %v", err)
+	}
+	if history, err := app.store.MarkedHistoryUserRows(thread.ID, []string{"user:1:eager:1"}); err != nil || len(history) != 0 {
+		t.Fatalf("the unrun eager row reads as history (%v, %v)", history, err)
+	}
+	if _, err := app.store.RetireUndeliveredUserRow(thread.ID, "user:1:eager:1"); err != nil {
+		t.Fatalf("retire the unrun eager row after a later turn: %v", err)
 	}
 }

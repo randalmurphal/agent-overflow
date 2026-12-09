@@ -209,9 +209,12 @@ later turn follows is history a later session ran with: the boot leaves it
 and the composer alone, and the store refuses to retire it
 (`ErrUserRowIsHistory`). A live restore, drop or dispatch reads such a row's
 message as delivered and settles it rather than taking it back or queueing it
-again (`withoutDeliveredHistory`, `commitFlushGroup`). Migration v152 cleared the marks earlier builds
-left on such rows. The draft, the queue rows and the retired rows are written
-in one transaction, so a crash cannot repeat or lose the text.
+again (`withoutDeliveredHistory`, `commitFlushGroup`). A row whose send never
+reached the provider is marked `confirmedUnrun` when it goes back on the
+queue (`dispatchFlushGroup`), so no later turn makes it history. Migration
+v152 cleared the marks earlier builds left on such rows. The draft, the queue
+rows and the retired rows are written in one transaction, so a crash cannot
+repeat or lose the text.
 
 The first matched confirmation captures placement before fallible cache writes. A stable
 predecessor identifies that boundary; retries must never ask for the current tail.

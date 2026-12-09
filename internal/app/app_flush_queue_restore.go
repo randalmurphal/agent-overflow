@@ -1139,6 +1139,11 @@ func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.E
 		if queueID == "" {
 			queueID = flushqueue.NewItemID()
 		}
+		// The provider never ran it, so a later turn must not make its row
+		// history the retry would settle as delivered.
+		if err := a.markUserRowConfirmedUnrun(threadID, p.UserItemID); err != nil {
+			log.Printf("flush queue: mark requeued row %s/%s unrun: %v", threadID, p.UserItemID, err)
+		}
 		a.triageRouter().RegisterQueueItem(threadID, triage.QueuedFlushItem{
 			ID:              queueID,
 			Message:         p.Content,
