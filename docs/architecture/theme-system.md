@@ -285,7 +285,7 @@ recoloring, breaks under token renames).
 - The in-flight prompt-overrides work establishes the in-`settings.json`
   alternative: typed sub-struct in its own file, `omitempty`, bounds
   consts, validate/sanitize dual, accessor methods. Collision risk with
-  it is textual only (`sections.ts`, `SettingsView.svelte`,
+  it is textual only (`stores/settingsSections.ts`, `SettingsView.svelte`,
   `settings.go`, `validate.go` are all in its working tree).
 - No watcher exists on config files; the template for one is
   `app_workflow_definitions_watcher.go` (250ms debounce, and its

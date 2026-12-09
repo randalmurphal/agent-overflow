@@ -17,7 +17,7 @@ import { getFocusedPaneId, getPane, iterPanes, paneCommandTarget, revealPane } f
 import { isCompactLayout } from '../../stores/layoutMode.svelte';
 import { isPaneOnScreen } from '../../stores/paneLayout.svelte';
 import { getComposerDraftForPane } from '../../stores/composerDraftRegistry.svelte';
-import { getTerminalFocused } from '../terminal/terminalStore.svelte';
+import { getTerminalFocused } from '../../stores/terminalStore.svelte';
 import { focusTextareaAtEnd } from '../composer/composerKeyboard';
 import { findPaneComposer } from './paneComposerFocus';
 import { hasActiveFocusTrap } from '../../utils/focusTrap';

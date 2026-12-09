@@ -1,4 +1,4 @@
-import { withForkProgress } from '../../stores/forkPreparation.svelte';
+import { withForkProgress } from './forkPreparation.svelte';
 // Thread-row action handlers.
 //
 // Owns the manual pin actions shared by the row button and context menu.
@@ -11,7 +11,7 @@ import { withForkProgress } from '../../stores/forkPreparation.svelte';
 // Keeping them in plain TS rather than a .svelte.ts module keeps the
 // coupling testable — no runes, no component context required.
 
-import { isEmptyDraftCleanupPending, settleEmptyDraftCleanup } from '../../stores/emptyDraftCleanup';
+import { isEmptyDraftCleanupPending, settleEmptyDraftCleanup } from './emptyDraftCleanup';
 import {
   ArchiveThread,
   DeleteThreads,
@@ -21,7 +21,7 @@ import {
   SetThreadPinGroup,
   StartNextAssistantThread,
   UnpinThread,
-} from '../../stores/bindings';
+} from './bindings';
 import {
   markThreadsRead,
   markThreadUnread,
@@ -30,23 +30,26 @@ import {
   removeThread,
   updateThreadPinState,
   updateThreadTitle,
-} from '../../stores/threads.svelte';
-import { closePanesShowingThread } from '../../stores/panes.svelte';
-import { threadRowFrameMark } from '../../stores/threadRowFrames';
-import { revealProject } from '../../stores/sidebarEntryContinuity.svelte';
-import { addErrorToast, addToast } from '../../stores/toast.svelte';
-import { copyToClipboard } from '../../utils/clipboard';
-import { asSentence, userFacingError } from '../../utils/userFacingError';
-import { isAssistantNameTaken } from '../../stores/assistants.svelte';
-import { ThreadsPartlyDeleted } from '../../stores/olderComputer';
-import { reportThreadCleanupError } from '../../stores/threadCleanupReport';
-import type { ArchiveThreadResult, DeleteThreadResult, Thread, WorkerFailure } from '../../types/models';
-import { autoPinNewThread } from '../../stores/threadAutoPin';
-import { requireEntityBackend, withBackendTarget } from '../../transport/backends';
-import type { BackendKey } from '../../transport/backendKey';
-import { resolveThreadBackend } from '../../transport/entityIndex';
-import { threadOwner } from '../../transport/threadOwner';
-import { openConversationTransfer } from '../../stores/conversationTransfers.svelte';
+} from './threads.svelte';
+import { closePanesShowingThread } from './panes.svelte';
+import { threadRowFrameMark } from './threadRowFrames';
+import { revealProject } from './sidebarEntryContinuity.svelte';
+import { addErrorToast, addToast } from './toast.svelte';
+import { copyToClipboard } from '../utils/clipboard';
+import { asSentence, userFacingError } from '../utils/userFacingError';
+import { isAssistantNameTaken } from './assistants.svelte';
+import { ThreadsPartlyDeleted } from './olderComputer';
+import { reportThreadCleanupError } from './threadCleanupReport';
+import type { ArchiveThreadResult, DeleteThreadResult, Thread, WorkerFailure } from '../types/models';
+import { autoPinNewThread } from './threadAutoPin';
+import { requireEntityBackend, withBackendTarget } from '../transport/backends';
+import type { BackendKey } from '../transport/backendKey';
+import { resolveThreadBackend } from '../transport/entityIndex';
+import { threadOwner } from '../transport/threadOwner';
+import { openConversationTransfer } from './conversationTransfers.svelte';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 export function transferThreadAction(ctx: ThreadActionCtx): void {
   openConversationTransfer(ctx.thread);
@@ -131,7 +134,7 @@ export async function nextAssistantThreadAction(ctx: ThreadActionCtx): Promise<v
   }
 }
 
-const opening = new Set<string>();
+const opening = store.collection(new Set<string>());
 
 export async function archiveThreadAction(ctx: ThreadActionCtx): Promise<void> {
   try {

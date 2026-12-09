@@ -37,7 +37,8 @@
   import TrackerProjectSelect, { computerProjects } from './TrackerProjectSelect.svelte';
   import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import { GHOST_BUTTON_CLASS } from './styles';
-  import { trackerConnectionName, trackerKindName } from './trackerConnectionStatus';
+  import { trackerConnectionName } from './trackerConnectionStatus';
+  import { trackerKindName } from '../../utils/trackerKind';
 
   const { backend, scopeGrant } = settingsComputer();
 

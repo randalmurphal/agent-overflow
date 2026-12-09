@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { IndicatorState } from './rowState';
+  import type { IndicatorState } from '../../utils/chatRowState';
 
   /*
    * Text-free state dot for tool-call / think rows. Single source of

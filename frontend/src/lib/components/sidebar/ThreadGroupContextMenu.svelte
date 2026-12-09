@@ -28,7 +28,7 @@
     newThreadInGroupAction,
     removeThreadsFromGroupAction,
   } from './threadGroupActions';
-  import { archiveThreadAction, markAllReadAction } from './threadRowActions';
+  import { archiveThreadAction, markAllReadAction } from '../../stores/threadRowActions';
   import { projectScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
 

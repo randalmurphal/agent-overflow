@@ -1,4 +1,4 @@
-import { errString } from '../../utils/errors';
+import { errString } from '../utils/errors';
 // Git writes whose answer a client can lose: commit, push, pull and create
 // PR. Each call carries a fresh attempt id. When the answer is lost (the
 // connection dropped, or the wait ran out), the computer is asked what that
@@ -6,11 +6,11 @@ import { errString } from '../../utils/errors';
 // a write that landed reads as landed. A repeat of the id never writes
 // again: the computer answers it from the first arrival.
 
-import { GetGitActionOutcome } from '../../stores/bindings';
-import { isTransportClassError, isUnsentConnectionFailure } from '../../stores/transportStatus.svelte';
-import { userFacingError } from '../../utils/userFacingError';
-import { randomId } from '../../utils/randomId';
-import type { GitActionOutcome, GitActionResult, WorkspaceRef } from '../../types/git';
+import { GetGitActionOutcome } from './bindings';
+import { isTransportClassError, isUnsentConnectionFailure } from './transportStatus.svelte';
+import { userFacingError } from '../utils/userFacingError';
+import { randomId } from '../utils/randomId';
+import type { GitActionOutcome, GitActionResult, WorkspaceRef } from '../types/git';
 
 /** The git writes the computer records attempts of (GitActionResult.action). */
 export type GitAttemptAction = 'commit' | 'push' | 'pull' | 'pr';

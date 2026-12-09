@@ -7,7 +7,7 @@ import {
   getExistingThreadTerminalState,
   getThreadTerminalState,
   notifyTerminalFocus,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import { createPane, getPane } from './panes.svelte';
 import type { ThreadPane } from './thread.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';

@@ -5,7 +5,7 @@
   import Icon from '../primitives/Icon.svelte';
   import { ciStatusDotClass, ciStatusText } from '../../utils/ciStatus';
   import type { ReadinessTone } from '../../utils/reviewReadiness';
-  import { pullNumberLabel, type PullRowView } from './pullRowView';
+  import { pullNumberLabel, type PullRowView } from '../../stores/pullRowView';
   import type { NamedTicket } from '../../stores/ticketOpen';
 
   // One merge request in the page's list, read top down: the project,

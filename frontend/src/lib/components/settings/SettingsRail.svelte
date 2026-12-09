@@ -24,7 +24,7 @@
     settingsSectionGroups,
     settingsSectionIds,
     type SettingsSection,
-  } from './sections';
+  } from '../../stores/settingsSections';
   import { SETTINGS_PAGE_LOADERS } from './pageLoaders';
   import {
     searchHitKey,

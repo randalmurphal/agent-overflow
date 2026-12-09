@@ -10,7 +10,7 @@ import {
   createEagerComponentLoader,
   type CachedComponentLoader,
 } from '../../utils/lazyComponent';
-import type { SettingsSection } from './sections';
+import type { SettingsSection } from '../../stores/settingsSections';
 import ThemeSettings from './ThemeSettings.svelte';
 import UpdatesSettings from './UpdatesSettings.svelte';
 

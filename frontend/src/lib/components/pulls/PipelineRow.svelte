@@ -5,8 +5,8 @@
   import Tag from '@lucide/svelte/icons/tag';
   import Icon from '../primitives/Icon.svelte';
   import { ciStatusDotClass, ciStatusText, ciStatusTextClass } from '../../utils/ciStatus';
-  import { pullNumberLabel } from './pullRowView';
-  import type { PipelineRowView } from './pipelineRowView';
+  import { pullNumberLabel } from '../../stores/pullRowView';
+  import type { PipelineRowView } from '../../stores/pipelineRowView';
 
   // One pipeline (GitLab) or workflow run (GitHub) in the Pipelines tab:
   // status dot and id, the ref it ran on with its kind glyph (branch, tag,

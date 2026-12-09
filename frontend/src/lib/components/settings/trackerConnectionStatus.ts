@@ -4,6 +4,7 @@
 
 import type { TrackerConnection } from '../../stores/bindings';
 import { formatCalendarDate, formatCountdownSpan } from '../../utils/format';
+import { trackerKindName } from '../../utils/trackerKind';
 
 /** How long before a token's recorded expiry its row warns. */
 export const TOKEN_WARNING_DAYS = 14;
@@ -27,13 +28,6 @@ export interface TokenExpiry {
   text: string;
   /** The token runs out soon or has: the row offers Renew. */
   renew: boolean;
-}
-
-const KIND_NAMES: Record<string, string> = { jira: 'Jira', linear: 'Linear', tempo: 'Tempo' };
-
-/** "Jira", "Linear" or "Tempo". */
-export function trackerKindName(kind: string): string {
-  return KIND_NAMES[kind] ?? kind;
 }
 
 /** The name a row goes by: its label, or what it connects to. */

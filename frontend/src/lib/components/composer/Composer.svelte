@@ -98,7 +98,7 @@
   import { isThreadInterruptPending } from '../../stores/threadInterruptState.svelte';
   import { getFocusedPaneId } from '../../stores/panes.svelte';
   import { isPaneOnScreen } from '../../stores/paneLayout.svelte';
-  import { getTerminalFocused } from '../terminal/terminalStore.svelte';
+  import { getTerminalFocused } from '../../stores/terminalStore.svelte';
   import { errString } from '../../utils/errors';
   import { implementProposedPlan, implementProposedPlanInNewThread } from '../../utils/proposedPlanImplementation';
   import { sourceFromProposedPlanItem } from '../../utils/proposedPlan';

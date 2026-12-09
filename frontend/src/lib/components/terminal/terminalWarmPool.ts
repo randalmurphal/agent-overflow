@@ -8,7 +8,9 @@
 // reached, or they sit unused past the idle window.
 
 import { onPaneLayoutItemsRemoved } from '../../stores/paneLayout.svelte';
+import { setWarmTerminalEvictor } from '../../stores/terminalStore.svelte';
 import type { BackendKey } from '../../transport/backendKey';
+import { createStore } from '../../utils/store.svelte';
 import type { BuiltTerminal } from './terminalXterm';
 
 export interface WarmTerminalEntry {
@@ -26,19 +28,25 @@ interface StoredWarmTerminal extends WarmTerminalEntry {
 const MAX_WARM_TERMINALS = 4;
 const IDLE_EVICT_MS = 120_000;
 
-const pool = new Map<string, StoredWarmTerminal>();
+const store = createStore();
+const pool = store.collection(new Map<string, StoredWarmTerminal>());
 // Panes removed during the current layout-teardown flush. `replaceLayoutItems`
 // notifies `onPaneLayoutItemsRemoved` synchronously before Svelte's microtask
 // unmounts `<TerminalBody>`, so `onDestroy` can call `parkWarmTerminal` after
-// `evictWarmTerminalsForPane` already ran. Rejecting parks for panes in this
+// its pane's eviction already ran. Rejecting parks for panes in this
 // set closes that teardown-order leak.
-const removingPanes = new Set<string>();
+const removingPanes = store.collection(new Set<string>());
 let removingEpoch = 0;
+
+store.onReset(() => {
+  for (const entry of pool.values()) disposeEntry(entry);
+  removingEpoch++;
+});
 
 onPaneLayoutItemsRemoved((paneIds) => {
   for (const paneId of paneIds) {
     removingPanes.add(paneId);
-    evictWarmTerminalsForPane(paneId);
+    evictWhere((entry) => entry.paneId === paneId);
   }
   const epoch = ++removingEpoch;
   queueMicrotask(() => {
@@ -104,40 +112,14 @@ export function takeWarmTerminal(
   return entry.built;
 }
 
-export function evictWarmTerminal(terminalID: string): void {
-  const entry = pool.get(terminalID);
-  if (!entry) return;
-  pool.delete(terminalID);
-  disposeEntry(entry);
-}
-
-export function evictWarmTerminalsForHandle(handle: object): void {
+/** Disposes every parked terminal `match` selects. The store side evicts
+ * through this (stores/terminalStore.svelte.ts `evictWarmTerminals`). */
+function evictWhere(match: (entry: StoredWarmTerminal) => boolean): void {
   for (const [id, entry] of pool) {
-    if (entry.handle !== handle) continue;
+    if (!match(entry)) continue;
     pool.delete(id);
     disposeEntry(entry);
   }
 }
 
-export function evictWarmTerminalsForPane(paneId: string): void {
-  for (const [id, entry] of pool) {
-    if (entry.paneId !== paneId) continue;
-    pool.delete(id);
-    disposeEntry(entry);
-  }
-}
-
-export function evictWarmTerminalsForBackend(backend: BackendKey): void {
-  for (const [id, entry] of pool) {
-    if (entry.backend !== backend) continue;
-    pool.delete(id);
-    disposeEntry(entry);
-  }
-}
-
-export function clearWarmTerminals(): void {
-  for (const entry of pool.values()) disposeEntry(entry);
-  pool.clear();
-  removingEpoch++;
-  removingPanes.clear();
-}
+setWarmTerminalEvictor(evictWhere);

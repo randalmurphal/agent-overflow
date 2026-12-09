@@ -5,10 +5,10 @@ import { backendById, detachBackend, takePinnedBackend } from '../transport/back
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
 import { DisconnectedError, type TransportHello } from '../transport/wsClient';
 import { assertHighlightSource, highlightMetadata, requireHighlightSchema, withHighlightBackend, withHighlightService } from './highlightService';
-import { getCachedBlockSpans, requestBlockSpans } from '../components/chat/markdown/codeSpanCache';
+import { getCachedBlockSpans, requestBlockSpans } from '../stores/codeSpanCache';
 import { getToasts } from '../stores/toast.svelte';
 import { applyHighlightLive } from '../stores/eventsHighlight';
-import { TextLineChain, liveCodeRow, resetLiveCodeSpansForTest } from '../components/chat/markdown/liveCodeSpans.svelte';
+import { TextLineChain, liveCodeRow } from '../stores/liveCodeSpans.svelte';
 import { prependThread, removeThread } from '../stores/threads.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { contentKey } from './fnv1a';
@@ -111,7 +111,6 @@ describe('highlight rendering service', () => {
     add('gpu');
     versions.set('gpu', 'hv-two');
     await highlightMetadata();
-    resetLiveCodeSpansForTest();
     prependThread(makeThread({ id: 't1' }));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

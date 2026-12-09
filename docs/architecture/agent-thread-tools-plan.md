@@ -1023,7 +1023,7 @@ transfer, which expire with receipts.
   attached and reachable, inert otherwise. `utils/userMessageMeta.ts`
   parses the new field.
 - Settings: a `ThreadToolsSettings` switch beside the browser switch
-  (`BrowserSettings.svelte`, `sections.ts`, `pages.ts`), reading and
+  (`BrowserSettings.svelte`, `stores/settingsSections.ts`, `pages.ts`), reading and
   writing `threadToolsEnabled`.
 - `aoTools.ts` `AO_TOOL_SERVERS` gains `ao-thread-tools` with the
   thirteen tool names, an icon, and `computerField: "computer_id"` so

@@ -69,9 +69,8 @@ function step(module: string, name: string, run?: (fn: never) => unknown): Step 
 /** Run before every test, for the modules loaded by then: the state the app
  * is in at boot that the unit suite has no boot to reach. A module also
  * gets its steps as it loads, in a test, a hook or the file's imports. A
- * step that reads a module of its import cycle still loading (scopes.ts
- * reads deviceSession.ts) runs when the next module loads, and fails the
- * test if none does before it ends. */
+ * step that reads a module of its import cycle still loading runs when the
+ * next module loads, and fails the test if none does before it ends. */
 export const POSTURE: readonly Step[] = [
   // App starts the sidebar rows' continuity at boot; so does every test.
   step('src/lib/stores/sidebarEntryContinuity.svelte.ts', 'startSidebarEntryContinuity'),
@@ -143,6 +142,7 @@ export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
   'src/lib/stores/paneLayout.svelte.ts#resetPaneLayoutForTest': 'sets the default main pane, which the module does not hold when it loads',
   'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
   'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
+  'src/lib/stores/terminalStore.svelte.ts#wiring': 'holds the warm-terminal evictor terminalWarmPool.ts installs when it loads, which it does not install again',
 };
 
 function byModule(ids: Iterable<readonly [string, string]>): Map<string, Set<string>> {

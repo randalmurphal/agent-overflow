@@ -33,7 +33,7 @@ import {
 import { fileChangeDisplayRowCount } from '../utils/fileChangeRows';
 import { parseJsonObject } from '../utils/parseJsonObject';
 import { completionEndsLaunch } from '../utils/parkedStop';
-import { isSettledBackgroundLaunch } from '../components/chat/rowState';
+import { isSettledBackgroundLaunch } from '../utils/chatRowState';
 import { windowDigestRowHash } from './threadWindowDigest';
 import type { ActivityRunSpan } from '../utils/activityRunSpans';
 

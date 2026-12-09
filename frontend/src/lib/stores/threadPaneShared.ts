@@ -7,6 +7,7 @@ import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
 import type { ActiveTurn } from './threadStatuses.svelte';
 import { getSettings } from './settings.svelte';
 import { activityRunWindowRows } from './activityRunPrefs.svelte';
+import type { DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import type { PageShape } from '../../../bindings/agent-overflow/internal/app/models';
 
 // Test-only injection: when set, every PerItemSmoother created by
@@ -432,8 +433,6 @@ export function paneWorkspacePath(
 ): string {
   return pane?.thread?.workspacePath ?? '';
 }
-
-export type DraftPlaceholderMode = 'chat' | 'plan';
 
 export interface DraftThreadPlaceholder {
   id: string;

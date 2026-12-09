@@ -10,7 +10,7 @@
     runGitAttempt,
     unknownAttemptMessage,
     type GitAttemptAnswer,
-  } from './gitAttempt';
+  } from '../../stores/gitAttempt';
   import { forgeLabels } from '../../utils/forgeLabels';
   import { FIELD_CLASS } from './dialogFieldClass';
 
@@ -27,7 +27,7 @@
   let creating = $state(false);
   let error = $state<string | null>(null);
   // The attempt whose answer was lost and whose outcome is not known yet:
-  // the next press asks for it rather than creating again (gitAttempt.ts).
+  // the next press asks for it rather than creating again (stores/gitAttempt.ts).
   let lostAttempt = $state<string | null>(null);
 
   // The request is a fact about the CHECKOUT, so the call takes the pane's

@@ -120,7 +120,7 @@
   import { hasScope } from '../../transport/scopes';
   import { canPreviewFiles } from '../../stores/filePreviews';
   import { isHarnessSession } from '../../transport/harnessMode';
-  import { setLiveCodeRowContext, type LiveCodeRowRef } from './markdown/liveCodeSpans.svelte';
+  import { setLiveCodeRowContext, type LiveCodeRowRef } from './markdown/liveCodeRowContext';
 
   let {
     source,

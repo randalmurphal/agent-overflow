@@ -33,7 +33,7 @@
     startProviderLogin,
   } from '../../stores/providerAccounts.svelte';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
-  import { providerSettingsSection } from '../settings/sections';
+  import { providerSettingsSection } from '../../stores/settingsSections';
   import { isProviderID } from '../../types/providers';
   import {
     getProviderDefinition,

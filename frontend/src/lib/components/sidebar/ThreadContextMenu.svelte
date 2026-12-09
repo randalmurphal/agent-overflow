@@ -12,7 +12,7 @@
   // inline `<input>` can render in place of the title span — same
   // pattern as ProjectItem.
   //
-  // Every action goes through threadRowActions.ts / ThreadActionCtx so
+  // Every action goes through stores/threadRowActions.ts / ThreadActionCtx so
   // the menu stays a thin rendering shell; the business bits (bindings,
   // optimistic store patches, toasts) live with their siblings.
 
@@ -43,7 +43,7 @@
     setThreadPinGroupAction,
     unpinThreadAction,
     type ThreadActionCtx,
-  } from './threadRowActions';
+  } from '../../stores/threadRowActions';
   import { isStandingAgent } from '../../utils/sidebarTree';
   import {
     applyThreadImportUpdatesAction,

@@ -1,7 +1,7 @@
 // "Check for Provider Updates" — the two halves of refreshing an imported
 // thread from the session file it came from.
 //
-// Plain TS in the threadRowActions.ts style (no runes, no component context)
+// Plain TS in the stores/threadRowActions.ts style (no runes, no component context)
 // so the copy mapping is testable on its own. The context menu owns only the
 // confirm dialog between the two calls.
 //
@@ -20,7 +20,7 @@ import type { ImportUpdateStatus } from '../../types/sessionImport';
 import type { ToastType } from '../../stores/toast.svelte';
 import { countNoun } from '../../utils/format';
 import { userFacingError } from '../../utils/userFacingError';
-import type { ThreadActionCtx } from './threadRowActions';
+import type { ThreadActionCtx } from '../../stores/threadRowActions';
 
 /**
  * What a status that cannot be applied should say when the backend sends no

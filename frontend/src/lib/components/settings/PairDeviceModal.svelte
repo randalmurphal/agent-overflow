@@ -11,7 +11,7 @@
   //
   // Stages: choose (which kind of device) → link. A minted link is
   // followed by polling it, and what the host says is folded into the
-  // stage's `held` (pairingProgress.ts); the screen is derived from it:
+  // stage's `held` (stores/pairingProgress.ts); the screen is derived from it:
   // share (QR + link + countdown) → verify (the number comparison) → done.
   // A link that runs out, gets canceled or loses its access shows `ended`,
   // which offers a fresh mint. Closing the modal mid-flow deliberately leaves the link alone:
@@ -48,8 +48,8 @@
   import SettingsCallout from './SettingsCallout.svelte';
   import ComputerPairingWindow from './ComputerPairingWindow.svelte';
   import { INPUT_CLASS } from './styles';
-  import { pairingTurns, type PairingTurn } from './pairingTurns';
-  import { accessLostText, approvalAnswer, foldPairing, pairingSettled, refusalShownBy, type PairingAnswer, type PairingHeld } from './pairingProgress';
+  import { pairingTurns, type PairingTurn } from '../../stores/pairingTurns';
+  import { accessLostText, approvalAnswer, foldPairing, pairingSettled, refusalShownBy, type PairingAnswer, type PairingHeld } from '../../stores/pairingProgress';
   import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
 
   interface Props {
@@ -145,7 +145,7 @@
   let networkOptions = $state<Array<{ value: NetworkChoice; label: string }>>([]);
   let loadingNetworks = $state(false);
   let networkError = $state('');
-  // Each open of the modal and each minted link is a turn (pairingTurns.ts):
+  // Each open of the modal and each minted link is a turn (stores/pairingTurns.ts):
   // a mint, poll, approval or cancellation applies only to the turn it
   // started in. Network loads are their own sequence of turns.
   const turns = pairingTurns();

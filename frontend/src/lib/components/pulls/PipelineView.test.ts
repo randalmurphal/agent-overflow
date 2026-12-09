@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PipelineView from './PipelineView.svelte';
-import type { PipelineRowView } from './pipelineRowView';
+import type { PipelineRowView } from '../../stores/pipelineRowView';
 import { createCISubjectState } from '../../stores/ciSubject.svelte';
 import { attachPipelineCI } from '../../stores/pipelineCI.svelte';
 import { HOME_BACKEND } from '../../transport/backendKey';

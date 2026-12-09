@@ -26,7 +26,8 @@
   import TrackerUnreadBoards from './TrackerUnreadBoards.svelte';
   import { settingsComputer } from './settingsComputer';
   import { GHOST_BUTTON_CLASS, SELECT_CLASS } from './styles';
-  import { trackerConnectionName, trackerKindName } from './trackerConnectionStatus';
+  import { trackerConnectionName } from './trackerConnectionStatus';
+  import { trackerKindName } from '../../utils/trackerKind';
 
   const { backend } = settingsComputer();
   let connectionsView = $derived(trackerConnectionsOf(backend));

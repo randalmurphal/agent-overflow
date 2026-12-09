@@ -56,7 +56,7 @@ import { addErrorToast } from './toast.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
 import { intendFocus, paneFocusScope, type FocusIntent } from '../utils/focusIntent';
-import { TERMINAL_FOCUS_REGION } from '../components/terminal/terminalStore.svelte';
+import { TERMINAL_FOCUS_REGION } from './terminalStore.svelte';
 import { activityRunDefaultCollapsed, activityRunWindowRows } from './activityRunPrefs.svelte';
 import type { TimelineTurnFacet } from './threadTurnProjection';
 import { createThreadRowUiState, type RowUiStateRetention } from './threadRowUiState.svelte';

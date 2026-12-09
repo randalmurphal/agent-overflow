@@ -56,8 +56,8 @@ secrets that do not need to appear.
 
 A build without remote access (`transport/buildVariant.ts`) offers none of
 this. Mark a page or field that only serves other computers `remote: true` in
-`sections.ts` or `fields.ts`, and gate a remote-only block on a page that stays
-on `remoteAccessAvailable()`. Rail, search and deep links read the filtered
+`stores/settingsSections.ts` or `fields.ts`, and gate a remote-only block on a
+page that stays on `remoteAccessAvailable()`. Rail, search and deep links read the filtered
 views (`settingsSectionGroups`, `settingsFields`, `settingsSectionAvailable`).
 
 A hint that names assistants carries its wording without them as
@@ -73,6 +73,6 @@ boolean keys in `internal/settings` that default to `false` (no `omitempty`,
 so `computerHasSetting` detects older releases). List each toggle in
 `EXPERIMENTAL_FEATURES` in `ExperimentalSettings.svelte` and register its
 field in `fields.ts`; hide feature-specific Settings pages with `requires` in
-`sections.ts`. Moving a toggle to another Settings page requires no schema
-migration, and graduating a feature off a toggle uses the standard retired-key
+`stores/settingsSections.ts`. Moving a toggle to another Settings page requires
+no schema migration, and graduating a feature off a toggle uses the standard retired-key
 path in `internal/settings`.

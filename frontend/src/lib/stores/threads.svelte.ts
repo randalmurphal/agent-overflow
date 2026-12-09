@@ -27,7 +27,7 @@ import { forgetMessageRevertForThread } from './eventsMessageRevert';
 import { forgetAddressFocusForThread } from './browserAddressFocus.svelte';
 import { forgetQueueForThread } from './sendQueue.svelte';
 import { notifyStandingAgentEnded } from './standingAgentEnded';
-import { releaseThreadTerminalState } from '../components/terminal/terminalStore.svelte';
+import { releaseThreadTerminalState } from './terminalStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';

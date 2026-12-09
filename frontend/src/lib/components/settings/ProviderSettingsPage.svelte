@@ -10,8 +10,9 @@
   // configured before it is switched on, and a disabled provider's stored
   // settings are still the ones its next session will use.
   //
-  // SettingsView renders the page title and description from `sections.ts`,
-  // so nothing here repeats the provider's name at the top.
+  // SettingsView renders the page title and description from
+  // `stores/settingsSections.ts`, so nothing here repeats the provider's name
+  // at the top.
 
   import { untrack } from 'svelte';
   import { GetProviderStatuses } from '../../stores/bindings';

@@ -37,8 +37,8 @@
     trackerConnectionName,
     trackerConnectionStatus,
     trackerConnectionWhere,
-    trackerKindName,
   } from './trackerConnectionStatus';
+  import { trackerKindName } from '../../utils/trackerKind';
 
   let {
     backend,

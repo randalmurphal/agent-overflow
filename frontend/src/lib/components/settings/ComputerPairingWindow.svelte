@@ -10,8 +10,8 @@
   import { TransportError } from '../../transport/wsClient';
   import { backendNow } from '../../transport/backendClock';
   import { settingsComputer } from './settingsComputer';
-  import { pairingDecisionSettled, pairingTurns, recordPairingDecision, type PairingTurn } from './pairingTurns';
-  import { accessLostText, approvalAnswer, foldPairing, pairingSettled, refusalShownBy, type PairingAnswer, type PairingHeld } from './pairingProgress';
+  import { pairingDecisionSettled, pairingTurns, recordPairingDecision, type PairingTurn } from '../../stores/pairingTurns';
+  import { accessLostText, approvalAnswer, foldPairing, pairingSettled, refusalShownBy, type PairingAnswer, type PairingHeld } from '../../stores/pairingProgress';
 
   let { networkChoice, access, ownEnroll, onChanged, onClose }: {
     networkChoice: string;
@@ -29,7 +29,7 @@
   let window = $state<Awaited<ReturnType<typeof OpenComputerPairing>> | null>(null);
   type WindowView = Awaited<ReturnType<typeof ComputerPairingStatus>>;
   // What the host has said about the window on screen, folded in the host's
-  // own order (pairingProgress.ts); everything shown is derived from it.
+  // own order (stores/pairingProgress.ts); everything shown is derived from it.
   let held = $state<PairingHeld | null>(null);
   // A failed read hides the approval controls until a read succeeds: never
   // offer confirmation from a stale status after losing the host.
@@ -39,7 +39,7 @@
   const live = $derived(unreachable ? null : held);
   const paired = $derived(held?.phase === 'confirmed');
   const over = $derived(!paired && pairingSettled(held));
-  // Each open, including Try again, is a turn (pairingTurns.ts); `shown` is
+  // Each open, including Try again, is a turn (stores/pairingTurns.ts); `shown` is
   // the turn of the window on screen.
   const turns = pairingTurns();
   let shown: PairingTurn | null = null;

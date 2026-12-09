@@ -1,5 +1,3 @@
-import { TransportError } from './wsClient';
-
 /**
  * The client-side half of the credential refusal vocabulary.
  *
@@ -297,15 +295,4 @@ export function isAuthReasonCode(code: unknown): code is AuthReasonCode {
  */
 export function presentAuthReason(code: string | undefined | null): AuthReasonPresentation {
   return isAuthReasonCode(code) ? PRESENTATIONS[code] : UNKNOWN_AUTH_REASON;
-}
-
-/**
- * Was this call refused by the credential check, rather than failing?
- *
- * Branches on the code alone. A refusal whose reason this build cannot read
- * is still a refusal, and treating it as an ordinary error would offer a
- * retry that can never succeed.
- */
-export function isAuthFailure(err: unknown): err is TransportError {
-  return err instanceof TransportError && err.code === 'auth_failed';
 }

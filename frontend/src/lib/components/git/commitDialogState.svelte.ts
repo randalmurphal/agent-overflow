@@ -3,7 +3,7 @@ import { GenerateCommitMessage, GitCommit, ListCommitFiles } from '../../stores/
 import { createRefreshScheduler, type RefreshToken } from '../../utils/refreshScheduler';
 import { userFacingError } from '../../utils/userFacingError';
 import { carryActive, carrySelection, commitSelection, toggleAll, toggleOne } from './commitFiles';
-import { askGitAttempt, runGitAttempt, type GitAttemptAnswer } from './gitAttempt';
+import { askGitAttempt, runGitAttempt, type GitAttemptAnswer } from '../../stores/gitAttempt';
 
 // The state of one opening of the commit dialog on one checkout: the file
 // list as the backend last answered it, which rows are selected, which row
@@ -15,7 +15,7 @@ import { askGitAttempt, runGitAttempt, type GitAttemptAnswer } from './gitAttemp
 // picked, and a file that appears while the dialog is open arrives
 // unselected.
 //
-// Each press of Commit is one attempt (gitAttempt.ts): a commit whose answer
+// Each press of Commit is one attempt (stores/gitAttempt.ts): a commit whose answer
 // was lost reads as landed once the computer says it did. While the
 // computer cannot be asked, the attempt stays open and the next press asks
 // again rather than committing a second time.

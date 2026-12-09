@@ -3,7 +3,7 @@
 // store.ErrForkSourceDeleted).
 //
 // The page keeps a deleted thread's sidebar row and pane until its
-// delete call returns (threadRowActions.ts deleteThreadAction) or
+// delete call returns (stores/threadRowActions.ts deleteThreadAction) or
 // the thread's `deleted` broadcast arrives, and the delete of a large
 // thread drains its items for seconds. Both fork entry points stay
 // reachable in that window: the per-message fork in the open pane and the

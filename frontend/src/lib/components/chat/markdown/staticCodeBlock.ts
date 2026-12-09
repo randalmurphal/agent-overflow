@@ -7,7 +7,7 @@ import { reportFrontendDiagnostic } from '../../../utils/frontendErrorCapture';
 import { maskSpriteRef } from '../../../utils/maskSprite';
 import { spanSegments, type EncodedLine } from '../../../utils/syntaxSpans';
 import { contentKey } from '../../../utils/fnv1a';
-import { getCachedBlockSpansByContentKey } from './codeSpanCache';
+import { getCachedBlockSpansByContentKey } from '../../../stores/codeSpanCache';
 import {
   CODE_WRAP_TOGGLE_EVENT,
   isCodeBlockUnwrappedByKey,

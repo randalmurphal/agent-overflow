@@ -7,7 +7,7 @@ import {
 import {
   __setTransportStatusForTest, backendUnreachableSettled, UNREACHABLE_SETTLE_MS,
 } from './transportStatus.svelte';
-import { draftPlaceholderId } from './draftPlaceholderId';
+import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 import { __resetEntityIndexForTest, noteProject, noteThread } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { DisconnectedError } from '../transport/wsClient';

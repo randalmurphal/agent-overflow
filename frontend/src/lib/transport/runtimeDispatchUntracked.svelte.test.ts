@@ -13,7 +13,7 @@ import { HOME_DESCRIPTOR } from './manifestBackends';
 import * as index from './entityIndex';
 import * as selection from '../stores/selectedBackend.svelte';
 
-const GET_LOCAL_IMAGE_DATA = 3247514443; // route `selected`
+const GET_CLAUDE_SKILLS = 1573335127; // route `selected`
 const GET_THREAD = 1098302047; // route `thread`
 
 const client = {
@@ -58,7 +58,7 @@ it('an effect issuing a selected-routed call does not re-run when the focused pa
   const stop = $effect.root(() => {
     $effect(() => {
       dispatches += 1;
-      void Call.ByID(GET_LOCAL_IMAGE_DATA, '/workspace/diagram.png', '/workspace');
+      void Call.ByID(GET_CLAUDE_SKILLS, '/workspace');
     });
     // The control: the same inputs, read reactively, do wake a reader.
     const answer = $derived(selection.selectedBackend());
@@ -79,7 +79,7 @@ it('an effect issuing a selected-routed call does not re-run when the focused pa
 
     expect(routeAnswers).toEqual([HOME_BACKEND, 'gpu']);
     expect(dispatches).toBe(1);
-    expect(client.callByID).toHaveBeenCalledTimes(1);
+    expect(client.callByID).toHaveBeenCalledExactlyOnceWith(GET_CLAUDE_SKILLS, ['/workspace']);
   } finally {
     stop();
   }

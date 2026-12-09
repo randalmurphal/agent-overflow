@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import TerminalBody from './TerminalBody.svelte';
-import { createThreadTerminalState, PENDING_OUTPUT_LIMITS } from './terminalStore.svelte';
+import { createThreadTerminalState, PENDING_OUTPUT_LIMITS } from '../../stores/terminalStore.svelte';
 import { resyncTerminalOutputs } from '../../stores/eventsTerminal';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import type { TerminalSessionSummary } from '../../types/terminal';

@@ -7,7 +7,7 @@ import {
   agentEndedRowError,
   rowErrorForStatus,
   type RowErrorData,
-} from './rowState';
+} from '../../utils/chatRowState';
 
 /** The failure line of a card whose stop failed; null otherwise. */
 export function subagentCardRowError(

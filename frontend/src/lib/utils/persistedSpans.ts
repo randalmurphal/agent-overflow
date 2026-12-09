@@ -30,7 +30,7 @@
 // by another build's grammar set degrade to the RPC path instead of
 // coloring by an old opinion.
 
-import { seedFinalBlockSpans } from '../components/chat/markdown/codeSpanCache';
+import { seedFinalBlockSpans } from '../stores/codeSpanCache';
 import {
   seedPayloadPatchSpans,
   seedPayloadPatchSpansSync,

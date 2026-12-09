@@ -7,7 +7,7 @@ import { mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import '../../../app.css';
 import SettingsRail from './SettingsRail.svelte';
-import type { SettingsSection } from './sections';
+import type { SettingsSection } from '../../stores/settingsSections';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 

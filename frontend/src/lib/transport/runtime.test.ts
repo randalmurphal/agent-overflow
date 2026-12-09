@@ -55,7 +55,7 @@ import {
   threadBackend,
 } from './entityIndex';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
-import { draftPlaceholderId } from '../stores/draftPlaceholderId';
+import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 
 // `src/test/setup.ts` loads the real `wsClient` before this file's
 // `vi.mock` registers, so the registry attached home over it. Re-point the
@@ -100,6 +100,14 @@ describe('Call', () => {
       .rejects.toThrow('no longer connected');
     expect(mockClient.callByID).not.toHaveBeenCalled();
     expect(mockClient.callByName).not.toHaveBeenCalled();
+  });
+
+  it('refuses a selected-routed call before the selection store installs its resolver', async () => {
+    // The selection store arms the route when it loads, and nothing this
+    // file imports loads it: this is the transport with no store above it.
+    const GET_CLAUDE_SKILLS = 1573335127; // route `selected`
+    await expect(Call.ByID(GET_CLAUDE_SKILLS)).rejects.toThrow('selected route resolver not installed');
+    expect(mockClient.callByID).not.toHaveBeenCalled();
   });
 
   it('ByName delegates to wsClient.callByName and rejects on transport error', async () => {

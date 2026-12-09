@@ -3,7 +3,7 @@
     getThreadTerminalState,
     terminalStateKeyForPane,
     type ThreadTerminalStateHandle,
-  } from './terminalStore.svelte';
+  } from '../../stores/terminalStore.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import Drawer from '../primitives/Drawer.svelte';
   import TerminalSurface from './TerminalSurface.svelte';

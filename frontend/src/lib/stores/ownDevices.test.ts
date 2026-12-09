@@ -8,6 +8,7 @@ import { pairedSessionId } from '../transport/deviceSession';
 import { backendById, detachBackend, takePinnedBackend } from '../transport/backends';
 import { ownDeviceConnectionExcluded, rememberOwnDeviceMemberships, setOwnDeviceConnectionExcluded } from '../transport/ownDeviceConnections';
 import type { TransportHello } from '../transport/wsClient';
+import { clientDeviceName } from './clientDeviceName.svelte';
 
 vi.mock('../transport/backendAttach', async (original) => ({
   ...await original<typeof import('../transport/backendAttach')>(),
@@ -48,7 +49,8 @@ describe('own device connections', () => {
     stop = installOwnDeviceSync();
     await vi.waitFor(() => expect(pairedSessionId(C)).toBe(C));
     expect(introduce).toHaveBeenCalledExactlyOnceWith(C);
-    expect(attachIntroducedBackend).toHaveBeenCalledOnce();
+    // The introduction redeems under the name this client goes by.
+    expect(attachIntroducedBackend).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.any(Function), [], clientDeviceName());
     detachBackend(A);
     emitWailsEvent('own-devices:changed', {}, B);
     await vi.waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(2));

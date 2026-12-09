@@ -5,9 +5,9 @@ import TerminalSurface from './TerminalSurface.svelte';
 import {
   getThreadTerminalState,
   terminalStateKeyForPane,
-} from './terminalStore.svelte';
+} from '../../stores/terminalStore.svelte';
 import type { ThreadTerminalSurfaceContext } from './terminalDrawerTypes';
-import { TERMINAL_FOCUS_REGION } from './terminalStore.svelte';
+import { TERMINAL_FOCUS_REGION } from '../../stores/terminalStore.svelte';
 import { carryCaretIntoPane } from '../panes/paneComposerFocus';
 import { intendFocus, paneFocusScope, returnFocus, type FocusIntent } from '../../utils/focusIntent';
 import {

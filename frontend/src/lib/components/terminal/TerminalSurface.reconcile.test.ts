@@ -4,7 +4,7 @@ import TerminalSurface from './TerminalSurface.svelte';
 import {
   getThreadTerminalState,
   notifyTerminalFocus,
-} from './terminalStore.svelte';
+} from '../../stores/terminalStore.svelte';
 import type { ThreadTerminalSurfaceContext } from './terminalDrawerTypes';
 import type { TerminalSessionSummary } from '../../types/terminal';
 import { setupEventListeners } from '../../stores/events';

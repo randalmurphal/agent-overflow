@@ -4,7 +4,6 @@ import { mergeComputerRoutes, type ComputerRoute } from './computerRoute';
 import { noVerifiedRouteFor } from './disconnectWording';
 import { isNativeShell } from '../native/platform';
 import { networkFetch } from './networkFetch';
-import { clientDeviceName } from '../stores/clientDeviceName.svelte';
 import { ownDeviceConnectionExcluded, setOwnDeviceConnectionExcluded } from './ownDeviceConnections';
 // Attaching, listing and detaching a second machine from a client that IS
 // the client.
@@ -113,14 +112,19 @@ export function pairingBackendKey(payload: PairingPayload): BackendKey {
  * step waiting for a human. `awaitAttachedActivation` is the other half,
  * and the pending row this records is what the wait is visible as.
  */
-export async function attachBackendFromLink(link: string): Promise<AttachedPairing> {
+export async function attachBackendFromLink(link: string, deviceName: string): Promise<AttachedPairing> {
   const payload = payloadFromLink(link);
   setOwnDeviceConnectionExcluded(payload.backendId, false);
-  return attachPairing(payload);
+  return attachPairing(payload, deviceName);
 }
 
 /** Introductions obey local removal and the sponsoring connection's lifetime. */
-export async function attachIntroducedBackend(link: string, current: () => boolean, routes: readonly ComputerRoute[]): Promise<AttachedPairing> {
+export async function attachIntroducedBackend(
+  link: string,
+  current: () => boolean,
+  routes: readonly ComputerRoute[],
+  deviceName: string,
+): Promise<AttachedPairing> {
   const payload = payloadFromLink(link);
   if (payload.purpose !== 'own-introduction') throw new Error('This is not a device introduction.');
   const admitted = () => current() && !ownDeviceConnectionExcluded(payload.backendId);
@@ -150,16 +154,18 @@ export async function attachIntroducedBackend(link: string, current: () => boole
   }
   assertCurrent();
   // One redemption only. A lost POST reply is never replayed on another route.
-  return attachPairing({ ...payload, endpoint: selected.endpoint, certFingerprint: selected.certFingerprint }, admitted);
+  return attachPairing({ ...payload, endpoint: selected.endpoint, certFingerprint: selected.certFingerprint }, deviceName, admitted);
 }
 
-async function attachPairing(payload: PairingPayload, current: () => boolean = () => true): Promise<AttachedPairing> {
+/** `deviceName` is what the backend will call this client: the name the
+ * person gave it (stores/clientDeviceName.svelte.ts), read by the caller. */
+async function attachPairing(payload: PairingPayload, deviceName: string, current: () => boolean = () => true): Promise<AttachedPairing> {
   if (!current()) throw new DOMException('Pairing was canceled.', 'AbortError');
   const id = pairingBackendKey(payload);
   const name = payload.backendName || endpointHost(payload.endpoint);
   const trust = preparePairingTrust(payload);
   const endpoint = trust.endpoint;
-  const outcome = await redeemPairing(payload, clientDeviceName(), networkFetch, id, { current, endpoint, trust });
+  const outcome = await redeemPairing(payload, deviceName, networkFetch, id, { current, endpoint, trust });
   if (id === HOME_BACKEND && isNativeShell()) setHomeEndpoint(endpoint);
   setPendingAttachment({
     id,

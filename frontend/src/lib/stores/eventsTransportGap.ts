@@ -105,7 +105,7 @@ import { applyBackendSetChange } from './systems.svelte';
 import { reconcileThreadLiveActivity } from './threadLiveActivity';
 import { reconcileSettledFlushes } from './flushSettlement';
 import { recoverThreadWindows } from './threadWindowRecovery';
-import { resyncLiveCodeRows } from '../components/chat/markdown/liveCodeSpans.svelte';
+import { resyncLiveCodeRows } from './liveCodeSpans.svelte';
 import { flushPendingHighlightLive } from './eventsHighlight';
 
 // Narrow ThreadPanes to the ingest surface at the single acquisition point so

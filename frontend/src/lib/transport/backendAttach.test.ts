@@ -36,6 +36,7 @@ import {
 import { storedBackendDescriptors } from './manifestBackends';
 import { prepareNativeShell } from '../native/boot';
 import { selectedBackend } from '../stores/selectedBackend.svelte';
+import { clientDeviceName } from '../stores/clientDeviceName.svelte';
 import { onPurgeClientState } from './clientPurge';
 import { wsClient } from './wsClient';
 import { Call } from './runtime';
@@ -226,7 +227,7 @@ describe('backendAttach', () => {
       });
       vi.stubGlobal('fetch', fetch);
       try {
-        expect((await attachBackendFromLink(`${ENDPOINT}/#pair=${encoded}`)).id).toBe('');
+        expect((await attachBackendFromLink(`${ENDPOINT}/#pair=${encoded}`, 'Phone')).id).toBe('');
         expect(homeEndpoint()).toBe(ENDPOINT);
         expect(storedBackendEndpoint('')).toBe(ENDPOINT);
         expect(storedBackendEndpoint('other')).toBe('https://other.example');
@@ -345,7 +346,7 @@ describe('backendAttach', () => {
     });
     vi.stubGlobal('fetch', fetch);
     try {
-      const attached = await attachBackendFromLink(`${ENDPOINT}/#pair=${encoded}`);
+      const attached = await attachBackendFromLink(`${ENDPOINT}/#pair=${encoded}`, clientDeviceName());
       expect(fetch).toHaveBeenCalledOnce();
       expect(attached.name).toBe('Mac.localdomain');
       expect(pendingAttachments()).toContainEqual({ ...attached, endpoint: ENDPOINT });
@@ -364,11 +365,11 @@ describe('backendAttach', () => {
     let finish!: (active: boolean) => void;
     const probe = vi.spyOn(deviceSession, 'probeActivation').mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     try {
-      await attachBackendFromLink(link);
+      await attachBackendFromLink(link, 'Phone');
       const activation = awaitAttachedActivation(LAPTOP, 1, 50);
       expect(probe).toHaveBeenCalledOnce();
       if (change === 'removed') detachAttachedBackend(LAPTOP);
-      else await attachBackendFromLink(link);
+      else await attachBackendFromLink(link, 'Phone');
       finish(true);
       await expect(activation).resolves.toBe('withdrawn');
       expect(backendById(LAPTOP)).toBeUndefined();

@@ -19,7 +19,7 @@ import {
 import {
   seedFinalBlockSpans,
   codeSpanCacheStats,
-} from '../components/chat/markdown/codeSpanCache';
+} from '../stores/codeSpanCache';
 import {
   readItemProjectionSource,
   requestItemProjectionSource,

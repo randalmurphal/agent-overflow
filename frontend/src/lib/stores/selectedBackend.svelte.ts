@@ -37,6 +37,7 @@ import { projectBackend, threadBackend } from '../transport/entityIndex';
 import { attachedBackends, backendById, onBackendCatalogSynced, onBackendDetached } from '../transport/backends';
 import type { Thread } from '../types/models';
 import { initialComputer, isFrontendOnly } from '../transport/runMode';
+import { setSelectedRouteResolver } from '../transport/selectedRoute';
 import { readFrontendValue, writeFrontendValue } from './frontendStorage';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -108,6 +109,9 @@ export function selectedBackend(): BackendKey {
   const override = paneId === null ? undefined : byPane.get(paneId);
   return override ?? selected;
 }
+
+// The transport's `selected` route answers through this (transport/selectedRoute.ts).
+setSelectedRouteResolver(selectedBackend);
 
 /** Set the app-wide choice. The picker's write. */
 export function setSelectedBackend(backendId: BackendKey): void {

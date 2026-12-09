@@ -1,11 +1,12 @@
-// The id of a draft placeholder thread (./threadDraftPlaceholder.svelte.ts):
+// The id of a draft placeholder thread (../stores/threadDraftPlaceholder.svelte.ts):
 // `draft:<paneId>:<projectId>:<mode>:<random>`. A placeholder has no thread
 // row, so the transport resolves its owner through the project its id names
 // (../transport/threadOwner.ts). The backend recognizes the `draft:` prefix
 // (internal/app/app_terminal.go).
 
-import { randomId } from '../utils/randomId';
-import type { DraftPlaceholderMode } from './threadPaneShared';
+import { randomId } from './randomId';
+
+export type DraftPlaceholderMode = 'chat' | 'plan';
 
 const PREFIX = 'draft:';
 

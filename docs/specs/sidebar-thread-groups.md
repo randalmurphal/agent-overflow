@@ -246,7 +246,7 @@ Names are trimmed and non-empty; a blank rename is rejected.
   `ListThreads`, and the `thread-group:updated` handler registered in
   `stores/events.ts`. Group RPC helpers live in
   `components/sidebar/threadGroupActions.ts`, shaped like
-  `threadRowActions.ts`, and reconcile the store from each RPC response.
+  `stores/threadRowActions.ts`, and reconcile the store from each RPC response.
 - `stores/sidebar.svelte.ts`: `sidebar:collapsedGroups` set (groups
   default expanded, so the persisted set holds the collapsed ids).
 - `utils/sidebarTree.ts` owns the tree, sorting and status rollup.

@@ -1,6 +1,6 @@
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { focusPaneComposer } from '../panes/paneComposerFocus';
-import { getTerminalFocused } from './terminalStore.svelte';
+import { getTerminalFocused } from '../../stores/terminalStore.svelte';
 
 /**
  * VS Code-style terminal toggle shared by the ⌘`/⌘J chord (`terminal.toggle`)

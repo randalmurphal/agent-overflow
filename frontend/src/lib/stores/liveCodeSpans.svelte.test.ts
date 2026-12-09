@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { setBindingMock } from '../../../../test/mocks/bindings-app';
-import { contentKey } from '../../../utils/fnv1a';
+import { setBindingMock } from '../../test/mocks/bindings-app';
+import { contentKey } from '../utils/fnv1a';
 import { getCachedBlockSpans } from './codeSpanCache';
 import {
   LIVE_CODE_FINISHED_ROWS_MAX,

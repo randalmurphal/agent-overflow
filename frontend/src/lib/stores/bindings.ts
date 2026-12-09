@@ -403,18 +403,16 @@ export {
   // Composer enhancements.
   //
   // Attachment BYTES do not cross here: they ride HTTP, admitted by a
-  // single-use ticket one of the two Mint calls returns a relative URL
-  // for (lib/transport/attachmentTransfer.ts). GetAttachmentThumbnail is
-  // the deliberate exception — ~10-30 KB is not a large body, and a grid
-  // would pay a mint round trip per tile.
-  MintAttachmentUploadTicket,
-  MintAttachmentDownloadTicket,
+  // single-use ticket whose Mint call lib/transport/attachmentTransfer.ts
+  // makes itself. GetAttachmentThumbnail is the deliberate exception:
+  // ~10-30 KB is not a large body, and a grid would pay a mint round trip
+  // per tile.
+  //
   // Dictation: a recording opened on the composer's computer, its pieces
   // uploaded over HTTP under single-use tickets, transcribed on finish
-  // (lib/dictation/, lib/transport/dictationTransfer.ts).
+  // (lib/dictation/, lib/transport/attachmentTransfer.ts).
   DictationSources,
   BeginDictation,
-  MintDictationChunkTicket,
   FinishDictation,
   CancelDictation,
   // Live dictation: PCM streamed to the composer's computer, which relays
@@ -690,10 +688,8 @@ export {
   StartTrackerSprint,
   CompleteTrackerSprint,
   // A ticket's attachments, links and planning poker
-  // (transport/attachmentTransfer.ts, stores/trackerTicketWrites.svelte.ts,
-  // stores/trackerTicket.svelte.ts).
-  MintTrackerAttachmentUploadTicket,
-  MintTrackerAttachmentDownloadTicket,
+  // (stores/trackerTicketWrites.svelte.ts, stores/trackerTicket.svelte.ts;
+  // the bytes' tickets are minted by transport/attachmentTransfer.ts).
   SaveTrackerAttachment,
   TrackerLinkTypes,
   LinkTrackerIssues,

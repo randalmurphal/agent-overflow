@@ -42,7 +42,7 @@ vi.mock('../../stores/paneLayout.svelte', () => ({
 vi.mock('../../stores/composerDraftRegistry.svelte', () => ({
   getComposerDraftForPane: (id: string) => state.drafts.get(id),
 }));
-vi.mock('../terminal/terminalStore.svelte', () => ({
+vi.mock('../../stores/terminalStore.svelte', () => ({
   getTerminalFocused: (id: string) => state.terminalFocused.has(id),
 }));
 vi.mock('../../utils/focusTrap', () => ({

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ThreadTerminalDrawer from './ThreadTerminalDrawer.svelte';
-import { getThreadTerminalState } from './terminalStore.svelte';
+import { getThreadTerminalState } from '../../stores/terminalStore.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { setupEventListeners } from '../../stores/events';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';

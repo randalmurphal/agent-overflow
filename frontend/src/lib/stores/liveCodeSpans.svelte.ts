@@ -27,13 +27,15 @@
 // rows whose fences are all final are kept only in a small LRU: a host holds
 // the fence it paints from, so eviction never takes colors off a block.
 
-import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { FNV_OFFSET_BASIS_32 } from '../../../utils/fnv1a';
-import type { EncodedLine } from '../../../utils/syntaxSpans';
-import type { BackendKey } from '../../../transport/backendKey';
-import { ResyncLiveCode } from '../../../stores/bindings';
+import { FNV_OFFSET_BASIS_32 } from '../utils/fnv1a';
+import type { EncodedLine } from '../utils/syntaxSpans';
+import type { BackendKey } from '../transport/backendKey';
+import { ResyncLiveCode } from './bindings';
 import { seedFinalBlockSpans } from './codeSpanCache';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 /** Wire payload of `highlight:live` (Go: HighlightLiveCodeEvent). */
 export interface HighlightLiveCodeEvent {
@@ -98,13 +100,13 @@ export class LiveCodeRow {
   ) {}
 }
 
-const rows = new SvelteMap<string, LiveCodeRow>();
+const rows = store.collection(new SvelteMap<string, LiveCodeRow>());
 // Insertion-ordered LRU of keys with at least one open (non-final) fence.
 // Kept outside the reactive `SvelteMap` so updating recency on every streamed
 // line does not delete/re-insert into `rows` and wake historical code blocks.
-const open = new Set<string>();
+const open = store.collection(new Set<string>());
 // Insertion-ordered LRU of the keys of rows whose fences are all final.
-const finished = new Set<string>();
+const finished = store.collection(new Set<string>());
 
 function rowKey(threadId: string, itemId: string): string {
   return `${threadId}|${itemId}`;
@@ -423,29 +425,6 @@ export function liveCoverSpans(cover: LiveCodeCover, index: number): EncodedLine
     return cover.fence.lines[index] ?? null;
   }
   return null;
-}
-
-/** The row a markdown surface renders, for its code hosts. */
-export interface LiveCodeRowRef {
-  threadId: string;
-  itemId: string;
-}
-
-const CONTEXT_KEY = Symbol('liveCodeRow');
-
-/** Names the streaming row whose code the surface's hosts render. */
-export function setLiveCodeRowContext(get: () => LiveCodeRowRef | undefined): void {
-  setContext(CONTEXT_KEY, get);
-}
-
-export function getLiveCodeRowContext(): (() => LiveCodeRowRef | undefined) | undefined {
-  return getContext<(() => LiveCodeRowRef | undefined) | undefined>(CONTEXT_KEY);
-}
-
-export function resetLiveCodeSpansForTest(): void {
-  rows.clear();
-  open.clear();
-  finished.clear();
 }
 
 /** Test-only inspection. */

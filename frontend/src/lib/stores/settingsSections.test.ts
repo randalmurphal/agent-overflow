@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { settingsUsesComputer } from './sections';
+import { settingsUsesComputer } from './settingsSections';
 
 describe('settingsUsesComputer', () => {
   // Each computer has its own Assistants switch: the page follows the

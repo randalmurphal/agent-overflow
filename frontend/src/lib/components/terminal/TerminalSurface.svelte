@@ -18,15 +18,15 @@
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import { forgetTerminal } from '../../transport/entityIndex';
   import { endTerminalTab, startTerminal } from '../../stores/eventsTerminal';
-  import { isDraftPlaceholderId } from '../../stores/draftPlaceholderId';
+  import { isDraftPlaceholderId } from '../../utils/draftPlaceholderId';
   import {
     getThreadTerminalState,
     registerTerminalSurface,
     TERMINAL_FOCUS_REGION,
-    terminalFocusRegion,
     terminalStateKeyForPane,
     type ThreadTerminalStateHandle,
-  } from './terminalStore.svelte';
+  } from '../../stores/terminalStore.svelte';
+  import { terminalFocusRegion } from './terminalFocusRegion';
   import TerminalTabStrip from './TerminalTabStrip.svelte';
   import TerminalBody from './TerminalBody.svelte';
   import type { ThreadTerminalSurfaceContext } from './terminalDrawerTypes';

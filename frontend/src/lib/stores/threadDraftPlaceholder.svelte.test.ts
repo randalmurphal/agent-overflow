@@ -22,13 +22,13 @@ import { setBindingMock } from '../../test/mocks/bindings-app';
 import { buildPane, makeThread } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { noteProject, forgetProject } from '../transport/entityIndex';
-import { draftPlaceholderProjectId } from './draftPlaceholderId';
+import { draftPlaceholderProjectId } from '../utils/draftPlaceholderId';
 import { takePinnedBackend } from '../transport/backends';
 import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import {
   getExistingThreadTerminalState,
   getThreadTerminalState,
-} from '../components/terminal/terminalStore.svelte';
+} from './terminalStore.svelte';
 import { createComposerDraftStore } from './composerDraft.svelte';
 import { registerComposerDraft } from './composerDraftRegistry.svelte';
 import { getThreads } from './threads.svelte';

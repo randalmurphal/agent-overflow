@@ -148,10 +148,12 @@ writes may carry `//ao:stepup`; a passive read must never raise an authenticator
 
 ## Bootstrap, identity, and native routes
 
-Bootstrap publishes into leaf modules rather than importing the backend registry,
-which would create a module-initialization cycle. Per-backend identity is keyed by
-registry ID and must update on bootstrap refresh or window synchronization. Empty
-identity fields disable replica use; they are not wildcards.
+Bootstrap publishes into leaf modules rather than importing the backend registry.
+`lib/architecture.test.ts` keeps this directory acyclic over every import form,
+type-only included, and refuses any import of `lib/stores/` or `lib/components/`.
+Per-backend identity is keyed by registry ID and must update on bootstrap
+refresh or window synchronization. Empty identity fields disable replica use;
+they are not wildcards.
 
 Personal introductions and connection activation are generation-bound. After an
 async probe, recheck the pending pairing, session, exclusion, and removal state

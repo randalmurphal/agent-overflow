@@ -6,8 +6,8 @@ import { render } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import PipelineRow from './PipelineRow.svelte';
 import PullRow from './PullRow.svelte';
-import type { PipelineRowView } from './pipelineRowView';
-import type { PullRowView } from './pullRowView';
+import type { PipelineRowView } from '../../stores/pipelineRowView';
+import type { PullRowView } from '../../stores/pullRowView';
 
 const PULL: PullRowView = {
   key: 'k5', forge: 'github', number: 5, title: 'Add feature', url: '', state: 'pipeline_failed', group: 'needs_you',

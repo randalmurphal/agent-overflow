@@ -2,7 +2,7 @@
   import PullRow from './PullRow.svelte';
   import PullsListBody from './PullsListBody.svelte';
   import { pullsListItems, type PullsListProjectError } from './pullsListItems';
-  import type { PullRowView } from './pullRowView';
+  import type { PullRowView } from '../../stores/pullRowView';
   import type { NamedTicket } from '../../stores/ticketOpen';
   import { pullGroupLabel } from '../../utils/pullsAttention';
   import type { PullsFilter } from '../../stores/pullsPageFilters.svelte';

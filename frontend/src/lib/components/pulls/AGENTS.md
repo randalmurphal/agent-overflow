@@ -43,7 +43,7 @@ controls while it owns Back.
 ## Rows and reads
 
 Row components (`PullRow`, `PipelineRow`) render the views in
-`pullRowView.ts` and `pipelineRowView.ts`; the state labels, tones and
+`stores/pullRowView.ts` and `stores/pipelineRowView.ts`; the state labels, tones and
 order live in `utils/pullsAttention.ts`, the sort in
 `stores/pullsPageRows.ts`. A `PullRow` wraps its title (two lines) and
 its facts rather than cutting them, and shows CI only on the reader's

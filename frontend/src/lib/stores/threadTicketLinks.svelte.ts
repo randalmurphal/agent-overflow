@@ -16,7 +16,7 @@
 // whose owner is unknown while several are attached, is said in a toast.
 
 import { ClearThreadTicket, SetThreadTicket } from './bindings';
-import { trackerKindName } from '../components/settings/trackerConnectionStatus';
+import { trackerKindName } from '../utils/trackerKind';
 import { verifiedThreadMachine } from './attachedBackends.svelte';
 import { syncThreadReply } from './panes.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
@@ -29,7 +29,7 @@ import type { EntityScopeGrant } from '../transport/scopes';
 import { copyToClipboard } from '../utils/clipboard';
 import { userFacingError } from '../utils/userFacingError';
 import { SvelteMap } from 'svelte/reactivity';
-import { isDraftPlaceholderId } from './draftPlaceholderId';
+import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import type { BackendKey } from '../transport/backendKey';
 import type { ThreadPane } from './thread.svelte';
 import type { Thread } from '../types/models';

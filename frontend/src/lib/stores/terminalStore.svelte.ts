@@ -1,11 +1,35 @@
-import type { TerminalSessionSummary } from '../../types/terminal';
-import type { BackendKey } from '../../transport/backendKey';
-import { dropPaneFindRegion } from '../../stores/paneFind.svelte';
-import {
-  clearWarmTerminals,
-  evictWarmTerminal,
-  evictWarmTerminalsForHandle,
-} from './terminalWarmPool';
+import type { TerminalSessionSummary } from '../types/terminal';
+import type { BackendKey } from '../transport/backendKey';
+import { dropPaneFindRegion } from './paneFind.svelte';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
+
+/** A parked xterm, as an eviction selects it: its tab, the thread terminal
+ * state it renders, and its computer. */
+export interface WarmTerminalMatch {
+  readonly terminalID: string;
+  readonly handle: object;
+  readonly backend: BackendKey;
+}
+
+export type WarmTerminalPredicate = (warm: WarmTerminalMatch) => boolean;
+
+// The warm pool (components/terminal/terminalWarmPool.ts) parks detached
+// xterms and installs its evictor when it loads; before then nothing is
+// parked, so an eviction has nothing to do.
+const wiring = createStore();
+const warmEvictor = wiring.value<((match: WarmTerminalPredicate) => void) | null>(() => null);
+
+/** Installed once, by the warm pool. */
+export function setWarmTerminalEvictor(evict: (match: WarmTerminalPredicate) => void): void {
+  warmEvictor.current = evict;
+}
+
+/** Disposes every parked xterm `match` selects. */
+export function evictWarmTerminals(match: WarmTerminalPredicate): void {
+  warmEvictor.current?.(match);
+}
 
 /** The find region of a terminal's tab, under every pane that shows it
  * (`terminalFindKey`). */
@@ -174,7 +198,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
   function removeTab(terminalID: string): void {
     noteTabChange(terminalID);
     dropPaneFindRegion(terminalFindRegion(terminalID));
-    evictWarmTerminal(terminalID);
+    evictWarmTerminals((warm) => warm.terminalID === terminalID);
     const nextTabs = tabs.filter((t) => t.terminalID !== terminalID);
     tabs = nextTabs;
     pendingSequencesByTerminal.delete(terminalID);
@@ -257,7 +281,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
       if (next.evictedMaxSeq > (pendingEvictedMaxSeqByTerminal.get(terminalID) ?? 0)) {
         pendingEvictedMaxSeqByTerminal.set(terminalID, next.evictedMaxSeq);
       }
-      if (next.overflowed) evictWarmTerminal(terminalID);
+      if (next.overflowed) evictWarmTerminals((warm) => warm.terminalID === terminalID);
       const nextTabs = tabs.slice();
       nextTabs[idx] = { ...tab, pendingOutput: next.output };
       tabs = nextTabs;
@@ -423,7 +447,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
     },
 
     clear(): void {
-      evictWarmTerminalsForHandle(handle);
+      evictWarmTerminals((warm) => warm.handle === handle);
       tabs = [];
       activeTerminalID = null;
       pendingSequencesByTerminal.clear();
@@ -512,7 +536,7 @@ export const TERMINAL_DRAWER_LIMITS = {
   default: DEFAULT_DRAWER_HEIGHT,
 };
 
-const terminalStatesByThread = new Map<string, ThreadTerminalStateHandle>();
+const terminalStatesByThread = store.collection(new Map<string, ThreadTerminalStateHandle>());
 
 function terminalStateKey(threadID: string): string {
   return threadID || '__unbound__';
@@ -621,7 +645,7 @@ export function releaseThreadTerminalState(threadID: string): void {
   const existing = terminalStatesByThread.get(key);
   if (existing) {
     releasedStateMark.get(existing)?.();
-    evictWarmTerminalsForHandle(existing);
+    evictWarmTerminals((warm) => warm.handle === existing);
   }
   terminalStatesByThread.delete(key);
 }
@@ -632,11 +656,11 @@ export interface MountedTerminalSurface {
   relist(): Promise<void>;
 }
 
-const mountedTerminalSurfaces = new Set<MountedTerminalSurface>();
+const mountedTerminalSurfaces = store.collection(new Set<MountedTerminalSurface>());
 
 /**
  * Register a mounted surface so a computer that reconnects or loses terminal
- * events can re-read its list (../../stores/eventsTerminal.ts). Returns the
+ * events can re-read its list (./eventsTerminal.ts). Returns the
  * unregister.
  */
 export function registerTerminalSurface(threadID: string, relist: () => Promise<void>): () => void {
@@ -658,11 +682,11 @@ export interface MountedTerminalBody {
   resyncOutput(): Promise<void>;
 }
 
-const mountedTerminalBodies = new Set<MountedTerminalBody>();
+const mountedTerminalBodies = store.collection(new Set<MountedTerminalBody>());
 
 /**
  * Register a mounted TerminalBody so a `terminal:output` gap on its backend
- * replays missed PTY bytes in stream order (../../stores/eventsTerminal.ts).
+ * replays missed PTY bytes in stream order (./eventsTerminal.ts).
  */
 export function registerMountedTerminalBody(
   terminalID: string,
@@ -680,11 +704,6 @@ export function getMountedTerminalBodies(): MountedTerminalBody[] {
   return [...mountedTerminalBodies];
 }
 
-export function resetThreadTerminalStatesForTest(): void {
-  clearWarmTerminals();
-  terminalStatesByThread.clear();
-}
-
 function evictEmptyTerminalStates(): void {
   if (terminalStatesByThread.size <= TERMINAL_STATE_CACHE_LIMIT) return;
   for (const [threadID, handle] of terminalStatesByThread) {
@@ -697,47 +716,22 @@ function evictEmptyTerminalStates(): void {
 // Module-level terminal-focus registry, keyed by paneId. A pane's terminal has
 // focus while keyboard focus is inside its surface: the xterm, or the find
 // bar over it. Every element of the surface that can hold focus is a region
-// (`terminalFocusRegion`) that reports through `notifyTerminalFocus(paneId,
+// (components/terminal/terminalFocusRegion.ts) that reports through `notifyTerminalFocus(paneId,
 // focused)`; the per-pane count tolerates several regions and keyed remounts
 // (swapping the active tab) without flipping the flag prematurely. Keying by
 // pane keeps two terminal panes independent. Entries are deleted at count
 // zero so the map only holds panes that currently have a focused terminal.
 // The keybinding context's `terminalFocus` is narrower: keys reach the shell
 // only from the xterm (makeCommandContext).
-const focusedTerminalsByPane = new Map<string, number>();
+const focusedTerminalsByPane = store.collection(new Map<string, number>());
 
 /** Whether keyboard focus is inside the pane's terminal surface. */
 export function getTerminalFocused(paneId: string): boolean {
   return (focusedTerminalsByPane.get(paneId) ?? 0) > 0;
 }
 
-/** Counts focus inside `node` as the pane's terminal focus while it is
- * attached. */
-/** The selector of a terminal's focus region (terminalFocusRegion): where a press is on the terminal. */
+/** The selector of a terminal's focus region (components/terminal/terminalFocusRegion.ts): where a press is on the terminal. */
 export const TERMINAL_FOCUS_REGION = '[data-terminal-focus-region]';
-
-export function terminalFocusRegion(paneId: string): (node: HTMLElement) => () => void {
-  return (node) => {
-    node.dataset.terminalFocusRegion = '';
-    let counted = false;
-    const set = (focused: boolean) => {
-      if (counted === focused) return;
-      counted = focused;
-      notifyTerminalFocus(paneId, focused);
-    };
-    // Focus moving inside the region leaves and re-enters it in one turn.
-    const onIn = () => set(true);
-    const onOut = () => set(false);
-    node.addEventListener('focusin', onIn);
-    node.addEventListener('focusout', onOut);
-    if (node.contains(document.activeElement)) set(true);
-    return () => {
-      node.removeEventListener('focusin', onIn);
-      node.removeEventListener('focusout', onOut);
-      set(false);
-    };
-  };
-}
 
 export function notifyTerminalFocus(paneId: string, focused: boolean): void {
   const current = focusedTerminalsByPane.get(paneId) ?? 0;
@@ -751,9 +745,4 @@ export function notifyTerminalFocus(paneId: string, focused: boolean): void {
   } else {
     focusedTerminalsByPane.set(paneId, next);
   }
-}
-
-/** Test helper — clear the registry between suites. */
-export function resetTerminalFocusForTest(): void {
-  focusedTerminalsByPane.clear();
 }

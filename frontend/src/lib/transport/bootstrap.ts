@@ -31,15 +31,17 @@ import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';
 import { fetchPairedComputer, observePairedComputerBootstrap, pairedSessionHeaders, pairedSessionId, renewPairedSessionResult } from './deviceSession';
-import type { BackendDescriptor } from './backends';
 import { computerResponseURL } from './computerRoutes';
-import type { ComputerRoute } from './computerRoute';
 import { awaitInjectedPageTicket, clearInjectedPageTicket, isWebviewHosted, setHostWindowFromBootstrap } from './pageHost';
 import { credentialsForUrl, homeOriginParts, homeUrl, originPartsOf, storedBackendEndpoint } from './homeEndpoint';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { isNativeShell } from '../native/platform';
 import { hasHomeEndpoint } from './homeEndpoint';
 import { BackendStartingError, readStartupProgress } from './startupProgress';
+import type { AttachedBackend, BackendDescriptor, Bootstrap } from './manifestBackends';
+
+// Declared in ./manifestBackends.ts, the leaf both this file and ./backends.ts import.
+export type { AttachedBackend, Bootstrap };
 
 // BootstrapRejectedError marks the one bootstrap failure that retrying
 // cannot fix: the server answered, and refused our credential. The
@@ -110,95 +112,6 @@ export function isLoopbackHostname(hostname: string): boolean {
 export function pageServedOverLoopback(): boolean {
   if (typeof window === 'undefined' || typeof window.location === 'undefined') return true;
   return isLoopbackHostname(window.location.hostname ?? '');
-}
-
-// Bootstrap is the JSON the SPA fetches at /bootstrap.json on first
-// load. Mirror the Go-side shape (internal/transport/server.go
-// Bootstrap, and internal/clientmode's manifestJSON, which answers the
-// same shape from the `--connect` stub's own origin).
-//
-// It carries no credential. Everything here is a fact about the backend
-// the page just authenticated to.
-export interface AttachedBackend {
-  /** This backend's own address for the profile, and the id in every URL below. */
-  id: string;
-  /** What that machine calls itself. The identity a replica is keyed by. */
-  backendId?: string;
-  /** What to show a person: the owner's nickname, else the machine's name. */
-  name?: string;
-  /** Explicit profile override; empty means use the live host name. */
-  nickname?: string;
-  /** Absolute, same-origin. A WebSocket needs a scheme. */
-  wsUrl: string;
-  /** A same-origin path, which is what a fetch takes. */
-  bootstrapUrl: string;
-}
-
-export interface Bootstrap {
-  routes?: ComputerRoute[];
-  sessionScopes?: string[];
-  wsUrl: string;
-  /**
-   * Identifies this backend launch. Not a credential and not a secret:
-   * it exists so per-tab state that must not survive a backend restart
-   * (the notification replay checkpoint in wsClient.ts) can tell one
-   * launch from the next.
-   */
-  launchId?: string;
-  remote?: boolean;
-  /**
-   * Stable per-store UUID keying the client-side thread replica, plus
-   * the generation that is re-minted whenever the backend's history
-   * counters lose continuity (docs/architecture/thread-replica-sync.md §3.3).
-   * Absent from the `--connect` stub's manifest — absence disables the
-   * replica rather than sharing another backend's database.
-   */
-  backendId?: string;
-  replicaGeneration?: string;
-  /**
-   * The backend's display name — its hostname, the same string the hello
-   * frame carries and the pairing payload showed. Display only: nothing
-   * is keyed on it and `backendId` stays the identity. Absent means the
-   * backend published none.
-   */
-  backendName?: string;
-  /**
-   * Every OTHER machine this installation has attached, each with the
-   * same-origin URLs this backend carries it on
-   * (internal/transport/attachedroutes.go). Absent when there are none,
-   * which reads as "this page talks to one backend" — the shape every
-   * client had before attaching existed.
-   *
-   * Reachability is deliberately absent: nothing is probed to answer a
-   * page load, and each socket is the only current answer.
-   */
-  backends?: AttachedBackend[];
-  /**
-   * The backend was booted as the agent test harness or the soak rig
-   * (`--harness` / `--soak`), which is the only thing that arms the
-   * frontend harness bridge. Absent on every ordinary boot; see
-   * ./harnessMode.ts.
-   */
-  harness?: boolean;
-  /**
-   * A harness boot's frontend timer overrides in milliseconds, by
-   * AO_HARNESS_TIMING name (./harnessMode.ts `harnessInterval`). Read only
-   * with `harness`.
-   */
-  harnessTiming?: unknown;
-  /** This page is the host's own window (./pageHost.ts isHostWindow). */
-  hostWindow?: boolean;
-  pageMarker?: string;
-  /**
-   * The backend has an active relying party matching this page's host (a
-   * configured canonical domain or the live Tailscale HTTPS MagicDNS host),
-   * so this page can run passkey ceremonies (internal/app/app_passkey.go).
-   *
-   * Manifest (and /healthz for unauthenticated bare pages) rather than hello,
-   * because a browser that has never paired sees no hello at all, and a
-   * passkey is how it signs in.
-   */
-  passkeysAvailable?: boolean;
 }
 
 // defaultBootstrap fetches /bootstrap.json from this page's own origin,

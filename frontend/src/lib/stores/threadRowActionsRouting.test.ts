@@ -3,14 +3,14 @@
 // open is a thread this client never listed, so only the computer the
 // first archive went to can say where the retry belongs.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Call } from '../../transport/runtime';
-import { wsClient, type WSClient } from '../../transport/wsClient';
-import { __attachBackendForTest } from '../../transport/backends';
-import { HOME_DESCRIPTOR } from '../../transport/manifestBackends';
-import { forgetThread, noteThread } from '../../transport/entityIndex';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { getToasts, removeToast } from '../../stores/toast.svelte';
-import { makeThread } from '../../../test/helpers/chat';
+import { Call } from '../transport/runtime';
+import { wsClient, type WSClient } from '../transport/wsClient';
+import { __attachBackendForTest } from '../transport/backends';
+import { HOME_DESCRIPTOR } from '../transport/manifestBackends';
+import { forgetThread, noteThread } from '../transport/entityIndex';
+import { setBindingMock } from '../../test/mocks/bindings-app';
+import { getToasts, removeToast } from './toast.svelte';
+import { makeThread } from '../../test/helpers/chat';
 import { archiveThreadAction, type ThreadActionCtx } from './threadRowActions';
 
 const REMOTE = 'remote-mac';

@@ -8,7 +8,8 @@
   // close.
   import { onMount } from 'svelte';
   import TicketFinder, { type FinderSource, type FoundTicket } from './TicketFinder.svelte';
-  import { trackerConnectionName, trackerKindName } from '../settings/trackerConnectionStatus';
+  import { trackerConnectionName } from '../settings/trackerConnectionStatus';
+  import { trackerKindName } from '../../utils/trackerKind';
   import { acquireTrackerConnections, trackerConnectionsOf, trackerReadGate } from '../../stores/trackerConnections.svelte';
   import { backendDisplayName, attachedBackendEntry } from '../../stores/attachedBackends.svelte';
   import { closeThreadTicketFinder, linkThreadTicket, type ThreadTicketFinding } from '../../stores/threadTicketLinks.svelte';

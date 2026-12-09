@@ -17,7 +17,7 @@
   import { providerLabel } from '../../providers/catalog';
   import type { Thread } from '../../types/models';
   import { ThreadDeleteNote, hiddenAssistantThread, withDeleteNote } from '../../stores/assistants.svelte';
-  import { deleteThread, reportDeleteLeftovers } from '../sidebar/threadRowActions';
+  import { deleteThread, reportDeleteLeftovers } from '../../stores/threadRowActions';
 
   let archivedThreads: Thread[] = $state([]);
   // An archived assistant's threads are not listed while assistants are off.

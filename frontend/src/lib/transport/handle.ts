@@ -20,77 +20,10 @@
 // event with it pays a string compare, never a new object.
 
 import { HOME_BACKEND, type BackendKey } from './backendKey';
-import { backendById } from './backends';
-import type { LeaseState, WatchScope } from './frames';
-import type { StepUpProver } from './wsClient';
+import { backendById, type EventOrigin, type TransportHandle } from './backends';
 
-/**
- * Which connection something arrived on. Carried by every event the hub
- * fans out, so a store that has to tell two backends' events apart reads
- * a field instead of being re-plumbed. Identity only: a frame's own facts
- * (its sequence, the replay mark) travel beside it, so every frame from one
- * connection shares the handle's one object.
- *
- * `backendId` is empty when the backend does not identify itself (the
- * `--connect` stub, an older server). Empty means UNKNOWN, never "any" —
- * the same rule backendIdentity.ts states for the identity itself.
- */
-export interface EventOrigin {
-  readonly backendId: string;
-}
-
-/** What a transport must provide to carry this app's RPCs and events. */
-export interface TransportHandle {
-  /** Identity to stamp on events arriving over this connection. */
-  readonly origin: EventOrigin;
-  callByID(methodId: number, args: unknown[]): Promise<unknown>;
-  callByName(method: string, args: unknown[]): Promise<unknown>;
-  /**
-   * Install the seam that satisfies a step-up refusal for every call
-   * routed over this connection. ./stepUp.ts fills it — through
-   * ./backends.ts, which installs on every attached handle AND on every
-   * later attach — and ./wsClient.ts owns what happens under it.
-   */
-  installStepUpProver(prover: StepUpProver | null): void;
-  /**
-   * State this client's foreground lifecycle on this connection. Whole
-   * client, so ./backends.ts fans it out to every attached backend and
-   * ./lease.ts is the single door — a per-handle call is the mechanism, not
-   * the interface a caller reaches for.
-   */
-  setLease(state: LeaseState): void;
-  /**
-   * Narrow this connection's entity-filtered channels to `threadIds`, and
-   * its subagent transcript rows to `scopes`.
-   *
-   * Per connection because that is what the frame does: a machine can
-   * only push frames about threads it holds. ./backends.ts owns the SPLIT
-   * (`setWatchedThreadsEverywhere`) and `stores/watchedThreads.ts` owns
-   * the composition; a per-handle call is the mechanism, not the
-   * interface a caller reaches for.
-   */
-  setWatchedThreads(threadIds: readonly string[], scopes: readonly WatchScope[]): void;
-  /**
-   * State whether the screen behind this connection is being looked at,
-   * and which threads it shows.
-   *
-   * Neither of the two above: it narrows nothing and sheds no work. The
-   * backend reads it for one decision — whether to raise an OS
-   * notification about something already on screen — and only for its own
-   * machine's connections. ./backends.ts fans it out
-   * (`setPresenceEverywhere`) and `stores/screenPresence.ts` composes it.
-   */
-  setPresence(focused: boolean, threadIds: readonly string[]): void;
-  /**
-   * Subscribe to `channel`. The handler's third argument marks a frame
-   * delivered out of the reconnect replay window rather than as it happened;
-   * see `wsClient.ts`'s EventHandler.
-   */
-  subscribe(
-    channel: string,
-    handler: (data: unknown, sequence?: number, replayed?: boolean) => void,
-  ): () => void;
-}
+// Declared in ./backends.ts, which builds every handle; this module only resolves them.
+export type { EventOrigin, TransportHandle };
 
 /**
  * The transport to route through.

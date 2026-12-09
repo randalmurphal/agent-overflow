@@ -1,5 +1,8 @@
-import { TransportError } from '../../transport/wsClient';
-import { ignoreRejection } from '../../utils/ignoreFailure';
+import { TransportError } from '../transport/wsClient';
+import { ignoreRejection } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 // The rule both pairing dialogs (PairDeviceModal, ComputerPairingWindow)
 // apply to their asynchronous completions. A dialog begins a turn when it
@@ -50,7 +53,7 @@ export function pairingAlreadyAllowed(err: unknown): boolean {
 // previous window's approval to settle, including one sent from a dialog that
 // has since been dismissed. Keyed by computer; an entry lives only while its
 // approval is in flight.
-const decisions = new Map<string, Promise<void>>();
+const decisions = store.collection(new Map<string, Promise<void>>());
 
 /** Records approval as the computer's outstanding decision until it settles. */
 export function recordPairingDecision(computer: string, approval: Promise<void>): void {

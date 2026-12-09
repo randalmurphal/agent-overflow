@@ -16,7 +16,7 @@ import { aoToolPresentation } from './aoTools';
 import { parseJsonObject } from '../../utils/parseJsonObject';
 import { isWarningNotificationKind, notificationKindOf } from '../../utils/notificationKind';
 import { completionEndsLaunch } from '../../utils/parkedStop';
-import { isSettledBackgroundLaunch } from './rowState';
+import { isSettledBackgroundLaunch } from '../../utils/chatRowState';
 import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
 
 /** Shared empty list: most runs are held whole and shed nothing. */

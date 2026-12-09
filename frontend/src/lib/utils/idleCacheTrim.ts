@@ -14,7 +14,7 @@ import { trimPayloadCache } from './payloadDataCache';
 import { trimParseJsonObjectCache } from './parseJsonObject';
 import { trimParsePatchCache } from './patchFiles';
 import { trimColdDiffSpanCache } from './diffSpanCache.svelte';
-import { trimCodeSpanCache } from '../components/chat/markdown/codeSpanCache';
+import { trimCodeSpanCache } from '../stores/codeSpanCache';
 import { clearPathLinkExtensionCache } from './pathLinkExtension';
 import { clearPathRefsMemo } from './pathLinkify';
 import { clearAnsiClassCache } from './ansiText';

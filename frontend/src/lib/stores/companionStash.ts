@@ -33,7 +33,7 @@ import {
   type CompanionKind,
   type CompanionPaneState,
 } from './companionPanes.svelte';
-import { isDraftPlaceholderId } from './draftPlaceholderId';
+import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import { getPaneLayoutItems, type PaneLayoutItem } from './paneLayout.svelte';
 import { parsePersistedAgentScope } from './paneLayoutPersistence';
 import {

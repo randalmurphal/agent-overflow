@@ -50,7 +50,7 @@ import {
 import { threadOwner } from './threadOwner';
 import { METHOD_ROUTES, type MethodRoute } from './methodRoutes';
 import { familyBackend, ROUTE_BY_ID_FAMILY } from './methodFamilies';
-import { selectedBackend } from '../stores/selectedBackend.svelte';
+import { selectedRouteBackend } from './selectedRoute';
 
 // CancellablePromise is the wrapper Wails-generated bindings always
 // return. The real runtime ships a complex implementation (see
@@ -217,7 +217,7 @@ function resolveRoute(methodId: number, args: unknown[]): BackendKey | null {
       return id === '' ? HOME_BACKEND : requireEntityBackend(owner);
     }
     case 'selected':
-      return selectedBackend();
+      return selectedRouteBackend();
     case 'all':
       return null;
     case 'home':

@@ -11,7 +11,7 @@
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import { aoToolPresentation, computerName as aoComputerName, NO_AO_NAMES } from '../chat/aoTools';
-  import { indicatorStateForItem, rowErrorForStatus } from '../chat/rowState';
+  import { indicatorStateForItem, rowErrorForStatus } from '../../utils/chatRowState';
   import AnsiText from '../chat/AnsiText.svelte';
   import CopyFooter from '../chat/CopyFooter.svelte';
   import RowError from '../chat/RowError.svelte';

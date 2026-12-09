@@ -11,8 +11,8 @@
   import type { CISubjectState } from '../../stores/ciSubject.svelte';
   import { ciStatusTextClass } from '../../utils/ciStatus';
   import { handleExternalURL } from '../../utils/externalLinks';
-  import { pullNumberLabel } from './pullRowView';
-  import type { PipelineRowView } from './pipelineRowView';
+  import { pullNumberLabel } from '../../stores/pullRowView';
+  import type { PipelineRowView } from '../../stores/pipelineRowView';
 
   // The Pipelines tab's detail beside the list: the pipeline's title line
   // (its ref, id, status, commit and age, with the forge link), its stage

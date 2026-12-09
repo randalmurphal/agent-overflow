@@ -98,8 +98,8 @@
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
   import { paneFindDetailKey } from '../../stores/paneFind.svelte';
   import { registerPaneDetailProbe } from '../../stores/toolPanes.svelte';
-  import type { PullRowView } from './pullRowView';
-  import type { PipelineRowView } from './pipelineRowView';
+  import type { PullRowView } from '../../stores/pullRowView';
+  import type { PipelineRowView } from '../../stores/pipelineRowView';
 
   // The Pull requests tool pane (docs/specs/pull-requests.md, "The page"):
   // a list column with two tabs, Merge requests (the toolbar's filter,

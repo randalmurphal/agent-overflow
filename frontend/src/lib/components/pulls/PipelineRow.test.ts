@@ -1,7 +1,7 @@
 import { render } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import PipelineRow from './PipelineRow.svelte';
-import type { PipelineRowView } from './pipelineRowView';
+import type { PipelineRowView } from '../../stores/pipelineRowView';
 
 // One Pipelines tab row's stage summary: a dot per stage once read, and a
 // failed read in their place.

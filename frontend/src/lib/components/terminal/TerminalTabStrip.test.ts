@@ -5,7 +5,7 @@ import TerminalTabStrip from './TerminalTabStrip.svelte';
 import {
   createThreadTerminalState,
   type ThreadTerminalStateHandle,
-} from './terminalStore.svelte';
+} from '../../stores/terminalStore.svelte';
 import type { TerminalSessionSummary } from '../../types/terminal';
 
 // TerminalTabStrip is purely presentational: props in, callbacks out. It never

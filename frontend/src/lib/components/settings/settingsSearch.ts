@@ -16,7 +16,7 @@ import {
   settingsSectionDef,
   settingsSectionDescription,
   type SettingsSectionDef,
-} from './sections';
+} from '../../stores/settingsSections';
 import { anyAssistantsOn } from '../../stores/assistants.svelte';
 import { anyTrackersOn } from '../../stores/trackers.svelte';
 import { remoteAccessAvailable } from '../../transport/buildVariant';

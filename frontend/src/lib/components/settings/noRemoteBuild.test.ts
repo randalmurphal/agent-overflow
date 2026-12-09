@@ -11,7 +11,7 @@ import NotificationsSection from './NotificationsSection.svelte';
 import UpdatesSettings from './UpdatesSettings.svelte';
 import ThemeSettings from './ThemeSettings.svelte';
 import { searchHitKey, searchSettings } from './settingsSearch';
-import { SETTINGS_SECTIONS, settingsSectionAvailable, settingsSectionIds } from './sections';
+import { SETTINGS_SECTIONS, settingsSectionAvailable, settingsSectionIds } from '../../stores/settingsSections';
 import { seedSettingsPages } from '../../../test/helpers/settingsPages';
 import { stageNoRemoteBuild } from '../../../test/helpers/buildVariant';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';

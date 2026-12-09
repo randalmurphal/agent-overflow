@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isLocalEnter } from '../../utils/localEnter';
   import type { BackendKey } from '../../transport/backendKey';
-  import type { ThreadTerminalStateHandle } from './terminalStore.svelte';
+  import type { ThreadTerminalStateHandle } from '../../stores/terminalStore.svelte';
   import EditorLink from '../common/EditorLink.svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';

@@ -1,4 +1,4 @@
-import type { ThreadActionCtx } from '../components/sidebar/threadRowActions';
+import type { ThreadActionCtx } from './threadRowActions';
 
 export type ThreadActionConfirmationKind = 'archive' | 'delete';
 

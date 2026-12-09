@@ -68,6 +68,7 @@
     type PendingAttachedBackend,
   } from '../../transport/backendAttach';
   import { scanPairingQr } from '../../native/qr';
+  import { clientDeviceName } from '../../stores/clientDeviceName.svelte';
   import { backendOfflineLabel, backendReachable, getAttachedBackends } from '../../stores/attachedBackends.svelte';
   import {
     addSystem,
@@ -144,7 +145,7 @@
     connectionError = '';
     try {
       if (nativeShell) {
-        const attached = await attachBackendFromLink(raw);
+        const attached = await attachBackendFromLink(raw, clientDeviceName());
         link = '';
         // The form is free the moment the REDEMPTION lands, and the
         // pending row below carries the rest. Holding `adding` for the

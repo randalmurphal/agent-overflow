@@ -1,14 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BuiltTerminal } from './terminalXterm';
-import {
-  clearWarmTerminals,
-  evictWarmTerminalsForBackend,
-  parkWarmTerminal,
-  takeWarmTerminal,
-} from './terminalWarmPool';
+import { parkWarmTerminal, takeWarmTerminal } from './terminalWarmPool';
 import { removePaneLayoutItem, setPaneLayoutItems } from '../../stores/paneLayout.svelte';
 import { trimColdCaches } from '../../utils/idleCacheTrim';
-import { getThreadTerminalState, releaseThreadTerminalState } from './terminalStore.svelte';
+import { getThreadTerminalState, releaseThreadTerminalState } from '../../stores/terminalStore.svelte';
+import { reconcileTerminalSurfaces, resyncTerminalOutputs } from '../../stores/eventsTerminal';
 
 function fakeBuilt(initialWebgl = true): {
   built: BuiltTerminal;
@@ -32,10 +28,6 @@ function fakeBuilt(initialWebgl = true): {
   };
 }
 
-afterEach(() => {
-  clearWarmTerminals();
-});
-
 describe('terminalWarmPool', () => {
   it('discards and disposes a parked terminal whose WebGL2 context was lost while parked', () => {
     const handle = {};
@@ -54,7 +46,10 @@ describe('terminalWarmPool', () => {
     expect(entry.dispose).toHaveBeenCalledOnce();
   });
 
-  it('evicts only warm terminals belonging to the specified backend', () => {
+  it.each([
+    ['a terminal:output gap', resyncTerminalOutputs],
+    ['a reconnect', reconcileTerminalSurfaces],
+  ])('evicts only the warm terminals of the backend %s names', (_, recover) => {
     const handleHome = {};
     const handleRemote = {};
     const homeEntry = fakeBuilt(true);
@@ -75,7 +70,7 @@ describe('terminalWarmPool', () => {
       built: remoteEntry.built,
     });
 
-    evictWarmTerminalsForBackend('peer-1');
+    recover('peer-1');
 
     expect(remoteEntry.dispose).toHaveBeenCalledOnce();
     expect(homeEntry.dispose).not.toHaveBeenCalled();

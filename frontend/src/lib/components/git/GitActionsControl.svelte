@@ -42,7 +42,7 @@
     runRemoveWorktreeAction,
     type GitActionCtx,
     type RemoveWorktreeCtx,
-  } from './gitActions';
+  } from '../../stores/gitActions';
   import type { WorkspaceRef } from '../../types/git';
   import { startNewBranchFromHere } from '../../stores/worktreeIntent.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';

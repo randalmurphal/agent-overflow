@@ -15,9 +15,9 @@
   import { registerTerminalFind, type TerminalFindRegistration } from './terminalFind.svelte';
   import {
     registerMountedTerminalBody,
-    terminalFocusRegion,
     type ThreadTerminalStateHandle,
-  } from './terminalStore.svelte';
+  } from '../../stores/terminalStore.svelte';
+  import { terminalFocusRegion } from './terminalFocusRegion';
   import { closePaneFind, isPaneFindBarFocused } from '../../stores/paneFind.svelte';
   import { insertIntoFocusedFindInput } from '../panes/PaneFindBar.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';

@@ -52,7 +52,7 @@
   import { pathBasename } from '../../utils/pathDisplay';
   import { lastKnownThreadStatusPill, resolveThreadStatusPill } from '../../utils/threadStatusPill';
   import { userFacingError } from '../../utils/userFacingError';
-  import { pullNumberLabel } from '../pulls/pullRowView';
+  import { pullNumberLabel } from '../../stores/pullRowView';
   import PullsProjectError from '../pulls/PullsProjectError.svelte';
   import { forgeFailureFrom, forgeReadFailureCause, rateLimitRetryMessage, type ForgeFailure } from '../../utils/forgeFailure';
   import { prRefFromWire } from '../../utils/prReference';
