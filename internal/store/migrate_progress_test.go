@@ -16,31 +16,8 @@ import (
 func fileDBThrough(t *testing.T, target int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pending.db")
-	db, err := sql.Open("sqlite", poolDSN(path, writerConnPragmas))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	if err := configureDatabase(db, writerConnPragmas); err != nil {
-		t.Fatalf("configure: %v", err)
-	}
-	if err := ensureMigrationTable(db); err != nil {
-		t.Fatalf("migration table: %v", err)
-	}
-	for _, m := range migrations {
-		if m.Version > target {
-			break
-		}
-		apply := applyMigration
-		if m.Rebuild {
-			apply = applyRebuildMigration
-		}
-		if err := apply(db, m); err != nil {
-			t.Fatalf("apply v%d: %v", m.Version, err)
-		}
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close: %v", err)
+	if err := WriteDatabaseThrough(t.Context(), path, target); err != nil {
+		t.Fatalf("write a v%d database: %v", target, err)
 	}
 	return path
 }
@@ -151,18 +128,21 @@ func TestNewWithOptionsReportsEachPendingMigrationBeforeItRuns(t *testing.T) {
 		previous = step.Version
 	}
 
+	// Another database counts its own pending migrations from 1.
 	var reopened []MigrationStep
-	again, err := NewWithOptions(filepath.Join(t.TempDir(), "fresh.db"), Options{OnMigration: func(step MigrationStep) {
+	again, err := NewWithOptions(fileDBThrough(t, migrations[0].Version), Options{OnMigration: func(step MigrationStep) {
 		if step.Activity == "" {
 			reopened = append(reopened, step)
 		}
 	}})
 	if err != nil {
-		t.Fatalf("fresh open: %v", err)
+		t.Fatalf("open the v%d database: %v", migrations[0].Version, err)
 	}
-	_ = again.Close()
-	if len(reopened) != len(migrations) || reopened[0].Index != 1 || reopened[len(reopened)-1].Pending != len(migrations) {
-		t.Fatalf("fresh database reported %d steps, want the whole chain counted from 1", len(reopened))
+	if err := again.Close(); err != nil {
+		t.Fatalf("close the v%d database: %v", migrations[0].Version, err)
+	}
+	if rest := len(migrations) - 1; len(reopened) != rest || reopened[0].Index != 1 || reopened[len(reopened)-1].Pending != rest {
+		t.Fatalf("a v%d database reported %d steps, want the rest of the chain counted from 1", migrations[0].Version, len(reopened))
 	}
 }
 

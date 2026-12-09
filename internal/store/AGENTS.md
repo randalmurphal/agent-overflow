@@ -44,7 +44,9 @@ an atomic persistence decision; they must not become a business-logic layer.
   `migration_v*.go` are the forward-only chain. An unshipped migration may be
   amended in a change that deliberately updates its hash in
   `migrate_freeze_test.go`; a shipped migration never is.
-  Add a migration and a test; record each new version in `migrate_freeze_test.go`.
+  Add a migration and a test; record each new version in `migrate_freeze_test.go`,
+  and regenerate `schema_head.sql`, which a new database is created from
+  ([migration model](../../docs/architecture/sqlite-store.md#migration-model)).
 - A one-time data fix is a migration. Work too long to run at open goes in
   the migration's `Deferred` phase: idempotent, paced, progress in the data.
   A failing item is skipped for the run, recorded, and retried by the next
@@ -287,9 +289,9 @@ Query work on timeline, lifecycle, workflow, or restore paths needs result
 parity and a plan assertion when index use is part of the contract. Use
 `storetest` or a `t.TempDir()` database and never share a database file between
 tests. A migrated store is a clone of the package's template (`storetest.Clone`,
-or `newTestStore` in this package); `New` on a new path or `":memory:"` replays
-the whole chain and belongs only in a test of opening itself. A migration test
-starts from `migrateThrough`, which builds each version once per process.
+or `newTestStore` in this package); `New` on a new path or `":memory:"`
+belongs only in a test of opening itself. A migration test starts from
+`migrateThrough`, which builds each version once per process.
 
 
 Remote spawn changes, their restore-preserved issuance counter and revision-specific acknowledgments live in

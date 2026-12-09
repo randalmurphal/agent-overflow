@@ -1816,10 +1816,11 @@ type MigrationStep struct {
 }
 
 // runMigrationsContext refuses a database a newer build migrated, then sets
-// PRAGMAs, creates the version tracking table, and applies any unapplied
-// migrations in order, bounded by ctx. It reports each pending migration,
-// and each long-running part of a rebuild, to onMigration (which may be
-// nil) before it runs. pragmas are the ones the
+// PRAGMAs, creates the version tracking table, gives a database without an
+// applied migration the chain's schema in one step (createHeadSchema), and
+// applies any unapplied migrations in order, bounded by ctx. It reports
+// each pending migration, and each long-running part of a rebuild, to
+// onMigration (which may be nil) before it runs. pragmas are the ones the
 // writer pool's DSN carries.
 // Cancelling ctx interrupts the running migration; its transaction rolls
 // back and it runs again on the next open.
@@ -1838,8 +1839,14 @@ func runMigrationsContext(ctx context.Context, db *sql.DB, pragmas []connPragma,
 	if err != nil {
 		return err
 	}
+	from := applied
+	if applied == 0 {
+		if from, err = createHeadSchema(ctx, db); err != nil {
+			return err
+		}
+	}
 
-	if err := applyPendingMigrations(ctx, db, applied, onMigration); err != nil {
+	if err := applyPendingMigrations(ctx, db, from, onMigration); err != nil {
 		return err
 	}
 	if applied == 0 {

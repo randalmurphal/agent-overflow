@@ -105,6 +105,20 @@ evaluated SQL of every migration, including referenced schema and trigger text.
 Record new versions before deployment; repair deployed versions with a forward
 migration.
 
+A database without an applied migration does not replay the chain. The open
+runs `schema_head.sql` in one transaction (`createHeadSchema`): the schema
+objects the chain leaves, in the order it created them, the rows it seeds and
+its `migration_versions` rows. Any migration above the file's version then
+runs as pending, so a file older than the chain still ends at the chain's
+schema. The file is generated from the chain:
+`TestHeadSchemaIsTheChainsOutput` fails until a new or amended migration is
+written into it with `STORE_HEAD_SCHEMA_UPDATE=1`, and
+`TestHeadSchemaBuildsTheChainsDatabase` compares a new database with one the
+chain migrated: schema objects and their order, columns, indexes, foreign
+keys, rows, file settings and integrity checks. A seeded value that is the
+row's creation time is listed in `headSchemaCreationTimes`. A fixture that
+needs pending migrations writes its database with `WriteDatabaseThrough`.
+
 The chain only moves forward, so an older build cannot run on a database a
 newer one migrated. Before it configures or migrates anything, `runMigrationsContext`
 refuses a database whose recorded migration version or deferred watermark is
@@ -123,9 +137,9 @@ snapshots it first
 ([no live migration](../specs/app-update.md#no-live-migration)).
 
 A scratch database, such as the one that validates an incoming conversation
-transfer, comes from `NewScratchFromTemplate`: a copy of an empty database the
-chain migrated once per process, equal to a new database except for its own
-identity. Neither the build, the copy nor the open store syncs to disk
+transfer, comes from `NewScratchFromTemplate`: a copy of a new database built
+once per process, equal to another new database except for its own identity.
+Neither the build, the copy nor the open store syncs to disk
 (`Options.scratch`), and its read pool holds one connection
 (`scratchReadConns`), since each connection parses the whole schema. Its
 comment states the build, retry and file contract.
