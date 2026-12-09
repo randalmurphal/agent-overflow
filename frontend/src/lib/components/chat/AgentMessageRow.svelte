@@ -212,7 +212,7 @@
 {/snippet}
 
 <div
-  class="ao-tool-row overflow-hidden"
+  class="ao-tool-row overflow-clip"
   data-testid="agent-message-row"
   data-agent-message-kind={message.kind}
 >

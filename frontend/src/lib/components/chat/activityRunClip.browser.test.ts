@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 // The REAL production stylesheet: every assertion here is coupled to the
-// `.pane-scroll-surface` rules in app.css (zero-width native bar — the clip
-// carries that class alongside `.activity-run-clip`) and to the
-// centered-column classes the run renders inside. Delete the scrollbar rules
-// and the width guard below fails — that is the point of importing it.
+// `.overlay-scroll-surface` rules in app.css (zero-width native bar without
+// `will-change: scroll-position`) and to the centered-column classes the run
+// renders inside. Delete the scrollbar rules and the width guard below fails,
+// which is the point of importing it.
 import '../../../app.css';
 import {
   ACTIVITY_RUN_CAP_REM_PX,
@@ -76,7 +76,7 @@ function mountColumn(): { prose: HTMLElement; clip: HTMLElement; content: HTMLEl
   // Matches ActivityRun's rail geometry.
   run.className = 'relative ml-[14px] border-l border-border-subtle pl-[18px]';
   const clip = document.createElement('div');
-  clip.className = 'activity-run-clip pane-scroll-surface overflow-y-auto overflow-x-hidden';
+  clip.className = 'overlay-scroll-surface overflow-y-auto overflow-x-hidden';
   clip.style.maxHeight = activityRunClipMaxHeight(0);
   const content = document.createElement('div');
   clip.appendChild(content);
@@ -126,12 +126,13 @@ describe('activity run clip — scrollbar suppression', () => {
   // ones: WebKitGTK (production) honors `scrollbar-width`, Chromium honors the
   // pseudo-element. The geometric consequence is checked by hand on a real
   // WebKitGTK build; see docs/architecture/activity-runs.md.
-  it('declares away both scrollbar paths', () => {
+  it('declares away both scrollbar paths without promoting a scroll-position layer', () => {
     const { clip } = mountColumn();
 
     expect(getComputedStyle(clip).scrollbarWidth).toBe('none');
+    expect(getComputedStyle(clip).willChange).toBe('auto');
     const bar = styleRules().find(
-      (rule) => rule.selectorText === '.pane-scroll-surface::-webkit-scrollbar',
+      (rule) => rule.selectorText.includes('.overlay-scroll-surface::-webkit-scrollbar'),
     );
     expect(bar?.style.width).toBe('0px');
     expect(bar?.style.height).toBe('0px');

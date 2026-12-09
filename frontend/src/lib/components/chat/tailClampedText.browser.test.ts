@@ -8,7 +8,7 @@ import '../../../app.css';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { getSettings } from '../../stores/settings.svelte';
 import TailClampedText from './TailClampedText.svelte';
-import { transformTranslateY } from '../../utils/tailSlide';
+import { computedSlideOffsetPx } from '../../utils/tailSlide';
 import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, heightAbove } from '../../utils/tailWindow';
 
 // happy-dom reports zero geometry, so the tail-visibility invariant below can
@@ -163,8 +163,8 @@ describe('TailClampedText line-slide', () => {
     return inner;
   }
 
-  const translateY = (elm: HTMLElement): number =>
-    transformTranslateY(getComputedStyle(elm).transform);
+  const slideOffsetOf = (elm: HTMLElement): number =>
+    computedSlideOffsetPx(getComputedStyle(elm).top);
 
   // Sample every frame until the slide has visibly run AND released back to
   // rest; returns the peak displacement. Sampling (not a fixed frame count)
@@ -174,7 +174,12 @@ describe('TailClampedText line-slide', () => {
   async function slideRanAndSettled(inner: HTMLElement): Promise<number> {
     let maxTy = 0;
     await waitFor(() => {
-      const ty = translateY(inner);
+      const ty = slideOffsetOf(inner);
+      if (ty > 0) {
+        // The slide uses relative `top` rather than `transform` so an 8 KB
+        // unclipped inner wrapper never promotes a GPU backing store.
+        expect(getComputedStyle(inner).transform).toBe('none');
+      }
       maxTy = Math.max(maxTy, ty);
       return maxTy > 2 && ty === 0;
     }, 'line slide ran and settled');
@@ -185,7 +190,7 @@ describe('TailClampedText line-slide', () => {
   async function expectNoSlide(inner: HTMLElement): Promise<void> {
     for (let i = 0; i < 10; i++) {
       await raf();
-      expect(translateY(inner)).toBe(0);
+      expect(slideOffsetOf(inner)).toBe(0);
     }
   }
 
@@ -195,7 +200,7 @@ describe('TailClampedText line-slide', () => {
     await raf();
     await raf(); // initial RO calibration
     const inner = innerOf(mounted.body);
-    expect(translateY(inner)).toBe(0);
+    expect(slideOffsetOf(inner)).toBe(0);
     return { ...mounted, inner };
   }
 
@@ -261,7 +266,7 @@ describe('TailClampedText line-slide', () => {
 
     await raf(); // initial RO calibration
     const inner = innerOf(body);
-    expect(translateY(inner)).toBe(0);
+    expect(slideOffsetOf(inner)).toBe(0);
     const spanBefore = contentSpanPx(body);
 
     // Re-wrap WITHOUT touching `text`: narrower width => more visual lines =>
@@ -504,7 +509,7 @@ describe('TailClampedText wrap-stable window', () => {
     // The cut lands in the frame of the line that pushed the window over
     // the cap, and that line slides in as any landed line does: the content
     // above the box shrank, the line that landed is the slide.
-    expect(transformTranslateY(getComputedStyle(body.firstElementChild as HTMLElement).transform)).toBeGreaterThan(2);
+    expect(computedSlideOffsetPx(getComputedStyle(body.firstElementChild as HTMLElement).top)).toBeGreaterThan(2);
     await waitFor(() => tailOverflowPx(body) <= 1, 'the appended line slid into view');
   });
 
@@ -547,7 +552,7 @@ describe('TailClampedText wrap-stable window', () => {
     expect(contentSpanPx(body)).toBeLessThanOrEqual((TAIL_WINDOW_KEEP_LINES + 2) * lh);
 
     expectSamplesEqual(relBefore, sampleRelative(body, after, samples));
-    expect(transformTranslateY(getComputedStyle(body.firstElementChild as HTMLElement).transform)).toBeGreaterThan(2);
+    expect(computedSlideOffsetPx(getComputedStyle(body.firstElementChild as HTMLElement).top)).toBeGreaterThan(2);
     await waitFor(() => tailOverflowPx(body) <= 1, 'the appended words slid into view');
   });
 
@@ -627,7 +632,7 @@ describe('TailClampedText wrap-stable window', () => {
     // The reflow happened: the previous last character is below the word
     // before it, on the row the append landed.
     expect(row(before.length - 1)).toBeGreaterThan(row(wordStart - 2) + 1);
-    expect(transformTranslateY(getComputedStyle(body.firstElementChild as HTMLElement).transform)).toBeGreaterThan(2);
+    expect(computedSlideOffsetPx(getComputedStyle(body.firstElementChild as HTMLElement).top)).toBeGreaterThan(2);
     await waitFor(() => tailOverflowPx(body) <= 1, 'the completed word slid into view');
   });
 

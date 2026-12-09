@@ -1082,7 +1082,7 @@
         <div
           bind:this={clipEl}
           id={clipId}
-          class="activity-run-clip pane-scroll-surface overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
+          class="overlay-scroll-surface overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
           style:max-height={ACTIVITY_RUN_CAP_CSS}
           use:nestedScroll
           use:readerGestures

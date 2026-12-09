@@ -5,7 +5,7 @@
 
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineSource } from '../../stores/threadPaneRoles';
-import { transformTranslateY } from '../../utils/tailSlide';
+import { computedSlideOffsetPx } from '../../utils/tailSlide';
 import { timelineNodeTurnIndex, type TimelineNode } from '../../utils/subagentGrouping';
 import {
   isUiOracleTraceEnabled,
@@ -477,7 +477,7 @@ function tailOverflowPx(body: HTMLElement): number {
     range.selectNodeContents(last);
   }
   const wrapper = body.firstElementChild;
-  const slideTy = wrapper ? transformTranslateY(getComputedStyle(wrapper).transform) : 0;
+  const slideTy = wrapper ? computedSlideOffsetPx(getComputedStyle(wrapper).top) : 0;
   return Math.round(
     range.getBoundingClientRect().bottom - slideTy - body.getBoundingClientRect().bottom,
   );

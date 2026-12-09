@@ -430,7 +430,7 @@
 {/snippet}
 
 <div
-  class="ao-tool-row overflow-hidden"
+  class="ao-tool-row overflow-clip"
   data-testid="tool-call-card"
   data-tool-kind={classification.icon}
 >

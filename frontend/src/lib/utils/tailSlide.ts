@@ -8,8 +8,8 @@
 // (bug-report-20260806T011635Z: at a burst-fed drain's ceiling rate
 // those re-packs cluster and read as the think block snapping). The
 // component turns each re-pack into motion: it inverts the jump with a
-// translateY on the inner wrapper in the same frame the layout moved,
-// then drains that offset back to zero over the following frames.
+// relative `top` offset on the inner wrapper in the same frame the layout
+// moved, then drains that offset back to zero over the following frames.
 //
 // The drain is a TRACKER, not a fixed-duration transition: every frame
 // it takes a fixed fraction of whatever offset is pending
@@ -188,17 +188,11 @@ export function stepSlide(offset: number, dtMs: number): number {
 }
 
 /**
- * translateY of a COMPUTED transform value (always serialized as
- * `matrix(...)` / `matrix3d(...)`, never a transform-function list).
- * String-parsed rather than `DOMMatrixReadOnly` so it stays testable
- * without a layout engine.
+ * Vertical pixel offset of a COMPUTED `top` value (e.g. `"12.5px"`, `"auto"`).
+ * Non-numeric values (`"auto"`, `""`) return 0.
  */
-export function transformTranslateY(transform: string): number {
-  if (!transform || transform === 'none' || !transform.startsWith('matrix')) return 0;
-  const open = transform.indexOf('(');
-  const close = transform.indexOf(')');
-  if (open < 0 || close < 0) return 0;
-  const parts = transform.slice(open + 1, close).split(',');
-  const ty = Number.parseFloat(parts[transform.startsWith('matrix3d') ? 13 : 5] ?? '0');
-  return Number.isFinite(ty) ? ty : 0;
+export function computedSlideOffsetPx(top: string): number {
+  if (!top || top === 'auto') return 0;
+  const value = Number.parseFloat(top);
+  return Number.isFinite(value) ? value : 0;
 }

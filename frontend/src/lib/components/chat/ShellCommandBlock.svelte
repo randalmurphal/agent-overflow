@@ -73,7 +73,7 @@
 
 <div
   class={[
-    'group/shell min-w-0 overflow-hidden border border-border bg-surface-1 text-left',
+    'group/shell min-w-0 overflow-clip border border-border bg-surface-1 text-left',
     standalone ? 'rounded-[14px] rounded-br-[8px] shadow-sheet' : 'rounded-lg not-last:mb-2',
   ]}
   data-testid="shell-command-block"

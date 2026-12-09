@@ -736,10 +736,10 @@ Scoping that rule per platform is the general fix and is out of scope here.
 
 So the bar is suppressed on the clip (`scrollbar-width: none` for the
 standards path, `::-webkit-scrollbar { width: 0; height: 0 }` for WebKit,
-both of them, because the two engines honor different ones; via the shared
-`.pane-scroll-surface` class since 2026-08-25, when the pane scrollers
-adopted the same suppression plus `will-change: scroll-position`, per
-`app.css`) and the affordance is rendered out of flow:
+both of them, because the two engines honor different ones; via
+`.overlay-scroll-surface` in `app.css`, without the `will-change: scroll-position`
+promotion that `.pane-scroll-surface` reserves for top-level pane scrollers)
+and the affordance is rendered out of flow:
 `components/shared/OverlayScrollbar.svelte` over
 `utils/scroll/overlayScrollbar.ts`, absolutely positioned in the column's
 existing `px-6` padding. Drag uses pointer capture so it survives the pointer

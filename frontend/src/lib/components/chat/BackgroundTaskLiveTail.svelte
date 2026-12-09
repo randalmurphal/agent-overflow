@@ -93,7 +93,7 @@
        is the output's line height, and 1rem is its py-2. -->
   <div
     bind:this={scrollEl}
-    class="pane-scroll-surface max-h-[min(40vh,calc(10lh+1rem))] overflow-y-auto overflow-x-hidden [overflow-anchor:none] px-3 py-2 text-[0.6875rem] leading-relaxed"
+    class="overlay-scroll-surface max-h-[min(40vh,calc(10lh+1rem))] overflow-y-auto overflow-x-hidden [overflow-anchor:none] px-3 py-2 text-[0.6875rem] leading-relaxed"
     use:nestedScroll
     {@attach followTail}
     onscroll={handleScroll}

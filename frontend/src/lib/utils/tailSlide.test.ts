@@ -13,7 +13,7 @@ import {
   SLIDE_MIN_STEP_PX,
   slideDecision,
   stepSlide,
-  transformTranslateY,
+  computedSlideOffsetPx,
   type SlideObservation,
 } from './tailSlide';
 
@@ -260,16 +260,16 @@ describe('stepSlide', () => {
   });
 });
 
-describe('transformTranslateY', () => {
+describe('computedSlideOffsetPx', () => {
   it.each([
-    ['matrix(1, 0, 0, 1, 0, 19.5)', 19.5],
-    ['matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 42.25, 0, 1)', 42.25],
-    // none, empty and unparseable read as zero.
-    ['none', 0],
+    ['19.5px', 19.5],
+    ['42.25px', 42.25],
+    ['0px', 0],
+    // auto, empty and unparseable read as zero.
+    ['auto', 0],
     ['', 0],
-    ['translateY(10px)', 0],
-    ['matrix(garbage', 0],
-  ])('reads %j as translateY %d', (transform, ty) => {
-    expect(transformTranslateY(transform)).toBe(ty);
+    ['garbage', 0],
+  ])('reads %j as offset %d', (top, offset) => {
+    expect(computedSlideOffsetPx(top)).toBe(offset);
   });
 });

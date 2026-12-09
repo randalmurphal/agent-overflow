@@ -30,7 +30,7 @@ import {
   type QuietBottomOptions,
 } from '../../../test/helpers/timelineBrowserHarness';
 import type { Item } from '../../types/models';
-import { stepSlide } from '../../utils/tailSlide';
+import { computedSlideOffsetPx, stepSlide } from '../../utils/tailSlide';
 import { TAIL_CLAMP_LINES } from '../../utils/tailWindow';
 
 setupTimelineHarness();
@@ -202,10 +202,7 @@ type Frame = {
 
 function translateY(el: Element | null): number {
   if (!el) return 0;
-  const tr = getComputedStyle(el).transform;
-  if (tr === 'none') return 0;
-  const parts = tr.slice(tr.indexOf('(') + 1, tr.indexOf(')')).split(',');
-  return Number.parseFloat(parts[5] ?? '0');
+  return computedSlideOffsetPx(getComputedStyle(el).top);
 }
 
 interface Scenario {

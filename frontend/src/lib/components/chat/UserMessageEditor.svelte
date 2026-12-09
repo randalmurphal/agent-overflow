@@ -198,7 +198,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class={sheet
-    ? 'rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet overflow-hidden'
+    ? 'rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet overflow-clip'
     : '-mx-2 -my-1 rounded-[14px] border border-border-subtle bg-surface-1/70'}
   data-testid="user-message-editor"
   data-placement={placement}

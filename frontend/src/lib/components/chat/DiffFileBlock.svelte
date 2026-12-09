@@ -282,7 +282,7 @@
 {/snippet}
 
 <div
-  class="ao-tool-row overflow-hidden"
+  class="ao-tool-row overflow-clip"
   data-testid="diff-file-block"
   data-file-path={file.path}
 >

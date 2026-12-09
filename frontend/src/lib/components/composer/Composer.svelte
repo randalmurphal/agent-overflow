@@ -1173,7 +1173,7 @@
   {/if}
   <!-- The caption floats above the card from this box, which carries the
        card's width so the two share their edges; the card itself clips
-       (overflow-hidden) and could not host it. -->
+       (overflow-clip) and could not host it. -->
   <div class="pointer-events-none relative mx-auto w-full max-w-[68rem]">
   {#if showDictation && dictation}
     <ComposerDictationCaption session={dictation} />
@@ -1182,7 +1182,7 @@
     bind:this={composerRoot}
     inert={draft.moving}
     aria-busy={draft.moving}
-    class="pointer-events-auto w-full rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet overflow-hidden
+    class="pointer-events-auto w-full rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet overflow-clip
            focus-within:border-border focus-within:shadow-menu transition-[border-color,box-shadow] duration-200"
     role="region"
     aria-label="Message Composer"

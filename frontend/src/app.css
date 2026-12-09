@@ -565,33 +565,36 @@ pre, code, kbd, samp, .ansi-body {
 }
 
 /*
- * Pane scroll surfaces: the chat timeline and the activity-run and
- * subagent clips (MessageTimeline.svelte, ActivityRun.svelte,
- * SubagentBodyClip.svelte — each mounts an <OverlayScrollbar> sibling as
- * its scrollbar). These are the surfaces the follow spring glides.
+ * Pane scroll surfaces: top-level pane scrollers (MessageTimeline.svelte,
+ * TicketScreen.svelte) and nested overlay-scrolled clips (ActivityRun.svelte,
+ * SubagentBodyClip.svelte, BackgroundTaskLiveTail.svelte; each mounts an
+ * <OverlayScrollbar> sibling as its scrollbar).
  *
- * `will-change: scroll-position` gives the scroller a composited
- * scrolling layer. Without one, EVERY scroll offset change — the follow
- * spring's per-frame write and real wheel input alike — runs a full
- * main-frame compositor update (Layerize ~1.1ms × 155/s during two-pane
- * streaming, measured 2026-08-25; with the hint, main-thread busy
- * halves and the Oilpan geometry-mapper churn family disappears. Same
- * mechanism A/B'd on the clip during a long streaming run: Layerize
- * 127→46ms/12s). `scroll-position` is NOT the transform promotion the
- * app-wide will-change ban targets: it composits the scrollTop
- * chokepoint's own mechanism rather than creating a second paint
- * position. Costs ~9-14MB of raster tiles per visible pane and ~5MB per
- * visible overflowing clip; off-viewport clip layers hold no tiles
- * (NOW/SOON-bin rasterization).
+ * `will-change: scroll-position` stays on `.pane-scroll-surface` ONLY
+ * (one per visible pane). Without it on the main timeline, every scroll
+ * offset change (the follow spring's per-frame write and real wheel input
+ * alike) runs a full main-frame compositor update (Layerize ~1.1ms x 155/s
+ * during two-pane streaming, measured 2026-08-25; with the hint, main-thread
+ * busy halves and the Oilpan geometry-mapper churn family disappears).
+ * `scroll-position` is NOT the transform promotion the app-wide will-change
+ * ban targets: it composits the scrollTop chokepoint's own mechanism rather
+ * than creating a second paint position.
  *
- * The native bar is suppressed because a classic bar CONSUMES width, so
- * overflow transitions re-wrap the content they announce. The clip is
- * where that bites hardest: a run's overflow toggles constantly (content
- * crossing the cap, the cap inflating on expansion, a chunk mounting,
- * the chip toggle), and each toggle would re-wrap the run's text by
- * 10px. `scrollbar-gutter` is no fix there — the run sits INSIDE the
- * centered column, so a gutter would inset its rows relative to the
- * prose above and below and knock them off the rail the run draws.
+ * Nested clips use `.overlay-scroll-surface` (native bar suppression only,
+ * NO `will-change: scroll-position`). Putting `will-change: scroll-position`
+ * unconditionally on every mounted nested clip forces WebKit to allocate a
+ * tiled IOSurface backing store per mounted run/subagent card (even short
+ * non-overflowing or historical runs in the virtualizer buffer) and
+ * overlap-promotes their overlay siblings.
+ *
+ * The native bar is suppressed on both classes because a classic bar
+ * CONSUMES width, so overflow transitions re-wrap the content they announce.
+ * The clip is where that bites hardest: a run's overflow toggles constantly
+ * (content crossing the cap, the cap inflating on expansion, a chunk
+ * mounting, the chip toggle), and each toggle would re-wrap the run's text
+ * by 10px. `scrollbar-gutter` is no fix there: the run sits INSIDE the
+ * centered column, so a gutter would inset its rows relative to the prose
+ * above and below and knock them off the rail the run draws.
  *
  * Scoped deliberately. Other nested boxes in the app have the same
  * latent shift; adopting the overlay bar there is a separate, visible
@@ -599,10 +602,15 @@ pre, code, kbd, samp, .ansi-body {
  */
 .pane-scroll-surface {
   will-change: scroll-position;
+}
+
+.pane-scroll-surface,
+.overlay-scroll-surface {
   scrollbar-width: none;
 }
 
-.pane-scroll-surface::-webkit-scrollbar {
+.pane-scroll-surface::-webkit-scrollbar,
+.overlay-scroll-surface::-webkit-scrollbar {
   width: 0;
   height: 0;
 }
@@ -1008,7 +1016,7 @@ input[type="search"]::-webkit-search-cancel-button {
   border-style: solid;
   border-color: var(--border-subtle);
   border-radius: var(--radius-field);
-  overflow: hidden;
+  overflow: clip;
 }
 .markdown-body .md-code-snippet > p {
   padding: 0.5rem 0.75rem;
@@ -1604,7 +1612,7 @@ svg[data-mermaid-svg] .labelBox {
   flex: none;
   width: var(--working-sprite-fw);
   height: var(--working-sprite-render-size);
-  overflow: hidden;
+  overflow: clip;
 }
 .working-sprite-strip {
   position: absolute;

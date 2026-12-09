@@ -155,7 +155,7 @@
 </script>
 
 <div
-  class="ao-tool-row overflow-hidden"
+  class="ao-tool-row overflow-clip"
   data-testid="ask-user-question-card"
   data-status={item.status}
 >

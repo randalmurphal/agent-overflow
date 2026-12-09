@@ -17,7 +17,7 @@ import {
 } from '../../../test/helpers/timelineBrowserHarness';
 import type { Item } from '../../types/models';
 import { LIVE_WINDOW_RECUT_CHARS } from '../../utils/liveText';
-import { stepSlide, transformTranslateY } from '../../utils/tailSlide';
+import { computedSlideOffsetPx, stepSlide } from '../../utils/tailSlide';
 import { TAIL_WINDOW_KEEP_LINES } from '../../utils/tailWindow';
 
 setupTimelineHarness();
@@ -244,7 +244,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
           tracked,
           y: bottomOf(tracked) ?? Number.NaN,
           yPrev: prev ? bottomOf(prev.tracked) : null,
-          ty: transformTranslateY(getComputedStyle(inner).transform),
+          ty: computedSlideOffsetPx(getComputedStyle(inner).top),
           rows: Math.round(inner.offsetHeight / Number.parseFloat(getComputedStyle(body).lineHeight)),
         });
       }

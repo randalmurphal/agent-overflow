@@ -26,7 +26,7 @@ function mountTail(text: string, expanded: boolean) {
 async function settle(inner: HTMLElement) {
   await tick();
   await raf();
-  await waitFor(() => inner.style.transform === '', 'thinking slide to settle');
+  await waitFor(() => inner.style.top === '', 'thinking slide to settle');
 }
 
 function lastGlyphBottom(inner: HTMLElement): number {

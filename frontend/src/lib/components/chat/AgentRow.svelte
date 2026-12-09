@@ -264,7 +264,7 @@
   {/if}
 {/snippet}
 
-<div class="ao-tool-row overflow-hidden" data-testid="agent-row" data-tool-kind="robot">
+<div class="ao-tool-row overflow-clip" data-testid="agent-row" data-tool-kind="robot">
   <TranscriptDisclosureHeader
     {agentLayout}
     metrics={headerMetrics}

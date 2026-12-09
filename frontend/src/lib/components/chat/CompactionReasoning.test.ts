@@ -68,7 +68,7 @@ describe('<CompactionReasoning>', () => {
     const collapsed = container.querySelector('[data-testid="compaction-reasoning-body"]');
     expect(collapsed?.textContent).toContain('Reviewing the conversation');
     expect(collapsed?.className).toMatch(/max-h-\[3lh\]/);
-    expect(collapsed?.className).toMatch(/overflow-hidden/);
+    expect(collapsed?.className).toMatch(/overflow-clip/);
     expect(queryByLabelText('Copy reasoning')).toBeNull();
     expect(getAllByRole('button')).toHaveLength(1);
 

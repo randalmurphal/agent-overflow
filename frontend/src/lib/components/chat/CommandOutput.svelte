@@ -279,7 +279,7 @@
   });
 </script>
 
-<div class="ao-tool-row overflow-hidden" data-testid="command-output-row">
+<div class="ao-tool-row overflow-clip" data-testid="command-output-row">
   {#snippet headerIcon()}
     <span data-testid="command-output-icon"><ToolKindIcon kind="terminal" ariaLabel="bash" /></span>
   {/snippet}

@@ -243,7 +243,7 @@
   {/if}
   <!-- Chrome-twin of Composer.svelte's composer-root card. -->
   <div
-    class="select-none overflow-hidden rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet"
+    class="select-none overflow-clip rounded-[var(--radius-composer)] border border-border-subtle bg-card shadow-sheet"
     data-testid="agent-pane-composer-shell"
   >
     <div

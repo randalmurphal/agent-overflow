@@ -23,7 +23,7 @@ import {
   scannedSources,
 } from '../test/sourceScan';
 import browserCompanionActions from '../../../internal/app/app_browser_companion_action.go?raw';
-import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from '../test/compositorSourceScan';
+import { findCompositorSourceFindings, GPU_SURFACE_KINDS, withoutComments } from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
 import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
 import { NUMBERED_KINDS } from './stores/browserActionWire';
@@ -392,7 +392,6 @@ const AUTHORIZED_SCROLL_PRESENTATION_STATE = [
   'lib/components/chat/ProposedPlanReviewSurface.svelte|Tailwind transform utility|class="pointer-events-none absolute left-1/2 top-full h-0 w-0 -translate-x-1/2 border-x-[7px] border-t-[7px] border-x-transparent border-t-border"',
   'lib/components/chat/ProposedPlanReviewSurface.svelte|transform declaration or keyframe|style={`top: ${pendingSelection.composerTop}px; left: ${pendingSelection.composerLeft}px; transform: translate(-50%, 0);`}',
   'lib/components/chat/ProposedPlanReviewSurface.svelte|transform declaration or keyframe|style={`top: ${pendingSelection.triggerTop}px; left: ${pendingSelection.triggerLeft}px; transform: translate(-50%, -100%);`}',
-  "lib/components/chat/TailClampedText.svelte|DOM transform property assignment|inner.style.transform = quantized > 0 ? `translateY(${quantized}px)` : '';",
   'lib/components/chat/TranscriptDisclosureHeader.svelte|Tailwind transform utility|class:rotate-90={expandable && expanded}',
   "lib/components/chat/messageNavRailSync.ts|DOM transform property assignment|strip.style.transform = clip > 0 ? `translateY(${-clip}px)` : '';",
 ] as const;
@@ -413,6 +412,20 @@ const TRANSIENT_SPIN_SITES: Record<string, { count: number; reason: string }> = 
   'lib/components/review/ReviewThreadFooter.svelte': { count: 1, reason: 'a thread resolve' },
   'lib/components/review/ReviewToolbar.svelte': { count: 1, reason: 'a review reload' },
   'lib/components/settings/ProviderAccountsSettings.svelte': { count: 1, reason: 'an account usage refresh' },
+};
+// Top-level pane scrollers allowed to carry `.pane-scroll-surface`
+// (`will-change: scroll-position`). Nested clips (`ActivityRun`,
+// `SubagentBodyClip`, `BackgroundTaskLiveTail`) use `.overlay-scroll-surface`
+// instead so WebKit does not promote a tiled IOSurface per mounted card.
+const PANE_SCROLL_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
+  'lib/components/chat/MessageTimeline.svelte': {
+    count: 1,
+    reason: 'the primary chat timeline scroller (one per visible pane)',
+  },
+  'lib/components/issues/TicketScreen.svelte': {
+    count: 1,
+    reason: 'the primary ticket pane scroller (one per visible pane)',
+  },
 };
 // GPU surface triggers app-wide (test/compositorSourceScan.ts
 // GPU_SURFACE_KINDS). Each can give an element its own backing store or an
@@ -2246,6 +2259,49 @@ describe('architecture', () => {
       'New GPU surface triggers.',
       'Each can allocate a backing store per element, and later overlapping content is composited with it.'
       + ' Measure the surface on WebKit (vmmap owned graphics) before adding a site, and keep it mounted only while shown.',
+    );
+  });
+
+  it('keeps pane-scroll-surface to top-level pane scrollers', () => {
+    const offenders = new Map<string, string[]>();
+    for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
+      const lines = withoutComments(SCANNED.text(file)).split('\n');
+      const hits: string[] = [];
+      lines.forEach((line, index) => {
+        if (/\bpane-scroll-surface\b/.test(line)) {
+          hits.push(`${index + 1}: ${line.trim()}`);
+        }
+      });
+      if (hits.length > 0) offenders.set(repoPath(file), hits);
+    }
+    expectSiteAllowlistExact(
+      offenders,
+      PANE_SCROLL_SURFACE_SITES,
+      'Unexpected pane-scroll-surface sites.',
+      'Nested clips must use overlay-scroll-surface (scrollbar suppression without will-change: scroll-position).',
+    );
+  });
+
+  it('keeps ao-tool-row wrappers free of overflow-hidden', () => {
+    const offenders = new Map<string, string[]>();
+    let toolRowsSeen = 0;
+    for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
+      const lines = withoutComments(SCANNED.text(file)).split('\n');
+      const hits: string[] = [];
+      lines.forEach((line, index) => {
+        if (/\bao-tool-row\b/.test(line)) {
+          toolRowsSeen += 1;
+          if (/\boverflow-hidden\b/.test(line)) hits.push(`${index + 1}: ${line.trim()}`);
+        }
+      });
+      if (hits.length > 0) offenders.set(repoPath(file), hits);
+    }
+    expect(toolRowsSeen, 'the scan found no ao-tool-row sites; it would pass vacuously').toBeGreaterThan(5);
+    expectAllowlistExact(
+      offenders,
+      {},
+      'Tool row wrappers using overflow-hidden.',
+      'Use overflow-clip on ao-tool-row wrappers so clipping does not create a scroll container around composited status indicators.',
     );
   });
 

@@ -3,7 +3,7 @@
   // CompactionReasoning). While collapsed the body shows only the last 3 lines
   // of the streaming tail, bottom-anchored by the LAYOUT ENGINE: a flex column
   // with `justify-content: flex-end` packs the text to the bottom of the
-  // `max-h-[3lh] overflow-hidden` box, so older lines overflow (and are
+  // `max-h-[3lh] overflow-clip` box, so older lines overflow (and are
   // clipped) off the TOP while the newest line stays pinned at the bottom.
   //
   // The ANCHOR is intentionally pure CSS. The previous implementation pinned
@@ -121,12 +121,14 @@
 
   // ── Line-slide animation ─────────────────────────────────────────────
   // When the flex-end anchor re-packs the content one line up at a line
-  // boundary, invert the jump with a translateY on the inner wrapper in
-  // the same frame the layout moved (ResizeObserver callbacks run after
-  // layout, before paint, so nothing flashes), then drain that offset
+  // boundary, invert the jump with a relative `top` offset on the inner
+  // wrapper in the same frame the layout moved (ResizeObserver callbacks run
+  // after layout, before paint, so nothing flashes), then drain that offset
   // back to zero over the next frames — the newest line rises from under
   // the bottom clip edge, which is exactly what a smooth ticker looks
-  // like.
+  // like. Using `position: relative; top` rather than `transform: translateY`
+  // avoids promoting the entire unclipped ~8 KB inner wrapper into a GPU
+  // backing store while painting only the 3 visible lines inside the clip.
   //
   // The RO watches the inner wrapper and the clamp box, whose heights
   // only change at line boundaries (and reflows) — zero per-reveal-tick
@@ -144,7 +146,7 @@
   // line (bug-report-20260904T184019Z). The offset is owned here, so a
   // compounding advance never reads computed style; the loop runs only
   // while an offset is pending, and at rest the wrapper carries no
-  // inline transform at all.
+  // inline offset at all.
   let slideMemory: SlideObservation | null = null;
   let slideOffset = 0;
   let slideFrame = 0;
@@ -176,7 +178,7 @@
     if (inner === lastSlideEl && quantized === lastSlidePx) return;
     lastSlideEl = inner;
     lastSlidePx = quantized;
-    inner.style.transform = quantized > 0 ? `translateY(${quantized}px)` : '';
+    inner.style.top = quantized > 0 ? `${quantized}px` : '';
   }
 
   function clearSlide(): void {
@@ -436,8 +438,8 @@
      row that remounts already-expanded and never renders its clamp. -->
 <!-- The inner wrapper exists for the slide animation: it is the element
      whose height tracks the content (the RO's line-boundary signal) and the
-     transform target for the FLIP. It must be the outer flex column's ONLY
-     child — with `whitespace-pre-wrap`, stray template whitespace inside
+     relative-offset target for the slide. It must be the outer flex column's
+     ONLY child: with `whitespace-pre-wrap`, stray template whitespace inside
      the flex container would become a real anonymous flex item. -->
 <span
   {id}
@@ -446,10 +448,10 @@
   data-find-text={findText ? '' : undefined}
   class={[
     'flex-1 min-w-0 text-[0.75rem] text-fg-muted/70 italic whitespace-pre-wrap leading-relaxed',
-    expanded ? 'block' : 'flex flex-col justify-end max-h-[3lh] overflow-hidden',
+    expanded ? 'block' : 'flex flex-col justify-end max-h-[3lh] overflow-clip',
     extraClass || null,
   ]}
   {@attach bindElements}
   {@attach observeSlideGeometry}
   {@attach updateWindow}
-><span class="block">{rendered}</span></span>
+><span class={expanded ? 'block' : 'relative block'}>{rendered}</span></span>

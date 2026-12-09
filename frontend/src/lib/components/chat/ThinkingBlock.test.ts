@@ -112,7 +112,7 @@ describe('<ThinkingBlock>', () => {
     });
     const body = container.querySelector('[data-testid="thinking-body"]');
     expect(body?.className).toMatch(/max-h-\[3lh\]/);
-    expect(body?.className).toMatch(/overflow-hidden/);
+    expect(body?.className).toMatch(/overflow-clip/);
   });
 
   it('removes the max-height cap once expanded', async () => {
@@ -133,7 +133,7 @@ describe('<ThinkingBlock>', () => {
 
     const body = container.querySelector('[data-testid="thinking-body"]');
     expect(body?.className).not.toMatch(/max-h-\[3lh\]/);
-    expect(body?.className).not.toMatch(/overflow-hidden/);
+    expect(body?.className).not.toMatch(/overflow-clip/);
   });
 
   it('stays tail-clamped through the streaming → settled boundary', async () => {

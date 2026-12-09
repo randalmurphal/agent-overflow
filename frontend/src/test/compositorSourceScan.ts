@@ -142,7 +142,7 @@ const ENDS_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
  * or a `//` inside authored content is retained. HTML comments are removed
  * first because Svelte markup sits outside the TypeScript grammar.
  */
-function withoutComments(source: string): string {
+export function withoutComments(source: string): string {
   const chars = [...source];
   const blank = (start: number, end: number): void => {
     for (let i = start; i < end; i += 1) {

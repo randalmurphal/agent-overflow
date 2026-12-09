@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import TailClampedText from './TailClampedText.svelte';
+import { computedSlideOffsetPx } from '../../utils/tailSlide';
 import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_MIN_KEEP_CHARS } from '../../utils/tailWindow';
 import { observeDisplayFrameStepMs } from '../../utils/scroll/cadence';
 import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
@@ -23,7 +24,7 @@ describe('<TailClampedText>', () => {
     });
     const className = container.querySelector('[data-testid="body"]')?.className ?? '';
     expect(className).toMatch(/max-h-\[3lh\]/);
-    expect(className).toMatch(/overflow-hidden/);
+    expect(className).toMatch(/overflow-clip/);
     // The flex bottom-anchor IS the fix (replaces the old imperative
     // `scrollTop = scrollHeight` pin). Lock it here so its removal fails fast in
     // happy-dom; the real-geometry behaviour is guarded in
@@ -37,7 +38,7 @@ describe('<TailClampedText>', () => {
     });
     const className = container.querySelector('[data-testid="body"]')?.className ?? '';
     expect(className).not.toMatch(/max-h-\[3lh\]/);
-    expect(className).not.toMatch(/overflow-hidden/);
+    expect(className).not.toMatch(/overflow-clip/);
   });
 
   // The wrap-stable layout window (tailWindow.ts). Only the newline-cut
@@ -162,10 +163,7 @@ describe('<TailClampedText>', () => {
           {} as ResizeObserver,
         );
       };
-      const inlineTranslateY = (el: HTMLElement): number => {
-        const match = /^translateY\(([-\d.]+)px\)$/.exec(el.style.transform);
-        return match ? Number(match[1]) : 0;
-      };
+      const inlineSlideTop = (el: HTMLElement): number => computedSlideOffsetPx(el.style.top);
 
       // Establish 240Hz display cadence on the shared observer, then set up a
       // clamped baseline (3 lines = 60px) and grow by one 20px line to arm a 20px slide.
@@ -174,12 +172,13 @@ describe('<TailClampedText>', () => {
       for (let i = 0; i < 6; i++) observeDisplayFrameStepMs(interval);
       emitSizes(60, 60);
       emitSizes(80, 60);
-      expect(inlineTranslateY(inner)).toBe(20);
+      expect(inlineSlideTop(inner)).toBe(20);
+      expect(inner.style.transform).toBe('');
 
       // Advance across a full 60Hz tick boundary (4 delivered 240Hz frames, 3 of
       // which repeat the previous presentation timestamp). Every single frame must
       // move the slide strictly closer to 0.
-      let prevY = inlineTranslateY(inner);
+      let prevY = inlineSlideTop(inner);
       let repeatedTicksObserved = 0;
       let lastTs = -1;
       for (let i = 0; i < 6; i++) {
@@ -187,7 +186,7 @@ describe('<TailClampedText>', () => {
         if (ts === lastTs) repeatedTicksObserved += 1;
         lastTs = ts;
         clock.tick(interval, ts);
-        const nextY = inlineTranslateY(inner);
+        const nextY = inlineSlideTop(inner);
         expect(nextY).toBeLessThan(prevY);
         prevY = nextY;
       }
@@ -227,10 +226,7 @@ describe('<TailClampedText>', () => {
           {} as ResizeObserver,
         );
       };
-      const inlineTranslateY = (el: HTMLElement): number => {
-        const match = /^translateY\(([-\d.]+)px\)$/.exec(el.style.transform);
-        return match ? Number(match[1]) : 0;
-      };
+      const inlineSlideTop = (el: HTMLElement): number => computedSlideOffsetPx(el.style.top);
 
       // Simulate one slow 49ms layout frame during timeline mount seeding shared cadence.
       observeDisplayFrameStepMs(49, 49);
@@ -238,12 +234,13 @@ describe('<TailClampedText>', () => {
       // Arm one 19.5px line slide, then advance a single normal 60Hz (16.67ms) frame.
       emitSizes(58.5, 58.5);
       emitSizes(78, 58.5);
-      expect(inlineTranslateY(inner)).toBe(19.5);
+      expect(inlineSlideTop(inner)).toBe(19.5);
+      expect(inner.style.transform).toBe('');
 
       clock.tick(1000 / 60);
       // One 60Hz frame drains 35% of 19.5px -> ~12.75px (dy ~-6.75px),
       // never a 49ms teleport down to 5.25px (dy -14.25px).
-      expect(inlineTranslateY(inner)).toBeGreaterThanOrEqual(12);
+      expect(inlineSlideTop(inner)).toBeGreaterThanOrEqual(12);
     } finally {
       clock.restore();
       vi.unstubAllGlobals();

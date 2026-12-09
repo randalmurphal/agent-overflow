@@ -85,7 +85,7 @@ export const chatMarkdownTheme: Theme = {
     // `border-border-subtle` alongside `border-0`: border WIDTH and border
     // COLOR are separate concerns, and this block is one `border` away from
     // painting. Inert at zero width today.
-    base: 'md-blk my-(--markdown-block-gap) w-full overflow-hidden rounded-md border-0 border-border-subtle flex flex-col bg-code-block',
+    base: 'md-blk my-(--markdown-block-gap) w-full overflow-clip rounded-md border-0 border-border-subtle flex flex-col bg-code-block',
     // Same background as base — the inner container is mostly there for the
     // relative positioning the host's copy overlay expects.
     container: 'relative overflow-visible bg-transparent p-0 font-mono text-[0.8125rem]',
@@ -191,7 +191,7 @@ export const chatMarkdownTheme: Theme = {
   // marker class: the duplicate is inert, and dropping one is a free cleanup
   // for whoever next edits this entry.
   mermaid: {
-    base: 'group md-blk group relative my-(--markdown-block-gap) h-auto rounded-md border-0 border-border-subtle bg-surface-1 overflow-hidden items-center min-h-[300px]',
+    base: 'group md-blk group relative my-(--markdown-block-gap) h-auto rounded-md border-0 border-border-subtle bg-surface-1 overflow-clip items-center min-h-[300px]',
     buttons: 'absolute right-1 top-1 flex h-fit w-fit items-center gap-1',
   },
   math: { block: 'md-blk', inline: '' },
