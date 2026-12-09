@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/sessionimport"
+	"agent-overflow/internal/stringsx"
 )
 
 // assistantContentBlock is the subset of fields every block type on an
@@ -465,22 +466,11 @@ func errorEnumToHumanCopy(enum string) string {
 	case "unknown":
 		return "API error"
 	default:
-		return "API error: " + truncate(enum, maxAssistantErrorEnumChars)
+		return "API error: " + stringsx.TruncateRunes(enum, maxAssistantErrorEnumChars, "...")
 	}
 }
 
 const maxAssistantErrorEnumChars = 64
-
-func truncate(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "..."
-}
 
 // appendToolUseEvent handles `tool_use` blocks. ExitPlanMode takes a
 // dedicated path (proposed-plan event); TodoWrite takes a dedicated

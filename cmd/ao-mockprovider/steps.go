@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/scenario"
+	"agent-overflow/internal/workspacepath"
 )
 
 // runSteps executes a step list in order. reportSteps is true for
@@ -274,12 +275,7 @@ func cwdOutsideWorkspaceRoot(cwd string) (string, bool) {
 	if root == "" {
 		return "", false
 	}
-	return root, !pathWithin(resolvePath(root), resolvePath(cwd))
-}
-
-// pathWithin reports whether path is root itself or lives under it.
-func pathWithin(root, path string) bool {
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	return root, !workspacepath.Within(resolvePath(cwd), resolvePath(root))
 }
 
 func resolvePath(p string) string {

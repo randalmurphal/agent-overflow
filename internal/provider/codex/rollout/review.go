@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 const importedCodexReviewToolName = "codex_review"
@@ -142,7 +143,7 @@ func (c *converter) exitReviewItem(item turnItem) {
 	c.review.exited = true
 	c.review.pendingText = ""
 	if item.ReviewOutput != nil {
-		c.review.fallback = firstNonBlank(
+		c.review.fallback = stringsx.FirstNonBlank(
 			item.ReviewOutput.OverallExplanation,
 			item.ReviewOutput.OverallCorrectness,
 		)
@@ -183,7 +184,7 @@ func (c *converter) completeReviewTurn(env envelope, aborted bool) bool {
 		completion = &provider.WireTurnCompleteMeta{
 			StopReason:   "aborted",
 			Aborted:      true,
-			ErrorMessage: "Turn " + firstNonBlank(strings.TrimSpace(payload.Reason), "aborted"),
+			ErrorMessage: "Turn " + stringsx.FirstNonBlank(strings.TrimSpace(payload.Reason), "aborted"),
 		}
 	} else {
 		var payload taskCompletePayload
@@ -200,7 +201,7 @@ func (c *converter) completeReviewTurn(env envelope, aborted bool) bool {
 	if failed {
 		completion = &provider.WireTurnCompleteMeta{
 			StopReason:   "error",
-			ErrorMessage: firstNonBlank(c.review.errorText, "Code review failed"),
+			ErrorMessage: stringsx.FirstNonBlank(c.review.errorText, "Code review failed"),
 		}
 	}
 	c.closeTurn(completion, completedAt)
@@ -229,7 +230,7 @@ func (c *converter) finishReview(aborted bool) bool {
 		result = "Code review finished without returning a result."
 	}
 
-	resultID := "codex-review-result:" + firstNonBlank(run.outerTurnID, lineUUID(c.lineStart))
+	resultID := "codex-review-result:" + stringsx.FirstNonBlank(run.outerTurnID, lineUUID(c.lineStart))
 	c.emit(provider.ProviderEvent{
 		Kind:           provider.EventContentBlockStop,
 		Role:           "assistant",
@@ -293,7 +294,7 @@ func reviewLaunchMeta(run *reviewConversion) json.RawMessage {
 		"toolName": importedCodexReviewToolName,
 		"input": map[string]any{
 			"tool":                "review",
-			"prompt":              firstNonBlank(run.hint, reviewTargetLabel(run.target)),
+			"prompt":              stringsx.FirstNonBlank(run.hint, reviewTargetLabel(run.target)),
 			"model":               run.model,
 			"newAgentNickname":    "Code review",
 			"newAgentRole":        "review",
@@ -344,7 +345,7 @@ func reviewOutputFallback(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &output) != nil {
 		return ""
 	}
-	return firstNonBlank(output.OverallExplanation, output.OverallCorrectness)
+	return stringsx.FirstNonBlank(output.OverallExplanation, output.OverallCorrectness)
 }
 
 func reviewChildSourceUUID(childID, sourceUUID string) string {

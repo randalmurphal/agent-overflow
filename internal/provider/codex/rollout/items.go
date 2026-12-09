@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // `event_msg/item_completed` — the record set a PAGINATED rollout is built
@@ -224,7 +225,7 @@ func (c *converter) applyCommandExecutionItem(p itemCompletedPayload, item turnI
 			cwd:      pathFromURI(item.Cwd),
 			exitCode: item.ExitCode,
 			isError:  item.ExitCode != nil && *item.ExitCode != 0,
-			output:   firstNonBlank(item.AggregatedOutput, item.Stdout, item.Stderr),
+			output:   stringsx.FirstNonBlank(item.AggregatedOutput, item.Stdout, item.Stderr),
 			extra:    map[string]any{},
 		},
 	}
@@ -270,7 +271,7 @@ func (c *converter) applyFileChangeItem(p itemCompletedPayload, item turnItem) {
 		itemType: "fileChange",
 		what:     "patch result",
 		enrich: toolEnrichment{
-			output:    firstNonBlank(item.Stdout, item.Stderr),
+			output:    stringsx.FirstNonBlank(item.Stdout, item.Stderr),
 			diffPatch: assembleUnifiedPatch(item.Changes),
 			extra:     map[string]any{},
 		},
@@ -383,7 +384,7 @@ func (c *converter) applyDynamicToolCallItem(p itemCompletedPayload, item turnIt
 	if len(item.Error) > 0 && !isJSONNull(item.Error) {
 		var message string
 		if json.Unmarshal(item.Error, &message) == nil && message != "" {
-			ev.enrich.output = firstNonBlank(message, ev.enrich.output)
+			ev.enrich.output = stringsx.FirstNonBlank(message, ev.enrich.output)
 		}
 	}
 	c.applyItemEndEvent(p, ev)
@@ -430,8 +431,8 @@ func (c *converter) applyImageViewItem(p itemCompletedPayload, item turnItem) {
 // megabytes of payload the import writer would persist as tool output. The
 // saved path is what a reader can act on.
 func (c *converter) applyImageGenerationItem(p itemCompletedPayload, item turnItem) {
-	saved := firstNonBlank(item.SavedPath, item.SavedPathCC)
-	revised := firstNonBlank(item.RevisedPrompt, item.RevisedPromptCC)
+	saved := stringsx.FirstNonBlank(item.SavedPath, item.SavedPathCC)
+	revised := stringsx.FirstNonBlank(item.RevisedPrompt, item.RevisedPromptCC)
 	ev := endEvent{
 		callID:   item.ID,
 		toolName: "image_generation",

@@ -120,10 +120,7 @@ func (s *diskStore) scan() error {
 	if !filepath.IsAbs(s.dir) {
 		return errors.New("derivative cache directory is not absolute")
 	}
-	if err := os.MkdirAll(s.dir, appdirs.PrivateDirPerm); err != nil {
-		return err
-	}
-	if err := os.Chmod(s.dir, appdirs.PrivateDirPerm); err != nil {
+	if err := appdirs.EnsurePrivateDir(s.dir); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(s.dir)

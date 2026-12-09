@@ -183,12 +183,12 @@ func TestReadableDirsForThreadNeverGrantsAncestorTopLevelDirForLegacyFlatImage(t
 	s, meta := newTestStores(t)
 	seedThread(t, meta, "source")
 	sourceDir := filepath.Join(s.Root(), "source")
-	if err := os.MkdirAll(sourceDir, privateDirPerm); err != nil {
+	if err := os.MkdirAll(sourceDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	legacyRel := "source/legacy-img.png"
 	png := realPNG(t)
-	if err := os.WriteFile(filepath.Join(s.Root(), legacyRel), png, sensitiveFilePerm); err != nil {
+	if err := os.WriteFile(filepath.Join(s.Root(), legacyRel), png, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := meta.InsertAttachment(store.Attachment{

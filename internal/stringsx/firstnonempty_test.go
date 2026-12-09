@@ -43,3 +43,24 @@ func TestFirstNonEmptyTrimmed(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstNonBlank(t *testing.T) {
+	cases := []struct {
+		name  string
+		input []string
+		want  string
+	}{
+		{"empty args", nil, ""},
+		{"all blank", []string{"", " ", "\t\n"}, ""},
+		{"first wins", []string{"a", "b"}, "a"},
+		{"whitespace treated as empty", []string{"   ", "x"}, "x"},
+		{"keeps the value's whitespace", []string{"", "  hello\n", "x"}, "  hello\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FirstNonBlank(tc.input...); got != tc.want {
+				t.Fatalf("FirstNonBlank(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}

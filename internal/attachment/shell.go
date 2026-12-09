@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
 
@@ -79,7 +80,7 @@ func (s *Store) SaveShellOutput(threadID string, shell store.AttachmentShell, ca
 			s.rollbackStagedWrite(id, tmpPath, absolutePath)
 		}
 	}()
-	if err := os.MkdirAll(filepath.Dir(absolutePath), privateDirPerm); err != nil {
+	if err := os.MkdirAll(filepath.Dir(absolutePath), appdirs.PrivateDirPerm); err != nil {
 		return store.Attachment{}, fmt.Errorf("attachment: mkdir: %w", err)
 	}
 	size, err := copyFileTo(capturePath, tmpPath)

@@ -8,14 +8,11 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/appdirs"
 )
 
 const defaultMaxBytes int64 = 10 * 1024 * 1024 // 10 MB
-
-const (
-	privateDirPerm    os.FileMode = 0o700
-	sensitiveFilePerm os.FileMode = 0o600
-)
 
 // LogEntry is a single structured log record serialized as one JSON line.
 type LogEntry struct {
@@ -45,15 +42,15 @@ func NewLogger(path string, maxBytes int64) (*Logger, error) {
 	}
 
 	dir := filepath.Dir(path)
-	if err := ensurePrivateDir(dir); err != nil {
+	if err := appdirs.EnsurePrivateDir(dir); err != nil {
 		return nil, fmt.Errorf("logging: create parent dirs: %w", err)
 	}
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, sensitiveFilePerm)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, appdirs.SensitiveFilePerm)
 	if err != nil {
 		return nil, fmt.Errorf("logging: open file: %w", err)
 	}
-	if err := chmodSensitiveFile(path); err != nil {
+	if err := appdirs.ChmodSensitiveFile(path); err != nil {
 		return nil, errors.Join(fmt.Errorf("logging: repair file permissions: %w", err), f.Close())
 	}
 
@@ -123,7 +120,7 @@ func (l *Logger) rotate(chmod func(string) error) error {
 	if err := os.Rename(l.path, backup1); err != nil {
 		// If renaming current file fails, try to reopen it anyway so the
 		// logger remains usable.
-		f, openErr := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, sensitiveFilePerm)
+		f, openErr := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, appdirs.SensitiveFilePerm)
 		if openErr != nil {
 			l.file = nil
 			return fmt.Errorf("rename current and reopen: %w (rename: %w)", openErr, err)
@@ -141,7 +138,7 @@ func (l *Logger) rotate(chmod func(string) error) error {
 		}
 	}
 
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, sensitiveFilePerm)
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, appdirs.SensitiveFilePerm)
 	if err != nil {
 		l.file = nil
 		return errors.Join(permissionErr, fmt.Errorf("create new log file: %w", err))
@@ -153,24 +150,6 @@ func (l *Logger) rotate(chmod func(string) error) error {
 	l.file = f
 	l.written = 0
 	return permissionErr
-}
-
-func ensurePrivateDir(path string) error {
-	if err := os.MkdirAll(path, privateDirPerm); err != nil {
-		return err
-	}
-	return os.Chmod(path, privateDirPerm)
-}
-
-func chmodSensitiveFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil
-	}
-	return os.Chmod(path, sensitiveFilePerm)
 }
 
 func (l *Logger) logValue(value any) error {
@@ -194,7 +173,7 @@ func (l *Logger) logValue(value any) error {
 	l.written += int64(n)
 
 	if l.written >= l.maxBytes {
-		if err := l.rotate(chmodSensitiveFile); err != nil {
+		if err := l.rotate(appdirs.ChmodSensitiveFile); err != nil {
 			return fmt.Errorf("logging: rotate: %w", err)
 		}
 	}

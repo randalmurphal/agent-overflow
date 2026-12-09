@@ -7,6 +7,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 const maxTasksPerThread = 1024
@@ -259,10 +260,10 @@ func (r *Router) taskStepsLocked(threadID string) []TodoStep {
 		// what makes that a property of the projection rather than of the
 		// provider's good behavior.
 		steps = append(steps, TodoStep{
-			Step:   truncateRunes(task.Subject, maxTodoStepRunes),
-			Status: truncateRunes(task.Status, maxTodoStatusRunes),
-			ID:     truncateRunes(task.ID, maxTodoIDRunes),
-			Owner:  truncateRunes(task.Owner, maxTodoOwnerRunes),
+			Step:   stringsx.TruncateRunes(task.Subject, maxTodoStepRunes, "..."),
+			Status: stringsx.TruncateRunes(task.Status, maxTodoStatusRunes, "..."),
+			ID:     stringsx.TruncateRunes(task.ID, maxTodoIDRunes, "..."),
+			Owner:  stringsx.TruncateRunes(task.Owner, maxTodoOwnerRunes, "..."),
 		})
 	}
 	return steps

@@ -39,6 +39,28 @@ func TailRunes(s string, maxBytes int) string {
 	return s[start:]
 }
 
+// TruncateRunes returns s if it has at most n runes, otherwise its first n
+// runes followed by suffix. If n is non-positive, returns the empty string.
+// Each invalid UTF-8 byte counts as one rune and is kept as it is. The cut
+// result shares s's memory when suffix is empty.
+func TruncateRunes(s string, n int, suffix string) string {
+	if n <= 0 {
+		return ""
+	}
+	// Byte length bounds the rune count, so short inputs return at once.
+	if len(s) <= n {
+		return s
+	}
+	count := 0
+	for i := range s {
+		if count == n {
+			return s[:i] + suffix
+		}
+		count++
+	}
+	return s
+}
+
 // CompleteRunePrefix returns the length of s without a trailing rune that has
 // begun and not finished, for a caller that cuts a byte stream into pieces
 // that must each decode. Bytes that are not part of an unfinished rune,

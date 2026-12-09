@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/importir"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // End records — `exec_command_end`, `patch_apply_end`, `mcp_tool_call_end`,
@@ -211,7 +212,7 @@ func (c *converter) applyExecCommandEnd(env envelope) {
 			cwd:      p.Cwd,
 			exitCode: p.ExitCode,
 			isError:  p.ExitCode != nil && *p.ExitCode != 0,
-			output:   firstNonBlank(p.AggregatedOutput, p.Stdout, p.Stderr),
+			output:   stringsx.FirstNonBlank(p.AggregatedOutput, p.Stdout, p.Stderr),
 			extra:    map[string]any{},
 		},
 	}
@@ -238,7 +239,7 @@ func (c *converter) applyPatchApplyEnd(env envelope) {
 		itemType: "fileChange",
 		what:     "patch result",
 		enrich: toolEnrichment{
-			output:    firstNonBlank(p.Stdout, p.Stderr),
+			output:    stringsx.FirstNonBlank(p.Stdout, p.Stderr),
 			diffPatch: assembleUnifiedPatch(p.Changes),
 			extra:     map[string]any{},
 		},
@@ -416,14 +417,4 @@ func (c *converter) applyWebSearchEnd(env envelope) {
 		ev.input = map[string]any{"query": p.Query}
 	}
 	c.applyEndEvent(ev)
-}
-
-// firstNonBlank skips blank values but preserves the original whitespace.
-func firstNonBlank(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }

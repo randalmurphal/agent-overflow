@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
+	"agent-overflow/internal/workspacepath"
 )
 
 const claudeCommandOutputFileMaxBytes = 8 * 1024 * 1024
@@ -795,7 +796,7 @@ func readClaudeTaskOutputFile(path string, maxBytes int64) ([]byte, map[string]a
 
 func isAllowedClaudeOutputPath(path string) bool {
 	for _, root := range allowedClaudeOutputRoots() {
-		if pathWithinRoot(path, root) {
+		if workspacepath.Within(path, root) {
 			return true
 		}
 	}
@@ -870,15 +871,6 @@ func computeAllowedClaudeOutputRoots() []string {
 		roots = append(roots, resolved)
 	}
 	return roots
-}
-
-func pathWithinRoot(path, root string) bool {
-	path = filepath.Clean(path)
-	root = filepath.Clean(root)
-	if path == root {
-		return true
-	}
-	return strings.HasPrefix(path, root+string(os.PathSeparator))
 }
 
 // backgroundTaskNotificationPlaceholderSummary is what the notification

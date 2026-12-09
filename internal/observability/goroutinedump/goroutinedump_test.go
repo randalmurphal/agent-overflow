@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/appdirs"
 )
 
 func TestWriteCreatesDirAndDumpsStacks(t *testing.T) {
@@ -40,8 +42,8 @@ func TestWriteCreatesDirAndDumpsStacks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat dump: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != sensitiveFilePerm {
-		t.Fatalf("dump perms = %v, want %v — dumps name process internals", perm, sensitiveFilePerm)
+	if perm := info.Mode().Perm(); perm != appdirs.SensitiveFilePerm {
+		t.Fatalf("dump perms = %v, want %v: dumps name process internals", perm, appdirs.SensitiveFilePerm)
 	}
 }
 
@@ -66,8 +68,8 @@ func TestWriteRepairsALooseDirectoryMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat dir: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != privateDirPerm {
-		t.Fatalf("dir perms = %v, want %v — dumps name process internals", perm, privateDirPerm)
+	if perm := info.Mode().Perm(); perm != appdirs.PrivateDirPerm {
+		t.Fatalf("dir perms = %v, want %v: dumps name process internals", perm, appdirs.PrivateDirPerm)
 	}
 }
 

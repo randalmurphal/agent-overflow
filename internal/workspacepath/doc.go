@@ -1,5 +1,5 @@
-// Package workspacepath validates user-supplied workspace-relative
-// paths. The single exported helper rejects empty / absolute / parent-
-// escaping inputs and returns the OS-cleaned relative form callers can
-// safely join under a workspace root.
+// Package workspacepath holds lexical path checks. NormalizeRelative
+// rejects empty, absolute and parent-escaping workspace-relative inputs and
+// returns the OS-cleaned relative form; Within reports whether a path lies
+// under a root.
 package workspacepath

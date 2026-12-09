@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
 )
 
@@ -50,12 +51,6 @@ const (
 	MaxSpritesBytes = 24 << 20
 	MaxSprites      = 32
 )
-
-// privateDirPerm matches internal/atomicfile's directory mode: the
-// reference-asset write goes through that package, and the directory it
-// creates on demand must not disagree with the one EnsureBoot creates up
-// front.
-const privateDirPerm os.FileMode = 0o700
 
 // idPattern is the sprite-id shape: filename stems are kebab-case ASCII,
 // the same rule theme ids follow. Anchored and length-bounded so an id
@@ -163,7 +158,7 @@ func (s *Service) ensureBootLocked() error {
 }
 
 func (s *Service) bootLocked() error {
-	if err := ensurePrivateDir(s.dir); err != nil {
+	if err := os.MkdirAll(s.dir, appdirs.PrivateDirPerm); err != nil {
 		return fmt.Errorf("workingsprite: create working-sprites dir: %w", err)
 	}
 	return refreshEmbeddedAsset(s.dir, ReferenceFileName)
@@ -400,8 +395,4 @@ func refreshEmbeddedAsset(dir, name string) error {
 		return fmt.Errorf("workingsprite: seed %s: %w", name, err)
 	}
 	return nil
-}
-
-func ensurePrivateDir(path string) error {
-	return os.MkdirAll(path, privateDirPerm)
 }

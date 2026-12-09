@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/forgeapi"
 	"agent-overflow/internal/gitenv"
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/stringsx"
 )
 
 const (
@@ -584,7 +585,7 @@ func (c *Core) removeWorktree(cwd, path string, force bool, lift func(reason str
 			return &WorktreeLockedError{Path: path, Reason: entry.lockReason}
 		}
 		if _, stderr, err := c.Execute(cwd, "worktree", "unlock", "--", path); err != nil {
-			return fmt.Errorf("git worktree unlock failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
+			return fmt.Errorf("git worktree unlock failed: %s", stringsx.FirstNonBlank(strings.TrimSpace(stderr), err.Error()))
 		}
 	}
 

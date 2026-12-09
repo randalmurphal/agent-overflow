@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/stringsx"
 )
 
 // The GitHub PR read: one GraphQL operation, PRTick, per pump tick, with
@@ -880,7 +881,7 @@ func githubCheckSummary(checks []CheckStatus) CheckSummary {
 }
 
 func addCheckBucket(summary *CheckSummary, check CheckStatus) {
-	switch strings.ToUpper(firstNonBlank(check.Conclusion, check.Status)) {
+	switch strings.ToUpper(stringsx.FirstNonBlank(check.Conclusion, check.Status)) {
 	case "SUCCESS":
 		summary.Success++
 	case "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
@@ -892,16 +893,6 @@ func addCheckBucket(summary *CheckSummary, check CheckStatus) {
 	default:
 		summary.Pending++
 	}
-}
-
-// firstNonBlank skips blank values but preserves the original whitespace.
-func firstNonBlank(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func normalizeGitHubMergeability(mergeable, mergeStateStatus string) string {

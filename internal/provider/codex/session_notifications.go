@@ -6,9 +6,9 @@ import (
 	"log"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 const maxSubagentNotificationDedupEntries = 1024
@@ -714,7 +714,7 @@ func decodeMCPStartupUpdate(params json.RawMessage) (MCPStartupUpdate, bool) {
 	return MCPStartupUpdate{
 		Name:          parsed.Name,
 		State:         parsed.Status,
-		Error:         truncateRuneSafe(parsed.Error, mcpStartupErrorMaxBytes),
+		Error:         stringsx.ClipRunes(parsed.Error, mcpStartupErrorMaxBytes),
 		FailureReason: strings.TrimSpace(parsed.FailureReason),
 	}, true
 }
@@ -773,18 +773,6 @@ const (
 	// the session heap through invented names.
 	mcpStartupStateMaxEntries = 128
 )
-
-// truncateRuneSafe cuts s at limit bytes, backing off to the previous
-// rune boundary so the cut never manufactures U+FFFD.
-func truncateRuneSafe(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	for limit > 0 && !utf8.RuneStart(s[limit]) {
-		limit--
-	}
-	return s[:limit]
-}
 
 func decodeMCPOAuthCompletion(params json.RawMessage) (name string, success bool, errMsg string, ok bool) {
 	// Wire field is `name` (McpServerOauthLoginCompletedNotification,

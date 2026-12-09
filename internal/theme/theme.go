@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
 )
 
@@ -62,11 +63,6 @@ const (
 	DefaultUITheme   = "default"
 	DefaultCodeTheme = "github"
 )
-
-// privateDirPerm matches internal/atomicfile's directory mode: every
-// write here goes through that package, and the directory it creates on
-// demand must not disagree with the one EnsureBoot creates up front.
-const privateDirPerm os.FileMode = 0o700
 
 // idPattern is the theme-id shape: filename stems are kebab-case ASCII.
 // Anchored and length-bounded so an id can never escape its directory or
@@ -212,7 +208,7 @@ func (s *Service) ensureBootLocked(legacyMode string) error {
 }
 
 func (s *Service) bootLocked(legacyMode string) error {
-	if err := ensurePrivateDir(s.dir); err != nil {
+	if err := os.MkdirAll(s.dir, appdirs.PrivateDirPerm); err != nil {
 		return fmt.Errorf("theme: create themes dir: %w", err)
 	}
 	var errs []error
@@ -416,7 +412,7 @@ func (s *Service) SetAppearance(appearance Appearance) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := ensurePrivateDir(s.dir); err != nil {
+	if err := os.MkdirAll(s.dir, appdirs.PrivateDirPerm); err != nil {
 		return fmt.Errorf("theme: create themes dir: %w", err)
 	}
 	if err := writeAppearance(s.AppearancePath(), normalized); err != nil {
@@ -559,10 +555,6 @@ func refreshEmbeddedAsset(dir, name string) error {
 		return fmt.Errorf("theme: seed %s: %w", name, err)
 	}
 	return nil
-}
-
-func ensurePrivateDir(path string) error {
-	return os.MkdirAll(path, privateDirPerm)
 }
 
 func isAllowedMode(mode string) bool {

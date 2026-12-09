@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/stringsx"
 )
 
 // reconstruct.go turns the raw Anthropic /v1/messages SSE stream of one agent
@@ -602,17 +603,7 @@ func parseRetryableStreamError(raw json.RawMessage) (message string, ok bool) {
 	if message == "" {
 		message = ev.Error.Type
 	}
-	return truncateRunes(message, maxStreamErrorMessageChars), true
-}
-
-// truncateRunes caps a string at n runes without splitting a multi-byte
-// codepoint. Used to bound the upstream-controlled api_retry error copy.
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
+	return stringsx.TruncateRunes(message, maxStreamErrorMessageChars, ""), true
 }
 
 // rawString decodes a JSON string value, returning "" for absent, null, or a

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/stringsx"
 )
 
 // GitLab's management writes and the reads beside them (ForgeManager).
@@ -229,7 +230,7 @@ func logins(people []PRPerson) []string {
 func labelNames(labels []PRLabel) []string {
 	out := make([]string, 0, len(labels))
 	for _, label := range labels {
-		out = append(out, firstNonBlank(label.Name, label.ID))
+		out = append(out, stringsx.FirstNonBlank(label.Name, label.ID))
 	}
 	return out
 }

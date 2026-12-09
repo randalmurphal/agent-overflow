@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // A window a pane page opens (window.open, a target=_blank link or form, a
@@ -57,7 +59,7 @@ type PopupReport struct {
 // MaxPopupURLBytes and further while its escaped form does not fit.
 func (r PopupReport) Encode() (string, error) {
 	// Valid first, so the address the backend decodes is the one bounded.
-	r.URL = truncateUTF8(strings.ToValidUTF8(r.URL, "�"), MaxPopupURLBytes)
+	r.URL = stringsx.ClipRunes(strings.ToValidUTF8(r.URL, "�"), MaxPopupURLBytes)
 	if err := r.validate(); err != nil {
 		return "", err
 	}
@@ -73,7 +75,7 @@ func (r PopupReport) Encode() (string, error) {
 		// The ids fit with room to spare. A byte of the address is at most
 		// six of the report (\u00XX), so this cut never takes more than the
 		// excess needs, and each one shortens the address.
-		r.URL = truncateUTF8(r.URL, max(len(r.URL)-(over+5)/6, 0))
+		r.URL = stringsx.ClipRunes(r.URL, max(len(r.URL)-(over+5)/6, 0))
 	}
 }
 

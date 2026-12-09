@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/readonlytools"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/workflowtools"
 )
@@ -208,8 +209,8 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 			} `json:"ReplacementChunks"`
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
-			oldStr := firstNonBlank(params.Target, params.TargetContent)
-			newStr := firstNonBlank(params.Replacement, params.ReplacementContent)
+			oldStr := stringsx.FirstNonBlank(params.Target, params.TargetContent)
+			newStr := stringsx.FirstNonBlank(params.Replacement, params.ReplacementContent)
 			if oldStr == "" && newStr == "" && len(params.ReplacementChunks) > 0 {
 				var oldParts, newParts []string
 				for _, ch := range params.ReplacementChunks {
@@ -249,7 +250,7 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 			CodeContent string `json:"CodeContent"`
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
-			if content := firstNonBlank(params.Content, params.CodeContent); content != "" {
+			if content := stringsx.FirstNonBlank(params.Content, params.CodeContent); content != "" {
 				fields["content"] = content
 			}
 		}
@@ -318,10 +319,10 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
 			fields := map[string]any{}
-			if pat := firstNonBlank(params.Query, params.Pattern, params.PatternLower); pat != "" {
+			if pat := stringsx.FirstNonBlank(params.Query, params.Pattern, params.PatternLower); pat != "" {
 				fields["pattern"] = pat
 			}
-			if path := firstNonBlank(params.SearchPath, params.Path, params.PathLower); path != "" {
+			if path := stringsx.FirstNonBlank(params.SearchPath, params.Path, params.PathLower); path != "" {
 				fields["path"] = path
 			}
 			if params.Glob != "" {
@@ -352,10 +353,10 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
 			fields := map[string]any{}
-			if pat := firstNonBlank(params.Pattern, params.PatternLower); pat != "" {
+			if pat := stringsx.FirstNonBlank(params.Pattern, params.PatternLower); pat != "" {
 				fields["pattern"] = pat
 			}
-			if path := firstNonBlank(params.SearchDirectory, params.DirectoryPath, params.Path, params.PathLower); path != "" {
+			if path := stringsx.FirstNonBlank(params.SearchDirectory, params.DirectoryPath, params.Path, params.PathLower); path != "" {
 				fields["path"] = path
 			}
 			if len(fields) > 0 {
@@ -376,10 +377,10 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
 			fields := map[string]any{}
-			if q := firstNonBlank(params.Query, params.QueryUpper); q != "" {
+			if q := stringsx.FirstNonBlank(params.Query, params.QueryUpper); q != "" {
 				fields["query"] = q
 			}
-			if d := firstNonBlank(params.Domain, params.DomainUp); d != "" {
+			if d := stringsx.FirstNonBlank(params.Domain, params.DomainUp); d != "" {
 				fields["allowed_domains"] = []string{d}
 			}
 			if len(fields) > 0 {
@@ -399,7 +400,7 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
 			fields := map[string]any{}
-			if targetURL := firstNonBlank(params.URL, params.URLLower); targetURL != "" {
+			if targetURL := stringsx.FirstNonBlank(params.URL, params.URLLower); targetURL != "" {
 				fields["url"] = targetURL
 			}
 			if params.Prompt != "" {
@@ -488,7 +489,7 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 			if params.Prompt != "" {
 				fields["prompt"] = params.Prompt
 			}
-			if p := firstNonBlank(params.Path, params.ImageName); p != "" {
+			if p := stringsx.FirstNonBlank(params.Path, params.ImageName); p != "" {
 				fields["path"] = p
 			}
 			if len(fields) > 0 {
@@ -541,7 +542,7 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 			Description string `json:"Description"`
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
-			desc := firstNonBlank(params.Name, params.Description)
+			desc := stringsx.FirstNonBlank(params.Name, params.Description)
 			if desc != "" {
 				if reshaped, err := json.Marshal(map[string]any{"description": desc, "name": params.Name}); err == nil {
 					norm.Input = reshaped
@@ -565,7 +566,7 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 			ScriptPath  string `json:"ScriptPath"`
 		}
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
-			if desc := firstNonBlank(params.Description, params.ScriptPath); desc != "" {
+			if desc := stringsx.FirstNonBlank(params.Description, params.ScriptPath); desc != "" {
 				if reshaped, err := json.Marshal(map[string]any{"description": desc, "script_path": params.ScriptPath}); err == nil {
 					norm.Input = reshaped
 				}
@@ -616,7 +617,7 @@ func (f *Flavor) NormalizeToolComplete(u *acp.ToolCallUpdate, started acp.Normal
 		if len(rawIn) > 0 && json.Unmarshal(rawIn, &params) == nil {
 			path := extractLocationOrInputPath(u, rawIn, "Path", "TargetFile", "file_path", "path")
 			if params.ArtifactMetadata != nil && params.ArtifactMetadata.RequestFeedback {
-				body := firstNonBlank(params.Content, params.CodeContent)
+				body := stringsx.FirstNonBlank(params.Content, params.CodeContent)
 				// For edit_file / replace_file_content / multi_replace_file_content,
 				// read the full updated artifact file from disk so ProposedPlan is
 				// never truncated to a single hunk or dropped on multi-chunk edits.
@@ -626,7 +627,7 @@ func (f *Flavor) NormalizeToolComplete(u *acp.ToolCallUpdate, started acp.Normal
 					}
 				}
 				if body == "" {
-					body = firstNonBlank(params.Replacement, params.ReplacementContent)
+					body = stringsx.FirstNonBlank(params.Replacement, params.ReplacementContent)
 				}
 				if strings.TrimSpace(body) != "" {
 					norm.ProposedPlan = body
@@ -638,7 +639,7 @@ func (f *Flavor) NormalizeToolComplete(u *acp.ToolCallUpdate, started acp.Normal
 				if path != "" {
 					switch rawName {
 					case "write_file", "write_to_file", "write":
-						if content := firstNonBlank(params.Content, params.CodeContent); content != "" && len(content) <= maxInlineFallbackDiffBytes {
+						if content := stringsx.FirstNonBlank(params.Content, params.CodeContent); content != "" && len(content) <= maxInlineFallbackDiffBytes {
 							if patch := acp.BuildUnifiedDiff(path, "", content); patch != "" {
 								norm.DiffPatch = patch
 								norm.DiffFilePath = path
@@ -646,8 +647,8 @@ func (f *Flavor) NormalizeToolComplete(u *acp.ToolCallUpdate, started acp.Normal
 							}
 						}
 					case "edit_file", "replace_file_content", "edit":
-						oldStr := firstNonBlank(params.Target, params.TargetContent)
-						newStr := firstNonBlank(params.Replacement, params.ReplacementContent)
+						oldStr := stringsx.FirstNonBlank(params.Target, params.TargetContent)
+						newStr := stringsx.FirstNonBlank(params.Replacement, params.ReplacementContent)
 						if (oldStr != "" || newStr != "") && len(oldStr)+len(newStr) <= maxInlineFallbackDiffBytes {
 							if patch := acp.BuildUnifiedDiff(path, oldStr, newStr); patch != "" {
 								norm.DiffPatch = patch
@@ -724,7 +725,7 @@ func (f *Flavor) NormalizeToolComplete(u *acp.ToolCallUpdate, started acp.Normal
 	// the launch row permanently running because run_command settles via
 	// tool_call_update(completed) rather than a separate terminal event.
 	if u.Status == "in_progress" && (rawName == "run_command" || started.ItemType == "command_execution") {
-		if taskID, logPath, ok := parseAgyBackgroundTaskOutput(firstNonBlank(norm.CommandOut, norm.Content)); ok {
+		if taskID, logPath, ok := parseAgyBackgroundTaskOutput(stringsx.FirstNonBlank(norm.CommandOut, norm.Content)); ok {
 			norm.IsBackground = true
 			norm.BackgroundTaskID = taskID
 			norm.OutputFile = logPath
@@ -954,7 +955,7 @@ func (f *Flavor) ExtractTodoUpdate(u *acp.ToolCallUpdate) ([]acp.PlanEntry, bool
 	if u == nil {
 		return nil, false
 	}
-	name := strings.TrimSpace(firstNonBlank(u.Name, u.Title))
+	name := strings.TrimSpace(stringsx.FirstNonBlank(u.Name, u.Title))
 	if !strings.EqualFold(name, "update_steps") {
 		return nil, false
 	}
@@ -975,7 +976,7 @@ func (f *Flavor) ExtractTodoUpdate(u *acp.ToolCallUpdate) ([]acp.PlanEntry, bool
 	}
 	entries := make([]acp.PlanEntry, 0, len(payload.Steps))
 	for _, s := range payload.Steps {
-		text := strings.TrimSpace(firstNonBlank(s.Title, s.Content, s.Step))
+		text := strings.TrimSpace(stringsx.FirstNonBlank(s.Title, s.Content, s.Step))
 		if text == "" {
 			continue
 		}
@@ -1355,16 +1356,6 @@ func extractLocationOrInputPath(u *acp.ToolCallUpdate, rawIn json.RawMessage, ke
 	return ""
 }
 
-// firstNonBlank skips blank values but preserves the original whitespace.
-func firstNonBlank(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // knownAOMCPServers lists AO's own loopback MCP servers in both wire
 // spellings (agy may replace hyphens with underscores) so single-underscore
 // `mcp_<server>_<tool>` names split cleanly even when server names contain
@@ -1446,7 +1437,7 @@ func extractConversationID(rawOut json.RawMessage, content string) string {
 			ID             string `json:"conversation_id"`
 		}
 		if json.Unmarshal(rawOut, &obj) == nil {
-			if id := firstNonBlank(obj.ConversationID, obj.ID); id != "" {
+			if id := stringsx.FirstNonBlank(obj.ConversationID, obj.ID); id != "" {
 				return strings.TrimSpace(id)
 			}
 		}
@@ -1509,7 +1500,7 @@ func extractGeneratedImageFields(rawIn, startedIn, rawOut json.RawMessage, conte
 
 	inPath, inPrompt := readInput(rawIn)
 	stPath, stPrompt := readInput(startedIn)
-	prompt = firstNonBlank(inPrompt, stPrompt)
+	prompt = stringsx.FirstNonBlank(inPrompt, stPrompt)
 
 	if len(rawOut) > 0 {
 		var obj map[string]any
@@ -1544,7 +1535,7 @@ func extractGeneratedImageFields(rawIn, startedIn, rawOut json.RawMessage, conte
 		}
 	}
 	if path == "" {
-		path = normalizeImagePath(firstNonBlank(inPath, stPath))
+		path = normalizeImagePath(stringsx.FirstNonBlank(inPath, stPath))
 	}
 	return path, prompt
 }

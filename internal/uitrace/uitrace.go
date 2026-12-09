@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
 )
 
@@ -29,9 +30,6 @@ const (
 	MaxBatchBytes = 2 * 1024 * 1024
 	MaxLineBytes  = 64 * 1024
 	MaxFileBytes  = 10 * 1024 * 1024
-
-	privateDirPerm    os.FileMode = 0o700
-	sensitiveFilePerm os.FileMode = 0o600
 )
 
 // Tracer appends compact frontend diagnostic records (render traces or
@@ -92,18 +90,18 @@ func (t *Tracer) Append(lines []string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if err := ensurePrivateDir(filepath.Dir(t.path)); err != nil {
+	if err := appdirs.EnsurePrivateDir(filepath.Dir(t.path)); err != nil {
 		return "", fmt.Errorf("create ui trace directory: %w", err)
 	}
 	if err := rotateIfNeeded(t.path, int64(byteCount)); err != nil {
 		return "", err
 	}
 
-	file, err := os.OpenFile(t.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, sensitiveFilePerm)
+	file, err := os.OpenFile(t.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, appdirs.SensitiveFilePerm)
 	if err != nil {
 		return "", fmt.Errorf("open ui trace file: %w", err)
 	}
-	if err := chmodSensitiveFile(t.path); err != nil {
+	if err := appdirs.ChmodSensitiveFile(t.path); err != nil {
 		_ = file.Close()
 		return "", fmt.Errorf("repair ui trace file permissions: %w", err)
 	}
@@ -134,7 +132,7 @@ func (t *Tracer) Bookmark(now time.Time) (string, error) {
 	defer t.mu.Unlock()
 
 	bookmarkDir := filepath.Join(filepath.Dir(t.path), BookmarkSubdir)
-	if err := ensurePrivateDir(bookmarkDir); err != nil {
+	if err := appdirs.EnsurePrivateDir(bookmarkDir); err != nil {
 		return "", fmt.Errorf("create ui trace bookmark directory: %w", err)
 	}
 	name := fmt.Sprintf("bug-report-%s.jsonl", now.UTC().Format("20060102T150405Z"))
@@ -182,7 +180,7 @@ func writeBookmark(dest string, sources []string) (bool, error) {
 // fillBookmark copies each existing source into out, in order, and syncs
 // it. It answers whether any source existed.
 func fillBookmark(out *os.File, sources []string) (bool, error) {
-	if err := out.Chmod(sensitiveFilePerm); err != nil {
+	if err := out.Chmod(appdirs.SensitiveFilePerm); err != nil {
 		return false, fmt.Errorf("repair ui trace bookmark permissions: %w", err)
 	}
 	wroteAny := false
@@ -320,26 +318,8 @@ func rotateIfNeeded(path string, pendingBytes int64) error {
 	if err := os.Rename(path, rotatedPath); err != nil {
 		return fmt.Errorf("rotate ui trace file: %w", err)
 	}
-	if err := chmodSensitiveFile(rotatedPath); err != nil {
+	if err := appdirs.ChmodSensitiveFile(rotatedPath); err != nil {
 		return fmt.Errorf("repair rotated ui trace permissions: %w", err)
 	}
 	return nil
-}
-
-func ensurePrivateDir(path string) error {
-	if err := os.MkdirAll(path, privateDirPerm); err != nil {
-		return err
-	}
-	return os.Chmod(path, privateDirPerm)
-}
-
-func chmodSensitiveFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil
-	}
-	return os.Chmod(path, sensitiveFilePerm)
 }
