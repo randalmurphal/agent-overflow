@@ -16,8 +16,12 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { detachBackend, takePinnedBackend } from '../transport/backends';
 import { stageBackend } from '../../test/helpers/backends';
 
-function summary(threadId: string, open: number, needYou = 0): ThreadWorkerSummary {
-  return { threadId, open, needYou };
+function summary(threadId: string, open: number, needYou = 0, background = 0): ThreadWorkerSummary {
+  return { threadId, open, background, needYou };
+}
+
+function counts(open: number, needYou = 0, background = 0) {
+  return { open, background, needYou };
 }
 
 /** One page, the last unless `next` names where the following one starts. */
@@ -52,16 +56,16 @@ describe('thread worker summaries', () => {
       page(takePinnedBackend() === 'gpu' ? [summary('remote', 2, 1)] : [summary('local', 3)]));
     await refreshThreadWorkerSummaries();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(getThreadWorkerCounts('local')).toEqual({ open: 3, needYou: 0 });
-    expect(getThreadWorkerCounts('remote')).toEqual({ open: 2, needYou: 1 });
-    expect(getThreadWorkerCounts('none')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('local')).toEqual(counts(3, 0));
+    expect(getThreadWorkerCounts('remote')).toEqual(counts(2, 1));
+    expect(getThreadWorkerCounts('none')).toEqual(counts(0, 0));
 
     // A later bulk read that leaves a thread out clears it, on that computer only.
     setBindingMock('ListThreadWorkerSummaries', async () =>
       page(takePinnedBackend() === 'gpu' ? [] : [summary('local', 3)]));
     await refreshThreadWorkerSummaries('gpu');
-    expect(getThreadWorkerCounts('remote')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('local')).toEqual({ open: 3, needYou: 0 });
+    expect(getThreadWorkerCounts('remote')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('local')).toEqual(counts(3, 0));
   });
 
   it('reads every page of a computer, and clears a thread the pages leave out only after the last', async () => {
@@ -77,13 +81,13 @@ describe('thread worker summaries', () => {
     await vi.advanceTimersByTimeAsync(0);
     // The first page answered: nothing it holds or leaves out has landed.
     expect(asked).toEqual(['', 'm']);
-    expect(getThreadWorkerCounts('a')).toEqual({ open: 1, needYou: 0 });
-    expect(getThreadWorkerCounts('z')).toEqual({ open: 4, needYou: 0 });
+    expect(getThreadWorkerCounts('a')).toEqual(counts(1, 0));
+    expect(getThreadWorkerCounts('z')).toEqual(counts(4, 0));
     second.answer(page([summary('q', 5, 5)]));
     await bulk;
-    expect(getThreadWorkerCounts('a')).toEqual({ open: 2, needYou: 0 });
-    expect(getThreadWorkerCounts('q')).toEqual({ open: 5, needYou: 5 });
-    expect(getThreadWorkerCounts('z')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('a')).toEqual(counts(2, 0));
+    expect(getThreadWorkerCounts('q')).toEqual(counts(5, 5));
+    expect(getThreadWorkerCounts('z')).toEqual(counts(0, 0));
   });
 
   it('keeps the counts a computer had when a later page of its bulk read fails', async () => {
@@ -94,8 +98,8 @@ describe('thread worker summaries', () => {
       throw new Error('database is locked');
     });
     await refreshThreadWorkerSummaries();
-    expect(getThreadWorkerCounts('a')).toEqual({ open: 1, needYou: 0 });
-    expect(getThreadWorkerCounts('z')).toEqual({ open: 4, needYou: 0 });
+    expect(getThreadWorkerCounts('a')).toEqual(counts(1, 0));
+    expect(getThreadWorkerCounts('z')).toEqual(counts(4, 0));
     expect(await reported()).toHaveLength(1);
   });
 
@@ -110,7 +114,7 @@ describe('thread worker summaries', () => {
     expect(get).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(500);
     expect(asked).toEqual(['gpu:spawner']);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 4, needYou: 2 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(4, 2));
   });
 
   it('keeps a frame\'s newer answer over a bulk read that started before it and answers after', async () => {
@@ -121,11 +125,11 @@ describe('thread worker summaries', () => {
     setBindingMock('GetThreadWorkerSummary', async (threadId: string) => summary(threadId, 1, 1));
     applyThreadAgentRowsChanged({ threadId: 'spawner' }, HOME_BACKEND);
     await vi.advanceTimersByTimeAsync(500);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 1, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(1, 1));
     // The bulk answer was read before the frame's change.
     bulkAnswer.answer(page([summary('spawner', 5)]));
     await bulk;
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 1, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(1, 1));
   });
 
   it('keeps a bulk read\'s newer answer over a single read that started before it and answers after', async () => {
@@ -139,7 +143,7 @@ describe('thread worker summaries', () => {
     await refreshThreadWorkerSummaries();
     one.answer(summary('spawner', 0));
     await vi.advanceTimersByTimeAsync(0);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 7, needYou: 3 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(7, 3));
   });
 
   it('keeps a newer bulk read\'s absence over a single read that started before it, for a thread never counted', async () => {
@@ -153,7 +157,7 @@ describe('thread worker summaries', () => {
     await refreshThreadWorkerSummaries();
     one.answer(summary('spawner', 1));
     await vi.advanceTimersByTimeAsync(0);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(0, 0));
     expect(threadWorkerSummaryRetentionForTest()).toEqual({ ...EMPTY_RETENTION, snapshots: 1 });
   });
 
@@ -171,13 +175,13 @@ describe('thread worker summaries', () => {
     await refreshThreadWorkerSummaries();
     older.answer(page([summary('spawner', 9), summary('other', 1)]));
     await first;
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 3, needYou: 0 });
-    expect(getThreadWorkerCounts('other')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(3, 0));
+    expect(getThreadWorkerCounts('other')).toEqual(counts(0, 0));
     // The newer read left the thread out; the older read answering late
     // did not take its place as the computer's watermark.
     one.answer(summary('ghost', 8));
     await vi.advanceTimersByTimeAsync(0);
-    expect(getThreadWorkerCounts('ghost')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('ghost')).toEqual(counts(0, 0));
   });
 
   it('applies no answer of a computer detached and attached again while the read was out', async () => {
@@ -196,8 +200,8 @@ describe('thread worker summaries', () => {
     bulk.answer(page([summary('remote', 4), summary('other', 1)]));
     await reading;
     await vi.advanceTimersByTimeAsync(0);
-    expect(getThreadWorkerCounts('remote')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('other')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('remote')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('other')).toEqual(counts(0, 0));
     expect(threadWorkerSummaryRetentionForTest()).toEqual(EMPTY_RETENTION);
   });
 
@@ -210,7 +214,7 @@ describe('thread worker summaries', () => {
     setBindingMock('GetThreadWorkerSummary', async (threadId: string) => summary(threadId, 0));
     for (let i = 0; i < 50; i++) applyThreadAgentRowsChanged({ threadId: `t${i}` }, HOME_BACKEND);
     await vi.advanceTimersByTimeAsync(500);
-    for (let i = 0; i < 50; i++) expect(getThreadWorkerCounts(`t${i}`)).toEqual({ open: 0, needYou: 0 });
+    for (let i = 0; i < 50; i++) expect(getThreadWorkerCounts(`t${i}`)).toEqual(counts(0, 0));
     expect(threadWorkerSummaryRetentionForTest()).toEqual({ ...EMPTY_RETENTION, snapshots: 1 });
     detachBackend(HOME_BACKEND);
     expect(threadWorkerSummaryRetentionForTest()).toEqual(EMPTY_RETENTION);
@@ -230,8 +234,8 @@ describe('thread worker summaries', () => {
     applyThreadAgentRowsGap('gpu');
     await vi.advanceTimersByTimeAsync(0);
     expect(reads).toEqual(['gpu']);
-    expect(getThreadWorkerCounts('remote')).toEqual({ open: 6, needYou: 0 });
-    expect(getThreadWorkerCounts('local')).toEqual({ open: 1, needYou: 0 });
+    expect(getThreadWorkerCounts('remote')).toEqual(counts(6, 0));
+    expect(getThreadWorkerCounts('local')).toEqual(counts(1, 0));
   });
 
   it('drops a detached computer\'s counts and its queued reads', async () => {
@@ -244,8 +248,8 @@ describe('thread worker summaries', () => {
     detachBackend('gpu');
     await vi.advanceTimersByTimeAsync(500);
     expect(get).not.toHaveBeenCalled();
-    expect(getThreadWorkerCounts('remote')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('local')).toEqual({ open: 1, needYou: 0 });
+    expect(getThreadWorkerCounts('remote')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('local')).toEqual(counts(1, 0));
   });
 
   it('keeps the last counts when a read fails, and reports it to the diagnostics log', async () => {
@@ -257,7 +261,7 @@ describe('thread worker summaries', () => {
     await vi.advanceTimersByTimeAsync(500);
     setBindingMock('ListThreadWorkerSummaries', async () => { throw new Error('database is locked'); });
     await refreshThreadWorkerSummaries();
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 2, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(2, 1));
     expect(await reported()).toHaveLength(2);
     expect((await reported())[0]!.detail).toContain('database is locked');
     expect(diagnostics.warnings().filter((line) => line.includes('database is locked'))).toHaveLength(2);
@@ -273,18 +277,18 @@ describe('thread worker summaries', () => {
     await refreshThreadWorkerSummaries();
     expect(list).toHaveBeenCalledTimes(1);
     // Until a read answers the row shows no badge, as for no workers.
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(0, 0));
     await vi.advanceTimersByTimeAsync(2_999);
     expect(list).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(list).toHaveBeenCalledTimes(2);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(0, 0));
     // The second retry waits twice as long.
     await vi.advanceTimersByTimeAsync(5_999);
     expect(list).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(list).toHaveBeenCalledTimes(3);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 3, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(3, 1));
     expect(await reported()).toHaveLength(2);
     // Once it answered nothing reads it again.
     await vi.advanceTimersByTimeAsync(120_000);
@@ -299,7 +303,7 @@ describe('thread worker summaries', () => {
     await refreshThreadWorkerSummaries();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(getBindingMock('ListThreadWorkerSummaries')).toHaveBeenCalledTimes(1);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(0, 0));
     expect(await reported()).toHaveLength(0);
     expect(threadWorkerSummaryRetentionForTest().failed).toBe(0);
   });
@@ -315,13 +319,13 @@ describe('thread worker summaries', () => {
     applyThreadAgentRowsChanged({ threadId: 'spawner' }, HOME_BACKEND);
     await vi.advanceTimersByTimeAsync(500);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 2, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(2, 1));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(get).toHaveBeenCalledTimes(2);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 2, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(2, 1));
     await vi.advanceTimersByTimeAsync(6_000);
     expect(get).toHaveBeenCalledTimes(3);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 4, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(4, 0));
     await vi.advanceTimersByTimeAsync(120_000);
     expect(get).toHaveBeenCalledTimes(3);
     expect(threadWorkerSummaryRetentionForTest().failed).toBe(0);
@@ -347,7 +351,7 @@ describe('thread worker summaries', () => {
     one.answer(Promise.reject(new Error('database is locked')) as unknown as ThreadWorkerSummary);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 5, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(5, 0));
   });
 
   it('keeps the retry of a failed read when an older bulk read answers after it', async () => {
@@ -372,7 +376,7 @@ describe('thread worker summaries', () => {
     fail = false;
     await vi.advanceTimersByTimeAsync(3_000);
     expect(get).toHaveBeenCalledTimes(2);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 3, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(3, 1));
   });
 
   it('keeps the retry of a failed bulk read when an older one answers after it', async () => {
@@ -391,7 +395,7 @@ describe('thread worker summaries', () => {
     await first;
     await vi.advanceTimersByTimeAsync(3_500);
     expect(list).toHaveBeenCalledTimes(3);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 4, needYou: 0 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(4, 0));
   });
 
   it('leaves a read the connection dropped to the reconnect, which reads the computer again', async () => {
@@ -406,7 +410,7 @@ describe('thread worker summaries', () => {
     // The reconnect's resync.
     await refreshThreadWorkerSummaries();
     expect(list).toHaveBeenCalledTimes(1);
-    expect(getThreadWorkerCounts('spawner')).toEqual({ open: 1, needYou: 1 });
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(1, 1));
   });
 
   it('forgets a deleted thread\'s counts, and every answer for it still out', async () => {
@@ -426,8 +430,8 @@ describe('thread worker summaries', () => {
 
     applyThreadUpdated({ action: 'deleted', id: 'gone' });
     applyThreadUpdated({ action: 'deleted', id: 'failing' });
-    expect(getThreadWorkerCounts('gone')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('failing')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('gone')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('failing')).toEqual(counts(0, 0));
 
     // The reads out when the threads went answer: none lands, and the one
     // that failed for a deleted thread is not retried.
@@ -437,9 +441,9 @@ describe('thread worker summaries', () => {
     await reading;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(get).toHaveBeenCalledTimes(2);
-    expect(getThreadWorkerCounts('gone')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('failing')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('kept')).toEqual({ open: 2, needYou: 0 });
+    expect(getThreadWorkerCounts('gone')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('failing')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('kept')).toEqual(counts(2, 0));
     expect(threadWorkerSummaryRetentionForTest()).toEqual({ ...EMPTY_RETENTION, counts: 1, owners: 1, snapshots: 1 });
 
     // A thread deleted while its failed read waits on the backoff is not read again.
@@ -456,11 +460,11 @@ describe('thread worker summaries', () => {
     setBindingMock('ListThreadWorkerSummaries', async () => page([summary('kept', 1)]));
     await refreshThreadWorkerSummaries();
     applyThreadAgentRowsChanged({ threadId: 'kept' }, HOME_BACKEND);
-    expect(getThreadWorkerCounts('kept')).toEqual({ open: 1, needYou: 0 });
+    expect(getThreadWorkerCounts('kept')).toEqual(counts(1, 0));
     applyThreadUpdated({ action: 'deleted', id: 'kept' });
     await vi.advanceTimersByTimeAsync(500);
     expect(get).toHaveBeenCalledTimes(3);
-    expect(getThreadWorkerCounts('kept')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('kept')).toEqual(counts(0, 0));
     expect(threadWorkerSummaryRetentionForTest()).toEqual({ ...EMPTY_RETENTION, snapshots: 1 });
   });
 
@@ -468,8 +472,8 @@ describe('thread worker summaries', () => {
     setBindingMock('ListThreadWorkerSummaries', async () => page([summary('gone', 2, 1), summary('kept', 1)]));
     await refreshThreadWorkerSummaries();
     applyThreadDeleted('gone');
-    expect(getThreadWorkerCounts('gone')).toEqual({ open: 0, needYou: 0 });
-    expect(getThreadWorkerCounts('kept')).toEqual({ open: 1, needYou: 0 });
+    expect(getThreadWorkerCounts('gone')).toEqual(counts(0, 0));
+    expect(getThreadWorkerCounts('kept')).toEqual(counts(1, 0));
   });
 
   it('forgets counts on local removeDeletedThread without waiting for broadcast, while archive preserves them', async () => {
@@ -477,12 +481,26 @@ describe('thread worker summaries', () => {
     await refreshThreadWorkerSummaries();
 
     removeThread('archived');
-    expect(getThreadWorkerCounts('archived')).toEqual({ open: 1, needYou: 0 });
+    expect(getThreadWorkerCounts('archived')).toEqual(counts(1, 0));
 
     removeDeletedThread('deleted-local');
-    expect(getThreadWorkerCounts('deleted-local')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('deleted-local')).toEqual(counts(0, 0));
     // Repeating permanent deletion is a safe no-op.
     removeDeletedThread('deleted-local');
-    expect(getThreadWorkerCounts('deleted-local')).toEqual({ open: 0, needYou: 0 });
+    expect(getThreadWorkerCounts('deleted-local')).toEqual(counts(0, 0));
+  });
+
+  it('retains background-only threads and updates on summaryOnly frames', async () => {
+    setBindingMock('ListThreadWorkerSummaries', async () => page([summary('bg-only', 0, 0, 2), summary('both', 2, 1, 3)]));
+    await refreshThreadWorkerSummaries();
+    expect(getThreadWorkerCounts('bg-only')).toEqual(counts(0, 0, 2));
+    expect(getThreadWorkerCounts('both')).toEqual(counts(2, 1, 3));
+    expect(threadWorkerSummaryRetentionForTest().counts).toBe(2);
+
+    setBindingMock('GetThreadWorkerSummary', async (threadId: string) => summary(threadId, 0, 0, 0));
+    applyThreadAgentRowsChanged({ threadId: 'bg-only', summaryOnly: true }, HOME_BACKEND);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(getThreadWorkerCounts('bg-only')).toEqual(counts(0, 0, 0));
+    expect(threadWorkerSummaryRetentionForTest().counts).toBe(1);
   });
 });

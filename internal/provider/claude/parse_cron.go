@@ -36,8 +36,9 @@ const maxTrackedCronJobs = 64
 // cronToolUse is the assistant-side record of an in-flight cron tool call.
 // Only CronCreate needs its input: the ack carries no cron expression.
 type cronToolUse struct {
-	name string
-	cron string
+	name   string
+	cron   string
+	prompt string
 }
 
 // cronJob is one armed job. match is the next cron match after the job's
@@ -46,6 +47,7 @@ type cronToolUse struct {
 type cronJob struct {
 	id        string
 	cron      string
+	label     string
 	schedule  cronSchedule
 	recurring bool
 	match     time.Time
@@ -68,10 +70,12 @@ func (p *Parser) markCronTool(toolUseID, name string, input json.RawMessage) {
 	use := cronToolUse{name: name}
 	if name == cronCreateToolName {
 		var decoded struct {
-			Cron string `json:"cron"`
+			Cron   string `json:"cron"`
+			Prompt string `json:"prompt"`
 		}
 		if len(input) > 0 && json.Unmarshal(input, &decoded) == nil {
 			use.cron = strings.TrimSpace(decoded.Cron)
+			use.prompt = firstTimerLine(decoded.Prompt)
 		}
 	}
 	if p.cronToolUses == nil || len(p.cronToolUses) >= parserTaskMapCap {
@@ -96,6 +100,7 @@ func (p *Parser) takeCronTool(toolUseID string) (cronToolUse, bool) {
 type cronListedJob struct {
 	ID        string `json:"id"`
 	Cron      string `json:"cron"`
+	Prompt    string `json:"prompt"`
 	Recurring *bool  `json:"recurring"`
 }
 
@@ -134,7 +139,7 @@ func (p *Parser) appendCronAckEvents(
 		if json.Unmarshal(toolUseResultRaw, &ack) != nil || strings.TrimSpace(ack.ID) == "" || ack.Recurring == nil {
 			return events
 		}
-		changed, problem = p.armCronJob(strings.TrimSpace(ack.ID), use.cron, *ack.Recurring, now)
+		changed, problem = p.armCronJob(strings.TrimSpace(ack.ID), use.cron, use.prompt, *ack.Recurring, now)
 	case cronDeleteToolName:
 		var ack struct {
 			ID string `json:"id"`
@@ -175,12 +180,12 @@ func (p *Parser) appendCronAckEvents(
 // when AO cannot compute the job's fire time: the CLI accepted an
 // expression this parser does not read, so the idle reaper cannot see
 // the job, and the user is told so rather than finding the session closed.
-func (p *Parser) armCronJob(id, cron string, recurring bool, anchor time.Time) (bool, string) {
+func (p *Parser) armCronJob(id, cron, label string, recurring bool, anchor time.Time) (bool, string) {
 	schedule, ok := parseCronSchedule(cron)
 	if !ok {
 		return false, "Claude scheduled job " + id + " with cron expression \"" + cron + "\", which Agent Overflow cannot read. The session may be closed while idle before the job fires."
 	}
-	job := cronJob{id: id, cron: cron, schedule: schedule, recurring: recurring}
+	job := cronJob{id: id, cron: cron, label: firstTimerLine(label), schedule: schedule, recurring: recurring}
 	if !job.anchor(anchor) {
 		return false, cronUnanchoredProblem(id, cron)
 	}
@@ -211,7 +216,7 @@ func (p *Parser) reconcileCronJobs(listed []cronListedJob, now time.Time) (bool,
 		if _, known := p.cronJobs[id]; known {
 			continue
 		}
-		added, problem := p.armCronJob(id, strings.TrimSpace(entry.Cron), *entry.Recurring, now)
+		added, problem := p.armCronJob(id, strings.TrimSpace(entry.Cron), entry.Prompt, *entry.Recurring, now)
 		changed = changed || added
 		if problem != "" {
 			problems = append(problems, problem)
@@ -284,7 +289,9 @@ func (p *Parser) appendScheduledJobsSnapshot(events []provider.ProviderEvent, th
 			ID:           job.id,
 			Cron:         job.cron,
 			Recurring:    job.recurring,
+			MatchUnixMs:  job.match.UnixMilli(),
 			FireByUnixMs: job.fireBy.UnixMilli(),
+			Label:        job.label,
 		})
 	}
 	slices.SortFunc(jobs, func(a, b provider.ScheduledJob) int { return strings.Compare(a.ID, b.ID) })
@@ -299,4 +306,46 @@ func (p *Parser) appendScheduledJobsSnapshot(events []provider.ProviderEvent, th
 		Meta:      meta,
 		Timestamp: now,
 	})
+}
+
+func (p *Parser) markWakeupTool(toolUseID string, input json.RawMessage) {
+	if toolUseID == "" {
+		return
+	}
+	var decoded struct {
+		Reason string `json:"reason"`
+		Prompt string `json:"prompt"`
+	}
+	label := ""
+	if len(input) > 0 && json.Unmarshal(input, &decoded) == nil {
+		label = firstTimerLine(decoded.Reason)
+		if label == "" {
+			label = firstTimerLine(decoded.Prompt)
+		}
+	}
+	if label == "" {
+		return
+	}
+	if p.wakeupToolUses == nil || len(p.wakeupToolUses) >= parserTaskMapCap {
+		p.wakeupToolUses = make(map[string]string)
+	}
+	p.wakeupToolUses[toolUseID] = label
+}
+
+func (p *Parser) takeWakeupTool(toolUseID string) string {
+	if toolUseID == "" || p.wakeupToolUses == nil {
+		return ""
+	}
+	label := p.wakeupToolUses[toolUseID]
+	delete(p.wakeupToolUses, toolUseID)
+	return label
+}
+
+func firstTimerLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	line = strings.TrimSpace(line)
+	if len(line) > 200 {
+		line = line[:200]
+	}
+	return line
 }

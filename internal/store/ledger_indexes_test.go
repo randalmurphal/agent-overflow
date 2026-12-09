@@ -623,3 +623,30 @@ func TestRemoteWatchRetention(t *testing.T) {
 	assertPlanSearches(t, s, "the watch sweep", "remote_watches", []string{"idx_remote_watches_done"},
 		`DELETE FROM remote_watches WHERE `+remoteWatchDoneSQL+` AND created_at < ?`, int64(1))
 }
+
+func TestThreadsWithActiveSummaryAndExtrasUseIndexes(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	threadID := uuid.NewString()
+	mustCreateThread(t, s, threadID)
+
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			mustExec(t, s.db, `ANALYZE`)
+		}
+		summaryPlan := explainPlan(t, s, threadsWithActiveSummarySQL(129), "", "[]", `["mem-thread"]`)
+		assertSearches(t, summaryPlan, "ThreadsWithActiveSummary", "items", []string{"idx_items_running_bg_tool_calls"})
+		assertSearches(t, summaryPlan, "ThreadsWithActiveSummary", "rw", []string{"idx_remote_watches_thread"})
+		assertSearches(t, summaryPlan, "ThreadsWithActiveSummary", "aw", []string{"idx_agent_wakes_thread"})
+		assertSearches(t, summaryPlan, "ThreadsWithActiveSummary", "rem", []string{"idx_thread_requests_open_created"})
+		assertSearches(t, summaryPlan, "ThreadsWithActiveSummary", "w", []string{"idx_work_items_origin_thread"})
+
+		extrasPlan := explainPlan(t, s, countThreadBackgroundTrayExtrasSQL, threadID)
+		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "rw", []string{"idx_remote_watches_thread"})
+		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "aw", []string{"idx_agent_wakes_thread"})
+		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "rem", []string{"idx_thread_requests_open_created"})
+		assertSearches(t, extrasPlan, "CountThreadBackgroundTrayExtras", "w", []string{"idx_work_items_origin_thread"})
+
+		assertPlanSearches(t, s, "HasTurnNonUserItems", "items", []string{"idx_items_thread_turn_item_unique"}, hasTurnNonUserItemsSQL, threadID, 0)
+	}
+}

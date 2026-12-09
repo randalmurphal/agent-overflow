@@ -134,6 +134,33 @@ func (r *Router) codexBackgroundIfPresent(threadID string) *codexBackgroundState
 	return st.codexBackground
 }
 
+// ThreadsWithLiveCodexBackground returns every thread ID that currently holds
+// live in-memory Codex background tasks (unified exec or active subagents).
+func (r *Router) ThreadsWithLiveCodexBackground() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for threadID, st := range r.threads {
+		if st == nil || st.codexBackground == nil {
+			continue
+		}
+		if len(st.codexBackground.unifiedExec) > 0 {
+			ids = append(ids, threadID)
+			continue
+		}
+		for _, item := range st.codexBackground.agents {
+			if codexRuntimeActive(item) {
+				ids = append(ids, threadID)
+				break
+			}
+		}
+	}
+	return ids
+}
+
 // emitBackgroundTasksChangedNudge sends the refetch nudge on
 // provider:background_tasks_changed. Provider-neutral despite living beside
 // the Codex projector: Claude's launch and terminal transitions fire it

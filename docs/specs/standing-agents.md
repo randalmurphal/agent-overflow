@@ -1079,7 +1079,10 @@ Ruling 36, as built:
   the rest and taken when that rest's wake job ends, whatever it did with
   the report; the engine's start clears what a previous process owed), no answer on its way to it (a request it made
   settled with its answer owed as a message, not yet echoed by the turn
-  that reads it: `ThreadAnswerDue`), and no provider timer
+  that reads it: `ThreadAnswerDue`), no pending background-completion wake
+  handoff (`PendingBackgroundWake`: a bounded lease bridging a top-level
+  background task completion and the provider opening its wake turn), and
+  no provider timer
   the idle reaper keeps a session for (`PendingWakeupAt`: a scheduled
   wakeup or an armed cron job), and no open work below it that its own
   runs started ([At rest](#at-rest)): a thread whose own work is done is
@@ -1396,10 +1399,13 @@ menu came from and closes the dialog. A page that answers after the
 dialog closed or opened again is dropped, and the dialog closes when its
 assistant leaves the list.
 
-**Workers on a row.** Any thread row with open workers shows how many in
-its count slot, and a warning `CountBadge` with how many are waiting on
-the user, each titled with what it counts, at every density. A row
-whose thread has no open worker shows neither.
+**Activity count on a row.** Any thread row with open workers or active
+background tray items (running background tasks, native subagents, remote
+watches, active wakes/reminders, live session timers, or active bound root
+workflow runs) shows the combined total (`open + background`) in its count
+slot, and a warning `CountBadge` with how many open workers are waiting on
+the user, each titled with what it counts, at every density. A row whose
+thread has neither shows neither.
 
 **Placed workers.** An owned thread has no row (ruling 36), in the
 window of any computer. A standalone or grouped thread a local thread, or
@@ -1474,16 +1480,18 @@ Mechanics, as built:
   written them after, and its reminders, which the bulk read does not
   carry, are ordered the same way among its own reads. A thread's own
   read still out when the bulk answer lands is read again.
-- Worker counts: `ListThreadWorkerSummaries` (route all, one page of
+- Activity counts: `ListThreadWorkerSummaries` (route all, one page of
   `{summaries, next}` after a thread id) and `GetThreadWorkerSummary`
-  (route thread) answer `{threadId, open, needYou}`, counted as the
-  Agents list counts its open rows, and feed
+  (route thread) answer `{threadId, open, needYou, background}`, counting
+  open Agents rows alongside active Background tray items, and feed
   `stores/threadWorkerSummaries.svelte.ts`, one key per thread with open
-  workers. A bulk read per computer at boot and on resync reads every
-  page; the pages together list only threads with an open worker, so
+  workers or active background items. A bulk read per computer at boot and
+  on resync reads every page; the pages together list only threads with an
+  open worker or active background item (`ThreadsWithActiveSummary`), so
   once the last has answered, one they leave out has none, and not
-  before. Each `thread:agent_rows_changed` frame reads the thread it
-  names again, coalesced through one scheduler; a gap reads that
+  before. Each `thread:agent_rows_changed` frame (including `summaryOnly`
+  frames emitted when a thread's background count changes) reads the thread
+  it names again, coalesced through one scheduler; a gap reads that
   computer in bulk. A read lands on a thread only when no read that
   started later has landed there, and a computer's completed bulk read
   is that computer's watermark: no answer from a read of it that

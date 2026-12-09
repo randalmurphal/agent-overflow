@@ -872,3 +872,46 @@ func TestParseUser_Replay_AgentTaskNotificationCarriesItsResult(t *testing.T) {
 		t.Fatalf("Content: got %q, want the report %q", events[0].Content, report)
 	}
 }
+
+// TestTaskNotificationConsumedFlagDistinguishesReplayFromStructured proves that
+// an isReplay `<task-notification>` echo (consumed mid-turn by the model) sets
+// `"consumed": true` in EventBackgroundTaskNotification meta, whereas a
+// structured `system/task_notification` frame (emitted before the wake turn)
+// leaves `"consumed"` absent.
+func TestTaskNotificationConsumedFlagDistinguishesReplayFromStructured(t *testing.T) {
+	t.Parallel()
+	parser := NewParser()
+
+	structured := []byte(`{"type":"system","subtype":"task_notification","uuid":"sys-1","task_id":"task-1","tool_use_id":"toolu-1","status":"completed","summary":"Background command completed"}`)
+	sysEvents, err := parser.ParseLine(testThread, structured)
+	if err != nil {
+		t.Fatalf("parse structured: %v", err)
+	}
+	if len(sysEvents) != 1 || sysEvents[0].Kind != provider.EventBackgroundTaskNotification {
+		t.Fatalf("structured events = %+v, want 1 EventBackgroundTaskNotification", sysEvents)
+	}
+	var sysMeta map[string]any
+	if err := json.Unmarshal(sysEvents[0].Meta, &sysMeta); err != nil {
+		t.Fatalf("decode structured meta: %v", err)
+	}
+	if _, present := sysMeta["consumed"]; present {
+		t.Fatalf("structured system/task_notification must not set consumed: %v", sysMeta)
+	}
+
+	body := "<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>toolu-1</tool-use-id>\n<status>completed</status>\n<summary>Background command completed</summary>\n</task-notification>"
+	replay := []byte(`{"type":"user","isReplay":true,"uuid":"rep-1","message":{"role":"user","content":` + jsonString(body) + `}}`)
+	repEvents, err := parser.ParseLine(testThread, replay)
+	if err != nil {
+		t.Fatalf("parse replay: %v", err)
+	}
+	if len(repEvents) != 1 || repEvents[0].Kind != provider.EventBackgroundTaskNotification {
+		t.Fatalf("replay events = %+v, want 1 EventBackgroundTaskNotification", repEvents)
+	}
+	var repMeta map[string]any
+	if err := json.Unmarshal(repEvents[0].Meta, &repMeta); err != nil {
+		t.Fatalf("decode replay meta: %v", err)
+	}
+	if consumed, _ := repMeta["consumed"].(bool); !consumed {
+		t.Fatalf("isReplay task-notification must set consumed=true: %v", repMeta)
+	}
+}

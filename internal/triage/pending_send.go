@@ -2,6 +2,7 @@ package triage
 
 import (
 	"fmt"
+	"log"
 	"slices"
 	"sync"
 	"time"
@@ -191,6 +192,12 @@ type pendingSend struct {
 	// provider, and reusing this index would reopen a turn whose rows and
 	// counters are already written.
 	OpenedTurn bool
+	// ReopenTurn marks an entry whose earlier claim was released because the
+	// claiming turn closed empty without starting or echoing this send (e.g.,
+	// a Claude --resume synthetic dead-session task-notification turn). The
+	// next turn that claims or echoes this send reopens the persisted turns
+	// row at TurnIndex so the user message and its real reply share one turn.
+	ReopenTurn bool
 
 	// Started records Claude's command_lifecycle `started` for this send:
 	// the message reached the model. It decides what the send's terminal
@@ -480,19 +487,114 @@ func (r *Router) peekPendingSendHead(threadID string) (pendingSend, bool) {
 // claimTurnOpeningPendingSend returns the dispatcher-stamped TurnIndex of the
 // first entry that can still open a turn and marks it OpenedTurn. An entry
 // whose confirmation never arrives is then skipped by every later turn start
-// instead of handing each one the same stale index.
-func (r *Router) claimTurnOpeningPendingSend(threadID string) (int, bool) {
+// instead of handing each one the same stale index. reopen is true when the
+// entry was previously unclaimed from an empty provider-initiated turn and
+// must reopen its persisted turns row.
+func (r *Router) claimTurnOpeningPendingSend(threadID string) (int, bool, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	queue := r.pendingSendsLocked(threadID)
 	for i := range queue {
 		if queue[i].canOpenTurn() {
+			reopen := queue[i].ReopenTurn
 			queue[i].OpenedTurn = true
 			queue[i].StartedAtClaim = queue[i].Started
-			return queue[i].TurnIndex, true
+			queue[i].ReopenTurn = false
+			return queue[i].TurnIndex, reopen, true
 		}
 	}
-	return 0, false
+	return 0, false, false
+}
+
+// unclaimEmptyTurnPendingSend releases a pending send's claim on turnIndex
+// when turnIndex closed with no stop_reason, no error, no assistant message,
+// and no provider output, while the send was neither started nor echoed. This
+// happens on Claude --resume when the CLI drains a dead-session
+// <task-notification> in a 1-3 ms empty turn ahead of stdin: releasing the
+// claim prevents premature receipt settlement on the empty turn and lets the
+// real turn reclaim the send's TurnIndex cleanly.
+func (r *Router) unclaimEmptyTurnPendingSend(threadID string, turnIndex int, sessionToken string) bool {
+	r.mu.Lock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		r.mu.Unlock()
+		return false
+	}
+	st := r.threadStateIfPresent(threadID)
+	eligible := false
+	if st != nil {
+		for i := range st.pendingSends {
+			entry := &st.pendingSends[i]
+			if entry.OpenedTurn && entry.TurnIndex == turnIndex &&
+				!entry.Started && !entry.EchoConsumed && !entry.DeliveryReported && entry.ExpectedProviderItemID != "" {
+				eligible = true
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	if !eligible {
+		return false
+	}
+	if r.store != nil {
+		hasOutput, err := r.store.HasTurnNonUserItems(threadID, turnIndex)
+		if err != nil {
+			log.Printf("triage: check turn %s/%d output before unclaim: %v", threadID, turnIndex, err)
+			return false
+		}
+		if hasOutput {
+			return false
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return false
+	}
+	st = r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	unclaimed := false
+	for i := range st.pendingSends {
+		entry := &st.pendingSends[i]
+		if !entry.OpenedTurn || entry.TurnIndex != turnIndex {
+			continue
+		}
+		if entry.Started || entry.EchoConsumed || entry.DeliveryReported || entry.ExpectedProviderItemID == "" {
+			continue
+		}
+		entry.OpenedTurn = false
+		entry.StartedAtClaim = false
+		entry.ReopenTurn = true
+		unclaimed = true
+	}
+	if unclaimed {
+		st.reopenPendingTurn = turnIndex
+		st.reopenPendingTurnSet = true
+	}
+	return unclaimed
+}
+
+// IsTurnOpenOrAwaitingReopen reports whether turnIndex of threadID is either
+// currently open or unclaimed from an empty provider-initiated turn awaiting
+// reopen by the real turn. Both flags are read under one r.mu lock, and
+// setOpenTurn / openQueuedEchoTurnWithReopen transfer reopenPendingTurnSet to
+// openTurnSet inside one r.mu critical section, so concurrent settlement
+// passes cannot observe a gap between claim and open-turn publication.
+func (r *Router) IsTurnOpenOrAwaitingReopen(threadID string, turnIndex int) bool {
+	if r == nil || threadID == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	if st.openTurnSet && st.openTurn == turnIndex {
+		return true
+	}
+	return st.reopenPendingTurnSet && st.reopenPendingTurn == turnIndex
 }
 
 // PendingSendState is what the registry holds about a send the provider
@@ -1280,7 +1382,13 @@ func (p pendingSend) sendIDs() ([]string, error) {
 			return ids, nil
 		}
 	}
-	return nil, nil
+	var ids []string
+	for _, member := range p.Members {
+		if member != "" {
+			ids = append(ids, member)
+		}
+	}
+	return ids, nil
 }
 
 // sendIDsOf is the send ids one user row's meta carries: every member's for

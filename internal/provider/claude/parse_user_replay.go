@@ -701,5 +701,6 @@ func (p *Parser) replayTaskNotificationEvents(threadID string, fields TaskNotifi
 		UUID:       envelopeUUID,
 		Usage:      fields.Usage,
 		UsageSet:   fields.UsageSet,
+		Consumed:   true,
 	}, now)}
 }

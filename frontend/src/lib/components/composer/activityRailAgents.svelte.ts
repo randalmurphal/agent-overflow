@@ -435,7 +435,7 @@ export function createAgentController(
       // any other reads the list: a new row's place and the settled window
       // are the backend's.
       const cancelChanged = onThreadAgentRowsChanged((change, backend) => {
-        if (!threadId) return;
+        if (!threadId || change?.summaryOnly) return;
         if (change === null) {
           if (threadBackend(threadId) !== backend) return;
           past.due({ immediate: true });

@@ -482,7 +482,11 @@ func (p *Parser) appendToolResultBlock(
 	// triage records the fire time and the idle reaper keeps the
 	// session (and with it the in-process timer) alive until it fires.
 	if scheduledForUnixMs, ok := toolResultScheduledWakeup(backgroundSignals); ok {
-		meta, err := json.Marshal(provider.SessionWakeupMeta{ScheduledForUnixMs: scheduledForUnixMs})
+		label := p.takeWakeupTool(toolUseID)
+		if scheduledForUnixMs <= 0 {
+			label = ""
+		}
+		meta, err := json.Marshal(provider.SessionWakeupMeta{ScheduledForUnixMs: scheduledForUnixMs, Label: label})
 		if err != nil {
 			log.Printf("claude: marshal session wakeup meta for %s: %v", toolUseID, err)
 		} else {
@@ -494,6 +498,8 @@ func (p *Parser) appendToolResultBlock(
 				Timestamp: now,
 			})
 		}
+	} else {
+		p.takeWakeupTool(toolUseID)
 	}
 	// The tool_use_id → is_background correlation is a one-shot: once the
 	// placeholder tool_result echoes, the launch-time flag has served its

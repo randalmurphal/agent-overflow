@@ -27,6 +27,19 @@ import (
 // Kinds a tray row can have: the two agent_wakes kinds and a reminder.
 const threadWakeKindReminder = "reminder"
 
+// Session-scoped timer row IDs and refresh sentinel. Provider-native timers
+// (Claude ScheduleWakeup / CronCreate, AGY synchronous schedule) live only in
+// the provider process and are listed read-only in ListThreadWakes.
+const (
+	sessionTimerWakeupID  = "session-wakeup"
+	sessionTimerJobPrefix = "session-job:"
+	sessionTimerRefreshID = "session-timers"
+)
+
+func isSessionScopedWakeID(id string) bool {
+	return id == sessionTimerWakeupID || strings.HasPrefix(id, sessionTimerJobPrefix)
+}
+
 // threadWakeReminderLimit bounds the reminders one listing carries: a thread
 // may keep any number, and the tray shows the soonest.
 const threadWakeReminderLimit = 64
@@ -57,6 +70,10 @@ type ThreadWakeRow struct {
 	// reach the thread, until a later one does.
 	Undelivered string `json:"undelivered,omitempty"`
 	Missed      int64  `json:"missed,omitempty"`
+	// SessionScoped marks a provider-native timer (Claude ScheduleWakeup /
+	// CronCreate, AGY schedule) owned by the live provider session rather than
+	// AO's wake supervisor. Shown read-only in the background tray.
+	SessionScoped bool `json:"sessionScoped,omitempty"`
 }
 
 // ThreadWakes is a thread's live loops and watches by label, then its
@@ -166,14 +183,41 @@ func (a *App) ListThreadWakes(threadID string) (ThreadWakes, error) {
 	if err != nil {
 		return ThreadWakes{}, err
 	}
-	out := ThreadWakes{Rows: make([]ThreadWakeRow, 0, len(wakes)+len(reminders)), MoreReminders: total - len(reminders)}
+	sessionTimers := a.sessionTimerWakeRows(threadID)
+	out := ThreadWakes{
+		Rows:          make([]ThreadWakeRow, 0, len(wakes)+len(reminders)+len(sessionTimers)),
+		MoreReminders: total - len(reminders),
+	}
 	for _, row := range wakes {
 		out.Rows = append(out.Rows, threadWakeRowOf(row))
 	}
 	for _, row := range reminders {
 		out.Rows = append(out.Rows, reminderRowOf(row))
 	}
+	out.Rows = append(out.Rows, sessionTimers...)
 	return out, nil
+}
+
+func (a *App) sessionTimerWakeRows(threadID string) []ThreadWakeRow {
+	if a.triageRouter() == nil {
+		return nil
+	}
+	timers := a.triageRouter().LiveSessionTimers(threadID, time.Now())
+	if len(timers) == 0 {
+		return nil
+	}
+	rows := make([]ThreadWakeRow, 0, len(timers))
+	for _, timer := range timers {
+		rows = append(rows, ThreadWakeRow{
+			ID:            timer.ID,
+			Kind:          timer.Kind,
+			Label:         reminderLabel(timer.Label),
+			State:         store.AgentWakeArmed,
+			NextAt:        timer.NextAt,
+			SessionScoped: true,
+		})
+	}
+	return rows
 }
 
 // ListStandingAgentWakes lists the live loops and watches of every standing
@@ -228,6 +272,9 @@ func reminderLabel(note string) string {
 //
 //ao:scope threads:read
 func (a *App) GetThreadWakeDetail(threadID, wakeID string) (ThreadWakeDetail, error) {
+	if isSessionScopedWakeID(wakeID) {
+		return ThreadWakeDetail{}, errors.New("a session timer runs no watch command")
+	}
 	row, err := a.threadWake(threadID, wakeID)
 	if err != nil {
 		return ThreadWakeDetail{}, err
@@ -265,6 +312,9 @@ func agentWatchDir(row store.AgentWake, workspace string) string {
 //
 //ao:scope threads:operate
 func (a *App) WakeThreadWakeNow(ctx context.Context, threadID, kind, id string) error {
+	if isSessionScopedWakeID(id) {
+		return errors.New("this timer belongs to the active provider session and cannot be triggered from here")
+	}
 	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
 		return err
 	}
@@ -353,6 +403,9 @@ func (a *App) wakeThreadReminderNow(threadID, token string) error {
 //
 //ao:scope threads:operate
 func (a *App) CancelThreadWake(threadID, kind, id string) error {
+	if isSessionScopedWakeID(id) {
+		return errors.New("this timer belongs to the active provider session and cannot be cancelled from here")
+	}
 	if kind == threadWakeKindReminder {
 		row, err := a.threadReminder(threadID, id)
 		if errors.Is(err, errThreadWakeGone) {

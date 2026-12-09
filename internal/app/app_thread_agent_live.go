@@ -12,9 +12,10 @@ import (
 // A spawn's Agents row is open while the thread it made is not at rest
 // (docs/specs/standing-agents.md, "Owned workers"), whatever its request's
 // state. A thread is at rest when it has no turn, no queued message, no
-// open prompt, no running background work, no provider timer, no armed
-// loop, watch or reminder, and no open work below it at any depth that its
-// own runs started (docs/specs/standing-agents.md, "At rest").
+// open prompt, no running background work, no pending background-completion
+// wake handoff, no provider timer, no armed loop, watch or reminder, and no
+// open work below it at any depth that its own runs started
+// (docs/specs/standing-agents.md, "At rest").
 // liveWorkers is the one record of why the spawned threads are not at rest
 // by their own state. It is memory, so the boot records every thread a
 // recovered source names before any request settles on rest
@@ -155,7 +156,8 @@ func (a *App) workerUnrest(threadID string) (workerRest, error) {
 // shows them: what triage holds (workerHeldUnrest), then a turn whose row
 // is open (src.TurnOpen) as running; what it waits on (threadWaits: src,
 // what the store holds, with what memory holds of its background work);
-// the provider's timers (workerTimerUnrest). A source added later is one
+// a pending background-completion wake handoff (workerPendingWakeUnrest);
+// and the provider's timers (workerTimerUnrest). A source added later is one
 // more case in one of them, and the event that changes it one more call
 // of noteWorkerLiveness or noteWorkerWaiting, and for one memory holds, of
 // noteThreadRestChange.
@@ -173,6 +175,9 @@ func (a *App) ownRest(threadID string, src store.ThreadRestSources) workerRest {
 	}
 	if waits.unrest != "" {
 		return waits
+	}
+	if handoff := a.workerPendingWakeUnrest(threadID); handoff.unrest != "" {
+		return handoff
 	}
 	return a.workerTimerUnrest(threadID)
 }
@@ -303,6 +308,19 @@ func workflowWaitingLine(goal string) string {
 	return "Workflow · " + goal
 }
 
+// workerPendingWakeUnrest reports whether a top-level background task on
+// threadID just completed while no turn was open and triage is holding a
+// bounded handoff lease for the provider's upcoming wake turn.
+func (a *App) workerPendingWakeUnrest(threadID string) workerRest {
+	if a.triageRouter() == nil {
+		return workerRest{}
+	}
+	if detail, ok := a.triageRouter().PendingBackgroundWake(threadID); ok {
+		return workerRest{unrest: workerWaiting, detail: detail}
+	}
+	return workerRest{}
+}
+
 // workerTimerUnrest is whether threadID's provider process will resume
 // itself: a scheduled wakeup or an armed cron job, read as the idle reaper
 // reads them (PendingWakeupAt within its grace), from memory.
@@ -368,7 +386,11 @@ func (a *App) reassessWorker(threadID string, durable bool) (bool, error) {
 	} else if next.waits.unrest != "" {
 		next.workerRest = next.waits
 	} else if next.link != "" {
-		next.workerRest = a.workerTimerUnrest(threadID)
+		if handoff := a.workerPendingWakeUnrest(threadID); handoff.unrest != "" {
+			next.workerRest = handoff
+		} else {
+			next.workerRest = a.workerTimerUnrest(threadID)
+		}
 	}
 	w.mu.Lock()
 	if next.unrest == "" {
@@ -420,6 +442,15 @@ func (a *App) noteProviderWorkerLiveness(threadID string, evt provider.ProviderE
 	if evt.Kind == provider.EventSessionWakeup || evt.Kind == provider.EventScheduledJobs {
 		a.noteWorkerLiveness(threadID)
 	}
+}
+
+func (a *App) noteSessionScheduleChanged(threadID string) {
+	if threadID == "" {
+		return
+	}
+	a.emitThreadWakeChange(ThreadWakeChange{ThreadID: threadID, ID: sessionTimerRefreshID})
+	a.noteWorkerLiveness(threadID)
+	a.noteBackgroundSummaryChanged(threadID)
 }
 
 // forgetLiveWorker records a thread's delete: the thread is forgotten, and

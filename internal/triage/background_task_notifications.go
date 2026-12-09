@@ -40,6 +40,10 @@ type backgroundTaskNotificationMeta struct {
 	// `local_bash` bookend never does. It also names the stop: a copy of
 	// an agent's stop reports the same numbers (agentStopCopy).
 	Usage provider.SubagentProgressMeta `json:"usage"`
+	// Consumed is true when this notification arrived from an isReplay user
+	// echo carrying `<task-notification>` XML, meaning the running turn already
+	// consumed it and will not trigger a separate post-turn cascade wake.
+	Consumed bool `json:"consumed,omitempty"`
 }
 
 func decodeBackgroundTaskNotificationMeta(raw json.RawMessage) backgroundTaskNotificationMeta {
@@ -102,6 +106,9 @@ func (r *Router) handleBackgroundTaskNotification(evt provider.ProviderEvent) er
 	}
 	if meta.Source == "" {
 		meta.Source = "task_notification"
+	}
+	if meta.Consumed {
+		r.markMidTurnBackgroundCompletionConsumed(evt.ThreadID, evt.SessionToken, meta.TaskID)
 	}
 
 	launch, found, err := r.resolveBackgroundTaskLaunch(evt.ThreadID, evt.ItemID, meta.ToolUseID, meta.TaskID)
@@ -416,6 +423,7 @@ func (r *Router) writeNotificationTerminal(evt provider.ProviderEvent, meta back
 		ItemID:          stringsx.FirstNonEmptyTrimmed(evt.ItemID, terminalMeta.ToolUseID, launch.ID),
 		Content:         evt.Content,
 		ParentToolUseID: stringsx.FirstNonEmptyTrimmed(eventParentID(evt), meta.ParentToolUseID),
+		SessionToken:    evt.SessionToken,
 		Timestamp:       evt.Timestamp,
 	}
 	return r.writeBackgroundCompletionSibling(syntheticEvt, terminalMeta, true)
@@ -431,6 +439,7 @@ func terminalMetaFromNotification(meta backgroundTaskNotificationMeta) backgroun
 		ParentToolUseID: meta.ParentToolUseID,
 		Status:          meta.Status,
 		OutputFile:      meta.OutputFile,
+		Consumed:        meta.Consumed,
 	}
 }
 

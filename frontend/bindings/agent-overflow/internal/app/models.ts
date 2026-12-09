@@ -10727,6 +10727,13 @@ export class ThreadWakeRow {
     "undelivered"?: string;
     "missed"?: number;
 
+    /**
+     * SessionScoped marks a provider-native timer (Claude ScheduleWakeup /
+     * CronCreate, AGY schedule) owned by the live provider session rather than
+     * AO's wake supervisor. Shown read-only in the background tray.
+     */
+    "sessionScoped"?: boolean;
+
     /** Creates a new ThreadWakeRow instance. */
     constructor($$source: Partial<ThreadWakeRow> = {}) {
         if (!("id" in $$source)) {
@@ -10788,14 +10795,18 @@ export class ThreadWakes {
 }
 
 /**
- * ThreadWorkerSummary is what a thread's sidebar row says of its Agents
- * listing: Open counts the threads its open rows went to, nested rows
- * included, each once however many requests went to it, and NeedYou those
- * of them blocked on a prompt no agent was given.
+ * ThreadWorkerSummary is what a thread's sidebar row says of its open Agents
+ * listing and Background tray: Open counts the threads its open Agents rows
+ * went to (nested rows included, each once), Background counts active items in
+ * its Background tray (running background tasks, native subagents, remote
+ * watches, loops, watches, reminders, provider-native session timers, and
+ * bound active workflow runs), and NeedYou counts open workers blocked on a
+ * prompt no agent was given.
  */
 export class ThreadWorkerSummary {
     "threadId": string;
     "open": number;
+    "background"?: number;
     "needYou": number;
 
     /** Creates a new ThreadWorkerSummary instance. */

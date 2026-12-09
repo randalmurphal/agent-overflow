@@ -29,6 +29,13 @@ type threadAgentEmits struct {
 	// lastCall is the id of each target's latest tool call, so a new call
 	// frames its counts whatever its line says.
 	lastCall map[string]string
+	// bgCounts caches the last emitted non-zero background tray count per
+	// thread so subagent progress ticks that do not change the count emit no
+	// sidebar summary refresh. bgKnownRunning tracks running launch IDs seen
+	// on incremental tray frames so repeated progress updates for known
+	// running launches skip background summary recounting altogether.
+	bgCounts       map[string]int
+	bgKnownRunning map[string]map[string]struct{}
 }
 
 // noteThreadRequestChanged is the store's change hook, called once the
@@ -106,7 +113,55 @@ func (a *App) noteWorkflowRunChanged(itemID string) {
 func (a *App) noteWorkflowOriginChange(change store.WorkItemOriginChange) {
 	for _, threadID := range change.Threads() {
 		a.noteWorkerWaiting(threadID)
+		a.noteBackgroundSummaryChanged(threadID)
 	}
+}
+
+// noteBackgroundSummaryChanged marks threadID as needing a background tray
+// count check so the sidebar combined counter stays current even for ordinary
+// (non-worker) threads.
+func (a *App) noteBackgroundSummaryChanged(threadID string) {
+	if threadID == "" {
+		return
+	}
+	a.queueThreadAgentEmit(func(e *threadAgentEmits) {
+		e.bgSummary[threadID] = struct{}{}
+	})
+}
+
+func (a *App) forgetBackgroundSummaryThread(threadID string) {
+	if threadID == "" {
+		return
+	}
+	e := &a.threadAgentEmits
+	e.mu.Lock()
+	delete(e.bgCounts, threadID)
+	delete(e.bgKnownRunning, threadID)
+	e.mu.Unlock()
+}
+
+// updateBackgroundSummaryCount records the last broadcast count for threadID
+// and reports whether clients should be notified. Zero entries are retained
+// until forgetBackgroundSummaryThread so the first observation after boot
+// emits once (catching any pre-boot 1 -> 0 drop), repeated zero or same-count
+// observations emit nothing, and client reads never suppress broadcasts for
+// other surfaces.
+func (a *App) updateBackgroundSummaryCount(threadID string, count int) bool {
+	if count < 0 {
+		count = 0
+	}
+	e := &a.threadAgentEmits
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	prev, known := e.bgCounts[threadID]
+	if known && prev == count {
+		return false
+	}
+	if e.bgCounts == nil {
+		e.bgCounts = make(map[string]int)
+	}
+	e.bgCounts[threadID] = count
+	return true
 }
 
 // noteBackgroundTrayLiveness reports a background tray frame of a thread
@@ -119,6 +174,10 @@ func (a *App) noteWorkflowOriginChange(change store.WorkItemOriginChange) {
 // ends is new work.
 func (a *App) noteBackgroundTrayLiveness(event triage.BackgroundTrayEvent) {
 	a.noteThreadRestChange(event.ThreadID)
+	mayChangeCount := a.observeBackgroundTrayCountHint(event)
+	if mayChangeCount {
+		a.noteBackgroundSummaryChanged(event.ThreadID)
+	}
 	if !event.Refresh && len(event.Rows) == len(event.LaunchIDs) && a.waitsOnBackground(event.ThreadID) {
 		running := true
 		for _, row := range event.Rows {
@@ -129,6 +188,48 @@ func (a *App) noteBackgroundTrayLiveness(event triage.BackgroundTrayEvent) {
 		}
 	}
 	a.noteWorkerWaiting(event.ThreadID)
+}
+
+func (a *App) observeBackgroundTrayCountHint(event triage.BackgroundTrayEvent) bool {
+	if event.ThreadID == "" {
+		return false
+	}
+	e := &a.threadAgentEmits
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if event.Refresh || len(event.Rows) != len(event.LaunchIDs) {
+		delete(e.bgKnownRunning, event.ThreadID)
+		return true
+	}
+	known := e.bgKnownRunning[event.ThreadID]
+	changed := false
+	for _, row := range event.Rows {
+		if row.Status != "running" || row.CompletionOf != "" {
+			if known != nil {
+				delete(known, row.ID)
+				if row.CompletionOf != "" {
+					delete(known, row.CompletionOf)
+				}
+			}
+			changed = true
+			continue
+		}
+		if known == nil {
+			known = make(map[string]struct{})
+			if e.bgKnownRunning == nil {
+				e.bgKnownRunning = make(map[string]map[string]struct{})
+			}
+			e.bgKnownRunning[event.ThreadID] = known
+		}
+		if _, ok := known[row.ID]; !ok {
+			known[row.ID] = struct{}{}
+			changed = true
+		}
+	}
+	if len(known) == 0 {
+		delete(e.bgKnownRunning, event.ThreadID)
+	}
+	return changed
 }
 
 // threadAgentFollows reports whether a thread's changes reach an Agents
@@ -208,7 +309,7 @@ func (a *App) drainThreadAgentEmits() {
 		}
 		e.mu.Lock()
 		batch := e.threadAgentChanges
-		if len(batch.tokens)+len(batch.callers)+len(batch.targets)+len(batch.liveness)+len(batch.workflowRuns)+len(batch.projections) == 0 || a.lifeCtx().Err() != nil {
+		if len(batch.tokens)+len(batch.callers)+len(batch.targets)+len(batch.liveness)+len(batch.workflowRuns)+len(batch.projections)+len(batch.bgSummary) == 0 || a.lifeCtx().Err() != nil {
 			e.draining = false
 			e.mu.Unlock()
 			return
@@ -242,6 +343,9 @@ func (a *App) tapThreadAgentRows(evt eventchan.Event) {
 		if event.Thread != nil {
 			a.noteThreadAgentTarget(event.Thread.ID)
 		} else if event.Title != nil || event.Action == triage.ThreadActionDeleted {
+			if event.Action == triage.ThreadActionDeleted {
+				a.forgetBackgroundSummaryThread(event.ID)
+			}
 			a.noteThreadAgentTarget(event.ID)
 		}
 		return
@@ -284,6 +388,7 @@ func (a *App) tapThreadAgentRows(evt eventchan.Event) {
 	case eventchan.ThreadWakesChanged:
 		if change, ok := data.(ThreadWakeChange); ok {
 			a.noteWorkerWaiting(change.ThreadID)
+			a.noteBackgroundSummaryChanged(change.ThreadID)
 		}
 	case eventchan.ProviderAsyncQuestionsChanged:
 		if change, ok := data.(triage.AsyncQuestionsChangedEvent); ok {

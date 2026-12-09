@@ -204,6 +204,7 @@ function readAgain(change: ThreadAgentRowChange | null, backend: string): void {
     readComputerAgain(backend);
     return;
   }
+  if (change.summaryOnly) return;
   const order = recency.get(change.threadId);
   if (!order) return;
   if (!change.id) ask(change.threadId, [...order]);

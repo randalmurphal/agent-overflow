@@ -15,6 +15,8 @@ export interface ThreadAgentRowChange {
   threadId: string;
   /** The request's token; absent for a frame about every request. */
   id?: string;
+  /** True when only the thread's background tray count changed (no Agents row change). */
+  summaryOnly?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ export function applyThreadAgentRowsChanged(evt: Partial<ThreadAgentRowChange> |
   if (!evt || typeof evt.threadId !== 'string' || !evt.threadId) return;
   const change: ThreadAgentRowChange = { threadId: evt.threadId };
   if (typeof evt.id === 'string' && evt.id) change.id = evt.id;
+  if (evt.summaryOnly === true) change.summaryOnly = true;
   for (const handler of subscribers) handler(change, backend);
 }
 

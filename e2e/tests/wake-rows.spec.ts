@@ -70,6 +70,9 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await harness.open(page);
     await openTray(page, 'Release agent');
     expect(await toggleCount(page)).toBe('6');
+    const sidebarCount = page.locator(`[data-sidebar-thread-id="${agent.thread}"]`).getByTestId('thread-row-workers');
+    await expect(sidebarCount).toHaveText('6');
+    await expect(sidebarCount).toHaveAttribute('title', '6 background items');
     const standup = trayRow(page, 'loop', 'standup');
     const ci = trayRow(page, 'watch', 'ci');
     const held = trayRow(page, 'watch', 'held');
@@ -171,6 +174,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect(review).toHaveCount(0);
     expect(dbReminderState(agent.dataDir, reviewToken)).not.toBe('accepted');
     expect(await toggleCount(page)).toBe('5');
+    await expect(sidebarCount).toHaveText('5');
 
     // ---- Cancel removes each kind, as thread_cancel does.
     const standupID = dbWake(agent.dataDir, agent.thread, 'standup')!.id;
@@ -183,6 +187,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(dbWake(agent.dataDir, agent.thread, 'events')).toBeUndefined();
     expect(dbReminderState(agent.dataDir, renewToken)).toBeUndefined();
     expect(await toggleCount(page)).toBe('1');
+    await expect(sidebarCount).toHaveText('1');
     await expectRefused(harness, [agent.thread, 'loop', standupID], /the loop "standup" was cancelled/);
 
     // ---- An archived thread is refused before anything fires.

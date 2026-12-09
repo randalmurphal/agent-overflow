@@ -167,6 +167,8 @@ type Router struct {
 	sendUndelivered        func(threadID string)
 	sendsPendingChanged    func(threadID string)
 	turnOpening            func(threadID string)
+	backgroundWakeChanged  func(threadID string)
+	sessionScheduleChanged func(threadID string)
 	assistantTextDelta     func(threadID, itemID, parentID, delta string)
 	assistantTextEnd       func(threadID, itemID, text string)
 	diffPayloadPersisted   func(threadID, payloadID string, previews []string, patch string)
@@ -311,6 +313,15 @@ type RouterConfig struct {
 	// (markTurnOpeningLocked), before the turn's row is written. It runs
 	// under r.mu, so it must not block or call back into the router.
 	TurnOpening func(threadID string)
+	// BackgroundWakeChanged is told when a thread's background-completion
+	// wake handoff lease arms or expires (background_wake_handoff.go). It runs
+	// outside r.mu so the app can bump rest revisions and reassess worker
+	// liveness.
+	BackgroundWakeChanged func(threadID string)
+	// SessionScheduleChanged is told when a thread's in-process session timers
+	// change (armed, updated, fired on turn open, lapsed, cleared on session
+	// end, or dropped on session replacement). It runs outside r.mu.
+	SessionScheduleChanged func(threadID string)
 
 	// AssistantTextDelta and AssistantTextEnd observe a streaming
 	// assistant_text row. Delta receives every piece of text the row
@@ -377,6 +388,8 @@ func NewRouter(cfg RouterConfig) *Router {
 		sendUndelivered:            cfg.SendUndelivered,
 		sendsPendingChanged:        cfg.SendsPendingChanged,
 		turnOpening:                cfg.TurnOpening,
+		backgroundWakeChanged:      cfg.BackgroundWakeChanged,
+		sessionScheduleChanged:     cfg.SessionScheduleChanged,
 		assistantTextDelta:         cfg.AssistantTextDelta,
 		assistantTextEnd:           cfg.AssistantTextEnd,
 		diffPayloadPersisted:       cfg.DiffPayloadPersisted,
@@ -391,11 +404,12 @@ func NewRouter(cfg RouterConfig) *Router {
 		wireRefresh:                make(map[string]*wireItemRefresh),
 		unknownSessionStatusLogged: make(map[string]struct{}),
 		delays: routerDelays{
-			wireRefreshQuiet:     wireRefreshQuiet,
-			wireRefreshMaxWait:   wireRefreshMaxWait,
-			streamPersist:        streamPersistInterval,
-			commandOutputPersist: commandOutputPersistInterval,
-			usageEmit:            usageEmitMinInterval,
+			wireRefreshQuiet:      wireRefreshQuiet,
+			wireRefreshMaxWait:    wireRefreshMaxWait,
+			streamPersist:         streamPersistInterval,
+			commandOutputPersist:  commandOutputPersistInterval,
+			usageEmit:             usageEmitMinInterval,
+			backgroundWakeHandoff: defaultBackgroundWakeHandoffDelay,
 		},
 	}
 	if r.announcer == nil {
@@ -410,11 +424,12 @@ func NewRouter(cfg RouterConfig) *Router {
 // wire refresh (wire_items.go), the stream persistence flush
 // (stream_buffers.go) and the usage emit throttle (usage_compaction.go).
 type routerDelays struct {
-	wireRefreshQuiet     time.Duration
-	wireRefreshMaxWait   time.Duration
-	streamPersist        time.Duration
-	commandOutputPersist time.Duration
-	usageEmit            time.Duration
+	wireRefreshQuiet      time.Duration
+	wireRefreshMaxWait    time.Duration
+	streamPersist         time.Duration
+	commandOutputPersist  time.Duration
+	usageEmit             time.Duration
+	backgroundWakeHandoff time.Duration
 }
 
 // SetEventHook installs a test-only observer that fires after every
