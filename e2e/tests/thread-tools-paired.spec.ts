@@ -1595,7 +1595,7 @@ test('a nudge to a rested owned worker over there is one row of its spawner here
   await setScenario(remote, there.path, threadToolsScenario({
     name: 'nudge-there-worker', provider: 'claude',
     turns: [
-      { steps: [{ emitLines: [...bashCall('spawn-ls', 'ls'), ...bashCall('spawn-make', 'make')] }], text: 'Built it.' },
+      { steps: [{ emitLines: [...bashCall('spawn-ls', 'ls'), ...bashCall('spawn-make', 'make')] }, { gate: 'nudge-there-built' }], text: 'Built it.' },
       { steps: [{ emitLines: bashCall('nudge-lint', 'make lint') }, { gate: 'nudge-there-hold' }], text: 'Linted it.' },
     ],
     afterTurns: 'repeatLast',
@@ -1613,8 +1613,8 @@ test('a nudge to a rested owned worker over there is one row of its spawner here
     afterTurns: 'repeatLast',
   }));
   await home.send(callerId, 'have the GPU computer build it');
-  const spawned = await awaitToolAnswer<{ token: string; thread_id: string }>(home, { tool: 'thread_spawn', cwd: caller.path, timeoutMs: 120_000 });
-  expect(spawned.isError, spawned.text).toBe(false);
+  const spawned = await awaitToolAnswer<{ token: string; thread_id: string; outcome: string }>(home, { tool: 'thread_spawn', cwd: caller.path, timeoutMs: 120_000 });
+  await releaseAfterBackgrounded(spawned, { harness: remote, gate: 'nudge-there-built', cwd: there.path });
   const { token: spawn, thread_id: worker } = spawned.value!;
   // The worker answers and rests; its answer wakes the caller once.
   await awaitTurnCompleted(remote, worker);

@@ -116,6 +116,9 @@ async function pickDashboard(page: Page, screen: Locator, title: string, compact
   await press(screen.getByTestId('dashboard-picker'), compact);
   await press(page.getByRole('menuitemcheckbox', { name: title }), compact);
   await expect(screen.getByTestId('dashboard-title')).toHaveText(title);
+  // Its count answers after the switch and lays out the range note and
+  // periods above the widgets: a press before then lands where they moved.
+  await expect(screen.getByTestId('dashboard-counting')).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** The thread's turn: the rules, a refused query, two widgets shown and

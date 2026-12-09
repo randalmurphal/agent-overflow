@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
-import { waitForScrollSettle } from '../src/scroll.js';
+import { waitForBottomArrival, waitForScrollSettle, waitForWebFonts } from '../src/scroll.js';
 import { expect, type SeedResult } from './fixtures.js';
 import {
   RESULT_LINE,
@@ -15,6 +15,7 @@ import {
 
 const MESSAGE_ID = 'reader-stop-live';
 const CHUNKS = 3;
+const OPENING_TAIL = '\n\nStreamed paragraph 0.';
 
 function paragraph(i: number): string {
   return `\n\nStreamed paragraph ${i}. ${'More output arrives while the reader looks back. '.repeat(6)}`;
@@ -47,7 +48,9 @@ export async function openStreamingThread(harness: HarnessApp, page: Page): Prom
     }],
   }] });
   const thread = seed.projects[0].threadIds[0];
-  const steps = [emit(openTextLines(MESSAGE_ID, `Live answer.${paragraph(0)}`))];
+  // The opening is short: the reveal shows it at the page's frame rate, and
+  // the check that it has all been shown waits in wall time.
+  const steps = [emit(openTextLines(MESSAGE_ID, `Live answer.${OPENING_TAIL}`))];
   for (let i = 1; i <= CHUNKS; i++) steps.push({ waitSignal: { name: `chunk-${i}` } }, emit([deltaLine(paragraph(i))]));
   steps.push({ waitSignal: { name: 'finish' } }, emit([...finishTextLines(MESSAGE_ID, '', 'Live answer.').slice(1), RESULT_LINE]));
   await harness.rpc('HarnessSetScenario', { scenario: claudeScenario('reader-stop', steps) });
@@ -57,9 +60,14 @@ export async function openStreamingThread(harness: HarnessApp, page: Page): Prom
   await harness.send(thread, 'Continue');
   await waitForGate(harness, 'chunk-1');
   const scroll = page.getByTestId('message-timeline-scroll');
-  await expect(page.getByText('Streamed paragraph 0.')).toBeVisible();
+  // The opening's last words: the reveal has shown all of it.
+  await expect(page.getByText(OPENING_TAIL.trim())).toBeVisible();
+  // A face that lands after the pin moves rows by less than the idle re-pin
+  // deadband, so the bottom read below would not be the one the reader
+  // starts from.
+  await waitForWebFonts(page);
   const distance = () => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-  await expect.poll(distance).toBeLessThanOrEqual(1);
+  await waitForBottomArrival(scroll);
   await waitForScrollSettle(scroll);
 
   return {

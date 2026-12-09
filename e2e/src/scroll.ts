@@ -17,6 +17,26 @@ export async function waitForScrollSettle(scroller: Locator): Promise<void> {
 }
 
 /**
+ * Wait for a bottom-following scroller to arrive within 1px of its bottom,
+ * counted in the page's frames rather than wall time.
+ *
+ * The follow spring advances at most one 60 Hz step per painted frame
+ * (`SPRING_MAX_CATCHUP_STEPS`), so a glide takes the same frames on a slow
+ * page and many times the wall time. `maxFrames` is four seconds of 60 Hz
+ * frames: a glide that has not arrived by then is not following.
+ */
+export async function waitForBottomArrival(scroller: Locator, maxFrames = 240): Promise<void> {
+  await scroller.evaluate(async (element, frames) => {
+    const distance = () => element.scrollHeight - element.clientHeight - element.scrollTop;
+    for (let frame = 0; frame < frames; frame += 1) {
+      if (distance() <= 1) return;
+      await new Promise(requestAnimationFrame);
+    }
+    throw new Error(`the scroller is ${distance()}px from its bottom after ${frames} frames`);
+  }, maxFrames);
+}
+
+/**
  * Wait for every web font the page has started loading, before reading a
  * position that a later read is compared against.
  *
