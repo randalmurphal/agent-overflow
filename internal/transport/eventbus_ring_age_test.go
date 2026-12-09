@@ -398,10 +398,8 @@ func TestEventBusCloseStopsSweeper(t *testing.T) {
 		}
 
 		bus.Close()
-		select {
-		case <-bus.sweepDone:
-		default:
-			t.Fatal("Close returned before the sweeper exited")
+		if n := bus.sweeper.Members(); n != 0 {
+			t.Fatalf("Close returned with %d sweeper still running", n)
 		}
 		reads = clock.readCount()
 		time.Sleep(10 * RingSweepEvery)

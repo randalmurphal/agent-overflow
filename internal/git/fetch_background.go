@@ -12,9 +12,6 @@ func (c *Core) CommonDir(cwd string) (string, error) {
 // CommonDirContext is CommonDir bounded by ctx so background callers stop
 // promptly during shutdown.
 func (c *Core) CommonDirContext(ctx context.Context, cwd string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

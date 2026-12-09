@@ -1013,6 +1013,13 @@ func (c *Core) runSpec(spec commandSpec) (commandResult, error) {
 		maxBytes = defaultMaxOutputBytes
 	}
 
+	// A spec built by an entry point that takes no caller context has no
+	// owner to cancel it; the timeout alone bounds it. This is the one place
+	// such a spec gets its context, so everything below sees a non-nil one.
+	if spec.ctx == nil {
+		spec.ctx = context.Background()
+	}
+
 	// Taken before the timeout starts, so waiting for another worktree
 	// or remote-refs command does not spend this one's budget.
 	unlockWorktreeAdmin, err := c.lockWorktreeAdmin(spec)
@@ -1026,11 +1033,7 @@ func (c *Core) runSpec(spec commandSpec) (commandResult, error) {
 	}
 	defer unlockRemoteRefs()
 
-	parent := spec.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithTimeout(spec.ctx, timeout)
 	defer cancel()
 
 	target, err := c.forgeCLIs.resolve(spec.binary)

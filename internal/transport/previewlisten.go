@@ -283,14 +283,16 @@ func (g *PreviewGateway) bind(target PreviewTarget) {
 		delete(g.notes, port)
 		g.mu.Unlock()
 
-		go func() {
+		// A refused start means Close began after the install above and
+		// has already taken and closed this listener.
+		g.workers.Go(func() {
 			err := listener.srv.Serve(ln)
 			if err == nil || errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 				return
 			}
 			log.Printf("transport: preview listener on port %d stopped: %v", port, err)
 			g.drop(port, listener)
-		}()
+		})
 		return
 	}
 

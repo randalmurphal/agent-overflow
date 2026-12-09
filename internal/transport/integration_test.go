@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // integrationStub is a small, focused receiver that exercises the five
@@ -376,10 +378,7 @@ func TestIntegration_ShutdownDrainsInflightRPCs(t *testing.T) {
 	writeCancel()
 
 	// Wait for SlowOp to be on the server-side.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && f.stub.inFlight.Load() == 0 {
-		time.Sleep(2 * time.Millisecond)
-	}
+	waitfor.Until(t, "SlowOp in flight", func() bool { return f.stub.inFlight.Load() != 0 })
 	if f.stub.inFlight.Load() != 1 {
 		t.Fatalf("SlowOp not observed in-flight before shutdown (inFlight=%d)", f.stub.inFlight.Load())
 	}
@@ -397,18 +396,9 @@ func TestIntegration_ShutdownDrainsInflightRPCs(t *testing.T) {
 
 	// Wait until Shutdown has flipped the shutDown flag. shutDown is
 	// set as the very first action inside stopOnce.Do, before
-	// rootCancel, before http.Server.Shutdown. Polling for it gives a
-	// deterministic "Shutdown has begun" signal without timer-based
-	// hacks. The poll interval is short relative to typical shutdown
-	// transitions, and the deadline guards a regression that would
-	// otherwise hang the test.
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !f.srv.shutDown.Load() {
-		time.Sleep(1 * time.Millisecond)
-	}
-	if !f.srv.shutDown.Load() {
-		t.Fatal("Shutdown never set shutDown flag within deadline")
-	}
+	// rootCancel, before http.Server.Shutdown, so it says Shutdown has
+	// begun.
+	waitfor.Until(t, "Shutdown setting the shutDown flag", f.srv.shutDown.Load)
 	if f.stub.inFlight.Load() != 1 {
 		t.Fatalf("Shutdown abandoned in-flight handler before drain (inFlight=%d)", f.stub.inFlight.Load())
 	}

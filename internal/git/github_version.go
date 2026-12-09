@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-overflow/internal/coalescer"
 	"agent-overflow/internal/forgeapi"
 )
 
@@ -21,11 +22,6 @@ var (
 	// PRTick and derive assignee capability from viewerPermission >= WRITE.
 	githubViewerCanAssignSince = forgeVersion{3, 23}
 )
-
-type ghesVersionCall struct {
-	done chan struct{}
-	srv  githubServer
-}
 
 // parseGHESVersion parses a GHES release string ("3.20.1", "3.21.0", or the
 // header form "enterprise-server@3.20.1").
@@ -75,47 +71,24 @@ func (f *githubForge) server(ctx context.Context, client *forgeapi.Client, host 
 	if srv, ok := f.servers.get(key, f.core.nowFn()); ok {
 		return srv
 	}
-	f.versionMu.Lock()
-	if srv, ok := f.servers.get(key, f.core.nowFn()); ok {
-		f.versionMu.Unlock()
-		return srv
-	}
-	if call, ok := f.versionInflight[key]; ok {
-		f.versionMu.Unlock()
-		select {
-		case <-call.done:
-			return call.srv
-		case <-ctx.Done():
-			return githubServer{err: ctx.Err()}
+	srv, err := f.versionReads.Do(ctx, key, func(ctx context.Context, _ *coalescer.Flight) (githubServer, error) {
+		// A read that finished after this caller's cache miss cached its
+		// answer before it left the flights.
+		if srv, ok := f.servers.get(key, f.core.nowFn()); ok {
+			return srv, nil
 		}
-	}
-	call := &ghesVersionCall{done: make(chan struct{})}
-	if f.versionInflight == nil {
-		f.versionInflight = make(map[string]*ghesVersionCall)
-	}
-	f.versionInflight[key] = call
-	f.versionMu.Unlock()
-
-	go func() {
-		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		srv := f.probeGHESVersion(probeCtx, client)
 		if srv.err == nil {
 			f.servers.put(key, srv, f.core.nowFn())
 		}
-		call.srv = srv
-		f.versionMu.Lock()
-		delete(f.versionInflight, key)
-		f.versionMu.Unlock()
-		close(call.done)
-	}()
-
-	select {
-	case <-call.done:
-		return call.srv
-	case <-ctx.Done():
-		return githubServer{err: ctx.Err()}
+		return srv, nil
+	})
+	if err != nil {
+		return githubServer{err: err}
 	}
+	return srv
 }
 
 func (f *githubForge) probeGHESVersion(ctx context.Context, client *forgeapi.Client) githubServer {

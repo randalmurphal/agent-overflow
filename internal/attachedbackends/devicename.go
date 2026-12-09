@@ -22,11 +22,16 @@ func (c *carrier) syncDeviceName() {
 	if c.labelGetter == nil || !c.nameSync.CompareAndSwap(false, true) {
 		return
 	}
-	go func() {
+	started := c.wg.Go(func() {
 		checkLatest := false
 		lastAttempted := ""
 		defer func() {
 			c.nameSync.Store(false)
+			// Shutdown has begun: the loop no longer runs, so a successor
+			// would find the same unsynced name and start another.
+			if c.life.Err() != nil {
+				return
+			}
 			// Release the worker before checking, so a notification either
 			// starts a worker itself or is observed here. Retry a failed call
 			// only for a newer name, never repeatedly for the same failure.
@@ -34,7 +39,7 @@ func (c *carrier) syncDeviceName() {
 				c.syncDeviceName()
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		for ctx.Err() == nil {
 			name, err := c.labelGetter()
@@ -53,7 +58,10 @@ func (c *carrier) syncDeviceName() {
 				return
 			}
 		}
-	}()
+	})
+	if !started {
+		c.nameSync.Store(false)
+	}
 }
 
 func (c *carrier) sendDeviceName(ctx context.Context, name string) error {
@@ -65,7 +73,8 @@ func (c *carrier) sendDeviceName(ctx context.Context, name string) error {
 	if err := timedPeerCall(ctx, rpc, "UpdateClientDeviceName", nil, name, c.platform); err != nil {
 		return err
 	}
-	return c.client.SetDeviceLabel(name)
+	// The computer has the new name; record it even if shutdown began.
+	return c.client.SetDeviceLabel(context.WithoutCancel(ctx), name)
 }
 
 func (c *carrier) nameError() string {

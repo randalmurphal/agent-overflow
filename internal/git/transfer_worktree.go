@@ -107,7 +107,7 @@ func (c *Core) PrepareTransferWorktree(ctx context.Context, request TransferWork
 		return plan, err
 	}
 	var found bool
-	plan.GitDir, found, err = c.revParsePath(plan.Stage, "--absolute-git-dir")
+	plan.GitDir, found, err = c.revParsePathContext(ctx, plan.Stage, "--absolute-git-dir")
 	if err != nil {
 		return plan, err
 	}
@@ -207,7 +207,7 @@ func (c *Core) discardTransferPreparation(ctx context.Context, plan TransferWork
 	if _, err := os.Lstat(plan.Path); !errors.Is(err, fs.ErrNotExist) {
 		return errors.New("transfer: refusing cleanup after workspace publication")
 	}
-	gitDir, found, err := c.revParsePath(plan.Stage, "--absolute-git-dir")
+	gitDir, found, err := c.revParsePathContext(ctx, plan.Stage, "--absolute-git-dir")
 	if err != nil || !found {
 		return errors.New("transfer: preparation is not the registered operation worktree")
 	}
@@ -217,7 +217,7 @@ func (c *Core) discardTransferPreparation(ctx context.Context, plan TransferWork
 		return errors.New("transfer: preparation lock belongs to another operation")
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, transferWorktreeMarker)); err == nil {
-		if err := c.checkTransferWorktree(plan, plan.Stage); err != nil {
+		if err := c.checkTransferWorktree(ctx, plan, plan.Stage); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -289,7 +289,7 @@ func (c *Core) PublishTransferWorktree(ctx context.Context, plan TransferWorktre
 		if !stage.IsDir() {
 			return errors.New("transfer: preparation path is no longer a directory")
 		}
-		if err := c.checkTransferWorktree(plan, plan.Stage); err != nil {
+		if err := c.checkTransferWorktree(ctx, plan, plan.Stage); err != nil {
 			return err
 		}
 		if err := c.verifyTransferWorktreeFingerprint(ctx, plan, plan.Stage); err != nil {
@@ -302,7 +302,7 @@ func (c *Core) PublishTransferWorktree(ctx context.Context, plan TransferWorktre
 	} else if !errors.Is(stageErr, fs.ErrNotExist) {
 		return stageErr
 	}
-	if err := c.checkTransferWorktree(plan, plan.Path); err != nil {
+	if err := c.checkTransferWorktree(ctx, plan, plan.Path); err != nil {
 		return err
 	}
 	if errors.Is(stageErr, fs.ErrNotExist) {
@@ -341,7 +341,7 @@ func validateTransferWorktreePlan(plan TransferWorktree) error {
 	return nil
 }
 
-func (c *Core) checkTransferWorktree(plan TransferWorktree, directory string) error {
+func (c *Core) checkTransferWorktree(ctx context.Context, plan TransferWorktree, directory string) error {
 	info, err := os.Lstat(directory)
 	if err != nil {
 		return err
@@ -349,7 +349,7 @@ func (c *Core) checkTransferWorktree(plan TransferWorktree, directory string) er
 	if !info.IsDir() {
 		return errors.New("transfer: workspace was replaced")
 	}
-	gitDir, found, err := c.revParsePath(directory, "--absolute-git-dir")
+	gitDir, found, err := c.revParsePathContext(ctx, directory, "--absolute-git-dir")
 	if err != nil {
 		return err
 	}

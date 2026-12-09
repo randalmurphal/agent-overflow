@@ -15,7 +15,7 @@ func (m *Manager) StartNetworkWatch() {
 	if closed || m.netWatchStop != nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(m.life)
 	m.netWatchStop = cancel
 	runClockJumpWatch(ctx, &m.renewals, m.NotifyNetworkChange)
 }

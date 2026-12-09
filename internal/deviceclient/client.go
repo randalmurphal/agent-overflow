@@ -4,6 +4,7 @@ import (
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/authlimit"
 	"agent-overflow/internal/logging"
+	"agent-overflow/internal/workgroup"
 	"bytes"
 	"cmp"
 	"context"
@@ -45,12 +46,11 @@ type Client struct {
 	// now is the clock, so a test can age a credential without sleeping.
 	// Never nil: New fills it.
 	now func() time.Time
-	// lifetime is the owner's (WithLifetime), nil without one; live ends
-	// when this client retires. Both bound a rotation's waits
-	// (rotationWait).
+	// lifetime is the owner's (WithLifetime), nil without one. It bounds a
+	// rotation's waits (rotationWait).
 	lifetime context.Context
-	live     context.Context
-	endLive  context.CancelFunc
+	// rotations runs each renewal's exchange; WaitRenewal joins it.
+	rotations workgroup.Group
 
 	mu sync.Mutex
 	// session is the stored pair, held in memory because it is read on
@@ -68,10 +68,13 @@ type Client struct {
 
 // renewal is one rotation, shared by every caller that arrived while it
 // was in flight. The error is read only after done closes, which is the
-// happens-before that lets a waiter read it without the lock.
+// happens-before that lets a waiter read it without the lock. cancel ends
+// the rotation's context; retirement calls it, since a retired owner never
+// writes the answer.
 type renewal struct {
-	done chan struct{}
-	err  error
+	done   chan struct{}
+	err    error
+	cancel context.CancelFunc
 }
 
 // renewMargin is how close to expiry a credential is rotated before it is
@@ -364,7 +367,6 @@ func Open(dir string, session Session, opts ...Option) (*Client, error) {
 
 func newClient(dir string, key *ecdsa.PrivateKey, base, fingerprint string, session Session, opts []Option) *Client {
 	resolved := resolveOptions(opts)
-	live, endLive := context.WithCancel(context.Background())
 	return &Client{
 		dir:      dir,
 		key:      key,
@@ -374,8 +376,6 @@ func newClient(dir string, key *ecdsa.PrivateKey, base, fingerprint string, sess
 		probe:    resolved.probe,
 		now:      time.Now,
 		lifetime: resolved.lifetime,
-		live:     live,
-		endLive:  endLive,
 		session:  session,
 	}
 }
@@ -577,8 +577,8 @@ func (c *Client) AwaitActivation(ctx context.Context) error {
 // comes due: a write that raced one would either lose the nickname or
 // roll the credential back to a refresh secret the backend has already
 // spent. Taking the same lock rotate does makes the two orderly.
-func (c *Client) SetNickname(nickname string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), profileWriteTimeout)
+func (c *Client) SetNickname(ctx context.Context, nickname string) error {
+	ctx, cancel := context.WithTimeout(ctx, profileWriteTimeout)
 	defer cancel()
 	return c.sessionTransaction(ctx, func(path string, latest *Session) error {
 		latest.Nickname = nickname
@@ -609,12 +609,11 @@ func (c *Client) Retire() {
 }
 
 // retireLocked marks this owner retired and ends a renewal exchange it has
-// in flight, whose answer it would never write. Caller holds c.mu. A zero
-// Client has no exchange to end.
+// in flight, whose answer it would never write. Caller holds c.mu.
 func (c *Client) retireLocked() {
 	c.retired = true
-	if c.endLive != nil {
-		c.endLive()
+	if c.renewing != nil {
+		c.renewing.cancel()
 	}
 }
 
@@ -678,14 +677,23 @@ func (c *Client) mintTicket(ctx context.Context) (_ string, err error) {
 
 // renewIfStale rotates only when the held credential is close enough to
 // expiry that the next call could be refused for age alone.
+//
+// The expiry is judged and the rotation joined or started under one hold of
+// c.mu. A rotation that finished between the two would otherwise be followed
+// by a second one over the session it had just stored.
 func (c *Client) renewIfStale(ctx context.Context) error {
 	c.mu.Lock()
 	expiresAt := c.session.ExpiresAtMs
-	c.mu.Unlock()
 	if expiresAt <= 0 || c.now().Add(renewMargin).UnixMilli() < expiresAt {
+		c.mu.Unlock()
 		return nil
 	}
-	return c.renew(ctx)
+	flight, err := c.renewalLocked(ctx)
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return flight.wait(ctx)
 }
 
 // Renew rotates the session once, coalesced with any rotation in flight.
@@ -706,12 +714,7 @@ func (c *Client) Renew(ctx context.Context) error { return c.renew(ctx) }
 // HTTP client's timeout bounds the wait; once the owner's lifetime has ended,
 // only a legacy exchange already sent is still waited for (rotationWait).
 func (c *Client) WaitRenewal() {
-	c.mu.Lock()
-	flight := c.renewing
-	c.mu.Unlock()
-	if flight != nil {
-		<-flight.done
-	}
+	c.rotations.Wait()
 }
 
 // renew coalesces callers in this process. The profile transaction and saved
@@ -724,28 +727,39 @@ func (c *Client) WaitRenewal() {
 // HTTP client's timeout and the profile lock waits keep it finite, and a
 // cancelled caller returns at once while the rotation finishes for the rest.
 // Only retirement and the owner's lifetime end the rotation itself
-// (rotationWait).
+// (retireLocked, rotationWait).
 func (c *Client) renew(ctx context.Context) error {
 	c.mu.Lock()
-	if c.retired {
-		c.mu.Unlock()
-		return ErrSessionEnded
-	}
-	flight := c.renewing
-	if flight == nil {
-		held := c.session
-		flight = &renewal{done: make(chan struct{})}
-		c.renewing = flight
-		go func() {
-			flight.err = c.rotate(context.WithoutCancel(ctx), held)
-			c.mu.Lock()
-			c.renewing = nil
-			c.mu.Unlock()
-			close(flight.done)
-		}()
-	}
+	flight, err := c.renewalLocked(ctx)
 	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	return flight.wait(ctx)
+}
+
+// renewalLocked joins the rotation in flight or starts one over the held
+// session. Caller holds c.mu.
+func (c *Client) renewalLocked(ctx context.Context) (*renewal, error) {
+	if c.retired {
+		return nil, ErrSessionEnded
+	}
+	if c.renewing != nil {
+		return c.renewing, nil
+	}
+	held := c.session
+	rotateCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	flight := &renewal{done: make(chan struct{}), cancel: cancel}
+	c.renewing = flight
+	c.rotations.Go(func() {
+		flight.err = c.rotate(rotateCtx, held)
+		cancel()
+		c.mu.Lock()
+		c.renewing = nil
+		c.mu.Unlock()
+		close(flight.done)
+	})
+	return flight, nil
 }
 
 // wait is the answer Renew documents.
@@ -875,7 +889,7 @@ func decodeBody(body io.Reader, into any) error {
 }
 
 // SetDeviceLabel records a successful self-name update through the credential owner.
-func (c *Client) SetDeviceLabel(label string) error {
+func (c *Client) SetDeviceLabel(ctx context.Context, label string) error {
 	normalized, err := appidentity.NormalizeDeviceName(label)
 	if err != nil {
 		return err
@@ -884,7 +898,7 @@ func (c *Client) SetDeviceLabel(label string) error {
 		return errors.New("device label is required")
 	}
 	label = normalized
-	ctx, cancel := context.WithTimeout(context.Background(), profileWriteTimeout)
+	ctx, cancel := context.WithTimeout(ctx, profileWriteTimeout)
 	defer cancel()
 	return c.sessionTransaction(ctx, func(path string, latest *Session) error { latest.Label = label; return writeSession(path, *latest) })
 }

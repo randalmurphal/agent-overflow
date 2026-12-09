@@ -50,7 +50,7 @@ func (m *Manager) acceptFrontendOwnSource(source owndevices.List) (bool, error) 
 	if !source.Enabled {
 		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.life), 5*time.Second)
 	defer cancel()
 	changed := false
 	err := deviceclient.WithProfileLock(ctx, m.dir, "own-device-catalog", func() error {

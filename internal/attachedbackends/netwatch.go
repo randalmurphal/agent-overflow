@@ -29,7 +29,7 @@ func (m *Manager) StartNetworkWatch() {
 	if err != nil {
 		bus.Close()
 		log.Printf("attachedbackends: network monitor unavailable, falling back to sleep watcher: %v", err)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(m.life)
 		m.netWatchStop = cancel
 		runClockJumpWatch(ctx, &m.renewals, m.NotifyNetworkChange)
 		return

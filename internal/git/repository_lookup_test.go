@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/forgeapi"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestRepositoryLookupUsesForgeIdentityAndCaches(t *testing.T) {
@@ -203,18 +204,24 @@ func TestRepositoryLookupConcurrentCallsAndBoundedCache(t *testing.T) {
 	c, forge := newGitLabLookupCore(t)
 	forge.answer.Store(forgeAPIAnswer{Body: `{"id":789}`})
 	forge.block.Store(true)
-	var wg sync.WaitGroup
+	var (
+		wg      sync.WaitGroup
+		arrived atomic.Int64
+	)
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
+			arrived.Add(1)
 			result := c.ResolveRepository(context.Background(), t.TempDir(), RepoIdentity{RemoteURL: "https://gitlab.com/a/b"})
 			if result.RepositoryID != "gitlab:gitlab.com:789" {
 				t.Errorf("lookup: %+v", result)
 			}
-		}()
+		})
 	}
-	time.Sleep(100 * time.Millisecond)
+	// Every caller is running and the one read is held: each either waits
+	// on that read or finds what it left.
+	waitfor.Until(t, "every caller to start and one read to be held", func() bool {
+		return arrived.Load() == 8 && forge.reads.Load() >= 1
+	})
 	forge.unblock()
 	wg.Wait()
 	if n := forge.reads.Load(); n != 1 {
@@ -257,18 +264,24 @@ func TestRepositoryLookupSharesFailuresAcrossConcurrentReaders(t *testing.T) {
 	c, forge := newGitLabLookupCore(t)
 	forge.answer.Store(forgeAPIAnswer{Status: http.StatusBadGateway, Body: `{}`})
 	forge.block.Store(true)
-	var wg sync.WaitGroup
+	var (
+		wg      sync.WaitGroup
+		arrived atomic.Int64
+	)
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
+			arrived.Add(1)
 			result := c.ResolveRepository(context.Background(), t.TempDir(), RepoIdentity{RemoteURL: "https://gitlab.com/a/b"})
 			if result.LookupError == "" || result.RepositoryID != "" {
 				t.Errorf("failure lost: %+v", result)
 			}
-		}()
+		})
 	}
-	time.Sleep(100 * time.Millisecond)
+	// Every caller is running and the one read is held: each either waits
+	// on that read or finds what it left.
+	waitfor.Until(t, "every caller to start and one read to be held", func() bool {
+		return arrived.Load() == 8 && forge.reads.Load() >= 1
+	})
 	forge.unblock()
 	wg.Wait()
 	if n := forge.reads.Load(); n != 1 {

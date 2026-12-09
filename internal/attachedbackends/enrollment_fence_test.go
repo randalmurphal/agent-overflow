@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/filelock"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // otherManager is a second manager over dir, as the frontend-only desktop
@@ -69,30 +70,27 @@ func holdSessionFile(t *testing.T, dir, id string) func() {
 func waitInsideTransaction[T any](t *testing.T, dir, id string, done <-chan T) {
 	t.Helper()
 	path := filepath.Join(dir, "locks", id+".json.lock")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitfor.Within(t, 10*time.Second, "the transition to enter its transaction", func() bool {
 		select {
 		case got := <-done:
 			t.Fatalf("the transition returned %+v before it was stopped inside its transaction", got)
 		default:
 		}
-		if probe, err := filelock.Open(path); err == nil {
-			free, err := filelock.TryLock(probe)
-			if free {
-				err = errors.Join(err, filelock.Release(probe))
-			} else {
-				err = errors.Join(err, probe.Close())
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !free {
-				return
-			}
+		probe, err := filelock.Open(path)
+		if err != nil {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the transition never entered its transaction")
+		free, err := filelock.TryLock(probe)
+		if free {
+			err = errors.Join(err, filelock.Release(probe))
+		} else {
+			err = errors.Join(err, probe.Close())
 		}
-	}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !free
+	})
 }
 
 // pairingState is a computer's durable local pairing state, as the
@@ -335,11 +333,7 @@ func TestAnotherManagersWriteBetweenTheCheckAndTheSaveIsKept(t *testing.T) {
 			release := holdSessionFile(t, dir, p.backendID)
 			answer := p.introduce(context.Background(), m)
 			// Checked and redeemed: the transaction waits on the lock.
-			for deadline := time.Now().Add(10 * time.Second); p.redemptions.Load() == 0; time.Sleep(time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatal("the introduction never redeemed")
-				}
-			}
+			waitfor.Within(t, 10*time.Second, "the introduction to redeem", func() bool { return p.redemptions.Load() > 0 })
 			theirs := deviceclient.Session{OwnDevice: true, BackendID: p.backendID, Endpoint: p.route.Endpoint, CertFingerprint: p.route.CertFingerprint,
 				SessionID: "other-manager", Credential: "c", RefreshSecret: "r", ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}
 			// What the other manager's transition writes while it holds the

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sync"
 	"time"
 
 	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/workgroup"
 )
 
 // Two-phase backoff bounds for the single per-computer reachability prober:
@@ -181,16 +181,18 @@ func (c *carrier) startProbeLocked() {
 	if c.probeCh == nil {
 		c.probeCh = make(chan struct{}, 1)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	c.probing = true
-	c.probeGen++
-	gen := c.probeGen
-	c.stopProbe = cancel
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
+	ctx, cancel := context.WithCancel(c.life)
+	gen := c.probeGen + 1
+	if !c.wg.Go(func() {
+		defer cancel()
 		c.runProbeLoop(ctx, gen)
-	}()
+	}) {
+		cancel()
+		return
+	}
+	c.probing = true
+	c.probeGen = gen
+	c.stopProbe = cancel
 }
 
 func (c *carrier) runProbeLoop(ctx context.Context, gen uint64) {
@@ -341,13 +343,11 @@ var (
 
 // runClockJumpWatch runs a lightweight cross-platform wall-clock jump detector
 // as a fallback when netmon is unavailable or omitted (noremote builds).
-func runClockJumpWatch(ctx context.Context, wg *sync.WaitGroup, onJump func()) {
+func runClockJumpWatch(ctx context.Context, wg *workgroup.Group, onJump func()) {
 	interval := clockWatchInterval
 	ceiling := clockWatchCeiling
 	nowFn := clockWatchNow
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		lastWall := nowFn().Round(0)
@@ -364,7 +364,7 @@ func runClockJumpWatch(ctx context.Context, wg *sync.WaitGroup, onJump func()) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // errCachedUnreachable is the answer for a computer still marked

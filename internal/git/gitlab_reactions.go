@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/workgroup"
 )
 
 // GitLab's reactions (award emoji). The discussions read carries none,
@@ -88,6 +89,12 @@ type gitlabReactionMemory struct {
 	// epoch counts clears; gens counts each key's invalidations.
 	epoch uint64
 	gens  map[string]uint64
+	// reading holds each flight's read, which outlives the caller that
+	// started it.
+	reading workgroup.Group
+	// onJoin, for tests, is called under mu when a caller joins a read in
+	// flight.
+	onJoin func()
 }
 
 // gitlabReactionGen is the generation a read started in.
@@ -200,7 +207,8 @@ func (m *gitlabReactionMemory) failed(gen gitlabReactionGen, due func(failures i
 }
 
 // do runs read for key, or joins the one in flight (an invalidation or a
-// clear drops it, so it is always of key's current generation); it runs past the caller that started it, each waiter
+// clear drops it, so it is always of key's current generation); it runs
+// past the caller that started it, each waiter
 // bounded by its own context. It answers the generation the read
 // started in, which store and failed record against.
 func (m *gitlabReactionMemory) do(ctx context.Context, key string, read func(context.Context) (gitlabNoteReactions, error)) (gitlabNoteReactions, gitlabReactionGen, error) {
@@ -213,7 +221,7 @@ func (m *gitlabReactionMemory) do(ctx context.Context, key string, read func(con
 	if flight == nil {
 		flight = &gitlabReactionFlight{gen: gen, done: make(chan struct{})}
 		m.flights[key] = flight
-		go func() {
+		m.reading.Go(func() {
 			result, err := read(context.WithoutCancel(ctx))
 			m.mu.Lock()
 			flight.result, flight.err = result, err
@@ -222,7 +230,9 @@ func (m *gitlabReactionMemory) do(ctx context.Context, key string, read func(con
 			}
 			m.mu.Unlock()
 			close(flight.done)
-		}()
+		})
+	} else if m.onJoin != nil {
+		m.onJoin()
 	}
 	m.mu.Unlock()
 	select {

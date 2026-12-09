@@ -66,6 +66,9 @@ type AuxListener struct {
 	server *Server
 	srv    *http.Server
 	ln     net.Listener
+	// lifetime is the server's root context; Close bounds its shutdown on
+	// it without inheriting the cancellation Server.Shutdown applies.
+	lifetime context.Context
 
 	closeOnce sync.Once
 	closeErr  error
@@ -111,11 +114,11 @@ func (s *Server) ServeAuxiliary(ln net.Listener, fail func(error)) (*AuxListener
 		s.mu.Unlock()
 		return nil, fmt.Errorf("transport: server is shut down")
 	}
-	aux := &AuxListener{server: s, srv: s.buildHTTPServer(), ln: ln}
+	aux := &AuxListener{server: s, srv: s.buildHTTPServer(), ln: ln, lifetime: s.rootCtx}
 	s.auxListeners = append(s.auxListeners, aux)
 	s.mu.Unlock()
 
-	s.wg.Go(func() {
+	s.handlers.Go(func() {
 		err := aux.srv.Serve(ln)
 		if err == nil || errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 			return
@@ -137,7 +140,7 @@ func (s *Server) ServeAuxiliary(ln net.Listener, fail func(error)) (*AuxListener
 func (a *AuxListener) Close() error {
 	a.closeOnce.Do(func() {
 		a.server.dropAuxListener(a)
-		ctx, cancel := context.WithTimeout(context.Background(), auxShutdownTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifetime), auxShutdownTimeout)
 		defer cancel()
 		err := a.srv.Shutdown(ctx)
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) {

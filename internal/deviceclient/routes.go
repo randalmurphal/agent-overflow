@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/logging"
+	"agent-overflow/internal/workgroup"
 )
 
 // Match native route selection: allow DNS and a cold VPN path to establish.
@@ -47,7 +48,12 @@ type routeSelection struct {
 }
 
 type routeTransport struct {
-	owner        *Client
+	owner *Client
+	// selections runs each route selection. Nothing joins it: a selection
+	// takes the owner's mutex, which Retire holds while it cancels one, and
+	// every selection ends with its context (update, CloseIdleConnections,
+	// the owner's lifetime, routeProbeTimeout).
+	selections   workgroup.Group
 	original     *url.URL
 	initial      *dialRoute
 	mu           sync.Mutex
@@ -215,12 +221,19 @@ func (t *routeTransport) choose(ctx context.Context) (*dialRoute, error) {
 			t.mu.Unlock()
 			return nil, err
 		}
-		parent := t.owner.lifetime
-		if parent == nil {
-			parent = context.Background()
+		// The selection is shared by every request waiting on it, so the one
+		// that started it cannot cancel it; the owner's lifetime can.
+		selCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), routeProbeTimeout)
+		if lifetime := t.owner.lifetime; lifetime != nil {
+			stop := context.AfterFunc(lifetime, cancel)
+			end := cancel
+			cancel = func() {
+				stop()
+				end()
+			}
 		}
-		selCtx, cancel := context.WithTimeout(parent, routeProbeTimeout)
-		flight = &routeSelection{done: make(chan struct{}), revision: t.revision, cancel: cancel}
+		revision := t.revision
+		flight = &routeSelection{done: make(chan struct{}), revision: revision, cancel: cancel}
 		t.selecting = flight
 		current := t.current
 		candidates := append([]*dialRoute(nil), t.alternatives...)
@@ -228,7 +241,7 @@ func (t *routeTransport) choose(ctx context.Context) (*dialRoute, error) {
 		if !slices.ContainsFunc(candidates, func(route *dialRoute) bool { return route.Endpoint == t.initial.Endpoint }) {
 			candidates = append(candidates, t.initial)
 		}
-		go t.selectRoute(selCtx, flight, candidates, current, t.revision)
+		t.selections.Go(func() { t.selectRoute(selCtx, flight, candidates, current, revision) })
 	}
 	t.mu.Unlock()
 	select {
@@ -318,11 +331,14 @@ func (t *routeTransport) invalidate() {
 func (t *routeTransport) selectRoute(ctx context.Context, flight *routeSelection, candidates []*dialRoute, failed *dialRoute, revision uint64) {
 	// A cancelled waiter cannot cancel another request's selection, while
 	// route updates, client retirement, and owner lifetime cancel stale flights.
+	// The probes still running once a route is chosen end with the flight.
+	var probes workgroup.Group
+	defer probes.Wait()
 	defer flight.cancel()
 	t.owner.mu.Lock()
 	backendID, name := t.owner.session.BackendID, t.owner.session.DisplayName()
 	t.owner.mu.Unlock()
-	flight.route = firstVerifiedRoute(ctx, candidates, failed, func(ctx context.Context, route *dialRoute) error {
+	flight.route = firstVerifiedRoute(ctx, &probes, candidates, failed, func(ctx context.Context, route *dialRoute) error {
 		return t.verify(ctx, route, backendID)
 	})
 	if flight.route == nil {
@@ -365,22 +381,23 @@ func (t *routeTransport) selectRoute(ctx context.Context, flight *routeSelection
 	t.mu.Unlock()
 }
 
-// firstVerifiedRoute probes every candidate at once with verify and answers
-// the first verified alternative immediately. `avoid` is the route that just
-// failed a live request: verified, it becomes the fallback, answered once
-// every other candidate has settled or routeFallbackGrace passes — whichever
-// is first — so dead candidates hanging toward the deadline cannot starve
-// the one route that works. Nil when none verifies, or the context ends first.
-func firstVerifiedRoute(ctx context.Context, candidates []*dialRoute, avoid *dialRoute, verify func(context.Context, *dialRoute) error) *dialRoute {
+// firstVerifiedRoute probes every candidate at once on probes with verify and
+// answers the first verified alternative immediately, leaving the other probes
+// to end with ctx. `avoid` is the route that just failed a live request:
+// verified, it becomes the fallback, answered once every other candidate has
+// settled or routeFallbackGrace passes (whichever is first), so dead candidates
+// hanging toward the deadline cannot starve the one route that works. Nil when
+// none verifies, or the context ends first.
+func firstVerifiedRoute(ctx context.Context, probes *workgroup.Group, candidates []*dialRoute, avoid *dialRoute, verify func(context.Context, *dialRoute) error) *dialRoute {
 	results := make(chan *dialRoute, len(candidates))
 	for _, candidate := range candidates {
-		go func() {
+		probes.Go(func() {
 			if verify(ctx, candidate) != nil {
 				results <- nil
 			} else {
 				results <- candidate
 			}
-		}()
+		})
 	}
 	var fallback *dialRoute
 	var grace <-chan time.Time

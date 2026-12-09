@@ -288,8 +288,7 @@ func (s *Server) handleAttachedWS(w http.ResponseWriter, r *http.Request) {
 	}
 	// Tracked BEFORE the carry so a hop in flight also blocks Shutdown,
 	// the same rule handleWS follows for its own upgrade.
-	s.wg.Add(1)
-	defer s.wg.Done()
+	defer s.trackHandler()()
 	carrier.CarryUpgrade(w, r)
 }
 
@@ -308,8 +307,7 @@ func (s *Server) handleAttachedTransfer(w http.ResponseWriter, r *http.Request) 
 	if carrier == nil {
 		return
 	}
-	s.wg.Add(1)
-	defer s.wg.Done()
+	defer s.trackHandler()()
 	carrier.CarryTransfer(w, r)
 }
 

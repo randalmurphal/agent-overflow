@@ -2,9 +2,11 @@ package transport
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
-	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // waitForSubscriberCount spins until the bus holds `want` subscribers. The
@@ -12,14 +14,7 @@ import (
 // the count is the only observable that says it has finished.
 func waitForSubscriberCount(t *testing.T, bus *EventBus, want int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if bus.SubscriberCount() == want {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("subscriber count stayed at %d, want %d", bus.SubscriberCount(), want)
+	waitfor.Until(t, fmt.Sprintf("%d subscribers", want), func() bool { return bus.SubscriberCount() == want })
 }
 
 // The connection half of presence.go: a `presence` frame reaches the

@@ -68,19 +68,19 @@ func startGatedServer(t *testing.T, bindAddr string) (*Server, *acceptGate, *bou
 		t.Fatalf("new server: %v", err)
 	}
 	var gate *acceptGate
-	srv.bindTCP = func(network, addr string, sharePort bool) (net.Listener, error) {
+	srv.bindTCP = func(ctx context.Context, network, addr string, sharePort bool) (net.Listener, error) {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, err
 		}
 		if wildcardIPv4(host) {
-			ln, err := listenTCPSharing(network, "127.0.0.1:0", sharePort)
+			ln, err := listenTCPSharing(ctx, network, "127.0.0.1:0", sharePort)
 			if err == nil {
 				bound.record(ln)
 			}
 			return ln, err
 		}
-		ln, err := listenTCPSharing(network, addr, sharePort)
+		ln, err := listenTCPSharing(ctx, network, addr, sharePort)
 		if err != nil || gate != nil {
 			return ln, err
 		}

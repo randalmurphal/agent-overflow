@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const routeStall = 60 * time.Millisecond
@@ -24,10 +26,7 @@ func routeSteps(t *testing.T, logs *testutil.SyncLogBuffer, secrets ...string) [
 // written after the hello the client has already read.
 func awaitRouteSteps(t *testing.T, logs *testutil.SyncLogBuffer, want int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for len(routeSteps(t, logs)) < want && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("%d slow-step lines", want), func() bool { return len(routeSteps(t, logs)) >= want })
 }
 
 // A redemption the endpoint takes long to decide is timed from the request
@@ -163,7 +162,9 @@ func TestSlowStep_FastRoutesLogNothing(t *testing.T) {
 	if _, _, err := conn.Read(context.Background()); err != nil {
 		t.Fatalf("read hello: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// Each HTTP route logs before its response is flushed, and the socket
+	// logs before its read loop answers the barrier.
+	barrier(t, conn, "accept-logged")
 	if steps := routeSteps(t, logs); len(steps) != 0 {
 		t.Fatalf("fast routes logged %+v", steps)
 	}

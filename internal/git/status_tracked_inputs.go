@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // churnInputs is what a status scan reads for its churn before any churn
@@ -23,8 +25,8 @@ type churnInputs struct {
 	root          worktreeRootProof
 	index         indexSnapshot
 
-	// done closes when config and early are set.
-	done chan struct{}
+	// reads is the read of config and early beside the status read.
+	reads workgroup.Group
 	// config is read when the scan can key its results, before early runs.
 	config gitConfig
 	// early is nil when the last scan left results to choose paths by, or
@@ -44,28 +46,26 @@ func (c *Core) startChurnInputs(cwd string, start time.Time) *churnInputs {
 		memoCanonical: memoCanonical,
 		memoEpoch:     memoEpoch,
 		endMemo:       endMemo,
-		done:          make(chan struct{}),
 	}
 	in.root = c.worktreeRoot(cwd, prev.root)
 	in.index = snapshotIndex(in.root.indexPath, start)
 	unnamed := c.attributeFilesUnnamed.Load()
 	keyable := in.root.isRoot && !unnamed
 	needsEarly := !prev.warm || unnamed
-	go func() {
-		defer close(in.done)
+	in.reads.Go(func() {
 		if keyable {
 			in.config = c.effectiveConfig(cwd)
 		}
 		if needsEarly {
 			in.early = c.runEarlyChurnDiff(cwd)
 		}
-	}()
+	})
 	return in
 }
 
 // wait blocks until config and early are set.
 func (in *churnInputs) wait() {
-	<-in.done
+	in.reads.Wait()
 }
 
 // end releases the active tracked-churn memo epoch registration.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/filelock"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // heldRenewalBackend answers a renewal only once release closes, and says
@@ -342,7 +343,7 @@ func TestOwnerLifetimeEndsALegacyRenewalNotYetSent(t *testing.T) {
 	if err := filelock.Release(legacy); err != nil {
 		t.Fatal(err)
 	}
-	for {
+	waitfor.Within(t, 2*time.Second, "the renewal taking the legacy lock", func() bool {
 		probe, err := filelock.Open(legacyLock)
 		if err != nil {
 			t.Fatal(err)
@@ -353,16 +354,13 @@ func TestOwnerLifetimeEndsALegacyRenewalNotYetSent(t *testing.T) {
 		}
 		if !free {
 			_ = probe.Close()
-			break
+			return true
 		}
 		if err := filelock.Release(probe); err != nil {
 			t.Fatal(err)
 		}
-		if wait.Err() != nil {
-			t.Fatal("the renewal never took the legacy lock")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return false
+	})
 
 	end()
 	if err := filelock.Release(held); err != nil {

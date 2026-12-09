@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -72,22 +73,20 @@ func TestCoalesceBuffer_TimerFlush(t *testing.T) {
 func TestCoalesceBuffer_ThrottleNotDebounce(t *testing.T) {
 	// The timer should start on the first add and NOT reset on
 	// subsequent adds. This bounds latency to exactly the window.
-	buf := newCoalesceBuffer(100, 30*time.Millisecond, func(batch []Event) {})
+	synctest.Test(t, func(t *testing.T) {
+		buf := newCoalesceBuffer(100, 30*time.Millisecond, func(batch []Event) {})
+		start := time.Now()
+		buf.add(makeEvent("a", 1))
+		time.Sleep(15 * time.Millisecond) // fake clock: the second add lands mid-window
+		buf.add(makeEvent("a", 2))
 
-	buf.add(makeEvent("a", 1))
-	time.Sleep(15 * time.Millisecond)
-	buf.add(makeEvent("a", 2))
-
-	// If debounce, the timer would have been reset and would fire
-	// 30ms after the second add (~45ms total). With throttle, it
-	// fires 30ms after the first add (~30ms total). We're at ~15ms
-	// so the timer should fire within ~20ms.
-	select {
-	case <-buf.timerC():
-		// Timer fired from the first add — throttle semantics.
-	case <-time.After(25 * time.Millisecond):
-		t.Fatal("timer did not fire within expected throttle window")
-	}
+		// Debounce would fire 30ms after the second add (45ms); throttle
+		// fires 30ms after the first.
+		<-buf.timerC()
+		if elapsed := time.Since(start); elapsed != 30*time.Millisecond {
+			t.Fatalf("timer fired %v after the first add, want 30ms", elapsed)
+		}
+	})
 }
 
 func TestCoalesceBuffer_StopFlushesRemaining(t *testing.T) {

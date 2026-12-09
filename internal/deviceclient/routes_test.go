@@ -594,3 +594,76 @@ func TestMultiRouteSelectionCancelsOnOwnerLifetimeEnd(t *testing.T) {
 		t.Fatal("Probe did not return after owner lifetime ended")
 	}
 }
+
+// A route selection is shared by every request waiting on it, so the request
+// that started it giving up leaves it running for the others.
+func TestRouteSelectionOutlivesTheRequestThatStartedIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	inProbe := make(chan struct{}, 2)
+	release := make(chan struct{})
+	makeHeld := func() computerroute.Route {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/healthz" {
+				http.NotFound(w, r)
+				return
+			}
+			select {
+			case inProbe <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-shared"})
+		}))
+		t.Cleanup(srv.Close)
+		return computerroute.Route{Endpoint: srv.URL, CertFingerprint: servercert.Fingerprint(srv.Certificate().Raw)}
+	}
+	r1, r2 := makeHeld(), makeHeld()
+	session := Session{
+		BackendID:       "backend-shared",
+		Endpoint:        r1.Endpoint,
+		CertFingerprint: r1.CertFingerprint,
+		SessionID:       "s1",
+		Credential:      "c1",
+		RefreshSecret:   "r1",
+		Routes:          []computerroute.Route{r1, r2},
+	}
+	if _, err := EnrollDeviceKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSession(dir, session); err != nil {
+		t.Fatal(err)
+	}
+	client, err := Open(dir, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { settled(t, client) })
+	client.routes.invalidate()
+
+	first, giveUp := context.WithCancel(t.Context())
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := client.routes.choose(first)
+		firstDone <- err
+	}()
+	awaitWithin(t, "the selection's first probe", inProbe)
+	giveUp()
+	if err := awaitWithin(t, "the first request giving up", firstDone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first request = %v, want context.Canceled", err)
+	}
+
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := client.routes.choose(t.Context())
+		secondDone <- err
+	}()
+	close(release)
+	if err := awaitWithin(t, "the second request's route", secondDone); err != nil {
+		t.Fatalf("second request = %v, want the route the shared selection verified", err)
+	}
+}

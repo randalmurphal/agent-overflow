@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/workgroup"
 )
 
 const maxRetainedEventPayloadBufCap = 256 << 10
@@ -131,9 +132,9 @@ type EventBus struct {
 	// at construction; ring stamps are durations since it (clock).
 	now   func() time.Time
 	epoch time.Time
-	// stopSweep ends the sweeper; sweepDone closes when it has returned.
+	// stopSweep ends the sweeper, which runs as the one member of sweeper.
 	stopSweep chan struct{}
-	sweepDone chan struct{}
+	sweeper   workgroup.Group
 	// onReplay, if non-nil (tests only), observes the channel map handed to
 	// Replay before taking b.mu.RLock.
 	onReplay func(map[string]uint64)
@@ -475,9 +476,8 @@ func newEventBus(capacity int, now func() time.Time) *EventBus {
 		now:       now,
 		epoch:     now(),
 		stopSweep: make(chan struct{}),
-		sweepDone: make(chan struct{}),
 	}
-	go b.runSweeper()
+	b.sweeper.Go(b.runSweeper)
 	return b
 }
 
@@ -490,7 +490,6 @@ func (b *EventBus) clock() int64 {
 
 // runSweeper releases aged frames every RingSweepEvery until Close.
 func (b *EventBus) runSweeper() {
-	defer close(b.sweepDone)
 	tick := time.NewTicker(RingSweepEvery)
 	defer tick.Stop()
 	for {
@@ -1006,7 +1005,7 @@ func (b *EventBus) Close() {
 	}
 	// Outside mu: a sweep in progress holds it until it finishes.
 	close(b.stopSweep)
-	<-b.sweepDone
+	b.sweeper.Close()
 	b.mu.Lock()
 	subs := b.subList
 	b.subs = nil

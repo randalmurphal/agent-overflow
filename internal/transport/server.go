@@ -29,6 +29,7 @@ import (
 	"agent-overflow/internal/pagehost"
 	"agent-overflow/internal/platform"
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/coder/websocket"
 )
@@ -508,7 +509,7 @@ type Server struct {
 
 	// bindTCP binds one socket for bindListener. Tests replace it to
 	// hold accepts or to stand a loopback socket in for the wildcard.
-	bindTCP func(network, addr string, sharePort bool) (net.Listener, error)
+	bindTCP func(ctx context.Context, network, addr string, sharePort bool) (net.Listener, error)
 
 	// originPatterns is the live WS origin allow-list, mirroring
 	// Config.OriginPatterns at boot and updated atomically by Rebind so
@@ -594,7 +595,9 @@ type Server struct {
 	// reader; subsequent errors drop.
 	serveErr chan error
 
-	wg        sync.WaitGroup
+	// handlers joins every serve loop and tracked handler (trackHandler).
+	// Shutdown waits for it and never stops it.
+	handlers  workgroup.Group
 	stopOnce  sync.Once
 	startOnce sync.Once
 	startErr  error
@@ -806,11 +809,15 @@ func (s *Server) Start() error {
 }
 
 func (s *Server) start() error {
-	main, loopback, err := s.listen()
+	// rootCtx is the server's lifetime root: Start is called by the
+	// process entry point, which hands it no context.
+	rootCtx, rootCancel := context.WithCancelCause(context.Background())
+	main, loopback, err := s.listen(rootCtx)
 	if err != nil {
+		rootCancel(err)
 		return err
 	}
-	s.rootCtx, s.rootCancel = context.WithCancelCause(context.Background())
+	s.rootCtx, s.rootCancel = rootCtx, rootCancel
 
 	main.srv = s.buildHTTPServer()
 	if loopback != nil {
@@ -836,9 +843,9 @@ func (s *Server) start() error {
 // second bind either succeeds or the whole Start fails carrying both
 // errors. The caller learns where it actually landed from Addr() —
 // main.go uses that to re-persist the pinned port.
-func (s *Server) listen() (main, loopback *endpoint, err error) {
+func (s *Server) listen(ctx context.Context) (main, loopback *endpoint, err error) {
 	addr := net.JoinHostPort(s.cfg.BindAddr, strconv.Itoa(s.cfg.Port))
-	main, loopback, _, err = s.bindAt(addr, nil)
+	main, loopback, _, err = s.bindAt(ctx, addr, nil)
 	if err == nil {
 		return main, loopback, nil
 	}
@@ -848,7 +855,7 @@ func (s *Server) listen() (main, loopback *endpoint, err error) {
 
 	ephemeral := net.JoinHostPort(s.cfg.BindAddr, "0")
 	log.Printf("transport: listen %s: %v — retrying on an ephemeral port", addr, err)
-	main, loopback, _, retryErr := s.bindAt(ephemeral, nil)
+	main, loopback, _, retryErr := s.bindAt(ctx, ephemeral, nil)
 	if retryErr != nil {
 		return nil, nil, fmt.Errorf("transport: listen %s: %w (after %s: %v)", ephemeral, retryErr, addr, err)
 	}
@@ -900,7 +907,7 @@ func listenerPort(ep *endpoint) string {
 // A build without remote access binds loopback only: it refuses any other
 // requested host. listenTCP refuses a loopback request the kernel did not
 // bind to loopback, in every build.
-func (s *Server) bindListener(addr string, beside *endpoint) (*endpoint, error) {
+func (s *Server) bindListener(ctx context.Context, addr string, beside *endpoint) (*endpoint, error) {
 	network := "tcp"
 	host, _, _ := net.SplitHostPort(addr)
 	if !buildvariant.RemoteAccess && !loopbackIP(host) {
@@ -916,7 +923,7 @@ func (s *Server) bindListener(addr string, beside *endpoint) (*endpoint, error) 
 			return nil, fmt.Errorf("transport: bind %s beside %s: %w", addr, beside.tcp.Addr(), err)
 		}
 	}
-	inner, err := s.bindTCP(network, addr, beside != nil)
+	inner, err := s.bindTCP(ctx, network, addr, beside != nil)
 	if err != nil {
 		if beside != nil {
 			if unshareErr := unsharePort(beside.tcp); unshareErr != nil {
@@ -979,13 +986,13 @@ func ListenTCP(network, addr string) (net.Listener, error) {
 // listenTCPSharing is ListenTCP for the server's own sockets. sharePort
 // binds a socket that may sit beside this server's own socket on the same
 // port (shareport_linux.go).
-func listenTCPSharing(network, addr string, sharePort bool) (net.Listener, error) {
+func listenTCPSharing(ctx context.Context, network, addr string, sharePort bool) (net.Listener, error) {
 	config := net.ListenConfig{}
 	if sharePort {
 		config.Control = sharePortControl
 	}
 	return listenTCP(network, addr, platform.IsWSL(), func(network, addr string) (net.Listener, error) {
-		return config.Listen(context.Background(), network, addr)
+		return config.Listen(ctx, network, addr)
 	})
 }
 
@@ -1464,7 +1471,7 @@ func normalizeCanonicalHost(name string) string {
 // underlying listener was closed directly, as Rebind retires one) are
 // both expected lifecycles, not failures, so they're silently dropped.
 func (s *Server) serve(ep *endpoint) {
-	s.wg.Go(func() {
+	s.handlers.Go(func() {
 		err := ep.srv.Serve(ep.ln)
 		if err == nil || errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 			return
@@ -1539,26 +1546,22 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // than a visible hang. A join that outlasts ctx says so once, with the
 // goroutine profile that names what it waits on, and keeps waiting.
 func (s *Server) joinHandlers(ctx context.Context) {
-	joined := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(joined)
-	}()
-	select {
-	case <-joined:
+	if s.handlers.WaitContext(ctx) == nil {
 		return
-	case <-ctx.Done():
-	}
-	select {
-	case <-joined:
-		return
-	default:
 	}
 	log.Printf("transport: shutdown: connection handlers are still running past the drain deadline (%v); waiting for them. Goroutine profile follows.", context.Cause(ctx))
 	if err := goroutinedump.WriteAggregated(log.Writer()); err != nil {
 		log.Printf("transport: shutdown: %v", err)
 	}
-	<-joined
+	s.handlers.Wait()
+}
+
+// trackHandler admits the calling handler to handlers and returns the
+// func that ends its membership. handlers is never stopped, so admission
+// cannot fail.
+func (s *Server) trackHandler() (leave func()) {
+	leave, _ = s.handlers.Enter()
+	return leave
 }
 
 // SetOriginPatterns rotates the WS origin allow-list without binding a
@@ -2455,8 +2458,7 @@ type CDPTunnelEndpoint interface {
 // handed a byte pipe to whatever the launcher relays.
 func (s *Server) handleCDPTunnel(w http.ResponseWriter, r *http.Request) {
 	// Track BEFORE upgrade so a slow handshake also blocks Shutdown.
-	s.wg.Add(1)
-	defer s.wg.Done()
+	defer s.trackHandler()()
 
 	if !loopback.PeerAddress(r.RemoteAddr) || hasExplicitSessionHeader(r) || !s.cred.AuthenticateExplicit(r) {
 		// 404, not 403: indistinguishable from "no such path", the same
@@ -2483,8 +2485,7 @@ func (s *Server) handleCDPTunnel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// Track BEFORE upgrade so a slow handshake also blocks Shutdown.
-	s.wg.Add(1)
-	defer s.wg.Done()
+	defer s.trackHandler()()
 	// The ws_accept slow step runs to the hello written (runConnHandler),
 	// or to the refusal here.
 	acceptStarted := time.Now()
@@ -2696,10 +2697,22 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			BootFailures:  s.bootFailureList(),
 		},
 	}, profile)
-	// Best-effort close. Read errors above already represent a closed
-	// connection; any normal-closure send here is for the other half
-	// of the bidirectional handshake.
-	_ = conn.Close(1000, "")
+	s.closeConn(conn)
+}
+
+// closeConn ends an accepted WebSocket once its handler has returned. A
+// read error above usually means the socket is already closed; otherwise a
+// normal closure completes the handshake for the peer. Once Shutdown has
+// begun the socket closes at once instead: Shutdown joins this handler, and
+// a read loop that saw the cancellation before its next read leaves the
+// socket open, so a normal closure would wait up to the library's 5s for a
+// peer that never replies.
+func (s *Server) closeConn(conn *websocket.Conn) {
+	if s.rootCtx.Err() != nil {
+		_ = conn.CloseNow()
+		return
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
 func (s *Server) backendName() string {

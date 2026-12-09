@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,13 +122,7 @@ func TestAConnectionClosesWhenItsSessionStopsBeingLive(t *testing.T) {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for f.srv.SessionConns().CountForSession("sess-1") == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the connection never joined the live-session registry")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	waitForSessionConns(t, f.srv.SessionConns(), "sess-1", 1)
 
 	f.setSessionDead("sess-1")
 
@@ -147,8 +142,15 @@ func TestAConnectionClosesWhenItsSessionStopsBeingLive(t *testing.T) {
 // connection today. Arming a watchdog for it would spend a goroutine and a
 // timer per connection to ask a question nothing can answer.
 func TestAConnectionNamingNoSessionIsNeverReChecked(t *testing.T) {
+	var checks atomic.Int32
 	f := newSessionFixtureWith(t, func(cfg *Config) {
 		cfg.SessionRecheckInterval = 10 * time.Millisecond
+		auth := sessionAuthorityForTest(cfg)
+		live := auth.live
+		auth.live = func(id string) bool {
+			checks.Add(1)
+			return live(id)
+		}
 	})
 	f.session = ""
 	conn, _, err := websocket.Dial(context.Background(),
@@ -158,16 +160,15 @@ func TestAConnectionNamingNoSessionIsNeverReChecked(t *testing.T) {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	// Every session id is dead. A connection that named one would be gone
-	// within a couple of ticks; this one must still answer.
+	// Every session id is dead. A watchdog checks at once when it starts,
+	// which is before the read loop answers the first barrier; a
+	// connection that armed one would be gone by the second.
 	f.setSessionDead("")
 	f.setSessionDead("sess-1")
-	time.Sleep(60 * time.Millisecond)
-
-	readCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if _, _, err := conn.Read(readCtx); err != nil {
-		t.Fatalf("a sessionless connection was torn down: %v", err)
+	barrier(t, conn, "loops-started")
+	barrier(t, conn, "still-open")
+	if n := checks.Load(); n != 0 {
+		t.Fatalf("a sessionless connection was checked %d times", n)
 	}
 }
 

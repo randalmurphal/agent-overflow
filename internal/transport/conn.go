@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"agent-overflow/internal/logging"
+	"agent-overflow/internal/workgroup"
 )
 
 // DefaultReadLimit caps a single server-to-client message size. A long thread's
@@ -221,8 +222,8 @@ type connHandler struct {
 	// rpcWG tracks in-flight RPC goroutines; loops tracks the pump,
 	// keepalive and session watchdog. Teardown joins both after cancelling
 	// the connection context and before running connection cleanups.
-	rpcWG sync.WaitGroup
-	loops sync.WaitGroup
+	rpcWG workgroup.Group
+	loops workgroup.Group
 
 	// writeMu serialises writes to the WS. Both the request handler
 	// goroutines and the event-pump goroutine share the connection;

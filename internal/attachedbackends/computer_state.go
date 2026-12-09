@@ -165,7 +165,7 @@ func (m *Manager) withSharedFiles(fn func() error) error {
 	defer unlockExclusions()
 	unlockAccess := m.sharedFiles.Lock(agentAccessLock)
 	defer unlockAccess()
-	ctx, cancel := context.WithTimeout(context.Background(), sharedFileLockTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.life), sharedFileLockTimeout)
 	defer cancel()
 	return deviceclient.WithProfileLock(ctx, m.dir, ownExclusionsLock, func() error {
 		return deviceclient.WithProfileLock(ctx, m.dir, agentAccessLock, fn)

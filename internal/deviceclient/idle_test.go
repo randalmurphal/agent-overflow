@@ -12,14 +12,16 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
-// countingServer counts the connections it accepts. /hold answers once two
-// requests are waiting, so two concurrent ones leave two idle connections;
-// /hang answers only when its caller gives up.
-func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+// countingServer counts the connections it accepts and those that closed.
+// /hold answers once two requests are waiting, so two concurrent ones leave
+// two idle connections; /hang answers only when its caller gives up.
+func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
-	var opened atomic.Int32
+	var opened, closed atomic.Int32
 	var mu sync.Mutex
 	waiting, both := 0, make(chan struct{})
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,13 +40,17 @@ func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateNew {
+		switch state {
+		case http.StateNew:
 			opened.Add(1)
+		case http.StateClosed:
+			closed.Add(1)
+		case http.StateActive, http.StateIdle, http.StateHijacked:
 		}
 	}
 	server.Start()
 	t.Cleanup(server.Close)
-	return server, &opened
+	return server, &opened, &closed
 }
 
 func get(ctx context.Context, client *http.Client, url string) error {
@@ -65,7 +71,7 @@ func TestPinnedTransportRedialsAfterItsIdleWindow(t *testing.T) {
 	previous := pinnedIdleConnTimeout
 	pinnedIdleConnTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { pinnedIdleConnTimeout = previous })
-	server, opened := countingServer(t)
+	server, opened, closed := countingServer(t)
 	client := &http.Client{Transport: NewPinnedTransport("")}
 	for range 2 {
 		if err := get(context.Background(), client, server.URL); err != nil {
@@ -75,7 +81,10 @@ func TestPinnedTransportRedialsAfterItsIdleWindow(t *testing.T) {
 	if got := opened.Load(); got != 1 {
 		t.Fatalf("a burst opened %d connections, want 1", got)
 	}
-	time.Sleep(3 * pinnedIdleConnTimeout)
+	// The server sets no idle timeout, so the only closer is the client's.
+	// The bound sits far below both the production window and net/http's
+	// 90s default, so a transport that drops pinnedIdleConnTimeout fails.
+	waitfor.Within(t, 2*time.Second, "the client to close its idle connection", func() bool { return closed.Load() == 1 })
 	if err := get(context.Background(), client, server.URL); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +94,7 @@ func TestPinnedTransportRedialsAfterItsIdleWindow(t *testing.T) {
 }
 
 func TestAFailedRequestLeavesItsRouteNoIdleConnection(t *testing.T) {
-	server, opened := countingServer(t)
+	server, opened, _ := countingServer(t)
 	be := &backend{Server: server, spent: map[string]bool{}, credential: "ao1.issued-0"}
 	client, _ := openAgainst(t, be, nil)
 	do := func(ctx context.Context, path string) error {

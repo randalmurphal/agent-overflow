@@ -96,7 +96,7 @@ func (s *lfsStore) objects() (string, error) {
 }
 
 func (c *Core) lfsStorageDir(ctx context.Context, cwd string) (string, error) {
-	common, err := c.CommonDir(cwd)
+	common, err := c.CommonDirContext(ctx, cwd)
 	if err != nil {
 		return "", err
 	}

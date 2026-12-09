@@ -202,27 +202,21 @@ func (c *Core) baseStatus(cwd string) (GitStatus, error) {
 	)
 	forgeCanonical, forgeEpoch, endForge := c.beginForgeRead(cwd)
 	defer endForge()
-	wg.Add(5)
-
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		scan := c.scanStatus(cwd)
 		statusResult, statusErr = scan.result, scan.err
 		parsed, churn, churnErr = scan.parsed, scan.churn, scan.churnErr
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defaultBranch, _ = c.defaultBranchName(cwd)
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		origin = c.originRemote(cwd)
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		// Untracked, non-ignored files count as all-insertions — the same files the
 		// diff panel folds into its workspace total. They're counted individually
 		// (git status collapses a wholly-untracked directory to one porcelain entry,
@@ -230,12 +224,11 @@ func (c *Core) baseStatus(cwd string) (GitStatus, error) {
 		// Best-effort: any failure degrades to the tracked-only counts rather than
 		// failing the whole refresh, matching how branch/forge/pending degrade.
 		untrackedIns, untrackedFiles = c.untrackedStats(cwd, maxUntrackedScanBytes)
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		pending = c.pendingOperation(cwd)
-	}()
+	})
 
 	wg.Wait()
 

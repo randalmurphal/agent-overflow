@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A temporary accept failure belongs to net/http's retry loop. Caching it
@@ -102,3 +104,34 @@ func (failedAcceptListener) Accept() (net.Conn, error) {
 }
 func (failedAcceptListener) Close() error   { return nil }
 func (failedAcceptListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+// Close cuts a connection still waiting for its first byte and returns
+// once the accept loop and every classification have ended, without
+// waiting out the sniff window.
+func TestTLSSniffCloseCutsSniffingConnectionsAndJoins(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := sniffTLS(inner, &tls.Config{}, time.Hour).(*tlsSniffListener)
+	silent, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	waitfor.Until(t, "the silent connection being sniffed", func() bool {
+		listener.sniffingMu.Lock()
+		defer listener.sniffingMu.Unlock()
+		return len(listener.sniffing) == 1
+	})
+
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if n := listener.workers.Members(); n != 0 {
+		t.Fatalf("Close returned with %d sniff workers running", n)
+	}
+	if _, err := silent.Read(make([]byte, 1)); err == nil {
+		t.Fatal("the sniffing connection was left open")
+	}
+}

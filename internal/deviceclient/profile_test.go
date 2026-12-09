@@ -244,7 +244,7 @@ func TestNicknameSurvivesAndIsSeparateFromTheBackendsOwnName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := client.SetNickname("The Loft Mini"); err != nil {
+	if err := client.SetNickname(t.Context(), "The Loft Mini"); err != nil {
 		t.Fatalf("set nickname: %v", err)
 	}
 	reloaded, err := LoadSession(dir, "aaa")

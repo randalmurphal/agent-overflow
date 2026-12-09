@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A caller that leaves once the PR head is fetched does not strand the
@@ -45,7 +46,7 @@ exit 0
 			}
 			mockexec.WriteFile(t, filepath.Join(hooks, "reference-transaction"), []byte(hook), 0o755)
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			type answer struct {
 				branch, head string
@@ -58,17 +59,13 @@ exit 0
 				branch, head, created, err := core.FetchPRBranch(ctx, clone, prRevisionPR)
 				done <- answer{branch, head, created, err}
 			}()
-			deadline := time.Now().Add(20 * time.Second)
-			for {
-				if _, err := os.Stat(started); err == nil {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the branch creation never started")
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitfor.Within(t, 20*time.Second, "the branch creation to start", func() bool {
+				_, err := os.Stat(started)
+				return err == nil
+			})
 			cancel()
+			// A git that keeps running marks nothing: give a kill tied to
+			// the caller's context the time to land.
 			time.Sleep(50 * time.Millisecond)
 			if err := os.WriteFile(release, nil, 0o600); err != nil {
 				t.Fatal(err)

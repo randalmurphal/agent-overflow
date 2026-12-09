@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // stubTracker records what the tracker routes hand the app side. An
@@ -278,12 +279,13 @@ func rawRequest(t *testing.T, addr, head string, body []byte) net.Conn {
 // half its file and stopped, and the answer still reaches that client.
 func TestTrackerUploadCloseEndsAStalledRead(t *testing.T) {
 	read := make(chan error, 1)
+	parked := make(chan struct{})
 	f := trackerFixture(t, funcTracker{attach: func(upload TrackerUpload) (json.RawMessage, error) {
 		go func() {
 			_, err := io.ReadAll(upload.Body)
 			read <- err
 		}()
-		time.Sleep(200 * time.Millisecond)
+		<-parked
 		if err := upload.Body.Close(); err != nil {
 			return nil, err
 		}
@@ -302,6 +304,11 @@ func TestTrackerUploadCloseEndsAStalledRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := rawRequest(t, f.srv.Addr(), "PUT "+relative+" HTTP/1.1\r\nHost: "+f.srv.Addr()+"\r\nContent-Length: 10\r\n\r\n", []byte("12345"))
+	// The client sent 5 of its 10 bytes, so the read parks on the socket.
+	waitfor.Until(t, "the body read parking", func() bool {
+		return goroutinesWith("TestTrackerUploadCloseEndsAStalledRead", "io.ReadAll", "net.(*conn).Read") != 0
+	})
+	close(parked)
 	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

@@ -168,8 +168,8 @@ func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
 	})
 }
 
-// rotationWait is what a rotation's network and lock waits run on. A retired
-// owner never writes the answer, so retirement ends every wait at once. The
+// rotationWait is what a rotation's network and lock waits run on. ctx is
+// the rotation's own, which retirement ends (retireLocked). The
 // owner's lifetime (WithLifetime) ends a wait when ownerMayEnd: before the
 // exchange is sent nothing is spent, and a recoverable exchange's successor
 // was saved before sending, so the next rotation, in this process or the
@@ -177,14 +177,12 @@ func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
 // already have committed runs to completion so its answer is saved.
 func (c *Client) rotationWait(ctx context.Context, ownerMayEnd bool) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
-	stops := []func() bool{context.AfterFunc(c.live, cancel)}
-	if ownerMayEnd && c.lifetime != nil {
-		stops = append(stops, context.AfterFunc(c.lifetime, cancel))
+	if !ownerMayEnd || c.lifetime == nil {
+		return ctx, cancel
 	}
+	stop := context.AfterFunc(c.lifetime, cancel)
 	return ctx, func() {
-		for _, stop := range stops {
-			stop()
-		}
+		stop()
 		cancel()
 	}
 }

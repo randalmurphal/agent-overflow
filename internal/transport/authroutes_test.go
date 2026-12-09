@@ -422,13 +422,7 @@ func TestTicketNamesTheSessionOnTheUpgrade(t *testing.T) {
 				t.Fatalf("dial: %v", err)
 			}
 			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-			deadline := time.Now().Add(2 * time.Second)
-			for f.srv.SessionConns().CountForSession("sess-1") == 0 {
-				if time.Now().After(deadline) {
-					t.Fatal("the ticketed connection never joined the live-session registry")
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitForSessionConns(t, f.srv.SessionConns(), "sess-1", 1)
 		})
 	}
 }

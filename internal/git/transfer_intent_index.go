@@ -18,7 +18,7 @@ func (c *Core) restoreTransferIntentIndex(ctx context.Context, cwd string, entri
 	if len(entries) == 0 {
 		return nil
 	}
-	gitDir, found, err := c.revParsePath(cwd, "--absolute-git-dir")
+	gitDir, found, err := c.revParsePathContext(ctx, cwd, "--absolute-git-dir")
 	if err != nil {
 		return err
 	}

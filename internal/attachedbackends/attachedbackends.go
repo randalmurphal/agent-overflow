@@ -46,6 +46,7 @@ import (
 	"agent-overflow/internal/keyedlock"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 // Manager is one installation's attached backends.
@@ -113,9 +114,10 @@ type Manager struct {
 	// ran, which deviceclient's own tests inject at the release itself.
 	releaseFault error
 	// closed refuses new carriers once Close has begun, and renewals joins
-	// the renewal, reachability-probe, and clock-watch goroutines.
+	// the renewal, reachability-probe, device-name, and clock-watch
+	// goroutines.
 	closed       bool
-	renewals     sync.WaitGroup
+	renewals     workgroup.Group
 	netWatchMu   sync.Mutex
 	netWatchStop func()
 	// life ends when shutdown begins (BeginClose), with errShuttingDown as
@@ -311,7 +313,7 @@ func (m *Manager) Close() {
 	for _, c := range held {
 		c.leave(ErrClosed)
 	}
-	m.renewals.Wait()
+	m.renewals.Close()
 	for _, c := range held {
 		c.client.WaitRenewal()
 	}
@@ -605,7 +607,7 @@ func (m *Manager) Rename(id, nickname string) error {
 	if err != nil {
 		return err
 	}
-	if err := held.client.SetNickname(nickname); err != nil {
+	if err := held.client.SetNickname(context.WithoutCancel(m.life), nickname); err != nil {
 		return err
 	}
 	m.notifyChanged(SetChange{Action: SetRenamed, ID: id, Nickname: nickname})
@@ -659,7 +661,7 @@ func (m *Manager) CheckRoutes(ctx context.Context, id string) ([]deviceclient.Ro
 // carrier is one attached machine's live hop.
 type carrier struct {
 	id              string
-	wg              *sync.WaitGroup
+	wg              *workgroup.Group
 	life            context.Context
 	labelGetter     func() (string, error)
 	platform        string
@@ -746,11 +748,16 @@ func (c *carrier) startRenewalLocked() {
 	if c.renewalRunning || c.unreachable || c.left || c.wg == nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(c.life)
+	if !c.wg.Go(func() {
+		defer cancel()
+		c.keepRenewed(ctx, c.id)
+	}) {
+		cancel()
+		return
+	}
 	c.renewalRunning = true
 	c.stopRenewal = cancel
-	c.wg.Add(1)
-	go c.keepRenewed(ctx, c.id, c.wg)
 }
 
 // keepRenewed rotates the session before each access window closes for
@@ -760,8 +767,7 @@ func (c *carrier) startRenewalLocked() {
 // between the window closing and the next dial. A transport-level failure
 // marks the carrier unreachable and parks renewal until reachability returns;
 // a verdict from the far side takes the same path a refused manifest does.
-func (c *carrier) keepRenewed(ctx context.Context, id string, wg *sync.WaitGroup) {
-	defer wg.Done()
+func (c *carrier) keepRenewed(ctx context.Context, id string) {
 	err := c.client.KeepRenewed(ctx, func(err error) {
 		if c.life != nil && c.life.Err() != nil {
 			return

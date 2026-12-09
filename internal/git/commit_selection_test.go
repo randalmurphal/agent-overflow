@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func commitRepoFile(t *testing.T, repo, name, content, message string) {
@@ -115,13 +116,9 @@ func TestAStoppedCommitEndsItsHookAndLeavesNoIndexLock(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(HookStopGrace)
-			for hook.Signal(syscall.Signal(0)) == nil {
-				if time.Now().After(deadline) {
-					t.Fatal("the hook outlived the stopped commit")
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
+			waitfor.Within(t, HookStopGrace, "the hook to end with the stopped commit", func() bool {
+				return hook.Signal(syscall.Signal(0)) != nil
+			})
 			if _, err := os.Stat(filepath.Join(repo, ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("index.lock after the stopped commit: %v", err)
 			}

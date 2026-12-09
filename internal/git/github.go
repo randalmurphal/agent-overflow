@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 
+	"agent-overflow/internal/coalescer"
 	"agent-overflow/internal/forgeapi"
 	"agent-overflow/internal/repoidentity"
 )
@@ -43,9 +43,9 @@ type githubForge struct {
 	// (forge_facts_github.go).
 	facts *factCache[ForgeFact]
 	// servers caches each GHES host's release (github_version.go).
-	servers         gitlabCache[githubServer]
-	versionMu       sync.Mutex
-	versionInflight map[string]*ghesVersionCall
+	servers gitlabCache[githubServer]
+	// versionReads shares one GHES release read per host.
+	versionReads coalescer.Group[string, githubServer]
 }
 
 // resetCaches forgets what the adapter remembers of each repository
