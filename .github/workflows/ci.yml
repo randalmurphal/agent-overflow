@@ -143,14 +143,14 @@ jobs:
       # there.
       - name: Run the orphan reaper under macOS sh
         run: make go-test GO_TEST_PKGS=./internal/orphanreaper GO_TEST_FLAGS="-count=1 -run 'Sidecar|Identity|SweepReaps'"
-      # The vendored modernc.org/memory Darwin decommit patch and its
-      # store-level physical-footprint test only compile and run on macOS.
       # Hidden real Wails windows: New must cap each NSWindow's undo stack
       # that WKWebView records edits on.
       - name: Run the macOS window undo-bound tests
         env:
           AO_NATIVE_WINDOW_SMOKE: "1"
-        run: make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS="-count=1 -run TestNativeUndo"
+        run: make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS="-count=1 -v -run TestNativeUndo"
+      # The vendored modernc.org/memory Darwin decommit patch and its
+      # store-level physical-footprint test only compile and run on macOS.
       - name: Run Darwin SQLite physical-footprint decommit test
         run: make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS="-count=1 -run TestStoreSQLiteBurstReleasesDarwinPhysFootprint"
       # procrss reads phys_footprint through libproc, and the perf sampler

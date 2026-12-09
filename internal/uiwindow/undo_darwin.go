@@ -43,7 +43,7 @@ func boundUndo(window *application.WebviewWindow) {
 		}
 	}
 	window.OnWindowEvent(events.Mac.WebViewDidCommitNavigation, func(*application.WindowEvent) {
-		application.InvokeSync(apply)
+		application.InvokeAsync(apply)
 	})
 	application.InvokeAsync(apply)
 }

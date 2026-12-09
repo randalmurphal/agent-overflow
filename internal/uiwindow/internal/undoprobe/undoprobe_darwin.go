@@ -50,9 +50,10 @@ func Drain(window unsafe.Pointer) int {
 }
 
 // TypeEdits makes count separate undoable edits in the first textarea of
-// the window's page, one AppKit event cycle each, and calls done from the
-// main thread when they finish or one fails. It waits for the page to parse
-// its textarea. Call it on the main thread.
+// the window's page, waiting after each until its undo group has closed, so
+// every edit is one group. It waits for the page to parse its textarea, and
+// fails naming the stage when one edit makes no progress for 15s. done runs
+// on the main thread. Call it on the main thread.
 func TypeEdits(window unsafe.Pointer, count int, done func(error)) {
 	C.aoUndoProbeTypeEdits(window, C.int(count), C.uintptr_t(cgo.NewHandle(done)))
 }

@@ -14,8 +14,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"agent-overflow/internal/ownedtemp"
 	"agent-overflow/internal/testutil/waitfor"
-	"agent-overflow/internal/uiwindow/undoprobe"
+	"agent-overflow/internal/uiwindow/internal/undoprobe"
 )
 
 // nativeWindowEnv gates the tests that create real, hidden Wails windows
@@ -47,7 +48,13 @@ func TestMain(m *testing.M) {
 // runNativeWindows runs the tests beside an application loop that owns the
 // main thread, and exits the process when they end.
 func runNativeWindows(m *testing.M) int {
-	home, err := os.MkdirTemp("", "ao-uiwindow-native-")
+	// WebKit's helper processes can still be writing into the home when the
+	// tests end, so its removal may fail; a later run's Sweep removes it.
+	const homePrefix = "ao-uiwindow-native-"
+	if err := ownedtemp.Sweep("", homePrefix); err != nil {
+		fmt.Fprintf(os.Stderr, "native window smoke: sweep earlier homes: %v\n", err)
+	}
+	home, releaseHome, err := ownedtemp.Make("", homePrefix)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "native window smoke: %v\n", err)
 		return 1
@@ -107,9 +114,8 @@ func runNativeWindows(m *testing.M) int {
 					code = 1
 				}
 				held.Wait()
-				if err := os.RemoveAll(home); err != nil {
-					fmt.Fprintf(os.Stderr, "native window smoke: remove %s: %v\n", home, err)
-					code = 1
+				if err := releaseHome(); err != nil {
+					fmt.Fprintf(os.Stderr, "native window smoke: remove %s (a later run sweeps it): %v\n", home, err)
 				}
 				// Exit here rather than quit the loop: quitting can end the
 				// process with its own status, which would hide a failure.
@@ -183,10 +189,10 @@ func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 	// Start from an empty stack so earlier tests' navigations cannot count.
 	application.InvokeSync(func() { undoprobe.Drain(native) })
 
-	// AppKit can fold an edit into the previous group when the event that
-	// closes it is processed late, so type well past the bound.
-	const edits = 2 * undoLevels
+	// Every edit is one group, so a few past the bound show it.
+	const edits = undoLevels + 20
 	done := make(chan error, 1)
+	started := time.Now()
 	application.InvokeSync(func() {
 		undoprobe.TypeEdits(native, edits, func(err error) { done <- err })
 	})
@@ -195,7 +201,8 @@ func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("type edits: %v", err)
 		}
-	case <-time.After(60 * time.Second):
+		t.Logf("typed %d edits in %s", edits, time.Since(started).Round(time.Millisecond))
+	case <-time.After(waitfor.Budget(t)):
 		t.Fatal("timed out typing edits")
 	}
 	depth := application.InvokeSyncWithResult(func() int { return undoprobe.Drain(native) })
