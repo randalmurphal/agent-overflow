@@ -118,7 +118,7 @@ func TestTLSSniffCloseCutsSniffingConnectionsAndJoins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer silent.Close()
+	t.Cleanup(func() { _ = silent.Close() })
 	waitfor.Until(t, "the silent connection being sniffed", func() bool {
 		listener.sniffingMu.Lock()
 		defer listener.sniffingMu.Unlock()

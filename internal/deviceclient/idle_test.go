@@ -45,6 +45,7 @@ func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Int3
 			opened.Add(1)
 		case http.StateClosed:
 			closed.Add(1)
+		case http.StateActive, http.StateIdle, http.StateHijacked:
 		}
 	}
 	server.Start()
