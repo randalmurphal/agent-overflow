@@ -124,8 +124,8 @@ type linuxFallbackGroup struct {
 	launcherCmdline string
 }
 
-// launcherExecTimeout bounds Adopt's wait for the launcher, which runs two
-// shell builtins before its exec.
+// launcherExecTimeout bounds Adopt's wait for the exec: the fallback's
+// launcher runs two shell builtins before its exec.
 var launcherExecTimeout = 10 * time.Second
 
 func (g *linuxFallbackGroup) Configure(cmd *exec.Cmd) error {
@@ -162,19 +162,24 @@ func (g *linuxFallbackGroup) Adopt(cmd *exec.Cmd) error {
 	if g == nil || !g.configured {
 		return errors.New("harness containment: command was not configured")
 	}
-	pid := cmd.Process.Pid
+	return awaitExec(cmd.Process.Pid, g.launcherDone)
+}
+
+// awaitExec polls the process's /proc directory until done reports true,
+// bounded by launcherExecTimeout.
+func awaitExec(pid int, done func(proc string) (bool, error)) error {
 	proc := filepath.Join("/proc", strconv.Itoa(pid))
 	deadline := time.Now().Add(launcherExecTimeout)
 	for {
-		done, err := g.launcherDone(proc)
+		ok, err := done(proc)
 		if err != nil {
-			return fmt.Errorf("harness containment: inspect launcher %d: %w", pid, err)
+			return fmt.Errorf("harness containment: inspect process %d: %w", pid, err)
 		}
-		if done {
+		if ok {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("harness containment: launcher %d did not exec the command within %s", pid, launcherExecTimeout)
+			return fmt.Errorf("harness containment: process %d did not exec the command within %s", pid, launcherExecTimeout)
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -297,7 +302,21 @@ func (g *linuxGroup) Configure(cmd *exec.Cmd) error {
 	return nil
 }
 
-func (g *linuxGroup) Adopt(*exec.Cmd) error { return nil }
+// Adopt returns once the process has exec'd the command. The cgroup applies
+// from the clone, but cmd.Start can return while /proc still shows the forked
+// child, whose identity is the parent's.
+func (g *linuxGroup) Adopt(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return errors.New("harness containment: cannot adopt nil process")
+	}
+	return awaitExec(cmd.Process.Pid, execed)
+}
+
+// execed reports whether the process at proc has exec'd since its fork.
+func execed(proc string) (bool, error) {
+	forked, err := forkedWithoutExec(proc)
+	return err == nil && !forked, err
+}
 
 func (g *linuxGroup) Close() error {
 	if g == nil {

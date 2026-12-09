@@ -114,6 +114,67 @@ func TestFallbackLauncherDoneWaitsForTheForkedChildToExec(t *testing.T) {
 	}
 }
 
+// The cgroup group's Adopt waits out the same forked-child window before the
+// caller records the process identity.
+func TestCgroupExecedWaitsForTheForkedChildToExec(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags uint64
+		want  bool
+	}{
+		{name: "forked, not exec'd", flags: 0x400000 | pfForkNoExec, want: false},
+		{name: "exec'd", flags: 0x400000, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := t.TempDir()
+			stat := fmt.Sprintf("42 (parent) R 1 42 42 0 -1 %d 1 0 0 0\n", tc.flags)
+			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte(stat), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := execed(proc)
+			if err != nil {
+				t.Fatalf("execed: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("execed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCgroupAdoptReturnsAfterTheCommandExecs(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sleep, "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cmd.Process.Kill(); err != nil {
+			t.Errorf("kill: %v", err)
+		}
+		if err := cmd.Wait(); err == nil {
+			t.Error("sleep exited cleanly after kill")
+		}
+	})
+	if err := (&linuxGroup{}).Adopt(cmd); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	got, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("executable after Adopt = %q, want %q", got, want)
+	}
+}
+
 func TestFallbackAdoptReturnsWhenTheLauncherExitsBeforeExec(t *testing.T) {
 	cmd := exec.Command(filepath.Join(t.TempDir(), "missing"))
 	group := &linuxFallbackGroup{limit: 64 << 20}
