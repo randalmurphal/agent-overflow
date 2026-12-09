@@ -89,6 +89,7 @@ func TestATrayDeltaThatEndsALaunchEndsItsTail(t *testing.T) {
 	app := newTestAppWithStore(t)
 	path := writeTaskOutput(t, t.TempDir(), "task-tray.output", "building\n")
 	seedTaskOutputThread(t, app, "thread-tail-tray", "launch-tray", `{"task_id":"task-tray","output_file":"`+path+`"}`)
+	t.Cleanup(app.closeBackgroundTaskTailer)
 	ctx, state := transport.WithConnState(context.Background(), transport.ConnPrincipal{})
 	snap, err := app.WatchBackgroundTaskOutput(ctx, "thread-tail-tray", "launch-tray")
 	if err != nil {

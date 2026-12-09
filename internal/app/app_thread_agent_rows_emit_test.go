@@ -17,6 +17,9 @@ import (
 func TestThreadAgentRowsChangesAreEmitted(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
+	// The fixture routes no prompt to a spawner, so the worker's approval
+	// is the person's.
+	f.app.setTriageRouter(f.bus.triageRouter(f.app, nil))
 	f.watchAgentRows()
 	f.mockClaudeHoldingTheTurn(t, "working")
 	ack := f.runningRequest(t, "rerun the deploy")
@@ -76,8 +79,8 @@ func TestThreadAgentRowsChangesAreEmitted(t *testing.T) {
 		t.Fatalf("approval request: %v", err)
 	}
 	blocked := after(seen, func(r ThreadAgentRow) bool { return r.State == threadtools.RequestBlocked })
-	if blocked.BlockedOn != "approval" || !strings.Contains(blocked.BlockedDetail, "Bash") {
-		t.Fatalf("blocked row = %+v; want what it is blocked on", blocked)
+	if blocked.BlockedOn != "approval" || !strings.Contains(blocked.BlockedDetail, "Bash") || !blocked.needsYou() {
+		t.Fatalf("blocked row = %+v; want what it is blocked on, waiting on the person", blocked)
 	}
 
 	// A rename reaches the row through the target's thread:updated frame.
