@@ -3,9 +3,13 @@
 package instanceinfo
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/testutil/mockexec"
@@ -65,7 +69,24 @@ func TestParseStatReadsStateAndStartTimeAfterTheCommand(t *testing.T) {
 	if exitedState("S") || exitedState("R") {
 		t.Fatal("exitedState does not tell a zombie from a running process")
 	}
-	for _, bad := range []string{"4242 (no terminator", "4242 (short) S 1 2 3", "4242 (comm) S x 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1234"} {
+	// A process that has begun to exit still reads running or sleeping;
+	// PF_EXITING in its flags is the exit.
+	for _, tc := range []struct {
+		line   string
+		exited bool
+	}{
+		{"4242 (a) R 17 4242 4242 0 -1 4194564 100 0 0 0 1 2 0 0 20 0 1 0 987654 1234", true},
+		{"4242 (a) S 17 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1234", false},
+	} {
+		proc, err := parseStat(4242, []byte(tc.line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if proc.Exited != tc.exited {
+			t.Errorf("parseStat(%q).Exited = %v, want %v", tc.line, proc.Exited, tc.exited)
+		}
+	}
+	for _, bad := range []string{"4242 (no terminator", "4242 (short) S 1 2 3", "4242 (comm) S x 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1234", "4242 (comm) S 1 4242 4242 0 -1 flags 100 0 0 0 1 2 0 0 20 0 1 0 987654 1234"} {
 		if _, err := parseStat(4242, []byte(bad)); err == nil {
 			t.Errorf("parseStat(%q) accepted a malformed line", bad)
 		}
@@ -141,5 +162,144 @@ func TestReadProcessReadsStartAndParentTogether(t *testing.T) {
 	}
 	if proc, found, err := ReadProcess(cmd.Process.Pid); err != nil || found {
 		t.Fatalf("ReadProcess after the reap = %+v, %v, %v; want no process", proc, found, err)
+	}
+}
+
+// rewriteStat replaces fields of a /proc/<pid>/stat line after the command:
+// the state, the flags word and the start time, each when given.
+func rewriteStat(t *testing.T, stat []byte, state string, flags func(uint64) uint64, start string) []byte {
+	t.Helper()
+	close := strings.LastIndexByte(string(stat), ')')
+	fields := strings.Fields(string(stat[close+1:]))
+	if state != "" {
+		fields[0] = state
+	}
+	if flags != nil {
+		word, err := strconv.ParseUint(fields[6], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields[6] = strconv.FormatUint(flags(word), 10)
+	}
+	if start != "" {
+		fields[19] = start
+	}
+	return []byte(string(stat[:close+1]) + " " + strings.Join(fields, " ") + "\n")
+}
+
+// The kernel marks a process that has exited with PF_EXITING in the flags
+// word parseStat reads, apart from its state letter: a real zombie read
+// with its state put back to sleeping is still exited, and a running
+// process is not.
+func TestTheKernelFlagsAnExitedProcessAsExiting(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() { _ = cmd.Wait() })
+	var stat []byte
+	waitfor.Until(t, "the child to be a zombie", func() bool {
+		var err error
+		stat, err = readStatFile(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proc, err := parseStat(pid, stat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return exitedState(strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))[0]) && proc.Exited
+	})
+	proc, err := parseStat(pid, rewriteStat(t, stat, "S", nil, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proc.Exited {
+		t.Fatalf("the zombie's flags do not mark it exiting: %q", stat)
+	}
+	self, found, err := ReadProcess(os.Getpid())
+	if err != nil || !found || self.Exited {
+		t.Fatalf("ReadProcess(self) = %+v, %v, %v; want running", self, found, err)
+	}
+}
+
+// fakeStat presents pid's real stat line, rewritten, to every reader in
+// this package.
+func fakeStat(t *testing.T, pid int, rewrite func([]byte) []byte) {
+	t.Helper()
+	real := readStatFile
+	readStatFile = func(p int) ([]byte, error) {
+		stat, err := real(p)
+		if err != nil || p != pid {
+			return stat, err
+		}
+		return rewrite(stat), nil
+	}
+	t.Cleanup(func() { readStatFile = real })
+}
+
+// A process in the part of its exit before it is a zombie still answers
+// signal 0 and reads running or sleeping, but has already lost its
+// executable link. Liveness and identity agree that it has exited, so a
+// caller that checks liveness after a failed identity read takes it as
+// gone rather than as a changed identity. The kernel cannot be made to
+// hold a process there, so a live child's stat line is given the
+// PF_EXITING flag.
+func TestAnExitingProcessIsNotAliveAndHasNoIdentity(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	pid := cmd.Process.Pid
+	identity, err := CaptureProcessIdentity(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeStat(t, pid, func(stat []byte) []byte {
+		return rewriteStat(t, stat, "R", func(flags uint64) uint64 { return flags | pfExiting }, "")
+	})
+	if ProcessAlive(pid) {
+		t.Error("ProcessAlive reports an exiting process as alive")
+	}
+	if _, alive, err := ProcessStart(pid); err != nil || alive {
+		t.Errorf("ProcessStart of an exiting process = alive %v, %v; want exited", alive, err)
+	}
+	if _, err := CaptureProcessIdentity(pid); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("identity of an exiting process: %v, want fs.ErrNotExist", err)
+	}
+	if err := VerifyProcessIdentity(pid, identity); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("verify an exiting process: %v, want fs.ErrNotExist", err)
+	}
+}
+
+// A running process that took a recorded pid stays alive and fails
+// verification on its start time: an exit is told apart only by the
+// kernel's own exit marker.
+func TestARecycledPIDStillFailsVerification(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	pid := cmd.Process.Pid
+	identity, err := CaptureProcessIdentity(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeStat(t, pid, func(stat []byte) []byte { return rewriteStat(t, stat, "", nil, identity.StartTime+"1") })
+	if !ProcessAlive(pid) {
+		t.Fatal("ProcessAlive reports the process now holding the pid as gone")
+	}
+	err = VerifyProcessIdentity(pid, identity)
+	if err == nil || errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "start time") {
+		t.Fatalf("verify a recycled pid: %v, want a start-time mismatch", err)
 	}
 }
