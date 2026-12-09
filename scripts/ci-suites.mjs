@@ -14,6 +14,9 @@
 //   node scripts/ci-suites.mjs shard N   (each runner of the e2e job, with
 //       the plan's e2e-shards in SHARDS) prints the spec files of shard N,
 //       one per line, for AO_E2E_SHARD_FILE (e2e/src/shard-filter.ts).
+//   node scripts/ci-suites.mjs chromium N   (each runner of the e2e job,
+//       with SHARDS) prints true when a spec file of shard N starts the
+//       regular Chromium build (launchesChromium below), else false.
 //   node scripts/ci-suites.mjs timings LISTING LOG...   writes
 //       e2e/shard-timings.json from the logs of a green run's e2e shards
 //       (`gh run view --job ID --log`) and LISTING, the output of
@@ -195,6 +198,17 @@ export function e2eShards(event, paths, harnessPackages, specs = gateSpecs(),
   return result;
 }
 
+// CHROMIUM_LAUNCHER is the one module of the suite that starts the regular
+// Chromium build (`chromium` in E2E_BROWSERS); the projects run the headless
+// shell and WebKit, which the image carries. launchesChromium is whether
+// spec files of e2e/tests/ load it, so a shard installs that build only when
+// it runs one (ci.yml). scripts/ci-suites.test.mjs fails for another module
+// that starts a browser build the image does not carry.
+export const CHROMIUM_LAUNCHER = 'e2e/tests/browser-lifecycle-helpers.ts';
+export function launchesChromium(specs, read) {
+  return specs.some(spec => loadedBy(`e2e/tests/${spec}`, read).has(CHROMIUM_LAUNCHER));
+}
+
 // validateShards fails unless shards is E2E_SHARDS non-empty lists of spec
 // files under e2e/tests/, each file in one list only.
 export function validateShards(shards) {
@@ -264,7 +278,7 @@ const selectionInputs = new Set([
 // loadedBy is entry and every file Node loads with it: the relative
 // imports that are not type-only, followed from the tree the plan runs in.
 // A specifier that names no file is listed and not followed; the check that
-// loads it reports it.
+// loads it reports it. A missing .js file is followed to its .ts source.
 export function loadedBy(entry, read = path => readFileSync(join(root, path), 'utf8'), loaded = new Set()) {
   if (loaded.has(entry)) return loaded;
   loaded.add(entry);
@@ -272,8 +286,9 @@ export function loadedBy(entry, read = path => readFileSync(join(root, path), 'u
   try {
     source = read(entry);
   } catch (error) {
-    if (error.code === 'ENOENT') return loaded;
-    throw error;
+    if (error.code !== 'ENOENT') throw error;
+    // A TypeScript source imports another by the name it compiles to.
+    return entry.endsWith('.js') ? loadedBy(`${entry.slice(0, -3)}.ts`, read, loaded) : loaded;
   }
   const imports = /^(?:import\s+(?!type\b)|export\s*(?:\*|\{))[^'";]*?\bfrom\s*['"](\.[^'"]+)['"]|^import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]/gm;
   for (const [, from, bare, dynamic] of source.matchAll(imports)) {
@@ -377,6 +392,20 @@ export function verdict(planText, needs) {
   return problems;
 }
 
+// shardSpecs is the spec files of shard N of the plan in SHARDS.
+function shardSpecs(arg) {
+  const index = Number(arg);
+  if (!Number.isInteger(index) || index < 1 || index > E2E_SHARDS) throw new Error(`no e2e shard ${arg}; there are ${E2E_SHARDS}`);
+  let shards;
+  try {
+    shards = JSON.parse(process.env.SHARDS ?? '');
+  } catch (error) {
+    throw new Error(`SHARDS holds no e2e shards: ${error.message}`);
+  }
+  validateShards(shards);
+  return shards[index - 1];
+}
+
 function main([command, ...args]) {
   if (command === 'plan' && (args.length === 1 || args.length === 2)) {
     const [event, pathsFile] = args;
@@ -388,16 +417,11 @@ function main([command, ...args]) {
     return;
   }
   if (command === 'shard' && args.length === 1) {
-    const index = Number(args[0]);
-    if (!Number.isInteger(index) || index < 1 || index > E2E_SHARDS) throw new Error(`no e2e shard ${args[0]}; there are ${E2E_SHARDS}`);
-    let shards;
-    try {
-      shards = JSON.parse(process.env.SHARDS ?? '');
-    } catch (error) {
-      throw new Error(`SHARDS holds no e2e shards: ${error.message}`);
-    }
-    validateShards(shards);
-    console.log(shards[index - 1].join('\n'));
+    console.log(shardSpecs(args[0]).join('\n'));
+    return;
+  }
+  if (command === 'chromium' && args.length === 1) {
+    console.log(launchesChromium(shardSpecs(args[0])));
     return;
   }
   if (command === 'timings' && args.length >= 2) {
@@ -413,7 +437,7 @@ function main([command, ...args]) {
     if (problems.length > 0) throw new Error(problems.join('; '));
     return;
   }
-  throw new Error('usage: ci-suites.mjs plan EVENT [PATHS_FILE] | shard N | timings LISTING LOG... | verdict');
+  throw new Error('usage: ci-suites.mjs plan EVENT [PATHS_FILE] | shard N | chromium N | timings LISTING LOG... | verdict');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -903,8 +903,8 @@ e2e e2e-mobile-browser: harness-build
 	bin/ao-harness-e2e $(E2E_ARGS) $(if $(filter e2e-mobile-browser,$@),tests/compact-browser-lock.spec.ts)
 
 # e2e-browsers installs the suite's browsers (E2E_BROWSERS); a present
-# build is skipped. CI's Playwright shards run it after the e2e
-# dependencies.
+# build is skipped. A CI Playwright shard runs it after the e2e
+# dependencies when its spec files launch the regular Chromium build.
 e2e-browsers:
 	scripts/playwright-browsers.sh E2E_BROWSERS
 

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { E2E_SHARDS, e2eShards, harnessTestPackages, jobs, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
+import { sep } from 'node:path';
+import { CHROMIUM_LAUNCHER, E2E_SHARDS, e2eShards, harnessTestPackages, jobs, launchesChromium, loadedBy, plan, skippedSpecs, suites, timingsFromLogs, toolingSpecs, validateShards, verdict, vitestCheckRuns, vitestChecks } from './ci-suites.mjs';
 import { PROJECT_INPUTS, READERS, TRIGGERS } from '../frontend/scripts/vitest-changed.check.mjs';
 
 const harness = harnessTestPackages('# packages\nE2E_TEST_PACKAGES := ./internal/frontendclient ./internal/store\n');
@@ -283,6 +284,59 @@ test('the files a config loads are its relative imports that are not type-only, 
     'a/plugins/side.ts', 'a/plugins/x.ts', 'lib/v.ts', 'scripts/y.ts']);
 });
 
+test('a missing .js import is followed to its TypeScript source', () => {
+  const files = {
+    'e/spec.ts': "import { a } from './flow.js';\n",
+    'e/flow.ts': "import { b } from './launcher.js';\nimport { c } from './gone.js';\n",
+    'e/launcher.ts': '',
+  };
+  const read = path => {
+    if (path in files) return files[path];
+    throw Object.assign(new Error(path), { code: 'ENOENT' });
+  };
+  assert.deepEqual([...loadedBy('e/spec.ts', read)].sort(), ['e/flow.js', 'e/flow.ts', 'e/gone.js', 'e/gone.ts', 'e/launcher.js', 'e/launcher.ts', 'e/spec.ts']);
+});
+
+test('a shard launches the regular Chromium build when a spec file loads the launcher, through any helper', () => {
+  assert.equal(launchesChromium(['compact-browser-lock.spec.ts']), true);
+  assert.equal(launchesChromium(['functional-flow.spec.ts']), false);
+  const files = {
+    'e2e/tests/a.spec.ts': "import { flow } from './a-flow.js';\n",
+    'e2e/tests/a-flow.ts': "import { launchLifecycleBrowser } from './browser-lifecycle-helpers.js';\n",
+    [CHROMIUM_LAUNCHER]: '',
+    'e2e/tests/b.spec.ts': "import type { T } from './browser-lifecycle-helpers.js';\n",
+  };
+  const read = path => {
+    if (path in files) return files[path];
+    throw Object.assign(new Error(path), { code: 'ENOENT' });
+  };
+  assert.equal(launchesChromium(['b.spec.ts', 'a.spec.ts'], read), true);
+  assert.equal(launchesChromium(['b.spec.ts'], read), false);
+});
+
+// The projects run the headless shell and WebKit, which the image carries.
+// A module that starts another build (an executable path, a channel, a
+// headed launch) is CHROMIUM_LAUNCHER, or a shard without the regular
+// Chromium build fails on it. product-launch.spec.ts names the call only in
+// a sample its scanner reads.
+test('the Chromium launcher is the one suite module that starts a browser build the image does not carry', () => {
+  const starts = /\bexecutablePath\(|\bchannel\s*:\s*['"`](chrome|chromium|msedge)|\bheadless\s*:\s*false/;
+  const found = ['e2e/src', 'e2e/tests']
+    .flatMap(dir => readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true }).map(file => `${dir}/${file.split(sep).join('/')}`))
+    .filter(path => /\.[cm]?[jt]s$/.test(path) && starts.test(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')))
+    .sort();
+  assert.deepEqual(found, [CHROMIUM_LAUNCHER, 'e2e/tests/product-launch.spec.ts']);
+});
+
+test('the chromium command prints whether one shard of the plan launches the regular Chromium build', () => {
+  const cwd = new URL('..', import.meta.url);
+  const shards = e2eShards('push', undefined, harness);
+  const chromium = index => execFileSync('node', ['scripts/ci-suites.mjs', 'chromium', index], { cwd, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SHARDS: JSON.stringify(shards) } });
+  const printed = shards.map((_, i) => chromium(String(i + 1)));
+  assert.deepEqual(printed, shards.map(specs => `${specs.includes('compact-browser-lock.spec.ts')}\n`));
+  assert.throws(() => chromium('9'), err => /no e2e shard 9/.test(err.stderr));
+});
+
 test('a pull request skips a Vitest tooling check when no path it changes can change the check', () => {
   const none = { 'test-selection': false, 'stall-watchdog': false, 'browser-files': false };
   for (const path of ['frontend/src/test/mocks/bindings-app.ts', 'frontend/src/test/helpers/nodeWorkload.ts', 'frontend/src/test/setup.ts',
@@ -389,6 +443,13 @@ test('every Playwright shard runs the spec files the plan gives it, and only tho
   assert.deepEqual(matrix?.[1].split(',').map(Number), Array.from({ length: E2E_SHARDS }, (_, i) => i + 1));
   const runs = found.e2e.steps.filter(launches);
   assert.equal(runs.length, 1);
+  // The regular Chromium build is installed before the run, and only on a
+  // shard whose spec files launch it.
+  const installs = found.e2e.steps.map((step, i) => (/e2e-browsers|playwright-browsers/.test(step) ? i : -1)).filter(i => i >= 0);
+  assert.equal(installs.length, 1);
+  assert.match(found.e2e.steps[installs[0]], /\n          launches=\$\(node scripts\/ci-suites\.mjs chromium \$\{\{ matrix\.shard \}\}\)\n          if \[\[ "\$launches" == true \]\]; then make e2e-browsers; fi\n/);
+  assert.match(found.e2e.steps[installs[0]], /^          SHARDS: \$\{\{ needs\.toolchain\.outputs\.e2e-shards \}\}$/m);
+  assert.ok(installs[0] < found.e2e.steps.indexOf(runs[0]), 'the shard installs the build before it runs');
   // The plan reaches the step through its environment, never the script's
   // text, and the launcher runs only the files of the shard file.
   assert.match(runs[0], /\n        run: \|\n          node scripts\/ci-suites\.mjs shard \$\{\{ matrix\.shard \}\} > "\$RUNNER_TEMP\/e2e-shard\.txt"\n          AO_E2E_SHARD_FILE="\$RUNNER_TEMP\/e2e-shard\.txt" bin\/ao-harness-e2e\n/);

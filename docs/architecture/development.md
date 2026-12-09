@@ -211,9 +211,10 @@ installer: the image installs `CI_IMAGE_BROWSERS` through it with the OS
 libraries, `.github/actions/setup` installs a job's set (a no-op on the
 image), and the Make targets install theirs (`make e2e-browsers`, `make
 release-upgrade-check`). The image carries the headless shell and WebKit;
-each Playwright shard installs the regular Chromium build after it
-unpacks the artifact, which saves every other Linux job pulling 403 MiB
-more in the image.
+a Playwright shard whose spec files load the module that launches the
+regular Chromium build (`scripts/ci-suites.mjs` `launchesChromium`)
+installs that build after it unpacks the artifact, which saves every other
+Linux job pulling 403 MiB more in the image.
 
 The branch ruleset requires `CI result` alone. Moving a repository from
 per-job required checks to it is a step of this migration in the
