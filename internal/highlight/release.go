@@ -3,6 +3,8 @@ package highlight
 import (
 	"sync"
 	"time"
+
+	"agent-overflow/internal/memtrim"
 )
 
 const (
@@ -11,9 +13,15 @@ const (
 	// on every flush, so a release waits for the stream to stop.
 	releaseIdle = time.Second
 
-	// releaseMaxDelay is the maxDelay of a Cache's heapRelease.
+	// releaseMaxDelay is parseHeap's maxDelay.
 	releaseMaxDelay = 30 * time.Second
 )
+
+// parseHeap is the release every tree-sitter parse path reports to: the
+// one-shot entry points (Highlight, HighlightPatchTextPrimed) and a
+// Stream's appends and Close. One per process, because the release is
+// process-wide. Tests replace it with swapParseHeap.
+var parseHeap = &heapRelease{release: memtrim.ReleaseFreedMemory, maxDelay: releaseMaxDelay}
 
 // heapRelease returns the C heap freed by tree-sitter work to the OS.
 // A parse allocates many times its source size in small C blocks. The C

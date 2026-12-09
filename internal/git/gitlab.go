@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"agent-overflow/internal/forgeapi"
 )
@@ -56,6 +57,9 @@ func (f *gitlabForge) resetCaches() {
 	f.reactions.clear()
 	f.facts.clear()
 }
+
+// pruneExpiredFacts drops the facts past their expiry (Core.ReleaseIdleMemory).
+func (f *gitlabForge) pruneExpiredFacts(now time.Time) { f.facts.pruneExpired(now) }
 
 func (f *gitlabForge) ID() string         { return "gitlab" }
 func (f *gitlabForge) BinaryName() string { return "glab" }

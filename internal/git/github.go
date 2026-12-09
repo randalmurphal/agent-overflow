@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"agent-overflow/internal/coalescer"
 	"agent-overflow/internal/forgeapi"
@@ -57,6 +58,9 @@ func (f *githubForge) resetCaches() {
 	f.facts.clear()
 	f.servers.clear()
 }
+
+// pruneExpiredFacts drops the facts past their expiry (Core.ReleaseIdleMemory).
+func (f *githubForge) pruneExpiredFacts(now time.Time) { f.facts.pruneExpired(now) }
 
 func (f *githubForge) ID() string         { return "github" }
 func (f *githubForge) BinaryName() string { return "gh" }

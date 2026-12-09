@@ -135,6 +135,21 @@ func (c *LRU[K, V]) DeleteFunc(match func(K, V) bool) {
 	}
 }
 
+// TrimToBytes evicts least-recently-used entries until the tracked weight is
+// at most maxBytes and reports how many it evicted.
+func (c *LRU[K, V]) TrimToBytes(maxBytes int64) int {
+	evicted := 0
+	for c.bytes > maxBytes {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+		c.remove(oldest)
+		evicted++
+	}
+	return evicted
+}
+
 // Clear drops all entries.
 func (c *LRU[K, V]) Clear() {
 	c.order.Init()

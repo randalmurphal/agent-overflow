@@ -66,6 +66,9 @@ func New(config Config) *Service {
 	return s
 }
 
+// ReleaseIdleMemory trims the highlight result cache to its idle floor.
+func (s *Service) ReleaseIdleMemory() { s.cache.ReleaseIdleMemory() }
+
 // CacheStats reads the highlight result cache's occupancy.
 func (s *Service) CacheStats() highlight.CacheStats { return s.cache.Stats() }
 

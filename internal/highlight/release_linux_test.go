@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/memtrim"
 	"agent-overflow/internal/testutil/waitfor"
 )
 
@@ -48,11 +49,11 @@ func TestCacheReturnsFreedParseMemoryOnceIdle(t *testing.T) {
 			sources = append(sources, b.String())
 		}
 	}
-	// Every Cache releases the whole process's C heap up to releaseIdle
-	// after its last computation. A release that an earlier test's cache
-	// armed fires before the baseline, not during the burst.
+	// parseHeap releases the whole process's C heap up to releaseIdle
+	// after the last parse. A release that an earlier test's parse armed
+	// fires before the baseline, not during the burst.
 	time.Sleep(releaseIdle + 250*time.Millisecond)
-	releaseFreedMemory()
+	memtrim.ReleaseFreedMemory()
 	debug.FreeOSMemory()
 	base := rssAnon(t)
 
@@ -64,15 +65,14 @@ func TestCacheReturnsFreedParseMemoryOnceIdle(t *testing.T) {
 	parseTimeout = 0
 	defer func() { parseTimeout = prevTimeout }()
 	cache := NewCache()
-	cache.heap.maxDelay = time.Hour
 	released := make(chan struct{}, 1)
-	cache.heap.release = func() {
-		releaseFreedMemory()
+	swapParseHeap(t, &heapRelease{maxDelay: time.Hour, release: func() {
+		memtrim.ReleaseFreedMemory()
 		select {
 		case released <- struct{}{}:
 		default:
 		}
-	}
+	}})
 	var wg sync.WaitGroup
 	incomplete := make([]bool, len(sources))
 	for i, source := range sources {

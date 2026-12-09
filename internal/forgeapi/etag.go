@@ -11,6 +11,9 @@ import (
 const (
 	etagMaxEntries = 256
 	etagMaxBytes   = 32 << 20
+	// etagIdleBytes is what an idle trim keeps: the most recently
+	// revalidated bodies, which the views on screen poll again first.
+	etagIdleBytes = 4 << 20
 )
 
 type etagKey struct {
@@ -86,6 +89,15 @@ func (s *etagStore) dropHost(host, keep string) {
 	s.lru.DeleteFunc(func(key etagKey, _ *etagEntry) bool {
 		return key.host == host && key.fingerprint != keep
 	})
+}
+
+// trimIdle evicts the least recently used entries until at most
+// etagIdleBytes remain. An evicted body costs its next read one full
+// response instead of a 304.
+func (s *etagStore) trimIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lru.TrimToBytes(etagIdleBytes)
 }
 
 func (s *etagStore) clear() {

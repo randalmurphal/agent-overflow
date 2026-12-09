@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,7 +36,24 @@ type Dispatcher struct {
 	mu     sync.RWMutex
 	byID   map[uint32]*Method
 	byName map[string]*Method
+	// lastCall is when a call last started or returned (LastCallUnixNano).
+	lastCall atomic.Int64
 }
+
+// idleReportMethods are calls a client makes because it is idle. They are
+// not activity: a client that reports its idleness on a timer would
+// otherwise never look idle.
+var idleReportMethods = map[string]bool{
+	"RequestWebviewMemoryTrim": true,
+}
+
+// LastCallUnixNano is when a method call last started or returned, in Unix
+// nanoseconds, 0 before the first; idle reports (idleReportMethods) do not
+// count. A backend with no client attached, or whose clients are idle, sees
+// it stop advancing; the App's idle memory release waits for that. A call
+// that runs for longer than the release's quiet period looks idle while it
+// runs, which costs at most one early release.
+func (d *Dispatcher) LastCallUnixNano() int64 { return d.lastCall.Load() }
 
 // Method is the descriptor for a single registered RPC method. The
 // receiver and reflect.Value are kept live so Invoke can re-enter the
@@ -62,6 +80,8 @@ type Method struct {
 	hasError bool
 	// reshape rewrites a successful answer (RegisterOptions.Reshape).
 	reshape func(json.RawMessage) (json.RawMessage, error)
+	// idleReport marks a call idleReportMethods names.
+	idleReport bool
 }
 
 // RegisterOptions controls Register's filtering behavior.
@@ -189,6 +209,7 @@ func (d *Dispatcher) Register(receiver any, opts RegisterOptions) ([]*Method, er
 			outputTypes:  outputTypes,
 			hasError:     len(outputTypes) > 0 && outputTypes[len(outputTypes)-1].Implements(errType),
 			reshape:      opts.Reshape[name],
+			idleReport:   idleReportMethods[name],
 		}
 
 		if existing, ok := d.byID[m.ID]; ok {
@@ -376,13 +397,24 @@ func (d *Dispatcher) invokeRaw(ctx context.Context, m *Method, params []json.Raw
 		return nil, fe
 	}
 
+	d.stampCall(m)
 	// Variadic methods need CallSlice so the trailing slice argument
 	// is treated as the variadic slot in one piece, not iterated. Plain
 	// Call would expect each variadic element as a separate Value.
+	var results []reflect.Value
 	if m.IsVariadic {
-		return m.fn.CallSlice(args), nil
+		results = m.fn.CallSlice(args)
+	} else {
+		results = m.fn.Call(args)
 	}
-	return m.fn.Call(args), nil
+	d.stampCall(m)
+	return results, nil
+}
+
+func (d *Dispatcher) stampCall(m *Method) {
+	if !m.idleReport {
+		d.lastCall.Store(time.Now().UnixNano())
+	}
 }
 
 // buildArgs decodes the json-encoded params array into reflect.Values

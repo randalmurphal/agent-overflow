@@ -18,11 +18,11 @@ import (
 // a burst of diff cards cannot fan out unbounded cgo parses.
 //
 // The App owns one Cache (lazy sync.Once init, same shape as
-// mcpStatusCache); this package keeps no global state.
+// mcpStatusCache). The package's only global state is its parser pools
+// and parseHeap, which the parse functions report to themselves.
 type Cache struct {
 	group singleflight.Group
 	sem   chan struct{}
-	heap  heapRelease
 
 	mu  sync.Mutex
 	lru *boundedcache.LRU[[32]byte, Result]
@@ -32,6 +32,12 @@ const (
 	// defaultCacheBytes bounds retained encoded spans (~32 MB ≈ a few
 	// hundred large diffs).
 	defaultCacheBytes = 32 << 20
+
+	// idleCacheBytes is what ReleaseIdleMemory keeps: the most recently
+	// used results, so the diffs and code a person returns to after a
+	// break still paint without a parse. Diff spans also persist in the
+	// store, so a trimmed diff reloads without one.
+	idleCacheBytes = 4 << 20
 
 	// computeConcurrency bounds simultaneous highlight computations
 	// (same bound as attachment thumbnailing).
@@ -45,8 +51,7 @@ func NewCache() *Cache {
 
 func newCacheWithBudget(maxBytes int64) *Cache {
 	return &Cache{
-		sem:  make(chan struct{}, computeConcurrency),
-		heap: heapRelease{release: releaseFreedMemory, maxDelay: releaseMaxDelay},
+		sem: make(chan struct{}, computeConcurrency),
 		lru: boundedcache.New(boundedcache.Config[[32]byte, Result]{
 			MaxBytes: maxBytes,
 			Size:     func(_ [32]byte, res Result) int64 { return int64(resultBytes(res)) },
@@ -66,6 +71,15 @@ func (c *Cache) Stats() CacheStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return CacheStats{Entries: c.lru.Len(), Bytes: c.lru.Bytes()}
+}
+
+// ReleaseIdleMemory evicts the least recently used results until at most
+// idleCacheBytes remain, for an idle process to return the rest. It is
+// safe to call at any time; the evicted results are recomputed on demand.
+func (c *Cache) ReleaseIdleMemory() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lru.TrimToBytes(idleCacheBytes)
 }
 
 // Code returns spans for a raw source text (markdown code blocks, any
@@ -138,13 +152,9 @@ func (c *Cache) getWith(key [32]byte, compute func() Result, memoize bool) Resul
 			return res, nil
 		}
 		c.sem <- struct{}{}
-		c.heap.begin()
 		// Deferred so a computation that panics, which the RPC dispatcher
 		// recovers, still returns its slot.
-		defer func() {
-			c.heap.end()
-			<-c.sem
-		}()
+		defer func() { <-c.sem }()
 		return compute(), nil
 	})
 	res := v.(Result)

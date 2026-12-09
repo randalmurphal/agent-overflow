@@ -355,6 +355,12 @@ func (s *Service) ZeroToken(forge, host string) {
 	s.etags.dropHost(host, "")
 }
 
+// ReleaseIdleMemory trims the ETag store to its idle floor, for an idle
+// process to return the bodies it evicts.
+func (s *Service) ReleaseIdleMemory() {
+	s.etags.trimIdle()
+}
+
 // Close ends and joins the token reads in flight, zeroes every token,
 // drops the gates, quota and ETag entries and closes idle connections. A
 // request after Close fails.

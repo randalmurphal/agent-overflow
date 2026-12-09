@@ -2,11 +2,13 @@ package transport
 
 import (
 	"agent-overflow/internal/errorsx"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -727,6 +729,73 @@ func TestDispatcherBackgroundAgentRefusalCarriesTheAgents(t *testing.T) {
 		}
 		if carried := strings.Contains(string(wire), `"backgroundAgents":`); carried != (tc.want != "") {
 			t.Fatalf("%s: wire %s", tc.code, wire)
+		}
+	}
+}
+
+// Every call through the dispatcher, by either invoke path, advances the
+// stamp the App's idle memory release waits on.
+func TestDispatcher_LastCallUnixNanoAdvancesOnEveryCall(t *testing.T) {
+	d, _ := newTestDispatcher(t, RegisterOptions{Package: "main", TypeName: "App"})
+	if got := d.LastCallUnixNano(); got != 0 {
+		t.Fatalf("LastCallUnixNano before any call = %d, want 0", got)
+	}
+	m, ok := d.LookupName("Greet")
+	if !ok {
+		t.Fatal("Greet is not registered")
+	}
+	params := []json.RawMessage{json.RawMessage(`"world"`)}
+	before := time.Now().UnixNano()
+	if _, fe := d.Invoke(context.Background(), m, params); fe != nil {
+		t.Fatalf("Invoke: %v", fe)
+	}
+	first := d.LastCallUnixNano()
+	if first < before || first > time.Now().UnixNano() {
+		t.Fatalf("LastCallUnixNano after Invoke = %d, want within the call", first)
+	}
+	var buf bytes.Buffer
+	if fe := d.invokeToRPCFrame(context.Background(), m, "1", params, &buf); fe != nil {
+		t.Fatalf("invokeToRPCFrame: %v", fe)
+	}
+	if got := d.LastCallUnixNano(); got < first {
+		t.Fatalf("LastCallUnixNano went back from %d to %d", first, got)
+	}
+}
+
+type idleReporter struct{}
+
+func (idleReporter) RequestWebviewMemoryTrim(bool) (string, error) { return "skipped-recent", nil }
+func (idleReporter) Greet() string                                 { return "hi" }
+
+// A client's idle report is not activity: a client that reports on a timer
+// must still let the backend look idle.
+func TestDispatcher_IdleReportsAreNotActivity(t *testing.T) {
+	d := NewDispatcher()
+	if _, err := d.Register(&idleReporter{}, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+		t.Fatal(err)
+	}
+	report, _ := d.LookupName("RequestWebviewMemoryTrim")
+	if _, fe := d.Invoke(context.Background(), report, []json.RawMessage{json.RawMessage(`false`)}); fe != nil {
+		t.Fatalf("Invoke: %v", fe)
+	}
+	if got := d.LastCallUnixNano(); got != 0 {
+		t.Fatalf("an idle report stamped activity at %d", got)
+	}
+	greet, _ := d.LookupName("Greet")
+	if _, fe := d.Invoke(context.Background(), greet, nil); fe != nil {
+		t.Fatalf("Invoke: %v", fe)
+	}
+	if d.LastCallUnixNano() == 0 {
+		t.Fatal("an ordinary call did not stamp activity")
+	}
+}
+
+// Every idle report names a bound App method, so a rename cannot turn it
+// back into activity unnoticed.
+func TestDispatcher_IdleReportMethodsAreBound(t *testing.T) {
+	for name := range idleReportMethods {
+		if !slices.ContainsFunc(GeneratedMethods, func(m MethodMeta) bool { return m.Name == name }) {
+			t.Errorf("idle report %s is not a bound App method", name)
 		}
 	}
 }

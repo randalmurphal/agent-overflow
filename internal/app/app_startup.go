@@ -114,6 +114,10 @@ func (a *App) Start(ctx context.Context) (startErr error) {
 	// rolled back leaves nothing behind.
 	a.startSystemStatsSampler()
 
+	// Return the backend's idle memory to the OS once it has been quiet
+	// for a while, with or without a client. See app_memory_idle.go.
+	a.startMemoryIdleRelease()
+
 	// Start the dev-server discovery loop. It reads this machine's
 	// listening sockets, and ONLY while a session that is both off this
 	// machine and granted `preview:open` is attached — so a desktop-only
