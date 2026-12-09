@@ -56,17 +56,14 @@ func (a *App) startRemoteWatches() {
 		return
 	}
 	watches, cancel := a.remoteWatchNudges.channels()
-	a.remoteWatchWG.Add(2)
 	// Owed cancels are sent on their own loop: one the destination does not
 	// answer waits out its timeout without holding up the checks below.
-	go func() {
-		defer a.remoteWatchWG.Done()
+	a.remoteWatchWG.Go(func() {
 		runDueLoop(a.lifeCtx(), cancel, a.store.NextOwedRemoteCancel, a.retryOwedRemoteCancels)
-	}()
-	go func() {
-		defer a.remoteWatchWG.Done()
+	})
+	a.remoteWatchWG.Go(func() {
 		runDueLoop(a.lifeCtx(), watches, a.store.NextRemoteWatchCheck, a.checkDueRemoteWatches)
-	}()
+	})
 }
 
 // checkDueRemoteWatches checks the watches due by now, four destinations at

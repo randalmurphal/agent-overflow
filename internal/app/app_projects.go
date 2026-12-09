@@ -61,9 +61,7 @@ var projectIdentityRetryDelays = []time.Duration{15 * time.Second, 30 * time.Sec
 // ready does not stay failed until the next boot. Shutdown joins it before
 // closing the store.
 func (a *App) startProjectIdentityRefresh() {
-	a.projectIdentityWG.Add(1)
-	go func() {
-		defer a.projectIdentityWG.Done()
+	a.projectIdentityWG.Go(func() {
 		ctx := a.lifeCtx()
 		if err := a.awaitFirstReadsSettled(ctx); err != nil {
 			return
@@ -85,7 +83,7 @@ func (a *App) startProjectIdentityRefresh() {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("project identity refresh: %v", err)
 		}
-	}()
+	})
 }
 
 func (a *App) projectIdentityRetryDelay(attempt int) time.Duration {

@@ -1479,7 +1479,9 @@ func (a *App) WorkflowTakeOverUnit(itemID, unitID string) error {
 	if err := workflowEngine.TakeOverUnit(itemID, unitID); err != nil {
 		return err
 	}
-	if err := a.workflowApplication().RegisterTakeover(context.Background(), itemID, unit.ThreadID); err != nil {
+	// Detached: the engine already took the unit over, so its registration
+	// finishes whatever happens to the app context.
+	if err := a.workflowApplication().RegisterTakeover(context.WithoutCancel(a.lifeCtx()), itemID, unit.ThreadID); err != nil {
 		return fmt.Errorf(
 			"take over workflow unit %q of item %s: register schema-less steering: %w",
 			unitID, itemID, err,

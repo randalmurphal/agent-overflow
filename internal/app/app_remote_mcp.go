@@ -24,6 +24,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmcp"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 const remoteMCPName = "ao-remote-tools"
@@ -44,9 +45,10 @@ type appRemoteMCP struct {
 	revision atomic.Uint64
 	wakeOnce sync.Once
 	wake     chan struct{}
-	wg       sync.WaitGroup
-	once     sync.Once
-	server   *threadmcp.Server[remoteMCPAccess]
+	// wg joins the refresh worker (startRemoteMCPRefresh).
+	wg     workgroup.Group
+	once   sync.Once
+	server *threadmcp.Server[remoteMCPAccess]
 	// pushed maps a thread to the Claude session token ao-remote-tools was
 	// added to live (mcp_set_servers), as opposed to at spawn.
 	pushedMu sync.Mutex
@@ -638,9 +640,7 @@ func (a *App) startRemoteMCPRefresh() {
 	if a.backends == nil {
 		return
 	}
-	a.remoteMCP.wg.Add(1)
-	go func() {
-		defer a.remoteMCP.wg.Done()
+	a.remoteMCP.wg.Go(func() {
 		for {
 			select {
 			case <-a.lifeCtx().Done():
@@ -658,7 +658,7 @@ func (a *App) startRemoteMCPRefresh() {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // reconcileRemoteToolsOnWake converges one live session on

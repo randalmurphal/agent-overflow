@@ -661,7 +661,7 @@ func (a *App) threadRequestBlocked(row store.ThreadRequest) bool {
 	if row.TargetComputerID != "" {
 		return a.remoteRequestBlocked(row.Token).blocked
 	}
-	live, err := a.threadToolsAdapter().LiveState(context.Background(), row.TargetThreadID)
+	live, err := a.threadToolsAdapter().LiveState(a.lifeCtx(), row.TargetThreadID)
 	if err != nil {
 		return false
 	}

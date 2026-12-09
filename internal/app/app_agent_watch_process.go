@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-overflow/internal/appimage"
@@ -323,14 +324,19 @@ func (a *App) runAgentWatchProcess(ctx context.Context, run *agentWakeRun, row s
 		outcome procutil.GroupOutcome
 		err     error
 	}
+	// Every goroutine below ends once the group does: the reader at the
+	// EOF the sink's close brings, and the drain when the reader closes
+	// lines. Both returns wait for the group first, so this join is short.
+	var helpers sync.WaitGroup
+	defer helpers.Wait()
 	ended := make(chan groupEnd, 1)
-	go func() {
+	helpers.Go(func() {
 		outcome, err := group.Wait()
 		_ = stdoutSink.Close()
 		ended <- groupEnd{outcome: outcome, err: err}
-	}()
+	})
 	lines := make(chan agentWatchLine, 64)
-	go readAgentWatchLines(stdout, lines)
+	helpers.Go(func() { readAgentWatchLines(stdout, lines) })
 
 	batch := newHeadOutput(agentWakeOutputCap)
 	var flush <-chan time.Time
@@ -381,10 +387,10 @@ func (a *App) runAgentWatchProcess(ctx context.Context, run *agentWakeRun, row s
 			if lines != nil {
 				// The reader may be blocked handing over a line; let it reach
 				// EOF, which the end of the group brings.
-				go func() {
+				helpers.Go(func() {
 					for range lines {
 					}
-				}()
+				})
 			}
 			<-ended
 			return "", notify.WatchFailure{}

@@ -5,14 +5,16 @@ import (
 	"errors"
 	"log"
 	"sync"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // threadSearchIndexBuild owns the boot-time walk that fills the thread
 // search index. The build is resumable and yields between batches, so the
 // only lifecycle it needs is a goroutine this app cancels and joins.
 type threadSearchIndexBuild struct {
-	once sync.Once
-	wg   sync.WaitGroup
+	once  sync.Once
+	build workgroup.Group
 }
 
 // startThreadSearchIndex builds the search index in the background.
@@ -30,9 +32,7 @@ func (a *App) startThreadSearchIndex() {
 		return
 	}
 	a.threadSearchIndex.once.Do(func() {
-		a.threadSearchIndex.wg.Add(1)
-		go func() {
-			defer a.threadSearchIndex.wg.Done()
+		a.threadSearchIndex.build.Go(func() {
 			ctx := a.lifeCtx()
 			if err := a.awaitFirstReadsSettled(ctx); err != nil {
 				return
@@ -40,10 +40,10 @@ func (a *App) startThreadSearchIndex() {
 			if err := a.store.BuildSearchIndex(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("thread search: build index: %v", err)
 			}
-		}()
+		})
 	})
 }
 
 // waitThreadSearchIndex joins the build. Shutdown cancels the app context
 // first, and the build checks it between batches.
-func (a *App) waitThreadSearchIndex() { a.threadSearchIndex.wg.Wait() }
+func (a *App) waitThreadSearchIndex() { a.threadSearchIndex.build.Close() }

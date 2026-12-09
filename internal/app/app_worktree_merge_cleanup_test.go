@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/workgroup"
 	"agent-overflow/internal/worktreesetup"
 )
 
@@ -837,16 +838,11 @@ func TestMergedPRPollFollowsTheBackgroundFetchSetting(t *testing.T) {
 		t.Fatalf("outcome = %q, want removed", row.Outcome)
 	}
 
-	c.pollMu.Lock()
-	pollDone := c.pollDone
-	c.pollMu.Unlock()
 	m.setBackgroundFetch(t, false)
 	if c.mergedPRPollRunning() {
 		t.Fatal("turning the setting off did not stop the poll")
 	}
-	select {
-	case <-pollDone:
-	default:
+	if c.poll.Members() != 0 {
 		t.Fatal("turning the setting off returned before the poll goroutine ended")
 	}
 	m.app.stopMergedPRCleanup()
@@ -891,19 +887,10 @@ func TestMergedPRCleanupPauseJoinsAndResumesFromNothing(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the poll never sent its next read")
 	}
-	c.pollMu.Lock()
-	pollDone := c.pollDone
-	c.pollMu.Unlock()
-	c.mu.Lock()
-	workerDone := c.done
-	c.mu.Unlock()
-
 	resume := m.app.pauseMergedPRCleanup()
 	close(release)
-	for name, done := range map[string]chan struct{}{"poll": pollDone, "worker": workerDone} {
-		select {
-		case <-done:
-		default:
+	for name, group := range map[string]*workgroup.Group{"poll": &c.poll, "worker": &c.worker} {
+		if group.Members() != 0 {
 			t.Fatalf("the pause returned before the %s ended", name)
 		}
 	}
@@ -938,7 +925,7 @@ func TestMergedPRCleanupPauseJoinsAndResumesFromNothing(t *testing.T) {
 	m.app.stopMergedPRCleanup()
 	resume()
 	c.mu.Lock()
-	running := c.stop != nil
+	running := c.cancel != nil
 	c.mu.Unlock()
 	if running || c.mergedPRPollRunning() {
 		t.Fatal("resume started a cleanup Shutdown stopped")
@@ -1053,5 +1040,5 @@ func TestMergedPRObserverPreservesAcceptanceOrder(t *testing.T) {
 func (c *mergedPRCleanupState) mergedPRPollRunning() bool {
 	c.pollMu.Lock()
 	defer c.pollMu.Unlock()
-	return c.pollStop != nil
+	return c.pollCancel != nil
 }

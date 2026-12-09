@@ -86,6 +86,10 @@ type codexHistoryCut struct {
 // prefix whether or not the earlier revert landed. The cost is the one
 // the fork always carries — a new provider thread id — which is the right
 // price for a thread that would otherwise be stuck.
+//
+// Every provider call of the cut runs detached from the app context: a cut,
+// fork or restore abandoned half-way by shutdown leaves the provider's
+// history in a state no retry has asked about.
 func (a *App) cutCodexThreadHistory(source store.Thread, lastKeptTurnID, firstDroppedTurnID string) (codexHistoryCut, error) {
 	cut := codexHistoryCut{}
 	// The pre-resume hook cannot return: it is also codex.Config.BeforeResume,
@@ -124,7 +128,7 @@ func (a *App) cutCodexThreadHistory(source store.Thread, lastKeptTurnID, firstDr
 			cut = revertCut
 			return nil
 		}
-		forkedID, err := session.ForkAt(context.Background(), lastKeptTurnID)
+		forkedID, err := session.ForkAt(context.WithoutCancel(a.lifeCtx()), lastKeptTurnID)
 		if err != nil {
 			return err
 		}
@@ -163,7 +167,7 @@ func (a *App) tryCodexThreadRevert(
 	if err := a.forgetMemoryRecords(threadID); err != nil {
 		return codexHistoryCut{}, false, err
 	}
-	reverted, err := session.Revert(context.Background(), firstDroppedTurnID)
+	reverted, err := session.Revert(context.WithoutCancel(a.lifeCtx()), firstDroppedTurnID)
 	switch {
 	case err == nil:
 		a.restoreCodexSessionAfterCut(session, threadID)
@@ -201,7 +205,7 @@ func (a *App) tryCodexThreadRevert(
 // had not settled, and the records are forgotten again for a prompt that ran
 // during the cut.
 func (a *App) restoreCodexSessionAfterCut(session *codex.Session, threadID string) {
-	session.RestoreDeveloperInstructions(context.Background())
+	session.RestoreDeveloperInstructions(context.WithoutCancel(a.lifeCtx()))
 	session.DropSessionStartDeliveries()
 	a.forgetMemoryRecordsAfterCut(threadID)
 }
@@ -219,7 +223,7 @@ func (a *App) forkCodexThreadHistory(source store.Thread, lastKeptTurnID string)
 		if purgeErr != nil {
 			return purgeErr
 		}
-		forkedID, err := session.ForkAt(context.Background(), lastKeptTurnID)
+		forkedID, err := session.ForkAt(context.WithoutCancel(a.lifeCtx()), lastKeptTurnID)
 		if err != nil {
 			return err
 		}
@@ -242,7 +246,7 @@ func (a *App) forkCodexThreadHistory(source store.Thread, lastKeptTurnID string)
 // conservative answer, not a guess — it costs a provider thread id, never
 // correctness.
 func (a *App) codexRevertBoundaryApplied(session *codex.Session, threadID, lastKeptTurnID, firstDroppedTurnID string) (codex.RevertedThread, bool) {
-	verified, applied, err := session.VerifyRevertBoundary(context.Background(), lastKeptTurnID, firstDroppedTurnID)
+	verified, applied, err := session.VerifyRevertBoundary(context.WithoutCancel(a.lifeCtx()), lastKeptTurnID, firstDroppedTurnID)
 	if err != nil {
 		log.Printf("app: codex rollback: thread %s could not verify the cut boundary at turn %s (%v); falling back to thread/fork", threadID, firstDroppedTurnID, err)
 		return codex.RevertedThread{}, false

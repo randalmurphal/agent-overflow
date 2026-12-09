@@ -914,7 +914,7 @@ func (a *App) createWorkflowThread(spec workflowhost.ThreadSpec) (store.Thread, 
 	// The engine runs this thread, so there is no screen to attribute it to:
 	// stampThreadCreation records the workspace's git coordinates and leaves
 	// the device empty, which is the true answer for engine-created work.
-	a.stampThreadCreation(context.Background(), &thread)
+	a.stampThreadCreation(a.lifeCtx(), &thread)
 	created, err := a.store.CreateThreadAndRead(thread)
 	if err != nil {
 		return store.Thread{}, fmt.Errorf("workflow runner: create thread for %s: %w", spec.Label, err)
@@ -958,6 +958,6 @@ func (a *App) newWorkflowTriageThread(threadID string, project store.Project, wo
 		thread.WorktreePath = workspace
 		thread.Branch = branch
 	}
-	a.stampThreadCreation(context.Background(), &thread)
+	a.stampThreadCreation(a.lifeCtx(), &thread)
 	return a.sanitizeThreadModelSettings(thread)
 }

@@ -598,7 +598,7 @@ const fastModeSDKUnavailableText = "Fast mode is not available in the Agent SDK"
 // text path.
 func (a *App) resolveClaudeLiveConfigApply(pending claudeLiveConfigApply, text string) {
 	if pending.Axis == claudeLiveApplyAxisEffort && a.claudeSessionMaySupportGetSettings(pending) {
-		go a.settleClaudeEffortApplyFromSettings(pending, text)
+		a.configReconnectLoops.Go(func() { a.settleClaudeEffortApplyFromSettings(pending, text) })
 		return
 	}
 	a.settleClaudeLiveConfigApplyFromText(pending, text)

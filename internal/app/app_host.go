@@ -27,7 +27,7 @@ func (a *App) Version() string {
 //ao:scope host
 //ao:route home
 func (a *App) OpenExternalURL(rawURL string) error {
-	return a.openExternalURL(context.Background(), rawURL)
+	return a.openExternalURL(a.lifeCtx(), rawURL)
 }
 
 // openExternalURL is the one system-browser open, for links and for a
@@ -39,7 +39,9 @@ func (a *App) openExternalURL(ctx context.Context, rawURL string) error {
 		}
 		return externalurl.ErrNoOpener
 	}
-	return externalurl.Open(ctx, rawURL)
+	// Detached: the opener runs under this context, and the browser it
+	// starts outlives the app by design; shutdown must not kill it.
+	return externalurl.Open(context.WithoutCancel(ctx), rawURL)
 }
 
 // BrowseDirectory lists the contents of path for the project-picker

@@ -1,13 +1,17 @@
 package app
 
-import "context"
+import (
+	"context"
+
+	"agent-overflow/internal/workgroup"
+)
 
 // asyncStart is a Start running on its own goroutine: the desktop boot,
 // whose window opens while the App starts behind it.
 type asyncStart struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	done   chan struct{}
+	run    workgroup.Group
 }
 
 // startAsync runs Start on its own goroutine and hands its result to the
@@ -17,10 +21,9 @@ type asyncStart struct {
 // stopAsyncStart, as the headless boot's does until process exit.
 func (a *App) startAsync(ctx context.Context) {
 	startCtx, cancel := context.WithCancel(ctx)
-	run := &asyncStart{ctx: startCtx, cancel: cancel, done: make(chan struct{})}
+	run := &asyncStart{ctx: startCtx, cancel: cancel}
 	a.asyncStart.Store(run)
-	go func() {
-		defer close(run.done)
+	run.run.Go(func() {
 		err := a.Start(startCtx)
 		if startCtx.Err() != nil {
 			return
@@ -28,7 +31,7 @@ func (a *App) startAsync(ctx context.Context) {
 		if a.startDone != nil {
 			a.startDone(err)
 		}
-	}()
+	})
 }
 
 // stopAsyncStart cancels a Start begun by startAsync and waits for it to
@@ -41,5 +44,5 @@ func (a *App) stopAsyncStart() {
 		return
 	}
 	run.cancel()
-	<-run.done
+	run.run.Wait()
 }

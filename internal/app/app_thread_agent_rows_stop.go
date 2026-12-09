@@ -142,11 +142,7 @@ func (a *App) StopThreadAgentRows(ctx context.Context, threadID string) ([]Threa
 		})
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		stopEach(there)
-	}()
+	wg.Go(func() { stopEach(there) })
 	stopEach(here)
 	wg.Wait()
 	for _, sendID := range incoming {

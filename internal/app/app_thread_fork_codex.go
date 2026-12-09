@@ -174,7 +174,9 @@ func (a *App) withCodexThreadSessionPreparedBy(
 	if err != nil {
 		return fmt.Errorf("resume source thread: %w", err)
 	}
-	tempSession, err := codex.NewSession(context.Background(), source.ID, codex.Config{
+	// Detached, like the cut or fork it serves: shutdown must not end the
+	// app-server under a request it has not answered.
+	tempSession, err := codex.NewSession(context.WithoutCancel(a.lifeCtx()), source.ID, codex.Config{
 		Binary:         a.providerBinaryPath(source.Provider),
 		Model:          source.Model,
 		WorkDir:        source.WorkspacePath,

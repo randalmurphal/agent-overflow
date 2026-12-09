@@ -214,7 +214,10 @@ func (a *App) pushAllowed(token store.PushToken, send notify.Send) bool {
 // sendOnePush delivers to one device and reacts to the one failure that has
 // a reaction.
 func (a *App) sendOnePush(sender push.Sender, token store.PushToken, message push.Message, kind notify.Kind) {
-	err := sender.Send(context.Background(), message)
+	// Detached from the app context: the shutdown drain lets a send in
+	// flight finish after Step 1b cancels it, bounded by the sender's own
+	// timeout.
+	err := sender.Send(context.WithoutCancel(a.lifeCtx()), message)
 	switch {
 	case err == nil:
 		a.notePushSuccess()
@@ -273,20 +276,7 @@ func (a *App) recordPushFailure(kind notify.Kind, err error) {
 // turn that completed during teardown is exactly the one somebody walked
 // away from.
 func (a *App) drainPush(ctx context.Context, timeout time.Duration) error {
-	drainCtx, cancel := contextWithTimeout(ctx, timeout)
-	defer cancel()
-
-	done := make(chan struct{})
-	go func() {
-		a.push.queue.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-drainCtx.Done():
-		return drainCtx.Err()
-	}
+	return drainSerialQueue(ctx, &a.push.queue, timeout)
 }
 
 // PushSenderStatus is what the owner is shown about this backend's ability

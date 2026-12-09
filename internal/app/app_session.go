@@ -486,7 +486,7 @@ func (a *App) startSessionNow(threadID string) error {
 			// user-perceivable. The pattern mirrors probeStartupProviderStatuses
 			// in ServiceStartup.
 			if newSess.Codex != nil && opts.Resume != "" && !a.shuttingDown.Load() {
-				go a.reconcileCodexAfterStart(threadID, newSess)
+				a.bgLoops.Go(func() { a.reconcileCodexAfterStart(threadID, newSess) })
 			}
 		}
 	}
@@ -720,7 +720,9 @@ func (a *App) spawnProviderSession(
 		if err != nil {
 			return session{}, err
 		}
-		sess, err := claude.NewSession(context.Background(), threadID, cfg, onEvent)
+		// Detached: the session ends with its context, and Shutdown closes
+		// it in order at Step 4, after Step 1b cancels the app context.
+		sess, err := claude.NewSession(context.WithoutCancel(a.lifeCtx()), threadID, cfg, onEvent)
 		if err != nil {
 			return session{}, err
 		}
@@ -895,7 +897,8 @@ func (a *App) spawnProviderSession(
 		if err != nil {
 			return session{}, err
 		}
-		sess, err := claudetui.NewSession(context.Background(), threadID, cfg, onEvent)
+		// Detached for the reason the Claude session is.
+		sess, err := claudetui.NewSession(context.WithoutCancel(a.lifeCtx()), threadID, cfg, onEvent)
 		if err != nil {
 			return session{}, err
 		}
@@ -1667,7 +1670,7 @@ func (a *App) teardownAndCloseSessionHoldingMutations(threadID string, sess sess
 // unconfirmed messages go back to the composer, as they do when a session
 // dies. The caller holds the thread action lock and not its mutation lock.
 func (a *App) teardownAndCloseSessionRestoringQueue(threadID string, sess session) error {
-	return a.teardownSessionCtx(context.Background(), threadID, sess, false, restoreQueue)
+	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, false, restoreQueue)
 }
 
 func (a *App) teardownAndCloseSessionRestoringQueueCtx(ctx context.Context, threadID string, sess session) error {
@@ -1692,14 +1695,13 @@ const (
 // start or the next app start retires them.
 var errBackgroundNotRetired = errors.New("background calls still marked running")
 
+// teardownSession runs detached from the app context: a teardown is how
+// a session ends, Shutdown's own included, so it finishes after Step 1b.
 func (a *App) teardownSession(threadID string, sess session, mutationsHeld bool, queue teardownQueue) error {
-	return a.teardownSessionCtx(context.Background(), threadID, sess, mutationsHeld, queue)
+	return a.teardownSessionCtx(context.WithoutCancel(a.lifeCtx()), threadID, sess, mutationsHeld, queue)
 }
 
 func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess session, mutationsHeld bool, queue teardownQueue) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	a.workflowApplication().ReleaseUsageAttentionForThread(threadID)
 	// Events the provider emitted before the stop were read and must be
 	// persisted; CleanupThread below marks the thread stopped, after which
@@ -1761,15 +1763,12 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 			}
 		})
 	}
-	var closeFinished chan struct{}
-	var obligDone chan struct{}
 	if doneOblig != nil {
-		closeFinished = make(chan struct{})
-		obligDone = make(chan struct{})
+		closeFinished := make(chan struct{})
+		var oblig sync.WaitGroup
 		lifeDone := a.lifeCtx().Done()
 		dispatchDone := a.flushDispatchCancelContext().Done()
-		go func() {
-			defer close(obligDone)
+		oblig.Go(func() {
 			defer doneOblig()
 			select {
 			case <-closeFinished:
@@ -1779,10 +1778,10 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 			case <-dispatchDone:
 				runObligations()
 			}
-		}()
+		})
 		defer func() {
 			close(closeFinished)
-			<-obligDone
+			oblig.Wait()
 		}()
 	}
 	var err error
@@ -1871,7 +1870,7 @@ func (a *App) teardownSessionCtx(ctx context.Context, threadID string, sess sess
 // caller to settle once the lock is released (finishFlushRestore): settling
 // requeues other threads' requests, which is a queue write.
 func (a *App) settleQueueForTeardown(threadID string, mutationsHeld bool, queue teardownQueue) ([]ownedMessage, teardownRequests, flushRestore) {
-	held, requests, restore, _, doneStore := a.settleQueueForTeardownCtx(context.Background(), threadID, mutationsHeld, queue)
+	held, requests, restore, _, doneStore := a.settleQueueForTeardownCtx(context.WithoutCancel(a.lifeCtx()), threadID, mutationsHeld, queue)
 	if doneStore != nil {
 		doneStore()
 	}

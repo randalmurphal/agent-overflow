@@ -256,7 +256,7 @@ func (a *App) restartWorkspaceSession(threadID string) error {
 	if !a.hasActiveSession(threadID) {
 		return nil
 	}
-	return a.reconnectSessionLocked(context.Background(), threadID)
+	return a.reconnectSessionLocked(a.lifeCtx(), threadID)
 }
 
 // threadDeletePorts are the ports of one thread's delete
@@ -269,11 +269,14 @@ func (a *App) threadDeletePorts(unstopped *deleteUnstopped) threadapp.DeletePort
 		StopRemoteWork: func(threadID string) error {
 			// Runs twice per delete; both halves are conditional updates,
 			// so the second pass finds only what the first could not stop.
-			asks, err := a.stopThreadRequestsForDeletedThread(context.Background(), threadID)
+			// Detached: a committed delete only goes forward, shutdown or
+			// not.
+			ctx := context.WithoutCancel(a.lifeCtx())
+			asks, err := a.stopThreadRequestsForDeletedThread(ctx, threadID)
 			if err != nil {
 				return err
 			}
-			commands, err := a.cancelThreadRemoteCommands(context.Background(), threadID, false)
+			commands, err := a.cancelThreadRemoteCommands(ctx, threadID, false)
 			if asks != nil || commands != nil {
 				log.Printf("app: delete thread %s: %v", threadID, errors.Join(asks, commands))
 			}
@@ -357,14 +360,14 @@ func (a *App) applyActiveModeChange(threadID string, sess session, mode provider
 	switch mode {
 	case provider.ModeChat, provider.ModePlan:
 		if sess.Claude != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), applyActiveModeTimeout)
+			ctx, cancel := context.WithTimeout(a.lifeCtx(), applyActiveModeTimeout)
 			defer cancel()
 			if err := sess.Claude.SetInteractionMode(ctx, mode); err != nil {
 				log.Printf("thread %s: apply active Claude mode %q failed: %v", threadID, mode, err)
 				return true
 			}
 		} else if sess.ACP != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), applyActiveModeTimeout)
+			ctx, cancel := context.WithTimeout(a.lifeCtx(), applyActiveModeTimeout)
 			defer cancel()
 			if err := sess.ACP.ApplyLiveUpdate(ctx, acp.LiveUpdate{
 				InteractionMode: mode,

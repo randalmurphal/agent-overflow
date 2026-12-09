@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -76,7 +75,7 @@ func (a *App) updateThreadContextSettings(threadID string, update ContextSetting
 	if a.store == nil {
 		return store.Thread{}, fmt.Errorf("update thread context settings: store unavailable")
 	}
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}

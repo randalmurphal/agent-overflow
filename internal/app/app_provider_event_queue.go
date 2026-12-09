@@ -145,6 +145,10 @@ func (qs *providerEventQueues) enqueueCached(hint *providerEventQueue, threadID 
 			continue
 		}
 		if start {
+			// A root: the worker ends when its queue empties, and shutdown
+			// joins its events (drainAll, bounded by the stall bound), not
+			// the goroutine, so a handler stuck past the bound cannot hang
+			// it.
 			go qs.run(q)
 		}
 		return q

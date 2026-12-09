@@ -34,7 +34,7 @@ type PRMergeConflictsResult struct {
 //ao:scope git:operate
 func (a *App) GetPRMergeConflicts(ws WorkspaceRef, pr gitops.PRReference, rev gitops.PRRevision, headRefName string, userInitiated bool) (PRMergeConflictsResult, error) {
 	const action = "get PR merge conflicts"
-	workspace, err := a.prRevisionWorkspace(action, ws, pr, rev, userInitiated)
+	workspace, err := a.prRevisionWorkspace(a.lifeCtx(), action, ws, pr, rev, userInitiated)
 	if err != nil {
 		return PRMergeConflictsResult{}, err
 	}
@@ -74,7 +74,7 @@ func (a *App) GetMergeConflictFile(ws WorkspaceRef, treeOID, path string) (strin
 	if a.shuttingDown.Load() {
 		return "", ErrShuttingDown
 	}
-	workspace, err := a.prCloneWorkspace("get merge conflict file", ws)
+	workspace, err := a.prCloneWorkspace(a.lifeCtx(), "get merge conflict file", ws)
 	if err != nil {
 		return "", err
 	}

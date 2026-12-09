@@ -226,11 +226,12 @@ func (a *App) prefetchPRList(ctx context.Context) (int, error) {
 
 	results := make(chan prListRepoRead, len(order))
 	round := gitops.WithPRListRound(ctx)
-	go runBounded(len(order), prListReadConcurrency, func(i int) {
+	joinReads := startBounded(len(order), prListReadConcurrency, func(i int) {
 		read := prListRepoRead{key: order[i], repo: repos[order[i]], started: time.Now()}
 		read.rows, read.err = a.listProjectPRs(round, read.repo)
 		results <- read
 	})
+	defer joinReads()
 	stored := 0
 	for range order {
 		read := <-results

@@ -199,7 +199,7 @@ func (a *App) closeProviderSession(threadID string, sess session) error {
 	// start commits the thread to its own session. Gate behind activeStoreWG
 	// so a close that hung past Shutdown Step 4's timeout and returns after
 	// Step 4a2 / Step 9 closed SQLite does not touch a closed store.
-	if doneStore, ok := a.beginActiveStoreRestore(context.Background(), false); ok {
+	if doneStore, ok := a.beginActiveStoreRestore(context.WithoutCancel(a.lifeCtx()), false); ok {
 		a.drainProviderEvents(threadID, "close provider session")
 		a.reportClaudeLostWrites(threadID, sess)
 		a.settlePendingWorktreeExit(threadID, sess.Token, false)

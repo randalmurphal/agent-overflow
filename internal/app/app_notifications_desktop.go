@@ -113,6 +113,9 @@ func (n *desktopNotificationService) ServiceStartup(ctx context.Context, options
 	n.unavailableErr = &NotificationError{Code: NotificationAuthorizationPending}
 	n.mu.Unlock()
 
+	// A root, not joined: the OS authorization request can wait on the
+	// person for as long as its prompt stays up, and ServiceShutdown must
+	// not wait with it. The ctx check drops an answer that arrives after.
 	go n.requestAuthorization(ctx)
 	return nil
 }

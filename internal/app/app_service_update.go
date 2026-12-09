@@ -652,6 +652,9 @@ func (d supervisedServiceUpdates) request(tag string) error {
 		return refusal
 	}
 
+	// A root, not joined at shutdown: once committing, the flow's request
+	// waits on the supervisor, which may be the one stopping this process.
+	// Every earlier step ends with flowCtx, which Step 1b cancels.
 	go a.runServiceUpdate(flowCtx, deps, tag)
 	return nil
 }

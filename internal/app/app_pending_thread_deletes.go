@@ -4,14 +4,16 @@ import (
 	"context"
 	"log"
 	"sync"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // pendingThreadDeletes owns the walks that complete thread deletes: the
 // boot walk over the deletes a crash or an error stopped partway, and the
 // walks over the pointer-fork holders a write released.
 type pendingThreadDeletes struct {
-	once sync.Once
-	wg   sync.WaitGroup
+	once  sync.Once
+	walks workgroup.Group
 
 	mu sync.Mutex
 	// collecting is true while a walk over released holders runs; again
@@ -32,15 +34,13 @@ func (a *App) startPendingThreadDeletes() {
 		return
 	}
 	a.pendingThreadDeletes.once.Do(func() {
-		a.pendingThreadDeletes.wg.Add(1)
-		go func() {
-			defer a.pendingThreadDeletes.wg.Done()
+		a.pendingThreadDeletes.walks.Go(func() {
 			ctx := a.lifeCtx()
 			if err := a.awaitFirstReadsSettled(ctx); err != nil {
 				return
 			}
 			a.completeThreadDeletes(ctx, "pending thread deletes", a.store.ListPendingThreadDeletes)
-		}()
+		})
 		a.store.OnHoldersReleased(a.collectReleasedHolders)
 	})
 }
@@ -61,9 +61,7 @@ func (a *App) collectReleasedHolders() {
 		return
 	}
 	p.collecting = true
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
+	p.walks.Go(func() {
 		ctx := a.lifeCtx()
 		for {
 			a.completeThreadDeletes(ctx, "released holders", a.store.ListReleasedHolders)
@@ -76,7 +74,7 @@ func (a *App) collectReleasedHolders() {
 			p.again = false
 			p.mu.Unlock()
 		}
-	}()
+	})
 }
 
 // completeThreadDeletes finishes the deletes of the committed threads list
@@ -112,5 +110,5 @@ func (a *App) waitPendingThreadDeletes() {
 	if a.store != nil {
 		a.store.OnHoldersReleased(nil)
 	}
-	p.wg.Wait()
+	p.walks.Close()
 }

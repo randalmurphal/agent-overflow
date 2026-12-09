@@ -87,7 +87,7 @@ func (a *App) workflowApplication() *workflowapp.Service {
 				)
 			},
 			SendThreadMessage: func(threadID, message string) error {
-				_, err := a.sendMessageWithOptions(context.Background(), threadID, message, sendMessageOptions{})
+				_, err := a.sendMessageWithOptions(a.lifeCtx(), threadID, message, sendMessageOptions{})
 				return err
 			},
 			DeleteThread: a.deleteThread,

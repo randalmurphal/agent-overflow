@@ -183,7 +183,7 @@ func (a *App) DeleteEmptyDraftThread(threadID string) (bool, error) {
 		errs = append(errs, fmt.Errorf("close browser pages: %w", err))
 	}
 	a.clearAutoReconnectAttempted(threadID)
-	unlockMutation, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	unlockMutation, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return false, err
 	}

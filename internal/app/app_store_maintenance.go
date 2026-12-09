@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/workgroup"
 )
 
 // The auto_vacuum conversion is the last step of the store's v119 deferred
@@ -74,35 +75,38 @@ func orDuration(override, fallback time.Duration) time.Duration {
 // backgroundLoop is a start/stop gate for an app-owned goroutine:
 // idempotent start, idempotent stop, and a stop that joins.
 type backgroundLoop struct {
-	mu   sync.Mutex
-	stop chan struct{}
-	wg   sync.WaitGroup
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	runs   workgroup.Group
 }
 
-// start returns the loop's stop channel, or false when one is running.
-func (l *backgroundLoop) start() (chan struct{}, bool) {
+// start runs fn on its own goroutine with a context derived from parent,
+// which halt cancels. It runs nothing when a loop was started and not
+// halted.
+func (l *backgroundLoop) start(parent context.Context, fn func(ctx context.Context)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.stop != nil {
-		return nil, false
+	if l.cancel != nil {
+		return
 	}
-	l.stop = make(chan struct{})
-	l.wg.Add(1)
-	return l.stop, true
+	ctx, cancel := context.WithCancel(parent)
+	l.cancel = cancel
+	l.runs.Go(func() {
+		defer cancel()
+		fn(ctx)
+	})
 }
 
-func (l *backgroundLoop) done() { l.wg.Done() }
-
-// halt signals the goroutine and waits for it to return.
+// halt cancels the goroutine and waits for it to return.
 func (l *backgroundLoop) halt() {
 	l.mu.Lock()
-	stop := l.stop
-	l.stop = nil
+	cancel := l.cancel
+	l.cancel = nil
 	l.mu.Unlock()
-	if stop != nil {
-		close(stop)
+	if cancel != nil {
+		cancel()
 	}
-	l.wg.Wait()
+	l.runs.Wait()
 }
 
 // startDeferredMigrations runs the store's pending deferred migration phases
@@ -127,21 +131,7 @@ func (a *App) startDeferredMigrations() {
 	if !pending {
 		return
 	}
-	stop, started := a.deferredMigrations.start()
-	if !started {
-		return
-	}
-	ctx, cancel := context.WithCancel(a.lifeCtx())
-	go func() {
-		select {
-		case <-stop:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	go func() {
-		defer a.deferredMigrations.done()
-		defer cancel()
+	a.deferredMigrations.start(a.lifeCtx(), func(ctx context.Context) {
 		if err := a.awaitFirstReadsSettled(ctx); err != nil {
 			return
 		}
@@ -159,7 +149,7 @@ func (a *App) startDeferredMigrations() {
 			return
 		}
 		a.reportDeferredMigrations(prior != nil, runErr)
-	}()
+	})
 }
 
 // stopDeferredMigrations cancels a running deferred migration run and waits
@@ -278,7 +268,7 @@ func (a *App) storeSwapReady(ctx context.Context, quiet *commitQuietGate, now ti
 		quiet.disturb(now)
 		return false, nil
 	}
-	watcher, err := quiet.watcher(a.store)
+	watcher, err := quiet.watcher(ctx, a.store)
 	if err != nil {
 		return false, fmt.Errorf("watch commits: %w", err)
 	}
@@ -322,11 +312,11 @@ func newCommitQuietGate(now time.Time) *commitQuietGate {
 	return &commitQuietGate{lastCommit: now}
 }
 
-func (g *commitQuietGate) watcher(s *store.Store) (*store.CommitWatcher, error) {
+func (g *commitQuietGate) watcher(ctx context.Context, s *store.Store) (*store.CommitWatcher, error) {
 	if g.watch != nil {
 		return g.watch, nil
 	}
-	watch, err := s.NewCommitWatcher(context.Background())
+	watch, err := s.NewCommitWatcher(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -35,6 +35,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
@@ -4339,4 +4340,52 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		close(releaseExtra)
 		app.worktreeWatch.Close()
 	})
+}
+
+// A switched account's identity probe adopts accounts and writes the model
+// catalog, so Shutdown joins it with the startup probes before the store
+// closes, and refuses one asked for after.
+func TestShutdownJoinsSwitchedAccountProbe(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	app.appCtx, app.appCancel = context.WithCancel(context.Background())
+	entered, release := make(chan struct{}), make(chan struct{})
+	var probes atomic.Int32
+	app.switchedAccountProbeFn = func() error {
+		if probes.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	var storeClosedEarly atomic.Bool
+	var probeDone atomic.Bool
+	app.shutdownStepFn = func(step string, _ error) {
+		if step == "close store" && !probeDone.Load() {
+			storeClosedEarly.Store(true)
+		}
+	}
+	app.probeSwitchedProviderAccount(string(provider.Claude))
+	<-entered
+
+	done := make(chan error, 1)
+	go func() { done <- app.Shutdown(context.Background()) }()
+	waitfor.Until(t, "Shutdown waits for the switched-account probe", app.startupProbeWG.Waiting)
+	select {
+	case err := <-done:
+		t.Fatalf("Shutdown returned (%v) while the probe ran", err)
+	default:
+	}
+	probeDone.Store(true)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if storeClosedEarly.Load() {
+		t.Fatal("the store closed before the probe returned")
+	}
+	app.probeSwitchedProviderAccount(string(provider.Claude))
+	if n := app.startupProbeWG.Members(); n != 0 || probes.Load() != 1 {
+		t.Fatalf("a probe asked for after Shutdown ran: members=%d probes=%d", n, probes.Load())
+	}
 }

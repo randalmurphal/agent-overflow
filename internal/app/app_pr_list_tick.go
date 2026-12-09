@@ -160,11 +160,12 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 
 	results := make(chan prListRepoRead, len(order))
 	round := gitops.WithPRListRound(ctx)
-	go runBounded(len(order), prListReadConcurrency, func(i int) {
+	joinReads := startBounded(len(order), prListReadConcurrency, func(i int) {
 		read := prListRepoRead{key: order[i], repo: repos[order[i]], started: time.Now()}
 		read.rows, read.err = a.listProjectPRs(round, read.repo)
 		results <- read
 	})
+	defer joinReads()
 	for i := 0; i < len(order); {
 		read := <-results
 		i++

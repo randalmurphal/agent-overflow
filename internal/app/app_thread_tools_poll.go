@@ -409,15 +409,12 @@ func (a *App) runThreadRequestPoll(now time.Time, rows []store.ThreadRequest, ac
 			wg.Wait()
 			return
 		}
-		wg.Add(1)
-		go func(computerID string) {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-limit }()
 			a.pollThreadRequestsOn(now, computerID, byComputer[computerID], dueAcks[computerID])
-		}(computerID)
+		})
 	}
 	wg.Wait()
-
 }
 
 // expireThreadRequests is the retention pass: answers nobody collected are

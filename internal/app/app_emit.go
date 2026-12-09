@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -215,7 +214,7 @@ func (a *App) emitWithReplay() func(eventchan.Event) {
 		}
 		if a.replay.Enqueue(rec) {
 			if telemetryMetrics := a.telemetry.Metrics(); telemetryMetrics.ReplayEventsQueued != nil {
-				telemetryMetrics.ReplayEventsQueued.Add(context.Background(), 1)
+				telemetryMetrics.ReplayEventsQueued.Add(a.lifeCtx(), 1)
 			}
 		}
 	}

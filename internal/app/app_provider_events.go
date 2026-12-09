@@ -131,13 +131,14 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		// AFTER triage.Handle so the orphan error item is already
 		// persisted and visible. Goroutine because the teardown waits for
 		// the thread action lock and closes this session, and a close
-		// drains this worker's queue.
+		// drains this worker's queue. Shutdown joins it before Step 4; one
+		// refused after that leaves the session to Step 4's close.
 		if provider.IsStartupFailure(evt) {
-			go func() {
+			a.configReconnectLoops.Go(func() {
 				if err := a.teardownDeadPreInitSession(threadID, sessionToken); err != nil {
 					log.Printf("app: %v", err)
 				}
-			}()
+			})
 		}
 
 		// Codex's own cumulative cost estimate for this thread, read once per

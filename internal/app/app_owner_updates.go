@@ -101,11 +101,11 @@ func (a *App) refreshOwnerPeers() error {
 					a.nudgeThreadRequestSweep()
 				}()
 				defer cancel()
-				maintained := make(chan struct{})
-				go func() { defer close(maintained); a.maintainOwnerPeer(ctx, id, p) }()
+				var maintained sync.WaitGroup
+				maintained.Go(func() { a.maintainOwnerPeer(ctx, id, p) })
 				a.runOwnerPeer(ctx, id, p)
 				cancel()
-				<-maintained
+				maintained.Wait()
 			}) {
 				delete(o.peers, id)
 				cancel()

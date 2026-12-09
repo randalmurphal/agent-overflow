@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"agent-overflow/internal/notify"
+	"agent-overflow/internal/workgroup"
 )
 
 // errNoSupervisor is the answer for an install whose backend nobody
@@ -76,8 +77,10 @@ type activation struct {
 	// on every boot. nil means no boot is in progress, which is what a test
 	// App that never starts sees.
 	booting chan struct{}
-	// deferred is the goroutine a parked Run started, which stop joins.
-	deferred *deferredRun
+	// cancelDeferred cancels the goroutine a parked Run started, which
+	// deferredRuns joins in stop.
+	cancelDeferred context.CancelFunc
+	deferredRuns   workgroup.Group
 }
 
 // beginBoot holds waitForBootSteps until Run's first half finished. Start
@@ -202,11 +205,9 @@ func (g *activation) Run(ctx context.Context, beforeClients, work []bootStep, re
 	}
 	g.pending = true
 	runCtx, cancel := context.WithCancel(ctx)
-	run := &deferredRun{cancel: cancel, done: make(chan struct{})}
-	g.deferred = run
+	g.cancelDeferred = cancel
 	g.mu.Unlock()
-	go func() {
-		defer close(run.done)
+	g.deferredRuns.Go(func() {
 		defer cancel()
 		select {
 		case <-runCtx.Done():
@@ -227,7 +228,7 @@ func (g *activation) Run(ctx context.Context, beforeClients, work []bootStep, re
 		if failed, _ := runBootSteps(runCtx, work, true); failed != nil {
 			report(failed)
 		}
-	}()
+	})
 	return nil
 }
 
@@ -251,25 +252,19 @@ func runBootSteps(ctx context.Context, steps []bootStep, stopAtFailure bool) (fa
 	return errors.Join(errs...), nil
 }
 
-// deferredRun is a parked Run's goroutine.
-type deferredRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-}
-
 // stop cancels a parked Run and waits for it: one still waiting for its
 // commit returns at once, and one running a step returns when that step
 // does. Shutdown calls it before it tears down anything a step uses.
 // Idempotent, and a no-op when no Run was parked.
 func (g *activation) stop() {
 	g.mu.Lock()
-	run := g.deferred
+	cancel := g.cancelDeferred
 	g.mu.Unlock()
-	if run == nil {
+	if cancel == nil {
 		return
 	}
-	run.cancel()
-	<-run.done
+	cancel()
+	g.deferredRuns.Wait()
 }
 
 // ParkUnattendedWork closes the activation gate. Bootstrap-boundary function
