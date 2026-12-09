@@ -164,7 +164,7 @@ const instructionsStopping = "Stopping. `thread_cancel` interrupts without undoi
 // opening message and the home README point here instead of copying it.
 const instructionsOrganizing = "Organizing. `thread_update` renames, archives (not self), pins, groups or sets `placement` in batch; `thread_group` renames/deletes groups (`thread_options` lists them). Workers have no sidebar row unless given `placement` `standalone` or `group`; `owned` removes it. An assistant's helper is always its worker. Placement never affects `spawned_by_me`, `thread_send`, `thread_show` or delivery. Delivered spawn answers mark unpinned workers read."
 
-const instructionsOtherComputers = "Other computers. `thread_options` lists paired computers, reachability and projects. Remote spawns need `computer_id` and `project_id`. Offline computers error without fallback. Ambiguous remote failures return `unconfirmed` with a token: check `thread_status` instead of retrying."
+const instructionsOtherComputers = "Other computers. `thread_options` lists paired computers, reachability and projects. Remote spawns need `computer_id` and `project_id` (each also takes a unique name). Offline computers error without fallback. Ambiguous remote failures return `unconfirmed` with a token: check `thread_status` instead of retrying."
 
 const instructionsIds = "Ids are UUIDs (6+ char unambiguous prefix works). An assistant's name also addresses its current thread. Never guess an id."
 

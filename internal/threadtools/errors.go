@@ -17,7 +17,8 @@ const (
 	CodeInvalidRequest = "thread_invalid_request"
 	// CodeNotFound is a reference no computer matched.
 	CodeNotFound = "thread_not_found"
-	// CodeAmbiguous is a prefix more than one thread matched.
+	// CodeAmbiguous is a reference more than one thread, computer or
+	// project matched.
 	CodeAmbiguous = "thread_ambiguous"
 	// CodeResolutionIncomplete is a fan-out where a computer did not
 	// answer in time and nothing matched elsewhere. Never a confident

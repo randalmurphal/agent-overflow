@@ -300,9 +300,12 @@ func TestRemoteMCPToolErrorsNeverLeakPrivateCauses(t *testing.T) {
 		t.Fatal("corrupt access configuration was accepted")
 	}
 	computerID, requestID := uuid.NewString(), uuid.NewString()
+	if err = deviceclient.SaveSession(dir, deviceclient.Session{BackendID: computerID, SessionID: "test", Credential: "test", Endpoint: "https://127.0.0.1:1"}); err != nil {
+		t.Fatal(err)
+	}
 	run := map[string]any{"computer_id": computerID, "project_id": uuid.NewString(), "request_id": requestID, "argv": []string{"test-helper"}}
 	text := string(remoteMCPCall(t, endpoint, "remote_run", run, true))
-	if !strings.HasPrefix(text, "[remote_internal_error] Remote run on computer "+computerID+" for request "+requestID+":") || !strings.Contains(text, "Reference:") || strings.Contains(text, private.Error()) || strings.Contains(text, dir) {
+	if !strings.HasPrefix(text, "[remote_internal_error] Remote run on ") || !strings.Contains(text, "(computer "+computerID+") for request "+requestID+":") || !strings.Contains(text, "Reference:") || strings.Contains(text, private.Error()) || strings.Contains(text, dir) {
 		t.Fatalf("private cause reached the model: %s", text)
 	}
 	text = string(remoteMCPCall(t, endpoint, "remote_status", map[string]any{"computer_id": 5}, true))
@@ -312,9 +315,10 @@ func TestRemoteMCPToolErrorsNeverLeakPrivateCauses(t *testing.T) {
 	if err = os.Remove(access); err != nil {
 		t.Fatal(err)
 	}
-	status := map[string]any{"computer_id": computerID, "request_id": requestID}
+	unknown := uuid.NewString()
+	status := map[string]any{"computer_id": unknown, "request_id": requestID}
 	text = string(remoteMCPCall(t, endpoint, "remote_status", status, true))
-	if strings.Count(text, "Remote status") != 1 || !strings.HasPrefix(text, "[remote_not_paired] Remote status on computer "+computerID) || strings.Contains(text, dir) {
+	if strings.Count(text, "Remote status") != 1 || !strings.HasPrefix(text, "[remote_not_paired] Remote status on computer "+unknown) || strings.Contains(text, computerID) || strings.Contains(text, dir) {
 		t.Fatalf("unknown computer: %s", text)
 	}
 	a.sessionManager().take(thread.ID)

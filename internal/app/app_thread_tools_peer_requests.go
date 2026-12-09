@@ -91,6 +91,9 @@ func (a *App) runThreadPeerRequest(ctx context.Context, owner string, call Threa
 // acceptPeerThreadRequest decodes one forwarded spawn, send or ask and runs
 // its destination half.
 func (a *App) acceptPeerThreadRequest(ctx context.Context, origin threadRequestOrigin, token string, call ThreadPeerCall) error {
+	// The request came from another computer, so a refusal names this one
+	// rather than "this computer", as a forwarded tool call's does.
+	ctx = threadtools.WithForwarded(ctx)
 	adapter := a.threadTools()
 	var err error
 	switch call.Tool {

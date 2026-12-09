@@ -19,7 +19,7 @@ func spawnSchema(shape Shape) map[string]any {
 			"type":        "string",
 			"description": "Fork thread id (placed like any spawn; exclusive with workspace_path/worktree/base).",
 		},
-		"project_id":     map[string]any{"type": "string", "description": "Defaults to yours; required remotely."},
+		"project_id":     map[string]any{"type": "string", "description": "Id, slug or name; defaults to yours; required remotely."},
 		"workspace_path": map[string]any{"type": "string"},
 		"worktree": map[string]any{
 			"type":        "string",

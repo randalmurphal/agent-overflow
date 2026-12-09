@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -627,6 +628,33 @@ func threadToolsProviderName(name string) string {
 	return name
 }
 
+// requireToolProject checks that the project a thread tool call names by id
+// exists here. A miss is the refusal that lists this computer's projects
+// beside the id the call passed, so a mistyped character shows; any other
+// failure is the store's and is returned as it is. The tools layer has
+// already turned a name or slug into an id (threadtools.ResolveProject).
+func (t threadToolsApp) requireToolProject(ctx context.Context, projectID string) error {
+	_, err := t.app.store.GetProjectContext(ctx, projectID)
+	if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	projects, listErr := t.app.store.ListProjects()
+	if listErr != nil {
+		return errors.Join(err, listErr)
+	}
+	candidates := make([]threadtools.RefCandidate, 0, len(projects))
+	for _, project := range projects {
+		candidates = append(candidates, threadtools.RefCandidate{ID: project.ID, Name: project.Name, Slug: project.Slug})
+	}
+	where := "this computer"
+	if threadtools.Forwarded(ctx) {
+		// The model reads this on the computer that forwarded the call,
+		// where "this computer" is another one.
+		where = cmp.Or(t.app.backendDisplayName(), "the computer it was sent to")
+	}
+	return threadtools.ProjectNotFound(projectID, candidates, where, err)
+}
+
 // projectOptions lists this computer's projects with the workspaces and
 // groups a spawn can name. Workspaces are each project's checkouts as git
 // lists them, the list the sidebar's picker shows, so a worktree made
@@ -652,7 +680,7 @@ func (t threadToolsApp) projectOptions(ctx context.Context, projectID string, wi
 		if project.Archived {
 			continue
 		}
-		option := threadtools.ProjectOption{ID: project.ID, Name: project.Name, Path: project.Path}
+		option := threadtools.ProjectOption{ID: project.ID, Name: project.Name, Slug: project.Slug, Path: project.Path}
 		option.Workspaces = []threadtools.WorkspaceOption{{Path: project.Path}}
 		if withWorkspaces {
 			worktrees, err := t.app.gitCore().ListWorktreesContext(ctx, project.Path)

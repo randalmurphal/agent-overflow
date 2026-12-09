@@ -107,6 +107,27 @@ types a slash command to make the tools discoverable. There is no
   More than one match is `thread_ambiguous` listing every candidate with
   its computer and its `<name>-<computer>` form. A computer that
   predates names answers for ids only.
+- A computer is named by its id, `"local"` for the caller's own, or its
+  name as `thread_options` shows it; a project is named by its id, its
+  slug or its name. One rule reads both (`threadtools.MatchRef`): an
+  exact id, then an exact slug, then an exact name, then a name or slug
+  unique under case folding. A computer resolves against the caller's
+  own pairings before anything is sent. A project name or slug resolves
+  against the projects of the computer the call runs on (the groups
+  section of its `thread_options`, so archived projects are not
+  candidates), and the call goes on with the id, so a computer that
+  predates names reads the call it always has; a project id costs no
+  extra call. A name two candidates share is `thread_ambiguous`; a
+  computer nothing matches is `thread_invalid_request` and a project
+  nothing matches, by name or by an id that computer does not have, is
+  `thread_not_found`. Each lists the candidates beside the reference,
+  at most 10, so a mistyped id shows next to the one meant. A search's
+  project name is read on each computer as its own project. A computer
+  without the project a search names, by name or by an id no thread
+  there matched, answers with no rows when another computer searched has
+  it; when none has it, each one's errors row lists its projects (alone,
+  the call is refused). Only a first page with no rows costs that
+  computer a project listing, and the computer that asked makes it.
 - A computer with no paired computers is the common case, and nothing
   about other computers appears there: the tool list and the server
   instructions are computed from the current pairing set, so with no
@@ -154,7 +175,7 @@ runs and nothing is queued, as its Agents row reads it blocked
 match exactly, `OR`, `NOT` and a trailing `*` prefix work. A word FTS5
 cannot parse bare, such as `BLITZ-572` or `src/app/main.go`, is quoted
 into the phrase its tokens form, so identifiers match as typed. Filters:
-`computers` (a list of computer ids; omitted means the caller's
+`computers` (a list of computer ids or names; omitted means the caller's
 computer plus every paired one; `["local"]` means only the caller's),
 `thread_id` (search within one thread), `kind` (user | assistant |
 tool | title), `project_id`, `provider`, `state`, `group`, `archived`,
@@ -314,7 +335,7 @@ not a caller path), and the thread groups in each project with their
 ids. Optional `computer_id`, `provider` and `project_id` narrow a large
 answer, and `what` keeps one section: `models` (providers, models and
 runtime modes), `projects` (each project with its path and workspaces)
-or `groups` (each project's id and name with its groups), reading only
+or `groups` (each project's id, name and slug with its groups), reading only
 what that section needs; the caller's own row comes first and states the caller's
 current provider, model, effort and mode as the defaults. Each row also
 lists the agent profiles that computer runs, and the answer carries the
@@ -1227,7 +1248,8 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 >
 > Other computers. `thread_options` lists paired computers, whether
 > each is reachable now, and its projects and settings. Spawning there
-> needs `computer_id` and one of its `project_id`s; the thread runs on
+> needs `computer_id` and one of its `project_id`s (each also takes a
+> unique name); the thread runs on
 > that computer's account and workspace, and paths in results are that
 > computer's paths. An offline computer appears as an error row in
 > search results and as an error on a direct call; nothing runs

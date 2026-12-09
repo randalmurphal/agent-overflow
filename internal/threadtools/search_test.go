@@ -67,7 +67,10 @@ func TestSearchAppliesTheDocumentedDefaults(t *testing.T) {
 		t.Errorf("a query must include archived threads by default, got %v", *ranked.Archived)
 	}
 
-	call(t, server, localCaller(), "thread_search", `{"spawned_by_me":true,"archived":true,"since":"2026-09-01T00:00:00Z","provider":"codex","state":"awaiting-input","kind":"tool","project_id":"p1"}`)
+	// The project exists here: a filtered search that matches no thread
+	// asks whether it does.
+	app.catalog = projectsCatalog(ProjectOption{ID: "4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51", Name: "Parser"})
+	call(t, server, localCaller(), "thread_search", `{"spawned_by_me":true,"archived":true,"since":"2026-09-01T00:00:00Z","provider":"codex","state":"awaiting-input","kind":"tool","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
 	filtered := app.searches[len(app.searches)-1]
 	if filtered.SpawnedBy != localCaller().ThreadID {
 		t.Errorf("spawned_by_me did not become the caller's thread: %q", filtered.SpawnedBy)
@@ -78,7 +81,7 @@ func TestSearchAppliesTheDocumentedDefaults(t *testing.T) {
 	if filtered.SinceUnixMs != time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).UnixMilli() {
 		t.Errorf("since = %d", filtered.SinceUnixMs)
 	}
-	if filtered.State != "awaiting-input" || filtered.Kind != "tool" || filtered.Provider != "codex" || filtered.ProjectID != "p1" {
+	if filtered.State != "awaiting-input" || filtered.Kind != "tool" || filtered.Provider != "codex" || filtered.ProjectID != "4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51" {
 		t.Errorf("filters = %+v", filtered)
 	}
 }
