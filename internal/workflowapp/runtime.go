@@ -99,10 +99,10 @@ func (s *Service) HasRunner() bool { return s.Runner() != nil }
 // CloseEngine stops event production, then drains every application reaction
 // queue that can still write SQLite. Root calls this before closing the store.
 //
-// The notifications, digest upgrades and shutdown pause it joins last end
-// with the owner's lifetime context, which root cancels before this, or
-// with the engine's close: a pause still queued is answered before the
-// close is.
+// The digest upgrades and shutdown pause it joins last end with the
+// owner's lifetime context, which root cancels before this, or with the
+// engine's close: a pause still queued is answered before the close is.
+// OS notification sends stay detached (queueWorkflowItemNotification).
 func (s *Service) CloseEngine() error {
 	var err error
 	if workflowEngine := s.Engine(); workflowEngine != nil {

@@ -67,6 +67,7 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/workflow/engine/engine.go":            1,
 	"internal/workflow/engine/start.go":             1,
 	"internal/workflow/engine/units.go":             1,
+	"internal/workflowapp/events.go":                1,
 	"internal/workflowhost/observe.go":              1,
 	"internal/workflowhost/quota.go":                1,
 	"internal/workflowhost/reliability.go":          4,

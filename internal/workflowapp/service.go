@@ -92,8 +92,8 @@ type Service struct {
 	watch              workflowwatch.Hub
 	definitionsWatcher *workflowdefs.Watcher
 	// detached joins the work this service starts off its caller's
-	// goroutine: notifications, digest upgrades and the shutdown pause.
-	// CloseEngine joins it before the store closes.
+	// goroutine that can touch SQLite: digest upgrades and the shutdown
+	// pause. CloseEngine joins it before the store closes.
 	detached workgroup.Group
 }
 

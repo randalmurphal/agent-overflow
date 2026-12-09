@@ -470,6 +470,14 @@ func TestConcurrentRefreshAndUnsubscribe(t *testing.T) {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	var stopOnce sync.Once
+	// halt stops and joins the goroutines below; the cleanup runs it when
+	// a failed wait ends the test first, before the temp dir is removed.
+	halt := func() {
+		stopOnce.Do(func() { close(stop) })
+		wg.Wait()
+	}
+	t.Cleanup(halt)
 	var churns atomic.Int64
 	// Drainer goroutines: empty Updates() so the run loop's
 	// non-blocking send always succeeds (without consumers, the supersede
@@ -526,8 +534,7 @@ func TestConcurrentRefreshAndUnsubscribe(t *testing.T) {
 	waitfor.Until(t, "two refreshes during the churn", func() bool {
 		return current.Load() >= reads+2 && churns.Load() > 0
 	})
-	close(stop)
-	wg.Wait()
+	halt()
 	for _, s := range subs {
 		s.Close()
 	}

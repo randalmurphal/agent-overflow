@@ -223,6 +223,9 @@ func TestShutdownJoinsAStartingLoginAndRefusesLaterOnes(t *testing.T) {
 		_, _ = manager.StartProviderLogin(string(provider.Claude), LoginMethodRemote)
 	}()
 	waitLoginRegistered(t, manager, string(provider.Claude))
+	manager.loginMu.Lock()
+	run := manager.logins[string(provider.Claude)]
+	manager.loginMu.Unlock()
 
 	shutdown := make(chan struct{})
 	go func() {
@@ -230,12 +233,16 @@ func TestShutdownJoinsAStartingLoginAndRefusesLaterOnes(t *testing.T) {
 		manager.ShutdownProviderLogins()
 	}()
 	await(t, "ShutdownProviderLogins to return", shutdown)
-	if !closed(started)() {
-		t.Fatal("ShutdownProviderLogins returned before the starting sign-in did")
+	// The run's teardown closes run.done before it leaves the group, so the
+	// join proves the run ended; StartProviderLogin's own return to its
+	// caller happens after that and is awaited apart.
+	if !closed(run.done)() {
+		t.Fatal("ShutdownProviderLogins returned before the starting sign-in ended")
 	}
 	if n := manager.work.Members(); n != 0 {
 		t.Fatalf("%d sign-in members still run after ShutdownProviderLogins", n)
 	}
+	await(t, "the cancelled StartProviderLogin to return", started)
 
 	// A start that were admitted would hold Authenticate open, so it runs
 	// apart and the wait for it is bounded.

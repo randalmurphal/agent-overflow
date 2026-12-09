@@ -11,25 +11,16 @@ import (
 	"agent-overflow/internal/testutil/waitfor"
 )
 
-// CloseEngine joins a notification and a digest upgrade in flight, and
-// both are refused once it has run, the upgrade's slot released.
-func TestCloseEngineJoinsDetachedWorkAndRefusesLaterWork(t *testing.T) {
+// CloseEngine joins a digest upgrade in flight, since it writes SQLite, and
+// refuses later ones with their slot released.
+func TestCloseEngineJoinsDigestUpgradesAndRefusesLaterOnes(t *testing.T) {
 	t.Parallel()
-	notifying, release := make(chan struct{}), make(chan struct{})
-	generating := make(chan struct{})
+	generating, release := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
-	var notified, generated int
+	var generated int
 	var logs []string
 	service := New(Deps{
 		Context: t.Context,
-		Attention: AttentionPorts{Notify: func(string, string, string) error {
-			mu.Lock()
-			notified++
-			mu.Unlock()
-			notifying <- struct{}{}
-			<-release
-			return nil
-		}},
 		GenerateDigest: func(context.Context, store.WorkItem, Digest) (Digest, error) {
 			mu.Lock()
 			generated++
@@ -47,22 +38,19 @@ func TestCloseEngineJoinsDetachedWorkAndRefusesLaterWork(t *testing.T) {
 	bound, cancel := context.WithTimeout(t.Context(), waitfor.Budget(t))
 	defer cancel()
 	item := store.WorkItem{ID: "run", Goal: "goal"}
-	service.queueWorkflowItemNotification(item, Digest{WhatItNeeds: "attention"})
 	service.queueDigestUpgrade(item, Digest{}, nil)
-	for _, entered := range []chan struct{}{notifying, generating} {
-		select {
-		case <-entered:
-		case <-bound.Done():
-			t.Fatal("detached work did not start")
-		}
+	select {
+	case <-generating:
+	case <-bound.Done():
+		t.Fatal("the digest upgrade did not start")
 	}
 
 	closed := make(chan error, 1)
 	go func() { closed <- service.CloseEngine() }()
-	waitfor.Until(t, "CloseEngine to wait on the detached work", service.detached.Waiting)
+	waitfor.Until(t, "CloseEngine to wait on the digest upgrade", service.detached.Waiting)
 	select {
 	case err := <-closed:
-		t.Fatalf("CloseEngine returned %v while detached work ran", err)
+		t.Fatalf("CloseEngine returned %v while the digest upgrade ran", err)
 	default:
 	}
 	close(release)
@@ -72,26 +60,56 @@ func TestCloseEngineJoinsDetachedWorkAndRefusesLaterWork(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-bound.Done():
-		t.Fatal("CloseEngine did not return once the detached work ended")
+		t.Fatal("CloseEngine did not return once the digest upgrade ended")
 	}
 	if !service.DigestUpgradesIdle() {
 		t.Fatal("a joined upgrade kept its generator slot")
 	}
 
-	service.queueWorkflowItemNotification(item, Digest{WhatItNeeds: "attention"})
 	service.queueDigestUpgrade(item, Digest{}, nil)
 	mu.Lock()
 	defer mu.Unlock()
-	if notified != 1 || generated != 1 {
-		t.Fatalf("notified %d, generated %d after close; want the one of each from before it", notified, generated)
+	if generated != 1 {
+		t.Fatalf("generated %d after close; want the one from before it", generated)
 	}
 	if !service.DigestUpgradesIdle() {
 		t.Fatal("a refused upgrade kept its generator slot")
 	}
-	joined := strings.Join(logs, "\n")
-	for _, want := range []string{"notification item run: not sent, the workflow runtime is closed", "async upgrade skipped because the workflow runtime is closed"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("logs %q lack %q", joined, want)
+	if joined := strings.Join(logs, "\n"); !strings.Contains(joined, "async upgrade skipped because the workflow runtime is closed") {
+		t.Fatalf("logs %q lack the refused upgrade", joined)
+	}
+}
+
+// CloseEngine does not wait on an OS notification send: the Linux notifier
+// is an unbounded D-Bus call the shell can close only after App shutdown.
+func TestCloseEngineDoesNotWaitOnANotificationSend(t *testing.T) {
+	t.Parallel()
+	notifying, release := make(chan struct{}), make(chan struct{})
+	service := New(Deps{
+		Context: t.Context,
+		Attention: AttentionPorts{Notify: func(string, string, string) error {
+			close(notifying)
+			<-release
+			return nil
+		}},
+	})
+	defer close(release)
+	bound, cancel := context.WithTimeout(t.Context(), waitfor.Budget(t))
+	defer cancel()
+	service.queueWorkflowItemNotification(store.WorkItem{ID: "run", Goal: "goal"}, Digest{WhatItNeeds: "attention"})
+	select {
+	case <-notifying:
+	case <-bound.Done():
+		t.Fatal("the notification send did not start")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- service.CloseEngine() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
 		}
+	case <-bound.Done():
+		t.Fatal("CloseEngine waited on a stalled notification send")
 	}
 }
