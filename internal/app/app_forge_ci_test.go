@@ -335,7 +335,7 @@ func TestPRCIPollsWhileLiveAndStopsWhenTerminal(t *testing.T) {
 	f.subscribe(t)
 	awaitCIEvent(t, f.ciEvents, "running pipeline frame")
 
-	waitfor.Within(t, 2*time.Second, "the live pipeline to poll on the live cadence", func() bool { return !(f.ciFetches.Load() < 4) })
+	waitfor.Within(t, 2*time.Second, "the live pipeline to poll on the live cadence", func() bool { return f.ciFetches.Load() >= 4 })
 	// Identical observations stay quiet.
 	select {
 	case evt := <-f.ciEvents:
@@ -379,7 +379,7 @@ func TestPRCIFetchFailureIsEmittedOnceAndCleared(t *testing.T) {
 	// The failure retries on the live cadence (doubling), and the same
 	// failure is not re-emitted. The pump handles a fetch's result before
 	// it starts the next, so a third fetch means the retry's was handled.
-	waitfor.Within(t, 10*time.Second, "the failing CI poll to be retried", func() bool { return !(f.ciFetches.Load() < 3) })
+	waitfor.Within(t, 10*time.Second, "the failing CI poll to be retried", func() bool { return f.ciFetches.Load() >= 3 })
 	select {
 	case again := <-f.ciEvents:
 		t.Fatalf("duplicate failure re-emitted: %+v", again)
